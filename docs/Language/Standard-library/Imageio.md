@@ -1,6 +1,13 @@
 # std.imageio
 
-Images read and written in every format the standard library knows ([[MYLA-966]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.imageio (MYLA-966)]]): PNG, JPEG, GIF, TIFF, BMP, the Netpbm formats (PBM, PGM, PPM, PAM) and QOI, through [[Language/Standard-library/Png]], [[Language/Standard-library/Jpeg]], [[Language/Standard-library/Gif]], [[Language/Standard-library/Tiff]], [[Language/Standard-library/Bmp]], [[Language/Standard-library/Pnm]] and [[Language/Standard-library/Qoi]]. It is the module most programs import: `load` a file whatever its format, `save` one in the format its name asks for. A file is read by its contents, never by its name; it is written by its name. Images and errors are [[Language/Standard-library/Image]]'s (`Image8`, `Image16`, `ImageInfo`, `ImageError`).
+Load and save pictures. This is the module to start with: it reads PNG, JPEG, GIF, TIFF, BMP, QOI and the Netpbm formats, whatever the file is called, and saves in the format that the new file's name asks for.
+
+```myla fragment
+let img = imageio.load("photo.jpg")?
+imageio.save(img, "photo.png")?
+```
+
+Pictures and errors are those of [[Language/Standard-library/Image]].
 
 ```myla
 import std.image as image
@@ -50,7 +57,7 @@ fun main() {
 // unsupported: extension .webp
 ```
 
-A program that needs one format only imports its codec, and checks and builds faster for it (see [Cost](#cost)).
+A program that needs one format only imports its codec, and checks and builds faster for it.
 
 [TOC]
 
@@ -94,7 +101,7 @@ An extension is what follows the last `.` of the file name (the part after the l
 
 ## Reading
 
-`decode` gives what the codec's `decode` gives, the same pixels and the same errors: every file of the image corpus does, broken ones included (`tests/burn/test_imageio.py`). That is:
+`decode` gives what the codec's `decode` gives, the same pixels and the same errors: every file of the image corpus does, broken ones included. That is:
 
 - **PNG** in its own layout (gray, gray and alpha, RGB, RGBA; a palette as RGB or RGBA), 16 bits rounded to 8;
 - **JPEG** gray or RGB, the pixels as stored, not turned by the EXIF orientation;
@@ -104,7 +111,7 @@ An extension is what follows the last `.` of the file name (the part after the l
 - **PNM** gray, gray and alpha, RGB or RGBA, any MAXVAL scaled to 8 bits;
 - **QOI** RGB or RGBA.
 
-`max_pixels` bounds what a file may ask for (all of a GIF's frames together), `TooLarge` past it before anything is allocated. Inputs are untrusted: a fuzz run of truncated and mutated files of every format gives `Ok` or `Err`, never a runtime error, also when a mutated header hands the file to another codec.
+`max_pixels` bounds what a file may ask for (all of a GIF's frames together), `TooLarge` past it before anything is allocated.
 
 `load` reads the file (`std.fs`'s `read_bytes`; a file that can't be read is `ImageError.Io`, whose message is the `IoError`'s name, `NotFound`), decodes it, and turns a JPEG upright, `jpeg.apply_orientation(img, jpeg.orientation(b))`, as viewers do and as Pillow's `ImageOps.exif_transpose`: orientation 6 is a quarter turn clockwise, so a 48×32 photograph taken upright on its side loads 32×48. The extension plays no part: a PNG named `photo.jpg` loads as the PNG it is, and a JPEG named `.png` is turned all the same. `info` and `decode` describe the file as stored.
 
@@ -115,7 +122,7 @@ An extension is what follows the last `.` of the file name (the part after the l
 | Format | What it writes |
 | --- | --- |
 | PNG | zlib level 6, filters chosen a row at a time, the smallest colour type that loses nothing: gray if every pixel is gray, no alpha if every pixel is opaque |
-| JPEG | baseline 4:2:0 at `quality`, std.jpeg's `encode` ([[MYLA-963]], the bytes libjpeg writes); a side of 0 or past 65535 is a failure of `encode` and `Unsupported` from `save` |
+| JPEG | baseline 4:2:0 at `quality`, std.jpeg's `encode` (the bytes libjpeg writes); a side of 0 or past 65535 is a failure of `encode` and `Unsupported` from `save` |
 | GIF | one frame; at most 256 colours exactly, more reduced by `image.quantize` with dithering; alpha below 128 transparent, the rest opaque |
 | TIFF | LZW with the horizontal predictor, strips of about 8 KB, the image's layout |
 | BMP | 24 bits without alpha (gray as RGB), 32 bits with an alpha mask |
@@ -126,19 +133,12 @@ So a lossless format gives back the same pixels, but not always in the same layo
 
 `encode16` and `save16` write PNG, TIFF and PNM with 16 bits a sample and round to 8 for the others, which hold no more.
 
-## Cost
+## Pitfalls
 
-std.imageio imports all seven codecs, so it costs a program more to check and to build than one codec does. A program that loads an image and prints its size through `imageio.load`, against the same through `png.decode` alone, one that imports the seven codecs itself (and calls each one's `info`), and `print("hi")`, on a shared 4-core x86-64 machine (2026-11-25, the best of seven runs of `build/myla` with the library it embeds):
+- **An unknown ending**, such as `picture.dat`, can't be saved: the ending chooses the format.
+- **Saving as JPEG loses transparency and a little quality** each time.
+- **An animated GIF** gives its first frame. For all of them, use [[Language/Standard-library/Gif]].
 
-| Program | `myla check` | `myla build` | Binary |
-| --- | --- | --- | --- |
-| `print("hi")` | 5 ms | 82 ms | 24 KB |
-| `import std.png` | 35 ms | 180 ms | 108 KB |
-| the seven codecs | 58 ms | | |
-| `import std.imageio` | 81 ms | 426 ms | 352 KB |
+## See also
 
-With the library read from its files (`--stdlib lib`) the times are the same within a few milliseconds (8, 33 and 83 ms to check, 84, 181 and 405 ms to build). So `check` costs about 45 ms more than with std.png alone, most of it the other six codecs, and the binary holds every decoder and encoder: a program that reads one known format and cares about either should import that codec.
-
-## Tests
-
-The module's `#test` cases (on `sniff`, `format_of`, `info`, `decode`, `decode16`, `encode`, `encode16`, the extension rules) and test functions (every lossless format and layout in memory and through a temporary directory, 16 bits, GIF's colours, a file named for another format, the Netpbm kinds by extension, a JPEG turned by `load`, the errors, JPEG saved once std.jpeg encodes) pass interpreted and natively. `tests/burn/test_imageio.py` runs the image corpus (`tests/burn/data/images/`, MYLA-971) through `decode` against the manifest's pixels natively, `--checked` and the smallest file of each format interpreted, and fuzzes it plain and `--checked`; checks that `decode` and `info` are each codec's on every file, that `sniff` names every readable file's format, that a file under a wrong extension or none loads by its contents, that `load` turns the corpus's EXIF-oriented JPEGs to Pillow's `exif_transpose` pixels (vendored hashes), that every readable file saved and loaded in each format comes back with the same pixels (16-bit files through `save16` and `load16` too), and, with Pillow installed, that Pillow reads what `save` wrote as the same pixels.
+[[Language/Standard-library/Image]], [[Language/Standard-library/Imgproc]] to resize, [[Language/Standard-library/Draw]].

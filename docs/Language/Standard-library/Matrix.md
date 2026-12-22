@@ -1,6 +1,10 @@
 # std.matrix
 
-Matrices of `float64` (D201, [[MYLA-587]]); `std.matrix32` is the same module in `float32`. `Mat2`, `Mat3` and `Mat4` are **column-major**: their fields are the columns, `x_axis`, `y_axis`, `z_axis`, `w_axis` (vectors of [[Language/Standard-library/Vector]]), and a matrix multiplies a **column vector**, `m * v`, so in `a * b * v` the transform `b` comes first. `m[(row, col)]` is an element, `m[i]` a column (D200). They are made by `mat3(c0, c1, c2)` (columns), `mat3_from_rows(r0, r1, r2)`, `Mat3.identity()` and `Mat3.zero()` ([[Language/Standard-library/Algebra]]), and the transforms below, all right-handed. `Matrix` has any shape, its elements in one column-major list, its operators checking the shapes (`matrix shapes don't fit: 2x3 * 2x3`).
+Matrices for graphics and calculations: move, turn, scale and project points, multiply, invert. `Mat2`, `Mat3` and `Mat4` are square and of fixed size, `Matrix` has any shape. `std.matrix` works in `float64`, `std.matrix32` in `float32`, with the same names.
+
+- `mat3(c0, c1, c2)` makes one from its columns, `mat3_from_rows(r0, r1, r2)` from its rows; the same for 2 and 4. `Mat3.identity()` changes nothing, `Mat3.zero()` is all zeros.
+- The columns are the fields `x_axis`, `y_axis`, `z_axis`, `w_axis`; `m[(row, col)]` is one element, `m[i]` a column.
+- `m * v` applies the matrix to a vector.
 
 ```myla
 import std.float as float
@@ -42,11 +46,11 @@ Angles are in radians, rotations counterclockwise looking at the origin from the
 
 ## JSON
 
-`MatN.inverse` is the adjugate over the determinant, `None` when the determinant is 0 or the inverse isn't finite ([[MYLA-796]]): an exactly singular matrix of small integers has a determinant of exactly 0, which elimination, whose pivots round, didn't see (a `Mat4` of rank 3 got elements of -4.5e15). Where the determinant under- or overflows, the matrix is first scaled by a power of two that brings its largest element near 1, so the identity times 1e-200 has its inverse; a `std.matrix32` matrix is inverted in float64. A matrix singular only by its elements' rounding may still get one of huge elements, as in every library that inverts by the determinant (glam) or by its pivots (LAPACK).
+`MatN.inverse` is the adjugate over the determinant, `None` when the determinant is 0 or the inverse isn't finite: an exactly singular matrix of small integers has a determinant of exactly 0, which elimination, whose pivots round, didn't see (a `Mat4` of rank 3 got elements of -4.5e15). Where the determinant under- or overflows, the matrix is first scaled by a power of two that brings its largest element near 1, so the identity times 1e-200 has its inverse; a `std.matrix32` matrix is inverted in float64. A matrix singular only by its elements' rounding may still get one of huge elements, as in every library that inverts by the determinant (glam) or by its pivots (LAPACK).
 
-A `Matrix`'s shape is counted in int64: `matrix`, `zero_matrix`, `identity` and `*` give a runtime error for a shape past what a list holds (`a 65536x65536 matrix takes 4294967296 elements, more than a list holds`), and JSON's an error at `$.data` (D184). Matrices print by rows, a spec applied to each element (`f"{m:.1}"`).
+A `Matrix`'s shape is counted in int64: `matrix`, `zero_matrix`, `identity` and `*` give a runtime error for a shape past what a list holds (`a 65536x65536 matrix takes 4294967296 elements, more than a list holds`), and JSON's an error at `$.data`. Matrices print by rows, a spec applied to each element (`f"{m:.1}"`).
 
-A matrix is the JSON array of its elements column by column, as glTF writes a node's `"matrix"` (D206): a `Mat4` is 16 numbers, the translation in the 13th to 15th. A `Matrix` is `{"rows": 2, "cols": 3, "data": […]}`, its data column by column too; data that doesn't fit the shape is an error at `$.data`.
+A matrix is the JSON array of its elements column by column, as glTF writes a node's `"matrix"`: a `Mat4` is 16 numbers, the translation in the 13th to 15th. A `Matrix` is `{"rows": 2, "cols": 3, "data": […]}`, its data column by column too; data that doesn't fit the shape is an error at `$.data`.
 
 ```myla
 import std.json as json
@@ -76,14 +80,13 @@ fun main() {
 // true
 ```
 
-## Speed
+## Pitfalls
 
-`benchmarks/linalg_std.my`, natively on x86-64 (2026-11-13, `3bcafb0`, the fastest run of each, on a shared 4-core machine):
+- **The order matters**: `a * b * v` applies `b` first, then `a`.
+- **`m * 2`** is an error: write `m * 2.0`.
+- **A matrix without an inverse**: `inverse` can't give one, look at `determinant()` when you aren't sure.
+- **Angles are in radians.**
 
-| Work | The library | By hand |
-| --- | --- | --- |
-| `Mat4 * Vec4` | 19.7 ns | 19.5 ns, the 16 products written on the fields |
-| `Mat4 * Mat4` | 76 ns | 142 ns, the triple loop over two `[float]` of 16 |
-| `Matrix * Matrix`, 4x4 | 160 ns | 142 ns, the same loop |
+## See also
 
-`MatN * VecN` sums each component's products; before `1abd660` it added the scaled columns, building a vector for each, and `Mat4 * Vec4` took 26 ns (`Mat4 * Mat4`, four of them, 101 ns).
+[[Language/Standard-library/Vector]], [[Language/Standard-library/Quaternion]].

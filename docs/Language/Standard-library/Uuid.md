@@ -1,6 +1,6 @@
 # std.uuid
 
-UUIDs of RFC 9562 ([[MYLA-337]]): version 4, random, and version 7, a Unix time in milliseconds and random bits, read and written in the canonical 8-4-4-4-12 form. `uuid.v4()` and `uuid.v7()` take their random bits from the system and v7's time from the wall clock; a `Generator` takes them from an `Rng` of [[Language/Standard-library/Random]] and v7's time from its caller, so that a seeded one makes the same UUIDs on every run. The module imports `std.random` and `std.time`.
+A UUID is an identifier that is unique without asking anybody, such as `017f22e2-79b0-7cc3-98c4-dc0c0c07398f`. Use `uuid.v7()` for records in a database, because later ones sort after earlier ones, and `uuid.v4()` when the identifier shouldn't tell when it was made.
 
 ```myla
 import std.random as random
@@ -39,7 +39,7 @@ fun main() {
 
 | Function | Result |
 | --- | --- |
-| `v4() -> Uuid` | A random UUID, version 4: 122 bits of the system's entropy (`__random_bytes`). A system that gives none is a failure, not an `Err`, as for `random.from_os()` |
+| `v4() -> Uuid` | A random UUID, version 4: 122 bits of the system's entropy. A system that gives none is a failure, not an `Err`, as for `random.from_os()` |
 | `v7() -> Uuid` | A UUID of the time now, version 7: the wall clock's Unix time in milliseconds (`time.now_utc()`) and 74 bits of the system's entropy. A clock before 1970 is a failure |
 | `generator(rng: random.Rng) -> Generator` | A source of UUIDs whose random bits come from `rng`: `generator(random.seeded(1))` makes the same UUIDs on every run |
 | `parse(s: str) -> Result<Uuid, UuidError>` | The UUID in the text `s`, in the canonical form, the hex digits in either case. Braces, a `urn:uuid:` and the form without hyphens are errors |
@@ -56,18 +56,16 @@ fun main() {
 | `u.unix_ms() -> Option<int64>` | The Unix time in milliseconds of a version 7 UUID; `None` for another version |
 | `u.cmp(other: Uuid) -> int` | -1, 0 or 1, the order of the bytes and so of the texts (`Ord`) |
 
-A `Uuid` is a struct of two `uint64`s, `hi` (the first eight bytes, most significant first) and `lo` (the last eight), with `#derive(Eq, Hash)`: a map key or a `Set` element. A `UuidError` is a bare enum (D168) with `message()` and `Format`: `Length(n)`, a text of `n` bytes, not 36; `Syntax(at)`, no hex digit or no hyphen at the byte `at`; `ByteLength(n)`, a list of `n` bytes, not 16.
+A `Uuid` is a struct of two `uint64`s, `hi` (the first eight bytes, most significant first) and `lo` (the last eight), with `#derive(Eq, Hash)`: a map key or a `Set` element. A `UuidError` is a bare enum with `message()` and `Format`: `Length(n)`, a text of `n` bytes, not 36; `Syntax(at)`, no hex digit or no hyphen at the byte `at`; `ByteLength(n)`, a list of `n` bytes, not 16.
 
-A `Generator` is a value, as its `Rng` is: keep it in a `var` or a struct field, as [[Language/Standard-library/Random#A generator is a value]] says. Its v7 takes the time from its caller, so a test can fix it; `time.now_utc()` gives the time now.
+A `Generator` is a value, as its `Rng` is: keep it in a `var` or a struct field, as [[Language/Standard-library/Random#passing-a-generator-on]] says. Its v7 takes the time from its caller, so a test can fix it; `time.now_utc()` gives the time now.
 
-## How it works
+## Pitfalls
 
-Both versions put the version in the four bits after the 48th (the third group's first hex digit) and the variant of RFC 9562, the bits `10`, at the top of the fourth group. A v4 UUID's other 122 bits are random. A v7 UUID has the Unix time in milliseconds in its first 48 bits, then the version, 12 random bits, the variant and 62 random bits (RFC 9562's layout without its optional counter). A UUID of a later millisecond sorts after one of an earlier, as bytes, as text and with `cmp`, which keeps database indexes in order; two of the same millisecond are in a random order.
+- **`g.v7(…)`** of a generator needs the time from you: `time.now_utc()` in milliseconds.
+- **`parse` accepts only the usual form** with hyphens: no braces, no `urn:uuid:`.
+- **`let g = uuid.generator(…)`**: drawing needs a `var`.
 
-`uuid.v4()` reads 16 bytes of the system's entropy for every UUID, as Python's `uuid4` does, rather than drawing from a generator, so that a UUID can't be worked out from others. A `Generator`'s UUIDs come from xoshiro256**, which is fine for identifiers but not for secrets.
+## See also
 
-The tests pin RFC 9562's examples (A.3 for version 4, `919108f7-52d1-4320-9bac-f847db4148a8`; A.6 for version 7, `017f22e2-79b0-7cc3-98c4-dc0c0c07398f`), the UUIDs of `generator(random.seeded(1))` checked with Python's `uuid` module, `parse`'s errors, and that UUIDs of the system and of the clock have their version, variant and time and read back from their text and bytes.
-
-## Speed
-
-Measured natively on x86-64, best of five runs: a million `g.v4().to_str()` take 220 ms (2026-11-08, `a1e0269`).
+[[Language/Standard-library/Random]], [[Language/Standard-library/Time]].

@@ -3610,7 +3610,7 @@ fun wsa_bad(r: int64) -> bool {
 }
 
 // The cause of the Winsock error `e` (winsock2.h's WSAE… codes), as
-// [[Language/Standard-library/Net#porting-sockets-to-another-system]] says;
+// [[Architecture/Reference-notes/Notes-on-std-network-and-tasks#porting-sockets-to-another-system]] says;
 // one without a cause OTHER plus its own code, as `cause` maps kernel32's
 // (MYLA-716).
 #test(10035)[32]

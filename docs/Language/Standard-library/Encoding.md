@@ -1,6 +1,6 @@
 # std.encoding
 
-Bytes as hex and Base64 text, and back ([[MYLA-329]]), after RFC 4648. The bytes are a `[uint8]`; [[Language/Standard-library/Bytes]] turns a string into one and back.
+Write bytes as text and read them back, in hexadecimal or Base64. You need it where only text can pass: in web addresses, JSON, mails, configuration files. The bytes are a `[uint8]`; `s.bytes()` makes them from a text, and `bytes.to_str(b)` from [[Language/Standard-library/Bytes]] goes back.
 
 ```myla
 import std.bytes as bytes
@@ -52,8 +52,14 @@ The error says what is wrong and where, as a byte position in the text.
 | `BadPadding(int)` | A padding that is missing (in `base64_decode`), short, superfluous or inside the text; the position is where it starts or should start |
 | `TrailingBits(int)` | The last character's unused bits aren't zero |
 
-`EncodingError` derives `Eq`. A bad byte is reported before a bad length: `hex_decode("6x6")` is `BadChar(1)`. `e.message()` says it in words with the position, `not a digit of the alphabet at byte 1`, and `f"{e}"` writes the same (D168, [[MYLA-425]]).
+`EncodingError` derives `Eq`. A bad byte is reported before a bad length: `hex_decode("6x6")` is `BadChar(1)`. `e.message()` says it in words with the position, `not a digit of the alphabet at byte 1`, and `f"{e}"` writes the same.
 
-## Speed
+## Pitfalls
 
-On x86-64, best of three runs on 100 MB of random bytes (2026-11-07, `5068dfb`): `base64_encode` takes 0.55 s (180 MB a second), `base64_decode` of its 133 MB of text 0.45 s (220 MB of bytes a second), `hex_encode` 0.61 s (160 MB a second) and `hex_decode` of its 200 MB of text 0.73 s (140 MB of bytes a second). The decoders look each digit up in a table, which is more than twice as fast as comparing ranges. The encoders spend most of their time in `StringBuilder.append_byte`, about 3 ns a byte.
+- **It doesn't encrypt.** Anyone can decode it.
+- **Line breaks and spaces** in the text are errors. Take them out first: `s.replace("\n", "")`.
+- **Two alphabets**: a text with `-` and `_` needs `base64_url_decode`.
+
+## See also
+
+[[Language/Standard-library/Bytes]], [[Language/Standard-library/Url]], [[Language/Standard-library/Digest]].

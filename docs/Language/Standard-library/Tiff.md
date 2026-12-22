@@ -1,6 +1,6 @@
 # std.tiff
 
-Baseline TIFF files, read and written ([[MYLA-965]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): every page of a file, strips and tiles, both planar configurations, the compressions none, PackBits, LZW and Deflate with their predictors, 1 to 16-bit samples and 32-bit floats, bilevel, gray, RGB and palette images with an alpha sample; every tag of a page as stored. The pixels come as a [[Language/Standard-library/Image]] `Image8`, `Image16` or `ImageF`. The compression is [[Language/Standard-library/Compress]]'s.
+Read and write TIFF, a format for scans, printing and science. A file can have several pages, 16-bit or float samples, and many tags with extra information. For ordinary pictures most programs use [[Language/Standard-library/Imageio]].
 
 ```myla
 import std.tiff as tiff
@@ -88,7 +88,7 @@ pub enum Compression { Uncompressed, PackBits, Lzw, Deflate }
 | | |
 | --- | --- |
 | Byte orders | `II` (little endian) and `MM` (big endian), for the structure and for samples of 16 bits and more |
-| Pages | The chain of IFDs, walked with a guard: an IFD met a second time ends it, and so does one that takes the IFDs' bytes past the file's size, which only IFDs that overlap do (`pages` and `info` stop there; a page past it is `Mismatch`). `info` and a page's decoder read only where each IFD before it points, not its tags, so a long hostile chain costs time in proportion to the file ([[MYLA-965]]'s review: 20,000 overlapping IFDs of 20,000 entries each, 320 KB, took `info` 9 s; now 2 ms) |
+| Pages | The chain of IFDs, walked with a guard: an IFD met a second time ends it, and so does one that takes the IFDs' bytes past the file's size, which only IFDs that overlap do (`pages` and `info` stop there; a page past it is `Mismatch`). `info` and a page's decoder read only where each IFD before it points, not its tags, so a long hostile chain costs time in proportion to the file |
 | Layout of the pixels | Strips (`RowsPerStrip` missing or past the height: one strip) and tiles (the tiles at the right and bottom edges cropped); planar configuration 1 (the samples of a pixel together) and 2 (a plane a sample) |
 | Compression | 1 (none), 32773 (PackBits), 5 (LZW, the old LSB-first LZW of TIFF 5.0 too), 8 and 32946 (Deflate, a zlib stream) |
 | Predictors | 2 (horizontal differencing) on 8, 16 and 32-bit samples, a sample's difference to the same sample of the pixel before it, in the file's byte order; 3 (floating point, Adobe's Technical Note 3) on 32-bit floats: the bytes of a row split into planes, the most significant first, then differenced |
@@ -108,21 +108,11 @@ The image is `Gray`, `GrayAlpha`, `Rgb` or `Rgba` (palette images are `Rgb`, or 
 
 Pillow 13 reads every file `encode` and `encode16` write to the same pixels, but for 16-bit gray and alpha, a mode it doesn't have (and 16-bit RGB and RGBA, which it reads at 8 bits, the high bytes); ImageMagick 6, through libtiff, reads all of them without a warning, to the same pixels where compared (gray, RGB and RGBA; checked by hand on 300×61 images of each layout, depth and compression: 32 files).
 
-## Speed
+## Pitfalls
 
-Natively on x86-64, the best of three runs on a 4096×4096 RGB picture (50 MB of samples: smooth gradients and a little noise), in memory, on a machine shared with other work (2026-11-25, `d784466`):
+- **A file may have several pages.** `decode` gives the first.
+- **JPEG-compressed TIFFs** and other rare kinds aren't supported and give an error that says so.
 
-| Compression | File | `encode` | `decode` | Pillow 13's save and load (libtiff, no predictor) |
-| --- | --- | --- | --- | --- |
-| Uncompressed | 50.4 MB | 114 ms, 440 MB/s | 111 ms, 452 MB/s | 61 and 42 ms |
-| LZW, predictor | 16.2 MB | 781 ms, 64 MB/s | 511 ms, 98 MB/s | 828 and 268 ms (45.1 MB) |
-| Deflate, predictor | 14.3 MB | 3678 ms, 14 MB/s | 578 ms, 87 MB/s | 1367 and 327 ms (27.0 MB) |
-| PackBits | 50.7 MB | 463 ms, 109 MB/s | 207 ms, 243 MB/s | 173 and 38 ms |
+## See also
 
-The compression is std.compress's (its own speed is on [[Language/Standard-library/Compress]]): Deflate's encoder at level 6 dominates its row. An uncompressed file whose strips lie one after the other is taken in one slice of the file; even so, copying a list natively costs about 2 ns a byte, a slice as much as a loop of `push`es ([[MYLA-951]]), which is most of the 111 ms. An 8-bit gray or RGB(A) page is the stored samples as they are; other pages go through a table a channel from each stored value to the sample (a page of fewer pixels than a sample has values converts each sample on its own, which keeps the interpreter fast on small 16-bit images).
-
-## Tests
-
-The module's 73 cases pass interpreted, natively, on aarch64 under qemu and on wasm32 under Node: hand-picked errors (empty and short headers, other signatures, BigTIFF in both byte orders, no IFD, an IFD outside the file or cut short, `max_pixels`, pages that aren't there, the JPEG, CCITT, CMYK and YCbCr codes, wrong sizes and offsets, more tiles than the file can hold), the helpers' vectors (both predictors in both byte orders, the bit unpacking, the type sizes and signed values, `TagValue`'s format, the encoder's exact bytes for a 2×1 image), and test functions over 17 small files made by the corpus's own TIFF writer (`tests/burn/_images_vendor.py`): strips in both byte orders, every compression, tiles with a cropped edge, planar configuration 2, 1-bit WhiteIsZero with `FillOrder` 2, 4-bit gray, a 4-bit palette, 16-bit samples with the predictor in both byte orders, floats with predictor 3 (Deflate big endian, LZW little endian), associated and unassociated alpha, `ExtraSamples` 0, three pages with tags of every field type, an IFD that points at itself, a chain of IFDs that overlap, and images of 0 by 2^31 − 1 and 2^31 − 1 by 0 written at once; each file is read alike by Pillow, but for the big-endian floats with predictor 3, which Pillow 13 misreads (it swaps the bytes libtiff's predictor already made native; libtiff itself, through ImageMagick, reads the samples written, and so does this module). Every layout and compression goes through `encode` and `encode16` and back, and a 300×30 image in several strips.
-
-`tests/burn/test_images.py` runs three drivers over the corpus's TIFF folder (`tests/burn/data/images/tiff/`, 41 files: Pillow's decode of each is the expected pixels): `tiff` (`decode` of page 0; it calls `pages`, `info` and `tags` on each input too), `tiff16_last_page` (`decode16` of the last page `pages` finds: the multi-page file's 16-bit third page) and `tiff_f32` (`decode_f32` of the float files), each natively, `--checked` and in the interpreter on its smallest files, and fuzzed: every truncation of the six smallest files up to 512 bytes and 10,000 seeded mutations of all of them, plain and `--checked`, each `Ok` or `Err` and never a runtime error (also 30,000 mutations with each of three other seeds).
+[[Language/Standard-library/Imageio]], [[Language/Standard-library/Image]].

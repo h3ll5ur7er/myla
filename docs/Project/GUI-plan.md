@@ -152,7 +152,7 @@ Done on 2026-11-18 at `dd57b05`, on a 4-CPU Xeon at 2.1 GHz, with the tools buil
 | Source-over blending the same area, native | 10 to 15 ms a frame |
 | The same two loops under `myla run` (at 192×108, scaled by 100) | 4.9 s and 24 s a frame: about 1,200 and 1,600 to 2,400 times slower |
 
-Checked again on 2026-11-27 at `28fc64a`: the program on [[Project/GUI-plan/Syntax-without-grammar-change]] checks and prints its output under `myla run` and natively, every error message in the table is unchanged, and so are the forms that are parse errors. std.draw has measured its own compositing since: about 100 million translucent pixels a second natively ([[Language/Standard-library/Draw#accuracy-and-speed]]), of the same order as the blending row.
+Checked again on 2026-11-27 at `28fc64a`: the program on [[Project/GUI-plan/Syntax-without-grammar-change]] checks and prints its output under `myla run` and natively, every error message in the table is unchanged, and so are the forms that are parse errors. std.draw has measured its own compositing since: about 100 million translucent pixels a second natively ([[Architecture/Reference-notes/Notes-on-std-images#accuracy-and-speed]]), of the same order as the blending row.
 
 ## Decisions the owner would have to take
 

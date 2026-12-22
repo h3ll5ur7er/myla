@@ -1,6 +1,6 @@
 # std.url
 
-Percent-encoding, query strings and URLs ([[MYLA-329]]), after RFC 3986.
+Take web addresses apart, put them together, and encode text so that it can stand in one.
 
 ```myla
 import std.url as url
@@ -52,7 +52,7 @@ The unreserved bytes are RFC 3986's: the ASCII letters and digits, `-`, `.`, `_`
 
 ## URLs
 
-`parse(s: str) -> Result<Url, UrlError>` splits a URI reference (RFC 3986's `URI-reference`) into its parts and checks each against the RFC's grammar. It changes nothing: a part stays percent-encoded and in the case it was written in. A relative reference such as `../g?y` parses too, with the scheme "". `Url.to_str()` puts the parts back together; it gives back the text that was parsed, but for an empty port (`http://h:/`), which `parse` reads as none. A port with a leading zero (`http://h:080/`) is `BadPort`: the RFC's grammar allows it, but the port is kept as a number, and `to_str` couldn't give the zero back ([[MYLA-422]]).
+`parse(s: str) -> Result<Url, UrlError>` splits a URI reference (RFC 3986's `URI-reference`) into its parts and checks each against the RFC's grammar. It changes nothing: a part stays percent-encoded and in the case it was written in. A relative reference such as `../g?y` parses too, with the scheme "". `Url.to_str()` puts the parts back together; it gives back the text that was parsed, but for an empty port (`http://h:/`), which `parse` reads as none. A port with a leading zero (`http://h:080/`) is `BadPort`: the RFC's grammar allows it, but the port is kept as a number, and `to_str` couldn't give the zero back.
 
 | Field | Holds |
 | --- | --- |
@@ -66,7 +66,7 @@ The unreserved bytes are RFC 3986's: the ASCII letters and digits, `-`, `.`, `_`
 
 A host in brackets is an IPv6 address (with a dotted IPv4 address as its last 32 bits allowed, `::ffff:192.0.2.128`) or RFC 3986's `IPvFuture` (`v7.fe80::a+en1`); zone identifiers aren't read. `to_str` puts a host with a `:` in brackets, so an `IPvFuture` host without a `:` loses them.
 
-The tests check `parse` against the examples of RFC 3986 (sections 1.1.2, 3 and 5.4) and read each back with `to_str`:
+Some examples:
 
 | Text | Scheme | Host | Port | Path | Query | Fragment |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -109,8 +109,6 @@ fun main() {
 // http://h/y
 ```
 
-The tests resolve every example of RFC 3986's section 5.4, normal and abnormal, against its base.
-
 ## Errors
 
 | Variant | Meaning |
@@ -121,4 +119,15 @@ The tests resolve every example of RFC 3986's section 5.4, normal and abnormal, 
 | `BadHost(int)` | A host in brackets that has no `]`, isn't an IP literal, or is followed by something other than a port |
 | `BadPort(int)` | A port that isn't decimal digits, or is past 65535 |
 
-The position is a byte index in the text: `parse("http://exa mple.com/")` is `Err(UrlError.BadChar(10))`. `e.message()` says it in words with the position, `a byte not allowed there at byte 10`, and `f"{e}"` writes the same (D168, [[MYLA-425]]). `UrlError` derives `Eq`, and `Url` derives `Eq` and `Hash` ([[MYLA-488]]), so a URL compares and is a map key: field by field, and parsing lower-cases nothing, so `HTTP://a/` and `http://a/` differ.
+The position is a byte index in the text: `parse("http://exa mple.com/")` is `Err(UrlError.BadChar(10))`. `e.message()` says it in words with the position, `a byte not allowed there at byte 10`, and `f"{e}"` writes the same. `UrlError` derives `Eq`, and `Url` derives `Eq` and `Hash`, so a URL compares and is a map key: field by field, and parsing lower-cases nothing, so `HTTP://a/` and `http://a/` differ.
+
+## Pitfalls
+
+- **Building a query by hand**, `"?q=" + text`, breaks on spaces and `&`. Use `query_encode`.
+- **`parse` doesn't decode.** `path` may contain `%20`: call `percent_decode`.
+- **`+` means a space only in a query**: `query_decode` knows, `percent_decode` doesn't.
+- **`example.com/page` without `https://`** is read as a path, not as a host.
+
+## See also
+
+[[Language/Standard-library/Http]], [[Language/Standard-library/Encoding]].

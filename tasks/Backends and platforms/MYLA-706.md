@@ -6,7 +6,7 @@ status: done
 priority: medium
 labels: [platforms, windows]
 ---
-A step of [[MYLA-165]], the Windows target, in the plan the owner accepted on 2026-11-14 ([[Project/Follow-up-plan#windows-2026-11-14]]). The reactor (D124) on I/O completion ports, through the platform interface; `std.net` over `ws2_32` (its seams are Windows-ready, [[Language/Standard-library/Net#porting-sockets-to-another-system]]).
+A step of [[MYLA-165]], the Windows target, in the plan the owner accepted on 2026-11-14 ([[Project/Follow-up-plan#windows-2026-11-14]]). The reactor (D124) on I/O completion ports, through the platform interface; `std.net` over `ws2_32` (its seams are Windows-ready, [[Architecture/Reference-notes/Notes-on-std-network-and-tasks#porting-sockets-to-another-system]]).
 
 - [x] Descriptor waits, timers and tasks on IOCP
 - [x] TCP, UDP and name lookup; test_net and test_http pass under Wine (name lookup is std.net's own, with Windows' hosts file and name servers, not `GetAddrInfoW`: see the second proposal)
@@ -42,7 +42,7 @@ A step of [[MYLA-165]], the Windows target, in the plan the owner accepted on 20
 
 **Tests.** [[tests/burn/test_windows.py]]'s `Sockets` (new): `SOCKETS`, 200 connections echoed through loopback (each a pair of tasks, every tenth message 300,000 bytes, past what a socket buffers) beside 50 children and an HTTP server and its client within the program, on 1, 4 and 16 workers; `CLOSED_WHILE_SENDING`; and MYLA-726's reproduction. `HelloWorld.test_a_socket_imports_winsock` (was `test_what_isnt_there_yet_says_so`, sockets `Unsupported`). [[scripts/windows-runner.py]]'s cases `net/echo` (test_net's ECHO), `net/http-one-program` (test_http's ONE_PROGRAM), `net/sockets-and-children`, `net/a-close-waits-for-its-send` and `process/input-while-output`, so CI's `windows` job runs them on Windows. `#test` cases for `wsa_cause`, `status_cause`, `ws_slot`, `poll_ready`. Excuses lifted (`tests/burn/_targets.py`): test_net's `Tcp`, `Udp`, `Dns`, `Errors` and `Primitives`, test_reactor_scaling's `RoundTrips`, `Accepts`, `Closed` and `Lots`, test_router's `Router`; test_net's `NetOnWasm` and test_http's `HttpOnWasm` run on wasm32 only, and test_http's socket classes run on Windows (its `NO_SOCKETS`). test_net's `test_the_configuration` checks the Windows hosts file's path on Windows (the interpreter is Linux's there).
 
-**Docs**: [[Architecture/Native-backend#windows-on-x86-64]] (the poller on the port, the DLLs), [[Language/Standard-library/Net#porting-sockets-to-another-system]], [[Language/Targets]] (sockets, pipes, input that suspends a task, the timers' wait), [[Language/Standard-library/Process#on-windows]], [[Development/Testing]], the `myla` skill's toolchain reference (both copies).
+**Docs**: [[Architecture/Native-backend#windows-on-x86-64]] (the poller on the port, the DLLs), [[Architecture/Reference-notes/Notes-on-std-network-and-tasks#porting-sockets-to-another-system]], [[Language/Targets]] (sockets, pipes, input that suspends a task, the timers' wait), [[Language/Standard-library/Process#on-windows]], [[Development/Testing]], the `myla` skill's toolchain reference (both copies).
 
 ## Proposals (accepted 2026-11-16: the first is D236, the second D237, the others stand as built (in D236))
 

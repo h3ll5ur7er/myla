@@ -1,6 +1,15 @@
 # std.yaml
 
-The safe subset of YAML 1.2 ([[MYLA-349]]): block and flow mappings and sequences, plain and quoted scalars, literal and folded block scalars, comments. What the subset leaves out (anchors, aliases, tags, directives, a second document) is an error that names it, never a silent misreading. Values are a `Yaml` enum shaped like `std.json`'s `Json`, and convert to and from it.
+Read and write YAML, the indented format many tools use for their configuration:
+
+```yaml
+name: web
+hosts:
+  - a.example
+  - b.example
+```
+
+The module reads the part of YAML that means the same to every program. Anchors (`&a`, `*a`), tags (`!x`), directives and several documents in one file are errors that say so. Values are a `Yaml` enum, like `Json` of [[Language/Standard-library/Json]], and convert to and from it, so a struct with `#derive(Json)` can be read from YAML too.
 
 ```myla
 import std.yaml as yaml
@@ -65,11 +74,11 @@ A plain scalar (unquoted, not a block scalar) is resolved by YAML 1.2's core sch
 | nothing, `~`, `null`, `Null`, `NULL` | `Null` |
 | `true`, `True`, `TRUE`, `false`, `False`, `FALSE` | `Bool` |
 | `[-+]?[0-9]+` | `Int`, or a `Float` outside int64, as in `std.json` |
-| `0o[0-7]+`, `0x[0-9a-fA-F]+` | `Int`; outside int64, where a float would hold a mask only roughly, `parse` refuses it as a value with `OutOfRange` (D184, [[MYLA-550]]; a key is its text, and `resolve` alone gives the nearest `Float`) |
+| `0o[0-7]+`, `0x[0-9a-fA-F]+` | `Int`; outside int64, where a float would hold a mask only roughly, `parse` refuses it as a value with `OutOfRange` (a key is its text, and `resolve` alone gives the nearest `Float`) |
 | `[-+]?(\.[0-9]+\|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?`, `[-+]?.inf`, `.nan` (also `.Inf`, `.INF`, `.NaN`, `.NAN`) | `Float` |
 | anything else | `Str` |
 
-YAML 1.1, which many parsers still follow (PyYAML among them), reads some of these differently. Here `yes`, `no`, `on`, `off`, `y` and `n` are strings, not booleans; `012` is twelve, not octal ten (YAML 1.2 writes `0o12`); `0b101`, `1_000` and `1:20` (sexagesimal) are strings; `<<` is a plain key, not a merge. `to_string` quotes every string 1.1 would take for something else, so its text means the same to both ([[MYLA-424]]): its booleans (`y`, `yes`, `on`, `off`, in their cases), its integers in base 2 (`0b101`), base 8 (`017`), with `_` (`1_000`) and in base 60 (`1:30`), its floats with `_` or in base 60 (`1:30.5`), its timestamps (`2001-12-14`, `2001-12-14 21:59:43.10 -5`), and the merge and value keys `<<` and `=`. It errs towards quoting: a few strings 1.1 reads as strings too (`09`, an exponent without a sign) are quoted.
+YAML 1.1, which many parsers still follow (PyYAML among them), reads some of these differently. Here `yes`, `no`, `on`, `off`, `y` and `n` are strings, not booleans; `012` is twelve, not octal ten (YAML 1.2 writes `0o12`); `0b101`, `1_000` and `1:20` (sexagesimal) are strings; `<<` is a plain key, not a merge. `to_string` quotes every string 1.1 would take for something else, so its text means the same to both: its booleans (`y`, `yes`, `on`, `off`, in their cases), its integers in base 2 (`0b101`), base 8 (`017`), with `_` (`1_000`) and in base 60 (`1:30`), its floats with `_` or in base 60 (`1:30.5`), its timestamps (`2001-12-14`, `2001-12-14 21:59:43.10 -5`), and the merge and value keys `<<` and `=`. It errs towards quoting: a few strings 1.1 reads as strings too (`09`, an exponent without a sign) are quoted.
 
 ## Writing
 
@@ -101,18 +110,13 @@ YAML 1.1, which many parsers still follow (PyYAML among them), reads some of the
 | `TooDeep` | Collections nested more than 100 deep |
 | `OutOfRange` | A value `0o…` or `0x…` outside int64's range, `mask: 0xFFFFFFFFFFFFFFFF` |
 
-## Tests
+## Pitfalls
 
-The module's cases run interpreted, natively, on aarch64 and on wasm32. `tests/burn/test_yaml.py` runs the 402 cases of the YAML test suite's data release `data-2022-01-17` (it clones the release once, or reads `$MYLA_YAML_TEST_SUITE`), taking what each case means from its parse events:
+- **`yes`, `no`, `on` and `off` are text**, not `true` and `false`.
+- **Tabs can't indent.** Use spaces.
+- **`version: 1.10`** is the number 1.1. Write `"1.10"` in quotes when it is text.
+- **Comments are lost** when you read a file and write it again.
 
-- 198 cases in the subset give the value the events describe, with the core schema, and written by `to_string` read back the same.
-- 98 cases that use a left-out feature are refused with the error that names one of their features, 11 with an explicit key (which the events don't show) with `ExplicitKey`, and 1 that repeats a key with `DuplicateKey`.
-- The 94 texts that aren't YAML are all refused.
-- 4,000 of the suite's texts with a character deleted, inserted or doubled, or cut short, are read or refused without a crash, and what is read is written back the same.
-- 6,000 strings made of the pieces of YAML 1.1's numbers, booleans, timestamps and keys are written by `to_string`, as an item and as a key, and PyYAML (a YAML 1.1 reader) reads every one back as the same string (skipped without PyYAML; 56 were misread when only the booleans were quoted).
+## See also
 
-A float read is converted with `to_json` as any other, and `std.json` writes NaN and the infinities as `null`.
-
-## Speed
-
-Natively, `parse` reads a 10 MB document of 18,217 records (block maps and lists, flow collections, quoted, plain and block scalars, comments) at 23 MB/s, best of five runs; `std.json` parses the same values as JSON at 30 MB/s, and PyYAML's pure-Python `SafeLoader` the YAML at 0.4 MB/s. `to_string` writes it at 11 MB/s, two thirds of that time in `std.num`'s `format_float`.
+[[Language/Standard-library/Json]], [[Language/Standard-library/Toml]].

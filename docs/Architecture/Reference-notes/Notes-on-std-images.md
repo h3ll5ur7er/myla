@@ -226,6 +226,16 @@ From [[Language/Standard-library/Png]].
 
 - PNG images read and written ([[MYLA-961]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): every colour type and bit depth, transparency, interlacing and the five filters on the way in, with every chunk's CRC checked; adaptive filtering, zlib at any level and the smallest lossless colour type on the way out. Its images are std.image's ([[Language/Standard-library/Image]]); the compression is std.compress's ([[Language/Standard-library/Compress]]).
 
+### Encoding
+
+```myla fragment
+pub enum Filter { NoFilter, Sub, Up, Average, Paeth, Adaptive }
+```
+
+`Adaptive` filters each row by the filter whose output has the smallest sum of absolute values, each byte read as a signed one: libpng's heuristic. The others filter every row the same way. The rows go through std.compress's `zlib_compress(level)`, in IDAT chunks of up to 64 KiB.
+
+The colour type is the smallest that loses nothing: gray if every pixel's red, green and blue are equal, no alpha if every alpha is full. So a `decode` of an `encode` gives the same samples, in that smaller layout when it applied; `img.convert(layout)` brings it back. `encode16` keeps 16 bits even when they would fit 8.
+
 ### Speed
 
 Natively, on the shared 4-core x86-64 machine of 2026-11-25, the 12-megapixel picture of `benchmarks/images_std.my` (a photo-like RGB image):
@@ -250,10 +260,19 @@ From [[Language/Standard-library/Jpeg]].
 
 - JPEG decoding ([[MYLA-962]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): baseline, extended sequential and progressive JPEG, Huffman coded, 8 bits a sample, gray, YCbCr, RGB and Adobe's CMYK and YCCK, every sampling factor libjpeg reads, restart intervals, and the metadata beside the pixels (JFIF's density, EXIF and its orientation, the ICC profile). It decodes to the same pixels as libjpeg with its defaults, bit for bit, so to what Pillow gives, on every target. And baseline encoding ([[MYLA-963]], [below](#encoding)): a JFIF file at a quality of 1 to 100 with the chroma at 4:4:4, 4:2:2 or 4:2:0, byte for byte the file libjpeg (Pillow) writes with the same settings. Images are std.image's ([[Language/Standard-library/Image]]).
 
-**Exactness**
+### Exactness
 
-- The decoder is libjpeg's, step by step, so a JPEG decodes to the same pixels everywhere and to what Pillow (libjpeg-turbo) gives (D313, decision 7):
-- The corpus of [[MYLA-971]] (`tests/burn/data/images/jpeg/`) holds every sampling factor, progressive files with spectral selection, successive approximation and restart markers, optimised tables, Adobe CMYK and EXIF orientations: each decodes to Pillow's pixels exactly, natively and `--checked`, under qemu-aarch64 and on wasm32 under Node; so do 12-megapixel baseline (4:2:0, 4:4:4) and progressive photos ([below](#speed)). Not covered by the corpus: YCCK, and a progressive file whose scans leave a coefficient not fully known, where libjpeg smooths the blocks (`do_block_smoothing`) and this decoder doesn't.
+The decoder is libjpeg's, step by step, so a JPEG decodes to the same pixels everywhere and to what Pillow (libjpeg-turbo) gives (D313, decision 7):
+
+- the **IDCT** is jidctint.c's "islow": integers with 13 bits of fraction, two passes with 2 more bits between them, and the output through its range limit (which wraps at 1024, so a wild value gives what libjpeg gives); here in `int64`, so no input overflows;
+- **upsampling** is jdsample.c's "fancy" one: the triangle filter across for 2x1 (`h2v1`), down for 1x2 (`h1v2`) and both for 2x2 (`h2v2`), each output sample 3/4 of the nearer input sample and 1/4 of the further, with libjpeg's rounding (alternately 1 and 2, or 8 and 7 in sixteenths) and the edges repeated; a component 2 samples wide or less is repeated instead, as libjpeg does, and so are the other ratios (4:1:1's 4x1);
+- **colour** is jdcolor.c's fixed point: YCbCr to RGB by its four tables at 16 bits of fraction, the result clamped. A JFIF file is YCbCr; without JFIF, Adobe's transform says (0 RGB, 1 YCbCr), and without either, components named `R`, `G`, `B` are RGB.
+
+The corpus of [[MYLA-971]] (`tests/burn/data/images/jpeg/`) holds every sampling factor, progressive files with spectral selection, successive approximation and restart markers, optimised tables, Adobe CMYK and EXIF orientations: each decodes to Pillow's pixels exactly, natively and `--checked`, under qemu-aarch64 and on wasm32 under Node; so do 12-megapixel baseline (4:2:0, 4:4:4) and progressive photos ([below](#speed)). Not covered by the corpus: YCCK, and a progressive file whose scans leave a coefficient not fully known, where libjpeg smooths the blocks (`do_block_smoothing`) and this decoder doesn't.
+
+### CMYK and YCCK
+
+Four components are CMYK (Adobe's transform 0, or no APP14) or YCCK (transform 2, or any other, as libjpeg assumes), stored inverted as Adobe writes them; YCCK becomes CMYK by libjpeg's conversion, and CMYK becomes RGB as Pillow's CMYK image converts: each of R, G and B is `round(C' * K' / 255)` of the stored (inverted) samples, which is `(255 - C) * (255 - K) / 255` of the uninverted ones.
 
 ### How it works
 
@@ -279,6 +298,69 @@ Where the time of the baseline 4:2:0 decode goes (phases timed with std.time): t
 
 `lib/std/jpeg.my`'s cases pass interpreted, natively, under qemu-aarch64 and on wasm32 under Node: `#test` cases on the tables, the colour conversion, the range limit, the IDCT, EXIF's orientation in both byte orders, and `apply_orientation` for all 8 values; test functions that decode small files by Pillow (gray, 4:2:0, 4:2:2 with partial MCUs, progressive, restart markers, Adobe CMYK, an image too narrow for the triangle filter) to Pillow's pixels, and broken ones as Pillow does (cut in a scan, a restart interval cut short or lost, sequential and progressive, a component without a scan), read the metadata, refuse the unsupported kinds by name, and decode cuts and changed bytes to an `Err` or an image. `tests/burn/test_images.py`'s `JpegDecoder` runs `tests/burn/drivers/jpeg.my` over the corpus (exact, natively and `--checked`, the smallest files interpreted) and its fuzz cases (every truncation of the smallest files up to 512 bytes and 10,000 seeded mutations, natively plain and `--checked`): `Ok` or `Err`, never a runtime error.
 
+### Encoding
+
+```myla fragment
+import std.jpeg as jpeg
+from std.jpeg import Subsampling
+import std.image as image
+from std.image import Layout
+import std.imgproc as imgproc
+
+fun main() {
+    // a 24x16 picture: red rising to the right, blue downwards
+    var img = image.new(24, 16, Layout.Rgb, 80u8)
+    for y in 0..16 {
+        for x in 0..24 {
+            img[(x, y, 0)] = (x * 10) as uint8
+            img[(x, y, 2)] = (y * 15) as uint8
+        }
+    }
+    for s in [Subsampling.S444, Subsampling.S420] {
+        let b = jpeg.encode(img, 90, s)
+        let back = jpeg.decode(b).unwrap_or(img)
+        let p = imgproc.psnr(img, back).unwrap_or(0.0)
+        let name = if s == Subsampling.S444 { "4:4:4" } else { "4:2:0" }
+        print(f"quality 90, {name}: {b.len()} bytes, PSNR {p:.1} dB")
+    }
+    // gray (and gray + alpha) is one component; quality 85, 4:2:0 by default
+    let g = jpeg.encode(img.convert(Layout.Gray))
+    match jpeg.info(g) {
+        Ok(i) => print(f"{g.len()} bytes: {i.width}x{i.height} {i.layout}")
+        Err(e) => print(f"error: {e}")
+    }
+    // what JPEG can't hold gives no bytes
+    print(jpeg.encode(image.new(70000, 1, Layout.Gray, 0u8)).len())
+}
+// output:
+// quality 90, 4:4:4: 731 bytes, PSNR 46.3 dB
+// quality 90, 4:2:0: 696 bytes, PSNR 40.4 dB
+// 364 bytes: 24x16 gray
+// 0
+```
+
+```myla fragment
+#derive(Eq)
+pub enum Subsampling {
+    S444    // Cb and Cr at every pixel
+    S422    // at every other column (the MCU 16x8)
+    S420    // at every other column of every other row (16x16)
+}
+```
+
+`encode` writes what libjpeg writes with its defaults and Pillow's settings (`Image.save(f, "JPEG", quality=q, subsampling=s)`, `optimize` off, not progressive): SOI; a JFIF APP0 of version 1.01 with no unit and a 1:1 density; a DQT for each quantisation table, Annex K's luminance table (and for colour the chrominance one) scaled by IJG's formula for `quality` (`scaled_quant`, each value 1 to 255); SOF0 with the components 1, 2 and 3 (Y sampled 1x1, 2x1 or 2x2, Cb and Cr 1x1); a DHT for each of Annex K's standard Huffman tables it uses; one interleaved scan (one component for gray), no restart markers; EOI. The file is Pillow's byte for byte ([tested](#tests-of-the-encoder)); only a `dpi` given to Pillow changes its JFIF density. Pillow's default quality is 75, `encode`'s 85; Pillow writes a gray image's sampling factors as its `subsampling` says, which changes no other byte, and `encode` always writes 1x1.
+
+Step by step, each as libjpeg-turbo does it:
+
+- **colour** (jccolor.c): RGB to YCbCr in fixed point with 16 bits of fraction, `Y = (19595 R + 38470 G + 7471 B + 32768) >> 16`, Cb and Cr rounded with a half less 1/65536 (`(32768 B - 11059 R - 21709 G + (128 << 16) + 32767) >> 16`), so 255 can't round up to 256. Gray is taken as it is; alpha is dropped (Pillow refuses to write it).
+- **edges** (jcprepct.c, jcsample.c): the image's last column is repeated out to whole blocks, and its last row to a whole row group (2 rows at 4:2:0); below that the last row of each component, *after* downsampling, is repeated to the bottom of the MCU row. A partial MCU's blocks wholly outside the image are dummies (jccoefct.c): AC zero and the DC of the block before.
+- **downsampling** (jcsample.c, smoothing off as Pillow leaves it): each Cb or Cr sample the mean of its 2 (4:2:2, `h2v1`) or 4 (4:2:0, `h2v2`) pixels, rounded with a bias that alternates along the row, 0 and 1 halves or 1 and 2 quarters, so the roundings even out.
+- **DCT** (jfdctint.c): the "islow" forward DCT, 13 bits of fraction, rows then columns with 2 bits more between them, the result 8 times the true DCT's; in `int` (it can't overflow for 8-bit samples).
+- **quantisation** (jcdctmgr.c): libjpeg-turbo divides by 8q with a reciprocal, `((|x| + c) * f) >> r` with its `compute_reciprocal`'s `f`, `c` and `r` (`reciprocal`), the sign put back after. For 8-bit samples that is exactly `(|x| + 4q) / 8q` (a half rounded away from zero; checked for every q from 1 to 255 and every |x| up to 8200), here by the same multiplication, which is faster than the division. A coefficient of a magnitude below 4q is 0 without it.
+- **Huffman coding** (jchuff.c): the DC's difference from the component's previous one, the AC coefficients as runs of zeros with ZRL and EOB, each 0xFF byte followed by 0x00, the last byte filled with 1 bits.
+
+The encoder works an MCU row at a time: the row's pixels converted into full-resolution strips (16 rows at 4:2:0, 8 otherwise), the chroma downsampled into strips of its own, then each MCU's blocks transformed, quantised and coded at once. The bit buffer is in local variables while a block is coded, and whole bytes go out when it holds 32 bits ([[Language/Standard-library/Bytes#In a hot loop]] says why not `jpeg_writer`).
+
 ### Speed of the encoder
 
 Natively (`myla build`, bounds checks on), the fastest of 5 runs on the shared 4-core x86-64 machine, 2026-11-25, beside Pillow 13 (libjpeg-turbo 3.2 with SIMD) on `benchmarks/images_pillow.py`'s 4000x3000 picture, quality 85 (`benchmarks/images_std.my`):
@@ -301,6 +383,17 @@ From [[Language/Standard-library/Gif]].
 **std.gif**
 
 - GIF images and animations ([[MYLA-964]], D313): GIF87a and GIF89a, global and local palettes, transparency, interlacing, each frame's delay and disposal (the graphic control extension) and the NETSCAPE2.0 loop count, read and written. The pixel data is LZW, from [[Language/Standard-library/Compress#LZW and PackBits]]; the images are [[Language/Standard-library/Image]]'s `Image8`, and the encoder reduces colours with its `quantize`. The plan is [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.gif (MYLA-964)]].
+
+### Encoding
+
+| Function | Result |
+| --- | --- |
+| `encode(img: Image8, dither: bool = true) -> [uint8]` | One frame, any layout |
+| `encode_all(a: Animation, dither: bool = true) -> [uint8]` | Every frame as `composite(a)` shows it, with its delay and `a.loops` |
+
+- **Colours:** a pixel with alpha below 128 is transparent, the others opaque. A frame of at most 256 colours keeps them exactly (255 when it needs the transparent entry); one with more goes through `image.quantize` (median cut), with Floyd–Steinberg dithering if `dither`. Each frame gets its palette: the first frame's is the global one, the others are local where they differ.
+- **Frames:** `encode_all` writes the first frame whole and each later one as the rectangle of what changed since the one before, with `Keep`; where pixels become transparent, the frame before is disposed of with `Background` over a rectangle that holds them. So a decoder's frames differ from `a.frames`, but `composite` of what it reads is `composite(a)` with alpha made all or nothing (exactly, for frames of at most 256 colours). Delays are rounded to hundredths of a second; `a.loops` below 0 writes no loop extension. Pillow reads the output to the same frames, delays and loop count (`tests/burn/test_gif.py`).
+- **Header:** `GIF87a` for one frame without transparency or a delay, else `GIF89a`. More than 65535 pixels wide or high, or an animation without frames, is a failure.
 
 ### Speed
 

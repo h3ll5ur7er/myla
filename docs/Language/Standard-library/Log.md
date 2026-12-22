@@ -1,6 +1,6 @@
 # std.log
 
-Messages to the standard error with a time and a level ([[MYLA-334]]). Each is one line:
+Write messages about what your program does, with a time and a level, to the error output. Whoever runs the program chooses how much they want to see. Each message is one line:
 
 ```text
 2026-11-07T17:00:00.123Z INFO message
@@ -34,7 +34,7 @@ fun main() {
 ```
 
 | Function | Writes |
-| --- | --- |
+
 | `error(message: str)` | An error: something failed |
 | `warn(message: str)` | A warning: something may be wrong |
 | `info(message: str)` | Information on what the program does |
@@ -48,30 +48,30 @@ fun main() {
 The environment variable `MYLA_LOG` says which: `error`, `warn`, `info`, `debug` (everything) or `off` (nothing). Unset, or set to a value it doesn't know, it is `warn`. Spaces around it and its case don't matter.
 
 | Function | Result |
-| --- | --- |
+
 | `threshold(setting: Option<str>) -> Option<Level>` | The most verbose level a setting lets through, `None` for `off` |
 | `current() -> Option<Level>` | `threshold(std.process.env("MYLA_LOG"))` |
 | `enabled(level: Level) -> bool` | Whether a message of the level gets through now: to skip building one that would be dropped |
 | `line(at: DateTime, level: Level, message: str) -> str` | The line that would be written, without the newline |
 
-Myla has no global variables (D28), so each call reads `MYLA_LOG` again. A `Logger` reads it once and keeps what it read:
+Myla has no global variables, so each call reads `MYLA_LOG` again. A `Logger` reads it once and keeps what it read:
 
 | Function | Result |
-| --- | --- |
+
 | `logger() -> Logger` | A logger with `MYLA_LOG`'s threshold as it is now |
 | `logger_at(max: Option<Level>) -> Logger` | A logger with a threshold of the program's own; `None` writes nothing |
 
 It has the methods `error`, `warn`, `info`, `debug`, `log` and `enabled`, as the functions.
 
-Measured natively on x86-64, best of three runs, with 168 environment variables (2026-11-07, `cf0595d`):
+The functions are fine for most programs; in a loop that logs a lot, use a `Logger`.
 
-| Call | Time |
-| --- | --- |
-| `log.debug(m)`, dropped | 0.23 µs: reading `MYLA_LOG` |
-| `logger.debug(m)`, dropped | 6 ns |
-| `log.warn(m)`, written to `/dev/null` | 1.45 µs |
-| `logger.warn(m)`, written to `/dev/null` | 1.22 µs: the wall clock (0.18 µs), the text and the write |
+The lines of tasks that run at once don't mix. The functions don't fail: a closed standard error ends the program quietly, as `eprint` does.
 
-So per call is fine for most programs; a loop that logs a lot takes a `Logger`.
+## Pitfalls
 
-A line is one write to the descriptor, so the lines of tasks that run at once don't mix. The functions don't fail: a closed standard error ends the program quietly, as `eprint` does (D146).
+- **`log.info` prints nothing**: the default shows warnings and errors only. Run with `MYLA_LOG=info myla run app.my`.
+- **Building an expensive message** that is then dropped costs time. Ask `log.enabled(Level.Debug)` first.
+
+## See also
+
+[[Language/Standard-library/Io]], [[Language/Standard-library/Time]].

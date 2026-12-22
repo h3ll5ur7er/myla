@@ -1,6 +1,8 @@
 # std.digest
 
-Message digests ([[MYLA-328]]): MD5 (RFC 1321), SHA-1, SHA-224, SHA-256, SHA-384 and SHA-512 (FIPS 180-4), and HMAC (RFC 2104) over any of them. A digest takes bytes and gives bytes; the `_hex` functions take a string's bytes and give lower-case hex. MD5 and SHA-1 are broken as signatures: use them for checksums, Git's object ids and puzzles, SHA-256 or SHA-512 for anything an attacker chooses.
+A digest is a short fingerprint of data: the same data always gives the same one, and other data practically never does. Use SHA-256 to check that a download is complete, to compare files, or to name content. HMAC is a digest with a secret key, which proves who made a message.
+
+The functions that end in `_hex` take a text and give hexadecimal text; the others take and give bytes.
 
 ```myla
 import std.digest as digest
@@ -41,7 +43,7 @@ Each digest is a type, started by a function (Myla has no static methods): `new_
 
 The trait `Digest` has `update`, `finish` and `block_size`, and all four types implement it: a generic function over digests takes a `D: Digest`.
 
-`compress` and `close`, methods of each hasher, are its own steps (a block taken in; the padding `finish` gives a copy), public only because a method can't be private yet ([[MYLA-433]]); a program has no need of them.
+(`compress` and `close` are the hashers' own steps.)
 
 ## One-shot functions
 
@@ -62,16 +64,13 @@ The trait `Digest` has `update`, `finish` and `block_size`, and all four types i
 | `hmac_md5(key, msg)`, `hmac_sha1`, `hmac_sha256`, `hmac_sha512` | `hmac` with that digest |
 | `hmac_md5_hex(key: str, msg: str) -> str`, `hmac_sha1_hex`, `hmac_sha256_hex`, `hmac_sha512_hex` | The same of two strings' bytes, in hex |
 
-## Speed
+## Pitfalls
 
-Advent of Code's own MD5 dominated three of its six slowest days ([[Project/AoC-2015-2021]]), so the module is tuned for the native code generator as it is: a hasher keeps one block of 16 words and allocates nothing per block, MD5's, SHA-1's and SHA-256's rounds are unrolled onto locals, and no operator in them has two compound operands, which the code generator would keep one of on the stack. Measured natively on x86-64 (a shared 2.1 GHz Xeon, best of five), 100 MB through `update` and the 2016 Day 5 workload of 2 million `md5_hex(f"abc{i}")`:
+- **MD5 and SHA-1 are not secure.** Use them only where an old format asks for them.
+- **Passwords**: a plain digest is not enough to store them safely.
+- **Big files**: feed a hasher piece by piece with `update` instead of reading the file whole.
+- **Comparing**: `sha256_hex` gives small letters; convert before you compare with a digest written in capitals.
 
-| | std.digest | coreutils | AoC's `md5.my` |
-| --- | --- | --- | --- |
-| MD5 | 287 MB/s | 690 MB/s | 178 MB/s |
-| SHA-1 | 305 MB/s | 1470 MB/s (SHA-NI) | |
-| SHA-256 | 171 MB/s | 1340 MB/s (SHA-NI) | |
-| SHA-512 | 214 MB/s | 670 MB/s | |
-| 2 million short MD5s, in hex | 730 ms | | 1200 ms |
+## See also
 
-Python's `hashlib` takes 1100 ms for the 2 million short MD5s; the f-strings alone take 50 ms. Of the instructions left, about a third are the compression and a third the hex digits.
+[[Language/Standard-library/Checksum]], [[Language/Standard-library/Encoding]].

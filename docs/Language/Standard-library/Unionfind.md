@@ -1,6 +1,6 @@
 # std.unionfind
 
-`UnionFind`, disjoint sets of the integers 0 to n - 1 ([[MYLA-342]]). It joins two sets and tells whether two integers are in the same one, in nearly constant time each. The module imports nothing.
+Keeps track of which things belong together while you connect them one pair at a time: computers in a network, cells of a maze, cities joined by roads. The things are numbered from 0. Joining two and asking whether two are connected are both very fast.
 
 ```myla
 import std.unionfind as unionfind
@@ -52,16 +52,14 @@ fun main() {
 | `u.len() -> int` | The number of integers |
 | `u.sets() -> int` | The number of sets |
 
-Every method but `len` and `sets` needs a `var` place (see below). An integer outside 0 to `len() - 1` is a failure that names the method and the integer, `unionfind.find: element 3 is out of range for 3 elements`, and `new` of a negative number is one too (D184, [[MYLA-550]]; they were a list's index error).
+Every method but `len` and `sets` needs a `var`. An integer outside 0 to `len() - 1` is a failure that names the method and the integer, `unionfind.find: element 3 is out of range for 3 elements`, and `new` of a negative number is one too .
 
-## How it works
+## Pitfalls
 
-The sets are a forest: each integer points at a parent, a root at itself, and the root stands for its tree's set. `find` follows the parents to the root, then points every integer it passed straight at the root (path compression). `union` hangs the root of the lower tree under the root of the other (union by rank, a rank being an upper bound of a tree's height). With both, any run of m operations on n integers takes O(m α(n)) time, α the inverse of Ackermann's function, below 5 for any n that fits in memory.
+- **`let u = …`**: even `same` needs a `var`, because it tidies up while it looks.
+- **Things can't be separated again.**
+- **Names instead of numbers**: keep a map from each name to its number.
 
-`find` changes the forest, so it takes `var self`, and so do `union`, `same`, `size_of` and `groups`, which call it. A union-find is a value: a copy has its own forest, and its compressed paths are part of it.
+## See also
 
-The integers are what the sets hold. Other values are numbered first, with a `[T: int]` map from each to its number; [[Language/Standard-library/Graph]]'s `components` does that for the nodes of a graph.
-
-## Speed
-
-Measured natively on x86-64, best of five runs: `new(1000000)`, a million `union`s of random pairs, then a `find` of each integer: 82 ms (2026-11-08, `38c1555`).
+[[Language/Standard-library/Graph]], [[Language/Standard-library/Grid]].

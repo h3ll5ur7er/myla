@@ -1,6 +1,6 @@
 # std.bmp
 
-Windows bitmaps ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): the format of Windows' clipboard and of the images inside icons. It reads what is in use, from 1-bit palettes to 32 bits with an alpha mask, uncompressed or run-length encoded, and writes 24 bits, or 32 when the image has alpha. Images are [[Language/Standard-library/Image]]'s.
+Read and write Windows bitmaps (`.bmp`), a simple format without compression that old programs and the Windows clipboard use. Most programs use [[Language/Standard-library/Imageio]], which picks the format by the file's name.
 
 ```myla
 import std.image as image
@@ -66,10 +66,10 @@ In RLE8 and RLE4 a pair of bytes is a run of an index (in RLE4 two indices alter
 
 A file shorter than its rows is `Truncated`, pixel data said to be past the end of the file `Corrupt`, another depth or compression (JPEG and PNG inside a BMP among them) `Unsupported`, a signature other than `BM` `BadSignature`. A header that asks for more than `max_pixels` pixels is `TooLarge` before anything is allocated.
 
-## Speed
+## Pitfalls
 
-Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB image (50 MB, 24 bits): `encode` 120 to 124 ms, `decode` 113 to 114 ms, about 420 MB a second; most of the time is making the 50 MB list.
+- **Files are large**: three or four bytes for each pixel. Use PNG for storing.
 
-## Tests
+## See also
 
-The module's 22 cases pass interpreted, natively and on wasm32 under Node: `#test` cases on `info`, `decode`, `encode` and the helpers, and test functions with files built by hand for each depth, palette, both RLEs (runs, stretches, jumps, ends, overruns), 5-6-5 and 5-5-5, alpha masks, a core header, images of no pixels with a side of 2^31 - 1 (read and written at once, not row by row) and the errors, and every layout round-tripping through `encode`. The corpus (`tests/burn/data/images/bmp/`, written by Pillow and by `_images_vendor.py`) decodes to Pillow's pixels (`tests.burn.test_images`' `BmpDecoder`), natively, `--checked` and interpreted, and its truncations and 10,000 seeded mutations are `Ok` or `Err`, never a runtime error; Pillow reads every file `encode` writes from the corpus to the same pixels (`tests.burn.test_simple_images`).
+[[Language/Standard-library/Imageio]], [[Language/Standard-library/Image]].

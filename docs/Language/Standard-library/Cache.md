@@ -1,6 +1,11 @@
 # std.cache
 
-An LRU cache, `Lru<K, V>`, and memoising, `Memo<K, V>` ([[MYLA-404]]). A key is what a map key can be: a type that is `Eq` and `Hash` (D163), so `K: Eq + Hash`. The module imports `std.map`.
+Two ways to remember results instead of computing them again:
+
+- `Lru<K, V>` keeps a limited number of entries and forgets the one unused for the longest time.
+- `Memo<K, V>` wraps a function and calls it once for each argument.
+
+A key is anything that can be a map key.
 
 ```myla
 import std.cache as cache
@@ -71,7 +76,7 @@ fun main() {
 | `c.clear()` | Takes every entry out; the capacity stays. Needs a `var` place |
 | `c.len() -> int`, `c.is_empty() -> bool`, `c.capacity() -> int` | The number of entries; whether there are none; the most it holds |
 | `c.keys() -> [K]`, `c.items() -> [(K, V)]` | The keys, the entries, the most recently used first |
-| `c.iter() -> LruIter<K, V>` | An iterator over the entries in that order, without the list `items()` makes (D171, [[MYLA-553]]): `for (k, v) in c.iter()`, or a pipeline of [[Language/Standard-library/Iter|std.iter]]. Visiting isn't using: the order stays. It holds the cache as it was, and a copy keeps its own position |
+| `c.iter() -> LruIter<K, V>` | An iterator over the entries in that order, without the list `items()` makes: `for (k, v) in c.iter()`, or a pipeline of [[Language/Standard-library/Iter | std.iter]]. Visiting isn't using: the order stays. It holds the cache as it was, and a copy keeps its own position |
 
 `unlink` and `link_front`, methods of `Lru`, are the cache's own steps on its recency list; a program has no need of them.
 
@@ -89,7 +94,7 @@ fun main() {
 | `m.set(k: K, v: V)` | Keeps `v` as the value of `k`. Needs a `var` place |
 | `m.len() -> int`, `m.clear()` | The number of values kept; forgets them all |
 
-The step can be written where it is given, as a block after the call (D320) holding a lambda whose parameters' types then come from `recursive`'s, once its type arguments are named (from a block alone they aren't inferred):
+The step can be written where it is given, as a block after the call holding a lambda whose parameters' types then come from `recursive`'s, once its type arguments are named (from a block alone they aren't inferred):
 
 ```myla
 import std.cache as cache
@@ -142,17 +147,14 @@ fun main() {
 // 37889062373143906
 ```
 
-It is twice as fast (natively, Fibonacci 10 000 deep: 0.99 ms against 1.91 ms for `recursive`) but is limited by the call stack.
+It is twice as fast but is limited by the call stack.
 
-## How it works
+## Pitfalls
 
-An `Lru` is a doubly linked list of indices, as Myla has no references: an entry lives in a slot of four lists (its key, its value, and the slots before and after it in the recency order, -1 at the ends), a map takes a key to its slot, and `head` and `tail` are the most and the least recently used slot. `get` moves the slot to the head; `put` of a new key into a full cache takes the tail's slot, `remove` puts its slot on a free list for the next `put`. Each is one or two map operations and a few index writes: constant time on average ([[MYLA-310]]'s removal). The slots never outnumber the capacity, and a slot keeps its old key and value until it is written again: a generic `V` has nothing else to fill it with.
+- **`let c = cache.new(…)`**: even reading needs a `var`, because it counts as a use.
+- **A closure can't use the memo it is in.** For a recursive function, use `cache.recursive` with a step, or a struct with a map.
+- **A `Memo` never forgets.** For many different arguments, use an `Lru`.
 
-Measured natively on x86-64 with [[Language/Standard-library/Bench]] (median of 5, 1 million operations on random keys, 2026-11-09, `4cdb0af`):
+## See also
 
-| Work | `[int: int]` | `Lru<int, int>` |
-| --- | --- | --- |
-| `put`, 64k keys, capacity 64k | 23.0 ms | 45.2 ms |
-| `put`, 128k keys, capacity 64k (evicting) | – | 124 ms |
-| half `get`, half `put`, and a `get` of another key each, 128k keys | 68.1 ms | 92.4 ms (capacity 64k), 91.5 ms (256k) |
-| `Memo` by `recursive`, Fibonacci 1 million deep | – | 486 ms |
+[[Language/Standard-library/Map]], [[Language/Functions-and-closures#captures]].

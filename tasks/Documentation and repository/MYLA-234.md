@@ -17,7 +17,7 @@ Checked at `e70eda2` first: no tutorial in the wiki and no "Why Myla" page; the 
 
 The chapter plan, following the examples' reading order of [[Getting started]] (each chapter names the examples to read beside it):
 
-1. [[Tutorial/First-steps]]: a program, `let`/`var`, types and `as`, functions and default parameters
+1. [[Tutorial/Running-a-program]]: a program, `let`/`var`, types and `as`, functions and default parameters
 2. `Tutorial/Control-flow`: `if` as a statement and a value, `for` over ranges and lists, `while`, `match` on values
 3. [[Tutorial/Structs-and-methods]]: structs, `impl`, `var self`, value semantics, `#derive(Eq)`
 4. [[Tutorial/Enums-and-match]]: enums with data, exhaustive `match`, `Option`, `Result` and `?`

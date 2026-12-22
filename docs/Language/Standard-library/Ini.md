@@ -1,6 +1,6 @@
 # std.ini
 
-INI files, read and written ([[MYLA-332]]). The module imports nothing.
+Read and write INI files, the simple configuration format with `[sections]` and `key = value` lines.
 
 ```myla
 import std.ini as ini
@@ -56,7 +56,7 @@ INI has no standard. This module reads the common dialect, close to Python's `co
 - a section header, `[name]`: the name is what is between the brackets, trimmed, and must not be empty;
 - a key and its value, split at the first `=` or `:`, both trimmed: `port = 8080` and `port: 8080` are the same, and `url = a=b` gives the key `url` the value `a=b`.
 
-Lines end at LF or CRLF. Keys before the first header belong to the section "". Names are case-sensitive. A value is taken as written: no quotes are removed, there are no escapes, and a `;` or `#` after a value is part of it (`color = #fff`). A section given twice is one section; a key given twice keeps its first place and its last value. Sections and keys keep the order they came in, since maps keep insertion order (D105).
+Lines end at LF or CRLF. Keys before the first header belong to the section "". Names are case-sensitive. A value is taken as written: no quotes are removed, there are no escapes, and a `;` or `#` after a value is part of it (`color = #fff`). A section given twice is one section; a key given twice keeps its first place and its last value. Sections and keys keep the order they came in, since maps keep insertion order.
 
 ## Reading and changing
 
@@ -70,7 +70,7 @@ Lines end at LF or CRLF. Keys before the first header belong to the section "". 
 | `doc.keys(section: str) -> [str]` | The keys of a section in order; none if there is no such section |
 | `doc.set(section: str, key: str, value: str)` | A `var self` method: sets the value, adding the section and the key at the end if they are new |
 
-`IniError { kind: IniErrorKind, line: int }` names what is wrong and the line, counted from 1 (D168). `e.message()` is what is wrong, `a line without '=' or ':'`, and its `Format` impl writes the line before it, `3: a line without '=' or ':'`. Any text gives a document or an error: a header of any bytes, `[é` too, is `BadSection`, not a runtime error ([[MYLA-420]], the review's H9).
+`IniError { kind: IniErrorKind, line: int }` names what is wrong and the line, counted from 1. `e.message()` is what is wrong, `a line without '=' or ':'`, and its `Format` impl writes the line before it, `3: a line without '=' or ':'`. Any text gives a document or an error: a header of any bytes, `[é` too, is `BadSection`, not a runtime error.
 
 | `IniErrorKind` | Meaning |
 | --- | --- |
@@ -81,3 +81,14 @@ Lines end at LF or CRLF. Keys before the first header belong to the section "". 
 ## Writing
 
 `write(doc: Ini) -> str` writes the keys of "" first, then each section after a blank line, its header and its keys, every key as `key = value` on a line of its own. `parse` reads back what it writes, but for what the dialect can't hold: a name or a value with a line end or with spaces at an end, a key that holds `=` or `:` or starts with `[`, `;` or `#`, or a section name "". `set` doesn't check them.
+
+## Pitfalls
+
+- **All values are text.** Turn numbers with [[Language/Standard-library/Num]].
+- **A comment after a value is part of the value**: `color = red ; nice` gives `red ; nice`.
+- **Comments are lost** when you read a file and write it again.
+- **Keys before the first section** are in the section `""`.
+
+## See also
+
+[[Language/Standard-library/Toml]], which also knows numbers and lists.

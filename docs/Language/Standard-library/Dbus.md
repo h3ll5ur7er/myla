@@ -1,6 +1,8 @@
 # std.dbus
 
-D-Bus in plain Myla ([[MYLA-1584]], D453): a client and a peer that serves objects, over `std.net`'s Unix sockets, without libdbus or libc. It is what the AT-SPI2 bridge of [[Project/Proposals/Accessibility]] speaks, and serves desktop notifications and the XDG portals as well. The wire format works on every target; a connection needs Unix sockets, so on Windows and wasm32 `connect`, `session` and `system` are `Unsupported`.
+D-Bus is how programs on a Linux desktop talk to each other and to the system: show a notification, ask for the network's state, control a music player. With this module your program can call other programs, listen to their signals, and offer functions itself.
+
+It needs Linux. On Windows and WebAssembly, connecting gives `Unsupported`.
 
 [TOC]
 
@@ -128,7 +130,7 @@ async fun main() {
 
 ## Serving objects
 
-An object is exported at a path with the interfaces it has and one async handler. The connection answers `org.freedesktop.DBus.Peer` (`Ping`, `GetMachineId`), `Introspectable` (from the interfaces' descriptions, with the child nodes that lead to other exported objects) and `Properties` (`Get`, `GetAll`, `Set` through the handler) itself, checks a call against the interface's description before the handler sees it, and answers what nobody serves with the standard errors: `UnknownObject`, `UnknownInterface`, `UnknownMethod`, `InvalidArgs` (a call's signature isn't the method's), `UnknownProperty`, `PropertyReadOnly`. A reply whose values aren't the method's result signature is `Failed`, as is one the protocol can't carry. Each call runs in a task of its own, so a handler may call out over the same connection; a handler that panics ends the program, as any task's failure does (D97).
+An object is exported at a path with the interfaces it has and one async handler. The connection answers `org.freedesktop.DBus.Peer` (`Ping`, `GetMachineId`), `Introspectable` (from the interfaces' descriptions, with the child nodes that lead to other exported objects) and `Properties` (`Get`, `GetAll`, `Set` through the handler) itself, checks a call against the interface's description before the handler sees it, and answers what nobody serves with the standard errors: `UnknownObject`, `UnknownInterface`, `UnknownMethod`, `InvalidArgs` (a call's signature isn't the method's), `UnknownProperty`, `PropertyReadOnly`. A reply whose values aren't the method's result signature is `Failed`, as is one the protocol can't carry. Each call runs in a task of its own, so a handler may call out over the same connection; a handler that panics ends the program, as any task's failure does.
 
 | Item | Meaning |
 | --- | --- |
@@ -166,11 +168,12 @@ async fun main() {
 
 `gdbus call --session -d org.example.Counter -o /org/example/counter -m org.example.Counter.Add 41` then answers `(42,)`.
 
-## How it works
+## Pitfalls
 
-- **The connection** is a `Bus` value whose copies share an actor (the serials, the calls waiting by serial, the exported objects, the subscriptions), a channel of encoded messages that one writer task sends in order, and the socket. `run` is a task group: its body reads, decodes and dispatches; method calls are spawned into the group; the writer runs beside it. When reading ends (the peer hung up, a malformed message, `close`), every call waiting gets the reason at once and every subscription ends, then the group waits for the calls being answered, the writer sends what is queued and the socket is shut.
-- **A call** takes a serial, registers a channel of one under it, queues its bytes and waits on the channel with `recv_timeout`; the reader hands the reply over by `try_send`, so it never waits for the caller. A timeout forgets the serial (a late reply is dropped).
-- **Authentication** writes `\0AUTH EXTERNAL <the uid's digits in hex>`, reads `OK <guid>` (lines of at most 16 KiB), then sends `BEGIN` and `Hello` in one write and reads until `Hello`'s reply; what came after it is the reader's first bytes. No Unix descriptors are negotiated.
-- **Tested** by `tests/burn/test_dbus.py` against a private `dbus-daemon` on a temporary socket (never the user's bus), interpreted and natively, on aarch64 under qemu (`scripts/test-target.py`): a client of the bus and of its own object, two programs calling each other, `dbus-send` and `gdbus` calling a Myla service, a large message, and a Python program in a bus's place that refuses, stalls, floods or sends what is no message. CI's Linux jobs install `dbus-daemon`, `dbus-bin` and `libglib2.0-bin` for it.
+- **No desktop, no session bus**: on a server or in a container `session()` fails.
+- **Values have exact types.** A method that wants a `uint32` refuses an `int32`; look at the signature in the other program's documentation.
+- **Close the connection** when you are done.
 
-Not yet: passing Unix descriptors (`h` values are indices only), the `DBUS_COOKIE_SHA1` and `ANONYMOUS` mechanisms, TCP addresses, connections without a bus (peer to peer: `connect` always says `Hello`, and there is no listener), method calls answered in order (they run concurrently).
+## See also
+
+[[Language/Standard-library/Net]], [[Language/Standard-library/Task]].

@@ -19,7 +19,7 @@ Wave 1 of [[Project/Standard-library-roadmap]]. One task for every primitive tha
 
 ## Done (2026-11-07)
 
-Six new primitives, each a function of `std.rt` (`__open` is `std.rt.open`) over `std.platform`, and in the interpreter the host's own; reading, writing and closing a descriptor are the existing `__read`, `__write` and `__close`, waiting and signalling the existing `__reap` and `__kill`. The tables are on [[Language/Standard-library/Fs#descriptor-and-entropy-primitives]] and [[Language/Standard-library/Process#process-primitives]].
+Six new primitives, each a function of `std.rt` (`__open` is `std.rt.open`) over `std.platform`, and in the interpreter the host's own; reading, writing and closing a descriptor are the existing `__read`, `__write` and `__close`, waiting and signalling the existing `__reap` and `__kill`. The tables are on [[Architecture/Reference-notes/Notes-on-std-system#descriptor-and-entropy-primitives]] and [[Architecture/Reference-notes/Notes-on-std-system#process-primitives]].
 
 | Primitive | x86-64 | aarch64 | wasm32 |
 | --- | --- | --- | --- |

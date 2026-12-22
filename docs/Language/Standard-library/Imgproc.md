@@ -1,6 +1,8 @@
 # std.imgproc
 
-Image processing over std.image's `Image<S>` ([[Project/Standard-library-roadmap/Images-vision-and-fonts#std.imgproc (MYLA-967, MYLA-970)]]). Tier A ([[MYLA-967]]): colour and point operations, resizing and warps, filters and derivatives, morphology, Canny's edges, corners, template matching, connected components, the distance transform and quality measures. Tier B ([[MYLA-970]]): contours and shapes, Hough transforms, FAST and ORB features and their matching, robust homographies and affine maps (RANSAC), optical flow, and the bilateral filter, fast rectangle morphology, the watershed and CLAHE. The module imports std.image, std.vector32, std.matrix32, std.unionfind, std.random, std.float, std.list, std.option and std.math.
+Change and examine pictures: resize, turn, blur, sharpen, find edges, corners, lines and shapes, compare two pictures, find a small one in a big one. Pictures are those of [[Language/Standard-library/Image]].
+
+Start with `resize`, which most programs need. The later sections are for recognizing things in pictures (computer vision).
 
 ```myla
 import std.image as image
@@ -61,7 +63,7 @@ fun main() {
 - **Images without pixels.** A 0 by n or n by 0 image goes through every function, and n may be 2^31 − 1 (`image.check_size` lets such a size through): nothing loops over its rows or columns. A result whose side wouldn't fit an `int` (`pad` or `pyr_up` of one) is a failure naming the side.
 - **Coordinates.** Pixel (x, y) is the point (x, y) for the warps (OpenCV's convention: `warp_affine` with a translation by (1, 0) moves every pixel one to the right). `resize` follows Pillow, whose pixels are squares with their centres at (x + 0.5, y + 0.5).
 - **Borders.** `Border { Constant(float32), Replicate, Reflect, Reflect101, Wrap }` is OpenCV's set: with a row `abcdefgh`, `Constant(v)` is `vvv|abcdefgh|vvv` (`v` in sample units), `Replicate` `aaa|abcdefgh|hhh`, `Reflect` `cba|abcdefgh|hgf`, `Reflect101` `dcb|abcdefgh|gfe` (the default) and `Wrap` `fgh|abcdefgh|abc`. Morphology ignores the pixels past the edge.
-- **Failures.** A size or layout that doesn't fit (`abs_diff` of two sizes, a template larger than the image, `ssim` of an image under 11 by 11) is `Err(ImageError.Mismatch(…))`. A bad argument that is a programming error (a kernel of the wrong length, a negative radius to `pad`, a singular matrix to a warp, an even block to `adaptive_threshold`) is a failure, as an index out of range is. So is a result of more than 2147483647 samples, which no list holds: `resize`, `thumbnail`, `warp_affine`, `warp_perspective`, `rotate`, `pad`, `pyr_up` and `median`'s padded plane count their sizes in `int64` and name them (`resize: 65536 by 65536 pixels of 1 channels are more than 2147483647 samples`), as `image.new` does ([[MYLA-1102]]), where they used to overflow an `int` interpreted and index or allocate wrongly natively; and so are a structuring element or a kernel past that many weights, and a resize whose filter weights (its output side times the taps a pixel) are past it. The radii of the blurs count in `int64` too ([[MYLA-1060]]): `gaussian_blur` refuses a kernel of more weights than a list holds (σ past about 3.6·10⁸: `gaussian_blur: a sigma of 1000000000 needs 6000000001 weights, more than 2147483647`) and `bilateral` a disc or a padded image past it; `box_blur` and `adaptive_threshold` take any radius or block.
+- **Failures.** A size or layout that doesn't fit (`abs_diff` of two sizes, a template larger than the image, `ssim` of an image under 11 by 11) is `Err(ImageError.Mismatch(…))`. A bad argument that is a programming error (a kernel of the wrong length, a negative radius to `pad`, a singular matrix to a warp, an even block to `adaptive_threshold`) is a failure, as an index out of range is. So is a result of more than 2147483647 samples, which no list holds: The radii of the blurs count in `int64` too: `gaussian_blur` refuses a kernel of more weights than a list holds (σ past about 3.6·10⁸: `gaussian_blur: a sigma of 1000000000 needs 6000000001 weights, more than 2147483647`) and `bilateral` a disc or a padded image past it; `box_blur` and `adaptive_threshold` take any radius or block.
 
 ## Colour and point operations
 
@@ -85,7 +87,7 @@ fun main() {
 | `equalize(img: Image8) -> Image8` | Histogram equalisation, OpenCV's formula, each colour channel |
 | `normalize(img: Image8, lo: uint8 = 0u8, hi: uint8 = 255u8) -> Image8` | Stretched linearly so the extremes are `lo` and `hi` |
 | `normalize_f(f: ImageF) -> Image8` | A float image (a gradient, a response) to 0..255 for display |
-| `abs_diff<S>(a: Image<S>, b: Image<S>) -> Result<Image<S>, ImageError>` | `|a - b|` |
+| `abs_diff<S>(a: Image<S>, b: Image<S>) -> Result<Image<S>, ImageError>` | ` | a - b | ` |
 | `blend<S>(a: Image<S>, b: Image<S>, alpha: float32) -> Result<Image<S>, ImageError>` | `a + (b - a)·alpha` |
 | `apply_mask<S>(img: Image<S>, mask: Image8) -> Result<Image<S>, ImageError>` | 0 where the mask is 0 |
 
@@ -149,7 +151,7 @@ Integer images are filtered in integers where the kernel allows: the derivatives
 | Function | What it gives |
 | --- | --- |
 | `components(img: Image8, connectivity: int = 8) -> Components` | `Components { count, width, height, labels: [int32], stats: [Region] }` of the pixels that aren't 0: labels 1 to `count` in the order of each region's first pixel, `stats[l]` label l's `Region { area, bbox: Rect, centroid: Vec2 }`, `stats[0]` the background's (as OpenCV's); `c.mask(l)` a region's mask. Two passes over std.unionfind |
-| `flood_fill(img: Image8, x: int, y: int, value: Color, tolerance: int = 0, connectivity: int = 4) -> Image8` | The pixels joined to the seed whose every channel is within `tolerance` of the seed's, set to `value` |
+| `flood_fill(img: Image8, x: int, y: int, value: Color, tolerance: int = 0, connectivity: int = 4) -> Image8` | The area around `(x, y)` whose pixels differ from it by at most `tolerance`, filled with `value`; `connectivity` 8 also spreads over corners |
 | `distance_transform(img: Image8) -> ImageF` | The exact Euclidean distance to the nearest 0 (Felzenszwalb and Huttenlocher); infinite without one |
 | `mse<S>(a, b) -> Result<float64, ImageError>`, `psnr<S>(a, b) -> Result<float64, ImageError>` | The mean squared difference, and 10·log10(max² / mse) (infinite for equal images) |
 | `ssim<S>(a, b) -> Result<float64, ImageError>` | Wang et al.'s structural similarity: an 11 by 11 Gaussian window of σ 1.5, K1 0.01, K2 0.03, the mean over the windows inside the image |
@@ -218,7 +220,7 @@ fun main() {
 | Function | What it gives |
 | --- | --- |
 | `hough_lines(img: Image8, rho: float32, theta: float32, threshold: int) -> [Line]` | The standard Hough transform of the pixels that aren't 0: `Line { rho, theta: float32, votes: int }` (x·cos θ + y·sin θ = ρ, θ from 0 to π in steps of `theta` radians, ρ in steps of `rho`), those with more than `threshold` votes that are local maxima, strongest first. It votes in float32 as OpenCV's `HoughLines` does, and gives its lines |
-| `hough_segments(img: Image8, rho: float32, theta: float32, threshold: int, min_length: int, max_gap: int, seed: uint64 = 1u64) -> [Segment]` | The progressive probabilistic transform (OpenCV's `HoughLinesP`): pixels in a random order (std.random seeded by `seed`) vote until a line has `threshold`; its segment is walked both ways across gaps of up to `max_gap`, kept if it spans `min_length` in x or y, and its pixels removed. `Segment { x0, y0, x1, y1: int }` |
+| `hough_segments(img: Image8, rho: float32, theta: float32, threshold: int, min_length: int, max_gap: int, seed: uint64 = 1u64) -> [Segment]` | The progressive probabilistic transform (OpenCV's `HoughLinesP`): pixels in a random order vote until a line has `threshold`; its segment is walked both ways across gaps of up to `max_gap`, kept if it spans `min_length` in x or y, and its pixels removed. `Segment { x0, y0, x1, y1: int }` |
 | `hough_circles(img: Image8, min_radius: int, max_radius: int, min_dist: float32, canny_high: float32 = 100.0f32, threshold: int = 20, support: float32 = 0.3f32) -> [Circle]` | The gradient method: Canny's edges of the gray vote along their gradient (both ways, every radius) for centres; a centre with more than `threshold` votes that is a local maximum, not within `min_dist` of one found before, gets the radius most edge pixels around it agree on, if they cover `support` of its circumference; centre and radius are refined by a least-squares circle (Kåsa's) through those pixels. `Circle { center: Vec2, radius: float32, votes: int }`, strongest first |
 
 ## Features
@@ -230,13 +232,13 @@ fun main() {
 | `match_features(a: [Feature], b: [Feature], cross_check: bool = true) -> [FeatureMatch]` | Each of `a` with its nearest of `b` by the Hamming distance (the first of equals), brute force; with `cross_check` only mutual nearest. `FeatureMatch { a: int, b: int, distance: int }`, in `a`'s order |
 | `hamming(a: [uint64], b: [uint64]) -> int` | The bits that differ |
 
-ORB's pattern isn't OpenCV's learnt table: it is 256 pairs of points whose coordinates are drawn from a normal distribution of σ 6.2 (a fifth of the 31-pixel patch, as BRIEF draws them), rounded and held to -13..13, by Box and Muller's method over `random.seeded(0x4F5242)`. The descriptors are therefore not interchangeable with OpenCV's, though they behave alike: 300 features of a scene and of the scene turned 15° and scaled by 0.9 match, cross-checked, with more than 60% of the matches within 3 pixels of the true place (the burn test's case).
+ORB's pattern isn't OpenCV's learnt table: it is 256 pairs of points whose coordinates are drawn from a normal distribution of σ 6.2 (a fifth of the 31-pixel patch, as BRIEF draws them), rounded and held to -13..13, by Box and Muller's method over `random.seeded(0x4F5242)`.
 
 ## Estimation and motion
 
 | Function | What it gives |
 | --- | --- |
-| `find_homography(src: [Vec2], dst: [Vec2], threshold: float32 = 3.0f32, seed: uint64 = 1u64, max_iters: int = 2000) -> Option<(Mat3, [bool])>` | The homography taking `src` to `dst` despite outliers: RANSAC over samples of four (std.random seeded by `seed`, so the result is reproducible; at most `max_iters` samples, fewer once a 0.995 confidence is reached; collinear samples skipped), the one that takes the most points within `threshold` pixels of their match, refitted to those by the normalised direct linear transform (Hartley; the smallest eigenvector of AᵀA by Jacobi's rotations) until they stay the same. The matrix (bottom right 1, source to destination as `warp_perspective` takes it) and the inliers; None for fewer than four pairs, lists of different lengths or only degenerate samples |
+| `find_homography(src: [Vec2], dst: [Vec2], threshold: float32 = 3.0f32, seed: uint64 = 1u64, max_iters: int = 2000) -> Option<(Mat3, [bool])>` | The homography taking `src` to `dst` despite outliers: RANSAC over samples of four, the one that takes the most points within `threshold` pixels of their match, refitted to those by the normalised direct linear transform (Hartley; the smallest eigenvector of AᵀA by Jacobi's rotations) until they stay the same. The matrix (bottom right 1, source to destination as `warp_perspective` takes it) and the inliers; None for fewer than four pairs, lists of different lengths or only degenerate samples |
 | `find_affine(src, dst, threshold = 3.0f32, seed = 1u64, max_iters = 2000) -> Option<(Mat3, [bool])>` | The same for an affine map: samples of three, a least-squares refit |
 | `optical_flow(prev: Image8, next: Image8, points: [Vec2], window: int = 21, levels: int = 3) -> Result<[(Vec2, bool)], ImageError>` | Bouguet's pyramidal Lucas and Kanade (as `calcOpticalFlowPyrLK`): coarse to fine over `levels` levels of `pyr_down` (fewer once a level is smaller than the window), each point's `window` by `window` neighbourhood (odd) matched by Newton steps (Scharr's derivatives of `prev`, bilinear samples, the border replicated; at most 30 steps a level, until a step is under 0.01 pixel). Each point's new place and whether it was tracked: false where its neighbourhood has too little texture (the structure tensor's smaller eigenvalue a pixel under OpenCV's `minEigThreshold`, 10⁻⁴ in its units) or the point left the image. `Err(Mismatch)` for images of different sizes |
 
@@ -248,42 +250,13 @@ ORB's pattern isn't OpenCV's learnt table: it is 256 pairs of points whose coord
 | `watershed(img: Image8, markers: [int32]) -> [int32]` | Meyer's flooding (OpenCV's `watershed`): from the seeds (labels above 0; 0 unknown) over 4-connected pixels in the order of the colour difference (the largest channel difference) to the pixel each is reached from; each pixel its region's label, or -1 where regions meet. As OpenCV, the image's outermost pixels are -1 |
 | `clahe(img: Image8, clip: float32 = 40.0f32, tiles: int = 8) -> Image8` | Contrast-limited adaptive histogram equalisation (OpenCV's `CLAHE`): a table a tile of `tiles` by `tiles`, its histogram clipped at `clip` times its mean bin (the excess spread evenly, `clip` 0 for none), each pixel the bilinear blend of its four nearest tiles' tables; an image whose size isn't a multiple of `tiles` is extended (`Reflect101`) for the tables, as OpenCV does. In float32 as OpenCV, so its results; each colour channel alike |
 
-## How it is tested and how fast it is
+## Pitfalls
 
-`tests/burn/test_imgproc.py` runs 110 cases natively against references independent of the module, vendored once by `python3 -m tests.burn.test_imgproc --vendor` (Pillow and numpy, which the test itself doesn't need): Pillow's `convert`, `ImageOps.invert`, `histogram`, `ImageChops.difference`, `resize` with each filter (gray and RGB, shrinking and enlarging), `BOX`, `MedianFilter`, `MinFilter` and `MaxFilter`, which std.imgproc matches exactly; `colorsys`; `numpy.pad` (each border, exactly) and `numpy.linalg.solve`; and textbook numpy for the rest. All but four cases match exactly: `resize` with `Area` at a fraction and `gaussian_blur` of an `Image8` (gray and RGB) are within 1 (fixed point), and the float `resize` within 10⁻⁷.
+- **Many functions want a gray picture.** Convert first.
+- **Making a picture smaller** needs a good filter: `resize` with `Lanczos3` or `Area`, not `Nearest`.
+- **Results at the border** depend on how missing pixels are filled in; see [Conventions](#conventions).
+- **Interpreted programs are slow** at this. Build them.
 
-Natively at 1024 by 1024 gray (x86-64, `myla build`, 2026-11-25; the best of five), beside Pillow 13 on the same machine:
+## See also
 
-| Work | std.imgproc | Pillow |
-| --- | --- | --- |
-| `gray` of RGB | 3.7 ms | 0.64 ms |
-| `resize` to 640×480: `Nearest`, `Bilinear`, `Bicubic`, `Area`, `Lanczos3` | 0.8, 12.6, 15.3, 10.1, 22.1 ms | 0.08, 2.3, 3.7, 1.5 (`BOX`), 5.4 ms |
-| `resize` of RGB, `Bilinear` | 35.8 ms | 5.5 ms |
-| `gaussian_blur` σ 2 | 47 ms | 9.0 ms (`GaussianBlur(2)`, box approximations) |
-| `box_blur` r 2 | 27 ms | 4.0 ms |
-| `median` r 2 | 102 ms | 330 ms (`MedianFilter(5)`) |
-| `erode` 5 by 5 | 33 ms | 228 ms (`MinFilter(5)`) |
-| `sobel` | 33 ms | |
-| `canny` | 37 ms | |
-| `components` of a threshold | 20 ms | |
-| `distance_transform` | 87 ms | |
-| `warp_affine` (a turn) | 59 ms | 10 ms (`rotate(17, BILINEAR)`) |
-
-C with SIMD and no bounds checks is 4 to 10 times faster per pixel at the regular kernels; Huang's median and the run-based morphology are faster than Pillow's rank filters.
-
-Tier B's `tests/burn/test_imgproc_b.py` runs 39 cases natively against references vendored once by `python -m tests.burn.test_imgproc_b --vendor` with OpenCV 5.1 (`opencv-python-headless` and numpy, which the test doesn't need), or against ground truth where std.imgproc's method is its own. OpenCV's results are matched exactly by `find_contours` (each mode, the nesting, every point in order), `bounding_rect`, `convex_hull` (up to the start), `hough_lines` (lines, angles and votes), `fast` (keypoints and scores), `erode` and `dilate` with large rectangles, `watershed` and `clahe`; within 10⁻¹² to 10⁻⁶ relative by `contour_area`, `arc_length`, both `moments`, `hu_moments` and `polygon_distance`; `min_area_rect`'s area within 10⁻³, its box OpenCV's or another of the same area holding every point; `bilateral` within 1. Ground truth: `approx_poly` finds the corners of four polygons within 1.5 pixels; `hough_segments` gives only segments within 3 pixels of five drawn lines and covers 80% of each; `hough_circles` finds three discs at subpixel centres within 1 pixel, their radii within 1; `orb` as above; `find_homography` and `find_affine` of 1000 pairs, half of them outliers, find exactly the inliers and a map within 0.01 pixel of the true one (0.25 with noise of ±0.5); `optical_flow` follows a smooth scene's subpixel move (2.3, -1.6) within 0.05 pixel at 54 points (0.1 with a 9 by 9 window).
-
-Natively at 1024 by 1024 gray (x86-64, `myla build`, 2026-11-25, the best of five, with five other jobs on the machine's four cores), beside OpenCV 5.1 on one thread:
-
-| Work | std.imgproc | OpenCV |
-| --- | --- | --- |
-| `find_contours` of a threshold (8,900 borders) | 8.0 ms | 12 ms |
-| `hough_lines` of Canny's edges (1°, 36 lines) | 48 ms | 8.6 ms |
-| `fast` (threshold 20, 800 corners) | 11 ms | 0.33 ms |
-| `orb`, 500 features | 124 ms | 9.0 ms |
-| `find_homography`, 1000 pairs, 50% outliers | 3.8 ms | 1.7 ms |
-| `optical_flow`, 200 points, window 21, 3 levels | 42 ms | 4.8 ms |
-| `bilateral`, d 9 | 134 ms | 25 ms |
-| `erode` 15 by 15 | 33 ms | 0.44 ms |
-| `clahe` | 44 ms | 4.4 ms |
-| `watershed`, 64 seeds | 97 ms | 58 ms |
+[[Language/Standard-library/Image]], [[Language/Standard-library/Imageio]], [[Language/Standard-library/Draw]].
