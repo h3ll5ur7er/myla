@@ -1,48 +1,48 @@
 # Why Myla
 
-What Myla is for and why it is built the way it is. The rules themselves are on [[Language]]; the reason for each is a numbered decision on [[Project/Decisions]]. To learn the language, start with the [[Tutorial]].
+What Myla is good for, what it does differently, and when to choose something else. To learn it, start with the [[Tutorial]].
 
 [TOC]
 
-## The idea
+## What it is for
 
-A small language that a person can hold in their head, whose programs mean one thing, and whose whole toolchain can be read, built and changed by one person on an ordinary machine. Myla borrows freely (enums and `match` and traits from Rust, actors and `async let` from Swift, imports and f-strings from Python) and leaves out what makes those languages large: references and lifetimes, inheritance, exceptions, macros, implicit conversions.
+Programs you want to be able to trust and understand: command-line tools, small servers, puzzles and simulations, tools that read and write files, programs with a window. One person can know the whole language. A finished program is one file that needs nothing else installed.
 
-## Values, not references
+## Mistakes show before the program runs
 
-Every value in Myla is a value: assigning a struct or a list copies it, as far as the program can tell. There is no aliasing to reason about, no borrow checker to satisfy, no `null`. A function can't change its caller's data unless it says so (`var self`), and `let` is immutable all the way down. Underneath, lists and strings are copied only when a shared one is written (copy-on-write), so the model costs little.
+Myla checks the whole program first:
 
-What would be a pointer elsewhere is a value with a meaning: an `Option<T>` where a value may be missing, a `Result<T, E>` where an operation may fail, an index into a list where one thing names another.
+- Texts, numbers and your own types can't be mixed up. Nothing converts by itself.
+- A value that may be missing is an `Option`, an operation that may fail gives a `Result`. You have to look, so there is no "null pointer" and no forgotten error.
+- A `match` must cover every case. Add a case to an enum, and Myla shows every place that has to know about it.
+- A function that promises a result must return one on every way.
 
-## Mistakes caught before the program runs
+What can only be seen while the program runs stops it at once, with the place: a position outside a list, a division by zero, a number too big for its type. It doesn't go on with a wrong value.
 
-The checker does the work it can do cheaply and completely:
+## Values behave like numbers
 
-- Types are static and inferred inside functions; nothing converts by itself (an `int64` and an `int` don't mix without `as`, an integer literal never becomes a float).
-- A `match` must cover every case, nested patterns included; adding a variant shows every place that forgot it.
-- A function that returns a value must return on every path; a closure can't change what it captured.
-- An actor's state is reached only through its own methods, and a warning flags state checked before an `await` and changed after it (D95).
+When you assign a list or a struct, you get an independent copy, just as with a number. A function can't change your data unless its method says so, and what `let` names never changes. There are no references to keep in mind. The copies are cheap: Myla copies the content only when one of them is changed.
 
-What the checker can't know, the runtime checks and reports with the position: an index out of bounds, a missing map key, an integer overflow (D175), a division by zero. A program stops at its first such error instead of going on with a wrong value.
+## Try quickly, ship one file
 
-## One meaning, two ways to run
+`myla run` starts a program at once. `myla build` makes a file for the machine, for another system, or for the web. Tests stand next to the code and run with `myla test`. All of them do the same thing with the same program.
 
-`myla interp` interprets a program at once; `myla build` compiles it to a native binary, and `myla run` builds it (once, into a cache) and runs it. Both are the same front end, and the test suites hold them to printing the same thing for every program (the interpreter is the reference for native code, D101, [[Development/Conventions]]). So a program can be developed in the interpreter and shipped as a binary without a second set of rules.
+## Several things at once, without the usual traps
 
-## Few dependencies
+Tasks run on all processors. They get copies of values, so two of them can't spoil each other's data; what they share is an actor, which serves one call at a time. No task outlives the function that started it.
 
-The toolchain bootstraps from a committed seed with GNU `as` and `ld` alone (D101, D127), in about twenty seconds. A native program is a static binary without libc on Linux, or a console program that links only the system's DLLs on Windows; another target needs clang and lld. The tests need Python's standard library and nothing else. Nothing is downloaded to build or to run.
+## Everything is included
 
-## Self-hosted
-
-The compiler, the interpreter, the language server, the REPL, the project tool and the grammar generator are written in Myla, and the compiler compiles itself to a byte-identical fixed point ([[Development/Bootstrap]]). That keeps the language honest: every feature has been used in a large program before anyone else meets it, and what is awkward to write in Myla shows up in Myla's own code first.
-
-## Concurrency without shared mutable state
-
-Tasks (`async`, `await`, `async let`) are structured: a scope waits for the tasks it started, and a failure in one ends the program (D89 to D97). Values cross between tasks as copies, so two tasks never write one value; what they share is an actor, whose methods run one at a time. Native code runs tasks in parallel on every CPU, and the interpreter runs the same program one task at a time.
+Myla brings its library with it: text, files, JSON, dates, the network, pictures, windows. A project uses other packages by a folder or a Git address; there is no central registry.
 
 ## What Myla is not
 
-- Not a systems language: there are no raw pointers, no manual memory management, and the C interface is still being designed.
-- Not finished: the language still changes (each change is a numbered decision), and its standard library grows with the programs written in it.
-- Not Rust or Swift with other keywords: code that looks right in either usually isn't Myla. The [[Tutorial]] shows the differences as they come.
+- **Not for the lowest level**: there are no raw pointers and no manual memory management, and C libraries can't be called.
+- **Not finished**: the language still changes between versions.
+- **Not big**: there are few ready-made packages, and few people to ask.
+- **Not encrypted networking**: `https` isn't available yet.
+- **Not Rust, Swift or Python with other keywords**: code that looks right in one of them usually needs changes. The "Pitfalls" at the end of each reference page say which.
+
+## See also
+
+[[Getting started]], [[Tutorial]], [[Language]].

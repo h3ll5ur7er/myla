@@ -57,6 +57,7 @@ fun add_line(path: str, line: str) -> Result<int, IoError> {
 }
 
 fun main() {
+    let _ = fs.remove_file("log.txt")    // start afresh; it's fine if there is none
     for line in ["first", "second"] {
         match add_line("log.txt", line) {
             Ok(n) => print(f"{n} lines")
