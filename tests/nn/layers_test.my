@@ -1,0 +1,155 @@
+// The recurrent cells of nn.layers against their formulas, their gradients
+// against finite differences, and the errors of layers that don't fit.
+// (MYLA-1913)
+
+import std.test as t
+import std.random as random
+import nn as nn
+
+fun random_tensor(seed: uint64, shape: [int]) -> nn.Tensor {
+    var rng = random.seeded(seed)
+    var x = nn.zeros(shape)
+    for i in 0..x.data.len() { x.data[i] = (rng.float() * 2.0 - 1.0) as nn.Real }
+    return x
+}
+
+fun sigmoid(x: nn.Real) -> nn.Real { return 1.0 / (1.0 + (-x).exp()) }
+
+// A cell of one unit over sequences of one number, all its weights set.
+fun run_cell(layer: nn.Layer, weights: [[nn.Real]], xs: [nn.Real]) -> nn.Real {
+    var g = nn.graph(1)
+    let p = g.place("cell", layer, [xs.len(), 1])
+    for i in 0..weights.len() { g.set_value(p.params[i], nn.tensor(g.shape(p.params[i]), weights[i])) }
+    let x = g.input(nn.tensor([1, xs.len(), 1], xs))
+    let y = g.apply(p, x)
+    return g.value(y).data[0]
+}
+
+fun near(a: nn.Real, b: nn.Real) {
+    if (a - b).abs() > 0.000001 { t.fail(f"{a} isn't {b}") }
+}
+
+#test
+fun rnn_by_its_formula() {
+    let first: nn.Real = 0.5 * 1.0 + 0.1
+    let h1 = first.tanh()
+    let second: nn.Real = 0.5 * -2.0 + 0.7 * h1 + 0.1
+    let h2 = second.tanh()
+    near(run_cell(nn.rnn(1), [[0.5], [0.7], [0.1]], [1.0, -2.0]), h2)
+}
+
+#test
+fun lstm_by_its_formula() {
+    // the gates' weights: forget, take, show, new
+    let w: [nn.Real] = [0.1, 0.2, 0.3, 0.4]
+    let u: [nn.Real] = [0.5, -0.6, 0.7, -0.8]
+    let b: [nn.Real] = [1.0, 0.0, -0.1, 0.2]
+    var h: nn.Real = 0.0
+    var c: nn.Real = 0.0
+    for x in [1.5 as nn.Real, -0.5, 2.0] {
+        let forget = sigmoid(x * w[0] + h * u[0] + b[0])
+        let take = sigmoid(x * w[1] + h * u[1] + b[1])
+        let show = sigmoid(x * w[2] + h * u[2] + b[2])
+        let new = (x * w[3] + h * u[3] + b[3]).tanh()
+        c = forget * c + take * new
+        h = show * c.tanh()
+    }
+    near(run_cell(nn.lstm(1), [w, u, b], [1.5, -0.5, 2.0]), h)
+}
+
+#test
+fun gru_by_its_formula() {
+    let w: [nn.Real] = [0.1, 0.2]
+    let u: [nn.Real] = [0.5, -0.6]
+    let b: [nn.Real] = [0.3, -0.1]
+    var h: nn.Real = 0.0
+    for x in [1.5 as nn.Real, -0.5, 2.0] {
+        let reset = sigmoid(x * w[0] + h * u[0] + b[0])
+        let renew = sigmoid(x * w[1] + h * u[1] + b[1])
+        let new = (x * 0.9 + reset * h * -0.7 + 0.2).tanh()
+        h = (1.0 - renew) * h + renew * new
+    }
+    near(run_cell(nn.gru(1), [w, u, b, [0.9], [-0.7], [0.2]], [1.5, -0.5, 2.0]), h)
+}
+
+// A whole network's gradients against finite differences: every layer's
+// parameters, through all that comes after them.
+fun check_network(input: [int], layers: [nn.Layer]) {
+    var net = nn.sequential(input, layers, 3)
+    let x = random_tensor(1, [2].concat(input))
+    let weigh = random_tensor(2, [2].concat(net.output))
+    let h: nn.Real = if nn.real_bits() == 64 { 0.0001 } else { 0.002 }
+    let tolerance: nn.Real = if nn.real_bits() == 64 { 0.000001 } else { 0.01 }
+    let l = network_loss(net, x, weigh)
+    var trained = l.0
+    trained.graph.backward(l.1)
+    for v in net.graph.parameters() {
+        if !net.graph.is_trained(v) { continue }
+        for i in 0..net.graph.value(v).size() {
+            let a = network_loss(moved(net, v, i, h), x, weigh)
+            let b = network_loss(moved(net, v, i, -h), x, weigh)
+            let numeric = (a.0.graph.value(a.1).data[0] - b.0.graph.value(b.1).data[0]) / (2.0 * h)
+            let exact = trained.graph.gradient(v).data[i]
+            if (numeric - exact).abs() > tolerance {
+                t.fail(f"{net.graph.names[v.id]}, number {i}: backward says {exact}, finite differences {numeric}")
+            }
+        }
+    }
+}
+
+// The network with number `i` of the parameter `v` moved by `h`.
+fun moved(net0: nn.Model, v: nn.Var, i: int, h: nn.Real) -> nn.Model {
+    var net = net0
+    var x = net.graph.value(v)
+    x.data[i] += h
+    net.graph.set_value(v, x)
+    return net
+}
+
+fun network_loss(net0: nn.Model, x: nn.Tensor, weigh: nn.Tensor) -> (nn.Model, nn.Var) {
+    var net = net0
+    net.graph.reset()
+    let y = net.forward(net.graph.input(x))
+    let loss = net.graph.mean(net.graph.mul(y, net.graph.input(weigh)))
+    return net, loss
+}
+
+#test
+fun gradients_of_dense_networks() {
+    check_network([3], [nn.dense(4), nn.tanh(), nn.dropout(0.3), nn.batch_norm(), nn.dense(2), nn.softmax()])
+}
+
+#test
+fun gradients_of_a_convolutional_network() {
+    check_network([1, 6, 6], [nn.conv2d(2, 3, padding: 1), nn.sigmoid(), nn.max_pool(2), nn.batch_norm(), nn.conv2d(2, 2), nn.leaky_relu(), nn.avg_pool(2), nn.flatten(), nn.dense(2)])
+}
+
+#test
+fun gradients_through_time() {
+    check_network([4, 2], [nn.rnn(3, every_step: true), nn.rnn(2)])
+    check_network([4, 2], [nn.lstm(3), nn.dense(2)])
+    check_network([4, 2], [nn.gru(3, every_step: true), nn.dense(2)])
+}
+
+#test
+fun summary() {
+    let net = nn.sequential([1, 8, 8], [nn.conv2d(4, 3), nn.relu(), nn.max_pool(2), nn.flatten(), nn.dense(10)], 1)
+    t.expect_eq(net.summary(), "0  conv2d(4, size 3, stride 1, padding 0): [1, 8, 8] -> [4, 6, 6], 40 parameters\n1  relu: [4, 6, 6] -> [4, 6, 6], 0 parameters\n2  max_pool(2, stride 2): [4, 6, 6] -> [4, 3, 3], 0 parameters\n3  flatten: [4, 3, 3] -> [36], 0 parameters\n4  dense(10): [36] -> [10], 370 parameters\n410 parameters")
+}
+
+#test()[panic("layer 1, dense(10), can't take [4, 6, 6]: it takes [features] or [steps, features]: put flatten() before it")]
+fun images_without_flatten() -> int {
+    return nn.sequential([1, 8, 8], [nn.conv2d(4, 3), nn.dense(10)], 1).trained_size()
+}
+
+#test()[panic("a sample has 3 numbers, the network takes [2], 2 numbers")]
+fun samples_of_another_size() -> nn.Real {
+    var net = nn.sequential([2], [nn.dense(1)], 1)
+    return net.evaluate(nn.samples([[1.0, 2.0, 3.0]], [[1.0]]), nn.Loss.MeanSquared).loss
+}
+
+#test()[panic("a sample's target has 1 numbers, for the network's answer [2] it must have 2")]
+fun targets_of_another_size() -> nn.Real {
+    var net = nn.sequential([2], [nn.dense(2)], 1)
+    return net.evaluate(nn.samples([[1.0, 2.0]], [[1.0]]), nn.Loss.MeanSquared).loss
+}

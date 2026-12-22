@@ -1,0 +1,256 @@
+// nn.optim: the optimizers, which change the parameters by their gradients so
+// that the loss gets smaller. An `Optimizer` is a value that says how, made by
+// `sgd`, `momentum`, `nesterov`, `rmsprop`, `adagrad`, `adam` or `adamw`;
+// `Graph.update(optimizer)` takes one step. What an optimizer remembers from
+// step to step is kept in the graph, beside the parameters.
+//
+//     let o = adam(0.001).with_clip(1.0).with_schedule(cosine(1000))
+//
+// In the formulas g is a parameter's gradient, w the parameter, rate the
+// learning rate; everything is done number by number.
+
+from .tensor import Real, zeros
+from .graph import Graph
+
+// How the step is made from the gradient.
+pub enum Rule {
+    Sgd,                  // w -= rate g
+    Momentum(Real),       // v = m v + g; w -= rate v
+    Nesterov(Real),       // v = m v + g; w -= rate (g + m v)
+    Rmsprop(Real),        // s = k s + (1 - k) g^2; w -= rate g / sqrt(s)
+    Adagrad,              // s += g^2; w -= rate g / sqrt(s)
+    Adam(Real, Real),     // both running averages, each corrected for its start at 0
+}
+
+// How to change the parameters; see the functions that make one.
+pub struct Optimizer {
+    rule: Rule,
+    rate: Real,
+    epsilon: Real,              // added to a square root before dividing by it
+    decay: Real,                // how strongly weights are pulled towards 0
+    decoupled: bool,            // the pull apart from the gradient (AdamW)
+    clip: Real,                 // the longest all gradients together may be; 0 for no limit
+    schedule: (int) -> Real,    // what the rate is multiplied by at each update, from 0
+}
+
+fun optimizer(rule: Rule, rate: Real, epsilon: Real) -> Optimizer {
+    return Optimizer { rule: rule, rate: rate, epsilon: epsilon, decay: 0.0, decoupled: false, clip: 0.0, schedule: constant() }
+}
+
+// Plain gradient descent: every weight moves against its gradient, `rate`
+// times as far.
+pub fun sgd(rate: Real) -> Optimizer {
+    return optimizer(Rule.Sgd, rate, 0.0)
+}
+
+// Gradient descent that keeps its speed: a step is the gradient plus `keep`
+// times the step before, so it gathers way along a slope and evens out a
+// zigzag.
+pub fun momentum(rate: Real, keep: Real = 0.9) -> Optimizer {
+    return optimizer(Rule.Momentum(keep), rate, 0.0)
+}
+
+// Momentum that looks ahead: the gradient counts once more after the speed is
+// updated, which brakes earlier before a rise.
+pub fun nesterov(rate: Real, keep: Real = 0.9) -> Optimizer {
+    return optimizer(Rule.Nesterov(keep), rate, 0.0)
+}
+
+// Each weight's step divided by the recent size of its gradients (the root of
+// the running mean of their squares), so that weights with small gradients
+// move as fast as those with large ones.
+pub fun rmsprop(rate: Real, keep: Real = 0.99, epsilon: Real = 0.00000001) -> Optimizer {
+    return optimizer(Rule.Rmsprop(keep), rate, epsilon)
+}
+
+// Like `rmsprop` with the sum of all squares so far: steps only get smaller,
+// and rarely used weights keep theirs.
+pub fun adagrad(rate: Real, epsilon: Real = 0.00000001) -> Optimizer {
+    return optimizer(Rule.Adagrad, rate, epsilon)
+}
+
+// Momentum and `rmsprop` together: the running mean of the gradients over the
+// root of that of their squares. The usual first choice, with the rate 0.001.
+pub fun adam(rate: Real, keep: Real = 0.9, keep_squares: Real = 0.999, epsilon: Real = 0.00000001) -> Optimizer {
+    return optimizer(Rule.Adam(keep, keep_squares), rate, epsilon)
+}
+
+// `adam` with weight decay beside the step instead of in the gradient:
+// weights shrink by `rate * decay` of themselves at every update.
+pub fun adamw(rate: Real, decay: Real = 0.01, keep: Real = 0.9, keep_squares: Real = 0.999, epsilon: Real = 0.00000001) -> Optimizer {
+    var o = adam(rate, keep, keep_squares, epsilon)
+    o.decay = decay
+    o.decoupled = true
+    return o
+}
+
+impl Optimizer {
+    // The same with weight decay: `decay` times the weight is added to its
+    // gradient, which pulls weights towards 0 and keeps a network from
+    // relying on a few large ones. Biases and other parameters of one
+    // dimension are left alone.
+    fun with_decay(self, decay: Real) -> Optimizer {
+        var o = self
+        o.decay = decay
+        return o
+    }
+
+    // The same with gradient clipping: when all gradients together, taken as
+    // one vector, are longer than `longest`, they are shortened to it.
+    // Recurrent networks need it, whose gradients can grow at every step.
+    fun with_clip(self, longest: Real) -> Optimizer {
+        var o = self
+        o.clip = longest
+        return o
+    }
+
+    // The same with a learning rate that changes: at update n, from 0, it is
+    // `rate * schedule(n)`. `step_decay`, `cosine` and `warmup` make
+    // schedules, and any function of the update's number is one.
+    fun with_schedule(self, schedule: (int) -> Real) -> Optimizer {
+        var o = self
+        o.schedule = schedule
+        return o
+    }
+}
+
+// The schedule of a rate that stays.
+pub fun constant() -> (int) -> Real {
+    return (n: int) => 1.0
+}
+
+// The rate times `factor` after every `every` updates.
+pub fun step_decay(every: int, factor: Real) -> (int) -> Real {
+    return (n: int) => factor.powi(n / every)
+}
+
+// The rate falling along half a cosine wave from all of it to the share
+// `floor` at `updates` updates, where it stays.
+pub fun cosine(updates: int, floor: Real = 0.0) -> (int) -> Real {
+    return (n: int) => {
+        if n >= updates { return floor }
+        let t = n as Real / updates as Real
+        return floor + (1.0 - floor) * 0.5 * (1.0 + (3.141592653589793 * t).cos())
+    }
+}
+
+// The rate rising evenly from 0 over the first `updates` updates, then as
+// `after` says, whose count starts there.
+pub fun warmup(updates: int, after: (int) -> Real) -> (int) -> Real {
+    return (n: int) => if n < updates { (n + 1) as Real / updates as Real } else { after(n - updates) }
+}
+
+#test(0)[1.0]
+#test(9)[1.0]
+#test(10)[0.5]
+#test(25)[0.25]
+fun step_decay_at(n: int) -> Real {
+    let s = step_decay(10, 0.5)
+    return s(n)
+}
+
+#test(0)[0.25]
+#test(3)[1.0]
+#test(4)[1.0]
+#test(104)[0.5]
+fun warm_cosine_at(n: int) -> Real {
+    let s = warmup(4, cosine(100, 0.5))
+    return s(n)
+}
+
+impl Graph {
+    // One step of the optimizer: every trained parameter is changed by the
+    // gradient the last `backward` gave it. The optimizer's memory is this
+    // graph's: change to one with another rule only after `forget_updates`.
+    fun update(var self, o: Optimizer) {
+        while self.first.len() < self.params {
+            self.first.push(zeros([0]))
+            self.second.push(zeros([0]))
+        }
+        let scale = o.schedule
+        let rate = o.rate * scale(self.updates)
+        self.updates += 1
+        if o.clip > 0.0 { self.clip_gradients(o.clip) }
+        for v in self.parameters() {
+            if !self.is_trained(v) { continue }
+            let p = v.id
+            if o.decay > 0.0 && self.shape(v).len() > 1 {
+                if o.decoupled {
+                    self.nodes[p].value.scale_by(1.0 - rate * o.decay)
+                } else {
+                    self.nodes[p].grad.add_scaled(self.nodes[p].value, o.decay)
+                }
+            }
+            match o.rule {
+                Sgd => self.nodes[p].value.add_scaled(self.nodes[p].grad, -rate)
+                Momentum(m) => {
+                    self.need_first(p)
+                    self.first[p].fade_and_add(m, self.nodes[p].grad, 1.0)
+                    self.nodes[p].value.add_scaled(self.first[p], -rate)
+                }
+                Nesterov(m) => {
+                    self.need_first(p)
+                    self.first[p].fade_and_add(m, self.nodes[p].grad, 1.0)
+                    self.nodes[p].value.add_scaled(self.nodes[p].grad, -rate)
+                    self.nodes[p].value.add_scaled(self.first[p], -rate * m)
+                }
+                Rmsprop(k) => {
+                    self.need_second(p)
+                    self.second[p].fade_and_add_squares(k, self.nodes[p].grad, 1.0 - k)
+                    self.nodes[p].value.step_down(rate, self.nodes[p].grad, self.second[p], 1.0, o.epsilon)
+                }
+                Adagrad => {
+                    self.need_second(p)
+                    self.second[p].fade_and_add_squares(1.0, self.nodes[p].grad, 1.0)
+                    self.nodes[p].value.step_down(rate, self.nodes[p].grad, self.second[p], 1.0, o.epsilon)
+                }
+                Adam(k1, k2) => {
+                    self.need_first(p)
+                    self.need_second(p)
+                    self.first[p].fade_and_add(k1, self.nodes[p].grad, 1.0 - k1)
+                    self.second[p].fade_and_add_squares(k2, self.nodes[p].grad, 1.0 - k2)
+                    // both averages start at 0; dividing by the share of
+                    // them that is real makes up for it
+                    let real1 = 1.0 - k1.powi(self.updates)
+                    let real2 = 1.0 - k2.powi(self.updates)
+                    self.nodes[p].value.step_down(rate / real1, self.first[p], self.second[p], 1.0 / real2, o.epsilon)
+                }
+            }
+        }
+    }
+
+    // Starts the optimizer afresh: its running sums and its count of updates
+    // are gone.
+    fun forget_updates(var self) {
+        self.first = []
+        self.second = []
+        self.updates = 0
+    }
+
+    // How long all gradients together are, as one vector.
+    fun gradient_norm(self) -> Real {
+        var squares: Real = 0.0
+        for v in self.parameters() {
+            if self.is_trained(v) { squares += self.nodes[v.id].grad.square_sum() }
+        }
+        return squares.sqrt()
+    }
+
+    // Shortens all gradients together to the length `longest` where they are
+    // longer.
+    fun clip_gradients(var self, longest: Real) {
+        let norm = self.gradient_norm()
+        if norm <= longest { return }
+        for v in self.parameters() {
+            if self.is_trained(v) { self.nodes[v.id].grad.scale_by(longest / norm) }
+        }
+    }
+
+    priv fun need_first(var self, p: int) {
+        if self.first[p].size() == 0 { self.first[p] = zeros(self.nodes[p].value.shape) }
+    }
+
+    priv fun need_second(var self, p: int) {
+        if self.second[p].size() == 0 { self.second[p] = zeros(self.nodes[p].value.shape) }
+    }
+}

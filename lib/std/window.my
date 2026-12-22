@@ -2679,6 +2679,16 @@ impl Window {
         return self.title
     }
 
+    // Whether the person asked the system for less motion (Windows' "animation
+    // effects" turned off). A page's host says so with `MYLA_UI_MOTION`, and
+    // X11 has no such setting: false there, and headless.
+    fun reduces_motion(self) -> bool {
+        return match self.backend {
+            Win32(_) => if ON_WINDOWS { !win32.animates() } else { false }
+            _ => false
+        }
+    }
+
     fun is_headless(self) -> bool {
         return match self.backend {
             InMemory(_) => true

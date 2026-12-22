@@ -1,0 +1,851 @@
+// nn.graph: a calculation that remembers how it was made, so that it can be
+// run backwards. Every operation (`matmul`, `relu`, `conv2d`, a loss)
+// computes its result at once and is noted down as a node of the graph;
+// `backward(loss)` then walks the nodes from the last to the first and gives
+// every parameter its gradient: how much the loss grows when a number of the
+// parameter does. That walk is backpropagation, and through the nodes a
+// recurrent network made step by step, backpropagation through time.
+//
+// The operations are methods of the graph, and a tensor in it is named by a
+// `Var`. The parameters are made first and stay; everything after them is one
+// pass through the network, which `reset` forgets (its memory is kept for the
+// next pass).
+//
+//     var g = graph(1)
+//     let w = g.param("w", tensor([1, 1], [2.0]))
+//     let x = g.input(tensor([1, 1], [3.0]))
+//     let loss = g.mean_squared(g.matmul(x, w), g.input(tensor([1, 1], [5.0])))
+//     g.backward(loss)         // the loss is (3 * 2 - 5)^2 = 1
+//     g.gradient(w)            // [6.0], its slope 2 * (6 - 5) * 3
+//
+// To add an operation: a variant of `Op`, a method that computes it, and an
+// arm in `pull_back` with its gradient. tests/nn/gradient_test.my checks each
+// against finite differences.
+
+import std.random as random
+import std.list as list
+from .tensor import Tensor, Real, zeros, size_of, shape_text, largest
+from .kernels import Window, rows_of, columns_of
+
+// A tensor of a `Graph`, by its number there.
+#derive(Eq)
+pub struct Var {
+    id: int,
+}
+
+// A function put on every number by itself.
+#derive(Eq)
+pub enum Activation {
+    Relu,             // x, or 0 below 0
+    LeakyRelu(Real),  // x, or this much of it below 0
+    Sigmoid,          // 1 / (1 + e^-x), between 0 and 1
+    Tanh,             // between -1 and 1
+}
+
+// How a node was computed: the operation, and the nodes it read, by number.
+enum Op {
+    Input,                        // from outside; has no gradient
+    Param,                        // trained: has one
+    Memory,                       // kept with the parameters, not trained
+    Matmul(int, int),
+    AddBias(int, int, int),       // x, the bias, the axis it lies along
+    Add(int, int),
+    Sub(int, int),
+    Mul(int, int),
+    Scale(int, Real),             // times this; what is added has no gradient
+    Activate(int, Activation),
+    Softmax(int),
+    Reshape(int),
+    Dropout(int),                 // aux: 0 or 1 / (1 - rate) for each number
+    Conv2d(int, int, Window),     // aux: the patches of one image
+    MaxPool(int),                 // picks: where each maximum came from
+    AvgPool(int, Window),
+    BatchNorm(int, int, int, bool), // x, scale, shift, by the batch's own mean; aux: see `batch_norm`
+    Step(int, int),               // the sequences, which step of them
+    Stack([int]),                 // the steps
+    Mean(int),
+    MeanSquared(int, int),
+    CrossEntropy(int, int),       // aux: the probabilities
+    BinaryCrossEntropy(int, int), // aux: the probabilities
+}
+
+struct Node {
+    value: Tensor,
+    grad: Tensor,      // empty where nothing before it is trained
+    op: Op,
+    trained: bool,     // whether a parameter is behind it
+    aux: Tensor,       // what the operation keeps for the way back
+    picks: [int],
+}
+
+// A calculation and its parameters. Make one with `graph(seed)`.
+pub struct Graph {
+    priv nodes: [Node],              // the parameters, then this pass, then unused ones of longer passes
+    priv used: int,                  // how many of `nodes` count
+    priv params: int,                // how many of them are parameters
+    names: [str],               // a name for each parameter
+    training: bool,             // whether dropout drops and batch normalisation learns
+    rng: random.Rng,
+    priv first: [Tensor],            // what the optimizer remembers of each parameter
+    priv second: [Tensor],           // (nn.optim): running sums of gradients and of their squares
+    priv updates: int,               // how many updates it made
+}
+
+// An empty graph. `seed` starts the random numbers of its dropout: the same
+// seed, the same run.
+pub fun graph(seed: uint64) -> Graph {
+    return Graph { nodes: [], used: 0, params: 0, names: [], training: true, rng: random.seeded(seed), first: [], second: [], updates: 0 }
+}
+
+// What `batch_norm` adds to a variance, so that a feature that never changes
+// isn't divided by 0.
+const VARIANCE_FLOOR: Real = 0.00001
+
+// A tensor without numbers.
+fun empty() -> Tensor {
+    return Tensor { shape: [0], data: [] }
+}
+
+// `f` at `x`.
+#test(Activation.Relu, -2.0)[0.0]
+#test(Activation.LeakyRelu(0.5), -2.0)[-1.0]
+#test(Activation.Sigmoid, 0.0)[0.5]
+#test(Activation.Tanh, 0.0)[0.0]
+pub fun activate(f: Activation, x: Real) -> Real {
+    return match f {
+        Relu => if x > 0.0 { x } else { 0.0 }
+        LeakyRelu(slope) => if x > 0.0 { x } else { slope * x }
+        Sigmoid => sigmoid(x)
+        Tanh => x.tanh()
+    }
+}
+
+// The slope of `f` where its value is `y`: each of these functions has one
+// that its value alone tells.
+#test(Activation.Relu, 3.0)[1.0]
+#test(Activation.LeakyRelu(0.5), -1.0)[0.5]
+#test(Activation.Sigmoid, 0.5)[0.25]
+#test(Activation.Tanh, 0.5)[0.75]
+fun slope_at(f: Activation, y: Real) -> Real {
+    return match f {
+        Relu => if y > 0.0 { 1.0 } else { 0.0 }
+        LeakyRelu(slope) => if y > 0.0 { 1.0 } else { slope }
+        Sigmoid => y * (1.0 - y)
+        Tanh => 1.0 - y * y
+    }
+}
+
+// 1 / (1 + e^-x), without e^x growing past what a number holds.
+#test(0.0)[0.5]
+#test(-1000.0)[0.0]
+#test(1000.0)[1.0]
+fun sigmoid(x: Real) -> Real {
+    if x >= 0.0 { return 1.0 / (1.0 + (-x).exp()) }
+    let e = x.exp()
+    return e / (1.0 + e)
+}
+
+// ln(1 + e^x), without e^x growing past what a number holds.
+#test(-1000.0)[0.0]
+#test(1000.0)[1000.0]
+fun softplus(x: Real) -> Real {
+    let big = if x > 0.0 { x } else { 0.0 }
+    return big + (1.0 + (-x.abs()).exp()).ln()
+}
+
+impl Tensor {
+    // self = the softmax of each row of `width` numbers of `a`: e to each,
+    // over their sum. The row's largest is taken off first, which changes
+    // nothing but keeps e^x from growing past what a number holds.
+    fun set_softmax(var self, a: Tensor, width: int) {
+        var at = 0
+        while at < a.data.len() {
+            let top = a.data[at + largest(a.data, at, width)]
+            var sum: Real = 0.0
+            for i in at..at + width {
+                let e = (a.data[i] - top).exp()
+                self.data[i] = e
+                sum += e
+            }
+            for i in at..at + width { self.data[i] = self.data[i] / sum }
+            at += width
+        }
+    }
+}
+
+impl Graph {
+    // ---- parameters and inputs ----
+
+    // Adds a trained parameter that starts as `start`; `name` is what a
+    // weight file calls it. A failure once the pass has begun.
+    #track_caller
+    fun param(var self, name: str, start: Tensor) -> Var {
+        return self.keep(name, start, Op.Param)
+    }
+
+    // Adds a tensor that is kept and saved with the parameters but not
+    // trained, such as the averages of `batch_norm`.
+    #track_caller
+    fun memory(var self, name: str, start: Tensor) -> Var {
+        return self.keep(name, start, Op.Memory)
+    }
+
+    #track_caller
+    priv fun keep(var self, name: str, start: Tensor, op: Op) -> Var {
+        if self.used > self.params { panic(f"param: '{name}' comes after this pass's first operation: reset() first") }
+        self.names.push(name)
+        self.params += 1
+        let trained = match op {
+            Param => true
+            _ => false
+        }
+        let v = self.node(start.shape, op, trained)
+        self.nodes[v.id].value.copy_from(start)
+        return v
+    }
+
+    // Puts a tensor into this pass: a batch of samples, the targets.
+    fun input(var self, x: Tensor) -> Var {
+        let v = self.node(x.shape, Op.Input, false)
+        self.nodes[v.id].value.copy_from(x)
+        return v
+    }
+
+    // Puts the rows `picks` of `x` into this pass, in this order.
+    fun input_rows(var self, x: Tensor, picks: [int]) -> Var {
+        var shape = x.shape
+        shape[0] = picks.len()
+        let v = self.node(shape, Op.Input, false)
+        self.nodes[v.id].value.gather_rows(x, picks)
+        return v
+    }
+
+    // Forgets everything but the parameters, for the next pass.
+    fun reset(var self) {
+        self.used = self.params
+    }
+
+    // The numbers of `v`.
+    fun value(self, v: Var) -> Tensor {
+        return self.nodes[v.id].value
+    }
+
+    // Gives the parameter or input `v` other numbers, of its shape: weights
+    // from elsewhere.
+    #track_caller
+    fun set_value(var self, v: Var, x: Tensor) {
+        if x.shape != self.shape(v) { panic(f"set_value: {shape_text(x.shape)} for {shape_text(self.shape(v))}") }
+        self.nodes[v.id].value.copy_from(x)
+    }
+
+    // The gradient the last `backward` gave `v`, in `v`'s shape; no numbers
+    // where nothing trained is behind `v`.
+    fun gradient(self, v: Var) -> Tensor {
+        return self.nodes[v.id].grad
+    }
+
+    // The sizes of `v`.
+    fun shape(self, v: Var) -> [int] {
+        return self.nodes[v.id].value.shape
+    }
+
+    // The parameters (and memories) in the order they were added.
+    fun parameters(self) -> [Var] {
+        return [for i in 0..self.params { Var { id: i } }]
+    }
+
+    // Whether `v` is a trained parameter.
+    fun is_trained(self, v: Var) -> bool {
+        return match self.nodes[v.id].op {
+            Param => true
+            _ => false
+        }
+    }
+
+    // How many numbers are trained.
+    fun trained_size(self) -> int {
+        var n = 0
+        for v in self.parameters() {
+            if self.is_trained(v) { n += self.nodes[v.id].value.size() }
+        }
+        return n
+    }
+
+    // The next node, for a result of the shape. It takes the memory of the
+    // node that stood there in the pass before where the size is the same,
+    // as it is for every batch but a last smaller one: training then
+    // allocates nothing for its tensors. The numbers are what they were.
+    priv fun node(var self, shape: [int], op: Op, trained: bool) -> Var {
+        let n = self.used
+        let size = size_of(shape)
+        if n == self.nodes.len() {
+            self.nodes.push(Node { value: zeros(shape), grad: empty(), op: op, trained: trained, aux: empty(), picks: [] })
+        } else {
+            if self.nodes[n].value.data.len() != size { self.nodes[n].value.data = list.filled(size, 0.0) }
+            self.nodes[n].value.shape = shape
+            self.nodes[n].op = op
+            self.nodes[n].trained = trained
+        }
+        self.used = n + 1
+        return Var { id: n }
+    }
+
+    // Room for `size` numbers in node `n`'s `aux`.
+    priv fun need_aux(var self, n: int, size: int) {
+        if self.nodes[n].aux.data.len() != size { self.nodes[n].aux = zeros([size]) }
+    }
+
+    // ---- operations ----
+
+    // The matrix product of `a`, [.., n], and `b`, [n, m]: [.., m]. Sizes of
+    // `a` before the last two are more rows, so a batch of sequences is
+    // multiplied step by step.
+    #track_caller
+    fun matmul(var self, a: Var, b: Var) -> Var {
+        let sa = self.shape(a)
+        let sb = self.shape(b)
+        if sa.len() < 2 || sb.len() != 2 || sa[^1] != sb[0] {
+            panic(f"matmul: {shape_text(sa)} by {shape_text(sb)}: the second must be a matrix with a row for each number of the first's last size")
+        }
+        var shape = sa
+        shape[sa.len() - 1] = sb[1]
+        let v = self.node(shape, Op.Matmul(a.id, b.id), self.trains(a) || self.trains(b))
+        self.nodes[v.id].value.fill(0.0)
+        self.nodes[v.id].value.add_product(0, self.nodes[a.id].value, rows_of(sb[0]), self.nodes[b.id].value, 0, size_of(sa) / sb[0], sb[0], sb[1])
+        return v
+    }
+
+    // `x` with number j of `bias` added to all that stands at j along `axis`:
+    // a bias for each column of a matrix (axis 1), for each channel of a
+    // batch of images (axis 1 of [batch, channels, height, width]).
+    #track_caller
+    fun add_bias(var self, x: Var, bias: Var, axis: int) -> Var {
+        let sx = self.shape(x)
+        let sb = self.shape(bias)
+        if axis < 0 || axis >= sx.len() || sb.len() != 1 || sb[0] != sx[axis] {
+            panic(f"add_bias: {shape_text(sb)} along axis {axis} of {shape_text(sx)}: the bias must have one number for each place on the axis")
+        }
+        let v = self.node(sx, Op.AddBias(x.id, bias.id, axis), self.trains(x) || self.trains(bias))
+        self.nodes[v.id].value.copy_from(self.nodes[x.id].value)
+        self.nodes[v.id].value.add_along(self.nodes[bias.id].value, size_of(sx[:axis]), size_of(sx[axis + 1:]))
+        return v
+    }
+
+    // a + b, number by number, of one shape.
+    #track_caller
+    fun add(var self, a: Var, b: Var) -> Var {
+        self.same_shape("add", a, b)
+        let v = self.node(self.shape(a), Op.Add(a.id, b.id), self.trains(a) || self.trains(b))
+        self.nodes[v.id].value.copy_from(self.nodes[a.id].value)
+        self.nodes[v.id].value.add_scaled(self.nodes[b.id].value, 1.0)
+        return v
+    }
+
+    // a - b, number by number, of one shape.
+    #track_caller
+    fun sub(var self, a: Var, b: Var) -> Var {
+        self.same_shape("sub", a, b)
+        let v = self.node(self.shape(a), Op.Sub(a.id, b.id), self.trains(a) || self.trains(b))
+        self.nodes[v.id].value.copy_from(self.nodes[a.id].value)
+        self.nodes[v.id].value.add_scaled(self.nodes[b.id].value, -1.0)
+        return v
+    }
+
+    // a * b, number by number, of one shape (not the matrix product).
+    #track_caller
+    fun mul(var self, a: Var, b: Var) -> Var {
+        self.same_shape("mul", a, b)
+        let v = self.node(self.shape(a), Op.Mul(a.id, b.id), self.trains(a) || self.trains(b))
+        self.nodes[v.id].value.fill(0.0)
+        self.nodes[v.id].value.add_times(self.nodes[a.id].value, self.nodes[b.id].value)
+        return v
+    }
+
+    // k * a + c, for the numbers `k` and `c`.
+    fun scale(var self, a: Var, k: Real, c: Real = 0.0) -> Var {
+        let v = self.node(self.shape(a), Op.Scale(a.id, k), self.trains(a))
+        self.nodes[v.id].value.set_scaled(self.nodes[a.id].value, k, c)
+        return v
+    }
+
+    // `f` of every number of `x`.
+    fun activation(var self, x: Var, f: Activation) -> Var {
+        let v = self.node(self.shape(x), Op.Activate(x.id, f), self.trains(x))
+        for i in 0..self.nodes[x.id].value.data.len() {
+            self.nodes[v.id].value.data[i] = activate(f, self.nodes[x.id].value.data[i])
+        }
+        return v
+    }
+
+    // The larger of each number and 0.
+    fun relu(var self, x: Var) -> Var { return self.activation(x, Activation.Relu) }
+
+    // 1 / (1 + e^-x) of each number.
+    fun sigmoid(var self, x: Var) -> Var { return self.activation(x, Activation.Sigmoid) }
+
+    // The hyperbolic tangent of each number.
+    fun tanh(var self, x: Var) -> Var { return self.activation(x, Activation.Tanh) }
+
+    // Each row along the last size as probabilities: positive, their sum 1.
+    // A classifier trained with `cross_entropy` doesn't need it, that loss
+    // takes the scores before it.
+    #track_caller
+    fun softmax(var self, x: Var) -> Var {
+        let s = self.shape(x)
+        if s.len() == 0 { panic("softmax: a single number has no row") }
+        let v = self.node(s, Op.Softmax(x.id), self.trains(x))
+        self.nodes[v.id].value.set_softmax(self.nodes[x.id].value, s[^1])
+        return v
+    }
+
+    // The same numbers in another shape.
+    #track_caller
+    fun reshape(var self, x: Var, shape: [int]) -> Var {
+        if size_of(shape) != self.nodes[x.id].value.size() {
+            panic(f"reshape: {shape_text(self.shape(x))} has {self.nodes[x.id].value.size()} numbers, {shape_text(shape)} has {size_of(shape)}")
+        }
+        let v = self.node(shape, Op.Reshape(x.id), self.trains(x))
+        self.nodes[v.id].value.copy_from(self.nodes[x.id].value)
+        return v
+    }
+
+    // While training, each number is dropped (0) with the chance `rate` and
+    // the others grow by 1 / (1 - rate), so that sums stay as large as they
+    // were; otherwise `x` itself.
+    #track_caller
+    fun dropout(var self, x: Var, rate: Real) -> Var {
+        if rate < 0.0 || rate >= 1.0 { panic(f"dropout: the rate {rate} isn't in 0..1") }
+        if !self.training { return x }
+        let v = self.node(self.shape(x), Op.Dropout(x.id), self.trains(x))
+        let n = self.nodes[x.id].value.size()
+        self.need_aux(v.id, n)
+        for i in 0..n {
+            self.nodes[v.id].aux.data[i] = if (self.rng.float() as Real) < rate { 0.0 } else { 1.0 / (1.0 - rate) }
+        }
+        self.nodes[v.id].value.fill(0.0)
+        self.nodes[v.id].value.add_times(self.nodes[x.id].value, self.nodes[v.id].aux)
+        return v
+    }
+
+    // ---- images: [batch, channels, height, width] ----
+
+    // The images `x` convolved with `w`, [out channels, channels, size,
+    // size], the window moving `stride` pixels a step over an image with
+    // `padding` pixels of 0 around it. (What is computed is the
+    // cross-correlation: the kernel isn't mirrored, as is usual.)
+    #track_caller
+    fun conv2d(var self, x: Var, w: Var, stride: int = 1, padding: int = 0) -> Var {
+        let sx = self.shape(x)
+        let sw = self.shape(w)
+        if sx.len() != 4 || sw.len() != 4 || sx[1] != sw[1] || sw[2] != sw[3] {
+            panic(f"conv2d: images {shape_text(sx)}, weights {shape_text(sw)}: they must be [batch, channels, height, width] and [out channels, the same channels, size, size]")
+        }
+        let win = Window { size: sw[2], stride: stride, padding: padding }
+        let (down, across) = self.places("conv2d", sx, win)
+        let v = self.node([sx[0], sw[0], down, across], Op.Conv2d(x.id, w.id, win), self.trains(x) || self.trains(w))
+        let places = down * across
+        let inner = sx[1] * win.size * win.size
+        self.need_aux(v.id, inner * places)
+        self.nodes[v.id].value.fill(0.0)
+        for i in 0..sx[0] {
+            self.nodes[v.id].aux.gather_patches(self.nodes[x.id].value, i * size_of(sx[1:]), sx[1], sx[2], sx[3], win)
+            self.nodes[v.id].value.add_product(i * sw[0] * places, self.nodes[w.id].value, rows_of(inner), self.nodes[v.id].aux, 0, sw[0], inner, places)
+        }
+        return v
+    }
+
+    // The largest number in each window of `size` x `size` pixels, moving
+    // `stride` pixels a step (`size` for 0).
+    #track_caller
+    fun max_pool(var self, x: Var, size: int, stride: int = 0) -> Var {
+        let s = self.shape(x)
+        let win = pool_window(size, stride)
+        let (down, across) = self.places("max_pool", s, win)
+        let v = self.node([s[0], s[1], down, across], Op.MaxPool(x.id), self.trains(x))
+        self.nodes[v.id].picks = self.nodes[v.id].value.set_window_max(self.nodes[x.id].value, s[0] * s[1], s[2], s[3], win)
+        return v
+    }
+
+    // The mean of each window of `size` x `size` pixels, moving `stride`
+    // pixels a step (`size` for 0).
+    #track_caller
+    fun avg_pool(var self, x: Var, size: int, stride: int = 0) -> Var {
+        let s = self.shape(x)
+        let win = pool_window(size, stride)
+        let (down, across) = self.places("avg_pool", s, win)
+        let v = self.node([s[0], s[1], down, across], Op.AvgPool(x.id, win), self.trains(x))
+        self.nodes[v.id].value.set_window_mean(self.nodes[x.id].value, s[0] * s[1], s[2], s[3], win)
+        return v
+    }
+
+    #track_caller
+    priv fun places(self, what: str, s: [int], win: Window) -> (int, int) {
+        if s.len() != 4 { panic(f"{what}: {shape_text(s)} aren't images: [batch, channels, height, width]") }
+        if win.size < 1 || win.stride < 1 || win.padding < 0 {
+            panic(f"{what}: a window of size {win.size}, stride {win.stride}, padding {win.padding}")
+        }
+        let down = win.places(s[2])
+        let across = win.places(s[3])
+        if down < 1 || across < 1 {
+            panic(f"{what}: a window of {win.size} x {win.size} doesn't fit an image of {s[2]} x {s[3]} with padding {win.padding}")
+        }
+        return (down, across)
+    }
+
+    // Batch normalisation: each feature (axis 1: a column of a matrix, a
+    // channel of images) with its mean taken off and divided by its standard
+    // deviation, then times `scale` plus `shift`, one number of each per
+    // feature. While training the mean and variance are the batch's, and
+    // `mean` and `variance` (memories) move towards them by the share
+    // `momentum`; otherwise they are used instead.
+    #track_caller
+    fun batch_norm(var self, x: Var, scale: Var, shift: Var, mean: Var, variance: Var, momentum: Real = 0.1) -> Var {
+        let s = self.shape(x)
+        if s.len() < 2 { panic(f"batch_norm: {shape_text(s)} has no features: [batch, features, ..]") }
+        let c = s[1]
+        for p in [scale, shift, mean, variance] {
+            if self.shape(p) != [c] { panic(f"batch_norm: {shape_text(self.shape(p))} for the {c} features of {shape_text(s)}") }
+        }
+        let v = self.node(s, Op.BatchNorm(x.id, scale.id, shift.id, self.training), self.trains(x) || self.trains(scale) || self.trains(shift))
+        // each feature's mean, then each one's factor, 1 / its deviation
+        self.need_aux(v.id, 2 * c)
+        let inner = size_of(s[2:])
+        let count = (s[0] * inner) as Real
+        for j in 0..c {
+            var m: Real = self.nodes[mean.id].value.data[j]
+            var vr: Real = self.nodes[variance.id].value.data[j]
+            if self.training {
+                let (bm, bv) = moments(self.nodes[x.id].value, j, s[0], c, inner, count)
+                m = bm
+                vr = bv
+                self.nodes[mean.id].value.data[j] += momentum * (bm - self.nodes[mean.id].value.data[j])
+                self.nodes[variance.id].value.data[j] += momentum * (bv - self.nodes[variance.id].value.data[j])
+            }
+            let factor = 1.0 / (vr + VARIANCE_FLOOR).sqrt()
+            self.nodes[v.id].aux.data[j] = m
+            self.nodes[v.id].aux.data[c + j] = factor
+            let k = self.nodes[scale.id].value.data[j]
+            let b = self.nodes[shift.id].value.data[j]
+            for i in 0..s[0] {
+                let at = (i * c + j) * inner
+                for q in at..at + inner { self.nodes[v.id].value.data[q] = (self.nodes[x.id].value.data[q] - m) * factor * k + b }
+            }
+        }
+        return v
+    }
+
+    // ---- sequences: [batch, steps, features] ----
+
+    // Step `t` of the sequences: [batch, features].
+    #track_caller
+    fun step(var self, x: Var, t: int) -> Var {
+        let s = self.shape(x)
+        if s.len() != 3 { panic(f"step: {shape_text(s)} aren't sequences: [batch, steps, features]") }
+        if t < 0 || t >= s[1] { panic(f"step: there is no step {t} in {shape_text(s)}") }
+        let v = self.node([s[0], s[2]], Op.Step(x.id, t), self.trains(x))
+        for i in 0..s[0] { self.nodes[v.id].value.set_range(i * s[2], self.nodes[x.id].value, (i * s[1] + t) * s[2], s[2]) }
+        return v
+    }
+
+    // The steps, each [batch, features], as sequences: `step` undone.
+    #track_caller
+    fun stack(var self, steps: [Var]) -> Var {
+        if steps.len() == 0 { panic("stack: no steps") }
+        let s = self.shape(steps[0])
+        var trained = false
+        for x in steps {
+            self.same_shape("stack", steps[0], x)
+            trained = trained || self.trains(x)
+        }
+        if s.len() != 2 { panic(f"stack: a step of the shape {shape_text(s)}: [batch, features]") }
+        let v = self.node([s[0], steps.len(), s[1]], Op.Stack([for x in steps { x.id }]), trained)
+        for t in 0..steps.len() {
+            for i in 0..s[0] { self.nodes[v.id].value.set_range((i * steps.len() + t) * s[1], self.nodes[steps[t].id].value, i * s[1], s[1]) }
+        }
+        return v
+    }
+
+    // ---- losses: one number each, the mean over the batch ----
+
+    // The mean of all numbers of `x`.
+    #track_caller
+    fun mean(var self, x: Var) -> Var {
+        let n = self.nodes[x.id].value.size()
+        if n == 0 { panic("mean: no numbers") }
+        let v = self.node([], Op.Mean(x.id), self.trains(x))
+        self.nodes[v.id].value.data[0] = self.nodes[x.id].value.sum() / n as Real
+        return v
+    }
+
+    // The mean of (prediction - target)^2 over all numbers.
+    #track_caller
+    fun mean_squared(var self, prediction: Var, target: Var) -> Var {
+        self.same_shape("mean_squared", prediction, target)
+        let v = self.node([], Op.MeanSquared(prediction.id, target.id), self.trains(prediction))
+        let n = self.nodes[prediction.id].value.size()
+        var sum: Real = 0.0
+        for i in 0..n {
+            let d = self.nodes[prediction.id].value.data[i] - self.nodes[target.id].value.data[i]
+            sum += d * d
+        }
+        self.nodes[v.id].value.data[0] = sum / n as Real
+        return v
+    }
+
+    // For a classifier: `scores` has a row of numbers, one for each class
+    // (what a last layer without an activation gives), `classes` the number
+    // of the right class for each row. The loss is the mean of -ln(p), p the
+    // probability that `softmax` gives the right class.
+    #track_caller
+    fun cross_entropy(var self, scores: Var, classes: Var) -> Var {
+        let s = self.shape(scores)
+        if s.len() < 2 || self.shape(classes) != s[:s.len() - 1] {
+            panic(f"cross_entropy: scores {shape_text(s)}, classes {shape_text(self.shape(classes))}: there must be one class for each row of scores")
+        }
+        let width = s[^1]
+        let rows = size_of(s) / width
+        let v = self.node([], Op.CrossEntropy(scores.id, classes.id), self.trains(scores))
+        self.need_aux(v.id, rows * width)
+        self.nodes[v.id].aux.set_softmax(self.nodes[scores.id].value, width)
+        var sum: Real = 0.0
+        for i in 0..rows {
+            let c = self.nodes[classes.id].value.data[i] as int
+            if c < 0 || c >= width { panic(f"cross_entropy: row {i} has the class {c}, the scores are for {width} classes") }
+            // -ln(p) by way of the likeliest class, whose probability is at
+            // least 1 / width: p itself may be too small to take a logarithm of
+            let first = i * width
+            let top = first + largest(self.nodes[scores.id].value.data, first, width)
+            sum += self.nodes[scores.id].value.data[top] - self.nodes[scores.id].value.data[first + c] - self.nodes[v.id].aux.data[top].ln()
+        }
+        self.nodes[v.id].value.data[0] = sum / rows as Real
+        return v
+    }
+
+    // For yes-or-no answers: `scores` are numbers before `sigmoid`, `targets`
+    // 1 for yes and 0 for no. The loss is the mean of -ln(p), p the
+    // probability that the sigmoid gives the right answer.
+    #track_caller
+    fun binary_cross_entropy(var self, scores: Var, targets: Var) -> Var {
+        self.same_shape("binary_cross_entropy", scores, targets)
+        let v = self.node([], Op.BinaryCrossEntropy(scores.id, targets.id), self.trains(scores))
+        let n = self.nodes[scores.id].value.size()
+        self.need_aux(v.id, n)
+        var sum: Real = 0.0
+        for i in 0..n {
+            let x = self.nodes[scores.id].value.data[i]
+            self.nodes[v.id].aux.data[i] = sigmoid(x)
+            sum += softplus(x) - x * self.nodes[targets.id].value.data[i]
+        }
+        self.nodes[v.id].value.data[0] = sum / n as Real
+        return v
+    }
+
+    #track_caller
+    priv fun same_shape(self, what: str, a: Var, b: Var) {
+        if self.shape(a) != self.shape(b) { panic(f"{what}: {shape_text(self.shape(a))} and {shape_text(self.shape(b))} aren't one shape") }
+    }
+
+    priv fun trains(self, v: Var) -> bool {
+        return self.nodes[v.id].trained
+    }
+
+    // ---- the way back ----
+
+    // The gradient of `loss`, a single number, for everything it was computed
+    // from that has a parameter behind it. The gradients of an earlier call
+    // are gone.
+    #track_caller
+    fun backward(var self, loss: Var) {
+        if self.nodes[loss.id].value.size() != 1 { panic(f"backward: {shape_text(self.shape(loss))} isn't a single number") }
+        if !self.trains(loss) { panic("backward: no parameter is behind the loss") }
+        for i in 0..self.used {
+            if !self.nodes[i].trained { continue }
+            if self.nodes[i].grad.data.len() != self.nodes[i].value.data.len() {
+                self.nodes[i].grad = zeros(self.nodes[i].value.shape)
+            } else {
+                self.nodes[i].grad.shape = self.nodes[i].value.shape
+                self.nodes[i].grad.fill(0.0)
+            }
+        }
+        self.nodes[loss.id].grad.data[0] = 1.0
+        var i = loss.id
+        while i >= self.params {
+            if self.nodes[i].trained { self.pull_back(i) }
+            i -= 1
+        }
+    }
+
+    // The chain rule at node `n`: what it read gets its share of node `n`'s
+    // gradient, which is complete by now, as only later nodes read node `n`.
+    priv fun pull_back(var self, n: int) {
+        let s = self.nodes[n].value.shape
+        match self.nodes[n].op {
+            Input | Param | Memory => {}
+            Matmul(a, b) => {
+                let inner = self.nodes[b].value.shape[0]
+                let m = self.nodes[b].value.shape[1]
+                let rows = size_of(s) / m
+                // y = a b: a's gradient is y's times b transposed, b's is a
+                // transposed times y's
+                if self.nodes[a].trained { self.nodes[a].grad.add_product_transposed(0, self.nodes[n].grad, 0, self.nodes[b].value, 0, rows, m, inner) }
+                if self.nodes[b].trained { self.nodes[b].grad.add_product(0, self.nodes[a].value, columns_of(inner), self.nodes[n].grad, 0, inner, rows, m) }
+            }
+            AddBias(x, b, axis) => {
+                if self.nodes[x].trained { self.nodes[x].grad.add_scaled(self.nodes[n].grad, 1.0) }
+                if self.nodes[b].trained { self.nodes[b].grad.add_sums_along(self.nodes[n].grad, size_of(s[:axis]), size_of(s[axis + 1:])) }
+            }
+            Add(a, b) => {
+                if self.nodes[a].trained { self.nodes[a].grad.add_scaled(self.nodes[n].grad, 1.0) }
+                if self.nodes[b].trained { self.nodes[b].grad.add_scaled(self.nodes[n].grad, 1.0) }
+            }
+            Sub(a, b) => {
+                if self.nodes[a].trained { self.nodes[a].grad.add_scaled(self.nodes[n].grad, 1.0) }
+                if self.nodes[b].trained { self.nodes[b].grad.add_scaled(self.nodes[n].grad, -1.0) }
+            }
+            Mul(a, b) => {
+                if self.nodes[a].trained { self.nodes[a].grad.add_times(self.nodes[n].grad, self.nodes[b].value) }
+                if self.nodes[b].trained { self.nodes[b].grad.add_times(self.nodes[n].grad, self.nodes[a].value) }
+            }
+            Scale(a, k) => self.nodes[a].grad.add_scaled(self.nodes[n].grad, k)
+            Activate(x, f) => {
+                for i in 0..self.nodes[n].value.data.len() {
+                    self.nodes[x].grad.data[i] += self.nodes[n].grad.data[i] * slope_at(f, self.nodes[n].value.data[i])
+                }
+            }
+            Softmax(x) => {
+                // the slope of p_i by x_j is p_i (1 if i == j) - p_i p_j
+                let width = s[^1]
+                var at = 0
+                while at < self.nodes[n].value.data.len() {
+                    var along: Real = 0.0
+                    for i in at..at + width { along += self.nodes[n].grad.data[i] * self.nodes[n].value.data[i] }
+                    for i in at..at + width { self.nodes[x].grad.data[i] += self.nodes[n].value.data[i] * (self.nodes[n].grad.data[i] - along) }
+                    at += width
+                }
+            }
+            Reshape(x) => self.nodes[x].grad.add_scaled(self.nodes[n].grad, 1.0)
+            Dropout(x) => self.nodes[x].grad.add_times(self.nodes[n].grad, self.nodes[n].aux)
+            Conv2d(x, w, win) => self.pull_back_conv2d(n, x, w, win)
+            MaxPool(x) => self.nodes[x].grad.add_at(self.nodes[n].picks, self.nodes[n].grad)
+            AvgPool(x, win) => {
+                let sx = self.nodes[x].value.shape
+                self.nodes[x].grad.add_window_mean(self.nodes[n].grad, sx[0] * sx[1], sx[2], sx[3], win)
+            }
+            BatchNorm(x, scale, shift, of_batch) => self.pull_back_batch_norm(n, x, scale, shift, of_batch)
+            Step(x, t) => {
+                let sx = self.nodes[x].value.shape
+                for i in 0..sx[0] { self.nodes[x].grad.add_range((i * sx[1] + t) * sx[2], self.nodes[n].grad, i * sx[2], sx[2]) }
+            }
+            Stack(steps) => {
+                for t in 0..steps.len() {
+                    if !self.nodes[steps[t]].trained { continue }
+                    for i in 0..s[0] { self.nodes[steps[t]].grad.add_range(i * s[2], self.nodes[n].grad, (i * s[1] + t) * s[2], s[2]) }
+                }
+            }
+            Mean(x) => {
+                let g = self.nodes[n].grad.data[0] / self.nodes[x].value.size() as Real
+                for i in 0..self.nodes[x].value.size() { self.nodes[x].grad.data[i] += g }
+            }
+            MeanSquared(p, t) => {
+                let k = 2.0 * self.nodes[n].grad.data[0] / self.nodes[p].value.size() as Real
+                self.nodes[p].grad.add_scaled(self.nodes[p].value, k)
+                self.nodes[p].grad.add_scaled(self.nodes[t].value, -k)
+            }
+            CrossEntropy(x, classes) => {
+                // the probabilities less 1 for the right class
+                let width = self.nodes[x].value.shape[^1]
+                let rows = self.nodes[classes].value.size()
+                let k = self.nodes[n].grad.data[0] / rows as Real
+                self.nodes[x].grad.add_scaled(self.nodes[n].aux, k)
+                for i in 0..rows { self.nodes[x].grad.data[i * width + self.nodes[classes].value.data[i] as int] -= k }
+            }
+            BinaryCrossEntropy(x, t) => {
+                // the probability less the target
+                let k = self.nodes[n].grad.data[0] / self.nodes[x].value.size() as Real
+                self.nodes[x].grad.add_scaled(self.nodes[n].aux, k)
+                self.nodes[x].grad.add_scaled(self.nodes[t].value, -k)
+            }
+        }
+    }
+
+    // Image by image, as a matrix product Y = W P over the patches P: W's
+    // gradient is Y's times P transposed; P's is W transposed times Y's, and
+    // goes back to the pixels the patches came from.
+    priv fun pull_back_conv2d(var self, n: int, x: int, w: int, win: Window) {
+        let sx = self.nodes[x].value.shape
+        let sy = self.nodes[n].value.shape
+        let places = sy[2] * sy[3]
+        let inner = sx[1] * win.size * win.size
+        let image = size_of(sx[1:])
+        for i in 0..sx[0] {
+            let y = i * sy[1] * places
+            if self.nodes[w].trained {
+                self.nodes[n].aux.gather_patches(self.nodes[x].value, i * image, sx[1], sx[2], sx[3], win)
+                self.nodes[w].grad.add_product_transposed(0, self.nodes[n].grad, y, self.nodes[n].aux, 0, sy[1], places, inner)
+            }
+            if self.nodes[x].trained {
+                self.nodes[n].aux.fill(0.0)
+                self.nodes[n].aux.add_product(0, self.nodes[w].value, columns_of(inner), self.nodes[n].grad, y, inner, sy[1], places)
+                self.nodes[x].grad.scatter_patches(i * image, self.nodes[n].aux, sx[1], sx[2], sx[3], win)
+            }
+        }
+    }
+
+    // y = z scale + shift with z = (x - mean) factor. While training the
+    // mean and the factor depend on x too: with g the gradient of z, that of
+    // x is factor (g - mean of g - z times mean of g z).
+    priv fun pull_back_batch_norm(var self, n: int, x: int, scale: int, shift: int, of_batch: bool) {
+        let s = self.nodes[n].value.shape
+        let c = s[1]
+        let inner = size_of(s[2:])
+        let count = (s[0] * inner) as Real
+        for j in 0..c {
+            let m = self.nodes[n].aux.data[j]
+            let factor = self.nodes[n].aux.data[c + j]
+            let k = self.nodes[scale].value.data[j]
+            var sum: Real = 0.0
+            var sum_z: Real = 0.0
+            for i in 0..s[0] {
+                let at = (i * c + j) * inner
+                for q in at..at + inner {
+                    let g = self.nodes[n].grad.data[q]
+                    sum += g
+                    sum_z += g * (self.nodes[x].value.data[q] - m) * factor
+                }
+            }
+            if self.nodes[scale].trained { self.nodes[scale].grad.data[j] += sum_z }
+            if self.nodes[shift].trained { self.nodes[shift].grad.data[j] += sum }
+            if !self.nodes[x].trained { continue }
+            let mean_g = if of_batch { sum / count } else { 0.0 }
+            let mean_gz = if of_batch { sum_z / count } else { 0.0 }
+            for i in 0..s[0] {
+                let at = (i * c + j) * inner
+                for q in at..at + inner {
+                    let z = (self.nodes[x].value.data[q] - m) * factor
+                    self.nodes[x].grad.data[q] += k * factor * (self.nodes[n].grad.data[q] - mean_g - z * mean_gz)
+                }
+            }
+        }
+    }
+}
+
+// The mean and the variance of feature `j` of `x`, [batch, c, inner numbers].
+fun moments(x: Tensor, j: int, batch: int, c: int, inner: int, count: Real) -> (Real, Real) {
+    var sum: Real = 0.0
+    for i in 0..batch {
+        let at = (i * c + j) * inner
+        for q in at..at + inner { sum += x.data[q] }
+    }
+    let m = sum / count
+    var squares: Real = 0.0
+    for i in 0..batch {
+        let at = (i * c + j) * inner
+        for q in at..at + inner { squares += (x.data[q] - m) * (x.data[q] - m) }
+    }
+    return m, squares / count
+}
+
+// A pooling window: `stride` 0 is the window's size.
+fun pool_window(size: int, stride: int) -> Window {
+    return Window { size: size, stride: if stride == 0 { size } else { stride }, padding: 0 }
+}

@@ -1,0 +1,79 @@
+// A convolutional network that reads digits. The digits are drawn here, five
+// by seven dots each, somewhere in an image of 12 x 12 pixels, with noise over
+// them, so the example needs no files (mnist.my reads real ones):
+//
+//     myla run examples/neural_networks/digits.my --package nn=lib/nn
+
+import nn as nn
+import std.random as random
+
+const SIDE: int = 12
+
+// The dots of the digit `d`, seven rows of five.
+#test(1)[["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."]]
+fun dots(d: int) -> [str] {
+    return match d {
+        0 => [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."]
+        1 => ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."]
+        2 => [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"]
+        3 => ["#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."]
+        4 => ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."]
+        5 => ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."]
+        6 => ["..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."]
+        7 => ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."]
+        8 => [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."]
+        _ => [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."]
+    }
+}
+
+// `n` images of digits, each somewhere else, under noise.
+fun digits(n: int, seed: uint64) -> nn.Dataset {
+    var rng = random.seeded(seed)
+    var images: [[nn.Real]] = []
+    var classes: [int] = []
+    for i in 0..n {
+        let d = i % 10
+        let left = rng.int_in(1, 6)
+        let top = rng.int_in(1, 5)
+        let rows = dots(d)
+        var image: [nn.Real] = []
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let inside = x >= left && x < left + 5 && y >= top && y < top + 7
+                let ink = if inside && rows[y - top][x - left] == '#' { 0.6 } else { 0.0 }
+                image.push((ink + rng.float() * 0.4) as nn.Real)
+            }
+        }
+        images.push(image)
+        classes.push(d)
+    }
+    return nn.classified(images, classes)
+}
+
+fun print_image(pixels: [nn.Real]) {
+    let shades = " .:-=+*#%@"
+    for y in 0..SIDE {
+        print([for p in pixels[y * SIDE:(y + 1) * SIDE] { let k = (p * 9.99) as int; shades[k:k + 1] + shades[k:k + 1] }].join(""))
+    }
+}
+
+fun main() {
+    let train = digits(2000, 1)
+    let test = digits(500, 2)
+    var net = nn.sequential([1, SIDE, SIDE], [
+        nn.conv2d(8, 3), nn.batch_norm(), nn.relu(), nn.max_pool(2),
+        nn.conv2d(16, 3), nn.batch_norm(), nn.relu(),
+        nn.flatten(), nn.dropout(0.2),
+        nn.dense(10),
+    ], 1)
+    print(net.summary())
+    let how = nn.training(6, 20, nn.adam(0.01), nn.Loss.CrossEntropy)
+    net.fit(train, how.validated_on(test).watched((e) => {
+        print(e.line())
+        return true
+    }))
+
+    let sample = test.inputs.row(7)
+    print_image(sample)
+    print(f"that is a {net.classify(sample)}")
+}

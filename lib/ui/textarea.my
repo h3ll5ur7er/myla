@@ -36,7 +36,7 @@ from std.window import Event, Key, Button, Modifiers, Cursor, Composition
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
 from .fonts import Typeface
-from .view import View, Kind, Env, Action, Role, view_of, zstack, AccessState, state_bit
+from .view import View, Kind, Env, Action, Role, view_of, no_action, zstack, AccessState, state_bit
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, TextRun, Handler, bitmap_scale
 from .element import Matcher
@@ -560,7 +560,7 @@ pub const LIGATURES: str = "ligatures"
 
 
 fun no_set(s: str) -> Action {
-    return Action { fire: async () => {} }
+    return no_action()
 }
 
 pub fun new_area(value: str) -> AreaState {

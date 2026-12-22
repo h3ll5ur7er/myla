@@ -36,6 +36,7 @@ fun main() {
 | look up how something is written | [[Language]] |
 | find a function, for text, files, dates, the network, … | [[Language/Standard-library]] |
 | make a program with a window | [[Tutorial/Building-a-user-interface]], then [[Language/UI-library]] |
+| train a neural network | [[Tutorial/Training-a-network]], then [[Language/Neural-networks]] |
 | know what a word means | [[Language/Glossary]] |
 
 The website has the same pages, with examples you can change and run in the browser, and a course with exercises.

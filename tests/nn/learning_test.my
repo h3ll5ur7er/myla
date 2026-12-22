@@ -1,0 +1,86 @@
+// Convolutional and recurrent networks that must learn their task from a fixed
+// seed. Run natively only: interpreted they take most of a minute. (MYLA-1914)
+
+import std.test as t
+import std.random as random
+import nn as nn
+
+// Images of 6 x 6 pixels with a bar, across (0) or down (1), and noise.
+fun bars(n: int, seed: uint64) -> nn.Dataset {
+    var rng = random.seeded(seed)
+    var images: [[nn.Real]] = []
+    var classes: [int] = []
+    for i in 0..n {
+        let down = i % 2
+        let at = rng.int_in(0, 6)
+        var image: [nn.Real] = []
+        for y in 0..6 {
+            for x in 0..6 {
+                let on = if down == 1 { x == at } else { y == at }
+                image.push((if on { 1.0 } else { 0.0 }) + (rng.float() * 0.4 - 0.2) as nn.Real)
+            }
+        }
+        images.push(image)
+        classes.push(down)
+    }
+    return nn.classified(images, classes)
+}
+
+#test
+fun a_cnn_tells_bars_apart() {
+    var net = nn.sequential([1, 6, 6], [nn.conv2d(4, 3), nn.relu(), nn.max_pool(4), nn.flatten(), nn.dense(2)], 2)
+    net.fit(bars(80, 1), nn.training(20, 8, nn.adam(0.03), nn.Loss.CrossEntropy))
+    let s = net.evaluate(bars(20, 9), nn.Loss.CrossEntropy)
+    if s.accuracy < 1.0 { t.fail(f"loss {s.loss}, accuracy {s.accuracy}") }
+}
+
+// The class is the first of five bits, which a network must remember while
+// four others go by.
+fun first_bits() -> nn.Dataset {
+    var inputs: [[nn.Real]] = []
+    var classes: [int] = []
+    for n in 0..32 {
+        inputs.push([for b in 0..5 { (n >> (4 - b)) as nn.Real - 2.0 * (n >> (5 - b)) as nn.Real }])
+        classes.push(n >> 4)
+    }
+    return nn.classified(inputs, classes)
+}
+
+fun remembers(layer: nn.Layer) {
+    var net = nn.sequential([5, 1], [layer, nn.dense(2)], 1)
+    net.fit(first_bits(), nn.training(25, 16, nn.adam(0.05).with_clip(1.0), nn.Loss.CrossEntropy))
+    let s = net.evaluate(first_bits(), nn.Loss.CrossEntropy)
+    if s.accuracy < 1.0 { t.fail(f"{nn.layer_text(layer)}: loss {s.loss}, accuracy {s.accuracy}") }
+}
+
+#test
+fun recurrent_networks_remember() {
+    remembers(nn.rnn(4))
+    remembers(nn.lstm(4))
+    remembers(nn.gru(4))
+}
+
+// At every step the parity of the bits so far: a class for each step.
+#test
+fun an_answer_at_every_step() {
+    var inputs: [[nn.Real]] = []
+    var targets: [[nn.Real]] = []
+    for n in 0..8 {
+        var bits: [nn.Real] = []
+        var parities: [nn.Real] = []
+        var odd = 0
+        for b in 0..3 {
+            let bit = (n >> b) & 1
+            odd = odd ^ bit
+            bits.push(bit as nn.Real)
+            parities.push(odd as nn.Real)
+        }
+        inputs.push(bits)
+        targets.push(parities)
+    }
+    let data = nn.samples(inputs, targets)
+    var net = nn.sequential([3, 1], [nn.rnn(5, every_step: true), nn.dense(2)], 4)
+    net.fit(data, nn.training(120, 8, nn.adam(0.05), nn.Loss.CrossEntropy))
+    let s = net.evaluate(data, nn.Loss.CrossEntropy)
+    if s.accuracy < 1.0 { t.fail(f"loss {s.loss}, accuracy {s.accuracy}") }
+}

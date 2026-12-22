@@ -443,6 +443,12 @@ export class PageCanvas extends WindowImports {
   }
 }
 
+// The visitor's wish for less motion, as lib/ui reads it (MYLA-1852).
+export function motionWanted() {
+  const less = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return less ? { MYLA_UI_MOTION: "reduced" } : {};
+}
+
 // The program of `source` (a Response, the bytes, or a compiled Module)
 // run with a window on `canvas`: `args` its arguments after its name,
 // `files` the files it sees (a MemFs's: `{"path": text or bytes}`), `stdout`
@@ -458,7 +464,7 @@ export async function runWindowProgram(canvas, source, { args = [], files = {}, 
   if (typeof Response !== "undefined" && module instanceof Response) module = await WebAssembly.compileStreaming(module);
   else if (!(module instanceof WebAssembly.Module)) module = await WebAssembly.compile(module);
   const dec = new TextDecoder();
-  const wasi = new Wasi({ args: ["program", ...args], env: { PWD: "/", ...env }, fs: new MemFs(files), jspi: true,
+  const wasi = new Wasi({ args: ["program", ...args], env: { PWD: "/", ...motionWanted(), ...env }, fs: new MemFs(files), jspi: true,
     stdin: () => 0, stdout: (u8) => stdout(dec.decode(u8)), stderr: (u8) => stderr(dec.decode(u8)) });
   const host = new PageCanvas(canvas, { fill, title, mirror }).attach(wasi);
   const instance = await WebAssembly.instantiate(module, { ...wasi.imports(), ...host.imports() });

@@ -1,0 +1,29 @@
+// Four small networks of each kind trained for a few updates: a checksum of
+// all their weights and one answer. test_nn.py compares the lines of every
+// target with the interpreter's: they must be the same to the last bit.
+// (MYLA-1914)
+
+import nn as nn
+import std.random as random
+import std.checksum as checksum
+fun data(n: int, size: int, classes: int) -> nn.Dataset {
+    var rng = random.seeded(4)
+    var xs: [[nn.Real]] = []
+    var ys: [int] = []
+    for i in 0..n {
+        xs.push([for j in 0..size { rng.float() as nn.Real }])
+        ys.push(rng.int_in(0, classes))
+    }
+    return nn.classified(xs, ys)
+}
+fun digest(name: str, net0: nn.Model, d: nn.Dataset) {
+    var net = net0
+    net.fit(d, nn.training(3, 7, nn.adam(0.01).with_clip(0.5), nn.Loss.CrossEntropy))
+    print(f"{name} {checksum.crc32_bytes(net.graph.weights()):08x} {net.predict(d.inputs.row(0))[0]}")
+}
+fun main() {
+    digest("mlp", nn.sequential([6], [nn.dense(8, nn.Init.He), nn.tanh(), nn.dropout(0.2), nn.dense(3)], 1), data(20, 6, 3))
+    digest("cnn", nn.sequential([1, 8, 8], [nn.conv2d(3, 3), nn.batch_norm(), nn.relu(), nn.max_pool(2), nn.flatten(), nn.dense(3)], 1), data(20, 64, 3))
+    digest("lstm", nn.sequential([5, 2], [nn.lstm(4), nn.dense(3)], 1), data(20, 10, 3))
+    digest("gru", nn.sequential([5, 2], [nn.gru(4), nn.dense(3)], 1), data(20, 10, 3))
+}

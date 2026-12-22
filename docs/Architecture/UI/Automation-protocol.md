@@ -138,4 +138,6 @@ Before each action a `{"wait": Q, "timeout": 10000}` for what it finds (but wher
 
 ## Time
 
+Animated changes ([[Architecture/UI/Animation]]) show their end at once in a headless window; with `MYLA_UI_MOTION=full` in the program's environment `advance` goes through them. In a real window they run, so a screenshot right after an action shows the start of one: `advance` past it, or start the program with `MYLA_UI_MOTION=reduced`.
+
 A headless window's frame clock is virtual: it moves only by its frames (a sixtieth of a second each) and `advance`, so what the clock draws (a caret's blink, an indeterminate progress bar, a tooltip's delay) is reproducible. Jobs run in real time, as they do in the program: `task.sleep` in a job is real (std.task's virtual time is the interpreter's `MYLA_TIME=virtual`, not native code's), which is why `wait` exists.

@@ -1,0 +1,72 @@
+// nn.idx: reads the IDX files that MNIST and its relatives (Fashion-MNIST,
+// EMNIST) come in, as they are or gzip-compressed (`.gz`). A file holds the
+// pictures or the classes of a set:
+//
+//     let set = nn.idx.load("train-images-idx3-ubyte.gz", "train-labels-idx1-ubyte.gz")
+//
+// It is a module of its own, not among nn's names, so that only a program
+// that reads such files carries the decompression.
+
+import std.fs as fs
+from std.compress import gunzip
+from std.bytes import reader
+from .tensor import Tensor, Real, zeros
+from .data import Dataset
+import .kernels as kernels    // Tensor.scale_by
+
+// A set of pictures and their classes: the pictures' bytes, 0 to 255, as
+// numbers from 0 to 1. `limit` takes only so many from the start. An error is
+// the reason in words.
+pub fun load(pictures: str, classes: str, limit: int = 2147483647) -> Result<Dataset, str> {
+    var x = parsed(pictures, limit)?
+    let y = parsed(classes, limit)?
+    if x.shape.len() < 2 || y.shape.len() != 1 { return Err(f"{pictures} must hold pictures and {classes} classes") }
+    if x.shape[0] != y.shape[0] { return Err(f"{x.shape[0]} pictures and {y.shape[0]} classes") }
+    x.scale_by(1.0 / 255.0)
+    return Ok(Dataset { inputs: x, targets: y })
+}
+
+fun parsed(path: str, limit: int) -> Result<Tensor, str> {
+    let file = match fs.read_bytes(path) {
+        Ok(b) => b
+        Err(e) => { return Err(f"{path}: {e.message()}") }
+    }
+    var bytes = file
+    if file.len() > 2 && file[0] == 31 && file[1] == 139 {
+        bytes = match gunzip(file) {
+            Ok(b) => b
+            Err(e) => { return Err(f"{path}: {e.message()}") }
+        }
+    }
+    return match parse(bytes, limit) {
+        Ok(x) => Ok(x)
+        Err(why) => Err(f"{path}: {why}")
+    }
+}
+
+// An IDX file of bytes: 0, 0, 8 (the type, bytes), the number of sizes, each
+// size as four bytes, the highest first, and the numbers.
+#test([0, 0, 8, 2, 0, 0, 0, 2, 0, 0, 0, 2, 7, 8, 9, 10], 10)[Ok(Tensor { shape: [2, 2], data: [7.0, 8.0, 9.0, 10.0] })]
+#test([0, 0, 8, 2, 0, 0, 0, 2, 0, 0, 0, 2, 7, 8, 9, 10], 1)[Ok(Tensor { shape: [1, 2], data: [7.0, 8.0] })]
+#test([0, 0, 8, 1, 0, 0, 0, 3, 7, 8], 10)[Err("it ends too early")]
+#test([0, 0, 13, 1, 0, 0, 0, 0], 10)[Err("not an IDX file of bytes")]
+#test([], 10)[Err("not an IDX file of bytes")]
+pub fun parse(file: [uint8], limit: int) -> Result<Tensor, str> {
+    if file.len() < 4 || file[0] != 0 || file[1] != 0 || file[2] != 8 || file[3] == 0 { return Err("not an IDX file of bytes") }
+    var r = reader(file)
+    let past_magic = r.skip(4)
+    var shape: [int] = []
+    var size: int64 = 1
+    for d in 0..file[3] as int {
+        let n = r.u32_be().unwrap_or(4294967295)
+        size *= n as int64
+        if size > file.len() as int64 { return Err("it ends too early") }
+        shape.push(n as int)
+    }
+    if size > r.remaining() as int64 { return Err("it ends too early") }
+    if shape[0] > limit { shape[0] = limit }
+    let start = file.len() - r.remaining()
+    var x = zeros(shape)
+    for i in 0..x.data.len() { x.data[i] = file[start + i] as Real }
+    return Ok(x)
+}

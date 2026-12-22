@@ -138,6 +138,8 @@ fun mod_fp(h: Hasher, m: Mod) -> Hasher {
         Message(m) => h.add_u64(24u64).add(m)
         Locale(tags) => h.add_u64(25u64).add_str(tags.join(","))
         Messages(d, _) => h.add_u64(26u64).add_str(d)
+        // no size changes with these
+        Animation(_, _) | Transition(_, _) => h
     }
 }
 

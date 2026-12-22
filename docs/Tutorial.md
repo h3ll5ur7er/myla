@@ -48,5 +48,6 @@ First install Myla ([[Getting started]]), or run the examples on the website wit
 | 21 | [[Tutorial/Concurrency]] | to do several things at once |
 | 22 | [[Tutorial/Building-a-user-interface]] | to make a window with buttons |
 | 23 | [[Tutorial/Translating-a-program]] | to make a program speak several languages |
+| 24 | [[Tutorial/Training-a-network]] | to let a program learn from examples |
 
 A word you don't know? See the [[Language/Glossary]]. The full rules are in the [[Language]] reference.
