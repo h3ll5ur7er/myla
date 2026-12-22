@@ -1,8 +1,7 @@
 // std.window — windows, their events and a surface to show pixels on.
 //
 // - `open(title, width, height)` gives the system's window (X11 on Linux,
-//   MYLA-986; user32 on Windows, MYLA-1106; a page's canvas on wasm32,
-//   std.window_page), or a headless one when
+//   user32 on Windows, a page's canvas on wasm32), or a headless one when
 //   `MYLA_WINDOW=headless`;
 //   `headless(width, height, scale)` always gives one in memory, on every
 //   target and under the interpreter.
@@ -15,7 +14,7 @@
 //   (`now`, `advance`); `set_clock` injects a clock on any backend.
 // - `w.waker()` gives a `Waker`, a handle any task may keep: its `wake()`
 //   makes the window's waiting or next `next_event` give `Event.Wake`,
-// so a task can wait for "a window event or a message".
+//   so a task can wait for "a window event or a message".
 // - Events have a text form, one a line (`key ctrl+q down`, `text hi`,
 //   `button left down 3 4`), which their `Format` writes and
 //   `parse_events` reads: `MYLA_WINDOW_EVENTS` names a file of them for a

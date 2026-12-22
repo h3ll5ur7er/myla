@@ -387,7 +387,7 @@ def methods(w: Width) -> list[tuple[str, str, str]]:
                f"    }}\n"
                f"    return if self < lo {{ lo }} else if self > hi {{ hi }} else {{ self }}\n}}")
     add_method("pow", "The number to the power `exp`, multiplied as `*` does: past the width\n"
-               "it overflows (D175).",
+               "it overflows.",
                pow_code(T, "pow", "acc * base", "base * base", f"{T}"))
     add_method("gcd", "The greatest common divisor, never negative but for a result of 2^(bits - 1),\n"
                "which overflows (`MIN.gcd(0)`); `0.gcd(0)` is 0." if S else

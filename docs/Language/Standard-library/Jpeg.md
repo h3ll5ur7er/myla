@@ -81,7 +81,7 @@ pub struct JpegMeta {
 - **Markers** between segments: bytes that aren't one skipped, fill bytes, COM, DNL and the other APPn segments ignored. Every segment's length is checked against the data before it is read.
 - **Not read:** arithmetic coding (SOF9 to SOF15 but SOF12), lossless JPEG (SOF3), hierarchical JPEG (SOF5 to SOF7, DHP, EXP) and 12-bit samples are `Unsupported(name)`; a frame of 2 or more than 4 components, or a height of 0 (DNL), `Unsupported` too.
 
-A scan whose data ends early, or a file without EOI, is decoded as libjpeg decodes it (jdhuff.c, jdphuff.c; it warns, and Pillow then raises unless `LOAD_TRUNCATED_IMAGES`): the MCU in which the data runs out as if zero bits followed, the rest of the restart interval (or of the scan) left as it is, so gray in a sequential scan, and decoding goes on at the next restart marker. A restart marker out of turn is resynchronised as `jpeg_resync_to_restart` does: one of the next two RSTn means intervals were lost (an interval without data), an earlier one is skipped. A component that no scan reaches is gray (128), as libjpeg's IDCT of zero coefficients gives. A file cut before its first scan is `Truncated`. Two differences remain with Pillow on broken files: a bit pattern that is no Huffman code is `Corrupt` (libjpeg warns and takes it as symbol 0), and libjpeg-turbo's SIMD IDCT computes in 16 bits, so wild coefficients that garbage decodes to wrap there and not here (with `JSIMD_FORCENONE=1` Pillow gives this decoder's pixels).
+A damaged or cut-off file is decoded as far as it goes; what is missing stays gray. A file cut before its first pixels is `Truncated`, one with nonsense in it `Corrupt`.
 
 ## Errors
 

@@ -61,9 +61,9 @@ pub struct Font { family: str, style: str, units_per_em: int, ascender: int, des
 pub enum FontError { Truncated, BadSignature, MissingTable(str), Unsupported(str), Corrupt(str), NoFace(int) }
 ```
 
-`parse` reads the tables `head`, `hhea`, `hmtx`, `maxp`, `cmap`, `loca` and `glyf`, which a font must have, and `kern`, `name`, `OS/2` and `GSUB` (where it is) when it has them. It checks where each table is and that the arrays it uses fit, and keeps the file's bytes: the glyphs are read when they are asked for, so parsing takes a few microseconds whatever the font's size. `family` and `style` are the names 1 and 2 of the `name` table: a Windows Unicode record (UTF-16, English first), else a Unicode one, else a Mac Roman one; `""` without a `name` table. `ascender`, `descender` (negative) and `line_gap` are `hhea`'s, or `OS/2`'s typographic metrics when its `USE_TYPO_METRICS` bit says so. Every value is in font units, `units_per_em` to the em, y up from the baseline. `weight` is the face's weight class (100 thin to 900 black: 400 regular, 700 bold), `OS/2`'s `usWeightClass` (1 to 9 read as hundreds), else 700 or 400 by `head`'s `macStyle` bold bit; `italic` is `OS/2`'s `fsSelection` bit ITALIC or OBLIQUE, or `macStyle`'s italic bit.
+`parse` checks the file and keeps its bytes; it takes only microseconds. `family` and `style` are the font's names. `weight` goes from 100 (thin) over 400 (regular) and 700 (bold) to 900. `ascender`, `descender` (negative) and `line_gap` say how much room a line needs. All measures are in font units, `units_per_em` of them to the size of the font, with y growing upward; `f.scale(px)` turns them into pixels.
 
-`FontError` is a bare enum with `message()` and `Format`, separate from std.image's `ImageError`: a font is no image, and its errors name tables and faces. `Truncated` is a file that ends inside its header, its table directory or a table; `BadSignature` one that is no TrueType font; `MissingTable("glyf")` a table the font needs; `Unsupported` CFF outlines (an OpenType `OTTO` font) or a font without a Unicode `cmap` of format 4 or 12; `Corrupt` numbers out of their range (units per em outside 16 to 16384, a `loca` format other than 0 or 1, more horizontal metrics than glyphs); `NoFace(i)` a face index past the file's faces.
+A `FontError` (with `message()`) says why a file can't be used: `Truncated` (cut off), `BadSignature` (no TrueType font), `MissingTable(name)`, `Unsupported` (such as the CFF outlines of most `.otf` files), `Corrupt`, or `NoFace(i)` (a collection has fewer faces).
 
 | Method | What it gives |
 | --- | --- |
@@ -73,7 +73,7 @@ pub enum FontError { Truncated, BadSignature, MissingTable(str), Unsupported(str
 | `f.outline(g) -> Option<draw.Path>` | The glyph's contours in font units, y up: lines and quadratic curves, a closed subpath a contour; `None` for a glyph without contours (a space), past the glyphs, or broken |
 | `f.scale(px: float32) -> float32` | Pixels a font unit at `px` pixels to the em |
 
-The `cmap` subtable used is the best of the Unicode ones: (3, 10) of format 12, a Unicode platform one of format 12, (3, 1) of format 4, a Unicode platform one of format 4, then (3, 1) of format 12 and a symbol font's (3, 0). Format 12 covers the whole of Unicode, format 4 the Basic Multilingual Plane. Each is checked to fit in its table, and a glyph number past the font's glyphs is 0.
+A character the font lacks is glyph 0.
 
 A glyph can be made of others, as `é` often is of `e` and an accent; `outline` puts them together.
 
@@ -86,7 +86,7 @@ pub fun substitute(f: Font, gs: [int]) -> [int]   // glyphs (-1: not the face's)
 pub fun glyphs_of(f: Font, text: str) -> [int]    // a glyph a character, f's features applied
 ```
 
-`f.with_features(tags)` is the face with the lookups of its `GSUB` features `tags` on (none by default); `layout`, `substitute` and `glyphs_of` then apply them, each lookup in turn over the whole text from its start, as OpenType's shaping does: a lookup tried at each glyph whose set of first glyphs (made by `with_features`, a bit a glyph) holds it, a chained context's nested lookups applied at their positions and the text taken up again after its input. Read: the script list (Latin's default language system, else the default script's, else the first script's; a required feature too), the feature list, the lookup list, extension subtables (type 7), single substitutions (type 1, formats 1 and 2) and chained context substitutions (type 6, formats 1, 2 and 3), with coverage and class definition tables of both formats; every number read past the table's end is 0, so a broken table matches nothing rather than failing. These keep one glyph a character, which is how Fira Code makes its ligatures: `->` is an empty glyph and an arrow that reaches back over its cell, both the characters' advance, so a layout's carets and clicks stay where the characters are. A layout uses the substituted glyphs of its first face (a font set's fallback faces aren't substituted, and a character of another face breaks a context).
+Some fonts can replace signs by others, for example to draw `->` as one arrow (ligatures) or a zero with a slash. `f.features()` lists the names of what a font offers, `f.with_features(tags)` gives the font with some of them switched on, such as `["calt"]`. `layout` then uses them. Only replacements that keep one sign for each character work, so positions in the text stay right; the fonts of a font set after the first aren't replaced.
 
 ## Glyph masks
 
@@ -94,7 +94,7 @@ pub fun glyphs_of(f: Font, text: str) -> [int]    // a glyph a character, f's fe
 pub fun render_glyph(f: Font, g: int, px: float32, dx: float32 = 0.0) -> Mask   // std.draw's Mask
 ```
 
-`render_glyph` gives glyph `g` at `px` pixels to the em, its outline moved right by `dx` pixels (the fraction of a pen position), as a coverage mask placed from the pen on the baseline: the mask's top left pixel is `(m.x, m.y)` pixels from it, y down, so a capital's mask has a negative `m.y`. The outline is unhinted and each pixel gets the exact area of it the outline covers, through std.draw's rasteriser. A glyph without an outline gives an empty mask (0 by 0), and so does a size that isn't positive.
+`render_glyph` draws glyph `g` at `px` pixels as a mask, moved right by `dx` (less than a pixel). The mask's top left corner is at `(m.x, m.y)` from the point where the pen stands on the baseline, with y growing downward, so `m.y` is usually negative. A space gives an empty mask.
 
 ## Layout
 
@@ -113,7 +113,7 @@ pub struct TextLine { start: int, end: int, baseline: float32, x: float32, advan
 pub struct CaretStop { offset: int, x: float32, line: int }
 ```
 
-`layout` places each character's glyph at its pen position: the pen moves by the glyphs' advances and the `kern` table's pairs (with `kerning`), in pixels, unrounded. A line ends at `\n` and, with a `max_width` other than 0, before a word that would pass it; a word wider than `max_width` stays whole on its line. Spaces at a break are dropped; spaces that start a paragraph indent it. A tab moves the pen to the next multiple of `tab` spaces' width. Lines are `line_height` times the font's line height apart (ascender minus descender plus line gap), the first baseline the ascender below the top. They are aligned within `max_width`, or within the widest line without one. Characters below U+0020 other than `\t` and `\n` are left out, and a character the font lacks is its `.notdef` glyph. With `break_words`, a word wider than `max_width` is broken between grapheme clusters instead: as many as fit on each line, at least one.
+`layout` breaks a text into lines and places every sign. Lines end at `\n` and, with a `max_width`, at a space or another place where a line may break. A word wider than `max_width` stays whole unless you set `break_words`. A tab moves to the next multiple of `tab` spaces. Lines are `line_height` times the font's own height apart, and are aligned within `max_width`, or within the widest line without one.
 
 The result holds the placed glyphs (not the spaces, tabs and breaks), each at its pen position on its line's baseline from the layout's top left corner, with the byte offset in the text of the character it shows and its face (0, or an index of a font set's faces); `width`, the widest line's advance (trailing spaces not counted); `height`, from the first line's ascender to the last line's descender; the number of lines (0 for an empty text, 2 for a text that ends in `\n`); and the size. `measure` is `layout` with the default options, as `(width, height)`.
 
@@ -121,7 +121,7 @@ The `with_max_width`, `with_align`, `with_line_height`, `with_tab`, `with_kernin
 
 ### Truncation and a line limit
 
-A label that must fit can be cut instead of wrapped. With `max_lines` other than 0 the lines past them are left out. With a `truncation` other than `Off`, the last line kept is then cut and shows an ellipsis, `…` (U+2026), or three full stops when the font lacks it: `End` keeps as many grapheme clusters of its paragraph (to the next `\n`) as fit `max_width` with the ellipsis after them, `Start` the ellipsis and as many of the text's last paragraph as fit, `Middle` the start and the end around it (a character of the start, then one of the end, while they fit). Spaces beside the ellipsis are dropped. Without a `max_width`, `End` keeps the line as it was and adds the ellipsis, `Start` shows the ellipsis and the text's last line, `Middle` both. A truncation also cuts a line wider than `max_width` (a word that didn't break) to fit it, at its end, middle or start. `truncated` is true when lines were left out or cut, so a view can offer the whole text in a tooltip.
+To fit a label into its place, cut it instead of wrapping: `max_lines` keeps that many lines, and `truncation` puts an ellipsis (`…`) at the `End`, the `Start` or the `Middle` of what was cut. `truncated` is true when something was left out, so you can offer the whole text elsewhere.
 
 ```myla fragment
 let opts = font.layout_options().with_max_width(110.0).with_max_lines(1)
@@ -141,9 +141,11 @@ A cut line's glyphs come from both sides of the text: each `Placed` keeps its ch
 pub struct TextRect { x: float32, y: float32, w: float32, h: float32 }
 ```
 
-A text field needs three things a layout's glyphs alone don't give: where its caret stands, which offset a click lands on, and what a selection covers. So a layout also keeps every character, spaces, tabs and `\n` included. Each `Placed` glyph has the byte `offset` of its character. `text_lines` are the lines: each line's bytes (`start` to `end`, the spaces and tabs at its end included, the `\n` that ends it not), its `baseline` from the layout's top, its left edge `x` where the alignment put it, and its `advance`, the pen after its last character, trailing spaces included, so that a caret can stand after a trailing space. An empty text has one line too (and `lines` 0), so that its caret has a place. `stops` holds a caret stop for every grapheme cluster (UAX #29's extended clusters, `unicode.grapheme_ranges`: a letter with its combining accents, an emoji with its modifier, a flag) and one for the text's end, in the order of their offsets: where the caret stands before it, on which line. `ascent` and `descent` are the font's, in pixels, both positive: a caret reaches that far above and below its baseline.
+For a text field you need to know where the caret stands, which character a click hits, and what a selection covers. A layout keeps that too: every `Placed` sign has the `offset` of its character in the text, in bytes; `text_lines` holds each line's `start`, `end`, `baseline`, `x` and `advance`; `stops` the places where the caret can stand, one before each character as a reader sees it and one at the end.
 
-`l.caret(offset)` is `(x, y, height)`, the caret's top `(x, y)` from the layout's top left corner and its height (`ascent + descent`). Every offset from 0 to the text's length has one: an offset inside a cluster is that cluster's start, one before the text 0, one past it the end. At a line that was wrapped the offset after its last character is the next line's first, and the caret stands at that line's start; at a `\n` the caret stands at its line's end, after its trailing spaces. `l.offset_at(x, y)` is the offset a click lands on: the line whose top is the last at or above `y` (above the first line, the first; below the last, the last), and on it the caret stop nearest `x`, the nearer side of the character under the point. On a wrapped line, a click past its end is its last character's start, since the offset after it stands on the next line. `l.selection_rects(start, end)` gives a `TextRect` a line for the bytes from `start` to `end` (either order, clamped to the text): from the caret at the range's first character on that line to the caret after its last, a caret's height tall; an empty range gives none. The rectangles are in floating-point pixels, so they aren't std.image's `Rect`: draw one with `c.fill_rect(x + r.x, y + r.y, r.w, r.h, paint)`.
+- `l.caret(offset)` gives the caret's top as `(x, y, height)`, measured from the layout's top left corner.
+- `l.offset_at(x, y)` gives the offset that a click at this point means.
+- `l.selection_rects(start, end)` gives one `TextRect` for each line of a selection; draw it with `c.fill_rect(x + r.x, y + r.y, r.w, r.h, paint)`.
 
 ```myla fragment
 let text = "Caf\u{E9} au lait"
@@ -181,7 +183,7 @@ One font rarely covers a whole text: a symbol, another script or an emoji is ano
 
 Bold and italic are other faces of a family, other files or other faces of a collection. `choose(faces, weight, italic)` picks the face of `faces` nearest a request as CSS does: the slope first (an italic face for italic, else an upright one, and the other way round when there is none), then the weight: from 400 to 500 the weights up to 500 first, then the lighter ones, then the heavier; below 400 the lighter first, above 500 the heavier first.
 
-`scan(dirs)` lists the faces of the `.ttf` and `.ttc` files in directories and their subdirectories (8 deep), reading only each file's table directory and its `name`, `OS/2` and `head` tables: their family (the typographic family, name 16, else name 1), style, weight and slope, with the file's path and the face's index in a collection. `system_dirs()` are the places a system keeps fonts: on Linux `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.fonts` and `~/.local/share/fonts` (or `$XDG_DATA_HOME/fonts`); on Windows `%WINDIR%\Fonts` and the user's `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; none on wasm32. `find_in(faces, family, weight, italic)` is the face of a family (its name in either case) nearest a weight and slope; an empty family stands for the system's sans serif, the first of `default_families()` found (DejaVu Sans, Liberation Sans, Noto Sans, Cantarell, Ubuntu, FreeSans, Arial on Linux; Segoe UI, Arial, Tahoma, Verdana on Windows). `find(family, weight, italic)` scans `system_dirs()` each time it is called, so a program that looks for several faces scans once and keeps the result.
+`find(family, weight, italic)` looks for a font installed on this computer; an empty family means the system's usual one. It searches the disk each time, so to find several fonts, call `scan(system_dirs())` once and use `find_in(faces, family, weight, italic)` on the result. `scan` works on any folders. `default_families()` are the names tried for the usual font. WebAssembly has no system fonts.
 
 ```myla fragment
 let faces = font.scan(font.system_dirs())

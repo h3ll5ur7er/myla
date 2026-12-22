@@ -6,7 +6,7 @@
 // (either case when read, lower case when written), as in Rust; another
 // radix is a runtime error.
 //
-// Imported into every program by MYLA-320; until then, `import std.char`. It
+// Every program has the methods without an import. It
 // imports nothing, so a program that gets it gets nothing else.
 
 impl char {

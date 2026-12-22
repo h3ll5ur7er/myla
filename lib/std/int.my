@@ -86,7 +86,7 @@ impl int8 {
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
-    // it overflows (D175).
+    // it overflows.
     #test(3i8, 4)[81]
     #test(2i8, 0)[1]
     #test(0i8, 0)[1]
@@ -695,7 +695,7 @@ impl int16 {
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
-    // it overflows (D175).
+    // it overflows.
     #test(3i16, 4)[81]
     #test(2i16, 0)[1]
     #test(0i16, 0)[1]
@@ -1310,7 +1310,7 @@ impl int32 {
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
-    // it overflows (D175).
+    // it overflows.
     #test(3i32, 4)[81]
     #test(2i32, 0)[1]
     #test(0i32, 0)[1]
@@ -1929,7 +1929,7 @@ impl int64 {
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
-    // it overflows (D175).
+    // it overflows.
     #test(3i64, 4)[81]
     #test(2i64, 0)[1]
     #test(0i64, 0)[1]
@@ -2540,7 +2540,7 @@ impl uint8 {
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
-    // it overflows (D175).
+    // it overflows.
     #test(3u8, 4)[81]
     #test(2u8, 0)[1]
     #test(0u8, 0)[1]
@@ -3018,7 +3018,7 @@ impl uint16 {
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
-    // it overflows (D175).
+    // it overflows.
     #test(3u16, 4)[81]
     #test(2u16, 0)[1]
     #test(0u16, 0)[1]
@@ -3502,7 +3502,7 @@ impl uint32 {
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
-    // it overflows (D175).
+    // it overflows.
     #test(3u32, 4)[81]
     #test(2u32, 0)[1]
     #test(0u32, 0)[1]
@@ -3990,7 +3990,7 @@ impl uint64 {
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
-    // it overflows (D175).
+    // it overflows.
     #test(3u64, 4)[81]
     #test(2u64, 0)[1]
     #test(0u64, 0)[1]

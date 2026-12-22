@@ -139,7 +139,26 @@ A `File` handles bytes. For text, wrap it: `buffered(f)` reads lines, `buffered_
 | `make_temp_dir_in(dir: str, prefix: str)`, `make_temp_file_in(dir: str, prefix: str)` | the same in a folder of your choice |
 | `temp_root() -> str` | the system's folder for temporary files |
 
-Nobody deletes them for you: `defer { let _ = fs.remove_dir_all(dir) }`. In tests, use `test.temp_dir()`, which cleans up.
+Nobody deletes them for you, so do it with `defer`. In tests, use `test.temp_dir()`, which cleans up.
+
+```myla
+import std.fs as fs
+import std.path as path
+from std.fs import IoError
+
+fun work() -> Result<int, IoError> {
+    let dir = fs.make_temp_dir()?
+    defer { let _ = fs.remove_dir_all(dir) }
+    fs.write_to_file(path.join(dir, "draft.txt"), "just for a moment")?
+    return Ok(fs.list_dir(dir)?.len())
+}
+
+fun main() {
+    print(work().unwrap_or(-1))
+}
+// output:
+// 1
+```
 
 ## Errors
 

@@ -3,9 +3,8 @@
 // padding: the sample `c` of the pixel `(x, y)` is `data[(y * width + x) *
 // channels + c]`.
 //
-// This is the skeleton the lanes of wave 1 build on: the types and their
-// basic access. MYLA-959 completes the module; what is declared here keeps
-// its names and signatures.
+// What it does: the types, access to pixels, conversions, geometry, palettes
+// and a preview for the terminal.
 
 from std.ioerror import IoError, io_error_name
 import std.list as list_m // `filled`
