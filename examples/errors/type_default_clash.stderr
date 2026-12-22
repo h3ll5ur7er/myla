@@ -1,0 +1,5 @@
+type error: the default of parameter 'first' is a 'int32', but 'N' is 'int64' in this call: give 'first' an argument
+  --> examples/errors/type_default_clash.my:8:23
+  |
+8 |     print(start<int64>(3))
+  |           ^^^^^^^^^^^^^^^

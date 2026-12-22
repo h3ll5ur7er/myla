@@ -2818,6 +2818,9 @@ pub struct Checker {
     stmt_match: bool,
     resolved: [int32: Type],        // expr node id -> resolved type (v0.8 interp side table)
     call_defaults: [int32: [Expr]], // call node id -> the defaults it leaves to its trailing parameters (D136)
+    default_types: [int32: Type],   // the node id of the default of a parameter typed by a type parameter -> its type, which a call that leaves it out takes (D530, `solve_default_types`)
+    default_wait: bool,             // whether a call met one of those whose type isn't known yet
+    default_cycles: [int32: bool],  // those defined by themselves
     rewrites: [int32: Expr],        // node id -> the node `fill_in` puts in its place, same id: a call with named arguments as its positional one (D317)
     collects: [int32: Collect],     // a collecting block's statement (`%collect(x)`), by its id: the list it adds to (D321)
     fill_decls: [int32: bool],      // the declarations holding a recorded default, `for` over an iterator or rename: those `fill_in` rewrites (MYLA-382)
@@ -2927,7 +2930,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], call_defaults: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
@@ -8418,7 +8421,9 @@ impl Checker {
             },
             _ => {},
         }
-        for a in args { all.push(a) }
+        // named arguments in their parameters' places (D317)
+        let given = match self.rewrites.get(ve.id) { Some(c) => call_args_of(c), None => args }
+        for a in given { all.push(a) }
         var i = 0
         while i < all.len() {
             let arg = all[i]
@@ -8462,7 +8467,17 @@ impl Checker {
             let fi = self.func_idx(target)
             var k = ats.len()
             for d in self.call_defaults[ve.id] {
-                if fi >= 0 && k < self.functions[fi].params.len() { ats.push(self.functions[fi].params[k]) } else { ats.push(Type.TBool) }
+                // (one whose type is a type parameter: the default's, D530)
+                if self.default_types.contains(d.id) { ats.push(self.default_types[d.id]) }
+                else if fi >= 0 && k < self.functions[fi].params.len() { ats.push(self.functions[fi].params[k]) } else { ats.push(Type.TBool) }
+                // handed over as an argument is, above (MYLA-1800); a
+                // function value would live in the frame that goes
+                let dt = ats[^1]
+                if !has_error(dt) && is_tfunc_type(dt) { return Err(terr_at(ve.line, ve.col, ve.sp, format("'become' can only pass a '{}' that is (a part of) a parameter, not the default this call leaves to '{}'", type_name(dt), if fi >= 0 { self.functions[fi].decl.params[k].name } else { "a parameter" }))) }
+                if !has_error(dt) && !is_scalar_type(dt) {
+                    let key = format("{}\t{}", target, k)
+                    if !self.handovers.contains(key) { self.handovers[key] = Handover { func: target, index: k, by: self.fun_name, line: ve.line, col: ve.col, sp: ve.sp } }
+                }
                 if fi >= 0 && k < self.functions[fi].decl.params.len() { defaults.push(self.functions[fi].decl.params[k].name) }
                 k = k + 1
             }
@@ -9212,9 +9227,10 @@ impl Checker {
 
     // The defaults of `fd`'s parameters (D136): only trailing ones, each of
     // its parameter's type, checked before any parameter is in scope (a
-    // default can't name one). A default whose parameter's type mentions a
-    // type parameter isn't supported: the caller, which evaluates it, has no
-    // binding for it.
+    // default can't name one). One whose parameter's type is a type
+    // parameter gives that its own type where a call leaves it out (D530,
+    // `check_generic_default`); in a larger type (`[T]`) a type parameter
+    // isn't supported.
     fun check_defaults(var self, fd: FunData, sig: FuncSig) -> Result<bool, CheckErr> {
         var seen = false
         var i = 0
@@ -9225,6 +9241,11 @@ impl Checker {
                     seen = true
                     let pt = sig.params[i]
                     if !has_error(pt) {
+                        if is_type_param(pt) {
+                            self.check_generic_default(p, d, i, sig)?
+                            i = i + 1
+                            continue
+                        }
                         if contains_type_param(pt) { return Err(terr_at(d.line, d.col, d.sp, format("parameter '{}' can't have a default: its type mentions a type parameter", p.name))) }
                         let dt = self.expect_value(d, Some(pt))?
                         if !type_eq(dt, pt) { return Err(terr_at(d.line, d.col, d.sp, format("the default of parameter '{}' is a '{}', but the parameter is a '{}'", p.name, type_name(dt), type_name(pt)))) }
@@ -9237,6 +9258,141 @@ impl Checker {
             i = i + 1
         }
         return Ok(true)
+    }
+
+    // The default `d` of the parameter `p`, the `i`-th of `sig`, whose type
+    // is a type parameter (D530): its own type is that parameter's in a call
+    // that leaves it out, so nothing else may fix it, and it meets the bounds
+    // (those naming other type parameters are each call's to check). Its type.
+    fun check_generic_default(var self, p: Param, d: Expr, i: int32, sig: FuncSig) -> Result<Type, CheckErr> {
+        let tp = type_name(sig.params[i])
+        var own = false
+        for t in sig.type_params[sig.type_params.len() - sig.own_type_params:] { if t == tp { own = true } }
+        if !own { return Err(terr_at(d.line, d.col, d.sp, format("parameter '{}' can't have a default: its type '{}' is the impl's type parameter, which the value the method is called on fixes", p.name, tp))) }
+        var j = 0
+        while j < sig.params.len() {
+            if j != i && mentions_param(sig.params[j], tp) { return Err(terr_at(d.line, d.col, d.sp, format("parameter '{}' can't have a default: its type '{}' is in the type of '{}' too, which may fix it otherwise", p.name, tp, sig.decl.params[j].name))) }
+            j += 1
+        }
+        if self.default_cycles.contains(d.id) { return Err(terr_at(d.line, d.col, d.sp, format("the default of parameter '{}' is defined in terms of itself", p.name))) }
+        let dt = self.expect_value(d, None)?
+        if contains_type_param(dt) { return Err(terr_at(d.line, d.col, d.sp, format("the default of parameter '{}' is a '{}': it needs a type of its own, which fixes '{}' where a call leaves it out", p.name, type_name(dt), tp))) }
+        var s = sig
+        s.bounds = []
+        for b in sig.bounds {
+            var closed = b.tp == tp
+            for args in b.args { for a in args { if contains_type_param(a) && !type_eq(a, sig.params[i]) { closed = false } } }
+            if closed { s.bounds.push(b) }
+        }
+        let subst = [Subst { name: tp, ty: dt }]
+        self.check_generic_bounds(s, subst, d)?
+        self.check_call_bounds(s, subst, d)?
+        return Ok(dt)
+    }
+
+    // The types of the defaults whose parameters' types are type parameters
+    // (D530), before any body is checked: a call may come before the
+    // declaration, or be in another module's default. A default that calls
+    // a function with such a default waits for that one's; those that wait
+    // for each other are `default_cycles`. An error in one is reported
+    // where its declaration is checked (`check_defaults`), and what calls it
+    // fails silently.
+    fun solve_default_types(var self) {
+        var open: [(FuncSig, int32)] = []
+        for sig in self.functions { if sig.own_type_params > 0 { for i in generic_defaults(sig) { open.push((sig, i)) } } }
+        for m in self.methods { if m.sig.own_type_params > 0 { for i in generic_defaults(m.sig) { open.push((m.sig, i)) } } }
+        if open.len() == 0 { return }
+        while open.len() > 0 {
+            var later: [(FuncSig, int32)] = []
+            for (sig, i) in open {
+                let p = sig.decl.params[i]
+                let d = p.default.expect("generic_defaults gives those with one")
+                let errs = self.errs.len()
+                let warnings = self.warnings.len()
+                self.reset_state(sig.decl_id)
+                self.type_params = sig.type_params
+                self.bounds_cur = sig.bounds
+                self.push_scope()
+                self.default_wait = false
+                let r = self.check_generic_default(p, d, i, sig)
+                while self.errs.len() > errs { let e = self.errs.pop() }
+                while self.warnings.len() > warnings { let w = self.warnings.pop() }
+                match r {
+                    Ok(t) => { self.default_types[d.id] = t },
+                    Err(e) => {
+                        if self.default_wait { later.push((sig, i)) } else { self.default_types[d.id] = Type.TError }
+                    },
+                }
+            }
+            if later.len() == open.len() {
+                for (sig, i) in later {
+                    match sig.decl.params[i].default {
+                        Some(d) => {
+                            self.default_cycles[d.id] = true
+                            self.default_types[d.id] = Type.TError
+                        },
+                        None => {},
+                    }
+                }
+                later = []
+            }
+            open = later
+        }
+        self.reset_state(-1)
+    }
+
+    // The type the argument `arg` of the parameter `i` of `sig` has when it
+    // is that parameter's own default, put between a call's named arguments
+    // (`positional_args`), and the parameter's type a type parameter (D530):
+    // the default's own type, whatever the call expects. None for another.
+    fun default_arg_type(var self, sig: FuncSig, i: int32, arg: Expr) -> Result<Option<Type>, CheckErr> {
+        if i >= sig.decl.params.len() || !is_type_param(sig.params[i]) { return Ok(None) }
+        return match sig.decl.params[i].default {
+            Some(d) => if d.id == arg.id { Ok(Some(self.default_type(d)?)) } else { Ok(None) },
+            None => Ok(None),
+        }
+    }
+
+    // The type of the default `d` (`solve_default_types`), poisoned where it
+    // failed or isn't known yet.
+    fun default_type(var self, d: Expr) -> Result<Type, CheckErr> {
+        match self.default_types.get(d.id) {
+            Some(t) => {
+                if has_error(t) { return Err(poisoned()) }
+                return Ok(t)
+            },
+            None => {},
+        }
+        self.default_wait = true
+        return Err(poisoned())
+    }
+
+    // `subst` with the type parameters of the parameters of `sig` from the
+    // one `given` on, which the call `e` leaves to their defaults (D530):
+    // each its default's type. An explicit type argument that says
+    // otherwise is an error.
+    fun left_out(var self, e: Expr, sig: FuncSig, given: int32, subst: [Subst]) -> Result<[Subst], CheckErr> {
+        var s = subst
+        var i = given
+        while i < sig.decl.params.len() {
+            match sig.params[i] {
+                Type.TParam(tp) => {
+                    match sig.decl.params[i].default {
+                        Some(d) => {
+                            let t = self.default_type(d)?
+                            match subst_get(s, tp) {
+                                Some(have) => { if !type_eq(have, t) { return Err(default_clash(e, sig.decl.params[i].name, t, tp, have)) } },
+                                None => { s.push(Subst { name: tp, ty: t }) },
+                            }
+                        },
+                        None => {},
+                    }
+                },
+                _ => {},
+            }
+            i += 1
+        }
+        return Ok(s)
     }
 
     #test(checker_on("fun f(n: int) -> int { return n * 2 }"), fun_of("fun f(n: int) -> int { return n * 2 }"))[Ok(0)]
@@ -12263,6 +12419,7 @@ impl Checker {
         self.check_derived_fields()?
         self.check_pending_keys()?
         self.fold_consts()?
+        self.solve_default_types()
         return Ok(0)
     }
 
@@ -13683,7 +13840,10 @@ impl Checker {
         var arg_types: [Type] = []
         var i = 0
         while i < args.len() {
-            let at = self.expect_value(args[i], self.arg_hint_of(args[i], sig.params[i], subst_then(subst, from_expected))?)?
+            let at = match self.default_arg_type(sig, i, args[i])? {
+                Some(t) => t,
+                None => self.expect_value(args[i], self.arg_hint_of(args[i], sig.params[i], subst_then(subst, from_expected))?)?,
+            }
             arg_types.push(at)
             let r = unify_param(sig.params[i], at, subst)
             // what a bound fixes is known for the next argument's hint (D171)
@@ -13691,6 +13851,7 @@ impl Checker {
             if sig.bounds.len() > 0 { self.check_generic_bounds(sig, subst, args[i])? }
             i = i + 1
         }
+        subst = self.left_out(e, sig, args.len(), subst)?
         subst = self.solve_bounds(sig.bounds, subst_then(subst, from_expected))
         var missing: [str] = []
         for tp in sig.type_params { if !subst_has(subst, tp) { missing.push(tp) } }
@@ -13706,6 +13867,7 @@ impl Checker {
         while j < args.len() {
             let want = subst_type(sig.params[j], subst)
             if !type_eq(arg_types[j], want) {
+                match self.default_arg_type(sig, j, args[j])? { Some(t) => { return Err(default_clash(e, sig.decl.params[j].name, t, type_name(sig.params[j]), want)) }, None => {} }
                 if is_int(want) && is_flexible_int_lit(args[j]) { self.infer_int_lit(args[j], Some(want))? }
                 else { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(want), type_name(arg_types[j])))) }
             }
@@ -14246,12 +14408,16 @@ impl Checker {
         var i = 0
         while i < args.len() {
             let pt = sig.params[i + 1]
-            let at = self.expect_value(args[i], self.arg_hint_of(args[i], pt, subst_then(subst, from_expected))?)?
+            let at = match self.default_arg_type(sig, i + 1, args[i])? {
+                Some(t) => t,
+                None => self.expect_value(args[i], self.arg_hint_of(args[i], pt, subst_then(subst, from_expected))?)?,
+            }
             arg_types.push(at)
             let r = unify_param(pt, at, subst)
             subst = self.solve_bounds(sig.bounds, r.subst)
             i = i + 1
         }
+        subst = self.left_out(e, sig, args.len() + 1, subst)?
         subst = self.solve_bounds(sig.bounds, subst_then(subst, from_expected))
         var missing: [str] = []
         for tp in sig.type_params { if !subst_has(subst, tp) { missing.push(tp) } }
@@ -14267,6 +14433,7 @@ impl Checker {
             let pt = sig.params[j + 1]
             let want = subst_type(pt, subst)
             if !type_eq(arg_types[j], want) {
+                match self.default_arg_type(sig, j + 1, args[j])? { Some(t) => { return Err(default_clash(e, sig.decl.params[j + 1].name, t, type_name(pt), want)) }, None => {} }
                 if is_int(want) && is_flexible_int_lit(args[j]) { self.infer_int_lit(args[j], Some(want))? }
                 else { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", method, type_name(want), type_name(arg_types[j])))) }
             }
@@ -15687,6 +15854,30 @@ fun call_args_of(e: Expr) -> [Expr] {
         ExprKind.Call(c, args, targs) => args,
         _ => [],
     }
+}
+
+// The parameters of `sig` with a default whose types are type parameters
+// (D530).
+#test(FuncSig { name: "f", params: [Type.TParam("T"), Type.TStr], ret: None, type_params: ["T"], own_type_params: 1, bounds: [], decl: fun_of("fun f<T>(a: T, b: str = \"x\") { }"), has_decl: true, decl_id: 0 })[[]]
+fun generic_defaults(sig: FuncSig) -> [int32] {
+    var out: [int32] = []
+    var i = 0
+    while i < sig.params.len() && i < sig.decl.params.len() {
+        match sig.decl.params[i].default {
+            Some(d) => { if is_type_param(sig.params[i]) { out.push(i) } },
+            None => {},
+        }
+        i += 1
+    }
+    return out
+}
+
+// The call `e` leaves out the parameter `param`, whose default has the type
+// `t`, while something else in it makes the parameter's type `tp` the type
+// `want` (D530).
+#test(expr_of("f()"), "x", Type.TInt(32, true), "T", Type.TStr)[CheckErr { line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, msg: "the default of parameter 'x' is a 'int32', but 'T' is 'str' in this call: give 'x' an argument", decl: -1, notes: [] }]
+fun default_clash(e: Expr, param: str, t: Type, tp: str, want: Type) -> CheckErr {
+    return terr_at(e.line, e.col, e.sp, format("the default of parameter '{}' is a '{}', but '{}' is '{}' in this call: give '{}' an argument", param, type_name(t), tp, type_name(want), param))
 }
 
 // How many of `ps`, from the last, have a default (D136).

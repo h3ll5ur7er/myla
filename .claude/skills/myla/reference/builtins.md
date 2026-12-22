@@ -144,7 +144,7 @@ An overloaded operator's operands have the same type unless the type has an impl
 - `typealias Name = Type` is transparent and takes no type parameters.
 
 **Functions** (`check_defaults`, `call_arity`)
-- Default values: `fun greet(name: str, punct: str = "!")`. Only the trailing parameters may have them, not one whose type mentions a type parameter, and not on a trait's methods. Calls may leave them out: `function 'f' expects 1 to 2 argument(s), got 3`.
+- Default values: `fun greet(name: str, punct: str = "!")`. Only the trailing parameters may have them, not one with a type parameter inside its type (`[T]`), and not on a trait's methods. One whose type is a type parameter alone gives it the default's own type when left out (D530); no other parameter's type may name that type parameter. Calls may leave them out: `function 'f' expects 1 to 2 argument(s), got 3`.
 - A non-generic top-level function is a value of type `(A, B) -> R` (`async (A) -> R` for an async one). A generic function or a method is not a value: `generic function 'id' cannot be used as a value`, and `xs.len` without `()` is `type '[int32]' has no fields`.
 - A call of a function that gives nothing is the value `()` (`let v = f()` is fine).
 
