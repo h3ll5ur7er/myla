@@ -771,6 +771,13 @@ struct Win32Window {
     high: int,
     // the selection: Windows has none, so it is the window's own (MYLA-1140)
     primary: str,
+    // an input method's records being put together (MYLA-1874)
+    composing: Option<win32.Composer>,
+    // what was composed last, and that text once the program ended it: an
+    // input method that types it all the same (Wine's, with IBus) doesn't
+    // type it twice
+    shown_text: str,
+    dropped: str,
 }
 
 // A window in a web page (MYLA-1145): the host's canvas, the events decoded
@@ -1008,7 +1015,7 @@ fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowErro
     let scale = w.scale()
     let ww = Win32Window { win: w, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
                            width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0,
-                           primary: "" }
+                           primary: "", composing: None, shown_text: "", dropped: "" }
     return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
                        colors: no_frame_colors(), typing: no_typing() })
@@ -1591,6 +1598,24 @@ async fun page_ready(p: Page, n: task.Notifier) {
 }
 
 impl Win32Window {
+    // The event of an input method's records once the last came.
+    priv fun composed(var self) {
+        if let Some(c) = self.composing {
+            if c.done() {
+                self.composing = None
+                if !c.result {
+                    self.shown_text = c.text
+                    if c.text.len() > 0 {
+                        self.dropped = ""
+                    }
+                    self.pending.push(Event.Compose(composition(c.text, c.at, c.target)))
+                } else if c.text.len() > 0 && c.text != self.dropped {
+                    self.pending.push(Event.Text(c.text))
+                }
+            }
+        }
+    }
+
     // The messages recorded since the last take turned into `pending`'s
     // events (a pointer's motion coalesced with the one before it): whether
     // the window is gone.
@@ -1608,7 +1633,26 @@ impl Win32Window {
                 Focus(on) => { self.pending.push(Event.Focus(on)) }
                 Close => { self.pending.push(Event.Close) }
                 Destroyed => { gone = true }
+                Composition(result, n, caret) => {
+                    self.composing = Some(win32.composer(result, n, caret))
+                    self.composed()
+                }
+                Unit(unit, attr) => {
+                    if let Some(c) = self.composing {
+                        var more = c
+                        more.take(unit, attr)
+                        self.composing = Some(more)
+                        self.composed()
+                    }
+                }
+                ComposedAll => { self.pending.push(Event.Compose(composition(""))) }
                 Key(vk, pressed, mods, ch) => {
+                    if pressed {
+                        self.dropped = ""
+                    }
+                    if vk == win32.VK_PROCESSKEY {
+                        continue                         // the input method took it
+                    }
                     self.pending.push(Event.Key(key_of_vk(vk, ch), modifiers_of_bits(mods), pressed))
                 }
                 Char(unit) => {
@@ -2435,6 +2479,10 @@ impl Window {
                 if !ON_PAGE { unreachable() }
                 let r = pw.page.text_input(how, i.x, i.y, i.width, i.height)
             }
+            Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
+                let r = ww.win.text_input(how, i.x, i.y, i.width, i.height)
+            }
             _ => {}
         }
     }
@@ -2468,6 +2516,13 @@ impl Window {
             Web(pw) => {
                 if !ON_PAGE { unreachable() }
                 let r = pw.page.text_input(8, 0, 0, 0, 0)
+            }
+            Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
+                var st = ww
+                let r = st.win.text_input(8, 0, 0, 0, 0)
+                st.dropped = st.shown_text
+                self.backend = Backend.Win32(st)
             }
             _ => {}
         }

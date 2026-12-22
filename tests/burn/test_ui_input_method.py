@@ -1,5 +1,5 @@
-"""Burn test: input methods end to end, on Linux and in a page (MYLA-1873,
-MYLA-1875). On Linux: a lib/ui program with a window on Xvfb, its keys sent by a client of the test's
+"""Burn test: input methods end to end, on Linux, in a page and under Wine
+(MYLA-1873, MYLA-1875, MYLA-1874). On Linux: a lib/ui program with a window on Xvfb, its keys sent by a client of the test's
 own (`test_window._X`), its fields read through the automation server.
 
 - `FakeIbus`: an IBus of the test's own in Myla (`FAKE`), on a private
@@ -11,6 +11,8 @@ own (`test_window._X`), its fields read through the automation server.
   typed with ibus-unikey (else ibus-m17n's `vi:telex`) is Vietnamese in the
   field. CI doesn't install them: a skip with its reason.
 
+- `UnderWine`: what imm32 is told of the caret's place, as Wine has it; and,
+  where the engine and xdotool are installed, Telex through Wine's imm32.
 - `Browser`: the form in a page in Chromium, composed in through the
   browser's own interface for input methods.
 
@@ -27,11 +29,13 @@ import tempfile
 import time
 import unittest
 
-from ._native import BUILD_TARGET, CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, native_build, run_argv, write_program
+from ._native import BUILD_TARGET, CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, native_build, run_argv, wine, write_program
 from .test_atspi import DAEMON, NO_DAEMON
 from .test_ui_automation import Session
 from .test_wasm import HAVE_WASM, WASM_SKIP, build_wasm
 from .test_window import _X, xvfb_display
+from . import test_window_windows as windows
+from .test_window_windows import HAVE_TOOLS
 from .test_window_page import PAGE_FILES, _have_playwright
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
@@ -405,39 +409,149 @@ def telex_engine() -> str:
     return "m17n:vi:telex" if os.path.exists("/usr/share/m17n/vi-telex.mim") else ""
 
 
+@contextlib.contextmanager
+def ibus(display: str):
+    """ibus-daemon with the Telex engine on a bus and a home of its own: the
+    environment to run a program in, its display `display`."""
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="myla-ibus-home-") as home, bus() as address:
+        env = {"HOME": home, "XDG_CONFIG_HOME": home + "/.config", "XDG_CACHE_HOME": home + "/.cache",
+               "XDG_RUNTIME_DIR": home, "DBUS_SESSION_BUS_ADDRESS": address, "DISPLAY": display}
+        full = {k: v for k, v in dict(os.environ, **env).items() if k not in ("WAYLAND_DISPLAY", "IBUS_ADDRESS")}
+        daemon = subprocess.Popen(["ibus-daemon", "--xim", "--panel", "disable", "--emoji-extension", "disable",
+                                   "--config", "default", "--cache", "none"], env=full,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                subprocess.run(["ibus", "engine", telex_engine()], env=full, capture_output=True, timeout=30)
+                now = subprocess.run(["ibus", "engine"], env=full, capture_output=True, text=True, timeout=30)
+                if now.stdout.strip() == telex_engine():
+                    break
+                time.sleep(0.1)
+            assert now.stdout.strip() == telex_engine(), now.stderr
+            yield env
+        finally:
+            daemon.terminate()
+            daemon.wait(10)
+
+
 @unittest.skipUnless(LINUX and telex_engine(), "no IBus with a Telex engine is installed (Debian and Ubuntu: ibus, ibus-unikey)")
 class RealIbus(_OnXvfb):
     def test_telex_types_vietnamese(self) -> None:
-        with tempfile.TemporaryDirectory(dir="/tmp", prefix="myla-ibus-home-") as home, bus() as address:
-            env = {"HOME": home, "XDG_CONFIG_HOME": home + "/.config", "XDG_CACHE_HOME": home + "/.cache",
-                   "XDG_RUNTIME_DIR": home, "DBUS_SESSION_BUS_ADDRESS": address, "DISPLAY": f":{self.display}"}
-            full = {k: v for k, v in dict(os.environ, **env).items() if k not in ("WAYLAND_DISPLAY", "IBUS_ADDRESS")}
-            daemon = subprocess.Popen(["ibus-daemon", "--panel", "disable", "--emoji-extension", "disable", "--config",
-                                       "default", "--cache", "none"], env=full, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with ibus(f":{self.display}") as env:
+            env.pop("DISPLAY")
+            with self.form(env):
+                time.sleep(0.5)
+                self.keys("tiees")
+                self.expect("name", ("", "tiế"))
+                self.keys("ng ")
+                self.expect("name", ("tiếng ", ""))
+                self.keys("Vieejt")
+                self.expect("name", ("tiếng ", "Việt"))
+                self.press("notes")
+                self.expect("name", ("tiếng Việt", ""))
+                self.keys("chaof")
+                self.expect("notes", ("", "chào"))
+
+
+# What Windows' input method interface (imm32) is told: the caret's place
+# for its list of candidates, no context in a secret text (MYLA-1874).
+PLACES = """import std.window as window
+import std.window_com as com
+import std.task as task
+from std.window import TextInput
+
+fun told(hwnd: int64) {
+    let himc = com.call(com.function("imm32.dll", "ImmGetContext"), [hwnd])
+    let out = com.words([0, 0, 0, 0])
+    let got = com.call(com.function("imm32.dll", "ImmGetCandidateWindow"), [himc, 0, out])
+    let at = com.word_at(out + 8)
+    print(f"context {himc != 0}, candidates at {at & 4294967295i64} {at >> 32}")
+}
+
+#main
+async fun main() {
+    var w = window.open("input methods", 240, 120).expect("a window")
+    let k = w.waker()
+    for (y, secret) in [(30, false), (60, true), (60, false)] {
+        w.set_text_input(Some(TextInput { x: 20, y: y, width: 1, height: 16, secure: secret, multiline: false }))
+        await task.sleep(300)
+        told(w.id())
+    }
+    w.close()
+}
+"""
+
+
+@unittest.skipIf(ON_WINDOWS, "an input method of Windows' own is MYLA-1878's check")
+@unittest.skipUnless(HAVE_TOOLS and wine() and shutil.which("Xvfb"), "needs the Windows build tools, Wine and Xvfb")
+class UnderWine(windows.UnderWine):
+    """IMM32 as Wine has it (MYLA-1874), not Windows' own."""
+
+    # (test_window_windows.py's own cases aren't this suite's)
+    test_the_window_s_place_on_the_screen = None
+    test_the_bridges_get_it = None
+
+    def test_the_candidates_stand_at_the_caret(self) -> None:
+        exe = self.build("places", PLACES)
+        p = subprocess.run([*wine(), exe], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(p.stdout.splitlines(), ["context true, candidates at 20 46", "context false, candidates at 0 0",
+                                                 "context true, candidates at 20 76"])
+
+    @unittest.skipUnless(LINUX and telex_engine() and DAEMON and shutil.which("xdotool"),
+                         "no IBus with a Telex engine, or no xdotool, is installed (ibus, ibus-unikey, xdotool)")
+    def test_telex_through_imm32(self) -> None:
+        """IBus as Wine's X input method: its engine's composition comes to
+        the program as WM_IME_COMPOSITION."""
+        exe = self.build("form", FORM)
+        display = self.env["DISPLAY"]
+        with ibus(display) as env:
+            env = dict(self.env, **env, XMODIFIERS="@im=ibus")
+            s = Session({}, begin=lambda more: subprocess.Popen(
+                [*wine(), exe], env=dict(env, **more), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8"))
             try:
+                s.hello()
+                found = ""
                 for _ in range(100):
-                    subprocess.run(["ibus", "engine", telex_engine()], env=full, capture_output=True, timeout=30)
-                    now = subprocess.run(["ibus", "engine"], env=full, capture_output=True, text=True, timeout=30)
-                    if now.stdout.strip() == telex_engine():
+                    found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "Myla"], env=env,
+                                           capture_output=True, text=True).stdout.split()
+                    if found:
                         break
                     time.sleep(0.1)
-                self.assertEqual(now.stdout.strip(), telex_engine())
-                env.pop("DISPLAY")
-                with self.form(env):
-                    time.sleep(0.5)
-                    self.keys("tiees")
-                    self.expect("name", ("", "tiế"))
-                    self.keys("ng ")
-                    self.expect("name", ("tiếng ", ""))
-                    self.keys("Vieejt")
-                    self.expect("name", ("tiếng ", "Việt"))
-                    self.press("notes")
-                    self.expect("name", ("tiếng Việt", ""))
-                    self.keys("chaof")
-                    self.expect("notes", ("", "chào"))
+                subprocess.run(["xdotool", "windowfocus", "--sync", found[-1]], env=env, timeout=30)
+                time.sleep(0.5)
+                s.ask({"press": {"by": "id", "text": "name"}})
+                time.sleep(0.3)
+
+                def keys(*ks: str) -> None:
+                    for k in ks:
+                        subprocess.run(["xdotool", "key", k], env=env, timeout=30)
+                        time.sleep(0.05)
+
+                def expect(name: str, want: tuple[str, str]) -> None:
+                    got = None
+                    for _ in range(100):
+                        n = s.ask({"find": {"by": "id", "text": name}})["found"]["nodes"][0]
+                        got = n["value"], n.get("composing", "")
+                        if got == want:
+                            return
+                        time.sleep(0.05)
+                    self.assertEqual(got, want)
+                keys(*"tiees")
+                expect("name", ("", "tiế"))
+                keys(*"ng", "space", *"Vieejt")
+                expect("name", ("tiếng ", "Việt"))
+                # typed once, by the program
+                s.ask({"press": {"by": "id", "text": "notes"}})
+                expect("name", ("tiếng Việt", ""))
+                keys(*"chaof")
+                expect("notes", ("", "chào"))
             finally:
-                daemon.terminate()
-                daemon.wait(10)
+                for c in (s.file, s.sock):
+                    c.close()
+                s.proc.kill()
+                s.proc.communicate()
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
