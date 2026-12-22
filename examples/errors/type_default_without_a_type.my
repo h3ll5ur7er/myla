@@ -1,0 +1,11 @@
+//~ type error: cannot infer type argument(s) for 'None'
+// `None` alone has no type for the type parameter to be.
+fun first<T>(times: int, other: T = None) -> T {
+    return other
+}
+
+fun main() {
+    print(first(2, "a"))
+    // the declaration's error is told once, not again for a call that leaves it out
+    first(2)
+}

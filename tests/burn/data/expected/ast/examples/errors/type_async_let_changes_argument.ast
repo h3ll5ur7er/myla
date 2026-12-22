@@ -1,0 +1,4 @@
+(struct "Tickets" [(field "last" (tref "int" []))] [] [] false)
+(impl (tref "Tickets" []) [(fun "next" [] (tref "int" []) (block [(assign (getfield (name "self") "last") (binary "+" (getfield (name "self") "last") (int 1 nil false))) (return (getfield (name "self") "last"))]) [] [] "var self" false)] [] nil [])
+(async-fun "serve" [(param "ticket" (tref "int" []))] (tref "int" []) (block [(return (binary "*" (name "ticket") (int 10 nil false)))]) [] [] nil false)
+(async-fun "main" [] nil (block [(vardecl "var" "tickets" nil (structlit "Tickets" [(finit "last" (int 0 nil false))])) (vardecl "async" "first" nil (call (name "serve") [(call (getfield (name "tickets") "next") [])])) (exprstmt (call (name "print") [(await (name "first"))])) (exprstmt (call (name "print") [(getfield (name "tickets") "last")]))]) [] [] nil false)

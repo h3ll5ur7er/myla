@@ -1,0 +1,6 @@
+type error: a list has no index -1: the first is 0
+  --> examples/errors/type_negative_index_assigned.my:7:13
+  |
+7 |     rows[0][-1] = 4
+  |             ^^
+help: '^' counts from the end: 'xs[^1]'

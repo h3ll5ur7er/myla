@@ -1,0 +1,6 @@
+type error: a string has no index -2: the first is 0
+  --> examples/errors/type_negative_index_constant.my:9:16
+  |
+9 |     print(name[BACK])
+  |                ^^^^
+help: '^' counts from the end: 'name[^2]'

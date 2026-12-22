@@ -1,0 +1,2 @@
+(enum "Color" [(variant "Red" []) (variant "Green" []) (variant "Blue" [])] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "c" nil (getfield (name "Color") "Blue")) (exprstmt (match (name "c") [(arm (pbind "Red") nil (call (name "print") [(str "red")])) (arm (pbind "Gren") nil (call (name "print") [(str "green")])) (arm (pbind "Blue") nil (call (name "print") [(str "blue")]))]))]) [] [] nil false)

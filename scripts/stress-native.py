@@ -35,7 +35,7 @@ def main() -> int:
             if args.only and name not in args.only:
                 continue
             exe = os.path.join(tmp, name)
-            built = subprocess.run([args.myla, "build", os.path.join(_DIR, name + ".my"), "-o", exe],
+            built = subprocess.run([args.myla, "build", os.path.join(_DIR, name + ".my"), "-o", exe, "--symbols"],
                                    capture_output=True, text=True)
             if built.returncode != 0:
                 print(f"FAIL {name}: build failed\n{built.stderr}")

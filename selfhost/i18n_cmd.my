@@ -92,8 +92,9 @@ fun language_of(tag: str) -> str {
 }
 
 // What the command works on: the catalogs' folder, the reference, the
-// module, the domain, and how paths are shown (relative to `cwd`).
-pub struct Setup { locales: str, reference: str, module: str, domain: str, cwd: str }
+// module, the domain, how paths are shown (relative to `cwd`), and whether
+// the module asks the package's `features` for each locale but the reference.
+pub struct Setup { locales: str, reference: str, module: str, domain: str, cwd: str, features: bool }
 
 // A catalog read: its tag, its file as shown, its entries and parse errors.
 struct Catalog { tag: str, file: str, text: str, entries: [Entry], errors: [CatalogError] }
@@ -102,10 +103,12 @@ struct Catalog { tag: str, file: str, text: str, entries: [Entry], errors: [Cata
 struct Counts { errors: int, warnings: int }
 
 fun usage() {
-    eprintln("usage: myla i18n check|gen|stats [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>]")
+    eprintln("usage: myla i18n check|gen|stats [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>] [--features]")
     eprintln("  check  check every catalog against the reference's and the generated module is current")
     eprintln("  gen    check, then write the typed module of the messages")
     eprintln("  stats  what each locale translates and lacks, and the messages no source names")
+    eprintln("  --features: a locale but the reference can be left out of a build: the module reads the constant")
+    eprintln("  LOCALE_DE_CH, … of the package's module 'features' ([i18n] features = true)")
     eprintln("  Without options, myla.toml's [i18n] table says where (its defaults: locales/, en-GB, src/msg.my,")
     eprintln("  the package's name as the domain).")
 }
@@ -125,6 +128,9 @@ pub fun cmd_i18n(argv: [str]) -> int32 {
         if (a == "--locales" || a == "--reference" || a == "--module" || a == "--domain") && j + 1 < argv.len() {
             opts.push((a[2:], argv[j + 1]))
             j += 2
+        } else if a == "--features" {
+            opts.push(("features", ""))
+            j += 1
         } else {
             eprintln(f"myla i18n: unknown option '{a}'")
             usage()
@@ -168,7 +174,7 @@ fun find_setup(opts: [(str, str)]) -> Result<Setup, str> {
         Ok(d) => d
         Err(e) => { return Err("myla i18n: cannot find the working directory") }
     }
-    var s = Setup { locales: "", reference: "en-GB", module: "", domain: "", cwd: cwd }
+    var s = Setup { locales: "", reference: "en-GB", module: "", domain: "", cwd: cwd, features: false }
     var base = cwd
     var from_manifest = false
     match find_manifest(cwd) {
@@ -184,6 +190,7 @@ fun find_setup(opts: [(str, str)]) -> Result<Setup, str> {
                     s.reference = c.reference
                     s.module = join_path(base, c.module)
                     s.domain = c.domain
+                    s.features = c.features
                     from_manifest = true
                 }
                 Ok(None) => {
@@ -199,6 +206,7 @@ fun find_setup(opts: [(str, str)]) -> Result<Setup, str> {
         if k == "reference" { s.reference = v }
         if k == "module" { s.module = join_path(cwd, v) }
         if k == "domain" { s.domain = v }
+        if k == "features" { s.features = true }
     }
     if s.locales == "" {
         return Err("myla i18n: no myla.toml with an [i18n] table here or above; add one, or give --locales <dir>")
@@ -701,6 +709,12 @@ fun pattern_of(entries: [Entry], key: str) -> Option<[Part]> {
     return None
 }
 
+// The constant that says whether a build has the locale `tag`.
+#test("de-CH")["LOCALE_DE_CH"]
+fun feature_name(tag: str) -> str {
+    return "LOCALE_" + tag.replace("-", "_").to_upper()
+}
+
 // The module `myla i18n gen` writes: deterministic, every catalog's text in
 // it, one function per message.
 pub fun module_text(s: Setup, cats: [Catalog], sigs: [Signature]) -> str {
@@ -729,6 +743,7 @@ pub fun module_text(s: Setup, cats: [Catalog], sigs: [Signature]) -> str {
         data_of[c.tag] = dt
         if !data.contains(dt) { data.push(dt) }
     }
+    if s.features { sb.append("import .features as features\n") }
     for dt in data {
         let m = "locale_" + dt.to_lower().replace("-", "_")
         sb.append(f"import std.{m} as {m}\n")
@@ -759,7 +774,7 @@ pub fun module_text(s: Setup, cats: [Catalog], sigs: [Signature]) -> str {
     }
     sb.append("\n// The shipped locales, the reference first.\npub fun locales() -> [str] {\n    return [")
     var tags: [str] = []
-    for c in cats { tags.push(literal(c.tag)) }
+    for c in cats { tags.push(if s.features && c.tag != s.reference { f"if features.{feature_name(c.tag)} {{ {literal(c.tag)} }}" } else { literal(c.tag) }) }
     sb.append(tags.join(", ") + "]\n}\n")
     sb.append("\n// The catalog for a reader who asked for `tag` (`de-CH`, `de_CH.UTF-8`, `qps` for\n")
     sb.append("// the pseudo-locale): the best shipped locale and its fallbacks, then the reference.\n")
@@ -772,7 +787,9 @@ pub fun module_text(s: Setup, cats: [Catalog], sigs: [Signature]) -> str {
     sb.append("pub fun sources() -> [Source] {\n    return [\n")
     for c in cats {
         let m = "locale_" + data_of[c.tag].to_lower().replace("-", "_")
-        sb.append(f"        Source {{ tag: {literal(c.tag)}, text: {const_name(c.tag)}, locale: {m}.locale }},\n")
+        let source = f"Source {{ tag: {literal(c.tag)}, text: {const_name(c.tag)}, locale: {m}.locale }}"
+        if s.features && c.tag != s.reference { sb.append(f"        if features.{feature_name(c.tag)} {{ {source} }},\n") }
+        else { sb.append(f"        {source},\n") }
     }
     sb.append("    ]\n}\n")
     for c in cats {

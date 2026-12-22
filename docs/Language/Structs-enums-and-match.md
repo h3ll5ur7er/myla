@@ -210,7 +210,7 @@ Leave out the `_` arm on your own enums where you can: when you add a variant, t
 
 ## Pitfalls
 
-- **A misspelt variant catches everything.** In `match e { Red => …, Gren => … }`, `Gren` isn't a variant, so it is a new name for any value, and nothing complains. Write `.Green` with the dot: a misspelt one is then an error.
+- **A misspelt variant catches everything.** In `match e { Red => …, Gren => … }`, `Gren` isn't a variant, so it is a new name for any value. The checker warns of a name so close to a variant's: `'Gren' is no variant of 'Color' but a new name, which matches every value here`. Write `.Green` with the dot: a misspelt one is then an error, however far off it is.
 - **`Shape::Circle(1.0)`**: `expected newline, ';' or '}', found ':'`. Use a dot.
 - **`Circle(1.0)` without the enum**: `unknown function 'Circle'`. Write `Shape.Circle(1.0)` or `.Circle(1.0)`.
 - **`Point { x, y }`** as a literal: there is no shorthand; write `Point { x: x, y: y }`. In a pattern it does exist.

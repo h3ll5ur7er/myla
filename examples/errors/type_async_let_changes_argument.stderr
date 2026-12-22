@@ -1,0 +1,6 @@
+type error: an 'async let' can't change 'tickets': its child task works on a copy, so 'tickets' would stay as it is
+  --> examples/errors/type_async_let_changes_argument.my:20:29
+   |
+20 |     async let first = serve(tickets.next())
+   |                             ^^^^^^^
+help: make the call in a 'let' on a line before, and use its value here

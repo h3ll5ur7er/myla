@@ -1,0 +1,9 @@
+//~ type error: a list has no index -1: the first is 0
+//~ span: -1
+//~ help: '^' counts from the end: 'xs[^1]'
+// Writing to a place below 0 too.
+fun main() {
+    var rows = [[1, 2], [3]]
+    rows[0][-1] = 4
+    print(rows.len())
+}
