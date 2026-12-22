@@ -1,0 +1,371 @@
+// nn.layers: the building blocks of a network. A `Layer` is a description,
+// made by `dense`, `relu`, `conv2d`, `lstm` and the others; `Graph.place`
+// gives it parameters for the input it gets, and `Graph.apply` runs it. Its
+// gradients come from the graph: a layer is only its way forward.
+//
+// Shapes are those of one sample, without the batch: [features] for plain
+// numbers, [channels, height, width] for images, [steps, features] for
+// sequences.
+
+from .tensor import Tensor, Real, zeros, filled, size_of, shape_text
+from .graph import Graph, Var, Activation
+from .kernels import Window
+from .init import Init, started
+
+// The kinds of recurrent layer.
+#derive(Eq)
+pub enum Cell {
+    Rnn,
+    Lstm,
+    Gru,
+}
+
+// A layer of a network, before it has parameters.
+pub enum Layer {
+    Dense(int, Init),               // units
+    Activate(Activation),
+    Softmax,
+    Dropout(Real),                  // the share dropped
+    Flatten,
+    Conv2d(int, Window, Init),      // channels
+    MaxPool(Window),
+    AvgPool(Window),
+    BatchNorm,
+    Recurrent(Cell, int, bool),     // units, whether every step is given on
+}
+
+// A fully connected layer: each of its `units` is a weighted sum of all
+// features plus a bias. On sequences it works on each step by itself.
+pub fun dense(units: int, init: Init = Init.Xavier) -> Layer { return Layer.Dense(units, init) }
+
+// The larger of each number and 0. Start the weights before it with
+// `Init.He`.
+pub fun relu() -> Layer { return Layer.Activate(Activation.Relu) }
+
+// `relu` that lets through `slope` of a negative number, so that a unit can't
+// get stuck at 0.
+pub fun leaky_relu(slope: Real = 0.01) -> Layer { return Layer.Activate(Activation.LeakyRelu(slope)) }
+
+// 1 / (1 + e^-x) of each number, between 0 and 1.
+pub fun sigmoid() -> Layer { return Layer.Activate(Activation.Sigmoid) }
+
+// The hyperbolic tangent of each number, between -1 and 1.
+pub fun tanh() -> Layer { return Layer.Activate(Activation.Tanh) }
+
+// The last size's numbers as probabilities that sum to 1. Leave it out before
+// `Loss.CrossEntropy`, which takes the scores themselves.
+pub fun softmax() -> Layer { return Layer.Softmax }
+
+// Drops the share `rate` of the numbers at random while training, so that the
+// network can't rely on single ones; does nothing otherwise.
+pub fun dropout(rate: Real) -> Layer { return Layer.Dropout(rate) }
+
+// Any sample as one row of features: what stands between images and a dense
+// layer.
+pub fun flatten() -> Layer { return Layer.Flatten }
+
+// A convolution: `channels` kernels of `size` x `size` pixels, each sliding
+// over the image `stride` pixels a step, with `padding` pixels of 0 around
+// the image, and a bias for each.
+pub fun conv2d(channels: int, size: int, stride: int = 1, padding: int = 0, init: Init = Init.He) -> Layer {
+    return Layer.Conv2d(channels, Window { size: size, stride: stride, padding: padding }, init)
+}
+
+// The largest pixel of each window of `size` x `size`, one every `stride`
+// pixels (`size` when left out).
+pub fun max_pool(size: int, stride: int = 0) -> Layer {
+    return Layer.MaxPool(Window { size: size, stride: if stride == 0 { size } else { stride }, padding: 0 })
+}
+
+// The mean pixel of each window of `size` x `size`, one every `stride` pixels
+// (`size` when left out).
+pub fun avg_pool(size: int, stride: int = 0) -> Layer {
+    return Layer.AvgPool(Window { size: size, stride: if stride == 0 { size } else { stride }, padding: 0 })
+}
+
+// Each feature, or each channel of an image, brought to mean 0 and deviation
+// 1 over the batch, then scaled and shifted by trained amounts.
+pub fun batch_norm() -> Layer { return Layer.BatchNorm }
+
+// A simple recurrent layer over [steps, features]: `units` numbers of memory
+// that each step mixes with its input, through tanh. Gives the memory after
+// the last step, or with `every_step` after each: [steps, units].
+pub fun rnn(units: int, every_step: bool = false) -> Layer { return Layer.Recurrent(Cell.Rnn, units, every_step) }
+
+// A long short-term memory: a recurrent layer with gates that decide what its
+// memory keeps, takes in and shows, so that it learns over more steps than
+// `rnn`.
+pub fun lstm(units: int, every_step: bool = false) -> Layer { return Layer.Recurrent(Cell.Lstm, units, every_step) }
+
+// A gated recurrent unit: nearly what `lstm` can do with fewer parameters.
+pub fun gru(units: int, every_step: bool = false) -> Layer { return Layer.Recurrent(Cell.Gru, units, every_step) }
+
+// A layer in its place in a network: with its parameters, and the shapes of
+// the samples it gets and gives.
+pub struct Placed {
+    layer: Layer,
+    params: [Var],
+    input: [int],
+    output: [int],
+}
+
+// The layer as it is written: `dense(16)`.
+#test(dense(16))["dense(16)"]
+#test(relu())["relu"]
+#test(conv2d(8, 3, stride: 2, padding: 1))["conv2d(8, size 3, stride 2, padding 1)"]
+#test(max_pool(2))["max_pool(2, stride 2)"]
+#test(lstm(4, every_step: true))["lstm(4, every step)"]
+pub fun layer_text(layer: Layer) -> str {
+    return match layer {
+        Dense(units, _) => f"dense({units})"
+        Activate(f) => match f {
+            Relu => "relu"
+            LeakyRelu(slope) => f"leaky_relu({slope})"
+            Sigmoid => "sigmoid"
+            Tanh => "tanh"
+        }
+        Softmax => "softmax"
+        Dropout(rate) => f"dropout({rate})"
+        Flatten => "flatten"
+        Conv2d(channels, w, _) => f"conv2d({channels}, size {w.size}, stride {w.stride}, padding {w.padding})"
+        MaxPool(w) => f"max_pool({w.size}, stride {w.stride})"
+        AvgPool(w) => f"avg_pool({w.size}, stride {w.stride})"
+        BatchNorm => "batch_norm"
+        Recurrent(cell, units, every) => cell_name(cell) + f"({units}" + (if every { ", every step)" } else { ")" })
+    }
+}
+
+#test(Cell.Gru)["gru"]
+fun cell_name(cell: Cell) -> str {
+    return match cell {
+        Rnn => "rnn"
+        Lstm => "lstm"
+        Gru => "gru"
+    }
+}
+
+// The shape of a sample `layer` gives for one of the shape `input`, or why it
+// can't take it.
+#test(dense(3), [8])[Ok([3])]
+#test(dense(3), [5, 8])[Ok([5, 3])]
+#test(dense(3), [1, 8, 8])[Err("it takes [features] or [steps, features]: put flatten() before it")]
+#test(flatten(), [2, 3, 4])[Ok([24])]
+#test(conv2d(6, 3, padding: 1), [1, 8, 8])[Ok([6, 8, 8])]
+#test(conv2d(6, 3), [64])[Err("it takes images, [channels, height, width]")]
+#test(conv2d(6, 9), [1, 8, 8])[Err("its window of 9 x 9 doesn't fit the image")]
+#test(max_pool(2), [4, 9, 6])[Ok([4, 4, 3])]
+#test(gru(7), [5, 2])[Ok([7])]
+#test(gru(7, every_step: true), [5, 2])[Ok([5, 7])]
+#test(rnn(7), [5])[Err("it takes sequences, [steps, features]")]
+#test(dropout(1.0), [5])[Err("the share it drops must be from 0 to below 1")]
+#test(dense(0), [5])[Err("its size must be at least 1")]
+pub fun output_shape(layer: Layer, input: [int]) -> Result<[int], str> {
+    return match layer {
+        Dense(units, _) => {
+            if units < 1 { return Err("its size must be at least 1") }
+            if input.len() != 1 && input.len() != 2 { return Err("it takes [features] or [steps, features]: put flatten() before it") }
+            Ok(input[:input.len() - 1].concat([units]))
+        }
+        Conv2d(channels, w, _) => {
+            if channels < 1 { return Err("its size must be at least 1") }
+            let (down, across) = places(w, input)?
+            Ok([channels, down, across])
+        }
+        MaxPool(w) | AvgPool(w) => {
+            let (down, across) = places(w, input)?
+            Ok([input[0], down, across])
+        }
+        Flatten => Ok([size_of(input)])
+        Dropout(rate) => if rate >= 0.0 && rate < 1.0 { Ok(input) } else { Err("the share it drops must be from 0 to below 1") }
+        Activate(_) | Softmax | BatchNorm => Ok(input)
+        Recurrent(_, units, every) => {
+            if units < 1 { return Err("its size must be at least 1") }
+            if input.len() != 2 { return Err("it takes sequences, [steps, features]") }
+            Ok(if every { [input[0], units] } else { [units] })
+        }
+    }
+}
+
+fun places(w: Window, input: [int]) -> Result<(int, int), str> {
+    if input.len() != 3 { return Err("it takes images, [channels, height, width]") }
+    if w.size < 1 || w.stride < 1 || w.padding < 0 { return Err("its window's size and stride must be at least 1, its padding at least 0") }
+    let down = w.places(input[1])
+    let across = w.places(input[2])
+    if down < 1 || across < 1 { return Err(f"its window of {w.size} x {w.size} doesn't fit the image") }
+    return Ok((down, across))
+}
+
+impl Graph {
+    // Gives `layer` its parameters for samples of the shape `input`, their
+    // names starting with `name`. A failure when it can't take that shape.
+    #track_caller
+    fun place(var self, name: str, layer: Layer, input: [int]) -> Placed {
+        let output = match output_shape(layer, input) {
+            Ok(s) => s
+            Err(why) => {
+                panic(f"layer {name}, {layer_text(layer)}, can't take {shape_text(input)}: {why}")
+                input
+            }
+        }
+        let params: [Var] = match layer {
+            Dense(units, init) => {
+                let features = input[^1]
+                [self.weight(name + ".weight", [features, units], features, units, init), self.param(name + ".bias", zeros([units]))]
+            }
+            Conv2d(channels, w, init) => {
+                let area = w.size * w.size
+                [
+                    self.weight(name + ".weight", [channels, input[0], w.size, w.size], input[0] * area, channels * area, init),
+                    self.param(name + ".bias", zeros([channels])),
+                ]
+            }
+            BatchNorm => {
+                let c = input[0]
+                [
+                    self.param(name + ".scale", filled([c], 1.0)),
+                    self.param(name + ".shift", zeros([c])),
+                    self.memory(name + ".mean", zeros([c])),
+                    self.memory(name + ".variance", filled([c], 1.0)),
+                ]
+            }
+            Recurrent(cell, units, _) => self.place_cell(name, cell, input[1], units)
+            _ => []
+        }
+        return Placed { layer: layer, params: params, input: input, output: output }
+    }
+
+    priv fun weight(var self, name: str, shape: [int], inputs: int, outputs: int, init: Init) -> Var {
+        let (start, rng) = started(init, shape, inputs, outputs, self.rng)
+        self.rng = rng
+        return self.param(name, start)
+    }
+
+    // A cell's weights for its input, those for its memory, and its biases.
+    // The gates of an lstm (forget, take, show, and what is taken) are packed
+    // side by side in one matrix, so are a gru's two (reset, renew), whose
+    // candidate has weights of its own.
+    priv fun place_cell(var self, name: str, cell: Cell, features: int, units: int) -> [Var] {
+        let gates = match cell {
+            Rnn => 1
+            Lstm => 4
+            Gru => 2
+        }
+        var bias = zeros([gates * units])
+        // an lstm starts by keeping its memory: the forget gate open
+        if cell == Cell.Lstm {
+            for i in 0..units { bias.data[i] = 1.0 }
+        }
+        var params = [
+            self.weight(name + ".input", [features, gates * units], features, units, Init.Xavier),
+            self.weight(name + ".memory", [units, gates * units], units, units, Init.Xavier),
+            self.param(name + ".bias", bias),
+        ]
+        if cell == Cell.Gru {
+            params.push(self.weight(name + ".candidate_input", [features, units], features, units, Init.Xavier))
+            params.push(self.weight(name + ".candidate_memory", [units, units], units, units, Init.Xavier))
+            params.push(self.param(name + ".candidate_bias", zeros([units])))
+        }
+        return params
+    }
+
+    // Runs a placed layer on a batch, [batch, then its input's shape].
+    fun apply(var self, p: Placed, x: Var) -> Var {
+        let batch = self.shape(x)[0]
+        return match p.layer {
+            Dense(_, _) => {
+                let y = self.matmul(x, p.params[0])
+                self.add_bias(y, p.params[1], p.input.len())
+            }
+            Activate(f) => self.activation(x, f)
+            Softmax => self.softmax(x)
+            Dropout(rate) => self.dropout(x, rate)
+            Flatten => self.reshape(x, [batch].concat(p.output))
+            Conv2d(_, w, _) => {
+                let y = self.conv2d(x, p.params[0], w.stride, w.padding)
+                self.add_bias(y, p.params[1], 1)
+            }
+            MaxPool(w) => self.max_pool(x, w.size, w.stride)
+            AvgPool(w) => self.avg_pool(x, w.size, w.stride)
+            BatchNorm => self.batch_norm(x, p.params[0], p.params[1], p.params[2], p.params[3])
+            Recurrent(cell, units, every) => match cell {
+                Rnn => self.run_rnn(p, x, units, every)
+                Lstm => self.run_lstm(p, x, units, every)
+                Gru => self.run_gru(p, x, units, every)
+            }
+        }
+    }
+
+    // A recurrent layer as its steps written out one after the other; the way
+    // back through them is backpropagation through time. The product with
+    // the inputs doesn't depend on the memory and is made for all steps at
+    // once.
+    //
+    // h = tanh(x W + h U + b)
+    priv fun run_rnn(var self, p: Placed, x: Var, units: int, every: bool) -> Var {
+        let xw = self.matmul(x, p.params[0])
+        var h = self.input(zeros([self.shape(x)[0], units]))
+        var steps: [Var] = []
+        for t in 0..p.input[0] {
+            let sum = self.gates(xw, t, h, p.params[1], p.params[2])
+            h = self.tanh(sum)
+            steps.push(h)
+        }
+        return if every { self.stack(steps) } else { h }
+    }
+
+    // What a cell's gates see at step `t`: x W + h U + b.
+    priv fun gates(var self, xw: Var, t: int, h: Var, u: Var, b: Var) -> Var {
+        let from_input = self.step(xw, t)
+        let from_memory = self.matmul(h, u)
+        let sum = self.add(from_input, from_memory)
+        return self.add_bias(sum, b, 1)
+    }
+
+    // forget, take, show = sigmoid(x W + h U + b), new = tanh(x W + h U + b),
+    // each with its own W, U and b;
+    // c = forget * c + take * new, the long memory;
+    // h = show * tanh(c), what the layer gives
+    priv fun run_lstm(var self, p: Placed, x: Var, units: int, every: bool) -> Var {
+        let batch = self.shape(x)[0]
+        let xw = self.matmul(x, p.params[0])
+        var h = self.input(zeros([batch, units]))
+        var c = self.input(zeros([batch, units]))
+        var steps: [Var] = []
+        for t in 0..p.input[0] {
+            let packed = self.gates(xw, t, h, p.params[1], p.params[2])
+            let four = self.reshape(packed, [batch, 4, units])
+            let forget = self.sigmoid(self.step(four, 0))
+            let take = self.sigmoid(self.step(four, 1))
+            let show = self.sigmoid(self.step(four, 2))
+            let new = self.tanh(self.step(four, 3))
+            let kept = self.mul(forget, c)
+            let taken = self.mul(take, new)
+            c = self.add(kept, taken)
+            h = self.mul(show, self.tanh(c))
+            steps.push(h)
+        }
+        return if every { self.stack(steps) } else { h }
+    }
+
+    // reset, renew = sigmoid(x W + h U + b), each with its own W, U and b;
+    // new = tanh(x W + (reset * h) U + b), with a third set;
+    // h = (1 - renew) * h + renew * new
+    priv fun run_gru(var self, p: Placed, x: Var, units: int, every: bool) -> Var {
+        let batch = self.shape(x)[0]
+        let xw = self.matmul(x, p.params[0])
+        let xc = self.matmul(x, p.params[3])
+        var h = self.input(zeros([batch, units]))
+        var steps: [Var] = []
+        for t in 0..p.input[0] {
+            let packed = self.gates(xw, t, h, p.params[1], p.params[2])
+            let two = self.reshape(packed, [batch, 2, units])
+            let reset = self.sigmoid(self.step(two, 0))
+            let renew = self.sigmoid(self.step(two, 1))
+            let new = self.tanh(self.gates(xc, t, self.mul(reset, h), p.params[4], p.params[5]))
+            let kept = self.mul(self.scale(renew, -1.0, 1.0), h)
+            h = self.add(kept, self.mul(renew, new))
+            steps.push(h)
+        }
+        return if every { self.stack(steps) } else { h }
+    }
+}
