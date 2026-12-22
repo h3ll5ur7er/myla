@@ -1730,9 +1730,9 @@ pub struct SignalInfo {
 #derive(Eq)
 pub struct Interface {
     name: str,
-    methods: [MethodInfo],
-    properties: [PropertyInfo],
-    signals: [SignalInfo],
+    priv methods: [MethodInfo],
+    priv properties: [PropertyInfo],
+    priv signals: [SignalInfo],
 }
 
 // An interface without members yet: `interface("org.example.Counter")
@@ -1770,7 +1770,7 @@ impl Interface {
         return i
     }
 
-    fun method_named(self, name: str) -> Option<MethodInfo> {
+    priv fun method_named(self, name: str) -> Option<MethodInfo> {
         for m in self.methods {
             if m.name == name {
                 return Some(m)
@@ -1779,7 +1779,7 @@ impl Interface {
         return None
     }
 
-    fun property_named(self, name: str) -> Option<PropertyInfo> {
+    priv fun property_named(self, name: str) -> Option<PropertyInfo> {
         for p in self.properties {
             if p.name == name {
                 return Some(p)
@@ -1789,7 +1789,7 @@ impl Interface {
     }
 
     // What makes it no interface to export, or "".
-    fun problem(self) -> str {
+    priv fun problem(self) -> str {
         if !valid_interface(self.name) {
             return f"'{self.name}' is no interface name"
         }
@@ -1864,12 +1864,12 @@ impl Exported {
 // Built with `rule()` and its methods; its `text()` is the bus's match rule.
 #derive(Eq)
 pub struct Rule {
-    sender: str,
-    path: str,
-    path_namespace: str,
-    interface: str,
-    member: str,
-    arg0: str,
+    priv sender: str,
+    priv path: str,
+    priv path_namespace: str,
+    priv interface: str,
+    priv member: str,
+    priv arg0: str,
 }
 
 // Every signal.
@@ -1936,7 +1936,7 @@ impl Rule {
 
     // Whether the signal `m` matches, its sender compared with `owner` (the
     // unique name the rule's sender had when subscribed; "" not to compare).
-    fun matches(self, m: Message, owner: str) -> bool {
+    priv fun matches(self, m: Message, owner: str) -> bool {
         if m.kind != MessageKind.Signal {
             return false
         }
@@ -1992,9 +1992,9 @@ fun in_namespace(path: str, ns: str) -> bool {
 // The signals a `subscribe` takes, as they come: `next()` waits for the
 // next one.
 pub struct Subscription {
-    id: int,
-    rule: Rule,
-    queue: task.Channel<Message>,
+    priv id: int,
+    priv rule: Rule,
+    priv queue: task.Channel<Message>,
 }
 
 impl Subscription {
@@ -2218,13 +2218,13 @@ impl Core {
 // gets its reply, a subscription its signals and an exported object its
 // calls only while it runs. Copies are the same connection.
 pub struct Bus {
-    core: Core,
-    stream: UnixStream,
-    out: task.Channel<[uint8]>,
-    name: str,
-    guid: str,
+    priv core: Core,
+    priv stream: UnixStream,
+    priv out: task.Channel<[uint8]>,
+    priv name: str,
+    priv guid: str,
     // bytes read during `Hello` past its reply
-    rest: [uint8],
+    priv rest: [uint8],
 }
 
 // A connection to the bus at `address` (`unix:path=…`, `unix:abstract=…`,
@@ -2524,7 +2524,7 @@ impl Bus {
         return await self.export_at(prefix, true, interfaces, handler)
     }
 
-    async fun export_at(self, path: str, tree: bool, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError> {
+    priv async fun export_at(self, path: str, tree: bool, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError> {
         if !valid_path(path) {
             return Err(DbusError.Invalid(f"'{path}' is no object path"))
         }

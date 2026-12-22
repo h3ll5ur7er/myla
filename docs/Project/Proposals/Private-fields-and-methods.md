@@ -8,9 +8,9 @@ The proposal for [[MYLA-433]]: how a `pub` type keeps fields and helper methods 
 
 Myla's visibility is per declaration: a top-level `fun`, `struct`, `enum`, `trait`, `const` or `typealias` is private to its file unless marked `pub` ([[Language/Modules#visibility]]). Fields and methods have no visibility of their own: "a public struct's fields are readable wherever the struct is, and an `impl` follows its type". Every field of a public type is therefore readable and writable by any program, every helper method callable, and a struct literal can build the type with any field values. No library type can keep an invariant.
 
-`std.cache.Lru` ([[lib/std/cache.my#L28-L45]]) keeps its entries in parallel lists, `slot_keys`, `slot_vals`, `prev`, `next`, with an `index` map into them; `put` and `get` keep them in step. A program can write one of them:
+`std.cache.Lru` ([[lib/std/cache.my#L28-L45]]) keeps its entries in parallel lists, `slot_keys`, `slot_vals`, `prev`, `next`, with an `index` map into them; `put` and `get` keep them in step. A program could write one of them (since [[MYLA-1484]] it can't: `field 'slot_keys' of 'cache.Lru' is private to the standard library`):
 
-```myla
+```myla error
 import std.cache as cache
 
 fun main() {

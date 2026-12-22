@@ -160,8 +160,8 @@ fun color_wanted(term: str, no_color: str) -> bool {
 // The terminal in raw mode, with the mode it had before: `restore` puts
 // that back.
 pub struct RawMode {
-    fd: int,
-    saved: str,
+    priv fd: int,
+    priv saved: str,
 }
 
 // The terminal on the standard input in raw mode: each key comes as it is
@@ -237,9 +237,9 @@ pub enum Color {
 // its methods, which each give a new `Style`.
 #derive(Eq)
 pub struct Style {
-    fore: Color,
-    back: Color,
-    attrs: int,
+    priv fore: Color,
+    priv back: Color,
+    priv attrs: int,
 }
 
 const BOLD: int = 1
@@ -784,8 +784,8 @@ fun cut_key(s: str) -> (Key, int) {
 
 // Keys read from the standard input (a terminal in raw mode, `raw_mode`).
 pub struct KeyReader {
-    fd: int,
-    buf: str,
+    priv fd: int,
+    priv buf: str,
 }
 
 // The keys typed on the standard input.
@@ -845,10 +845,10 @@ impl KeyReader {
 // and where in the history it is (`hist` the history's length for the new
 // line, whose text waits in `draft` meanwhile).
 pub struct LineEdit {
-    chars: [char],
+    priv chars: [char],
     cursor: int,
-    hist: int,
-    draft: [char],
+    priv hist: int,
+    priv draft: [char],
 }
 
 // What a key did to the line.
@@ -903,7 +903,7 @@ impl LineEdit {
         return EditStep.Editing
     }
 
-    fun control(var self, c: char, history: [str]) -> EditStep {
+    priv fun control(var self, c: char, history: [str]) -> EditStep {
         if c == 'c' { return EditStep.Cancel }
         if c == 'd' {
             if self.chars.len() == 0 { return EditStep.EndOfInput }
@@ -929,7 +929,7 @@ impl LineEdit {
         return EditStep.Editing
     }
 
-    fun insert(var self, cs: [char]) {
+    priv fun insert(var self, cs: [char]) {
         if self.cursor == self.chars.len() {
             // typed at the end, as a paste is: no copy of the line (M22)
             for c in cs {
@@ -941,20 +941,20 @@ impl LineEdit {
         self.cursor += cs.len()
     }
 
-    fun delete_back(var self) {
+    priv fun delete_back(var self) {
         if self.cursor > 0 {
             self.chars.remove_at(self.cursor - 1)
             self.cursor -= 1
         }
     }
 
-    fun delete_here(var self) {
+    priv fun delete_here(var self) {
         if self.cursor < self.chars.len() {
             self.chars.remove_at(self.cursor)
         }
     }
 
-    fun move_to(var self, at: int) {
+    priv fun move_to(var self, at: int) {
         if at >= 0 && at <= self.chars.len() {
             self.cursor = at
         }
@@ -962,7 +962,7 @@ impl LineEdit {
 
     // The line become the history's entry `at` (its length: the new line
     // again), the cursor at its end.
-    fun go_history(var self, at: int, history: [str]) {
+    priv fun go_history(var self, at: int, history: [str]) {
         if at < 0 || at > history.len() || at == self.hist {
             return
         }
@@ -1091,9 +1091,9 @@ fun editing_a_line() {
 // Lines read with editing and history from a terminal: the keys from the
 // standard input in raw mode, the line drawn on `out`.
 pub struct Editor {
-    out: Stream,
-    history: [str],
-    keys: KeyReader,
+    priv out: Stream,
+    priv history: [str],
+    priv keys: KeyReader,
 }
 
 // An editor drawing on the stream `out` (the standard error for a prompt
@@ -1178,7 +1178,7 @@ impl Editor {
     }
 
     // The width to draw in: the output's terminal's, else 80.
-    fun columns(self) -> int {
+    priv fun columns(self) -> int {
         return match size_of(self.out) {
             Some(cr) => cr.0
             None => 80

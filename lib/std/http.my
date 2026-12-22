@@ -2092,10 +2092,10 @@ async fun dial_async(t: Target) -> Result<TcpStream, HttpError> {
 // one to the same host and port while the server allows (keep-alive).
 // `close` closes it.
 pub struct Client {
-    conn: Option<Wire>,
-    host: str,
-    port: int,
-    keep_alive: bool,
+    priv conn: Option<Wire>,
+    priv host: str,
+    priv port: int,
+    priv keep_alive: bool,
 }
 
 // A client that keeps its connections open between requests.
@@ -2237,7 +2237,7 @@ impl Client {
     }
 
     // `send`'s redirects, the task waiting.
-    async fun follow_async(var self, r: Request) -> Result<Response, HttpError> {
+    priv async fun follow_async(var self, r: Request) -> Result<Response, HttpError> {
         var req = r
         var hops = 0
         while true {
@@ -2297,7 +2297,7 @@ impl Client {
     // The kept connection for a request to `t` that may (`again`) or may
     // not be sent twice: for one that may not, a connection the server
     // closed meanwhile is seen before the request goes, and closed.
-    fun reusable(var self, t: Target, again: bool) -> Option<Wire> {
+    priv fun reusable(var self, t: Target, again: bool) -> Option<Wire> {
         return match self.kept(t) {
             Some(c) => {
                 var w = c
@@ -2314,7 +2314,7 @@ impl Client {
 
     // The kept connection if it goes to `t` (closed if it goes elsewhere),
     // and whether there was one.
-    fun kept(var self, t: Target) -> Option<Wire> {
+    priv fun kept(var self, t: Target) -> Option<Wire> {
         let w = self.conn
         self.conn = None
         match w {
@@ -2332,7 +2332,7 @@ impl Client {
 
     // What follows a response read with `p` for `r`: the connection kept
     // or closed, the response made and decoded.
-    fun finish(var self, w: Wire, p: Parser, r: Request, t: Target) -> Result<Response, HttpError> {
+    priv fun finish(var self, w: Wire, p: Parser, r: Request, t: Target) -> Result<Response, HttpError> {
         var resp = p.to_response()
         var c = w
         let reusable = !p.until_close && !p.close_after && resp.status != 101 && !r.headers.has_token("Connection", "close")
@@ -2357,7 +2357,7 @@ impl Client {
     // server closed under the request is tried again on a new one only for
     // an idempotent method (RFC 9112, section 9.3.1): the server may have
     // acted on the request before it closed.
-    fun exchange(var self, r: Request, t: Target, deadline: int64) -> Result<Response, HttpError> {
+    priv fun exchange(var self, r: Request, t: Target, deadline: int64) -> Result<Response, HttpError> {
         let text = request_text(r, t, self.keep_alive)?
         let again = idempotent(r.method)
         var reused = false
@@ -2385,7 +2385,7 @@ impl Client {
     }
 
     // `exchange`, the task waiting.
-    async fun exchange_async(var self, r: Request, t: Target) -> Result<Response, HttpError> {
+    priv async fun exchange_async(var self, r: Request, t: Target) -> Result<Response, HttpError> {
         let text = request_text(r, t, self.keep_alive)?
         let again = idempotent(r.method)
         var reused = false
@@ -4243,9 +4243,9 @@ pub struct Route {
 // A router: its base path, its routes by method and pattern in the order
 // they were added, and the middleware around it, the first added outermost.
 pub struct Router {
-    base: str,
-    routes: [str: Route],
-    wraps: [((Request) -> Response) -> (Request) -> Response],
+    priv base: str,
+    priv routes: [str: Route],
+    priv wraps: [((Request) -> Response) -> (Request) -> Response],
 }
 
 // A router of the routes under `base` ("" or "/" for the root, "/api"),
@@ -4272,7 +4272,7 @@ impl Router {
     // `route`, `reserved` letting a parameter's name start with `%` (the
     // router's own: `static_files`' `{%file:path}`).
     #track_caller
-    fun add_route(var self, method: str, path: str, handler: (Request) -> Response, reserved: bool) {
+    priv fun add_route(var self, method: str, path: str, handler: (Request) -> Response, reserved: bool) {
         let problem = pattern_problem(path, reserved)
         if problem != "" {
             panic(f"http: the route pattern '{path}': {problem}")

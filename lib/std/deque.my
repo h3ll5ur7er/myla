@@ -17,13 +17,13 @@
 
 pub struct Deque<T> {
     // The slots: none, or a power of two of them
-    buf: [T],
+    priv buf: [T],
     // The slot of the front element
-    head: int,
+    priv head: int,
     // The number of elements
-    n: int,
+    priv n: int,
     // The number of slots the first growth makes, from `with_capacity`
-    want: int,
+    priv want: int,
 }
 
 // An empty deque.
@@ -179,7 +179,7 @@ impl<T> Deque<T> {
     // slot is taken. The first growth makes 4 slots, or the power of two
     // that `with_capacity` asked for. A doubling appends a copy of the slots,
     // so the elements that wrapped around the end follow the others again.
-    fun grow(var self, v: T) {
+    priv fun grow(var self, v: T) {
         let cap = self.buf.len()
         if cap == 0 {
             let slots = slots_for(self.want)
@@ -201,8 +201,8 @@ impl<T> Deque<T> {
 // called on and the index of the next element. A copy keeps its own
 // position.
 pub struct DequeIter<T> {
-    d: Deque<T>,
-    at: int,
+    priv d: Deque<T>,
+    priv at: int,
 }
 
 impl<T> Iterator<T> for DequeIter<T> {

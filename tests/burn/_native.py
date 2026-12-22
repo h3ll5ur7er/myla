@@ -11,6 +11,7 @@ The interpreter's answers are the retired Python interpreter's, recorded
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import platform
@@ -18,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 from tests.burn._golden import golden
 from tests.burn._tools import EXE, STDLIB_ROOT, link_windows, selfhost_tool, windows_imports  # noqa: F401
@@ -277,6 +279,49 @@ def selfhost_run(path: str, args=None, cwd: str | None = None) -> tuple[str, str
     proc = subprocess.run([selfhost_tool("main"), "interp", path, *(args or []), "--stdlib", STDLIB_ROOT],
                           capture_output=True, text=True, cwd=cwd)
     return proc.stdout, proc.stderr, proc.returncode
+
+
+# std's handles are private to the standard library (`priv`, MYLA-1484), so no
+# program can build one by hand; what the runtime does with one that names
+# nothing, or another's descriptor, is still held to what it was, through a
+# module of std's own.
+FORGE = """import std.net as net
+import std.signal as signal
+from std.net import TcpListener, TcpStream
+from std.signal import Signals
+
+pub fun signals(handle: int) -> Signals {
+    return Signals { handle: handle }
+}
+
+pub fun stream(handle: int) -> TcpStream {
+    return TcpStream { handle: handle, read_ms: -1, write_ms: -1 }
+}
+
+pub fun listener(handle: int) -> TcpListener {
+    return TcpListener { handle: handle, timeout_ms: 10 }
+}
+"""
+
+
+@contextlib.contextmanager
+def forging_std(*modules: str):
+    """Runs within use a copy of the standard library with `std.forge`, which
+    builds handles by hand (FORGE); `modules`: the test modules whose own
+    STDLIB_ROOT is that copy's meanwhile."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = os.path.join(tmp, "lib")
+        shutil.copytree(STDLIB_ROOT, root)
+        with open(os.path.join(root, "std", "forge.my"), "w", encoding="utf-8") as fh:
+            fh.write(FORGE)
+        patches = [mock.patch.object(sys.modules[m], "STDLIB_ROOT", root) for m in (__name__, *modules)]
+        for p in patches:
+            p.start()
+        try:
+            yield
+        finally:
+            for p in patches:
+                p.stop()
 
 
 # -- native builds -------------------------------------------------------------

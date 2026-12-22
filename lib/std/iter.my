@@ -29,8 +29,8 @@ import std.option as option_m // `unwrap_or` in the tests
 
 // The integers from `start` up to but not including `end`.
 pub struct Range {
-    at: int,
-    end: int,
+    priv at: int,
+    priv end: int,
 }
 
 impl Iterator<int> for Range {
@@ -50,7 +50,7 @@ pub fun range(start: int, end: int) -> Range {
 
 // `v` again and again, without end.
 pub struct Repeat<T> {
-    v: T,
+    priv v: T,
 }
 
 impl<T> Iterator<T> for Repeat<T> {
@@ -67,8 +67,8 @@ pub fun repeat<T>(v: T) -> Repeat<T> {
 
 // The values that `step` makes from a state.
 pub struct FromFn<S, T> {
-    state: S,
-    step: (S) -> Option<(T, S)>,
+    priv state: S,
+    priv step: (S) -> Option<(T, S)>,
 }
 
 impl<S, T> Iterator<T> for FromFn<S, T> {
@@ -94,8 +94,8 @@ pub fun from_fn<S, T>(state: S, step: (S) -> Option<(T, S)>) -> FromFn<S, T> {
 // Adapters.
 
 pub struct Map<I, T, U> {
-    inner: I,
-    f: (T) -> U,
+    priv inner: I,
+    priv f: (T) -> U,
 }
 
 impl<I: Iterator<T>, T, U> Iterator<U> for Map<I, T, U> {
@@ -113,8 +113,8 @@ pub fun map<I: Iterator<T>, T, U>(it: I, f: (T) -> U) -> Map<I, T, U> {
 }
 
 pub struct Filter<I, T> {
-    inner: I,
-    keep: (T) -> bool,
+    priv inner: I,
+    priv keep: (T) -> bool,
 }
 
 impl<I: Iterator<T>, T> Iterator<T> for Filter<I, T> {
@@ -132,8 +132,8 @@ pub fun filter<I: Iterator<T>, T>(it: I, keep: (T) -> bool) -> Filter<I, T> {
 }
 
 pub struct Take<I, T> {
-    inner: I,
-    left: int,
+    priv inner: I,
+    priv left: int,
 }
 
 impl<I: Iterator<T>, T> Iterator<T> for Take<I, T> {
@@ -151,8 +151,8 @@ pub fun take<I: Iterator<T>, T>(it: I, n: int) -> Take<I, T> {
 }
 
 pub struct Skip<I, T> {
-    inner: I,
-    left: int,
+    priv inner: I,
+    priv left: int,
 }
 
 impl<I: Iterator<T>, T> Iterator<T> for Skip<I, T> {
@@ -171,9 +171,9 @@ pub fun skip<I: Iterator<T>, T>(it: I, n: int) -> Skip<I, T> {
 }
 
 pub struct TakeWhile<I, T> {
-    inner: I,
-    pred: (T) -> bool,
-    done: bool,
+    priv inner: I,
+    priv pred: (T) -> bool,
+    priv done: bool,
 }
 
 impl<I: Iterator<T>, T> Iterator<T> for TakeWhile<I, T> {
@@ -194,9 +194,9 @@ pub fun take_while<I: Iterator<T>, T>(it: I, pred: (T) -> bool) -> TakeWhile<I, 
 }
 
 pub struct SkipWhile<I, T> {
-    inner: I,
-    pred: (T) -> bool,
-    skipping: bool,
+    priv inner: I,
+    priv pred: (T) -> bool,
+    priv skipping: bool,
 }
 
 impl<I: Iterator<T>, T> Iterator<T> for SkipWhile<I, T> {
@@ -217,8 +217,8 @@ pub fun skip_while<I: Iterator<T>, T>(it: I, pred: (T) -> bool) -> SkipWhile<I, 
 }
 
 pub struct Enumerate<I, T> {
-    inner: I,
-    i: int,
+    priv inner: I,
+    priv i: int,
 }
 
 impl<I: Iterator<T>, T> Iterator<(int, T)> for Enumerate<I, T> {
@@ -239,8 +239,8 @@ pub fun enumerate<I: Iterator<T>, T>(it: I) -> Enumerate<I, T> {
 }
 
 pub struct Zip<A, B, T, U> {
-    a: A,
-    b: B,
+    priv a: A,
+    priv b: B,
 }
 
 impl<A: Iterator<T>, B: Iterator<U>, T, U> Iterator<(T, U)> for Zip<A, B, T, U> {
@@ -262,9 +262,9 @@ pub fun zip<A: Iterator<T>, T, B: Iterator<U>, U>(a: A, b: B) -> Zip<A, B, T, U>
 }
 
 pub struct Chain<A, B, T> {
-    a: A,
-    b: B,
-    in_a: bool,
+    priv a: A,
+    priv b: B,
+    priv in_a: bool,
 }
 
 impl<A: Iterator<T>, B: Iterator<T>, T> Iterator<T> for Chain<A, B, T> {
@@ -284,9 +284,9 @@ pub fun chain<A: Iterator<T>, T, B: Iterator<T>>(a: A, b: B) -> Chain<A, B, T> {
 }
 
 pub struct FlatMap<I, T, J, U> {
-    inner: I,
-    f: (T) -> J,
-    cur: Option<J>,
+    priv inner: I,
+    priv f: (T) -> J,
+    priv cur: Option<J>,
 }
 
 impl<I: Iterator<T>, T, J: Iterator<U>, U> Iterator<U> for FlatMap<I, T, J, U> {

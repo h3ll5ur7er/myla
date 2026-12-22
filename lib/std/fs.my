@@ -400,8 +400,8 @@ fun open_fd(path: str, flags: int32, mode: int32) -> Result<File, IoError> {
 // `fs.options().read(true).write(true).create(true).open(path)`.
 #derive(Eq)
 pub struct OpenOptions {
-    bits: int32,    // Myla's open flags, `create_new` as the exclusive bit
-    perms: int32,   // the permissions of a file it creates
+    priv bits: int32,    // Myla's open flags, `create_new` as the exclusive bit
+    priv perms: int32,   // the permissions of a file it creates
 }
 
 // Options that choose nothing yet (opening with them is `InvalidInput`:

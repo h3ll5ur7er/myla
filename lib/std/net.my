@@ -769,9 +769,9 @@ fun set_option(h: int, opt: int, on: bool) -> Result<(), IoError> {
 
 // A socket listening for TCP connections.
 pub struct TcpListener {
-    handle: int,
+    priv handle: int,
     // how long `accept` waits, in milliseconds (negative: as long as it takes)
-    timeout_ms: int,
+    priv timeout_ms: int,
 }
 
 // Which way of a stream `shutdown` ends.
@@ -786,9 +786,9 @@ pub enum Shutdown {
 // receive gives (fewer bytes than asked is no end; `[]` is); each write
 // sends every byte. A copy of a stream is the same connection.
 pub struct TcpStream {
-    handle: int,
-    read_ms: int,
-    write_ms: int,
+    priv handle: int,
+    priv read_ms: int,
+    priv write_ms: int,
 }
 
 // How many connections `listen` lets wait to be accepted.
@@ -1168,18 +1168,18 @@ const UNIX: int = 1
 
 // A Unix-domain socket listening for connections at a path.
 pub struct UnixListener {
-    handle: int,
-    at: str,
-    timeout_ms: int,
+    priv handle: int,
+    priv at: str,
+    priv timeout_ms: int,
 }
 
 // A Unix-domain stream: a `Read` and a `Write`, as a `TcpStream` is, with
 // the same async twins. A copy of a stream is the same connection.
 pub struct UnixStream {
-    handle: int,
-    peer: str,
-    read_ms: int,
-    write_ms: int,
+    priv handle: int,
+    priv peer: str,
+    priv read_ms: int,
+    priv write_ms: int,
 }
 
 // The platform's address record of the path `path`.
@@ -1337,18 +1337,18 @@ const LINE_CHUNK: int = 4096
 // connection): `w.write_async(bytes.from_str(line + "\n"))`. The reader
 // owns what it read past the last line it gave; `rest()` hands that over.
 pub struct LineReader {
-    s: TcpStream,
-    buf: [uint8],
+    priv s: TcpStream,
+    priv buf: [uint8],
     // where the next line starts in `buf`, and how many bytes after it are
     // known to hold no "\n"
-    pos: int,
-    scanned: int,
-    ended: bool,
+    priv pos: int,
+    priv scanned: int,
+    priv ended: bool,
     // the longest line taken, in bytes without its "\n" (-1: any,
     // MYLA-548), and whether the line given last was cut off by the end
     // of the stream
-    max: int,
-    cut: bool,
+    priv max: int,
+    priv cut: bool,
 }
 
 // A line reader over the stream `s`, for lines of any length: a peer that
@@ -1419,7 +1419,7 @@ impl LineReader {
     // The next line if the buffer holds one (`Some(None)` at the end of the
     // stream), else `None`: then more bytes are needed. `InvalidData` when
     // the line is longer than the limit (no byte past it is looked at).
-    fun line(var self) -> Result<Option<Option<str>>, IoError> {
+    priv fun line(var self) -> Result<Option<Option<str>>, IoError> {
         let n = self.buf.len()
         var end = n
         // (compared so, not as `pos + max + 1 < n`: the largest `int` as the
@@ -1459,7 +1459,7 @@ impl LineReader {
     // The bytes of one read added (none: the end of the stream); the lines
     // given before dropped once they are half the buffer, so each byte is
     // copied a bounded number of times however long its line.
-    fun took(var self, chunk: [uint8]) {
+    priv fun took(var self, chunk: [uint8]) {
         if chunk.len() == 0 {
             self.ended = true
             return
@@ -1514,8 +1514,8 @@ fun lines_given(text: str, max: int) -> str {
 
 // A UDP socket: datagrams sent to and received from any address.
 pub struct UdpSocket {
-    handle: int,
-    read_ms: int,
+    priv handle: int,
+    priv read_ms: int,
 }
 
 // A UDP socket bound to `a` (port 0: one the system picks).
@@ -1725,7 +1725,7 @@ impl Resolver {
 
     // The records of type `qtype` (1: A, 28: AAAA) of the encoded name `q`,
     // from the first server that answers.
-    fun ask(self, q: str, qtype: int) -> Result<[IpAddr], IoError> {
+    priv fun ask(self, q: str, qtype: int) -> Result<[IpAddr], IoError> {
         var last = IoError.TimedOut
         var attempt = 0
         while attempt < self.attempts {
@@ -1744,7 +1744,7 @@ impl Resolver {
 
     // One query of `server`, its answer waited for (a datagram from
     // elsewhere, or with another id, is ignored).
-    fun ask_one(self, server: SocketAddr, q: str, qtype: int) -> Result<[IpAddr], IoError> {
+    priv fun ask_one(self, server: SocketAddr, q: str, qtype: int) -> Result<[IpAddr], IoError> {
         let r = __random_bytes(2)
         var id = 4660
         if r.len() == 2 {

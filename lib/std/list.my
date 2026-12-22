@@ -480,8 +480,8 @@ fun merged_by<T>(a: [T], width: int, less: (T, T) -> bool) -> [T] {
 // The elements of a list, first to last. It holds the list (a copy, which
 // costs nothing unless one of them changes) and the next index.
 pub struct ListIter<T> {
-    xs: [T],
-    at: int,
+    priv xs: [T],
+    priv at: int,
 }
 
 impl<T> Iterator<T> for ListIter<T> {

@@ -189,7 +189,7 @@ pub fun debug(message: str) {
 // The functions above with the threshold read once: for a loop that logs a
 // lot, or a threshold of the program's own choosing.
 pub struct Logger {
-    max: Option<Level>,
+    priv max: Option<Level>,
 }
 
 // A logger with MYLA_LOG's threshold as it is now.

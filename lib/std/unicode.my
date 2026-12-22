@@ -873,8 +873,8 @@ pub fun grapheme_count(s: str) -> int {
 // What `grapheme_ranges` gives: the string and where the next cluster
 // starts. A copy keeps its own position.
 pub struct Graphemes {
-    s: str,
-    at: int,
+    priv s: str,
+    priv at: int,
 }
 
 impl Iterator<(int, int)> for Graphemes {

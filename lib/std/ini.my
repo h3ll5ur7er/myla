@@ -54,7 +54,7 @@ impl Format for IniError {
 // The sections of an INI file, each a map from its keys to their values, in
 // the order they came. The section "" holds the keys before the first header.
 pub struct Ini {
-    entries: [str: [str: str]],
+    priv entries: [str: [str: str]],
 }
 
 // An INI document without sections or keys.

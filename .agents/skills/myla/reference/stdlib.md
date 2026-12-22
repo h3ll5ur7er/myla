@@ -190,7 +190,7 @@ Import: `import std.args as args`.
   - `s.flag(name: str, short: char = '\0', help: str = "")`
   - `s.option(name: str, short: char = '\0', value: str = "VALUE", help: str = "", default: Option<str> = None)`
   - `s.positional(name: str, help: str = "", required: bool = true)`, `s.many(name: str, help: str = "")`, `s.command(name: str, sub: Spec)`
-  - Output: `s.usage() -> str`, `s.help() -> str`. `check_name` and `check_option` are internal.
+  - Output: `s.usage() -> str`, `s.help() -> str`.
 - Parsing: `pub fun parse(s: Spec, argv: [str]) -> Result<Args, ArgsError>`, `pub fun parse_or_exit(s: Spec, argv: [str]) -> Args` (prints help and exits 0, or exits 2 on an error)
 - `impl Args`: `a.flag(name: str) -> bool`, `a.count(name: str) -> int`, `a.get(name: str) -> Option<str>`, `a.get_or(name: str, d: str) -> str`, `a.all(name: str) -> [str]`, `a.command() -> Option<(str, Args)>`
 - Gotchas:
@@ -312,7 +312,7 @@ MD5, SHA-1, SHA-224/256, SHA-384/512, HMAC. `import std.digest as digest`.
 Paths, an exact-area coverage rasteriser and an RGBA canvas over std.image's `Image8` (MYLA-968). `import std.draw as draw`. Coordinates are `float32` pixels, y down; points `Vec2` (std.vector32), transforms `Mat3` (std.matrix32).
 - `struct Path { segs: [Seg], … }`, `enum Seg { Move(Vec2), Line(Vec2), Quad(Vec2, Vec2), Cubic(Vec2, Vec2, Vec2), Close }`. `fun path() -> Path`; `var self`: `.move_to(x, y)`, `.line_to(x, y)`, `.quad_to(cx, cy, x, y)`, `.cubic_to(c1x, c1y, c2x, c2y, x, y)`, `.arc(cx, cy, r, start, end)`, `.close()`, `.append(other)`; `.is_empty()`, `.transformed(m: Mat3) -> Path`, `.bounds() -> Option<(Vec2, Vec2)>` (control points included), `.flatten(tolerance = 0.25) -> [[Vec2]]` (a closed subpath ends at its first point again), `.stroked(style: Stroke, tolerance = 0.25) -> Path` (an outline to fill non-zero). Shapes: `rect(x, y, w, h)`, `rounded_rect(x, y, w, h, r)`, `circle(cx, cy, r)`, `ellipse(cx, cy, rx, ry)`, `polygon(points: [Vec2])`, `polyline(points)`, `line(x0, y0, x1, y1)`. `const TOLERANCE: float32 = 0.25`.
 - Rasteriser: `enum FillRule { NonZero, EvenOdd }`, `struct Mask { image: Image8, x: int, y: int }` (Gray coverage placed at `(x, y)`). `fun rasterize(path, rule = FillRule.NonZero, tolerance = TOLERANCE) -> Mask` (a tight mask anywhere; a box past 2^28 pixels panics), `rasterize_clipped(path, clip: Rect, rule = …, tolerance = …) -> Mask`, `coverage(path, width, height, rule = …, tolerance = …) -> Image8`. Exact area per pixel (FreeType's / font-rs's signed-area accumulation); an empty mask is 0 by 0 at `(0, 0)`.
-- Canvas: `struct Canvas { image: Image8 (RGBA, straight alpha), transform: Mat3, clip: Rect, stack, scratch, clip_mask: Mask, masked: bool, ox: int, oy: int, layers, cleared, cleared_color }`; `fun canvas(img: Image8) -> Canvas` (converted to RGBA), `blank(w, h, background: Color)`. `var self`: `.save()`, `.restore()`, `.translate(dx, dy)`, `.scale(sx, sy)`, `.rotate(angle)`, `.concat(m)`, `.set_transform(m)`, `.clip_to(r: Rect)`, `.clip_path(path, rule = FillRule.NonZero)` (anti-aliased: every later drawing's coverage times the path's, `clear`/`set_pixel` mixed by it; nested clips multiply; kept by `save`/`restore`; a path of whole pixels stays a rectangle clip with no mask), `.clear(color)`, `.fill(path, paint, rule = FillRule.NonZero)`, `.fill_rect(x, y, w, h, paint)`, `.stroke(path, style, paint)`, `.fill_mask(m: Mask, paint)` (a solid paint without a clip path takes a fast row-wise path, same bytes), `.scroll(r: Rect, dx: int, dy: int)` (moves `r`'s pixels within it, the uncovered strip left; no blending), `.draw_image(src: Image8, x: int, y: int, opacity: float32 = 1.0)`, `.draw_image_scaled(src, dst: Rect, filter = Filter.Bilinear)` (`enum Filter { Nearest, Bilinear }`), `.begin_layer(opacity: float32 = 1.0, bounds: Option<Rect> = None)` / `.end_layer()` (a group drawn into a transparent buffer over the clip, composited once with the opacity as `draw_image` does; nests; saves and restores the state; inside it `image` is the buffer at `(ox, oy)`, coordinates stay the canvas's), `.shadow(path, blur: float32, dx: float32, dy: float32, color)` (coverage moved by `(dx, dy)` pixels, Gaussian of std dev `blur` px, kernel ceil(3 blur) a side; draw the shape after it), `.shadow_mask(path, blur, dx, dy) -> Mask` (that coverage over the whole canvas, to keep: `fill_mask(m, Paint.Solid(color))` draws the same shadow); `.width()`, `.height()`, `.clip_bounds() -> Rect`. Paths, strokes and paints go through `transform`; masks, images and pixel art are placed in pixels. Source-over, each result rounded once.
+- Canvas: `struct Canvas { image: Image8 (RGBA, straight alpha), transform: Mat3, clip: Rect, masked: bool }`; `fun canvas(img: Image8) -> Canvas` (converted to RGBA), `blank(w, h, background: Color)`. `var self`: `.save()`, `.restore()`, `.translate(dx, dy)`, `.scale(sx, sy)`, `.rotate(angle)`, `.concat(m)`, `.set_transform(m)`, `.clip_to(r: Rect)`, `.clip_path(path, rule = FillRule.NonZero)` (anti-aliased: every later drawing's coverage times the path's, `clear`/`set_pixel` mixed by it; nested clips multiply; kept by `save`/`restore`; a path of whole pixels stays a rectangle clip with no mask), `.clear(color)`, `.fill(path, paint, rule = FillRule.NonZero)`, `.fill_rect(x, y, w, h, paint)`, `.stroke(path, style, paint)`, `.fill_mask(m: Mask, paint)` (a solid paint without a clip path takes a fast row-wise path, same bytes), `.scroll(r: Rect, dx: int, dy: int)` (moves `r`'s pixels within it, the uncovered strip left; no blending), `.draw_image(src: Image8, x: int, y: int, opacity: float32 = 1.0)`, `.draw_image_scaled(src, dst: Rect, filter = Filter.Bilinear)` (`enum Filter { Nearest, Bilinear }`), `.begin_layer(opacity: float32 = 1.0, bounds: Option<Rect> = None)` / `.end_layer()` (a group drawn into a transparent buffer over the clip, composited once with the opacity as `draw_image` does; nests; saves and restores the state; inside it `image` is the buffer at `(ox, oy)`, coordinates stay the canvas's), `.shadow(path, blur: float32, dx: float32, dy: float32, color)` (coverage moved by `(dx, dy)` pixels, Gaussian of std dev `blur` px, kernel ceil(3 blur) a side; draw the shape after it), `.shadow_mask(path, blur, dx, dy) -> Mask` (that coverage over the whole canvas, to keep: `fill_mask(m, Paint.Solid(color))` draws the same shadow); `.width()`, `.height()`, `.clip_bounds() -> Rect`. Paths, strokes and paints go through `transform`; masks, images and pixel art are placed in pixels. Source-over, each result rounded once.
 - Paints: `enum Paint { Solid(Color), Linear(Gradient), Radial(Gradient), Pattern(Image8) }`; `fun linear_gradient(x0, y0, x1, y1, stops: [Stop]) -> Paint`, `radial_gradient(cx, cy, r, stops) -> Paint`, `stop(offset: float32, color: Color) -> Stop` (pad spread, premultiplied interpolation; a pattern repeats from user space's origin).
 - Strokes: `enum Join { Miter, Round, Bevel }`, `enum Cap { Butt, Round, Square }`, `struct Stroke { width, join, cap, miter_limit, dash: [float32], dash_offset }`; `fun stroke_style(width) -> Stroke` (miter, limit 4, butt, no dashes); `.with_join(j)`, `.with_cap(c)`, `.with_dash(dash, offset = 0.0)`.
 - Pixel art and the built-in bitmap font: `.set_pixel(x, y, color)` (no blending), `.put_pixel(x, y, color)` (blended), `.line_aliased(x0, y0, x1, y1, color)` (Bresenham, ends included; walks only its part inside the clip, MYLA-1061), `.text_bitmap(s, x, y, color, scale: int = 1)` (ASCII 32 to 126, others a box, `\n` a new line); `fun text_size(s, scale = 1) -> (int, int)`; `const GLYPH_WIDTH: int = 6`, `GLYPH_HEIGHT: int = 10`.
@@ -544,7 +544,7 @@ PNG read and written (D313, MYLA-961). `import std.png as png`, `from std.png im
 
 ## std.ini
 INI (configparser-like, no interpolation). `import std.ini as ini`.
-- `enum IniErrorKind { BadSection, NoSeparator, EmptyKey }` · `struct IniError { kind, line: int }` · `struct Ini { entries: [str: [str: str]] }`
+- `enum IniErrorKind { BadSection, NoSeparator, EmptyKey }` · `struct IniError { kind, line: int }` · `struct Ini`
 - `fun new() -> Ini` · `fun parse(text: str) -> Result<Ini, IniError>` · `fun write(doc: Ini) -> str`
 - `.get(section: str, key: str) -> Option<str>` (section "" = before the first header) · `.sections() -> [str]` (without "") · `.keys(section) -> [str]` · `.set(var self, section, key, value)`
 
@@ -564,20 +564,20 @@ Import: `import std.io as io` or `from std.io import println`. `IoError` is **no
   - `pub struct FdStream { fd: int32 }` implements `Read`, `Write`, `Seek` and `Pollable`. `pub fun fd_stream(fd: int32) -> FdStream`.
   - `async fun write_async(var self, b: [uint8]) -> Result<int, IoError>` must be awaited.
 - Memory:
-  - `pub struct MemoryStream { data: [uint8], pos: int32 }` implements `Read`, `Write` and `Seek`.
+  - `pub struct MemoryStream` implements `Read`, `Write` and `Seek`.
   - `pub fun memory_stream() -> MemoryStream`, `pub fun from_bytes(b: [uint8]) -> MemoryStream`, `pub fun from_str(s: str) -> MemoryStream`
-  - `ms.bytes() -> [uint8]`, `ms.text() -> str`, `ms.position() -> int64`. `read_end` and `fill_gap` are internal.
+  - `ms.bytes() -> [uint8]`, `ms.text() -> str`, `ms.position() -> int64`.
 - Buffered reading:
   - `pub struct Buffered<R>`, `pub fun buffered<R: Read>(r: R) -> Buffered<R>`. `pub typealias Reader = Buffered<FdStream>`, with `pub fun stdin() -> Reader` and `pub fun reader(fd: int32) -> Reader`.
   - `impl<R: Read> Buffered<R>`, all `var self`:
     - `b.read_line() -> Result<Option<str>, IoError>`, `b.read_exact(n: int32) -> Result<Option<str>, IoError>`, `b.read_to_end() -> Result<str, IoError>`
     - `b.into_inner() -> R` (takes `self`, not `var self`)
-    - Lower level: `b.pull_bytes(n: int32) -> Result<[uint8], IoError>`, `b.pull(n: int32) -> Result<str, IoError>`, `b.fill(want: int32) -> Result<bool, IoError>`. `newline_from` and `take_line` are internal.
+    - Lower level: `b.fill(want: int32) -> Result<bool, IoError>`.
   - `Buffered<R>` also implements `Read`, `Seek` when `R: Read + Seek`, and `Pollable` when `R: Pollable`.
   - `impl<R: Read + Pollable> Buffered<R>`: `b.ready(timeout_ms: int32) -> bool`. The **async** variants must be awaited: `b.fill_async(want: int32) -> Result<bool, IoError>`, `b.read_line_async() -> Result<Option<str>, IoError>`, `b.read_exact_async(n: int32) -> Result<Option<str>, IoError>`, `b.read_to_end_async() -> Result<str, IoError>`.
 - Buffered writing:
   - `pub struct BufferedWriter<W>`, `pub fun buffered_writer<W: Write>(w: W) -> BufferedWriter<W>` (8 KiB), `pub fun buffered_writer_with<W: Write>(w: W, capacity: int32) -> BufferedWriter<W>`
-  - `bw.write_str(s: str) -> Result<int, IoError>`, `bw.drain() -> Result<(), IoError>`, `bw.into_inner() -> Result<W, IoError>`. `push_out` and `make_room` are internal.
+  - `bw.write_str(s: str) -> Result<int, IoError>`, `bw.into_inner() -> Result<W, IoError>`.
   - It implements `Write`, and `Seek` when `W: Write + Seek`.
 - Testing: `pub struct ShortReads<R>`, `pub fun short_reads<R: Read>(r: R, most: int32) -> ShortReads<R>`, with `.into_inner() -> R`. It implements `Read`.
 - Whole streams: `pub fun read_all<R: Read>(r: R) -> Result<[uint8], IoError>`, `pub fun copy<R: Read, W: Write>(r: R, w: W) -> Result<W, IoError>` (returns `w`, flushed)
@@ -712,7 +712,7 @@ Import: `import std.log as log`. The `MYLA_LOG` environment variable sets the le
 - `pub enum Level { Error, Warn, Info, Debug }` is `Eq`, with `l.name() -> str`, `l.rank() -> int` and `Format`.
 - `pub fun error(message: str)`, `pub fun warn(message: str)`, `pub fun info(message: str)`, `pub fun debug(message: str)`, `pub fun log(level: Level, message: str)`
 - `pub fun enabled(level: Level) -> bool`, `pub fun current() -> Option<Level>`, `pub fun threshold(setting: Option<str>) -> Option<Level>`, `pub fun line(at: DateTime, level: Level, message: str) -> str`
-- `pub struct Logger { max: Option<Level> }`. Create one with `pub fun logger() -> Logger` (reads `MYLA_LOG` once) or `pub fun logger_at(max: Option<Level>) -> Logger`. Methods: `.enabled(level: Level) -> bool`, `.log(level: Level, msg: str)`, `.error(msg: str)`, `.warn(msg: str)`, `.info(msg: str)`, `.debug(msg: str)`.
+- `pub struct Logger`. Create one with `pub fun logger() -> Logger` (reads `MYLA_LOG` once) or `pub fun logger_at(max: Option<Level>) -> Logger`. Methods: `.enabled(level: Level) -> bool`, `.log(level: Level, msg: str)`, `.error(msg: str)`, `.warn(msg: str)`, `.info(msg: str)`, `.debug(msg: str)`.
 - Prose: `docs/Language/Standard-library/Log.md`
 
 ## std.math: float64 functions (fdlibm ports, bit-identical on every runner)
@@ -792,10 +792,9 @@ Import: `import std.process as process`.
   - Output: `.stdout_from(how: Stdio)`, `.stderr_from(how: Stdio)`
 - Running a command:
   - `.output() -> Result<Output, SpawnError>`, `async .output_async() -> Result<Output, SpawnError>`
-  - `.spawn() -> Result<Child, SpawnError>`, `.spawn_for_output() -> Result<Child, SpawnError>`
+  - `.spawn() -> Result<Child, SpawnError>`
   - `.pipe(next: Command) -> Pipeline`
-  - Internal: `stdio_letters`, `spawn_opts`, `opts`, `opts_with`
-- `pub struct Pipeline { first: Command, second: Command }`, with `.output() -> Result<PipelineOutput, SpawnError>`. `pub struct PipelineOutput { first: Output, second: Output }`.
+- `pub struct Pipeline`, with `.output() -> Result<PipelineOutput, SpawnError>`. `pub struct PipelineOutput { first: Output, second: Output }`.
 - Child stream types:
   - `pub struct ChildStdin { fd: int32 }` implements `io.Write` and `Pollable`. It has `async write_async(var self, b: [uint8]) -> Result<int, IoError>` and `close(var self) -> Result<(), IoError>`.
   - `pub struct ChildStdout { fd: int32 }` and `pub struct ChildStderr { fd: int32 }` implement `io.Read` and `Pollable`. Each has `close(var self) -> Result<(), IoError>`.
@@ -804,7 +803,6 @@ Import: `import std.process as process`.
   - Taking streams (`var self`): `c.take_stdin() -> Option<ChildStdin>`, `c.take_stdout() -> Option<ChildStdout>`, `c.take_stderr() -> Option<ChildStderr>`
   - Waiting (`var self`): `c.try_wait() -> Result<Option<ExitStatus>, IoError>`, `c.wait() -> Result<ExitStatus, IoError>`, `c.wait_with_output() -> Result<Output, IoError>`, `c.kill() -> Result<(), IoError>`
   - The async variants must be awaited: `c.wait_async()`, `c.wait_with_output_async()`
-  - Internal: `forget_exited`, `close_input`, `drain`, `reap`, `drain_async`, `reap_async`
 - Gotchas:
   - **`Output.stdout` and `Output.stderr` are `[uint8]`**: use `bytes.to_str(out.stdout)`.
   - A program that can't start gives a `SpawnError`, but a nonzero exit is `Ok` with `status == ExitStatus.Exited(n)`.
@@ -880,7 +878,7 @@ Hash set in insertion order (a map to `()`). `import std.set as set`.
 ## std.signal: catch Ctrl-C and SIGTERM
 Import: `import std.signal as signal`.
 - `pub enum Signal { Interrupt, Terminate }` is `Eq + Hash`, with `Format`. `pub enum SignalError { Unsupported, Cancelled, Other(int) }` is `Eq`, with `message()` and `Format`.
-- `pub fun listen() -> Result<Signals, SignalError>`, where `pub struct Signals { handle: int }` has:
+- `pub fun listen() -> Result<Signals, SignalError>`, where `pub struct Signals` has:
   - **async** `s.next() -> Result<Signal, SignalError>`
   - `s.try_next() -> Option<Signal>`, `s.close()`
 - `pub async fun interrupted() -> Result<Signal, SignalError>` (must be awaited)
@@ -970,8 +968,8 @@ Import: `import std.term as term`.
   - `pub fun parse_key(s: str) -> Option<(Key, int)>`
   - `pub fun key_reader() -> KeyReader`, with `kr.next() -> Result<Option<Key>, TermError>` (`var self`)
 - Line editing:
-  - `pub struct LineEdit { chars: [char], cursor: int, hist: int, draft: [char] }`, `pub fun line_edit(history: int) -> LineEdit`
-  - `LineEdit` methods: `.text() -> str`, `.apply(k: Key, history: [str]) -> EditStep`, `.render(prompt: str, cols: int) -> str`. `control`, `insert`, `delete_back`, `delete_here`, `move_to` and `go_history` are helpers.
+  - `pub struct LineEdit { cursor: int, … }`, `pub fun line_edit(history: int) -> LineEdit`
+  - `LineEdit` methods: `.text() -> str`, `.apply(k: Key, history: [str]) -> EditStep`, `.render(prompt: str, cols: int) -> str`.
   - `pub enum EditStep { Editing, Accept, EndOfInput, Cancel }`
 - Editor (what `myla repl` uses): `pub struct Editor`, `pub fun editor(out: Stream) -> Editor`, with `.add_history(line: str)`, `.read_line(prompt: str) -> Result<Option<str>, TermError>` and `.columns() -> int`
 - Gotchas:
@@ -1048,12 +1046,12 @@ Baseline TIFF read and written (MYLA-965). `import std.tiff as tiff`.
 ## std.time: monotonic clock, `Duration`, `Instant`, UTC `DateTime`
 Import: `import std.time as time`. There is no sleep here: use `await task.sleep(ms)` from std.task. There are no time zones.
 - Clock: `pub fun now_ns() -> int64`, `pub fun now_ms() -> int64` (monotonic)
-- `pub struct Duration { ns: int64 }`:
+- `pub struct Duration`:
   - It is `Eq`, `Add`, `Sub` and `Ord`, and its `Format` is Go's (`1.5s`, `2h3m4s`).
   - Making one: `nanos(n: int64)`, `micros(n: int64)`, `millis(n: int64)`, `seconds(n: int64)`, `minutes(n: int64)`, `hours(n: int64)`. Each returns a `Duration`.
   - Reading it: `.as_nanos() -> int64`, `.as_micros() -> int64`, `.as_millis() -> int64`, `.as_secs() -> int64`, `.as_secs_f64() -> float64`
   - Arithmetic: `.abs() -> Duration`, `.mul_int(k: int64) -> Duration`, `.div_int(k: int64) -> Duration`
-- `pub struct Instant { ns: int64 }` is `Eq` and `Ord`. `pub fun now() -> Instant`, with `.elapsed() -> Duration`, `.since(earlier: Instant) -> Duration` and `.add(d: Duration) -> Instant`.
+- `pub struct Instant` is `Eq` and `Ord`. `pub fun now() -> Instant`, with `.elapsed() -> Duration`, `.since(earlier: Instant) -> Duration` and `.add(d: Duration) -> Instant`.
 - `pub enum TimeError { Syntax(int), Field(str), OutOfRange }` is `Eq`, with `message()` and `Format`.
 - Calendar: `pub fun is_leap_year(year: int) -> bool`, `pub fun days_in_month(year: int, month: int) -> int`. `pub enum Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }` is `Eq`, with `.number() -> int` (Monday is 1), `.name() -> str` and `Format`.
 - `pub struct DateTime { year: int, month: int, day: int, hour: int, minute: int, second: int, nanosecond: int }`:
@@ -1116,9 +1114,9 @@ Import: `import std.url as url`.
 ## std.i18n: messages, catalogs, plural rules, locales, formatting (MYLA-1631 to MYLA-1638, D480 to D488)
 Import: `import std.i18n as i18n`; a locale's data from its own module, `import std.locale_de_ch as de_ch` (`std.locale_en_gb`, `_en_us`, `_de_ch`, `_de`, `_fr`, `_it`, `_vi`, each `locale() -> Locale` and `data() -> LocaleData`; generated by `scripts/gen_std_cldr.py` from CLDR 48 via Node's Intl).
 - Messages: `#derive(Eq, Hash) pub struct Message { domain: str, key: str, args: [(str, Arg)] }`, `pub enum Arg { Int(int64), Float(float), Str(str), Time(int64) }` (Unix seconds); `message(domain, key)`, `.with_int(name, v)`, `.with_float`, `.with_str`, `.with_time(name, t: DateTime)`, `.arg(name) -> Option<Arg>`. A program's come from the module `myla i18n gen` writes (`msg.files_deleted(n)`).
-- Catalogs: `pub struct Catalog { domain, tag, layers: [Layer], pseudo }`; `catalog_of(domain, requested: [str], sources: [Source], reference: str)` (`Source { tag, text, locale: () -> Locale }`; `requested[0] == "qps"` the pseudo-locale), `single(domain, source, loc)`, `layer(tag, source, loc)`; `cat.text(m) -> str` (never fails: `{key}`, `{domain:key}`, `{$name}` for what's missing), `cat.has(key)`, `cat.locale()`. Fallback: the locale's layer, those along its tag, the reference's; a fallback in the same language formats as the requested locale.
+- Catalogs: `pub struct Catalog { tag, … }`; `catalog_of(domain, requested: [str], sources: [Source], reference: str)` (`Source { tag, text, locale: () -> Locale }`; `requested[0] == "qps"` the pseudo-locale), `single(domain, source, loc)`, `layer(tag, source, loc)`; `cat.text(m) -> str` (never fails: `{key}`, `{domain:key}`, `{$name}` for what's missing), `cat.has(key)`, `cat.locale()`. Fallback: the locale's layer, those along its tag, the reference's; a fallback in the same language formats as the requested locale.
 - Parsing and checking: `parse_catalog(src) -> ([Entry], [CatalogError])` (`CatalogError { line, col, text }`, `message()`); `signatures(entries, file) -> ([Signature], [Finding])`, `check_locale(entries, sigs, loc, ref_file) -> [Finding]`, `untranslated(entries, sigs) -> [str]`, `select_findings`, `function_name_error(name)`; `Finding { error: bool, line: int, text: str }`.
-- Locales: `pub struct Locale { data: LocaleData, cardinal: Rules, ordinal: Rules }`, `locale_of(d)`; `loc.plural(n: int64) -> Plural`, `loc.plural_of(x, min_fraction, max_fraction)`, `loc.ordinal_of(n)`, `loc.tag()`; `pub enum Plural { Zero, One, Two, Few, Many, Other }` (`key()`, `plural_of_key(s)`); `parse_rules(text) -> Result<Rules, str>` (CLDR syntax), `operands(text)`, `operands_of_int(n)`.
+- Locales: `pub struct Locale { data: LocaleData, … }`, `locale_of(d)`; `loc.plural(n: int64) -> Plural`, `loc.plural_of(x, min_fraction, max_fraction)`, `loc.ordinal_of(n)`, `loc.tag()`; `pub enum Plural { Zero, One, Two, Few, Many, Other }` (`key()`, `plural_of_key(s)`); `parse_rules(text) -> Result<Rules, str>` (CLDR syntax), `operands(text)`, `operands_of_int(n)`.
 - Formatting (same bytes on every target): `number(x, loc, min_fraction = 0, max_fraction = 3)`, `integer(n: int64, loc)`, `number_with(x, o: NumberOptions, loc)`, `percent(x, loc, max_fraction = 0)`, `currency(amount, code, loc)`, `date(t, style, loc)`, `time_of_day(t, style, loc)`, `date_time(t, date_style, time_style, loc)` (`Style.Full|Long|Medium|Short`, `t: time.DateTime`, UTC), `list(xs, loc)`, `list_or(xs, loc)`, `relative(n: int64, unit: Unit, loc)` (`Unit.Second` … `Year`).
 - Tags: `parse_tag(s) -> Result<Tag, str>` (`Tag { language, script, region, variants }`, `to_str()`; `_` and `.UTF-8` accepted), `canonical(s)`, `fallbacks(tag) -> [str]`, `negotiate(requested, available, default) -> str`, `system_locales() -> [str]` (`MYLA_LOCALE`, else `LANGUAGE`, `LC_ALL`/`LC_MESSAGES`/`LANG`, then Windows' `GetUserPreferredUILanguages` and `GetUserDefaultLocaleName`), `pseudo_text(t)`.
 - Gotchas: `catalog_of` takes a **list** of tags; a `Time` argument is shown in UTC; the catalog subset refuses term parameters, other functions and `{ { … } }`; `myla i18n check` must pass before `gen` writes the module; `Layer` and `Catalog` aren't `Eq` (they hold maps).
@@ -1130,7 +1128,7 @@ Import: `import std.uuid as uuid`.
 - `pub enum UuidError { Length(int), Syntax(int), ByteLength(int) }` is `Eq`, with `message()` and `Format`.
 - `pub fun nil() -> Uuid`, `pub fun max() -> Uuid`, `pub fun v4() -> Uuid`, `pub fun v7() -> Uuid` (from OS entropy)
 - `pub fun parse(s: str) -> Result<Uuid, UuidError>` (8-4-4-4-12 only), `pub fun from_bytes(b: [uint8]) -> Result<Uuid, UuidError>`
-- `pub struct Generator { rng: random.Rng }`, `pub fun generator(rng: random.Rng) -> Generator`, with `.v4() -> Uuid` and `.v7(unix_ms: int64) -> Uuid` (`var self`)
+- `pub struct Generator`, `pub fun generator(rng: random.Rng) -> Generator`, with `.v4() -> Uuid` and `.v7(unix_ms: int64) -> Uuid` (`var self`)
 - Prose: `docs/Language/Standard-library/Uuid.md`
 
 ## std.vector, std.matrix, std.quaternion (and std.vector32, std.matrix32, std.quaternion32)

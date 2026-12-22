@@ -15,7 +15,7 @@
 import std.list as list_m // `iter` of the elements, and its `ListIter`
 
 pub struct Set<T> {
-    m: [T: ()],
+    priv m: [T: ()],
 }
 
 // An empty set.

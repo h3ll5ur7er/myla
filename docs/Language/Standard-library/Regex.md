@@ -65,8 +65,6 @@ The methods of `Regex`:
 | `group_count() -> int` | The number of groups, the whole match not counted |
 | `as_str() -> str` | The pattern |
 
-`searcher` and `all_slots` are the matcher's own steps (a search over the DFAs or the Pike VM; the groups' offsets of successive matches), public only because a method can't be private yet ([[MYLA-433]]); a program has no need of them.
-
 The methods of `Captures`:
 
 | Method | Result |

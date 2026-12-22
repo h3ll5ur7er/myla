@@ -277,8 +277,8 @@ pub fun rgba_of_bgrx(data: [uint8]) -> [uint8] {
 // A window of Windows' own: its record in std.platform (0 once closed) and
 // what its task waits for.
 pub struct Win {
-    rec: int64,
-    fd: int64,
+    priv rec: int64,
+    priv fd: int64,
 }
 
 // Why std.platform's window failed, as a cause (D209): std.window turns it

@@ -632,7 +632,7 @@ impl<K: Ord, V> Tree<K, V> {
 
 // A map that keeps its keys in order.
 pub struct SortedMap<K, V> {
-    t: Tree<K, V>,
+    priv t: Tree<K, V>,
 }
 
 // An empty sorted map.
@@ -781,7 +781,7 @@ impl<K: Ord, V> Walk<K, V> {
 
 // A sorted map's entries one at a time, in key order.
 pub struct SortedMapIter<K, V> {
-    w: Walk<K, V>,
+    priv w: Walk<K, V>,
 }
 
 impl<K: Ord, V> Iterator<(K, V)> for SortedMapIter<K, V> {
@@ -792,7 +792,7 @@ impl<K: Ord, V> Iterator<(K, V)> for SortedMapIter<K, V> {
 
 // A sorted set's elements one at a time, in order.
 pub struct SortedSetIter<T> {
-    w: Walk<T, ()>,
+    priv w: Walk<T, ()>,
 }
 
 impl<T: Ord> Iterator<T> for SortedSetIter<T> {
@@ -805,7 +805,7 @@ impl<T: Ord> Iterator<T> for SortedSetIter<T> {
 
 // A set that keeps its elements in order.
 pub struct SortedSet<T> {
-    t: Tree<T, ()>,
+    priv t: Tree<T, ()>,
 }
 
 // An empty sorted set.

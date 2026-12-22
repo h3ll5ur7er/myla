@@ -135,7 +135,7 @@ fun check_ms(ms: int64) {
 
 // A source of UUIDs whose random bits come from `rng`.
 pub struct Generator {
-    rng: random.Rng,
+    priv rng: random.Rng,
 }
 
 // A generator drawing from `rng`: `generator(random.seeded(1))` makes the
