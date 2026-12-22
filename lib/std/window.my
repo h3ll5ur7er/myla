@@ -35,6 +35,7 @@ import .option as option_m // unwrap_or
 from .platform import TARGET
 import .platform as os
 from .window_x11 import Conn, XError
+from .window_keys import symbol_char, Composer, Pressed, composer
 import .window_x11 as x11
 from .window_windows import Win, WinEvent
 import .window_windows as win32
@@ -746,6 +747,8 @@ struct X11Window {
     // (a synthetic ConfigureNotify) or a TranslateCoordinates found;
     // None when a move or a new parent made it unknown (MYLA-1590)
     origin: Option<(int, int)>,
+    // the dead key's or compose key's sequence under way (MYLA-1872)
+    keys: Composer,
 }
 
 // A window of Windows' own (MYLA-1106): std.platform's window, the
@@ -975,7 +978,7 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
     }
     let scale = conn.scale()
     let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
-                         width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None }
+                         width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None, keys: composer() }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
                        colors: no_frame_colors(), typing: no_typing() })
@@ -1237,7 +1240,7 @@ async fun x11_selection(xw: X11Window, primary: bool) -> (X11Window, Result<str,
 #test(65515i64)[Key.Meta]
 #test(269025042i64)[Key.Unknown(269025042)]
 pub fun key_of_keysym(sym: int64) -> Key {
-    if let Some(c) = x11.keysym_char(sym) {
+    if let Some(c) = symbol_char(sym) {
         if c >= 'A' && c <= 'Z' {
             return Key.Char(c + 32)
         }
@@ -1292,25 +1295,12 @@ fun modifiers_of_state(state: int) -> Modifiers {
     return modifiers((state & 1) != 0, (state & 4) != 0, (state & 8) != 0, (state & 64) != 0)
 }
 
-// The text a key press types: the key symbol of its column (shifted when
-// shift, or caps lock on a letter, says so) as a character; none with
-// control, alt or the logo key held.
-fun typed(conn: Conn, code: int, state: int) -> Option<str> {
-    if (state & (4 | 8 | 64)) != 0 {
-        return None
+// Whether the event `e` is a modifier's key.
+fun modifier_key(e: Event) -> bool {
+    return match e {
+        Key(Shift, _, _) | Key(Control, _, _) | Key(Alt, _, _) | Key(Meta, _, _) | Key(CapsLock, _, _) => true
+        _ => false
     }
-    let base = x11.keysym_char(conn.keysym(code, 0))
-    var shifted = (state & 1) != 0
-    if (state & 2) != 0 {
-        if let Some(c) = base {
-            if c >= 'a' && c <= 'z' {
-                shifted = !shifted
-            }
-        }
-    }
-    let col = if shifted { 1 } else { 0 }
-    let c = x11.keysym_char(conn.keysym(code, col))?
-    return Some(f"{c}")
 }
 
 // A wheel's button as a scroll: up, down, left, right.
@@ -1612,6 +1602,45 @@ impl Win32Window {
 }
 
 impl X11Window {
+    // A key press or release: its `Key`, then the text it types, if any
+    // (none with control, alt or the logo key held). A key of a dead key's
+    // or the compose key's sequence is no `Key`, only what the sequence shows
+    // and types.
+    priv fun key(var self, code: int, state: int, pressed: bool) {
+        let k = Event.Key(key_of_keysym(self.conn.keysym(code, 0)), modifiers_of_state(state), pressed)
+        if !pressed {
+            self.pending.push(k)
+            return
+        }
+        let sym = self.conn.symbol(code, state)
+        let held = (state & (4 | 8 | 64)) != 0
+        let was = self.keys.active()
+        let p = if held { Pressed.Plain } else { self.keys.press(sym) }
+        match p {
+            Plain => {}
+            Pending(s) => {
+                self.pending.push(Event.Compose(composition(s, keep: false)))
+                return
+            }
+            Typed(s) => {
+                self.pending.push(if s.len() > 0 { Event.Text(s) } else { Event.Compose(composition("")) })
+                return
+            }
+            Then(s) => { self.pending.push(if s.len() > 0 { Event.Text(s) } else { Event.Compose(composition("")) }) }
+        }
+        if held && was && !modifier_key(k) {
+            // a shortcut in the middle of a sequence gives it up
+            self.keys.reset()
+            self.pending.push(Event.Compose(composition("")))
+        }
+        self.pending.push(k)
+        if !held {
+            if let Some(c) = symbol_char(sym) {
+                self.pending.push(Event.Text(f"{c}"))
+            }
+        }
+    }
+
     // The event in the packet `p` taken: its events added to `pending`
     // (a pointer's motion coalesced with the one before it), an Expose
     // answered from the picture shown, a selection's request answered
@@ -1623,13 +1652,7 @@ impl X11Window {
         }
         match ev {
             Key(code, state, pressed) => {
-                let k = key_of_keysym(self.conn.keysym(code, 0))
-                self.pending.push(Event.Key(k, modifiers_of_state(state), pressed))
-                if pressed {
-                    if let Some(t) = typed(self.conn, code, state) {
-                        self.pending.push(Event.Text(t))
-                    }
-                }
+                self.key(code, state, pressed)
             }
             MouseButton(b, pressed, x, y, state) => {
                 match scroll_of_button(b) {
@@ -2335,6 +2358,15 @@ impl Window {
         self.typing.composing = false
         if self.closed {
             return
+        }
+        match self.backend {
+            X11(xw) => {
+                if !ON_X11 { unreachable() }
+                var st = xw
+                st.keys.reset()
+                self.backend = Backend.X11(st)
+            }
+            _ => {}
         }
     }
 

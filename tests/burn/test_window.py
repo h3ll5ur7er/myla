@@ -839,6 +839,33 @@ async fun main() {
 """
 
 
+# Dead keys, the compose key and AltGr (MYLA-1872): every key, text and
+# composition event printed.
+KEYS_X11 = """import std.window as window
+from std.window import Event
+
+#main
+async fun main() {
+    var w = match window.open("keys", 64, 32) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    print(f"ready {w.id()}")
+    while let Some(e) = await w.next_event() {
+        match e {
+            Key(_, _, true) | Text(_) | Compose(_) => print(f"{e}")
+            Focus(_) => w.cancel_composition()
+            Close => w.close()
+            _ => {}
+        }
+    }
+}
+"""
+
+
 def xvfb_display():
     """A free display number."""
     for n in range(91, 140):
@@ -905,6 +932,61 @@ class X11(unittest.TestCase):
         finally:
             proc.kill()
         return first + ready + rest, err, proc.returncode, wid
+
+    def test_dead_keys_compose_sequences_and_altgr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            built = os.path.join(tmp, "keys")
+            native_build(Program(write_program(tmp, KEYS_X11)), built)
+            argv, exe = run_argv(built, "keys", [])
+            own = os.path.join(tmp, "Compose")
+            with open(own, "w", encoding="utf-8") as fh:
+                fh.write('include "%L"\n<Multi_key> <e> <a> : "one of my own"\n')
+            x = _X(self.display)
+            # keys of their own (codes no layout of Xvfb's uses for letters):
+            # dead circumflex and acute, the compose key, `a` with an `æ`
+            # and an `Æ` behind AltGr, `ф`
+            first, per = 200, 6
+            rows = [[0xFE52, 0xFE52, 0, 0, 0, 0], [0xFE51, 0xFE51, 0, 0, 0, 0], [0xFF20, 0xFF20, 0, 0, 0, 0],
+                    [0x61, 0x41, 0x61, 0x41, 0xE6, 0xC6], [0x6C6, 0x6E6, 0, 0, 0, 0], [0x65, 0x45, 0, 0, 0, 0]]
+            x.request(x.struct.pack("<BBHBBxx", 100, len(rows), 0, first, per)
+                      + b"".join(x.struct.pack(f"<{per}I", *r) for r in rows))
+            x.sync()
+            circ, acute, multi, a, ef, e = range(first, first + len(rows))
+            env = dict(os.environ, DISPLAY=f":{self.display}", XAUTHORITY="/nonexistent", XCOMPOSEFILE=own, LANG="de_CH.UTF-8")
+            env.pop("MYLA_WINDOW", None)
+            proc = subprocess.Popen(argv, executable=exe, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+            try:
+                wid = int(proc.stdout.readline().split()[1])
+                for code, state in [(circ, 0), (acute, 0), (a, 0), (acute, 0), (a, 1), (a, 128), (a, 129), (ef, 0), (ef, 2),
+                                    (multi, 0), (e, 0), (a, 0), (multi, 0), (e, 1), (x.keycode(0x3D), 0),
+                                    (acute, 0), (a, 4), (a, 0)]:
+                    x.send(wid, 1, x.input_event(2, code, wid, 1, 1, state))
+                # given up by the program
+                x.send(wid, 1, x.input_event(2, acute, wid, 1, 1, 0))
+                x.send(wid, 2097152, x.struct.pack("<BBHIB23x", 9, 0, 0, wid, 0))
+                x.sync()
+                time.sleep(0.3)
+                x.send(wid, 1, x.input_event(2, a, wid, 1, 1, 0))
+                protocols, delete = x.atom("WM_PROTOCOLS"), x.atom("WM_DELETE_WINDOW")
+                x.send(wid, 0, x.struct.pack("<BBHII5I", 33, 32, 0, wid, protocols, delete, 0, 0, 0, 0))
+                x.sync()
+                x.s.close()
+                out, err = proc.stdout.read(), proc.stderr.read()
+                proc.wait(60)
+            finally:
+                proc.kill()
+        self.assertEqual(err, "")
+        table = os.path.exists("/usr/share/X11/locale/en_US.UTF-8/Compose")
+        euro = ["text €"] if table else ["compose 0 0 0 keep ", "key = down", "text ="]
+        self.assertEqual(out.splitlines(), [
+            "compose 1 0 0 drop ^", "compose 3 0 0 drop ^´", "text ấ",
+            "compose 2 0 0 drop ´", "text Á",
+            "key a down", "text æ", "key shift+a down", "text Æ",
+            "key ф down", "text ф", "key ф down", "text Ф",
+            "compose 2 0 0 drop ·", "compose 1 0 0 drop e", "text one of my own",
+            "compose 2 0 0 drop ·", "compose 1 0 0 drop E", *euro,
+            "compose 2 0 0 drop ´", "compose 0 0 0 keep ", "key ctrl+a down", "key a down", "text a",
+            "compose 2 0 0 drop ´", "key a down", "text a"])
 
     def test_a_window_its_picture_read_back_and_its_events(self):
         with tempfile.TemporaryDirectory() as tmp:
