@@ -143,4 +143,4 @@ Types that are plain data are open: an `http.Request`, a `time.DateTime`, an `im
 | `std.slice` | [[Language/Standard-library/Slice]] | How slices are computed |
 | `std.rt` | [[Language/Standard-library/Rt]] | The runtime; not for programs |
 
-Programs with buttons and text fields use the UI library, which comes with Myla as well: [[Language/UI-library]].
+Programs with buttons and text fields use the UI library, which comes with Myla as well: [[Language/UI-library]]. Neural networks are a package beside the library: [[Language/Neural-networks]].

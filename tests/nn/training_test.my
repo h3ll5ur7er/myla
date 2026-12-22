@@ -1,0 +1,96 @@
+// A whole training, small enough for the interpreter, and what a network keeps
+// and gives back. (MYLA-1914)
+
+import std.test as t
+import std.fs as fs
+import nn as nn
+
+fun xor() -> nn.Dataset {
+    return nn.samples([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]], [[0.0], [1.0], [1.0], [0.0]])
+}
+
+fun xor_network(seed: uint64) -> nn.Model {
+    return nn.sequential([2], [nn.dense(4), nn.tanh(), nn.dense(1)], seed)
+}
+
+#test
+fun an_mlp_learns_xor() {
+    var net = xor_network(1)
+    let history = net.fit(xor(), nn.training(60, 4, nn.adam(0.1), nn.Loss.BinaryCrossEntropy))
+    let s = net.evaluate(xor(), nn.Loss.BinaryCrossEntropy)
+    t.expect_eq(history.len(), 60)
+    if s.accuracy < 1.0 || s.loss > 0.1 { t.fail(f"loss {s.loss}, accuracy {s.accuracy}") }
+}
+
+#test
+fun the_same_seed_the_same_network() {
+    var a = xor_network(5)
+    var b = xor_network(5)
+    var c = xor_network(6)
+    let how = nn.training(3, 2, nn.sgd(0.1), nn.Loss.MeanSquared)
+    a.fit(xor(), how)
+    b.fit(xor(), how)
+    c.fit(xor(), how)
+    t.expect(a.predict([1.0, 0.0]) == b.predict([1.0, 0.0]))
+    t.expect(a.predict([1.0, 0.0]) != c.predict([1.0, 0.0]))
+}
+
+#test
+fun watching_stops_it() {
+    var net = xor_network(1)
+    let how = nn.training(50, 4, nn.sgd(0.1), nn.Loss.MeanSquared).validated_on(xor()).watched((e) => e.number < 3)
+    let history = net.fit(xor(), how)
+    t.expect_eq(history.len(), 3)
+    t.expect(history[2].validation == Some(net.evaluate(xor(), nn.Loss.MeanSquared)))
+}
+
+#test
+fun weights_go_to_a_file_and_back() {
+    let path = t.temp_file()
+    var a = nn.sequential([1, 4, 4], [nn.conv2d(2, 3), nn.batch_norm(), nn.flatten(), nn.dense(2)], 1)
+    var b = nn.sequential([1, 4, 4], [nn.conv2d(2, 3), nn.batch_norm(), nn.flatten(), nn.dense(2)], 2)
+    let sample: [nn.Real] = [for i in 0..16 { i as nn.Real }]
+    t.expect(a.predict(sample) != b.predict(sample))
+    t.expect(a.save(path) == Ok(()))
+    t.expect(loaded(b, path) == "")
+    match b.load(path) {
+        Ok(()) => {}
+        Err(e) => { t.fail(e.message()) }
+    }
+    t.expect(a.predict(sample) == b.predict(sample))
+    // the header is as long as it says, and starts with the first weight
+    let file = fs.read_bytes(path).unwrap_or([])
+    t.expect(file[8] == '{' as uint8 && (file.len() - 8 - file[0] as int - 256 * file[1] as int) % 8 == 0)
+}
+
+// Why `path` can't be loaded into `net`, or "".
+fun loaded(net0: nn.Model, path: str) -> str {
+    var net = net0
+    return match net.load(path) {
+        Ok(()) => ""
+        Err(e) => e.message()
+    }
+}
+
+#test
+fun files_that_are_not_its_weights() {
+    let path = t.temp_file()
+    let net = xor_network(1)
+    t.expect(xor_network(1).save(path) == Ok(()))
+    let other = nn.sequential([2], [nn.dense(5), nn.tanh(), nn.dense(1)], 1)
+    t.expect_eq(loaded(other, path), "'0.weight' is [2, 4] in the file, [2, 5] in the network")
+    let longer = nn.sequential([2], [nn.dense(4), nn.dense(1)], 1)
+    t.expect_eq(loaded(longer, path), "the file has no weights '1.weight'")
+    t.expect(fs.write_bytes(path, [1, 2, 3]) == Ok(()))
+    t.expect_eq(loaded(net, path), "not a file of weights: it is too short")
+    t.expect(fs.write_bytes(path, [255, 255, 255, 255, 255, 255, 255, 255, 1]) == Ok(()))
+    t.expect_eq(loaded(net, path), "not a file of weights: its header is longer than the file")
+    t.expect_eq(loaded(net, path + "-not-there"), "not found (NotFound)")
+}
+
+#test
+fun splitting_a_dataset() {
+    let (train, rest) = nn.classified([for i in 0..20 { [i as nn.Real] }], [for i in 0..20 { i }]).split(0.75, 3)
+    t.expect_eq(train.len(), 15)
+    t.expect_eq(rest.len(), 5)
+}

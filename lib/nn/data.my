@@ -1,0 +1,77 @@
+// nn.data: samples to learn from. A `Dataset` holds the inputs and what a
+// network should say to each; `samples` makes one with numbers as targets,
+// `classified` one with a class for each sample.
+
+import std.random as random
+from .tensor import Tensor, Real, from_rows
+
+// Inputs and targets, one of each a sample. Both have a sample along the
+// first size.
+#derive(Eq)
+pub struct Dataset {
+    inputs: Tensor,
+    targets: Tensor,
+}
+
+// Samples whose targets are numbers: what `Loss.MeanSquared` and
+// `Loss.BinaryCrossEntropy` compare with. With `Loss.CrossEntropy` and a
+// network that answers at every step of a sequence, a row of targets holds
+// the class of each step. A failure when there aren't as many targets as
+// inputs, or rows differ in length.
+#test([[1.0], [3.0]], [[1.0, 0.0], [0.0, 1.0]])[Dataset { inputs: Tensor { shape: [2, 1], data: [1.0, 3.0] }, targets: Tensor { shape: [2, 2], data: [1.0, 0.0, 0.0, 1.0] } }]
+#test([[1.0]], [])[panic("samples: 1 inputs and 0 targets")]
+#track_caller
+pub fun samples(inputs: [[Real]], targets: [[Real]]) -> Dataset {
+    if inputs.len() != targets.len() { panic(f"samples: {inputs.len()} inputs and {targets.len()} targets") }
+    return Dataset { inputs: from_rows(inputs), targets: from_rows(targets) }
+}
+
+// Samples of classes, for `Loss.CrossEntropy`: `classes` holds the number of
+// each input's class, from 0. A failure when there aren't as many classes as
+// inputs, or rows differ in length.
+#test([[1.0, 2.0], [3.0, 4.0]], [1, 0])[Dataset { inputs: Tensor { shape: [2, 2], data: [1.0, 2.0, 3.0, 4.0] }, targets: Tensor { shape: [2], data: [1.0, 0.0] } }]
+#test([[1.0]], [1, 0])[panic("classified: 1 inputs and 2 classes")]
+#track_caller
+pub fun classified(inputs: [[Real]], classes: [int]) -> Dataset {
+    if inputs.len() != classes.len() { panic(f"classified: {inputs.len()} inputs and {classes.len()} classes") }
+    return Dataset { inputs: from_rows(inputs), targets: Tensor { shape: [classes.len()], data: classes.map((c) => c as Real) } }
+}
+
+impl Dataset {
+    // How many samples it has.
+    fun len(self) -> int {
+        return self.inputs.shape[0]
+    }
+
+    // The samples `picks`, in this order.
+    fun picked(self, picks: [int]) -> Dataset {
+        return Dataset { inputs: rows(self.inputs, picks), targets: rows(self.targets, picks) }
+    }
+
+    // Two parts of it, the first with the share `share` of the samples, chosen
+    // at random from `seed`: one to train with, one to see how well the
+    // network does on what it hasn't seen.
+    fun split(self, share: float, seed: uint64) -> (Dataset, Dataset) {
+        var rng = random.seeded(seed)
+        let order = rng.shuffled([for i in 0..self.len() { i }])
+        let n = (share * self.len() as float).round() as int
+        return self.picked(order[:n]), self.picked(order[n:])
+    }
+}
+
+fun rows(x: Tensor, picks: [int]) -> Tensor {
+    var data: [Real] = []
+    for i in picks { data.extend(x.row(i)) }
+    var shape = x.shape
+    shape[0] = picks.len()
+    return Tensor { shape: shape, data: data }
+}
+
+// How a set of ten samples is split: the sizes, and the sum of the inputs.
+#test(0.8)[(8, 2, 45.0)]
+#test(0.25)[(3, 7, 45.0)]
+fun split_of_ten(share: float) -> (int, int, Real) {
+    let all = classified([for i in 0..10 { [i as Real] }], [for i in 0..10 { i }])
+    let (a, b) = all.split(share, 1)
+    return a.len(), b.len(), a.inputs.data.sum(0.0) + b.inputs.data.sum(0.0)
+}

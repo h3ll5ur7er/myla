@@ -340,6 +340,10 @@ EXPECTED = {
         "'→' from face 0, glyph 0; 63.67 px wide\n"
     ),
     "calls.my": "12pt bold red\n9pt gray\n12pt black\n[note!]\ntyped q\none / two / three / four\n",
+    "nn_xor.my": ("0  dense(4): [2] -> [4], 12 parameters\n1  tanh: [4] -> [4], 0 parameters\n"
+                  "2  dense(1): [4] -> [1], 5 parameters\n17 parameters\n"
+                  "epoch 20: loss 0.2389\nepoch 40: loss 0.0258\nepoch 60: loss 0.0098\nepoch 80: loss 0.0064\n"
+                  "0 xor 0 = 0, should be 0\n0 xor 1 = 1, should be 1\n1 xor 0 = 1, should be 1\n1 xor 1 = 0, should be 0\n"),
     "ui_counter.my": "count 2, 1 pictures\n",
     "ui_todo.my": "3 items, 2 left, 1 pictures\n",
     "ui_converter.my": "100 °C = 212 °F, 1 pictures\n",

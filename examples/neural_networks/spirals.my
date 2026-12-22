@@ -1,0 +1,120 @@
+// A multi-layer perceptron that learns which of two spirals, wound around each
+// other, a point belongs to. It prints the plane as the network sees it, and
+// writes it as a picture when given a file name:
+//
+//     myla run examples/neural_networks/spirals.my --package nn=lib/nn
+//     myla run examples/neural_networks/spirals.my --package nn=lib/nn plane.png
+
+import nn as nn
+import std.random as random
+import std.image as image
+import std.png as png
+import std.fs as fs
+import std.process as process
+
+const POINTS: int = 100     // of each spiral
+const TURNS: float = 1.5
+
+// Point `i` of spiral `which` (0 or 1), a little off its line.
+#test(0, 0, 0.0)[[0.1, 0.0]]
+#test(1, 0, 0.0)[[-0.1, 0.000000000000000012246467991473533]]
+fun point(which: int, i: int, noise: float) -> [nn.Real] {
+    let far = 0.1 + 0.85 * i as float / POINTS as float
+    let angle = 6.283185307179586 * (TURNS * i as float / POINTS as float + 0.5 * which as float) + noise
+    return [(far * angle.cos()) as nn.Real, (far * angle.sin()) as nn.Real]
+}
+
+fun spirals(seed: uint64) -> nn.Dataset {
+    var rng = random.seeded(seed)
+    var points: [[nn.Real]] = []
+    var classes: [int] = []
+    for i in 0..POINTS {
+        for which in 0..2 {
+            points.push(point(which, i, rng.float() * 0.3 - 0.15))
+            classes.push(which)
+        }
+    }
+    return nn.classified(points, classes)
+}
+
+// How sure the network is that each place of the plane from -1 to 1, in
+// `columns` x `rows` places, belongs to the second spiral: 0 to 1.
+fun plane(net0: nn.Model, columns: int, rows: int) -> [nn.Real] {
+    var places: [[nn.Real]] = []
+    for row in 0..rows {
+        for column in 0..columns {
+            places.push([(column as nn.Real + 0.5) * 2.0 / columns as nn.Real - 1.0, 1.0 - (row as nn.Real + 0.5) * 2.0 / rows as nn.Real])
+        }
+    }
+    var net = net0
+    let scores = net.predict_all(nn.from_rows(places)).data
+    return [for i in 0..places.len() { 1.0 / (1.0 + (scores[2 * i] - scores[2 * i + 1]).exp()) }]
+}
+
+// The plane as text, a character for each place.
+fun print_plane(net: nn.Model) {
+    let sure = plane(net, 40, 20)
+    for row in 0..20 {
+        print([for p in sure[row * 40:(row + 1) * 40] { if p > 0.5 { "#" } else { "." } }].join(""))
+    }
+}
+
+// The same as a picture, with the points it learned from.
+fun plane_picture(net: nn.Model, data: nn.Dataset) -> image.Image8 {
+    let size = 400
+    let sure = plane(net, size, size)
+    var picture: image.Image8 = image.new(size, size, image.Layout.Rgb, 255u8)
+    for i in 0..sure.len() { picture.set_color(i % size, i / size, blend(sure[i] as float)) }
+    for i in 0..data.len() {
+        let at = data.inputs.row(i)
+        let cx = ((at[0] as float + 1.0) * 200.0) as int
+        let cy = ((1.0 - at[1] as float) * 200.0) as int
+        for dy in -3..4 {
+            for dx in -3..4 {
+                let r = dx * dx + dy * dy
+                if r <= 10 && picture.in_bounds(cx + dx, cy + dy) {
+                    let dot = if data.targets.data[i] > 0.5 { image.rgb(150, 60, 0) } else { image.rgb(0, 60, 130) }
+                    picture.set_color(cx + dx, cy + dy, if r > 5 { image.rgb(255, 255, 255) } else { dot })
+                }
+            }
+        }
+    }
+    return picture
+}
+
+// Blue for the first spiral over white to orange for the second.
+#test(0.5)[image.rgb(255, 255, 255)]
+#test(1.0)[image.rgb(245, 160, 90)]
+#test(0.0)[image.rgb(110, 170, 225)]
+fun blend(p: float) -> image.Color {
+    let t = (2.0 * p - 1.0).abs()
+    let (r, g, b) = if p > 0.5 { (245.0, 160.0, 90.0) } else { (110.0, 170.0, 225.0) }
+    return image.rgb((255.0 + (r - 255.0) * t) as uint8, (255.0 + (g - 255.0) * t) as uint8, (255.0 + (b - 255.0) * t) as uint8)
+}
+
+fun main() {
+    let data = spirals(1)
+    var net = nn.sequential([2], [
+        nn.dense(32, nn.Init.He), nn.relu(),
+        nn.dense(32, nn.Init.He), nn.relu(),
+        nn.dense(2),
+    ], 1)
+    print(net.summary())
+    let how = nn.training(200, 20, nn.adam(0.01), nn.Loss.CrossEntropy)
+    net.fit(data, how.watched((e) => {
+        if e.number % 50 == 0 { print(e.line()) }
+        return true
+    }))
+    let seen = net.evaluate(data, nn.Loss.CrossEntropy)
+    let unseen = net.evaluate(spirals(2), nn.Loss.CrossEntropy)
+    print(f"right: {seen.accuracy * 100.0:.1}% of the points it learned from, {unseen.accuracy * 100.0:.1}% of others")
+    print_plane(net)
+
+    let args = process.args()
+    if args.len() > 1 {
+        match fs.write_bytes(args[1], png.encode(plane_picture(net, data))) {
+            Ok(()) => print(f"wrote {args[1]}")
+            Err(e) => print(f"can't write {args[1]}: {e}")
+        }
+    }
+}
