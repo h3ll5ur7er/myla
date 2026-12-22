@@ -1,0 +1,20 @@
+// title: Vogon Announcement
+// xp: 15
+// hidden: announce #test("  earth will be demolished ")["EARTH WILL BE DEMOLISHED!"]
+// hint: Text has methods, called with a dot. One removes the spaces at both ends, another makes capitals.
+// hint: Call `trim()` and `to_upper()` one after the other, then add the exclamation mark with `+` or in an f-string.
+//
+// Vogons shout. `announce` gets a message, often typed carelessly, with
+// spaces before and after it. It should give the message without those
+// spaces, in capitals, with a `!` at the end.
+//
+// Text has **methods**: functions you call on it with a dot. `s.trim()`
+// gives `s` without the spaces at both ends, `s.to_upper()` gives it in
+// capitals. They leave `s` as it is and give a new text.
+//
+// Look it up: [[Tutorial/Text]], [[Language/Standard-library/Str]].
+#test("attention, please")["ATTENTION, PLEASE!"]
+#test("  resistance is useless  ")["RESISTANCE IS USELESS!"]
+fun announce(message: str) -> str {
+    return message
+}

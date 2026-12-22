@@ -9,6 +9,9 @@
 // `k`. So `multiplier(3)` is a function, and `multiplier(3)(14)` is 42.
 //
 // The lambda remembers (captures) `k`. Fill in `multiplier`.
+//
+// Look it up: [[Tutorial/Functions-as-values]],
+// [[Language/Functions-and-closures#captures]].
 #test(3, 14)[42]
 #test(10, 5)[50]
 fun use_it(k: int, x: int) -> int {

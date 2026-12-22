@@ -15,6 +15,8 @@
 // - `<letters>` adds up the lengths of the different stones' names.
 //
 // Use everything from this chapter. Perfectly balanced.
+//
+// Look it up: [[Tutorial/Lists]], [[Tutorial/Text]].
 #test(["Space", "Mind", "Reality", "Power", "Time", "Soul"])["6 stones, longest Reality, total 29 letters"]
 #test(["Time", "Time", "Mind"])["2 stones, longest Time, total 8 letters"]
 #test([])["0 stones, longest nothing, total 0 letters"]

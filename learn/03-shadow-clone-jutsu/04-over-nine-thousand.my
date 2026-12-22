@@ -7,6 +7,8 @@
 // Scouters everywhere agree: unless told otherwise, a power level is over
 // nine thousand. Give `level` a default of `9001`, so `power_level("Goku")`
 // works without the second argument, as `goku` calls it.
+//
+// Look it up: [[Language/Functions-and-closures#default-values]].
 #test()["Goku: 9001"]
 fun goku() -> str {
     return power_level("Goku")

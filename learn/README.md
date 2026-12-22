@@ -7,12 +7,14 @@ The exercises of the website's learn area ([MYLA-634](../tasks/Website/MYLA-634.
 `<NN>-<id>/chapter.md`: a header of `key: value` lines, a blank line, then the chapter's introduction in Markdown (wiki links work):
 
 ```
-title: Don't Panic
+title: Don't Panic: First Programs
 emoji: 🌌
-tagline: Printing, values and your first functions. Bring a towel.
+tagline: Printing, numbers, text and variables. For people who have never programmed. Bring a towel.
 
 Welcome aboard. …
 ```
+
+The chapters follow the tutorial's path ([docs/Tutorial.md](../docs/Tutorial.md)). A chapter's title and tagline say what it teaches; its introduction says in a few plain sentences what the topic is, lists what the exercises need, and links the lessons and reference pages. An exercise uses only what its chapter's introduction, earlier exercises or its own instructions explain, and ends with a `Look it up:` line of links.
 
 Chapters open in order: one opens when 60 % of the one before is solved. Each has exactly one boss, its last exercise.
 

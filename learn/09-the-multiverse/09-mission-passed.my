@@ -26,6 +26,9 @@
 //   (`"★★☆☆☆"` for two), except at five, which is `"WASTED"`.
 //
 // *Mission passed! Respect +.*
+//
+// Look it up: [[Tutorial/Text]], [[Tutorial/Decisions]],
+// [[Language/Standard-library/Str]].
 #test("speeding, carjack")[3]
 #test("heist, heist, pay-n-spray, speeding")[1]
 #test("bribe, bribe")[0]

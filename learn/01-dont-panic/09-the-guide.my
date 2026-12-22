@@ -19,6 +19,8 @@
 // The distance is `light_years` thousands of light years, and the towels are
 // enough for every traveller when each towel serves `per_towel` of them
 // (round up: half a towel is no towel).
+//
+// Look it up: [[Tutorial/Values-and-expressions]], [[Tutorial/Variables]].
 fun main() {
     let planet = "Earth"
     let entry = "Mostly harmless."

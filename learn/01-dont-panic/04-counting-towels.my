@@ -1,0 +1,23 @@
+// title: Counting Towels
+// xp: 10
+// expect: packed: 1
+// expect: packed: 3
+// expect: packed: 6
+// hint: `towels` never changes, so the program prints 1 three times.
+// hint: `towels += 2` adds 2 to a variable. You need one such line before the second `print`, and another before the third.
+//
+// `var` makes a variable, a name whose value can change: `towels = 5` gives
+// it a new value, and `towels += 2` adds 2 to the one it has.
+//
+// Arthur starts with one towel. He packs 2 more, then 3 more. Add the two
+// lines that are missing.
+//
+// Look it up: [[Tutorial/Variables]].
+fun main() {
+    var towels = 1
+    print(f"packed: {towels}")
+    // two more
+    print(f"packed: {towels}")
+    // three more
+    print(f"packed: {towels}")
+}

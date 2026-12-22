@@ -1,0 +1,5 @@
+fun main() {
+    let name = "Ford Prefect"
+    let planet = "Betelgeuse"
+    print(f"{name} comes from {planet}.")
+}

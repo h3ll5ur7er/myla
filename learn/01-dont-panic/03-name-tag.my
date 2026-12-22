@@ -1,0 +1,23 @@
+// title: Name Tag
+// xp: 10
+// expect: Ford Prefect comes from Betelgeuse.
+// hint: The text is printed exactly as written: `name` and `planet` are just letters in it.
+// hint: Put an `f` in front of the first quote, and braces around the two names.
+//
+// `let` gives a value a name. Below, `name` stands for `"Ford Prefect"` and
+// `planet` for `"Betelgeuse"`.
+//
+// In a text that starts with `f"`, whatever stands in braces is replaced by
+// its value: `f"Hello, {name}!"`. Change the `print` so that it uses the two
+// names and prints
+//
+// ```
+// Ford Prefect comes from Betelgeuse.
+// ```
+//
+// Look it up: [[Tutorial/Variables]].
+fun main() {
+    let name = "Ford Prefect"
+    let planet = "Betelgeuse"
+    print("name comes from planet.")
+}

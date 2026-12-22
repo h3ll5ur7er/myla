@@ -187,7 +187,7 @@ class Course(unittest.TestCase):
                 self.assertTrue(sol, f"{name}'s solution doesn't solve it:\n{out}")
 
     def test_deleting_the_cases_for_a_trivial_one_does_not_pass(self) -> None:
-        ex = os.path.join(LEARN, "01-dont-panic", "03-let-or-var.my")
+        ex = os.path.join(LEARN, "01-dont-panic", "05-let-or-var.my")
         cheat = "#test(0)[0]\nfun triangle(n: int) -> int {\n    return 0\n}\n"
         with tempfile.NamedTemporaryFile("w", suffix=".my", delete=False, encoding="utf-8") as fh:
             fh.write(cheat)

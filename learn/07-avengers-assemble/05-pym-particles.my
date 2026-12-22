@@ -9,6 +9,8 @@
 // it, divided by an `int` shrinks it. That's an operator between two
 // different types: implement `Mul<int>` and `Div<int>` for `Size` (the type
 // argument is the right operand's type, and the result is a `Size`).
+//
+// Look it up: [[Language/Methods-and-traits#operator-overloading]].
 #derive(Eq)
 struct Size {
     cm: int,

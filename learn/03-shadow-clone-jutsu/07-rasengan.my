@@ -12,6 +12,9 @@
 // 1. Write `compress(c, n)`: `c` halved `n` times (`compress(80, 3)` is 10).
 // 2. Write `rasengan(chakra)` as one pipeline with `|>`, compressing 3 times:
 //    `rasengan(46)` is ((46 + 10) halved three times) x 6 = 42.
+//
+// Look it up: [[Tutorial/Functions-as-values]],
+// [[Language/Expressions-and-operators#pipelines-composition-partial-application]].
 #test(80, 3)[10]
 #test(7, 0)[7]
 fun compress(c: int, n: int) -> int {

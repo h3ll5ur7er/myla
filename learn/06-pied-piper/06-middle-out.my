@@ -17,6 +17,8 @@
 //   `Err("a count without a character")` when the text ends with digits.
 //
 // Counts can have more than one digit: `"12x"` is twelve `x`.
+//
+// Look it up: [[Tutorial/Text]], [[Tutorial/Missing-values-and-errors]].
 #test("aaabcc")["3a1b2c"]
 #test("")[""]
 #test("xxxxxxxxxxxx")["12x"]

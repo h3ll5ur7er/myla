@@ -10,6 +10,8 @@
 // waiting your turn: `await lab.ask()`.
 //
 // The program doesn't compile: add the missing `await`s.
+//
+// Look it up: [[Tutorial/Concurrency]], [[Language/Concurrency#actors]].
 import std.task as task
 
 actor Lab {

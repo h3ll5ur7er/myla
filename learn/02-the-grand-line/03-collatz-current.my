@@ -8,8 +8,12 @@
 // ship sails to `n / 2` when `n` is even, and to `3 * n + 1` when it is odd.
 // Sooner or later (as far as anybody knows) it reaches island 1.
 //
+// `while n != 1 { … }` repeats its block until `n` is 1.
+//
 // `steps(n)` should count the voyages from `n` to 1. Right now it loops for
 // ever (the editor stops it after 10 seconds). Make it sail.
+//
+// Look it up: [[Tutorial/Loops]].
 #test(1)[0]
 #test(2)[1]
 #test(6)[8]

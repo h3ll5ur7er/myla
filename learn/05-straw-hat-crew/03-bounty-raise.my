@@ -7,6 +7,9 @@
 // After every adventure, the World Government raises the crew's bounties.
 // `raise` should add `amount` to the pirate's bounty, but the checker refuses:
 // `self` can't be changed in a method that takes plain `self`.
+//
+// Look it up: [[Tutorial/Structs-and-methods]],
+// [[Language/Methods-and-traits#methods]].
 struct Pirate {
     name: str,
     bounty: int64,

@@ -12,6 +12,8 @@
 // ```
 //
 // Run it with **Run** (or Ctrl+Enter) to see what it prints, then press **Check**.
+//
+// Look it up: [[Tutorial/Running-a-program]].
 fun main() {
     // say hello here
 }

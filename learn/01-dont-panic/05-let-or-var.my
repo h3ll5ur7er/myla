@@ -1,0 +1,27 @@
+// title: let or var
+// xp: 15
+// hidden: triangle #test(10)[55]
+// hint: The checker says `total` can't be assigned. Read its message: why not?
+// hint: One keyword makes a name that never changes, another one that may. Swap it where `total` is declared.
+//
+// This exercise looks different. There is no `main`; instead there is a
+// **function**, `triangle`: it gets a number `n` and gives one back with
+// `return`. You will write your own in chapter 3. Here you only repair the
+// lines inside.
+//
+// The lines above it are its **tests**. `#test(4)[10]` means: when `n` is 4,
+// the answer must be 10. **Check** runs them, and a few more you don't see.
+//
+// `triangle(n)` adds up the numbers from 1 to `n`, with a trick from maths:
+// `n * (n + 1) / 2`. For 4 that is 4 * 5 / 2 = 10. But it doesn't compile.
+// A `let` never changes, a `var` may. Fix it.
+//
+// Look it up: [[Tutorial/Variables]], [[Language/Statements#bindings]].
+#test(4)[10]
+#test(1)[1]
+#test(0)[0]
+fun triangle(n: int) -> int {
+    let total = n + 1
+    total *= n
+    return total / 2
+}

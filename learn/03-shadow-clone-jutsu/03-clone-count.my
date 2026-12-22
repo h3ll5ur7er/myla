@@ -9,6 +9,8 @@
 // `clones(0)` is 1 (just Naruto), `clones(3)` is 8.
 //
 // Write `clones` recursively: it calls itself with `level - 1`.
+//
+// Look it up: [[Tutorial/Functions]].
 #test(0)[1]
 #test(3)[8]
 #test(10)[1024]

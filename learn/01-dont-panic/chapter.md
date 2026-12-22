@@ -1,14 +1,17 @@
-title: Don't Panic
+title: Don't Panic: First Programs
 emoji: 🌌
-tagline: Printing, values and your first functions. Bring a towel.
+tagline: Printing, numbers, text and variables. For people who have never programmed. Bring a towel.
 
-Welcome aboard. Every exercise in this course is a small Myla program that doesn't work yet: it doesn't compile, prints the wrong thing, or fails its tests. Fix it, press **Check**, and collect your XP.
+Welcome aboard. This chapter starts from nothing: you print text, let the computer calculate, and give values names.
 
-A few things to know before the Vogons arrive:
+Every exercise is a small Myla program that doesn't work yet. Read the instructions, change the program, press **Run** to see what it does, and **Check** when you think it is right. A hint costs a few points, but nobody is watching.
 
-- A program starts at `fun main()`. Statements end at the end of the line; no semicolons needed.
-- `print(x)` prints one value and a newline.
-- `let` names a value that never changes; `var` one that may.
-- Functions say what they return, and must `return` it.
+What you need to know:
 
-The [[Language/Statements]] page has the details, if you're the kind of hitchhiker who reads the manual.
+- A program starts at `fun main()`. Its instructions stand between `{` and `}`, one per line.
+- `print(x)` shows a value. Text stands in double quotes: `"hello"`.
+- `let` gives a value a name for good; `var` makes a variable, which can change.
+- `f"I am {age}"` puts the value of `age` into a text.
+- Whole numbers are of type `int`, numbers with a fraction of type `float`, text is a `str`.
+
+Read along: [[Tutorial/Running-a-program]], [[Tutorial/Values-and-expressions]], [[Tutorial/Variables]], [[Tutorial/Data-types]], [[Tutorial/Text]]. A word you don't know? [[Language/Glossary]].

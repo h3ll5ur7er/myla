@@ -1,0 +1,25 @@
+// title: Warp Drive
+// xp: 25
+// hidden: warp #test(3)[27]
+// hint: The chain has a start and an end. Two steps are missing between them: one keeps numbers, one changes them.
+// hint: `iter.filter((n) => …)` keeps the multiples of 3; then `iter.take(count)` stops after enough of them. Join the steps with `|>`.
+//
+// The warp core counts 1, 2, 3 and so on, but only every multiple of 3
+// feeds the engine. `warp(count)` adds up the first `count` multiples of 3,
+// plus 9 for the shields: `warp(2)` is 3 + 6 + 9 = 18.
+//
+// `iter.range(1, 1000000)` is an **iterator**: it gives one number after the
+// other, and only as many as somebody asks for. Steps follow with `|>`, and
+// `iter.sum(9)` adds everything up, starting at 9. Right now it would add up
+// a million numbers. Put the missing steps in between.
+//
+// Look it up: [[Tutorial/Iterators]], [[Language/Standard-library/Iter]].
+import std.iter as iter
+
+#test(1)[12]
+#test(2)[18]
+#test(4)[39]
+#test(0)[9]
+fun warp(count: int) -> int {
+    return iter.range(1, 1000000) |> iter.sum(9)
+}

@@ -7,6 +7,8 @@
 // Naruto eats ramen every day, except on Sundays, when it's double ramen.
 // `lunch` doesn't compile: in Myla every path through a function must
 // `return` a value, and this one forgets the other six days.
+//
+// Look it up: [[Tutorial/Functions]], [[Language/Statements#return]].
 #test("Sunday")["double ramen"]
 #test("Monday")["ramen"]
 #test("Friday")["ramen"]

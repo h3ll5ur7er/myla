@@ -12,6 +12,8 @@
 //
 // `profile` gets the prefix right and nothing else. *Hack the planet!*
 // (Wrong franchise, same spirit.)
+//
+// Look it up: [[Language/Collections-and-strings#format-specs]].
 #test(48879)["ctOS-0000BEEF"]
 #test(3735928559)["ctOS-DEADBEEF"]
 #test(1)["ctOS-00000001"]

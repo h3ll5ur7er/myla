@@ -7,6 +7,12 @@
 // Wong catalogues the stones by the length of their names, for reasons known
 // only to the Ancient One. `lengths` should give the length of each name, in
 // order. `s.len()` is the length of the string `s`.
+//
+// `stones.map(f)` gives a new list with `f` of each element. It takes the
+// place of the loop you would write otherwise.
+//
+// Look it up: [[Tutorial/Functions-as-values]],
+// [[Language/Standard-library/List]].
 #test(["Space", "Mind", "Reality"])[[5, 4, 7]]
 #test([])[[]]
 fun lengths(stones: [str]) -> [int] {

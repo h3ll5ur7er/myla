@@ -7,6 +7,8 @@
 // Luffy recruits anyone he likes. `recruit` makes a new pirate with a name, a
 // role and no bounty yet, but it doesn't compile: the struct `Pirate` has no
 // `role`. Give it one.
+//
+// Look it up: [[Tutorial/Structs-and-methods]].
 struct Pirate {
     name: str,
     bounty: int64,

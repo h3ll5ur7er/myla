@@ -6,6 +6,9 @@
 // Only the worthy can lift Mjölnir. `lift` works with any type that has a
 // `strength`, but the checker refuses it: nothing says `T` has one. Give the
 // type parameter a bound, so `lift` takes every `T` that implements `Mighty`.
+//
+// Look it up: [[Tutorial/Generics-and-traits]],
+// [[Language/Methods-and-traits#bounds]].
 trait Mighty {
     fun strength(self) -> int
 }

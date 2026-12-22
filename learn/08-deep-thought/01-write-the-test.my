@@ -12,6 +12,8 @@
 // `question(a, b)` multiplies its arguments. Write at least two `#test`
 // cases for it, one of them `question(6, 7)` giving `42`. (Run **Test** to
 // see them run.)
+//
+// Look it up: [[Tutorial/Testing]].
 fun question(a: int, b: int) -> int {
     return a * b
 }

@@ -15,6 +15,9 @@
 // - `Pirate` printable as `Luffy (3000000000)` (an `impl Format`),
 // - `Crew` printable as `Straw Hats: ` and its members, separated by `, `,
 // - `crew.join(p)` adding a pirate, and `crew.total()` adding up the bounties.
+//
+// Look it up: [[Tutorial/Structs-and-methods]],
+// [[Language/Methods-and-traits#printing-your-own-type]].
 struct Pirate {
     name: str,
     bounty: int64,

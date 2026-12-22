@@ -6,7 +6,15 @@
 //
 // Together, the Avengers are stronger. `Power` has a strength and a speed,
 // and two powers add up field by field. `team_up` uses `+`, which doesn't
-// compile for a struct until it implements the `Add` trait. Implement it.
+// compile for a struct until it implements the `Add` trait. Implement it:
+//
+// ```
+// impl Add for Power {
+//     fun add(self, other: Power) -> Power { … }
+// }
+// ```
+//
+// Look it up: [[Language/Methods-and-traits#operator-overloading]].
 #derive(Eq)
 struct Power {
     strength: int,

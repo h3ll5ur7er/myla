@@ -6,6 +6,8 @@
 // Every Devil Fruit gives one power. `power` matches on the fruit, but forgot
 // one: Aokiji's Hie Hie no Mi gives `"ice"`. A `match` must cover every
 // variant, so this doesn't compile. Add the missing arm.
+//
+// Look it up: [[Tutorial/Enums-and-match]].
 enum Fruit {
     Gomu,
     Mera,

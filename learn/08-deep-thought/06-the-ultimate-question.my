@@ -23,6 +23,9 @@
 //    `question` (which nobody knows: `"unknown"`), encoded with `std.json`.
 //
 // Make the program print exactly the expected output. 42, of course.
+//
+// Look it up: [[Tutorial/Concurrency]], [[Language/Standard-library/Task]],
+// [[Language/Standard-library/Json]].
 import std.task as task
 import std.json as json
 
