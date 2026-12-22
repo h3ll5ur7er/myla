@@ -1,0 +1,449 @@
+// nn.kernels: the loops where training spends its time, all of them methods
+// that write into the tensor they are called on. Nothing else in nn loops
+// over a tensor's numbers in a hot path, so a faster backend (SIMD, a GPU)
+// replaces this file and leaves the graph, the layers and the optimizers as
+// they are.
+//
+// Two of them do the heavy work: `add_product` and `add_product_transposed`,
+// the matrix products behind dense layers, recurrent cells and convolutions
+// (a convolution is a matrix product over patches, `gather_patches`).
+//
+// Every kernel is handed tensors whose sizes its caller has checked, and none
+// allocates. The loops over a destination move its list to a local variable
+// first (`var out = self.data`, `self.data = []`) and back at the end: the
+// list stays the only copy, and the compiler then checks once before the
+// loop, not at every write, that it is.
+
+from .tensor import Tensor, Real, tensor
+
+// How the elements of a matrix lie in a tensor's flat data: element [i, j] is
+// at `start + i * down + j * across`. A row-major matrix of `cols` columns
+// has `down: cols, across: 1`, its transpose `down: 1, across: cols`.
+pub struct Matrix {
+    start: int,
+    down: int,
+    across: int,
+}
+
+// A matrix of `cols` columns that starts at `start`.
+pub fun rows_of(cols: int, start: int = 0) -> Matrix {
+    return Matrix { start: start, down: cols, across: 1 }
+}
+
+// The transpose of a matrix of `cols` columns that starts at `start`: its
+// row i is the matrix's column i.
+pub fun columns_of(cols: int, start: int = 0) -> Matrix {
+    return Matrix { start: start, down: 1, across: cols }
+}
+
+// A window that slides over an image: `size` x `size` pixels, `stride`
+// pixels a step, over an image with `padding` pixels of 0 around it.
+#derive(Eq)
+pub struct Window {
+    size: int,
+    stride: int,
+    padding: int,
+}
+
+impl Window {
+    // How many places the window has along a side of `n` pixels; 0 or less
+    // when it doesn't fit.
+    #test(Window { size: 3, stride: 1, padding: 0 }, 5)[3]
+    #test(Window { size: 3, stride: 1, padding: 1 }, 5)[5]
+    #test(Window { size: 2, stride: 2, padding: 0 }, 5)[2]
+    #test(Window { size: 5, stride: 1, padding: 0 }, 3)[0]
+    fun places(self, n: int) -> int {
+        let room = n + 2 * self.padding - self.size
+        if room < 0 { return 0 }
+        return room / self.stride + 1
+    }
+}
+
+// The steps `lo..hi` of a window's place `o` in `0..places` whose pixel
+// `o * stride + shift` lies in an image side of `n` pixels.
+#test(5, 1, -1, 5)[(1, 5)]
+#test(5, 1, 1, 5)[(0, 4)]
+#test(3, 2, -1, 5)[(1, 3)]
+#test(2, 3, 9, 5)[(0, 0)]
+fun inside(places: int, stride: int, shift: int, n: int) -> (int, int) {
+    var lo = 0
+    if shift < 0 { lo = (stride - 1 - shift) / stride }
+    var hi = 0
+    if n - 1 - shift >= 0 { hi = (n - 1 - shift) / stride + 1 }
+    if hi > places { hi = places }
+    if lo > hi { lo = hi }
+    return (lo, hi)
+}
+
+impl Tensor {
+    // Every number becomes `value`.
+    fun fill(var self, value: Real) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] = value }
+        self.data = out
+    }
+
+    // self = a
+    fun copy_from(var self, a: Tensor) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] = a.data[i] }
+        self.data = out
+    }
+
+    // self *= k
+    fun scale_by(var self, k: Real) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] *= k }
+        self.data = out
+    }
+
+    // self += k * a
+    fun add_scaled(var self, a: Tensor, k: Real) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] += k * a.data[i] }
+        self.data = out
+    }
+
+    // self = k * a + c
+    fun set_scaled(var self, a: Tensor, k: Real, c: Real) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] = k * a.data[i] + c }
+        self.data = out
+    }
+
+    // self += k * a * b, number by number
+    fun add_times(var self, a: Tensor, b: Tensor, k: Real = 1.0) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] += k * a.data[i] * b.data[i] }
+        self.data = out
+    }
+
+    // self = keep * self + k * a: a running average, or a sum that fades
+    fun fade_and_add(var self, keep: Real, a: Tensor, k: Real) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] = keep * out[i] + k * a.data[i] }
+        self.data = out
+    }
+
+    // self = keep * self + k * a * a, number by number
+    fun fade_and_add_squares(var self, keep: Real, a: Tensor, k: Real) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] = keep * out[i] + k * a.data[i] * a.data[i] }
+        self.data = out
+    }
+
+    // self -= rate * a / (sqrt(share * squares) + epsilon), number by number
+    fun step_down(var self, rate: Real, a: Tensor, squares: Tensor, share: Real, epsilon: Real) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] -= rate * a.data[i] / ((share * squares.data[i]).sqrt() + epsilon) }
+        self.data = out
+    }
+
+    // The matrix product: self += A B, where A is `n` x `inner` (laid out in
+    // `a` as `at` says), B `inner` x `m` row by row from `b_start`, and self
+    // `n` x `m` row by row from `start`.
+    //
+    // Row i of the product is the sum of B's rows, each times a number of
+    // A's row i. Four rows are added in one pass, which reads and writes the
+    // product's row a quarter as often. Four zeros in A add nothing and are
+    // skipped: a black corner of an image, a unit `relu` turned off.
+    fun add_product(var self, start: int, a: Tensor, at: Matrix, b: Tensor, b_start: int, n: int, inner: int, m: int) {
+        let xs = a.data
+        let ys = b.data
+        var out = self.data
+        self.data = []
+        for i in 0..n {
+            let row = start + i * m
+            let src = at.start + i * at.down
+            var p = 0
+            while p + 4 <= inner {
+                let k0 = xs[src + p * at.across]
+                let k1 = xs[src + (p + 1) * at.across]
+                let k2 = xs[src + (p + 2) * at.across]
+                let k3 = xs[src + (p + 3) * at.across]
+                let r0 = b_start + p * m
+                let r1 = r0 + m
+                let r2 = r1 + m
+                let r3 = r2 + m
+                p += 4
+                if k0 == 0.0 && k1 == 0.0 && k2 == 0.0 && k3 == 0.0 { continue }
+                for j in 0..m {
+                    out[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
+                }
+            }
+            while p < inner {
+                let k = xs[src + p * at.across]
+                let r = b_start + p * m
+                p += 1
+                if k == 0.0 { continue }
+                for j in 0..m { out[row + j] += k * ys[r + j] }
+            }
+        }
+        self.data = out
+    }
+
+    // The matrix product with the second matrix transposed: self += A Bᵀ,
+    // where A is `n` x `inner` from `a_start`, B `m` x `inner` from
+    // `b_start` and self `n` x `m` from `start`, all row by row.
+    //
+    // Each number of the product is a row of A times a row of B; four rows
+    // of B go through in one pass.
+    fun add_product_transposed(var self, start: int, a: Tensor, a_start: int, b: Tensor, b_start: int, n: int, inner: int, m: int) {
+        let xs = a.data
+        let ys = b.data
+        var out = self.data
+        self.data = []
+        for i in 0..n {
+            let row = start + i * m
+            let src = a_start + i * inner
+            var j = 0
+            while j + 4 <= m {
+                let r0 = b_start + j * inner
+                let r1 = r0 + inner
+                let r2 = r1 + inner
+                let r3 = r2 + inner
+                var s0: Real = 0.0
+                var s1: Real = 0.0
+                var s2: Real = 0.0
+                var s3: Real = 0.0
+                for p in 0..inner {
+                    let x = xs[src + p]
+                    s0 += x * ys[r0 + p]
+                    s1 += x * ys[r1 + p]
+                    s2 += x * ys[r2 + p]
+                    s3 += x * ys[r3 + p]
+                }
+                out[row + j] += s0
+                out[row + j + 1] += s1
+                out[row + j + 2] += s2
+                out[row + j + 3] += s3
+                j += 4
+            }
+            while j < m {
+                let r = b_start + j * inner
+                var s: Real = 0.0
+                for p in 0..inner { s += xs[src + p] * ys[r + p] }
+                out[row + j] += s
+                j += 1
+            }
+        }
+        self.data = out
+    }
+
+    // self += b along one axis: self is `outer` blocks of `b`'s size times
+    // `inner` numbers, and number j of `b` is added to the j-th `inner`
+    // numbers of every block (a bias per column, `inner` 1, or per channel
+    // of an image, `inner` its pixels).
+    fun add_along(var self, b: Tensor, outer: int, inner: int) {
+        var out = self.data
+        self.data = []
+        var at = 0
+        for i in 0..outer {
+            for j in 0..b.data.len() {
+                let v = b.data[j]
+                for k in 0..inner {
+                    out[at] += v
+                    at += 1
+                }
+            }
+        }
+        self.data = out
+    }
+
+    // The other way round, `add_along`'s gradient: number j of self grows by
+    // the sum of what stands at j along the axis in `a`.
+    fun add_sums_along(var self, a: Tensor, outer: int, inner: int) {
+        var out = self.data
+        self.data = []
+        var at = 0
+        for i in 0..outer {
+            for j in 0..out.len() {
+                var s: Real = 0.0
+                for k in 0..inner {
+                    s += a.data[at]
+                    at += 1
+                }
+                out[j] += s
+            }
+        }
+        self.data = out
+    }
+
+    // self += the `n` numbers of `a` from `a_start`, written from `start`
+    fun add_range(var self, start: int, a: Tensor, a_start: int, n: int) {
+        for i in 0..n { self.data[start + i] += a.data[a_start + i] }
+    }
+
+    // self = the `n` numbers of `a` from `a_start`, written from `start`
+    fun set_range(var self, start: int, a: Tensor, a_start: int, n: int) {
+        for i in 0..n { self.data[start + i] = a.data[a_start + i] }
+    }
+
+    // The rows `picks` of `a` (samples along its first size), one after the
+    // other.
+    fun gather_rows(var self, a: Tensor, picks: [int]) {
+        let n = a.row_size()
+        for i in 0..picks.len() { self.set_range(i * n, a, picks[i] * n, n) }
+    }
+
+    // The patches of one image, as the matrix a convolution multiplies: self
+    // is [channels * size * size, places down * places across], row by row,
+    // and its column is what the window sees at one place, 0 outside the
+    // image. The image is the [channels, height, width] numbers of `a` from
+    // `start`.
+    fun gather_patches(var self, a: Tensor, start: int, channels: int, height: int, width: int, win: Window) {
+        let down = win.places(height)
+        let across = win.places(width)
+        let xs = a.data
+        var out = self.data
+        self.data = []
+        var row = 0
+        for c in 0..channels {
+            for ky in 0..win.size {
+                for kx in 0..win.size {
+                    let (lo, hi) = inside(across, win.stride, kx - win.padding, width)
+                    for oy in 0..down {
+                        let y = oy * win.stride + ky - win.padding
+                        let to = row + oy * across
+                        if y < 0 || y >= height {
+                            for ox in 0..across { out[to + ox] = 0.0 }
+                            continue
+                        }
+                        let src = start + (c * height + y) * width + kx - win.padding
+                        for ox in 0..lo { out[to + ox] = 0.0 }
+                        for ox in lo..hi { out[to + ox] = xs[src + ox * win.stride] }
+                        for ox in hi..across { out[to + ox] = 0.0 }
+                    }
+                    row += down * across
+                }
+            }
+        }
+        self.data = out
+    }
+
+    // `gather_patches`'s gradient: each number of the patches is added back
+    // to the pixel it came from. self is the image, from `start`.
+    fun scatter_patches(var self, start: int, patches: Tensor, channels: int, height: int, width: int, win: Window) {
+        let down = win.places(height)
+        let across = win.places(width)
+        let ps = patches.data
+        var out = self.data
+        self.data = []
+        var row = 0
+        for c in 0..channels {
+            for ky in 0..win.size {
+                for kx in 0..win.size {
+                    let (lo, hi) = inside(across, win.stride, kx - win.padding, width)
+                    for oy in 0..down {
+                        let y = oy * win.stride + ky - win.padding
+                        if y < 0 || y >= height { continue }
+                        let src = row + oy * across
+                        let to = start + (c * height + y) * width + kx - win.padding
+                        for ox in lo..hi { out[to + ox * win.stride] += ps[src + ox] }
+                    }
+                    row += down * across
+                }
+            }
+        }
+        self.data = out
+    }
+
+    // The largest pixel the window sees at each place, for `images` planes
+    // of [height, width] numbers in `a`. Returns where in `a` each came from
+    // (the first of equal ones).
+    fun set_window_max(var self, a: Tensor, images: int, height: int, width: int, win: Window) -> [int] {
+        let down = win.places(height)
+        let across = win.places(width)
+        var src: [int] = []
+        for i in 0..images {
+            for oy in 0..down {
+                for ox in 0..across {
+                    let corner = (i * height + oy * win.stride) * width + ox * win.stride
+                    var best = corner
+                    for ky in 0..win.size {
+                        for kx in 0..win.size {
+                            let at = corner + ky * width + kx
+                            if a.data[at] > a.data[best] { best = at }
+                        }
+                    }
+                    self.data[src.len()] = a.data[best]
+                    src.push(best)
+                }
+            }
+        }
+        return src
+    }
+
+    // self's number `to[i]` grows by number i of `a`.
+    fun add_at(var self, to: [int], a: Tensor) {
+        for i in 0..to.len() { self.data[to[i]] += a.data[i] }
+    }
+
+    // The mean of the pixels the window sees at each place, planes as in
+    // `set_window_max`.
+    fun set_window_mean(var self, a: Tensor, images: int, height: int, width: int, win: Window) {
+        let down = win.places(height)
+        let across = win.places(width)
+        let share = 1.0 / (win.size * win.size) as Real
+        var at = 0
+        for i in 0..images {
+            for oy in 0..down {
+                for ox in 0..across {
+                    let corner = (i * height + oy * win.stride) * width + ox * win.stride
+                    var sum: Real = 0.0
+                    for ky in 0..win.size {
+                        for kx in 0..win.size { sum += a.data[corner + ky * width + kx] }
+                    }
+                    self.data[at] = sum * share
+                    at += 1
+                }
+            }
+        }
+    }
+
+    // `set_window_mean`'s gradient: every pixel under a window grows by its
+    // share of the window's number in `a`. self holds the planes.
+    fun add_window_mean(var self, a: Tensor, images: int, height: int, width: int, win: Window) {
+        let down = win.places(height)
+        let across = win.places(width)
+        let share = 1.0 / (win.size * win.size) as Real
+        var at = 0
+        for i in 0..images {
+            for oy in 0..down {
+                for ox in 0..across {
+                    let corner = (i * height + oy * win.stride) * width + ox * win.stride
+                    let g = a.data[at] * share
+                    at += 1
+                    for ky in 0..win.size {
+                        for kx in 0..win.size { self.data[corner + ky * width + kx] += g }
+                    }
+                }
+            }
+        }
+    }
+
+    // The sum of its numbers.
+    #test(tensor([3], [1.0, 2.0, 4.5]))[7.5]
+    fun sum(self) -> Real {
+        var s: Real = 0.0
+        for x in self.data { s += x }
+        return s
+    }
+
+    // The sum of its numbers' squares.
+    #test(tensor([2], [3.0, 4.0]))[25.0]
+    fun square_sum(self) -> Real {
+        var s: Real = 0.0
+        for x in self.data { s += x * x }
+        return s
+    }
+}

@@ -1,0 +1,54 @@
+// nn.init: the numbers a network's weights start with. They must differ, or
+// all units of a layer would learn the same, and be of the right size, or the
+// signal dies out or grows from layer to layer.
+
+import std.random as random
+from .tensor import Tensor, Real, zeros
+
+// How weights start. `inputs` and `outputs` are how many numbers of a layer's
+// input a unit sees, and how many units a number of the input goes to.
+#derive(Eq)
+pub enum Init {
+    Xavier,        // even within +-sqrt(6 / (inputs + outputs)): for tanh, sigmoid, no activation
+    He,            // normal, deviation sqrt(2 / inputs): for relu, which passes half of them
+    Normal(Real),  // normal around 0 with this deviation
+    Zeros,         // all 0: for the biases
+}
+
+// A tensor of the shape, started as `init` says for a layer of `inputs` and
+// `outputs`, with random numbers from `rng`, which is returned moved on.
+pub fun started(init: Init, shape: [int], inputs: int, outputs: int, rng: random.Rng) -> (Tensor, random.Rng) {
+    var x = zeros(shape)
+    var r = rng
+    let deviation: Real = match init {
+        He => (2.0 / inputs as Real).sqrt()
+        Normal(d) => d
+        _ => 0.0
+    }
+    let reach: Real = (6.0 / (inputs + outputs) as Real).sqrt()
+    for i in 0..x.data.len() {
+        x.data[i] = match init {
+            Xavier => (r.float() * 2.0 - 1.0) as Real * reach
+            Zeros => 0.0
+            _ => {
+                // Box and Muller: two even numbers make one normal one
+                let u = 1.0 - r.float()
+                let v = r.float()
+                ((-2.0 * u.ln()).sqrt() * (6.283185307179586 * v).cos()) as Real * deviation
+            }
+        }
+    }
+    return x, r
+}
+
+// The mean and the deviation of 2,000 numbers a start gives, to two places.
+#test(Init.He, 8, 1)["0.01 0.50"]
+#test(Init.Xavier, 3, 3)["0.02 0.57"]
+#test(Init.Normal(2.0), 1, 1)["0.02 2.00"]
+#test(Init.Zeros, 1, 1)["0.00 0.00"]
+fun spread(init: Init, inputs: int, outputs: int) -> str {
+    let (x, _) = started(init, [2000], inputs, outputs, random.seeded(3))
+    let mean = x.data.sum(0.0) / 2000.0
+    let square = x.data.map((v) => v * v).sum(0.0) / 2000.0
+    return f"{mean.abs():.2} {(square - mean * mean).sqrt():.2}"
+}
