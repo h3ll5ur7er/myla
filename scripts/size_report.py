@@ -11,13 +11,14 @@ The compiler (`build/stage3`, or $MYLA_COMPILER) writes the program's
 assembly, which names every function, routine and constant; the report takes
 the constants' sizes and who refers to whom from that text, and the code's
 sizes from the object the target's assembler makes of it (on wasm32, from the
-linked module, where the numbers the code refers by have their final length). What only the names cost
-(ELF's symbol table, wasm's name section) and the headers is the rest.
+linked module, where the numbers the code refers by have their final length).
+What only the names cost (ELF's symbol table, wasm's name section) and the
+headers is the rest of the file.
 
 `--without REGEX` counts what would go if the functions whose names match
 weren't there: they, and all that only they reach. That is what a feature
-costs, where a module's own lines aren't: `ui.atspi` alone is a third of what
-it brings along. `--why NAME` prints the shortest chain of references from the
+costs, where a module's own row isn't: `ui.atspi` is less than half of what it
+brings along. `--why NAME` prints the shortest chain of references from the
 program's start to NAME. A name is the assembly's without `myla_`:
 `std$json$parse`, `__drop_list_.str`.
 
