@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D532, …; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) are proposed, D516 and D517 aren't used, D518 to D531 are reserved for running lanes; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D532, …; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D518 to D531 are reserved for running lanes; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -506,7 +506,7 @@ Add a row at the top with the next number (D532, …; D511 to D515 (lane C1: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* `language_audit()` reports a single-line control whose label wraps in a locale when it doesn't in the reference locale
+**Decision.** `language_audit()` reports a single-line control whose label wraps in a locale when it doesn't in the reference locale
 
 **Rationale.** A translation that is longer than its English breaks a layout silently ([[MYLA-1707]]); comparing with the reference locale keeps wraps the design intends out of the report
 
@@ -515,7 +515,7 @@ Add a row at the top with the next number (D532, …; D511 to D515 (lane C1: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* Stepper, slider and progress values and their announcements use the locale's decimal sign, minus and percent pattern, without thousands separators
+**Decision.** Stepper, slider and progress values and their announcements use the locale's decimal sign, minus and percent pattern, without thousands separators
 
 **Rationale.** A stepper may hold a year, which grouping would spoil ([[MYLA-1719]]); a program that wants grouping formats its own text with std.i18n
 
@@ -524,7 +524,7 @@ Add a row at the top with the next number (D532, …; D511 to D515 (lane C1: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* `Semantic.lang` is set only where the language changes and names the locale actually shown; AT-SPI answers it in POSIX form (`de_CH`), the browser mirror as `lang`
+**Decision.** `Semantic.lang` is set only where the language changes and names the locale actually shown; AT-SPI answers it in POSIX form (`de_CH`), the browser mirror as `lang`
 
 **Rationale.** A screen reader picks its voice by it ([[MYLA-1718]]); saying it only at changes keeps the tree small
 
@@ -533,7 +533,7 @@ Add a row at the top with the next number (D532, …; D511 to D515 (lane C1: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* A drag source has no accessible name unless `.accessibility_label` gives one; no name is made from its content. The payload is `Semantic.payload`, found with `by.payload(…)`, in the protocol, the tree text and the recorder's queries
+**Decision.** A drag source has no accessible name unless `.accessibility_label` gives one; no name is made from its content. The payload is `Semantic.payload`, found with `by.payload(…)`, in the protocol, the tree text and the recorder's queries
 
 **Rationale.** A payload is the program's data (an id), not words for a person ([[MYLA-1670]], [[MYLA-1687]]); ARIA's `group` takes no name from content either
 
@@ -542,7 +542,7 @@ Add a row at the top with the next number (D532, …; D511 to D515 (lane C1: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* Carrying out D462: light accent `#004fb3`, danger `#ac000e`, secondary text `#66666b`, success `#188236`; dark accent `#71b3ff`, danger `#ff9087`, secondary text `#a3a3a8`, border `#434345`. Only lightness moved, hues are kept. `tests/ui/contrast_test.my` walks every built-in style at rest, focused, hovered and pressed in both themes and holds 4.5:1 for text. Text on a selection's tint is decided separately ([[MYLA-1716]])
+**Decision.** Carrying out D462: light accent `#004fb3`, danger `#ac000e`, secondary text `#66666b`, success `#188236`; dark accent `#71b3ff`, danger `#ff9087`, secondary text `#a3a3a8`, border `#434345`. Only lightness moved, hues are kept. `tests/ui/contrast_test.my` walks every built-in style at rest, focused, hovered and pressed in both themes and holds 4.5:1 for text. Text on a selection's tint is decided separately ([[MYLA-1716]])
 
 **Rationale.** The audit ([[MYLA-1715]]) measured 3.2 to 4.4 for these pairs; a shift of lightness is the smallest change that passes, and a test that walks the styles keeps a later token change from undoing it
 
