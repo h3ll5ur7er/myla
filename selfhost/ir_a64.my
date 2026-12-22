@@ -1046,18 +1046,45 @@ impl CodeGen {
         else { self.emit(format("str x10, {}", at)) }
     }
 
-    // `size` bytes from [x11] to [x12]: words, then bytes.
+    // `size` bytes from [x11] to [x12], through x13, x14, q0 and q1: 32 at a
+    // time, in a loop past 256, then 16, 8 and 1. A copy of 64 or less goes
+    // by the words alone, two at a time: what it reads was often stored word
+    // by word just before, which a wider load waits for. (A load and a store
+    // for each word were a third of a lib/ui program, whose structs run to
+    // thousands of bytes, MYLA-1734.)
     fun a64_copy(var self, size: int32) {
         var at = 0
-        while at + 8 <= size {
+        var end = size
+        if size > 256 {
+            self.a64_imm("x13", (size / 32) as int64)
+            let again = self.label()
+            self.emit(format("{}:", again))
+            self.emit("ldp q0, q1, [x11], #32")
+            self.emit("stp q0, q1, [x12], #32")
+            self.emit("sub x13, x13, #1")
+            self.emit(format("cbnz x13, {}", again))
+            end = size % 32
+        } else if size > 64 {
+            while at + 32 <= end {
+                self.emit(format("ldp q0, q1, [x11, #{}]", at))
+                self.emit(format("stp q0, q1, [x12, #{}]", at))
+                at += 32
+            }
+        }
+        while at + 16 <= end {
+            self.emit(format("ldp x13, x14, [x11, #{}]", at))
+            self.emit(format("stp x13, x14, [x12, #{}]", at))
+            at += 16
+        }
+        if at + 8 <= end {
             self.emit(format("ldr x13, {}", self.a64_mem("x11", at)))
             self.emit(format("str x13, {}", self.a64_mem("x12", at)))
-            at = at + 8
+            at += 8
         }
-        while at < size {
+        while at < end {
             self.emit(format("ldrb w13, {}", self.a64_mem_w("x11", at, 1)))
             self.emit(format("strb w13, {}", self.a64_mem_w("x12", at, 1)))
-            at = at + 1
+            at += 1
         }
     }
 

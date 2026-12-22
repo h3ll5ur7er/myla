@@ -422,6 +422,24 @@ PROGRAMS["big"] = (
     + "    let xs = [a, c]\n    print(f\"{total(a)} {total(c)} {c.flag} {xs[1].tag} {total(xs[0])}\")\n}\n"
 )
 
+# structs of every size around what a copy's parts are on aarch64 (32, 16 and
+# 8 bytes, a loop past 256, MYLA-1734), copied into the middle of
+# another: each word arrives, and its neighbours stay
+_COPIED = [1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 31, 32, 33, 34, 35, 36, 39, 64, 67, 100]
+PROGRAMS["copies"] = (
+    "".join("struct W%d { %s }\nstruct T%d { a: int64, w: W%d, b: int64 }\n" % (n, ", ".join(f"f{i}: int64" for i in range(n)), n, n)
+            + "fun make%d(k: int64) -> W%d {\n    return W%d { %s }\n}\n"
+            % (n, n, n, ", ".join(f"f{i}: k * {3 * i + 1}" for i in range(n)))
+            + "fun sum%d(w: W%d) -> int64 {\n    var s: int64 = 0\n%s    return s\n}\n"
+            % (n, n, "".join(f"    s = s % 1000003 * 31 + w.f{i}\n" for i in range(n)))
+            for n in _COPIED)
+    + "fun main() {\n"
+    + "".join(f"    let a{n} = make{n}({n})\n    var t{n} = T{n} {{ a: 1, w: make{n}(0), b: 2 }}\n    t{n}.w = a{n}\n"
+              f"    let b{n} = t{n}\n    print(f\"{n} {{b{n}.a}} {{sum{n}(b{n}.w)}} {{b{n}.b}} {{sum{n}(a{n})}}\")\n"
+              for n in _COPIED)
+    + "}\n"
+)
+
 # a program whose library directory has no `std/` files (MYLA-243, MYLA-268)
 LIBRARY_WITHOUT_THE_RUNTIME = "fun main() {\n    var xs = [\"a\"]\n    xs.push(f\"b{xs.len()}\")\n    print(xs[1])\n}\n"
 
@@ -455,6 +473,22 @@ class Aarch64Parity(unittest.TestCase):
                     with open(path, "w") as fh:
                         fh.write(source.lstrip())
                     self.same(path)
+
+    def test_a_copy_is_as_long_as_it_must_be(self):
+        # MYLA-1734: two instructions a word made copies a quarter of a
+        # lib/ui program; a struct of 1000 words is a loop's few lines
+        source = ("struct W { " + ", ".join(f"f{i}: int64" for i in range(1000)) + " }\n"
+                  "fun put(xs: [W], w: W) -> [W] {\n    var ys = xs\n    ys[0] = w\n    return ys\n}\n"
+                  "fun main() {\n    let xs: [W] = []\n    print(xs.len())\n    if xs.len() > 0 { print(put(xs, xs[0]).len()) }\n}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.my")
+            with open(path, "w") as fh:
+                fh.write(source)
+            asm = subprocess.run([native_compiler(), path, STDLIB_ROOT, "--target", "aarch64-linux", "--no-inline"],
+                                 capture_output=True, text=True, check=True, cwd=_REPO).stdout
+        body = asm.split("\nmyla_put:\n", 1)[1].split("\n\tret\n", 1)[0].splitlines()
+        self.assertLess(len(body), 200, "\n".join(body))
+        self.assertIn("\tldp q0, q1, [x11], #32", body)
 
     def test_a_library_without_the_runtime(self):
         # the runtime and the platform module the tools carry, for aarch64
