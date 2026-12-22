@@ -376,7 +376,7 @@ From [[Language/Standard-library/Locale]].
 
 **std.locale_***
 
-- The data of each shipped locale, one module a locale (D484, [[MYLA-1632]]): `std.locale_en_gb` (the owner's reference locale), `std.locale_en_us`, `std.locale_de_ch`, `std.locale_de` (what de-CH's catalogs fall back to), `std.locale_fr`, `std.locale_it` and `std.locale_vi`. Each has `locale() -> i18n.Locale`, the data with its plural rules parsed, which [[Language/Standard-library/I18n]]'s formatting functions and a catalog's layers take, and `data() -> i18n.LocaleData`, the record as it is. A program carries the modules it imports and nothing else, and a `myla check` of one that imports none reads none.
+- The data of each shipped locale, one module a locale (D484, [[MYLA-1632]]): `std.locale_en_gb` (the owner's reference locale), `std.locale_en_us`, `std.locale_de_ch`, `std.locale_de` (what de-CH's catalogs fall back to), `std.locale_fr`, `std.locale_it` and `std.locale_vi`; `std.locale_fr_ch` and `std.locale_it_ch` ([[MYLA-1830]]), whose amounts showed that a locale may have a decimal sign of its own for money (`currency_decimal`). Each has `locale() -> i18n.Locale`, the data with its plural rules parsed, which [[Language/Standard-library/I18n]]'s formatting functions and a catalog's layers take, and `data() -> i18n.LocaleData`, the record as it is. A program carries the modules it imports and nothing else, and a `myla check` of one that imports none reads none.
 
 **What a record holds**
 

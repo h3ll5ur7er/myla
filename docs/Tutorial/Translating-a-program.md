@@ -2,7 +2,7 @@
 
 Lesson 23 of the [[Tutorial]].
 
-A program that speaks more than one language keeps its texts out of its code: in **catalogs**, one file a locale, which translators edit. Myla checks them against each other and turns them into ordinary functions, so a missing or misspelt message is an error before the program runs. This lesson walks through the example `examples/i18n_cli/`, a command-line program in British English, American English and Swiss German; the same works in a program with a window. The reference is [[Language/Standard-library/I18n]].
+A program that speaks more than one language keeps its texts out of its code: in **catalogs**, one file a locale, which translators edit. Myla checks them against each other and turns them into ordinary functions, so a missing or misspelt message is an error before the program runs. This lesson walks through the example `examples/i18n_cli/`, a command-line program in English, German, French, Italian and Vietnamese; the same works in a program with a window. The reference is [[Language/Standard-library/I18n]].
 
 [TOC]
 
@@ -124,6 +124,45 @@ Freitag, 25. Dezember 2026 | 25.12.26 | 21:30
 Alex, Sam und Kim | vor 3 Tagen | morgen
 ```
 
+### Another language, step by step
+
+To add French:
+
+1. Copy `locales/en-GB.ftl` to `locales/fr.ftl`. The file's name is the language's tag; use the language alone (`fr`), so that readers in France, Switzerland and Canada all get it.
+2. Translate the texts. Keep the names on the left and the arguments in braces as they are; move an argument to where the language wants it.
+3. Give each select the forms the language has. French has one more than English, `[many]` for round millions (`1 000 000 de fichiers`); Vietnamese has only one, so its text needs no select at all. A form you forgot is a warning of `myla i18n check`.
+4. Run `myla i18n gen`, then `myla run -- --locale fr`.
+
+```text
+files_deleted = { $n ->
+    [0] Aucun fichier supprimé
+    [one] Un fichier supprimé
+    [many] { $n } de fichiers supprimés
+   *[other] { $n } fichiers supprimés
+}
+```
+
+A region writes numbers and dates its own way: 1 234,6 in France is 1'234,6 in Switzerland. For that, a second catalog with the region's tag, `locales/fr-CH.ftl`, needs only what differs, here one line:
+
+```text
+language = Français de Suisse ({ $tag })
+```
+
+It takes the other texts from `fr.ftl`. A reader from a region without a catalog (`fr-BE`) gets the language's, a reader of a language you don't ship the reference's.
+
+`myla i18n stats` says how far each language is:
+
+```text
+en-GB  6 messages, the reference
+de-CH  6 of 6 translated (100%)
+en-US  2 of its own, 4 from en-GB
+fr     6 of 6 translated (100%)
+fr-CH  1 of its own, 5 from fr
+…
+```
+
+Let a person who speaks the language read the texts in the running program before you ship it.
+
 `--locale qps` shows the pseudo-locale: every text accented, longer and in brackets (`[Çáñçéĺ···]`), so that a text that isn't a message, or one that doesn't fit, shows before anyone translates.
 
 ## 6. Check the catalogs
@@ -159,7 +198,8 @@ A program with a window passes messages to its views instead of strings, and lib
 
 - Catalogs hold the texts, one file for each language; `myla i18n gen` turns them into functions.
 - `cat.text(msg.name(arguments))` gives the text in the reader's language.
-- `myla i18n check` finds what is missing or wrong.
+- `myla i18n check` finds what is missing or wrong, `myla i18n stats` counts what is translated.
+- A language's catalog is named by the language (`fr`); a region's (`fr-CH`) holds only what differs.
 
 ## Look it up
 

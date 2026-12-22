@@ -9,6 +9,11 @@ from std.time import DateTime
 import std.locale_en_gb as locale_en_gb
 import std.locale_de_ch as locale_de_ch
 import std.locale_en_us as locale_en_us
+import std.locale_fr as locale_fr
+import std.locale_fr_ch as locale_fr_ch
+import std.locale_it as locale_it
+import std.locale_it_ch as locale_it_ch
+import std.locale_vi as locale_vi
 
 // The messages' domain.
 pub const DOMAIN: str = "i18n_cli"
@@ -19,6 +24,9 @@ pub const REFERENCE: str = "en-GB"
 // The button that closes a dialog and changes nothing.
 // en-GB: Cancel
 // de-CH: Abbrechen
+// fr: Annuler
+// it: Annulla
+// vi: Hủy
 pub fun cancel() -> Message {
     return Message { domain: DOMAIN, key: "cancel", args: [] }
 }
@@ -28,6 +36,9 @@ pub fun cancel() -> Message {
 //   $n (int) - how many files were deleted
 // en-GB: {$n -> [0] No files deleted [one] One file deleted *[other] {$n} files deleted}
 // de-CH: {$n -> [0] Keine Dateien gelöscht [one] Eine Datei gelöscht *[other] {$n} Dateien gelöscht}
+// fr: {$n -> [0] Aucun fichier supprimé [one] Un fichier supprimé [many] {$n} de fichiers supprimés *[other] {$n} fichiers supprimés}
+// it: {$n -> [0] Nessun file eliminato [one] Un file eliminato [many] {$n} di file eliminati *[other] {$n} file eliminati}
+// vi: {$n -> [0] Không có tệp nào bị xóa *[other] Đã xóa {$n} tệp}
 pub fun files_deleted(n: int) -> Message {
     return Message { domain: DOMAIN, key: "files_deleted", args: [("n", Arg.Int(n as int64))] }
 }
@@ -37,6 +48,9 @@ pub fun files_deleted(n: int) -> Message {
 //   $gender (str) - "female", "male" or anything else
 // en-GB: {$gender -> [female] {$name} invited you to her party [male] {$name} invited you to his party *[other] {$name} invited you to their party}
 // de-CH: {$gender -> [female] {$name} hat dich zu ihrer Party eingeladen [male] {$name} hat dich zu seiner Party eingeladen *[other] {$name} hat dich zur Party eingeladen}
+// fr: {$name} t’a invité à sa fête
+// it: {$name} ti ha invitato alla sua festa
+// vi: {$name} đã mời bạn đến bữa tiệc của mình
 pub fun invited(name: str, gender: str) -> Message {
     return Message { domain: DOMAIN, key: "invited", args: [("name", Arg.Str(name)), ("gender", Arg.Str(gender))] }
 }
@@ -48,6 +62,9 @@ pub fun invited(name: str, gender: str) -> Message {
 //   $place (int) - the report's rank
 // en-GB: {-app} report of {DATETIME($when)}: {NUMBER($size)} MB, {$place -> [one] {$place}st [two] {$place}nd [few] {$place}rd *[other] {$place}th} place
 // de-CH: Bericht der {-app} vom {DATETIME($when)}: {NUMBER($size)} MB, {$place}. Platz
+// fr: Rapport des {-app} du {DATETIME($when)} : {NUMBER($size)} Mo, {$place -> [one] {$place}re *[other] {$place}e} place
+// it: Rapporto dei {-app} del {DATETIME($when)}: {NUMBER($size)} MB, {$place}º posto
+// vi: Báo cáo {-app} {DATETIME($when)}: {NUMBER($size)} MB, hạng {$place}
 pub fun report(when: DateTime, size: float, place: int) -> Message {
     return Message { domain: DOMAIN, key: "report", args: [("when", Arg.Time(when.to_unix())), ("size", Arg.Float(size)), ("place", Arg.Int(place as int64))] }
 }
@@ -58,6 +75,11 @@ pub fun report(when: DateTime, size: float, place: int) -> Message {
 // en-GB: English ({$tag})
 // de-CH: Deutsch ({$tag})
 // en-US: American English ({$tag})
+// fr: Français ({$tag})
+// fr-CH: Français de Suisse ({$tag})
+// it: Italiano ({$tag})
+// it-CH: Italiano della Svizzera ({$tag})
+// vi: Tiếng Việt ({$tag})
 pub fun language(tag: str) -> Message {
     return Message { domain: DOMAIN, key: "language", args: [("tag", Arg.Str(tag))] }
 }
@@ -66,13 +88,16 @@ pub fun language(tag: str) -> Message {
 // en-GB: Colour scheme
 // de-CH: Farbschema
 // en-US: Color scheme
+// fr: Jeu de couleurs
+// it: Combinazione di colori
+// vi: Bảng phối màu
 pub fun colour_scheme() -> Message {
     return Message { domain: DOMAIN, key: "colour_scheme", args: [] }
 }
 
 // The shipped locales, the reference first.
 pub fun locales() -> [str] {
-    return ["en-GB", "de-CH", "en-US"]
+    return ["en-GB", "de-CH", "en-US", "fr", "fr-CH", "it", "it-CH", "vi"]
 }
 
 // The catalog for a reader who asked for `tag` (`de-CH`, `de_CH.UTF-8`, `qps` for
@@ -94,6 +119,11 @@ pub fun sources() -> [Source] {
         Source { tag: "en-GB", text: CATALOG_EN_GB, locale: locale_en_gb.locale },
         Source { tag: "de-CH", text: CATALOG_DE_CH, locale: locale_de_ch.locale },
         Source { tag: "en-US", text: CATALOG_EN_US, locale: locale_en_us.locale },
+        Source { tag: "fr", text: CATALOG_FR, locale: locale_fr.locale },
+        Source { tag: "fr-CH", text: CATALOG_FR_CH, locale: locale_fr_ch.locale },
+        Source { tag: "it", text: CATALOG_IT, locale: locale_it.locale },
+        Source { tag: "it-CH", text: CATALOG_IT_CH, locale: locale_it_ch.locale },
+        Source { tag: "vi", text: CATALOG_VI, locale: locale_vi.locale },
     ]
 }
 
@@ -105,3 +135,18 @@ const CATALOG_DE_CH: str = "cancel = Abbrechen\nfiles_deleted = { $n ->\n    [0]
 
 // ../locales/en-US.ftl
 const CATALOG_EN_US: str = "language = American English ({ $tag })\ncolour_scheme = Color scheme\n"
+
+// ../locales/fr.ftl
+const CATALOG_FR: str = "cancel = Annuler\nfiles_deleted = { $n ->\n    [0] Aucun fichier supprimé\n    [one] Un fichier supprimé\n    [many] { $n } de fichiers supprimés\n   *[other] { $n } fichiers supprimés\n}\ninvited = { $name } t’a invité à sa fête\n-app = fichiers\nreport = Rapport des { -app } du { DATETIME($when, dateStyle: \"long\", timeStyle: \"short\") } : { NUMBER($size, maximumFractionDigits: 1) } Mo, { NUMBER($place, type: \"ordinal\") ->\n        [one] { $place }re\n       *[other] { $place }e\n    } place\nlanguage = Français ({ $tag })\ncolour_scheme = Jeu de couleurs\n"
+
+// ../locales/fr-CH.ftl
+const CATALOG_FR_CH: str = "language = Français de Suisse ({ $tag })\n"
+
+// ../locales/it.ftl
+const CATALOG_IT: str = "cancel = Annulla\nfiles_deleted = { $n ->\n    [0] Nessun file eliminato\n    [one] Un file eliminato\n    [many] { $n } di file eliminati\n   *[other] { $n } file eliminati\n}\ninvited = { $name } ti ha invitato alla sua festa\n-app = file\nreport = Rapporto dei { -app } del { DATETIME($when, dateStyle: \"long\", timeStyle: \"short\") }: { NUMBER($size, maximumFractionDigits: 1) } MB, { $place }º posto\nlanguage = Italiano ({ $tag })\ncolour_scheme = Combinazione di colori\n"
+
+// ../locales/it-CH.ftl
+const CATALOG_IT_CH: str = "language = Italiano della Svizzera ({ $tag })\n"
+
+// ../locales/vi.ftl
+const CATALOG_VI: str = "cancel = Hủy\nfiles_deleted = { $n ->\n    [0] Không có tệp nào bị xóa\n   *[other] Đã xóa { $n } tệp\n}\ninvited = { $name } đã mời bạn đến bữa tiệc của mình\n-app = tệp\nreport = Báo cáo { -app } { DATETIME($when, dateStyle: \"long\", timeStyle: \"short\") }: { NUMBER($size, maximumFractionDigits: 1) } MB, hạng { $place }\nlanguage = Tiếng Việt ({ $tag })\ncolour_scheme = Bảng phối màu\n"

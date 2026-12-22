@@ -71,6 +71,8 @@ The to-do list (`examples/ui_todo.my`) on x86-64 Linux after the round, 2,357,89
 | Audit | 27,031 | the automation server's `audit` |
 | Recording of events and requests | 21,838 | `MYLA_UI_RECORD` |
 
+What a further locale costs (2026-12-22, [[MYLA-1831]], x86-64 Linux): in every program with a window lib/ui's own words and the locale's numbers, 15,784 bytes for `fr`, 16,888 `it`, 8,064 `vi`, 12,872 `fr-CH`, 9,000 `it-CH`, 62,608 together (2.3 % of the to-do list); in Genbeya Lite, whose locales' numbers lib/ui carries already, about 8 KB for each language's 152 messages; in a program without a window that ships it 8 to 20 KB, in one that doesn't nothing. The generated module leaves the catalogs' comments out (3,288 bytes of the to-do list).
+
 `i18n_cli`, a command line program with three locales, is 230,151 bytes: std.i18n 87,838, std.num (decimal texts, 20,856 of it a table of powers of ten) 32,746, the runtime 38 KB, the locales 28,790, its own code and catalogs 13,814.
 
 ## The round of December 2026

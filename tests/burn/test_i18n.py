@@ -144,7 +144,7 @@ class TestExample(unittest.TestCase):
     def test_check_passes(self):
         proc = myla("i18n", "check", cwd=EXAMPLE)
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
-        self.assertEqual(proc.stdout, "3 locales, 6 messages: 0 errors, 0 warnings\n")
+        self.assertEqual(proc.stdout, "8 locales, 6 messages: 0 errors, 0 warnings\n")
 
     def test_gen_writes_the_committed_module(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,7 +156,7 @@ class TestExample(unittest.TestCase):
             self.assertIn("error: src/msg.my doesn't exist; run `myla i18n gen`", stale.stderr)
             proc = myla("i18n", "gen", cwd=copy)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(proc.stdout, "wrote src/msg.my: 6 messages in 3 locales; 0 errors, 0 warnings\n")
+            self.assertEqual(proc.stdout, "wrote src/msg.my: 6 messages in 8 locales; 0 errors, 0 warnings\n")
             with open(os.path.join(copy, "src", "msg.my"), encoding="utf-8") as a, \
                     open(os.path.join(EXAMPLE, "src", "msg.my"), encoding="utf-8") as b:
                 self.assertEqual(a.read(), b.read())
@@ -256,7 +256,7 @@ class TestTargets(unittest.TestCase):
     def run_on(self, target: str, runner: list[str]) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             exe = self.build(tmp, target)
-            for tag in ("en-GB", "de-CH"):
+            for tag in ("en-GB", "de-CH", "fr-CH", "vi"):
                 proc = subprocess.run([*runner, exe, "--locale", tag], capture_output=True, text=True,
                                       encoding="utf-8", timeout=300)
                 self.assertEqual(proc.stdout, self.expected(tag), proc.stderr)

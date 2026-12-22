@@ -358,6 +358,14 @@ _I18N_EN_GB = ("English (en-GB)\nCancel | Colour scheme\n"
                "1,234,567.891 | 26% | -CHF\u00a01,234.50\n"
                "Friday, 25 December 2026 | 25/12/2026 | 21:30\n"
                "Alex, Sam and Kim | 3 days ago | tomorrow\n")
+_I18N_FR = ("Français (fr)\n"
+            "Annuler | Jeu de couleurs\n"
+            "Aucun fichier supprimé; Un fichier supprimé; 2 fichiers supprimés; 1\u202f234 fichiers supprimés\n"
+            "Alex t’a invité à sa fête; Sam t’a invité à sa fête\n"
+            "Rapport des fichiers du 25 décembre 2026 à 21:30\u00a0: 1\u202f234,6 Mo, 3e place\n"
+            "1\u202f234\u202f567,891 | 26\u00a0% | -1\u202f234,50\u00a0CHF\n"
+            "vendredi 25 décembre 2026 | 25/12/2026 | 21:30\n"
+            "Alex, Sam et Kim | il y a 3 jours | demain\n")
 PROJECT_RUNS = {
     ("i18n_cli", "--locale", "en-GB"): _I18N_EN_GB,
     ("i18n_cli", "--locale", "en-US"): (
@@ -384,9 +392,47 @@ PROJECT_RUNS = {
         "1,234,567.891 | 26% | -CHF\u00a01,234.50\n"
         "Friday, 25 December 2026 | 25/12/2026 | 21:30\n"
         "Alex, Sam and Kim | 3 days ago | tomorrow\n"),
-    # a locale none ships: the reference; a Swiss user in French: fr isn't
-    # shipped, so the reference too
-    ("i18n_cli", "--locale", "fr-CH"): _I18N_EN_GB,
+    ("i18n_cli", "--locale", "fr"): _I18N_FR,
+    ("i18n_cli", "--locale", "fr-CH"): (
+        "Français de Suisse (fr-CH)\n"
+        "Annuler | Jeu de couleurs\n"
+        "Aucun fichier supprimé; Un fichier supprimé; 2 fichiers supprimés; 1'234 fichiers supprimés\n"
+        "Alex t’a invité à sa fête; Sam t’a invité à sa fête\n"
+        "Rapport des fichiers du 25 décembre 2026 à 21:30\u00a0: 1'234,6 Mo, 3e place\n"
+        "1'234'567,891 | 26% | -1'234.50\u00a0CHF\n"
+        "vendredi, 25 décembre 2026 | 25.12.26 | 21:30\n"
+        "Alex, Sam et Kim | il y a 3 jours | demain\n"),
+    ("i18n_cli", "--locale", "it"): (
+        "Italiano (it)\n"
+        "Annulla | Combinazione di colori\n"
+        "Nessun file eliminato; Un file eliminato; 2 file eliminati; 1234 file eliminati\n"
+        "Alex ti ha invitato alla sua festa; Sam ti ha invitato alla sua festa\n"
+        "Rapporto dei file del 25 dicembre 2026 alle ore 21:30: 1234,6 MB, 3º posto\n"
+        "1.234.567,891 | 26% | -1234,50\u00a0CHF\n"
+        "venerdì 25 dicembre 2026 | 25/12/26 | 21:30\n"
+        "Alex, Sam e Kim | 3 giorni fa | domani\n"),
+    ("i18n_cli", "--locale", "it-CH"): (
+        "Italiano della Svizzera (it-CH)\n"
+        "Annulla | Combinazione di colori\n"
+        "Nessun file eliminato; Un file eliminato; 2 file eliminati; 1234 file eliminati\n"
+        "Alex ti ha invitato alla sua festa; Sam ti ha invitato alla sua festa\n"
+        "Rapporto dei file del 25 dicembre 2026 alle ore 21:30: 1234.6 MB, 3º posto\n"
+        "1'234'567.891 | 26% | CHF-1234.50\n"
+        "venerdì, 25 dicembre 2026 | 25.12.26 | 21:30\n"
+        "Alex, Sam e Kim | 3 giorni fa | domani\n"),
+    ("i18n_cli", "--locale", "vi"): (
+        "Tiếng Việt (vi)\n"
+        "Hủy | Bảng phối màu\n"
+        "Không có tệp nào bị xóa; Đã xóa 1 tệp; Đã xóa 2 tệp; Đã xóa 1.234 tệp\n"
+        "Alex đã mời bạn đến bữa tiệc của mình; Sam đã mời bạn đến bữa tiệc của mình\n"
+        "Báo cáo tệp lúc 21:30 25 tháng 12, 2026: 1.234,6 MB, hạng 3\n"
+        "1.234.567,891 | 26% | -1.234,50\u00a0CHF\n"
+        "Thứ Sáu, 25 tháng 12, 2026 | 25/12/26 | 21:30\n"
+        "Alex, Sam và Kim | 3 ngày trước | Ngày mai\n"),
+    # a region without a catalog of its own takes its language's; a language
+    # none ships, the reference
+    ("i18n_cli", "--locale", "fr-BE"): _I18N_FR,
+    ("i18n_cli", "--locale", "pl"): _I18N_EN_GB,
 }
 
 

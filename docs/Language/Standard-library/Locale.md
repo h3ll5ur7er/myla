@@ -1,6 +1,6 @@
 # std.locale_*
 
-How a language and region write numbers, dates, currencies and lists. Each has a module of its own: `std.locale_en_gb`, `std.locale_en_us`, `std.locale_de`, `std.locale_de_ch`, `std.locale_fr`, `std.locale_it` and `std.locale_vi`. Import the ones your program needs and hand them to the functions of [[Language/Standard-library/I18n]].
+How a language and region write numbers, dates, currencies and lists. Each has a module of its own: `std.locale_en_gb`, `std.locale_en_us`, `std.locale_de`, `std.locale_de_ch`, `std.locale_fr`, `std.locale_fr_ch`, `std.locale_it`, `std.locale_it_ch` and `std.locale_vi`. Import the ones your program needs and hand them to the functions of [[Language/Standard-library/I18n]].
 
 Each module has `locale() -> i18n.Locale`, which you use, and `data() -> i18n.LocaleData`, the raw record below.
 
@@ -26,6 +26,7 @@ fun main() {
 | --- | --- | --- |
 | `plural`, `ordinal` | CLDR's cardinal and ordinal plural rules | `one: i = 1 and v = 0`, `` |
 | `decimal`, `group`, `minus`, `min_grouping` | Number symbols; the least count of digits before a group separator (it: 2, so `1234` but `12.345`) | `.`, `'`, `-`, 1 |
+| `currency_decimal` | The decimal sign of an amount of money; Swiss French writes `1'234,5` but `1'234.50 CHF` | `.` |
 | `percent` | The percent pattern, `#` the number | `#%` |
 | `currencies` | `Currency { code, positive, negative, digits }` for EUR, USD, GBP, CHF, JPY, VND, CAD, AUD, CNY and SEK, the patterns with `#` for the number | `CHF #`, `CHF-#`, 2 |
 | `months_wide`, `months_abbr`, `days_wide` | Month names (January first) as dates use them, weekday names (Monday first) | `Januar`, `Jan.`, `Montag` |
