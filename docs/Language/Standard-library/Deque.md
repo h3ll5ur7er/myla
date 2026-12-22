@@ -1,78 +1,75 @@
 # std.deque
 
-A list that is fast at both ends. Use it as a queue (first in, first out: `push_back`, `pop_front`), for the last few values of a series, or whenever you would insert at the start of a list.
+A list that is fast at both ends. Use it as a queue (first in, first out), for the last few values of a series, or whenever you would insert at the start of a list.
 
 ```myla
 import std.deque as deque
 from std.deque import Deque
 
-// The order in which a breadth-first search from 0 reaches the nodes.
-fun bfs(edges: [[int]]) -> [int] {
-    var seen: [bool] = []
-    for i in 0..edges.len() {
-        seen.push(false)
-    }
-    var order: [int] = []
-    var todo: Deque<int> = deque.new()
-    todo.push_back(0)
-    seen[0] = true
-    while let Some(u) = todo.pop_front() {
-        order.push(u)
-        for v in edges[u] {
-            if !seen[v] {
-                seen[v] = true
-                todo.push_back(v)
-            }
-        }
-    }
-    return order
-}
-
 fun main() {
-    print(bfs([[1, 2], [3], [3, 4], [], [0]]).map((u) => f"{u}").join(" "))
-    var d: Deque<str> = deque.of(["b", "c"])
-    d.push_front("a")
-    d.push_back("d")
-    d.set(1, "B")
-    print(d.get(1).unwrap_or("-"))
-    print(d.get(9).unwrap_or("-"))
-    print(f"{d.items().join(",")} {d.len()}")
-    print(d.pop_back().unwrap_or("-"))
-    print(d.front().unwrap_or("-"))
+    var waiting: Deque<str> = deque.new()
+    waiting.push_back("Ada")
+    waiting.push_back("Bob")
+    waiting.push_front("Eve, urgent")
+    while let Some(name) = waiting.pop_front() { print(name) }
 }
 // output:
-// 0 1 2 3 4
-// B
-// -
-// a,B,c,d 4
-// d
-// a
+// Eve, urgent
+// Ada
+// Bob
 ```
 
-| Function | Result |
-| --- | --- |
-| `new<T>() -> Deque<T>` | An empty deque |
-| `with_capacity<T>(n: int) -> Deque<T>` | An empty deque whose first push makes room for `n` elements, so that it doesn't grow again before it holds more. A negative `n` or one past 2^30 (1073741824, the most elements a deque holds) is a runtime error naming it |
-| `of<T>(xs: [T]) -> Deque<T>` | The elements of `xs`, `xs[0]` at the front |
+[TOC]
 
-| Method | Result |
-| --- | --- |
-| `d.push_back(v: T)`, `d.push_front(v: T)` | Adds `v` at the back, at the front. Needs a `var` place |
-| `d.pop_back() -> Option<T>`, `d.pop_front() -> Option<T>` | Takes the element at the back, at the front; `None` when the deque is empty. Needs a `var` place |
-| `d.back() -> Option<T>`, `d.front() -> Option<T>` | The element at the back, at the front, left in place |
-| `d.get(i: int) -> Option<T>` | The element `i` places from the front (0 is the front); `None` for an `i` out of bounds |
-| `d.set(i: int, v: T)` | Sets the element `i` places from the front to `v`. An `i` out of bounds is a failure, as it is for a list. Needs a `var` place |
-| `d.len() -> int`, `d.is_empty() -> bool` | The number of elements; whether there are none |
-| `d.items() -> [T]` | The elements, front to back |
-| `d.iter() -> DequeIter<T>` | An iterator over the elements, front to back |
+## Make one
 
-A deque's element type comes from where it goes: an annotation (`var q: Deque<int> = deque.new()`), a field, a parameter or a return type. With nothing expected, `let d = deque.new()` is an error: write `deque.new<int>()` or annotate the binding. `for x in d.iter()` visits the elements front to back without making a list, and `d.iter()` starts a pipeline of [[Language/Standard-library/Iter]]; the iterator holds the deque as it was when `iter()` was called, and a copy of it keeps its own position. A deque holds at most 2^30 elements, the most slots a power of two in an `int` gives: a push past them is a runtime error.
+| Function | Gives |
+| --- | --- |
+| `new<T>() -> Deque<T>` | an empty one |
+| `of<T>(xs: [T]) -> Deque<T>` | one with the items of a list, the first at the front |
+| `with_capacity<T>(n: int) -> Deque<T>` | an empty one with room for `n` items, a little faster when you know the number |
+
+An empty deque doesn't know what it will hold. Say it: `var q: Deque<int> = deque.new()` or `deque.new<int>()`.
+
+## Use it
+
+| Method | Does |
+| --- | --- |
+| `push_back(v: T)`, `push_front(v: T)` | adds at the back, at the front |
+| `pop_back() -> Option<T>`, `pop_front() -> Option<T>` | takes one out; `None` when empty |
+| `back() -> Option<T>`, `front() -> Option<T>` | looks at it without taking it out |
+| `get(i: int) -> Option<T>` | the item at a position, 0 at the front |
+| `set(i: int, v: T)` | replaces the item there; a position that doesn't exist stops the program |
+| `len() -> int`, `is_empty() -> bool` | how many; whether there are none |
+| `iter() -> DequeIter<T>` | for a loop from front to back: `for x in q.iter()` |
+| `items() -> [T]` | all items as a list |
+
+The last three values of a series:
+
+```myla
+import std.deque as deque
+from std.deque import Deque
+
+fun main() {
+    var recent: Deque<int> = deque.new()
+    for value in [4, 8, 15, 16, 23] {
+        recent.push_back(value)
+        if recent.len() > 3 { let _ = recent.pop_front() }
+    }
+    for value in recent.iter() { print(value) }
+}
+// output:
+// 15
+// 16
+// 23
+```
 
 ## Pitfalls
 
 - **`pop_front()` gives an `Option`**: `while let Some(x) = q.pop_front() { … }`.
 - **`q[0]`** doesn't work: write `q.get(0)`, which gives an `Option`.
 - **`xs.remove_at(0)` on a list** does the same job slowly.
+- **`for x in q`**: write `for x in q.iter()`.
 
 ## See also
 

@@ -1,163 +1,166 @@
 # std.image
 
-A picture in memory: its pixels, colours, and the operations every picture program needs, such as cropping, pasting, turning and converting. All the picture modules share this type. Loading and saving files is on [[Language/Standard-library/Imageio]].
-
-`Image8`, `Image16` and `ImageF` are pictures with 8-bit, 16-bit and float samples. Their layout is gray, gray with transparency, RGB, or RGBA.
+A picture in memory: its pixels, colours, and the operations every picture program needs, such as cropping, pasting, turning and converting. To load and save files, see [[Language/Standard-library/Imageio]].
 
 ```myla
 import std.image as image
 from std.image import Image8, Layout
 
 fun main() {
-    // a 4x2 ramp from red to blue, a pixel at a time
-    var img: Image8 = image.new(4, 2, Layout.Rgb, 0u8)
-    let red = image.rgb(255u8, 0u8, 0u8)
-    let blue = image.parse_color("#0000ff").unwrap_or(red)
-    for y in 0..img.height {
-        for x in 0..img.width {
-            img.set_color(x, y, red.lerp(blue, (x as float32) / 3.0f32))
-        }
-    }
-    print(f"{img.width}x{img.height} {img.layout}, {img.data.len()} samples")
-    print(f"pixel (1, 0) is {img.color_at(1, 0)}, its green {img[(1, 0, 1)]}")
-
-    // gray by Pillow's BT.601 formula, then turned clockwise
-    let gray = img.convert(Layout.Gray).rotate90()
-    var row = ""
-    for v in gray.row(0) {
-        row = row + f" {v}"
-    }
-    print(f"gray turned: {gray.width}x{gray.height}, first row{row}")
-
-    // two colours, and the pixels mapped to them
-    let q = image.quantize(img, 2, false)
-    print(f"palette {q.palette[0]} {q.palette[1]}, first index {q.indices[0]}")
-
-    // a crop that reaches past the image is clipped
-    let c = img.crop(image.rect(2, 1, 10, 10))
-    print(f"crop {c.width}x{c.height}, gray to float {gray.to_f32()[(0, 0, 0)]}")
+    var picture: Image8 = image.new(4, 3, Layout.Rgb, 255)     // white
+    picture.set_color(1, 0, image.rgb(255, 0, 0))
+    print(picture.color_at(1, 0))
+    let turned = picture.rotate90()
+    print(f"{turned.width} x {turned.height}")
+    print(turned.color_at(2, 1))
 }
 // output:
-// 4x2 rgb, 24 samples
-// pixel (1, 0) is #aa0055ff, its green 0
-// gray turned: 2x4, first row 76 76
-// palette #2b00d5ff #d5002bff, first index 1
-// crop 2x1, gray to float 0.29803923
+// #ff0000ff
+// 3 x 4
+// #ff0000ff
 ```
 
-## Types
+**Pixels are counted from the top left**, first `x`, then `y`, both from 0.
 
-```myla fragment
-pub struct Image<S> { width: int, height: int, layout: Layout, data: [S] }
-pub typealias Image8 = Image<uint8>
-pub typealias Image16 = Image<uint16>
-pub typealias ImageF = Image<float32>
+[TOC]
 
-pub enum Layout { Gray, GrayAlpha, Rgb, Rgba }     // channels(), has_alpha(), is_color(); Format: "gray", "gray+alpha", "rgb", "rgba"
-pub struct Color { r: uint8, g: uint8, b: uint8, a: uint8 }   // sRGB, straight alpha; Eq, Hash
-pub struct Rect { x: int, y: int, w: int, h: int }             // Eq, Hash
-pub struct ImageInfo { width: int, height: int, layout: Layout, bit_depth: int, frames: int, format: str }
-pub struct Indexed { width: int, height: int, palette: [Color], indices: [uint8] }
-pub const MAX_PIXELS: int64 = 0x10000000    // what a decoder allocates unless told otherwise
-pub const MAX_SAMPLES: int64 = 2147483647   // a list's limit
+## Kinds of pictures
+
+`Image8` has one byte for each value, 0 to 255. This is what you normally use. `Image16` has 0 to 65535, `ImageF` has floats from 0.0 to 1.0, for calculations. All three are an `Image<S>`.
+
+The `Layout` says what a pixel consists of:
+
+| Layout | Values for each pixel |
+| --- | --- |
+| `Gray` | brightness |
+| `GrayAlpha` | brightness, opacity |
+| `Rgb` | red, green, blue |
+| `Rgba` | red, green, blue, opacity |
+
+*Opacity* (alpha) is 0 for invisible and 255 for solid. A `Layout` has the methods `channels() -> int` (1 to 4), `has_alpha()` and `is_color()`; `layout_of(n: int) -> Option<Layout>` gives the one with `n` values.
+
+## Make a picture
+
+| Function | Makes |
+| --- | --- |
+| `new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S>` | a picture with every value `fill` |
+| `from_data<S: Sample>(width: int, height: int, layout: Layout, data: [S]) -> Result<Image<S>, ImageError>` | a picture from a list of values |
+| `merge<S: Sample>(planes: [Image<S>], layout: Layout) -> Result<Image<S>, ImageError>` | one from a gray picture for each of its values |
+
+## Pixels
+
+| Method | Does |
+| --- | --- |
+| `color_at(x: int, y: int) -> Color` | the colour of a pixel |
+| `set_color(x: int, y: int, c: Color)` | changes it |
+| `fill(v: [S])` | makes all pixels the same: one value for each channel |
+| `in_bounds(x: int, y: int) -> bool` | whether the pixel exists |
+| `width: int`, `height: int`, `layout: Layout` | the size and the layout |
+
+For more speed, use the single values. `img[(x, y, c)]` is value `c` of a pixel (0 is red or gray), and `img.get(x, y, c)` the same as an `Option`.
+
+| Method or field | Gives |
+| --- | --- |
+| `data: [S]` | all values, row after row |
+| `offset(x: int, y: int, c: int) -> int` | the place of a value in `data` |
+| `row(y: int) -> [S]` | the values of one row |
+| `channel(c: int) -> Image<S>` | one value of each pixel, as a gray picture |
+| `channels() -> int` | how many values a pixel has |
+| `bounds() -> Rect` | the whole picture as a rectangle |
+
+## Change a picture
+
+These give a new picture:
+
+| Method | Gives |
+| --- | --- |
+| `crop(r: Rect)` | the part inside the rectangle |
+| `flip_h()`, `flip_v()` | mirrored left to right, top to bottom |
+| `rotate90()`, `rotate180()`, `rotate270()` | turned clockwise |
+| `transpose()` | mirrored at the diagonal |
+| `convert(layout: Layout)` | in another layout: colours become gray, opacity is added or dropped |
+| `to_u8()`, `to_u16()`, `to_f32()` | as `Image8`, `Image16`, `ImageF` |
+| `map<T: Sample>(f: (S) -> T) -> Image<T>` | with `f` applied to every value |
+
+`paste(src: Image<S>, x: int, y: int)` changes the picture itself: it copies `src` into it with its top left corner at `(x, y)`. It replaces the pixels. To blend a transparent picture over another, use [[Language/Standard-library/Draw]]. To resize, use [[Language/Standard-library/Imgproc]].
+
+```myla
+import std.image as image
+from std.image import Image8, Layout
+
+fun main() {
+    var page: Image8 = image.new(100, 100, Layout.Rgb, 255)
+    let stamp: Image8 = image.new(20, 10, Layout.Rgb, 0)
+    page.paste(stamp, 40, 50)
+    let part = page.crop(image.rect(30, 45, 40, 20))
+    print(f"{part.width} x {part.height}, {part.color_at(10, 5)}")
+}
+// output:
+// 40 x 20, #000000ff
 ```
 
-The samples are interleaved row by row without padding: sample `c` of the pixel `(x, y)` is `data[(y * width + x) * channels + c]` (`img.offset(x, y, c)`). Integer samples are full scale at their maximum (255, 65535), floats at 1.0. `Image` is `Eq`.
+## Colours
 
-`Sample` is the trait of the three sample types. Its functions are called on the type (`uint8.luma(r, g, b)`, `S.max_value()` in generic code):
-
-| Function | Result |
+| Function or method | Gives |
 | --- | --- |
-| `max_value() -> Self` | 255, 65535 or 1.0 |
-| `s.to_f32() -> float32` | The value, unscaled: `255u8` is 255.0 |
-| `from_f32(v: float32) -> Self` | Back, rounded and clamped for the integers (NaN is 0) |
-| `s.to_unorm8() -> uint8` | Scaled to 0..255: 16 bits as libpng rounds them, `(v * 255 + 32767) / 65535`; floats times 255, rounded and clamped |
-| `from_unorm8(v: uint8) -> Self` | From 0..255: 16 bits times 257, floats divided by 255 |
-| `luma(r, g, b) -> Self` | BT.601 luma. Integers in fixed point, `(R * 19595 + G * 38470 + B * 7471 + 0x8000) >> 16`: for 8 bits exactly Pillow's `convert("L")`, all 2^24 triples checked; floats `0.299 R + 0.587 G + 0.114 B` |
-| `s.mul_alpha(a) -> Self`, `s.div_alpha(a) -> Self` | Premultiplying and back: `v * a / max` rounded, `v * max / a` truncated and clamped (`v` where `a` is 0), in integers for the integer types |
+| `rgb(r: uint8, g: uint8, b: uint8) -> Color` | a solid colour |
+| `rgba(r: uint8, g: uint8, b: uint8, a: uint8) -> Color` | with opacity |
+| `parse_color(s: str) -> Option<Color>` | from text: `#f80`, `#ff8800`, or with opacity `#ff880080` |
+| `with_alpha(a: uint8) -> Color` | the same colour with another opacity |
+| `lerp(o: Color, t: float32) -> Color` | a mix: `t` 0 is this colour, 1 is `o` |
 
-## Making and reading images
+A `Color` has the fields `r`, `g`, `b`, `a`. It prints as `#rrggbbaa`.
 
-| Function or method | Result |
+## Rectangles
+
+| Function or method | Gives |
 | --- | --- |
-| `new<S: Sample>(width, height, layout, fill: S) -> Image<S>` | Every sample `fill`. A negative size or more than 2^31 − 1 samples is a failure, as for `grid.new`; `convert`, `ix.to_image()` and `to_bgra` count their results the same way, and `merge` returns `TooLarge` |
-| `from_data<S: Sample>(width, height, layout, data: [S]) -> Result<Image<S>, ImageError>` | The image around `data`; `Mismatch` unless it holds `width * height * channels` samples |
-| `img[(x, y, c)]`, `img[(x, y, c)] = v` | A sample. Out of bounds is a failure, as for a list |
-| `img.get(x, y, c) -> Option<S>`, `img.in_bounds(x, y)`, `img.channels()`, `img.offset(x, y, c)`, `img.bounds() -> Rect` | The checked read, the bounds, the index in `data` |
-| `img.color_at(x, y) -> Color` | The pixel in 8 bits: gray repeated, opaque without alpha |
-| `img.set_color(var self, x, y, c: Color)` | Sets the pixel: its luma in a gray layout, its alpha dropped without one |
-| `img.row(y) -> [S]` | The samples of a row |
-| `img.channel(c) -> Image<S>` | One channel as a gray image |
-| `merge<S: Sample>(planes: [Image<S>], layout) -> Result<Image<S>, ImageError>` | Gray planes interleaved into `layout`; `Mismatch` for the wrong number of planes, or one that isn't gray or the first one's size |
-| `sample_count(width, height, channels) -> Option<int64>`, `check_size(width, height, channels, max_pixels) -> Result<(), ImageError>` | For decoders: a size in `int64`, and `TooLarge` before allocating past the limits |
+| `rect(x: int, y: int, w: int, h: int) -> Rect` | a rectangle; the four are also its fields |
+| `contains(x: int, y: int) -> bool` | whether a pixel is inside |
+| `intersect(o: Rect) -> Rect` | the part that both cover |
+| `is_empty() -> bool` | whether it has no pixel |
 
-## Layouts and sample types
+## Few colours
 
-| Method | Result |
+`quantize(img: Image8, colors: int, dither: bool = true) -> Indexed` reduces a picture to at most `colors` colours (up to 256), as GIF needs it. `dither` mixes dots of neighbouring colours, which looks better in photos.
+
+An `Indexed` has `width`, `height`, the `palette` (a list of colours) and `indices` (for each pixel, its place in the palette). `to_image()` makes a picture of it again.
+
+## Show it in the terminal
+
+`print(image.ansi(img, 80))` draws a small version, 80 columns wide, in a terminal with colours. Good for a quick look: `ansi<S: Sample>(img: Image<S>, columns: int) -> str`.
+
+## For decoders and windows
+
+| Function or method | Is for |
 | --- | --- |
-| `img.convert(layout) -> Image<S>` | Colour to gray is `S.luma`; gray to colour repeats it; gaining alpha makes it opaque, losing it drops it (as Pillow's `convert`) |
-| `img.to_f32() -> ImageF` | Scaled to 0..1 |
-| `img.to_u8() -> Image8` | `to_unorm8` of every sample |
-| `img.to_u16() -> Image16` | 8 bits times 257, floats times 65535, rounded and clamped |
-| `img.map<T: Sample>(f: (S) -> T) -> Image<T>` | `f` of every sample, alpha included |
+| `premultiplied()`, `unpremultiplied()` | multiplies the colours by the opacity, and back: some blending needs it |
+| `to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8]` | the bytes that window systems want |
+| `check_size(width, height, channels, max_pixels) -> Result<(), ImageError>`, `sample_count(width, height, channels) -> Option<int64>` | testing a size from a file before making the picture |
+| `MAX_PIXELS`, `MAX_SAMPLES` | how many pixels a decoder accepts unless told otherwise (268 million); how many values a picture can have |
+| `ImageInfo` | what a file says about its picture: `width`, `height`, `layout`, `bit_depth`, `frames`, `format` |
 
-## Geometry and alpha
-
-Each returns a new image, except `paste` and `fill`, which change it.
-
-| Method | Result |
-| --- | --- |
-| `img.crop(r: Rect) -> Image<S>` | The part inside `r`: smaller where `r` reaches past the image, 0 by 0 where it misses it |
-| `img.paste(var self, src: Image<S>, x, y)` | `src` copied with its corner at `(x, y)`, converted to this layout, clipped to the image. The samples replace these, alpha too: std.draw blends |
-| `img.fill(var self, v: [S])` | Every pixel `v`, a sample a channel (another length is a failure) |
-| `img.flip_h()`, `img.flip_v()` | Mirrored left to right, top to bottom |
-| `img.rotate90()`, `img.rotate180()`, `img.rotate270()` | Turned clockwise by a quarter, a half and three quarters: `rotate90` is Pillow's `Transpose.ROTATE_270` |
-| `img.transpose()` | Mirrored along the main diagonal: `(x, y)` goes to `(y, x)` |
-| `to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8]` | The pixels inside `r` (clipped to the image; none if it misses it) as BGRA bytes, row by row: the little-endian `0xAARRGGBB` words of X11's and Windows' 32-bit pixmaps and DIBs. The colour premultiplied by alpha, rounded as `premultiplied` rounds it, or with `opaque` as it is and the alpha 255 (BGRX). Any layout; one without alpha is opaque. |
-| `img.premultiplied()`, `img.unpremultiplied()` | The colour samples times alpha, rounded, and divided by it again, truncated and clamped (left alone where alpha is 0): for 8 bits exactly Pillow's conversions to `"RGBa"` and back, all 65,536 pairs checked. Unchanged without alpha |
-
-## Colours and rectangles
-
-| Function or method | Result |
-| --- | --- |
-| `rgb(r, g, b)`, `rgba(r, g, b, a)` | A colour, `rgb` opaque |
-| `parse_color(s) -> Option<Color>` | `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, digits in either case |
-| `c.with_alpha(a)` | The colour with alpha `a` |
-| `c.lerp(d: Color, t: float32) -> Color` | A fraction `t` (clamped to 0..1) of the way to `d`, alpha too, rounded |
-| `f"{c}"` | `#rrggbbaa` in lower case, which `parse_color` reads back |
-| `rect(x, y, w, h)` | A rectangle |
-| `r.contains(x, y)`, `r.is_empty()`, `r.intersect(o) -> Rect` | A pixel inside; no pixel at all; the pixels inside both, `rect(0, 0, 0, 0)` if none (computed in `int64`, so a rectangle near the `int` limit doesn't overflow) |
-
-## Palettes
-
-`quantize(img: Image8, colors: int, dither: bool = true) -> Indexed` reduces an image of any layout to at most `colors` colours (1 to 256, else a failure), as PNG palettes and GIF need:
-
-- If it has that few colours, the palette is exactly them, in order of their `r, g, b, a`, and nothing changes.
-- Else the palette comes by median cut (Heckbert's): the box of colours with the widest channel range, alpha counted like the others, is split at its median pixel until there are `colors` boxes, and each colour is its box's mean. Each pixel then gets the nearest colour (squared distance in `r, g, b, a`, the lowest index among equals), with Floyd–Steinberg dithering of red, green and blue if `dither`.
-- It is all integers, so the palette and the indices are the same on every target.
-
-`ix.to_image() -> Image8` gives the pixels back: `Rgb` if every palette colour is opaque, else `Rgba`; an index past the palette is transparent black.
-
-## The terminal preview
-
-`ansi<S: Sample>(img: Image<S>, columns: int) -> str` draws the image in a truecolor terminal with half blocks, two pixels a character cell (`▀`, its top the foreground colour and its bottom the background), each line ending in a reset and a newline, for looking at an intermediate result without a viewer:
-
-```myla fragment
-print(image.ansi(img, 80))
-```
-
-The image is scaled down to `columns` wide (never up) with the height in proportion; each pixel of the preview is the mean of the pixels it covers (an area filter), weighted by alpha. A pixel less than half opaque shows the terminal's own background.
+`Sample` is the trait of `uint8`, `uint16` and `float32`, for functions over any picture. It has `max_value()`, `to_f32()`, `from_f32(v)`, `to_unorm8()`, `from_unorm8(v)`, `luma(r, g, b)` (the gray of a colour), `mul_alpha(a)` and `div_alpha(a)`.
 
 ## Errors
 
-`ImageError` is the error of every codec, std.imageio and std.imgproc: `Truncated`, `BadSignature`, `Unsupported(str)`, `Corrupt(str)`, `Checksum`, `TooLarge(int64)` (the pixels asked for), `Mismatch(str)` and `Io(IoError)`, with `e.message()` and `f"{e}"`.
+All picture modules use `ImageError`. Print it, or ask `message()`.
+
+| Error | Cause |
+| --- | --- |
+| `BadSignature` | the file isn't a picture of this format |
+| `Truncated`, `Corrupt(str)`, `Checksum` | the file is incomplete or damaged |
+| `Unsupported(str)` | a kind that can't be read or written |
+| `TooLarge(int64)` | more pixels than allowed |
+| `Mismatch(str)` | sizes or layouts that don't fit together |
+| `Io(IoError)` | the file couldn't be read or written |
 
 ## Pitfalls
 
 - **`x` first, then `y`**, from the top left corner.
-- **Two pictures of different layouts** don't mix: convert one first.
-- **A picture is a value.** Methods that give a new one leave the old one alone.
-- **Transparency**: "premultiplied" means that the colours are already multiplied by it. Convert before you combine with pictures that aren't.
+- **`img.crop(…)` alone changes nothing**: it gives a new picture. `let part = img.crop(…)`.
+- **A pixel outside** stops the program. Ask `in_bounds`, or use `get`.
+- **`paste` doesn't blend**: transparent pixels are copied as they are.
 
 ## See also
 
