@@ -464,7 +464,8 @@ pub fun nodes_json(ns: [Semantic]) -> Json {
 // `eid` and `parent` (element numbers, 0 the window), `states` and
 // `actions` (their names), `chars` (the selection in characters); and,
 // only when an element has them, `range` (`min`, `max`, `step`, `now`),
-// `level`, `index` and `count`, `hint`, `live` (`polite`, `assertive`).
+// `level`, `index` and `count`, `hint`, `live` (`polite`, `assertive`), and
+// `payload`, what a drag source carries (MYLA-1670).
 fun node_json(s: Semantic) -> Json {
     let (anchor, caret) = s.selection
     let (ca, cc) = s.chars
@@ -492,6 +493,9 @@ fun node_json(s: Semantic) -> Json {
     }
     if let Some(m) = s.message {
         members.push(("message", message_json(m)))
+    }
+    if s.payload.len() > 0 {
+        members.push(("payload", json.text(s.payload)))
     }
     if s.level > 0 {
         members.push(("level", Json.Int(s.level as int64)))
@@ -618,7 +622,7 @@ pub fun node_of(j: Json) -> Result<Semantic, str> {
                          selection: sel, selected: text_field(j, "selected"), eid: whole(j, "eid"), parent: whole(j, "parent"),
                          range: range, level: whole(j, "level"), index: whole(j, "index"), count: whole(j, "count"),
                          hint: text_field(j, "hint"), live: live_of_name(text_field(j, "live")), chars: pair(j, "chars"),
-                         message: said, bits: bits, acts: acts, node: -1 })
+                         message: said, payload: text_field(j, "payload"), bits: bits, acts: acts, node: -1 })
 }
 
 // The whole number `j` has as `name`, 0 for none.

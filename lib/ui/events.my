@@ -883,6 +883,10 @@ impl Interaction {
 // none), `hint` its description, `live` how a change of its text is
 // announced, `chars` its selection as `selection` is, in characters (code
 // points) rather than bytes, as AT-SPI counts.
+//
+// `payload` is the text a drag source carries (`.draggable(kind, text)`,
+// "" for any other element): the program's data, an id often, for a test
+// to find it by (`by.payload`). It is no name, and no bridge says it.
 #derive(Eq)
 pub struct Semantic {
     role: Role,
@@ -910,6 +914,7 @@ pub struct Semantic {
     // the message its label came from (MYLA-1636), None for a plain text:
     // what `by.message` finds, in any language
     message: Option<Message>,
+    payload: str,
     // its states and actions as bits (`state_bit`, `action_bit`)
     priv bits: int,
     priv acts: int,
@@ -954,11 +959,12 @@ impl Semantic {
 
 // What a text view's node has selected (`semantics_with`'s question): the
 // anchor and caret in bytes, the text selected, and the anchor and caret in
-// characters.
+// characters; and what the node carries as a drag source.
 pub struct Picked {
     bytes: (int, int),
     text: str,
     chars: (int, int),
+    payload: str,
 }
 
 // The semantic tree of a frame's nodes, in order: hidden nodes left out,
@@ -968,7 +974,7 @@ pub fun semantics(nodes: [Node], marks: Marks) -> [Semantic] {
 }
 
 fun no_selection(n: Node) -> Picked {
-    return Picked { bytes: (-1, -1), text: "", chars: (-1, -1) }
+    return Picked { bytes: (-1, -1), text: "", chars: (-1, -1), payload: "" }
 }
 
 // The element of the slot `name` (`local`) around the node `at` (its own
@@ -1065,7 +1071,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: id, rect: n.rect, depth: d,
                             disabled: n.disabled, focused: focused, pressed: pressed, hovered: hovered,
                             selection: p.bytes, selected: p.text, eid: n.eid, parent: up, range: a.range, level: a.level,
-                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars, message: a.message,
+                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars, message: a.message, payload: p.payload,
                             bits: bits, acts: actions_of(n, bits, inside), node: i })
         if hides_inside(n.role) {
             skip_until = n.end
@@ -1152,17 +1158,17 @@ impl Interaction {
                 // a secure field's characters are its dots, a cluster each
                 let a = dots(st.text[:st.anchor.clamp(0, st.text.len())]).chars().len()
                 let c = dots(st.text[:st.caret.clamp(0, st.text.len())]).chars().len()
-                return Picked { bytes: (st.anchor, st.caret), text: dots(picked), chars: (a, c) }
+                return Picked { bytes: (st.anchor, st.caret), text: dots(picked), chars: (a, c), payload: "" }
             }
-            return Picked { bytes: (st.anchor, st.caret), text: bounded([picked]), chars: (chars_before(st.text, st.anchor), chars_before(st.text, st.caret)) }
+            return Picked { bytes: (st.anchor, st.caret), text: bounded([picked]), chars: (chars_before(st.text, st.anchor), chars_before(st.text, st.caret)), payload: "" }
         }
         let w = self.area_of(n.eid)
         if w >= 0 {
             let area = self.scroll.text.areas[w]
             let (bytes, picked) = area.selection_info()
-            return Picked { bytes: bytes, text: picked, chars: area.char_selection() }
+            return Picked { bytes: bytes, text: picked, chars: area.char_selection(), payload: "" }
         }
-        return Picked { bytes: (-1, -1), text: self.scroll.text.selected_text(n.eid, true), chars: (-1, -1) }
+        return Picked { bytes: (-1, -1), text: self.scroll.text.selected_text(n.eid, true), chars: (-1, -1), payload: self.scroll.dnd.payload_of(n.eid) }
     }
 }
 
@@ -1201,6 +1207,9 @@ pub fun describe(s: Semantic) -> str {
     }
     if s.selected.len() > 0 {
         line = line + " selected " + quoted(s.selected)
+    }
+    if s.payload.len() > 0 {
+        line = line + " carries " + quoted(s.payload)
     }
     return line
 }

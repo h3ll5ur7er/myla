@@ -228,6 +228,9 @@ class InBrowser(unittest.TestCase):
             run = self.got["runs"][key]
             with self.subTest(run=key):
                 self.assertEqual(run["errors"], [])
+                if key.startswith("todo"):
+                    # its rows are drag sources without a name (MYLA-1687)
+                    self.assertEqual([(n["payload"], n["label"]) for n in tree["nodes"] if "payload" in n], [("1", ""), ("2", "")])
                 dom = by_eid(run["dom"]["elements"])
                 ax = by_eid([n for n in run["ax"]["nodes"] if not n["ignored"] or n["role"] in (None, "generic", "none")])
                 self.assertEqual(run["dom"]["canvasHidden"], "true")
@@ -267,6 +270,9 @@ class InBrowser(unittest.TestCase):
             role = "radio" if self.in_picker(key, n) else "button"
         if n["kind"] == "Group" and n["label"]:
             role = "group"
+        if n.get("payload") and ax is not None:
+            # what a row carries when dragged is an id, not a name (MYLA-1687)
+            self.assertNotEqual(ax["name"], n["payload"], where)
         if role is None:
             if n["kind"] == "Text":
                 self.assertEqual(el["text"], n["label"] or n["value"], where)

@@ -273,6 +273,15 @@ const LIFTED_OPACITY: float = 0.85
 const INSET: float = 12.0
 
 impl DragWorld {
+    // What the source the element `eid` is carries: its payload's text, ""
+    // for an element that is none (`Semantic.payload`).
+    fun payload_of(self, eid: int) -> str {
+        return match self.sources.get(eid) {
+            Some(s) => s.payload.text
+            None => ""
+        }
+    }
+
     // The drag over: nothing dragged, nothing armed.
     priv fun reset(var self) {
         self.armed = 0
@@ -349,10 +358,11 @@ impl Engine {
         let active = self.scroll.dnd.active
         match d {
             Source(s) => {
-                // states, not words in the value (MYLA-1580)
+                // states, not words in the value (MYLA-1580); no name: what it
+                // carries is the program's data (`payload_of`, MYLA-1670)
                 let dragging = active && self.scroll.dnd.source == v.eid
                 self.scroll.dnd.next_sources[v.eid] = SourceInfo { payload: s.payload, look: s.look, env: e, rect: r }
-                return part(Role.Group, s.payload.text, "", Handler.Inert, s.focusable && !e.disabled)
+                return part(Role.Group, "", "", Handler.Inert, s.focusable && !e.disabled)
                     .with_state(if dragging { AccessState.Dragging } else { AccessState.Draggable }, true)
             }
             Target(t) => {

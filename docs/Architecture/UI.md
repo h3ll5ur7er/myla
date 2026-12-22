@@ -304,12 +304,12 @@ application 'ui_todo'
         push button 'Add' [showing, visible]
       separator '' [enabled, sensitive, showing, visible]
       panel '' [enabled, sensitive, showing, visible]
-        panel '1' [enabled, focusable, sensitive, showing, visible]
+        panel '' [enabled, focusable, sensitive, showing, visible]
           panel '' [enabled, sensitive, showing, visible]
             check box 'Buy pears' [checkable, checked, enabled, focusable, sensitive, showing, visible]
             push button 'Remove' [enabled, focusable, sensitive, showing, visible]
       panel '' [enabled, sensitive, showing, visible]
-        panel '2' [enabled, focusable, sensitive, showing, visible]
+        panel '' [enabled, focusable, sensitive, showing, visible]
           panel '' [enabled, sensitive, showing, visible]
             check box 'Write the UI guide' [checkable, enabled, focusable, sensitive, showing, visible]
             push button 'Remove' [enabled, focusable, sensitive, showing, visible]
@@ -319,7 +319,7 @@ application 'ui_todo'
         push button 'Clear done' [enabled, focusable, sensitive, showing, visible]
 ```
 
-("Add" is disabled while the field is empty; `panel '1'` is a row's drag source, named by its payload, [[MYLA-1670]]; the unnamed panels are the stacks, [[MYLA-1671]].)
+("Add" is disabled while the field is empty; the unnamed panels that are focusable are the rows' drag sources, which have no name of their own ([[MYLA-1670]]), the others the stacks, [[MYLA-1671]].)
 
 **Cost** (native, x86-64, 2026-12-10 at `7db6fa49` plus this change; the to-do list served headless through the automation server, a start up to its first settled frame and 200 keystrokes into its field each answered after its frame, five runs each): before the change 6.2–7.2 ms to start and 837–865 µs a keystroke; after it, without a bus 5.2–7.0 ms and 871–1,036 µs, with the bus and the registry but no client 5.7–9.2 ms and 905–957 µs (the same within the shared machine's noise: nothing is built), with libatspi listening for events 6.5–7.8 ms and 964–1,032 µs (the snapshot, the diff and the signals). The to-do list's binary grows from 2,267,376 to 2,615,376 bytes (+348 KB: std.dbus and the bridge, in every lib/ui program for Linux).
 
@@ -1045,7 +1045,9 @@ async fun main() {
 
 **Lists.** `.reorderable(on_move: (key, to) => ...)` makes each row a draggable carrying the list's kind and its key, and the list a target of its own rows: a drop fires `on_move` with the index the row takes once moved out of its place. A list inside a target reports where a row would go (`DropInfo.index`), so moving between lists is a target around each. Over a list that takes the drag a gap opens where the row would land (the rows from there on placed a row lower, the content a row longer: cheap, only the rows built move), and while the pointer rests within 24 points of the list's top or bottom edge the list scrolls, at up to 600 points a second by how deep in, on the frame clock (`Engine.list_drag` asks for the next frame; `TestApp.advance` drives it). A list of 100,000 rows keeps what a list keeps alive: the rows shown and two each way (`tests/ui/dnd_test.my` asserts it while the edge scrolls).
 
-**The keyboard and the tree.** Space on a focused draggable picks it up; the targets are then taken in the order they are drawn, starting with the one around the source: left and right (and up and down outside a list) go to the next or the one before, up and down in a list move the row's place; Space or Enter drops, Escape puts it back. Space on a focused reorderable list with a selection picks its selected row up. The semantic tree shows a `draggable` with its payload's text, `draggable` or `dragging`, and a `drop` that `accepts` or `refuses` while a drag is under way. The driver's `drag(source, to)`, `drag_to_index(source, list, i)`, `drag_over` and `drop_held` go through the pointer's events.
+**The keyboard and the tree.** Space on a focused draggable picks it up; the targets are then taken in the order they are drawn, starting with the one around the source: left and right (and up and down outside a list) go to the next or the one before, up and down in a list move the row's place; Space or Enter drops, Escape puts it back. Space on a focused reorderable list with a selection picks its selected row up. The semantic tree shows a `draggable` in the state `draggable` or `dragging`, what it carries after it (`draggable [draggable] carries "1"`), and a `drop` that `accepts` or `refuses` while a drag is under way. The driver's `drag(source, to)`, `drag_to_index(source, list, i)`, `drag_over` and `drop_held` go through the pointer's events.
+
+**What a source carries is no name** ([[MYLA-1670]], [[MYLA-1687]]). The payload's text is `Semantic.payload`, for tests (`by.payload("1")`, the recorder's query for a row nothing else tells from the others, the protocol's `payload`); the label is empty unless `.accessibility_label` gives one, and no bridge says the payload. No name is made from the content either: a source is a group, and neither ARIA (the role `group` takes its name from the author only) nor Chromium (measured: a focusable `group` around a text and a check box has the name "") names a group by what is inside, nor does AT-SPI's toolkits' panel; the content is read as itself, and a name made of it would be said twice. A source takes the focus, so one whose content doesn't say what it is deserves a name: `.accessibility_label("Move Buy pears")` ([[MYLA-1717]]).
 
 ## Split panes, tabs and trees
 

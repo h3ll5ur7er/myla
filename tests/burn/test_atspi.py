@@ -297,6 +297,9 @@ class Libatspi(unittest.TestCase):
                 self.assertIsInstance(walked, list, walked)
                 tree = s.ask({"tree": True})["tree"]["nodes"]
                 compare(self, walked, tree, "To do")
+                # no element is named by an id a row carries (MYLA-1670)
+                self.assertEqual([n["payload"] for n in tree if "payload" in n], ["1", "2"])
+                self.assertEqual([e for e in walked if e["name"] in ("1", "2")], [])
                 # the interfaces each kind of element has
                 by_name = {(e["role"], e["name"]): e for e in walked}
                 self.assertEqual(by_name[("entry", "New item")]["interfaces"],

@@ -312,3 +312,48 @@ async fun a_trees_rows_expand_and_a_lists_rows_are_selected_and_scrolled_to() {
     let now = d.find(by.text(f"Item {rows.len() - 1}"))
     t.expect(now.rect.max_y() <= d.find(by.id("items")).rect.max_y())
 }
+
+struct Cards {
+    n: int,
+}
+
+impl Model<Msg, ()> for Cards {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            hstack {
+                toggle("Buy pears", cx.bind(false, Msg.Flip))
+                button("Remove", cx.send(.Add))
+            }
+            .draggable("todo", "1")
+            text("Buy tea").draggable("todo", "2").accessibility_label("Move Buy tea")
+        }
+    }
+}
+
+// What a drag source carries is the program's data, not its name
+// (MYLA-1670, MYLA-1687): the element has no name but the one the program
+// gives it, and a test finds it by what it carries.
+#test
+async fun a_drag_sources_payload_is_no_name() {
+    var a = ui.test(Cards { n: 0 }, ())
+    let row = a.find(by.payload("1"))
+    t.expect_eq(row.label, "")
+    t.expect_eq(row.payload, "1")
+    t.expect(row.has(AccessState.Draggable))
+    t.expect(!a.exists(by.label("1")))
+    let tea = a.find(by.payload("2"))
+    t.expect_eq(tea.label, "Move Buy tea")
+    t.expect_eq(tea.eid, a.find(by.label("Move Buy tea")).eid)
+    // what is inside is found within it
+    t.expect(a.exists(by.within(by.payload("1"), by.label("Remove"))))
+    t.expect(!a.exists(by.within(by.payload("2"), by.label("Remove"))))
+    t.expect_eq(a.tree(), "vstack\n  draggable [draggable] carries \"1\"\n    hstack\n      toggle \"Buy pears\"\n      button \"Remove\"\n  draggable \"Move Buy tea\" [draggable] carries \"2\"\n    text \"Buy tea\"")
+    // the protocol's element carries it apart from the label too
+    let back = host.nodes_of(host.nodes_json(a.nodes())).expect("the nodes")
+    t.expect_eq(back[1].payload, "1")
+    t.expect_eq(back[1].label, "")
+}
