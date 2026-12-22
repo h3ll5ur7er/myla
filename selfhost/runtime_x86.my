@@ -503,7 +503,8 @@ impl CodeGen {
     // 80 and 88 its size, 96 its BITMAPINFOHEADER, 136 the class's name,
     // 144 the title, 152 and 160 the window's size, 168 the module, 176
     // the style, 192 the cursor asked for, 200 the object server's port,
-    // `emit_windows_com`'s).
+    // `emit_windows_com`'s, 208 whether the window has no frame of the
+    // system's, 216 the parts of its title bar: `emit_windows_bare`).
     //
     // `__win_window_thread` (the record in %rcx, CreateThread's parameter):
     // CreateWindowExW with the record as its last argument; the window (or
@@ -528,7 +529,9 @@ impl CodeGen {
     // pointer's messages (WM_MOUSEMOVE to WM_MOUSEHWHEEL) are recorded and
     // passed on, a button pressed capturing the pointer until it is
     // released, except WM_SYSKEYUP and WM_SYSCHAR, which aren't passed on
-    // (alt alone would enter the system menu, alt and a letter beep);
+    // (alt alone would enter the system menu, alt and a letter beep; alt
+    // and space, which opens it, is); WM_APP + 2 lets the pointer go and
+    // does wParam's command of the system menu (MYLA-1430);
     // anything else is DefWindowProcW's. The callee-saved registers it
     // uses are saved (Win64 keeps %rdi and %rsi too); %r12 to %r15 keep
     // the arguments, %rbx the record; the stack aligned, the shadow space,
@@ -626,7 +629,10 @@ impl CodeGen {
         self.raw("\ttestq %rax, %rax")
         self.raw("\tjz .Lwin_wp_default")
         self.raw("\tmovq %rax, %rbx")
-        for (msg, label) in [(15, "paint"), (16, "close"), (2, "destroy"), (32769, "app_destroy"), (5, "pass"), (7, "pass"), (8, "pass"), (261, "swallow"), (262, "no_pass"), (32, "setcursor"), (61, "getobject")] {
+        self.raw("\tcmpq $0, 208(%rbx)")
+        self.raw("\tjne .Lwin_bare")
+        self.raw(".Lwin_wp_known:")
+        for (msg, label) in [(15, "paint"), (16, "close"), (2, "destroy"), (32769, "app_destroy"), (5, "pass"), (7, "pass"), (8, "pass"), (261, "swallow"), (262, "syschar"), (32770, "command"), (32, "setcursor"), (61, "getobject")] {
             self.raw(f"\tcmpl ${msg}, %r13d")
             self.raw(f"\tje .Lwin_wp_{label}")
         }
@@ -689,6 +695,15 @@ impl CodeGen {
         self.raw("\tmovq %r15, %r8")
         self.raw("\tcall *32(%r9)")
         self.raw("\tjmp .Lwin_wp_ret")
+        self.raw(".Lwin_wp_syschar:")
+        self.raw("\tcmpq $32, %r14")
+        self.raw("\tje .Lwin_wp_default")
+        self.raw("\tjmp .Lwin_wp_no_pass")
+        self.raw(".Lwin_wp_command:")
+        self.win_call("ReleaseCapture")
+        self.raw("\tmovl $0x112, %r13d")
+        self.raw("\tjmp .Lwin_wp_default")
+        self.emit_windows_bare()
         self.raw(".Lwin_wp_swallow:")
         self.raw("\tcall .Lwin_wp_put")
         self.raw(".Lwin_wp_no_pass:")
@@ -806,6 +821,216 @@ impl CodeGen {
         self.raw("\taddq $40, %rsp")
         self.raw("\tret")
         self.raw("")
+    }
+
+    // `__win_wndproc`'s part for a window without the system's frame
+    // (MYLA-1430; docs/Architecture/UI/Title-bar.md), reached with the record
+    // in %rbx and the message in %r12 to %r15; what isn't here goes on at
+    // `.Lwin_wp_known`. Locals: 96 a POINT, 104 a RECT, 120 a
+    // TRACKMOUSEEVENT, 144 to 167 the message put aside.
+    //
+    // WM_NCCALCSIZE: DefWindowProcW's borders left, right and below, but the
+    // client area from the window's top on; a maximised window's top lies a
+    // border above the screen, so it starts below that. WM_NCHITTEST in the
+    // client area: the top border resizes (not maximised), then the last
+    // part (word 216) that has the point; outside it DefWindowProcW knows
+    // the borders. WM_NCACTIVATE without its redraw of the caption, and the
+    // theme's messages that draw it (0xAE, 0xAF), nothing. The pointer over
+    // the caption or the maximise button is recorded as over the client
+    // area, a press and release on the button too, so that the program's
+    // button lights up and works; the pointer gone from the window (and not
+    // held) is recorded as a move to (-1, -1). The secondary button on the
+    // caption opens the system menu.
+    fun emit_windows_bare(var self) {
+        self.raw(".Lwin_bare:")
+        for (msg, label) in [(0x83, "calc"), (0x84, "hit"), (0x86, "activate"), (0xAE, "nothing"), (0xAF, "nothing"),
+                             (0xA0, "move"), (0xA1, "down"), (0xA3, "down"), (0xA2, "up"), (0xA4, "menu_down"), (0xA5, "menu"),
+                             (0x2A2, "leave"), (0x2A3, "leave"), (0x200, "client_move")] {
+            self.raw(f"\tcmpl ${msg}, %r13d")
+            self.raw(f"\tje .Lwin_bare_{label}")
+        }
+        self.raw("\tjmp .Lwin_wp_known")
+
+        self.raw(".Lwin_bare_calc:")
+        self.raw("\tmovl 4(%r15), %esi")
+        self.raw("\tmovq %r12, %rcx")
+        self.raw("\tmovl %r13d, %edx")
+        self.raw("\tmovq %r14, %r8")
+        self.raw("\tmovq %r15, %r9")
+        self.win_call("DefWindowProcW")
+        self.raw("\tmovl %esi, 4(%r15)")
+        self.raw("\tmovq %r12, %rcx")
+        self.win_call("IsZoomed")
+        self.raw("\ttestl %eax, %eax")
+        self.raw("\tjz .Lwin_bare_nothing")
+        self.windows_border()
+        self.raw("\taddl %edi, 4(%r15)")
+        self.raw(".Lwin_bare_nothing:")
+        self.raw("\txorl %eax, %eax")
+        self.raw("\tjmp .Lwin_wp_ret")
+
+        self.raw(".Lwin_bare_activate:")
+        self.raw("\tmovq $-1, %r15")
+        self.raw("\tjmp .Lwin_wp_default")
+
+        self.raw(".Lwin_bare_hit:")
+        self.windows_client_point()
+        self.raw("\tmovq %r12, %rcx")
+        self.raw("\tleaq 104(%rsp), %rdx")
+        self.win_call("GetClientRect")
+        self.raw("\tmovl 96(%rsp), %eax")
+        self.raw("\tcmpl 112(%rsp), %eax")            // unsigned: a negative one is past it too
+        self.raw("\tjae .Lwin_wp_default")
+        self.raw("\tmovl 100(%rsp), %eax")
+        self.raw("\tcmpl 116(%rsp), %eax")
+        self.raw("\tjae .Lwin_wp_default")
+        self.raw("\tmovq %r12, %rcx")
+        self.win_call("IsZoomed")
+        self.raw("\ttestl %eax, %eax")
+        self.raw("\tjnz .Lwin_bare_parts")
+        self.windows_border()
+        self.raw("\tcmpl %edi, 100(%rsp)")
+        self.raw("\tjge .Lwin_bare_parts")
+        // HTTOPLEFT, HTTOPRIGHT within two borders of a corner, HTTOP
+        self.raw("\taddl %edi, %edi")
+        self.raw("\tmovl $13, %eax")
+        self.raw("\tcmpl %edi, 96(%rsp)")
+        self.raw("\tjl .Lwin_wp_ret")
+        self.raw("\tmovl $14, %eax")
+        self.raw("\taddl 96(%rsp), %edi")
+        self.raw("\tcmpl 112(%rsp), %edi")
+        self.raw("\tjge .Lwin_wp_ret")
+        self.raw("\tmovl $12, %eax")
+        self.raw("\tjmp .Lwin_wp_ret")
+        self.raw(".Lwin_bare_parts:")
+        self.raw("\tleaq 24(%rbx), %rcx")
+        self.win_call("AcquireSRWLockExclusive")
+        self.raw("\tmovl $1, %edi")                    // HTCLIENT
+        self.raw("\tmovq 216(%rbx), %rdx")
+        self.raw("\ttestq %rdx, %rdx")
+        self.raw("\tjz .Lwin_bare_parts_end")
+        self.raw("\tmovq (%rdx), %rcx")
+        self.raw("\tmovslq 96(%rsp), %rax")
+        self.raw("\tmovslq 100(%rsp), %r8")
+        self.raw(".Lwin_bare_part:")
+        self.raw("\ttestq %rcx, %rcx")
+        self.raw("\tjz .Lwin_bare_parts_end")
+        for (reg, lo, hi) in [("%rax", 16, 32), ("%r8", 24, 40)] {
+            self.raw(f"\tcmpq {lo}(%rdx), {reg}")
+            self.raw("\tjl .Lwin_bare_part_next")
+            self.raw(f"\tcmpq {hi}(%rdx), {reg}")
+            self.raw("\tjge .Lwin_bare_part_next")
+        }
+        self.raw("\tmovq 8(%rdx), %rdi")
+        self.raw(".Lwin_bare_part_next:")
+        self.raw("\taddq $40, %rdx")
+        self.raw("\tdecq %rcx")
+        self.raw("\tjmp .Lwin_bare_part")
+        self.raw(".Lwin_bare_parts_end:")
+        self.raw("\tleaq 24(%rbx), %rcx")
+        self.win_call("ReleaseSRWLockExclusive")
+        self.raw("\tmovq %rdi, %rax")
+        self.raw("\tjmp .Lwin_wp_ret")
+
+        self.raw(".Lwin_bare_client_move:")
+        self.windows_track_leave(2)                    // TME_LEAVE
+        self.raw("\tjmp .Lwin_wp_known")
+        self.raw(".Lwin_bare_move:")
+        self.windows_track_leave(18)                   // TME_LEAVE | TME_NONCLIENT
+        self.raw("\tmovl $512, %esi")
+        self.windows_put_client()
+        self.raw("\tjmp .Lwin_wp_default")
+        for (label, msg) in [("down", 513), ("up", 514)] {
+            self.raw(f".Lwin_bare_{label}:")
+            self.raw("\tcmpl $9, %r14d")               // HTMAXBUTTON
+            self.raw("\tjne .Lwin_wp_default")
+            self.raw(f"\tmovl ${msg}, %esi")
+            self.windows_put_client()
+            self.raw("\tjmp .Lwin_bare_nothing")
+        }
+
+        self.raw(".Lwin_bare_leave:")
+        self.win_call("GetCapture")
+        self.raw("\ttestq %rax, %rax")
+        self.raw("\tjnz .Lwin_wp_default")
+        self.raw("\tmovq $0, 96(%rsp)")
+        self.raw("\tleaq 96(%rsp), %rcx")
+        self.win_call("GetCursorPos")
+        self.raw("\tmovq 96(%rsp), %rcx")
+        self.win_call("WindowFromPoint")
+        self.raw("\tcmpq %r12, %rax")                  // only from one part of it to another
+        self.raw("\tje .Lwin_wp_default")
+        self.raw("\tmovl $512, %r13d")
+        self.raw("\txorl %r14d, %r14d")
+        self.raw("\tmovl $-1, %r15d")
+        self.raw("\tcall .Lwin_wp_put")
+        self.raw("\tjmp .Lwin_bare_nothing")
+
+        // DefWindowProcW would wait for the release itself, and then find no
+        // caption of its own there
+        self.raw(".Lwin_bare_menu_down:")
+        self.raw("\tcmpl $2, %r14d")                   // HTCAPTION
+        self.raw("\tje .Lwin_bare_nothing")
+        self.raw("\tjmp .Lwin_wp_default")
+        // WM_POPUPSYSTEMMENU at the pointer (DefWindowProcW does it)
+        self.raw(".Lwin_bare_menu:")
+        self.raw("\tcmpl $2, %r14d")
+        self.raw("\tjne .Lwin_wp_default")
+        self.raw("\tmovl $0x313, %r13d")
+        self.raw("\txorl %r14d, %r14d")
+        self.raw("\tjmp .Lwin_wp_default")
+    }
+
+    // How thick a window's border that resizes is, in %edi (SM_CYSIZEFRAME
+    // and SM_CXPADDEDBORDER).
+    fun windows_border(var self) {
+        self.raw("\tmovl $33, %ecx")
+        self.win_call("GetSystemMetrics")
+        self.raw("\tmovl %eax, %edi")
+        self.raw("\tmovl $92, %ecx")
+        self.win_call("GetSystemMetrics")
+        self.raw("\taddl %eax, %edi")
+    }
+
+    // The point on the screen in %r15 as the client area's, a POINT at 96.
+    fun windows_client_point(var self) {
+        self.raw("\tmovswl %r15w, %eax")
+        self.raw("\tmovl %eax, 96(%rsp)")
+        self.raw("\tmovl %r15d, %eax")
+        self.raw("\tsarl $16, %eax")
+        self.raw("\tmovl %eax, 100(%rsp)")
+        self.raw("\tmovq %r12, %rcx")
+        self.raw("\tleaq 96(%rsp), %rdx")
+        self.win_call("ScreenToClient")
+    }
+
+    // The message %esi recorded at the point of the screen in %r15, as the
+    // client area's; the message in hand stays.
+    fun windows_put_client(var self) {
+        self.windows_client_point()
+        self.raw("\tmovq %r13, 144(%rsp)")
+        self.raw("\tmovq %r14, 152(%rsp)")
+        self.raw("\tmovq %r15, 160(%rsp)")
+        self.raw("\tmovl %esi, %r13d")
+        self.raw("\txorl %r14d, %r14d")
+        self.raw("\tmovzwl 96(%rsp), %r15d")
+        self.raw("\tmovl 100(%rsp), %eax")
+        self.raw("\tshll $16, %eax")
+        self.raw("\torl %eax, %r15d")
+        self.raw("\tcall .Lwin_wp_put")
+        self.raw("\tmovq 144(%rsp), %r13")
+        self.raw("\tmovq 152(%rsp), %r14")
+        self.raw("\tmovq 160(%rsp), %r15")
+    }
+
+    // Windows asked to say when the pointer leaves (TrackMouseEvent).
+    fun windows_track_leave(var self, flags: int32) {
+        self.raw("\tmovl $24, 120(%rsp)")
+        self.raw(f"\tmovl ${flags}, 124(%rsp)")
+        self.raw("\tmovq %r12, 128(%rsp)")
+        self.raw("\tmovq $0, 136(%rsp)")
+        self.raw("\tleaq 120(%rsp), %rcx")
+        self.win_call("TrackMouseEvent")
     }
 
     // The routines that let the system call COM objects whose methods are

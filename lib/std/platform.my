@@ -2263,6 +2263,21 @@ pub fun window_request_frame(w: int64) -> int64 {
     return -UNSUPPORTED
 }
 
+// A window without the system's frame (MYLA-1430) and what its title bar
+// asks of the system: Windows' alone, `UNSUPPORTED` and nothing here.
+pub fun window_open_bare(title: str, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+pub fun window_command(w: int64, sc: int64) {
+}
+
+pub fun window_menu(w: int64, x: int64, y: int64) {
+}
+
+pub fun window_set_parts(w: int64, parts: [int64]) {
+}
+
 // A page's accessibility mirror (MYLA-1588): UNSUPPORTED.
 pub fun window_access(text: str, take: bool) -> (int64, int64, str) {
     return (-UNSUPPORTED, -1, "")

@@ -35,6 +35,8 @@ from .platform import TARGET
 import .platform as os
 from .window_x11 import Conn, XError
 import .window_x11 as x11
+from .window_x11_wm import Wm, Box
+import .window_x11_wm as x11_wm
 from .window_windows import Win, WinEvent
 import .window_windows as win32
 from .window_page import Page, PageEvent
@@ -69,6 +71,9 @@ pub enum Event {
     Scroll(float, float)
     // the keyboard's focus gained (true) or lost
     Focus(bool)
+    // the window was maximised or put back, or its frame turned out to be
+    // the system's after all
+    State(WindowState)
     // the window's `Waker` was woken: one or more `wake()`s since the last
     // `Wake`
     Wake
@@ -122,6 +127,54 @@ pub enum Button {
     Back
     Forward
     Other(int)
+}
+
+// How a window stands on the screen, for a program that draws the window's
+// title bar itself.
+#derive(Eq, Hash)
+pub struct WindowState {
+    // it fills the screen
+    maximized: bool,
+    // something else draws its frame: the system, because you asked for it
+    // or because it insists, or the browser around a web page
+    framed: bool,
+    // whether `WindowRequest.Minimize` and `.Maximize` do anything here
+    can_minimize: bool,
+    can_maximize: bool,
+}
+
+// An edge or a corner of a window.
+#derive(Eq, Hash)
+pub enum WindowEdge { TopLeft, Top, TopRight, Right, BottomRight, Bottom, BottomLeft, Left }
+
+// What a title bar asks of the system, given to `Window.request`.
+#derive(Eq, Hash)
+pub enum WindowRequest {
+    // the pointer, whose left button is down, moves the window until the
+    // button is let go
+    Move
+    // the same, but it drags an edge
+    Resize(WindowEdge)
+    Minimize
+    Maximize
+    // back from maximised to the size before
+    Restore
+    // a `Close` event, as the system's close button gives one
+    Close
+    // the system's menu for the window, at a point of it in pixels
+    Menu(int, int)
+}
+
+// What a part of a window without the system's frame is to the system, for
+// `Window.set_parts`.
+#derive(Eq, Hash)
+pub enum WindowPart {
+    // the program's own: clicks come as events
+    Content
+    // moves the window, a double click maximises it
+    Caption
+    // the button that maximises: Windows 11 offers its layouts over it
+    MaximizeButton
 }
 
 // Modifiers, in their order: shift, control, alt, meta (the logo key).
@@ -311,9 +364,37 @@ impl Format for Event {
             PointerButton(b, pressed, x, y) => f"button {button_name(b)} {down_up(pressed)} {x} {y}"
             Scroll(dx, dy) => f"scroll {dx} {dy}"
             Focus(on) => if on { "focus in" } else { "focus out" }
+            State(st) => state_line(st)
             Wake => "wake"
         }
     }
+}
+
+// A window's state in the text form: `state`, then what is so.
+fun state_line(s: WindowState) -> str {
+    var line = "state"
+    for (on, word) in [(s.maximized, "maximized"), (s.framed, "framed"), (s.can_minimize, "can-minimize"),
+                       (s.can_maximize, "can-maximize")] {
+        if on {
+            line = line + " " + word
+        }
+    }
+    return line
+}
+
+// The state of a text form's words, or the first that is none.
+fun parse_state(words: [str]) -> Result<WindowState, str> {
+    var s = WindowState { maximized: false, framed: false, can_minimize: false, can_maximize: false }
+    for w in words {
+        match w {
+            "maximized" => { s.maximized = true }
+            "framed" => { s.framed = true }
+            "can-minimize" => { s.can_minimize = true }
+            "can-maximize" => { s.can_maximize = true }
+            _ => { return Err(f"unknown state '{w}'") }
+        }
+    }
+    return Ok(s)
 }
 
 // The key and modifiers of a text form's `ctrl+shift+a` (a `+` key is
@@ -373,6 +454,9 @@ fun parse_whole(s: str) -> Option<int> {
 #test("move 1 2 3")["error: 'move' takes 2 values"]
 #test("key hyper+a down")["error: bad key 'hyper+a'"]
 #test("frame x")["error: bad number 'x'"]
+#test("state maximized can-maximize")["state maximized can-maximize"]
+#test("state")["state"]
+#test("state huge")["error: unknown state 'huge'"]
 fun event_round_trip(line: str) -> str {
     return match parse_event(line) {
         Ok(e) => f"{e}"
@@ -392,6 +476,12 @@ pub fun parse_event(line: str) -> Result<Event, str> {
     for a in rest.split(" ") {
         if a.len() > 0 {
             args.push(a)
+        }
+    }
+    if word == "state" {
+        return match parse_state(args) {
+            Ok(s) => Ok(Event.State(s))
+            Err(why) => Err(why)
         }
     }
     let want = match word {
@@ -634,6 +724,44 @@ struct X11Window {
     // (a synthetic ConfigureNotify) or a TranslateCoordinates found;
     // None when a move or a new parent made it unknown (MYLA-1590)
     origin: Option<(int, int)>,
+    // the window's part of the window manager's work, for a window without
+    // a frame (MYLA-1430); None for one with the system's
+    bare: Option<Bare>,
+}
+
+// A window without a frame on X11: what the window manager takes, where
+// the pointer last was on the screen, the move or resize the program does
+// itself where nobody else does (its edge, where the pointer and the window
+// were when it began), and the box to go back to from a size it gave
+// itself.
+struct Bare {
+    wm: Wm,
+    at: (int, int),
+    drag: Option<(int, (int, int), Box)>,
+    before: Option<Box>,
+    // how the window stood when it was last looked at
+    state: WindowState,
+}
+
+// The height from which what a window manager puts above a window is a
+// title bar and not a border, in pixels.
+const TITLE_BAR_MIN: int = 9
+
+// std.window_x11_wm's number of an edge (EWMH's directions).
+#test(WindowEdge.TopLeft)[0]
+#test(WindowEdge.Bottom)[5]
+#test(WindowEdge.Left)[7]
+fun edge_number(e: WindowEdge) -> int {
+    return match e {
+        TopLeft => 0
+        Top => 1
+        TopRight => 2
+        Right => 3
+        BottomRight => 4
+        Bottom => 5
+        BottomLeft => 6
+        Left => 7
+    }
 }
 
 // A window of Windows' own (MYLA-1106): std.platform's window, the
@@ -653,6 +781,8 @@ struct Win32Window {
     high: int,
     // the selection: Windows has none, so it is the window's own (MYLA-1140)
     primary: str,
+    // how it stands, as its last WM_SIZE said
+    state: WindowState,
 }
 
 // A window in a web page (MYLA-1145): the host's canvas, the events decoded
@@ -788,6 +918,16 @@ pub struct Window {
     // the pointer's shape asked for, and the frame's colours
     priv cursor: Cursor,
     priv colors: FrameColors,
+    // how it stands, and for tests what was asked of a headless one and the
+    // parts given last (MYLA-1430)
+    priv state: WindowState,
+    priv asked: [WindowRequest],
+    priv parts: [(WindowPart, Rect)],
+}
+
+// The state of a window as it opens.
+fun first_state(framed: bool) -> WindowState {
+    return WindowState { maximized: false, framed: framed, can_minimize: true, can_maximize: true }
 }
 
 // A picture of `w` by `h` RGBA pixels, white.
@@ -797,7 +937,7 @@ fun blank_picture(w: int, h: int) -> Image8 {
 
 // A window in memory, for tests. Its first event is `Resize`, then come the
 // events you `inject`. It starts white.
-pub fun headless(width: int, height: int, scale: float) -> Window {
+pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> Window {
     if width < 1 || height < 1 {
         panic(f"headless: a window of {width}x{height}")
     }
@@ -805,21 +945,24 @@ pub fun headless(width: int, height: int, scale: float) -> Window {
                        board: Board { clipboard: "", selection: "" }, origin: (0, 0) }
     return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
                     frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None, cursor: Cursor.Arrow,
-                    colors: no_frame_colors() }
+                    colors: no_frame_colors(), state: first_state(framed), asked: [], parts: [] }
 }
 
 // Opens a window, `width` by `height` pixels large. `NoDisplay` without a
 // screen, `Unsupported` where there are no windows. With
 // `MYLA_WINDOW=headless` in the environment, a window in memory.
-pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError> {
+//
+// With `framed: false` the system draws no title bar and no border: the
+// program draws them, and asks for what they do with `request`.
+pub fun open(title: str, width: int, height: int, framed: bool = true) -> Result<Window, WindowError> {
     if width < 1 || height < 1 || width > 32767 || height > 32767 {
         return Err(WindowError.Mismatch(f"a window of {width}x{height}"))
     }
     if env_var("MYLA_WINDOW") == "headless" {
-        return open_headless(title, width, height)
+        return open_headless(title, width, height, framed)
     }
     if TARGET == "x86_64-windows" {
-        return open_win32(title, width, height)
+        return open_win32(title, width, height, framed)
     }
     if TARGET == "wasm32-wasi" {
         return open_page(title, width, height)
@@ -835,7 +978,7 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
         Ok(c) => c
         Err(e) => { return Err(window_error(e)) }
     }
-    match conn.make_window(title, width, height) {
+    match conn.make_window(title, width, height, framed) {
         Ok(()) => {}
         Err(e) => {
             conn.close()
@@ -843,17 +986,32 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
         }
     }
     let scale = conn.scale()
+    var state = first_state(framed)
+    var bare: Option<Bare> = None
+    if !framed {
+        match conn.window_manager() {
+            Ok(wm) => {
+                state.can_minimize = wm.minimizes
+                state.can_maximize = wm.maximizes
+                bare = Some(Bare { wm: wm, at: (0, 0), drag: None, before: None, state: state })
+            }
+            Err(e) => {
+                conn.close()
+                return Err(window_error(e))
+            }
+        }
+    }
     let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
-                         width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None }
+                         width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None, bare: bare }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors() })
+                       colors: no_frame_colors(), state: state, asked: [], parts: [] })
 }
 
 // A window of Windows' own (std.window_windows over std.platform):
 // `Unsupported` where std.platform has none.
-fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowError> {
-    let w = match win32.open(title, width, height) {
+fun open_win32(title: str, width: int, height: int, framed: bool) -> Result<Window, WindowError> {
+    let w = match win32.open(title, width, height, framed) {
         Ok(w) => w
         Err(cause) => {
             let e = win32.cause_error(cause)
@@ -866,10 +1024,10 @@ fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowErro
     let scale = w.scale()
     let ww = Win32Window { win: w, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
                            width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0,
-                           primary: "" }
+                           primary: "", state: first_state(framed) }
     return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors() })
+                       colors: no_frame_colors(), state: first_state(framed), asked: [], parts: [] })
 }
 
 // A window in a web page (std.window_page over std.platform's imports of
@@ -899,7 +1057,7 @@ fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError
     pw.shown = blank_picture(pw.width, pw.height)
     return Ok(Window { backend: Backend.Web(pw), width: pw.width, height: pw.height, scale: pw.scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors() })
+                       colors: no_frame_colors(), state: WindowState { maximized: false, framed: true, can_minimize: false, can_maximize: false }, asked: [], parts: [] })
 }
 
 // std.window_x11's error as a window's.
@@ -923,7 +1081,7 @@ fun env_var(name: str) -> str {
 }
 
 // `open`'s headless window, from the environment.
-fun open_headless(title: str, width: int, height: int) -> Result<Window, WindowError> {
+fun open_headless(title: str, width: int, height: int, framed: bool) -> Result<Window, WindowError> {
     var scale = 1.0
     let s = env_var("MYLA_WINDOW_SCALE")
     if s.len() > 0 {
@@ -932,7 +1090,7 @@ fun open_headless(title: str, width: int, height: int) -> Result<Window, WindowE
             None => { return Err(WindowError.NoDisplay(f"MYLA_WINDOW_SCALE is '{s}'")) }
         }
     }
-    var w = headless(width, height, scale)
+    var w = headless(width, height, scale, framed)
     w.title = title
     let path = env_var("MYLA_WINDOW_EVENTS")
     if path.len() > 0 {
@@ -1425,6 +1583,23 @@ async fun page_ready(p: Page, n: task.Notifier) {
 }
 
 impl Win32Window {
+    // What `Window.request` asks, as the commands of the system's menu.
+    fun ask(var self, r: WindowRequest) {
+        match r {
+            Move => self.win.command(win32.SC_MOVE + win32.HTCAPTION)
+            Resize(edge) => self.win.command(win32.SC_SIZE + win32.size_command(edge_number(edge)))
+            Minimize => self.win.command(win32.SC_MINIMIZE)
+            Maximize => self.win.command(win32.SC_MAXIMIZE)
+            Restore => self.win.command(win32.SC_RESTORE)
+            Close => { self.pending.push(Event.Close) }
+            Menu(x, y) => {
+                if let Some((ox, oy)) = self.win.origin() {
+                    self.win.menu(ox + x, oy + y)
+                }
+            }
+        }
+    }
+
     // The messages recorded since the last take turned into `pending`'s
     // events (a pointer's motion coalesced with the one before it): whether
     // the window is gone.
@@ -1437,6 +1612,12 @@ impl Win32Window {
                         self.width = w
                         self.height = h
                         self.pending.push(Event.Resize(w, h, self.scale))
+                    }
+                }
+                Zoomed(on) => {
+                    if on != self.state.maximized {
+                        self.state.maximized = on
+                        self.pending.push(Event.State(self.state))
                     }
                 }
                 Focus(on) => { self.pending.push(Event.Focus(on)) }
@@ -1481,11 +1662,141 @@ impl Win32Window {
 }
 
 impl X11Window {
+    // Whether the event in the packet `p` is one about a window without a
+    // frame: the pointer while the program moves or resizes the window
+    // itself; the pointer gone, which ends a hover (the title bar is at the
+    // edge; a held button keeps the pointer, a window manager's grab isn't
+    // its leaving); the focus a window manager borrows while it moves the
+    // window; its word on the window.
+    fun bare_event(var self, p: [uint8]) -> bool {
+        let Some(known) = self.bare else {
+            return false
+        }
+        var b = known
+        let kind = (p[0] & 127u8) as int
+        if kind == 28 {
+            if x11.u32_at(p, 4) != self.conn.window || (x11.u32_at(p, 8) != b.wm.state && x11.u32_at(p, 8) != b.wm.extents) {
+                return false
+            }
+            if b.wm.ewmh {
+                let framed = self.conn.frame_height(b.wm) >= TITLE_BAR_MIN
+                self.stands(self.conn.is_maximized(b.wm), framed)
+            }
+            return true
+        }
+        if kind == 21 && !b.wm.ewmh {
+            // ReparentNotify: an old window manager's frame, and how far
+            // below its top the window is
+            self.stands(b.state.maximized, x11.i16_at(p, 18) >= TITLE_BAR_MIN)
+            return false
+        }
+        if kind == 9 || kind == 10 {
+            return p[8] == 1u8 || p[8] == 2u8       // NotifyGrab, NotifyUngrab
+        }
+        if kind != 4 && kind != 5 && kind != 6 && kind != 8 {
+            return false
+        }
+        b.at = (x11.i16_at(p, 20), x11.i16_at(p, 22))
+        if let Some((dir, (x, y), start)) = b.drag {
+            if kind == 6 {
+                self.conn.configure(x11_wm.dragged(start, dir, b.at.0 - x, b.at.1 - y))
+            } else if kind == 5 && p[1] == 1u8 {
+                b.drag = None
+            }
+            self.bare = Some(b)
+            return true
+        }
+        self.bare = Some(b)
+        if kind == 8 && p[30] == 0u8 && (x11.u32_at(p, 28) & 7936) == 0 {
+            self.pending.push(Event.PointerMove(-1.0, -1.0))
+        }
+        return kind == 8
+    }
+
+    // The window's state as it is now: a `State` event if that is news.
+    fun stands(var self, maximized: bool, framed: bool) {
+        let Some(known) = self.bare else {
+            return
+        }
+        var b = known
+        if maximized != b.state.maximized || framed != b.state.framed {
+            b.state.maximized = maximized
+            b.state.framed = framed
+            self.bare = Some(b)
+            self.pending.push(Event.State(b.state))
+        }
+    }
+
+    // What `Window.request` asks, asked of the window manager, or done here
+    // where there is none that does it.
+    fun ask(var self, r: WindowRequest) {
+        if self.bare.is_none() {
+            // a window with the system's frame, at its first request
+            let Ok(wm) = self.conn.window_manager() else {
+                return
+            }
+            var state = first_state(true)
+            state.maximized = self.conn.is_maximized(wm)
+            self.bare = Some(Bare { wm: wm, at: (0, 0), drag: None, before: None, state: state })
+        }
+        let Some(known) = self.bare else {
+            return
+        }
+        var b = known
+        let (x, y) = b.at
+        match r {
+            Move => { self.drag(b, x11_wm.MOVE) }
+            Resize(edge) => { self.drag(b, edge_number(edge)) }
+            Minimize => { self.conn.ask_minimized(b.wm) }
+            Maximize => {
+                if !self.conn.ask_maximized(b.wm, true) && b.before.is_none() {
+                    if let Ok((ox, oy)) = self.conn.origin() {
+                        b.before = Some(Box { x: ox, y: oy, w: self.width, h: self.height })
+                        self.bare = Some(b)
+                        self.conn.configure(self.conn.screen())
+                        self.stands(true, b.state.framed)
+                    }
+                }
+            }
+            Restore => {
+                if let Some(box) = b.before {
+                    b.before = None
+                    self.bare = Some(b)
+                    self.conn.configure(box)
+                    self.stands(false, b.state.framed)
+                } else {
+                    let asked = self.conn.ask_maximized(b.wm, false)
+                }
+            }
+            Close => { self.pending.push(Event.Close) }
+            Menu(mx, my) => {
+                if let Ok((ox, oy)) = self.conn.origin() {
+                    self.conn.ask_menu(b.wm, ox + mx, oy + my)
+                }
+            }
+        }
+    }
+
+    // The pointer drags the window's edge `dir`, or all of it.
+    fun drag(var self, known: Bare, dir: int) {
+        var b = known
+        if self.conn.ask_move(b.wm, b.at.0, b.at.1, dir) || b.before.is_some() {
+            return
+        }
+        if let Ok((ox, oy)) = self.conn.origin() {
+            b.drag = Some((dir, b.at, Box { x: ox, y: oy, w: self.width, h: self.height }))
+            self.bare = Some(b)
+        }
+    }
+
     // The event in the packet `p` taken: its events added to `pending`
     // (a pointer's motion coalesced with the one before it), an Expose
     // answered from the picture shown, a selection's request answered
     // (MYLA-1042).
     fun absorb(var self, p: [uint8]) {
+        if self.bare_event(p) {
+            return
+        }
         let ev = x11.decode_event(p)
         if self.conn.serve(ev) {
             return
@@ -1860,6 +2171,7 @@ impl Window {
                     Web(_) => {}
                 }
             }
+            State(st) => { self.state = st }
             _ => {}
         }
     }
@@ -2208,6 +2520,96 @@ impl Window {
     // What `set_frame_colors` asked for last (`no_frame_colors()` at first).
     fun frame_colors(self) -> FrameColors {
         return self.colors
+    }
+
+    // Asks the system for what a title bar does. It answers in its own time:
+    // a `State` or a `Resize` event says that the window is maximised, a
+    // `Close` event comes from `.Close`. What a system can't do is left
+    // undone (`state()` says so of `.Minimize` and `.Maximize`).
+    //
+    // A headless window keeps what it was asked (`requested`), says that it
+    // is maximised, and keeps its size.
+    fun request(var self, r: WindowRequest) {
+        if self.closed {
+            return
+        }
+        match self.backend {
+            InMemory(h) => {
+                self.asked.push(r)
+                var st = self.state
+                match r {
+                    Maximize => { st.maximized = true }
+                    Restore => { st.maximized = false }
+                    Close => { self.inject(Event.Close) }
+                    _ => {}
+                }
+                if st != self.state {
+                    self.inject(Event.State(st))
+                }
+            }
+            X11(xw) => {
+                if !ON_X11 { unreachable() }
+                var st = xw
+                st.ask(r)
+                self.backend = Backend.X11(st)
+            }
+            Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
+                var st = ww
+                st.ask(r)
+                self.backend = Backend.Win32(st)
+            }
+            Web(pw) => {
+                if r == WindowRequest.Close {
+                    var st = pw
+                    st.pending.push(Event.Close)
+                    self.backend = Backend.Web(st)
+                }
+            }
+        }
+    }
+
+    // How the window stands, as the last `State` event said. A window with
+    // the system's frame isn't watched everywhere: ask this of one without.
+    fun state(self) -> WindowState {
+        return self.state
+    }
+
+    // Says which rectangles of the window, in pixels, are its title bar.
+    // Where they overlap the last one counts, and what is in none is the
+    // program's. Windows needs them to move the window and to show its
+    // layouts over the maximise button; there, clicks on a `.Caption` don't
+    // reach the program. Elsewhere they change nothing. Tell it again when
+    // they move.
+    fun set_parts(var self, parts: [(WindowPart, Rect)]) {
+        if parts == self.parts {
+            return
+        }
+        self.parts = parts
+        if !ON_WINDOWS || self.closed {
+            return
+        }
+        if let Win32(ww) = self.backend {
+            var codes: [(int64, Rect)] = []
+            for (part, r) in parts {
+                codes.push((match part {
+                    Content => win32.HTCLIENT
+                    Caption => win32.HTCAPTION
+                    MaximizeButton => win32.HTMAXBUTTON
+                }, r))
+            }
+            ww.win.set_parts(codes)
+        }
+    }
+
+    // What `set_parts` was given last, for tests.
+    fun parts(self) -> [(WindowPart, Rect)] {
+        return self.parts
+    }
+
+    // What a headless window was asked, in order.
+    fun requested(self) -> [WindowRequest] {
+        return self.asked
     }
 
     // How many errors the display server reported for requests nobody
