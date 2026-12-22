@@ -38,9 +38,8 @@ async fun the_board_and_an_open_task_pass_the_audit() {
     var o = app("tasks/Board/DEMO-2.md")
     let task = found(o)
     assert(task == "", task)
-    // the dark look too, the pointer moved off the button that set it
+    // the dark look too
     await o.press(by.label("Dark"))
-    await o.hover(by.id("task-pane"))
     let dark = found(o)
     assert(dark == "", dark)
     // the new task's dialog

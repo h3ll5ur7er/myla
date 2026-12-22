@@ -1,0 +1,260 @@
+// The contrast of lib/ui's own looks (MYLA-1715, D462): every built-in
+// control style in every state (at rest, focused, hovered, pressed, on and
+// off, selected), on the window and on a surface, in the light and dark
+// themes, held to the audit's `contrast` rule (WCAG AA: 4.5:1). A disabled
+// control's text is exempt, as the rule has it. Numbers and text, on both
+// runners.
+
+import std.test as t
+import std.image as image
+from std.window import Event, Key, Button
+import ui
+from ui.audit import contrast
+from ui import by, Model, Context, Job, View, Theme, TestApp, Finding, AccessAction, AccessState, Semantic, vstack, hstack, text, button, text_field, light, dark
+
+// The pages of looks, one shown at a time: a window with all of them
+// would be slow to walk interpreted.
+#derive(Eq)
+enum Page { Buttons, Toggles, Fields, Values, Panes, Words, Menu, Alert, Palette }
+
+#derive(Eq)
+enum Msg { Go, Flag(bool), Name(str), Level(float), Count(int), Pick(str), Sel(str) }
+
+struct Looks {
+    page: Page,
+    // on a surface (a card, a dialog) rather than on the window
+    card: bool,
+}
+
+const WORDS: str = "Some `code`, a [link](a) and [`code`](b)\n\n> quoted, with a [link](c)\n\n| a | b |\n|---|---|\n| `c` | [d](d) |\n\n- [ ] open\n- [x] done\n\n```\nlet x = 1\n```\n"
+
+fun buttons(cx: Context<Msg, ()>) -> [View] {
+    return [button("Prominent", cx.send(.Go)),
+            button("Bordered", cx.send(.Go)).button_style(ui.bordered),
+            button("Plain", cx.send(.Go)).button_style(ui.plain),
+            ui.link("Link", cx.send(.Go)),
+            button("Off", cx.send(.Go)).disabled(),
+            button("Off, bordered", cx.send(.Go)).button_style(ui.bordered).disabled()]
+}
+
+fun toggles(cx: Context<Msg, ()>) -> [View] {
+    return [ui.toggle("On", cx.bind(true, Msg.Flag)), ui.toggle("Off", cx.bind(false, Msg.Flag)),
+            ui.checkbox("Ticked", cx.bind(true, Msg.Flag)), ui.checkbox("Open", cx.bind(false, Msg.Flag)),
+            ui.checkbox("Disabled", cx.bind(true, Msg.Flag)).disabled()]
+}
+
+fun fields(cx: Context<Msg, ()>) -> [View] {
+    return [text_field("Empty", cx.bind("", Msg.Name)), text_field("Full", cx.bind("Ada", Msg.Name)),
+            ui.secure_field("Secret", cx.bind("abc", Msg.Name)),
+            text_field("Plain, empty", cx.bind("", Msg.Name)).text_field_style(ui.plain_field),
+            ui.text_editor(cx.bind("one\ntwo", Msg.Name)).line_numbers().frame(height: 60),
+            ui.text_editor(cx.bind("", Msg.Name), placeholder: "Notes").text_editor_style(ui.plain_editor).frame(height: 40)]
+}
+
+fun values(cx: Context<Msg, ()>) -> [View] {
+    return [ui.slider(cx.bind(0.5, Msg.Level)),
+            ui.stepper("Copies", cx.bind(2, Msg.Count), min: 0, max: 9),
+            ui.picker("Size", cx.bind("S", Msg.Pick), choices: ["S", "M"]) { (s) => s },
+            ui.picker("Menu", cx.bind("S", Msg.Pick), choices: ["S", "M"]) { (s) => s }.picker_style(ui.menu_picker),
+            ui.progress(0.5, label: "Uploading")]
+}
+
+fun no_kids(s: str) -> [str] {
+    return if s == "root" { ["leaf", "twig"] } else { [] }
+}
+
+fun panes(cx: Context<Msg, ()>) -> [View] {
+    return [ui.tabs(selection: cx.bind("a", Msg.Pick)) {
+                ui.tab("a", "First") { text("one") }
+                ui.tab("b", "Second") { text("two") }
+            }
+            .frame(height: 60),
+            ui.tree(["root"], no_kids, (s) => s, (s) => text(s)).row_height(24).expansion(ui.constant(["root"]))
+                .selection(cx.bind("leaf", Msg.Sel)).frame(height: 80),
+            ui.list(["x", "y"], (s) => s, (s) => text(s)).row_height(24).separators()
+                .selection(cx.bind("x", Msg.Sel)).frame(height: 50)]
+}
+
+fun menu(cx: Context<Msg, ()>) -> [View] {
+    return [ui.menu_button("Open") {
+        ui.item("New", cx.send(.Go)).shortcut("ctrl+n")
+        ui.item("Ticked", cx.send(.Go)).checked()
+        ui.separator()
+        ui.item("Off", cx.send(.Go)).disabled()
+        ui.submenu("More") { ui.item("Deep", cx.send(.Go)) }
+    }.id("menu")]
+}
+
+impl Model<Msg, ()> for Looks {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let views = match self.page {
+            Buttons => buttons(cx)
+            Toggles => toggles(cx)
+            Fields => fields(cx)
+            Values => values(cx)
+            Panes => panes(cx)
+            Words => [ui.markdown(WORDS, on_link: (l) => cx.send(.Go), on_tick: (l) => cx.send(.Go))]
+            Menu => menu(cx)
+            Alert => [text("under").alert("Delete it?", "It can't be undone.", ui.constant(true), [
+                ui.alert_button("Delete", cx.send(.Go), ui.ButtonRole.Destructive),
+                ui.alert_button("Keep", cx.send(.Go), ui.ButtonRole.Cancel),
+                ui.alert_button("Archive", cx.send(.Go), ui.ButtonRole.Default)])]
+            Palette => [text("under").tooltip("A tip").id("tipped")]
+        }
+        let v = vstack(spacing: 10, alignment: .Leading, children: views)
+            .padding(12)
+            .fill(alignment: .TopLeading)
+            .background(if self.card { ui.Color.Surface } else { ui.Color.Clear })
+        return if self.page == Page.Palette {
+            v.command_palette(ui.constant(true), [ui.command("a", "Open file", cx.send(.Go)).shortcut("ctrl+o"), ui.command("b", "Save", cx.send(.Go))])
+        } else {
+            v
+        }
+    }
+}
+
+// The texts found below their contrast, by the state the window was in,
+// each pair of colours of an element once.
+struct Found {
+    lines: [str],
+    seen: [str: bool],
+}
+
+impl Found {
+    fun add(var self, fs: [Finding], state: str) {
+        for f in fs {
+            if f.rule == "contrast" && !self.seen.contains(f.detail) {
+                self.seen[f.detail] = true
+                self.lines.push(f"{state}: {f.query}: {f.detail}")
+            }
+        }
+    }
+}
+
+// The colours the looks draw over one another that the audit can't see (a
+// hovered link's tint is painted over its text) or that no page here
+// shows: `top` at `alpha` of 255 over `under`.
+fun tinted(top: image.Color, alpha: int, under: image.Color) -> image.Color {
+    let mix = (a: uint8, b: uint8) => (((a as int) * alpha + (b as int) * (255 - alpha) + 127) / 255) as uint8
+    return image.rgb(mix(top.r, under.r), mix(top.g, under.g), mix(top.b, under.b))
+}
+
+#test
+fun a_links_tint_and_the_success_colour() {
+    for th in [light(), dark()] {
+        let accent = th.color(ui.Color.Accent)
+        for under in [ui.Color.Window, ui.Color.Surface] {
+            let bg = th.color(under)
+            // ui/richtext.my: a hovered link's tint
+            let link = contrast(accent, tinted(accent, 36, bg))
+            t.expect(link >= 4.5, f"{th.name}: a hovered link {link:.2}:1")
+            // no look of lib/ui's draws text in it, programs do
+            let ok = contrast(th.color(ui.Color.Success), bg)
+            t.expect(ok >= 4.5, f"{th.name}: success {ok:.2}:1")
+        }
+    }
+}
+
+// What the pointer can hover and press.
+fun pointed(s: Semantic) -> bool {
+    return s.can(AccessAction.Press) || s.can(AccessAction.Toggle) || s.can(AccessAction.Select) || s.can(AccessAction.Increment)
+        || s.can(AccessAction.ShowMenu) || s.role == ui.Role.MenuItem || s.role == ui.Role.Link
+}
+
+// The contrast findings of a page at rest, with each element focused in
+// Tab's order, and with the pointer over and pressed on each element that
+// takes it.
+async fun walk(page: Page, card: bool, th: Theme) -> str {
+    var a = ui.test(Looks { page: page, card: card }, ()).size(380, 330).theme(th)
+    var found = Found { lines: [], seen: [:] }
+    let where = f"{th.name}{if card { ", on a surface" } else { "" }}"
+    if page == Page.Menu {
+        await a.press(by.id("menu"))
+        t.expect(a.exists(by.label("Deep")) || a.exists(by.label("More")))
+    }
+    found.add(a.audit(), f"{where}, at rest")
+    var stops = 0
+    for s in a.nodes() {
+        if s.has(AccessState.Focusable) {
+            stops += 1
+        }
+    }
+    for i in 0..stops {
+        await a.key(Key.Tab)
+        found.add(a.audit(), f"{where}, focused")
+    }
+    for s in a.nodes() {
+        if pointed(s) && !s.disabled {
+            let x = s.rect.x + s.rect.width / 2.0
+            let y = s.rect.y + s.rect.height / 2.0
+            await a.send(Event.PointerMove(x, y))
+            found.add(a.audit(), f"{where}, hovered")
+            await a.send(Event.PointerButton(Button.Left, true, x, y))
+            found.add(a.audit(), f"{where}, pressed")
+            await a.send(Event.PointerButton(Button.Left, false, -1.0, -1.0))
+        }
+    }
+    return found.lines.join("\n")
+}
+
+async fun passes(page: Page) {
+    var all: [str] = []
+    for th in [light(), dark()] {
+        for card in [false, true] {
+            let s = await walk(page, card, th)
+            if s.len() > 0 {
+                all.push(s)
+            }
+        }
+    }
+    t.expect_eq(all.join("\n"), "")
+}
+
+#test
+async fun buttons_and_links() {
+    await passes(Page.Buttons)
+}
+
+#test
+async fun toggles_and_checkboxes() {
+    await passes(Page.Toggles)
+}
+
+#test
+async fun fields_and_editors() {
+    await passes(Page.Fields)
+}
+
+#test
+async fun sliders_steppers_pickers_and_progress() {
+    await passes(Page.Values)
+}
+
+#test
+async fun tabs_trees_and_lists() {
+    await passes(Page.Panes)
+}
+
+#test
+async fun markdown_and_its_links() {
+    await passes(Page.Words)
+}
+
+#test
+async fun menus() {
+    await passes(Page.Menu)
+}
+
+#test
+async fun an_alert_and_its_destructive_button() {
+    await passes(Page.Alert)
+}
+
+#test
+async fun the_palette_and_a_tooltip() {
+    await passes(Page.Palette)
+}
