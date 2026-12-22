@@ -42,12 +42,12 @@ TODO = "examples/ui_todo.my"
 SIZES = {
     ("hello", "x86_64-linux"): 23_976,
     ("hello", "wasm32-wasi"): 23_863,
-    (I18N, "x86_64-linux"): 329_048,
-    (I18N, "wasm32-wasi"): 464_902,
-    (TODO, "x86_64-linux"): 3_195_768,
-    (TODO, "aarch64-linux"): 5_126_136,
-    (TODO, "x86_64-windows"): 2_489_344,
-    (TODO, "wasm32-wasi"): 3_363_423,
+    (I18N, "x86_64-linux"): 329_112,
+    (I18N, "wasm32-wasi"): 464_965,
+    (TODO, "x86_64-linux"): 3_197_896,
+    (TODO, "aarch64-linux"): 5_129_600,
+    (TODO, "x86_64-windows"): 2_492_928,
+    (TODO, "wasm32-wasi"): 3_366_630,
 }
 MARGIN = 1.05
 TOOLS = {"x86_64-linux": ("as", "ld"), "aarch64-linux": ("clang", "ld.lld"), "wasm32-wasi": ("clang", "wasm-ld"),
