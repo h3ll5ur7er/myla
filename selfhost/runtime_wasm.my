@@ -130,7 +130,6 @@ impl CodeGen {
         self.raw(format("\t.set __alloc, myla_{}", names.0))
         self.raw(format("\t.set __free, myla_{}", names.1))
         self.emit_compose_runtime()
-        self.emit_derived_eq()
     }
 
     // Whether the program opens a window, so that its module imports
