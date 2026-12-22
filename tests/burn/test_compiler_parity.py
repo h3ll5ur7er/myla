@@ -11512,6 +11512,24 @@ class TestCompilerParity(unittest.TestCase):
                                     capture_output=True, text=True, timeout=600)
             self.assertEqual((tested.stdout, tested.returncode), ("PASS  start #1\n\n1/1 passed.\n", 0), tested.stderr)
 
+    def test_the_entry_module_s_main_called_past_a_local_named_main(self):
+        # MYLA-1554: the entry point too (it kept its name, and the call met
+        # the local: `cannot call a value of type 'int32'`): a `main` the
+        # loader qualifies is marked `#main`. It is still no case of its own
+        # for `myla test`, and still entered once
+        for main_attr in ("", "#main\n"):
+            with self.subTest(main_attr=main_attr), tempfile.TemporaryDirectory() as tmp:
+                write_program(tmp, "import .a as a\n\n"
+                                   "pub fun again(main: int) {\n    print(main)\n"
+                                   "    if main == 0 {\n        a.main()\n    }\n}\n", "b.my")
+                main = write_program(tmp, "import .b as b\n\n#test()[1]\npub fun one() -> int {\n    return 1\n}\n\n"
+                                          "#test()[2]\nfun called() -> int {\n    b.again(0)\n    return 2\n}\n\n"
+                                          + main_attr + "pub fun main() {\n    print(one())\n    b.again(one())\n}\n", "a.my")
+                self.assertEqual(run_file_both_now(main), ("1\n1\n", "", 0))
+                tested = subprocess.run([selfhost_tool("main"), "test", main, "--stdlib", STDLIB_ROOT],
+                                        capture_output=True, text=True, timeout=600)
+                self.assertEqual((tested.stdout, tested.returncode), ("PASS  one #1\nPASS  called #1\n\n2/2 passed.\n", 0), tested.stderr)
+
     def test_an_expression_bodied_async_lambda_without_a_result(self):
         # MYLA-1600, MYLA-1616: `async () => await f(x)` of a unit `f` was the
         # internal error "a function used as a value" where tasks take turns:
