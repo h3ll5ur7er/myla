@@ -1209,22 +1209,30 @@ fun coverage_index(b: [uint8], end: int, cov: int, g: int) -> int {
     return -1
 }
 
-// The glyphs of the coverage table at `cov`.
+// The glyphs of the coverage table at `cov`, ascending as the format asks:
+// one that isn't after those before it is left out, so that a broken
+// table's ranges don't repeat (65,535 of all glyphs took seconds).
 #test([0u8, 1u8, 0u8, 2u8, 0u8, 5u8, 0u8, 9u8], 8, 0)[[5, 9]]
 #test([0u8, 2u8, 0u8, 1u8, 0u8, 10u8, 0u8, 12u8, 0u8, 0u8], 10, 0)[[10, 11, 12]]
+#test([0u8, 2u8, 0u8, 2u8, 0u8, 10u8, 0u8, 12u8, 0u8, 0u8, 0u8, 10u8, 0u8, 12u8, 0u8, 0u8], 16, 0)[[10, 11, 12]] // ranges that overlap
+#test([0u8, 2u8, 255u8, 255u8, 0u8, 10u8, 0u8, 12u8, 0u8, 0u8], 10, 0)[[10, 11, 12]] // more ranges than the table has
 fun covered(b: [uint8], end: int, cov: int) -> [int] {
     let format = rd16(b, cov, end)
     let n = rd16(b, cov + 2, end)
+    let size = if format == 1 { 2 } else { 6 }
     var out: [int] = []
+    var next = 0
     for k in 0..n {
-        if format == 1 {
-            out.push(rd16(b, cov + 4 + 2 * k, end))
-        } else if format == 2 {
-            let r = cov + 4 + 6 * k
-            for g in rd16(b, r, end)..rd16(b, r + 2, end) + 1 {
-                out.push(g)
-            }
+        let r = cov + 4 + size * k
+        if r + size > end || format < 1 || format > 2 {
+            break
         }
+        let first = at_least(rd16(b, r, end), next)
+        let last = if format == 1 { rd16(b, r, end) } else { rd16(b, r + 2, end) }
+        for g in first..last + 1 {
+            out.push(g)
+        }
+        next = at_least(last + 1, next)
     }
     return out
 }
