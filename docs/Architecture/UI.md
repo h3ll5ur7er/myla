@@ -1193,7 +1193,7 @@ The protocol is the core of the automation server ([[#the-automation-server]]): 
 
 ## The automation server
 
-Any program's run can be driven from another process ([[MYLA-1282]], [[MYLA-1550]] to [[MYLA-1552]]; [[Project/GUI-plan/Testing-and-automation#5-end-to-end]]): `MYLA_UI_AUTOMATION=127.0.0.1:0` (a loopback address and a port, 0 for one the system picks) or `unix:PATH` turns on a server in the loop of `run_on` and `run_titled` (so of `run` and `run_with` too) that speaks protocol 2, JSON lines over the socket: [[Architecture/UI/Automation-protocol]] is its reference. `ui.launch(program, args)` is the client ([[Language/UI-library#end-to-end-uilaunch-and-the-automation-server]]).
+Any program's run can be driven from another process ([[MYLA-1282]], [[MYLA-1550]] to [[MYLA-1552]]; [[Project/GUI-plan/Testing-and-automation#5-end-to-end]]): `MYLA_UI_AUTOMATION=127.0.0.1:0` (a loopback address and a port, 0 for one the system picks) or `unix:PATH` turns on a server in the loop of `run_on` and `run_titled` (so of `run` and `run_with` too) that speaks protocol 2, JSON lines over the socket: [[Architecture/UI/Automation-protocol]] is its reference. `ui.launch(program, args)` is the client ([[Language/UI-library#the-built-program]]).
 
 ```mermaid
 sequenceDiagram

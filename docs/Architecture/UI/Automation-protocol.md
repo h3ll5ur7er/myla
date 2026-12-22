@@ -1,6 +1,6 @@
 # Automation protocol
 
-The protocol of lib/ui's automation server, version 2 ([[MYLA-1282]], [[MYLA-1550]]; how it is built: [[Architecture/UI#the-automation-server]]). Version 1 is `myla preview`'s ([[Project/Editor-plan#myla-preview]], `lib/ui/host.my`); version 2 takes its lines as they are and keeps its answers' shapes, and adds requests on elements, waits, the clock and a screenshot. The client in Myla is `ui.launch` ([[Language/UI-library#end-to-end-uilaunch-and-the-automation-server]]); `tests/burn/test_ui_automation.py` speaks it from Python.
+The protocol of lib/ui's automation server, version 2 ([[MYLA-1282]], [[MYLA-1550]]; how it is built: [[Architecture/UI#the-automation-server]]). Version 1 is `myla preview`'s ([[Project/Editor-plan#myla-preview]], `lib/ui/host.my`); version 2 takes its lines as they are and keeps its answers' shapes, and adds requests on elements, waits, the clock and a screenshot. The client in Myla is `ui.launch` ([[Language/UI-library#the-built-program]]); `tests/burn/test_ui_automation.py` speaks it from Python.
 
 [TOC]
 
