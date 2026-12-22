@@ -32,6 +32,7 @@ from .access import AccessHub, AccessPort, no_hub, bridges_off
 from .mirror import with_mirror
 import .atspi as atspi
 import .uia as uia
+import .ibus as ibus
 from .lang import Lang, Label, Labelled, lang_of
 from .view import env_inside
 import std.i18n as i18n
@@ -1007,6 +1008,14 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             let started = await g.spawn(bridge_task(uia.uia_bridge(w.id()), port))
         }
     }
+    if ibus.ON_LINUX && ibus.ibus_wanted(w.is_headless()) {
+        // Linux's input methods (MYLA-1873)
+        let (method, client) = ibus.ibus_method(w.waker())
+        w.set_input_method(method)
+        let started = await g.spawn(client)
+    }
+    // the rebuild the window's input method was last told of
+    var input_at = -1
     // whether the window has the keyboard's focus, for the bridges
     var active = true
     await rt.start_jobs(g)
@@ -1058,7 +1067,6 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                             if rs.len() > 0 {
                                 let shown = w.present(img, rs)
                             }
-                            w = await rt.tell_input(w)
                         }
                         if rt.hub_on() {
                             // the tree after the frame, to the bridges
@@ -1131,6 +1139,11 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             if t != w.title() {
                 w.set_title(t)
             }
+        }
+        if rt.rebuilds != input_at && !rt.stale() {
+            // a tree laid out anew (by a frame or a client's request)
+            input_at = rt.rebuilds
+            w = await rt.tell_input(w)
         }
         if rt.dirty() {
             w.request_frame()

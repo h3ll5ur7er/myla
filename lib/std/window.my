@@ -749,6 +749,9 @@ struct X11Window {
     origin: Option<(int, int)>,
     // the dead key's or compose key's sequence under way (MYLA-1872)
     keys: Composer,
+    // a key press kept until the events before it are given: what they do
+    // may move the text it is for
+    late: Option<[uint8]>,
 }
 
 // A window of Windows' own (MYLA-1106): std.platform's window, the
@@ -917,11 +920,13 @@ struct Typing {
     composing: bool,
     method: Option<InputMethod>,
     told: Option<TextInput>,
+    focused: bool,
+    told_focus: bool,
     reset: bool,
 }
 
 fun no_typing() -> Typing {
-    return Typing { input: None, said: false, composing: false, method: None, told: None, reset: false }
+    return Typing { input: None, said: false, composing: false, method: None, told: None, focused: false, told_focus: false, reset: false }
 }
 
 // A picture of `w` by `h` RGBA pixels, white.
@@ -978,7 +983,7 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
     }
     let scale = conn.scale()
     let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
-                         width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None, keys: composer() }
+                         width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None, keys: composer(), late: None }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
                        colors: no_frame_colors(), typing: no_typing() })
@@ -1913,14 +1918,55 @@ impl Window {
         unreachable()
     }
 
+    // The packets that came for the X11 window `st` taken, its keys asked of
+    // the input method `m` first, and what `m` composed and typed given: the
+    // window again.
+    priv async fun through_method(var self, m: InputMethod, xw: X11Window) -> X11Window {
+        var st = xw
+        while true {
+            while let Ok(e) = await m.events.try_recv() {
+                st.pending.push(e)
+            }
+            let next = if st.late.is_some() { st.late } else { st.conn.next_packet() }
+            st.late = None
+            let Some(p) = next else {
+                return st
+            }
+            let e = x11.decode_event(p)
+            if let Key(_, _, _) = e {
+                if st.pending.len() > 0 {
+                    st.late = Some(p)
+                    return st
+                }
+                if await self.method_takes(m, st.conn, p) {
+                    continue
+                }
+                // (typed before the key the input method leaves)
+                while let Ok(e) = await m.events.try_recv() {
+                    st.pending.push(e)
+                }
+            }
+            if let Focus(on) = e {
+                self.typing.focused = on
+            }
+            st.absorb(p)
+        }
+        unreachable()
+    }
+
     // `next_event` of the X11 window `xw`, the window's backend again when
     // it returns.
     priv async fun next_x11(var self, xw: X11Window) -> Option<Event> {
         var st = xw
         while true {
             let bell = self.bell()
-            while let Some(p) = st.conn.next_packet() {
-                st.absorb(p)
+            if let Some(m) = self.typing.method {
+                st = await self.tell_method(m, st)
+                st = await self.through_method(m, st)
+            } else {
+                while let Some(p) = st.conn.next_packet() {
+                    st.absorb(p)
+                }
             }
             if st.pending.len() > 0 {
                 let e = st.pending[0]
@@ -2364,9 +2410,63 @@ impl Window {
                 if !ON_X11 { unreachable() }
                 var st = xw
                 st.keys.reset()
+                self.typing.reset = self.typing.method.is_some()
                 self.backend = Backend.X11(st)
             }
             _ => {}
+        }
+    }
+
+    // Puts an input method's client between the keyboard and an X11 window's
+    // events (lib/ui does, for its windows). Elsewhere the system's own is
+    // there already, and this does nothing.
+    fun set_input_method(var self, m: InputMethod) {
+        self.typing.method = Some(m)
+        self.typing.told = None
+        self.typing.told_focus = false
+    }
+
+    // The input method of the X11 window `xw` told what changed since it
+    // last heard; the window again.
+    priv async fun tell_method(var self, m: InputMethod, xw: X11Window) -> X11Window {
+        var st = xw
+        if self.typing.reset {
+            self.typing.reset = false
+            await m.tell(InputNotice.Reset)
+        }
+        // where text is typed, on the screen
+        var place = self.typing.input
+        if let Some(i) = place {
+            if st.origin.is_none() {
+                st.origin = st.conn.origin().ok()
+            }
+            let (x, y) = st.origin.unwrap_or((0, 0))
+            place = Some(TextInput { x: i.x + x, y: i.y + y, width: i.width, height: i.height, secure: i.secure, multiline: i.multiline })
+        }
+        if place != self.typing.told {
+            self.typing.told = place
+            await m.tell(InputNotice.Input(place))
+        }
+        if self.typing.focused != self.typing.told_focus {
+            self.typing.told_focus = self.typing.focused
+            await m.tell(InputNotice.Focused(self.typing.focused))
+        }
+        return st
+    }
+
+    // Whether the input method of the X11 window `xw` takes the packet `p`,
+    // a key pressed or released while text is typed that isn't secret; what
+    // it composed and typed meanwhile is put before the events to come.
+    priv async fun method_takes(self, m: InputMethod, conn: Conn, p: [uint8]) -> bool {
+        let Some(i) = self.typing.input else {
+            return false
+        }
+        if i.secure {
+            return false
+        }
+        return match x11.decode_event(p) {
+            Key(code, state, pressed) => await m.key(RawKey { symbol: conn.symbol(code, state), code: code, state: state, pressed: pressed })
+            _ => false
         }
     }
 

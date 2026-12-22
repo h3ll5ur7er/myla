@@ -1,0 +1,439 @@
+"""Burn test: input methods on Linux end to end (MYLA-1873): a lib/ui
+program with a window on Xvfb, its keys sent by a client of the test's
+own (`test_window._X`), its fields read through the automation server.
+
+- `FakeIbus`: an IBus of the test's own in Myla (`FAKE`), on a private
+  `dbus-daemon`: letters are composed until a space types them. What the
+  program tells it (focus, the caret's place, resets) is its output. Among
+  the cases one that stops answering, one that goes away and one that comes
+  after the program.
+- `RealIbus`: `ibus-daemon` with a real engine, where it is installed: Telex
+  typed with ibus-unikey (else ibus-m17n's `vi:telex`) is Vietnamese in the
+  field. CI doesn't install them: a skip with its reason.
+
+What needs no input method (dead keys, the compose key) is in
+test_window.py; the composition itself in tests/ui/compose_test.my."""
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+from ._native import BUILD_TARGET, CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, native_build, run_argv, write_program
+from .test_atspi import DAEMON, NO_DAEMON
+from .test_ui_automation import Session
+from .test_window import _X, xvfb_display
+
+LINUX = not ON_WINDOWS and BUILD_TARGET not in ("wasm32-wasi", "x86_64-windows")
+
+FORM = """import ui
+from ui import Model, Context, Job, View, vstack, text_field, secure_field, text_editor
+
+enum Msg { Name(str), Code(str), Notes(str) }
+
+struct Form { name: str, code: str, notes: str }
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Code(s) => { self.code = s }
+            Notes(s) => { self.notes = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 10) {
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            secure_field("Code", cx.bind(self.code, Msg.Code)).id("code")
+            text_editor(cx.bind(self.notes, Msg.Notes)).id("notes").frame(height: 80)
+        }.padding(10)
+    }
+}
+
+#main
+async fun main() {
+    match await ui.run_with(Form { name: "", code: "", notes: "" }, (), ui.options().size(300, 200), []) {
+        Ok(_) => {}
+        Err(e) => print(f"{e}")
+    }
+}
+"""
+
+FAKE = """import std.dbus as dbus
+import std.task as task
+import std.process as process
+import std.io as io
+from std.dbus import Value, Request, Reply, Bus, Message
+
+const PATH: str = "/org/freedesktop/IBus/InputContext_7"
+const CONTEXT: str = "org.freedesktop.IBus.InputContext"
+
+fun ibus_text(s: str) -> Value {
+    var n = 0u32
+    for c in s {
+        n += 1u32
+    }
+    let none = Value.Dict("s", "v", [])
+    let line = Value.Struct([Value.Str("IBusAttribute"), none, Value.Uint32(1u32), Value.Uint32(1u32), Value.Uint32(0u32), Value.Uint32(n)])
+    let attrs = Value.Struct([Value.Str("IBusAttrList"), none, Value.Array("v", [Value.Variant(line)])])
+    return Value.Variant(Value.Struct([Value.Str("IBusText"), none, Value.Str(s), Value.Variant(attrs)]))
+}
+
+actor Engine {
+    word: str,
+    clears: bool,
+    hangs: bool,
+}
+
+impl Engine {
+    // The signals a key gives, and whether it is taken; None: no answer.
+    fun key(var self, sym: int64, state: int64) -> Option<([(str, [Value])], bool)> {
+        if self.hangs || sym == 113 {       // q: this and every later key is never answered
+            self.hangs = true
+            return None
+        }
+        if (state & 1073741824) != 0 || (state & 4) != 0 {
+            return Some(([], false))
+        }
+        if sym == 120 {                     // x: from now on a click drops what is composed
+            self.clears = true
+            return Some(([], true))
+        }
+        if sym >= 97 && sym <= 122 {
+            self.word = self.word + f"{((sym as int32) as char)}"
+            return Some(([self.shown()], true))
+        }
+        if sym == 32 && self.word.len() > 0 {
+            let said = "<" + self.word + ">"
+            self.word = ""
+            return Some(([("CommitText", [ibus_text(said)]), ("HidePreeditText", [])], true))
+        }
+        return Some(([], false))
+    }
+
+    fun reset(var self) {
+        self.word = ""
+    }
+
+    priv fun shown(self) -> (str, [Value]) {
+        var n = 0u32
+        for c in self.word {
+            n += 1u32
+        }
+        return ("UpdatePreeditTextWithMode", [ibus_text(self.word), Value.Uint32(n), Value.Bool(true), Value.Uint32(if self.clears { 0u32 } else { 1u32 })])
+    }
+}
+
+async fun answer(bus: Bus, e: Engine, m: Message) -> Reply {
+    if m.member == "ProcessKeyEvent" {
+        match await e.key(m.body[0].as_int().unwrap_or(0i64), m.body[2].as_int().unwrap_or(0i64)) {
+            Some((signals, taken)) => {
+                for (name, args) in signals {
+                    let sent = await bus.emit(PATH, CONTEXT, name, args)
+                }
+                return Reply.Return([Value.Bool(taken)])
+            }
+            None => { await task.sleep(600000) }
+        }
+    }
+    let nums = m.body.map((v) => f"{v.as_int().unwrap_or(-1i64)}").join(" ")
+    io.println(f"{m.member} {nums}".trim())
+    if m.member == "Reset" {
+        await e.reset()
+    }
+    return Reply.Return([])
+}
+
+#main
+async fun main() {
+    let bus = (await dbus.connect(process.env("IBUS_ADDRESS").unwrap_or(""))).expect("the bus")
+    async let conn = bus.run()
+    let e = Engine { word: "", clears: false, hangs: false }
+    let ibus = dbus.interface("org.freedesktop.IBus").method("CreateInputContext", "s", "o")
+    let a = await bus.export("/org/freedesktop/IBus", [ibus], async (req: Request) => {
+        return Reply.Return([Value.Path(PATH)])
+    })
+    let ctx = dbus.interface(CONTEXT).method("ProcessKeyEvent", "uuu", "b").method("SetCapabilities", "u", "")
+        .method("FocusIn", "", "").method("FocusOut", "", "").method("Reset", "", "").method("SetCursorLocation", "iiii", "")
+        .writable_property("ClientCommitPreedit", "(b)")
+    let b = await bus.export(PATH, [ctx], async (req: Request) => {
+        return match req {
+            Call(m) => await answer(bus, e, m)
+            _ => Reply.Return([])
+        }
+    })
+    let named = await bus.request_name("org.freedesktop.IBus")
+    io.println("ready")
+    await task.sleep(600000)
+}
+"""
+
+_BUILT: dict[str, str] = {}
+_TMP = tempfile.mkdtemp(prefix="input-method-")
+
+
+def built(name: str, source: str) -> str:
+    if name not in _BUILT:
+        out = os.path.join(_TMP, name)
+        native_build(Program(write_program(_TMP, source, name + ".my")), out)
+        _BUILT[name] = out
+    return _BUILT[name]
+
+
+@contextlib.contextmanager
+def bus():
+    """A private bus: its address."""
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="myla-ibus-") as d:
+        address = f"unix:path={d}/bus"
+        daemon = subprocess.Popen([DAEMON, "--session", "--nofork", f"--address={address}", "--print-address=1"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        try:
+            assert daemon.stdout.readline().startswith("unix:")
+            yield address
+        finally:
+            daemon.terminate()
+            daemon.communicate(timeout=10)
+
+
+class Fake:
+    """The fake IBus on the bus at `address`."""
+
+    def __init__(self, address: str) -> None:
+        argv, exe = run_argv(built("fake_ibus", FAKE), "fake_ibus", [])
+        self.proc = subprocess.Popen(argv, executable=exe, env=dict(os.environ, IBUS_ADDRESS=address),
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        assert self.proc.stdout.readline() == "ready\n"
+
+    def end(self) -> list[str]:
+        """Stopped: what it was told, in order."""
+        self.proc.terminate()
+        out, _ = self.proc.communicate(timeout=30)
+        return out.splitlines()
+
+
+def begin(env: dict[str, str]) -> subprocess.Popen:
+    argv, exe = run_argv(built("form", FORM), "form", [])
+    full = dict(os.environ, XAUTHORITY="/nonexistent", MYLA_UI_ACCESSIBILITY="off", **env)
+    full.pop("MYLA_WINDOW", None)
+    return subprocess.Popen(argv, executable=exe, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, env=full)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(LINUX, "IBus is Linux's")
+@unittest.skipUnless(shutil.which("Xvfb"), "Xvfb isn't installed: the window needs it")
+@unittest.skipUnless(DAEMON, NO_DAEMON)
+class _OnXvfb(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.display = xvfb_display()
+        cls.xvfb = subprocess.Popen(["Xvfb", f":{cls.display}", "-screen", "0", "400x300x24", "-nolisten", "tcp", "-noreset"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(200):
+            if os.path.exists(f"/tmp/.X11-unix/X{cls.display}"):
+                break
+            time.sleep(0.05)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.xvfb.terminate()
+        cls.xvfb.wait(10)
+
+    @contextlib.contextmanager
+    def form(self, env: dict[str, str]):
+        """The form on the display, focused, its first field pressed."""
+        s = Session(dict(env, DISPLAY=f":{self.display}"), begin=begin)
+        self.session = s
+        self.x = _X(self.display)
+        try:
+            s.hello()
+            # the program's window: the root's newest child
+            self.x.request(self.x.struct.pack("<BxHI", 15, 0, self.x.root))
+            r = self.x.reply()
+            n, = self.x.struct.unpack_from("<H", r, 16)
+            self.win = self.x.struct.unpack_from(f"<{n}I", r, 32)[-1]
+            self.focus(True)
+            s.ask({"press": {"by": "id", "text": "name"}})
+            yield s
+        finally:
+            self.x.s.close()
+            for c in (s.file, s.sock):
+                c.close()
+            s.proc.kill()
+            self.err = s.proc.communicate()[1]
+
+    def focus(self, on: bool) -> None:
+        self.x.send(self.win, 2097152, self.x.struct.pack("<BBHIB23x", 9 if on else 10, 0, 0, self.win, 0))
+        self.x.sync()
+
+    def keys(self, text: str, state: int = 0) -> None:
+        for ch in text:
+            code = self.x.keycode({"\n": 0xFF0D, "\b": 0xFF08}.get(ch, ord(ch)))
+            shift = 1 if ch.isupper() else 0
+            self.x.send(self.win, 1, self.x.input_event(2, code, self.win, 1, 1, state | shift))
+            self.x.send(self.win, 2, self.x.input_event(3, code, self.win, 1, 1, state | shift))
+        self.x.sync()
+
+    def field(self, name: str) -> tuple[str, str]:
+        """A field's text and what is composed in it."""
+        n = self.session.ask({"find": {"by": "id", "text": name}})["found"]["nodes"][0]
+        return n["value"], n.get("composing", "")
+
+    def expect(self, name: str, want: tuple[str, str], seconds: float = 10) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            got = self.field(name)
+            if got == want:
+                return
+            time.sleep(0.02)
+        self.assertEqual(self.field(name), want)
+
+    def press(self, name: str) -> None:
+        self.session.ask({"press": {"by": "id", "text": name}})
+
+
+class FakeIbus(_OnXvfb):
+    def test_keys_compose_and_type(self) -> None:
+        with bus() as address:
+            fake = Fake(address)
+            with self.form({"IBUS_ADDRESS": address}) as s:
+                # (the client connects beside the first frames)
+                time.sleep(0.5)
+                self.keys("ab")
+                self.expect("name", ("", "ab"))
+                self.keys(" ")
+                self.expect("name", ("<ab>", ""))
+                # a key it leaves types what it composed, then does its own
+                self.keys("c\b")
+                self.expect("name", ("<ab>", ""))
+                self.keys("d")
+                self.expect("name", ("<ab>", "d"))
+                # a click elsewhere types it where it was
+                self.press("notes")
+                self.expect("name", ("<ab>d", ""))
+                self.keys("e ")
+                self.expect("notes", ("<e>", ""))
+                # the window's focus lost
+                self.keys("f")
+                self.expect("notes", ("<e>", "f"))
+                self.focus(False)
+                self.expect("notes", ("<e>f", ""))
+                self.focus(True)
+                # an engine that says so: dropped
+                self.keys("xg")
+                self.expect("notes", ("<e>f", "g"))
+                self.press("name")
+                self.expect("notes", ("<e>f", ""))
+                # the password's keys are nobody else's
+                self.press("code")
+                self.keys("hi ")
+                self.expect("code", ("•••", ""))
+                self.assertTrue(s.ask({"settle": True})["settled"])
+            told = fake.end()
+        self.assertEqual(told[0], "SetCapabilities 9")
+        # (the fake answers each call in a task of its own: any order)
+        first = sorted(told[1:3])
+        self.assertEqual(first[0], "FocusIn")
+        self.assertRegex(first[1], r"^SetCursorLocation \d+ \d+ 1 \d+$")
+        # the caret's places are the screen's: down the form as the fields go
+        places = [tuple(map(int, t.split()[1:3])) for t in told if t.startswith("SetCursorLocation")]
+        self.assertLess(places[0][1], max(y for _, y in places))
+        self.assertIn("Reset", told)
+        self.assertEqual([t for t in told if t.startswith("Focus")], ["FocusIn", "FocusOut", "FocusIn", "FocusOut"])
+
+    def test_one_that_stops_answering_is_given_up(self) -> None:
+        with bus() as address:
+            fake = Fake(address)
+            with self.form({"IBUS_ADDRESS": address}):
+                time.sleep(0.5)
+                self.keys("a")
+                self.expect("name", ("", "a"))
+                self.keys("qq")
+                self.expect("name", ("aqq", ""))
+                t = time.monotonic()
+                self.keys("rs")
+                self.expect("name", ("aqqrs", ""))
+                self.assertLess(time.monotonic() - t, 0.4)
+            fake.end()
+        self.assertIn("myla-ui-ibus: the input method doesn't answer", self.err)
+
+    def test_one_that_goes_away_and_one_that_comes_later(self) -> None:
+        with bus() as address:
+            with self.form({"IBUS_ADDRESS": address}):
+                self.keys("a")
+                self.expect("name", ("a", ""))
+                fake = Fake(address)
+                self.focus(False)
+                time.sleep(0.2)
+                self.focus(True)
+                time.sleep(0.5)
+                self.keys("b")
+                self.expect("name", ("a", "b"))
+                fake.end()
+                self.keys("c")
+                self.expect("name", ("abc", ""))
+
+    def test_turned_off(self) -> None:
+        with bus() as address:
+            fake = Fake(address)
+            with self.form({"IBUS_ADDRESS": address, "MYLA_UI_INPUT_METHOD": "off"}):
+                time.sleep(0.3)
+                self.keys("ab ")
+                self.expect("name", ("ab ", ""))
+            self.assertEqual(fake.end(), [])
+
+
+def telex_engine() -> str:
+    """The engine that types Telex, by what is installed: "" for none."""
+    if not shutil.which("ibus-daemon"):
+        return ""
+    if os.path.exists("/usr/share/ibus/component/unikey.xml"):
+        return "Unikey"
+    return "m17n:vi:telex" if os.path.exists("/usr/share/m17n/vi-telex.mim") else ""
+
+
+@unittest.skipUnless(LINUX and telex_engine(), "no IBus with a Telex engine is installed (Debian and Ubuntu: ibus, ibus-unikey)")
+class RealIbus(_OnXvfb):
+    def test_telex_types_vietnamese(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="myla-ibus-home-") as home, bus() as address:
+            env = {"HOME": home, "XDG_CONFIG_HOME": home + "/.config", "XDG_CACHE_HOME": home + "/.cache",
+                   "XDG_RUNTIME_DIR": home, "DBUS_SESSION_BUS_ADDRESS": address, "DISPLAY": f":{self.display}"}
+            full = {k: v for k, v in dict(os.environ, **env).items() if k not in ("WAYLAND_DISPLAY", "IBUS_ADDRESS")}
+            daemon = subprocess.Popen(["ibus-daemon", "--panel", "disable", "--emoji-extension", "disable", "--config",
+                                       "default", "--cache", "none"], env=full, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(100):
+                    subprocess.run(["ibus", "engine", telex_engine()], env=full, capture_output=True, timeout=30)
+                    now = subprocess.run(["ibus", "engine"], env=full, capture_output=True, text=True, timeout=30)
+                    if now.stdout.strip() == telex_engine():
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(now.stdout.strip(), telex_engine())
+                env.pop("DISPLAY")
+                with self.form(env):
+                    time.sleep(0.5)
+                    self.keys("tiees")
+                    self.expect("name", ("", "tiế"))
+                    self.keys("ng ")
+                    self.expect("name", ("tiếng ", ""))
+                    self.keys("Vieejt")
+                    self.expect("name", ("tiếng ", "Việt"))
+                    self.press("notes")
+                    self.expect("name", ("tiếng Việt", ""))
+                    self.keys("chaof")
+                    self.expect("notes", ("", "chào"))
+            finally:
+                daemon.terminate()
+                daemon.wait(10)
+
+
+del _OnXvfb
+
+if __name__ == "__main__":
+    unittest.main()
