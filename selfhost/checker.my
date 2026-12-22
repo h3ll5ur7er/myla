@@ -2939,6 +2939,8 @@ pub struct Checker {
     call_async: bool,
     suspended: int32,
     task_init: bool,                // checking an `async let`'s initializer, outside its lambdas
+    task_base: int32,               // and the frames around it, whose variables its child task holds copies of
+    task_own: int32,                // and the variable whose method the child task is (`async let r = p.bump()`), by its node, -1 for none: the child may change its copy
     in_guard: bool,                 // checking a match guard, outside its lambdas
     neg_lit: int32,                 // the integer literal under a unary minus, or -1 (MYLA-175)
     // the first `async let`, which the compiler doesn't build yet (D91,
@@ -2970,7 +2972,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
-        lams: [], awaited: [:], call_key: "", call_async: false, suspended: -1, task_init: false, in_guard: false, neg_lit: -1,
+        lams: [], awaited: [:], call_key: "", call_async: false, suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
         task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
     }
 }
@@ -9027,6 +9029,8 @@ impl Checker {
         if !opt_has_error(declared) {
             match init.kind { ExprKind.Call(c, a, _) => { self.awaited[init.id] = true }, _ => {} }
             self.task_init = true
+            self.task_base = self.frames.len()
+            self.task_own = receiver_root(init)
             let it = self.infer(init, declared)
             self.task_init = false
             t = it?
@@ -9099,6 +9103,10 @@ impl Checker {
                     if self.is_state_let(n) { return Err(state_assign_err(e, n)) }
                     if self.lams[self.lams.len() - 1].action { return Err(self.action_assign_err(e, n)) }
                     return Err(with_notes(terr_at(e.line, e.col, e.sp, format("a lambda can't change '{}', a variable it captures: it holds a copy of its own", n)), [Note { label: "help", msg: "return the new value, or keep shared state in an actor", line: 0, col: 0, sp: no_span() }]))
+                }
+                // so does an `async let`'s child task (MYLA-1845)
+                if self.task_init && e.id != self.task_own && self.frame_of(n) >= 0 && self.frame_of(n) < self.task_base {
+                    return Err(with_notes(terr_at(e.line, e.col, e.sp, format("an 'async let' can't change '{}': its child task works on a copy, so '{}' would stay as it is", n, n)), [Note { label: "help", msg: "make the call in a 'let' on a line before, and use its value here", line: 0, col: 0, sp: no_span() }]))
                 }
                 match self.lookup(n) { Some(b) => Ok(LValue { ty: b.ty, mutable: b.mutable }), None => Err(with_notes(terr_at(e.line, e.col, e.sp, format("unknown name '{}'", n)), did_you_mean(n, self.scope_names()))) }
             },
@@ -15936,6 +15944,29 @@ fun is_block_arg(e: Expr) -> bool {
         ExprKind.Binary(op, l, r) => op == BLOCK_ARG,
         _ => false,
     }
+}
+
+// The node of the variable a method call's receiver is (a part of), -1 for
+// another call or a receiver that is no variable's: `p` of `p.a[0].bump()`.
+#test(expr_of("p.bump()"))[0]
+#test(expr_of("p.a[i].bump()"))[0]
+#test(expr_of("f(p)"))[-1]
+fun receiver_root(call: Expr) -> int32 {
+    var at = match call.kind {
+        ExprKind.Call(c, args, targs) => c,
+        _ => { return -1 },
+    }
+    var inside = false
+    while true {
+        match at.kind {
+            ExprKind.GetField(t, f) => { at = t },
+            ExprKind.Index(t, i) => { at = t },
+            ExprKind.Name(n) => { return if inside { at.id } else { -1 } },
+            _ => { return -1 },
+        }
+        inside = true
+    }
+    unreachable()
 }
 
 // The arguments of the call `e` (none for any other node).
