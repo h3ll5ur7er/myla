@@ -1,7 +1,7 @@
 // The smallest network worth having: "one or the other, but not both". No
 // line separates the two answers, so a layer in between is needed.
 //
-//     myla run examples/nn_xor.my --package nn=lib/nn
+//     myla run examples/nn_xor.my
 //
 // Larger ones are in neural_networks/. (MYLA-1915)
 

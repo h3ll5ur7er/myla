@@ -203,23 +203,18 @@ class Documented(unittest.TestCase):
         self.assertEqual(missing, [])
 
 
-class NotCarried(unittest.TestCase):
-    """The tools don't carry lib/nn: a program names it (MYLA-1910)."""
+class Carried(unittest.TestCase):
+    """The tools carry lib/nn, as they carry lib/ui (MYLA-1910, D591)."""
 
-    def test_the_tools_do_not_have_it(self) -> None:
+    def test_the_tools_have_it(self) -> None:
         env = {k: v for k, v in os.environ.items() if k != "MYLA_STDLIB"}
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "prog.my")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("import nn as nn\nfun main() {\n    print(nn.shape_text([1, 2]))\n}\n")
-            def interp(*flags: str) -> tuple[str, str, int]:
+            for flags in ([], ["--package", f"nn={_NN}"], ["--stdlib", STDLIB_ROOT]):
                 proc = subprocess.run([selfhost_tool("main"), "interp", path, *flags], capture_output=True, text=True, cwd=tmp, env=env)
-                return proc.stdout, proc.stderr, proc.returncode
-            out, err, code = interp()
-            self.assertEqual((out, code), ("", 1))
-            self.assertIn("cannot resolve import 'nn'", err)
-            for flags in (["--package", f"nn={_NN}"], ["--stdlib", STDLIB_ROOT]):
-                self.assertEqual(interp(*flags), ("[1, 2]\n", "", 0))
+                self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("[1, 2]\n", "", 0), flags)
 
 
 if __name__ == "__main__":

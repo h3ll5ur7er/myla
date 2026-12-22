@@ -2,8 +2,8 @@
 // other, a point belongs to. It prints the plane as the network sees it, and
 // writes it as a picture when given a file name:
 //
-//     myla run examples/neural_networks/spirals.my --package nn=lib/nn
-//     myla run examples/neural_networks/spirals.my --package nn=lib/nn plane.png
+//     myla run examples/neural_networks/spirals.my
+//     myla run examples/neural_networks/spirals.my plane.png
 
 import nn as nn
 import std.random as random

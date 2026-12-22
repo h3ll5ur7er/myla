@@ -2,7 +2,7 @@
 // by seven dots each, somewhere in an image of 12 x 12 pixels, with noise over
 // them, so the example needs no files (mnist.my reads real ones):
 //
-//     myla run examples/neural_networks/digits.my --package nn=lib/nn
+//     myla run examples/neural_networks/digits.my
 
 import nn as nn
 import std.random as random

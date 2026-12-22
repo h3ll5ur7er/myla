@@ -24,7 +24,7 @@ flowchart BT
 
 ## Where it lives
 
-In `lib/nn`, flat, as `lib/ui` is, so `import nn` is `lib/nn/nn.my` under the library's root (`--stdlib lib`) and with `--package nn=lib/nn`. Unlike `lib/ui`, the tools don't carry it: `carried` in [[tools/embed/main.my]] leaves it out. Carried, it would make each tool about its text larger, 115 KB (1.0 % of `build/myla`); an installed `myla` could then `import nn` without a flag. That is one line to change and nothing else. Programs that don't import it are the same either way.
+In `lib/nn`, flat, as `lib/ui` is, so `import nn` is `lib/nn/nn.my` under the library's root. The tools carry it as they carry `lib/ui` (`carried` in [[tools/embed/main.my]]; D591 as the owner accepted it), so an installed `myla` can `import nn` without a flag; that makes each tool about its text larger, 115 KB (1.0 % of `build/myla`). Programs that don't import it are the same either way.
 
 A project's `[dependencies]` can't name it yet: a path dependency's modules are in `src/` ([[Architecture/Project-tool#directory-layout]]).
 

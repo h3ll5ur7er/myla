@@ -2,7 +2,7 @@
 // it says which comes next. Then it writes by itself, each letter it says
 // becoming part of the next question:
 //
-//     myla run examples/neural_networks/next_letter.my --package nn=lib/nn
+//     myla run examples/neural_networks/next_letter.my
 
 import nn as nn
 

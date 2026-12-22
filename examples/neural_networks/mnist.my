@@ -3,7 +3,7 @@
 // them from https://storage.googleapis.com/cvdf-datasets/mnist/ (they may stay
 // compressed), put them into a folder, and
 //
-//     myla build examples/neural_networks/mnist.my --package nn=lib/nn -o mnist
+//     myla build examples/neural_networks/mnist.my -o mnist
 //     ./mnist folder            a dense network: seconds an epoch
 //     ./mnist folder cnn        a convolutional one: about a minute an epoch
 //     ./mnist folder cnn 3 k.png    3 epochs, and its first kernels as a picture
