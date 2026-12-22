@@ -43,6 +43,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON
@@ -127,6 +128,12 @@ def automation_tree(binary: str, size: tuple[int, int] | None = None) -> dict:
                     return json.loads(f.readline())
 
                 window = ask({"hello": {"protocol": 2}})["hello"]["windows"][0]
+                # the server answers from the first frame on, which on a loaded
+                # machine comes before the resize
+                end = time.monotonic() + 60
+                while size is not None and (window["width"], window["height"]) != size and time.monotonic() < end:
+                    time.sleep(0.02)
+                    window = ask({"hello": {"protocol": 2}})["hello"]["windows"][0]
                 nodes = ask({"tree": True})["tree"]["nodes"]
                 ask({"close": True})
             proc.communicate(timeout=60)
