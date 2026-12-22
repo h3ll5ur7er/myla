@@ -36,9 +36,10 @@ STD = os.path.join(REPO, "lib", "std")
 ORACLE = os.path.join(REPO, "tests", "burn", "data", "i18n_oracle.json")
 
 # The shipped locales: the owner's first ones (D484/D485: en-GB the reference,
-# en-US, de-CH; then French, Italian, Vietnamese), and German, which de-CH
-# falls back to.
-LOCALES = ["en-GB", "en-US", "de-CH", "de", "fr", "it", "vi"]
+# en-US, de-CH; then French, Italian, Vietnamese), German, which de-CH falls
+# back to, and Switzerland's French and Italian, whose numbers and dates
+# differ from France's and Italy's (1'234, 25.12.26).
+LOCALES = ["en-GB", "en-US", "de-CH", "de", "fr", "fr-CH", "it", "it-CH", "vi"]
 
 # CLDR's plural rules (cardinal, ordinal), typed from memory and checked
 # against Intl.PluralRules by `verify_rules`.
@@ -84,6 +85,8 @@ for (const tag of tags) {
   const np = nf.formatToParts(-1234567.891);
   L.decimal = np.find(p => p.type === "decimal").value;
   L.group = np.find(p => p.type === "group").value;
+  // an amount's decimal sign: its own in Swiss French (1'234,5 but 1'234.50 CHF)
+  L.currency_decimal = new Intl.NumberFormat(tag, { style: "currency", currency: "CHF" }).formatToParts(1.5).find(p => p.type === "decimal").value;
   L.minus = np.find(p => p.type === "minusSign").value;
   L.min_grouping = nf.formatToParts(1000).some(p => p.type === "group") ? 1 :
                    (nf.formatToParts(10000).some(p => p.type === "group") ? 2 : 3);
@@ -460,6 +463,7 @@ pub fun data() -> LocaleData {{
         plural: {lit(cardinal)},
         ordinal: {lit(ordinal)},
         decimal: {lit(L['decimal'])},
+        currency_decimal: {lit(L['currency_decimal'])},
         group: {lit(L['group'])},
         minus: {lit(L['minus'])},
         min_grouping: {L['min_grouping']},

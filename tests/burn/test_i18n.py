@@ -183,6 +183,49 @@ class TestExample(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("no myla.toml with an [i18n] table here or above", proc.stderr)
 
+    def write_project(self, tmp: str, catalogs: dict[str, str], main: str = "") -> None:
+        os.makedirs(os.path.join(tmp, "locales"))
+        os.makedirs(os.path.join(tmp, "src"))
+        for name, text in {"myla.toml": '[package]\nname = "x"\nversion = "1"\n\n[i18n]\n', "src/main.my": main,
+                           **{f"locales/{t}.ftl": c for t, c in catalogs.items()}}.items():
+            with open(os.path.join(tmp, name), "w", encoding="utf-8") as fh:
+                fh.write(text)
+
+    def test_a_region_takes_the_rest_from_its_language(self):
+        # fr-CH shows fr's texts, so what only fr has isn't untranslated; what
+        # fr lacks is said once, for fr
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_project(tmp, {"en-GB": "yes = Yes\nno = No\nname = English\n",
+                                     "fr": "yes = Oui\nname = Français\n", "fr-CH": "name = Français (Suisse)\n"})
+            proc = myla("i18n", "gen", cwd=tmp)
+            self.assertEqual((proc.returncode, proc.stderr),
+                             (0, "warning: locales/fr.ftl: 'no' isn't translated; 'fr' shows the reference's text\n"))
+
+    def test_stats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_project(tmp, {"en-GB": "yes = Yes\nno = No\nname = English\nok = OK\nboth = { yes } { no }\n",
+                                     "en-US": "name = American\n",
+                                     "fr": "yes = Oui\nname = Français\nok = OK\nboth = { yes }\n",
+                                     "fr-CH": "name = Français (Suisse)\n"},
+                               'import msg as tr\nfrom msg import name\nfun main() {\n    let m = name()\n'
+                               '    // tr.ok() in a comment is no use\n    let b = tr.both()\n}\n')
+            proc = myla("i18n", "stats", cwd=tmp)
+            self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+            self.assertEqual(proc.stdout, (
+                "en-GB  5 messages, the reference\n"
+                "en-US  1 of its own, 4 from en-GB\n"
+                "fr     4 of 5 translated (80%), 1 missing; 1 the same as in en-GB\n"
+                "         missing: no\n"
+                "         the same: ok\n"
+                "fr-CH  1 of its own, 3 from fr, 1 missing\n"
+                "1 message is used nowhere in src: ok\n"))
+            # a catalog with errors has no figures
+            with open(os.path.join(tmp, "locales", "fr.ftl"), "a", encoding="utf-8") as fh:
+                fh.write("oui = Oui\n")
+            proc = myla("i18n", "stats", cwd=tmp)
+            self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+            self.assertIn("error: locales/fr.ftl:5: 'oui' is no message of the reference locale", proc.stderr)
+
     def test_manifest_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "myla.toml"), "w", encoding="utf-8") as fh:

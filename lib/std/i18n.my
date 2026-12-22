@@ -564,21 +564,23 @@ pub struct Currency {
 }
 
 // One locale's data, a subset of CLDR's, as the `std.locale_<tag>` modules
-// hold it: the plural rules in CLDR's syntax;
-// number symbols; the least count of digits before a group separator
-// (`min_grouping`: 2 makes 1234 ungrouped); the percent pattern (`#` the
-// number); currencies; month names (January first) and weekday names (Monday
-// first); date, time and date-time patterns in CLDR's pattern syntax, full,
-// long, medium and short (the date-time ones with `{1}` the date and `{0}`
-// the time); the day periods; UTC's names; list patterns (`{0}`, `{1}`: the
-// start, middle, end and two-item patterns); relative times, keyed `day:-1`
-// for a named one and `day:past:one` for a pattern with `{0}`.
+// hold it: the plural rules in CLDR's syntax; number symbols
+// (`currency_decimal` is the decimal sign of an amount: Swiss French writes
+// 1'234,5 but 1'234.50 CHF); the least count of digits before a group
+// separator (`min_grouping`: 2 makes 1234 ungrouped); the percent pattern
+// (`#` the number); currencies; month names (January first) and weekday names
+// (Monday first); date, time and date-time patterns in CLDR's pattern syntax,
+// full, long, medium and short (the date-time ones with `{1}` the date and
+// `{0}` the time); the day periods; UTC's names; list patterns (`{0}`, `{1}`:
+// the start, middle, end and two-item patterns); relative times, keyed
+// `day:-1` for a named one and `day:past:one` for a pattern with `{0}`.
 #derive(Eq)
 pub struct LocaleData {
     tag: str,
     plural: str,
     ordinal: str,
     decimal: str,
+    currency_decimal: str,
     group: str,
     minus: str,
     min_grouping: int,
@@ -833,13 +835,13 @@ fun grouped(ds: str, d: LocaleData) -> str {
     return sb.build()
 }
 
-// `d` written by the options without its sign.
-fun dec_text(d: Dec, o: NumberOptions, data: LocaleData) -> str {
+// `d` written by the options without its sign, `point` its decimal sign.
+fun dec_text(d: Dec, o: NumberOptions, data: LocaleData, point: str) -> str {
     let r = rounded(d, clamp_digits(o.max_frac))
     let ip = int_digits(r, o.min_int)
     let whole = if o.grouping { grouped(ip, data) } else { ip }
     let fp = frac_digits(r, clamp_digits(o.min_frac))
-    return if fp.len() > 0 { whole + data.decimal + fp } else { whole }
+    return if fp.len() > 0 { whole + point + fp } else { whole }
 }
 
 // Whether `d` rounds to zero at these fraction digits.
@@ -862,15 +864,15 @@ fun format_dec(d: Dec, o: NumberOptions, loc: Locale) -> str {
         var co = o
         co.min_frac = c.digits
         co.max_frac = c.digits
-        let body = dec_text(d, co, data)
+        let body = dec_text(d, co, data, data.currency_decimal)
         let pat = if d.neg && !rounds_to_zero(d, c.digits) { c.negative } else if d.neg { c.negative } else { c.positive }
         return pat.replace("#", body).replace("-", data.minus)
     }
     if o.percent {
         let p = Dec { neg: d.neg, digits: d.digits, point: if d.digits.len() > 0 { d.point + 2 } else { 0 } }
-        return with_sign(p, data.percent.replace("#", dec_text(p, o, data)), data)
+        return with_sign(p, data.percent.replace("#", dec_text(p, o, data, data.decimal)), data)
     }
-    return with_sign(d, dec_text(d, o, data), data)
+    return with_sign(d, dec_text(d, o, data, data.decimal), data)
 }
 
 // The currency `code`'s format in the locale: its own when the locale has
@@ -2367,7 +2369,7 @@ pub fun single(domain: str, source: str, loc: Locale) -> Catalog {
 // A locale with no data: no plural categories but `other`, ASCII numbers,
 // ISO dates.
 fun empty_locale(tag: str) -> Locale {
-    return locale_of(LocaleData { tag: tag, plural: "", ordinal: "", decimal: ".", group: ",", minus: "-", min_grouping: 1, percent: "#%", currencies: [], months_wide: [], months_abbr: [], days_wide: [], date_patterns: ["y-MM-dd", "y-MM-dd", "y-MM-dd", "y-MM-dd"], time_patterns: ["HH:mm:ss z", "HH:mm:ss z", "HH:mm:ss", "HH:mm"], datetime_patterns: ["{1} {0}", "{1} {0}", "{1} {0}", "{1} {0}"], am: "AM", pm: "PM", utc_short: "UTC", utc_long: "UTC", list_and: [], list_or: [], relative: [] })
+    return locale_of(LocaleData { tag: tag, plural: "", ordinal: "", decimal: ".", currency_decimal: ".", group: ",", minus: "-", min_grouping: 1, percent: "#%", currencies: [], months_wide: [], months_abbr: [], days_wide: [], date_patterns: ["y-MM-dd", "y-MM-dd", "y-MM-dd", "y-MM-dd"], time_patterns: ["HH:mm:ss z", "HH:mm:ss z", "HH:mm:ss", "HH:mm"], datetime_patterns: ["{1} {0}", "{1} {0}", "{1} {0}", "{1} {0}"], am: "AM", pm: "PM", utc_short: "UTC", utc_long: "UTC", list_and: [], list_or: [], relative: [] })
 }
 
 // How many placeables one message may resolve, references included: a
@@ -3407,7 +3409,7 @@ fun check_selects(ps: [Part], key: str, line: int, loc: Locale, cats: [Plural], 
 // English data for the module's own cases (the `std.locale_*` modules
 // import this one, so its cases can't import them).
 fun test_data() -> LocaleData {
-    return LocaleData { tag: "en-US", plural: "one: i = 1 and v = 0", ordinal: "one: n % 10 = 1 and n % 100 != 11; two: n % 10 = 2 and n % 100 != 12; few: n % 10 = 3 and n % 100 != 13", decimal: ".", group: ",", minus: "-", min_grouping: 1, percent: "#%", currencies: [Currency { code: "EUR", positive: "€#", negative: "-€#", digits: 2 }, Currency { code: "JPY", positive: "¥#", negative: "-¥#", digits: 0 }], months_wide: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], months_abbr: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], days_wide: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], date_patterns: ["EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"], time_patterns: ["h:mm:ss a zzzz", "h:mm:ss a z", "h:mm:ss a", "h:mm a"], datetime_patterns: ["{1} 'at' {0}", "{1} 'at' {0}", "{1}, {0}", "{1}, {0}"], am: "AM", pm: "PM", utc_short: "UTC", utc_long: "Coordinated Universal Time", list_and: ["{0}, {1}", "{0}, {1}", "{0}, and {1}", "{0} and {1}"], list_or: ["{0}, {1}", "{0}, {1}", "{0}, or {1}", "{0} or {1}"], relative: [("day:-1", "yesterday"), ("day:1", "tomorrow"), ("day:past:one", "{0} day ago"), ("day:past:other", "{0} days ago"), ("day:future:one", "in {0} day"), ("day:future:other", "in {0} days")] }
+    return LocaleData { tag: "en-US", plural: "one: i = 1 and v = 0", ordinal: "one: n % 10 = 1 and n % 100 != 11; two: n % 10 = 2 and n % 100 != 12; few: n % 10 = 3 and n % 100 != 13", decimal: ".", currency_decimal: ".", group: ",", minus: "-", min_grouping: 1, percent: "#%", currencies: [Currency { code: "EUR", positive: "€#", negative: "-€#", digits: 2 }, Currency { code: "JPY", positive: "¥#", negative: "-¥#", digits: 0 }], months_wide: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], months_abbr: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], days_wide: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], date_patterns: ["EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"], time_patterns: ["h:mm:ss a zzzz", "h:mm:ss a z", "h:mm:ss a", "h:mm a"], datetime_patterns: ["{1} 'at' {0}", "{1} 'at' {0}", "{1}, {0}", "{1}, {0}"], am: "AM", pm: "PM", utc_short: "UTC", utc_long: "Coordinated Universal Time", list_and: ["{0}, {1}", "{0}, {1}", "{0}, and {1}", "{0} and {1}"], list_or: ["{0}, {1}", "{0}, {1}", "{0}, or {1}", "{0} or {1}"], relative: [("day:-1", "yesterday"), ("day:1", "tomorrow"), ("day:past:one", "{0} day ago"), ("day:past:other", "{0} days ago"), ("day:future:one", "in {0} day"), ("day:future:other", "in {0} days")] }
 }
 
 fun test_locale() -> Locale {
@@ -3420,6 +3422,7 @@ fun polish() -> Locale {
     d.tag = "pl"
     d.plural = "one: i = 1 and v = 0; few: v = 0 and i % 10 = 2..4 and i % 100 != 12..14; many: v = 0 and i != 1 and i % 10 = 0..1 or v = 0 and i % 10 = 5..9 or v = 0 and i % 100 = 12..14"
     d.decimal = ","
+    d.currency_decimal = ","
     d.group = "\u{a0}"
     d.min_grouping = 2
     return locale_of(d)

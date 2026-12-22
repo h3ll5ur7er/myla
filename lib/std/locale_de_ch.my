@@ -20,6 +20,7 @@ pub fun data() -> LocaleData {
         plural: "one: i = 1 and v = 0",
         ordinal: "",
         decimal: ".",
+        currency_decimal: ".",
         group: "'",
         minus: "-",
         min_grouping: 1,
