@@ -191,8 +191,8 @@ pub enum Value {
     Path(str)
     // a signature (`g`)
     Signature(str)
-    // a Unix file descriptor's index among the message's (`h`); this
-    // module passes no descriptors
+    // the number of an open file in the message (`h`); the file itself can't
+    // be sent
     Fd(uint32)
     // `ay`
     Bytes([uint8])
@@ -1404,10 +1404,8 @@ fun header_problem(m: Message) -> str {
     return ""
 }
 
-// The bytes of `m` (little-endian), its serial `m.serial` (not 0), its
-// signature its body's. `Invalid` for a message the protocol can't carry:
-// an invalid name or path, a field its kind needs missing, a value that
-// doesn't match its array's signature, more than `MAX_MESSAGE` bytes.
+// The bytes of a message. Set its `serial` to something other than 0 first.
+// `Invalid` if a name, a path or a value isn't allowed.
 pub fun encode(m: Message) -> Result<[uint8], DbusError> {
     let problem = header_problem(m)
     if problem != "" {
@@ -1476,9 +1474,9 @@ fun length_at(b: [uint8], at: int) -> Result<int, DbusError> {
     return Ok(total as int)
 }
 
-// The length of the message that starts `b`, once its first 16 bytes are
-// there (0 before), so a reader knows how much to wait for; `Malformed`
-// for a header no message has, a length past `MAX_MESSAGE` among them.
+// How long the message at the start of `b` is, so that a reader knows how much
+// to wait for; 0 while fewer than 16 bytes are there. `Malformed` if no
+// message starts so.
 #test([108u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 9u8, 0u8, 0u8, 0u8])[Ok(32)]
 #test([108u8, 1u8])[Ok(0)]
 #test([120u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 9u8, 0u8, 0u8, 0u8])[Err(DbusError.Malformed("the byte order 120"))]
@@ -1487,12 +1485,8 @@ pub fun message_length(b: [uint8]) -> Result<int, DbusError> {
     return length_at(b, 0)
 }
 
-// The message in `b`, all of it: the inverse of `encode`, of either byte
-// order. `Malformed` for anything that isn't exactly one message: a byte
-// order, version or type unknown, a length past the limits or past the
-// bytes, a header field of the wrong type, a field its kind needs
-// missing, an invalid signature, values nested too deeply, a body that
-// doesn't fill its length.
+// The message in `b`, which must hold exactly one. `Malformed` for anything
+// else.
 pub fun decode(b: [uint8]) -> Result<Message, DbusError> {
     let n = length_at(b, 0)?
     if n == 0 || b.len() < n {
@@ -1580,10 +1574,8 @@ pub struct BusAddress {
     guid: str,
 }
 
-// The sockets an address names, in the order to try them (`;` separates
-// addresses): `unix:path=…` and `unix:abstract=…`, their values
-// `%`-escaped. Transports this module can't use (`tcp:`, `autolaunch:`,
-// …) are left out; `Address` when none is left.
+// The sockets in a bus address, in the order to try them. Kinds of connections
+// this module can't use are left out; `Address` if none is left.
 #test("unix:path=/run/user/1000/bus")[Ok([BusAddress { path: "/run/user/1000/bus", guid: "" }])]
 #test("unix:abstract=/tmp/dbus-x,guid=0123;tcp:host=h")[Ok([BusAddress { path: "\0/tmp/dbus-x", guid: "0123" }])]
 #test("unix:path=/a%20b")[Ok([BusAddress { path: "/a b", guid: "" }])]
@@ -1724,9 +1716,8 @@ pub struct SignalInfo {
     signature: str,
 }
 
-// An interface an exported object serves: what introspection shows, and
-// what calls and properties are checked against before its handler sees
-// them. Built with `interface(name)` and its methods.
+// The description of what an object offers: methods, properties and signals.
+// Make one with `interface(name)`. Calls that don't fit it are refused.
 #derive(Eq)
 pub struct Interface {
     name: str,
@@ -2212,11 +2203,9 @@ impl Core {
     }
 }
 
-// A connection to a bus (or a peer): made by `connect`, `session` or
-// `system`, already authenticated and named (`unique_name()`). Run its task,
-// `bus.run()`, while you use it: the task reads every message, so a call
-// gets its reply, a subscription its signals and an exported object its
-// calls only while it runs. Copies are the same connection.
+// A connection to a bus, made by `session`, `system` or `connect`. Nothing
+// arrives unless `run()` is running beside your code. Copies are the same
+// connection.
 pub struct Bus {
     priv core: Core,
     priv stream: UnixStream,
@@ -2227,10 +2216,9 @@ pub struct Bus {
     priv rest: [uint8],
 }
 
-// A connection to the bus at `address` (`unix:path=…`, `unix:abstract=…`,
-// several separated by `;`, tried in turn): authenticated (`AUTH EXTERNAL`
-// with the process's uid) and named by `Hello`, within `timeout_ms`
-// milliseconds. `Unsupported` on Windows and wasm32.
+// Connects to the bus at `address`, such as `unix:path=/run/bus`; several,
+// separated by `;`, are tried in turn. `Unsupported` on Windows and
+// WebAssembly.
 pub async fun connect(address: str, timeout_ms: int = 25000) -> Result<Bus, DbusError> {
     if TARGET == "x86_64-windows" || TARGET == "wasm32-wasi" {
         return Err(DbusError.Unsupported(f"D-Bus on {TARGET} (no Unix sockets)"))
@@ -2394,12 +2382,9 @@ impl Bus {
         return self.name
     }
 
-    // The connection's task: reads every message until the connection ends,
-    // replies to their calls, signals to their subscriptions, method calls
-    // to the exported objects (each answered in a task of its own, so a
-    // handler may call out itself). `Ok` once `close` ended it; why it ended
-    // otherwise (`Closed` when the bus went away, `Malformed` when it sent
-    // what is no message, `Io`). It closes the socket when it ends.
+    // Reads and hands out everything that arrives, until the connection ends.
+    // Run it beside your code: `async let connection = bus.run()`. `Ok` after
+    // `close()`, else the reason why the connection ended.
     async fun run(self) -> Result<(), DbusError> {
         async let writer = write_loop(self)
         let why = await task.group_with(task.group_options().discard(), async (g: task.Group<()>) => await read_loop(self, g))
@@ -2413,9 +2398,8 @@ impl Bus {
         return Err(why)
     }
 
-    // The connection ended: nothing more is read, the calls being answered
-    // are answered and what was sent goes out, then `run` shuts the socket
-    // and returns `Ok`. A handler may close its connection too.
+    // Ends the connection: answers what is being answered, sends what is
+    // waiting, then `run` returns.
     async fun close(self) {
         await self.core.close_asked()
         let r = self.stream.shutdown(Shutdown.Read)
@@ -2432,10 +2416,8 @@ impl Bus {
         return await self.core.dropped_count()
     }
 
-    // `m` sent with a new serial, which it gives; no reply waited for.
-    // After the reading ended it still goes out while `run` drains what is
-    // queued (a handler's reply to a call read before); `Closed` once `run`
-    // has returned.
+    // Sends a message without waiting for an answer, and gives its serial
+    // number.
     async fun send(self, m: Message) -> Result<uint32, DbusError> {
         var msg = m
         msg.serial = await self.core.next_serial()
@@ -2446,9 +2428,9 @@ impl Bus {
         }
     }
 
-    // The method call `m` sent, and its reply, waiting at most `timeout_ms`
-    // milliseconds (negative: as long as it takes): the `Return`, or
-    // `Remote(name, text)` for an error reply, `TimedOut`, `Closed`.
+    // Sends a call and waits for the whole answer, at most `timeout_ms`
+    // milliseconds (negative: without limit). An error from the other program
+    // is `Remote(name, text)`.
     async fun call_message(self, m: Message, timeout_ms: int = 25000) -> Result<Message, DbusError> {
         if m.kind != MessageKind.Call {
             return Err(DbusError.Invalid("call_message sends method calls"))
@@ -2543,10 +2525,8 @@ impl Bus {
         return await self.core.unexport(path)
     }
 
-    // The signals `r` matches, from now on: the bus is asked to send them
-    // (`AddMatch`), and the subscription's `next()` gives them. A
-    // subscription holds 1024 signals not yet taken; past that, the next
-    // ones are dropped rather than holding up the connection.
+    // Listens from now on to the signals that `r` describes; `next()` of the
+    // subscription gives them. Up to 1024 can wait; further ones are lost.
     async fun subscribe(self, r: Rule) -> Result<Subscription, DbusError> {
         var owner = r.sender
         if owner != "" && !owner.starts_with(":") && owner != BUS_NAME {

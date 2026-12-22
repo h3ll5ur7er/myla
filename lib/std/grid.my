@@ -218,9 +218,8 @@ impl<T> Grid<T> {
         return out
     }
 
-    // The index of `p` in `cells`, `y * width + x`: a node number for the
-    // searches of `std.graph` over integers (`bfs_dense`, `dijkstra_dense`).
-    // A `p` out of bounds is a failure, as it is for `set`.
+    // The place of a position in `cells`, as a number for `graph.bfs_dense`
+    // and `graph.dijkstra_dense`. A position outside stops the program.
     #track_caller
     fun index(self, p: (int, int)) -> int {
         let (x, y) = p
@@ -240,10 +239,8 @@ impl<T> Grid<T> {
         return (i % self.width, i / self.width)
     }
 
-    // An iterator over the cells, row by row: `for c in g.iter()`, or a
-    // pipeline of `std.iter`; `g.pos(i)` is the position of the `i`th,
-    // `g.iter() |> iter.enumerate()` numbering them. It holds the grid as it
-    // is now.
+    // The cells, row by row, for a `for` loop. `g.pos(i)` is the position of
+    // the `i`th.
     fun iter(self) -> list_m.ListIter<T> {
         return self.cells.iter()
     }

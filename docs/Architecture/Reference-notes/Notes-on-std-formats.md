@@ -151,7 +151,7 @@ From [[Language/Standard-library/Json]].
 
 **YAML and TOML**
 
-- [[Language/Standard-library/Toml]] has a derive of its own, `#derive(Toml)` ([[MYLA-407]], [[Language/Standard-library/Toml#typed-values]]), which maps structs and enums as this one does; a type may derive both, `#derive(Json, Toml)`.
+- [[Language/Standard-library/Toml]] has a derive of its own, `#derive(Toml)` ([[MYLA-407]], [[Language/Standard-library/Toml#your-own-types]]), which maps structs and enums as this one does; a type may derive both, `#derive(Json, Toml)`.
 
 ## Toml
 
