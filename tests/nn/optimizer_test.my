@@ -1,0 +1,114 @@
+// Each optimizer's first two steps against numbers worked out by hand from
+// its formula (nn.optim): a weight that starts at 1 and always has the
+// gradient 0.5. (MYLA-1912)
+
+import std.test as t
+from nn.nn import Optimizer, Real, Graph, graph, tensor, sgd, momentum, nesterov, rmsprop, adagrad, adam, adamw, step_decay
+
+// The weight after each of two updates.
+fun two_steps(o: Optimizer) -> (Real, Real) {
+    var g = graph(1)
+    let w = g.param("w", tensor([1, 1], [1.0]))
+    let half = tensor([1, 1], [0.5])
+    var after: [Real] = []
+    for i in 0..2 {
+        g.reset()
+        let x = g.input(half)
+        let loss = g.mean(g.mul(w, x))
+        g.backward(loss)
+        g.update(o)
+        after.push(g.value(w).data[0])
+    }
+    return after[0], after[1]
+}
+
+fun expect_steps(o: Optimizer, first: Real, second: Real) {
+    let (a, b) = two_steps(o)
+    if (a - first).abs() > 0.000001 || (b - second).abs() > 0.000001 { t.fail(f"got {a} and {b}, by hand {first} and {second}") }
+}
+
+#test
+fun plain_descent() {
+    expect_steps(sgd(0.1), 0.95, 0.9)                           // 0.1 * 0.5 each
+}
+
+#test
+fun with_momentum() {
+    expect_steps(momentum(0.1, 0.9), 0.95, 0.855)               // v = 0.5, 0.95
+}
+
+#test
+fun with_nesterov() {
+    expect_steps(nesterov(0.1, 0.9), 0.905, 0.7695)             // g + 0.9 v = 0.95, 1.355
+}
+
+#test
+fun with_rmsprop() {
+    expect_steps(rmsprop(0.1, 0.9), 0.683772234, 0.454356534)   // s = 0.025, 0.0475
+}
+
+#test
+fun with_adagrad() {
+    expect_steps(adagrad(0.1), 0.9, 0.829289322)                // s = 0.25, 0.5
+}
+
+#test
+fun with_adam() {
+    expect_steps(adam(0.1), 0.9, 0.8)                           // a steady gradient: the rate each time
+}
+
+#test
+fun with_adamw() {
+    expect_steps(adamw(0.1, 0.1), 0.89, 0.7811)                 // w * 0.99 - 0.1
+}
+
+#test
+fun with_weight_decay() {
+    expect_steps(sgd(0.1).with_decay(0.1), 0.94, 0.8806)        // g = 0.6, 0.594
+}
+
+#test
+fun with_a_schedule() {
+    expect_steps(sgd(0.1).with_schedule(step_decay(1, 0.5)), 0.95, 0.925)
+}
+
+#test
+fun decay_leaves_biases() {
+    var g = graph(1)
+    let b = g.param("b", tensor([1], [1.0]))
+    let loss = g.mean(g.scale(b, 0.0))
+    g.backward(loss)
+    g.update(sgd(0.1).with_decay(0.5))
+    t.expect(g.value(b).data[0] == 1.0)
+}
+
+#test
+fun clipping() {
+    var g = graph(1)
+    let a = g.param("a", tensor([1], [0.0]))
+    let b = g.param("b", tensor([1], [0.0]))
+    let loss = g.mean(g.add(g.scale(a, 3.0), g.scale(b, 4.0)))
+    g.backward(loss)
+    t.expect((g.gradient_norm() - 5.0).abs() < 0.000001)
+    g.clip_gradients(6.0)
+    t.expect(g.gradient(a).data[0] == 3.0)
+    g.clip_gradients(1.0)
+    t.expect((g.gradient(a).data[0] - 0.6).abs() < 0.000001 && (g.gradient(b).data[0] - 0.8).abs() < 0.000001)
+}
+
+#test
+fun adam_finds_a_minimum() {
+    // (a - 3)^2 + 10 (b + 1)^2, by way of one batch of targets
+    var g = graph(1)
+    let w = g.param("w", tensor([1, 2], [0.0, 0.0]))
+    for i in 0..400 {
+        g.reset()
+        let k = g.input(tensor([1, 2], [1.0, 3.1622776601683795]))
+        let target = g.input(tensor([1, 2], [3.0, -3.1622776601683795]))
+        let loss = g.mean_squared(g.mul(w, k), target)
+        g.backward(loss)
+        g.update(adam(0.1))
+    }
+    let at = g.value(w).data
+    if (at[0] - 3.0).abs() > 0.01 || (at[1] + 1.0).abs() > 0.01 { t.fail(f"at {at[0]}, {at[1]}") }
+}
