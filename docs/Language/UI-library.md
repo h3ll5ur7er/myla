@@ -449,6 +449,9 @@ The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/U
 | `carried() -> Typeface`, `carried_regular() -> font.Font` | The carried font, decoded at the call (about 1 ms a face natively, 0.45 s interpreted): keep it |
 | `CARRIED_FAMILY` | `"Fira Code"` |
 | `myla_mono() -> Typeface` | In `ui.mylamono`, not in the facade: Myla Mono (from Monaspace Neon) in four faces, with Vietnamese, Greek and Cyrillic, texture healing and ligatures ([[Architecture/UI#fonts]]). Decoded at the call (7 ms natively, 12 s interpreted): keep it. It adds 545 KB to a program that imports it |
+| `tf.styled(bold: bool, italic: bool) -> Drawn` | A method of `Typeface`: the face nearest a style, the slope first, then the weight |
+| `struct Drawn { face: Option<font.Font>, index: int, strike: bool, slant: bool }` | That face, its number (0 regular, 1 bold, 2 italic, 3 bold italic), and what it lacks: struck twice for bold, slanted for italic |
+| `packed_face(digits: str, n: int, on: [str]) -> font.Font` | A face of a generated font module (`scripts/gen_ui_font.py --family`): `n` deflated bytes as base-95 digits, inflated and parsed, the features `on` turned on |
 | `decode95(s: str, n: int) -> [uint8]` | `n` bytes from base-95 digits as the generator writes them (five digits, the byte `32 + digit`, for four bytes, big-endian) |
 | `REGULAR`, `REGULAR_LEN`, `BOLD`, `BOLD_LEN` (`ui.firacode`) | The faces' digits and lengths in bytes |
 
