@@ -2267,3 +2267,11 @@ pub fun window_request_frame(w: int64) -> int64 {
 pub fun window_access(text: str, take: bool) -> (int64, int64, str) {
     return (-UNSUPPORTED, -1, "")
 }
+
+// Where text is typed in the window `w`, for its input method (MYLA-1874,
+// MYLA-1875): `how`'s bits 1 text is typed, 2 it is secret, 4 it has many
+// lines, 8 what is composed is dropped (alone: the place stays); the
+// caret's box in the window's pixels. UNSUPPORTED.
+pub fun window_text_input(w: int64, how: int64, x: int64, y: int64, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}

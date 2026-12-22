@@ -179,7 +179,7 @@ class Imports(unittest.TestCase):
         got = self.imports(PROGRAM)
         self.assertEqual([i for i in got if not i.startswith("wasi_snapshot_preview1.")],
                          ["myla_window." + n for n in ("open", "size", "present", "take", "title", "frame", "cursor",
-                                                       "clipboard_set", "clipboard_get", "grab", "close", "access")])
+                                                       "clipboard_set", "clipboard_get", "grab", "close", "access", "text_input")])
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)

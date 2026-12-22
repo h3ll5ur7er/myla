@@ -197,7 +197,6 @@ export class PageMirror {
     this.actions = [];
     this.waiters = [];
     this.selfFocus = false;
-    this.composing = false;
     this.cleanups = [];
     this.placed = new Map();    // eid -> the CSS box last set, "l,t,w,h"
     this.expected = new WeakMap(); // a field's element -> where the program's selection is, UTF-16
@@ -219,19 +218,20 @@ export class PageMirror {
     };
     on("click", (e) => this.clicked(e));
     on("focusin", (e) => this.focused(e));
-    on("compositionstart", () => { this.composing = true; });
-    on("compositionend", (e) => {
-      this.composing = false;
-      this.host.typed(e.data || "");
-      // what the input method left is the browser's until the program's
-      // text comes; the next edit is measured from it
-      const el = this.element(e.target);
-      if (el && el.tagName !== "DIV") {
-        el.dataset.value = el.value;
-        this.expected.set(el, [el.selectionEnd, el.selectionEnd]);
-      }
-    });
     on("input", (e) => this.input(e));
+  }
+
+  // The input method's composition in `target` over: what it left is the
+  // browser's until the program's text comes; the next edit is measured
+  // from it. The element goes back to its place.
+  composedIn(target) {
+    const el = this.element(target);
+    if (el && el.tagName !== "DIV") {
+      el.dataset.value = el.value;
+      this.expected.set(el, [el.selectionEnd, el.selectionEnd]);
+      this.placed.delete(Number(el.dataset.eid));
+      this.layout();
+    }
   }
 
   liveRegion(how) {
@@ -457,7 +457,7 @@ export class PageMirror {
   // (the program owns both: the element is a view of them). Not while an
   // input method composes in it, whose text is the browser's until it ends.
   syncText(el, d) {
-    if (this.composing && document.activeElement === el) return;
+    if (this.host.composer === el) return;
     const v = d.v ?? "";
     if (el.value !== v) el.value = v;
     el.dataset.value = v;
@@ -497,7 +497,7 @@ export class PageMirror {
     const q = this.model.size[0] > 0 ? w / this.model.size[0] : 1;
     for (const [e, d] of this.model.nodes) {
       const el = this.els.get(e);
-      if (!el || !d.b) continue;
+      if (!el || !d.b || this.host.composer === el) continue;
       const [, p] = this.containerOf(d);
       const px = p && p.b ? p.b[0] : 0;
       const py = p && p.b ? p.b[1] : 0;
@@ -592,7 +592,7 @@ export class PageMirror {
   // goes as the field's whole new text (`set-text`), where the field takes
   // it; the element shows the program's text again at its next update.
   input(e) {
-    if (this.composing || e.isComposing) return;
+    if (this.host.composing || e.isComposing) return;
     const el = this.element(e.target);
     if (!el || el.tagName === "DIV") return;
     const d = this.model.nodes.get(Number(el.dataset.eid));

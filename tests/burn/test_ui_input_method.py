@@ -1,5 +1,5 @@
-"""Burn test: input methods on Linux end to end (MYLA-1873): a lib/ui
-program with a window on Xvfb, its keys sent by a client of the test's
+"""Burn test: input methods end to end, on Linux and in a page (MYLA-1873,
+MYLA-1875). On Linux: a lib/ui program with a window on Xvfb, its keys sent by a client of the test's
 own (`test_window._X`), its fields read through the automation server.
 
 - `FakeIbus`: an IBus of the test's own in Myla (`FAKE`), on a private
@@ -11,11 +11,15 @@ own (`test_window._X`), its fields read through the automation server.
   typed with ibus-unikey (else ibus-m17n's `vi:telex`) is Vietnamese in the
   field. CI doesn't install them: a skip with its reason.
 
+- `Browser`: the form in a page in Chromium, composed in through the
+  browser's own interface for input methods.
+
 What needs no input method (dead keys, the compose key) is in
 test_window.py; the composition itself in tests/ui/compose_test.my."""
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shutil
 import subprocess
@@ -26,8 +30,11 @@ import unittest
 from ._native import BUILD_TARGET, CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, native_build, run_argv, write_program
 from .test_atspi import DAEMON, NO_DAEMON
 from .test_ui_automation import Session
+from .test_wasm import HAVE_WASM, WASM_SKIP, build_wasm
 from .test_window import _X, xvfb_display
+from .test_window_page import PAGE_FILES, _have_playwright
 
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 LINUX = not ON_WINDOWS and BUILD_TARGET not in ("wasm32-wasi", "x86_64-windows")
 
 FORM = """import ui
@@ -431,6 +438,47 @@ class RealIbus(_OnXvfb):
             finally:
                 daemon.terminate()
                 daemon.wait(10)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(HAVE_WASM, WASM_SKIP)
+@unittest.skipUnless(_have_playwright(), "the browser test needs Node's playwright with its Chromium")
+class Browser(unittest.TestCase):
+    """The form in Chromium, composed in through the browser's own input
+    method interface (MYLA-1875; `data/input_method_browser.js`)."""
+
+    def test_a_page_composes(self) -> None:
+        printing = FORM.replace("self.name = s", 'self.name = s; print(f"name {s}")').replace(
+            "self.notes = s", 'self.notes = s; print(f"notes {s.replace(\"\\n\", \"/\")}")')
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in PAGE_FILES:
+                shutil.copy(os.path.join(_REPO, "tools", "wasm", f), tmp)
+            build_wasm(write_program(tmp, printing, "form.my"), os.path.join(tmp, "form.wasm"))
+            shots = os.environ.get("MYLA_WINDOW_SHOTS", "")
+            p = subprocess.run(["node", os.path.join(_REPO, "tests", "burn", "data", "input_method_browser.js"), tmp,
+                                *([shots] if shots else [])], capture_output=True, text=True, timeout=300)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            got = json.loads(p.stdout)
+        self.assertNotIn("failure", got, got.get("failure"))
+        for name in ("mirror", "plain"):
+            with self.subTest(page=name):
+                g = got[name]
+                self.assertEqual((g["errors"], g["state"]), ([], "running"))
+                # nowhere to type yet: no touch keyboard asked for
+                self.assertFalse(g["start"]["typed"])
+                if name == "plain":
+                    self.assertEqual((g["start"]["mode"], g["composing"]["mode"]), ("none", "text"))
+                self.assertEqual(g["typed"], ["~t|1", "~tiê|2", "~tiến|4", *"tiến"])
+                self.assertEqual(g["cancelled"], ["~x|1", "~|0", "~|0"])
+                self.assertEqual(g["clicked"], ["~gz|2"])
+                self.assertEqual(g["last"], ["~に|1", "~日本|2", "日", "本", f"<{0x110000}>", "<111>", "o", "<107>", "k"])
+                self.assertEqual(g["log"].splitlines(), ["name tiến", "name tiếngz", "notes 日本", "notes 日本/",
+                                                         "notes 日本/o", "notes 日本/ok"])
+                # the page's element stands at the caret meanwhile
+                for at in ("composing", "notes"):
+                    for k, v in (("x", 0), ("y", 1), ("h", 2)):
+                        self.assertAlmostEqual(g[at][k], g[at]["caret"][v], delta=1.0, msg=f"{at}: {g[at]}")
+                self.assertGreater(g["notes"]["y"], g["composing"]["y"] + 40)
 
 
 del _OnXvfb

@@ -789,6 +789,9 @@ struct PageWindow {
     due: bool,
     // the selection: a page has none, so it is the window's own
     primary: str,
+    // a composition whose characters are still coming: how many are left,
+    // the caret after how many, the text so far
+    composing: Option<(int, int, str)>,
 }
 
 // A window's wakes (MYLA-1190): the notifier its wakers notify (all), and
@@ -1028,7 +1031,7 @@ fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError
     }
     // no size yet, so that the host's first is the first event
     var pw = PageWindow { page: p, pending: [], shown: blank_picture(1, 1), width: 0, height: 0, scale: 1.0,
-                          presented: 0, asked: false, due: false, primary: "" }
+                          presented: 0, asked: false, due: false, primary: "", composing: None }
     let framed = pw.absorb(p.take())
     if pw.width == 0 {
         pw.width = width
@@ -1472,6 +1475,16 @@ pub fun key_of_page(code: int) -> Key {
 }
 
 impl PageWindow {
+    // The composition's event once its last character came.
+    priv fun composed(var self) {
+        if let Some((n, caret, t)) = self.composing {
+            if n <= 0 {
+                self.composing = None
+                self.pending.push(Event.Compose(composition(t, byte_after(t, caret))))
+            }
+        }
+    }
+
     // The canvas's records `es` turned into `pending`'s events (a pointer's
     // motion coalesced with the one before it, text typed in a row joined):
     // whether an animation frame came.
@@ -1534,11 +1547,38 @@ impl PageWindow {
                 }
                 Wheel(dx, dy) => { self.pending.push(Event.Scroll(dx, dy)) }
                 Frame => { framed = true }
+                Compose(n, caret) => {
+                    self.composing = Some((n, caret, ""))
+                    self.composed()
+                }
+                Composed(cp) => {
+                    if let Some((n, caret, t)) = self.composing {
+                        self.composing = Some((n - 1, caret, t + page_m.char_text(cp).unwrap_or(" ")))
+                        self.composed()
+                    }
+                }
                 Other(_) => {}
             }
         }
         return framed
     }
+}
+
+// The byte after the first `n` characters of `s`.
+#test("tiê", 3)[4]
+#test("tiê", 9)[4]
+#test("tiê", 0)[0]
+fun byte_after(s: str, n: int) -> int {
+    var at = 0
+    var i = 0
+    while i < n && at < s.len() {
+        at += 1
+        while at < s.len() && (s[at] & 192u8) == 128u8 {
+            at += 1
+        }
+        i += 1
+    }
+    return at
 }
 
 // The page's window `p` waited for, then `n` notified: `win32_ready`'s
@@ -2385,6 +2425,18 @@ impl Window {
         }
         self.typing.said = true
         self.typing.input = input
+        // (X11's input method is told as the window next waits)
+        let (how, i) = match input {
+            Some(i) => (1 + (if i.secure { 2 } else { 0 }) + (if i.multiline { 4 } else { 0 }), i)
+            None => (0, TextInput { x: 0, y: 0, width: 0, height: 0, secure: false, multiline: false })
+        }
+        match self.backend {
+            Web(pw) => {
+                if !ON_PAGE { unreachable() }
+                let r = pw.page.text_input(how, i.x, i.y, i.width, i.height)
+            }
+            _ => {}
+        }
     }
 
     // The place `set_text_input` was last given.
@@ -2412,6 +2464,10 @@ impl Window {
                 st.keys.reset()
                 self.typing.reset = self.typing.method.is_some()
                 self.backend = Backend.X11(st)
+            }
+            Web(pw) => {
+                if !ON_PAGE { unreachable() }
+                let r = pw.page.text_input(8, 0, 0, 0, 0)
             }
             _ => {}
         }
