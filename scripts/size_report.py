@@ -11,7 +11,7 @@ The compiler (`build/stage3`, or $MYLA_COMPILER) writes the program's
 assembly, which names every function, routine and constant; the report takes
 the constants' sizes and who refers to whom from that text, and the code's
 sizes from the object the target's assembler makes of it (on wasm32, from the
-linked module, as the linker shortens nothing there). What only the names cost
+linked module, where the numbers the code refers by have their final length). What only the names cost
 (ELF's symbol table, wasm's name section) and the headers is the rest.
 
 `--without REGEX` counts what would go if the functions whose names match
@@ -66,7 +66,7 @@ def assembly(path: str, target: str, root: str = "") -> str:
     """The assembly of the program `path` for `target`."""
     compiler = os.environ.get("MYLA_COMPILER", os.path.join(_REPO, "build", "stage3"))
     argv = [compiler, path, os.path.join(_REPO, "lib"), "--target", target]
-    return _run(argv + (["--root", root] if root else []), text=True).stdout
+    return _run(argv + (["--root", root] if root else []), encoding="utf-8").stdout
 
 
 def parse(asm: str) -> dict[str, Unit]:
@@ -218,10 +218,10 @@ def measure(asm: str, units: dict[str, Unit], target: str, tmp: str) -> None:
         for name, size in wasm_functions(out).items():
             if name in units: units[name].size = size
         return
-    sizes = _run(["llvm-size", "-A", obj], text=True).stdout
+    sizes = _run(["llvm-size", "-A", obj], encoding="utf-8").stdout
     end = int(re.search(r"^\.text\s+(\d+)", sizes, re.M)[1])
     at: list[tuple[int, str]] = []
-    for line in _run(["llvm-nm", "-n", obj], text=True).stdout.splitlines():
+    for line in _run(["llvm-nm", "-n", obj], encoding="utf-8").stdout.splitlines():
         m = re.match(r"([0-9a-f]+) [tT] (\S+)$", line)
         if m and m[2] in units: at.append((int(m[1], 16), m[2]))
     for (start, name), (stop, _) in zip(at, at[1:] + [(end, "")]): units[name].size = stop - start
