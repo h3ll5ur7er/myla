@@ -1,5 +1,4 @@
-// std.bitset: sets of small non-negative integers, a bit each (MYLA-342,
-// D164).
+// std.bitset: sets of small non-negative integers, a bit each.
 //
 // A `BitSet` keeps the integer `i` as bit `i % 64` of the word `i / 64`, so
 // a set of integers below n takes n / 8 bytes, and the set operations work
@@ -212,9 +211,9 @@ impl BitSet {
         unreachable()
     }
 
-    // An iterator over the integers in the set, ascending (D171): `for i in
+    // An iterator over the integers in the set, ascending: `for i in
     // b.iter()`, or a pipeline of `std.iter`, without the list `items()`
-    // makes. It holds the set as it is now (MYLA-553).
+    // makes. It holds the set as it is now.
     fun iter(self) -> BitSetIter {
         return BitSetIter { words: self.words, k: -1, w: 0u64 }
     }

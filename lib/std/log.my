@@ -1,13 +1,12 @@
-// std.log — messages to the standard error with a time and a level
-// (MYLA-334).
+// std.log — messages to the standard error with a time and a level.
 //
 // `error`, `warn`, `info` and `debug` write one line each,
-// `2026-11-07T17:00:00.123Z INFO message`: the time in UTC with
-// milliseconds (`std.time.format_rfc3339_millis`), the level, the message.
-// The environment variable MYLA_LOG says which levels get through: `error`,
+// `2026-11-07T17:00:00.123Z INFO message`: the time in UTC with milliseconds
+// (`std.time.format_rfc3339_millis`), the level, the message. The
+// environment variable MYLA_LOG says which levels get through: `error`,
 // `warn` (the default, also for a value it doesn't know), `info`, `debug`
-// (everything) or `off` (nothing), in any case. Myla has no global variables
-// (D28), so each call reads it again: natively about 0.25 µs, a fifth of
+// (everything) or `off` (nothing), in any case. Myla has no global
+// variables, so each call reads it again: natively about 0.25 µs, a fifth of
 // what a written line costs, and all a dropped message costs. A `Logger`
 // reads it once and keeps what it read. A line is one write to the
 // descriptor, so lines of tasks running at once don't mix.

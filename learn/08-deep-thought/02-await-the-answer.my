@@ -10,6 +10,8 @@
 // allowed to wait anyway.
 //
 // Make `main` async (`async fun main()`) and `await` the answer.
+//
+// Look it up: [[Tutorial/Concurrency]].
 import std.task as task
 
 async fun ponder() -> int {

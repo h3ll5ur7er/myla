@@ -1,6 +1,6 @@
 # std.png
 
-PNG images read and written ([[MYLA-961]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): every colour type and bit depth, transparency, interlacing and the five filters on the way in, with every chunk's CRC checked; adaptive filtering, zlib at any level and the smallest lossless colour type on the way out. Its images are std.image's ([[Language/Standard-library/Image]]); the compression is std.compress's ([[Language/Standard-library/Compress]]).
+Read and write PNG, the usual format for screenshots, drawings and icons. It keeps every pixel exactly and can be transparent. Most programs use [[Language/Standard-library/Imageio]], which picks the format by the file's name; this module gives you the details, such as 16-bit samples, metadata and the level of compression.
 
 ```myla
 import std.png as png
@@ -111,18 +111,11 @@ pub enum Filter { NoFilter, Sub, Up, Average, Paeth, Adaptive }
 
 The colour type is the smallest that loses nothing: gray if every pixel's red, green and blue are equal, no alpha if every alpha is full. So a `decode` of an `encode` gives the same samples, in that smaller layout when it applied; `img.convert(layout)` brings it back. `encode16` keeps 16 bits even when they would fit 8.
 
-## Speed
+## Pitfalls
 
-Natively, on the shared 4-core x86-64 machine of 2026-11-25, the 12-megapixel picture of `benchmarks/images_std.my` (a photo-like RGB image):
+- **Photos get large**: use JPEG for them.
+- **`decode` takes bytes**: `fs.read_bytes(path)` first, or `imageio.load(path)`.
 
-| Work | std.png | Pillow 13 (libpng, zlib-ng) |
-| --- | --- | --- |
-| Decode | 400 ms (inflate 255 ms, chunks and CRC 60 ms, unfiltering about 85 ms) | 196 ms |
-| Encode, level 6, adaptive | 5.2 s (deflate 4.7 s, choosing and applying filters 0.48 s) | 3.1 s |
-| File size | 13.66 MB | 14.7 MB |
+## See also
 
-Most of the time is std.compress's: the PNG side is the unfiltering (in place in the inflated data, an 8-bit image's samples are that list itself) and the filter choice, whose Paeth predictor is computed without branches.
-
-## Not yet
-
-APNG (`acTL`, `fcTL`, `fdAT`: the first frame is what `decode` gives), writing metadata chunks, lower bit depths for gray (a gray image whose levels fit 4 bits is written at 8), and colour management (`gAMA` and `iCCP` are kept, not applied).
+[[Language/Standard-library/Imageio]], [[Language/Standard-library/Image]], [[Language/Standard-library/Jpeg]].

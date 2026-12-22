@@ -1,0 +1,8 @@
+fun main() {
+    var towels = 1
+    print(f"packed: {towels}")
+    towels += 2
+    print(f"packed: {towels}")
+    towels += 3
+    print(f"packed: {towels}")
+}

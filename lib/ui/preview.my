@@ -1,18 +1,17 @@
-// Previews (MYLA-1263, the proposed D364; docs/Architecture/UI.md,
-// "Previews and the host"): a `#preview` function returns a `View` or a
-// `Preview`, which `myla preview` shows in a window its host owns.
+// Previews: a `#preview` function returns a `View` or a `Preview`, which
+// `myla preview` shows in a window its host owns.
 //
 // A `Preview` is a model with its dependencies erased: `preview(model,
-// deps)` keeps an async closure that, given a host's `Session`, runs the
-// app loop of that model (the loop's own, `serve_model`, generic in the
-// model's types) on a headless window, so that the host, which knows no
-// model's type, isn't generic. The closure captures the model and the
-// dependencies by value, and the loop owns them from its start, as
-// `run_on` owns its model. The host can't feed a window it handed over
-// (a window is a value: the loop's copy is its own), so the session
-// carries a channel of commands and a notifier instead: the host posts a
-// command and notifies; the loop, and the jobs' posts to the inbox, wake
-// on that one notifier (the window's waker is made of it, MYLA-1190).
+// deps)` keeps an async closure that, given a host's `Session`, runs the app
+// loop of that model (the loop's own, `serve_model`, generic in the model's
+// types) on a headless window, so that the host, which knows no model's
+// type, isn't generic. The closure captures the model and the dependencies
+// by value, and the loop owns them from its start, as `run_on` owns its
+// model. The host can't feed a window it handed over (a window is a value:
+// the loop's copy is its own), so the session carries a channel of commands
+// and a notifier instead: the host posts a command and notifies; the loop,
+// and the jobs' posts to the inbox, wake on that one notifier (the window's
+// waker is made of it).
 
 import std.task as task
 import std.font as font
@@ -42,8 +41,8 @@ pub enum Command {
     Resize(int, int, float)
     // another theme: taken unless the preview set its own
     Retheme(Theme)
-    // another locale (`"de-CH"`, `"qps"`; `""` the reference): taken
-    // unless the preview set its own (MYLA-1643)
+    // another locale (`"de-CH"`, `"qps"`; `""` the reference): taken unless
+    // the preview set its own
     Relocale(str)
     // the semantic tree, shown at once
     Tree
@@ -60,14 +59,10 @@ pub enum Shown {
     Frame(Image8, image.Rect, float)
     // the semantic tree, in points
     Tree([Semantic])
-    // the pointer's shape changed (std.window's `Cursor`, MYLA-1219)
+    // the pointer's shape changed (std.window's `Cursor`)
     Pointer(Cursor)
 }
 
-// What a host gives a preview it runs: the commands it posts (then it
-// notifies `bell`), the faces, the theme, the size in points and the scale
-// to start with, whether the theme is the preview's own (a `Retheme` is
-// ignored then), and where the preview's frames and trees go.
 pub struct Session {
     commands: task.Channel<Command>,
     bell: Notifier,
@@ -78,14 +73,12 @@ pub struct Session {
     height: int,
     scale: float,
     show: async (Shown) -> (),
-    // the locale to start in (`""`: the reference), and whether it is the
-    // preview's own (a `Relocale` is ignored then)
     locale: str,
     own_locale: bool,
 }
 
-// A slot a preview starts in a state (`Preview.set_local`, MYLA-1501): the
-// query that finds the element, the slot's name, the value erased.
+// A slot a preview starts in a state (`Preview.set_local`): the query that
+// finds the element, the slot's name, the value erased.
 pub struct SlotStart {
     priv query: Query,
     priv name: str,
@@ -100,7 +93,7 @@ pub struct SlotStart {
 // scale (0: the host's), and slots started in a state.
 pub struct Preview {
     theme: Option<Theme>,
-    // the locale it is shown in, whatever the host's (MYLA-1643)
+    // the locale it is shown in, whatever the host's
     locale: Option<str>,
     width: int,
     height: int,
@@ -159,7 +152,7 @@ impl Preview {
     }
 
     // The locale it is shown in (`"de-CH"`, `"qps"` the pseudo-locale),
-    // whatever the host's: a preview per locale (MYLA-1643).
+    // whatever the host's: a preview per locale.
     fun locale(self, tag: str) -> Preview {
         var p = self
         p.locale = Some(tag)
@@ -184,10 +177,10 @@ impl Preview {
 
     // The slot `name` (`local`) around the element `q` finds (its own
     // view's, the nearest enclosing it), else the first inside it, started
-    // at `value` (MYLA-1501, D415): set after the first messages, before
-    // the first frame, as the test driver's `set_local` sets it, in the
-    // order given (a slot inside a layer another one opens comes after
-    // it). A slot not found is said on stderr and passed over.
+    // at `value`: set after the first messages, before the first frame, as
+    // the test driver's `set_local` sets it, in the order given (a slot
+    // inside a layer another one opens comes after it). A slot not found is
+    // said on stderr and passed over.
     fun set_local<T: ToJson>(self, q: Query, name: str, value: T) -> Preview {
         var p = self
         p.slots.push(SlotStart { query: q, name: name, value: value.to_json(), field: "" })
@@ -195,7 +188,7 @@ impl Preview {
     }
 
     // The state field `path` (`"field"`, `"view_name.field"`) of the view
-    // around the element `q` finds started at `value` (D423), found as
+    // around the element `q` finds started at `value`, found as
     // `TestApp.set_state` finds it, when `set_local`'s slots are started.
     fun set_state<T: ToJson>(self, q: Query, path: str, value: T) -> Preview {
         let (view, f) = state_path(path)

@@ -1,5 +1,4 @@
-// std.archive: tar archives, read and written, and zip archives, read
-// (MYLA-352).
+// std.archive: tar archives, read and written, and zip archives, read.
 //
 // tar is POSIX's ustar format. A name longer than ustar's fields hold (100
 // bytes, or a prefix of 155 and a name of 100 split at a `/`), a link
@@ -30,8 +29,7 @@ import std.str as str_m
 import std.list as list_m // `filled`
 import std.bytes as bytes_m // `from_str`, `to_str`
 
-// Why an archive couldn't be read or written (D168: the variants carry
-// different data, so it is a bare enum).
+// Why an archive couldn't be read or written.
 pub enum ArchiveError {
     // The archive ends inside a header or an entry's data
     Truncated,

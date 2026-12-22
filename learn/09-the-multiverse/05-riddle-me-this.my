@@ -11,6 +11,9 @@
 //
 // `is_palindrome` only works on bare lowercase words. Fix it before
 // Batman has to say it. (He will. He's Batman.)
+//
+// Look it up: [[Language/Standard-library/Char]],
+// [[Language/Standard-library/List]].
 #test("Never odd or even")[true]
 #test("Was it a car or a cat I saw?")[true]
 #test("Riddle me this")[false]

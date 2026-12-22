@@ -1,6 +1,8 @@
 # std.locale_*
 
-The data of each shipped locale, one module a locale (D484, [[MYLA-1632]]): `std.locale_en_gb` (the owner's reference locale), `std.locale_en_us`, `std.locale_de_ch`, `std.locale_de` (what de-CH's catalogs fall back to), `std.locale_fr`, `std.locale_it` and `std.locale_vi`. Each has `locale() -> i18n.Locale`, the data with its plural rules parsed, which [[Language/Standard-library/I18n]]'s formatting functions and a catalog's layers take, and `data() -> i18n.LocaleData`, the record as it is. A program carries the modules it imports and nothing else, and a `myla check` of one that imports none reads none.
+How a language and region write numbers, dates, currencies and lists. Each has a module of its own: `std.locale_en_gb`, `std.locale_en_us`, `std.locale_de`, `std.locale_de_ch`, `std.locale_fr`, `std.locale_it` and `std.locale_vi`. Import the ones your program needs and hand them to the functions of [[Language/Standard-library/I18n]].
+
+Each module has `locale() -> i18n.Locale`, which you use, and `data() -> i18n.LocaleData`, the raw record below.
 
 ```myla
 import std.i18n as i18n
@@ -36,7 +38,7 @@ A module is about 5 to 6 KB of source; in a binary the first locale with its for
 
 ## Where the data comes from
 
-`scripts/gen_std_cldr.py` writes the modules. There is no CLDR release in the repository, so it asks Node's `Intl`, which carries ICU and CLDR (when it ran: Node v22.23.5, ICU 78.3, **CLDR 48.0**; each module names its versions): number symbols and patterns from `NumberFormat.formatToParts`, currencies, month and weekday names, date and time patterns rebuilt in CLDR's syntax from `DateTimeFormat.formatToParts` (every field checked against the name tables, a pattern that doesn't rebuild stops the generator), list patterns from `ListFormat`, relative times from `RelativeTimeFormat` (the named ones where `numeric: "auto"` differs from the number's form).
+There is no CLDR release in the repository, so it asks Node's `Intl`, which carries ICU and CLDR (when it ran: Node v22.23.5, ICU 78.3, **CLDR 48.0**; each module names its versions): number symbols and patterns from `NumberFormat.formatToParts`, currencies, month and weekday names, date and time patterns rebuilt in CLDR's syntax from `DateTimeFormat.formatToParts` (every field checked against the name tables, a pattern that doesn't rebuild stops the generator), list patterns from `ListFormat`, relative times from `RelativeTimeFormat` (the named ones where `numeric: "auto"` differs from the number's form).
 
 `Intl` doesn't give the plural rules' text, only their choices: the rules in the generator were **typed from memory** in CLDR's syntax and are checked against `Intl.PluralRules` before anything is written, over the integers 0 to 3,000 and millions, decimals with one to three fraction digits, and every integer's ordinal; a rule that chooses otherwise stops the generator. They are:
 
@@ -56,4 +58,11 @@ scripts/gen_std_cldr.py --check    # exit 1 if a module isn't what it would writ
 scripts/gen_std_cldr.py --oracle   # write tests/burn/data/i18n_oracle.json, Intl's answers
 ```
 
-A locale is added by adding its tag to `LOCALES` in the generator (and its language's rules to `RULES`), to `data_tags` in [[selfhost/i18n_cmd.my]] (a test checks the two lists agree), running the generator and `--oracle`, and bootstrapping.
+## Pitfalls
+
+- **Only imported locales are in your program.** A reader with another one gets the fallback you choose.
+- **The names are fixed**: a locale that isn't in the list has no module.
+
+## See also
+
+[[Language/Standard-library/I18n]], the lesson [[Tutorial/Translating-a-program]].

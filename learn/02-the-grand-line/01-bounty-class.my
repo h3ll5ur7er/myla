@@ -11,8 +11,11 @@
 // - below a billion: `"supernova"`
 // - a billion or more: `"emperor"`
 //
+// `if … { } else if … { } else { }` tries the conditions from top to bottom.
 // `bounty_class` gets it wrong for everybody but rookies. Fix it.
 // (`int64` holds big numbers; `_` in a number is only for reading.)
+//
+// Look it up: [[Tutorial/Decisions]].
 #test(30_000_000)["rookie"]
 #test(300_000_000)["supernova"]
 #test(3_000_000_000)["emperor"]

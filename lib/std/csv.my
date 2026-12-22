@@ -1,4 +1,4 @@
-// std.csv: comma-separated values after RFC 4180 (MYLA-332, D164).
+// std.csv: comma-separated values after RFC 4180.
 //
 // A record is a line of fields split by the delimiter (`,` unless given). A
 // field that starts with `"` is quoted: it ends at the next lone `"`, a `""`
@@ -48,7 +48,7 @@ pub struct CsvError {
 }
 
 impl CsvError {
-    // The reason in words, without the position (D168).
+    // The reason in words, without the position.
     #test(CsvError { kind: CsvErrorKind.BareQuote, line: 2, col: 5 })["'\"' in an unquoted field"]
     #test(CsvError { kind: CsvErrorKind.UnclosedQuote, line: 1, col: 1 })["a quoted field without its closing '\"'"]
     #test(CsvError { kind: CsvErrorKind.AfterQuote, line: 1, col: 4 })["a delimiter or a line end expected after '\"'"]
@@ -361,7 +361,7 @@ pub struct CsvStreamReader<R> {
     priv io: Option<IoError>,
     // a record that reaches the end of rd's bytes waits for more: the bytes
     // read since are gathered in `more`, and `scan` says, from them alone,
-    // whether the record has ended in them (M17)
+    // whether the record has ended in them
     priv waiting: bool,
     priv more: StringBuilder,
     priv scan: int,
@@ -438,7 +438,7 @@ impl<R: Read> CsvStreamReader<R> {
     // end of the bytes read so far waits: the reads after it are scanned,
     // each byte once, and kept aside until the record ends in them, and then
     // it is read again, once. So a record costs time linear in its length
-    // however few bytes each read gives (M17).
+    // however few bytes each read gives.
     fun read_record(var self) -> Result<Option<[str]>, CsvError> {
         while !self.done {
             if self.waiting {

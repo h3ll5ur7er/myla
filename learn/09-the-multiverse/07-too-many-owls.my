@@ -1,0 +1,23 @@
+// title: Too Many Owls
+// xp: 25
+// hidden: senders #test(["Luna", "Luna", "Luna"])[1]
+// hint: `len()` counts the letters, not the people. You need a collection that keeps every value once.
+// hint: Make an empty set with `set.new<str>()`, `insert` every sender in a loop, and give its `len()`.
+//
+// Forty owls land on the breakfast table, but several come from the same
+// person. `senders` gets the name on every letter and should give the number
+// of **different** people.
+//
+// A set keeps each value only once. It is in the module `std.set`, imported
+// below: `set.new<str>()` makes an empty set of strings, `s.insert(x)` adds
+// a value to it, `s.len()` counts them.
+//
+// Look it up: [[Tutorial/Maps-and-sets]], [[Language/Standard-library/Set]].
+import std.set as set
+
+#test(["Molly", "Hagrid", "Molly"])[2]
+#test([])[0]
+#test(["a", "b", "c"])[3]
+fun senders(letters: [str]) -> int {
+    return letters.len()
+}

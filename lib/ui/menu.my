@@ -1,14 +1,14 @@
-// Menus (MYLA-1303, MYLA-1217, docs/Architecture/UI.md, "Overlays"): a
-// menu is a layer (ui/overlay.my) whose being open is the framework's
-// state by element, as hover and focus are: `menu_button(label) { … }`
-// opens it from a button, `.context_menu { … }` from a secondary click or
-// the menu key, at the pointer; `picker_style(menu_picker)` makes a picker
-// a button that opens a menu of its choices. Its items are views: `item`
-// (with `.checked`, `.disabled`, `.shortcut`), `separator`, and `submenu`,
-// a menu beside its item. The arrows, Home and End move through the items,
-// Enter and Space fire one, Right and Left open and close a submenu,
-// Escape closes, letters typed find an item by its title's start; the
-// pointer highlights and fires. An item fired closes every menu.
+// Menus (docs/Architecture/UI.md, "Overlays"): a menu is a layer
+// (ui/overlay.my) whose being open is the framework's state by element, as
+// hover and focus are: `menu_button(label) { … }` opens it from a button,
+// `.context_menu { … }` from a secondary click or the menu key, at the
+// pointer; `picker_style(menu_picker)` makes a picker a button that opens a
+// menu of its choices. Its items are views: `item` (with `.checked`,
+// `.disabled`, `.shortcut`), `separator`, and `submenu`, a menu beside its
+// item. The arrows, Home and End move through the items, Enter and Space
+// fire one, Right and Left open and close a submenu, Escape closes, letters
+// typed find an item by its title's start; the pointer highlights and fires.
+// An item fired closes every menu.
 
 from std.window import Key
 from .geometry import Rect, Point, Proposal, Size, size, rect, point, INFINITY
@@ -78,11 +78,10 @@ pub fun item<L: Labelled>(title: L, action: Action) -> View {
     return labelled(title, (s: str) => view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: s, action: action, chord: "", checked: false, sub: false, lit: false }), [])))
 }
 
-// The framework's context menu of a text view around `v` (MYLA-1215):
-// Cut, Copy, Paste and Select all (`all`; else Copy and Select all, for
-// text that can't be edited), each enabled as `port.can` says, firing the
-// command on the focused text view. `v` itself without a runtime to take
-// the commands.
+// The framework's context menu of a text view around `v`: Cut, Copy, Paste
+// and Select all (`all`; else Copy and Select all, for text that can't be
+// edited), each enabled as `port.can` says, firing the command on the
+// focused text view. `v` itself without a runtime to take the commands.
 pub fun text_menu(v: View, port: EditPort, all: bool) -> View {
     if port.requests.is_none() {
         return v
@@ -143,10 +142,9 @@ impl View {
         return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: keys_of_items(items), fallback: false }), [self, menu_panel(items)]))
     }
 
-    // The framework's context menu of a text view (internal, MYLA-1215):
-    // its items' shortcuts are shown, not registered (the view takes the
-    // keys itself), and a program's own `.context_menu` around the view
-    // replaces it.
+    // The framework's context menu of a text view (internal): its items'
+    // shortcuts are shown, not registered (the view takes the keys itself),
+    // and a program's own `.context_menu` around the view replaces it.
     fun edit_context_menu(self, items: [View]) -> View {
         return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: [], fallback: true }), [self, menu_panel(items)]))
     }

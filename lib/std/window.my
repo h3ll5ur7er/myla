@@ -1,9 +1,7 @@
-// std.window — windows, their events and a surface to show pixels on
-// (D314, MYLA-985).
+// std.window — windows, their events and a surface to show pixels on.
 //
 // - `open(title, width, height)` gives the system's window (X11 on Linux,
-//   MYLA-986; user32 on Windows, MYLA-1106; a page's canvas on wasm32,
-//   std.window_page, MYLA-1145), or a headless one when
+//   user32 on Windows, a page's canvas on wasm32), or a headless one when
 //   `MYLA_WINDOW=headless`;
 //   `headless(width, height, scale)` always gives one in memory, on every
 //   target and under the interpreter.
@@ -15,8 +13,8 @@
 //   its events from the program (`inject`) and runs a virtual frame clock
 //   (`now`, `advance`); `set_clock` injects a clock on any backend.
 // - `w.waker()` gives a `Waker`, a handle any task may keep: its `wake()`
-//   makes the window's waiting or next `next_event` give `Event.Wake`
-//   (MYLA-1190), so a task can wait for "a window event or a message".
+//   makes the window's waiting or next `next_event` give `Event.Wake`,
+//   so a task can wait for "a window event or a message".
 // - Events have a text form, one a line (`key ctrl+q down`, `text hi`,
 //   `button left down 3 4`), which their `Format` writes and
 //   `parse_events` reads: `MYLA_WINDOW_EVENTS` names a file of them for a
@@ -71,8 +69,8 @@ pub enum Event {
     Scroll(float, float)
     // the keyboard's focus gained (true) or lost
     Focus(bool)
-    // the window's `Waker` was woken (MYLA-1190): one or more `wake()`s
-    // since the last `Wake`
+    // the window's `Waker` was woken: one or more `wake()`s since the last
+    // `Wake`
     Wake
 }
 
@@ -138,10 +136,10 @@ pub fun no_modifiers() -> Modifiers {
 
 // --- errors ----------------------------------------------------------------------
 
-// Why a window failed (D168).
+// Why a window failed.
 #derive(Eq)
 pub enum WindowError {
-    // no windows on this target (D132), or not yet
+    // no windows on this target, or not yet
     Unsupported(str)
     // no display to open a window on: what was missing
     NoDisplay(str)
@@ -554,8 +552,8 @@ pub fun term_key(k: Key, m: Modifiers) -> Option<term.Key> {
 pub const FRAME_NS: int64 = 16666667
 
 // How long `clipboard()` waits for the program that owns the clipboard to
-// answer, in milliseconds (MYLA-1042): a program that is busy or gone can't
-// hang the window for longer.
+// answer, in milliseconds: a program that is busy or gone can't hang the
+// window for longer.
 pub const CLIPBOARD_WAIT_MS: int = 2000
 
 // How often, and how far apart, a Windows window tries to open the
@@ -683,10 +681,10 @@ struct Wakes {
     seen: task.Listener,
 }
 
-// A handle that ends a window's wait (MYLA-1190): `wake()` from any task or
-// actor makes the window's waiting or next `next_event` give `Event.Wake`.
-// Copies reach the same window; wakes before the window looks coalesce
-// into one `Wake`, and none is lost.
+// A handle that ends a window's wait: `wake()` from any task or actor makes
+// the window's waiting or next `next_event` give `Event.Wake`. Copies reach
+// the same window; wakes before the window looks coalesce into one `Wake`,
+// and none is lost.
 pub struct Waker {
     n: task.Notifier,
 }
@@ -702,9 +700,9 @@ impl Waker {
 
 // --- the clipboard, the pointer's shape, the frame's colours ---------------------
 
-// The pointer's shape over a window (MYLA-1043, MYLA-1141): what a control
-// under it asks for. X11 draws them from its cursor font, Windows from its
-// system cursors; a headless window keeps the last one.
+// The pointer's shape over a window: what a control under it asks for. X11
+// draws them from its cursor font, Windows from its system cursors; a
+// headless window keeps the last one.
 #derive(Eq, Hash)
 pub enum Cursor {
     // the usual arrow
@@ -731,9 +729,9 @@ pub enum Cursor {
     Crosshair
 }
 
-// The colours of the system's frame around a window (MYLA-1432): a dark
-// frame, and the title bar's, its text's and the border's colours where
-// the platform takes them (`None`: the system's own). Alpha is ignored.
+// The colours of the system's frame around a window: a dark frame, and the
+// title bar's, its text's and the border's colours where the platform takes
+// them (`None`: the system's own). Alpha is ignored.
 #derive(Eq)
 pub struct FrameColors {
     dark: bool,
@@ -789,8 +787,7 @@ pub struct Window {
     priv clock: Clock,
     priv closed: bool,
     priv wakes: Option<Wakes>,
-    // the pointer's shape asked for, and the frame's colours (MYLA-1043,
-    // MYLA-1432)
+    // the pointer's shape asked for, and the frame's colours
     priv cursor: Cursor,
     priv colors: FrameColors,
 }
@@ -1573,9 +1570,9 @@ impl X11Window {
 }
 
 impl Window {
-    // The window's waker (MYLA-1190), made at the first call: a handle any
-    // task may keep, whose `wake()` makes this window's waiting or next
-    // `next_event` give `Event.Wake`. Every call gives the same one.
+    // The window's waker, made at the first call: a handle any task may
+    // keep, whose `wake()` makes this window's waiting or next `next_event`
+    // give `Event.Wake`. Every call gives the same one.
     fun waker(var self) -> Waker {
         match self.wakes {
             Some(k) => { return Waker { n: k.n } }
@@ -1587,10 +1584,10 @@ impl Window {
         }
     }
 
-    // Whether a wake came since the window last gave `Wake` (MYLA-1190):
-    // then the window looks afresh from now on. Wakes that come between the
-    // look and the new listener are in this one `Wake` (they happened
-    // before it is given, so their messages are there to be read).
+    // Whether a wake came since the window last gave `Wake`: then the window
+    // looks afresh from now on. Wakes that come between the look and the new
+    // listener are in this one `Wake` (they happened before it is given, so
+    // their messages are there to be read).
     priv fun woken(var self) -> bool {
         match self.wakes {
             Some(k) => {
@@ -2024,24 +2021,22 @@ impl Window {
         }
     }
 
-    // `text` put on the system's clipboard (X11's `CLIPBOARD`), for this
-    // and other programs to paste, until another program puts something
-    // there (MYLA-1042, MYLA-1140; D383, proposed). Async because it may
-    // have to wait: on Windows for another program that holds the clipboard
-    // open, on a headless window for the clipboard it shares. `Closed`
-    // after `close`.
+    // `text` put on the system's clipboard (X11's `CLIPBOARD`), for this and
+    // other programs to paste, until another program puts something there.
+    // Async because it may have to wait: on Windows for another program that
+    // holds the clipboard open, on a headless window for the clipboard it
+    // shares. `Closed` after `close`.
     async fun set_clipboard(var self, text: str) -> Result<(), WindowError> {
         let r = await self.put_text(false, text)
         return r
     }
 
     // The text on the system's clipboard, whoever put it there: `""` when
-    // there is none or it holds no text. The task waits for the program
-    // that owns it to answer (on X11 a conversation through the server),
-    // at most `CLIPBOARD_WAIT_MS`: the events that come meanwhile are kept
-    // for `next_event`, in order, and the window goes on answering for its
-    // own clipboard (D383). A program that doesn't answer in time is
-    // `Protocol`.
+    // there is none or it holds no text. The task waits for the program that
+    // owns it to answer (on X11 a conversation through the server), at most
+    // `CLIPBOARD_WAIT_MS`: the events that come meanwhile are kept for
+    // `next_event`, in order, and the window goes on answering for its own
+    // clipboard. A program that doesn't answer in time is `Protocol`.
     async fun clipboard(var self) -> Result<str, WindowError> {
         let r = await self.get_text(false)
         return r
@@ -2062,10 +2057,10 @@ impl Window {
     }
 
     // The clipboard and selection of the headless window `other` shared by
-    // this one, which must be headless too (else nothing changes): what
-    // one puts there the other reads, as two windows of a program on a
-    // display would. A headless window's clipboard is its own (and its
-    // copies') until then: Myla has no global variables (D28).
+    // this one, which must be headless too (else nothing changes): what one
+    // puts there the other reads, as two windows of a program on a display
+    // would. A headless window's clipboard is its own (and its copies')
+    // until then: Myla has no global variables.
     fun share_clipboard(var self, other: Window) {
         match (self.backend, other.backend) {
             (InMemory(h), InMemory(o)) => {
@@ -2177,10 +2172,9 @@ impl Window {
         }
     }
 
-    // The pointer's shape while it is over the window (MYLA-1043,
-    // MYLA-1141; D384, proposed): from now on, until the next call. A
-    // shape the system can't show is shown as the nearest it has; nothing
-    // fails.
+    // The pointer's shape while it is over the window: from now on, until
+    // the next call. A shape the system can't show is shown as the nearest
+    // it has; nothing fails.
     fun set_cursor(var self, c: Cursor) {
         self.cursor = c
         if self.closed {
@@ -2211,11 +2205,11 @@ impl Window {
     }
 
     // The system's frame around the window in a theme's colours, where the
-    // platform takes them (MYLA-1432; D384, proposed): `dark` for a dark
-    // title bar, and on Windows 11 the title bar's, its text's and the
-    // border's colours (`None`: the system's). A hint: a platform or a
-    // window manager that doesn't take it leaves the frame as it was, and
-    // nothing fails. `frame_colors()` gives what was asked.
+    // platform takes them: `dark` for a dark title bar, and on Windows 11
+    // the title bar's, its text's and the border's colours (`None`: the
+    // system's). A hint: a platform or a window manager that doesn't take it
+    // leaves the frame as it was, and nothing fails. `frame_colors()` gives
+    // what was asked.
     fun set_frame_colors(var self, dark: bool, caption: Option<Color> = None, text: Option<Color> = None,
                          border: Option<Color> = None) {
         self.colors = FrameColors { dark: dark, caption: caption, text: text, border: border }
@@ -2322,12 +2316,12 @@ impl Window {
     }
 
     // The top-left corner of the window's client area on the screen, in
-    // device pixels (MYLA-1590): X11's from the window manager's
-    // ConfigureNotify or a TranslateCoordinates round trip, a headless
-    // window's where `set_origin` put it ((0, 0) at first), Windows' asked
-    // for at each call (`ClientToScreen`, MYLA-1615). `None` where the
-    // system doesn't say: in a page (a browser tells no page where its
-    // canvas is on the screen), and on a closed window.
+    // device pixels: X11's from the window manager's ConfigureNotify or a
+    // TranslateCoordinates round trip, a headless window's where
+    // `set_origin` put it ((0, 0) at first), Windows' asked for at each call
+    // (`ClientToScreen`). `None` where the system doesn't say: in a page (a
+    // browser tells no page where its canvas is on the screen), and on a
+    // closed window.
     fun origin(var self) -> Option<(int, int)> {
         if self.closed {
             return None

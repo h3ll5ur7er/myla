@@ -1,0 +1,24 @@
+// title: Treasure Sum
+// xp: 20
+// hidden: treasure #test(20)[78]
+// hint: A number is a multiple of 3 when dividing it by 3 leaves no remainder.
+// hint: Join the two conditions with "or" (`||`), and only then add `i` to the total.
+//
+// Nami counts treasure: every coin numbered below `limit` that is a multiple
+// of 3 or of 5. Below 10 those are 3, 5, 6 and 9, worth 23 together.
+//
+// The loop is there: `for i in 1..limit` gives `i` the numbers from 1 to
+// `limit - 1`, one after the other. Inside it, add `i` to `total` when it
+// counts. `i % 3` is what is left over when 3 divides `i`; `||` means "or".
+//
+// Look it up: [[Tutorial/Loops]].
+#test(10)[23]
+#test(16)[60]
+#test(1000)[233168]
+fun treasure(limit: int) -> int {
+    var total = 0
+    for i in 1..limit {
+        // add i when it counts
+    }
+    return total
+}

@@ -10,6 +10,8 @@
 //
 // Strings have `split(sep)`, which gives a `[str]`; lists have `reversed()`
 // and, for strings, `join(sep)`; and strings have `to_upper()`. Chain them.
+//
+// Look it up: [[Tutorial/Lists]], [[Language/Standard-library/Str]].
 #test("i am inevitable")["INEVITABLE AM I"]
 #test("snap")["SNAP"]
 fun monologue(sentence: str) -> str {

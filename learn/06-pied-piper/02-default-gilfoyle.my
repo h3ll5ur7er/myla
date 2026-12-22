@@ -8,6 +8,9 @@
 // nickname. `server_name` doesn't compile: it returns an `Option<str>` where
 // a `str` is promised. Give the nickname when there is one, and `"Gilfoyle"`
 // when there isn't.
+//
+// Look it up: [[Tutorial/Missing-values-and-errors]],
+// [[Language/Standard-library/Option]].
 #test(Some("Anton"))["Anton"]
 #test(None)["Gilfoyle"]
 fun server_name(nickname: Option<str>) -> str {

@@ -1,78 +1,96 @@
 # std.str
 
-Methods on `str` for searching, splitting, trimming, case and replacing ([[MYLA-321]]). They are in an `impl str`, so a call reads like a built-in one: `line.split(",")`. Every program sees them without an import ([[MYLA-320]]).
+Methods for text: searching, cutting, trimming, changing case, replacing. They work on every `str` in every program, without an import.
 
 ```myla
 fun main() {
-    let text = "name = Ada\r\nlangs = myla, rust\r\n\r\n"
-    for line in text.lines() {
-        if let Some(i) = line.find(" = ") {
-            let key = line[:i].to_upper()
-            let values = line[i + 3:].split(", ")
-            print(f"{key.pad_end(6, '.')} {values.len()}: {values[0]}")
-        }
-    }
-    print("  a  b ".trim().replace(" ", "+"))
-    print(match "v1.2".strip_prefix("v") {
-        Some(v) => v
-        None => "none"
-    })
+    let line = "  name = Ada Lovelace  "
+    let parts = line.trim().split(" = ")
+    print(parts[0].to_upper())
+    print(parts[1].replace("Ada", "A."))
+    print(line.contains("Love"))
+    if let Some(i) = line.find("=") { print(i) }
 }
 // output:
-// NAME.. 1: Ada
-// LANGS. 2: myla
-// a++b
-// 1.2
+// NAME
+// A. Lovelace
+// true
+// 7
 ```
 
-Strings are bytes (D164). A position or a length counts bytes, as `s[i]` and `s.len()` do. Whitespace is ASCII: space, `\t`, `\n`, `\v`, `\f` and `\r`. Case is ASCII too: `to_upper` changes only `a` to `z`, and every other byte stays as it is. The methods take any bytes, not only UTF-8: a piece may start or end inside a character, where a slice `s[a:b]` stops with an error if the character is well-formed (D174).
+A string never changes. Each method gives a new one.
+
+**Positions and lengths count bytes**, and case and spaces mean the ASCII ones: `to_upper` leaves `é` alone. For other scripts see [[Language/Standard-library/Unicode]].
+
+[TOC]
 
 ## Search
 
-| Method | Result |
+| Method | Gives |
 | --- | --- |
-| `find(needle: str) -> Option<int>` | The first position of `needle`; an empty one is found at 0 |
-| `rfind(needle: str) -> Option<int>` | The last position; an empty one is found at the end |
-| `find_from(needle: str, start: int) -> Option<int>` | The first position at or after `start`; a negative `start` counts as 0, one past the end finds nothing |
-| `contains(needle: str) -> bool` | Whether `needle` is in the string |
-| `starts_with(prefix: str) -> bool`, `ends_with(suffix: str) -> bool` | Whether the string starts or ends with it |
-| `count(needle: str) -> int` | The number of matches that don't overlap: `"aaaa".count("aa")` is 2 |
+| `contains(needle: str) -> bool` | whether `needle` is in the text |
+| `starts_with(prefix: str) -> bool`, `ends_with(suffix: str) -> bool` | whether the text begins or ends with it |
+| `find(needle: str) -> Option<int>` | the first position, or `None` |
+| `rfind(needle: str) -> Option<int>` | the last position |
+| `find_from(needle: str, start: int) -> Option<int>` | the first position at or after `start` |
+| `count(needle: str) -> int` | how often it occurs, without overlaps |
 
-A search takes time linear in the length of the text, whatever the needle ([[MYLA-420]], the review's M25). It scans for the needle's first byte and compares the rest there, which is the fastest way for the needles text has; one that spends more than 256 comparisons, plus four for each byte scanned, on partial matches (`"aaa…ab"` in `"aaaa…"`) goes on with the two-way search of Crochemore and Perrin, as musl's `strstr` has it: `rfind` runs it over the text reversed. `split`, `splitn`, `count`, `contains`, `replace` and `replacen` search with `find_from`. Natively, a needle of 40,001 bytes in a text of 80,000 took 2,745 ms before and takes 1 ms; `find`, `count`, `split`, `rfind` and `replace` of short words in 10 MB of text take what they took (12 to 30 ms, 2026-11-10).
+## Cut into pieces
 
-## Split
+```myla
+fun main() {
+    print("a,,b".split(",").len())
+    print("  to be   or not ".words().join("|"))
+    print("one\ntwo\n".lines().len())
+    print("key = a = b".splitn(" = ", 2)[1])
+}
+// output:
+// 3
+// to|be|or|not
+// 2
+// a = b
+```
 
-| Method | Result |
+| Method | Gives |
 | --- | --- |
-| `split(sep: str) -> [str]` | The pieces between the matches of `sep`, empty ones included: `"a,,b".split(",")` is `["a", "", "b"]`, and `"".split(",")` is `[""]` |
-| `splitn(sep: str, n: int) -> [str]` | At most `n` pieces, the last one holding the rest: `"k = v = w".splitn(" = ", 2)` is `["k", "v = w"]` |
-| `words() -> [str]` | The runs of text between whitespace, with no empty ones |
-| `lines() -> [str]` | The lines, without their `\n` or `\r\n`. A final line ending gives no empty last line, and a lone `\r` doesn't end a line |
+| `split(sep: str) -> [str]` | the pieces between the separators, empty ones included; an empty `sep` gives the characters |
+| `splitn(sep: str, n: int) -> [str]` | at most `n` pieces, the last with all the rest |
+| `words() -> [str]` | the words between spaces, tabs and line breaks; never empty ones |
+| `lines() -> [str]` | the lines without their line breaks (`\n` or `\r\n`) |
 
-An empty separator splits into characters, as `chars()` does, but as strings: `"aé".split("")` is `["a", "é"]`. `join` is a method of `[str]`, in `std.list` ([[MYLA-323]]).
+To put pieces together again: `parts.join(", ")` ([[Language/Standard-library/List]]).
 
 ## Trim, case and padding
 
-| Method | Result |
+| Method | Gives |
 | --- | --- |
-| `trim() -> str`, `trim_start() -> str`, `trim_end() -> str` | Without the whitespace at both ends, at the start or at the end; a string of whitespace only gives `""` from each |
-| `strip_prefix(prefix: str) -> Option<str>` | The rest after `prefix`, or `None` if the string doesn't start with it |
-| `strip_suffix(suffix: str) -> Option<str>` | The string before `suffix`, or `None` |
-| `to_upper() -> str`, `to_lower() -> str` | With the ASCII letters changed |
-| `repeat(n: int) -> str` | The string `n` times; `""` for `n <= 0`. The result's room is taken at once, and past 16 copies they go in as a run of copies up to 4,096 bytes long, so a million copies are a few hundred appends ([[MYLA-546]]); more than a `str` holds (2,147,483,647 bytes) is a runtime error naming `n` (D184) |
-| `pad_start(width: int, fill: char) -> str`, `pad_end(width: int, fill: char) -> str` | At least `width` characters, with `fill` added in front or behind; a longer string is never cut, and any width at most its length gives it back. The width counts characters, as a format spec's does; a result longer than a `str` holds is a runtime error naming `width` (D184) |
-
-## Bytes
-
-| Method | Result |
-| --- | --- |
-| `bytes() -> [uint8]` | The string's bytes, in one copy (D180): text goes to any stream as `w.write(line.bytes())`, without an import. `std.bytes`'s `to_str(b)` is the way back |
+| `trim()`, `trim_start()`, `trim_end()` | the text without spaces at both ends, at the start, at the end |
+| `strip_prefix(prefix: str) -> Option<str>`, `strip_suffix(suffix: str) -> Option<str>` | the rest without it, or `None` when it isn't there |
+| `to_upper()`, `to_lower()` | capitals, small letters (`a` to `z` only) |
+| `repeat(n: int) -> str` | the text `n` times |
+| `pad_start(width: int, fill: char) -> str`, `pad_end(width: int, fill: char) -> str` | at least `width` characters, filled in front or behind; a longer text isn't cut |
 
 ## Replace
 
-| Method | Result |
+| Method | Gives |
 | --- | --- |
-| `replace(old: str, new: str) -> str` | Every match of `old` replaced by `new`, from left to right and without overlaps |
-| `replacen(old: str, new: str, n: int) -> str` | The first `n` matches replaced |
+| `replace(old: str, new: str) -> str` | every `old` replaced by `new` |
+| `replacen(old: str, new: str, n: int) -> str` | only the first `n` |
 
-An empty `old` matches before every character and at the end, as in Rust and Python: `"abc".replace("", "-")` is `"-a-b-c-"`. `count` counts the same matches, so `s.count(p)` is always the number of places `s.replace(p, q)` changes.
+## Bytes
+
+| Method | Gives |
+| --- | --- |
+| `bytes() -> [uint8]` | the bytes, for writing to a file or a socket; `bytes.to_str(b)` from [[Language/Standard-library/Bytes]] goes back |
+
+## Pitfalls
+
+- **The result is new.** `s.trim()` alone changes nothing; write `let t = s.trim()`.
+- **`"".split(",")`** gives one empty piece, `[""]`, not an empty list. `words()` gives an empty list.
+- **`find` gives an `Option`**: take the position out with `if let Some(i) = …`.
+- **`s[i]` is a byte.** To go through characters, use `for c in s`.
+- **There is no `s.index`, `s.substring` or `s.is_empty`**: write `s.find(…)`, `s[a:b]` and `s.len() == 0`.
+
+## See also
+
+[[Language/Collections-and-strings#strings]], [[Language/Standard-library/Char]], [[Language/Standard-library/Text]] for parsing and layout, [[Language/Standard-library/Regex]] for patterns, the lesson [[Tutorial/Text]].

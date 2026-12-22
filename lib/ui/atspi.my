@@ -1,5 +1,5 @@
-// The Linux accessibility bridge: AT-SPI2 spoken in Myla (MYLA-1585,
-// MYLA-1586, D453; docs/Architecture/UI.md, "The AT-SPI2 bridge").
+// The Linux accessibility bridge: AT-SPI2 spoken in Myla
+// (docs/Architecture/UI.md, "The AT-SPI2 bridge").
 //
 // A bridge of `ui/access.my` (an `async (AccessPort) -> ()`) that the run's
 // loop starts by itself on Linux where an accessibility bus can be found
@@ -8,14 +8,13 @@
 // element (`/org/a11y/atspi/accessible/<eid>`, the window `.../0`, the
 // application `.../root`) from the latest snapshot the loop sent it, never
 // asking the UI task. A screen reader's first call, or an event listener
-// registered with the registry, turns listening on (D456: nothing is built
-// before); from then on each update's changes become AT-SPI's events, and
-// the actions a client asks for go back to the loop as `port.act`.
+// registered with the registry, turns listening on; from then on each
+// update's changes become AT-SPI's events, and the actions a client asks for
+// go back to the loop as `port.act`.
 //
 // The answers are pure functions of the snapshot (`AtspiTree.answer`,
-// `events_of`), tested without a bus (tests/ui/atspi_test.my) and through
-// libatspi on a private bus (tests/burn/test_atspi.py). What isn't verified
-// against a real screen reader is marked "(unverified)".
+// `events_of`), tested without a bus and through libatspi on a private bus.
+// What isn't verified against a real screen reader is marked "(unverified)".
 
 import std.dbus as dbus
 import std.task as task
@@ -1523,11 +1522,11 @@ fun dump_kids(t: AtspiTree, eid: int, depth: int) -> [str] {
 
 // Whether the target has AT-SPI. lib/ui's loop asks before `atspi_wanted`,
 // so that the compiler leaves the bridge and std.dbus out of every other
-// target's program (MYLA-1732).
+// target's program.
 pub const ON_LINUX: bool = TARGET == "x86_64-linux" || TARGET == "aarch64-linux"
 
-// Whether lib/ui starts the AT-SPI bridge by itself (D456, D490): on Linux,
-// unless `MYLA_UI_ACCESSIBILITY=off`; for a headless window only when
+// Whether lib/ui starts the AT-SPI bridge by itself: on Linux, unless
+// `MYLA_UI_ACCESSIBILITY=off`; for a headless window only when
 // `AT_SPI_BUS_ADDRESS` names a bus (a test's), so that a test run never
 // reaches the desktop's.
 pub fun atspi_wanted(headless: bool) -> bool {
@@ -1735,14 +1734,13 @@ async fun watch_listeners(sub: dbus.Subscription, st: Served, port: AccessPort) 
     }
 }
 
-// The AT-SPI2 bridge (MYLA-1585, D453): a bridge of `Options.bridge`'s
-// kind that lib/ui starts by itself (`atspi_wanted`). It finds the
-// accessibility bus, connects, serves the elements' objects, registers
-// with the registry (`Socket.Embed`), and from a client's first call (or
-// a registered event listener) on takes the loop's updates and emits their
-// events. A bus that isn't there ends it silently; one that refuses,
-// vanishes or sends what is no message, with a line on stderr; never the
-// program.
+// The AT-SPI2 bridge: a bridge of `Options.bridge`'s kind that lib/ui starts
+// by itself (`atspi_wanted`). It finds the accessibility bus, connects,
+// serves the elements' objects, registers with the registry
+// (`Socket.Embed`), and from a client's first call (or a registered event
+// listener) on takes the loop's updates and emits their events. A bus that
+// isn't there ends it silently; one that refuses, vanishes or sends what is
+// no message, with a line on stderr; never the program.
 pub async fun atspi_bridge(port: AccessPort) {
     let Some(address) = await a11y_address() else {
         return

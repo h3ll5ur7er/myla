@@ -1,8 +1,8 @@
-// Layout (MYLA-1182, docs/Architecture/UI.md, D352): SwiftUI's protocol.
-// A parent proposes a size, the child answers with the size it takes, the
-// parent places it. Placing also writes the display list: a flat list of
-// nodes in painting order, each with its box and the operations drawn
-// before and after its children.
+// Layout (docs/Architecture/UI.md): SwiftUI's protocol. A parent proposes a
+// size, the child answers with the size it takes, the parent places it.
+// Placing also writes the display list: a flat list of nodes in painting
+// order, each with its box and the operations drawn before and after its
+// children.
 
 import std.draw as draw
 import std.font as font
@@ -70,12 +70,12 @@ pub enum Handler {
     Row(RowInfo)
 }
 
-// A placed element: its box, the clip it is seen through, its drawing,
-// what it is to the semantic tree and what it does with input. `end` is
-// the index of its last descendant in the list. `states` are the states
-// the layout knows (`state_bit`s: checked, selected, expanded, editable,
-// …; focus, hover and the press are the interaction's), `access` what
-// else it is to assistive technology, None for nothing (MYLA-1580).
+// A placed element: its box, the clip it is seen through, its drawing, what
+// it is to the semantic tree and what it does with input. `end` is the index
+// of its last descendant in the list. `states` are the states the layout
+// knows (`state_bit`s: checked, selected, expanded, editable, …; focus,
+// hover and the press are the interaction's), `access` what else it is to
+// assistive technology, None for nothing.
 pub struct Node {
     eid: int,
     parent: int,
@@ -134,9 +134,9 @@ struct Answer {
 }
 
 // The layout engine (internal): the sizes answered (`memo`, kept across
-// frames by the views' fingerprints: MYLA-1379), text sizes kept across
-// frames, the nodes written. `keep` keeps answers across frames (tests
-// compare pictures without it); `frame` counts layouts.
+// frames by the views' fingerprints), text sizes kept across frames, the
+// nodes written. `keep` keeps answers across frames (tests compare pictures
+// without it); `frame` counts layouts.
 pub struct Engine {
     priv memo: [uint64: Answer],
     keep: bool,

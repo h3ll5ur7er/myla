@@ -1,5 +1,5 @@
 // std.dbus — D-Bus, a client and a peer in plain Myla over std.net's Unix
-// sockets (MYLA-1584, D453): no libdbus, no libc.
+// sockets: no libdbus, no libc.
 //
 // - The wire format: a `Value` is one D-Bus value of any type (the basic
 //   types, strings, object paths, signatures, arrays, dictionaries,

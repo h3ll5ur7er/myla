@@ -1,17 +1,17 @@
-// Accessibility (docs/Architecture/UI.md, "Accessibility"; D450, D451):
-// what assistive technology does to an element by its number, without a
-// pointer (MYLA-1580). The semantic tree says what each element offers
-// (`Semantic.can`); `Runtime.perform` does it the way the keyboard or the
-// element's own handler would, so a screen reader's "activate" reaches a
-// button scrolled out of view, a row of a lazy list or a menu's button
-// alike, and nothing is pressed under a pointer.
+// Accessibility (docs/Architecture/UI.md, "Accessibility"): what assistive
+// technology does to an element by its number, without a pointer. The
+// semantic tree says what each element offers (`Semantic.can`);
+// `Runtime.perform` does it the way the keyboard or the element's own
+// handler would, so a screen reader's "activate" reaches a button scrolled
+// out of view, a row of a lazy list or a menu's button alike, and nothing is
+// pressed under a pointer.
 //
-// And what every platform's bridge reads (MYLA-1583, D450, D456): after a
-// frame whose tree changed, while a bridge listens, the loop publishes a
-// `Snapshot` of the tree with the `Change`s since the last one, through
-// each bridge's `AccessPort`; the bridge's requests (listening on or off,
-// an action by element number) come back as the automation server's do,
-// on a channel that wakes the window, and are served between frames.
+// And what every platform's bridge reads: after a frame whose tree changed,
+// while a bridge listens, the loop publishes a `Snapshot` of the tree with
+// the `Change`s since the last one, through each bridge's `AccessPort`; the
+// bridge's requests (listening on or off, an action by element number) come
+// back as the automation server's do, on a channel that wakes the window,
+// and are served between frames.
 
 import std.task as task
 import std.process as process
@@ -129,13 +129,13 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
 // ---- the snapshot and its diff (MYLA-1583, D450, D456) ---------------------
 
 // The accessibility tree as the UI loop published it after a frame: the
-// window (its title, its size in points, its scale, the element focused,
-// 0 for none, its language: the tag of the locale its root speaks,
-// `en-GB`, `de-CH`, MYLA-1636) and its elements in order, each with its
-// number and its parent's (0: the window). A bridge answers a screen
-// reader's queries from the latest one without asking the UI task (and
-// gives the language as AT-SPI's `Locale`, the mirror's `lang`; a part in
-// another one says it in its element's `Semantic.lang`, MYLA-1718).
+// window (its title, its size in points, its scale, the element focused, 0
+// for none, its language: the tag of the locale its root speaks, `en-GB`,
+// `de-CH`) and its elements in order, each with its number and its parent's
+// (0: the window). A bridge answers a screen reader's queries from the
+// latest one without asking the UI task (and gives the language as AT-SPI's
+// `Locale`, the mirror's `lang`; a part in another one says it in its
+// element's `Semantic.lang`).
 #derive(Eq)
 pub struct Snapshot {
     title: str,
@@ -356,10 +356,9 @@ pub fun diff(a: Snapshot, b: Snapshot) -> [Change] {
 // What the loop sends a bridge after a frame whose tree changed: the
 // snapshot, what changed since the last one it sent (`whole`: none, the
 // first one or one asked for, so the bridge builds from the snapshot), and
-// why the actions asked since couldn't be done; the window's top-left
-// corner on the screen in pixels (`Window.origin()`, None where the system
-// doesn't say) and whether it has the keyboard's focus (MYLA-1585: AT-SPI's
-// screen coordinates and its window events).
+// why the actions asked since couldn't be done; the window's top-left corner
+// on the screen in pixels (`Window.origin()`, None where the system doesn't
+// say) and whether it has the keyboard's focus.
 pub struct Update {
     snapshot: Snapshot,
     changes: [Change],
@@ -391,9 +390,9 @@ pub enum AccessRequest {
     Whole
 }
 
-// A bridge's end of its connection to the UI loop (D450): updates come in,
-// requests go out, each a channel; a request wakes the window, as a post
-// to the inbox does (D361). Copies reach the same connection.
+// A bridge's end of its connection to the UI loop: updates come in, requests
+// go out, each a channel; a request wakes the window, as a post to the inbox
+// does. Copies reach the same connection.
 pub struct AccessPort {
     priv updates: task.Channel<Update>,
     priv requests: task.Channel<AccessRequest>,
@@ -408,8 +407,8 @@ impl AccessPort {
         }
     }
 
-    // Snapshots sent from now on (`on`), or no more: a bridge listens
-    // while it has a client (D456); nothing is built while none listens.
+    // Snapshots sent from now on (`on`), or no more: a bridge listens while
+    // it has a client; nothing is built while none listens.
     async fun listen(self, on: bool = true) {
         await self.ask(AccessRequest.Listen(on))
     }
@@ -467,7 +466,7 @@ pub fun no_hub() -> AccessHub {
                       window: (None, true) }
 }
 
-// Whether `MYLA_UI_ACCESSIBILITY` turns every bridge off (D456).
+// Whether `MYLA_UI_ACCESSIBILITY` turns every bridge off.
 pub fun bridges_off() -> bool {
     return process.env("MYLA_UI_ACCESSIBILITY").unwrap_or("") == "off"
 }
@@ -538,11 +537,11 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     }
 
     // After a frame: a snapshot sent to each bridge that listens when the
-    // tree was rebuilt since the last one, something was said, an action
-    // was refused or a whole one was asked for; nothing at all while none
-    // listens (D456). `title` is the window's, `origin` its place on the
-    // screen, `active` whether it has the keyboard's focus (a change of
-    // either is sent too).
+    // tree was rebuilt since the last one, something was said, an action was
+    // refused or a whole one was asked for; nothing at all while none
+    // listens. `title` is the window's, `origin` its place on the screen,
+    // `active` whether it has the keyboard's focus (a change of either is
+    // sent too).
     async fun publish(var self, title: str, origin: Option<(int, int)> = None, active: bool = true) {
         if !self.hub.on {
             return

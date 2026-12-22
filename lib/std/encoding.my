@@ -1,4 +1,4 @@
-// std.encoding: bytes as hex and Base64 text and back (MYLA-329, D164).
+// std.encoding: bytes as hex and Base64 text and back.
 //
 // Hex is RFC 4648's base 16, written in lower case and read in either.
 // Base64 is RFC 4648's, with the standard alphabet (`+` and `/`) or the
@@ -24,7 +24,7 @@ pub enum EncodingError {
 }
 
 impl EncodingError {
-    // The reason in words, with its position (D168).
+    // The reason in words, with its position.
     #test(EncodingError.BadLength(3))["a length of 3, which no encoding gives"]
     #test(EncodingError.BadChar(1))["not a digit of the alphabet at byte 1"]
     #test(EncodingError.BadPadding(2))["wrong padding at byte 2"]

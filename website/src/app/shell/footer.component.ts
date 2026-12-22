@@ -17,6 +17,7 @@ import { footerLine } from '../core/lore';
         <div>
           <h3>Learn</h3>
           <a routerLink="/quickstart">Quickstart</a>
+          <a routerLink="/tutorial">Tutorial</a>
           <a routerLink="/learn">The course</a>
           <a routerLink="/playground">Playground</a>
         </div>

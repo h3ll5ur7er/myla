@@ -1,7 +1,7 @@
-// Queries of the test driver (MYLA-1185, docs/Architecture/UI.md): which
-// elements of the semantic tree a test means, the way a user finds them.
-// `by.id("save")`, `by.label("+")`, `by.text("3 items")`, `by.role(.Button)`,
-// `by.within(by.id("row-3"), by.role(.Toggle))`.
+// Queries of the test driver (docs/Architecture/UI.md): which elements of
+// the semantic tree a test means, the way a user finds them.
+// `by.id("save")`, `by.label("+")`, `by.text("3 items")`,
+// `by.role(.Button)`, `by.within(by.id("row-3"), by.role(.Toggle))`.
 
 import std.json as json
 from std.json import Json
@@ -26,9 +26,9 @@ pub fun id(s: str) -> Query {
     return Query { what: "id", text: s, role: Role.Group, outer: [], said: None }
 }
 
-// An element whose label (its name) is `s`: a button's or a toggle's
-// text, a text field's placeholder, a text; what `.accessibility_label`
-// names it, in place of any of these (MYLA-1581).
+// An element whose label (its name) is `s`: a button's or a toggle's text, a
+// text field's placeholder, a text; what `.accessibility_label` names it, in
+// place of any of these.
 pub fun label(s: str) -> Query {
     return Query { what: "label", text: s, role: Role.Group, outer: [], said: None }
 }
@@ -38,9 +38,9 @@ pub fun text(s: str) -> Query {
     return Query { what: "text", text: s, role: Role.Group, outer: [], said: None }
 }
 
-// An element whose label came from the message `m` (MYLA-1636): its key
-// and its arguments the same, in whatever language the window speaks. A
-// test that finds elements by message runs in every locale.
+// An element whose label came from the message `m`: its key and its
+// arguments the same, in whatever language the window speaks. A test that
+// finds elements by message runs in every locale.
 pub fun message(m: Message) -> Query {
     return Query { what: "message", text: m.domain + ":" + m.key, role: Role.Group, outer: [], said: Some(m) }
 }
@@ -51,9 +51,9 @@ pub fun message_key(key: str) -> Query {
     return Query { what: "message_key", text: key, role: Role.Group, outer: [], said: None }
 }
 
-// The drag source that carries the text `s` (`.draggable(kind, s)`,
-// MYLA-1670): a to-do's row by its id, whatever it shows. It is no label:
-// a screen reader never says it.
+// The drag source that carries the text `s` (`.draggable(kind, s)`): a
+// to-do's row by its id, whatever it shows. It is no label: a screen reader
+// never says it.
 pub fun payload(s: str) -> Query {
     return Query { what: "payload", text: s, role: Role.Group, outer: [], said: None }
 }

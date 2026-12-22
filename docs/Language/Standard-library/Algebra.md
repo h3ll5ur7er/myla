@@ -1,6 +1,15 @@
 # std.algebra
 
-The traits of a type's distinguished values (D201, [[MYLA-587]]): `Zero` (`fun zero() -> Self`, the additive identity), `One` (`fun one() -> Self`, the multiplicative one; a vector's all ones) and `Identity` (`fun identity() -> Self`, what `*` leaves unchanged for a matrix or a rotation). They are functions without `self` (D172), called on a type, `int.zero()`, `Vec3.zero()`, `Mat4.identity()`, or on a type parameter bounded by the trait, `T.zero()`. Every integer and float type implements `Zero` and `One` here; [[Language/Standard-library/Vector]], [[Language/Standard-library/Matrix]] and [[Language/Standard-library/Quaternion]] implement them for theirs. `sum(xs)` and `product(xs)` fold a list from `T.zero()` and `T.one()`.
+For generic code that needs a zero or a one of a type it doesn't know, such as a sum over any kind of number.
+
+| Trait or function | Gives |
+| --- | --- |
+| `Zero`: `T.zero()` | what changes nothing when added |
+| `One`: `T.one()` | what changes nothing when multiplied; for a vector, all ones |
+| `Identity`: `T.identity()` | the matrix or rotation that changes nothing |
+| `sum(xs)`, `product(xs)` | the elements of a list added or multiplied; 0 and 1 for an empty list |
+
+They are called on the type, `int.zero()`, `Vec3.zero()`, `Mat4.identity()`, or on a type parameter with the bound, `T: Zero`. All number types have `Zero` and `One`; vectors, matrices and quaternions have theirs.
 
 ```myla
 import std.algebra as algebra
@@ -27,4 +36,11 @@ fun main() {
 // 1
 ```
 
-A program that imports this module, or one of the three above, can't also give a number type a `zero` or `one` method of its own: the trait's is the type's method (a `duplicate method`).
+## Pitfalls
+
+- **`0.zero()`** doesn't work: it is called on the type, `int.zero()`.
+- **A `zero` of your own for `int`** collides with this module's: `duplicate method`.
+
+## See also
+
+[[Language/Methods-and-traits#functions-without-self]], [[Language/Generics]], [[Language/Standard-library/Vector]].

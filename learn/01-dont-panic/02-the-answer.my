@@ -10,6 +10,8 @@
 //
 // Fix the computation so the program prints `The answer is 42`. The `f"…"`
 // string puts the value of `answer` where `{answer}` is.
+//
+// Look it up: [[Tutorial/Values-and-expressions]].
 fun main() {
     let answer = 6 + 7
     print(f"The answer is {answer}")

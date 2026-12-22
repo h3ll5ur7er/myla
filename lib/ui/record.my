@@ -1,5 +1,5 @@
 // A run recorded as automation requests by query, and printed as a test
-// (MYLA-1556; docs/Architecture/UI/Automation-protocol.md, "Recording").
+// (docs/Architecture/UI/Automation-protocol.md, "Recording").
 //
 // `MYLA_UI_RECORD_REQUESTS=PATH` turns it on: the run's loop (`app.my`'s
 // `ui_loop`) hands the recorder each window event it takes, with the

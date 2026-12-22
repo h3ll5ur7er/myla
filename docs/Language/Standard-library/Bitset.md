@@ -1,6 +1,8 @@
 # std.bitset
 
-`BitSet`, a set of small non-negative integers that takes a bit for each ([[MYLA-342]]). The integer `i` is bit `i % 64` of the word `i / 64`, a `uint64`, so a set of the integers below n takes n / 8 bytes and the set operations work 64 integers at a time. A set is growable, making room for whatever is inserted, or fixed, holding 0 to n - 1. The module imports `std.int`, for `leading_zeros` and `trailing_zeros`.
+A set of small whole numbers from 0 up, which takes one bit for each. For numbers up to a few million it is much smaller and faster than a `Set<int>`. Good for "which of these are done?" and for sieves.
+
+A set made by `new()` or `of(…)` grows as needed; one made by `fixed(n)` holds 0 to `n - 1` only.
 
 ```myla
 import std.bitset as bitset
@@ -83,7 +85,7 @@ fun main() {
 
 ## Visiting the integers
 
-`for i in b.iter()` visits them in order, without the list `b.items()` makes ([[MYLA-553]]): `b.iter()` is a `BitSetIter`, an `Iterator<int>` (D171) that holds the set as it was and a copy of which keeps its own position, so it goes into a pipeline of [[Language/Standard-library/Iter|std.iter]] too, `b.iter() |> iter.filter((i) => i % 2 == 0) |> iter.count()`. `next_from` does without either:
+`for i in b.iter()` visits them in order, without the list `b.items()` makes: `b.iter()` is a `BitSetIter`, an `Iterator<int>` that holds the set as it was and a copy of which keeps its own position, so it goes into a pipeline of [[Language/Standard-library/Iter|std.iter]] too, `b.iter() |> iter.filter((i) => i % 2 == 0) |> iter.count()`. `next_from` does without either:
 
 ```myla fragment
 var at = b.next_from(0)
@@ -93,7 +95,7 @@ while let Some(i) = at {
 }
 ```
 
-`for i in b` isn't possible: a `BitSet` isn't an iterator itself (D171), and the checker's message says to write `b.iter()` (`help: 'bitset.BitSet' is not an Iterator: write 'b.iter()'`).
+`for i in b` isn't possible: a `BitSet` isn't an iterator itself, and the checker's message says to write `b.iter()` (`help: 'bitset.BitSet' is not an Iterator: write 'b.iter()'`).
 
 ## Equality and keys
 
@@ -105,14 +107,13 @@ A `BitSet` has `#derive(Eq, Hash)`, so it is compared with `==`, is a map key an
 
 A written `impl Hash` that skipped the zero words would have let any two sets of the same integers be equal; the one form per set lets the derived `Eq` and `Hash` say the same without one.
 
-## Speed
+## Pitfalls
 
-Measured natively on x86-64, best of five runs (2026-11-08, `38c1555`):
+- **Negative numbers** stop the program, and so does a number too big for a fixed set.
+- **One huge number** makes a growing set huge. Use [[Language/Standard-library/Set]] for scattered numbers.
+- **`for i in b`**: write `for i in b.iter()`.
+- **The size** is `popcount()`, not `len()`.
 
-| Work | Time |
-| --- | --- |
-| The sieve above, to 10 million, with a fixed `BitSet` | 107 ms |
-| The same with a `[bool]` | 81 ms |
-| `union`, `intersection` and their `popcount`s, of two sets of a million bits, 100 times | 11 ms |
+## See also
 
-A `[bool]` is faster for one bit at a time, where each `BitSet` call checks its bounds; the bit set takes a bit per integer (1.25 MB for 10 million) and does the set operations a word at a time. The highest and lowest bits of a word are std.int's `leading_zeros` and `trailing_zeros` ([[MYLA-396]]). The counting is a SWAR popcount, the module's own: std.int's `count_ones` is the same, but the native backend inlines only a module's own functions, and through a call to it `popcount` took a quarter longer (156 against 125 ms for 2^26 words, [[MYLA-368]]).
+[[Language/Standard-library/Set]], [[Language/Standard-library/Unionfind]].

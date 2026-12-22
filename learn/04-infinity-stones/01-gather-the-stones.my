@@ -10,6 +10,8 @@
 //
 // Lists are values in Myla: `var all = stones` makes your own copy, which you
 // may change as you like (the caller's list stays as it was).
+//
+// Look it up: [[Tutorial/Lists]].
 #test(["Space", "Mind"], "Time")[["Space", "Mind", "Time"]]
 #test([], "Soul")[["Soul"]]
 fun gather(stones: [str], found: str) -> [str] {

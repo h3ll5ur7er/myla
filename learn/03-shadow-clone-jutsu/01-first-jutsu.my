@@ -1,0 +1,26 @@
+// title: First Jutsu
+// xp: 15
+// expect: 49
+// expect: 144
+// hint: `main` calls a function `square` that doesn't exist yet. Write it above or below `main`.
+// hint: It takes one `int`, gives back an `int` (`-> int`), and returns the number times itself.
+//
+// Time to write a function of your own. `main` asks for the squares of 7
+// and 12, but nobody has written `square` yet.
+//
+// A function has a name, parameters with their types, and the type of what
+// it gives back:
+//
+// ```
+// fun double(n: int) -> int {
+//     return n * 2
+// }
+// ```
+//
+// Write `square`, which gives back a number multiplied by itself.
+//
+// Look it up: [[Tutorial/Functions]].
+fun main() {
+    print(square(7))
+    print(square(12))
+}

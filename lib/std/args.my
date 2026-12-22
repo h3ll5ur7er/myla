@@ -1,4 +1,4 @@
-// std.args: command-line arguments (MYLA-333, D164).
+// std.args: command-line arguments.
 //
 // A `Spec` says what a program's arguments are: flags, options with values,
 // positionals, the rest of the arguments, subcommands. It is built by
@@ -26,11 +26,10 @@
 // Strings are bytes: a short name is one ASCII character. A spec that can't
 // be parsed (a name declared twice, an empty one, an option with a space, a
 // required positional after an optional one, a positional after `many` or a
-// command, `many` twice or with commands, a command that can't be given)
-// is a panic where it is built, a mistake in the program as an undeclared
-// name is. Both point at the program's call, not into this module: the
-// methods that check report their caller's position (`#track_caller`,
-// MYLA-435).
+// command, `many` twice or with commands, a command that can't be given) is
+// a panic where it is built, a mistake in the program as an undeclared name
+// is. Both point at the program's call, not into this module: the methods
+// that check report their caller's position (`#track_caller`).
 
 import std.map as map_m // `m.get(k)`
 import std.str as str_m // `find`, `contains`

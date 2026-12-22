@@ -9,6 +9,8 @@
 //
 // Fix the counting. (`how_many` is only there for the tests: it looks one
 // stone up in the census.)
+//
+// Look it up: [[Tutorial/Maps-and-sets]].
 #test(["Time", "Mind", "Time", "Time"], "Time")[3]
 #test(["Time", "Mind", "Time"], "Mind")[1]
 #test(["Time"], "Soul")[0]

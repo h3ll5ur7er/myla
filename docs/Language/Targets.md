@@ -1,83 +1,100 @@
 # Targets
 
-What a Myla program can count on wherever it runs, and what depends on the target it was built for ([[MYLA-266]]). `myla build` builds for the machine it runs on unless `--target` says otherwise (D127), `myla run` builds for it and runs the program, and `myla interp` interprets on the machine itself.
-
-| Target | `--target` | What runs it |
-| --- | --- | --- |
-| Linux on x86-64 | `x86_64-linux` | The machine: a static executable, no libc |
-| Linux on aarch64 | `aarch64-linux` | The machine (a Raspberry Pi 4 or 5 with a 64-bit OS, an ARM server): a static executable, no libc |
-| WebAssembly on WASI preview 1 | `wasm32-wasi` | Node: `node tools/wasm/run.mjs`, or a web page through `tools/wasm/myla.mjs` (D125); a program with a window on a page's canvas through `tools/wasm/window_host.mjs` (D344, D345: the browser's promise integration, JSPI, which the Chromium here has; `tools/wasm/window.html`), and under Node on run.mjs's fake canvas. Node is the host the suites test (D158); another WASI preview 1 host such as wasmtime should run the programs too, but nothing checks it |
-| Windows on x86-64 | `x86_64-windows` | Windows: a static console `.exe` that imports only system DLLs, `kernel32.dll` and, where the program needs them, `bcrypt.dll`, the synch API set's DLL (D212, [[MYLA-722]]), `ws2_32.dll` and `iphlpapi.dll` (sockets), `user32.dll` and `gdi32.dll` (a window, [[MYLA-1106]]) and `dwmapi.dll` (a window's frame colours, [[MYLA-1432]]), cross-built on Linux or built on Windows itself, whose toolchain bootstraps there from `bootstrap/seed-windows.s` under Git Bash with LLVM's tools (D214, [[MYLA-709]], [[Development/Bootstrap#on-windows]]). The whole burn suite runs natively on CI's `windows-latest` (`burn-windows`, D296, [[MYLA-926]]), beside the suites under Wine until that has been green a while (D213), and CI's `windows` job runs there the cases the suites can't ([[MYLA-708]]); on a push to master it publishes that commit's `myla.exe` and `myla-lsp.exe` (D207). Its first step ([[MYLA-702]]) has the standard streams, the heap, the clocks, the arguments and the environment; the rest comes in steps and is `Unsupported` until then ([[MYLA-165]], D210, the last column below) |
+A target is the kind of machine a program is built for. `myla build` builds for the machine you are on; `--target` builds for another one. The language behaves the same everywhere; this page lists what is different around it.
 
 [TOC]
 
+## The targets
+
+| Target | `--target` | Gives |
+| --- | --- | --- |
+| Linux, PC | `x86_64-linux` | a static program that needs nothing installed |
+| Linux, ARM (Raspberry Pi 4 and 5, servers) | `aarch64-linux` | the same |
+| Windows, PC | `x86_64-windows` | a console `.exe` that needs only Windows itself |
+| WebAssembly | `wasm32-wasi` | a `.wasm` module, for Node 22 or newer or a web page |
+
+```bash
+myla build app.my --target x86_64-windows -o app.exe
+myla build app.my --target wasm32-wasi -o app.wasm
+node tools/wasm/run.mjs app.wasm
+```
+
+Which other programs a build needs is on [[Getting started#building-for-other-systems]].
+
 ## The same on every target
 
-The language means the same everywhere, and the interpreter and every target print the same for a program that doesn't depend on what this page lists as differing:
-
-- **Integers**: an overflow and a shift count past the width are runtime errors (`integer overflow`, `shift amount out of range`) under `myla run`, `myla interp`, `myla test` and `myla build --checked` on every target; only a plain `myla build` wraps at the width (`MIN / -1` is `MIN`, `MIN % -1` is 0) and masks shift amounts, the same on every target (D175, [[Language/Expressions-and-operators]]).
-- **Floats** follow IEEE 754 and print the same digits everywhere: the formatting is Myla code (`std.num`). A NaN prints as `nan`. Its sign and payload, which processors set differently, can't be seen: `std.math.to_bits` reads every NaN as `0x7FF8000000000000`, and `copysign` reads a NaN's sign as positive (D128).
-- **`std.math`** gives bit-identical results everywhere: its functions are Myla code over the processor's correctly rounded `sqrt`.
-- **Maps** iterate in insertion order (D105).
-- **Runtime errors** print `runtime error: <message>` and the position, and exit with status 1 ([[Language/Attributes-and-testing]]). Running out of the stack is `runtime error: stack overflow` with status 1 on every target, without a position (MYLA-182, [[MYLA-261]]; on Windows from [[MYLA-703]], D216).
-- **Text** is UTF-8: what a program prints is the same bytes on every target, `"\n"` a newline alone (no `\r\n` on Windows, whose console is switched to UTF-8 while the program runs and switched back at its end, a Ctrl-C's included, [[MYLA-798]]), and its arguments and environment arrive as UTF-8 (D215); on Windows an environment variable's name matches in either case, as Windows compares names (`env("PATH")` is the system's `Path`, [[MYLA-798]]). A line typed at Windows' console ends with `"\n"`, as at a terminal on Linux, where the terminal makes Enter's CR a LF: the console's CR LF is read as `"\n"` ([[MYLA-734]]); a file or a pipe gives its bytes as written on every target.
-- **`become`** passes six argument words freely on every target, and on the stack no more than the function received (D131, [[Language/Statements]]).
-- **The order of tasks** on one worker is the defined order of D110. On several workers it is whatever the timing makes it; a program whose output depends on it is wrong.
-- **Errors** are the same causes everywhere: `IoError` and `SpawnError` name `NotFound`, `PermissionDenied`, `AlreadyExists`, `IsADirectory` and the rest (D129, [[Language/Standard-library]]). Only `Other(code)` carries a platform's own number, which isn't portable.
+- Numbers: ranges, overflow, rounding, and how floats print.
+- The functions of [[Language/Standard-library/Math]], to the last digit.
+- The order in which a map gives its keys.
+- Text: UTF-8 everywhere, `"\n"` as the end of a line, also on Windows.
+- Runtime errors: their messages and the exit status 1.
+- The causes of an `IoError`, such as `NotFound`. Only `Other(code)` holds a number of the system.
 
 ## What a target can do
 
-A program learns that its target lacks something from an error: the cause `Unsupported` (D129, D132). A platform module declares what its target lacks (`PROCESSES`, `SOCKETS` in `std.platform`, D209) and fails those functions with that cause instead of emulating them. Code chosen per target at compile time, for the standard library and packages, is still to come ([[MYLA-245]]).
+What a target lacks fails with the error `Unsupported`, so a program can react to it.
 
-| | x86-64 Linux | aarch64 Linux | wasm32 on WASI | x86-64 Windows ([[MYLA-702]]) |
-| --- | --- | --- | --- | --- |
-| Child processes (`std.process.run`, `run_async`, `command`) | Yes | Yes | No: `Err(SpawnError.Unsupported)` | Yes: `CreateProcessW` ([[MYLA-705]]); the program looked for on `PATH` with `PATHEXT`'s extensions, a batch file run by cmd, the arguments one command line the child's C runtime splits back ([[Language/Standard-library/Process#on-windows]]) |
-| A child with pipes for its stdin, stdout and stderr, waited for or not, signalled (the primitives `__spawn_piped`, `__try_reap`, `__kill`, [[MYLA-336]]); each stream instead this process's or nothing, and the input a descriptor handed over ([[MYLA-378]]) | Yes: `clone` for the fork, exec, pipes, a pidfd, `wait4`; `/dev/null`, `dup3` (x86-64's `fork` and `dup2` until [[MYLA-758]]) | Yes, the same | No: the cause `Unsupported` | Yes: named pipes whose end here is overlapped ([[MYLA-706]]; the child's is plain), the `NUL` device, a text in a temporary file deleted on close, the handles of `STARTUPINFO` the only ones the child inherits, the process's handle as `exited`; `kill` is `TerminateProcess` |
-| Files opened with flags, read and written at a cursor, seeked, their size, kind, permissions and modification time, closed with the close's error (`__open`, `__seek`, `__fstat`, `__close`, [[MYLA-336]], [[MYLA-378]]); opened without waiting and without following a link at the end ([[MYLA-842]]) | Yes (`openat`; `O_NONBLOCK`, `O_NOFOLLOW`) | Yes (`openat`; the same, `O_NOFOLLOW` aarch64's number) | Yes, within what the host shares (`path_open`, `fd_seek`, `fd_filestat_get`, `fd_close`; `FDFLAGS_NONBLOCK`, the lookup without `SYMLINK_FOLLOW`); the mode given to a new file isn't used, and the permissions read are made up from its kind | Yes ([[MYLA-704]]): `CreateFile2`, shared for reading, writing and removing; `SetFilePointerEx`, `GetFileInformationByHandle`, `CloseHandle`; the mode given isn't used, the permissions read come from the read-only attribute (D218); not waiting changes nothing, and a link at the end is opened itself (`FILE_FLAG_OPEN_REPARSE_POINT`) and refused |
-| A path's size, kind, permissions, time, device and number without opening it, a symbolic link followed or itself (`__path_stat`, [[MYLA-378]], [[MYLA-363]]) | `newfstatat`, with `AT_SYMLINK_NOFOLLOW` for a link itself (x86-64 called `stat` and `lstat` until [[MYLA-758]]) | The same | `path_filestat_get` with the follow flag or without; the permissions made up from the kind (a link 0o777) | Opened for its attributes only (`FILE_FLAG_OPEN_REPARSE_POINT` for a link itself), `GetFileInformationByHandle`: the volume's serial number and the file's index |
-| What a symbolic link holds, as written in it (`__read_link`, [[MYLA-841]]) | `readlinkat` | The same | `path_readlink` | The reparse point opened itself (`FILE_FLAG_OPEN_REPARSE_POINT`), its data read (`DeviceIoControl`, `FSCTL_GET_REPARSE_POINT`): a symbolic link's or a junction's print name, else its substitute name without `\??\`; a WSL link's text |
-| A string's bytes as a list and back in one copy, a builder's capacity (`__str_to_bytes`, `__bytes_to_str`, `StringBuilder(n)`, [[MYLA-369]]) | Yes | Yes | Yes (std.rt's, in Myla) | Yes (std.rt's, in Myla) |
-| A descriptor read into a list of bytes and written from one, without a string between (`__read_bytes`, `__write_bytes`, D177, [[MYLA-399]]) | Yes | Yes | Yes (std.rt's, in Myla) | Yes (std.rt's, in Myla) |
-| Sockets: TCP, UDP, name lookup (`std.net`, the `__sock_*` primitives, [[MYLA-346]]) | Yes: the BSD socket calls, epoll for the reactor | Yes (the same calls; under qemu-user too) | No: `Unsupported` (WASI preview 1 has no sockets) | Yes ([[MYLA-706]]): Winsock 2 (`ws2_32`), overlapped, the reactor on an I/O completion port; names looked up by std.net itself in the hosts file under `%SystemRoot%` and at the name servers of `GetNetworkParams` |
-| Windows (`std.window`, D314, [[MYLA-985]]) | X11 over a Unix socket or TCP, in Myla ([[MYLA-986]]); headless | The same | A page's canvas through the imports of `myla_window` ([[MYLA-1145]], [[Language/Standard-library/Window#in-a-web-page-wasm32]]): JSPI on a page, with an accessibility mirror for screen readers ([[MYLA-1588]]), a fake canvas under Node; plain WASI `Unsupported`; headless | `user32` and `gdi32` ([[MYLA-1106]], [[Language/Standard-library/Window#on-windows]]): a window on a thread of the runtime's, its picture painted with `SetDIBitsToDevice`; the clipboard and the system's cursors; `dwmapi` for the frame's colours; headless everywhere |
-| Unix-domain stream sockets (`net.unix_listen`, `unix_connect`, [[MYLA-984]]) | Yes: `AF_UNIX`, a path or an abstract name | Yes (the same calls) | No: `Unsupported` | Not yet: `Unsupported` ([[MYLA-1040]]: `AF_UNIX` exists since Windows 10 1803, untried with the overlapped `ConnectEx`/`AcceptEx`) |
-| D-Bus (`std.dbus`, [[MYLA-1584]]) | Yes: over the Unix sockets, `AUTH EXTERNAL` with `getuid` | Yes (the same; under qemu-user too) | No: `Unsupported` (the wire format works) | No: `Unsupported` (no Unix sockets yet, and no uid: the wire format works) |
-| The process's user id (`std.process.uid`, [[MYLA-1584]]) | `getuid` | `getuid` | `None` (WASI has no users) | `None` (a user is a security identifier) |
-| The terminal: whether a stream is one, its size, raw mode, escape sequences (`std.term`, the `__term_*` primitives, [[MYLA-350]]) | Yes: `ioctl` (TCGETS, TCSETS, TIOCGWINSZ) | Yes (the same; under qemu-user too) | No: nothing is a terminal, the size is `None`, raw mode `Unsupported` | Yes ([[MYLA-707]]): the console (`GetConsoleMode`, `SetConsoleMode`, `GetConsoleScreenBufferInfo`'s window); a key at a time without echo (Windows echoes only a line it edits); the output mode `enable_ansi` changed put back at the exit |
-| SIGINT and SIGTERM awaited (`std.signal`, `__signal_listen`, `__signal_take`, [[MYLA-350]]) | Yes: a handler writes them to a self-pipe the reactor waits on | Yes | No: `Unsupported` (WASI has no signals) | Yes ([[MYLA-707]], D216): Ctrl-C and Ctrl-Break are SIGINT, the console's close, a logoff and a shutdown SIGTERM, through a `SetConsoleCtrlHandler` routine that writes them to a pipe; a Ctrl-C nobody takes ends the program with `STATUS_CONTROL_C_EXIT`, after a close it has Windows' 5 seconds |
-| The system's entropy (`__random_bytes`, [[MYLA-336]]) | `getrandom` | `getrandom` | The host's `random_get` (Node: `crypto.getRandomValues`) | `BCryptGenRandom`, the system's preferred generator (D212, [[MYLA-722]]) |
-| The wall clock (`__wall_ns`, `std.time.now_utc`, [[MYLA-334]]) | `clock_gettime(CLOCK_REALTIME)` | The same | `clock_time_get` with the realtime clock (Node: `Date.now()`, so milliseconds) | `GetSystemTimePreciseAsFileTime` (100 ns) |
-| Workers for tasks | `MYLA_THREADS`, else one per CPU the process may use; at most 32 | The same | One; `MYLA_THREADS` is ignored (D125 (4)) | As on Linux ([[MYLA-703]]): threads of `CreateThread`, one per CPU of the process's affinity mask or `MYLA_THREADS`, parked with `WaitOnAddress` |
-| Input that suspends a task (`read_line_async`, …) | Yes: the task waits, the others run | Yes | No: the read blocks the program (the host can't wait for input without blocking) | A socket, a child's pipes and its end, the room in a child's input pipe (`write_async`, [[MYLA-726]]): the task waits on the I/O completion port ([[MYLA-706]]); an inherited pipe as the standard input is looked at every millisecond; the console's read blocks its worker (the others run) |
-| `task.sleep`, `task.timeout` | Yes | Yes | Yes (`poll_oneoff`) | Yes: a worker waits in the poller for the nearest timer or a packet (`GetQueuedCompletionStatusEx` with a time limit, a wake posted, [[MYLA-706]]) |
-| Files and directories | The whole file system | The whole file system | What the host shares: the first preopened directory; permission bits are made up from the file's kind | The whole file system, names in UTF-16 at the API (D215); `\` a separator as `/` is, drives and UNC shares (std.path is `path_windows.my` there, [[Language/Standard-library/Path#on-windows]]); a path whose absolute form is 248 units or more (a relative one's counted with the working directory, as Windows counts it) made absolute and verbatim (`\\?\`) before Windows sees it, so one past `MAX_PATH` works (D261, [[MYLA-798]]) |
-| The working directory | The process's (`getcwd`) | The process's | `PWD` from the environment | The process's (`GetCurrentDirectoryW`), Windows' own path (`C:\Users\me`; under Wine `Z:\` is the Unix root) |
-| `exit(code)` | The low 8 bits reach the parent (POSIX) | The same | The host's `proc_exit`; `run.mjs` passes the code on | All 32 bits (`ExitProcess`, D216): a Myla parent's `ExitStatus.Exited` has them all (`exit(70000)` is `Exited(70000)`, `exit(-2)` `Exited(-2)`, [[MYLA-705]]); under Wine a Linux parent sees the low 8 |
-| A child's end by a signal (`ExitStatus.Signaled`) | Yes | Yes | No processes | Never: Windows has no signals; `kill` ends a child with the exit code 1 (`Exited(1)`, as Rust's and Python's), and a write to a pipe nobody reads fails instead of a SIGPIPE |
-| The main thread's stack | Up to 120 MiB (the soft limit raised, MYLA-182) | The same (under qemu-user: 8 MiB unless `QEMU_STACK_SIZE` says more) | 8 MiB of shadow stack, and the engine's own call stack (Node: `--stack-size`) | 120 MiB reserved by the linker (`/stack`); running out of it isn't reported yet ([[MYLA-703]]) |
-| A worker's stack | 8 MiB, with a guard page | The same | One worker: the main stack | One worker: the main stack |
-| Memory | The machine's; a freed cell bigger than 16 MiB goes back to the system (D157) | The machine's, as on x86-64 | At most 4 GiB, which the program never gives back: a freed big cell is reused by a later one it is large enough for, and a growing list or string at the top of the memory grows where it is (a list of 150 million `int64`s fits, [[MYLA-284]]) | The machine's, through `VirtualAlloc`; a freed big cell goes back (`VirtualFree`); the workers' rings of ready frames (8 MiB each) are reserved and committed as they are touched, as Windows counts what is committed against the system's limit ([[MYLA-798]]) |
-| A line printed whole while other workers print | Up to `PIPE_BUF` (4 KiB) per line | The same | One worker: always | One worker: always |
-| Debug information (`myla build -g`) | Yes ([[Development/Debugging]]) | Not yet ([[MYLA-259]]) | Not yet | DWARF in the `.exe`, for gdb and lldb ([[MYLA-757]]); no PDB for Visual Studio and WinDbg |
+| | Linux | Windows | WebAssembly |
+| --- | --- | --- | --- |
+| Files | all | all; `\` and `/` both separate folders | the folder the host shares |
+| Running other programs ([[Language/Standard-library/Process]]) | yes | yes | no |
+| Network ([[Language/Standard-library/Net]]) | yes | yes | no |
+| Unix-domain sockets, D-Bus | yes | no | no |
+| Windows ([[Language/Standard-library/Window]]) | X11 | yes | on a page's canvas |
+| Terminal: size, single keys ([[Language/Standard-library/Term]]) | yes | yes | no |
+| Ctrl+C and termination ([[Language/Standard-library/Signal]]) | yes | yes | no |
+| Tasks in parallel | one per processor | one per processor | one at a time |
+| Waiting for input without stopping other tasks | yes | yes, but not at the console | no |
+| Exit status | 0 to 255 | 32 bits | passed to the host |
+| Main stack | 120 MiB | 120 MiB | 8 MiB, and the host's own limit |
+| Memory | the machine's | the machine's | 4 GiB |
+| Debug information (`-g`) | on PCs | yes | no |
 
-## Sockets on another system
+## Finding out the target
 
-`std.net` never sees a file descriptor or a `sockaddr` ([[Language/Standard-library/Net#porting-sockets-to-another-system]]). A port, as Windows' over Winsock does ([[MYLA-706]]), gives `std.platform`'s socket functions again (`sock_open` to `sock_close`, `sock_poll`, `net_config`, and the poller's `poller_watch_socket`, `poller_forget_socket` and `poller_event_ready`, what an event is ready for, [[MYLA-518]]): each gives 0 or more or minus a cause code, its codes mapped onto std.ioerror's causes (`WSAECONNREFUSED` onto CONNECTION_REFUSED, `WSAEWOULDBLOCK` onto WOULD_BLOCK, or IN_PROGRESS for a connect, D209); addresses cross as a portable record; a socket starts blocking and is made non-blocking explicitly; data is sent and received, never read or written, and a socket has its own close. Readiness is 1 to receive or accept, 2 to send or a connect's end, an error or a hang-up both: `WSAPoll` for `sock_poll`, and for the reactor, on Windows, the I/O completion port, whose completions become readiness ([[Architecture/Native-backend#windows-on-x86-64]]). The hosts file's path and the name servers come from `net_config`, as Windows keeps both elsewhere.
+```myla
+from std.platform import TARGET
 
-## The terminal and signals on another system
+fun main() {
+    print(TARGET.len() > 0)
+}
+// output:
+// true
+```
 
-`std.term` and `std.signal` never see an `ioctl`, a termios byte or a signal number beyond 2 and 15 ([[Language/Standard-library/Term#porting-to-another-system]], [[Language/Standard-library/Signal#porting-to-another-system]]). Windows' port over the console API ([[MYLA-707]]) gives `std.platform`'s `term_is_tty`, `term_size`, `term_get_mode`, `term_set_mode`, `term_make_raw`, `term_enable_vt`, `signal_listen` and `signal_take` again, each 0 or more or minus a cause code (NOT_A_TERMINAL for a stream that isn't a terminal). The descriptors 0 to 2 name the standard streams (`GetStdHandle`); being a terminal is `GetConsoleMode` succeeding; the size is the visible window of `GetConsoleScreenBufferInfo`, as columns times 65536 plus rows (the input's that of the console's active screen buffer, `CONOUT$`); a mode is an opaque block the port fills (the console mode) and gets back unread; raw mode clears line input, echo and processed input and sets `ENABLE_VIRTUAL_TERMINAL_INPUT`, so keys arrive as the escape sequences `parse_key` reads, and a key at a time clears line input and echo (Windows can't echo without it); `term_enable_vt` sets `ENABLE_VIRTUAL_TERMINAL_PROCESSING`, and the exit puts the output mode back with the code pages. A signal comes through a handle the reactor waits on as on input, one byte each, 2 for an interrupt and 15 for termination: a `SetConsoleCtrlHandler` routine writes `CTRL_C_EVENT` and `CTRL_BREAK_EVENT` as 2 and `CTRL_CLOSE_EVENT`, `CTRL_LOGOFF_EVENT` and `CTRL_SHUTDOWN_EVENT` as 15 to a pipe. The routine is the runtime's assembly (`__win_on_ctrl`): Windows calls it on a thread of its own, which has no state block of the runtime's, so it allocates nothing. Added the first time a program listens or makes the console raw, it stays, and passes an event on (to Windows' default, which ends the process) while nobody listens; while the console is raw it puts its mode back first (D192). After a close, a logoff or a shutdown it waits instead of returning, as Windows ends the process once its handlers return. A read of the console that a Ctrl-C ends with nothing read (`ERROR_OPERATION_ABORTED`) goes on, as Linux restarts a read a caught signal interrupts. A read of the console's lines (line and processed input, every program's input until it asks for raw mode) gives the CR LF that ends a line as `"\n"`, as Linux's terminal gives Enter (`ICRNL`): `read` makes a read that ends with CR LF end with LF, and drops a CR that fills the read, whose LF the next read gives (the console gives at most a line a read; [[MYLA-734]]).
+`TARGET` is the name from the first table.
 
-## Files and children on another system
+### Code for one target
 
-`std.fs` and `std.process` see no `struct stat`, file descriptor table or `fork` ([[MYLA-378]], [[MYLA-363]]). A port, Windows' next, gives `std.platform`'s `path_stat(path, follow, out)` again: six words at `out`, the size, the kind (`KIND_FILE`, `KIND_DIR`, `KIND_SYMLINK`, … from the attributes, as wasm32 takes them from WASI's file type), the permission bits (POSIX's, from the read-only attribute: 0o444 or 0o666, 0o555 or 0o777 for a directory; D218), the modification time in nanoseconds since 1970, and a device and a file number that together name one file (the volume's serial number and the file index of `GetFileInformationByHandle`), a link followed or not (`FILE_FLAG_OPEN_REPARSE_POINT`); 0 or minus a cause code, its system's codes mapped onto std.ioerror's causes (`ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` NOT_FOUND, `ERROR_ACCESS_DENIED` PERMISSION_DENIED, …, another OTHER plus its code, D219). A directory's entries are `dir_read` into records of its own (the names of `GetFileInformationByHandleEx`'s directory records as UTF-8, D215, [[MYLA-704]]) that `dir_entry_name`, `dir_entry_name_len`, `dir_entry_kind` and `dir_entry_size` read. Its `close(fd)` gives the close's result as one (`CloseHandle`). Windows' `spawn_piped(paths, argv, opts)` ([[MYLA-705]]) reads the three streams as `opts[1]`'s letters (`std.rt.spawn_piped`): `p` a pipe whose other end comes back in the result, `i` this process's, `n` the `NUL` device, and for the input `t` a text (a temporary file deleted on close, as Linux's `memfd`) or `d` a descriptor handed over, which `CreateProcessW` takes as the handles of `STARTUPINFO`; a stream that isn't a pipe is -1 in the result, the rest as Linux's (`[cause, pid, in, out, err, exited]`, `exited` the process's handle, which `poll_read` and the poller wait for). It looks for the program itself (std.rt hands the name over as it is): `PATH`'s entries are `;`-separated and each name tried with `PATHEXT`'s extensions. A child's status is its exit code's 32 bits, which `reap` gives whole and std.rt keeps as a run's for std.process (`__reap`'s own result is the low 8 bits, D216). Until its step a port has none of this: its `PROCESSES` is false and each fails with UNSUPPORTED, as wasm32's (D210). The string and builder primitives of [[MYLA-369]] are std.rt's own Myla and need nothing of a port.
+An `if` on `TARGET`, on `SOCKETS` (whether the target has a network), or on a `const` made from them is decided when the program is built. The side that doesn't apply isn't put into the program:
 
-## Code for one target
+```myla
+from std.platform import TARGET
 
-`std.platform.TARGET` is the name of the target a program is built for. An `if` on it (or on another constant: `SOCKETS`, a `bool` of your own made of such comparisons) is decided when the program is built, and what only the other side calls isn't in the binary ([[Architecture/Binary-size#a-condition-on-constants]]). Both sides are checked on every target.
+const ON_WINDOWS: bool = TARGET == "x86_64-windows"
 
-## How each target is built
+fun line_end() -> str {
+    if ON_WINDOWS { return "\r\n" }
+    return "\n"
+}
 
-Every target runs the burn suites that build and run programs, x86-64 natively and the others under qemu-aarch64 and Node (`scripts/test-target.py`, [[Development/Testing]], [[MYLA-268]]); aarch64 and Windows also run the whole burn suite natively, on CI's `ubuntu-24.04-arm` and `windows-latest` (D296, [[MYLA-926]]: the emulated runs go once those have been green a while); `myla test --target <t>` runs a file's or a project's own `#test` cases there the same way ([[Language/Attributes-and-testing#native-runs]], D162). What the others are excused from, and why, is in `tests/burn/_targets.py`: only what the table above lists (no processes on wasm32, one worker, Node's own memory measured), the tests that read x86-64 code, and the standard library's own cases under qemu-aarch64 (a qemu process per case: `std.int`'s 1826 take 4.6 minutes, 2026-11-09, `0d0c35e`); on wasm32 they run, every case ([[MYLA-370]]).
+fun main() {
+    print(line_end().len() > 0)
+}
+// output:
+// true
+```
 
-An implementation may leave out what only parallel workers need when only one worker can exist: the deep copies at task boundaries and the atomic counts of actor handles (D133). Values are immutable, so the difference shows only in speed. wasm32 leaves out both: a value crossing between tasks keeps its counts (an argument of a child, a capture of an async lambda, a result), and an actor handle's count is a plain one. A program handing a 20000-element list and a 200-entry map to 6000 children ran in 0.42 to 0.55 s instead of 0.62 to 0.69 s under Node (2026-11-05). The details of each target's code generation, runtime and platform layer are on [[Architecture/Native-backend]].
+Both sides must be correct on every target; the checker looks at both. A `let` with the same comparison is an ordinary test while the program runs.
+
+For paths, use [[Language/Standard-library/Path]], which follows each system's rules.
+
+## Pitfalls
+
+- **A test for another target** needs something that runs it: `qemu-aarch64` for ARM, Wine for Windows, Node for WebAssembly. Name it in `MYLA_EMULATOR`: `MYLA_EMULATOR="node tools/wasm/run.mjs" myla test app.my --target wasm32-wasi`.
+- **Deep recursion** that works on Linux can end with `stack overflow` on WebAssembly. Use a loop or `become` ([[Language/Statements#become]]).
+- **File permissions** on Windows and WebAssembly are made up from what the system knows: read-only or not.
+
+## See also
+
+[[Getting started]], [[Language/Concurrency]], [[Language/Standard-library]].

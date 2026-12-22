@@ -1,23 +1,23 @@
-// The automation server (MYLA-1282, MYLA-1550; docs/Architecture/UI.md,
-// "The automation server"): any program's run driven from another process.
+// The automation server (docs/Architecture/UI.md, "The automation server"):
+// any program's run driven from another process.
 //
 // `MYLA_UI_AUTOMATION` turns it on: `HOST:PORT` on a loopback address
-// (`127.0.0.1:0`: a port the system picks) or `unix:PATH`; nothing else,
-// so it never listens on another interface. The run's loop (`app.my`'s
+// (`127.0.0.1:0`: a port the system picks) or `unix:PATH`; nothing else, so
+// it never listens on another interface. The run's loop (`app.my`'s
 // `ui_loop`) starts it in its group: a task accepts a client, checks its
 // `hello` (and the token `MYLA_UI_AUTOMATION_TOKEN` names, when set), and
-// turns each line it sends into a `Request` on a channel, waking the
-// window as a post to the inbox does (D361). The loop serves the requests
-// after it drains the inbox: one at a time, in order, each answered with
-// one line once the frame that followed it is painted.
+// turns each line it sends into a `Request` on a channel, waking the window
+// as a post to the inbox does. The loop serves the requests after it drains
+// the inbox: one at a time, in order, each answered with one line once the
+// frame that followed it is painted.
 //
 // The protocol is version 2 of the preview's (`host.my`, protocol 1): its
 // lines are taken as they are (`commands_of`) and its answers' shapes
 // (`tree`, `frame`) kept; version 2 adds requests on elements found by a
-// query, waits, the clock, a screenshot, and an answer to every line.
-// The actions are the in-process driver's (`TestApp`'s methods, run on
-// the loop's runtime and window), so a remote press is a press of
-// `ui.test`, event for event.
+// query, waits, the clock, a screenshot, and an answer to every line. The
+// actions are the in-process driver's (`TestApp`'s methods, run on the
+// loop's runtime and window), so a remote press is a press of `ui.test`,
+// event for event.
 
 import std.task as task
 import std.net as net
@@ -973,12 +973,11 @@ async fun check_pending<S: Model<M, D>, M, D>(start: Served<S, M, D>, g: Group<(
 
 // --- recording -------------------------------------------------------------------
 
-// The window events of a run written to a file (MYLA-1553): off, or the
-// file `MYLA_UI_RECORD` names, which gets each event the loop takes but
-// frames and wakes, a line each in std.window's text form (`key tab down`,
-// `button left down 40 30`, `text Tea`; positions in pixels). A headless
-// window replays such a file (`MYLA_WINDOW=headless`,
-// `MYLA_WINDOW_EVENTS=PATH`).
+// The window events of a run written to a file: off, or the file
+// `MYLA_UI_RECORD` names, which gets each event the loop takes but frames
+// and wakes, a line each in std.window's text form (`key tab down`, `button
+// left down 40 30`, `text Tea`; positions in pixels). A headless window
+// replays such a file (`MYLA_WINDOW=headless`, `MYLA_WINDOW_EVENTS=PATH`).
 pub struct Recorder {
     priv file: Option<fs.File>,
 }

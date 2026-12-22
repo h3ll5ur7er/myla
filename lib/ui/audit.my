@@ -1,7 +1,6 @@
-// The accessibility audit (MYLA-1582, D457; docs/Architecture/UI.md,
-// "Accessibility"): what a test can find wrong with a window before a
-// screen reader's user does, from the semantic tree and the display list,
-// without pixels.
+// The accessibility audit (docs/Architecture/UI.md, "Accessibility"): what a
+// test can find wrong with a window before a screen reader's user does, from
+// the semantic tree and the display list, without pixels.
 //
 // - `name`: a control or an image without a name (WCAG 4.1.2, 1.1.1);
 // - `contrast`: text whose colour against what is painted under it is
@@ -12,9 +11,8 @@
 // - `focus-order`: Tab going back up a column or left along a line, against
 //   the reading order (WCAG 2.4.3).
 //
-// The language audit (MYLA-1641, D488; `language_audit_of`), run in the
-// pseudo-locale `qps`, where every message is bracketed and about 40 %
-// longer:
+// The language audit (`language_audit_of`), run in the pseudo-locale `qps`,
+// where every message is bracketed and about 40 % longer:
 //
 // - `plain-text`: a label with letters and no bracket, so no message: a
 //   string in the code, which no translation reaches (user content, ids
@@ -25,7 +23,7 @@
 // - `outside`: an element partly outside the window (neither for what
 //   is inside a scroll view, a list or an editor: it is scrolled to);
 // - `wrapped`: a control's label on more lines than in the reference
-//   locale, where it takes one (MYLA-1707; in a shipped locale too).
+//   locale, where it takes one (in a shipped locale too).
 //
 // Each finding names the element by a query that finds it alone (as the
 // recorder's queries do, `record.my`), its box and the rule.
@@ -63,8 +61,8 @@ impl Format for Finding {
 }
 
 // A finding as the automation protocol writes it (`{"audit": true}`'s
-// answer, MYLA-1582): its rule, query, element number, role's name, box
-// in points and what is wrong.
+// answer): its rule, query, element number, role's name, box in points and
+// what is wrong.
 pub fun finding_json(f: Finding) -> Json {
     return json.obj([("rule", json.text(f.rule)), ("query", json.text(f.query)), ("eid", Json.Int(f.eid as int64)),
                      ("kind", json.text(role_name(f.role))), ("x", json.num(f.rect.x)), ("y", json.num(f.rect.y)),

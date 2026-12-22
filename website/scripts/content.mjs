@@ -7,6 +7,7 @@
 //   site.json            the navigation: docs pages, reference modules, chapters
 //   search.json          the search index
 //   docs/<slug>.json     a language page: title, HTML, examples, contents
+//   tutorial/<slug>.json a lesson of the tutorial, in the order of docs/Tutorial.md
 //   reference/<m>.json   a module: its wiki page (if any) and its API
 //   learn.json           the course (scripts/lib/learn.mjs)
 
@@ -101,6 +102,11 @@ function languageOrder() {
   return order;
 }
 
+// The tutorial's lessons in the order Tutorial.md lists them.
+function lessonOrder() {
+  return [...new Set([...read("Tutorial.md").matchAll(/\[\[Tutorial\/([A-Za-z-]+)\]\]/g)].map((m) => m[1]))];
+}
+
 // The one-line summaries of the modules: Standard-library.md's table.
 function moduleSummaries() {
   const md = read("Language/Standard-library.md");
@@ -144,7 +150,7 @@ export function buildContent(apiPath, outDir) {
   // the modules with a page: a link to another module's wiki page goes to GitHub
   const pages = { ...pageIndex(), modules: new Set(api.keys()) };
   const search = [];
-  const site = { docs: [], reference: [], groups: [], chapters: [] };
+  const site = { docs: [], tutorial: [], reference: [], groups: [], chapters: [] };
   // every route's ids and HTML, for the dead links
   const linked = new Map();
   const link = (route, html, ids = []) => {
@@ -157,29 +163,33 @@ export function buildContent(apiPath, outDir) {
     linked.set(route, page);
   };
 
-  // --- the language docs -----------------------------------------------------------
-  const order = languageOrder();
-  const docPages = [{ file: "Language.md", slug: "" }, ...order.map((n) => ({ file: `Language/${n}.md`, slug: n.toLowerCase() }))];
-  const converted = docPages.map((p) => ({ ...p, page: convertPage(read(p.file), { ...pages, subpages: "" }) }));
-  converted.forEach((p, i) => {
-    const prev = converted[i - 1];
-    const next = converted[i + 1];
-    const route = p.slug ? `/docs/${p.slug}` : "/docs";
-    writeJson(path.join(outDir, "docs", `${p.slug || "index"}.json`), {
-      slug: p.slug,
-      title: p.page.title,
-      html: p.page.html,
-      examples: p.page.examples,
-      toc: p.page.toc,
-      source: `docs/${p.file}`,
-      prev: prev ? { title: prev.page.title, route: prev.slug ? `/docs/${prev.slug}` : "/docs" } : null,
-      next: next ? { title: next.page.title, route: `/docs/${next.slug}` } : null,
+  // --- the language docs and the tutorial -------------------------------------------
+  // a wiki page and the pages it lists, each linked to the one before and after it
+  const series = (section, kind, index, names) => {
+    const docPages = [{ file: `${index}.md`, slug: "" }, ...names.map((n) => ({ file: `${index}/${n}.md`, slug: n.toLowerCase() }))];
+    const converted = docPages.map((p) => ({ ...p, page: convertPage(read(p.file), { ...pages, subpages: "" }) }));
+    converted.forEach((p, i) => {
+      const prev = converted[i - 1];
+      const next = converted[i + 1];
+      const route = p.slug ? `/${section}/${p.slug}` : `/${section}`;
+      writeJson(path.join(outDir, section, `${p.slug || "index"}.json`), {
+        slug: p.slug,
+        title: p.page.title,
+        html: p.page.html,
+        examples: p.page.examples,
+        toc: p.page.toc,
+        source: `docs/${p.file}`,
+        prev: prev ? { title: prev.page.title, route: prev.slug ? `/${section}/${prev.slug}` : `/${section}` } : null,
+        next: next ? { title: next.page.title, route: `/${section}/${next.slug}` } : null,
+      });
+      link(route, [p.page.html], p.page.toc.map((t) => t.id));
+      site[section].push({ slug: p.slug, title: p.page.title, route, sections: p.page.toc.filter((t) => t.level === 2).length });
+      search.push({ t: p.page.title, u: route, k: kind, d: plainText(p.page.html, 110) });
+      for (const t of p.page.toc) search.push({ t: t.text, u: `${route}#${t.id}`, k: kind, d: p.page.title });
     });
-    link(route, [p.page.html], p.page.toc.map((t) => t.id));
-    site.docs.push({ slug: p.slug, title: p.page.title, route, sections: p.page.toc.filter((t) => t.level === 2).length });
-    search.push({ t: p.page.title, u: route, k: "Docs", d: plainText(p.page.html, 110) });
-    for (const t of p.page.toc) search.push({ t: t.text, u: `${route}#${t.id}`, k: "Docs", d: p.page.title });
-  });
+  };
+  series("docs", "Docs", "Language", languageOrder());
+  series("tutorial", "Tutorial", "Tutorial", lessonOrder());
 
   // the quickstart's second half: the wiki's Getting-started page
   const gs = convertPage(read("Getting-started.md"), { ...pages, subpages: "" });
@@ -282,7 +292,7 @@ export function buildContent(apiPath, outDir) {
   if (dead.length) {
     throw new Error(`${dead.length} dead link${dead.length === 1 ? "" : "s"}:\n` + dead.map((d) => `  ${d.from}: ${d.href}`).join("\n"));
   }
-  return { docs: site.docs.length, modules: site.reference.length, chapters: course.chapters.length, exercises: course.chapters.reduce((s, c) => s + c.exercises.length, 0), search: search.length };
+  return { docs: site.docs.length, lessons: site.tutorial.length, modules: site.reference.length, chapters: course.chapters.length, exercises: course.chapters.reduce((s, c) => s + c.exercises.length, 0), search: search.length };
 }
 
 // The app's routes that no generated page stands for (src/app/app.routes.ts).
@@ -299,6 +309,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(2);
   }
   const stats = buildContent(apiPath, outDir);
-  console.log(`content: ${stats.docs} docs pages, ${stats.modules} modules, ${stats.chapters} chapters (${stats.exercises} exercises), ${stats.search} search entries`);
+  console.log(`content: ${stats.docs} docs pages, ${stats.lessons} tutorial pages, ${stats.modules} modules, ${stats.chapters} chapters (${stats.exercises} exercises), ${stats.search} search entries`);
 }
 

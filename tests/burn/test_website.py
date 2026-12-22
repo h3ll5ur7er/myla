@@ -12,7 +12,8 @@
 - The landing page's samples (website/src/app/pages/home/samples) print their
   `// output:` trailers.
 - tools/doc (MYLA-632) documents every module of the standard library.
-- docs/Language/UI-library.md names every public item of lib/ui (MYLA-1188).
+- docs/Language/UI-library.md names every public item of lib/ui (MYLA-1188),
+  the internal ones docs/Architecture/UI-library-internals.md (MYLA-1782).
 
 The website's own tests (its content pipeline, the gamification, the editor's
 Myla mode) run with `npm test` in website/, in CI's website job."""
@@ -187,7 +188,7 @@ class Course(unittest.TestCase):
                 self.assertTrue(sol, f"{name}'s solution doesn't solve it:\n{out}")
 
     def test_deleting_the_cases_for_a_trivial_one_does_not_pass(self) -> None:
-        ex = os.path.join(LEARN, "01-dont-panic", "03-let-or-var.my")
+        ex = os.path.join(LEARN, "01-dont-panic", "05-let-or-var.my")
         cheat = "#test(0)[0]\nfun triangle(n: int) -> int {\n    return 0\n}\n"
         with tempfile.NamedTemporaryFile("w", suffix=".my", delete=False, encoding="utf-8") as fh:
             fh.write(cheat)
@@ -291,8 +292,12 @@ class Reference(unittest.TestCase):
             self.assertEqual((p.stderr, p.returncode), ("", 0))
             with open(out, encoding="utf-8") as fh:
                 api = json.load(fh)
-        with open(os.path.join(_REPO, "docs", "Language", "UI-library.md"), encoding="utf-8") as fh:
-            page = fh.read()
+        # what a program uses is on the reference page, what the library's own
+        # modules share on the internal one (MYLA-1782)
+        page = ""
+        for name in ("Language/UI-library.md", "Architecture/UI-library-internals.md"):
+            with open(os.path.join(_REPO, "docs", *name.split("/")), encoding="utf-8") as fh:
+                page += re.sub(r"(?ms)^```.*?^```$", "", fh.read()) + "\n"
         code = " ".join(re.findall(r"`([^`]+)`", page))
         names = set()
         for m in api:
@@ -303,7 +308,7 @@ class Reference(unittest.TestCase):
                     names.add(i["name"])
         self.assertGreater(len(names), 150)
         missing = sorted(n for n in names if not re.search(r"(?<!\w)" + re.escape(n) + r"(?![\w])", code))
-        self.assertEqual(missing, [], "public items of lib/ui missing from docs/Language/UI-library.md")
+        self.assertEqual(missing, [], "public items of lib/ui missing from docs/Language/UI-library.md (or, internal, docs/Architecture/UI-library-internals.md)")
 
 
 if __name__ == "__main__":

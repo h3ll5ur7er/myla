@@ -1,6 +1,5 @@
-// std.compress: DEFLATE decompression (MYLA-344) and compression
-// (MYLA-352), and the gzip and zlib formats around it; LZW and PackBits
-// (MYLA-958).
+// std.compress: DEFLATE decompression and compression, and the gzip and zlib
+// formats around it; LZW and PackBits.
 //
 // Inflate is RFC 1951: stored blocks, and blocks of fixed and of dynamic
 // Huffman codes, with a window of 32 KiB. gzip (RFC 1952) and zlib
@@ -18,9 +17,9 @@
 // `zlib_compress`) or in pieces, through the stream `Encoder` that
 // `deflate_writer`, `gzip_writer` and `zlib_writer` make.
 //
-// Beside DEFLATE, the codecs of GIF and TIFF (MYLA-958): LZW in GIF's form
-// (LSB-first, no early change) and TIFF's (MSB-first, early change, and the
-// old LSB-first form libtiff still reads), and PackBits.
+// Beside DEFLATE, the codecs of GIF and TIFF: LZW in GIF's form (LSB-first,
+// no early change) and TIFF's (MSB-first, early change, and the old
+// LSB-first form libtiff still reads), and PackBits.
 
 from std.io import Read, Write, from_bytes, memory_stream, MemoryStream
 from std.ioerror import IoError, io_error_name
@@ -29,8 +28,7 @@ import std.bytes as bytes_m // `from_str`, `to_str` in the tests
 import std.option as option_m
 import std.char as char_m // `to_digit`, in the tests
 
-// Why compressed data couldn't be decompressed (D168: the variants carry no
-// position, so it is a bare enum).
+// Why compressed data couldn't be decompressed.
 pub enum CompressError {
     // The input ended inside the stream
     Truncated,

@@ -1,10 +1,10 @@
-// Scroll views (MYLA-1187, docs/Architecture/UI.md): content laid out at
-// its own size and seen through a viewport, moved by an offset kept per
-// element. The wheel, a trackpad, keys and the scroll bar move it; a
-// program brings an element into view with `.scroll_to(id)`, and focus
-// moving with Tab brings the focused element into view. Painting moves
-// the pixels already drawn (`Canvas.scroll`) and paints only the strip
-// that comes in and what changed.
+// Scroll views (docs/Architecture/UI.md): content laid out at its own size
+// and seen through a viewport, moved by an offset kept per element. The
+// wheel, a trackpad, keys and the scroll bar move it; a program brings an
+// element into view with `.scroll_to(id)`, and focus moving with Tab brings
+// the focused element into view. Painting moves the pixels already drawn
+// (`Canvas.scroll`) and paints only the strip that comes in and what
+// changed.
 
 import std.image as image
 from std.window import Event, Key, Button, Modifiers, no_modifiers
@@ -48,17 +48,16 @@ pub struct ScrollState {
     priv picked: str,
 }
 
-// The scroll views' states and the pointer, kept by the interaction and
-// lent to the matcher and the layout each frame (internal). `drag` is the
-// element whose thumb is held (along y when `drag_y`), grabbed at `grab`
-// points with the offset `grab_offset`; `hot` the scroll views under the
-// pointer, innermost first. A list's settings are in `lists` and the row
-// picked last and the anchor of a range in `picks`, by element; `mods` are
-// the modifier keys held; `again` asks for a second layout when a list's
-// rows don't cover what it shows. `dnd` is a drag's state (ui/dnd.my),
-// `panes` the splits' and trees' (ui/containers.my): lent with the rest.
-// `heights` are the rows' heights of the lists of measured rows, by
-// element (ui/heights.my, MYLA-1226).
+// The scroll views' states and the pointer, kept by the interaction and lent
+// to the matcher and the layout each frame (internal). `drag` is the element
+// whose thumb is held (along y when `drag_y`), grabbed at `grab` points with
+// the offset `grab_offset`; `hot` the scroll views under the pointer,
+// innermost first. A list's settings are in `lists` and the row picked last
+// and the anchor of a range in `picks`, by element; `mods` are the modifier
+// keys held; `again` asks for a second layout when a list's rows don't cover
+// what it shows. `dnd` is a drag's state (ui/dnd.my), `panes` the splits'
+// and trees' (ui/containers.my): lent with the rest. `heights` are the rows'
+// heights of the lists of measured rows, by element (ui/heights.my).
 pub struct ScrollWorld {
     states: [int: ScrollState],
     px: float,

@@ -1,8 +1,7 @@
-// The automation server's client (MYLA-1282, MYLA-1551; docs/Architecture/UI.md,
-// "The automation server"): a program started in a process of its own
-// and driven through its automation server (`automation.my`) with the
-// in-process driver's calls, so an end-to-end test reads like a `ui.test`
-// one:
+// The automation server's client (docs/Architecture/UI.md, "The automation
+// server"): a program started in a process of its own and driven through its
+// automation server (`automation.my`) with the in-process driver's calls, so
+// an end-to-end test reads like a `ui.test` one:
 //
 //     var app = await ui.launch(program, ["show"]).expect("the program starts")
 //     await app.press(by.label("+"))
@@ -66,12 +65,11 @@ pub struct RemoteApp {
 
 // The program `program` started with the arguments `args` (and the
 // environment variables `env` beside the server's) and connected to: a
-// headless window unless `window`, a minute to start in and `answer_ms`
-// for each answer. Why not when it doesn't start, says it can't be served
-// (on wasm32, where there are no sockets), or doesn't answer; the program
-// is ended then. The program speaks the locale `locale` (`"de-CH"`,
-// `"qps"`), by default its reference locale, never the machine's
-// (MYLA-1636: `MYLA_LOCALE`, which `i18n.system_locales()` reads first).
+// headless window unless `window`, a minute to start in and `answer_ms` for
+// each answer. Why not when it doesn't start, says it can't be served (on
+// wasm32, where there are no sockets), or doesn't answer; the program is
+// ended then. The program speaks the locale `locale` (`"de-CH"`, `"qps"`),
+// by default its reference locale, never the machine's.
 pub async fun launch(program: str, args: [str], env: [(str, str)] = [], window: bool = false, answer_ms: int = 30000, locale: str = "") -> Result<RemoteApp, str> {
     let token = f"{uuid.v4()}"
     var cmd = process.command(program).args(args).env("MYLA_UI_AUTOMATION", "127.0.0.1:0").env("MYLA_UI_AUTOMATION_TOKEN", token)
@@ -411,10 +409,10 @@ impl RemoteApp {
     }
 
     // The requests of the file at `path`, a line each (a session
-    // `MYLA_UI_RECORD_REQUESTS` recorded, MYLA-1556), sent in order, each
-    // answer waited for: how many there were. A failure, with the tree, for
-    // an error answer (an element a wait doesn't find in time); for a file
-    // that can't be read or a line that isn't JSON.
+    // `MYLA_UI_RECORD_REQUESTS` recorded), sent in order, each answer waited
+    // for: how many there were. A failure, with the tree, for an error
+    // answer (an element a wait doesn't find in time); for a file that can't
+    // be read or a line that isn't JSON.
     async fun replay(var self, path: str) -> int {
         let text = match fs.read_to_string(path) {
             Ok(t) => t
@@ -519,8 +517,7 @@ impl RemoteApp {
         let j = await self.must(json.obj([("theme", json.text(name))]))
     }
 
-    // The locale the window speaks from now on (`"de-CH"`, `"qps"`; `""`
-    // the reference), as a preview's panel switches it (MYLA-1636); a
+    // The locale the window speaks from now on (`"de-CH"`, `"qps"`; a
     // program's own `.locale(…)` at its root wins.
     async fun set_locale(var self, tag: str) {
         let j = await self.must(json.obj([("locale", json.text(tag))]))
@@ -600,9 +597,9 @@ impl RemoteApp {
 
     // The window closed, as its user closes it: the program goes on after
     // its run and ends; its exit status (-1 when a signal ended it, or it
-    // didn't end within the answer's time and was killed).
-    // What the accessibility audit finds wrong with the window now, as the
-    // in-process driver's `audit()` (MYLA-1582), done by the program.
+    // didn't end within the answer's time and was killed). What the
+    // accessibility audit finds wrong with the window now, as the in-process
+    // driver's `audit()`, done by the program.
     async fun audit(var self) -> [Finding] {
         let j = await self.must(json.obj([("audit", Json.Bool(true))]))
         var out: [Finding] = []

@@ -1,4 +1,4 @@
-// std.ini: INI files, read and written (MYLA-332, D164).
+// std.ini: INI files, read and written.
 //
 // INI has no standard; this module reads the common dialect, close to
 // Python's `configparser` without its interpolation and continuation lines.
@@ -29,7 +29,7 @@ pub struct IniError {
 }
 
 impl IniError {
-    // What is wrong, without the line (D168).
+    // What is wrong, without the line.
     #test(IniError { kind: IniErrorKind.BadSection, line: 1 })["a section header without its closing ']' or its name"]
     #test(IniError { kind: IniErrorKind.NoSeparator, line: 3 })["a line without '=' or ':'"]
     #test(IniError { kind: IniErrorKind.EmptyKey, line: 2 })["a value without a key"]

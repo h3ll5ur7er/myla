@@ -1,6 +1,10 @@
 # std.glob
 
-Glob patterns, directory walks and the paths that match a pattern ([[MYLA-326]]). Paths are strings with `/` between their components, as in [[Language/Standard-library/Path]].
+Find files by a pattern such as `*.txt` or `src/**/*.my`, walk through a folder and all folders below it, or test whether a path fits a pattern.
+
+```myla fragment
+for path in glob.glob("photos/**/*.jpg")? { print(path) }
+```
 
 ```myla
 import std.glob as glob
@@ -43,9 +47,7 @@ As in shells, a name that starts with `.` is matched only by a component that st
 
 Both the pattern and the path must be absolute, or both relative. Empty components don't count, so `a//b/` is `a/b`; `.` and `..` are names like any other (normalize with `std.path` first if you need them resolved).
 
-On Windows ([[MYLA-704]], D215) a path's `\` separates components as its `/` does (`*/*.my` matches `src\main.my`), and the pattern and the path must start from the same anchor (std.path's `anchor`): the same drive, of either case, or UNC share, with a root or without (`C:/src/*` matches `c:\src\x` and not `D:/src/x` or `/src/x`); `glob` searches from it. A pattern's own separators are `/`, as its `\` makes the next character literal there too: write `C:/src/*.my`, not `C:\src\*.my`.
-
-The matching takes time proportional to the pattern's length times the path's at worst, never exponential: a component is matched with two pointers, where the last `*` takes one more character on a mismatch, and `**` with a table over the pattern's and the path's components. `a*a*a*a*a*b` against 10,000 `a`s takes 36 µs natively (2026-11-07, `f70137a`).
+On Windows a path's `\` separates components as its `/` does (`*/*.my` matches `src\main.my`), and the pattern and the path must start from the same anchor (std.path's `anchor`): the same drive, of either case, or UNC share, with a root or without (`C:/src/*` matches `c:\src\x` and not `D:/src/x` or `/src/x`); `glob` searches from it. A pattern's own separators are `/`, as its `\` makes the next character literal there too: write `C:/src/*.my`, not `C:\src\*.my`.
 
 | Function | Result |
 | --- | --- |
@@ -62,6 +64,17 @@ The matching takes time proportional to the pattern's length times the path's at
 | `glob(pattern: str) -> Result<[str], IoError>` | The paths that match `pattern`, below the working directory, in the order of `walk`. An absolute pattern searches from the root and gives absolute paths |
 | `glob_in(dir: str, pattern: str) -> Result<[str], IoError>` | The same below `dir`, the paths relative to it |
 
-`glob_in(dir, pattern)` gives what `walk(dir)` filtered by `matches(pattern, p)` gives, but reads only the directories the pattern can reach. A component without wildcards is looked up rather than listed, so it may be `.` or `..` (`../lib/*.my`); it is found as `walk` lists it, so a symbolic link that names nothing matches its name. A `**` may match no component, so a file before `/**` matches (`notes.txt/**` gives `notes.txt`, [[MYLA-426]]). A directory that isn't there has no matches; one that can't be read is an error. The errors are `std.fs`'s `IoError` ([[Language/Standard-library/Fs]]).
+`glob_in(dir, pattern)` gives what `walk(dir)` filtered by `matches(pattern, p)` gives, but reads only the directories the pattern can reach. A component without wildcards is looked up rather than listed, so it may be `.` or `..` (`../lib/*.my`); it is found as `walk` lists it, so a symbolic link that names nothing matches its name. A `**` may match no component, so a file before `/**` matches (`notes.txt/**` gives `notes.txt`). A directory that isn't there has no matches; one that can't be read is an error. The errors are `std.fs`'s `IoError` ([[Language/Standard-library/Fs]]).
 
-Symbolic links ([[MYLA-363]]): neither `walk` nor a `**` goes into a link to a directory, as bash's globstar doesn't; the link is a path like any other (`**` matches it as the last component). A component that isn't `**` follows a link, as shells do: `la/*` lists what the directory `la` names. `walk_with(dir, true)` follows links, and tells a directory it is already in by its device and file number (`__path_stat`), so a link back up (`d/up -> ..`) is listed and not gone round. Until November 2026 `std.fs` had no way to tell a link, and `walk` went round such a loop until the path held 40 links, Linux's limit: one loop link gave 123 paths, two about 2⁴⁰; now one gives 3. The walk over a tree of 100 directories of 100 files each (10,100 paths) takes 10 to 13 ms natively, and `glob_in` with `**/*7.txt` over it 14 to 16 ms, as before links were told apart (one stat per path, `lstat` now where it was `stat`; 2026-11-09, on a machine that measured 7 and 11 ms earlier).
+Symbolic links: neither `walk` nor a `**` goes into a link to a directory, as bash's globstar doesn't; the link is a path like any other (`**` matches it as the last component). A component that isn't `**` follows a link, as shells do: `la/*` lists what the directory `la` names. `walk_with(dir, true)` follows links, and tells a directory it is already in by its device and file number, so a link back up (`d/up -> ..`) is listed and not gone round.
+
+## Pitfalls
+
+- **`*` doesn't cross folders.** `*.my` finds files in one folder only; for all below, write `**/*.my`.
+- **Hidden files** (`.name`) are skipped unless the pattern has the dot.
+- **On Windows** write patterns with `/`: a `\` makes the next character literal.
+- **`{a,b}`** isn't supported: use two patterns.
+
+## See also
+
+[[Language/Standard-library/Fs]], [[Language/Standard-library/Path]], [[Language/Standard-library/Regex]].

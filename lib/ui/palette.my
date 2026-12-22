@@ -1,12 +1,12 @@
-// The command palette (MYLA-1303, docs/Architecture/UI.md, "Shortcuts and
-// commands"): `.command_palette(is_presented: b, commands: list)` on a
-// window's root shows, while the binding is true, a text field over the
-// commands whose titles match what is typed (`fuzzy_score`: the letters
-// in order, best where they are together and start words), each with its
-// shortcut at the right. Up and Down pick a row, Enter fires it, a click
-// fires one, Escape or a press outside closes it; firing closes it. The
-// same commands' shortcuts are active meanwhile and while it is closed:
-// the modifier is `.commands(list)` too.
+// The command palette (docs/Architecture/UI.md, "Shortcuts and commands"):
+// `.command_palette(is_presented: b, commands: list)` on a window's root
+// shows, while the binding is true, a text field over the commands whose
+// titles match what is typed (`fuzzy_score`: the letters in order, best
+// where they are together and start words), each with its shortcut at the
+// right. Up and Down pick a row, Enter fires it, a click fires one, Escape
+// or a press outside closes it; firing closes it. The same commands'
+// shortcuts are active meanwhile and while it is closed: the modifier is
+// `.commands(list)` too.
 //
 // The query and the row picked are the framework's state (the layers'),
 // not the program's: the matcher builds the rows from them each rebuild.

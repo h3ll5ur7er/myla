@@ -1,5 +1,5 @@
 // std.net — TCP and UDP sockets, Unix-domain streams, IP addresses and name
-// lookup (MYLA-346, MYLA-984).
+// lookup.
 //
 // - An `IpAddr` is an IPv4 or IPv6 address and a `SocketAddr` one with a
 //   port: Myla values, parsed by `parse_ip` and `parse_addr` and printed by
@@ -11,7 +11,7 @@
 //   nothing here is a file descriptor. Close a socket yourself (`close`).
 // - Every operation that waits has an async twin (`accept_async`,
 //   `connect_async`, `read_async`, `write_async`, `recv_from_async`, …)
-//   that waits with the task suspended, the other tasks running (D124);
+//   that waits with the task suspended, the other tasks running;
 //   outside a task it blocks as its twin does. A task asked to stop stops
 //   waiting and gets `IoError.Cancelled`.
 // - `lookup` finds a name's addresses without libc: the hosts file first,
@@ -83,7 +83,7 @@ impl Format for AddrParseError {
 }
 
 // `ip` and `port` as a socket address; a port outside 0 to 65535 is a
-// runtime error (D184).
+// runtime error.
 pub fun addr(ip: IpAddr, port: int) -> SocketAddr {
     return SocketAddr { ip: ip, port: checked_port(port) }
 }
@@ -803,10 +803,9 @@ pub fun listen(a: SocketAddr) -> Result<TcpListener, IoError> {
     return listen_with(a, BACKLOG)
 }
 
-// `listen`, with up to `backlog` connections waiting to be accepted
-// (MYLA-548: a burst of connects past the queue is refused or reset by the
-// system). The system may take fewer (Linux: `net.core.somaxconn`, 4096 by
-// default). A `backlog` below 1 is a runtime error (D184).
+// `listen`, with up to `backlog` connections waiting to be accepted. The
+// system may take fewer (Linux: `net.core.somaxconn`, 4096 by default). A
+// `backlog` below 1 is a runtime error.
 pub fun listen_with(a: SocketAddr, backlog: int) -> Result<TcpListener, IoError> {
     if backlog < 1 {
         panic(f"listen_with: backlog {backlog} is below 1")
@@ -1330,12 +1329,12 @@ impl UnixStream {
 // How many bytes a `LineReader` asks for at a time.
 const LINE_CHUNK: int = 4096
 
-// Lines of text from a TCP stream (D180): `net.line_reader(s)`, then
-// `await r.read_line_async()` in a task, which waits with the task
-// suspended, as `read_async` does, where `io.buffered(s).read_line()` blocks
-// its worker. Write to the stream itself (a copy of `s` is the same
-// connection): `w.write_async(bytes.from_str(line + "\n"))`. The reader
-// owns what it read past the last line it gave; `rest()` hands that over.
+// Lines of text from a TCP stream: `net.line_reader(s)`, then `await
+// r.read_line_async()` in a task, which waits with the task suspended, as
+// `read_async` does, where `io.buffered(s).read_line()` blocks its worker.
+// Write to the stream itself (a copy of `s` is the same connection):
+// `w.write_async(bytes.from_str(line + "\n"))`. The reader owns what it read
+// past the last line it gave; `rest()` hands that over.
 pub struct LineReader {
     priv s: TcpStream,
     priv buf: [uint8],
@@ -1344,9 +1343,8 @@ pub struct LineReader {
     priv pos: int,
     priv scanned: int,
     priv ended: bool,
-    // the longest line taken, in bytes without its "\n" (-1: any,
-    // MYLA-548), and whether the line given last was cut off by the end
-    // of the stream
+    // the longest line taken, in bytes without its "\n" (-1: any), and
+    // whether the line given last was cut off by the end of the stream
     priv max: int,
     priv cut: bool,
 }
@@ -1359,10 +1357,10 @@ pub fun line_reader(s: TcpStream) -> LineReader {
 }
 
 // A line reader over `s` whose lines are at most `max_line` bytes, without
-// their "\n" (MYLA-548): a longer one is `InvalidData`, as soon as more
-// than `max_line` bytes of it are there, and so is every read after it, so
-// the reader holds no more than about `max_line` and a read's bytes.
-// A negative `max_line` is a runtime error (D184).
+// their "\n": a longer one is `InvalidData`, as soon as more than `max_line`
+// bytes of it are there, and so is every read after it, so the reader holds
+// no more than about `max_line` and a read's bytes. A negative `max_line` is
+// a runtime error.
 pub fun line_reader_with(s: TcpStream, max_line: int) -> LineReader {
     if max_line < 0 {
         panic(f"line_reader_with: max_line {max_line} is negative")
@@ -1400,8 +1398,8 @@ impl LineReader {
         unreachable()
     }
 
-    // Whether the line given last ended at the end of the stream, without
-    // a "\n": a peer that closed in the middle of a line (MYLA-548).
+    // Whether the line given last ended at the end of the stream, without a
+    // "\n": a peer that closed in the middle of a line.
     fun cut_off(self) -> bool {
         return self.cut
     }

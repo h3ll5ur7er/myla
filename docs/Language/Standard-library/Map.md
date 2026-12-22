@@ -1,58 +1,47 @@
 # std.map
 
-Methods on maps `[K: V]`, and `counts`, which counts a list's elements ([[MYLA-324]], D164). A map keeps its keys in insertion order (D105): a key written again keeps its place, one removed and added again goes last. `values` and `items` follow that order, as `keys()` and `for k in m` do. The builtin methods `len`, `contains`, `keys` and `remove` stay the builtins' (D151, [[Language/Collections-and-strings#Maps]]). `m.get(k)`, which gives an `Option`, is here: until [[MYLA-393]] it was the prelude's free function `get(m, k)`, which a file's own `get` clashed with.
+Methods for maps: reading safely, updating, going through the entries. They work on every map in every program, without an import. Only the function `counts` needs one.
 
 ```myla
 from std.map import counts
 
 fun main() {
-    var stock: [str: int] = [:]
-    stock["pears"] = 4
-    stock["figs"] = 0
+    var stock = ["pears": 4, "figs": 0]
+    print(stock.get_or("kiwis", 0))
     stock.update("pears", 0, (n) => n - 1)
-    stock.update("plums", 0, (n) => n + 6)
-    print(stock.get_or("figs", -1))
-    match stock.get("kiwis") {
-        Some(n) => print(n)
-        None => print("no kiwis")
-    }
-    print(stock.get_or("kiwis", -1))
-
-    var delivery: [str: int] = [:]
-    delivery["figs"] = 12
-    delivery["limes"] = 3
-    stock.merge(delivery)
-    for (fruit, n) in stock.items() {
-        print(f"{fruit}: {n}")
-    }
-    var total = 0
-    for n in stock.values() { total += n }
-    print(total)
+    for (fruit, n) in stock.items() { print(f"{fruit}: {n}") }
 
     let letters = counts("banana".chars())
-    print(f"{letters['a']} a, {letters['n']} n, {letters['b']} b")
+    print(letters['a'])
 }
 // output:
 // 0
-// no kiwis
-// -1
 // pears: 3
-// figs: 12
-// plums: 6
-// limes: 3
-// 24
-// 3 a, 2 n, 1 b
+// figs: 0
+// 3
 ```
 
-| Item | Meaning |
-| --- | --- |
-| `m.get(k: K) -> Option<V>` | The value of `k`, or `None` when the map has no `k` (a read `m[k]` of a key it lacks is a runtime error) |
-| `m.get_or(k: K, default: V) -> V` | The value of `k`, or `default` when the map has no `k` |
-| `m.update(k: K, default: V, f: (V) -> V)` | Sets `k` to `f` of its value, or of `default` when the map has no `k` (a new key goes last); needs a `var` place |
-| `m.values() -> [V]` | The values, in the order of their keys |
-| `m.items() -> [(K, V)]` | The entries as `(key, value)` pairs, in insertion order |
-| `m.iter() -> ListIter<(K, V)>` | An iterator over the same pairs, in the same order (D171): the source of a lazy pipeline of [[Language/Standard-library/Iter]], `m.iter() \|> iter.filter((kv) => kv.1 > 0)`. It is `items()`'s list as `std.list`'s `ListIter`, so it holds a copy of the entries the map had when it was made |
-| `m.merge(other: [K: V])` | Adds every entry of `other`, whose value wins for a key both have; `other`'s new keys go last, in its order; needs a `var` place |
-| `counts<T: Eq + Hash>(xs: [T]) -> [T: int]` | How often each element of `xs` occurs, the elements in the order they first occur |
+The built-in `m[k]`, `len`, `contains`, `keys` and `remove` are on [[Language/Collections-and-strings#maps]]. A map gives its entries in the order in which the keys were first added.
 
-`m.get_or(k, 0)` reads what `match m.get(k) { Some(v) => v, None => 0 }` says, the most common use of `get` in the Advent of Code solutions (14 of 29, [[MYLA-318]]). `update`'s function takes its parameter's type from the map (`(n) => n + 1`), as the value type is known from the receiver. A loop over `items()` takes each pair apart in its head, `for (k, v) in m.items()` ([[MYLA-390]]).
+| Method | Does |
+| --- | --- |
+| `m.get(k: K) -> Option<V>` | the value of `k`, or `None` |
+| `m.get_or(k: K, default: V) -> V` | the value of `k`, or `default` |
+| `m.update(k: K, default: V, f: (V) -> V)` | replaces the value by `f` of it; a missing key starts from `default` |
+| `m.values() -> [V]` | the values |
+| `m.items() -> [(K, V)]` | the entries as pairs |
+| `m.iter() -> ListIter<(K, V)>` | an iterator over the pairs, for [[Language/Standard-library/Iter]] |
+| `m.merge(other: [K: V])` | adds all entries of `other`; its values win |
+| `counts(xs: [T]) -> [T: int]` | how often each element of a list occurs |
+
+`update` and `merge` need a `var`.
+
+## Pitfalls
+
+- **`m[k]` of a missing key** stops the program. Use `get` or `get_or`.
+- **`m.get_or(k, [])` gives a copy.** Pushing to it doesn't change the map; use `m.update(k, [], (xs) => xs + …)`, or read, change, and store again.
+- **To sort a map by key**, sort `m.keys()`, or use a `SortedMap` from [[Language/Standard-library/Btree]].
+
+## See also
+
+[[Language/Standard-library/Set]], [[Language/Standard-library/Cache]], the lesson [[Tutorial/Maps-and-sets]].

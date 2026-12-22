@@ -1,6 +1,9 @@
 # std.heap
 
-Binary heaps, the priority queues ([[MYLA-330]]). `Heap<T>` holds values of an ordered type and gives the least first, or the greatest; `KeyedHeap<T>` holds values of any type by an `int64` priority, as Dijkstra's algorithm and A* want them. The module imports nothing.
+A heap gives you the smallest value first, however you put them in. Use it as a priority queue: the next event, the nearest place, the most urgent job.
+
+- `Heap<T>` orders the values themselves: smallest first, or largest first when made with `max_new` or `max_of`.
+- `KeyedHeap<T>` orders any values by a number you give with each.
 
 ```myla
 import std.heap as heap
@@ -64,7 +67,7 @@ fun main() {
 | `h.peek() -> Option<T>` | The element `pop` would take, left in place |
 | `h.len() -> int`, `h.is_empty() -> bool` | The number of elements; whether there are none |
 | `h.into_sorted() -> [T]` | The elements in the order `pop` gives them: ascending, or descending for a max-heap; a heapsort, in O(n log n) |
-| `h.iter() -> HeapIter<T>` | An iterator over the elements in the order `pop` gives them, lazily: each step pops a copy of the heap, in O(log n), and `h` stays as it is (D171) |
+| `h.iter() -> HeapIter<T>` | An iterator over the elements in the order `pop` gives them, lazily: each step pops a copy of the heap, in O(log n), and `h` stays as it is |
 
 | Method of `KeyedHeap<T>` | Result |
 | --- | --- |
@@ -73,37 +76,25 @@ fun main() {
 | `k.peek() -> Option<(int64, T)>` | The entry `pop` would take, left in place |
 | `k.len() -> int`, `k.is_empty() -> bool` | The number of entries; whether there are none |
 
-Values of equal priority, or equal values, come out in no set order. A keyed heap gives the least priority first; for the greatest, push `-priority`. `for x in h.iter()` visits the elements least first (greatest first for a max-heap), and `h.iter() |> iter.take(k)` gives the `k` least in O(n + k log n) without sorting the rest ([[MYLA-425]]): the iterator pops its own copy of the heap, which the first step copies as the heap is shared until then.
+Values of equal priority, or equal values, come out in no set order. A keyed heap gives the least priority first; for the greatest, push `-priority`.
 
-A heap's element type comes from where it goes ([[MYLA-315]]): an annotation (`var h: Heap<int> = heap.new()`), a field, a parameter or a return type. With nothing expected, `let h = heap.new()` is an error, "cannot infer type parameter(s) T": annotate the binding. Expecting a `Heap<P>` of a type `P` without `Ord` is an error too, as `T: Ord` is checked against what the expected type fixes. A struct can't carry a bound, so the bound is on the functions and on the methods' `impl`.
+A heap's element type comes from where it goes: an annotation (`var h: Heap<int> = heap.new()`), a field, a parameter or a return type. With nothing expected, `let h = heap.new()` is an error: write `heap.new<int>()` or annotate the binding. Expecting a `Heap<P>` of a type `P` without `Ord` is an error too. A struct can't carry a bound, so the bound is on the functions and on the methods' `impl`.
 
 ## Elements
 
-A `Heap<T>` takes the integers, the floats, `char`, `str` (byte-wise, [[MYLA-318]]) and any type that implements `Ord` (`fun cmp(self, other: Self) -> int`). A `KeyedHeap<T>` holds values of any type by a priority.
+A `Heap<T>` takes the integers, the floats, `char`, `str` (byte-wise) and any type that implements `Ord` (`fun cmp(self, other: Self) -> int`). A `KeyedHeap<T>` holds values of any type by a priority.
 
 ## A max-heap
 
-A max-heap is a flag of the heap that `max_new` and `max_of` set, not a `Reverse<T>` wrapper whose `Ord` inverts `cmp`:
+`max_new` and `max_of` make a heap that gives the largest first. The values go in and come out as they are.
 
-- the values go in and come out as they are, with no wrapping and no `.0`;
-- every `T: Ord` works, the built-in ones too;
-- a generic `impl<T: Ord> Ord for Reverse<T>` didn't link natively when the heap was built (an operator on a generic impl, fixed by [[MYLA-367]]); it works now, but the flag needs no wrapper type.
+## Pitfalls
 
-The flag costs a test per comparison: a million pushes and pops of `int` take 183 ms, against 177 ms for the same heap with the max-heap's code taken out. The comparisons are written out in `push` and `sift_down`; a helper function for them cost 25 %, as the native backend doesn't inline it.
+- **`pop()` gives an `Option`**: `while let Some(x) = h.pop() { … }`.
+- **Your own type needs `impl Ord`**, or use a `KeyedHeap` with a number.
+- **The largest priority first** in a keyed heap: push `-priority`.
+- **Equal values** come out in no particular order.
 
-## How it works
+## See also
 
-A heap is a list in which each element comes before its children, at `2i + 1` and `2i + 2`, so the first element is the one `pop` takes. `push` appends and moves the parents that the new element comes before one level down until its place is found; `pop` takes the first element and does the same from the root with the last one. Both move a hole rather than swap, one write per level. `of` is Floyd's construction: each element that has children is sifted down, the last first, which is O(n) in all. A `KeyedHeap` keeps its priorities and values in two lists side by side, so the comparisons read only `int64`s: faster than one list of `(int64, T)` pairs for small values (242 against 262 ms for a million pushes and pops of `int`) and the same for strings.
-
-## Speed
-
-Measured natively on x86-64, best of five runs, against the `Heap` of the Advent of Code solutions (a keyed heap that swaps; 2026-11-07, `90177ad`):
-
-| Work | Time |
-| --- | --- |
-| 1 million random `int`s: `push` each, then `pop` until empty, `Heap<int>` | 183 ms |
-| The same, a max-heap | 179 ms |
-| `of` the million, then `into_sorted` | 177 ms |
-| The same million pushes and pops, `KeyedHeap<int>` | 235 ms (Advent of Code's: 293 ms) |
-| Dijkstra on a random graph of 100 000 nodes and 1 million edges, `KeyedHeap<int>` | 111 ms (Advent of Code's: 135 ms) |
-| The same with a `Heap<Step>`, a struct with its own `cmp` | 169 ms |
+[[Language/Standard-library/Btree]], [[Language/Standard-library/Graph]], [[Language/Methods-and-traits#operator-overloading]].

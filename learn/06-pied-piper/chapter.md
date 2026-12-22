@@ -1,11 +1,13 @@
-title: Pied Piper
+title: Pied Piper: Missing Values and Errors
 emoji: 📈
-tagline: Option, Result and the ? operator. Middle-out error handling.
+tagline: Option, Result and the question mark. Nothing blows up at the demo.
 
-Myla has no exceptions and no null. A value that may be missing is an `Option<T>`: `Some(x)` or `None`. A computation that may fail gives a `Result<T, E>`: `Ok(x)` or `Err(e)`. The checker makes you look at both cases, so nothing blows up at the demo in front of the investors.
+Things go wrong: a search finds nothing, an input makes no sense. In Myla a function says so in its type, and whoever calls it has to look.
 
+- `Option<int>` is `Some(3)` or `None`: a value that may be missing.
+- `Result<int, str>` is `Ok(3)` or `Err("why not")`: a value, or a reason.
 - `match` takes them apart: `match r { Ok(v) => …, Err(e) => … }`.
-- `opt.unwrap_or(d)` is the value, or `d` when there's none.
-- Inside a function that returns a `Result`, `r?` is the value of an `Ok`, and returns an `Err` at once.
+- `opt.unwrap_or(d)` is the value, or `d` when there is none.
+- `r?` takes the value out of an `Ok`. For an `Err`, it leaves the function and passes the error on.
 
-See [[Language/Types]] (Option and Result) and [[Language/Expressions-and-operators]] for `?`. Optimal tip-to-tip efficiency.
+Read along: [[Tutorial/Missing-values-and-errors]]. The full rules: [[Language/Types#option-and-result]], [[Language/Standard-library/Option]], [[Language/Expressions-and-operators#the-question-mark-operator]]. Optimal tip-to-tip efficiency.

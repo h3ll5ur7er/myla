@@ -1,4 +1,4 @@
-// std.bigint — arbitrary-precision integers (MYLA-345).
+// std.bigint — arbitrary-precision integers.
 //
 // A `BigInt` is a sign and a magnitude: a list of 32-bit limbs, least
 // significant first, with no high zero limbs, so zero is the empty list and
@@ -1010,8 +1010,7 @@ impl BigInt {
     }
 
     // The integer to the power `exp`, by squaring from the exponent's top
-    // bit; 0^0 is 1. A power of more than MAX_BITS bits is a runtime error
-    // (D184).
+    // bit; 0^0 is 1. A power of more than MAX_BITS bits is a runtime error.
     #test(BigInt { negative: false, mag: [2u32] }, 4294967295u32)[panic("bigint.pow: an exponent of 4294967295 makes more than 2147483616 bits")]
     #test(BigInt { negative: true, mag: [1u32] }, 4294967295u32)[BigInt { negative: true, mag: [1u32] }]
     #test(BigInt { negative: true, mag: [2u32] }, 33u32)[BigInt { negative: true, mag: [0u32, 2u32] }]
@@ -1093,7 +1092,7 @@ impl BigInt {
     }
 
     // self * 2^n; a negative `n` is a runtime error, and so is one that
-    // makes more than MAX_BITS bits (D184).
+    // makes more than MAX_BITS bits.
     #test(BigInt { negative: true, mag: [3u32] }, 32)[BigInt { negative: true, mag: [0u32, 3u32] }]
     #test(BigInt { negative: false, mag: [5u32] }, 2147483646)[panic("bigint.shl: a shift of 2147483646 makes more than 2147483616 bits")] // the review's C13
     #test(BigInt { negative: false, mag: empty() }, 2147483647)[zero()]

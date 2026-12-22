@@ -1,14 +1,14 @@
-// std.grid: a two-dimensional array of cells (MYLA-342, D164).
+// std.grid: a two-dimensional array of cells.
 //
 // A `Grid<T>` has a width, a height and `width * height` cells, row by row:
 // the cell at `(x, y)` is `cells[y * width + x]`. `x` counts columns from
 // the left and `y` rows from the top, so "up" is `y - 1`, as text reads.
 //
 // A position is an `(int, int)` tuple `(x, y)`, not a struct: a tuple is a
-// map key and a `Set` element as it is (D163), is written and taken apart
-// without an import (`(x + 1, y)`, `let (x, y) = p`), and is the node a
-// search of `std.graph` over the grid wants. A struct key costs the same
-// (measured, MYLA-342), but its literal needs a `from std.grid import`.
+// map key and a `Set` element as it is, is written and taken apart without
+// an import (`(x + 1, y)`, `let (x, y) = p`), and is the node a search of
+// `std.graph` over the grid wants. A struct key costs the same (measured),
+// but its literal needs a `from std.grid import`.
 //
 // A constructor's `T` comes from its arguments; `parse` makes a
 // `Grid<char>` of text and `parse_with` a grid of anything a character maps
@@ -18,7 +18,7 @@ import std.list as list_m // `filled`, `extend`, `map` and `iter` of the cells
 import std.option as option_m // `is_none`, `err` in the test functions
 
 // Two grids are equal when their sizes and cells are (`T: Eq`); a grid of
-// `Hash` cells is a map key (MYLA-379).
+// `Hash` cells is a map key.
 #derive(Eq, Hash)
 pub struct Grid<T> {
     width: int,
@@ -56,7 +56,7 @@ impl Format for GridError {
 }
 
 // A grid of `width` by `height` cells, each `fill`. A negative size, or one
-// of more cells than an `int` counts, is a failure (D184).
+// of more cells than an `int` counts, is a failure.
 #track_caller
 pub fun new<T>(width: int, height: int, fill: T) -> Grid<T> {
     if width < 0 || height < 0 {
@@ -240,10 +240,10 @@ impl<T> Grid<T> {
         return (i % self.width, i / self.width)
     }
 
-    // An iterator over the cells, row by row (D171): `for c in g.iter()`,
-    // or a pipeline of `std.iter`; `g.pos(i)` is the position of the `i`th,
+    // An iterator over the cells, row by row: `for c in g.iter()`, or a
+    // pipeline of `std.iter`; `g.pos(i)` is the position of the `i`th,
     // `g.iter() |> iter.enumerate()` numbering them. It holds the grid as it
-    // is now (MYLA-553).
+    // is now.
     fun iter(self) -> list_m.ListIter<T> {
         return self.cells.iter()
     }

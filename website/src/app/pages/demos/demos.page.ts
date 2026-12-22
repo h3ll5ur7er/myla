@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, resource, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 
 // A demo as scripts/prepare.mjs lists it (public/demos/demos.json).
 interface Demo {
@@ -26,7 +27,7 @@ interface WindowHost {
 // a few megabytes and its CPU), its source beside it.
 @Component({
   selector: 'app-demos',
-  imports: [],
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="container demos">
@@ -36,7 +37,7 @@ interface WindowHost {
         the same code that opens a window on Linux or Windows. Start one, then click, type and tab through it.
         A screen reader reads it through invisible elements the page keeps over the canvas, one for each of its
         controls, from the program's accessibility tree.
-        The tutorial's chapter “Building a user interface” (docs/Tutorial in the repository) explains how they are made.
+        The tutorial's lesson <a routerLink="/tutorial/building-a-user-interface">Building a user interface</a> explains how they are made.
       </p>
       @if (!supported) {
         <p class="note" role="status">This browser can't run the demos yet: they need WebAssembly's JavaScript Promise

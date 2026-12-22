@@ -1,13 +1,14 @@
-title: Infinity Stones
+title: Infinity Stones: Lists, Maps and Text
 emoji: 💎
-tagline: Lists, maps and strings. Collect all six.
+tagline: Keep many values together, count them, change them. Collect all six.
 
-Six stones, scattered across the universe; six kinds of collection work, scattered across your programs.
+One variable holds one value. A **list** holds many in order, a **map** finds a value by its key.
 
-- A list `[1, 2, 3]` has the type `[int]`. `xs.push(v)` adds, `xs.len()` counts, `xs[0]` reads.
-- Lists are **values**: assigning or passing one gives a copy (a cheap one). A parameter can't be changed, so copy it into a `var` first.
-- `xs.map(f)`, `xs.filter(f)`, `xs.fold(start, f)` take functions: `xs.filter((x: int) => x > 0)`.
-- A map `["a": 1]` has the type `[str: int]`; `m[k] = v` sets, `m.get_or(k, 0)` reads with a default.
-- Strings have `split`, `join`, `to_upper`, `trim`, `contains` and friends.
+- `[1, 2, 3]` is a list of type `[int]`. `xs[0]` is its first element, `xs.len()` the number of elements, `xs.push(v)` adds one.
+- `for x in xs { … }` visits the elements.
+- Assigning or passing a list copies it. A parameter can't be changed, so copy it into a `var` first.
+- `xs.filter(f)` keeps some elements, `xs.map(f)` changes each. They take a function, such as `(x: int) => x > 0`.
+- `["a": 1]` is a map of type `[str: int]`. `m[k] = v` stores, `m.get_or(k, 0)` reads with a default.
+- Text can be cut up with `split` and put together with `join`.
 
-See [[Language/Collections-and-strings]] and the [[Language/Standard-library|reference]] for every method. Perfectly balanced, as all things should be.
+Read along: [[Tutorial/Lists]], [[Tutorial/Maps-and-sets]]. All methods: [[Language/Standard-library/List]], [[Language/Standard-library/Map]], [[Language/Standard-library/Str]]. Perfectly balanced, as all things should be.

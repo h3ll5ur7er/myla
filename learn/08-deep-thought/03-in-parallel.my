@@ -10,6 +10,8 @@
 //
 // Start both computations as child tasks with `async let`, then `await`
 // them.
+//
+// Look it up: [[Tutorial/Concurrency]].
 import std.task as task
 import std.time as time
 

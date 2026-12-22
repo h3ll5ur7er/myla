@@ -1,6 +1,8 @@
 # std.image
 
-The image type the codecs, std.imgproc, std.draw and std.font share ([[MYLA-959]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): `Image<S>` of `uint8`, `uint16` or `float32` samples in one of four layouts, colours and rectangles, the one error type of every codec, layout and sample conversions, the exact geometry, quantizing to a palette, and a preview in the terminal. It reads and writes no file format: the codecs do.
+A picture in memory: its pixels, colours, and the operations every picture program needs, such as cropping, pasting, turning and converting. All the picture modules share this type. Loading and saving files is on [[Language/Standard-library/Imageio]].
+
+`Image8`, `Image16` and `ImageF` are pictures with 8-bit, 16-bit and float samples. Their layout is gray, gray with transparency, RGB, or RGBA.
 
 ```myla
 import std.image as image
@@ -78,7 +80,7 @@ The samples are interleaved row by row without padding: sample `c` of the pixel 
 
 | Function or method | Result |
 | --- | --- |
-| `new<S: Sample>(width, height, layout, fill: S) -> Image<S>` | Every sample `fill`. A negative size or more than 2^31 − 1 samples is a failure, as for `grid.new` (D184); `convert`, `ix.to_image()` and `to_bgra` count their results the same way, and `merge` returns `TooLarge` ([[MYLA-1102]]) |
+| `new<S: Sample>(width, height, layout, fill: S) -> Image<S>` | Every sample `fill`. A negative size or more than 2^31 − 1 samples is a failure, as for `grid.new`; `convert`, `ix.to_image()` and `to_bgra` count their results the same way, and `merge` returns `TooLarge` |
 | `from_data<S: Sample>(width, height, layout, data: [S]) -> Result<Image<S>, ImageError>` | The image around `data`; `Mismatch` unless it holds `width * height * channels` samples |
 | `img[(x, y, c)]`, `img[(x, y, c)] = v` | A sample. Out of bounds is a failure, as for a list |
 | `img.get(x, y, c) -> Option<S>`, `img.in_bounds(x, y)`, `img.channels()`, `img.offset(x, y, c)`, `img.bounds() -> Rect` | The checked read, the bounds, the index in `data` |
@@ -111,7 +113,7 @@ Each returns a new image, except `paste` and `fill`, which change it.
 | `img.flip_h()`, `img.flip_v()` | Mirrored left to right, top to bottom |
 | `img.rotate90()`, `img.rotate180()`, `img.rotate270()` | Turned clockwise by a quarter, a half and three quarters: `rotate90` is Pillow's `Transpose.ROTATE_270` |
 | `img.transpose()` | Mirrored along the main diagonal: `(x, y)` goes to `(y, x)` |
-| `to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8]` | The pixels inside `r` (clipped to the image; none if it misses it) as BGRA bytes, row by row: the little-endian `0xAARRGGBB` words of X11's and Windows' 32-bit pixmaps and DIBs. The colour premultiplied by alpha, rounded as `premultiplied` rounds it, or with `opaque` as it is and the alpha 255 (BGRX). Any layout; one without alpha is opaque. A free function of `Image8`, for a window's `present` ([[MYLA-982]]); natively 6 to 8 ms for a whole 1920×1080 image (copied at once and converted in place), a part of one a pixel at a time |
+| `to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8]` | The pixels inside `r` (clipped to the image; none if it misses it) as BGRA bytes, row by row: the little-endian `0xAARRGGBB` words of X11's and Windows' 32-bit pixmaps and DIBs. The colour premultiplied by alpha, rounded as `premultiplied` rounds it, or with `opaque` as it is and the alpha 255 (BGRX). Any layout; one without alpha is opaque. |
 | `img.premultiplied()`, `img.unpremultiplied()` | The colour samples times alpha, rounded, and divided by it again, truncated and clamped (left alone where alpha is 0): for 8 bits exactly Pillow's conversions to `"RGBa"` and back, all 65,536 pairs checked. Unchanged without alpha |
 
 ## Colours and rectangles
@@ -148,17 +150,15 @@ The image is scaled down to `columns` wide (never up) with the height in proport
 
 ## Errors
 
-`ImageError` is the error of every codec, std.imageio and std.imgproc (D168): `Truncated`, `BadSignature`, `Unsupported(str)`, `Corrupt(str)`, `Checksum`, `TooLarge(int64)` (the pixels asked for), `Mismatch(str)` and `Io(IoError)`, with `e.message()` and `f"{e}"`.
+`ImageError` is the error of every codec, std.imageio and std.imgproc: `Truncated`, `BadSignature`, `Unsupported(str)`, `Corrupt(str)`, `Checksum`, `TooLarge(int64)` (the pixels asked for), `Mismatch(str)` and `Io(IoError)`, with `e.message()` and `f"{e}"`.
 
-## Speed
+## Pitfalls
 
-The operations work on `data` with index arithmetic, a loop for each case and no allocation for a pixel, so natively they run about as fast as the loop a program writes by hand. Natively (`myla build`, bounds checks on, a shared x86-64 machine whose runs vary by 10 to 15 %, 2026-11-24, `6f95a1a`), the fastest of five to ten runs, over several runs, on a 4096×4096 RGBA image:
+- **`x` first, then `y`**, from the top left corner.
+- **Two pictures of different layouts** don't mix: convert one first.
+- **A picture is a value.** Methods that give a new one leave the old one alone.
+- **Transparency**: "premultiplied" means that the colours are already multiplied by it. Convert before you combine with pictures that aren't.
 
-| Work | std.image | The loop by hand |
-| --- | --- | --- |
-| `convert(Layout.Gray)` | 76 to 90 ms | 74 to 86 ms |
-| `flip_h()` | 200 to 228 ms | 197 to 226 ms |
-| `premultiplied()` | 222 to 232 ms | 226 to 228 ms |
-| `to_f32()` | 1.44 to 1.50 s | 1.36 s |
+## See also
 
-Lists of `float32` are the slow part natively: making one this size alone took 0.48 s. `quantize` of a 1024×1024 image of about a million colours to 256 took 0.53 to 0.59 s with dithering and 0.69 to 0.70 s without (the nearest colour of each distinct colour), most of it the nearest-colour search; an image of 256 colours or fewer takes a sort, 0.09 s. The interpreter is much slower ([[Project/Standard-library-roadmap/Images-vision-and-fonts#What was measured]]), so `#test` cases use images of a few pixels.
+[[Language/Standard-library/Imageio]], [[Language/Standard-library/Imgproc]], [[Language/Standard-library/Draw]].

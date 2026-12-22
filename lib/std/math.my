@@ -1,4 +1,4 @@
-// std.math: mathematical functions on float64 (MYLA-248).
+// std.math: mathematical functions on float64.
 //
 // `sqrt` is the processor's correctly rounded square root. The rest is
 // written in Myla after fdlibm, the reference implementation most C math
@@ -6,7 +6,7 @@
 // so the interpreter and native code give bit-identical results:
 // - `exp`, `expm1`, `ln`, `log2`, `log10`, `pow`, `hypot`, `cbrt`, `sin`,
 //   `cos` and `atan` within about one unit in the last place of the exact
-//   result, `sinh`, `cosh` and `tanh` within two (MYLA-796);
+//   result, `sinh`, `cosh` and `tanh` within two;
 // - `tan`, `asin`, `acos` and `atan2` within a few (tests/burn/test_math.py
 //   holds them to 4);
 // - `sin`, `cos` and `tan` reduce their argument exactly: by a three-part π/2
@@ -14,7 +14,7 @@
 //   method with 1584 bits of 2/π.
 // NaN, the infinities and signed zeros behave as in C's <math.h>, but a NaN
 // has no sign or payload to see: `to_bits` and the functions built on it read
-// every NaN as 0x7FF8000000000000 (D128).
+// every NaN as 0x7FF8000000000000.
 
 pub const PI: float64 = 3.141592653589793
 pub const TAU: float64 = 6.283185307179586
@@ -32,7 +32,7 @@ const MANTISSA: uint64 = 0x000FFFFFFFFFFFFF
 // The IEEE 754 bits of `x`; every NaN gives the canonical quiet NaN's,
 // 0x7FF8000000000000, so a NaN's sign and payload, which differ between
 // processors (x86-64's 0.0 / 0.0 is 0xFFF8..., aarch64's 0x7FF8...), can't
-// be seen (D128).
+// be seen.
 #test(1.0)[4607182418800017408u64]
 #test(-0.0)[9223372036854775808u64]
 #test(0.0 / 0.0)[9221120237041090560u64]
@@ -92,7 +92,7 @@ fun with_sign(x: float64, s: float64) -> float64 {
     return from_bits((raw_bits(x) & (SIGN ^ 0xFFFFFFFFFFFFFFFF)) | (raw_bits(s) & SIGN))
 }
 
-// `x` with the sign of `s` (a NaN `s` counts as positive, D128).
+// `x` with the sign of `s` (a NaN `s` counts as positive).
 #test(2.0, -1.0)[-2.0]
 #test(1.0, 0.0 / 0.0)[1.0]
 pub fun copysign(x: float64, s: float64) -> float64 {
@@ -329,10 +329,10 @@ const IVLN10_LO: float64 = 2.50829467116452752298e-11    // and the rest
 const LOG10_2_HI: float64 = 3.01029995663611771306e-01   // log10(2), its high 33 bits
 const LOG10_2_LO: float64 = 3.69423907715893078616e-13   // and the rest
 
-// The base-10 logarithm (FreeBSD's e_log10.c, after fdlibm's): ln(1 + f)
-// of the reduced argument in two parts, multiplied by 1/ln(10) in two, so
-// it keeps its digits near 1 (`log10(0.999999)`, MYLA-796); exact for powers
-// of ten up to 10^22.
+// The base-10 logarithm (FreeBSD's e_log10.c, after fdlibm's): ln(1 + f) of
+// the reduced argument in two parts, multiplied by 1/ln(10) in two, so it
+// keeps its digits near 1 (`log10(0.999999)`); exact for powers of ten up to
+// 10^22.
 #test(1000.0)[3.0]
 #test(0.01)[-2.0]
 #test(0.999999)[-4.34294699063126e-7]

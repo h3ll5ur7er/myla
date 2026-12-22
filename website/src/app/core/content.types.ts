@@ -69,6 +69,7 @@ export interface LibraryIndex {
 
 export interface SiteIndex {
   docs: { slug: string; title: string; route: string; sections: number }[];
+  tutorial: { slug: string; title: string; route: string; sections: number }[];
   reference: { name: string; slug: string; route: string; summary: string; items: number; implicit: boolean }[];
   groups: { title: string; modules: string[] }[];
   chapters: { id: string; title: string; emoji: string; exercises: number }[];

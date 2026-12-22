@@ -1,4 +1,4 @@
-// std.digest — message digests: MD5, SHA-1, SHA-2 and HMAC (MYLA-328).
+// std.digest — message digests: MD5, SHA-1, SHA-2 and HMAC.
 //
 // Each digest is a type: `new_md5()` (`new_sha1()`, `new_sha256()`, …)
 // starts one, `update` and `update_str` add bytes, `finish` gives the digest

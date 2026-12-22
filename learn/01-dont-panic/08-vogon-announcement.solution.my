@@ -1,0 +1,5 @@
+#test("attention, please")["ATTENTION, PLEASE!"]
+#test("  resistance is useless  ")["RESISTANCE IS USELESS!"]
+fun announce(message: str) -> str {
+    return message.trim().to_upper() + "!"
+}

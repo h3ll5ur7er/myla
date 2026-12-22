@@ -1,4 +1,4 @@
-// std.bench: time a closure over repeated runs (MYLA-403).
+// std.bench: time a closure over repeated runs.
 //
 // `run(name, f)` calls `f` in batches of doubling size until one batch takes
 // a millisecond: that is the warm-up, and it fixes how many calls a run makes

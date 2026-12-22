@@ -1,6 +1,6 @@
 # std.bytes
 
-Strings and bytes ([[MYLA-329]]), and binary data ([[MYLA-957]]). A `str` is bytes (D164), so a string becomes a `[uint8]` and back as its bytes are, whatever they are. UTF-8 is checked and built here, where it matters: `is_utf8`, `utf8_error`, `encode_char` and `decode_char`. The [second half](#binary-data) reads and writes binary formats: integers and floats of either byte order ([ByteReader](#bytereader), [ByteWriter](#bytewriter)) and bit streams of either bit order ([bit readers](#bit-readers), [bit writers](#bit-writers)), for the image codecs, fonts and anything else with a file format.
+Work with raw bytes. The first part turns text into bytes and back. The [second part](#binary-data) reads and writes binary formats: numbers of two, four or eight bytes in either order ([ByteReader](#bytereader), [ByteWriter](#bytewriter)), and single bits ([bit readers](#bit-readers), [bit writers](#bit-writers)).
 
 ```myla
 import std.bytes as bytes
@@ -36,9 +36,7 @@ fun main() {
 | `encode_char(c: char) -> [uint8]` | The one to four UTF-8 bytes of `c` |
 | `decode_char(b: [uint8], at: int) -> Option<(char, int)>` | The character that starts at `b[at]` and its length in bytes; `None` if none starts there or `at` is outside `b` |
 
-UTF-8 is what the Unicode Standard's table 3-7 calls well-formed: the shortest form of each character, no surrogates (U+D800 to U+DFFF), nothing past U+10FFFF. So `[192u8, 128u8]`, an overlong NUL, isn't UTF-8, and neither is `[237u8, 160u8, 128u8]`, the surrogate U+D800. A sequence cut short is wrong at its first byte: `utf8_error([104u8, 226u8, 130u8])` is `Some(1)`.
-
-`from_str` and `to_str` are one allocation and one copy each, on every target and in the interpreter: the primitives `__str_to_bytes` and `__bytes_to_str` ([[MYLA-369]]), which a library module calls (a program's call is the primitive warning, D100). Natively on x86-64 each converts 50 MB in 25 to 26 ms, about 2 GB a second, where `to_str` through a `StringBuilder` a byte at a time took 180 to 209 ms and `from_str` a push a byte 123 to 156 ms; interpreted, 2 MB in 0.07 and 0.12 s, where they took 9.5 and 12 s (2026-11-09).
+UTF-8 is what the Unicode Standard's table 3-7 calls well-formed: the shortest form of each character, no surrogates, nothing past U+10FFFF. A sequence cut short is wrong at its first byte: `utf8_error([104u8, 226u8, 130u8])` is `Some(1)`.
 
 ## Binary data
 
@@ -149,7 +147,7 @@ A `uint32` length turns negative as an `int` past 2^31 - 1 (`len as int`), and `
 | `w.put_u24_be(v: uint32)`, `put_u24_le` | The low three bytes of `v` |
 | `w.put_u32_be(v: uint32)`, `put_u32_le`, `put_i32_be(v: int32)`, `put_i32_le` | Four bytes |
 | `w.put_u64_be(v: uint64)`, `put_u64_le`, `put_i64_be(v: int64)`, `put_i64_le` | Eight bytes |
-| `w.put_f32_be(v: float32)`, `put_f32_le`, `put_f64_be(v: float64)`, `put_f64_le` | The IEEE 754 bits; a NaN is written as the quiet NaN (D128) |
+| `w.put_f32_be(v: float32)`, `put_f32_le`, `put_f64_be(v: float64)`, `put_f64_le` | The IEEE 754 bits; a NaN is written as the quiet NaN |
 | `w.put_bytes(b: [uint8])`, `w.put_str(s: str)` | The bytes as they are |
 | `w.put_zeros(n: int)` | `n` zero bytes (padding); none for `n <= 0` |
 | `w.set_u8(at: int, v: uint8)`, `set_u16_be`, `set_u16_le`, `set_u32_be`, `set_u32_le` | Bytes written before replaced, from `at` on: a length or an offset filled in once it is known. Outside `0..len()` this is a runtime error, as an index is: the encoder chose `at` |
@@ -169,7 +167,7 @@ Two types with the same methods: `MsbBitReader` takes each byte's highest bit fi
 | `b.align_byte()` | The rest of the byte being read passed over; nothing at a byte's start. PNG's rows, DEFLATE's stored blocks |
 | `b.bits_left() -> int64` | The bits not read yet (an `int64`: 8 bits a byte overflow an `int` past 256 MiB) |
 | `b.byte_pos() -> int` | The position in `data` of the byte that holds the next bit; after `align_byte`, of the next byte to read; `data.len()` at the end. Where a byte-level parser goes on after a bit stream |
-| `b.refill()` | Bytes loaded into the buffer until it holds at least 56 bits or the data ends. The reads call it themselves: see [In a hot loop](#in-a-hot-loop) |
+| `b.refill()` | Bytes loaded into the buffer until it holds at least 56 bits or the data ends. The reads call it themselves |
 | `m.marker() -> Option<uint8>` | `MsbBitReader` only. JPEG: the marker (the byte after its 0xFF) where the segment ends, known from the start, before the bits up to it are read; `None` if the data ends without one, and always for `msb_reader` |
 | `m.marker_pos() -> int` | Where that marker is: the position of the 0xFF just before its code; `data.len()` without one |
 | `m.skip_marker() -> Option<uint8>` | JPEG: past the marker where the segment ends (a restart marker), the bits not read before it dropped, and on to the next segment; gives the marker, or `None` (nothing changed) without one |
@@ -205,31 +203,13 @@ At the end of the scan, `marker_pos()` is where the byte-level parser goes on (E
 | `w.bit_len() -> int64` | The bits written, padding included, stuffing not |
 | `w.finish() -> [uint8]` | The bytes, the last one filled up as `align_byte` does (the writer is left so) |
 
-### In a hot loop
+## Pitfalls
 
-Every read is a call: the compiler doesn't inline a function of another module, and keeps a struct's fields in memory rather than registers. In a decoder's innermost loop that costs about twice the time of the same loop with its bit buffer in local variables ([Speed](#speed)). The bit readers' fields are their documented state, so a loop that needs the speed can copy `acc`, `n` and `next` into locals, load `data[next]` itself, and store them back after the loop:
+- **`to_str` doesn't check anything.** Ask `is_utf8` when the bytes come from outside.
+- **Little or big endian**: the order of the bytes of a number depends on the format. Network and picture formats are often big (`be`), Windows formats little (`le`).
+- **For one text, `s.bytes()`** is enough, without an import.
+- **A reader changes as it reads**, so it needs a `var`.
 
-- `MsbBitReader`: the next bit to read is bit `n - 1` of `acc` (`n` is at most 63); a byte goes in at the bottom, `acc = (acc << 8) | byte`, `n += 8`, `next += 1`; a read of `k` bits is `n -= k`, then `(acc >> n) & mask`. With `jpeg_reader`, leave loading to `refill()`: the fields `end` (where the data ends), `extra` (bytes of stuffing before it), `mark` and `mark_pos` are the methods' business, private to std ([[MYLA-1484]]).
-- `LsbBitReader`: the next bit is bit 0 of `acc`, and its bits from `n` up are zeros; a byte goes in at the top, `acc |= byte << n`, `n += 8`, `next += 1`; a read is `acc & mask`, then `acc >>= k`, `n -= k`.
+## See also
 
-Using the fields without locals, with a call of `refill()` only when they run low, gains about 15 %. Checking `has(n)` before a run of `ByteReader` reads gains nothing, as each read checks anyway; the `Option` itself costs nothing measurable.
-
-## Speed
-
-`benchmarks/bytes_std.my`, natively on x86-64, the best of five runs over 100 MiB (104,857,600 bytes, 64,527,753 codes of 13 bits) of pseudo-random bytes, on a machine shared with other work (2026-11-24). Each library loop is beside the same loop written by hand, its state in local variables:
-
-| What | Library | By hand | Ratio |
-| --- | --- | --- | --- |
-| The data as `u32_be`s, `while let Some(v) = r.u32_be()` | 136 ms, 770 MB/s | 78 ms, 1340 MB/s | 1.7 |
-| The same, `while r.has(4)` first | 181 ms | | 2.3 |
-| 13-bit codes, MSB first, `bits(13)` | 405 ms, 159 M codes/s | 153 ms | 2.6 |
-| 13-bit codes, LSB first, `bits(13)` | 483 ms, 134 M codes/s | 216 ms | 2.2 |
-| The same with the reader's fields in the loop, `refill()` when low | 411 ms | | 1.9 |
-| A Huffman step: `peek(16)`, then `skip_bits` of 1 to 16 bits | 1090 ms | | |
-| 13-bit codes written, MSB first, `put_bits` | 508 ms | 298 ms | 1.7 |
-
-So the task's aim, within 20 % of the hand-written loop, isn't reached: the readers take 1.7 to 2.6 times as long. The time goes to the shape, not to the checks: the same reader declared in the benchmark's own module is as slow, so is a `bits` without the `Option` (-1 past the end), and the fields used inline still take 1.9 times as long. Each read is a call that loads and stores the buffer through a pointer, where the hand-written loop keeps it in registers. Inlining across modules, or keeping a struct's fields in registers through a loop, is compiler work that would help every library type, not this one alone. Until then a codec whose bit reading dominates (JPEG's Huffman decoding, inflate) can keep the buffer in locals as [In a hot loop](#in-a-hot-loop) says; header parsing, chunk walking and table reading don't need to.
-
-## Tests
-
-The module's 183 cases pass interpreted, natively (where they run checked) and on wasm32 under Node: `#test` cases on every method with values to compare, and test functions for each bit reader against a bit-by-bit reference (reads of every width from 0 to 32, skips and alignments, from a start inside the data, in both orders), the writers round-tripping through the readers (400 values of random widths, in both orders and JPEG's), every integer and float type both ways, the position after reads that don't fit, and JPEG's stuffing, fill bytes, markers and restarts. A fuzz test runs 300 random sequences of every operation, with invalid widths and starts among them, on random bytes rich in 0xFF, 0x00 and markers, against a byte-at-a-time reference of the segment; natively, 200,000 such sequences (12 million operations) pass, built plain and `--checked`.
+[[Language/Standard-library/Encoding]], [[Language/Standard-library/Io]], [[Language/Collections-and-strings#strings]].

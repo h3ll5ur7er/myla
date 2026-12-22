@@ -1,6 +1,6 @@
 # std.pnm
 
-The Netpbm formats ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): PBM (bilevel), PGM (gray) and PPM (RGB), each in its plain (ASCII) and its binary form, and PAM with every tuple type of one to four channels, at any MAXVAL from 1 to 65535. They are the simplest image files there are, a short text header and the samples as they are, so the image tests write their expected pixels in PAM, and any program can read or write them with no library at all. Images are [[Language/Standard-library/Image]]'s.
+Read and write the Netpbm formats: PBM (black and white), PGM (gray), PPM (colour) and PAM (with transparency). They are the simplest picture formats there are, a few words of text and then the pixels, so any program can write them without a library. Most programs use [[Language/Standard-library/Imageio]].
 
 ```myla
 import std.image as image
@@ -72,10 +72,11 @@ A sample scales to the full range of the result, rounded half up: `v * 255 / max
 
 A plain raster's sample above MAXVAL is `Corrupt`, as is anything but digits, whitespace and comments in it; a binary raster's is clamped to full scale (it can't be checked without a pass of its own, and Pillow clamps too). A raster that ends early is `Truncated`, a MAXVAL of 0 or past 65535 `Corrupt`, a magic other than P1 to P7 `BadSignature`. A header that asks for more than `max_pixels` pixels is `TooLarge` before anything is allocated.
 
-## Speed
+## Pitfalls
 
-Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB image (50 MB): `encode` (P6) 108 to 110 ms and `decode` 114 to 116 ms, about 450 MB a second. Both are a copy of the samples behind the header, and most of the time is making the 50 MB list. Decoding another MAXVAL goes through a table of every raw value, and the plain forms parse a number a sample.
+- **Files are large** and unknown to most people. Use PNG for pictures you give away.
+- **Transparency** needs PAM: PBM, PGM and PPM have none.
 
-## Tests
+## See also
 
-The module's 45 cases pass interpreted, natively and on wasm32 under Node: `#test` cases on every public function and the helpers, and test functions for every kind in both forms round-tripping at 8 and 16 bits, the exact bytes written, the 70-byte lines, comments, PAM's tuple types, an image of no pixels with a side of 2^31 - 1 (read and written at once, not row by row) and the errors. The corpus (`tests/burn/data/images/pnm/`: every kind, MAXVALs 15 and 1000, 16 bits, broken files) decodes to Pillow's pixels through `decode` and `decode16` (`tests.burn.test_images`' `PnmDecoder` and `Pnm16Decoder`), natively, `--checked` and interpreted, and its truncations and 10,000 seeded mutations are `Ok` or `Err`, never a runtime error. `tests.burn.test_simple_images` writes every file of the three simple formats in every kind and form, reads it back, and has Pillow read the PBM, PGM and PPM files.
+[[Language/Standard-library/Imageio]], [[Language/Standard-library/Image]].

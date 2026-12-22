@@ -1,18 +1,18 @@
-// Drag and drop (MYLA-1304, docs/Architecture/UI.md, "Drag and drop"). A
-// view says what it carries, `.draggable("task", t.id)`, and another what it
-// takes, `.drop_target(accepts: (p) => …, on_drop: (p, at) => cx.send(…))`:
-// the payload is a small erased value (a kind and a text, as a pasteboard
-// holds), and a drop is a message, like every other change (D374,
-// proposed). A press that moves 4 points becomes a drag (a press that
-// doesn't stays a click); the framework holds the pointer, a picture of the
-// dragged view follows it above everything, the source and the targets
-// under the pointer show their state through a function of it
-// (`DragState`, `DropState`, as styles do, D357); Escape or a release over
-// nothing changes nothing. The keyboard does the same: Space picks a
-// focused draggable up, the arrows move it between targets (and rows),
-// Space or Enter drops it, Escape puts it back. Lists reorder their rows
-// (`.reorderable(on_move:)`) and, as targets, report where a row would go,
-// with a gap opened there and the list scrolled near its edges.
+// Drag and drop (docs/Architecture/UI.md, "Drag and drop"). A view says what
+// it carries, `.draggable("task", t.id)`, and another what it takes,
+// `.drop_target(accepts: (p) => …, on_drop: (p, at) => cx.send(…))`: the
+// payload is a small erased value (a kind and a text, as a pasteboard
+// holds), and a drop is a message, like every other change (proposed). A
+// press that moves 4 points becomes a drag (a press that doesn't stays a
+// click); the framework holds the pointer, a picture of the dragged view
+// follows it above everything, the source and the targets under the pointer
+// show their state through a function of it (`DragState`, `DropState`, as
+// styles do); Escape or a release over nothing changes nothing. The keyboard
+// does the same: Space picks a focused draggable up, the arrows move it
+// between targets (and rows), Space or Enter drops it, Escape puts it back.
+// Lists reorder their rows (`.reorderable(on_move:)`) and, as targets,
+// report where a row would go, with a gap opened there and the list scrolled
+// near its edges.
 //
 // The core asks this module at a few places: `Matcher.dnd_look` for a
 // source's or a target's look from its state, `Engine.place_dnd` and

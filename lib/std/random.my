@@ -1,4 +1,4 @@
-// std.random: pseudo-random numbers from a seeded generator (MYLA-337).
+// std.random: pseudo-random numbers from a seeded generator.
 //
 // An `Rng` is xoshiro256** (Blackman and Vigna, "Scrambled linear
 // pseudorandom number generators", 2018; https://prng.di.unimi.it/): 256 bits

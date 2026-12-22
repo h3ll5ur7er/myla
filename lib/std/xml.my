@@ -1,4 +1,4 @@
-// std.xml: a non-validating XML 1.0 parser and writer (MYLA-348, D164).
+// std.xml: a non-validating XML 1.0 parser and writer.
 //
 // The parser checks that a document is well-formed: elements nest and close,
 // attributes are unique, names and characters are those XML allows, and
@@ -13,9 +13,9 @@
 // or CR becomes a space (3.3.3).
 //
 // The text is UTF-8 (a byte order mark is skipped); a declaration may also
-// name US-ASCII or ISO-8859-1, which is converted. Strings are bytes (D164),
-// but the parser checks that the text is well-formed UTF-8 and holds only
-// XML's characters.
+// name US-ASCII or ISO-8859-1, which is converted. Strings are bytes, but
+// the parser checks that the text is well-formed UTF-8 and holds only XML's
+// characters.
 //
 // The pull reader (`reader`, `stream_reader`) gives one `Event` at a time;
 // `parse` and `parse_document` build a tree of `Element`s from its events.
@@ -1480,8 +1480,8 @@ impl<R: Read> XmlStreamReader<R> {
     // fails, and is read again once the bytes after it may end it, so an
     // event whole in the bytes read is given before the next read, which may
     // block, and a long event is read a logarithmic number of times, not
-    // once a read (MYLA-460). The bytes read before a read that fails are
-    // kept, so the next `read_event` goes on where it failed (MYLA-857).
+    // once a read. The bytes read before a read that fails are kept, so the
+    // next `read_event` goes on where it failed.
     priv fun fill(var self) -> Result<(), XmlError> {
         let lex = self.lex
         let p = advance(lex.s, lex.i, Pos { line: lex.base_line, col: lex.base_col, cr: lex.base_cr })

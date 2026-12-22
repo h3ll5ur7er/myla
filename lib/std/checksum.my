@@ -1,13 +1,12 @@
-// std.checksum: FNV-1a, CRC-32 and Adler-32 (MYLA-327, MYLA-359).
+// std.checksum: FNV-1a, CRC-32 and Adler-32.
 //
 // - `fnv1a32` and `fnv1a64` hash a `str` or a `[uint8]` at once.
 // - `crc32` (IEEE, the one of zlib, gzip and PNG) and `adler32` (zlib's) are
 //   checksums, incremental through their `_update` forms.
 //
-// They were std.hash's, which every program has (D166); a program imports
-// this module. Every operation has a `str` form and a `[uint8]` form
-// (`_bytes`), equal on equal bytes. The integers wrap (D4), which these
-// algorithms rely on.
+// They were std.hash's, which every program has; a program imports this
+// module. Every operation has a `str` form and a `[uint8]` form (`_bytes`),
+// equal on equal bytes. The integers wrap, which these algorithms rely on.
 
 // --- FNV-1a -----------------------------------------------------------------
 

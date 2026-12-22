@@ -1,0 +1,12 @@
+import std.iter as iter
+
+#test(1)[12]
+#test(2)[18]
+#test(4)[39]
+#test(0)[9]
+fun warp(count: int) -> int {
+    return iter.range(1, 1000000)
+        |> iter.filter((n) => n % 3 == 0)
+        |> iter.take(count)
+        |> iter.sum(9)
+}

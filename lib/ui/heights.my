@@ -1,7 +1,6 @@
-// Rows of their own heights (MYLA-1226, the proposed D385,
-// docs/Architecture/UI.md, "Lists and grids"): what a list of measured
-// rows keeps by element, and the index that makes a row's top and the row
-// at an offset cost O(log n) at 100,000 rows.
+// Rows of their own heights: what a list of measured rows keeps by element,
+// and the index that makes a row's top and the row at an offset cost O(log
+// n) at 100,000 rows.
 //
 // `RowIndex` is two Fenwick trees (binary indexed trees) over the rows by
 // index: the heights measured and how many are measured. A row not

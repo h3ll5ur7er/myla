@@ -13,6 +13,9 @@
 // - `Conqueror("Shanks")`: `"Shanks's conqueror's haki"`
 //
 // Finish the `match`, binding the values with patterns.
+//
+// Look it up: [[Tutorial/Enums-and-match]],
+// [[Language/Structs-enums-and-match#patterns]].
 enum Haki {
     Observation,
     Armament(int),

@@ -1,51 +1,42 @@
 # std.char
 
-Character classes, case and digits, as methods on `char` ([[MYLA-322]]). They are ASCII (D164 (2)): a character outside ASCII is in no class, and the case mappings leave it as it is. Every program sees the methods without an import ([[MYLA-320]]); the one free function, `from_digit`, needs one (`from std.char import from_digit`). It imports nothing itself.
+Methods for single characters: is it a letter, a digit, a space? They work in every program without an import and know the ASCII characters only; for all scripts see [[Language/Standard-library/Unicode]].
 
 ```myla
-from std.char import from_digit
-
 fun main() {
     var letters = 0
     var digits = 0
-    for c in "Hello, World 42".chars() {
-        if c.is_alpha() {
-            letters += 1
-        } else if c.is_digit() {
-            digits += 1
-        }
+    for c in "Hello, World 42" {
+        if c.is_alpha() { letters += 1 }
+        if c.is_digit() { digits += 1 }
     }
     print(f"{letters} letters, {digits} digits")
     print('q'.to_upper())
-    print('\t'.is_space())
-    match 'f'.to_digit(16) {
-        Some(d) => print(d)
-        None => print("not a hex digit")
-    }
-    match from_digit(11, 16) {
-        Some(c) => print(c)
-        None => print("no such digit")
-    }
+    print('7'.to_digit(10).unwrap_or(0) + 1)
 }
 // output:
 // 10 letters, 2 digits
 // Q
-// true
-// 15
-// b
+// 8
 ```
 
-| Method or function | Result |
+| Method | Gives |
 | --- | --- |
-| `c.is_digit()` | `0` to `9` |
-| `c.is_alpha()` | `a` to `z` and `A` to `Z` |
-| `c.is_alnum()` | A letter or a digit |
-| `c.is_space()` | Space, tab, line feed, vertical tab, form feed and carriage return: C's `isspace`, and the set `std.str` trims (Rust's `is_ascii_whitespace` leaves out the vertical tab) |
-| `c.is_upper()`, `c.is_lower()` | `A` to `Z`; `a` to `z` |
-| `c.to_upper()`, `c.to_lower()` | The letter in the other case; any other character as it is |
-| `c.to_digit(radix: int) -> Option<int>` | The digit's value: `0` to `9`, then `a` to `z` or `A` to `Z` for 10 to 35; `None` if `c` isn't a digit of the radix |
-| `from_digit(d: int, radix: int) -> Option<char>` | The character for the digit `d`, lower case past 9; `None` if `d` is negative or not below `radix` |
+| `c.is_alpha()`, `c.is_digit()`, `c.is_alnum()` | letter `a`–`z` or `A`–`Z`; digit `0`–`9`; either |
+| `c.is_upper()`, `c.is_lower()` | capital; small letter |
+| `c.is_space()` | space, tab, line break |
+| `c.to_upper()`, `c.to_lower()` | the letter in the other case; other characters unchanged |
+| `c.to_digit(radix: int) -> Option<int>` | the value of a digit, letters counting from 10: `'f'.to_digit(16)` is `Some(15)` |
+| `from_digit(d: int, radix: int) -> Option<char>` | the character of a digit; needs `from std.char import from_digit` |
 
-A radix outside 2 to 36 is a runtime error (`to_digit: radix must be from 2 to 36, not 37`), as in Rust. `from_digit` is a function, not a method: Myla has no associated functions.
+The radix is from 2 to 36.
 
-The short names (`is_digit`, `is_alpha`, `to_upper`) are the roadmap's, for ASCII the only classes there are; Rust spells them `is_ascii_digit`, `is_ascii_alphabetic`, `to_ascii_uppercase`, and its `is_digit` takes a radix.
+## Pitfalls
+
+- **`'7' as int`** is 55, the character's number. Its value as a digit is `'7'.to_digit(10)` or `'7' - '0'`.
+- **`'é'.is_alpha()`** is `false`: use `std.unicode`'s `is_alphabetic`.
+- **A `char` isn't a `str`**: `f"{c}"` makes one.
+
+## See also
+
+[[Language/Standard-library/Str]], [[Language/Expressions-and-operators#characters]].

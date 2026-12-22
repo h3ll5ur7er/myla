@@ -12,6 +12,8 @@
 // Make `opens` accept the phrase whatever its case, with any spaces
 // before, after and between the words. A wrong word still keeps the map
 // blank: it's a magical map, not a fool.
+//
+// Look it up: [[Language/Standard-library/Str]].
 #test("I solemnly swear that I am up to no good")[true]
 #test("  I SOLEMNLY swear   that I am up to no good ")[true]
 #test("I solemnly swear that I am up to no harm")[false]

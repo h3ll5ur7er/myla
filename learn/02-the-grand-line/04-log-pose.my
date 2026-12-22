@@ -14,6 +14,9 @@
 //
 // `next_island` doesn't compile: the checker says the `match` misses cases.
 // Fix it.
+//
+// Look it up: [[Tutorial/Decisions]],
+// [[Language/Structs-enums-and-match#match]].
 #test(1)["Reverse Mountain"]
 #test(3)["Whiskey Peak"]
 #test(4)["Little Garden"]

@@ -1,6 +1,5 @@
 // std.i18n: messages as values, catalogs in a subset of Fluent, plural
-// rules, locale tags and formatting by a locale's data (D480 to D488,
-// MYLA-1631, MYLA-1633).
+// rules, locale tags and formatting by a locale's data.
 //
 // - A `Message` is a domain, a key and typed arguments, made by the
 //   functions `myla i18n gen` writes (`msg.files_deleted(n)`); it is a
@@ -9,7 +8,7 @@
 // - A `Catalog` is a domain's layers: the locale's catalog, those along its
 //   tag (`de-CH`, then `de`) and the reference locale's last, each with its
 //   locale's data. A message comes from the first layer that has it.
-// - Catalogs are files in a strict subset of Fluent's syntax (D481):
+// - Catalogs are files in a strict subset of Fluent's syntax:
 //   messages, terms, attributes, comments, selects on plural categories and
 //   exact numbers, `NUMBER` and `DATETIME`; `parse` reads one and gives every
 //   error with its line, what is wrong and how to fix it.
@@ -17,7 +16,7 @@
 //   modules that `scripts/gen_std_cldr.py` writes) with its plural rules
 //   parsed once: `i18n.number(x, loc)`, `date`, `time`, `list`, `relative`,
 //   `currency`, `percent` format by it, the same bytes on every target.
-// - `qps` is the pseudo-locale (D488): the reference's text with accented
+// - `qps` is the pseudo-locale: the reference's text with accented
 //   letters, about 40 % longer, each message in brackets.
 
 import std.str as str_m
@@ -564,17 +563,16 @@ pub struct Currency {
     digits: int,
 }
 
-// One locale's data, a CLDR subset (D484), as `scripts/gen_std_cldr.py`
-// writes it into `std.locale_<tag>`: the plural rules in CLDR's syntax;
+// One locale's data, a subset of CLDR's, as the `std.locale_<tag>` modules
+// hold it: the plural rules in CLDR's syntax;
 // number symbols; the least count of digits before a group separator
 // (`min_grouping`: 2 makes 1234 ungrouped); the percent pattern (`#` the
-// number); currencies; month names (January first) and weekday names
-// (Monday first); date, time and date-time patterns in CLDR's pattern
-// syntax, full, long, medium and short (the date-time ones with `{1}` the
-// date and `{0}` the time); the day periods; UTC's names; list patterns
-// (`{0}`, `{1}`: the start, middle, end and two-item patterns); relative
-// times, keyed `day:-1` for a named one and `day:past:one` for a pattern
-// with `{0}`.
+// number); currencies; month names (January first) and weekday names (Monday
+// first); date, time and date-time patterns in CLDR's pattern syntax, full,
+// long, medium and short (the date-time ones with `{1}` the date and `{0}`
+// the time); the day periods; UTC's names; list patterns (`{0}`, `{1}`: the
+// start, middle, end and two-item patterns); relative times, keyed `day:-1`
+// for a named one and `day:past:one` for a pattern with `{0}`.
 #derive(Eq)
 pub struct LocaleData {
     tag: str,
@@ -1211,9 +1209,9 @@ pub fun relative(n: int64, unit: Unit, loc: Locale) -> str {
 // --- The system's locales -------------------------------------------------------------
 
 // The languages the user of this process wants, most wanted first, as
-// canonical tags (MYLA-1638): `MYLA_LOCALE` alone when it is set (a tag, or
-// tags separated by `:`); else GNU's `LANGUAGE` list (unless the locale is
-// `C` or `POSIX`), then the first of `LC_ALL`, `LC_MESSAGES` and `LANG`
+// canonical tags: `MYLA_LOCALE` alone when it is set (a tag, or tags
+// separated by `:`); else GNU's `LANGUAGE` list (unless the locale is `C` or
+// `POSIX`), then the first of `LC_ALL`, `LC_MESSAGES` and `LANG`
 // (`de_CH.UTF-8` → `de-CH`); then what the system says beyond them (Windows'
 // display languages and locale). `C`, `POSIX` and what is no tag are left
 // out, as are repeats; `[]` when nothing names a language. A program passes
@@ -1298,8 +1296,8 @@ pub enum Arg {
     Time(int64)
 }
 
-// A message: a value until a catalog makes it text (D480). `domain` names
-// the catalogs it belongs to (a program's, a library's), `key` the message
+// A message: a value until a catalog makes it text. `domain` names the
+// catalogs it belongs to (a program's, a library's), `key` the message
 // (`files_deleted`, or `search.placeholder` for an attribute), `args` its
 // arguments by name.
 #derive(Eq, Hash)
@@ -2676,7 +2674,7 @@ fun key_is_number(key: str, d: Dec) -> bool {
 // Every ASCII letter that has an accented look-alike in Latin-1 or Latin
 // Extended-A (the carried font's) made one, and the text about 40 % longer
 // (a `·` for every 2.5 letters), so that untranslated, clipped and
-// concatenated text shows (D488).
+// concatenated text shows.
 #test("Files")["Fíĺéš··"]
 #test("{ok}")["{öķ}·"]
 #test("")[""]
@@ -3111,12 +3109,12 @@ pub fun function_name_error(name: str) -> str {
     return ""
 }
 
-// A locale's catalog checked against the reference's signatures (D482):
-// errors for messages the reference lacks, variables a message isn't given,
-// variables used as their type can't be, references to nothing, cycles and
-// variants a select can't have; warnings for messages not translated, plural
-// keys the locale never chooses and categories it chooses that a select
-// lacks. `ref_file` names the reference in the texts.
+// A locale's catalog checked against the reference's signatures: errors for
+// messages the reference lacks, variables a message isn't given, variables
+// used as their type can't be, references to nothing, cycles and variants a
+// select can't have; warnings for messages not translated, plural keys the
+// locale never chooses and categories it chooses that a select lacks.
+// `ref_file` names the reference in the texts.
 pub fun check_locale(entries: [Entry], sigs: [Signature], loc: Locale, ref_file: str) -> [Finding] {
     var out: [Finding] = []
     var by_key: [str: Signature] = [:]

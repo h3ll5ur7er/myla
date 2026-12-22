@@ -1,16 +1,22 @@
 # Building a user interface
 
-Chapter 12 of the [[Tutorial]]: a program with a window, written with `lib/ui`, the declarative UI framework in pure Myla. It assumes the chapters before it, [[Tutorial/Concurrency]] above all. How the framework works inside is [[Architecture/UI]]; every function it has is on [[Language/UI-library]].
+Lesson 22 of the [[Tutorial]].
 
-A program describes its window as a value, a `View`, built from its model by a function `body`. When the user presses a button, the button's action posts a message; the framework hands it to the model's `update`, calls `body` again and repaints what changed. Nothing in the program draws or handles a mouse.
+In this lesson your programs get a window with buttons, text fields and lists. You describe what the window should show for the current state of the program, and the UI library does the rest: it draws, reacts to the mouse and the keyboard, and repaints what changed.
 
-Every program on this page ends with a `main` that drives it with the framework's test driver instead of opening a window, so that it runs anywhere (the wiki's code is tested, D114), and prints what a user would see as text. [[#running-it]] shows the `main` that opens the window.
+It works in a circle. Your data, the **model**, is a struct. Its method `body` turns the data into a description of the window, a **view**. When the user presses a button, a **message** arrives in the model's method `update`, which changes the data. Then `body` is asked again.
+
+You need structs, enums, traits and lambdas ([[Tutorial/Structs-and-methods]] to [[Tutorial/Functions-as-values]]), and for background work [[Tutorial/Concurrency]].
 
 [TOC]
 
 ## Before you start
 
-`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` and calls `ui.test(…)`, `ui.run(…)`, or imports the names it uses with `from ui import …`. `ui` is not reserved: a program may have a `ui/` folder of its own, for its own views, and `import ui.views` then reaches the program's `ui/views.my` while `ui.app` is still the library's; a module of the program with the full name of one of the library's (its own `ui.my`) hides that one, and an error it causes says where the library has the name. The toolchain carries the library once a bootstrap has embedded it; in a checkout where `lib/ui` changed since, pass `--stdlib lib`, as with `lib/std` (`build/myla run counter.my --stdlib lib`).
+The UI library comes with Myla. `import ui` makes it available, and `from ui import …` takes single names from it.
+
+The programs on this page don't open a window. Their `main` presses the buttons itself, with the library's test driver, and prints what a user would see. That way every example can run here and show its output. [[#running-it]] shows the few lines that open a real window.
+
+If your program has a folder `ui` or a file `ui.my` of its own, `import ui` means that one. Give yours another name.
 
 ## A counter
 
@@ -68,14 +74,14 @@ The parts:
 
 - **The model** is a plain struct, `Counter`: everything the window shows comes from it. **The messages** are an enum, `Msg`: everything that can happen to the model.
 - **`impl Model<Msg, ()> for Counter`** makes it a program's model. The trait has two functions. `update` applies a message: it is the only place the model changes, and it returns the background work it asks for (none here, `[]`, see [[#background-work-jobs]]). `body` describes the window for the model as it is now.
-- **`cx`**, the `Context`, is how the views reach back: `cx.send(.Increment)` is an `Action` that posts `Msg.Increment` when the button fires. `.Increment` is enough where a `Msg` is expected (D318). The `()` in `Model<Msg, ()>` and `Context<Msg, ()>` is the program's dependencies, none here ([[#dependencies]]).
+- **`cx`**, the `Context`, is how the views reach back: `cx.send(.Increment)` is an `Action` that posts `Msg.Increment` when the button fires. `.Increment` is enough where a `Msg` is expected. The `()` in `Model<Msg, ()>` and `Context<Msg, ()>` is the program's dependencies, none here ([[#dependencies]]).
 - **`main`** runs the model under the test driver, `ui.test(model, deps)`: a window that exists only in memory, 320 by 240 points. `press` finds the one element whose label is `"+"`, as a user would, and presses and releases the pointer at its centre. `app.model()` is the model now, `app.tree()` what the window shows, as text. The `-` button is focused because the last press went to it.
 
 `update` changes `self` in place (`var self`); `body` only reads it. Both are called by the framework, never by the program.
 
 ## Views and modifiers
 
-A view is a value. Leaves show something: `text(s)`, `image(img)`, the shapes `rectangle()`, `rounded(r)`, `capsule()` and `circle()`, `spacer()`, `divider()`. Containers arrange their children: `vstack` one under another, `hstack` side by side, `zstack` on top of one another. A container takes its settings as named arguments and its children in a block after the call (a trailing block, D320, D321): each expression in it is a child, an `if` adds its children only when it holds, and a `for` adds them for each turn.
+A view is a value. Leaves show something: `text(s)`, `image(img)`, the shapes `rectangle()`, `rounded(r)`, `capsule()` and `circle()`, `spacer()`, `divider()`. Containers arrange their children: `vstack` one under another, `hstack` side by side, `zstack` on top of one another. A container takes its settings as named arguments and its children in a block after the call (a trailing block): each expression in it is a child, an `if` adds its children only when it holds, and a `for` adds them for each turn.
 
 **Modifiers** are methods that return a changed copy of the view, written one a line under it:
 
@@ -161,7 +167,7 @@ card("Sound") {
 
 ## State and bindings
 
-A control that edits a value takes a `Binding`: the value and the way to set a new one. `cx.bind(self.name, Msg.Rename)` gives the value of `self.name` and, for a new one, the action that posts `Msg.Rename(new)`; a variant with a payload is the function that builds it (D319). The control never changes the model itself: it posts the message, `update` decides, and the next `body` shows the result.
+A control that edits a value takes a `Binding`: the value and the way to set a new one. `cx.bind(self.name, Msg.Rename)` gives the value of `self.name` and, for a new one, the action that posts `Msg.Rename(new)`; a variant with a payload is the function that builds it. The control never changes the model itself: it posts the message, `update` decides, and the next `body` shows the result.
 
 ```myla
 import ui
@@ -312,7 +318,7 @@ Rows can be dragged: `.draggable("task", it.id)` on a row and `.drop_target(acce
 
 ## A view's own state
 
-Some state belongs to a view and to nobody else: whether a disclosure is open, a title's draft while it is being edited, how many times a counter was pressed. The program never reads it, so it needs no field in the model, no message and no arm in `update`. A `view` declares it (D419):
+Some state belongs to a view and to nobody else: whether a disclosure is open, a title's draft while it is being edited, how many times a counter was pressed. The program never reads it, so it needs no field in the model, no message and no arm in `update`. A `view` declares it:
 
 ```myla
 import ui
@@ -405,16 +411,16 @@ async fun main() {
 - `body { … }` builds the view: `let`s, then the view it shows (an `if` with every `else` too). In it, and in the view's helpers, a state field reads as a name. It can't be assigned there: the body only builds.
 - An **action block** changes the state: `action { … }` is an `Action`, and a trailing block where an `Action` is expected is one too, after a button (`button("+") { n += 1 }`), a modifier (`.on_tap { … }`, `.shortcut("escape") { … }`) or named arguments (`alert_button("Delete", role: .Destructive) { … }`). Its code runs when the action fires. Its assignments to state (`=`, `+=`, `form.title = …`, `log.push(x)`) become one write of the view's state, and a read after an assignment in the block sees the new value. Its statements of type `Action` (`save(draft)`, `cx.send(…)`) fire after the write, in order, made with the values they had where they stand: `save(draft)` written after `draft = ""` would save the empty text, so an action that needs a value stands before the line that changes it.
 - `$f` is a `Binding` to the state field `f`, for a control (`text_field("Title", $draft)`, `toggle("Done", $done)`, `.alert(…, is_presented: $asking)`); `$form.title` binds a field of a struct state. A binding that converts or does more is written by hand, with an action block in its `set`: `Binding { value: shown(kind), set: (s: str) => action { kind = parsed(s) } }`.
-- `fun`s beside `body` are the view's helpers (D420): they see its parameters and its state as the body does, and are called by their names (`row(item)`, or `row` as a function, `for_each(items, (it) => it.id, row)`); a helper can't have a state field's name.
-- A write doesn't go through `update`: the window is matched again with the views it has, and `body` isn't asked. Two action blocks that fire in one event (an alert's button and its dismissal) both take: each changes the fields it assigns (D416).
-- A view's state lives as long as its element ([[#lists-and-identity]]): another key resets it, a list's row scrolled out of view forgets it, and a view that leaves the window starts again when it comes back. A `key k` line among the view's members keys its state by its parameters (`key task.path`: another task's view starts again); a caller's `.key(…)` works beside it, and either one changing starts the state again (D422).
+- `fun`s beside `body` are the view's helpers: they see its parameters and its state as the body does, and are called by their names (`row(item)`, or `row` as a function, `for_each(items, (it) => it.id, row)`); a helper can't have a state field's name.
+- A write doesn't go through `update`: the window is matched again with the views it has, and `body` isn't asked. Two action blocks that fire in one event (an alert's button and its dismissal) both take: each changes the fields it assigns.
+- A view's state lives as long as its element ([[#lists-and-identity]]): another key resets it, a list's row scrolled out of view forgets it, and a view that leaves the window starts again when it comes back. A `key k` line among the view's members keys its state by its parameters (`key task.path`: another task's view starts again); a caller's `.key(…)` works beside it, and either one changing starts the state again.
 - The rule: what the program, a job or another view reads or sets goes in the model, through `cx.bind`; what only the view's own actions change is the view's state. It holds for every kind of a view's state: whether an overlay shows, a list's selection, a split's position and the focus are a binding where the program sets them, and the view's own otherwise. The focus is bound with `.focused(b)`: `text_field("Title", t).focused(cx.bind(self.editing, Msg.Edit))` takes the focus when `editing` turns true, so a field shown to be typed into needs no click first, and sets `editing` to false when the user moves on ([[Architecture/UI#state-the-program-may-set]] has an example with a key too). `examples/ui_todo.my` keeps its new item's draft in a view (`new_item`: Add sends `Msg.Add(text)` and empties the field, so the model hears only the text).
-- In a test, read the state's effect in the window first (`exists`, `find`); `app.state<T>(query, "field")` reads a field of the nearest view's state around (or else inside) the element the query finds, `"view_name.field"` where another view's is nearer, and `app.set_state(query, "field", value)` starts a view in a state (D423). A preview starts every view at its first values; a view whose state a preview should show takes that value as a parameter (`state open = starts_open`), or a model's preview starts it: `ui.preview(app, ()).set_state(by.label("> Notes"), "open", true)`.
+- In a test, read the state's effect in the window first (`exists`, `find`); `app.state<T>(query, "field")` reads a field of the nearest view's state around (or else inside) the element the query finds, `"view_name.field"` where another view's is nearer, and `app.set_state(query, "field", value)` starts a view in a state. A preview starts every view at its first values; a view whose state a preview should show takes that value as a parameter (`state open = starts_open`), or a model's preview starts it: `ui.preview(app, ()).set_state(by.label("> Notes"), "open", true)`.
 - A view without state is a function: write it as `fun`, or as a `view` with only a `body`.
 
 ### What a view is made of: `local`
 
-A `view` with state is a function around a *slot*, `local(name, initial) { (b) => view }`: a value its element keeps, as a list keeps a row's focus, and a `Binding` to it (D390). The view's state fields are one struct, the slot's value; a read is `b.value.f`, an action block's write `b.set(…)` of a struct with the fields it changed. `local` is there to use directly for a one-off flag inside a function, where a declaration is too much:
+A `view` with state is a function around a *slot*, `local(name, initial) { (b) => view }`: a value its element keeps, as a list keeps a row's focus, and a `Binding` to it. The view's state fields are one struct, the slot's value; a read is `b.value.f`, an action block's write `b.set(…)` of a struct with the fields it changed. `local` is there to use directly for a one-off flag inside a function, where a declaration is too much:
 
 ```myla
 import ui
@@ -459,7 +465,7 @@ async fun main() {
 // true
 ```
 
-`app.local<T>(query, name)` and `app.set_local(query, name, value)` read and start a slot by its name, and `Preview.set_local` starts one in a preview. A slot's write is the whole value, made from the one the view was built with: two writes of one event compose field by field (D416).
+`app.local<T>(query, name)` and `app.set_local(query, name, value)` read and start a slot by its name, and `Preview.set_local` starts one in a preview. A slot's write is the whole value, made from the one the view was built with: two writes of one event compose field by field.
 
 ## Background work: jobs
 
@@ -531,11 +537,11 @@ async fun main() {
 ```
 
 - The job is an async closure; it captures what it needs as values (`n`), never the model. Every message meets the model as it is when it arrives.
-- Under the test driver jobs run only in `settle()`, which runs them and applies the messages they post until none is left (D355). In a window they start as soon as `update` returns, and the window stays responsive meanwhile.
+- Under the test driver jobs run only in `settle()`, which runs them and applies the messages they post until none is left. In a window they start as soon as `update` returns, and the window stays responsive meanwhile.
 - `job(f)` is a job without a result; `keyed_job(key, f)` first cancels the running job with the same key, so the latest wins (a search as the user types, a timer's next tick). Jobs are cancelled when the window closes.
 - A job, a task or an actor that reports more than once uses a `Sender`: `let s = cx.sender(Msg.Progress)` in `update` (a `Sender<int>`: the variant's payload gives the type), then `await s.post(n)` from anywhere. `examples/ui_notes.my` saves through an actor that reports its progress this way.
 
-A job that posts a message whose `update` asks for another job (a ticking clock) keeps `settle()` going for as long as it ticks; `examples/ui_timer.my` counts down so that its test ends ([[MYLA-1241]]).
+A job that posts a message whose `update` asks for another job (a ticking clock) keeps `settle()` going for as long as it ticks; `examples/ui_timer.my` counts down so that its test ends.
 
 ### Dependencies
 
@@ -789,7 +795,7 @@ The same tree reaches a screen reader without any code of the program's. Built f
 
 On Linux nothing needs to be written: a lib/ui program serves its window to the desktop's accessibility interface, AT-SPI2, by itself ([[Architecture/UI#the-at-spi2-bridge]]), and builds nothing for it until a screen reader or an inspector asks. To hear it, start Orca (GNOME's screen reader, `orca`, or Super+Alt+S in GNOME), run the program in its window (`build/myla run examples/ui_todo.my show`), and press Tab: Orca should say each control's name and role ("New item, entry", "Buy pears, check box, checked"), and the text typed into a field. To look at the tree instead of listening, Accerciser (`accerciser`, at-spi2-core's inspector) shows the program under its file's name with its window, the elements' roles, names, states and boxes, and can press a button through its actions.
 
-This was checked with libatspi, the library Orca and Accerciser are built on, not with Orca itself: what Orca says is for someone who uses it to confirm ([[MYLA-1592]]). If nothing shows, the desktop may not run an accessibility bus (`gsettings set org.gnome.desktop.interface toolkit-accessibility true` turns it on in GNOME, from knowledge: not checked here), and `MYLA_UI_ACCESSIBILITY=off` must not be set.
+This was checked with libatspi, the library Orca and Accerciser are built on. If nothing shows, the desktop may not run an accessibility bus (`gsettings set org.gnome.desktop.interface toolkit-accessibility true` turns it on in GNOME), and `MYLA_UI_ACCESSIBILITY=off` must not be set.
 
 ## Running it
 
@@ -869,4 +875,4 @@ The pseudo-locale `qps` makes every message longer and bracketed: text a catalog
 
 ## What isn't there yet
 
-A list's sections ([[MYLA-1226]]), formats other than text on the clipboard, animation, input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.
+Sections in lists, formats other than text on the clipboard, animation, input methods for languages such as Chinese, and right-to-left text.

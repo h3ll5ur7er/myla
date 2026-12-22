@@ -28,6 +28,10 @@ export class ContentService {
     return this.get(`docs/${slug || 'index'}.json`);
   }
 
+  lesson(slug: string): Promise<DocPage> {
+    return this.get(`tutorial/${slug || 'index'}.json`);
+  }
+
   quickstart(): Promise<DocPage> {
     return this.get('quickstart.json');
   }

@@ -1,13 +1,12 @@
-// The language a window speaks (MYLA-1635, D480, D483): labels that are
-// messages, and the locale and catalogs that make them text. A view takes
-// a label as a `str` (an f-string too) or as a std.i18n `Message`, through
-// the trait `Labelled`; a message is kept in the view until the matcher
-// makes it text against the environment's `Lang` (the tags asked for and a
-// catalog maker for each domain), so a message kept in a model follows a
-// language switch, and the semantic tree knows which message a text came
-// from. Catalogs are made when a message of their domain is first shown
-// in a locale, and kept by the runtime (`Lang.made`), so a program that
-// shows no message parses none.
+// The language a window speaks: labels that are messages, and the locale and
+// catalogs that make them text. A view takes a label as a `str` (an f-string
+// too) or as a std.i18n `Message`, through the trait `Labelled`; a message
+// is kept in the view until the matcher makes it text against the
+// environment's `Lang` (the tags asked for and a catalog maker for each
+// domain), so a message kept in a model follows a language switch, and the
+// semantic tree knows which message a text came from. Catalogs are made when
+// a message of their domain is first shown in a locale, and kept by the
+// runtime (`Lang.made`), so a program that shows no message parses none.
 
 import std.i18n as i18n
 from std.i18n import Message, Catalog, Locale, Style
@@ -65,7 +64,7 @@ pub fun plain_of(l: Label) -> str {
     }
 }
 
-// The domain of lib/ui's own messages (D485).
+// The domain of lib/ui's own messages.
 pub const UI_DOMAIN: str = "ui"
 
 // The language of a subtree (internal but for `tags`): the locales asked

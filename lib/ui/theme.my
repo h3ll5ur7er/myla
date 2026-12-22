@@ -1,8 +1,8 @@
-// The theme: tokens a view names by role (MYLA-1182, docs/Architecture/UI.md,
+// The theme: tokens a view names by role (docs/Architecture/UI.md,
 // docs/Project/GUI-plan/Styling.md). A view never holds a colour or a size
 // of its own unless it asks for one: it says `.Accent` or `.Title`, and the
-// theme in its environment gives the value. Light and dark are two themes;
-// a theme is data, read from TOML with `theme_from_toml`.
+// theme in its environment gives the value. Light and dark are two themes; a
+// theme is data, read from TOML with `theme_from_toml`.
 
 import std.image as image
 import std.toml as toml

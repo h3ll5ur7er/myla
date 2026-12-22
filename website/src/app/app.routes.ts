@@ -6,6 +6,8 @@ export const routes: Routes = [
   { path: 'download', loadComponent: () => import('./pages/download/download.page').then((m) => m.DownloadPage), title: 'Download · Myla' },
   { path: 'docs', loadComponent: () => import('./pages/docs/docs.page').then((m) => m.DocsPage) },
   { path: 'docs/:slug', loadComponent: () => import('./pages/docs/docs.page').then((m) => m.DocsPage) },
+  { path: 'tutorial', loadComponent: () => import('./pages/docs/docs.page').then((m) => m.DocsPage), data: { section: 'tutorial' } },
+  { path: 'tutorial/:slug', loadComponent: () => import('./pages/docs/docs.page').then((m) => m.DocsPage), data: { section: 'tutorial' } },
   { path: 'reference', loadComponent: () => import('./pages/reference/reference-index.page').then((m) => m.ReferenceIndexPage), title: 'Reference · Myla' },
   { path: 'reference/builtins', loadComponent: () => import('./pages/reference/builtins.page').then((m) => m.BuiltinsPage), title: 'Builtins · Myla' },
   { path: 'reference/:module', loadComponent: () => import('./pages/reference/module.page').then((m) => m.ModulePageComponent) },

@@ -12,6 +12,8 @@
 // - a negative size: `Err("negative size")`
 // - a compressed size of 0: `Err("cannot compress to zero bytes")`
 // - otherwise: `Ok(original / compressed)`, as a float.
+//
+// Look it up: [[Tutorial/Missing-values-and-errors]].
 #test(100, 25)[Ok(4.0)]
 #test(10, 0)[Err("cannot compress to zero bytes")]
 #test(-5, 2)[Err("negative size")]
