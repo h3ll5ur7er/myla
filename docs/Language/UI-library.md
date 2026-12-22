@@ -73,6 +73,7 @@ async fun main() {
 | `title(t)`, `size(w: int, h: int)`, `theme(t: Theme)` | the title, the size in points, the [theme](#themes) |
 | `system_frame(yes: bool = true)` | leaves the window's frame in the system's colours instead of the theme's |
 | `font_family(name: str)`, `font_file(path: str)`, `typeface(tf: Typeface)`, `face(f: Font, bold: Option<Font> = None)` | the [font](#fonts) |
+| `motion(m: MotionSetting)` | whether animations run: `.Full`, else each change is at its end at once |
 | `locale(tag: str)`, `messages(domain, make)` | the [language](#translation) |
 | `bridge(f, listening: bool = false)` | an accessibility service of your own |
 
@@ -617,6 +618,69 @@ view more(title: str, details: str) {
 
 Without a `view` declaration, `local(name: str, initial: T, build: (Binding<T>) -> View) -> View` gives a view one value: `local("open", false) { (open) => button("More", open.set(!open.value)) }`.
 
+## Animation
+
+A change is shown at once unless you ask for it to be animated. Then what moved slides to its new place, colours and sizes change over, and views that come or go fade.
+
+Wrap the action that makes the change in `with_animation`:
+
+```myla
+from ui import View, vstack, text, button, with_animation
+
+view more(title: str, details: str) {
+    state open = false
+
+    body {
+        vstack(alignment: .Leading) {
+            button(title) { with_animation(.EaseOut(0.2)) { open = !open } }
+            if open {
+                text(details).transition(.Slide(.Top))
+            }
+            text("What is below makes room.")
+        }
+    }
+}
+```
+
+| To animate | Write |
+| --- | --- |
+| what an action changes | `with_animation(a: Animation, then: Action) -> Action`: `button("Sort", with_animation(.Default, cx.send(.Sort)))` |
+| what a control changes through its binding | `toggle("Details", b.animation())`, or `b.animation(.Linear(0.5))` |
+| what a message changes, whoever sent it | return `cx.animate(a: Animation = .Default)` from `update`, with your other jobs |
+| one view, when a value changes | `.animation(a: Animation, value: v)` on the view; `v` is anything that can be a map's key |
+
+`with_animation` and `cx.animate` animate everything in the window that the change moves. `.animation` animates only its view and what is inside, and there it wins.
+
+| `Animation` | Goes |
+| --- | --- |
+| `.Default` | as `.EaseOut(0.2)` |
+| `.Linear(seconds)` | at one speed |
+| `.EaseIn(seconds)`, `.EaseOut(seconds)`, `.EaseInOut(seconds)` | slowly at the start, at the end, at both |
+| `.Spring(seconds, bounce)` | like a spring; with a `bounce` from 0 to 1 it goes past the end and comes back |
+| `.After(seconds, animation)` | the other, after a wait |
+
+`a.at(t: float) -> float` says how much of the way is done after `t` seconds, `a.seconds() -> float` how long it takes.
+
+`.transition(t: Transition, animation: Option<Animation> = None)` says how a view comes and goes:
+
+| `Transition` | The view |
+| --- | --- |
+| `.Opacity` | fades; so does a view without a `.transition` |
+| `.Slide(edge)` | fades and moves in from an `Edge` (`.Top`, `.Leading`, `.Bottom`, `.Trailing`), by its own size |
+| `.Offset(x, y)` | fades and moves in from so many points away |
+| `.Instant` | is there, or gone, at once |
+
+With `animation: Some(a)` it comes and goes so in any change, animated or not.
+
+- A change in the middle of another is no problem: everything goes on from where it is.
+- Clicks, tests and screen readers see the end of the change from the start. A view that is fading out takes no clicks.
+- A text gets its new words, size and line breaks at once; only its place and colour change over.
+- Rows need a key (`for_each`, `list`) to move to their new place. Give a view that comes and goes beside others of its kind a `.transition(…)` or a `.key(…)`, so that it isn't taken for its neighbour.
+
+Many people ask their system for less motion. Animations then show their end at once, and `with_env((e) => …)` finds `e.reduce_motion` true, for a view of yours that moves by itself. `options().motion(m: MotionSetting)` decides it for your program: `.System` (the default), `.Full`, `.Reduced`. The environment variable `MYLA_UI_MOTION`, `full` or `reduced`, goes before both.
+
+Switches, checkboxes, pickers, progress bars, trees, dialogs, sheets, alerts and popovers of the library are animated already.
+
 ## Drag and drop
 
 One view says what it carries, another what it takes:
@@ -692,7 +756,7 @@ The window's frame gets the theme's colours where the system allows it (`frame_c
 
 ### What a view can ask
 
-`with_env((e) => …)` makes a view that depends on where it stands. `e`, the `Env`, has the `theme`, the `scale` (pixels for a point), the `font`, the `foreground` colour, whether it is `disabled`, the `line_limit`, and `values`, your own: `.environment(name: str, value: str)` on a view sets one for everything inside.
+`with_env((e) => …)` makes a view that depends on where it stands. `e`, the `Env`, has the `theme`, the `scale` (pixels for a point), the `font`, the `foreground` colour, whether it is `disabled`, the `line_limit`, and `reduce_motion` (less motion wanted, [[#animation]]), and `values`, your own: `.environment(name: str, value: str)` on a view sets one for everything inside.
 
 A size that must hold text should come from the font: `e.text_height(f: Font = .Body, lines: int = 1) -> int` and `e.text_width(s: str, f: Font = .Body) -> int` measure it in points.
 
@@ -922,7 +986,7 @@ These are async; write `await` before them.
 | `act(q, a: AccessAction, text: str = "")` | does what a screen reader does: `.Press`, `.Toggle`, `.Increment`, `.Decrement`, `.Expand`, `.Collapse`, `.ShowMenu`, `.ScrollIntoView`, `.SetValue`, `.SetText`, `.Focus`, `.Select` |
 | `send(e: Event)` | sends any event of a window |
 
-`advance(ms: int)` moves the clock on, for tooltips and animations (not async).
+`advance(ms: int)` moves the clock on, for tooltips and animations (not async). A test sees the end of an animated change at once; with `.motion(.Full)` on the driver, `advance` goes through it.
 
 ### Set up and look
 
@@ -1037,6 +1101,7 @@ Made by `point(x, y)`, `size(width, height)`, `rect(x, y, width, height)`, `inse
 | `ui.richtext`, `ui.markdown` | `Span`, `span`, `rich_text`, `measured_rows`; `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
 | `ui.overlay`, `ui.menu` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS`; `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape` |
 | `ui.shortcuts`, `ui.palette` | `Chord`, `Command`, `command`, `menu_from`, `parse_chord`, `chord_text`; `fuzzy_score` |
+| `ui.motion` | `Animation`, `Transition`, `Edge`, `MotionSetting`, `with_animation` |
 | `ui.binding`, `ui.local`, `ui.dnd` | `Binding`, `constant`; `local`; the types and functions of drag and drop |
 | `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `run_titled`, `context_for_tests` |
 | `ui.fonts`, `ui.paint`, `ui.layout` | `Typeface`, `typeface`, `carried`, `CARRIED_FAMILY`; `picture`; `layout_of`, `boxes` |
@@ -1055,6 +1120,7 @@ A few more, for special cases: `caret_x(st, offset)` and `offset_at(st, x)` rela
 - **A slow computation in `update` freezes the window.** Return a job instead.
 - **The background doesn't cover the padding**: modifiers apply in the order written. `.padding(…)` first, then `.background(…)`.
 - **`vstack { }`** without anything is read as a struct literal. Write `vstack() { }`.
+- **A row jumps instead of moving**, or its neighbour fades: it has no key, so it isn't known as the same row.
 - **A test never sees the result of a job**: jobs run only in `await app.settle()`.
 - **No screen**: under a test or on a server, use `ui.test`, which needs no window.
 

@@ -174,7 +174,7 @@ The folder `examples/` of the repository has a small program for each topic. Run
 4. **Abstraction:** `methods.my`, `closures.my`, `pipelines.my`, `generics.my`, `generic-types.my`, `traits.my`, `traits_on_builtins.my`, `iterators.my`, `operators.my`
 5. **Programs:** `attributes.my`, `time_and_math.my`, the folders `modules/`, `args/`, `readfile/`, `stdio/` and `subprocess/`
 6. **Concurrency:** `concurrency.my`
-7. **Windows and buttons:** `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`; start them with `myla run examples/ui_counter.my show`
+7. **Windows and buttons:** `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`, `ui_animation.my`; start them with `myla run examples/ui_counter.my show`
 
 ## Pitfalls
 
