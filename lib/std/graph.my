@@ -116,9 +116,8 @@ pub fun bfs_path<T: Eq + Hash>(start: T, goal: (T) -> bool, next: (T) -> [T]) ->
     return None
 }
 
-// The nodes reachable from `start` in depth-first preorder: a node before
-// the nodes reached through it, its neighbours in the order `next` gives
-// them, as a recursive search visits them (without its depth of recursion).
+// Every node that can be reached from `start`, following each way to its end
+// before the next one.
 pub fun dfs<T: Eq + Hash>(start: T, next: (T) -> [T]) -> [T] {
     var seen: [T: ()] = [:]
     var order: [T] = []
@@ -143,9 +142,9 @@ pub fun dfs<T: Eq + Hash>(start: T, next: (T) -> [T]) -> [T] {
     return order
 }
 
-// The cost of a cheapest path from `start` to each node it reaches, in the
-// order Dijkstra's algorithm settles them, cheapest first. `next(u)` gives
-// the edges from `u` with their weights.
+// The lowest cost from `start` to each node it can reach, cheapest first.
+// `next(u)` gives the nodes after `u`, each with its cost. A negative cost
+// stops the program.
 #track_caller
 pub fun dijkstra<T: Eq + Hash>(start: T, next: (T) -> [(T, int64)]) -> [T: int64] {
     var dist: [T: int64] = [:]
@@ -181,11 +180,9 @@ pub fun dijkstra_path<T: Eq + Hash>(start: T, goal: (T) -> bool, next: (T) -> [(
     return search("dijkstra_path", start, goal, next, (u: T) => 0i64)
 }
 
-// A cheapest path from `start` to a node for which `goal` is true, if one
-// is reachable, by A*: `h(u)` estimates the cost from `u` to the nearest
-// goal, and the path is cheapest when it never estimates more than the true
-// cost (the Manhattan distance on a grid of steps that cost at least 1).
-// With `h` always 0 it is Dijkstra's algorithm.
+// A cheapest way from `start` to a node for which `goal` is true, or `None`.
+// `h(u)` guesses the cost from `u` to the goal and must never guess too high;
+// the better the guess, the faster the search.
 #track_caller
 pub fun astar<T: Eq + Hash>(start: T, goal: (T) -> bool, next: (T) -> [(T, int64)], h: (T) -> int64) -> Option<Path<T>> {
     return search("astar", start, goal, next, h)
@@ -231,11 +228,8 @@ fun search<T: Eq + Hash>(name: str, start: T, goal: (T) -> bool, next: (T) -> [(
     return None
 }
 
-// The nodes of `nodes`, and every node their edges reach, in an order in
-// which each node comes before the nodes its edges lead to; `Cycle` if no
-// such order exists. Of the nodes that may come next, the one first in
-// `nodes` (then in the order they were reached) comes first, so sorted
-// `nodes` give the least order.
+// The nodes in an order where each comes before those that `next` gives for
+// it. `Cycle` if two wait for each other.
 pub fun topo_sort<T: Eq + Hash>(nodes: [T], next: (T) -> [T]) -> Result<[T], GraphError> {
     let g = numbered(nodes, next)
     var indegree = list_m.filled(g.nodes.len(), 0)
@@ -268,10 +262,8 @@ pub fun topo_sort<T: Eq + Hash>(nodes: [T], next: (T) -> [T]) -> Result<[T], Gra
     return Ok(order)
 }
 
-// The connected components of the graph of `nodes` and every node their
-// edges reach, an edge joining its two ends whichever way it points: each
-// component's nodes in breadth-first order from its first node, the
-// components in the order of their first nodes in `nodes`.
+// The groups of nodes that are connected in some way, whatever the direction
+// of the edges.
 pub fun components<T: Eq + Hash>(nodes: [T], next: (T) -> [T]) -> [[T]] {
     let g = numbered(nodes, next)
     // Each edge both ways

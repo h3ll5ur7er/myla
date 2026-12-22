@@ -127,9 +127,8 @@ impl Format for XmlError {
 
 // --- The tree -----------------------------------------------------------------
 
-// A piece of an element's content. Text holds the characters with the
-// references replaced; CDATA sections and the text around them are one
-// `Text`, and no two `Text`s follow each other.
+// A piece of an element's content: an element, text, a comment, or an
+// instruction with its target and data.
 #derive(Eq)
 pub enum Node {
     Element(Element),
@@ -156,9 +155,7 @@ pub struct Declaration {
     standalone: str,
 }
 
-// A whole document: the declaration, the DOCTYPE's text (what stands between
-// `<!DOCTYPE` and its `>`, trimmed), the comments and processing instructions
-// before and after the root element, and the root.
+// A whole document: the root element and what stands before and after it.
 pub struct Document {
     declaration: Option<Declaration>,
     doctype: Option<str>,
@@ -425,13 +422,8 @@ impl Builder {
 
 // --- The pull reader --------------------------------------------------------------
 
-// What the reader finds next. `Start` holds the name and the attributes in
-// order (values with their references replaced), and an empty element
-// `<a/>` gives a `Start` and an `End`. `Text` is character data with its
-// references replaced; whitespace outside the root element gives no event.
-// `Doctype` holds what stands between `<!DOCTYPE` and its `>`, trimmed.
-// After the root element has ended and only comments, processing
-// instructions and whitespace follow, `Eof`; it comes again if asked for.
+// What a reader finds next. `<a/>` gives a `Start` and an `End`. After the
+// end, `Eof` comes again and again.
 pub enum Event {
     Declaration(Declaration),
     Doctype(str),
@@ -471,9 +463,7 @@ const IN_ROOT: int = 3    // inside the root element
 const AFTER: int = 4      // after the root element
 const DONE: int = 5       // `Eof` given (or, as an iterator, an error)
 
-// A pull reader over a text in memory: `read_event` gives the next event.
-// It is a value: keep it in a `var`. It is an `Iterator` of
-// `Result<Event, XmlError>` too, which ends before `Eof` and after an error.
+// Reads a text piece by piece. Use it in a `for` loop, or call `read_event()`.
 pub struct XmlReader {
     priv s: str,
     priv i: int,
@@ -791,10 +781,7 @@ impl XmlReader {
         return Event.End(name)
     }
 
-    // Text from `start` up to the next markup. While a stream feeds the
-    // reader, the text up to the end of the bytes so far (but for a
-    // reference, a `]` or `]]`, a CR and a character cut there, which need
-    // what follows).
+    // A step of `read_event`.
     fun text(var self, start: int) -> Result<Event, XmlError> {
         let s = self.s
         let n = s.len()
@@ -1422,13 +1409,8 @@ fun advance(s: str, end: int, p: Pos) -> Pos {
 
 const CHUNK: int = 65536
 
-// A pull reader over a stream (`Read`), read in chunks of 64 KiB and more:
-// `read_event` as `XmlReader` has it, and an `Iterator` of the same. A text
-// may come as several `Text` events, split where a chunk ended. An error is
-// given once the stream has ended (its position is where it is, but the rest
-// of the stream is read first); a failure of the stream is an `Io` error,
-// and `io_error()` gives its cause. What was read before it is kept, so
-// `read_event` may be called again (after a read that would block, say).
+// Reads a document piece by piece from a file or another stream, so it needn't
+// fit into memory. A long text may come as several `Text` events.
 pub struct XmlStreamReader<R> {
     priv src: [R],           // the stream, as `std.io`'s `Buffered` keeps it
     priv lex: XmlReader,
@@ -2059,11 +2041,7 @@ fun enc_name_ok(v: str) -> bool {
 
 // --- Writing ------------------------------------------------------------------
 
-// The element as XML text, without a declaration: attributes in double
-// quotes, an element without content as `<a/>`, text and attribute values
-// escaped as `escape_text` and `escape_attr` escape them. Names, comments and
-// processing instructions are written as they are: a comment holding `--`
-// or a name that isn't one gives text that doesn't parse.
+// The element as text on one line, with `<`, `&` and quotes escaped.
 #test(Element { name: "a", attrs: [("x", "1 < 2 & \"3\"")], children: [Node.Text("a<b&c>"), Node.Element(Element { name: "b", attrs: [], children: [] }), Node.Comment(" c "), Node.Pi("p", "d"), Node.Pi("q", "")] })["<a x=\"1 &lt; 2 &amp; &quot;3&quot;\">a&lt;b&amp;c&gt;<b/><!-- c --><?p d?><?q?></a>"]
 pub fun to_string(e: Element) -> str {
     var w = new_writer()
@@ -2071,11 +2049,8 @@ pub fun to_string(e: Element) -> str {
     return w.sb.build()
 }
 
-// The element as text with each child element on a line of its own,
-// indented by `indent` more spaces a level (with 0 or less, not indented).
-// An element that holds text other than whitespace is written as `to_string`
-// writes it, so that its text stays as it is; the whitespace-only text
-// between child elements is dropped.
+// The element as text with each child on its own line, `indent` spaces deeper.
+// Elements that contain text stay on one line.
 #test(Element { name: "a", attrs: [], children: [Node.Text("\n "), Node.Element(Element { name: "b", attrs: [("k", "v")], children: [Node.Text("x "), Node.Element(Element { name: "i", attrs: [], children: [Node.Text("y")] })] }), Node.Comment("c"), Node.Element(Element { name: "c", attrs: [], children: [Node.Element(Element { name: "d", attrs: [], children: [] })] }), Node.Element(Element { name: "e", attrs: [], children: [Node.Text("  ")] })] }, 2)["<a>\n  <b k=\"v\">x <i>y</i></b>\n  <!--c-->\n  <c>\n    <d/>\n  </c>\n  <e/>\n</a>"]
 #test(Element { name: "a", attrs: [], children: [Node.Element(Element { name: "b", attrs: [], children: [] })] }, 0)["<a>\n<b/>\n</a>"]
 pub fun pretty(e: Element, indent: int = 2) -> str {

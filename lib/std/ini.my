@@ -197,11 +197,8 @@ impl Ini {
     }
 }
 
-// `doc` as INI text: the keys of "" first, then each section after a blank
-// line, every key as `key = value`. `parse` reads it back as it was unless a
-// name or a value holds a line end, has spaces at an end, a key holds `=` or
-// `:` or starts with `[`, `;` or `#`, or a value starts a line that isn't a
-// key.
+// The document as text. A name or a value with a line break, or a key with a
+// `=`, gives text that is read differently.
 #test(Ini { entries: ["": ["a": "1"], "s": ["b": "two words"], "t": [:]] })["a = 1\n\n[s]\nb = two words\n\n[t]\n"]
 #test(Ini { entries: ["": [:], "s": ["k": ""]] })["[s]\nk = \n"]
 #test(new())[""]

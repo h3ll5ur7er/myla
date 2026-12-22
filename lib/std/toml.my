@@ -24,11 +24,8 @@ import std.map as map_m // `m.get(k)`
 import std.bytes as bytes_m // `utf8_error`
 from .num import parse_float, format_float
 
-// A TOML value. A table keeps its keys in the order they were defined (a
-// table that a header like `[a.b]` or a dotted key creates on the way counts
-// from there); an array of tables is an `Array` of `Table`s. Two values are
-// equal when they hold the same, a NaN equal to a NaN, so that a document
-// written and read back equals itself.
+// A TOML value. A document is a `Table`, whose entries keep their order;
+// `[[name]]` sections are an `Array` of `Table`s.
 pub enum Toml {
     Str(str),
     Int(int64),
@@ -101,9 +98,8 @@ pub enum TomlErrorKind {
     Syntax,
     // A table without a key its type needs (the path names the key)
     MissingField,
-    // A value of another kind than its type takes: a string for a number, an
-    // array for a struct, a variant with or without a payload it hasn't;
-    // also a value `encode` can't make a document of (one that isn't a table)
+    // A value of another kind than the type wants, such as a string for a
+    // number
     WrongType,
     // A number its type can't hold
     OutOfRange,
@@ -111,11 +107,9 @@ pub enum TomlErrorKind {
     UnknownVariant,
 }
 
-// Why a text isn't TOML or a value doesn't fit its type, and where: for a
-// `Syntax` error the line and column in the text (counting from 1, the
-// column in characters) and an empty path; for the others the path of the
-// value in the document, `$.servers[2].ip` (`$` the whole of it, as std.json
-// writes paths), and a line and column of 0.
+// What is wrong and where: `line` and `col` (from 1) in text that isn't TOML,
+// or the `path` of a value that doesn't fit its type, such as
+// `$.servers[2].ip`.
 #derive(Eq)
 pub struct TomlError {
     kind: TomlErrorKind,
@@ -195,11 +189,8 @@ pub fun parse_doc(text: str) -> Result<TomlDoc, TomlError> {
     return Ok(TomlDoc { root: p.build(root), text: text, spans: p.spans })
 }
 
-// Where the key of the key path `path` is: the key of a key/value pair (the
-// last part of a dotted key, also inside an inline table), or the header
-// that opened the table (the first header or dotted key on the way to it,
-// if none opened it). Inside an array of tables, its last element's. None
-// if nothing defined it.
+// Where the key at this path stands in the text: `["server", "port"]`. For a
+// table, its `[header]`. `None` if it isn't there.
 pub fun key_pos(d: TomlDoc, path: [str]) -> Option<TomlPos> {
     return match d.spans.get(path_key(path)) {
         Some(sp) => Some(pos_of(d.text, sp.0, sp.1))
@@ -1372,9 +1363,7 @@ fun keeps_positions() {
 // document `parse` gives is read back as itself. A table that holds only
 // tables gets no header of its own (`[git.color]`, not `[git]` first).
 
-// The TOML text of the document `doc`, a table, one line a key/value pair
-// or a header, a blank line before each header. A value that isn't a table
-// is written as `inline_string` writes it.
+// The text of a document. `parse` reads it back as an equal value.
 pub fun to_string(doc: Toml) -> str {
     return match doc {
         Toml.Table(members) => {
@@ -1386,12 +1375,8 @@ pub fun to_string(doc: Toml) -> str {
     }
 }
 
-// The TOML text of the value `v` on one line, as it stands on the right of
-// `=`: a string quoted (a literal string when that saves escaping a '"' or a
-// '\', else a basic string with escapes), an integer in decimal, a float in
-// its shortest form (`0.1`, `1e+16`, `inf`, `nan`), a date or time as RFC
-// 3339 writes it (`1979-05-27T07:32:00.5-07:00`, `Z` for a zero offset), an
-// array `[a, b]`, a table `{ k = v }`.
+// A value on one line, as it stands behind the `=`: `"text"`, `42`, `[1, 2]`,
+// `{ x = 1 }`.
 pub fun inline_string(v: Toml) -> str {
     return match v {
         Toml.Str(s) => quote_string(s)
@@ -1719,20 +1704,14 @@ fun round_trip_cases(text: str) -> str {
 
 // --- Typed values (MYLA-407, as std.json's D172) ----------------------------------
 
-// A value with a TOML form. `#derive(Toml)` writes the impl for a struct (a
-// table of its fields, named as written, an `Option` field left out when it
-// is `None`: TOML has no null) and for an enum (`"Red"` for a variant without
-// payload, `{ Dot = x }` for one with one, `{ Line = [a, b] }` for one with
-// more), as `#derive(Json)` does. Writing never fails: a `uint64` beyond
-// `int64` is a float.
+// A type that can be written as TOML. `#derive(Toml)` implements it for
+// structs and enums.
 pub trait ToToml {
     fun to_toml(self) -> Toml
 }
 
-// A value read from its TOML form: `Point.from_toml(t)`, `T.from_toml(t)`
-// under a bound `T: FromToml`. An integer is checked for its type's range,
-// a struct ignores keys it has no field for, and an error says where it is
-// (`$.servers[2].ip`).
+// A type that can be read from TOML. `#derive(Toml)` implements it for structs
+// and enums.
 pub trait FromToml {
     fun from_toml(t: Toml) -> Result<Self, TomlError>
 }
@@ -1748,18 +1727,15 @@ pub fun encode<T: ToToml>(v: T) -> Result<str, TomlError> {
     }
 }
 
-// The value of type `T` that the document `text` holds:
-// `toml.decode<Config>(text)`, or with the type from where the result goes.
-// A text that isn't TOML is a `Syntax` error, a value that doesn't fit `T`
-// an error with its path.
+// Reads the text as a value of your type: `toml.decode<Config>(text)`. The
+// error says where the text or a value is wrong.
 pub fun decode<T: FromToml>(text: str) -> Result<T, TomlError> {
     let t = parse(text)?
     return T.from_toml(t)
 }
 
-// The error for a value `found` where `expected` (in words: "an integer",
-// "a color") should be, at the value itself (`$`), for a `FromToml` impl
-// written by hand: `Err(toml.wrong_type("a color", t))`.
+// An error for your own `FromToml`: `Err(toml.wrong_type("a colour", t))`
+// prints as `expected a colour, found the integer 3`.
 #test("a color", Toml.Int(3i64))[TomlError { kind: TomlErrorKind.WrongType, msg: "expected a color, found the integer 3", line: 0, col: 0, path: "$" }]
 pub fun wrong_type(expected: str, found: Toml) -> TomlError {
     return value_error(TomlErrorKind.WrongType, f"expected {expected}, found {described(found)}")

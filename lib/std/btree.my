@@ -924,8 +924,7 @@ impl<T: Ord> SortedSet<T> {
         return e
     }
 
-    // The elements of either set, in order. A merge of the two, in
-    // O(n + m).
+    // The values that are in one set or the other, in order.
     fun union(self, other: SortedSet<T>) -> SortedSet<T> {
         let a = self.t.keys()
         let b = other.t.keys()
@@ -954,7 +953,7 @@ impl<T: Ord> SortedSet<T> {
         return set_of_sorted(out)
     }
 
-    // The elements of both sets, in order, in O(n + m).
+    // The values that are in both sets, in order.
     fun intersection(self, other: SortedSet<T>) -> SortedSet<T> {
         let a = self.t.keys()
         let b = other.t.keys()
@@ -975,7 +974,7 @@ impl<T: Ord> SortedSet<T> {
         return set_of_sorted(out)
     }
 
-    // The elements of this set that `other` hasn't, in order, in O(n + m).
+    // The values of this set that `other` doesn't have, in order.
     fun difference(self, other: SortedSet<T>) -> SortedSet<T> {
         let a = self.t.keys()
         let b = other.t.keys()
