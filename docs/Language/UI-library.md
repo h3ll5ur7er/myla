@@ -964,7 +964,7 @@ async fun the_built_program_counts() {
     var app = (await ui.launch(test.program(), [])).expect("started")
     await app.press(by.label("Press me"))
     await app.wait_for(by.text("Pressed 1 times"))
-    expect(await app.close()).to_be(0)
+    expect_eq(await app.close(), 0)
 }
 ```
 
