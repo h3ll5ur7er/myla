@@ -31,6 +31,7 @@
 import std.task as task
 from std.window import Window
 import std.window_page as page
+from std.platform import TARGET
 from .view import Role, AccessAction, Live, ValueRange, action_name, access_actions
 from .events import Semantic
 from .geometry import num
@@ -41,7 +42,8 @@ from .access import AccessPort, Update, Change, Snapshot
 // else `bs` as they are (every other window, a headless one, a host
 // without a mirror).
 pub fun with_mirror(bs: [(async (AccessPort) -> (), bool)], w: Window) -> [(async (AccessPort) -> (), bool)] {
-    if w.is_headless() {
+    // (a page is wasm32's alone, so no other program holds the mirror)
+    if TARGET != "wasm32-wasi" || w.is_headless() {
         return bs
     }
     match page.mirror() {
@@ -54,11 +56,9 @@ pub fun with_mirror(bs: [(async (AccessPort) -> (), bool)], w: Window) -> [(asyn
     }
 }
 
-// The mirror's bridge. (Its body is a block: MYLA-1600.)
+// The mirror's bridge.
 fun mirror_bridge(m: page.Mirror) -> async (AccessPort) -> () {
-    return async (port: AccessPort) => {
-        await keep(m, port)
-    }
+    return async (port: AccessPort) => await keep(m, port)
 }
 
 // Each update copied into the page, while the actions taken there go to

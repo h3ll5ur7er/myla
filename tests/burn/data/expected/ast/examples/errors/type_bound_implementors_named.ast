@@ -1,0 +1,6 @@
+(struct "Message" [(field "key" (tref "str" []))] [] [] false)
+(trait "Labelled" [(fun "label" [] (tref "str" []) nil [] [] "self" false)] [] false)
+(impl (tref "str" []) [(fun "label" [] (tref "str" []) (block [(return (name "self"))]) [] [] "self" false)] [] "Labelled" [])
+(impl (tref "Message" []) [(fun "label" [] (tref "str" []) (block [(return (getfield (name "self") "key"))]) [] [] "self" false)] [] "Labelled" [])
+(fun "text" [(param "label" (tref "L" []))] (tref "str" []) (block [(return (call (getfield (name "label") "label") []))]) [] [(tp "L" ["Labelled"])] nil false)
+(fun "main" [] nil (block [(vardecl "let" "count" nil (int 5 nil false)) (exprstmt (call (name "print") [(call (name "text") [(str "clicks")])])) (exprstmt (call (name "print") [(call (name "text") [(name "count")])]))]) [] [] nil false)

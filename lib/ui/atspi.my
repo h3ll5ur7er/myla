@@ -1520,12 +1520,17 @@ fun dump_kids(t: AtspiTree, eid: int, depth: int) -> [str] {
 
 // ---- the bridge -------------------------------------------------------------
 
+// Whether the target has AT-SPI. lib/ui's loop asks before `atspi_wanted`,
+// so that the compiler leaves the bridge and std.dbus out of every other
+// target's program.
+pub const ON_LINUX: bool = TARGET == "x86_64-linux" || TARGET == "aarch64-linux"
+
 // Whether lib/ui starts the AT-SPI bridge by itself: on Linux, unless
 // `MYLA_UI_ACCESSIBILITY=off`; for a headless window only when
 // `AT_SPI_BUS_ADDRESS` names a bus (a test's), so that a test run never
 // reaches the desktop's.
 pub fun atspi_wanted(headless: bool) -> bool {
-    if TARGET != "x86_64-linux" && TARGET != "aarch64-linux" {
+    if !ON_LINUX {
         return false
     }
     if process.env("MYLA_UI_ACCESSIBILITY").unwrap_or("") == "off" {

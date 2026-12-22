@@ -25,20 +25,20 @@
 import .map as map_m // `m.get(k)`
 
 pub struct Lru<K, V> {
-    cap: int,
+    priv cap: int,
     // The slot of each key
-    index: [K: int],
+    priv index: [K: int],
     // The slots: a key, its value, and the slots before (towards `head`) and
     // after it in the recency list, -1 at the ends
-    slot_keys: [K],
-    slot_vals: [V],
-    prev: [int],
-    next: [int],
+    priv slot_keys: [K],
+    priv slot_vals: [V],
+    priv prev: [int],
+    priv next: [int],
     // The most and the least recently used slot, -1 when empty
-    head: int,
-    tail: int,
+    priv head: int,
+    priv tail: int,
     // Slots that `remove` emptied
-    free: [int],
+    priv free: [int],
 }
 
 // An empty cache that holds at most `capacity` entries (none for a
@@ -192,7 +192,7 @@ impl<K: Eq + Hash, V> Lru<K, V> {
     }
 
     // The cache's own step: takes the slot `i` out of the recency list.
-    fun unlink(var self, i: int) {
+    priv fun unlink(var self, i: int) {
         let p = self.prev[i]
         let n = self.next[i]
         if p >= 0 { self.next[p] = n } else { self.head = n }
@@ -202,7 +202,7 @@ impl<K: Eq + Hash, V> Lru<K, V> {
     }
 
     // The cache's own step: puts the slot `i` (not in the list) at its head.
-    fun link_front(var self, i: int) {
+    priv fun link_front(var self, i: int) {
         self.prev[i] = -1
         self.next[i] = self.head
         if self.head >= 0 { self.prev[self.head] = i } else { self.tail = i }
@@ -213,8 +213,8 @@ impl<K: Eq + Hash, V> Lru<K, V> {
 // What `Lru.iter` gives: the cache and the slot of the next entry, -1 past
 // the last. A copy keeps its own position.
 pub struct LruIter<K, V> {
-    c: Lru<K, V>,
-    at: int,
+    priv c: Lru<K, V>,
+    priv at: int,
 }
 
 impl<K, V> Iterator<(K, V)> for LruIter<K, V> {
@@ -233,8 +233,8 @@ impl<K, V> Iterator<(K, V)> for LruIter<K, V> {
 pub struct Memo<K, V> {
     // The value of `k` given the values known so far: `Ok(v)`, or `Err(j)`,
     // a key whose value it needs first
-    step: (K, [K: V]) -> Result<V, K>,
-    known: [K: V],
+    priv step: (K, [K: V]) -> Result<V, K>,
+    priv known: [K: V],
 }
 
 // A memo of `f`: `get(k)` is `f(k)`, computed once.

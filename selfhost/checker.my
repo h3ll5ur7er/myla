@@ -922,6 +922,9 @@ fun is_sb(t: Type) -> bool { return match t { Type.TSB => true, _ => false } }
 fun int_width(t: Type) -> int32 { return match t { Type.TInt(w, s) => w, _ => 0 } }
 
 // The message of a float key that nothing hashes (`float_key_unhashed`).
+// How many types a trait's error names as its implementors, at most.
+const FEW_IMPLS: int32 = 4
+
 const FLOAT_KEY_UNHASHED: str = "a float key is hashed by std.hash's impl, which a module of the standard library imports itself: 'import std.hash as hash_m'"
 
 // Whether `t` holds a float where a key's hash reaches it: itself, or an
@@ -13732,8 +13735,14 @@ impl Checker {
                         if b.args[j].len() > 0 && !is_op_trait(tr) {
                             let ok = match concrete { Type.TParam(pn) => self.bound_has(pn, tr), _ => self.type_implements(concrete, tr)? }
                             if !ok {
-                                let msg = format("type '{}' does not satisfy the bound '{}: {}' required by '{}'{}", type_name(concrete), b.tp, generic_name(tr, subst_type_list(b.args[j], subst)), sig.decl.name, self.bound_why(concrete, tr))
-                                return Err(CheckErr { line: arg.line, col: arg.col, sp: arg.sp, msg: msg, decl: -1, notes: self.iter_hint(concrete, tr, arg) })
+                                var why = self.bound_why(concrete, tr)
+                                var notes = self.iter_hint(concrete, tr, arg)
+                                if why == "" && notes.len() == 0 {
+                                    why = self.implementors(concrete, tr)
+                                    notes = self.text_help(concrete, tr, [arg])
+                                }
+                                let msg = format("type '{}' does not satisfy the bound '{}: {}' required by '{}'{}", type_name(concrete), b.tp, generic_name(tr, subst_type_list(b.args[j], subst)), sig.decl.name, why)
+                                return Err(CheckErr { line: arg.line, col: arg.col, sp: arg.sp, msg: msg, decl: -1, notes: notes })
                             }
                         }
                         j += 1
@@ -13759,6 +13768,55 @@ impl Checker {
             _ => "call its 'iter()'",
         }
         return [Note { label: "help", msg: format("'{}' is not an Iterator: {}", type_name(t), how), line: 0, col: 0, sp: no_span() }]
+    }
+
+    // What a value of the type `t`, which isn't `tr`, could have been, as a
+    // bound's error ends with it: the types that implement the trait, when
+    // they are few (MYLA-1700), ": 'Labelled' is implemented for 'str' and
+    // 'i18n.Message'". "" for the prelude's traits, whose impls are any
+    // program's, and for a type parameter, which wants a bound.
+    #test(checker_on("trait Show { }\nstruct P { }\nstruct Q { }\nimpl Show for Q { }\nimpl Show for str { }"), Type.TStruct("P", []), "Show")[": 'Show' is implemented for 'Q' and 'str'"]
+    #test(checker_on("trait Show { }\nstruct P { }"), Type.TStruct("P", []), "Show")[""] // for none
+    #test(checker_on("trait Show { }\nimpl Show for str { }"), Type.TParam("T"), "Show")[""]
+    #test(checker_on("struct P { }\n#derive(Eq)\nstruct Q { }"), Type.TStruct("P", []), "Eq")[""] // the prelude's
+    fun implementors(self, t: Type, tr: str) -> str {
+        if is_type_param(t) { return "" }
+        for info in self.traits { if info.name == tr && info.builtin { return "" } }
+        var names: [str] = []
+        for p in self.trait_impls {
+            if p.trait_name == tr && !contains_str(names, p.key) { names.push(p.key) }
+            if names.len() > FEW_IMPLS { return "" }
+        }
+        if names.len() == 0 { return "" }
+        return format(": '{}' is implemented for {}", self.trait_text(tr), quoted_list(names))
+    }
+
+    // A `help` for a value of the type `t` given where a `tr` is wanted
+    // that a `str` is, when an f-string writes `t` (MYLA-1700): `text(n)`
+    // with an `int`. `args` are the call's, to name the one meant.
+    #test(checker_on("trait Show { }\nimpl Show for str { }"), Type.TInt(32, true), "Show", [])[[Note { label: "help", msg: "write it as text, in an f-string: f\"{…}\"", line: 0, col: 0, sp: no_span() }]]
+    #test(checker_on("trait Show { }\nimpl Show for str { }"), Type.TList(Type.TStr), "Show", [])[[]] // no text of its own
+    #test(checker_on("trait Show { }\nimpl Show for bool { }"), Type.TInt(32, true), "Show", [])[[]] // no str either
+    fun text_help(self, t: Type, tr: str, args: [Expr]) -> [Note] {
+        if !self.trait_implements_pair("str", tr) { return [] }
+        let written = is_printable(t) || match self.has_format(t) { Ok(b) => b, Err(x) => false }
+        if !written { return [] }
+        // the argument's name, where one argument of the type is a name
+        var names: [str] = []
+        for a in args {
+            let v = named_arg_value(a)
+            match v.kind {
+                ExprKind.Name(n) => {
+                    match self.resolved.get(v.id) {
+                        Some(at) => { if type_eq(at, t) { names.push(n) } },
+                        None => {},
+                    }
+                },
+                _ => {},
+            }
+        }
+        let hole = if names.len() == 1 { names[0] } else { "…" }
+        return [Note { label: "help", msg: format("write it as text, in an f-string: f\"{}\"", "{" + hole + "}"), line: 0, col: 0, sp: no_span() }]
     }
 
     // The trait `tr` as a message names it: bare (`FromJson`, not
@@ -13820,9 +13878,15 @@ impl Checker {
                                 },
                                 None => {},
                             }
-                            var err = terr_at(e.line, e.col, e.sp, msg)
-                            if !ok { err.notes = self.json_help(lacking, lacks) }
-                            return Err(err)
+                            var notes: [Note] = []
+                            if !ok {
+                                notes = self.json_help(lacking, lacks)
+                                if notes.len() == 0 && lacks == tr && type_eq(lacking, concrete) {
+                                    msg += self.implementors(concrete, tr)
+                                    notes = self.text_help(concrete, tr, call_args_of(e))
+                                }
+                            }
+                            return Err(with_notes(terr_at(e.line, e.col, e.sp, msg), notes))
                         }
                         j += 1
                     }

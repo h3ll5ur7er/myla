@@ -1,0 +1,5 @@
+type error: type 'bool' does not satisfy the bound 'S: Source<T>' required by 'first': 'Source' is implemented for 'Numbers' and 'Words'
+  --> examples/errors/type_bound_implementors_generic_trait.my:26:17
+   |
+26 |     print(first(true))
+   |                 ^^^^

@@ -100,10 +100,13 @@ pub fun targets() -> [Target] {
         Target { name: "aarch64-linux", os: Os.Linux, arch: Arch.Aarch64, format: ObjectFormat.Elf, exe_suffix: "", platform_file: "", copies: "_aarch64.my",
                  cross: linux_cross("aarch64-linux-gnu"), native: Some(linux_native([])), emulator: ["qemu-aarch64"], spawns: true, debug_info: false, supported: true },
         // the stack below the data, so running out of it can't overwrite
-        // the data (MYLA-261)
+        // the data (MYLA-261); the addresses and function numbers in the
+        // code in the bytes they need, not the five the assembler leaves
+        // for each (6 % of a lib/ui program, MYLA-1733; that takes
+        // `--strip-debug`, though there is no DWARF: the names stay)
         Target { name: "wasm32-wasi", os: Os.Wasi, arch: Arch.Wasm32, format: ObjectFormat.Wasm, exe_suffix: "", platform_file: "platform_wasm.my", copies: "_wasm.my",
                  cross: Toolchain { assemble: ["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext", "-c", "-o", "{obj}", "{asm}"], imports: [],
-                                    link: ["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "-o", "{out}", "{obj}"], debug_link: [], needs: "clang and wasm-ld" },
+                                    link: ["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", "{out}", "{obj}"], debug_link: [], needs: "clang and wasm-ld" },
                  native: None, emulator: [], spawns: false, debug_info: false, supported: true },
         // D211: clang reads the backend's GAS text for COFF too; the import
         // library of each system DLL (D212) is made from the list of the

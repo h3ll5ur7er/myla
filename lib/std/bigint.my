@@ -54,8 +54,8 @@ const MAX_BITS: int = 2147483616     // MAX_LIMBS * 32
 // An integer of any size: its sign and its magnitude (see the top).
 #derive(Eq, Hash)
 pub struct BigInt {
-    negative: bool,
-    mag: [uint32],
+    priv negative: bool,
+    priv mag: [uint32],
 }
 
 // --- magnitudes -------------------------------------------------------------
@@ -1162,7 +1162,7 @@ impl BigInt {
     }
 
     // the low 64 bits of the magnitude
-    fun mag_u64(self) -> uint64 {
+    priv fun mag_u64(self) -> uint64 {
         var u: uint64 = 0
         if self.mag.len() > 0 {
             u = self.mag[0] as uint64

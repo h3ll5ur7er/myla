@@ -76,7 +76,7 @@ fun main() {
 | `k.peek() -> Option<(int64, T)>` | The entry `pop` would take, left in place |
 | `k.len() -> int`, `k.is_empty() -> bool` | The number of entries; whether there are none |
 
-Values of equal priority, or equal values, come out in no set order. A keyed heap gives the least priority first; for the greatest, push `-priority`. `sift_down`, a method of `Heap`, is the heap's own step, which `pop` and `of` take; a program has no need of it.
+Values of equal priority, or equal values, come out in no set order. A keyed heap gives the least priority first; for the greatest, push `-priority`.
 
 A heap's element type comes from where it goes: an annotation (`var h: Heap<int> = heap.new()`), a field, a parameter or a return type. With nothing expected, `let h = heap.new()` is an error: write `heap.new<int>()` or annotate the binding. Expecting a `Heap<P>` of a type `P` without `Ord` is an error too. A struct can't carry a bound, so the bound is on the functions and on the methods' `impl`.
 

@@ -46,7 +46,7 @@ import tempfile
 import time
 import unittest
 
-from ._native import CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, linux_only, wine, wine_env, wine_run
+from ._native import CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, forging_std, linux_only, wine, wine_env, wine_run
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 TOOLS = ("clang", "llvm-dlltool", "lld-link")
@@ -916,6 +916,7 @@ class Children(unittest.TestCase):
 SOCKETS = r"""import std.task as task
 import std.net as net
 import std.http as http
+import std.forge as forge
 import std.time as time
 import std.bytes as bytes
 from std.net import TcpListener, TcpStream
@@ -1147,14 +1148,6 @@ fun port_of(rec: str) -> int {
     return (rec[1] as int) * 256 + (rec[2] as int)
 }
 
-// The handle of the connection `c` keeps for its next request, -1 for none.
-fun kept_handle(c: http.Client) -> int {
-    return match c.conn {
-        Some(w) => w.stream.handle
-        None => -1
-    }
-}
-
 // Its own HTTP server asked `n` times: the answers that were right. Each
 // request has 30 s: one the server never answers is `timed out` then, with
 // how long it took and how many came back before, and the run ends with
@@ -1167,7 +1160,7 @@ async fun ask(port: int, n: int) -> int {
     var right = 0
     for i in 0..n {
         let t0 = time.now_ms()
-        let h = kept_handle(c)
+        let h = forge.kept_handle(c)
         async let look = probe(h, local_of(h), i)
         match await c.send_async(http.request("GET", f"http://127.0.0.1:{port}/p{i}").with_timeout(30000)) {
             Ok(r) => {
@@ -1554,7 +1547,8 @@ class Sockets(unittest.TestCase):
 
     def test_many_sockets_and_children_at_once(self):
         self.build("helper", HELPER)
-        self.build("prog", SOCKETS)
+        with forging_std(__name__):
+            self.build("prog", SOCKETS)
         for threads in ["1", "4", "16"]:
             ran = self.run_exe("200", "50", threads=threads)
             self.assertEqual((ran.stdout, ran.stderr, ran.returncode),

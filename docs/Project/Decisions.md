@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D544, …; D532 to D538 (lane C4: Monaspace as the carried font; 2026-12-22) are proposed; D539 to D543 are reserved for a running lane; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D518 to D531 are reserved for running lanes; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D544, …; D532 to D538 (lane C4: Monaspace as the carried font; 2026-12-22) are proposed; D539 to D543 are reserved for a running lane; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D518 to D522 (lane C2: binary size; 2026-12-22) are proposed, D523 and D524 aren't used, D525 to D531 are reserved for a running lane; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -19,6 +19,11 @@ Add a row at the top with the next number (D544, …; D532 to D538 (lane C4: Mon
 | [D534](#d534) | 2026-12-22 | Myla Mono's coverage: Latin, Vietnamese, Greek and Cyrillic |  |
 | [D533](#d533) | 2026-12-22 | The subset's name uses no reserved word |  |
 | [D532](#d532) | 2026-12-22 | Monaspace Neon becomes the carried font, as "Myla Mono" |  |
+| [D522](#d522) | 2026-12-22 | Binary sizes are bounded by a test |  |
+| [D521](#d521) | 2026-12-22 | The carried font compressed |  |
+| [D520](#d520) | 2026-12-22 | Project constants to leave features out |  |
+| [D519](#d519) | 2026-12-22 | A condition on constants is decided at build time |  |
+| [D518](#d518) | 2026-12-22 | Symbol and name tables only on request |  |
 | [D515](#d515) | 2026-12-22 | The language audit's `wrapped` rule |  |
 | [D514](#d514) | 2026-12-22 | lib/ui's own numbers take the locale's signs, no grouping |  |
 | [D513](#d513) | 2026-12-22 | The language reaches the bridges |  |
@@ -570,6 +575,51 @@ Add a row at the top with the next number (D544, …; D532 to D538 (lane C4: Mon
 **Decision.** *(proposed)* Four faces (regular, bold, italic, bold italic) replace Fira Code's two as what a program draws with when it names no font; until the owner decides it is the opt-in module `ui.mylamono` ([[MYLA-1762]])
 
 **Rationale.** It covers Vietnamese, Greek and Cyrillic and has real italics ([[MYLA-1760]]); it costs a UI program about 345 KB more than Fira Code
+
+<a id="d522"></a>
+### D522: Binary sizes are bounded by a test
+
+*2026-12-22*
+
+**Decision.** *(proposed)* `tests/burn/test_binary_size.py` holds eight sizes at the measured size plus 5 %; a feature that needs more raises its bound in its own commit and says what the bytes are for ([[MYLA-1737]])
+
+**Rationale.** Growth was noticed only by chance before ([[MYLA-1705]])
+
+<a id="d521"></a>
+### D521: The carried font compressed
+
+*2026-12-22*
+
+**Decision.** *(proposed, not built)* ([[MYLA-1740]]; D536 proposes the same for font modules)
+
+**Rationale.** About 60 KB less for a decompression at each start
+
+<a id="d520"></a>
+### D520: Project constants to leave features out
+
+*2026-12-22*
+
+**Decision.** *(proposed, not built)* A project may leave out the automation server (190 KB), the AT-SPI bridge (290 KB) or locales it doesn't ship; all stay in by default ([[MYLA-1739]])
+
+**Rationale.** Touches D434, D490 and D485: their defaults stay, a program that must be small can choose
+
+<a id="d519"></a>
+### D519: A condition on constants is decided at build time
+
+*2026-12-22*
+
+**Decision.** *(proposed)* An `if`, `&&`, `||` or `match` guard whose condition is made of constants is decided when the program is built; the side not taken is type-checked but not lowered, so a refusal only the backend would report there is not reported ([[MYLA-1731]])
+
+**Rationale.** Lets a library keep each target's code behind `if TARGET == …` without every program carrying all of it ([[Architecture/Binary-size]])
+
+<a id="d518"></a>
+### D518: Symbol and name tables only on request
+
+*2026-12-22*
+
+**Decision.** *(proposed, not built)* A built program carries its symbol table (and wasm's name section) only with `-g` or a new `--symbols` ([[MYLA-1738]])
+
+**Rationale.** 397 KB of `ui_todo` on x86-64, 452 KB on aarch64, 118 KB on wasm; it costs function names in gdb, perf and browser traces, and `benchmarks/run.py` reads them
 
 <a id="d515"></a>
 ### D515: The language audit's `wrapped` rule

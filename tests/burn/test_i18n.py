@@ -27,7 +27,7 @@ import subprocess
 import tempfile
 import unittest
 
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON
+from ._native import CAN_BUILD_NATIVE, SKIP_REASON, wine_run
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 _REPO = os.path.dirname(STDLIB_ROOT)
@@ -226,9 +226,9 @@ class TestTargets(unittest.TestCase):
     def test_wasm(self):
         self.run_on("wasm32-wasi", ["node", os.path.join(_REPO, "tools", "wasm", "run.mjs")])
 
-    @unittest.skipUnless(shutil.which("wine"), "no wine")
+    @unittest.skipUnless(wine_run(), "no wine")
     def test_windows(self):
-        self.run_on("x86_64-windows", ["wine"])
+        self.run_on("x86_64-windows", wine_run())
 
 
 if __name__ == "__main__":

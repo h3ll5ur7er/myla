@@ -372,25 +372,25 @@ pub fun setup_request(name: str, data: [uint8]) -> [uint8] {
 // What the server's setup reply says that this module uses.
 #derive(Eq)
 pub struct Setup {
-    id_base: int64,
-    id_mask: int64,
+    priv id_base: int64,
+    priv id_mask: int64,
     // the largest request, in four-byte units
-    max_request: int64,
+    priv max_request: int64,
     // whether images are least significant byte first (LSBFirst)
-    image_lsb: bool,
-    min_keycode: int,
-    max_keycode: int,
-    root: int64,
-    root_visual: int64,
-    root_depth: int,
-    root_width: int,
-    root_height: int,
-    white: int64,
+    priv image_lsb: bool,
+    priv min_keycode: int,
+    priv max_keycode: int,
+    priv root: int64,
+    priv root_visual: int64,
+    priv root_depth: int,
+    priv root_width: int,
+    priv root_height: int,
+    priv white: int64,
     // the root visual's masks and a pixel's bits at its depth
-    red_mask: int64,
-    green_mask: int64,
-    blue_mask: int64,
-    bits_per_pixel: int,
+    priv red_mask: int64,
+    priv green_mask: int64,
+    priv blue_mask: int64,
+    priv bits_per_pixel: int,
 }
 
 // The setup reply `b` (its 8-byte header included) read: the first
@@ -1132,72 +1132,72 @@ fun stream_close(s: Stream) {
 
 // A connection to an X server and the one window std.window made on it.
 pub struct Conn {
-    stream: Stream,
-    setup: Setup,
+    priv stream: Stream,
+    priv setup: Setup,
     // bytes read and not yet cut into packets
-    buf: [uint8],
+    priv buf: [uint8],
     // where the next packet starts in `buf`
-    pos: int,
+    priv pos: int,
     // events read while a reply was awaited, in order
-    held: [[uint8]],
+    priv held: [[uint8]],
     // the sequence number of the last request sent
-    seq: int,
-    next_id: int64,
+    priv seq: int,
+    priv next_id: int64,
     // the largest request in four-byte units, and whether BIG-REQUESTS is on
-    max_units: int64,
-    big: bool,
+    priv max_units: int64,
+    priv big: bool,
     // the key symbols of each key code from the setup's least, `per` a code
-    keysyms: [int64],
-    per: int,
+    priv keysyms: [int64],
+    priv per: int,
     // the window, its graphics context and the atoms it uses
-    window: int64,
-    gc: int64,
-    wm_delete: int64,
-    wm_protocols: int64,
-    net_wm_name: int64,
-    utf8_string: int64,
+    priv window: int64,
+    priv gc: int64,
+    priv wm_delete: int64,
+    priv wm_protocols: int64,
+    priv net_wm_name: int64,
+    priv utf8_string: int64,
     // the selections: their atoms once interned, the texts this client owns,
     // the transfers by INCR under way
-    atoms: Option<SelectionAtoms>,
-    clipboard: Option<[uint8]>,
-    primary: Option<[uint8]>,
-    sending: [Sending],
+    priv atoms: Option<SelectionAtoms>,
+    priv clipboard: Option<[uint8]>,
+    priv primary: Option<[uint8]>,
+    priv sending: [Sending],
     // the cursor font (0 until opened) and the cursors made of it, by glyph
-    cursor_font: int64,
-    cursors: [int: int64],
+    priv cursor_font: int64,
+    priv cursors: [int: int64],
     // errors the server reported for requests nobody waited for
-    errors: int,
+    priv errors: int,
 }
 
 // The atoms of the selections' conversation, interned at the first use;
 // PRIMARY (1), ATOM (4), STRING (31) are predefined.
 pub struct SelectionAtoms {
-    clipboard: int64,
-    targets: int64,
-    incr: int64,
-    text: int64,
-    plain_utf8: int64,
-    plain: int64,
+    priv clipboard: int64,
+    priv targets: int64,
+    priv incr: int64,
+    priv text: int64,
+    priv plain_utf8: int64,
+    priv plain: int64,
     // the property of this window a selection is converted into
-    landing: int64,
+    priv landing: int64,
 }
 
 // A selection sent by INCR: to `requestor`'s `property`, as `kind`, the
 // bytes `data` from `at` on, a piece each time the requestor deletes the
 // property, the empty piece last.
 pub struct Sending {
-    requestor: int64,
-    property: int64,
-    kind: int64,
-    data: [uint8],
-    at: int,
+    priv requestor: int64,
+    priv property: int64,
+    priv kind: int64,
+    priv data: [uint8],
+    priv at: int,
 }
 
 // A property read whole: its type, its format and its bytes.
 pub struct Fetched {
-    kind: int64,
-    format: int,
-    data: [uint8],
+    priv kind: int64,
+    priv format: int,
+    priv data: [uint8],
 }
 
 // The stream to the display `d`: its Unix socket (the file, then the
@@ -1245,7 +1245,7 @@ pub fun connect(display: str) -> Result<Conn, XError> {
 
 impl Conn {
     // The setup sent and read, then BIG-REQUESTS and the keyboard's mapping.
-    fun handshake(var self, name: str, data: [uint8]) -> Result<(), XError> {
+    priv fun handshake(var self, name: str, data: [uint8]) -> Result<(), XError> {
         self.write(setup_request(name, data))?
         self.fill(8)?
         let extra = u16_at(self.buf, 6) * 4
@@ -1269,7 +1269,7 @@ impl Conn {
     }
 
     // The keyboard's mapping read again (at the start, and when it changed).
-    fun load_keymap(var self) -> Result<(), XError> {
+    priv fun load_keymap(var self) -> Result<(), XError> {
         let first = self.setup.min_keycode
         let count = self.setup.max_keycode - first + 1
         let k = self.reply(get_keyboard_mapping(first, count))?
@@ -1286,7 +1286,7 @@ impl Conn {
 
     // The key symbol of the key code `code` in the column `col` (0
     // unshifted, 1 shifted; a column with none takes the first), 0 for none.
-    fun keysym(self, code: int, col: int) -> int64 {
+    priv fun keysym(self, code: int, col: int) -> int64 {
         if self.per == 0 || code < self.setup.min_keycode {
             return 0
         }
@@ -1302,12 +1302,12 @@ impl Conn {
     }
 
     // A new resource id.
-    fun new_id(var self) -> int64 {
+    priv fun new_id(var self) -> int64 {
         self.next_id += 1
         return self.setup.id_base | (self.next_id & self.setup.id_mask)
     }
 
-    fun write(var self, b: [uint8]) -> Result<(), XError> {
+    priv fun write(var self, b: [uint8]) -> Result<(), XError> {
         match stream_write(self.stream, b) {
             Ok(_) => { return Ok(()) }
             Err(e) => { return Err(XError.Io(e)) }
@@ -1322,7 +1322,7 @@ impl Conn {
     }
 
     // Bytes read, blocking, until `buf` holds `n` past `pos`.
-    fun fill(var self, n: int) -> Result<(), XError> {
+    priv fun fill(var self, n: int) -> Result<(), XError> {
         while self.buf.len() - self.pos < n {
             match stream_read(self.stream) {
                 Ok(b) => {
@@ -1351,7 +1351,7 @@ impl Conn {
 
     // The next whole packet in `buf`, if there is one: 32 bytes, more for
     // a reply (1) or a generic event (35).
-    fun packet(var self) -> Option<[uint8]> {
+    priv fun packet(var self) -> Option<[uint8]> {
         let n = self.wanted()
         if self.buf.len() - self.pos < n {
             return None
@@ -1363,7 +1363,7 @@ impl Conn {
 
     // How many bytes past `pos` the next whole packet takes: 32, or a
     // reply's or a generic event's length once its head is there.
-    fun wanted(self) -> int {
+    priv fun wanted(self) -> int {
         if self.buf.len() - self.pos < 32 {
             return 32
         }
@@ -1376,7 +1376,7 @@ impl Conn {
 
     // The request sent and its reply awaited, blocking; the events read
     // meanwhile kept for later. An error for it is `Protocol`.
-    fun reply(var self, req: [uint8]) -> Result<[uint8], XError> {
+    priv fun reply(var self, req: [uint8]) -> Result<[uint8], XError> {
         let seq = self.send(req)?
         while true {
             while let Some(p) = self.packet() {
@@ -1401,7 +1401,7 @@ impl Conn {
 
     // The next event read, if one is: those held first. Replies and
     // errors nobody waits for are dropped.
-    fun next_packet(var self) -> Option<[uint8]> {
+    priv fun next_packet(var self) -> Option<[uint8]> {
         if self.held.len() > 0 {
             let p = self.held[0]
             self.held = self.held[1:]
@@ -1432,7 +1432,7 @@ impl Conn {
 
     // The bytes a read of `read_then_notify` gave, kept; its error as
     // `wait`'s (a cancelled read, which took nothing, is no error).
-    fun took_read(var self, r: Result<[uint8], IoError>) -> Result<(), XError> {
+    priv fun took_read(var self, r: Result<[uint8], IoError>) -> Result<(), XError> {
         match r {
             Ok(b) => {
                 self.took(b)
@@ -1460,14 +1460,14 @@ impl Conn {
     }
 
     // The atom of `name`.
-    fun atom(var self, name: str) -> Result<int64, XError> {
+    priv fun atom(var self, name: str) -> Result<int64, XError> {
         let r = self.reply(intern_atom(name))?
         return Ok(u32_at(r, 8))
     }
 
     // The window made and mapped, titled `title`, `w` by `h`: its close
     // button sends WM_DELETE_WINDOW.
-    fun make_window(var self, title: str, w: int, h: int) -> Result<(), XError> {
+    priv fun make_window(var self, title: str, w: int, h: int) -> Result<(), XError> {
         self.window = self.new_id()
         self.gc = self.new_id()
         let wid = self.window
@@ -1501,7 +1501,7 @@ impl Conn {
     // The RGBA samples `rgba` (rows of `stride` pixels) shown in the
     // rectangle (`x`, `y`, `w`, `h`) of the window: PutImage, split by rows
     // to fit the largest request.
-    fun put(var self, rgba: [uint8], stride: int, x: int, y: int, w: int, h: int) -> Result<(), XError> {
+    priv fun put(var self, rgba: [uint8], stride: int, x: int, y: int, w: int, h: int) -> Result<(), XError> {
         if w <= 0 || h <= 0 {
             return Ok(())
         }
@@ -1555,7 +1555,7 @@ impl Conn {
     }
 
     // The selections' atoms, interned at the first call.
-    fun selection_atoms(var self) -> Result<SelectionAtoms, XError> {
+    priv fun selection_atoms(var self) -> Result<SelectionAtoms, XError> {
         if let Some(a) = self.atoms {
             return Ok(a)
         }
@@ -1567,7 +1567,7 @@ impl Conn {
     }
 
     // The text this client owns of the selection, if it does.
-    fun owned(self, primary: bool) -> Option<[uint8]> {
+    priv fun owned(self, primary: bool) -> Option<[uint8]> {
         return if primary { self.primary } else { self.clipboard }
     }
 
@@ -1593,7 +1593,7 @@ impl Conn {
     // The largest piece of a property sent at once: past it a selection
     // goes by INCR (the core protocol's largest request, less its head;
     // BIG-REQUESTS' size isn't one every requestor reads whole).
-    fun piece(self) -> int {
+    priv fun piece(self) -> int {
         let n = (self.setup.max_request as int) * 4 - 64
         return if n < 4096 { 4096 } else { n }
     }
@@ -1602,7 +1602,7 @@ impl Conn {
     // selection this one owns, a requestor's deletion of the property an
     // INCR transfer waits for, the loss of a selection. Whether the event
     // was one of them.
-    fun serve(var self, e: XEvent) -> bool {
+    priv fun serve(var self, e: XEvent) -> bool {
         match e {
             SelectionClear(sel) => {
                 if sel == 1 {
@@ -1653,7 +1653,7 @@ impl Conn {
     // The property `property` (or `target`, for a requestor of the old
     // ICCCM) of `requestor` set to the selection as `target`: whether it
     // was (a selection not owned, a target not known: no).
-    fun answer(var self, requestor: int64, sel: int64, target: int64, property: int64) -> bool {
+    priv fun answer(var self, requestor: int64, sel: int64, target: int64, property: int64) -> bool {
         let Some(a) = self.atoms else {
             return false
         }

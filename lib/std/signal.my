@@ -79,7 +79,7 @@ impl Format for SignalError {
 // same listener, and one closed or built by hand reaches nothing (no signal,
 // no descriptor's byte, no other listener).
 pub struct Signals {
-    handle: int,
+    priv handle: int,
 }
 
 // The interrupt and terminate signals caught from now on, until `close`:

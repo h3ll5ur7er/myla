@@ -1045,24 +1045,24 @@ fun anchored_start(n: Node) -> bool {
 
 // A compiled pattern.
 pub struct Regex {
-    pattern: str,
-    op: [int],
-    arg: [int],
-    arg2: [int],
-    sets: [bool],
+    priv pattern: str,
+    priv op: [int],
+    priv arg: [int],
+    priv arg2: [int],
+    priv sets: [bool],
     // the name of each group ("" for an unnamed one); [0] is the whole match
-    names: [str],
+    priv names: [str],
     // every match starts at 0
-    anchored: bool,
+    priv anchored: bool,
     // the bytes every match starts with
-    prefix: str,
+    priv prefix: str,
     // where the program has a `.*?` in front, for an unanchored DFA
-    loop_pc: int,
+    priv loop_pc: int,
     // the program of the reversed pattern, without groups
-    rop: [int],
-    rarg: [int],
-    rarg2: [int],
-    rsets: [bool],
+    priv rop: [int],
+    priv rarg: [int],
+    priv rarg2: [int],
+    priv rsets: [bool],
 }
 
 // One match: its byte offsets in the text and its text.
@@ -1075,10 +1075,10 @@ pub struct Match {
 
 // The groups of one match: `get(0)` is the whole match.
 pub struct Captures {
-    haystack: str,
+    priv haystack: str,
     // a start and an end per group, -1 for a group that didn't take part
-    slots: [int],
-    names: [str],
+    priv slots: [int],
+    priv names: [str],
 }
 
 // `pattern` compiled, or why it doesn't compile.
@@ -1179,7 +1179,7 @@ impl Regex {
     // A search of `s` that wants `nslots` slots: the DFAs for a text of
     // `DFA_MIN_TEXT` bytes or more (`engine` 0), or always (1), or never
     // (-1: the Pike VM alone).
-    fun searcher(self, s: str, nslots: int, engine: int) -> Searcher {
+    priv fun searcher(self, s: str, nslots: int, engine: int) -> Searcher {
         let use_dfa = engine > 0 || (engine == 0 && s.len() >= DFA_MIN_TEXT)
         let start = if self.anchored { 0 } else { self.loop_pc }
         return Searcher {
@@ -1224,7 +1224,7 @@ impl Regex {
     // The slots of the successive matches (at most `limit` of them, all for
     // -1) that don't overlap the one before, as Go finds them: an empty
     // match right after a match doesn't count.
-    fun all_slots(self, s: str, nslots: int, limit: int, engine: int) -> [[int]] {
+    priv fun all_slots(self, s: str, nslots: int, limit: int, engine: int) -> [[int]] {
         var found: [[int]] = []
         var sr = self.searcher(s, nslots, engine)
         var pos = 0

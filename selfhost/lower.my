@@ -82,8 +82,10 @@ struct LoopTarget { cont: int32, brk: int32, owners: int32, temps: int32 }
 // `scope_ids`: the open scopes' indices in `f.scope_parent` (MYLA-183).
 // `checked`: integer overflow traps here (D175's checked build, but not in
 // the runtime, `checked_code`). `caller`: a `#track_caller` function's slot
-// of its caller's position (MYLA-435), or -1.
-struct Lower { f: IrFunc, cur: int32, scopes: [[Local]], scope_ids: [int32], owners: [[int32]], temps: [[int32]], loops: [LoopTarget], sret: int32, arm_binds: [Local], err: str, lams: [LamJob], partials: [PartialJob], fnvals: [str], holder: [int32], into: int32, placed: [bool], tail: bool, tailed: bool, frame_fn: bool, result: int32, tasks: [TaskSlot], actor_self: int32, actor_off: int32, deep_res: bool, narrow: [int32: int32], wants: [Want], defers: [LDefer], received: int32, refused: [CheckErr], fn_name: str, by_addr: int32, by_addr_t: Type, resized: [str], scanned: bool, below: [LenFact], len_lets: [LenFact], nonneg: [int32], checked: bool, fused: int32, fused_val: int32, caller: int32 }
+// of its caller's position (MYLA-435), or -1. `cut`: the statement lowered
+// last was an `if` decided here whose taken side left the block, so nothing
+// after it runs (`if_stmt`, MYLA-1731).
+struct Lower { f: IrFunc, cur: int32, scopes: [[Local]], scope_ids: [int32], owners: [[int32]], temps: [[int32]], loops: [LoopTarget], sret: int32, arm_binds: [Local], err: str, lams: [LamJob], partials: [PartialJob], fnvals: [str], holder: [int32], into: int32, placed: [bool], tail: bool, tailed: bool, frame_fn: bool, result: int32, tasks: [TaskSlot], actor_self: int32, actor_off: int32, deep_res: bool, narrow: [int32: int32], wants: [Want], defers: [LDefer], received: int32, refused: [CheckErr], fn_name: str, by_addr: int32, by_addr_t: Type, resized: [str], scanned: bool, below: [LenFact], len_lets: [LenFact], nonneg: [int32], checked: bool, fused: int32, fused_val: int32, caller: int32, cut: bool }
 
 // A per-type routine a routine built as IR calls, for the code generator to
 // emit (MYLA-162): `kind` 0 a cell's deep copy, 1 an inline value's deep
@@ -200,7 +202,7 @@ struct LDefer { depth: int32, nscopes: int32, nnames: int32, body: Block, cg: Co
 // entry block, the receiver of `#test` cases of the lowering's methods
 // (MYLA-184), with a code generator from `codegen_on` as their `cg`.
 pub fun lower_on() -> Lower {
-    var lw = Lower { f: IrFunc { name: "test", ret: None, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1 }
+    var lw = Lower { f: IrFunc { name: "test", ret: None, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false }
     lw.start(lw.new_block())
     return lw
 }
@@ -224,7 +226,7 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     match fd.body { Some(b) => { if is_unread_body(b) { return Err("its body was never read") } }, None => {} }
     let sig = cg.sig_of(fd.name)
     let ret = opt_subst_type(sig.ret, cg.subst)
-    var lw = Lower { f: IrFunc { name: mangled, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1 }
+    var lw = Lower { f: IrFunc { name: mangled, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false }
     lw.fn_name = fd.name
     lw.checked = cg.checked && checked_code(mangled)
     var first_word = 0
@@ -344,7 +346,7 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
 // own at entry, borrowed as a parameter is (captures are immutable, D48).
 pub fun lower_lambda(cg: CodeGen, job: LamJob) -> Result<Lowered, str> {
     let ret = opt_subst_type(tfunc_ret(job.ftype), cg.subst)
-    var lw = Lower { f: IrFunc { name: job.lifted, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1 }
+    var lw = Lower { f: IrFunc { name: job.lifted, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false }
     lw.checked = cg.checked && checked_code(job.lifted)
     // an async lambda, when tasks take turns: a frame function, as an async
     // function's (D90); its frame holds the environment and the arguments
@@ -1462,6 +1464,13 @@ impl Lower {
         match e.kind {
             ExprKind.Binary(op, l, r) => {
                 if op == "&&" || op == "||" {
+                    // decided by its left side: the right one alone, or
+                    // nothing (`known`)
+                    let k = self.known(cg, l)
+                    if k >= 0 {
+                        if (k == 1) == (op == "&&") { self.branch(cg, r, yes, no) } else { self.finish(Term.Jmp(if k == 1 { yes } else { no })) }
+                        return
+                    }
                     let mid = self.new_block()
                     if op == "&&" { self.branch(cg, l, mid, no) } else { self.branch(cg, l, yes, mid) }
                     self.start(mid)
@@ -1486,20 +1495,102 @@ impl Lower {
         self.finish(Term.Br(v, yes, no))
     }
 
+    // What a condition is known to be before the program runs (MYLA-1731): 1
+    // true, 0 false, -1 not known. Known are the literals, the `bool`
+    // constants, `==` and `!=` between string constants, and what `!`, `&&`
+    // and `||` make of those, so `TARGET == "x86_64-windows"` is, and with it
+    // a program holds only its own target's side of an `if`. The left side of
+    // `&&` and `||` decides alone or not at all: the right one's effects are
+    // the program's.
+    #test(lower_on(), codegen_on("const ON: bool = 1 == 1\nconst S: str = \"a\""), expr_of("!ON || S != \"a\""))[0]
+    #test(lower_on(), codegen_on("const ON: bool = 1 == 1\nconst S: str = \"a\""), expr_of("S == \"a\" && ON"))[1]
+    #test(lower_on(), codegen_on("const ON: bool = 1 == 1\nconst S: str = \"a\""), expr_of("f() && !ON"))[-1]
+    #test(lower_on(), codegen_on("const ON: bool = 1 == 1\nconst S: str = \"a\""), expr_of("1 == 1"))[-1] // numbers: not looked at
+    fun known(self, cg: CodeGen, e: Expr) -> int32 {
+        match e.kind {
+            ExprKind.BoolLit(b) => { return truth(b) },
+            ExprKind.Name(n) => {
+                match cg.const_bools.get(n) {
+                    Some(b) => { if self.lookup(n) < 0 { return truth(b) } },
+                    None => {},
+                }
+            },
+            ExprKind.Unary(op, x) => {
+                if op == "!" {
+                    let k = self.known(cg, x)
+                    if k >= 0 { return 1 - k }
+                }
+            },
+            ExprKind.Binary(op, l, r) => {
+                if op == "&&" || op == "||" {
+                    let k = self.known(cg, l)
+                    if k < 0 || (k == 0) == (op == "&&") { return k }
+                    return self.known(cg, r)
+                }
+                if op == "==" || op == "!=" {
+                    match self.known_text(cg, l) {
+                        Some(a) => {
+                            match self.known_text(cg, r) {
+                                Some(b) => { return truth((a == b) == (op == "==")) },
+                                None => {},
+                            }
+                        },
+                        None => {},
+                    }
+                }
+            },
+            _ => {},
+        }
+        return -1
+    }
+
+    // The text of a string literal or a `str` constant (`known`).
+    #test(lower_on(), codegen_on("const S: str = \"a\""), expr_of("S"))[Some("a")]
+    #test(lower_on(), codegen_on("const S: str = \"a\""), expr_of("t"))[None]
+    fun known_text(self, cg: CodeGen, e: Expr) -> Option<str> {
+        match e.kind {
+            ExprKind.StrLit(s) => { return Some(s) },
+            ExprKind.Name(n) => { if cg.const_strs.contains(n) && self.lookup(n) < 0 { return cg.const_strs.get(n) } },
+            _ => {},
+        }
+        return None
+    }
+
     // --- statements -------------------------------------------------------------
 
-    fun block(var self, cg: CodeGen, b: Block) {
+    fun block(var self, cg: CodeGen, b: Block) { let _ = self.block_leaves(cg, b) }
+
+    // `block`, and whether its last statement leaves it, so that nothing
+    // after the block runs either (`cut`); false where that isn't plain.
+    fun block_leaves(var self, cg: CodeGen, b: Block) -> bool {
         self.open_scope()
-        for s in b.stmts { self.stmt(cg, s) }
+        let leaves = self.stmts_leave(cg, b.stmts)
         self.close_scope()
+        return leaves
+    }
+
+    // A block's statements, in the scope that is open, up to one that is
+    // known to leave it (`cut`); whether the last one does.
+    fun stmts_leave(var self, cg: CodeGen, stmts: [Stmt]) -> bool {
+        for s in stmts {
+            self.stmt(cg, s)
+            if self.cut { return true }
+        }
+        return stmts.len() > 0 && leaves_block(stmts[stmts.len() - 1])
     }
 
     fun stmt(var self, cg: CodeGen, s: Stmt) {
         if self.err != "" { return }
         self.add(Inst.Loc(Pos { line: s.line, col: s.col }))
         self.begin_temps()
-        self.stmt_body(cg, s)
+        self.cut = false
+        var cut = false
+        match s.kind {
+            StmtKind.IfS(c, then, otherwise) => { cut = self.if_stmt(cg, c, then, otherwise) },
+            _ => { self.stmt_body(cg, s) },
+        }
         self.end_temps()
+        self.cut = cut
     }
 
     fun stmt_body(var self, cg: CodeGen, s: Stmt) {
@@ -1585,7 +1676,7 @@ impl Lower {
                     },
                 }
             },
-            StmtKind.IfS(c, then, otherwise) => { self.if_stmt(cg, c, then, otherwise) },
+            StmtKind.IfS(c, then, otherwise) => { let _ = self.if_stmt(cg, c, then, otherwise) },
             StmtKind.WhileS(c, body) => {
                 let forever = match c.kind { ExprKind.BoolLit(b) => b, _ => false }
                 if forever {
@@ -2783,7 +2874,22 @@ impl Lower {
         return self.unsupported("an assignment to that place")
     }
 
-    fun if_stmt(var self, cg: CodeGen, c: Expr, then: Block, otherwise: Option<ElseTail>) {
+    // An `if` whose condition is `known` is the side it takes alone: the
+    // other one's calls keep no function in the program (MYLA-1731). True
+    // when that side leaves the block the `if` is in (`cut`).
+    fun if_stmt(var self, cg: CodeGen, c: Expr, then: Block, otherwise: Option<ElseTail>) -> bool {
+        let k = self.known(cg, c)
+        if k == 1 { return self.block_leaves(cg, then) }
+        if k == 0 {
+            match otherwise {
+                Some(ElseTail.ElseBlock(b)) => { return self.block_leaves(cg, b) },
+                Some(ElseTail.ElseIf(s2)) => {
+                    self.stmt(cg, s2)
+                    return self.cut
+                },
+                None => { return false },
+            }
+        }
         let then_b = self.new_block()
         let end = self.new_block()
         match otherwise {
@@ -2808,6 +2914,7 @@ impl Lower {
             },
         }
         self.start(end)
+        return false
     }
 
     // `for v in start..end { body }`: the variable and the end in slots, the
@@ -2863,7 +2970,7 @@ impl Lower {
             if below != "" { self.below.push(LenFact { slot: lv, key: below }) }
         }
         self.loops.push(LoopTarget { cont: cont, brk: done, owners: depth, temps: self.temps.len() })
-        for st in body.stmts { self.stmt(cg, st) }
+        let _ = self.stmts_leave(cg, body.stmts)
         self.loops.pop()
         if from_zero {
             self.nonneg.pop()
@@ -3066,7 +3173,7 @@ impl Lower {
         self.declare_as(vn, elem, true)
         self.add(Inst.Bind(vn, elem))
         self.loops.push(LoopTarget { cont: cont, brk: done, owners: depth, temps: self.temps.len() })
-        for st in body.stmts { self.stmt(cg, st) }
+        let _ = self.stmts_leave(cg, body.stmts)
         self.loops.pop()
         self.close_scope()
         self.finish(Term.Jmp(cont))
@@ -3128,7 +3235,7 @@ impl Lower {
         self.declare_as(vn, elem, true)
         self.add(Inst.Bind(vn, elem))
         self.loops.push(LoopTarget { cont: cont, brk: done, owners: depth, temps: self.temps.len() })
-        for st in body.stmts { self.stmt(cg, st) }
+        let _ = self.stmts_leave(cg, body.stmts)
         self.loops.pop()
         self.close_scope()
         self.finish(Term.Jmp(cont))
@@ -3235,7 +3342,7 @@ impl Lower {
         self.declare_as(vn, elem, true)
         self.add(Inst.Bind(vn, elem))
         self.loops.push(LoopTarget { cont: cont, brk: done, owners: depth, temps: self.temps.len() })
-        for s in body.stmts { self.stmt(cg, s) }
+        let _ = self.stmts_leave(cg, body.stmts)
         self.loops.pop()
         self.close_scope()
         self.finish(Term.Jmp(cont))
@@ -3717,6 +3824,11 @@ impl Lower {
     // operand drops its own temporaries, since the right one may not run.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), "&&", expr_of("(a, 'c')"), expr_of("(a, 'c')"))[0]
     fun logical(var self, cg: CodeGen, op: str, l: Expr, r: Expr) -> int32 {
+        let k = self.known(cg, l)
+        if k >= 0 {
+            if (k == 1) == (op == "&&") { return self.cond(cg, r) }
+            return self.konst(Type.TBool, k as int64)
+        }
         let d = self.temp(Type.TBool)
         let a = self.cond(cg, l)
         let rhs = self.new_block()
@@ -5926,6 +6038,14 @@ impl Lower {
             if !lowerable(cg, rt) { return self.unsupported("a match whose value has that type") }
             result = self.value_slot(cg, "__match", rt, true)
         }
+        // an `if` used as a value whose condition is `known`: its side alone
+        if arms.len() == 2 && is_else_arm(arms[1]) {
+            let k = self.known(cg, scrut)
+            if k >= 0 {
+                self.arm_body(cg, arms[1 - k].body, result, rt)
+                return self.match_value(result, rt)
+            }
+        }
         let root_var = place_root(scrut)
         // the copy owns references of its own when an arm may write the
         // variable, or when other calls of the actor may (MYLA-168's t13)
@@ -5982,8 +6102,13 @@ impl Lower {
         self.start(end)
         self.drop_owners(self.owners.len() - 1)
         self.owners.pop()
+        return self.match_value(result, rt)
+    }
+
+    // The value of a match in its slot `result` (-1: none wanted), which
+    // every arm that reaches here stored.
+    fun match_value(var self, result: int32, rt: Type) -> int32 {
         if result < 0 { return -1 }
-        // every arm that reaches here stored the value
         self.own_temp(result)
         if is_aggregate(rt) { return self.slot_addr(result) }
         let d = self.temp(rt)
@@ -6028,7 +6153,10 @@ impl Lower {
                             _ => {},
                         }
                     }
-                    if !last_value { self.stmt(cg, s) }
+                    if !last_value {
+                        self.stmt(cg, s)
+                        if self.cut { break }
+                    }
                     if i == n - 1 && result >= 0 {
                         match s.kind {
                             StmtKind.ExprStmt(ex) => { self.end_diverged(ex) },
@@ -6201,6 +6329,33 @@ impl Lower {
     }
 }
 
+// What `Lower.known` says of a condition that is `b`.
+fun truth(b: bool) -> int32 { return if b { 1 } else { 0 } }
+
+// Whether `s` leaves its block wherever it is run: a `return`, a `break`, a
+// `continue`, a call that never returns (`Lower.block_leaves`).
+#test(stmt_of("return 1"))[true]
+#test(stmt_of("panic(\"x\")"))[true]
+#test(stmt_of("if a { return 1 }"))[false]
+fun leaves_block(s: Stmt) -> bool {
+    return match s.kind {
+        StmtKind.ReturnS(_, _) => true
+        StmtKind.BreakS => true
+        StmtKind.ContinueS => true
+        StmtKind.ExprStmt(e) => diverges(e)
+        _ => false
+    }
+}
+
+// Whether `a` is the `else` of an `if` used as a value (the parser's
+// `if_match`).
+fun is_else_arm(a: MatchArm) -> bool {
+    return match a.pattern.kind {
+        PatternKind.PBind(n) => n == "%else"
+        _ => false
+    }
+}
+
 // Whether `e` is a call that never returns (`panic`, `unreachable`,
 // `std.process.exit`, as the checker counts them): an arm ending in one has
 // no value to store (MYLA-948).
@@ -6339,7 +6494,7 @@ fun calls_nothing(e: Expr) -> bool {
 // An empty lowering of the routine `name` with result type `ret`, its entry
 // block started.
 fun routine(name: str, ret: Option<Type>) -> Lower {
-    var lw = Lower { f: IrFunc { name: name, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1 }
+    var lw = Lower { f: IrFunc { name: name, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false }
     let entry = lw.new_block()
     lw.start(entry)
     return lw

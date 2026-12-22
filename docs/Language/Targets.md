@@ -62,7 +62,32 @@ fun main() {
 // true
 ```
 
-`TARGET` is the name from the first table. For paths, use [[Language/Standard-library/Path]], which follows each system's rules.
+`TARGET` is the name from the first table.
+
+### Code for one target
+
+An `if` on `TARGET`, on `SOCKETS` (whether the target has a network), or on a `const` made from them is decided when the program is built. The side that doesn't apply isn't put into the program:
+
+```myla
+from std.platform import TARGET
+
+const ON_WINDOWS: bool = TARGET == "x86_64-windows"
+
+fun line_end() -> str {
+    if ON_WINDOWS { return "\r\n" }
+    return "\n"
+}
+
+fun main() {
+    print(line_end().len() > 0)
+}
+// output:
+// true
+```
+
+Both sides must be correct on every target; the checker looks at both. A `let` with the same comparison is an ordinary test while the program runs.
+
+For paths, use [[Language/Standard-library/Path]], which follows each system's rules.
 
 ## Pitfalls
 

@@ -1,0 +1,27 @@
+//~ type error: type 'bool' does not satisfy the bound 'S: Source<T>' required by 'first': 'Source' is implemented for 'Numbers' and 'Words'
+//~ span: true
+// The same of a generic trait's bound, reported at the argument (MYLA-1700).
+struct Numbers { n: int }
+
+struct Words { w: str }
+
+trait Source<T> {
+    fun next(self) -> T
+}
+
+impl Source<int> for Numbers {
+    fun next(self) -> int { return self.n }
+}
+
+impl Source<str> for Words {
+    fun next(self) -> str { return self.w }
+}
+
+fun first<S: Source<T>, T>(s: S) -> T {
+    return s.next()
+}
+
+fun main() {
+    print(first(Numbers { n: 1 }))
+    print(first(true))
+}

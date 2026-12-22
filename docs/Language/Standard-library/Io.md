@@ -90,7 +90,7 @@ fun main() {
 | `copy(r, w) -> Result<W, IoError>` | everything from one stream to another, in pieces; gives the writer back |
 | `short_reads(r, most) -> ShortReads<R>` | for tests: gives at most `most` bytes at a time |
 
-A stream is a value: `buffered(f)` takes it over. (`read_end`, `fill_gap`, `pull`, `pull_bytes`, `newline_from`, `take_line`, `push_out`, `drain` and `make_room` are the streams' own steps.)
+A stream is a value: `buffered(f)` takes it over.
 
 ### Writing your own
 

@@ -46,11 +46,11 @@ pub enum Seg {
 pub struct Path {
     segs: [Seg],
     // the current subpath's first point, and the current point
-    start: Vec2,
-    current: Vec2,
+    priv start: Vec2,
+    priv current: Vec2,
     // whether there is a current point: after a move, and after a close
     // (at the subpath's first point, where the next line starts)
-    open: bool,
+    priv open: bool,
 }
 
 // An empty path.
@@ -263,7 +263,7 @@ impl Path {
     // The subpaths flattened: curves cut into lines of equal parameter
     // steps, as many as keep the chord within `tolerance` of the curve (the
     // second derivative bounds the error: |B''| h² / 8).
-    fun polys(self, tolerance: float32) -> [Poly] {
+    priv fun polys(self, tolerance: float32) -> [Poly] {
         var tol = tolerance
         if !(tol > 0.001f32) {
             tol = 0.001f32
@@ -1176,15 +1176,15 @@ pub struct Canvas {
     image: Image8,
     transform: Mat3,
     clip: Rect,
-    stack: [CanvasState],
-    scratch: [float64],
-    clip_mask: Mask,
+    priv stack: [CanvasState],
+    priv scratch: [float64],
+    priv clip_mask: Mask,
     masked: bool,
-    ox: int,
-    oy: int,
-    layers: [Layer],
-    cleared: [uint8],
-    cleared_color: Color,
+    priv ox: int,
+    priv oy: int,
+    priv layers: [Layer],
+    priv cleared: [uint8],
+    priv cleared_color: Color,
 }
 
 // A mask of no pixels, at the origin.
@@ -1241,7 +1241,7 @@ impl Canvas {
     }
 
     // The index in `image.data` of the canvas pixel `(x, y)`.
-    fun index(self, x: int, y: int) -> int {
+    priv fun index(self, x: int, y: int) -> int {
         return ((y - self.oy) * self.image.width + x - self.ox) * 4
     }
 
@@ -1331,7 +1331,7 @@ impl Canvas {
 
     // The clip path's coverage of the pixel `(x, y)` of the clip: 255
     // without one.
-    fun clip_at(self, x: int, y: int) -> int {
+    priv fun clip_at(self, x: int, y: int) -> int {
         if !self.masked {
             return 255
         }
@@ -1434,7 +1434,7 @@ impl Canvas {
     }
 
     // The pixel at `i` set to `color`, alpha included.
-    fun set_at(var self, i: int, color: Color) {
+    priv fun set_at(var self, i: int, color: Color) {
         self.image.data[i] = color.r
         self.image.data[i + 1] = color.g
         self.image.data[i + 2] = color.b
@@ -1443,7 +1443,7 @@ impl Canvas {
 
     // `color` replacing the pixel at `i` by the share `k` (1 to 254 of
     // 255): the premultiplied mix, alpha included, each value rounded once.
-    fun copy_blend(var self, i: int, color: Color, k: int) {
+    priv fun copy_blend(var self, i: int, color: Color, k: int) {
         let ca = (color.a as int) * k
         let da = (self.image.data[i + 3] as int) * (255 - k)
         let oa = ca + da
@@ -1550,7 +1550,7 @@ impl Canvas {
     // row above's (as they were) is that row's result; a run of one coverage
     // over pixels all alike is its first pixel's. Shadows and large shapes
     // are mostly such rows and runs.
-    fun mask_solid(var self, m: Mask, r: Rect, c: Color) {
+    priv fun mask_solid(var self, m: Mask, r: Rect, c: Color) {
         let ca = c.a as int
         if ca == 0 || r.w <= 0 {
             return
@@ -2757,7 +2757,7 @@ impl Canvas {
     }
 
     // Blends `color` onto the pixels of `r` that are in the clip.
-    fun blend_block(var self, r: Rect, color: Color) {
+    priv fun blend_block(var self, r: Rect, color: Color) {
         let b = intersect(self.clip_bounds(), r)
         for y in b.y..b.y + b.h {
             for x in b.x..b.x + b.w {

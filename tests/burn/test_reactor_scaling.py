@@ -50,7 +50,7 @@ import sys
 import tempfile
 import unittest
 
-from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, linux_only, native_build, run_argv, selfhost_run,
+from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, forging_std, linux_only, native_build, run_argv, selfhost_run,
                       write_program)
 
 # A lot's primitives (MYLA-468, std.http's parked connections) on both
@@ -58,6 +58,7 @@ from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, linux_
 # turn, then those whose deadline passed taken by the earliest, the rest,
 # the lot closed.
 LOTS = r"""import std.net as net
+import std.forge as forge
 import std.task as task
 from std.net import TcpListener, TcpStream
 
@@ -73,13 +74,13 @@ async fun main() {
     let l = match net.listen(net.addr(net.loopback(), 0)) { Ok(l) => l, Err(e) => { panic("listen") } }
     let port = match l.local_addr() { Ok(a) => a.port, Err(e) => 0 }
     let n = task.notifier()
-    let lot = __sock_lot(n.id)
+    let lot = __sock_lot(forge.notifier_id(n))
     var cs: [(TcpStream, TcpStream)] = []
     for i in 0..4 { cs.push(conn(l, port)) }
     // parked with deadlines 300, 100, -1, 200 and tags 10..13
     let ds = [300i64, 100i64, -1i64, 200i64]
     for i in 0..4 {
-        print(__sock_park(lot, cs[i].1.handle, ds[i], 10i64 + i as int64, 1))
+        print(__sock_park(lot, forge.handle_of(cs[i].1), ds[i], 10i64 + i as int64, 1))
     }
     print(__sock_ready(lot))
     // the third and the first get bytes
@@ -89,16 +90,16 @@ async fun main() {
         let woke = await n.wait()
         let h = __sock_ready(lot)
         var which = -1
-        for i in 0..4 { if cs[i].1.handle == h { which = i } }
+        for i in 0..4 { if forge.handle_of(cs[i].1) == h { which = i } }
         print(f"ready {which} tag {__sock_tag(h)}")
     }
     print(__sock_ready(lot))
     // by deadline: 1 (100) then 3 (200); none at 150 after the first
     print(__sock_expired(lot, 50) == 0)
-    print(__sock_expired(lot, 150) == cs[1].1.handle)
+    print(__sock_expired(lot, 150) == forge.handle_of(cs[1].1))
     print(__sock_expired(lot, 150))
     // the rest
-    print(__sock_expired(lot, -1) == cs[3].1.handle)
+    print(__sock_expired(lot, -1) == forge.handle_of(cs[3].1))
     print(__sock_expired(lot, -1))
     print(__sock_lot_close(lot))
     print(__sock_ready(lot))
@@ -610,7 +611,7 @@ class BusyWorkers(_Built):
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class Lots(unittest.TestCase):
     def test_parked_sockets_on_both_runners(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with forging_std(), tempfile.TemporaryDirectory() as tmp:
             path = write_program(tmp, LOTS, "lots.my")
             binary = os.path.join(tmp, "lots")
             native_build(Program(path), binary)

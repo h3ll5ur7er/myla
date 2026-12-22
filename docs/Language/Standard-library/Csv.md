@@ -83,8 +83,6 @@ fun main() {
 | `io_error(self) -> Option<IoError>` | Why the stream failed, after an `Io` error |
 | `next(var self) -> Option<Result<[str], CsvError>>` | The `Iterator`'s: `Some(Ok(record))` for each, `Some(Err(e))` once if the text is broken or the stream fails, then `None` |
 
-(`fill` and `take_more` are the reader's own steps.)
-
 It gives the same records and errors as `parse_with`. After an error it gives nothing more.
 
 A record is given once its line end is in, without another read first: a stream of lines that come one at a time (a socket, a terminal) gets each record when its line comes. A record that reaches the end of the bytes read so far waits: the reads after it are scanned, each byte once, for the end of the record (a line end outside quotes, or a byte that is an error) and kept aside, and then the record is read again, once. A line number past 2,147,483,647 stays there. A header row is the first record; map the rest by it as `parse_records` does, if you want maps.

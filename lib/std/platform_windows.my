@@ -6329,6 +6329,25 @@ pub fun window_dpi(w: int64) -> int64 {
     return dpi
 }
 
+// The client area's top-left corner of the window `w` on the screen, in
+// pixels (MYLA-1615): ClientToScreen of the client area's (0, 0), which
+// asks the system, not the window's thread. 0, x and y, or minus the cause,
+// 0 and 0. (Not one packed number: a corner left of or above the first
+// screen is negative.)
+pub fun window_origin(w: int64) -> (int64, int64, int64) {
+    let pt = __alloc(8)
+    __store64(pt, 0)
+    let r = __syscall(__rt_get("__imp_ClientToScreen"), __load64(w + WB_HWND), pt, 0)
+    let x = int32_at(pt)
+    let y = int32_at(pt + 4)
+    __free(pt)
+    if !ok(r) {
+        let f = failed()
+        return (if f < 0 { f } else { -OTHER }, 0, 0)
+    }
+    return (0, x, y)
+}
+
 // The window `w`'s HWND.
 pub fun window_handle(w: int64) -> int64 {
     return __load64(w + WB_HWND)

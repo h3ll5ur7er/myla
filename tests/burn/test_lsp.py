@@ -373,6 +373,17 @@ class TestMylaLspLimits(LspRequestHelpers, unittest.TestCase):
         self.timed("textDocument/completion", uri, 2, 4, 5.0)
         self.assertEqual(self.request("textDocument/documentSymbol", uri), [])   # it never parsed
 
+    def test_a_bounds_error_says_what_would_satisfy_it(self):
+        # MYLA-1700: the types that implement the trait, and the help line
+        self.open("trait Labelled {\n    fun label(self) -> str\n}\n\nimpl Labelled for str {\n"
+                  "    fun label(self) -> str { return self }\n}\n\n"
+                  "fun text<L: Labelled>(label: L) -> str {\n    return label.label()\n}\n\n"
+                  "fun main() {\n    let n = 5\n    print(text(n))\n}\n")
+        got = list(self.client.diagnostics(1).values())[0]
+        self.assertEqual(got, ["type 'int32' does not satisfy the bound 'L: Labelled' required by 'text': "
+                               "'Labelled' is implemented for 'str'\n"
+                               "help: write it as text, in an f-string: f\"{n}\""])
+
     def test_a_big_document(self):
         # 66,000 lines (1.1 MB): checked, and every request answered, in
         # bounded time

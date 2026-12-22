@@ -140,8 +140,6 @@ fun main() {
 
 The streams are those of [[Language/Standard-library/Io#streams]]: `write`, `flush`, `write_async` and `close` on the input, `read` and `close` on the others.
 
-(`spawn_opts`, `opts_with`, `stdio_letters`, `spawn_for_output`, `close_input`, `drain`, `drain_async`, `reap_async` and `forget_exited` are the module's own steps.)
-
 ## On Windows
 
 - A program is found with the extensions `.exe`, `.bat`, `.cmd` and those in `PATHEXT`.

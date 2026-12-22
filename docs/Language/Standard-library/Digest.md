@@ -43,8 +43,6 @@ Each digest is a type, started by a function (Myla has no static methods): `new_
 
 The trait `Digest` has `update`, `finish` and `block_size`, and all four types implement it: a generic function over digests takes a `D: Digest`.
 
-(`compress` and `close` are the hashers' own steps.)
-
 ## One-shot functions
 
 | Function | Result |

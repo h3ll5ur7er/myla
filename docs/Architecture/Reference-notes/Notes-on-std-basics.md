@@ -328,3 +328,15 @@ Natively, on a 10 MB text of 330,235 lines such as `p=<-3123,45> v=<7,-891002>` 
 | Python 3.13, `int` of each `re.findall` match | 505 ms | 20 MB/s |
 
 A number of up to 9 digits (18 for `long` and `longs`) always fits, so these are added up in place. A longer one is handed to `std.num`, which knows the range exactly. Handing every number to `std.num` took `ints` 138 ms, as each needed a slice and a `Result`.
+
+## What std keeps private
+
+The standard library is a package of its own ([[Language/Modules#private-fields-and-methods]], D395): what its types keep for themselves is `priv` ([[MYLA-1484]]), so a program can't read or write it, call it, nor build such a type by a struct literal; it takes one from the module's functions (`cache.new(4)`, `net.connect(…)`). Private are
+
+- handles and what goes with them: `task.Notifier`, `Listener`, `Channel` and `Group`, `net`'s sockets and listeners, `signal.Signals`, `window.Window` and its backends, `dbus.Bus` and `Subscription`, `process.Command` and `Child`;
+- a collection's storage: `Deque`, `Heap`, `KeyedHeap`, `Set`, `SortedMap`, `SortedSet`, `BitSet`, `Lru`, `Memo`, `UnionFind`, `BigInt`, and every iterator's state;
+- the state of readers, writers and hashers: `io.Buffered`, `BufferedWriter`, `MemoryStream`, the streams of `std.compress`, `std.csv`, `std.archive` and `std.xml`, `net.LineReader`, `std.digest`'s hashers;
+- what a program compiles or builds step by step: `regex.Regex`, `glob.Pattern`, `args.Spec`, `http.Router`, `font.Font`'s table offsets, `i18n.Catalog`, `draw.Canvas`'s scratch and layers;
+- the steps of a public method (`Heap.sift_down`, `Lru.unlink`, `Buffered.take_line`).
+
+These stay public although a program seldom needs them: the bit and byte readers' and writers' `data`, `pos`, `next`, `acc`, `n` and `out` (a hot loop's, [[Language/Standard-library/Bytes#in-a-hot-loop]]), `http.Headers.items`, `net.Resolver`'s settings, `text.Scanner`'s `text` and `pos`, the descriptors `fs.File.fd` and `io.FdStream.fd`, `draw.Path.segs`, `draw.Canvas`'s `image`, `transform`, `clip` and `masked`, `font.Font.data` and `lookups`, `i18n.Locale.data`, `imgproc.Integral.sums`, `process.Command.argv`, `task.TaskId.n`, `window.Waker.n`. Types that are plain data (`http.Request`, `time.DateTime`, `image.Image`, an error's position) have no private field.

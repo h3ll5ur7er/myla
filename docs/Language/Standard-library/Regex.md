@@ -67,8 +67,6 @@ The methods of `Regex`:
 | `group_count() -> int` | The number of groups, the whole match not counted |
 | `as_str() -> str` | The pattern |
 
-`searcher` and `all_slots` are the matcher's own steps
-
 The methods of `Captures`:
 
 | Method | Result |

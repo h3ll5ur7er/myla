@@ -147,7 +147,7 @@ pub fun char_text(cp: int) -> Option<str> {
 // screen reader did to them, as text, for the program to take. Its
 // descriptor is ready, for the poller, while actions wait.
 pub struct Mirror {
-    fd: int64,
+    priv fd: int64,
 }
 
 // The mirror of the page's window, once it is open: the cause where the
@@ -183,7 +183,7 @@ impl Mirror {
 // A window in a page: its descriptor (0 once closed), which is also its
 // record in std.platform.
 pub struct Page {
-    fd: int64,
+    priv fd: int64,
 }
 
 // A canvas of `width` by `height` CSS pixels on the page, titled `title`:

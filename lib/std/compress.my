@@ -1208,8 +1208,8 @@ const OUT_CHUNK: int32 = 65536
 // the compressed data. A corrupt stream is `IoError.InvalidInput`, and
 // `error()` says why; a failure of the inner stream is its own `IoError`.
 pub struct Decoder<R> {
-    src: [R],           // the inner stream, as `Buffered` keeps it
-    core: Inflate,
+    priv src: [R],           // the inner stream, as `Buffered` keeps it
+    priv core: Inflate,
 }
 
 // A stream of what the raw DEFLATE stream `r` gives decompressed; it ends
@@ -1255,7 +1255,7 @@ impl<R: Read> Decoder<R> {
     }
 
     // Whether output is waiting, decoded for it if need be; false at the end.
-    fun ready(var self) -> Result<bool, CompressError> {
+    priv fun ready(var self) -> Result<bool, CompressError> {
         match self.core.err {
             Some(e) => { return Err(e) }
             None => {}
@@ -1280,7 +1280,7 @@ impl<R: Read> Decoder<R> {
     }
 
     // `ready` with the error as an `IoError`.
-    fun fill(var self) -> Result<bool, IoError> {
+    priv fun fill(var self) -> Result<bool, IoError> {
         return match self.ready() {
             Ok(more) => Ok(more)
             Err(CompressError.Io(e)) => Err(e)
@@ -2343,8 +2343,8 @@ pub fun zlib_compress(b: [uint8], level: int = 6) -> [uint8] {
 // byte, as zlib's sync flush does; `finish` ends the stream and gives the
 // inner stream back. Nothing finishes it when the program ends: finish it.
 pub struct Encoder<W> {
-    sink: [W],          // the inner stream, as `BufferedWriter` keeps it
-    core: Deflate,
+    priv sink: [W],          // the inner stream, as `BufferedWriter` keeps it
+    priv core: Deflate,
 }
 
 // A stream that writes the raw DEFLATE stream of what is written to it, to
@@ -2365,7 +2365,7 @@ pub fun zlib_writer<W: Write>(w: W, level: int = 6) -> Encoder<W> {
 
 impl<W: Write> Encoder<W> {
     // The compressed bytes made so far written to the inner stream.
-    fun push_out(var self) -> Result<(), IoError> {
+    priv fun push_out(var self) -> Result<(), IoError> {
         if self.core.out.len() == 0 { return Ok(()) }
         let b = self.core.take_out()
         var w = self.sink.pop()

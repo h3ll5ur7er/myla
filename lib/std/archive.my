@@ -445,7 +445,7 @@ fun entry_blocks(e: Entry) -> Result<[uint8], ArchiveError> {
 // A stream that writes a tar archive to the stream it owns, entry after
 // entry; `finish` ends it.
 pub struct TarWriter<W> {
-    sink: [W],
+    priv sink: [W],
 }
 
 // A tar writer to `w`.
@@ -679,12 +679,12 @@ fun header_number(h: [uint8], at: int, width: int) -> Result<int64, ArchiveError
 // `Iterator`: `Some(Ok(entry))` for each, `Some(Err(e))` once if the
 // archive is broken, then None.
 pub struct TarReader<R> {
-    src: [R],
-    buf: [uint8],       // read and not yet used: buf[pos:]
-    pos: int,
-    eof: bool,          // the inner stream has ended
-    done: bool,         // the end of the archive, or an error, given
-    global: [str: str], // the global pax records so far
+    priv src: [R],
+    priv buf: [uint8],       // read and not yet used: buf[pos:]
+    priv pos: int,
+    priv eof: bool,          // the inner stream has ended
+    priv done: bool,         // the end of the archive, or an error, given
+    priv global: [str: str], // the global pax records so far
 }
 
 // A reader of the tar archive `r`.
@@ -694,7 +694,7 @@ pub fun tar_reader<R: Read>(r: R) -> TarReader<R> {
 
 impl<R: Read> TarReader<R> {
     // The next `n` bytes, fewer only at the end of the inner stream.
-    fun take(var self, n: int) -> Result<[uint8], ArchiveError> {
+    priv fun take(var self, n: int) -> Result<[uint8], ArchiveError> {
         if self.buf.len() - self.pos < n && !self.eof {
             var buf = self.buf[self.pos:]
             self.buf = []
@@ -738,7 +738,7 @@ impl<R: Read> TarReader<R> {
     }
 
     // The next entry, None at the end of the archive.
-    fun next_entry(var self) -> Result<Option<Entry>, ArchiveError> {
+    priv fun next_entry(var self) -> Result<Option<Entry>, ArchiveError> {
         var pax: [str: str] = [:]
         for k in self.global.keys() { pax[k] = self.global[k] }
         var long_name = ""

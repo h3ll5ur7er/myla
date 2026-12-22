@@ -207,6 +207,23 @@ REFUSED = {
                               "field 'item' of 'derived.Boxed' is private to package 'shapes'"),
 }
 
+# The standard library's own internals (MYLA-1484): a cache's lists, a
+# handle built by hand, a stream's descriptor, a window's backend, a helper.
+STD_REFUSED = {
+    "cache": ("import std.cache as cache\nfun main() {\n    var c: cache.Lru<str, int> = cache.new(4)\n    c.slot_keys = []\n}\n",
+              "field 'slot_keys' of 'cache.Lru' is private to the standard library"),
+    "notifier": ("from std.task import Notifier\nfun main() {\n    let n = Notifier { id: 7i64 }\n}\n",
+                 "cannot build 'task.Notifier' with a struct literal here: its field 'id' is private to the standard library"),
+    "socket": ("from std.net import TcpStream\nfun raw(s: TcpStream) -> int {\n    return s.handle\n}\nfun main() { }\n",
+               "field 'handle' of 'net.TcpStream' is private to the standard library"),
+    "window": ("import std.window as window\nfun main() {\n    let w = window.headless(4, 4, 1.0)\n    let b = w.backend\n}\n",
+               "field 'backend' of 'window.Window' is private to the standard library"),
+    "bus": ("from std.dbus import Bus\nfun raw(b: Bus) {\n    let c = b.core\n}\nfun main() { }\n",
+            "field 'core' of 'dbus.Bus' is private to the standard library"),
+    "helper": ("import std.heap as heap\nfun main() {\n    var h = heap.of([3, 1, 2])\n    h.sift_down(0)\n}\n",
+               "method 'sift_down' of 'heap.Heap' is private to the standard library"),
+}
+
 # Inside a program, `priv` protects nothing: its modules are one package.
 OWN_MAIN = """\
 from .counter import Counter, counter
@@ -315,7 +332,7 @@ class PrivMembers(unittest.TestCase):
         self.assertEqual(self.run_both(path), (ALLOWED_OUT, "", 0))
 
     def test_a_program_can_t_reach_a_priv_member(self):
-        for name, (source, message) in REFUSED.items():
+        for name, (source, message) in {**REFUSED, **STD_REFUSED}.items():
             with self.subTest(program=name):
                 proc = self.myla_cmd("check", self.program(name + ".my", source))
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)

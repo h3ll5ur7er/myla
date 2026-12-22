@@ -24,6 +24,7 @@ from .events import Interaction, interaction, semantics_of
 from .binding import Binding
 from .local import merged
 from std.json import Json
+from std.platform import SOCKETS
 from .scroll import Blit, scroll_damage, scroll_world
 import .automation as automation
 import .record as record
@@ -943,13 +944,9 @@ pub fun frame_colors_of(t: Theme) -> FrameColors {
     return FrameColors { dark: lum(bg) < lum(fg), caption: Some(t.color(Color.Surface)), text: Some(fg), border: Some(t.color(Color.Border)) }
 }
 
-// The task of the bridge `f` with its port. (Its body is a block: an
-// expression-bodied `async () => await f(port)` with a struct argument
-// isn't lowered natively, MYLA-1600.)
+// The task of the bridge `f` with its port.
 fun bridge_task(f: async (AccessPort) -> (), port: AccessPort) -> async () -> () {
-    return async () => {
-        await f(port)
-    }
+    return async () => await f(port)
 }
 
 // The UI task's loop in the group `g`.
@@ -973,7 +970,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             }
             let started = await g.spawn(bridge_task(b.0, port))
         }
-        if atspi.atspi_wanted(w.is_headless()) {
+        if atspi.ON_LINUX && atspi.atspi_wanted(w.is_headless()) {
             // Linux's accessibility bridge, AT-SPI2 (MYLA-1585, D453)
             let port = rt.bridge(Some(w.waker()))
             let started = await g.spawn(bridge_task(atspi.atspi_bridge, port))
@@ -1075,7 +1072,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                 await rt.publish(w.title(), w.origin(), active)
             }
         }
-        if auto.serving() {
+        if SOCKETS && auto.serving() {
             // the client's requests, after the inbox: each answered once the
             // frame that followed it is painted
             let st = await automation.serve<S, M, D>(auto, rt, w, g)

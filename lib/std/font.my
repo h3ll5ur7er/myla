@@ -101,28 +101,28 @@ pub struct Font {
     weight: int,
     italic: bool,
     data: [uint8],
-    loca: int,
-    long_loca: bool,
-    glyf: int,
-    glyf_end: int,
-    hmtx: int,
-    hmtx_end: int,
-    hmetrics: int,
+    priv loca: int,
+    priv long_loca: bool,
+    priv glyf: int,
+    priv glyf_end: int,
+    priv hmtx: int,
+    priv hmtx_end: int,
+    priv hmetrics: int,
     // the cmap subtable used (format 4 or 12), and the cmap table's end
-    cmap: int,
-    cmap_end: int,
-    cmap_format: int,
+    priv cmap: int,
+    priv cmap_end: int,
+    priv cmap_format: int,
     // the first pair of the kern table's format 0 subtable, and their number
-    kern: int,
-    kern_pairs: int,
+    priv kern: int,
+    priv kern_pairs: int,
     // the GSUB table (0 for none) and its end; the lookups of the features
     // `with_features` chose (the offsets of their tables, in the lookup
     // list's order; none by default), and for each a set of the glyphs it
     // may start at (`glyph_count` bits a lookup)
-    gsub: int,
-    gsub_end: int,
+    priv gsub: int,
+    priv gsub_end: int,
     lookups: [int],
-    starts: [uint32],
+    priv starts: [uint32],
 }
 
 // --- reading big-endian numbers ------------------------------------------------
@@ -671,7 +671,7 @@ impl Font {
 
     // The bytes of glyph `g` in `glyf`, as `(start, end)`: `(0, 0)` for an
     // empty glyph, None for one past the glyphs or out of the table.
-    fun glyph_range(self, g: int) -> Option<(int, int)> {
+    priv fun glyph_range(self, g: int) -> Option<(int, int)> {
         if g < 0 || g >= self.glyph_count {
             return None
         }
@@ -2121,7 +2121,7 @@ impl TextLayout {
 
     // The caret's x on line `k` at byte `offset` within it, its end
     // included.
-    fun x_on(self, k: int, offset: int) -> float32 {
+    priv fun x_on(self, k: int, offset: int) -> float32 {
         let ln = self.text_lines[k]
         if offset >= ln.end {
             return ln.x + ln.advance
@@ -3278,13 +3278,13 @@ pub fun find(family: str, weight: int, italic: bool) -> Option<FaceInfo> {
 // masks go when the masks pass it; `size` is their bytes, `used` when each
 // was last asked for (counted by `tick`, kept only with a limit).
 pub struct GlyphCache {
-    font: Font,
-    fonts: [Font],
-    cache: [(int, int, uint32, int): Mask],
-    limit: int,
-    size: int,
-    tick: int64,
-    used: [(int, int, uint32, int): int64],
+    priv font: Font,
+    priv fonts: [Font],
+    priv cache: [(int, int, uint32, int): Mask],
+    priv limit: int,
+    priv size: int,
+    priv tick: int64,
+    priv used: [(int, int, uint32, int): int64],
 }
 
 // An empty cache for `f`, unbounded.
@@ -3332,7 +3332,7 @@ impl GlyphCache {
 
     // Drops the least recently used masks but `keep` until the masks are
     // within three quarters of the limit.
-    fun evict(var self, keep: (int, int, uint32, int)) {
+    priv fun evict(var self, keep: (int, int, uint32, int)) {
         let used = self.used
         var keys = used.keys()
         keys.sort_by((a, b) => used[a] < used[b])
@@ -3357,7 +3357,7 @@ impl GlyphCache {
     }
 
     // `mask` for glyph `g` of face `face` (an index of `fonts`).
-    fun face_mask(var self, face: int, g: int, px: float32, x: float32, y: float32) -> Mask {
+    priv fun face_mask(var self, face: int, g: int, px: float32, x: float32, y: float32) -> Mask {
         let fx = (x as float64).floor()
         var ix = fx as int
         var q = (((x as float64) - fx) * 4.0 + 0.5).floor() as int

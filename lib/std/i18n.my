@@ -162,8 +162,8 @@ struct Relation {
 // The first category whose condition holds is the number's; else `other`.
 #derive(Eq)
 pub struct Rules {
-    text: str,
-    rules: [(Plural, [[Relation]])],
+    priv text: str,
+    priv rules: [(Plural, [[Relation]])],
 }
 
 // The rules of CLDR's syntax, `one: i = 1 and v = 0; few: …`: categories
@@ -300,7 +300,7 @@ fun digits_value(s: str) -> Option<int64> {
 
 impl Rules {
     // The category of the number with the operands `o`.
-    fun select(self, o: Operands) -> Plural {
+    priv fun select(self, o: Operands) -> Plural {
         for (cat, ors) in self.rules {
             for ands in ors {
                 var all = true
@@ -603,8 +603,8 @@ pub struct LocaleData {
 #derive(Eq)
 pub struct Locale {
     data: LocaleData,
-    cardinal: Rules,
-    ordinal: Rules,
+    priv cardinal: Rules,
+    priv ordinal: Rules,
 }
 
 // The locale of `d`; rules that don't parse are a failure, as only
@@ -802,13 +802,13 @@ fun clamp_digits(k: int) -> int {
 // times 100), and a currency's code (`""` for none).
 #derive(Eq, Hash)
 pub struct NumberOptions {
-    min_int: int,
-    min_frac: int,
-    max_frac: int,
-    grouping: bool,
-    percent: bool,
-    currency: str,
-    ordinal: bool,
+    priv min_int: int,
+    priv min_frac: int,
+    priv max_frac: int,
+    priv grouping: bool,
+    priv percent: bool,
+    priv currency: str,
+    priv ordinal: bool,
 }
 
 // The default: as `number(x, loc)` writes it, up to 3 fraction digits.
@@ -1339,7 +1339,7 @@ impl Message {
     }
 
     // The argument `name`, if the message has it.
-    fun arg(self, name: str) -> Option<Arg> {
+    priv fun arg(self, name: str) -> Option<Arg> {
         for (k, v) in self.args {
             if k == name {
                 return Some(v)
@@ -2266,10 +2266,10 @@ fun entry(start: Parser, comment: [str]) -> Result<(Entry, Parser), Fail> {
 // A locale's catalog in a domain: its messages and terms by id, and its
 // locale's data.
 pub struct Layer {
-    tag: str,
-    locale: Locale,
-    messages: [str: Entry],
-    terms: [str: Entry],
+    priv tag: str,
+    priv locale: Locale,
+    priv messages: [str: Entry],
+    priv terms: [str: Entry],
 }
 
 // The layer of the catalog file `source` for `loc`, with the entries that
@@ -2291,10 +2291,10 @@ pub fun layer(tag: str, source: str, loc: Locale) -> Layer {
 // What resolves messages of one domain: the layers from the locale's to the
 // reference's; `pseudo` brackets every message (`qps`).
 pub struct Catalog {
-    domain: str,
+    priv domain: str,
     tag: str,
-    layers: [Layer],
-    pseudo: bool,
+    priv layers: [Layer],
+    priv pseudo: bool,
 }
 
 // A shipped locale's catalog: its tag, its file's text and its data.

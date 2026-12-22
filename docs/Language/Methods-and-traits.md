@@ -398,6 +398,7 @@ fun main() {
 - **Changing a field in a method with plain `self`**: `cannot assign to an immutable binding`. Write `var self`.
 - **A body in a trait**: `expected a method signature ('fun ...') in trait body, found '{'`. There are no default methods; write a function with a bound.
 - **`Self` in an `impl`**: `'Self' is only valid inside a trait declaration`. Write the type's name.
+- **A value without the trait a function asks for**: `type 'int32' does not satisfy the bound 'L: Labelled' required by 'text'`. When only a few types have the trait, the message lists them; where one of them is `str`, it suggests an f-string: `f"{clicks}"`.
 - **`v * 2` with `Mul<float>`**: `operator '*' is not defined for 'Vec2' and 'int32'`. Write `2.0`.
 - **`a > b` on a `T`**: `operator '>' on a value of type parameter 'T' requires the bound 'T: Ord'`.
 - **`for` over a type with a `next` method only**: it needs `impl Iterator<T> for …`.

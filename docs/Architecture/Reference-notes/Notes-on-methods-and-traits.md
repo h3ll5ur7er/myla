@@ -69,3 +69,7 @@ From [[Language/Methods-and-traits]].
 - An iterator is a value with a `next`: it implements the prelude's `trait Iterator<T> { fun next(var self) -> Option<T> }` (D171). The adapters and consumers over one, chained with `|>`, are [[Language/Standard-library/Iter]]'s. `for x in e` over a type that implements `Iterator<T>` is
 - The checker checks the loop as the `while` above, with a hidden variable no program can name, and gives the interpreters and the code generator that loop in place of the `for` (`check_for_iterator`, `fill_in` in [[selfhost/checker.my]]): both run it as they run one written so, natively each `next` the concrete type's ([[Architecture/Monomorphization]]).
 - Interpreted, each `next` is a method call with its `var self` copied back, nested once per adapter: a lazy `Range → Map → Filter` sum ran some 19 times slower than a hand-written loop and 4 times slower than `xs.map(…).filter(…)`, where natively it ran 2.2 times slower than the loop, 4.3 times faster than the eager methods, in constant memory ([[MYLA-380]]).
+
+**Bounds, the message**
+
+- An argument that doesn't meet a bound is told what would: where at most four types implement the trait (the prelude's traits aside), the error names them, `type 'int32' does not satisfy the bound 'L: Labelled' required by 'text': 'Labelled' is implemented for 'str', 'i18n.Message' and 'lang.Label'`, and where one of them is `str` and an f-string can write the value, a help line says so: `write it as text, in an f-string: f"{clicks}"` ([[MYLA-1700]]).

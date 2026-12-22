@@ -82,8 +82,6 @@ async fun main() {
 | `Client`: `send(r)`, `get(url)`, `post(url, body)`, and `send_async`, `get_async`, `post_async` (async) | A request over the connection kept from the last one, when it goes to the same host and port and the server allowed it, else over a new one |
 | `Client`: `close()` | The kept connection closed |
 
-(`exchange_async`, `follow_async`, `exchange`, `reusable`, `kept` and `finish` are the client's own steps.)
-
 `request(method: str, url: str) -> Request` makes a request, which these methods change, each giving a new one:
 
 | Method | The request with |

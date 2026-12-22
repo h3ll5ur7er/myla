@@ -276,8 +276,8 @@ pub fun rgba_of_bgrx(data: [uint8]) -> [uint8] {
 // A window of Windows' own: its record in std.platform (0 once closed) and
 // what its task waits for.
 pub struct Win {
-    rec: int64,
-    fd: int64,
+    priv rec: int64,
+    priv fd: int64,
 }
 
 // Why std.platform's window failed, as a cause: std.window turns it into a
@@ -372,6 +372,16 @@ impl Win {
         }
         let dpi = os.window_dpi(self.rec)
         return if dpi > 0 { (dpi as float) / 96.0 } else { 1.0 }
+    }
+
+    // The client area's top-left corner on the screen, in pixels; None
+    // when the system can't say (the window is gone).
+    fun origin(self) -> Option<(int, int)> {
+        if self.rec == 0 {
+            return None
+        }
+        let (r, x, y) = os.window_origin(self.rec)
+        return if r == 0 { Some((x as int, y as int)) } else { None }
     }
 
     // The window destroyed, its thread ended and its record freed; the

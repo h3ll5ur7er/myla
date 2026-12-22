@@ -162,7 +162,7 @@ pub struct TomlDoc {
     root: Toml,
     text: str,
     // byte offsets of the key and of the value, by `path_key`
-    spans: [str: (int32, int32, int32, int32)],
+    priv spans: [str: (int32, int32, int32, int32)],
 }
 
 // The value of `key` in the table `t`; None if `t` isn't a table or has no

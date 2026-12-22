@@ -84,24 +84,24 @@ struct CmdSpec {
 pub struct Spec {
     name: str,
     about: str,
-    opts: [OptSpec],
-    pos: [PosSpec],
-    rest: [PosSpec],
-    commands: [CmdSpec],
+    priv opts: [OptSpec],
+    priv pos: [PosSpec],
+    priv rest: [PosSpec],
+    priv commands: [CmdSpec],
 }
 
 // The arguments as `parse` read them, asked by the names of the spec.
 pub struct Args {
     // the flags given, a name for each time
-    flags: [str],
+    priv flags: [str],
     // the values given, in order, with their names
-    values: [(str, str)],
-    defaults: [str: str],
+    priv values: [(str, str)],
+    priv defaults: [str: str],
     // every name the spec declares: true for a flag
-    names: [str: bool],
+    priv names: [str: bool],
     // the command and its arguments, if one was given (a list, as a struct
     // can't hold itself)
-    sub: [(str, Args)],
+    priv sub: [(str, Args)],
 }
 
 // A spec without arguments: `name` is the program's name in the help and
@@ -197,7 +197,7 @@ impl Spec {
     // option's spelling, not declared yet (options, positionals and `many`
     // share the names `Args` is asked by).
     #track_caller
-    fun check_name(self, name: str) {
+    priv fun check_name(self, name: str) {
         if name == "" {
             panic("args: an argument's name must not be empty")
         }
@@ -220,7 +220,7 @@ impl Spec {
     // '\0' or a short name no other option has: one ASCII character that is
     // printed, but not '-' or '=' (as a long name holds no '=').
     #track_caller
-    fun check_option(self, name: str, short: char) {
+    priv fun check_option(self, name: str, short: char) {
         self.check_name(name)
         // typed as one argument (a positional's name is only shown)
         if !printed(name) {

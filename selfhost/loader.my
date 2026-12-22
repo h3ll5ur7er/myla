@@ -3085,8 +3085,7 @@ fun module_env(bindings: [str: Binding]) -> [str: str] {
 // would take the access; qualified as the module's would be were it not
 // the entry, the member is out of every local's way, and its other uses,
 // the entry's own included, follow its binding. A program whose entry no
-// module imports pays one look at the imports; the entry point keeps its
-// name (`main`).
+// module imports pays one look at the imports.
 fun entry_renames(ld: Loader, exports: [str: [str: Binding]], kinds: [str: str], order: [int32]) -> [str: str] {
     var out: [str: str] = [:]
     // the entry is imported back where an import leads to it (a re-export
@@ -3107,7 +3106,7 @@ fun entry_renames(ld: Loader, exports: [str: [str: Binding]], kinds: [str: str],
         let m = ld.modules[k]
         var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, missed: ("", ""), kinds: kinds, hidden: [:] }
         for d in m.decls { let d2 = r.decl(d, m.id) }
-        for n in r.hidden.keys() { if n != "main" { out[n] = qualify(entry, n) } }
+        for n in r.hidden.keys() { out[n] = qualify(entry, n) }
     }
     return out
 }
@@ -3123,8 +3122,16 @@ fun requalified(bindings: [str: Binding], old: str, to: str) -> [str: Binding] {
     return out
 }
 
+#test([])[false]
+#test([Attribute { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 6 }, name: "main", args: [], outputs: None, label: "" }])[true]
+fun marked_main(attrs: [Attribute]) -> bool {
+    for a in attrs { if a.name == "main" { return true } }
+    return false
+}
+
 // The entry's declaration `d` under its qualified name where `names` has
-// one for it (`entry_renames`).
+// one for it (`entry_renames`). The entry point's name is what makes it
+// one, so a `main` renamed is marked `#main`.
 #test(decl_of("fun start() -> int { return 1 }"), ["start": "begin"])[decl_of("fun begin() -> int { return 1 }")]
 #test(decl_of("const N: int = 1"), ["start": "a$start"])[decl_of("const N: int = 1")]
 fun with_entry_name(d: Decl, names: [str: str]) -> Decl {
@@ -3134,6 +3141,9 @@ fun with_entry_name(d: Decl, names: [str: str]) -> Decl {
         DeclKind.FunDecl(fd) => {
             var f = fd
             f.name = names.get_or(fd.name, fd.name)
+            if fd.name == "main" && f.name != fd.name && !marked_main(fd.attributes) {
+                f.attributes.push(Attribute { line: d.line, col: d.col, sp: d.sp, name: "main", args: [], outputs: None, label: "" })
+            }
             DeclKind.FunDecl(f)
         },
         DeclKind.EnumDecl(n, v, a, t, p) => DeclKind.EnumDecl(names.get_or(n, n), v, a, t, p),

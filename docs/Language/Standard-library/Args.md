@@ -126,8 +126,6 @@ fun main() {
 - **Asking for a name you didn't describe** stops the program too: `args: 'nme' is not an argument of the spec`.
 - **`-h`** is the help unless you use the letter yourself.
 
-(`check_name` and `check_option` are the module's own checks.)
-
 ## See also
 
 [[Language/Standard-library/Process]], [[Language/Standard-library/Num]], the lesson [[Tutorial/Files-and-the-command-line]].

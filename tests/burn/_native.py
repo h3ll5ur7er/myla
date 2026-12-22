@@ -11,6 +11,7 @@ The interpreter's answers are the retired Python interpreter's, recorded
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import platform
@@ -18,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 from tests.burn._golden import golden
 from tests.burn._tools import EXE, STDLIB_ROOT, link_windows, selfhost_tool, windows_imports  # noqa: F401
@@ -149,6 +151,9 @@ def wine_env(persist: str = "60") -> None:
         os.environ["LC_ALL"] = "C.UTF-8"
     if not wine():
         return
+    # Wine 9 aborts at its start ("free(): invalid pointer") where TMPDIR is
+    # set, which it reads for the place of its own files
+    os.environ.pop("TMPDIR", None)
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     server = wine_server()
     prefix = os.environ["WINEPREFIX"]
@@ -202,7 +207,7 @@ def assemble(asm_path: str, out: str) -> None:
     elif TEST_TARGET == "wasm32-wasi":
         subprocess.run(["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint",
                         "-msign-ext", "-c", "-o", obj, asm_path], check=True, capture_output=True, text=True)
-        subprocess.run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "-o", out, obj], check=True,
+        subprocess.run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", out, obj], check=True,
                        capture_output=True, text=True)
     elif BUILD_TARGET == "x86_64-windows":
         # as `myla build` does (D211): an import library of each DLL the
@@ -274,6 +279,65 @@ def selfhost_run(path: str, args=None, cwd: str | None = None) -> tuple[str, str
     proc = subprocess.run([selfhost_tool("main"), "interp", path, *(args or []), "--stdlib", STDLIB_ROOT],
                           capture_output=True, text=True, cwd=cwd)
     return proc.stdout, proc.stderr, proc.returncode
+
+
+# std's handles are private to the standard library (`priv`, MYLA-1484), so no
+# program can build one by hand or read its number; what the runtime does with
+# one that names nothing, or another's descriptor, is still held to what it
+# was, through a module of std's own.
+FORGE = """from std.http import Client
+from std.net import TcpListener, TcpStream
+from std.signal import Signals
+from std.task import Notifier
+
+pub fun signals(handle: int) -> Signals {
+    return Signals { handle: handle }
+}
+
+pub fun stream(handle: int) -> TcpStream {
+    return TcpStream { handle: handle, read_ms: -1, write_ms: -1 }
+}
+
+pub fun listener(handle: int) -> TcpListener {
+    return TcpListener { handle: handle, timeout_ms: 10 }
+}
+
+pub fun handle_of(s: TcpStream) -> int {
+    return s.handle
+}
+
+pub fun notifier_id(n: Notifier) -> int64 {
+    return n.id
+}
+
+// The handle of the connection `c` keeps for its next request, -1 for none.
+pub fun kept_handle(c: Client) -> int {
+    return match c.conn {
+        Some(w) => w.stream.handle
+        None => -1
+    }
+}
+"""
+
+
+@contextlib.contextmanager
+def forging_std(*modules: str):
+    """Runs within use a copy of the standard library with `std.forge`, which
+    builds handles by hand and reads them (FORGE); `modules`: the test modules whose own
+    STDLIB_ROOT is that copy's meanwhile."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = os.path.join(tmp, "lib")
+        shutil.copytree(STDLIB_ROOT, root)
+        with open(os.path.join(root, "std", "forge.my"), "w", encoding="utf-8") as fh:
+            fh.write(FORGE)
+        patches = [mock.patch.object(sys.modules[m], "STDLIB_ROOT", root) for m in (__name__, *modules)]
+        for p in patches:
+            p.start()
+        try:
+            yield
+        finally:
+            for p in patches:
+                p.stop()
 
 
 # -- native builds -------------------------------------------------------------

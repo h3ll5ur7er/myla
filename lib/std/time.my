@@ -101,7 +101,7 @@ const NS_PER_H: int64 = 3600000000000
 // 292 years either way is a runtime error, in every build.
 #derive(Eq)
 pub struct Duration {
-    ns: int64,
+    priv ns: int64,
 }
 
 // `n` nanoseconds.
@@ -403,7 +403,7 @@ fun cmp64(a: int64, b: int64) -> int {
 // two moments, not for telling the date.
 #derive(Eq)
 pub struct Instant {
-    ns: int64,
+    priv ns: int64,
 }
 
 // The clock now.

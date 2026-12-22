@@ -13,13 +13,13 @@
 
 pub struct UnionFind {
     // The parent of each element; a root is its own parent
-    parent: [int],
+    priv parent: [int],
     // An upper bound of the height of each root's tree
-    rank: [uint8],
+    priv rank: [uint8],
     // The number of elements of each root's set
-    size: [int],
+    priv size: [int],
     // The number of sets
-    nsets: int,
+    priv nsets: int,
 }
 
 // `n` elements, each in a set of its own.
