@@ -37,16 +37,45 @@ From [[Language/Standard-library/Io]].
 - `buffered(r: R) -> Buffered<R>`: A buffer in front of `r`: `read_line`, `read_exact`, `read_to_end` and `fill` as `Reader` has them (`Reader` is `Buffered<FdStream>`), `into_inner()` (the stream, without the bytes still buffered). `Read`; `Seek` if `r` can (the buffer dropped; `Current` counts from the next byte a read gives, and an offset back past int64's smallest is `InvalidInput`, as `MemoryStream` gives, D184); `Pollable`, `ready` and the async reads if `r` is `Pollable`
 - `MemoryStream`'s `read_end` and `fill_gap`, `Buffered`'s `pull`, `pull_bytes`, `newline_from` and `take_line`, and `BufferedWriter`'s `push_out`, `drain` and `make_room` are the streams' own steps, public only because a method can't be private yet ([[MYLA-433]]); a program has no need of them.
 
-**How it works**
+### How it works
 
-- A line or a count longer than what is buffered is gathered in a builder, read by read, so each byte is copied once: `read_line` and `read_exact` take time linear in the length, however few bytes a read gives ([[MYLA-420]], the review's M17 and S5). Before, each read copied the bytes gathered so far again: natively an 8 MiB line took 1,291 ms, a 16 MiB line from a pipe 21,346 ms and `read_exact(16 MiB)` from a pipe 1,489 ms; interpreted, that `read_exact` took 34,179 ms and an 8 MiB line didn't end in 100 s (2026-11-10). Today's times are under [[#speed]].
-- A read that gives fewer bytes than it asks for gives a list, or a string, of their size: `__read_bytes`, `__read` and `__sock_recv` keep the cell they allocated for the request only when they filled at least half of it, else they copy what they got into a cell of its size ([[MYLA-420]], the 2026-11-10 review's S1). Before, 33 MB read from a pipe 64 KiB at a time with reads of 16 MiB kept 504 cells of 16 MiB and ran out of memory on wasm32; now it reads them in 105 MB there. And none of them takes room for more than 4 MiB (`READ_ROOM`, [[MYLA-572]]): a larger count reads at most that much, so `read(n)` of a short input costs a few MiB whatever `n` is, and a long one takes a read per 4 MiB. Before, `fd_stream(0).read(2000000000)` of `abc` asked for 2 GB of room first and was `out of memory` under a 400 MB limit, natively and interpreted, and on wasm32 it grew the linear memory to 2 GB.
-- The streams of a descriptor read into a `[uint8]` and write from one themselves, through `__read_bytes` and `__write_bytes` (D177, [[MYLA-399]]). A step between, which converted the descriptor's `str` from and to a `[uint8]`, made the 4 GiB copy of the table below take 481 ms, four times the 111 ms of these primitives and the 109 ms of the old `read_str` and `write_str`, and cost nothing measurable for lines (2026-11-09).
-- `copy` reads 64 KiB at a time ([[MYLA-379]]; it was 4 KiB). The 256 MiB file of the table, copied with other sizes (a copy of the library with `COPY_CHUNK` changed, the same runs):
+A line or a count longer than what is buffered is gathered in a builder, read by read, so each byte is copied once: `read_line` and `read_exact` take time linear in the length, however few bytes a read gives ([[MYLA-420]], the review's M17 and S5). Before, each read copied the bytes gathered so far again: natively an 8 MiB line took 1,291 ms, a 16 MiB line from a pipe 21,346 ms and `read_exact(16 MiB)` from a pipe 1,489 ms; interpreted, that `read_exact` took 34,179 ms and an 8 MiB line didn't end in 100 s (2026-11-10). Today's times are under [[#speed]].
 
-**Speed**
+A read that gives fewer bytes than it asks for gives a list, or a string, of their size: `__read_bytes`, `__read` and `__sock_recv` keep the cell they allocated for the request only when they filled at least half of it, else they copy what they got into a cell of its size ([[MYLA-420]], the 2026-11-10 review's S1). Before, 33 MB read from a pipe 64 KiB at a time with reads of 16 MiB kept 504 cells of 16 MiB and ran out of memory on wasm32; now it reads them in 105 MB there. And none of them takes room for more than 4 MiB (`READ_ROOM`, [[MYLA-572]]): a larger count reads at most that much, so `read(n)` of a short input costs a few MiB whatever `n` is, and a long one takes a read per 4 MiB. Before, `fd_stream(0).read(2000000000)` of `abc` asked for 2 GB of room first and was `out of memory` under a 400 MB limit, natively and interpreted, and on wasm32 it grew the linear memory to 2 GB.
 
-- Natively on x86-64, measured on the development container (4 cores of a Xeon at 2.1 GHz, shared with other work: a load of 3.5 to 5 while measuring), 2026-11-11 at `bccc624`, the best of 16 runs in two sets, by a program outside the suite. The medians were up to 30 % above the best, those of the pipes and of the files written up to 45 %. The lines are 50 MB of lines of up to 120 bytes (819,831 of them).
+The streams of a descriptor read into a `[uint8]` and write from one themselves, through `__read_bytes` and `__write_bytes` (D177, [[MYLA-399]]). A step between, which converted the descriptor's `str` from and to a `[uint8]`, made the 4 GiB copy of the table below take 481 ms, four times the 111 ms of these primitives and the 109 ms of the old `read_str` and `write_str`, and cost nothing measurable for lines (2026-11-09).
+
+`copy` reads 64 KiB at a time ([[MYLA-379]]; it was 4 KiB). The 256 MiB file of the table, copied with other sizes (a copy of the library with `COPY_CHUNK` changed, the same runs):
+
+| Piece | To a new file | To `/dev/null` |
+| --- | ---: | ---: |
+| 4 KiB | 380 ms | 51 ms |
+| 16 KiB | 239 ms | 38 ms |
+| 64 KiB | 159 ms | 34 ms |
+| 128 KiB | 197 ms | 35 ms |
+
+The medians put 64 and 128 KiB together (215 to 231 ms and 213 to 224 ms to a new file, in the two sets), and 4 KiB at twice their time.
+
+### Speed
+
+Natively on x86-64, measured on the development container (4 cores of a Xeon at 2.1 GHz, shared with other work: a load of 3.5 to 5 while measuring), 2026-11-11 at `bccc624`, the best of 16 runs in two sets, by a program outside the suite. The medians were up to 30 % above the best, those of the pipes and of the files written up to 45 %. The lines are 50 MB of lines of up to 120 bytes (819,831 of them).
+
+| What | Time |
+| --- | ---: |
+| `stdin().read_line()` over the 50 MB, from a file | 78 ms |
+| `read_line` through a `Buffered<MemoryStream>` over the 50 MB, `fs.read_bytes` of the file included | 177 ms |
+| 1,000,000 `write_str` of 48 bytes into a `BufferedWriter<MemoryStream>`, then `into_inner` | 178 ms |
+| 1,000,000 `write_str` of 48 bytes into a `BufferedWriter` over `fd_stream(1)`, to `/dev/null` | 16 ms |
+| 1,000,000 `write` of a 48-byte `[uint8]` into the same | 29 ms |
+| `copy(fd_stream(0), fd_stream(1))` of the 50 MB, to `/dev/null` | 9 ms |
+| `copy` of the 50 MB from one memory stream to another, the file read included | 233 ms |
+| 4 GiB from `/dev/zero` to `/dev/null` through two `File`s, reads of 1 MiB ([[Language/Standard-library/Fs#measurements]]) | 82 ms |
+| `copy(fs.open(a)?, fs.create(b)?)` of a 256 MiB file to a new file (in the page cache); to `/dev/null` | 159 ms; 34 ms |
+| An 8 MiB line, `read_line`, from a file | 25 ms |
+| A 16 MiB line, `read_line`, from a pipe | 46 ms |
+| `read_exact(16 MiB)` from a pipe; from a file | 41 ms; 38 ms |
+
+Interpreted (`myla run` then, `myla interp` now; best of three; the interpreter starts in 21 ms): `stdin().read_line()` over 2 MB of such lines takes 4.4 s, `read_exact(16 MiB)` from a pipe 0.25 s, and an 8 MiB line 16.0 s, the interpreter's time to look at each byte for the `"\n"`.
 
 ## Ioerror
 
@@ -106,21 +135,48 @@ From [[Language/Standard-library/Fs]].
 - The temporary files and directories go under `%TMPDIR%`, `%TEMP%` or `%TMP%`, else the working directory (D227), their names joined with `\` and made of random bytes from `BCryptGenRandom` ([[MYLA-722]]).
 - A symbolic link is a reparse point (a symbolic link's or a junction's tag) and `Symlink` as on Linux; Wine shows a Unix link as what it names, so the suites check links on Windows itself ([[MYLA-708]]). `read_link` reads the reparse point's data (`FSCTL_GET_REPARSE_POINT`): a symbolic link's or a junction's print name (`C:\www\app.css`, `..\app.css`), else its substitute name without `\??\`. `canonical` gives Windows' own path, as `current_dir` does (`C:\www\app.css`, `\\server\share\x`; `\x` is on the working directory's drive), each name spelled as written: it follows links itself, so a link that names a directory in another case leads to another spelling of the same directory.
 
-**Measurements**
+### Measurements
 
-- Natively on x86-64, measured on the development container (4 cores of a Xeon at 2.1 GHz, shared with other work: a load of 3.5 to 5), 2026-11-11 at `bccc624`, the best of 16 runs in two sets (of 14 for the 1 MiB, of 5 for the 1 GiB), with a loop of `read(1 << 20)` and `write` through two `File`s:
-- The memory doesn't grow with the size. A `File` reads into a `[uint8]` and writes from one itself (`__read_bytes`, `__write_bytes`, D177): converting the bytes from and to a `str` instead made the 4 GiB take 467 to 510 ms ([[MYLA-399]], 2026-11-09). `std.io`'s `copy` and the size of its pieces are measured on its page ([[Language/Standard-library/Io#speed]]).
+Natively on x86-64, measured on the development container (4 cores of a Xeon at 2.1 GHz, shared with other work: a load of 3.5 to 5), 2026-11-11 at `bccc624`, the best of 16 runs in two sets (of 14 for the 1 MiB, of 5 for the 1 GiB), with a loop of `read(1 << 20)` and `write` through two `File`s:
 
-**Directory primitives**
+| What | Time | Largest resident set |
+| --- | ---: | ---: |
+| 4 GiB (4,096 reads of 1 MiB) from `/dev/zero` to `/dev/null` | 82 ms | 11.4 MB |
+| 1 GiB from a pipe to `/dev/null` | 29 ms | 11.4 MB |
+| 1 MiB from a file to `/dev/null` | 2.4 ms | 11.4 MB |
+| A 256 MiB file of random bytes to a new file (in the page cache) | 191 ms, 1.4 GB/s | 11.4 MB |
 
-- The directory functions rest on seven primitives (D64's pattern: a small system call per implementation, the rest shared Myla code; [[MYLA-88]], [[MYLA-98]], [[MYLA-96]]):
-- The system calls named are x86-64 Linux's; aarch64 uses the generic `*at` forms (`openat`, `mkdirat`, `unlinkat`, `renameat2`), wasm32 WASI's (`path_open`, `fd_readdir`, …), translated into the same results. Each sets the cause code that `__io_errno()` reads (0 on success; std.ioerror's, D209), which `from_cause` reads: the platform module maps its system's codes onto them, and one with no cause is `Other` of the system's own code. wasm32 gives an `Other` the number Linux has for it (all 76 errnos of WASI preview 1: an ELOOP is `Other(40)` and an ENAMETOOLONG `Other(36)` there as here; one WASI doesn't define is 4096 plus its number, so it stays apart; until [[MYLA-426]] every one the table didn't know was EIO). The directory's entries come from the platform as names and kinds (`dir_entry_name`, `dir_entry_name_len`, `dir_entry_kind` over records of its own: getdents64's on Linux, WASI's own on wasm32), not as records std.rt parses. A name can't hold a NUL byte, so NUL separates them. `list_dir` drops `.` and `..` and sorts the names by their bytes, so every file system gives the same list (and the Python interpreter, with `os.listdir`, gave it too).
+The memory doesn't grow with the size. A `File` reads into a `[uint8]` and writes from one itself (`__read_bytes`, `__write_bytes`, D177): converting the bytes from and to a `str` instead made the 4 GiB take 467 to 510 ms ([[MYLA-399]], 2026-11-09). `std.io`'s `copy` and the size of its pieces are measured on its page ([[Language/Standard-library/Io#speed]]).
 
-**Descriptor and entropy primitives**
+### Directory primitives
 
-- Files opened and read or written a piece at a time, at a cursor, and the system's entropy rest on these ([[MYLA-336]], D64's pattern again; the API over them is [[MYLA-339]]'s `File` and [[MYLA-337]]'s `std.random`). A descriptor is an `int`: a descriptor's own number below 2^23 (the standard streams', `io.fd_stream`'s), or a handle that holds one (D181: what `__open` and `__spawn_piped` give, a table index with a generation, which fails with `Other(9)` (BAD_HANDLE) once closed, through every copy); `__read(fd, n)` (one read of up to `n` bytes at the cursor, `""` at the end), `__write(fd, s)` (every byte of `s` at the cursor, again after a short write) and `__close(fd)` are the ones `std.io` and `std.process` already use.
-- `__path_stat(path: str, follow: bool) -> [int64]`: `newfstatat`, with `AT_SYMLINK_NOFOLLOW` unless `follow` ([[MYLA-378]], [[MYLA-363]], [[MYLA-758]]: x86-64 called stat(2) and lstat(2)): `[size, kind, permissions, mtime, dev, ino]`: `__fstat`'s four, then the device and the file's number on it (together they tell one file from another: `glob.walk_with` uses them to find a loop); a link itself is the kind 3. `[]` on an error (`NotFound` for a dangling link followed, `InvalidInput` for a NUL in the path)
-- aarch64 opens with `openat` and stats with `newfstatat` (`AT_SYMLINK_NOFOLLOW` for a link itself); wasm32 uses `path_open` (the flags as its open flags, rights and `FDFLAGS_APPEND`), `fd_seek` (an offset the host gives past `int64`'s range is `InvalidInput`, as Linux's lseek gives past its largest; Node's shim, `tools/wasm/`, reckons the cursor exactly and refuses one past 2^53 - 1 or below 0 with EINVAL, the cursor unmoved, [[MYLA-426]]), `fd_filestat_get`, `path_filestat_get` (with `LOOKUPFLAGS_SYMLINK_FOLLOW` or without), `fd_close` and `random_get`. WASI has no permissions: `mode` is not used there, and the permissions `__fstat` and `__path_stat` give are made up from the file's kind (0o644 for a file, 0o755 for a directory, 0o777 for a link, 0o644 for anything else). Each sets `__io_errno()` as the directory primitives do, `__close` too since [[MYLA-378]] (`Other(9)` for a descriptor that isn't open, a negative one included; EIO's `Other(5)`; an interrupted close counts as closed, as Linux has closed it then); the interpreter calls the same primitives of its own.
+The directory functions rest on seven primitives (D64's pattern: a small system call per implementation, the rest shared Myla code; [[MYLA-88]], [[MYLA-98]], [[MYLA-96]]):
+
+| Primitive | Does | Result |
+| --- | --- | --- |
+| `__list_dir(path: str) -> str` | open(2) with `O_DIRECTORY`, the platform's `dir_read` until the end (getdents64(2)), close(2) | Every name the directory lists, each followed by a NUL byte, in the file system's order (`.` and `..` may be among them); `""` on an error |
+| `__mkdir(path: str, mode: int32)` | mkdir(2) | Nothing |
+| `__stat(path: str) -> int32` | stat(2) | The kind of what the path names: `std.platform`'s 1 a file, 2 a directory, 3 a link (never, as links are followed), 4 a character device, 5 a block device, 6 a FIFO, 7 a socket, 8 anything else; -1 on an error |
+| `__getcwd() -> str` | getcwd(2) into a 4 KB buffer | The working directory, or `""` on an error (`NotFound` for a removed directory, ERANGE's `Other(34)` for a path longer than the buffer) |
+| `__unlink(path: str)` | unlink(2) | Nothing (a directory is `IsADirectory`, which `remove_dir_all` uses to tell one without following links) |
+| `__rmdir(path: str)` | rmdir(2) | Nothing |
+| `__rename(from: str, to: str)` | rename(2) | Nothing |
+
+The system calls named are x86-64 Linux's; aarch64 uses the generic `*at` forms (`openat`, `mkdirat`, `unlinkat`, `renameat2`), wasm32 WASI's (`path_open`, `fd_readdir`, …), translated into the same results. Each sets the cause code that `__io_errno()` reads (0 on success; std.ioerror's, D209), which `from_cause` reads: the platform module maps its system's codes onto them, and one with no cause is `Other` of the system's own code. wasm32 gives an `Other` the number Linux has for it (all 76 errnos of WASI preview 1: an ELOOP is `Other(40)` and an ENAMETOOLONG `Other(36)` there as here; one WASI doesn't define is 4096 plus its number, so it stays apart; until [[MYLA-426]] every one the table didn't know was EIO). The directory's entries come from the platform as names and kinds (`dir_entry_name`, `dir_entry_name_len`, `dir_entry_kind` over records of its own: getdents64's on Linux, WASI's own on wasm32), not as records std.rt parses. A name can't hold a NUL byte, so NUL separates them. `list_dir` drops `.` and `..` and sorts the names by their bytes, so every file system gives the same list (and the Python interpreter, with `os.listdir`, gave it too).
+
+### Descriptor and entropy primitives
+
+Files opened and read or written a piece at a time, at a cursor, and the system's entropy rest on these ([[MYLA-336]], D64's pattern again; the API over them is [[MYLA-339]]'s `File` and [[MYLA-337]]'s `std.random`). A descriptor is an `int`: a descriptor's own number below 2^23 (the standard streams', `io.fd_stream`'s), or a handle that holds one (D181: what `__open` and `__spawn_piped` give, a table index with a generation, which fails with `Other(9)` (BAD_HANDLE) once closed, through every copy); `__read(fd, n)` (one read of up to `n` bytes at the cursor, `""` at the end), `__write(fd, s)` (every byte of `s` at the cursor, again after a short write) and `__close(fd)` are the ones `std.io` and `std.process` already use.
+
+| Primitive | Does | Result |
+| --- | --- | --- |
+| `__open(path: str, flags: int, mode: int) -> int` | open(2) with `O_CLOEXEC`; `flags` are Myla's own bits, the same on every target: 1 read, 2 write (both: read and write), 4 create, 8 truncate, 16 append (each write at the end, wherever the cursor is), 32 exclusive (with create: `AlreadyExists` when the file is there) | A handle for the descriptor, or -1. Without 1 or 2, with another bit, or a NUL in the path: `InvalidInput`. `mode` is the permissions of a file it creates, less the umask |
+| `__seek(fd: int, offset: int64, whence: int) -> int64` | lseek(2): `offset` from the start (`whence` 0), the cursor (1) or the end (2) | The new offset from the start, or -1 (`InvalidInput` for another whence, a place before the start or one past the largest the file system allows, an `int64` overflowed included; ESPIPE's `Other(29)` for a pipe) |
+| `__fstat(fd: int) -> [int64]` | fstat(2) | `[size, kind, permissions, mtime]`: the size in bytes, the kind as `__stat` gives it, the permission bits (`0o7777`), the modification time in nanoseconds since 1970; `[]` on an error |
+| `__path_stat(path: str, follow: bool) -> [int64]` | `newfstatat`, with `AT_SYMLINK_NOFOLLOW` unless `follow` ([[MYLA-378]], [[MYLA-363]], [[MYLA-758]]: x86-64 called stat(2) and lstat(2)) | `[size, kind, permissions, mtime, dev, ino]`: `__fstat`'s four, then the device and the file's number on it (together they tell one file from another: `glob.walk_with` uses them to find a loop); a link itself is the kind 3. `[]` on an error (`NotFound` for a dangling link followed, `InvalidInput` for a NUL in the path) |
+| `__random_bytes(n: int) -> [uint8]` | getrandom(2) until `n` bytes are there (a call gives at most 32 MB, and a signal may cut one of 256 bytes or more short) | `n` bytes; `[]` on an error (`InvalidInput` for a negative `n`) |
+
+aarch64 opens with `openat` and stats with `newfstatat` (`AT_SYMLINK_NOFOLLOW` for a link itself); wasm32 uses `path_open` (the flags as its open flags, rights and `FDFLAGS_APPEND`), `fd_seek` (an offset the host gives past `int64`'s range is `InvalidInput`, as Linux's lseek gives past its largest; Node's shim, `tools/wasm/`, reckons the cursor exactly and refuses one past 2^53 - 1 or below 0 with EINVAL, the cursor unmoved, [[MYLA-426]]), `fd_filestat_get`, `path_filestat_get` (with `LOOKUPFLAGS_SYMLINK_FOLLOW` or without), `fd_close` and `random_get`. WASI has no permissions: `mode` is not used there, and the permissions `__fstat` and `__path_stat` give are made up from the file's kind (0o644 for a file, 0o755 for a directory, 0o777 for a link, 0o644 for anything else). Each sets `__io_errno()` as the directory primitives do, `__close` too since [[MYLA-378]] (`Other(9)` for a descriptor that isn't open, a negative one included; EIO's `Other(5)`; an interrupted close counts as closed, as Linux has closed it then); the interpreter calls the same primitives of its own.
 
 ## Path
 
@@ -185,19 +241,6 @@ From [[Language/Standard-library/Process]].
 
 - The first child's output is the second's input straight (`stdin_from_stdout`, [[MYLA-378]]): nothing goes through this process, which only reads what it collects (the second's output and both errors) as it comes. Until November 2026 the primitives couldn't give a child a descriptor as its input, and this process copied the first's output in pieces: a second child that wrote 1 MB before reading its input stalled the copy for good, which now runs through. The copy made 256 MiB of `head -c` through `pipe(command("wc").arg("-c"))` take 918 to 2,187 ms, where a shell's own pipe took 117 to 148 ms on the same machine (2026-11-09); straight, it takes 127 ms against the shell's 93 ms ([[#speed]]). There is no async form yet.
 
-**Speed**
-
-- Natively on x86-64, measured on the development container (4 cores of a Xeon at 2.1 GHz, shared with other work: a load of 3.5 to 5), 2026-11-11, the best of 16 runs in two sets; through pipes the times varied by up to half from run to run:
-- `head -c 268435456 /dev/zero` read through a `ChildStdout`, 64 KiB a `read` ([[MYLA-340]]): 107 ms, 2.5 GB/s: 68 ms, `head … | cat > /dev/null`
-- A `ChildStdout` reads into a `[uint8]` itself (`__read_bytes`, D177, [[MYLA-399]]), so its bytes aren't converted: converted a byte at a time, as at first, they came at 469 MB/s ([[MYLA-340]]), and [[MYLA-369]] made the conversion one copy before D177 removed it (2026-11-09).
-
-**Process primitives**
-
-- A child whose input and output are streams rests on these ([[MYLA-336]]; `Command.spawn` over them is [[MYLA-340]]'s: `__spawn_piped` for every child since [[MYLA-378]], `__try_reap` and `__poll` on the pidfd for the waits, `__wait_readable` and `__wait_either` for their async forms). `run` and `Command.output` use `__run_with` (`output` with a stream `stdout_from`, `stderr_from` or `stdin_from_stdout` chose, `spawn` and `wait_with_output`), `run_async` uses `__spawn_with`, `__wait_either`, `__reap` and `__close`.
-- `__spawn_piped(program: str, argv: [str], opts: [str]) -> [int]`: `program` looked for as `run` looks for it (D147), started with fork and exec (`clone` for the fork, [[MYLA-758]]) and not waited for; `opts` as `__spawn_with` takes them (a directory, an environment). Its stdin, stdout and stderr each a pipe, or as three letters in `opts[1]` say ([[MYLA-378]]): `p` a pipe, `i` this process's, `n` nothing (/dev/null), and for stdin `t` the text `opts[2]` or `d` the descriptor whose number `opts[2]` is (handed over: closed in this process once the child has it; one that isn't open is `Other(9)`). The child's three are `dup2`ed onto 0 to 2, every other descriptor the parent made is closed on exec: `[cause, pid, in, out, err, exited]`: `in` the write end of the child's stdin, `out` and `err` the read ends of its stdout and stderr (-1 for a stream that isn't a pipe), all closed on exec, `exited` a descriptor that becomes readable when it ends (a pidfd). `[cause, 0, -1, -1, -1, -1]` when it couldn't be started (a cause code of std.ioerror's, D209: 1 not there; 65536 more for a directory that can't be entered)
-- `__reap(pid: int) -> int`: wait4(2), blocking: Its exit code (0 to 255: on Windows the low 8 bits of its 32), or minus the signal that ended it; the whole status is a run's too, `__run_exit_code()` and `__run_signal()`, where `Child` reads it ([[MYLA-705]])
-- On wasm32 each of them is `Unsupported`, as `run` is (D129, D132): its platform module says so (`PROCESSES` is false, D209) and gives the cause UNSUPPORTED (9) instead of emulating, `__spawn_piped` `[9, 0, -1, -1, -1, -1]`, `__try_reap` 256 and `__kill` nothing, both with the cause 9. `__spawn_piped` gives its cause first, `__try_reap` and `__kill` set `__io_errno()` (0 on success); the interpreter calls the same primitives of its own.
-
 **On Windows**
 
 - A child is `CreateProcessW`'s ([[MYLA-705]]), and what differs from Linux follows from Windows ([[Language/Targets]]):
@@ -206,6 +249,31 @@ From [[Language/Standard-library/Process]].
 - **The status** is the exit code's 32 bits (D216): `exit(70000)` is `Exited(70000)`, a code with its top bit set negative (`Exited(-2)`). Windows has no signals: `Signaled` never comes, `kill` ends a child with the exit code 1, and a write to a pipe nobody reads fails (`BrokenPipe`) instead of a SIGPIPE.
 - **The environment**'s names are a variable's whatever their case, as Windows compares them: `env("PATH")` finds the system's `Path` ([[MYLA-798]]), and `env("Path", …)` replaces `PATH`. An environment given (`env`, `env_remove`, `env_clear`) is sorted by name, as `CreateProcessW` wants it.
 - **The streams** are pipes, `NUL`, or this process's own handles; a text input is a temporary file deleted when the child closes it. A pipe is a named pipe of this process's (`\\.\pipe\myla-<pid>-<n>`), whose end here is overlapped and the child's plain, as a program expects its standard streams ([[MYLA-706]]). The child inherits these handles only (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`). `run` and `output` read the output and the error as either has bytes (`PeekNamedPipe`), a millisecond's nap while neither has; in a task the poller waits for the child's pipes and its end on the I/O completion port, the other tasks running. A read of a child's pipe that fails is `Other` of its cause once the child ended, in `run`, `output` and `output_async` ([[MYLA-798]]; it was taken for the stream's end). `write_async` waits for room with its task suspended ([[MYLA-726]]): a write of the child's input is a copy written overlapped, and until it ends the next one waits for it; a close while one goes on closes the pipe once it has ended, so the child reads every byte. One still going when the program ends is lost.
+
+### Speed
+
+Natively on x86-64, measured on the development container (4 cores of a Xeon at 2.1 GHz, shared with other work: a load of 3.5 to 5), 2026-11-11, the best of 16 runs in two sets; through pipes the times varied by up to half from run to run:
+
+| What | Time | A shell's |
+| --- | ---: | ---: |
+| `head -c 268435456 /dev/zero` read through a `ChildStdout`, 64 KiB a `read` ([[MYLA-340]]) | 107 ms, 2.5 GB/s | 68 ms, `head … \| cat > /dev/null` |
+| The same 256 MiB through `pipe(command("wc").arg("-c"))`, `output()` | 127 ms | 93 ms, `head … \| wc -c` |
+
+A `ChildStdout` reads into a `[uint8]` itself (`__read_bytes`, D177, [[MYLA-399]]), so its bytes aren't converted: converted a byte at a time, as at first, they came at 469 MB/s ([[MYLA-340]]), and [[MYLA-369]] made the conversion one copy before D177 removed it (2026-11-09).
+
+### Process primitives
+
+A child whose input and output are streams rests on these ([[MYLA-336]]; `Command.spawn` over them is [[MYLA-340]]'s: `__spawn_piped` for every child since [[MYLA-378]], `__try_reap` and `__poll` on the pidfd for the waits, `__wait_readable` and `__wait_either` for their async forms). `run` and `Command.output` use `__run_with` (`output` with a stream `stdout_from`, `stderr_from` or `stdin_from_stdout` chose, `spawn` and `wait_with_output`), `run_async` uses `__spawn_with`, `__wait_either`, `__reap` and `__close`.
+
+| Primitive | Does | Result |
+| --- | --- | --- |
+| `__spawn_piped(program: str, argv: [str], opts: [str]) -> [int]` | `program` looked for as `run` looks for it (D147), started with fork and exec (`clone` for the fork, [[MYLA-758]]) and not waited for; `opts` as `__spawn_with` takes them (a directory, an environment). Its stdin, stdout and stderr each a pipe, or as three letters in `opts[1]` say ([[MYLA-378]]): `p` a pipe, `i` this process's, `n` nothing (/dev/null), and for stdin `t` the text `opts[2]` or `d` the descriptor whose number `opts[2]` is (handed over: closed in this process once the child has it; one that isn't open is `Other(9)`). The child's three are `dup2`ed onto 0 to 2, every other descriptor the parent made is closed on exec | `[cause, pid, in, out, err, exited]`: `in` the write end of the child's stdin, `out` and `err` the read ends of its stdout and stderr (-1 for a stream that isn't a pipe), all closed on exec, `exited` a descriptor that becomes readable when it ends (a pidfd). `[cause, 0, -1, -1, -1, -1]` when it couldn't be started (a cause code of std.ioerror's, D209: 1 not there; 65536 more for a directory that can't be entered) |
+| `__read(fd, n)`, `__write(fd, s)`, `__close(fd)` | read(2), write(2), close(2) on those descriptors | As for a file ([[Language/Standard-library/Fs#descriptor-and-entropy-primitives]]); a write to a child that closed its stdin is `BrokenPipe`, and doesn't end the program |
+| `__reap(pid: int) -> int` | wait4(2), blocking | Its exit code (0 to 255: on Windows the low 8 bits of its 32), or minus the signal that ended it; the whole status is a run's too, `__run_exit_code()` and `__run_signal()`, where `Child` reads it ([[MYLA-705]]) |
+| `__try_reap(pid: int) -> int` | wait4(2) with `WNOHANG` | What `__reap` gives when the child has ended (it is reaped then); 256 while it runs, with the cause 0; 256 with the cause on an error (ECHILD's `Other(10)`: not a child of this process, or reaped already) |
+| `__kill(pid: int, sig: int)` | kill(2) | Nothing; the cause (ESRCH's `Other(3)`: no such process) |
+
+On wasm32 each of them is `Unsupported`, as `run` is (D129, D132): its platform module says so (`PROCESSES` is false, D209) and gives the cause UNSUPPORTED (9) instead of emulating, `__spawn_piped` `[9, 0, -1, -1, -1, -1]`, `__try_reap` 256 and `__kill` nothing, both with the cause 9. `__spawn_piped` gives its cause first, `__try_reap` and `__kill` set `__io_errno()` (0 on success); the interpreter calls the same primitives of its own.
 
 ## Args
 
@@ -239,18 +307,25 @@ From [[Language/Standard-library/Signal]].
 - `Signals`: `close()`: No longer listening: once nobody listens, the signals end the program again, and those not taken are dropped. Several may be open, and they share what comes. A `Signals` is a handle of the runtime's table (D181, [[MYLA-548]]): a copy is the same listener, a second close (through any copy) lets go of nothing more, and one built by hand (`Signals { handle: 0 }`) takes no signal and no byte of the descriptor it names; before, it read a byte of stdin, and a second close stopped another listener's signals. Closing one built by hand does nothing, `Signals { handle: 1 }` too, whose close began to listen for good ([[MYLA-794]])
 - `enum SignalError { Unsupported, Cancelled, Other(int) }`: `Eq`, `message()`, `Format` (D168)
 
-**Primitives**
+### Primitives
 
-- Primitive: x86-64 and aarch64 Linux: Windows ([[MYLA-707]]): wasm32
-- `await __wait_readable(h)`: The reactor's wait for input: epoll on the pipe: The poller's: the pipe, anonymous, looked at when the handler posts a packet to the poller's port (D236, [[MYLA-744]]): —
-- A self-pipe, not a signalfd: a signalfd needs the signals blocked in every thread, and the workers that run tasks are started before a program asks, so one of them would take the signal with its default action. The handler (assembly in each backend's runtime, `selfhost/runtime_x86.my` and `runtime_a64.my`) does one thing, async-signal-safely: it writes the signal's number as a byte to the pipe's write end, non-blocking, whichever thread it interrupts. The read end is what the reactor already waits on for input, so nothing in `std.rt`'s scheduler changed. A system call the signal interrupts is restarted (`SA_RESTART`), and those that never are (epoll, poll, nanosleep) were already retried on EINTR. A child started after `listen` gets the default dispositions back at `exec`.
+| Primitive | x86-64 and aarch64 Linux | Windows ([[MYLA-707]]) | wasm32 |
+| --- | --- | --- | --- |
+| `__signal_listen(on) -> int` | `on` 1: SIGINT and SIGTERM handled by the runtime's `__on_signal` (rt_sigaction, `SA_RESTART`), a new handle of the listener's for the descriptor they arrive on (a pipe's read end, made once), which the reactor waits on as on a descriptor's; `on` a listener's handle: it is closed, and the defaults are back once the last listener lets go, the pipe drained; any other `on` is `Other(9)` (BAD_HANDLE) | The console's control events through the runtime's `__win_on_ctrl` (`SetConsoleCtrlHandler`) to a pipe (`CreatePipe`, made once); the rest as on Linux | -1, UNSUPPORTED, BAD_HANDLE |
+| `__signal_take(h) -> int` | The next signal on the listener's handle, the thread waiting: 2 (interrupt) or 15 (terminate); 0 when it ended; -1 with the cause (BAD_HANDLE for a handle that isn't a listener's) | The same (`ReadFile` of a byte) | -1, UNSUPPORTED, BAD_HANDLE |
+| `await __wait_readable(h)` | The reactor's wait for input: epoll on the pipe | The poller's: the pipe, anonymous, looked at when the handler posts a packet to the poller's port (D236, [[MYLA-744]]) | — |
 
-**Porting to another system**
+A self-pipe, not a signalfd: a signalfd needs the signals blocked in every thread, and the workers that run tasks are started before a program asks, so one of them would take the signal with its default action. The handler (assembly in each backend's runtime, `selfhost/runtime_x86.my` and `runtime_a64.my`) does one thing, async-signal-safely: it writes the signal's number as a byte to the pipe's write end, non-blocking, whichever thread it interrupts. The read end is what the reactor already waits on for input, so nothing in `std.rt`'s scheduler changed. A system call the signal interrupts is restarted (`SA_RESTART`), and those that never are (epoll, poll, nanosleep) were already retried on EINTR. A child started after `listen` gets the default dispositions back at `exec`.
 
-- A port gives `std.platform`'s `signal_listen(on)` and `signal_take(h)` again ([[Language/Targets#the-terminal-and-signals-on-another-system]]); `std.signal` and `std.rt` stay as they are. The contract: `signal_listen(1)` gives a handle the reactor can wait on as it waits for input (`poller_watch`), readable while a signal waits; `signal_take(h)` gives the next, 2 for an interrupt and 15 for a request to terminate, waiting for one; `signal_listen(0)` gives the defaults back when the last listener lets go; `signal_fd()` names the descriptor `signal_listen(1)` gives (-1 before), which std.rt checks a listener's handle holds. Windows' (`platform_windows.my`, [[MYLA-707]]):
+### Porting to another system
+
+A port gives `std.platform`'s `signal_listen(on)` and `signal_take(h)` again ([[Language/Targets#the-terminal-and-signals-on-another-system]]); `std.signal` and `std.rt` stay as they are. The contract: `signal_listen(1)` gives a handle the reactor can wait on as it waits for input (`poller_watch`), readable while a signal waits; `signal_take(h)` gives the next, 2 for an interrupt and 15 for a request to terminate, waiting for one; `signal_listen(0)` gives the defaults back when the last listener lets go; `signal_fd()` names the descriptor `signal_listen(1)` gives (-1 before), which std.rt checks a listener's handle holds. Windows' (`platform_windows.my`, [[MYLA-707]]):
+
 - **The handler.** `SetConsoleCtrlHandler(__win_on_ctrl, TRUE)` the first time a program listens or makes the console raw (D192); it stays, and passes on (`FALSE`) what nobody listens for, as if it weren't there. Windows runs it on a thread of its own, which has no state block of the runtime's (the workers' TLS slot is empty there, D222), so it is assembly (`selfhost/runtime_x86.my`) that allocates nothing and reaches only the process's words, as Linux's `__on_signal` is. It maps `CTRL_C_EVENT` and `CTRL_BREAK_EVENT` to 2, and `CTRL_CLOSE_EVENT`, `CTRL_LOGOFF_EVENT` and `CTRL_SHUTDOWN_EVENT` to 15; while someone listens it writes the byte to the pipe (`WriteFile`), posts a packet to the poller's port (`PostQueuedCompletionStatus`, the key `SIGNAL_KEY`, once the port is there: its handle is a word of the process's, `__win_net`'s second) and returns `TRUE` (handled), so the program goes on; else, while std.term holds the console raw, it puts the mode back (`raw_signal`) and passes the event on; anything else it passes on.
+- **Closing the console.** For `CTRL_CLOSE_EVENT` and the two others Windows ends the process once the handlers return (after about 5 seconds for a close). The handler therefore waits after it wrote the 15, until the program ends itself or Windows ends it: a program has the time Windows gives to shut down, as Go's runtime does.
 - **Waiting.** The reactor waits on the pipe's read end as it waits on a child's pipe (`poller_watch`). It is an anonymous pipe, which [[MYLA-706]]'s completion port can't wait on: its watched handle is of its own kind (`K_SIGNAL`), looked at when the arm posts its packet and when the handler's packet (`SIGNAL_KEY`, no operation) comes, so a program that only waits for a signal waits without a time limit ([[MYLA-744]]: it was looked at every millisecond). The byte is in the pipe before the packet is posted, so a look the packet makes finds it, and a packet that comes before the arm is dropped and the arm's own look finds the byte. `signal_take` reads one byte.
 - **A read of the console.** A Ctrl-C or a Ctrl-Break typed while a read of the console's lines waits ends that read with nothing read and no error; the console's control handler counts each such event, so `read` tells it from the input's end (Ctrl-Z) by the count, waiting up to 100 ms for the handler, as Python's console reader waits for its SIGINT (an `ERROR_OPERATION_ABORTED` counts as one too, MYLA-708). `read` then reads again, as Linux restarts a read a caught signal interrupts (`SA_RESTART`), so a listener's program goes on reading, and one without a listener is ended by the default meanwhile.
+- **Default behaviour.** Without a listener (and outside raw mode) the handler passes every event on, so Ctrl-C ends the program as Windows' default handler does (`STATUS_CONTROL_C_EXIT`). A program started with Ctrl-C ignored (`CREATE_NEW_PROCESS_GROUP`) gets no Ctrl-C at all, a listener's neither; Ctrl-Break still comes.
 
 ## Term
 
@@ -277,16 +352,28 @@ From [[Language/Standard-library/Term]].
 
 - `LineEdit`'s `insert`, `delete_back`, `delete_here` and `go_history` are the steps of `apply`, public only because a method can't be private yet ([[MYLA-433]]); a program has no need of them.
 
-**Primitives**
+### Primitives
 
-- The module rests on these ([[MYLA-350]]), each a function of `std.rt` over `std.platform`'s of the same name, and in the interpreter the host's own. Each sets `__io_errno()`, 0 on success, to a cause code of std.ioerror's (D209): NOT_A_TERMINAL (35) for a descriptor that isn't a terminal, BAD_HANDLE (34) for a negative one, UNSUPPORTED (9) on wasm32. The tables below name the system's errors, which the platform module maps.
-- Primitive: x86-64 and aarch64 Linux: Windows ([[MYLA-707]]): wasm32
-- `__term_raw(fd) -> int`: The mode now without ECHO, ICANON, ISIG, IEXTEN, ICRNL, IXON, BRKINT, INPCK, ISTRIP, with CS8, VMIN 1 and VTIME 0; OPOST kept. The mode before it is kept for the exit hook, unless the hook keeps one already (D187), and the signals' handlers set (D192): Without `ENABLE_LINE_INPUT`, `ENABLE_ECHO_INPUT`, `ENABLE_PROCESSED_INPUT`, with `ENABLE_VIRTUAL_TERMINAL_INPUT` (without it on a console that has none); the hook and the control handler as on Linux: -1, ENOSYS
-- `__term_cbreak(fd) -> int`: The mode now without ICANON, with VMIN 1 and VTIME 0, the rest kept ([[MYLA-548]]); the exit hook and the handlers as for `__term_raw`: Without `ENABLE_LINE_INPUT` and `ENABLE_ECHO_INPUT` (no echo: Windows echoes only a line it edits), with `ENABLE_VIRTUAL_TERMINAL_INPUT`: -1, ENOSYS
+The module rests on these ([[MYLA-350]]), each a function of `std.rt` over `std.platform`'s of the same name, and in the interpreter the host's own. Each sets `__io_errno()`, 0 on success, to a cause code of std.ioerror's (D209): NOT_A_TERMINAL (35) for a descriptor that isn't a terminal, BAD_HANDLE (34) for a negative one, UNSUPPORTED (9) on wasm32. The tables below name the system's errors, which the platform module maps.
 
-**Porting to another system**
+| Primitive | x86-64 and aarch64 Linux | Windows ([[MYLA-707]]) | wasm32 |
+| --- | --- | --- | --- |
+| `__term_is_tty(fd) -> int` | 1 when `ioctl(TCGETS)` works, else 0 | 1 when `GetConsoleMode` works on the handle | 0 |
+| `__term_size(fd) -> int` | `ioctl(TIOCGWINSZ)`: the columns times 65536 plus the rows, or -1 | `GetConsoleScreenBufferInfo`'s window; the input's of `CONOUT$` | -1, ENOSYS |
+| `__term_get(fd) -> str` | `ioctl(TCGETS)`: the kernel's `struct termios`, 36 bytes, `""` on an error | The handle's console mode, 4 bytes | `""`, ENOSYS |
+| `__term_set(fd, mode: str) -> int` | `ioctl(TCSETS)` with what `__term_get` gave; EINVAL for another size. The mode the exit hook keeps for `fd` set again removes the hook | `SetConsoleMode`; the rest as on Linux | -1, ENOSYS |
+| `__term_raw(fd) -> int` | The mode now without ECHO, ICANON, ISIG, IEXTEN, ICRNL, IXON, BRKINT, INPCK, ISTRIP, with CS8, VMIN 1 and VTIME 0; OPOST kept. The mode before it is kept for the exit hook, unless the hook keeps one already (D187), and the signals' handlers set (D192) | Without `ENABLE_LINE_INPUT`, `ENABLE_ECHO_INPUT`, `ENABLE_PROCESSED_INPUT`, with `ENABLE_VIRTUAL_TERMINAL_INPUT` (without it on a console that has none); the hook and the control handler as on Linux | -1, ENOSYS |
+| `__term_cbreak(fd) -> int` | The mode now without ICANON, with VMIN 1 and VTIME 0, the rest kept ([[MYLA-548]]); the exit hook and the handlers as for `__term_raw` | Without `ENABLE_LINE_INPUT` and `ENABLE_ECHO_INPUT` (no echo: Windows echoes only a line it edits), with `ENABLE_VIRTUAL_TERMINAL_INPUT` | -1, ENOSYS |
+| `__term_vt(fd) -> int` | 0 for a terminal (Linux's always interprets escapes), else -1 | `ENABLE_VIRTUAL_TERMINAL_PROCESSING` set on a screen buffer (the first one's mode before kept, put back at the exit); 0 for the console's input, which nothing is written to | -1, ENOSYS |
 
-- A port gives `std.platform`'s terminal functions again: `term_is_tty(fd)`, `term_size(fd)`, `term_get_mode(fd, buf)`, `term_set_mode(fd, mode)`, `term_make_raw(fd)`, `term_make_cbreak(fd)` and `term_enable_vt(fd)`, each 0 or more or minus a cause code ([[Language/Targets#the-terminal-and-signals-on-another-system]]), and `raw_signals(on)` with its handler `raw_signal(sig)` (D192), which the code generator names `__on_raw_signal` in every program: the handler puts the exit hook's mode back without allocating and ends the program as the signal would. `std.term` and `std.rt` stay as they are. Windows' (`platform_windows.my`, over the console API, [[MYLA-707]]):
+### Porting to another system
+
+A port gives `std.platform`'s terminal functions again: `term_is_tty(fd)`, `term_size(fd)`, `term_get_mode(fd, buf)`, `term_set_mode(fd, mode)`, `term_make_raw(fd)`, `term_make_cbreak(fd)` and `term_enable_vt(fd)`, each 0 or more or minus a cause code ([[Language/Targets#the-terminal-and-signals-on-another-system]]), and `raw_signals(on)` with its handler `raw_signal(sig)` (D192), which the code generator names `__on_raw_signal` in every program: the handler puts the exit hook's mode back without allocating and ends the program as the signal would. `std.term` and `std.rt` stay as they are. Windows' (`platform_windows.my`, over the console API, [[MYLA-707]]):
+
+- **Streams.** `fd` 0 to 2 are `GetStdHandle(STD_INPUT_HANDLE)`, `STD_OUTPUT_HANDLE` and `STD_ERROR_HANDLE`. `term_is_tty` is whether `GetConsoleMode` succeeds on the handle; a redirected stream is a file or a pipe and gives NOT_A_TERMINAL elsewhere.
+- **Size.** `term_size` is `GetConsoleScreenBufferInfo`'s window, `srWindow.Right - srWindow.Left + 1` columns by `srWindow.Bottom - srWindow.Top + 1` rows (not the buffer's size), packed as `cols << 16 | rows`. The console's input has no screen buffer of its own: its size is that of the active one, `CONOUT$` opened for it, as Linux gives a terminal's size on each of its descriptors.
+- **Mode.** `term_get_mode` writes the handle's console mode (`GetConsoleMode`, a 32-bit word) into the block, and `term_set_mode` gives it back (`SetConsoleMode`). The block is the port's own: `std.term` keeps it and hands it back unread. Raw mode is the input's, so restoring it leaves the output's escape sequences on.
+- **Raw mode.** `term_make_raw` clears `ENABLE_LINE_INPUT`, `ENABLE_ECHO_INPUT` and `ENABLE_PROCESSED_INPUT` (so Ctrl-C is a key, as without ISIG, and Enter a CR) and sets `ENABLE_VIRTUAL_TERMINAL_INPUT`, so the arrows and the other special keys arrive as the same escape sequences `parse_key` decodes (a console that refuses it is set without). `term_make_cbreak` clears line input and echo: Windows echoes only a line it edits, so a key at a time comes unechoed there. The input is read as UTF-8 bytes (the console's input code page 65001), through `__read` as on Linux.
 - **Escape sequences.** `term_enable_vt` sets `ENABLE_VIRTUAL_TERMINAL_PROCESSING` on the screen buffer's mode: 0 when the console accepts it, NOT_A_TERMINAL for a handle that isn't a console, 0 for the console's input (its mode's bits mean other things). Without it a Windows console prints the escapes, which is why `colors` asks first. The first screen buffer it changes and the mode it had are put back at the program's exit, with the code pages (D215).
 - **Signals in raw mode (D192).** The console's control handler (the runtime's `__win_on_ctrl`, [[Language/Standard-library/Signal#porting-to-another-system]]) is added once raw mode begins; while the exit hook holds a mode and nobody listens, it calls `raw_signal` on the event's own thread (no state block there: it allocates nothing), which puts the mode back with the code pages and the output mode, and passes the event on, so that Windows' default ends the program. Raw mode left, the hook is empty and the handler passes the event on at once.
 - **Errors.** `ERROR_INVALID_HANDLE` maps to the cause BAD_HANDLE, a handle that isn't a console to NOT_A_TERMINAL; another code to OTHER plus it (D209).
@@ -321,9 +408,11 @@ From [[Language/Standard-library/Time]].
 
 - `format_date(t) -> str`: `2026-11-07`
 
-**How it works**
+### How it works
 
-- The wall clock is the primitive `__wall_ns`: `clock_gettime(CLOCK_REALTIME)` on Linux and WASI's `clock_time_get` with the realtime clock ([[Language/Targets]]). Natively a reading costs about 0.2 µs (2026-11-07, `cf0595d`), as it is a system call.
+The days are counted with Howard Hinnant's [`days_from_civil` and `civil_from_days`](http://howardhinnant.github.io/date_algorithms.html). They shift the year to start on March 1st, so February's leap day is the last day of the year, and split time into eras of 400 years, 146097 days each. Within an era the year and the day of the year come out of integer divisions, without a loop and without tables. The cases check every day from 1970 to 2100 through `from_unix` and `to_unix`, every 97th day of the whole range both ways, and 5000 random instants from year 1 to 9999 agree with Python's `datetime`, in the interpreter, natively, on aarch64 and on wasm32. 2000 random durations and the edge cases print as Go's `time.Duration.String` prints them.
+
+The wall clock is the primitive `__wall_ns`: `clock_gettime(CLOCK_REALTIME)` on Linux and WASI's `clock_time_get` with the realtime clock ([[Language/Targets]]). Natively a reading costs about 0.2 µs (2026-11-07, `cf0595d`), as it is a system call.
 
 ## Rt
 
@@ -405,3 +494,12 @@ From [[Language/Standard-library/Dbus]].
 **Serving objects**
 
 - An object is exported at a path with the interfaces it has and one async handler. The connection answers `org.freedesktop.DBus.Peer` (`Ping`, `GetMachineId`), `Introspectable` (from the interfaces' descriptions, with the child nodes that lead to other exported objects) and `Properties` (`Get`, `GetAll`, `Set` through the handler) itself, checks a call against the interface's description before the handler sees it, and answers what nobody serves with the standard errors: `UnknownObject`, `UnknownInterface`, `UnknownMethod`, `InvalidArgs` (a call's signature isn't the method's), `UnknownProperty`, `PropertyReadOnly`. A reply whose values aren't the method's result signature is `Failed`, as is one the protocol can't carry. Each call runs in a task of its own, so a handler may call out over the same connection; a handler that panics ends the program, as any task's failure does (D97).
+
+### How it works
+
+- **The connection** is a `Bus` value whose copies share an actor (the serials, the calls waiting by serial, the exported objects, the subscriptions), a channel of encoded messages that one writer task sends in order, and the socket. `run` is a task group: its body reads, decodes and dispatches; method calls are spawned into the group; the writer runs beside it. When reading ends (the peer hung up, a malformed message, `close`), every call waiting gets the reason at once and every subscription ends, then the group waits for the calls being answered, the writer sends what is queued and the socket is shut.
+- **A call** takes a serial, registers a channel of one under it, queues its bytes and waits on the channel with `recv_timeout`; the reader hands the reply over by `try_send`, so it never waits for the caller. A timeout forgets the serial (a late reply is dropped).
+- **Authentication** writes `\0AUTH EXTERNAL <the uid's digits in hex>`, reads `OK <guid>` (lines of at most 16 KiB), then sends `BEGIN` and `Hello` in one write and reads until `Hello`'s reply; what came after it is the reader's first bytes. No Unix descriptors are negotiated.
+- **Tested** by `tests/burn/test_dbus.py` against a private `dbus-daemon` on a temporary socket (never the user's bus), interpreted and natively, on aarch64 under qemu (`scripts/test-target.py`): a client of the bus and of its own object, two programs calling each other, `dbus-send` and `gdbus` calling a Myla service, a large message, and a Python program in a bus's place that refuses, stalls, floods or sends what is no message. CI's Linux jobs install `dbus-daemon`, `dbus-bin` and `libglib2.0-bin` for it.
+
+Not yet: passing Unix descriptors (`h` values are indices only), the `DBUS_COOKIE_SHA1` and `ANONYMOUS` mechanisms, TCP addresses, connections without a bus (peer to peer: `connect` always says `Hello`, and there is no listener), method calls answered in order (they run concurrently).

@@ -25,14 +25,33 @@ From [[Language/Standard-library/Regex]].
 
 - **A forward DFA**, built lazily from the program with `.*?` in front: a state is the ordered list of threads of the Pike VM without their groups, plus the class of the byte read last (for `^`, `$` and `\b`), and its transitions are made the first time the text needs them. A match drops the threads after it, so it finds the end of the leftmost-first match. `is_match` stops at the first match it sees. An assertion is decided only on the next byte, when both sides are known; a state whose threads hold one keeps the instructions they were followed from instead, and its transition follows them again in one pass, as the Pike VM does at that position. Followed on from the assertion alone, a repetition around it (`(^|a)+`, `(\b|b)*`) could go round once more through instructions the Pike VM had already visited, and give the threads another order (MYLA-421).
 
-**Measured**
-
-- Natively on the development container (4 cores of a Xeon at 2.3 GHz, shared), the best of five runs, measured by a program outside the suite (2026-11-07, `cc6687f`).
-
 **Tests**
 
 - Cases on texts of 96 bytes and more, searched as a caller searches them (the DFAs first): `find`, `captures`, `is_match`, `find_all` and the Pike VM alone must agree, and Go gave the results. Among them the assertions inside a repetition of MYLA-421.
 - The burn test `tests/burn/test_regex.py` is a differential job against Go's `regexp` and Python's `re` (MYLA-421): random patterns of the whole syntax, nested three deep, on texts mostly of 96 bytes and more; `is_match`, `find`, `find_all` and `captures` must give the oracle's answers. Go checks all of it and skips when `go` isn't installed; Python's `re`, which backtracks, checks the patterns where no repetition can match empty. 40,000 cases against Go natively, 10,000 against Python, and a few hundred interpreted.
+
+### Measured
+
+Natively on the development container (4 cores of a Xeon at 2.3 GHz, shared), the best of five runs, measured by a program outside the suite (2026-11-07, `cc6687f`).
+
+| Search | Time | Throughput |
+| --- | ---: | ---: |
+| A literal, `needle`, over 10 MB (at the end) | 7.4 ms | 1.35 GB/s |
+| `\w+@\w+\.com` over 10 MB of words, `find_all` (29,706 matches) | 42 ms | 238 MB/s |
+| The same with the Pike VM alone | 551 ms | 18 MB/s |
+| `\w+@\w+\.org`, `is_match`, no match in 10 MB | 30 ms | 328 MB/s |
+| The same with the Pike VM alone | 445 ms | 22 MB/s |
+| 100 alternatives (`bob0@\|bob37@\|…`), `find_all` over 10 MB | 39 ms | 257 MB/s |
+
+Compiling the 100 alternatives (867 bytes) takes 65 µs.
+
+The pathological patterns, which a backtracking matcher takes exponential time on, in linear time:
+
+| `a` × n, no match | `(a*)*b`, Pike VM | `(a*)*b`, DFA | `(a\|a)*b`, Pike VM | `(a\|a)*b`, DFA |
+| --- | ---: | ---: | ---: | ---: |
+| 10,000 | 1.1 ms | 39 µs | 1.4 ms | 39 µs |
+| 100,000 | 11.7 ms | 381 µs | 13.7 ms | 368 µs |
+| 1,000,000 | 115 ms | 3.7 ms | 110 ms | 3.7 ms |
 
 ## Bytes
 
@@ -48,9 +67,30 @@ From [[Language/Standard-library/Bytes]].
 
 - `w.put_f32_be(v: float32)`, `put_f32_le`, `put_f64_be(v: float64)`, `put_f64_le`: The IEEE 754 bits; a NaN is written as the quiet NaN (D128)
 
-**Speed**
+### In a hot loop
 
-- `benchmarks/bytes_std.my`, natively on x86-64, the best of five runs over 100 MiB (104,857,600 bytes, 64,527,753 codes of 13 bits) of pseudo-random bytes, on a machine shared with other work (2026-11-24). Each library loop is beside the same loop written by hand, its state in local variables:
+Every read is a call: the compiler doesn't inline a function of another module, and keeps a struct's fields in memory rather than registers. In a decoder's innermost loop that costs about twice the time of the same loop with its bit buffer in local variables ([Speed](#speed)). The bit readers' fields are their documented state, so a loop that needs the speed can copy `acc`, `n` and `next` into locals, load `data[next]` itself, and store them back after the loop:
+
+- `MsbBitReader`: the next bit to read is bit `n - 1` of `acc` (`n` is at most 63); a byte goes in at the bottom, `acc = (acc << 8) | byte`, `n += 8`, `next += 1`; a read of `k` bits is `n -= k`, then `(acc >> n) & mask`. With `jpeg_reader`, leave loading to `refill()`: the fields `end` (where the data ends), `extra` (bytes of stuffing before it), `mark` and `mark_pos` are the methods' business.
+- `LsbBitReader`: the next bit is bit 0 of `acc`, and its bits from `n` up are zeros; a byte goes in at the top, `acc |= byte << n`, `n += 8`, `next += 1`; a read is `acc & mask`, then `acc >>= k`, `n -= k`.
+
+Using the fields without locals, with a call of `refill()` only when they run low, gains about 15 %. Checking `has(n)` before a run of `ByteReader` reads gains nothing, as each read checks anyway; the `Option` itself costs nothing measurable.
+
+### Speed
+
+`benchmarks/bytes_std.my`, natively on x86-64, the best of five runs over 100 MiB (104,857,600 bytes, 64,527,753 codes of 13 bits) of pseudo-random bytes, on a machine shared with other work (2026-11-24). Each library loop is beside the same loop written by hand, its state in local variables:
+
+| What | Library | By hand | Ratio |
+| --- | --- | --- | --- |
+| The data as `u32_be`s, `while let Some(v) = r.u32_be()` | 136 ms, 770 MB/s | 78 ms, 1340 MB/s | 1.7 |
+| The same, `while r.has(4)` first | 181 ms | | 2.3 |
+| 13-bit codes, MSB first, `bits(13)` | 405 ms, 159 M codes/s | 153 ms | 2.6 |
+| 13-bit codes, LSB first, `bits(13)` | 483 ms, 134 M codes/s | 216 ms | 2.2 |
+| The same with the reader's fields in the loop, `refill()` when low | 411 ms | | 1.9 |
+| A Huffman step: `peek(16)`, then `skip_bits` of 1 to 16 bits | 1090 ms | | |
+| 13-bit codes written, MSB first, `put_bits` | 508 ms | 298 ms | 1.7 |
+
+So the task's aim, within 20 % of the hand-written loop, isn't reached: the readers take 1.7 to 2.6 times as long. The time goes to the shape, not to the checks: the same reader declared in the benchmark's own module is as slow, so is a `bits` without the `Option` (-1 past the end), and the fields used inline still take 1.9 times as long. Each read is a call that loads and stores the buffer through a pointer, where the hand-written loop keeps it in registers. Inlining across modules, or keeping a struct's fields in registers through a loop, is compiler work that would help every library type, not this one alone. Until then a codec whose bit reading dominates (JPEG's Huffman decoding, inflate) can keep the buffer in locals as [In a hot loop](#in-a-hot-loop) says; header parsing, chunk walking and table reading don't need to.
 
 ## Encoding
 
@@ -64,9 +104,9 @@ From [[Language/Standard-library/Encoding]].
 
 - `EncodingError` derives `Eq`. A bad byte is reported before a bad length: `hex_decode("6x6")` is `BadChar(1)`. `e.message()` says it in words with the position, `not a digit of the alphabet at byte 1`, and `f"{e}"` writes the same (D168, [[MYLA-425]]).
 
-**Speed**
+### Speed
 
-- On x86-64, best of three runs on 100 MB of random bytes (2026-11-07, `5068dfb`): `base64_encode` takes 0.55 s (180 MB a second), `base64_decode` of its 133 MB of text 0.45 s (220 MB of bytes a second), `hex_encode` 0.61 s (160 MB a second) and `hex_decode` of its 200 MB of text 0.73 s (140 MB of bytes a second). The decoders look each digit up in a table, which is more than twice as fast as comparing ranges. The encoders spend most of their time in `StringBuilder.append_byte`, about 3 ns a byte.
+On x86-64, best of three runs on 100 MB of random bytes (2026-11-07, `5068dfb`): `base64_encode` takes 0.55 s (180 MB a second), `base64_decode` of its 133 MB of text 0.45 s (220 MB of bytes a second), `hex_encode` 0.61 s (160 MB a second) and `hex_decode` of its 200 MB of text 0.73 s (140 MB of bytes a second). The decoders look each digit up in a table, which is more than twice as fast as comparing ranges. The encoders spend most of their time in `StringBuilder.append_byte`, about 3 ns a byte.
 
 ## Json
 
@@ -144,6 +184,10 @@ From [[Language/Standard-library/Yaml]].
 
 - The module's cases run interpreted, natively, on aarch64 and on wasm32. `tests/burn/test_yaml.py` runs the 402 cases of the YAML test suite's data release `data-2022-01-17` (it clones the release once, or reads `$MYLA_YAML_TEST_SUITE`), taking what each case means from its parse events:
 
+### Speed
+
+Natively, `parse` reads a 10 MB document of 18,217 records (block maps and lists, flow collections, quoted, plain and block scalars, comments) at 23 MB/s, best of five runs; `std.json` parses the same values as JSON at 30 MB/s, and PyYAML's pure-Python `SafeLoader` the YAML at 0.4 MB/s. `to_string` writes it at 11 MB/s, two thirds of that time in `std.num`'s `format_float`.
+
 ## Xml
 
 From [[Language/Standard-library/Xml]].
@@ -168,6 +212,20 @@ From [[Language/Standard-library/Xml]].
 **Errors**
 
 - `XmlError { kind: XmlErrorKind, line: int, col: int }` says what is wrong and where (D168): line and column count from 1, the column in characters, as `std.json`'s and `std.csv`'s errors do; a line ends at LF, CRLF or a lone CR. `e.message()` says it in words, and its `Format` impl writes `line:col: message`, as in the example.
+
+### Speed
+
+Natively on x86-64, over a document of 10 MB (36,072 records of an element with three attributes, a title, an empty element with two attributes, a note of a few dozen words with references and non-ASCII letters, and a comment; 613,228 events), against Python 3.13's `xml.etree.ElementTree` (expat, in C). The best of five runs, and of three such sessions on a machine shared with other work, where the runs varied by about a tenth:
+
+| What | Time | Speed |
+| --- | --- | --- |
+| `parse` (the tree) | 152 ms | 66 MB/s |
+| `reader`, every event read | 130 ms | 77 MB/s |
+| `stream_reader` over a `File`, every event read | 183 ms | 55 MB/s |
+| Python `ElementTree.fromstring` | 271 ms | 37 MB/s |
+| Python `XMLPullParser`, start and end events | 404 ms | 25 MB/s |
+
+Most of the time goes to the values an event is made of (a string per name, text and value, a list of attributes), not to scanning: a loop over the bytes alone takes 14 ms. The stream reader copies each chunk once more, into the bytes not yet read.
 
 ## Ini
 
@@ -204,6 +262,10 @@ From [[Language/Standard-library/Csv]].
 
 - `CsvError { kind: CsvErrorKind, line: int, col: int }` says what is wrong and where (D168): line and column count from 1, the column in characters, as `std.json`'s errors do. `e.message()` says it in words ([[MYLA-405]]), and its `Format` impl writes `line:col: message`, as in the example.
 
+### Speed
+
+Natively, `parse` reads a 50 MB file of 673,133 records of nine fields (a fifth of them quoted, some with doubled quotes or line ends) at 96 MB/s, best of five runs; Python 3.13's `csv.reader` takes the same text at 42 MB/s.
+
 ## Url
 
 From [[Language/Standard-library/Url]].
@@ -229,9 +291,17 @@ From [[Language/Standard-library/Uuid]].
 - UUIDs of RFC 9562 ([[MYLA-337]]): version 4, random, and version 7, a Unix time in milliseconds and random bits, read and written in the canonical 8-4-4-4-12 form. `uuid.v4()` and `uuid.v7()` take their random bits from the system and v7's time from the wall clock; a `Generator` takes them from an `Rng` of [[Language/Standard-library/Random]] and v7's time from its caller, so that a seeded one makes the same UUIDs on every run. The module imports `std.random` and `std.time`.
 - A `Uuid` is a struct of two `uint64`s, `hi` (the first eight bytes, most significant first) and `lo` (the last eight), with `#derive(Eq, Hash)`: a map key or a `Set` element. A `UuidError` is a bare enum (D168) with `message()` and `Format`: `Length(n)`, a text of `n` bytes, not 36; `Syntax(at)`, no hex digit or no hyphen at the byte `at`; `ByteLength(n)`, a list of `n` bytes, not 16.
 
-**Speed**
+### How it works
 
-- Measured natively on x86-64, best of five runs: a million `g.v4().to_str()` take 220 ms (2026-11-08, `a1e0269`).
+Both versions put the version in the four bits after the 48th (the third group's first hex digit) and the variant of RFC 9562, the bits `10`, at the top of the fourth group. A v4 UUID's other 122 bits are random. A v7 UUID has the Unix time in milliseconds in its first 48 bits, then the version, 12 random bits, the variant and 62 random bits (RFC 9562's layout without its optional counter). A UUID of a later millisecond sorts after one of an earlier, as bytes, as text and with `cmp`, which keeps database indexes in order; two of the same millisecond are in a random order.
+
+`uuid.v4()` reads 16 bytes of the system's entropy for every UUID, as Python's `uuid4` does, rather than drawing from a generator, so that a UUID can't be worked out from others. A `Generator`'s UUIDs come from xoshiro256**, which is fine for identifiers but not for secrets.
+
+The tests pin RFC 9562's examples (A.3 for version 4, `919108f7-52d1-4320-9bac-f847db4148a8`; A.6 for version 7, `017f22e2-79b0-7cc3-98c4-dc0c0c07398f`), the UUIDs of `generator(random.seeded(1))` checked with Python's `uuid` module, `parse`'s errors, and that UUIDs of the system and of the clock have their version, variant and time and read back from their text and bytes.
+
+### Speed
+
+Measured natively on x86-64, best of five runs: a million `g.v4().to_str()` take 220 ms (2026-11-08, `a1e0269`).
 
 ## I18n
 

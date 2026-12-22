@@ -29,27 +29,72 @@ From [[Language/Standard-library/Compress]].
 - `CompressError` is a bare enum (D168), with `message()` and `Format`; it is `Eq` (two `Io` errors are equal when their causes are). Corrupt input of every kind is one of them, never a panic or a hang.
 - `LengthMismatch`: The output's length isn't the one the gzip trailer gives (modulo 2^32: the length a stream sums wraps, D184)
 
-**How it works**
-
-- CRC-32 and Adler-32 are std.checksum's algorithms ([[Language/Standard-library/Checksum]]), written here over a part of the output, with the CRC's tables kept in the decoder. std.checksum's functions take a whole list and make the tables at each call, while the decoder sums its output a part at a time: slicing each part out for them took `gunzip` of the benchmark from 526 to 802 ms, and `gzip_reader` read 16 KiB at a time from 663 to 868 ms ([[MYLA-376]]). A form over a part of a list in std.checksum would let this module call it.
-
-**The compressor**
-
-- `Deflate` is zlib's algorithm. A hash of each position's next three bytes (the top 15 bits of their product with Knuth's multiplier) heads a chain of the earlier positions with that hash, in a table of 32768 heads and one of 32768 links, by position modulo 32768. A match search walks the chain, back to 32767 bytes, as far as the level's `chain` entries (a quarter of them once a match is `good`), and stops at a match of `nice` bytes; a candidate is compared byte by byte only once its bytes at the current best length and the one before it match. Levels 1 to 3 take the longest match at each position, and put its strings into the chains only if it is short; levels 4 to 9 match lazily: a match is written only if the next position has no longer one, else its first byte is a literal and the next position's match waits in its turn. A match of three bytes more than 4096 bytes back is a literal (zlib's `TOO_FAR`). The levels' numbers are zlib's table. Unlike zlib, a chain may end at position 0, so the bytes at the very start can be matched.
-
-**Speed**
-
-- `gzip_reader(fd_stream(0))`, each `read_str(65536)` (since D177 `read`) written to the standard output, `< file.gz > /dev/null` (the whole program): 1108 ms: 90 MB/s
-
-**LZW and PackBits**
-
-- Natively on x86-64, the best of five runs, in memory (the program's own clock; `python3 -m tests.burn.test_lzw --bench`), on 4 MB of each: a picture (2048×2048 indices, smooth with shapes and 5 % noise), the repository's text repeated, random bytes and zeros, on a machine shared with other work (2026-11-24):
-
 **Tests**
 
 - The module's cases are vectors made by Python's `zlib` and `gzip` and by hand (the error cases and the edge cases of incomplete and empty codes, each checked to be one Python's `zlib` accepts or rejects alike, for the same reason), and test functions for the streams: read in pieces of 1 to 100 bytes from inner streams that give 1 to 100 bytes a read, back references of 32768 bytes across the window, the bit buffer given back at a trailer, and the errors. `max_output` has cases at and one byte below each output's length, in stored and Huffman blocks, across gzip members and on 100 KB of zeros, and one below 0; a test function sums a gzip length past 2^32 ([[MYLA-423]]). With the compressor's, all 155 cases pass interpreted, natively, on aarch64 under qemu and on wasm32 under Node.
 - The compressor's cases (MYLA-352) are outputs checked against Python's `zlib` (the same bytes as zlib's where zlib's chains reach, the empty stream, stored blocks, the headers of each container), the Huffman code's lengths with and without the limit, the run-length coding of a header and the cost of a stored block; and test functions: inputs of six kinds at levels of each kind through every container and back, the sizes of the levels and of stored blocks, a writer given its input in pieces of 1 to 70000 bytes making what the functions make, and flushes. All they pass interpreted, natively, on aarch64 under qemu and on wasm32 under Node, among the module's 155 cases.
 - LZW and PackBits ([[MYLA-958]]) have cases on each function: vectors from Pillow's GIF and libtiff's TIFF encoders and by hand (a clear and an end code alone, the entry a code is about to add, no clear code first, no end code, bits after it, a code past the table and an entry right after a clear, minimum code sizes outside 1 to 8, the old LZW of TIFF 5.0, PackBits' -128, its longest repeat and runs cut short), `max_output` at and one byte below the output in a literal and in an entry's string and below 0; and test functions: inputs of six kinds and of every minimum code size from 2 to 8 through both LZWs and PackBits and back, a table that fills up without a clear (the encoder made to defer it), and GIF's LZW with 8 bits read as TIFF's old LZW. All pass interpreted, natively and on wasm32 under Node.
+
+### How it works
+
+One decoder does the work. It is given compressed bytes and decodes as far as they go: until the output it was asked for is there, the input runs out, or the stream ends. It stops only at a symbol's boundary, so a stream can be cut anywhere: before a symbol it waits for 48 bits, the most a length and a distance take, unless the input has ended, and before a block's header for 1024 bytes, more than a dynamic header takes. The functions give it all their input at once; a `Decoder` gives it each chunk its inner stream reads.
+
+The output is a list the decoder appends to. A back reference copies from it, byte by byte, as a match may overlap itself. A stream hands the list out whole when it is read whole (no copy), and keeps it as the window if it holds 32 KiB, else copies its bytes into a ring of 32 KiB; a back reference that reaches before the list reads the window. The functions never hand the list out, so they keep everything and need no window.
+
+Huffman codes are decoded with a table indexed by the next 10 bits: an entry gives the symbol and its length. A longer code (up to 15 bits) is decoded bit by bit from the code's counts, as `puff` does. The table pays: natively, `gunzip` of the benchmark below takes 1157 ms with no table (every code bit by bit), and with a table of 8, 9, 10 or 11 bits 744, 757, 735 and 746 ms. The widths differ by less than the noise; 10 bits is the fastest, and leaves few codes to the slow path.
+
+CRC-32 and Adler-32 are std.checksum's algorithms ([[Language/Standard-library/Checksum]]), written here over a part of the output, with the CRC's tables kept in the decoder. std.checksum's functions take a whole list and make the tables at each call, while the decoder sums its output a part at a time: slicing each part out for them took `gunzip` of the benchmark from 526 to 802 ms, and `gzip_reader` read 16 KiB at a time from 663 to 868 ms ([[MYLA-376]]). A form over a part of a list in std.checksum would let this module call it.
+
+### The compressor
+
+`Deflate` is zlib's algorithm. A hash of each position's next three bytes (the top 15 bits of their product with Knuth's multiplier) heads a chain of the earlier positions with that hash, in a table of 32768 heads and one of 32768 links, by position modulo 32768. A match search walks the chain, back to 32767 bytes, as far as the level's `chain` entries (a quarter of them once a match is `good`), and stops at a match of `nice` bytes; a candidate is compared byte by byte only once its bytes at the current best length and the one before it match. Levels 1 to 3 take the longest match at each position, and put its strings into the chains only if it is short; levels 4 to 9 match lazily: a match is written only if the next position has no longer one, else its first byte is a literal and the next position's match waits in its turn. A match of three bytes more than 4096 bytes back is a literal (zlib's `TOO_FAR`). The levels' numbers are zlib's table. Unlike zlib, a chain may end at position 0, so the bytes at the very start can be matched.
+
+A block gathers 16383 symbols (a literal, or a length and a distance, each an `int32`), counting their frequencies. Then it is written in the smallest of three forms, each costed in bits: its own Huffman codes (a dynamic block), whose code-length header is run-length coded across the two codes; the fixed codes; or stored, the block's input as it is, in pieces of 65535 bytes, which is why the input of a block is kept. The codes are optimal (two queues over the sorted frequencies) until one is longer than 15 bits (7 for the code-length code); then the lengths are moved up as JPEG's Annex K.3 does, which keeps the code complete. A code of fewer than two symbols gets a second one of length 1, so every decoder takes it.
+
+A writer appends its input to the input it holds, byte by byte, and compresses it once it has 64 KiB more, leaving the 262 bytes a match search wants ahead of it; the end, or a flush, compresses the rest. Once the window and the block start more than 256 KiB into the input it holds, the input before them is dropped and the positions in the chains move down by the same multiple of 32768, so the links keep their places.
+
+### Speed
+
+Natively on x86-64, the best of five runs, decompressing 100 MB (100,000,000 bytes) of mixed text (the repository's sources, pages and tests, repeated), compressed at level 6 to 25 MB, on a machine shared with other work:
+
+| What | Time | Speed |
+| --- | --- | --- |
+| `gunzip` | 757 ms | 131 MB/s |
+| `zlib_decompress` | 704 ms | 142 MB/s |
+| `inflate` (no checksum) | 623 ms | 160 MB/s |
+| `gzip_reader` over a memory stream, reads of 64 KiB | 859 ms | 116 MB/s |
+| `gzip_reader`, reads of 4 KiB | 987 ms | 101 MB/s |
+| `gzip_reader(fd_stream(0))`, each `read_str(65536)` (since D177 `read`) written to the standard output, `< file.gz > /dev/null` (the whole program) | 1108 ms | 90 MB/s |
+| `gzip -dc < file.gz > /dev/null` (GNU gzip 1.12, the whole program) | 635 ms | 157 MB/s |
+| Python's `zlib.decompress(data, 31)` (the whole program, reading the file too) | 464 ms | 215 MB/s |
+
+So `gunzip` is about 1.2 times as slow as `gzip -d`. Most of its time goes to the bytes of back references, a list `push` each, with its check of the capacity; the checksum takes about a tenth. A stream costs the copies a `Read` implies: the inner stream's chunks, the output of each read that isn't all the decoder had, and from a descriptor the conversions between `str` and `[uint8]`.
+
+Compressing the same 100 MB, natively, the best of five runs, in memory (the program's own clock), against GNU gzip 1.12 (the whole program, `gzip -N -c < file > /dev/null`) and Python's `zlib.compress`:
+
+| Level | `gzip(b, level)` | `gzip_writer`, writes of 64 KiB | `gzip -N` | `zlib.compress` | Ratio: `gzip(b, level)` | `gzip -N` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1507 ms, 66 MB/s | 2146 ms, 47 MB/s | 1400 ms, 71 MB/s | 1110 ms, 90 MB/s | 31.07 % | 31.22 % |
+| 6 | 5068 ms, 20 MB/s | 5639 ms, 18 MB/s | 3962 ms, 25 MB/s | 3451 ms, 29 MB/s | 25.30 % | 25.32 % |
+| 9 | 12919 ms, 7.7 MB/s | 13513 ms, 7.4 MB/s | 10127 ms, 9.9 MB/s | 8815 ms, 11.3 MB/s | 25.11 % | 25.12 % |
+
+So `gzip` is 1.1 times as slow as `gzip -1` and 1.3 times as slow as `gzip -6` and `-9`, and its output is a little smaller at each level. At the lazy levels most of the time goes to the chains' walks; checking the byte before the best length too took level 6 from about 650 to about 570 ms on 10 MB. A writer costs the copy of its input into the window, a `push` a byte, and the slides.
+
+### LZW and PackBits
+
+Natively on x86-64, the best of five runs, in memory (the program's own clock; `python3 -m tests.burn.test_lzw --bench`), on 4 MB of each: a picture (2048×2048 indices, smooth with shapes and 5 % noise), the repository's text repeated, random bytes and zeros, on a machine shared with other work (2026-11-24):
+
+| Input | Codec | Size | Encode | Decode |
+| --- | --- | --- | --- | --- |
+| picture | GIF LZW | 54.5 % | 54 ms, 77 MB/s | 32 ms, 133 MB/s |
+| picture | TIFF LZW | 54.5 % | 62 ms, 68 MB/s | 34 ms, 123 MB/s |
+| picture | PackBits | 100.8 % | 19 ms, 225 MB/s | 6.4 ms, 655 MB/s |
+| text | GIF LZW | 54.9 % | 59 ms, 68 MB/s | 34 ms, 116 MB/s |
+| random | GIF LZW | 137.0 % | 66 ms, 61 MB/s | 39 ms, 102 MB/s |
+| zeros | GIF LZW | 0.1 % | 28 ms, 142 MB/s | 6.6 ms, 605 MB/s |
+| zeros | PackBits | 1.6 % | 4.7 ms, 851 MB/s | 4.2 ms, 951 MB/s |
+
+Pillow on the same picture, saving and loading a file in memory (the C codecs, with Python's overhead around them): its own GIF encoder 46 ms and decoder 29 ms; libtiff's LZW 43 and 16 ms, PackBits 15 and 1.1 ms. So the LZW decoders are as fast as Pillow's GIF one and half as fast as libtiff's, which copies an entry's string with `memcpy` where this module pushes its bytes one by one. The first hash of the encoder, compress(1)'s `(byte << 5) ^ prefix`, clustered on text, whose bytes span few values: 472 ms for the text, Knuth's multiplier 59 ms.
 
 ## Archive
 
@@ -92,10 +137,18 @@ From [[Language/Standard-library/Checksum]].
 - FNV-1a, CRC-32 and Adler-32 ([[MYLA-327]]). They were std.hash's until [[MYLA-359]] moved them here (D166): std.hash is in every program, as the `Hash` trait builds on it, and a program that wants a checksum imports this module. It imports nothing.
 - None of these is cryptographic; [[MYLA-328]]'s `std.digest` has the cryptographic hashes, and std.hash the `Hasher` and wyhash.
 
-**Speed**
+### Speed
 
-- Natively on x86-64, the best of five runs over 100 MB (100,000,000 bytes), on a machine shared with other work (measured in std.hash, [[MYLA-327]]):
-- A CRC-32 of a short string takes about 60 ns (2026-11-09, `f9dd79f`), most of it building the table, which Myla can't keep in a constant. Every byte is read with a bounds check, which bounds all of these: FNV-1a's chain of multiplications is the slowest. std.compress keeps its own CRC-32 and Adler-32 over a range of a list, as these take a whole one ([[MYLA-376]]).
+Natively on x86-64, the best of five runs over 100 MB (100,000,000 bytes), on a machine shared with other work (measured in std.hash, [[MYLA-327]]):
+
+| Function | `str` | `[uint8]` |
+| --- | --- | --- |
+| `fnv1a32` | 953 MB/s | 952 MB/s |
+| `fnv1a64` | 933 MB/s | 948 MB/s |
+| `crc32` | 1167 MB/s | 1084 MB/s |
+| `adler32` | 1329 MB/s | 1335 MB/s |
+
+A CRC-32 of a short string takes about 60 ns (2026-11-09, `f9dd79f`), most of it building the table, which Myla can't keep in a constant. Every byte is read with a bounds check, which bounds all of these: FNV-1a's chain of multiplications is the slowest. std.compress keeps its own CRC-32 and Adler-32 over a range of a list, as these take a whole one ([[MYLA-376]]).
 
 ## Digest
 
@@ -108,3 +161,17 @@ From [[Language/Standard-library/Digest]].
 **Hashers**
 
 - `compress` and `close`, methods of each hasher, are its own steps (a block taken in; the padding `finish` gives a copy), public only because a method can't be private yet ([[MYLA-433]]); a program has no need of them.
+
+### Speed
+
+Advent of Code's own MD5 dominated three of its six slowest days ([[Project/AoC-2015-2021]]), so the module is tuned for the native code generator as it is: a hasher keeps one block of 16 words and allocates nothing per block, MD5's, SHA-1's and SHA-256's rounds are unrolled onto locals, and no operator in them has two compound operands, which the code generator would keep one of on the stack. Measured natively on x86-64 (a shared 2.1 GHz Xeon, best of five), 100 MB through `update` and the 2016 Day 5 workload of 2 million `md5_hex(f"abc{i}")`:
+
+| | std.digest | coreutils | AoC's `md5.my` |
+| --- | --- | --- | --- |
+| MD5 | 287 MB/s | 690 MB/s | 178 MB/s |
+| SHA-1 | 305 MB/s | 1470 MB/s (SHA-NI) | |
+| SHA-256 | 171 MB/s | 1340 MB/s (SHA-NI) | |
+| SHA-512 | 214 MB/s | 670 MB/s | |
+| 2 million short MD5s, in hex | 730 ms | | 1200 ms |
+
+Python's `hashlib` takes 1100 ms for the 2 million short MD5s; the f-strings alone take 50 ms. Of the instructions left, about a third are the compression and a third the hex digits.

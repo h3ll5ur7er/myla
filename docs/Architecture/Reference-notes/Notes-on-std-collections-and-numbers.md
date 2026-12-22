@@ -15,9 +15,24 @@ From [[Language/Standard-library/Deque]].
 - `d.iter() -> DequeIter<T>`: An iterator over the elements, front to back (D171)
 - A deque's element type comes from where it goes ([[MYLA-315]]): an annotation (`var q: Deque<int> = deque.new()`), a field, a parameter or a return type. With nothing expected, `let d = deque.new()` is an error, "cannot infer type parameter(s) T": annotate the binding. `for x in d.iter()` visits the elements front to back without making a list, and `d.iter()` starts a pipeline of [[Language/Standard-library/Iter]] (D171, [[MYLA-425]]); the iterator holds the deque as it was when `iter()` was called, and a copy of it keeps its own position. A deque holds at most 2^30 elements, the most slots a power of two in an `int` gives: a push past them is a runtime error. `grow`, a method of `Deque`, is the deque's own step, which a push takes when every slot is taken; a program has no need of it.
 
-**Speed**
+### How it works
 
-- Measured natively on x86-64, best of five runs (2026-11-07, `90177ad`):
+A deque is a ring buffer: a list of slots whose length is a power of two, the slot of the front element and the number of elements. The element `i` places from the front is in the slot `(head + i) & (slots - 1)`, so the elements can wrap around the end of the list. When every slot is taken, the next push doubles the slots, in amortized constant time.
+
+A generic `T` has no value to fill an empty slot with, so the slots of a new buffer hold copies of the first element pushed, and a doubling appends a copy of the slots as they are, which also puts the elements that wrapped around after the others again. A slot keeps its value until it is written again: what a deque holds on to is bounded by its slots, as what a list holds is by its capacity. The first growth makes 4 slots, or the power of two that `with_capacity(n)` asks for.
+
+A ring buffer was measured against two stacks (a reversed list for the front, a list for the back, half of one moved to the other when it runs out): the stacks were faster at filling a deque with a million elements and emptying it (8 against 11 ms, best of five), the ring buffer at the steady traffic of a search, where elements come and go (a million pops and pushes with a thousand in the queue: 4 against 6 ms, with strings 7 against 11 ms). The ring buffer also reaches an element by index without a branch, and a search is what a deque is for.
+
+### Speed
+
+Measured natively on x86-64, best of five runs (2026-11-07, `90177ad`):
+
+| Work | Time |
+| --- | --- |
+| 1 million `push_back`, then `pop_front` until empty | 7 ms |
+| 1 million `push_front`, then `pop_front` until empty | 6 ms |
+| The list and head index that Advent of Code solutions used as a queue, the same work | 6 ms |
+| Breadth-first search of a 1000×1000 grid with a `[bool]` per cell | 19 ms (the Advent of Code queue: 19 ms) |
 
 ## Heap
 
@@ -38,9 +53,22 @@ From [[Language/Standard-library/Heap]].
 
 - a generic `impl<T: Ord> Ord for Reverse<T>` didn't link natively when the heap was built (an operator on a generic impl, fixed by [[MYLA-367]]); it works now, but the flag needs no wrapper type.
 
-**Speed**
+### How it works
 
-- Measured natively on x86-64, best of five runs, against the `Heap` of the Advent of Code solutions (a keyed heap that swaps; 2026-11-07, `90177ad`):
+A heap is a list in which each element comes before its children, at `2i + 1` and `2i + 2`, so the first element is the one `pop` takes. `push` appends and moves the parents that the new element comes before one level down until its place is found; `pop` takes the first element and does the same from the root with the last one. Both move a hole rather than swap, one write per level. `of` is Floyd's construction: each element that has children is sifted down, the last first, which is O(n) in all. A `KeyedHeap` keeps its priorities and values in two lists side by side, so the comparisons read only `int64`s: faster than one list of `(int64, T)` pairs for small values (242 against 262 ms for a million pushes and pops of `int`) and the same for strings.
+
+### Speed
+
+Measured natively on x86-64, best of five runs, against the `Heap` of the Advent of Code solutions (a keyed heap that swaps; 2026-11-07, `90177ad`):
+
+| Work | Time |
+| --- | --- |
+| 1 million random `int`s: `push` each, then `pop` until empty, `Heap<int>` | 183 ms |
+| The same, a max-heap | 179 ms |
+| `of` the million, then `into_sorted` | 177 ms |
+| The same million pushes and pops, `KeyedHeap<int>` | 235 ms (Advent of Code's: 293 ms) |
+| Dijkstra on a random graph of 100 000 nodes and 1 million edges, `KeyedHeap<int>` | 111 ms (Advent of Code's: 135 ms) |
+| The same with a `Heap<Step>`, a struct with its own `cmp` | 169 ms |
 
 ## Btree
 
@@ -61,9 +89,52 @@ From [[Language/Standard-library/Btree]].
 
 - A map's types come from where it goes ([[MYLA-315]]): an annotation (`var m: SortedMap<str, int> = btree.new()`), a field, a parameter or a return type. With nothing expected, `let m = btree.new()` is an error, "cannot infer type parameter(s) K, V": annotate the binding. `of` and `set_of` take their types from their list, unless it is `[]`. A sorted map or set is a value: a copy changes on its own, and its first change copies the list of nodes, then each node it writes.
 
-**Speed**
+### How it works
 
-- Measured natively on x86-64, best of five runs, with a million random `int` keys (a few repeat), 2026-11-08, `d0e4f0c`:
+A B+ tree: the keys and values are in the leaves, which are linked in key order, and an inner node holds keys that only route a search, one fewer than its children. Every leaf is at the same depth. A node has at most 63 keys (`ORDER` is 64 children), and every node but the root has at least 31, so a million keys take four levels.
+
+Myla has no references, so the tree is an arena: the nodes are a list, and an inner node names its children by their index there. A node's keys, values and children are lists of their own. An update changes the nodes on its path in place, since each is the only copy of itself; a node that a removal frees goes on a list of free slots, which the next new node takes.
+
+Updates are top-down, in one pass: an insert splits a full child before it enters it, and a removal gives a child at the minimum a key from a sibling that can spare one, or merges the two, before it enters it. So the leaf it ends at has room, or a key to spare, and nothing travels back up. A search within a node halves its range down to 8 keys and then goes on one key at a time, which branches more predictably than halving to the end.
+
+`union`, `intersection` and `difference` merge the two sets' elements and build the result's tree from the sorted list, level by level, in O(n + m).
+
+### Speed
+
+Measured natively on x86-64, best of five runs, with a million random `int` keys (a few repeat), 2026-11-08, `d0e4f0c`:
+
+| Work | Time |
+| --- | --- |
+| 1 million `insert`, `SortedMap<int, int>` | 369 ms (`[int: int]`: 148 ms) |
+| 1 million `get` of them | 253 ms (`[int: int]`: 34 ms) |
+| 1 million `range` of about 10 keys each | 421 ms |
+| 1 million `remove` | 502 ms (`[int: int]`: 32 ms) |
+| 1 million `insert`, `SortedSet<int>` | 345 ms (std.set's `Set<int>`: 132 ms) |
+| 1 million `contains` | 243 ms (`Set<int>`: 26 ms) |
+
+The hash map is seven times as fast to look up in: it reaches a key in one probe, the tree in a search per level, four levels of nodes spread over memory. Take a sorted map for what a hash map can't do: the keys in order, `floor`, `ceiling` and `range`.
+
+What was measured on the way, for 1 million inserts and gets of `int`:
+
+| Layout | Insert | Get |
+| --- | --- | --- |
+| The arena of this module, `ORDER` 64 | 335 ms | 246 ms |
+| A nested tree of enum values, `enum Tree { Leaf([int], [int]), Inner([int], [Tree]) }`, each update copying its path | 1636 ms | 283 ms |
+| A flat arena: every node's keys in one list, `MAX_KEYS` slots per node | 284 ms | 193 ms |
+
+The flat arena is a sixth faster to insert into and a fifth to look up in, but its free slots must hold something, and a generic `K` or `V` has no empty value: they would hold copies of keys and values that are gone, as a deque's free slots do, and keep them alive. The node lists keep only what is in the map.
+
+`ORDER`, the most children of a node, tuned by the same measurement with a remove of each key after:
+
+| `ORDER` | Insert | Get | Remove |
+| --- | --- | --- | --- |
+| 32 | 377 ms | 293 ms | 515 ms |
+| 48 | 344 ms | 258 ms | 498 ms |
+| 64 | 360 ms | 251 ms | 503 ms |
+| 96 | 369 ms | 249 ms | 554 ms |
+| 128 | 383 ms | 252 ms | 570 ms |
+
+A search to the end by halving took 279 ms for the million gets, one by one from 8 keys 244 ms, one by one through the whole node 235 ms; 8 keeps the number of comparisons low for a key that is expensive to compare, such as a `str`. Halving with `(lo + hi) / 2` instead of `>> 1` cost a fifth of a lookup, as the native backend divides by 2 with `idiv`. An insert takes the node's lists out of the node before it shifts them, so that each write goes to the list and not through the node: 420 ms became 351.
 
 ## Bitset
 
@@ -79,10 +150,17 @@ From [[Language/Standard-library/Bitset]].
 - `for i in b.iter()` visits them in order, without the list `b.items()` makes ([[MYLA-553]]): `b.iter()` is a `BitSetIter`, an `Iterator<int>` (D171) that holds the set as it was and a copy of which keeps its own position, so it goes into a pipeline of [[Language/Standard-library/Iter|std.iter]] too, `b.iter() |> iter.filter((i) => i % 2 == 0) |> iter.count()`. `next_from` does without either:
 - `for i in b` isn't possible: a `BitSet` isn't an iterator itself (D171), and the checker's message says to write `b.iter()` (`help: 'bitset.BitSet' is not an Iterator: write 'b.iter()'`).
 
-**Speed**
+### Speed
 
-- Measured natively on x86-64, best of five runs (2026-11-08, `38c1555`):
-- A `[bool]` is faster for one bit at a time, where each `BitSet` call checks its bounds; the bit set takes a bit per integer (1.25 MB for 10 million) and does the set operations a word at a time. The highest and lowest bits of a word are std.int's `leading_zeros` and `trailing_zeros` ([[MYLA-396]]). The counting is a SWAR popcount, the module's own: std.int's `count_ones` is the same, but the native backend inlines only a module's own functions, and through a call to it `popcount` took a quarter longer (156 against 125 ms for 2^26 words, [[MYLA-368]]).
+Measured natively on x86-64, best of five runs (2026-11-08, `38c1555`):
+
+| Work | Time |
+| --- | --- |
+| The sieve above, to 10 million, with a fixed `BitSet` | 107 ms |
+| The same with a `[bool]` | 81 ms |
+| `union`, `intersection` and their `popcount`s, of two sets of a million bits, 100 times | 11 ms |
+
+A `[bool]` is faster for one bit at a time, where each `BitSet` call checks its bounds; the bit set takes a bit per integer (1.25 MB for 10 million) and does the set operations a word at a time. The highest and lowest bits of a word are std.int's `leading_zeros` and `trailing_zeros` ([[MYLA-396]]). The counting is a SWAR popcount, the module's own: std.int's `count_ones` is the same, but the native backend inlines only a module's own functions, and through a call to it `popcount` took a quarter longer (156 against 125 ms for 2^26 words, [[MYLA-368]]).
 
 ## Graph
 
@@ -105,9 +183,21 @@ From [[Language/Standard-library/Graph]].
 
 - `bfs` and `dijkstra` keep a map keyed by node, which costs a hash and a probe per edge. `bfs_dense` and `dijkstra_dense` take nodes numbered 0 to n - 1 and keep lists instead. A `start` or a neighbour outside them is a failure that names it (`bfs_dense: node 2 has a neighbour 3, out of range for 3 nodes`), and so is a negative `n` (D184, [[MYLA-550]]); with no nodes the result is empty whatever the start. On a grid, [[Language/Standard-library/Grid]]'s `index` and `pos` number the cells; a state such as a cell and a direction numbers as `index(p) * 4 + dir`.
 
-**Speed**
+### Speed
 
-- Measured natively on x86-64, best of five runs, on a 1000×1000 grid (2026-11-08, `38c1555`):
+Measured natively on x86-64, best of five runs, on a 1000×1000 grid (2026-11-08, `38c1555`):
+
+| Work | Time |
+| --- | --- |
+| `bfs` over the open grid, nodes `(x, y)`, `next` from `neighbours4` | 426 ms |
+| `bfs_dense` over it, `next` through `pos`, `neighbours4` and `index` | 93 ms |
+| `bfs_dense` over it, `next` computing the indices | 42 ms |
+| `dijkstra` over the grid with weights 1 to 9, nodes `(x, y)` | 1008 ms |
+| `dijkstra_dense` over it | 187 ms |
+| `dijkstra_path` from one corner to the other | 1069 ms |
+| `astar` from one corner to the other, `h` the Manhattan distance | 1046 ms |
+
+The maps keyed by node make `bfs` and `dijkstra` four to ten times slower than the dense searches, so a grid's searches go dense. `astar` with the Manhattan distance saves little on a grid of weights 1 to 9, where it underestimates by far.
 
 ## Grid
 
@@ -141,9 +231,17 @@ From [[Language/Standard-library/Unionfind]].
 - `UnionFind`, disjoint sets of the integers 0 to n - 1 ([[MYLA-342]]). It joins two sets and tells whether two integers are in the same one, in nearly constant time each. The module imports nothing.
 - Every method but `len` and `sets` needs a `var` place (see below). An integer outside 0 to `len() - 1` is a failure that names the method and the integer, `unionfind.find: element 3 is out of range for 3 elements`, and `new` of a negative number is one too (D184, [[MYLA-550]]; they were a list's index error).
 
-**Speed**
+### How it works
 
-- Measured natively on x86-64, best of five runs: `new(1000000)`, a million `union`s of random pairs, then a `find` of each integer: 82 ms (2026-11-08, `38c1555`).
+The sets are a forest: each integer points at a parent, a root at itself, and the root stands for its tree's set. `find` follows the parents to the root, then points every integer it passed straight at the root (path compression). `union` hangs the root of the lower tree under the root of the other (union by rank, a rank being an upper bound of a tree's height). With both, any run of m operations on n integers takes O(m α(n)) time, α the inverse of Ackermann's function, below 5 for any n that fits in memory.
+
+`find` changes the forest, so it takes `var self`, and so do `union`, `same`, `size_of` and `groups`, which call it. A union-find is a value: a copy has its own forest, and its compressed paths are part of it.
+
+The integers are what the sets hold. Other values are numbered first, with a `[T: int]` map from each to its number; [[Language/Standard-library/Graph]]'s `components` does that for the nodes of a graph.
+
+### Speed
+
+Measured natively on x86-64, best of five runs: `new(1000000)`, a million `union`s of random pairs, then a `find` of each integer: 82 ms (2026-11-08, `38c1555`).
 
 ## Cache
 
@@ -161,10 +259,18 @@ From [[Language/Standard-library/Cache]].
 
 - The step can be written where it is given, as a block after the call (D320) holding a lambda whose parameters' types then come from `recursive`'s, once its type arguments are named (from a block alone they aren't inferred):
 
-**How it works**
+### How it works
 
-- An `Lru` is a doubly linked list of indices, as Myla has no references: an entry lives in a slot of four lists (its key, its value, and the slots before and after it in the recency order, -1 at the ends), a map takes a key to its slot, and `head` and `tail` are the most and the least recently used slot. `get` moves the slot to the head; `put` of a new key into a full cache takes the tail's slot, `remove` puts its slot on a free list for the next `put`. Each is one or two map operations and a few index writes: constant time on average ([[MYLA-310]]'s removal). The slots never outnumber the capacity, and a slot keeps its old key and value until it is written again: a generic `V` has nothing else to fill it with.
-- Measured natively on x86-64 with [[Language/Standard-library/Bench]] (median of 5, 1 million operations on random keys, 2026-11-09, `4cdb0af`):
+An `Lru` is a doubly linked list of indices, as Myla has no references: an entry lives in a slot of four lists (its key, its value, and the slots before and after it in the recency order, -1 at the ends), a map takes a key to its slot, and `head` and `tail` are the most and the least recently used slot. `get` moves the slot to the head; `put` of a new key into a full cache takes the tail's slot, `remove` puts its slot on a free list for the next `put`. Each is one or two map operations and a few index writes: constant time on average ([[MYLA-310]]'s removal). The slots never outnumber the capacity, and a slot keeps its old key and value until it is written again: a generic `V` has nothing else to fill it with.
+
+Measured natively on x86-64 with [[Language/Standard-library/Bench]] (median of 5, 1 million operations on random keys, 2026-11-09, `4cdb0af`):
+
+| Work | `[int: int]` | `Lru<int, int>` |
+| --- | --- | --- |
+| `put`, 64k keys, capacity 64k | 23.0 ms | 45.2 ms |
+| `put`, 128k keys, capacity 64k (evicting) | – | 124 ms |
+| half `get`, half `put`, and a `get` of another key each, 128k keys | 68.1 ms | 92.4 ms (capacity 64k), 91.5 ms (256k) |
+| `Memo` by `recursive`, Fibonacci 1 million deep | – | 486 ms |
 
 ## Num
 
@@ -190,10 +296,23 @@ From [[Language/Standard-library/Num]].
 - `shortest_digits32(bits: uint32) -> (uint64, int32)`: The same for a positive finite float32's bits, a decimal read back by rounding it to the float32 directly (Java's `Float.toString`, numpy's repr): `(1, -1)` for `0.1f32`'s bits 1036831949. `print` writes these digits but for two of the 2^31 float32s, where D155's reading (as a float64, then rounded) makes them read back otherwise ([[MYLA-1080]])
 - `format("{}", x)` writes a float as `print` does, in its shortest round-trip form (`0.1`, `1e300`, D155); `format_float` is Python's `repr` of it (`1.0`, `1e+300`), with `print`'s digits ([[MYLA-849]]: it rounded the exact decimal to each count of digits and so wrote 17 where 16 read back, for a power of two whose nearest 16 digits are below it and read back as the float below).
 
-**Speed**
+### Speed
 
-- `json.parse` of 300 kB of one number repeated, natively, before and after [[MYLA-843]] (2026-11-18, over 3add216; a shared machine):
-- Printing a float of random bits took 3.4 M instructions natively and takes 7,500 now (callgrind, 200 floats: 674.6 M before, 1.94 M after, 0.44 M of them the program's own, same date and commit; [[MYLA-849]]).
+`parse_int_radix(s, 10)` reads 10 million decimal strings of 1 to 19 digits in about 315 ms natively, about 32 ns each (best of 7 runs, on a machine shared with other work); `parse_int` takes about 510 ms for the same strings, as it scans each one three times.
+
+`json.parse` of 300 kB of one number repeated, natively, before and after [[MYLA-843]] (2026-11-18, over 3add216; a shared machine):
+
+| Item | Before | After |
+| --- | --- | --- |
+| `"abcdefghi"` (a string) | 3 ms | 4 ms |
+| `12345` | 10 ms | 9 ms |
+| `12345.678` | 259 ms | 7 ms |
+| `1.5` | 279 ms | 14 ms |
+| `0.30000000000000004` | 148 ms | 5 ms |
+| `1e-300` | 3,512 ms | 11 ms |
+| `2.5e-320` (subnormal) | 2,914 ms | 11 ms |
+
+Printing a float of random bits took 3.4 M instructions natively and takes 7,500 now (callgrind, 200 floats: 674.6 M before, 1.94 M after, 0.44 M of them the program's own, same date and commit; [[MYLA-849]]).
 
 ## Math
 
@@ -224,6 +343,30 @@ From [[Language/Standard-library/Bigint]].
 
 - `a.mag_u64()`, the low 64 bits of the magnitude, is the step `to_uint64` and `hash` share, public only because a method can't be private yet ([[MYLA-433]]); a program has no need of it.
 
+### How it works
+
+The magnitude is a `[uint32]`, least significant limb first, with no high zero limbs; a product of two limbs and a carry fits a `uint64`. Zero is the empty list and never negative, so every value has exactly one form.
+
+- **Multiplication** is schoolbook while the shorter operand has fewer than 64 limbs, and Karatsuba's above; a square is schoolbook below 128 limbs, where the products of two different limbs are made once. An operand more than twice as long as the other is cut into pieces of the other's length.
+- **Division** is Knuth's algorithm D (TAOCP 4.3.1). When the divisor and the quotient both have 80 limbs or more it is Burnikel and Ziegler's recursive division ("Fast recursive division", 1998), which costs a small multiple of a multiplication.
+- **Text** is split by divide and conquer on the powers radix^(k·2^i), where radix^k is the largest power of the radix in a limb (10^9 for decimal). Writing divides a number by the power with about half its limbs and writes the quotient and the remainder; reading multiplies the value of the high digits by a power and adds the low ones'. Small pieces, below 40 limbs or 360 digits, are written by repeated division by radix^k and read by repeated multiplication. A radix that is a power of two is read off the bits.
+
+The results were checked against Python's integers on 9,600 random cases natively, 600 of them also interpreted and 3,300 on wasm32: sums, products, the three divisions, powers, comparison, radix conversion both ways and shifts, on operands of 1 to 6,000 digits (dividends of up to 12,000), with zero, both signs, limbs of all ones, divisors next to the dividend and quotients of limbs all ones. The same cases pass with the thresholds set to 2 to 4 limbs and 10 digits, which takes each recursion down to its smallest pieces. The module's cases pin a representative set.
+
+### Speed
+
+Natively, best of 5 runs, on a machine shared with other work (runs vary by about 15 %); Python 3.13 on the same machine for comparison:
+
+| Operation | std.bigint | Python |
+| --- | --- | --- |
+| Multiplying two 10,000-digit numbers | 0.81 ms | 0.34 ms |
+| `pow(3, 100000)` | 3.4 ms | 1.2 ms |
+| Dividing a 20,000-digit number by a 10,000-digit one | 2.1 ms | 0.69 ms |
+| Reading 100,000 digits | 36 ms | 12 ms |
+| Writing 100,000 digits | 85 ms | 25 ms |
+
+Writing by repeated division by 10^9 instead takes 700 ms for 100,000 digits, and reading by repeated multiplication 123 ms; with algorithm D in place of the recursive division, writing takes 355 ms. Karatsuba's threshold is high because each level of it makes several new lists, which cost more in Myla than in C: at 1,024 limbs a product takes 0.72 ms, against 1.63 ms by schoolbook alone.
+
 ## Random
 
 From [[Language/Standard-library/Random]].
@@ -234,14 +377,26 @@ From [[Language/Standard-library/Random]].
 - `seeded(seed: uint64) -> Rng`: A generator whose state SplitMix64 makes from `seed`: the same seed gives the same numbers, on every target and in the interpreter. Any seed is good, 0 too
 - `from_os() -> Rng`: A generator seeded from 32 bytes of the system's entropy (`__random_bytes`: getrandom(2), WASI's `random_get`), so other numbers on every run. A system that gives none is a failure, not an `Err`: no program can go on without entropy, as with Rust's `thread_rng` and Python's `os.urandom` (an exception to D164 (3), the owner's choice, [[MYLA-337]])
 
-**How it works**
+### How it works
 
-- `seeded(n)` fills the four words with four outputs of SplitMix64 started at `n`, as xoshiro's authors recommend: a seed of a few bits still gives a state of well-mixed bits, never all zero. `from_os()` takes the words from the system; an all-zero state, the one xoshiro can't leave, has a chance of 2^-256 and becomes `seeded(0)`.
-- The tests pin the outputs of the reference C code (`splitmix64.c`, `xoshiro256starstar.c`): SplitMix64's first five numbers for the seed 1234567, xoshiro256**'s first ten for the state 1, 2, 3, 4 (as the Rust crate `rand_xoshiro` pins them too), and for `seeded`, `int_in`, `float`, `boolean` and `shuffled`, the numbers of a port of that code. Test functions check that a shuffle is a permutation, that the orders of three elements, the faces of a die and `choice`'s elements come up as often as each other over many draws, and that `int_in` puts a third of its draws in the first third of a range of 3 × 2^30, where a modulo would put half.
+The generator is xoshiro256** (Blackman and Vigna, "Scrambled linear pseudorandom number generators", 2018; [prng.di.unimi.it](https://prng.di.unimi.it/)): four 64-bit words of state, a period of 2^256 - 1, and each number made of shifts, rotations, xors and two multiplications. It passes the statistical test suites (BigCrush, PractRand), and its 256 bits of state are plenty for shuffles. PCG64 was the other choice: its state moves on by a 128-bit multiplication, which is four 64-bit ones here, as Myla has no 128-bit integers.
 
-**Speed**
+`seeded(n)` fills the four words with four outputs of SplitMix64 started at `n`, as xoshiro's authors recommend: a seed of a few bits still gives a state of well-mixed bits, never all zero. `from_os()` takes the words from the system; an all-zero state, the one xoshiro can't leave, has a chance of 2^-256 and becomes `seeded(0)`.
 
-- Measured natively on x86-64, best of five runs (2026-11-08, `a1e0269`):
+`int_in`, `int64_in` and `below` have no modulo bias. Taking a random word modulo the size of the range would make some results more likely: with a range of 3 × 2^30, a 32-bit word modulo it lands in the first third half of the time. They use Lemire's method ("Fast random integer generation in an interval", 2019): multiply a random word by the size of the range and keep the high half, the result; when the low half lies among the few values that would favour some results, draw again. That takes a division only in that rare case, and a second draw almost never. `int_in` draws 32 bits (the high half of a `next_u64`), `int64_in` and `below` 64.
+
+`float` is the top 53 bits of a `next_u64` divided by 2^53. `shuffled` is Fisher and Yates's shuffle in Durstenfeld's form: from the last place to the second, swap the element there with one at a place up to it, by `int_in`.
+
+The tests pin the outputs of the reference C code (`splitmix64.c`, `xoshiro256starstar.c`): SplitMix64's first five numbers for the seed 1234567, xoshiro256**'s first ten for the state 1, 2, 3, 4 (as the Rust crate `rand_xoshiro` pins them too), and for `seeded`, `int_in`, `float`, `boolean` and `shuffled`, the numbers of a port of that code. Test functions check that a shuffle is a permutation, that the orders of three elements, the faces of a die and `choice`'s elements come up as often as each other over many draws, and that `int_in` puts a third of its draws in the first third of a range of 3 × 2^30, where a modulo would put half.
+
+### Speed
+
+Measured natively on x86-64, best of five runs (2026-11-08, `a1e0269`):
+
+| Work | Time |
+| --- | --- |
+| 100 million `next_u64` | 290 ms: 345 million numbers a second (the reference C code at `gcc -O2`: 126 ms, 790 million) |
+| 10 million `int_in(1, 7)` | 50 ms: 195 million a second |
 
 ## Algebra
 
@@ -265,9 +420,17 @@ From [[Language/Standard-library/Vector]].
 
 - Vectors are JSON arrays, as glTF writes them (D206): a `Vec3` is `[1.0, 2.0, 3.0]`, a `Vector` the array of its elements. So a `#derive(Json)` struct with a `Vec3` field reads a document's `"translation": [1, 2, 3]`. An array of another length, or an element that isn't a number, is an error with its path ([[Language/Standard-library/Json]]); a `null` reads as NaN, which std.json writes as `null`, as JavaScript does ([[MYLA-796]]). A vector prints as `(1, 2, 3)`, a spec applied to each component (`f"{v:.2}"` is `(1.00, 2.00, 3.00)`); a `Vector`'s index outside it is a runtime error that names both (`index 5 out of range for a vector of 2`).
 
-**Speed**
+### Speed
 
-- `benchmarks/linalg_std.my` times the library against the same work written by hand with `std.bench`, natively on x86-64 (2026-11-13, `3bcafb0`, the fastest run of each; this 4-core machine was shared with other work, and its medians varied by up to a third between runs):
+`benchmarks/linalg_std.my` times the library against the same work written by hand with `std.bench`, natively on x86-64 (2026-11-13, `3bcafb0`, the fastest run of each; this 4-core machine was shared with other work, and its medians varied by up to a third between runs):
+
+| Work | The library | By hand |
+| --- | --- | --- |
+| `Vec4.dot` | 3.4 ns | |
+| `Vector.dot`, 1000 elements | 1.08 µs | 0.95 µs, a loop over two `[float]` |
+| `Vector + Vector`, 1000 elements | 2.03 µs | 2.04 µs, the same loop pushing to a `[float]` |
+
+`Vector`'s operators are loops over its list; before `3bcafb0` they called a closure for each element and `Vector + Vector` took half as long again as the loop by hand (3.12 µs). `Vector.dot` checks the lengths before its loop.
 
 ## Matrix
 
@@ -283,9 +446,17 @@ From [[Language/Standard-library/Matrix]].
 - A `Matrix`'s shape is counted in int64: `matrix`, `zero_matrix`, `identity` and `*` give a runtime error for a shape past what a list holds (`a 65536x65536 matrix takes 4294967296 elements, more than a list holds`), and JSON's an error at `$.data` (D184). Matrices print by rows, a spec applied to each element (`f"{m:.1}"`).
 - A matrix is the JSON array of its elements column by column, as glTF writes a node's `"matrix"` (D206): a `Mat4` is 16 numbers, the translation in the 13th to 15th. A `Matrix` is `{"rows": 2, "cols": 3, "data": […]}`, its data column by column too; data that doesn't fit the shape is an error at `$.data`.
 
-**Speed**
+### Speed
 
-- `benchmarks/linalg_std.my`, natively on x86-64 (2026-11-13, `3bcafb0`, the fastest run of each, on a shared 4-core machine):
+`benchmarks/linalg_std.my`, natively on x86-64 (2026-11-13, `3bcafb0`, the fastest run of each, on a shared 4-core machine):
+
+| Work | The library | By hand |
+| --- | --- | --- |
+| `Mat4 * Vec4` | 19.7 ns | 19.5 ns, the 16 products written on the fields |
+| `Mat4 * Mat4` | 76 ns | 142 ns, the triple loop over two `[float]` of 16 |
+| `Matrix * Matrix`, 4x4 | 160 ns | 142 ns, the same loop |
+
+`MatN * VecN` sums each component's products; before `1abd660` it added the scaled columns, building a vector for each, and `Mat4 * Vec4` took 26 ns (`Mat4 * Mat4`, four of them, 101 ns).
 
 ## Quaternion
 

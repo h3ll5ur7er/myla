@@ -160,17 +160,30 @@ From [[Language/Standard-library/Hash]].
 
 - The seed is fixed, so a hash is the same in every run, in the interpreter and natively on each target. Don't store hashes, though: once maps get a seed of their own, `new()` may change. None of these hashes is cryptographic, and with a fixed seed none resists inputs made to collide; [[MYLA-328]]'s `std.digest` has the cryptographic ones.
 
-**How it works**
-
-- `with_seed(seed)` sets it up as wyhash does, `seed ^ mix(seed ^ S0, S1)`.
-
 **Why wyhash and not SipHash-1-3**
 
 - wyhash is about twice as fast on the integer keys that a `Hash` impl adds most, and faster on strings and long input too, where reading the bytes one at a time costs both the same. Its state is one word, while SipHash keeps four, a partial word and a length: seven words to pass back from every `add`, and the measured SipHash hasher handled only whole words. SipHash's strength is resisting collisions made on purpose, but only with a secret random key; with the fixed seed it has none, so it buys nothing here. Both versions measured gave the values of a model in Python, whose wyhash passes Zig's test vectors and whose SipHash rounds pass the reference implementation's 64 vectors of SipHash-2-4.
 
-**Speed**
+### How it works
 
-- A key of two `int32`s takes 8.7 ns from `new()` to `finish()`, a 13-byte string 16.1 ns (2026-11-07, `2583648`). Every byte is read with a bounds check. std.checksum's FNV-1a, measured the same way, runs at about 950 MB/s.
+The algorithm is wyhash, final version 4 (Wang Yi's, public domain; Zig's `std.hash.Wyhash` is the same). Its step is a *folded multiplication*: multiply two 64-bit words to 128 bits and xor the two halves. The state is one word:
+
+- `with_seed(seed)` sets it up as wyhash does, `seed ^ mix(seed ^ S0, S1)`.
+- `add_u64(x)` is one folded multiplication, `mix(state ^ x, S1)`, the construction of foldhash, the default hasher of Rust's hashbrown.
+- `add_str(s)` runs wyhash over `s`, seeded with the state. So `with_seed(k).add_str(s).finish()` is exactly wyhash's value for `s` and `k`, and Zig's test vectors for wyhash check the Hasher as well.
+- `finish()` gives the state, which a folded multiplication has just mixed.
+
+Myla has no 128-bit integer, so the product is built from four 32 × 32-bit ones.
+
+### Speed
+
+Natively on x86-64, the best of five runs over 100 MB (100,000,000 bytes), on a machine shared with other work:
+
+| Function | `str` | `[uint8]` |
+| --- | --- | --- |
+| The Hasher, `add_str` / `add_bytes` (wyhash) | 1496 MB/s | 1496 MB/s |
+
+A key of two `int32`s takes 8.7 ns from `new()` to `finish()`, a 13-byte string 16.1 ns (2026-11-07, `2583648`). Every byte is read with a bounds check. std.checksum's FNV-1a, measured the same way, runs at about 950 MB/s.
 
 ## Iter
 
@@ -195,18 +208,30 @@ From [[Language/Standard-library/Iter]].
 - A local needs no annotation, but a pipeline's type is a nest of generics, and a function that returns one spells it, through the modules' names (D170):
 - There are no trait objects, so a list can't hold iterators of different kinds. A list or a map isn't an iterator itself: `xs |> iter.map(f)` is an error, "type '[int32]' does not satisfy the bound 'I: Iterator<T>' required by 'iter.map'", with the help "'[int32]' is not an Iterator: write 'xs.iter()'" ([[MYLA-383]]). `std.list`'s own methods stay eager (D171), and a thin wrapper type with methods (`iter.of(xs).map(f)`) can be added if someone asks for it.
 
-**How it works**
-
-- An adapter's `next` loops with `while let Some(v) = self.inner.next()`, since a `for` would work on a copy of `self.inner` and leave it where it was. A `for` over an iterator costs only the function it is in: the checker rebuilds the bodies holding one, after the check, and leaves the rest as they are (`fill_in`, [[MYLA-382]]), so the tests of `std.list` and `std.map`, which every program checks, use `for`.
-
-**Speed**
-
-- MYLA-353's pipeline, the sum of `3x` over the even `3x` for `x` in `0..n`, `int64`, best of five on x86-64 (4 cores, 2026-11-08):
-- The two columns over `xs` include building the list of `n` `int64`s. Natively the pipeline over a list takes 97 ms beyond building it, the eager methods 228 ms (2.4 times as long) and 89 MB more for their two lists; from `range` it needs no list at all and is 2.4 times the hand-written loop. Interpreted it is the other way round: the pipeline from `range` takes 20 times the loop and 4.3 times the eager methods with their list built; over the list, beyond building it, the pipeline takes 21.7 s and the eager methods 3.0 s. Each `next` is an interpreted method call with its `var self` copied back, once per adapter, where the eager `map` and `filter` loop inside one call each. So `std.list`'s methods stay eager (D171), and a pipeline pays off in compiled code, or where the lists would be large or a consumer stops early.
-
 **Tests**
 
 - `#test` can't take a generic function (D116), so the module's cases are test functions (D162) that run the adapters on concrete iterators: `myla test lib/std/iter.my`, interpreted and with `--native`, on x86-64, aarch64 and wasm32. A `Strict` iterator of the tests gives 1 to `n` and fails when it is asked for one more, so `take`, `skip`, `take_while`, `zip`, `chain`, `any` and `find` are seen to ask for no value they don't need. The module imports `std.list`, `std.map` and `std.option` for its tests, all three implicit anyway, and not `std.test`.
+
+### How it works
+
+An adapter is a generic struct that holds the iterator it wraps and its closure, with a bounded impl, `impl<I: Iterator<T>, T, U> Iterator<U> for Map<I, T, U>`; its `next` calls the inner `next`. A closure can't keep state of its own, so what an adapter counts (`Take`'s `left`, `Enumerate`'s index, `FlatMap`'s current inner iterator) is a field of its struct. Natively each instance is compiled for its concrete types ([[Architecture/Monomorphization]]), so a pipeline is a nest of direct calls, one indirect call per closure per value.
+
+An adapter's `next` loops with `while let Some(v) = self.inner.next()`, since a `for` would work on a copy of `self.inner` and leave it where it was. A `for` over an iterator costs only the function it is in: the checker rebuilds the bodies holding one, after the check, and leaves the rest as they are (`fill_in`, [[MYLA-382]]), so the tests of `std.list` and `std.map`, which every program checks, use `for`.
+
+### Speed
+
+MYLA-353's pipeline, the sum of `3x` over the even `3x` for `x` in `0..n`, `int64`, best of five on x86-64 (4 cores, 2026-11-08):
+
+```myla fragment
+iter.range(0, n) |> iter.map((x) => (x as int64) * 3) |> iter.filter((x) => x % 2 == 0) |> iter.sum(0)
+```
+
+| | Hand-written `while` loop | `iter.range(0, n) \|> …` | `xs.iter() \|> …` | Eager `xs.map(…).filter(…).sum(0)` | Building `xs` alone |
+| --- | --- | --- | --- | --- | --- |
+| Native, n = 10 M | 38 ms, 9 MB | 90 ms, 9 MB | 215 ms, 144 MB | 346 ms, 233 MB | 118 ms, 144 MB |
+| Interpreted, n = 300 k | 1.09 s, 45 MB | 21.3 s, 45 MB | 23.6 s, 75 MB | 4.99 s, 118 MB | 1.94 s, 75 MB |
+
+The two columns over `xs` include building the list of `n` `int64`s. Natively the pipeline over a list takes 97 ms beyond building it, the eager methods 228 ms (2.4 times as long) and 89 MB more for their two lists; from `range` it needs no list at all and is 2.4 times the hand-written loop. Interpreted it is the other way round: the pipeline from `range` takes 20 times the loop and 4.3 times the eager methods with their list built; over the list, beyond building it, the pipeline takes 21.7 s and the eager methods 3.0 s. Each `next` is an interpreted method call with its `var self` copied back, once per adapter, where the eager `map` and `filter` loop inside one call each. So `std.list`'s methods stay eager (D171), and a pipeline pays off in compiled code, or where the lists would be large or a consumer stops early.
 
 ## Set
 
@@ -229,6 +254,18 @@ From [[Language/Standard-library/Set]].
 **Visiting the elements**
 
 - `for x in s.iter()` visits the elements in insertion order, and `s.iter()` starts a pipeline of [[Language/Standard-library/Iter]] (D171, [[MYLA-425]]): `s.iter() |> iter.filter((x) => x > 2) |> iter.count()`. The iterator holds the elements as `s.items()` gives them, as a map's `iter()` holds its pairs, so changing the set afterwards doesn't change what it visits; a copy of an iterator keeps its own position. `for x in s` without `iter()` isn't a loop over the set: a `Set` isn't an iterator itself.
+
+### Speed
+
+Measured natively on x86-64, best of five runs:
+
+| Work | Time |
+| --- | --- |
+| 1 million `insert`, then 1 million `remove`, of random `int` | 148 ms (a bare `[int: ()]` map: 153 ms) |
+| Breadth-first search of a 1000×1000 grid, `Deque` and a `Set<int>` of the cells seen | 156 ms (a bare map: 141 ms) |
+| The same search with a `[bool]` per cell | 19 ms |
+
+The set costs what its map costs. When the elements are small integers, such as the cells of a grid, a `[bool]` of them is eight times faster.
 
 ## Slice
 
@@ -269,3 +306,17 @@ From [[Language/Standard-library/Text]].
 **Layout**
 
 - `wrap` fills each line greedily. Words are the runs between ASCII whitespace, line ends included, and one space joins them, so runs of spaces and blank lines become one space. The width counts characters, as `columns`, `pad_start` and format specs do, so `"öö öö"` fits a width of 5 ([[MYLA-426]]; it counted bytes before). A word longer than the width isn't broken: it stands on a line of its own, longer than the width. A width below 1 is a runtime error. Up to the joining spaces, this is Python's `textwrap.wrap` with `break_long_words=False` and `break_on_hyphens=False`, and the comparison found the same lines for 4,000 random texts and widths.
+
+### Speed
+
+Natively, on a 10 MB text of 330,235 lines such as `p=<-3123,45> v=<7,-891002>` (1,320,940 integers), best of five runs:
+
+| What | Time | Throughput |
+| --- | --- | --- |
+| `ints` over the whole text | 45 ms | 220 MB/s |
+| `ints` over each line of `s.lines()` | 57 ms | 175 MB/s |
+| A `Scanner` reading the four numbers of each line with `expect`, `long` and `skip_space` | 69 ms | 146 MB/s |
+| `s.lines()` alone, for comparison | 29 ms | 340 MB/s |
+| Python 3.13, `int` of each `re.findall` match | 505 ms | 20 MB/s |
+
+A number of up to 9 digits (18 for `long` and `longs`) always fits, so these are added up in place. A longer one is handed to `std.num`, which knows the range exactly. Handing every number to `std.num` took `ints` 138 ms, as each needed a slice and a `Result`.

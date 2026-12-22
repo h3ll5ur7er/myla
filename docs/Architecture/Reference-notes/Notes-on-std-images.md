@@ -36,9 +36,11 @@ From [[Language/Standard-library/Draw]].
 
 - `c.line_aliased(x0, y0, x1, y1, color)`: A line of whole pixels, both ends included (Bresenham's), `color` blended onto each. Only the part within the clip's bounds is walked: the walk's pixel after k steps along the longer axis is in closed form, so a line from x = −2³¹ to 2³¹ − 1 costs the pixels it crosses on the canvas, and lights the same pixels as the whole walk ([[MYLA-1061]]). `text_bitmap` likewise counts its cells in `int64` and cuts each to the clip
 
-**Accuracy and speed**
+### Accuracy and speed
 
+- **References** (`tests/burn/test_draw.py`). Random polygons, including convex, star-shaped, self-intersecting and clipped ones, by both rules, are compared with exact per-pixel areas computed in Python, within one level. Circles, ellipses, rounded rectangles, an even-odd ring and strokes of every join, cap and a dash pattern, at 0.01 px, are compared with numpy references sampled 32 × 32 a pixel, within 4 levels, 0.4 on average. Lines are compared with Pillow's `ImageDraw.line`, rectangles with `ImageDraw.rectangle`, and scaling with `Image.resize` (nearest: equal; bilinear upscaling: within one level).
 - **Speed**, natively on 1024 × 1024 (measured on 2026-11-25 on a shared 4-core x86-64 machine, the working tree of [[MYLA-968]] over `0ad529e`): 10,000 random triangles within 64-pixel boxes, translucent, fill in about 0.11 s; 10,000 triangles with vertices anywhere on the canvas (about 90,000 pixels each) in about 8.5 s, about 100 million composited pixels a second; a polyline of 1000 random points, 3 pixels wide, strokes in 0.05 to 0.07 s depending on the join.
+- At the default tolerance the chords of a curve lie inside it, by at most a quarter of a pixel. A thin, small circle loses a little area this way, as in other renderers that flatten. Pass a smaller tolerance to `rasterize` or `coverage` for more exact curves.
 
 ## Font
 
@@ -79,14 +81,15 @@ From [[Language/Standard-library/Font]].
 
 - Masks are placed in pixels, so `masks` ignores a canvas's transform: shapes drawn at scale 2 and text through `masks` don't line up. `cache.masks_on(c, l, x, y)` gives a layout's masks for the canvas `c`, with the layout's top left corner at `(x, y)` in `c`'s user space ([[MYLA-979]]). When `c`'s transform is a translation and a uniform scale `k` (a display's scale, a zoom), the masks are the cache's at `px × k`, placed at the transformed pens: the same as laying the text out at `px × k`, since advances are linear in the size, and as cheap as `masks` once cached (0.1 µs a glyph). Under any other transform (a rotation, a skew, unequal scales, a flip) each glyph's outline is transformed and filled within `c`'s clip: exact, but rasterised every time and not cached, about 12 µs a glyph at 16 px natively (2026-12-02), so animated or rotated text costs a rasteriser's pass a glyph a frame.
 
-**Accuracy and speed**
-
-- **References** (`tests/burn/test_font.py`, against MYLA-971's corpus). Parsing is compared with a TrueType reader in Python: both faces' names and metrics, every glyph's advance, left side bearing and outline box (the box of its `glyf` header, composites included), every character of the `cmap` and every kerning pair. The 48 unhinted FreeType renderings of `A`, `g`, `@` and the composite `é` at 12, 24 and 48 px, at offsets of 0, ¼, ½ and ¾ pixel, have the same bitmap box and differ by at most 5 levels a pixel, 0.37 on average for the worst glyph (2026-11-25); the advances are FreeType's to 1/65536 pixel. Two strings with each glyph at its exact pen fraction differ by at most 5 levels; drawn through the cache, at quarter pixels, by at most 33 and 2.2 on average. Every glyph's mask at 48 px covers its curves' exact area within its perimeter times 1/16 px. Layouts of fixed and 200 random texts match a layout in Python by the rules above to 0.001 px.
-- **Speed**, natively (2026-11-25, a shared 4-core x86-64 machine): `parse` of the test font about 3 µs; the 804 characters of `benchmarks/images_pillow.py`'s paragraph at 16 px wrapped at 780 px, laid out in about 0.1 ms; laid out, rasterised with a new cache (153 masks) and drawn on an 800 by 400 canvas in about 5.5 ms, of which 2.9 ms make the canvas (`draw.blank`); with the cache kept, 3.8 ms. Pillow does the same work in 25 ms (`benchmarks/images_std.my`).
-
 **Not yet**
 
 - Of `GSUB`, the substitutions that change the number of glyphs (multiple and ligature substitutions, types 2 and 4: a font whose `liga` joins `f` and `i` into one glyph), alternates (3), unchained contexts (5) and reverse chaining (8) are skipped, and lookup flags aren't honoured (a lookup that would skip marks matches them); a language system other than the default one isn't chosen ([[MYLA-1414]]).
+
+### Accuracy and speed
+
+- **References** (`tests/burn/test_font.py`, against MYLA-971's corpus). Parsing is compared with a TrueType reader in Python: both faces' names and metrics, every glyph's advance, left side bearing and outline box (the box of its `glyf` header, composites included), every character of the `cmap` and every kerning pair. The 48 unhinted FreeType renderings of `A`, `g`, `@` and the composite `é` at 12, 24 and 48 px, at offsets of 0, ¼, ½ and ¾ pixel, have the same bitmap box and differ by at most 5 levels a pixel, 0.37 on average for the worst glyph (2026-11-25); the advances are FreeType's to 1/65536 pixel. Two strings with each glyph at its exact pen fraction differ by at most 5 levels; drawn through the cache, at quarter pixels, by at most 33 and 2.2 on average. Every glyph's mask at 48 px covers its curves' exact area within its perimeter times 1/16 px. Layouts of fixed and 200 random texts match a layout in Python by the rules above to 0.001 px.
+- **Fuzzing**: every truncation of the `.ttf` and the `.ttc` up to 512 bytes and every 17th after, and 10,000 seeded mutations, each parsed in every face with every glyph outlined and rendered and a text laid out, natively plain and `--checked`: each an `Ok` or an `Err`, never a failure.
+- **Speed**, natively (2026-11-25, a shared 4-core x86-64 machine): `parse` of the test font about 3 µs; the 804 characters of `benchmarks/images_pillow.py`'s paragraph at 16 px wrapped at 780 px, laid out in about 0.1 ms; laid out, rasterised with a new cache (153 masks) and drawn on an 800 by 400 canvas in about 5.5 ms, of which 2.9 ms make the canvas (`draw.blank`); with the cache kept, 3.8 ms. Pillow does the same work in 25 ms (`benchmarks/images_std.my`).
 
 ## Image
 
@@ -108,9 +111,18 @@ From [[Language/Standard-library/Image]].
 
 - `ImageError` is the error of every codec, std.imageio and std.imgproc (D168): `Truncated`, `BadSignature`, `Unsupported(str)`, `Corrupt(str)`, `Checksum`, `TooLarge(int64)` (the pixels asked for), `Mismatch(str)` and `Io(IoError)`, with `e.message()` and `f"{e}"`.
 
-**Speed**
+### Speed
 
-- The operations work on `data` with index arithmetic, a loop for each case and no allocation for a pixel, so natively they run about as fast as the loop a program writes by hand. Natively (`myla build`, bounds checks on, a shared x86-64 machine whose runs vary by 10 to 15 %, 2026-11-24, `6f95a1a`), the fastest of five to ten runs, over several runs, on a 4096×4096 RGBA image:
+The operations work on `data` with index arithmetic, a loop for each case and no allocation for a pixel, so natively they run about as fast as the loop a program writes by hand. Natively (`myla build`, bounds checks on, a shared x86-64 machine whose runs vary by 10 to 15 %, 2026-11-24, `6f95a1a`), the fastest of five to ten runs, over several runs, on a 4096×4096 RGBA image:
+
+| Work | std.image | The loop by hand |
+| --- | --- | --- |
+| `convert(Layout.Gray)` | 76 to 90 ms | 74 to 86 ms |
+| `flip_h()` | 200 to 228 ms | 197 to 226 ms |
+| `premultiplied()` | 222 to 232 ms | 226 to 228 ms |
+| `to_f32()` | 1.44 to 1.50 s | 1.36 s |
+
+Lists of `float32` are the slow part natively: making one this size alone took 0.48 s. `quantize` of a 1024×1024 image of about a million colours to 256 took 0.53 to 0.59 s with dithering and 0.69 to 0.70 s without (the nearest colour of each distinct colour), most of it the nearest-colour search; an image of 256 colours or fewer takes a sort, 0.09 s. The interpreter is much slower ([[Project/Standard-library-roadmap/Images-vision-and-fonts#What was measured]]), so `#test` cases use images of a few pixels.
 
 ## Imageio
 
@@ -170,9 +182,17 @@ From [[Language/Standard-library/Png]].
 
 - PNG images read and written ([[MYLA-961]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): every colour type and bit depth, transparency, interlacing and the five filters on the way in, with every chunk's CRC checked; adaptive filtering, zlib at any level and the smallest lossless colour type on the way out. Its images are std.image's ([[Language/Standard-library/Image]]); the compression is std.compress's ([[Language/Standard-library/Compress]]).
 
-**Speed**
+### Speed
 
-- Natively, on the shared 4-core x86-64 machine of 2026-11-25, the 12-megapixel picture of `benchmarks/images_std.my` (a photo-like RGB image):
+Natively, on the shared 4-core x86-64 machine of 2026-11-25, the 12-megapixel picture of `benchmarks/images_std.my` (a photo-like RGB image):
+
+| Work | std.png | Pillow 13 (libpng, zlib-ng) |
+| --- | --- | --- |
+| Decode | 400 ms (inflate 255 ms, chunks and CRC 60 ms, unfiltering about 85 ms) | 196 ms |
+| Encode, level 6, adaptive | 5.2 s (deflate 4.7 s, choosing and applying filters 0.48 s) | 3.1 s |
+| File size | 13.66 MB | 14.7 MB |
+
+Most of the time is std.compress's: the PNG side is the unfiltering (in place in the inflated data, an 8-bit image's samples are that list itself) and the filter choice, whose Paeth predictor is computed without branches.
 
 ## Jpeg
 
@@ -187,14 +207,36 @@ From [[Language/Standard-library/Jpeg]].
 - The decoder is libjpeg's, step by step, so a JPEG decodes to the same pixels everywhere and to what Pillow (libjpeg-turbo) gives (D313, decision 7):
 - The corpus of [[MYLA-971]] (`tests/burn/data/images/jpeg/`) holds every sampling factor, progressive files with spectral selection, successive approximation and restart markers, optimised tables, Adobe CMYK and EXIF orientations: each decodes to Pillow's pixels exactly, natively and `--checked`, under qemu-aarch64 and on wasm32 under Node; so do 12-megapixel baseline (4:2:0, 4:4:4) and progressive photos ([below](#speed)). Not covered by the corpus: YCCK, and a progressive file whose scans leave a coefficient not fully known, where libjpeg smooths the blocks (`do_block_smoothing`) and this decoder doesn't.
 
-**Speed**
+### How it works
 
-- Natively (`myla build`, bounds checks on), the fastest of 5 runs, over several runs on the shared 4-core x86-64 machine (other work running, so runs vary by 10 to 15 %), 2026-11-25, beside Pillow 13 (libjpeg-turbo 3.2 with SIMD) on the same files: `benchmarks/images_pillow.py`'s 4000x3000 photo saved by Pillow at quality 85 (`benchmarks/images_std.my` times a JPEG file given as an argument):
-- Where the time of the baseline 4:2:0 decode goes (phases timed with std.time): the scan about 225 ms (allocating the planes 45, Huffman decoding about 100, the IDCT about 80), then `finish` about 210 ms (allocating the output 85, upsampling 60, colour conversion 65). A third of the whole is `list.filled`, which pushes an element at a time ([[MYLA-949]]): 18 MB of planes and 36 MB of output here, and the 18 million coefficients of a progressive file (60 ms more). The progressive decode's scans take about 330 ms (their Huffman decoding about 225) and its IDCT 145.
+`Decoder.run` walks the markers from SOI and decodes each scan as it meets it. The frame header allocates every component's plane, padded to whole MCUs (and, for a progressive file, its coefficients). A sequential scan turns each block into samples at once: Huffman decoding with a table of 9 bits ahead (a code of up to 9 bits in one look, longer ones by length, as F.2.2.3), the coefficients dequantised as they are read, then `Idct.block` into the plane (a block whose AC coefficients are all zero is one value, as the full computation gives). A progressive scan adds its bits to the coefficients, which become samples after the last scan. `finish` then upsamples each component a row at a time and converts the colours.
 
-**Speed of the encoder**
+The scans' bit buffer is std.bytes's `jpeg_reader` ([[Language/Standard-library/Bytes#JPEG]]), which undoes the 0xFF 0x00 stuffing and stops at markers; the hot loops keep its `acc` and `n` in local variables and give them back only to call `refill()` ([[Language/Standard-library/Bytes#In a hot loop]]). Loading the bytes by hand in the loop instead measured no faster.
 
-- Natively (`myla build`, bounds checks on), the fastest of 5 runs on the shared 4-core x86-64 machine, 2026-11-25, beside Pillow 13 (libjpeg-turbo 3.2 with SIMD) on `benchmarks/images_pillow.py`'s 4000x3000 picture, quality 85 (`benchmarks/images_std.my`):
+The tables the encoder shares are at the top of `lib/std/jpeg.my`: the zigzag order (`natural_order`), Annex K's quantisation tables and Huffman tables (`luma_quant`, `chroma_quant`, `std_huffman`), IJG's quality scaling (`quality_scale`, `scaled_quant`), and the colour conversion's fixed-point constants.
+
+### Speed
+
+Natively (`myla build`, bounds checks on), the fastest of 5 runs, over several runs on the shared 4-core x86-64 machine (other work running, so runs vary by 10 to 15 %), 2026-11-25, beside Pillow 13 (libjpeg-turbo 3.2 with SIMD) on the same files: `benchmarks/images_pillow.py`'s 4000x3000 photo saved by Pillow at quality 85 (`benchmarks/images_std.my` times a JPEG file given as an argument):
+
+| File | std.jpeg | Pillow | Ratio |
+| --- | --- | --- | --- |
+| baseline 4:2:0, 3.3 MB | 400 to 430 ms | 74 ms | 5.5 |
+| baseline 4:4:4, 3.5 MB | 465 to 500 ms | 77 ms | 6.2 |
+| progressive 4:2:0, 2.9 MB | 650 to 780 ms | 177 ms | 3.9 |
+
+Where the time of the baseline 4:2:0 decode goes (phases timed with std.time): the scan about 225 ms (allocating the planes 45, Huffman decoding about 100, the IDCT about 80), then `finish` about 210 ms (allocating the output 85, upsampling 60, colour conversion 65). A third of the whole is `list.filled`, which pushes an element at a time ([[MYLA-949]]): 18 MB of planes and 36 MB of output here, and the 18 million coefficients of a progressive file (60 ms more). The progressive decode's scans take about 330 ms (their Huffman decoding about 225) and its IDCT 145.
+
+### Speed of the encoder
+
+Natively (`myla build`, bounds checks on), the fastest of 5 runs on the shared 4-core x86-64 machine, 2026-11-25, beside Pillow 13 (libjpeg-turbo 3.2 with SIMD) on `benchmarks/images_pillow.py`'s 4000x3000 picture, quality 85 (`benchmarks/images_std.my`):
+
+| Subsampling | std.jpeg | Pillow | Ratio | File (both) |
+| --- | --- | --- | --- | --- |
+| 4:2:0 | 300 to 305 ms | 45 ms | 6.7 | 3,278,764 bytes |
+| 4:4:4 | 390 to 430 ms | 59 ms | 7.0 | 3,467,440 bytes |
+
+Where a 4:2:0 encode's time goes (instructions counted with callgrind): the DCT about 40 %, the colour conversion and downsampling a third, quantisation and Huffman coding a quarter. The first version took 507 ms; quantising in the Huffman coder's loop, with the coefficients below a table's threshold taken as zero without the multiplication, made it 329 ms, and converting the colours and downsampling the chroma in one loop 300 ms. What remains is the compiler's: every sample, coefficient and table access is a bounds-checked list access and every value lives on the stack, where libjpeg-turbo's SIMD code does 8 or 16 at once.
 
 ## Gif
 
@@ -204,10 +246,20 @@ From [[Language/Standard-library/Gif]].
 
 - GIF images and animations ([[MYLA-964]], D313): GIF87a and GIF89a, global and local palettes, transparency, interlacing, each frame's delay and disposal (the graphic control extension) and the NETSCAPE2.0 loop count, read and written. The pixel data is LZW, from [[Language/Standard-library/Compress#LZW and PackBits]]; the images are [[Language/Standard-library/Image]]'s `Image8`, and the encoder reduces colours with its `quantize`. The plan is [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.gif (MYLA-964)]].
 
-**Speed**
+### Speed
 
-- Natively on x86-64, on a machine shared with other work (2026-11-25), against Pillow 13 on the same machine:
-- Most of a decode is allocating its buffers: std.list's `filled` pushes one sample at a time ([[MYLA-949]]); the encoder's time is `image.quantize`'s.
+Natively on x86-64, on a machine shared with other work (2026-11-25), against Pillow 13 on the same machine:
+
+| Work | std.gif | Pillow |
+| --- | --- | --- |
+| decode a 1024x1024 frame of 256 colours | 25 ms | 4 ms |
+| encode a 1024x1024 photograph-like image (quantised to 256, dithered) | 550 ms | 600 ms (its quantize alone 540 ms) |
+| encode a 1024x1024 image of 4 colours | 130 ms | |
+| `encode_all` of 100 frames of 256x256, every pixel changing (quantised) | 4.2 s | |
+| `encode_all` of 100 frames of 256x256, a moving square (4 colours) | 0.15 s, 13 KB | |
+| `decode_all` and `composite` of those 100 frames | 0.13 s and 0.04 s; 3 ms and 7 ms | |
+
+Most of a decode is allocating its buffers: std.list's `filled` pushes one sample at a time ([[MYLA-949]]); the encoder's time is `image.quantize`'s.
 
 ## Bmp
 
@@ -217,9 +269,9 @@ From [[Language/Standard-library/Bmp]].
 
 - Windows bitmaps ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): the format of Windows' clipboard and of the images inside icons. It reads what is in use, from 1-bit palettes to 32 bits with an alpha mask, uncompressed or run-length encoded, and writes 24 bits, or 32 when the image has alpha. Images are [[Language/Standard-library/Image]]'s.
 
-**Speed**
+### Speed
 
-- Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB image (50 MB, 24 bits): `encode` 120 to 124 ms, `decode` 113 to 114 ms, about 420 MB a second; most of the time is making the 50 MB list.
+Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB image (50 MB, 24 bits): `encode` 120 to 124 ms, `decode` 113 to 114 ms, about 420 MB a second; most of the time is making the 50 MB list.
 
 ## Tiff
 
@@ -233,10 +285,18 @@ From [[Language/Standard-library/Tiff]].
 
 - Pages: The chain of IFDs, walked with a guard: an IFD met a second time ends it, and so does one that takes the IFDs' bytes past the file's size, which only IFDs that overlap do (`pages` and `info` stop there; a page past it is `Mismatch`). `info` and a page's decoder read only where each IFD before it points, not its tags, so a long hostile chain costs time in proportion to the file ([[MYLA-965]]'s review: 20,000 overlapping IFDs of 20,000 entries each, 320 KB, took `info` 9 s; now 2 ms)
 
-**Speed**
+### Speed
 
-- Natively on x86-64, the best of three runs on a 4096×4096 RGB picture (50 MB of samples: smooth gradients and a little noise), in memory, on a machine shared with other work (2026-11-25, `d784466`):
-- The compression is std.compress's (its own speed is on [[Language/Standard-library/Compress]]): Deflate's encoder at level 6 dominates its row. An uncompressed file whose strips lie one after the other is taken in one slice of the file; even so, copying a list natively costs about 2 ns a byte, a slice as much as a loop of `push`es ([[MYLA-951]]), which is most of the 111 ms. An 8-bit gray or RGB(A) page is the stored samples as they are; other pages go through a table a channel from each stored value to the sample (a page of fewer pixels than a sample has values converts each sample on its own, which keeps the interpreter fast on small 16-bit images).
+Natively on x86-64, the best of three runs on a 4096×4096 RGB picture (50 MB of samples: smooth gradients and a little noise), in memory, on a machine shared with other work (2026-11-25, `d784466`):
+
+| Compression | File | `encode` | `decode` | Pillow 13's save and load (libtiff, no predictor) |
+| --- | --- | --- | --- | --- |
+| Uncompressed | 50.4 MB | 114 ms, 440 MB/s | 111 ms, 452 MB/s | 61 and 42 ms |
+| LZW, predictor | 16.2 MB | 781 ms, 64 MB/s | 511 ms, 98 MB/s | 828 and 268 ms (45.1 MB) |
+| Deflate, predictor | 14.3 MB | 3678 ms, 14 MB/s | 578 ms, 87 MB/s | 1367 and 327 ms (27.0 MB) |
+| PackBits | 50.7 MB | 463 ms, 109 MB/s | 207 ms, 243 MB/s | 173 and 38 ms |
+
+The compression is std.compress's (its own speed is on [[Language/Standard-library/Compress]]): Deflate's encoder at level 6 dominates its row. An uncompressed file whose strips lie one after the other is taken in one slice of the file; even so, copying a list natively costs about 2 ns a byte, a slice as much as a loop of `push`es ([[MYLA-951]]), which is most of the 111 ms. An 8-bit gray or RGB(A) page is the stored samples as they are; other pages go through a table a channel from each stored value to the sample (a page of fewer pixels than a sample has values converts each sample on its own, which keeps the interpreter fast on small 16-bit images).
 
 ## Pnm
 
@@ -246,9 +306,9 @@ From [[Language/Standard-library/Pnm]].
 
 - The Netpbm formats ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): PBM (bilevel), PGM (gray) and PPM (RGB), each in its plain (ASCII) and its binary form, and PAM with every tuple type of one to four channels, at any MAXVAL from 1 to 65535. They are the simplest image files there are, a short text header and the samples as they are, so the image tests write their expected pixels in PAM, and any program can read or write them with no library at all. Images are [[Language/Standard-library/Image]]'s.
 
-**Speed**
+### Speed
 
-- Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB image (50 MB): `encode` (P6) 108 to 110 ms and `decode` 114 to 116 ms, about 450 MB a second. Both are a copy of the samples behind the header, and most of the time is making the 50 MB list. Decoding another MAXVAL goes through a table of every raw value, and the plain forms parse a number a sample.
+Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB image (50 MB): `encode` (P6) 108 to 110 ms and `decode` 114 to 116 ms, about 450 MB a second. Both are a copy of the samples behind the header, and most of the time is making the 50 MB list. Decoding another MAXVAL goes through a table of every raw value, and the plain forms parse a number a sample.
 
 ## Qoi
 
@@ -262,10 +322,10 @@ From [[Language/Standard-library/Qoi]].
 
 - After the header (`qoif`, width and height as 32-bit big-endian numbers, channels, colour space) each pixel is one of: a run of 1 to 62 copies of the pixel before, an entry of a table of 64 colours seen recently (by a hash of the colour), a difference of -2 to 1 from the pixel before in each of red, green and blue, a "luma" difference (green -32 to 31, red and blue -8 to 7 relative to green's), or the colour itself, as RGB or RGBA. The pixel before the first is opaque black, and the arithmetic wraps around 256. Eight bytes, seven zeros and a one, end the file.
 
-**Speed**
-
-- Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB picture of gradients with noise and flat bands (50 MB of samples, 23.6 MB as QOI): `encode` 259 to 298 ms (about 60 megapixels a second), `decode` 337 to 363 ms (about 48 megapixels a second), of which some 100 ms is making the 50 MB list. The loops keep the pixel before in local variables and the table as 64 packed `uint32`s (red, green, blue and alpha), which took encoding from 425 ms down; reading the samples into a list made up front or a push at a time costs the same.
-
 **Tests**
 
 - The module's 12 cases pass interpreted, natively and on wasm32 under Node: `#test` cases on `info`, `encode` and `decode` with every operation, and test functions for Pillow's encoding of a 70-pixel row (a run of 62 and one, a difference, colours as they are, the table, an alpha change) read and written back byte for byte, pseudo-random RGB, RGBA and gray images round-tripping, runs to the end, an empty image, every truncation and the errors. The corpus (`tests/burn/data/images/qoi/`) decodes to Pillow's pixels (`tests.burn.test_images`' `QoiDecoder`), natively, `--checked` and interpreted, and its truncations and 10,000 seeded mutations are `Ok` or `Err`, never a runtime error; `tests.burn.test_simple_images` checks the encoder against the corpus's files byte for byte and has Pillow read what it writes. Once, on 2026-11-25, the eight reference test images of qoiformat.org (`qoi_test_images.zip`, 5.6 MB, not vendored: past the corpus's size limit) decoded to their PNGs' pixels as Pillow reads them, and seven of them encoded again byte for byte. The eighth, `edgecase.qoi`, takes the colour of an opening run (opaque black) from the table later on, which a decoder must allow (it stores every pixel's colour, a run's too) but `qoi.h`'s encoder never writes, as its table only gets colours it wrote out.
+
+### Speed
+
+Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB picture of gradients with noise and flat bands (50 MB of samples, 23.6 MB as QOI): `encode` 259 to 298 ms (about 60 megapixels a second), `decode` 337 to 363 ms (about 48 megapixels a second), of which some 100 ms is making the 50 MB list. The loops keep the pixel before in local variables and the table as 64 packed `uint32`s (red, green, blue and alpha), which took encoding from 425 ms down; reading the samples into a list made up front or a push at a time costs the same.

@@ -235,11 +235,13 @@ From [[Language/Structs-enums-and-match]].
 
 - Where an expression starts and the context expects an enum, `.Name` and `.Name(args)` are that enum's variant (D318, [[MYLA-989]]): `Font.Title` is `.Title` as an argument for a `Font` parameter, in a `let` or `var` annotated `Font`, as a struct literal's `Font` field, after `return` in a function that returns a `Font`, assigned to a `Font` place, as an element of a `[Font]`, beside a `Font` on the other side of `==` or `!=`, and as a branch's value where another branch says the type.
 - **Not at the start of a line:** a line that starts with `.` and a name continues the line before it (D315, [[MYLA-589]]), so `let f: Font =⏎ .Title` is one statement and `x⏎ .Title` is the field `x.Title`, never a variant. A block's first line has no line before it to continue (D315 keeps the line break after `{` and `;`), and a statement that starts there with `.` is the parse error `a statement can't start with '.'` (it would be a useless statement anyway). On one line, a block's value may be one: `if c { .Body } else { .Sized(2) }`. A match arm's line `.Red => …` is a pattern, as before.
+- **Implementation:** the parser builds `GetField(Name("%implicit"), Name)`; the checker renames the marker to the expected enum, which `fill_in` puts in place, so the interpreter and the backends see `E.Name`.
 
 **A variant as a function value**
 
 - Where a function type is expected, a variant with a payload named without arguments is the function that builds it (D319, [[MYLA-991]]): `Msg.Rename` where a `(str) -> Msg` is expected is `(s) => Msg.Rename(s)`. That holds for an argument, an annotated `let` or `var` and a struct literal's field, for the implicit form (`.Rename`, its enum the function type's result) and for the prelude's `Some`, `Ok` and `Err`, whose type arguments come from the function type.
 - **In a generic call** the variant has its own function type, `(payload) -> Enum`, as a named function has, so it solves the call's type parameters where its parameter's function type is still open (D363, [[MYLA-1192]]): with `fun sender<T>(f: (T) -> Msg) -> Sender<T>`, `sender(Msg.Progress)` is a `Sender<int>`; so do `xs.map(Msg.Progress)`, a generic method's `cx.sender(.Progress)` (the enum read from the result the receiver fixed), a generic struct's field and a generic variant's payload. A generic enum's variant takes its type arguments from what the parameter's type knows (`apply(1, Some)` with `apply<T, U>(x: T, f: (T) -> U)`: `T` is `int`, so `Some` is `(int) -> Option<int>`); what it leaves open is the error `cannot infer type argument(s) E for 'Result.Ok' as a function: the '(int32) -> U' expected here leaves them open; …`, at the variant.
+- **Implementation:** the checker puts the lambda `(%v0) => Msg.Rename(%v0)` in the variant's place (`variant_value`, through `fill_in`'s `rewrites`), so the runners see an ordinary lambda.
 
 **match**
 
@@ -270,6 +272,7 @@ From [[Language/Functions-and-closures]].
 **Named arguments**
 
 - An argument may be written `name: value`, with its parameter's name (D317, [[MYLA-987]]). Positional arguments come first, named ones after them in any order, and a parameter with a default may be left out wherever the arguments after it are named.
+- **Implementation:** the parser keeps a named argument as `Binary("%named", name, value)`; the checker, which knows the callee, records the call in its parameters' order (`positional_args`) and `fill_in` puts that call in its place, so the interpreter and the backends never see a name.
 
 **A trailing block**
 
@@ -278,6 +281,7 @@ From [[Language/Functions-and-closures]].
 - **A method's:** `x.on_tap { … }` calls a method with only a trailing block, its parentheses left out as a name's are (D430). `{ name: …` after `x.name` is no block but a struct literal after a qualified name, which Myla hasn't: the error says to import the type's name.
 - **An action block:** where the parameter is lib/ui's `Action`, the block is an action block, `action { … }` ([[Language/UI-library#a-views-own-state-view-declarations-and-uilocal]], D421): `button("+") { cx.send(.Add) }`; in a `view`, it assigns the view's state.
 - A block's lambda captures as any lambda does (by value, D93): it can't assign the caller's variables.
+- **Implementation:** the parser keeps the block as the argument `Binary("%block", _, lambda)`; the checker, which knows the parameter's type, makes it the lambda (`infer_block_arg`) and `fill_in` puts it in place, so the interpreter and the backends see an ordinary call with a lambda.
 
 **A collecting block**
 
@@ -285,6 +289,7 @@ From [[Language/Functions-and-closures]].
 - **Not a function's body:** `return` and `become` in a collecting block are errors (`a collecting block can't 'return'`), so the rule that every path of a value-returning function returns is untouched by it; `?`, `await`, and a `break` or `continue` aimed at a loop around the call can't leave it either (`a collecting block can't use '?': it gives the list, not a function's result`, `a collecting block can't 'await': …`, `a collecting block can't 'break' out of a loop around it`, [[MYLA-1000]]). A `defer` inside runs when its block ends, as anywhere.
 - **It reads, it doesn't assign:** the block is evaluated as a lambda's body, so it captures the variables around it by value (D93) and can't assign them (`a collecting block can't change 'count': it reads the variables around it`); its own `let`s and `var`s are its own.
 - A container whose children come last and has options with defaults before them gives the children a default too (`children: [View] = []`), as D136 asks of a parameter after one with a default; `vstack(spacing: 8) { … }` then fills `spacing` by name and the children by the block.
+- **Implementation:** the checker makes the block the call `((%list0) => { var %list = %list0; …; return %list })([])`, each expression statement `%collect(x)`, which it turns into `%list.push(x)`, `%list.extend(x)` or `x` once `x`'s type is known (`collecting_block`, `infer_collect`); `fill_in` puts that in place, so the runners see an ordinary call of a lambda.
 
 **Function values**
 
@@ -372,10 +377,10 @@ From [[Language/Generics]].
 
 - Type arguments are written in **type positions**: `Box<int>`, `Result<str, IoError>`, `[Option<T>]` (D34). A call of a generic function or method may name them too, `mk<int>()` ([explicit type arguments](#explicit-type-arguments), D169); otherwise, at a call or construction they are inferred:
 - Arguments are typed left to right. Once a parameter's type is fully known from earlier arguments, it is used as the expected type of the next argument, so `prepend(x, List.Nil)` works.
-**   A lambda argument needs less: when its parameter's type is a function type whose parameter types are known (`(int) -> U` once `T` is `int`), the lambda takes them and its result is inferred from its body, which binds `U`. So `apply(3, (x) => x * 2)` and `opt.map((x) => x + 1)` need no annotation ([[MYLA-356]]).**
+   A lambda argument needs less: when its parameter's type is a function type whose parameter types are known (`(int) -> U` once `T` is `int`), the lambda takes them and its result is inferred from its body, which binds `U`. So `apply(3, (x) => x * 2)` and `opt.map((x) => x + 1)` need no annotation ([[MYLA-356]]).
    A bound naming a generic trait with its arguments, `I: Iterator<T>`, fixes them once its parameter is known: the type an argument gives `I` has one impl of `Iterator` (D55), whose argument is `T` ([[Language/Methods-and-traits#bounds]], D171). So `fun count<I: Iterator<T>, T>(it: I) -> int` needs nothing else, and in `map(it, (x) => x * 3)` the lambda's `x` is the iterator's `T`. An operator trait's bound does the same once its right operand's (or index's) type is known, which picks the impl (D200, [[MYLA-802]]): `C: Index<int, T>` takes `T` from the result of `C`'s impl of `Index<int, …>` (a list's, map's or string's own indexing among them: an `[int64]` makes `T` an `int64`), `A: Mul<float, O>` `O` from `A`'s `Mul<float, …>`, and `N: Neg<O>` `O` from `N`'s `-`; a bound whose right operand is still open fixes nothing. Two bounds that would fix one parameter differently are the error of the second: `type 'B<str>' does not satisfy the bound 'D: Index<int32, int32>' required by 'first': it implements 'Index<int32, str>'`. Native code solves the instance's `T` the same way.
 - The expected type of the whole expression (an annotation, a parameter, a return type, a field, a list's element) seeds struct literals and enum variants, and fixes the type parameters of a generic function's or method's call that its arguments leave open ([[MYLA-315]]): `let d: Deque<int> = deque.new()`, `return mk()` in a function that returns `B<str>`, `f(mk())` where `f` takes a `B<int>`, `Graph { todo: deque.new() }`. What the arguments fix comes first; the expected type only fills the rest, and hints the arguments whose parameter's type the earlier ones leave open, so `let b: B<int64> = of([5000000000])` makes the list an `[int64]`. An expected type that doesn't fit the result is not an error here: the call's type is compared where it is used.
-**   Inside generic code a type parameter of the enclosing function is a known type, so the return type `B<T>` gives the field `items: [T]` of `B { items: [] }` its type, as it does an empty map `[:]` or `None`.**
+   Inside generic code a type parameter of the enclosing function is a known type, so the return type `B<T>` gives the field `items: [T]` of `B { items: [] }` its type, as it does an empty map `[:]` or `None`.
 - The branches of an `if` and the arms of a `match` used as a value are typed against each other when nothing is expected: one whose value can't say its whole type alone (`None`, `[]`, `[:]`, `Err(e)`, `Ok(x)`, a generic enum's variant that leaves a parameter out) is checked after the others, with the first one's type expected, so `let v = if n > 0 { Some(n) } else { None }` is an `Option<int>` ([[MYLA-290]]). When no branch says it (`if c { Ok(1) } else { Err("e") }`), annotate the binding.
 - The elements of a list or map literal share one type, which all of them fix together when nothing is expected: an element that leaves a type parameter open (`None`, `[]`, `Err(e)`, `Either.Left(1)`) leaves it to a later element, so `[Either.Left(1), Either.Right("a")]` is an `[Either<int, str>]`, `[None, Some(2u8)]` an `[Option<uint8>]`, `[[], [1]]` an `[[int]]` and `["a": None, "b": Some(2)]` a `[str: Option<int>]`, as in Rust ([[MYLA-401]]); this holds inside nested lists, maps and tuples too (`[(None, 'a'), (Some("b"), 'c')]`). What an earlier element fixed hints the later ones, so `[Either.Left(1u8), Either.Left(2), Either.Right("x")]` makes the `2` a `uint8`. When no element fixes a parameter (`[Either.Left(1), Either.Left(2)]`), the first element that left it open reports it, as it would alone; an element of another type is a mismatch that shows the open parameter as `_` ("type mismatch: 'Option<_>' vs 'int32'").
 - Only a function may have one: an impl's type parameters are its type's own, in order (D55), so `impl<I: Iterator<T>, T> Eq for W<I>` is the error `the impl's type parameter 'T' is not one of 'W<I>'`, with a hint to make it a generic function's or a type parameter of `W` ([[MYLA-564]]).
@@ -390,12 +395,23 @@ From [[Language/Generics]].
 - `#main` and `#test` can't be applied to generic declarations. `#derive` can ([[MYLA-379]]): the impl it writes is bounded by the trait on every type parameter, `impl<T: Eq> Eq for Box<T>` ([[Language/Methods-and-traits]]).
 - A generic `impl` on a built-in type is for lists and maps: `impl<T> [T] { fun second(self) -> T { … } }`, `impl<K: Eq + Hash, V> [K: V]` (a key needs its bound written, D167), their type parameters bound by the receiver's type ([[MYLA-221]]).
 
-**How generics run**
+### How generics run
 
-- Interpreter: Erasure: one body serves every instantiation. Each generic call binds the callee's type parameters to the types the checker solved there (D172, [[MYLA-414]]), so arithmetic, comparisons and formatting typed by a type parameter behave as for the concrete type: an `int8` sum overflows (D175), a `uint64` compares and prints unsigned, a `float32` rounds; a trait's function on a type parameter (`T.zero()`) and a method on a value of type-parameter type find their type there
-- Each instantiation gets its own name, whatever the type arguments are called ([[MYLA-9]], [[Architecture/Monomorphization]]).
-- Polymorphic recursion, a generic function calling itself with a larger type (`grow<T>` calling `grow<[T]>`), directly or through other functions, would need an instance for every size in native code, so it is a type error at the call that makes the type larger, for every command (`myla check`, `run`, `interp` and `build`), whether the program calls the function or not ([[MYLA-543]]):
-- The checker sees the calls whose type arguments are written with the caller's type parameters. A recursion through a trait's method (`run<T: Tr>` calling `x.go()`, whose impl for `Box<U>` calls `run<Box<[U]>>`) it can't see, since which impl a call reaches depends on the type: the interpreter runs it and `myla build` refuses the call once the type arguments grow 65 types deep or past 4,096 parts ([[MYLA-415]]). A deep type the program writes, `id(x)` of a list 65 or 100 deep, is no recursion and builds, and so does a recursion that passes it on unchanged ([[MYLA-544]], [[MYLA-543]]). The operators of a generic impl (`impl<T: Add> Add for Box<T>`) call its instance for the operands' types, as its methods do.
+| Backend | Strategy |
+| --- | --- |
+| Interpreter | Erasure: one body serves every instantiation. Each generic call binds the callee's type parameters to the types the checker solved there (D172, [[MYLA-414]]), so arithmetic, comparisons and formatting typed by a type parameter behave as for the concrete type: an `int8` sum overflows (D175), a `uint64` compares and prints unsigned, a `float32` rounds; a trait's function on a type parameter (`T.zero()`) and a method on a value of type-parameter type find their type there |
+| Native backend | Monomorphizes during code generation with a substitution map (the retired Python backend stamped out copies in a separate pass and checked the concrete program again) |
+
+Each instantiation gets its own name, whatever the type arguments are called ([[MYLA-9]], [[Architecture/Monomorphization]]).
+
+Polymorphic recursion, a generic function calling itself with a larger type (`grow<T>` calling `grow<[T]>`), directly or through other functions, would need an instance for every size in native code, so it is a type error at the call that makes the type larger, for every command (`myla check`, `run`, `interp` and `build`), whether the program calls the function or not ([[MYLA-543]]):
+
+```
+type error: the instances of 'grow' nest without end: this call, in 'grow<T>', asks for 'grow<[T]>'
+note: 'grow' calls itself with a larger type at each step (polymorphic recursion), which native code can't be built for
+```
+
+The checker sees the calls whose type arguments are written with the caller's type parameters. A recursion through a trait's method (`run<T: Tr>` calling `x.go()`, whose impl for `Box<U>` calls `run<Box<[U]>>`) it can't see, since which impl a call reaches depends on the type: the interpreter runs it and `myla build` refuses the call once the type arguments grow 65 types deep or past 4,096 parts ([[MYLA-415]]). A deep type the program writes, `id(x)` of a list 65 or 100 deep, is no recursion and builds, and so does a recursion that passes it on unchanged ([[MYLA-544]], [[MYLA-543]]). The operators of a generic impl (`impl<T: Add> Add for Box<T>`) call its instance for the operands' types, as its methods do.
 
 ## Modules
 
