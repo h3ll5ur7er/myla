@@ -467,6 +467,53 @@ async fun main() {
 
 `app.local<T>(query, name)` and `app.set_local(query, name, value)` read and start a slot by its name, and `Preview.set_local` starts one in a preview. A slot's write is the whole value, made from the one the view was built with: two writes of one event compose field by field.
 
+## Changes that move
+
+A list that is sorted, or a part that opens, is easier to follow when it moves. Wrap the action in `with_animation`, and everything the change moves goes there over a moment:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, button, for_each, with_animation
+
+enum Msg { Sort }
+
+struct Fruit {
+    names: [str],
+}
+
+impl Model<Msg, ()> for Fruit {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        self.names = self.names.sorted()
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            button("Sort", with_animation(.EaseOut(0.3), cx.send(.Sort)))
+            for_each(self.names, (n) => n) { (n) => text(n) }
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Fruit { names: ["Pears", "Apples"] }, ())
+    await app.press(by.label("Sort"))
+    print(app.tree())
+}
+// output:
+// vstack
+//   button "Sort" [focused]
+//   text "Apples"
+//   text "Pears"
+```
+
+- `.EaseOut(0.3)` is the curve and the time: 0.3 seconds, fast at first. `.Default` is a good choice when you have none; `.Spring(0.4, 0.3)` bounces a little.
+- The rows need their key, the name here: it is how the library knows that "Pears" is the row that was at the top.
+- The test sees the sorted list at once. Animations only change what is painted.
+
+A view that comes or goes fades. `.transition(.Slide(.Top))` lets it slide in as well. `examples/ui_animation.my` shows it all in one window, and [[Language/UI-library#animation]] lists the curves and transitions.
+
 ## Background work: jobs
 
 `update` never waits: it can't `await`, and it isn't async. Work that takes time (a file, the network, a timer) is a `Job` that `update` returns, which the framework runs as a task of its own; its result comes back as a message. `cx.perform(f, to)` runs the async function `f` and posts `to(result)`:
@@ -820,7 +867,7 @@ async fun main() {
 - Without a font named, the run draws with the font the tools carry, Myla Mono (monospaced, with real bold and italics, Vietnamese, Greek and Cyrillic letters, and ligatures in code), so the window looks the same on every machine. `ui.options().font_file(path)` takes a file, `.face(f, bold: b)` parsed faces, `.font_family("DejaVu Sans")` a family of the system's fonts with its bold face ([[Architecture/UI#fonts]]).
 - `MYLA_WINDOW=headless` gives a window without a display; `MYLA_WINDOW_EVENTS=<file>` feeds it events, one a line (`key tab down`, `text Ada`, `button left down 40 30`). Such a run ends when its events are used up and no job runs. The examples use the same thing from their code (`window.headless`, `run_on`) to print a line when they're run without `show`.
 
-The examples in `examples/` are whole programs to read next: `ui_counter.my`, `ui_todo.my` (a text field and a keyed list), `ui_converter.my` (fields bound both ways), `ui_settings.my` (sections, toggles, sliders, themes), `ui_timer.my` (a ticking job, a clock as a dependency) and `ui_notes.my` (master and detail, a store that saves in the background). Each runs headless without an argument and opens a window with `show` (`build/myla run examples/ui_notes.my show`). `examples/genbeya_lite/` is a project of a few thousand lines: a client for this repository's task board, built of components ([[Architecture/UI#components]]), with previews and integration tests.
+The examples in `examples/` are whole programs to read next: `ui_counter.my`, `ui_todo.my` (a text field and a keyed list), `ui_converter.my` (fields bound both ways), `ui_settings.my` (sections, toggles, sliders, themes), `ui_animation.my` (moving rows, a part that opens, curves), `ui_timer.my` (a ticking job, a clock as a dependency) and `ui_notes.my` (master and detail, a store that saves in the background). Each runs headless without an argument and opens a window with `show` (`build/myla run examples/ui_notes.my show`). `examples/genbeya_lite/` is a project of a few thousand lines: a client for this repository's task board, built of components ([[Architecture/UI#components]]), with previews and integration tests.
 
 ## Previews
 

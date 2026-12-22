@@ -14,7 +14,7 @@ from std.task import Group, TaskId
 from std.window import Window, Event, Waker, FrameColors
 from std.image import Image8
 from .theme import Theme, Color, light
-from .view import View, Action, Env, Live, Announcement, env_for, empty
+from .view import action_of, View, Action, Env, Live, Announcement, env_for, empty
 from .fonts import Typeface, typeface, carried
 from .element import Element, matcher, no_element
 from .layout import Node, Engine, engine, NEVER
@@ -36,6 +36,9 @@ import .uia as uia
 from .lang import Lang, Label, Labelled, lang_of
 from .view import env_inside
 import std.i18n as i18n
+from .motion import Animation, Motion, MotionSetting, motion, motion_reduced, FRAME_NS
+from .view import Mod, fired
+from .paint import damage
 from std.i18n import Message, Catalog, Locale
 
 // What reaches the UI task: a message, or the end of a job (internal).
@@ -51,14 +54,16 @@ pub struct Job {
     run: async () -> (),
     priv say: str,
     priv live: Live,
+    // no work: the change it came with is animated (`cx.animate`)
+    priv animation: Option<Animation>,
 }
 
 pub fun job(f: async () -> ()) -> Job {
-    return Job { key: "", run: f, say: "", live: Live.Off }
+    return Job { key: "", run: f, say: "", live: Live.Off, animation: None }
 }
 
 pub fun keyed_job(key: str, f: async () -> ()) -> Job {
-    return Job { key: key, run: f, say: "", live: Live.Off }
+    return Job { key: key, run: f, say: "", live: Live.Off, animation: None }
 }
 
 // A way back to the UI task for a job, a task or an actor: `await
@@ -105,9 +110,9 @@ impl<M, D> Context<M, D> {
     // An action that posts `m`.
     fun send(self, m: M) -> Action {
         let post = self.poster()
-        return Action { fire: async () => {
+        return action_of(async () => {
             await post(m)
-        } }
+        })
     }
 
     // A sender that posts the message `f` makes of what it is given.
@@ -121,16 +126,23 @@ impl<M, D> Context<M, D> {
     // The value `value` and, for a new one, the action posting `to(new)`.
     fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {
         let post = self.poster()
-        return Binding { value: value, set: (x: T) => Action { fire: async () => {
+        return Binding { value: value, set: (x: T) => action_of(async () => {
             await post(to(x))
-        } } }
+        }) }
     }
 
     // Lets a screen reader say something that isn't shown, such as "Saved".
     // Return it from `update`. For text on the screen that changes, use
     // `.live()`.
     fun announce<L: Labelled>(self, text: L, how: Live = Live.Polite) -> Job {
-        return Job { key: "", run: async () => {}, say: self.lang.text_of(text), live: if how == Live.Off { Live.Polite } else { how } }
+        return Job { key: "", run: async () => {}, say: self.lang.text_of(text), live: if how == Live.Off { Live.Polite } else { how }, animation: None }
+    }
+
+    // Animates what the message changes in the window. Return it from
+    // `update`, for a change that no button's action asked for, such as a
+    // job's result.
+    fun animate(self, a: Animation = Animation.Default) -> Job {
+        return Job { key: "", run: async () => {}, say: "", live: Live.Off, animation: Some(a) }
     }
 
     // The text of a label or message in the window's language now, for a file
@@ -219,14 +231,24 @@ pub struct Options {
     priv catalogs: [(str, ([str]) -> Catalog)],
     // the title when it is a message (`title` is then "")
     priv said_title: Option<Message>,
+    // whether animations run
+    priv motion: MotionSetting,
 }
 
 pub fun options() -> Options {
     return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, faces: None, font_path: "",
-                     family: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None }
+                     family: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None, motion: MotionSetting.System }
 }
 
 impl Options {
+    // Whether animations run: `.Full` always, `.Reduced` never. Without it
+    // they run unless the person asked the system for less motion.
+    fun motion(self, m: MotionSetting) -> Options {
+        var o = self
+        o.motion = m
+        return o
+    }
+
     // The window's title: a `str` or a message (made text in the window's
     // language, and again after a language switch).
     fun title<L: Labelled>(self, t: L) -> Options {
@@ -441,6 +463,15 @@ pub struct Runtime<S, M, D> {
     priv next_eid: int,
     engine: Engine,
     nodes: [Node],
+    // what is painted: `nodes`, or where they are on their way there
+    // (ui/motion.my); what `.animation` and `.transition` said at `nodes`;
+    // whether the painted ones were on their way; whether a frame is due
+    // for them alone
+    priv shown: [Node],
+    priv tells: [(int, Mod)],
+    priv motion: Motion,
+    priv moving: bool,
+    priv step: bool,
     ui: Interaction,
     priv painter: Painter,
     priv width: int,
@@ -458,7 +489,9 @@ pub struct Runtime<S, M, D> {
     bodies: int,
     priv frames: int,
     priv clock: int64,
+    // when the clock changes the picture next, and when the tree
     wake: int64,
+    priv tree_wake: int64,
     blits: [Blit],
     // the window's title as a function of the model (`run_titled`)
     priv title: Option<(S) -> str>,
@@ -493,17 +526,38 @@ pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: 
     let inbox: task.Channel<Input<M>> = task.unbounded()
     let e = env_for(theme, scale, tf)
     return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None, relay: None, lang: e.lang }, env: e, body: empty(),
-                     have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
+                     have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], shown: [], tells: [], motion: motion(), moving: false,
+                     step: false, ui: interaction(),
                      painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false,
+                     next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, tree_wake: NEVER, blits: [], title: None, tint: false,
                      hearing: false, said: [], lives: [:], hub: no_hub(), bridges: [], keep_said: false, cats: [:], said_title: None }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // Whether a frame is wanted: something changed, or damage waits.
     priv fun dirty(self) -> bool {
-        return self.model_dirty || self.look_dirty || self.full || self.damage.len() > 0 || self.blits.len() > 0
+        return self.model_dirty || self.look_dirty || self.step || self.full || self.damage.len() > 0 || self.blits.len() > 0
+    }
+
+    // The action `a` fired: what it changes is animated if it asks for it.
+    priv async fun fire(var self, a: Action) {
+        if let Some(how) = await fired(a) {
+            self.motion.ask(how)
+        }
+    }
+
+    // The nodes as they are painted now: `nodes`, or where they are on their
+    // way there.
+    fun painted(self) -> [Node] {
+        return self.shown
+    }
+
+    // Whether animations are left out: each change shows its end at once.
+    fun reduce_motion(var self, yes: bool) {
+        self.motion.reduced = yes
+        self.env.reduce_motion = yes
+        self.look_dirty = true
     }
 
     // Whether the tree is behind the model or the looks.
@@ -517,7 +571,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         let jobs = model.update(m, self.cx)
         self.model = model
         for j in jobs {
-            if j.say.len() > 0 {
+            if let Some(a) = j.animation {
+                self.motion.ask(a)
+            } else if j.say.len() > 0 {
                 if self.hearing {
                     self.said.push(Announcement { text: j.say, live: j.live, eid: 0 })
                 }
@@ -606,11 +662,15 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                 ui.now = self.clock
                 let actions = ui.handle(self.nodes, e, self.env.scale)
                 self.ui = ui
+                if !self.dirty() {
+                    // an action before that changed nothing asked for it
+                    self.motion.asked = None
+                }
                 if ui.changed {
                     self.look_dirty = true
                 }
                 for a in actions {
-                    await a.fire()
+                    await self.fire(a)
                 }
                 await self.run_edits()
                 await self.run_slots()
@@ -665,7 +725,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                     self.ui = ui
                     self.look_dirty = true
                     for a in acts {
-                        await a.fire()
+                        await self.fire(a)
                     }
                 }
                 Err(_) => { return }
@@ -701,7 +761,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                     self.ui = ui
                     self.look_dirty = true
                     for a in acts {
-                        await a.fire()
+                        await self.fire(a)
                     }
                     await self.run_slots()
                 }
@@ -777,28 +837,44 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.ui.fields = g.fields
             self.ui.scroll = g.scroll
             self.ui.take_overlay(g.overlay) // lane O
-            self.wake = m.wake.min(g.wake)
+            self.tree_wake = m.wake.min(g.wake)
             passes = if g.scroll.again { passes + 1 } else { PASSES }
         }
         // `cx.text` speaks the language of the window's root view
         self.cx.lang = env_inside(self.body, self.env).lang.with_made(self.cats)
-        let old = self.nodes
+        self.motion.turn(self.nodes, self.tells, self.engine.nodes, self.engine.tells, self.clock, k)
         self.nodes = self.engine.nodes
+        self.tells = self.engine.tells
         if self.hearing && (self.engine.lives.len() > 0 || self.lives.len() > 0) {
             self.hear_lives()
         }
-        if self.full {
-            self.damage = [image.rect(0, 0, self.width, self.height)]
-            self.blits = []
-        } else {
-            // a scroll view that only scrolled moves its pixels first
-            let (bl, dm) = scroll_damage(old, self.nodes, k, self.width, self.height, self.damage)
-            self.blits.extend(bl)
-            self.damage.extend(dm)
-        }
+        self.show()
         self.model_dirty = false
         self.look_dirty = false
         self.rebuilds += 1
+    }
+
+    // What is painted at the clock's time for the nodes laid out, and its
+    // damage added.
+    priv fun show(var self) {
+        let k = self.env.scale
+        let old = self.shown
+        self.shown = self.motion.present(self.nodes, self.clock, k)
+        let moving = self.motion.busy()
+        if self.full {
+            self.damage = [image.rect(0, 0, self.width, self.height)]
+            self.blits = []
+        } else if moving || self.moving {
+            self.damage.extend(damage(old, self.shown, k, self.width, self.height))
+        } else {
+            // a scroll view that only scrolled moves its pixels first
+            let (bl, dm) = scroll_damage(old, self.shown, k, self.width, self.height, self.damage)
+            self.blits.extend(bl)
+            self.damage.extend(dm)
+        }
+        self.moving = moving
+        self.step = false
+        self.wake = if moving { self.tree_wake.min(self.clock + FRAME_NS) } else { self.tree_wake }
     }
 
     // The live regions' texts compared with the last frame's: each that
@@ -820,8 +896,11 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // animation) changes when its time comes.
     fun tick(var self, now: int64) {
         self.clock = now
-        if now >= self.wake {
+        if now >= self.tree_wake {
             self.look_dirty = true
+        }
+        if self.moving {
+            self.step = true
         }
     }
 
@@ -830,6 +909,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     fun frame(var self) -> (Image8, [image.Rect]) {
         if self.stale() || (self.full && self.damage.len() == 0) {
             self.rebuild()
+        } else if self.step {
+            // an animation's next frame: nothing laid out again
+            self.show()
         }
         var rs: [image.Rect] = []
         for b in self.blits {
@@ -845,7 +927,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         // the first change would copy all its pixels
         self.painter.share(self.ui.scroll.text.decoded)
         for r in painted {
-            self.painter.paint_region(self.nodes, bg, r)
+            self.painter.paint_region(self.shown, bg, r)
         }
         if self.full {
             self.full = false
@@ -910,6 +992,7 @@ pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first:
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime_with(model, deps, o.theme, typeface_of(o), w0, h0, win.scale())
     rt.speak(o)
+    rt.reduce_motion(motion_reduced(o.motion, win))
     // every post wakes the window's wait (MYLA-1190)
     var w = win
     rt.cx.waker = Some(w.waker())
@@ -1112,6 +1195,7 @@ pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, fi
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime_with(model, deps, o.theme, typeface_of(o), w0, h0, win.scale())
     rt.speak(o)
+    rt.reduce_motion(motion_reduced(o.motion, win))
     rt.said_title = None
     rt.title = Some(title)
     var w = win

@@ -177,7 +177,7 @@ The folder `examples/` of the repository has a small program for each topic. Run
 5. **Programs:** `attributes.my`, `time_and_math.my`, the folders `modules/`, `args/`, `readfile/`, `stdio/` and `subprocess/`
 6. **Concurrency:** `concurrency.my`
 7. **Learning from examples:** `nn_xor.my`, then the programs in `examples/neural_networks`; start them with `myla run examples/nn_xor.my --package nn=lib/nn` ([[Tutorial/Training-a-network]]).
-8. **Windows and buttons:** `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`; start them with `myla run examples/ui_counter.my show`
+8. **Windows and buttons:** `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`, `ui_animation.my`; start them with `myla run examples/ui_counter.my show`
 
 ## Pitfalls
 

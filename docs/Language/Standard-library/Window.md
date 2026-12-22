@@ -115,6 +115,7 @@ When no event is left, `next_event` gives `None`, so the loop ends.
 | `set_origin(x: int, y: int)` | moves it on an imagined screen |
 | `share_clipboard(other: Window)` | gives two headless windows one clipboard |
 | `is_headless() -> bool` | whether it is one |
+| `reduces_motion() -> bool` | whether the user asked the system for fewer animations (Windows; false elsewhere) |
 
 To run a whole program so, set `MYLA_WINDOW=headless`: then `open` gives a headless window. `MYLA_WINDOW_SCALE` sets its scale, and `MYLA_WINDOW_EVENTS` names a file with events to inject.
 

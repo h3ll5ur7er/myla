@@ -347,6 +347,7 @@ EXPECTED = {
     "ui_counter.my": "count 2, 1 pictures\n",
     "ui_todo.my": "3 items, 2 left, 1 pictures\n",
     "ui_converter.my": "100 °C = 212 °F, 1 pictures\n",
+    "ui_animation.my": "the ball moved: true, 3 left\n",
     "ui_settings.my": "Ada: dark, notifications on, sounds on at 40 %, text 15 pt, 1 pictures\n",
     "ui_timer.my": "1 s, 0:00.0 left, running false\n",
     "ui_notes.my": "Welcome, Ideas, Groceries; 3 saved in 1 write, 0 unsaved\n",

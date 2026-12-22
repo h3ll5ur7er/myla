@@ -297,6 +297,11 @@ pub fun open(title: str, width: int, height: int) -> Result<Win, int64> {
     return Ok(Win { rec: r, fd: os.window_fd(r) })
 }
 
+// Whether the person lets windows animate what is in them.
+pub fun animates() -> bool {
+    return os.window_animates() != 0
+}
+
 impl Win {
     // The messages recorded since the last take, decoded, in order.
     fun take(self) -> [WinEvent] {

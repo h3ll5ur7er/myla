@@ -7,7 +7,7 @@
 
 from std.window import Event, Key, Button, Modifiers, Cursor
 from .geometry import Rect, num
-from .view import Action, Role, Axis, AccessState, AccessAction, ValueRange, Live, Access, state_bit, action_bit, access_states, access_actions, no_access
+from .view import action_of, no_action, Action, Role, Axis, AccessState, AccessAction, ValueRange, Live, Access, state_bit, action_bit, access_states, access_actions, no_access
 from .layout import Node, Handler, FieldState
 from .view import Env
 from .element import Marks, no_marks
@@ -105,11 +105,11 @@ pub fun no_edit_port() -> EditPort {
 // The action that asks for the command `c` on the focused text view.
 pub fun edit_action(port: EditPort, c: EditCommand) -> Action {
     let Some(ch) = port.requests else {
-        return Action { fire: async () => {} }
+        return no_action()
     }
-    return Action { fire: async () => {
+    return action_of(async () => {
         let r = await ch.send(c)
-    } }
+    })
 }
 
 // A copied text for a field of one line: its line breaks and tabs spaces,

@@ -245,6 +245,10 @@ impl Matcher {
         s.first = first
         var out = v
         out.kind = Kind.List(s, rows)
+        if let Some(tr) = spec.tree {
+            // a node opened or closed: its rows come or go, the rest moves
+            out = out.animation(.Default, value: tr.open)
+        }
         return out
     }
 }

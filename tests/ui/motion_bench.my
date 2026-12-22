@@ -1,0 +1,105 @@
+// What a frame of an animation costs (MYLA-1850): a window of 960 by 640 at
+// scale 1 with a list of 40 rows of three texts on cards, each frame of
+//
+//   toggle    a switch turned (three elements move)
+//   sheet     a sheet coming over the dimmed window (the whole window fades)
+//   sort      every row on its way to another place
+//
+// beside a frame laid out and painted whole. Microseconds a frame, the
+// median. `build/myla run tests/ui/motion_bench.my --stdlib lib`, or `interp`.
+
+import std.time as time
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button, toggle, for_each, spacer, with_animation
+
+#derive(Eq)
+enum Msg { On(bool), Asking(bool), Turn }
+
+struct Rows {
+    on: bool,
+    asking: bool,
+    ids: [int],
+}
+
+impl Model<Msg, ()> for Rows {
+    fun update(var self, m: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match m {
+            On(b) => { self.on = b }
+            Asking(b) => { self.asking = b }
+            Turn => { self.ids = self.ids.reversed() }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 4) {
+            hstack {
+                toggle("On", cx.bind(self.on, Msg.On))
+                button("Turn", with_animation(.Default, cx.send(.Turn)))
+                button("Ask", cx.send(.Asking(true)))
+                    .sheet(is_presented: cx.bind(self.asking, Msg.Asking)) {
+                        text("A sheet over the window").padding(40)
+                    }
+            }
+            hstack(alignment: .Top) {
+                for column in 0..2 {
+                    vstack(spacing: 4) {
+                        for_each(self.ids.filter((i) => i % 2 == column), (i) => i) { (i) =>
+                            hstack {
+                                text(f"Row {i}")
+                                spacer()
+                                text("some words").foreground(.SecondaryText)
+                                text(f"{i * 17}")
+                            }
+                            .padding(h: 8, v: 1)
+                            .background(.Surface)
+                            .corner_radius(6)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(8)
+    }
+}
+
+fun middle(var_xs: [int64]) -> int64 {
+    let xs = var_xs.sorted()
+    return xs[xs.len() / 2] / 1000i64
+}
+
+#main
+async fun main() {
+    var ids: [int] = []
+    for i in 0..40 {
+        ids.push(i)
+    }
+    var a = ui.test(Rows { on: false, asking: false, ids: ids }, ()).size(960, 640).motion(.Full)
+    a.advance(0)
+    var whole: [int64] = []
+    for _ in 0..3 {
+        a.rt.model_dirty = true
+        a.rt.full = true
+        let t0 = time.now_ns()
+        a.advance(16)
+        whole.push(time.now_ns() - t0)
+    }
+    print(f"whole   {middle(whole)} us")
+    for name in ["On", "Turn", "Ask"] {
+        await a.press(by.label(name))
+        a.advance(0)
+        var took: [int64] = []
+        for _ in 0..8 {
+            let t0 = time.now_ns()
+            a.advance(16)
+            took.push(time.now_ns() - t0)
+        }
+        print(f"{name}    {middle(took)} us ({took.map((t) => f"{t / 1000i64}").join(" ")})")
+        a.advance(1000)
+    }
+    let t0 = time.now_ns()
+    for _ in 0..100 {
+        a.advance(16)
+    }
+    print(f"idle    {(time.now_ns() - t0) / 100000i64} us")
+}
