@@ -59,6 +59,7 @@ Keep the window in one place, in one task: a copy of the value doesn't notice wh
 | `Close` | the user wants to close the window. It stays until you call `close()` |
 | `Key(key, modifiers, down)` | a key goes down (`true`) or up |
 | `Text(s)` | what the user typed, for writing |
+| `Compose(c)` | what the user is still composing, see [below](#text-from-an-input-method) |
 | `PointerMove(x, y)` | the mouse moved, in pixels from the top left |
 | `PointerButton(button, down, x, y)` | a mouse button goes down or up |
 | `Scroll(x, y)` | the wheel; one step down is `y` 1 |
@@ -68,6 +69,41 @@ Keep the window in one place, in one task: a copy of the value doesn't notice wh
 - A **`Key`** is `Char('a')` (always the small letter), `Enter`, `Tab`, `Backspace`, `Escape`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`, `F(1)`, `Shift`, `Control`, `Alt`, `Meta`, `CapsLock` or `Unknown(code)`.
 - **`Modifiers`** say what is held with it: `shift`, `ctrl`, `alt`, `meta`. `modifiers(shift, ctrl, alt, meta)` and `no_modifiers()` make them.
 - A **`Button`** is `Left`, `Middle`, `Right`, `Back`, `Forward` or `Other(n)`.
+
+## Text from an input method
+
+Many languages are typed with an *input method*: several keys make one character, and a list offers a choice. While it works, it has a text that isn't typed yet. If your program lets people write, show that text where the typed text will stand, underlined:
+
+```myla fragment
+match event {
+    Text(s) => {
+        written += s
+        composing = ""
+        w.request_frame()
+    }
+    Compose(c) => {
+        composing = c.text
+        w.request_frame()
+    }
+    _ => {}
+}
+```
+
+Each `Compose` replaces the one before. The next `Text` is what the user chose in the end; a `Compose` with an empty text means that nothing was. The text fields of the [[Language/UI-library]] do all this for you.
+
+| Method | Does |
+| --- | --- |
+| `set_text_input(input: Option<TextInput>)` | says where the text caret is, so that the list opens beside it. `None` while nobody is writing: then keys are just keys. Call it again whenever the caret moves |
+| `text_input() -> Option<TextInput>` | what you said last |
+| `composing() -> bool` | whether a text is being composed |
+| `cancel_composition()` | makes the input method forget its text, for instance after a click elsewhere |
+
+- A **`TextInput`** has `x`, `y`, `width` and `height` of the caret in pixels, `secure` for a password (nothing is composed there), and `multiline`.
+- A **`Composition`** has the `text`, the `caret` in it, the part the user is choosing now (`target`, start and end, `(0, 0)` for none), and `keep`: whether to type the text or drop it when something else, such as a click, ends it. Positions are in bytes. `composition(text)` makes one, for tests.
+
+Accents typed with a dead key or the compose key come the same way.
+
+On Linux, only accents work in a bare window. Input methods need the [[Language/UI-library]].
 
 ## Without a screen
 
@@ -214,8 +250,8 @@ A `WindowError` can be printed; `message()` says it in words.
 
 ## On each system
 
-- **Linux**: the window opens on the display that `DISPLAY` names; on a Wayland desktop this works too. Whether the title bar takes your colours depends on the desktop. Accents typed with a dead key, and input methods for scripts such as Chinese, don't work.
-- **Windows**: on Windows 11 the title bar takes your colours, on Windows 10 only light or dark. Start the program with `myla run`, not `myla interp`. Input methods don't work.
+- **Linux**: the window opens on the display that `DISPLAY` names; on a Wayland desktop this works too. Whether the title bar takes your colours depends on the desktop.
+- **Windows**: on Windows 11 the title bar takes your colours, on Windows 10 only light or dark. Start the program with `myla run`, not `myla interp`.
 - **A web page**: a program built for `wasm32-wasi` draws into the page. The page loads `tools/wasm/window_host.mjs` and calls `runWindowProgram`; `canRunWindows()` tells whether the browser can do it. There is one window for each program, the clipboard needs the browser's permission, and a long computation without `await` freezes the page.
 
 ## Pitfalls

@@ -641,7 +641,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // what the tree composes no more (docs/Architecture/UI/Input-methods.md).
     priv async fun tell_input(var self, win: Window) -> Window {
         var w = win
-        if self.ui.composes_astray() {
+        if self.ui.composes_astray(self.nodes) {
             var ui = self.ui
             let acts = ui.end_composition(self.nodes, self.env.scale)
             self.ui = ui
@@ -653,7 +653,19 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         if !self.stale() {
             w.set_text_input(self.text_place())
         }
-        if w.composing() && !self.composing() {
+        return self.forget_composed(w)
+    }
+
+    // The window's input method made to forget what the tree composes no
+    // more: a click or a key ended it here. Not in a secret text, which
+    // shows no composition but takes a dead key's letter.
+    priv fun forget_composed(self, win: Window) -> Window {
+        var w = win
+        let secret = match w.text_input() {
+            Some(i) => i.secure
+            None => false
+        }
+        if w.composing() && !self.composing() && !secret {
             w.cancel_composition()
         }
         return w
@@ -1090,10 +1102,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                         rt.tick(w.now())
                         await rt.event(e)
                         await rt.clip_with(w)
-                        if w.composing() && !rt.composing() {
-                            // what a click or a key ended here ends there
-                            w.cancel_composition()
-                        }
+                        w = rt.forget_composed(w)
                         // the pointer's shape, given when it changes
                         if rt.ui.cursor != w.cursor() {
                             w.set_cursor(rt.ui.cursor)

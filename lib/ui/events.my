@@ -582,6 +582,8 @@ impl Interaction {
         }
         let acts = self.dispatch(nodes, e, k)
         match e {
+            // (typed where it was composed)
+            Text(_) => { self.composer = 0 }
             PointerMove(px, py) => { self.cursor = self.cursor_at(nodes, px / k, py / k) }
             PointerButton(_, _, px, py) => {
                 if px >= 0.0 {
@@ -698,10 +700,14 @@ impl Interaction {
         return self.area_text(self.area_of(eid), kept.text)
     }
 
-    // Whether the composition is no longer where the focus is, after a
-    // rebuild: the runtime ends it then.
-    priv fun composes_astray(self) -> bool {
-        return self.composer > 0 && (self.composer != self.marks.focused || self.composition().is_none())
+    // Whether the composition is no longer where the focus is, or can't be
+    // there, after a rebuild: the runtime ends it then.
+    priv fun composes_astray(self, nodes: [Node]) -> bool {
+        if self.composer <= 0 {
+            return false
+        }
+        let i = find(nodes, self.composer)
+        return self.composer != self.marks.focused || self.composition().is_none() || i < 0 || !self.composes_in(nodes[i])
     }
 
     // Where text is typed now, in points: the box a list of candidates
