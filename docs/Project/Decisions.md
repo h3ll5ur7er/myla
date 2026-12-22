@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D544, …; D532 to D538 (lane C4: Monaspace as the carried font; 2026-12-22) are proposed; D539 to D543 are reserved for a running lane; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D518 to D522 (lane C2: binary size; 2026-12-22) are proposed, D523 and D524 aren't used, D525 to D531 are reserved for a running lane; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D544, …; D532 to D538 (lane C4: Monaspace as the carried font; 2026-12-22) are proposed; D539 to D543 are reserved for a running lane; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D518 to D522 (lane C2: binary size; 2026-12-22) are proposed, D523 and D524 aren't used, D525 to D530 (lane C3: compiler and std follow-ups; 2026-12-22) are proposed, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -19,6 +19,12 @@ Add a row at the top with the next number (D544, …; D532 to D538 (lane C4: Mon
 | [D534](#d534) | 2026-12-22 | Myla Mono's coverage: Latin, Vietnamese, Greek and Cyrillic |  |
 | [D533](#d533) | 2026-12-22 | The subset's name uses no reserved word |  |
 | [D532](#d532) | 2026-12-22 | Monaspace Neon becomes the carried font, as "Myla Mono" |  |
+| [D530](#d530) | 2026-12-22 | A default for a parameter typed by a bare type parameter |  |
+| [D529](#d529) | 2026-12-22 | Tests reach std's handles through a module in their own copy of std |  |
+| [D528](#d528) | 2026-12-22 | std's internals are `priv` |  |
+| [D527](#d527) | 2026-12-22 | `platform.window_origin` returns `(status, x, y)` |  |
+| [D526](#d526) | 2026-12-22 | The entry's `main` is qualified like any member |  |
+| [D525](#d525) | 2026-12-22 | A bound's error names who satisfies it |  |
 | [D522](#d522) | 2026-12-22 | Binary sizes are bounded by a test |  |
 | [D521](#d521) | 2026-12-22 | The carried font compressed |  |
 | [D520](#d520) | 2026-12-22 | Project constants to leave features out |  |
@@ -575,6 +581,60 @@ Add a row at the top with the next number (D544, …; D532 to D538 (lane C4: Mon
 **Decision.** *(proposed)* Four faces (regular, bold, italic, bold italic) replace Fira Code's two as what a program draws with when it names no font; until the owner decides it is the opt-in module `ui.mylamono` ([[MYLA-1762]])
 
 **Rationale.** It covers Vietnamese, Greek and Cyrillic and has real italics ([[MYLA-1760]]); it costs a UI program about 345 KB more than Fira Code
+
+<a id="d530"></a>
+### D530: A default for a parameter typed by a bare type parameter
+
+*2026-12-22*
+
+**Decision.** *(proposed, not built: the owner's call)* The default's own type fixes the parameter when the argument is left out ([[MYLA-1701]])
+
+**Rationale.** Today such a parameter can have no default; the task holds three options
+
+<a id="d529"></a>
+### D529: Tests reach std's handles through a module in their own copy of std
+
+*2026-12-22*
+
+**Decision.** *(proposed)*
+
+**Rationale.** A test that forges a handle must not be a reason to keep a field public
+
+<a id="d528"></a>
+### D528: std's internals are `priv`
+
+*2026-12-22*
+
+**Decision.** *(proposed)* 408 fields and 139 methods; what the repository's users or the documentation read stays public, listed under "What is private" on [[Language/Standard-library]] ([[MYLA-1484]])
+
+**Rationale.** D399's reason, applied to std: a program can't come to depend on a representation
+
+<a id="d527"></a>
+### D527: `platform.window_origin` returns `(status, x, y)`
+
+*2026-12-22*
+
+**Decision.** *(proposed)* On Windows it calls `ClientToScreen` ([[MYLA-1615]])
+
+**Rationale.** A packed number would read a negative x, a window past the left edge, as an error
+
+<a id="d526"></a>
+### D526: The entry's `main` is qualified like any member
+
+*2026-12-22*
+
+**Decision.** *(proposed)* It is marked `#main` instead of keeping a bare name ([[MYLA-1554]])
+
+**Rationale.** `a.main()` past a local named `main` called the local
+
+<a id="d525"></a>
+### D525: A bound's error names who satisfies it
+
+*2026-12-22*
+
+**Decision.** *(proposed)* "type 'T' does not satisfy the bound" lists up to four implementors of the trait (never for the prelude's traits, nor where a better hint exists) and suggests an f-string where a `str` would do ([[MYLA-1700]])
+
+**Rationale.** `text(clicks)` with an `int` said only that `int32` isn't `Labelled`; the reader needs to know what is
 
 <a id="d522"></a>
 ### D522: Binary sizes are bounded by a test
