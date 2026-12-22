@@ -2920,7 +2920,16 @@ impl CodeGen {
             self.resolved = [:]
             match job.body {
                 ExprOrBlock.EB_Block(b) => { job.body = ExprOrBlock.EB_Block(self.norm.block(b)) },
-                ExprOrBlock.EB_Expr(ex) => { job.body = ExprOrBlock.EB_Block(self.norm.returning(ex, false)) },
+                ExprOrBlock.EB_Expr(ex) => {
+                    let nb = match tfunc_ret(job.ftype) {
+                        Some(t) => self.norm.returning(ex, false),
+                        None => {
+                            let run = self.norm.running(ex)
+                            self.norm.block(run)
+                        },
+                    }
+                    job.body = ExprOrBlock.EB_Block(nb)
+                },
             }
             self.resolved = self.norm.resolved
             self.norm.resolved = [:]

@@ -11153,6 +11153,67 @@ fun main() {
 }
 """
 
+UNIT_ASYNC_LAMBDAS = """import std.task as task
+
+struct P {
+    name: str,
+    ch: task.Channel<int>,
+}
+
+async fun show(p: P) {
+    let sent = await p.ch.send(3)
+    print(p.name)
+}
+
+async fun count(n: int) {
+    print(n)
+}
+
+fun note(n: int) {
+    print(n)
+}
+
+async fun double(n: int) -> int {
+    return n * 2
+}
+
+// a function value and a struct captured
+fun wrap(f: async (P) -> (), x: P) -> async () -> () {
+    return async () => await f(x)
+}
+
+// the result a type parameter, `()` at one use
+fun later<T>(f: async () -> T) -> async () -> T {
+    return async () => await f()
+}
+
+#main
+async fun main() {
+    let p = P { name: "shown", ch: task.unbounded() }
+    let b = wrap(show, p)
+    await b()
+    let c: async () -> () = async () => await count(1)
+    await c()
+    let d: async (int) -> () = async (n: int) => await count(n + 1)
+    await d(1)
+    let e = later(c)
+    await e()
+    let f = later(async () => await double(4))
+    print(await f())
+    let g: async () -> () = async () => note(5)
+    await g()
+    let h: async () -> () = async () => await task.sleep(1)
+    await h()
+    let done = await task.group(async (g: task.Group<()>) => {
+        let id = await g.spawn(async () => await count(6))
+        return 0
+    })
+    async let k = c()
+    await k
+    print(done)
+}
+"""
+
 TRAIT_FUNCTIONS_ZERO = """// the trait, its impl for a built-in type and generic code over it (D172)
 pub trait Zero {
     fun zero() -> Self
@@ -11450,6 +11511,14 @@ class TestCompilerParity(unittest.TestCase):
             tested = subprocess.run([selfhost_tool("main"), "test", main, "--stdlib", STDLIB_ROOT, "--only", "start"],
                                     capture_output=True, text=True, timeout=600)
             self.assertEqual((tested.stdout, tested.returncode), ("PASS  start #1\n\n1/1 passed.\n", 0), tested.stderr)
+
+    def test_an_expression_bodied_async_lambda_without_a_result(self):
+        # MYLA-1600, MYLA-1616: `async () => await f(x)` of a unit `f` was the
+        # internal error "a function used as a value" where tasks take turns:
+        # its body became `return <the await>`, which has no value
+        with tempfile.TemporaryDirectory() as tmp:
+            main = write_program(tmp, UNIT_ASYNC_LAMBDAS)
+            self.assertEqual(run_file_both_now(main), ("shown\n1\n2\n1\n8\n5\n6\n1\n0\n", "", 0))
 
     def test_json_derive_across_modules(self):
         # D172 (MYLA-385): `#derive(Json)` in a module whose names the loader

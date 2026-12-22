@@ -2748,7 +2748,7 @@ async fun dispatch(bus: Bus, g: task.Group<()>, m: Message) {
         }
         return
     }
-    let id = await g.spawn(async () => { await answer(bus, m) })
+    let id = await g.spawn(async () => await answer(bus, m))
 }
 
 // The method call `m` answered, if its sender waits for a reply.
