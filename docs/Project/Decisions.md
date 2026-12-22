@@ -542,7 +542,7 @@ Add a row at the top with the next number (D544, …; D518 to D522, D525 to D530
 
 *2026-12-22*
 
-**Decision.** *(proposed)*
+**Decision.** A font module holds its faces deflated; they are inflated at first use
 
 **Rationale.** Halves their size in a binary for about 5 ms at a run's start
 
@@ -560,7 +560,7 @@ Add a row at the top with the next number (D544, …; D518 to D522, D525 to D530
 
 *2026-12-22*
 
-**Decision.** *(proposed)*
+**Decision.** Myla Mono covers Latin, Vietnamese, Greek and Cyrillic
 
 **Rationale.** Greek and Cyrillic add about 91 KB over Vietnamese alone ([[MYLA-1761]])
 
@@ -596,7 +596,7 @@ Add a row at the top with the next number (D544, …; D518 to D522, D525 to D530
 
 *2026-12-22*
 
-**Decision.** *(proposed)*
+**Decision.** A test that needs a handle of std built by hand gets it from a module in its own copy of std
 
 **Rationale.** A test that forges a handle must not be a reason to keep a field public
 
