@@ -150,6 +150,7 @@ fun main() {
 | compress, make archives, checksums | [[Language/Standard-library/Compress]], [[Language/Standard-library/Archive]], [[Language/Standard-library/Digest]] |
 | test and measure | [[Language/Standard-library/Test]], [[Language/Standard-library/Bench]], [[Language/Standard-library/Log]] |
 | make a window with buttons | [[Language/UI-library]] |
+| train a neural network | [[Language/Neural-networks]] |
 
 ## Try it
 

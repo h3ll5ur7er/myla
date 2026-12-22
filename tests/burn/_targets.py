@@ -67,6 +67,9 @@ SUITES = [
     # the target (MYLA-424)
     "tests.burn.test_toml",
     "tests.burn.test_images",
+    # lib/nn: its gradients and trainings, and the same weights to the last bit
+    # as the interpreter's (MYLA-1914)
+    "tests.burn.test_nn",
     # the review's generators: deep copies between tasks, reads beside a
     # mutation, writes into containers, generic code per width, the
     # library at extreme arguments, the parsers built --checked (MYLA-555)
@@ -108,6 +111,9 @@ _PAGE = "std.window in a page is wasm32's: the suite builds for wasm32 itself (s
 
 _BOTH = {
     **{t: _X86_CODE for t in _X86_TESTS},
+    "test_nn.Interpreted": "the interpreter's runs are the host's",
+    "test_nn.Documented": "it reads a page",
+    "test_nn.NotCarried": "it runs the host's interpreter",
     "test_std_modules.StdModuleCases.test_interpreted": "the interpreter's runs are the host's",
     "test_float_print.FloatPrint.test_random_floats_print_in_few_instructions":
         "it counts the host's instructions (an emulator's aren't the program's)",
@@ -244,6 +250,7 @@ WINE_ONLY = {
     # on Windows itself the interpreter is Windows' (MYLA-780: every module's
     # cases pass interpreted by a Windows-built myla.exe under Wine)
     "test_std_modules.StdModuleCases.test_interpreted",
+    "test_nn.Interpreted", "test_nn.Documented", "test_nn.NotCarried",
 }
 
 

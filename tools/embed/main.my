@@ -22,7 +22,9 @@
 // gdb script of `debug/`; anything else under the root (a picture a test of
 // `ui` compares with, a page of notes) stays on disk. A module of `ui` is
 // read whole, as a program's module is, so it is carried as text, without
-// a parse.
+// a parse. The neural networks in `nn/` aren't carried (MYLA-1910): few
+// programs use them, and they would make every tool larger; a program finds
+// them with `--package nn=lib/nn` or `--stdlib lib`.
 
 from std.fs import read_to_string, write_to_file, list_dir, is_dir
 from std.io import println, eprintln
@@ -58,14 +60,16 @@ fun files(root: str, rel: str) -> [str] {
 }
 
 // Whether the tools carry the file `path` of the library root: a module
-// (of `std` or `ui`), or a file of `debug/` (the gdb script `build -g`
+// of `std` or `ui`, or a file of `debug/` (the gdb script `build -g`
 // puts into a binary).
 #test("std/io.my")[true]
 #test("ui/view.my")[true]
 #test("debug/myla_gdb.py")[true]
 #test("ui/tests/button.png")[false]
 #test("ui/NOTES.md")[false]
+#test("nn/graph.my")[false]
 fun carried(path: str) -> bool {
+    if path.starts_with("nn/") { return false }
     return path.ends_with(".my") || path.starts_with("debug/")
 }
 
