@@ -1,23 +1,44 @@
 # Tutorial
 
-A walk through Myla in eleven short chapters, in the order of the examples, a twelfth on writing a program with a window and a thirteenth on translating one ([[Getting started#the-examples-in-reading-order]]). Each chapter shows a few whole programs: every one of them runs as shown, in the interpreter (`build/myla interp`) and natively (`build/myla build`, or `build/myla run`, which builds and runs), and prints what its `// output:` lines say (the wiki's code is tested, D114). Copy one into a file and run it; then change it.
+Learn Myla from the beginning, one small step at a time. You need no experience with programming. If you have some, skim the examples and read the "Common mistakes" of each lesson.
 
-Why the language is the way it is: [[Why Myla]]. Everything in full: [[Language]]. The website has an interactive course with exercises of its own (`learn/`).
+Each lesson has a short introduction, a few programs with their output, exercises with solutions, the mistakes people make first, and links to the reference pages. A lesson uses only what the lessons before it explained, so take them in order.
 
-| Chapter | What it shows | Examples to read beside it |
-| --- | --- | --- |
-| [[Tutorial/First-steps]] | A program, `let` and `var`, types, functions | `hello.my`, `variables.my`, `functions.my` |
-| [[Tutorial/Control-flow]] | `if` as a statement and as a value, loops, ranges | `control_flow.my`, `loops.my` |
-| [[Tutorial/Structs-and-methods]] | Structs, methods, `var self`, value semantics | `structs.my`, `methods.my` |
-| [[Tutorial/Enums-and-match]] | Enums with data, `match`, `Option`, `Result` and `?` | `enums.my`, `option-result.my` |
-| [[Tutorial/Collections-and-text]] | Lists, maps, strings, characters, f-strings | `lists.my`, `maps.my`, `strings.my`, `interpolation.my` |
-| [[Tutorial/Functions-as-values]] | Lambdas, closures, `\|>`, partial application | `closures.my`, `pipelines.my` |
-| [[Tutorial/Generics-and-traits]] | Generic functions and types, traits, operators | `generics.my`, `traits.my`, `operators.my` |
-| [[Tutorial/Iterators]] | `Iterator<T>`, `for` over one, `std.iter` | `iterators.my` |
-| [[Tutorial/Modules-tests-and-projects]] | Imports, `#test`, `myla test`, `myla new` | `attributes.my`, `modules/` |
-| [[Tutorial/Files-and-errors]] | Files, processes, errors as values | `readfile/`, `subprocess/` |
-| [[Tutorial/Concurrency]] | `async`, `await`, actors, channels | `concurrency.my` |
-| [[Tutorial/Building-a-user-interface]] | A window with `lib/ui`: a model and its messages, views and modifiers, bindings, a view's own state (`view`), jobs, themes, testing with `ui.test` | `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`; a bigger one, the project `genbeya_lite/` |
-| [[Tutorial/Translating-a-program]] | Messages in catalogs, `myla i18n gen` and `check`, a locale added, numbers and dates by the locale | the project `i18n_cli/` |
+Before you start, install Myla ([[Getting started]]). To follow along without installing anything, run the examples on the website; its interactive course has more exercises on the same topics.
 
-[SUBPAGES]
+## The lessons
+
+**The basics**
+
+1. Running a program: write a file, run it, read an error message
+2. Values and expressions: numbers, text, true and false, calculating
+3. Variables: `let`, `var`, changing a value
+4. Data types: `int`, `float`, `bool`, `char`, `str`, converting between them
+5. Text: joining, f-strings, looking into a string
+6. Decisions: `if`, `else`, comparisons, `match` on values
+7. Loops: `for`, `while`, `break`, `continue`
+8. Functions: parameters, `return`, default values
+
+**Data**
+
+9. Lists
+10. Maps and sets
+11. Structs and methods
+12. Enums and match
+13. Missing values and errors: `Option`, `Result`, `?`
+
+**Abstraction**
+
+14. Generics and traits
+15. Functions as values: lambdas, closures, pipelines
+16. Iterators
+
+**Real programs**
+
+17. Modules and packages
+18. Testing
+19. Files and the command line
+20. A tour of the standard library
+21. Concurrency
+22. Building a user interface
+23. Translating a program

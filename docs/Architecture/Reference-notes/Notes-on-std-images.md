@@ -1,0 +1,271 @@
+# Notes on std images
+
+What [[Architecture/Reference-notes]] describes, for the pages named below.
+
+[TOC]
+
+## Draw
+
+From [[Language/Standard-library/Draw]].
+
+**std.draw**
+
+- 2D vector drawing ([[MYLA-968]], D313): paths of lines and Bézier curves, a rasteriser that gives each pixel the exact share of it a path covers, strokes with joins, caps and dashes, and an RGBA canvas that fills, strokes and composites onto an `Image8` ([[Language/Standard-library/Image]]). It has a built-in bitmap font, so a program can write text with no font file; TrueType text goes through std.font, which hands this module its glyph outlines. The plan is [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.draw: 2D vector drawing (MYLA-968)]].
+
+**Rasterising**
+
+- `rasterize_clipped` gives a mask over the part within `clip`, and `coverage` gives a whole `width` by `height` Gray image at the origin. Either is a failure past what it can hold: `rasterize_clipped` a mask of more than 2^28 pixels (as `rasterize`), `coverage` an image `image.new` refuses (a negative size, more than 2147483647 samples), with `image.new`'s message. A clip may reach past the `int` range: its end is counted in `int64` ([[MYLA-1102]]).
+
+**Clipping to a path**
+
+- A clip whose coverage is all whole pixels, such as a rectangle at whole numbers, keeps no mask: the clip stays a rectangle, which costs nothing per pixel. A mask costs a byte a pixel of its rectangle and one multiplication a drawn pixel. Measured natively at 1920 × 1080 (2026-12-02, shared 4-core x86-64, the best of 10): `clip_path` to a 1000 × 800 rounded rectangle takes 6.7 ms (rasterising it and multiplying it into the old clip), and filling the whole canvas through it 10.3 ms, where the same fill through a rectangle clip of that size takes 5.3 ms.
+
+**Layers and shadows**
+
+- Each blurred value is the sum of its window's inputs in order, so two windows that hold the same inputs give the same value to the bit, and the blur sums only where they don't (MYLA-1218): a row of the mask equal to the one above gives the same row across, a window whose inputs and the one before it are all one value (a run of `2 ceil(3 blur) + 2`) gives the value before it, and a column across equal to the one before it gives the same column down. A shape with straight edges is mostly such runs: only the values near its edges and corners are summed, and the result is the bytes summing every value gives (a module test holds it to the summing blur). `c.shadow_mask(path, blur, dx, dy)` gives the blurred coverage over the whole canvas, whatever the clip; filling it with `fill_mask` draws what `shadow` draws, to the byte, so a painter can keep it: lib/ui's keeps a view's shadow by its outline, blur, offset, scale and the canvas's size, up to 4 MB of masks, and a repaint fills the kept mask.
+- Costs, natively at 1920 × 1080 (2026-12-02, shared 4-core x86-64, the best of 10): a layer is a buffer of 4 bytes a pixel of its rectangle, made transparent, and one compositing pass over it. An empty layer over the whole canvas takes 11.6 ms, nearly all of it making the 8 MB buffer (`list.filled`, [[MYLA-949]]); the same layer with the whole canvas filled in it 37 to 40 ms; a 300 × 200 layer with a rounded rectangle in it 1.8 ms. A shadow of a 300 × 200 rounded rectangle blurred by 8 pixels takes 11 ms (two passes of 49 taps), without a blur 0.8 ms.
+- On 2026-12-04 (`benchmarks/draw_ops.my`, the same kind of machine, noisy), the shadow of lib/ui's gallery card (280 × 220 points, corners of 10, a blur of `radius × scale` pixels): radius 4 at scale 2 63 ms before the blur summed only where windows differ, 3.8 ms after (2.7 ms the mask, 1.1 ms its fill); radius 2 at scale 1 9.3 ms, 0.8 ms; radius 8 at scale 2 133 ms, 10.6 ms; radius 24 at scale 2 603 ms, 101 ms. Filling a kept mask is the 1.1 ms (0.42 ms once [[MYLA-1400]] compares rows as blocks).
+
+**What a window needs**
+
+- A window repaints what changed and hands its pixels to the system. `c.scroll(r, dx, dy)` moves the pixels of the rectangle `r` (canvas pixels, narrowed to the clip's rectangle) by `(dx, dy)` within it, so a scrolled view paints only the strip that comes in: what lands outside `r` is dropped, the strip it uncovers keeps its old pixels, and overlapping moves are copied in the right order whichever way they go. It copies pixels as they are, without blending or a clip path. Moving a whole 1920 × 1080 canvas by 40 rows took 6 to 8 ms natively (2026-12-02); since rows move with `copy_within` (whole rows as one block, MYLA-1225), a 1600 × 1200 canvas moves by 80 rows or columns in 0.3 to 0.36 ms, where the byte loop took 8.4 to 10.3 ms (2026-12-04). std.image's `to_bgra(img, r, opaque)` gives a rectangle of the canvas's RGBA as the BGRA (premultiplied) or BGRX bytes X11 and Windows show ([[Language/Standard-library/Image#Geometry and alpha]]); the browser's `putImageData` takes `c.image.data` as it is.
+- Text is many small masks, so `fill_mask` with a solid paint and no clip path takes a path of its own: one clip test a mask, then a row at a time over the canvas's list taken out of it, the blend written out (the result is `blend`'s to the byte; a module test compares them over opaque, translucent and transparent pixels), and `clear` fills its rows the same way. Since MYLA-1225 `clear` writes a row's first pixel, copies it over the row in doubling runs and the row over the others, block copies natively (`copy_within`): 0.17 ns a pixel at 1598 × 1198, where writing every pixel took 2.1 to 2.5 ns. A solid fill without a clip path fills the runs of 8 cells no edge touched (the rasteriser marks the others) as spans, an opaque span copied from the row above or doubled: `fill_rect` of 1598 × 1198 opaque 0.47 ns a pixel (7.4 before), a 400 × 300 rounded rectangle 0.08 ms (1.34); a translucent span is still blended a pixel at a time ([[MYLA-1402]]). A `clear` of the whole image also keeps the image it made (`cleared`, which costs a second buffer the canvas's size), and the next `clear` of the whole image to the same colour takes it back: the list is then copied once, at the next write, as one block (0.7 ms for 1920 × 1080) instead of written a pixel at a time.
+- `benchmarks/text_page_std.my` lays out and paints a 1920 × 1080 page of text with std.font (`font.layout` wrapped at the page's width, `cache.masks`, `c.fill_masks`), 6,437 glyphs at 20 px in 46 lines with the suites' test font. Natively, 2026-12-02 on a 4-core 2.1 GHz Xeon shared with other work, the best of 30 frames, the programs before and after the change run in turn four times: the whole frame (clear, layout, masks from a warm cache, fill) went from 21.5 to 6.9 ms, 3.3 to 1.07 µs a glyph; `clear` from 9.7 ms to nothing, and `fill_masks` from 10.1 to 5.5 ms, 1.56 to 0.85 µs a glyph, the 0.7 ms copy of the cleared image included (4.8 ms, 0.75 µs a glyph, without it). Layout and masks, std.font's, take the other 1.5 ms.
+
+**Pixel art and the bitmap font**
+
+- `c.line_aliased(x0, y0, x1, y1, color)`: A line of whole pixels, both ends included (Bresenham's), `color` blended onto each. Only the part within the clip's bounds is walked: the walk's pixel after k steps along the longer axis is in closed form, so a line from x = −2³¹ to 2³¹ − 1 costs the pixels it crosses on the canvas, and lights the same pixels as the whole walk ([[MYLA-1061]]). `text_bitmap` likewise counts its cells in `int64` and cuts each to the clip
+
+**Accuracy and speed**
+
+- **Speed**, natively on 1024 × 1024 (measured on 2026-11-25 on a shared 4-core x86-64 machine, the working tree of [[MYLA-968]] over `0ad529e`): 10,000 random triangles within 64-pixel boxes, translucent, fill in about 0.11 s; 10,000 triangles with vertices anywhere on the canvas (about 90,000 pixels each) in about 8.5 s, about 100 million composited pixels a second; a polyline of 1000 random points, 3 pixels wide, strokes in 0.05 to 0.07 s depending on the join.
+
+## Font
+
+From [[Language/Standard-library/Font]].
+
+**std.font**
+
+- TrueType fonts ([[MYLA-969]], D313): `.ttf` files and `.ttc` collections parsed, glyph outlines as std.draw paths ([[Language/Standard-library/Draw]]), glyphs rasterised unhinted into coverage masks at a quarter of a pixel, and a simple text layout: characters to glyphs through `cmap`, advances, `kern` pairs, lines broken within a width at Unicode's line-break opportunities and at `\n`, carets at grapheme clusters (both from [[Language/Standard-library/Unicode]]), left, centred or right aligned. That is enough for Latin, Greek and Cyrillic UI text. The plan is [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.font: TrueType and text (MYLA-969)]].
+
+**Fonts**
+
+- `FontError` is a bare enum with `message()` and `Format` (D168), separate from std.image's `ImageError`: a font is no image, and its errors name tables and faces. `Truncated` is a file that ends inside its header, its table directory or a table; `BadSignature` one that is no TrueType font; `MissingTable("glyf")` a table the font needs; `Unsupported` CFF outlines (an OpenType `OTTO` font) or a font without a Unicode `cmap` of format 4 or 12; `Corrupt` numbers out of their range (units per em outside 16 to 16384, a `loca` format other than 0 or 1, more horizontal metrics than glyphs); `NoFace(i)` a face index past the file's faces.
+
+**Glyph substitution**
+
+- [[MYLA-1283]]. `f.with_features(tags)` is the face with the lookups of its `GSUB` features `tags` on (none by default); `layout`, `substitute` and `glyphs_of` then apply them, each lookup in turn over the whole text from its start, as OpenType's shaping does: a lookup tried at each glyph whose set of first glyphs (made by `with_features`, a bit a glyph) holds it, a chained context's nested lookups applied at their positions and the text taken up again after its input. Read: the script list (Latin's default language system, else the default script's, else the first script's; a required feature too), the feature list, the lookup list, extension subtables (type 7), single substitutions (type 1, formats 1 and 2) and chained context substitutions (type 6, formats 1, 2 and 3), with coverage and class definition tables of both formats; every number read past the table's end is 0, so a broken table matches nothing rather than failing. These keep one glyph a character, which is how Fira Code makes its ligatures: `->` is an empty glyph and an arrow that reaches back over its cell, both the characters' advance, so a layout's carets and clicks stay where the characters are. A layout uses the substituted glyphs of its first face (a font set's fallback faces aren't substituted, and a character of another face breaks a context). `tests/ui/ligatures_test.my` compares the glyphs of 125 strings in the carried Fira Code's two faces with HarfBuzz's (`scripts/gen_ui_font.py --cases`): all equal.
+
+**Layout**
+
+- `layout` places each character's glyph at its pen position: the pen moves by the glyphs' advances and the `kern` table's pairs (with `kerning`), in pixels, unrounded. A line ends at `\n` and, with a `max_width` other than 0, before a word that would pass it; a word wider than `max_width` stays whole on its line. A word runs from one of UAX #14's break opportunities to the next (`unicode.line_breaks`, [[MYLA-1050]]): after the spaces between words, after a hyphen, between ideographs, never at a no-break space nor before a closing mark (`AB !` stays together, its space inside the word), so Latin text breaks after its spaces as before and text without spaces breaks too. Spaces at a break are dropped; spaces that start a paragraph indent it. A tab moves the pen to the next multiple of `tab` spaces' width. Lines are `line_height` times the font's line height apart (ascender minus descender plus line gap), the first baseline the ascender below the top. They are aligned within `max_width`, or within the widest line without one. Characters below U+0020 other than `\t` and `\n` are left out, and a character the font lacks is its `.notdef` glyph. With `break_words`, a word wider than `max_width` is broken between grapheme clusters instead: as many as fit on each line, at least one.
+
+**Truncation and a line limit**
+
+- A label that must fit can be cut instead of wrapped ([[MYLA-977]]). With `max_lines` other than 0 the lines past them are left out. With a `truncation` other than `Off`, the last line kept is then cut and shows an ellipsis, `…` (U+2026), or three full stops when the font lacks it: `End` keeps as many grapheme clusters of its paragraph (to the next `\n`) as fit `max_width` with the ellipsis after them, `Start` the ellipsis and as many of the text's last paragraph as fit, `Middle` the start and the end around it (a character of the start, then one of the end, while they fit). Spaces beside the ellipsis are dropped. Without a `max_width`, `End` keeps the line as it was and adds the ellipsis, `Start` shows the ellipsis and the text's last line, `Middle` both. A truncation also cuts a line wider than `max_width` (a word that didn't break) to fit it, at its end, middle or start. `truncated` is true when lines were left out or cut, so a view can offer the whole text in a tooltip.
+
+**Where every character is**
+
+- A text field needs three things a layout's glyphs alone don't give: where its caret stands, which offset a click lands on, and what a selection covers ([[MYLA-976]]). So a layout also keeps every character, spaces, tabs and `\n` included. Each `Placed` glyph has the byte `offset` of its character. `text_lines` are the lines: each line's bytes (`start` to `end`, the spaces and tabs at its end included, the `\n` that ends it not), its `baseline` from the layout's top, its left edge `x` where the alignment put it, and its `advance`, the pen after its last character, trailing spaces included, so that a caret can stand after a trailing space. An empty text has one line too (and `lines` 0), so that its caret has a place. `stops` holds a caret stop for every grapheme cluster (UAX #29's extended clusters, `unicode.grapheme_ranges`: a letter with its combining accents, an emoji with its modifier, a flag) and one for the text's end, in the order of their offsets: where the caret stands before it, on which line. `ascent` and `descent` are the font's, in pixels, both positive: a caret reaches that far above and below its baseline.
+- `examples/text_field.my` draws a selection and a caret this way. Offsets are bytes, and carets stop at grapheme clusters ([[MYLA-1050]]): `e\u{301}` (an `e` and a combining acute) is one stop, so a cursor moved from stop to stop, or by `unicode.next_grapheme` and `prev_grapheme`, moves by user-perceived characters.
+- The segmentation costs a program that lays text out std.unicode's tables (measured 2026-12-02 on `examples/text_field.my`: its binary 353 → 407 KB, `myla check` about 10 ms more) and a layout that wraps the time of `line_breaks` (5,400 bytes of English wrapped into 60 lines natively 0.49 → 0.67 ms; without wrapping 0.47 → 0.52 ms, since the breaks matter only to wrapping and ASCII text has its clusters without the tables).
+
+**Font sets, styles and the system's fonts**
+
+- One font rarely covers a whole text: a symbol, another script or an emoji is another font's ([[MYLA-978]]). A `FontSet` holds faces tried in turn: `set.layout` takes each character's glyph from the first face that has one (`set.face_for(c)` says which; a character none has is the first face's `.notdef`), and each `Placed` glyph names its `face`, an index of `faces`. Each glyph is advanced by its own face's metrics at the size, kerning applies between two glyphs of one face, and the line metrics (ascent, descent, line gap) are the first face's. `font_set([f]).layout(…)` is `layout(f, …)`. `glyph_cache_for(set)` makes a cache that renders each glyph from its face.
+- `scan(dirs)` lists the faces of the `.ttf` and `.ttc` files in directories and their subdirectories (8 deep), reading only each file's table directory and its `name`, `OS/2` and `head` tables: their family (the typographic family, name 16, else name 1), style, weight and slope, with the file's path and the face's index in a collection. `system_dirs()` are the places a system keeps fonts: on Linux `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.fonts` and `~/.local/share/fonts` (or `$XDG_DATA_HOME/fonts`); on Windows `%WINDIR%\Fonts` and the user's `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; none on wasm32. `find_in(faces, family, weight, italic)` is the face of a family (its name in either case) nearest a weight and slope; an empty family stands for the system's sans serif, the first of `default_families()` found (DejaVu Sans, Liberation Sans, Noto Sans, Cantarell, Ubuntu, FreeSans, Arial on Linux; Segoe UI, Arial, Tahoma, Verdana on Windows). `find(family, weight, italic)` scans `system_dirs()` each time it is called (36 ms for 64 faces on a Linux machine, 2026-12-02), so a program that looks for several faces scans once and keeps the result.
+
+**Text under a canvas's transform**
+
+- Masks are placed in pixels, so `masks` ignores a canvas's transform: shapes drawn at scale 2 and text through `masks` don't line up. `cache.masks_on(c, l, x, y)` gives a layout's masks for the canvas `c`, with the layout's top left corner at `(x, y)` in `c`'s user space ([[MYLA-979]]). When `c`'s transform is a translation and a uniform scale `k` (a display's scale, a zoom), the masks are the cache's at `px × k`, placed at the transformed pens: the same as laying the text out at `px × k`, since advances are linear in the size, and as cheap as `masks` once cached (0.1 µs a glyph). Under any other transform (a rotation, a skew, unequal scales, a flip) each glyph's outline is transformed and filled within `c`'s clip: exact, but rasterised every time and not cached, about 12 µs a glyph at 16 px natively (2026-12-02), so animated or rotated text costs a rasteriser's pass a glyph a frame.
+
+**Accuracy and speed**
+
+- **References** (`tests/burn/test_font.py`, against MYLA-971's corpus). Parsing is compared with a TrueType reader in Python: both faces' names and metrics, every glyph's advance, left side bearing and outline box (the box of its `glyf` header, composites included), every character of the `cmap` and every kerning pair. The 48 unhinted FreeType renderings of `A`, `g`, `@` and the composite `é` at 12, 24 and 48 px, at offsets of 0, ¼, ½ and ¾ pixel, have the same bitmap box and differ by at most 5 levels a pixel, 0.37 on average for the worst glyph (2026-11-25); the advances are FreeType's to 1/65536 pixel. Two strings with each glyph at its exact pen fraction differ by at most 5 levels; drawn through the cache, at quarter pixels, by at most 33 and 2.2 on average. Every glyph's mask at 48 px covers its curves' exact area within its perimeter times 1/16 px. Layouts of fixed and 200 random texts match a layout in Python by the rules above to 0.001 px.
+- **Speed**, natively (2026-11-25, a shared 4-core x86-64 machine): `parse` of the test font about 3 µs; the 804 characters of `benchmarks/images_pillow.py`'s paragraph at 16 px wrapped at 780 px, laid out in about 0.1 ms; laid out, rasterised with a new cache (153 masks) and drawn on an 800 by 400 canvas in about 5.5 ms, of which 2.9 ms make the canvas (`draw.blank`); with the cache kept, 3.8 ms. Pillow does the same work in 25 ms (`benchmarks/images_std.my`).
+
+**Not yet**
+
+- Of `GSUB`, the substitutions that change the number of glyphs (multiple and ligature substitutions, types 2 and 4: a font whose `liga` joins `f` and `i` into one glyph), alternates (3), unchained contexts (5) and reverse chaining (8) are skipped, and lookup flags aren't honoured (a lookup that would skip marks matches them); a language system other than the default one isn't chosen ([[MYLA-1414]]).
+
+## Image
+
+From [[Language/Standard-library/Image]].
+
+**std.image**
+
+- The image type the codecs, std.imgproc, std.draw and std.font share ([[MYLA-959]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): `Image<S>` of `uint8`, `uint16` or `float32` samples in one of four layouts, colours and rectangles, the one error type of every codec, layout and sample conversions, the exact geometry, quantizing to a palette, and a preview in the terminal. It reads and writes no file format: the codecs do.
+
+**Making and reading images**
+
+- `new<S: Sample>(width, height, layout, fill: S) -> Image<S>`: Every sample `fill`. A negative size or more than 2^31 − 1 samples is a failure, as for `grid.new` (D184); `convert`, `ix.to_image()` and `to_bgra` count their results the same way, and `merge` returns `TooLarge` ([[MYLA-1102]])
+
+**Geometry and alpha**
+
+- `to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8]`: The pixels inside `r` (clipped to the image; none if it misses it) as BGRA bytes, row by row: the little-endian `0xAARRGGBB` words of X11's and Windows' 32-bit pixmaps and DIBs. The colour premultiplied by alpha, rounded as `premultiplied` rounds it, or with `opaque` as it is and the alpha 255 (BGRX). Any layout; one without alpha is opaque. A free function of `Image8`, for a window's `present` ([[MYLA-982]]); natively 6 to 8 ms for a whole 1920×1080 image (copied at once and converted in place), a part of one a pixel at a time
+
+**Errors**
+
+- `ImageError` is the error of every codec, std.imageio and std.imgproc (D168): `Truncated`, `BadSignature`, `Unsupported(str)`, `Corrupt(str)`, `Checksum`, `TooLarge(int64)` (the pixels asked for), `Mismatch(str)` and `Io(IoError)`, with `e.message()` and `f"{e}"`.
+
+**Speed**
+
+- The operations work on `data` with index arithmetic, a loop for each case and no allocation for a pixel, so natively they run about as fast as the loop a program writes by hand. Natively (`myla build`, bounds checks on, a shared x86-64 machine whose runs vary by 10 to 15 %, 2026-11-24, `6f95a1a`), the fastest of five to ten runs, over several runs, on a 4096×4096 RGBA image:
+
+## Imageio
+
+From [[Language/Standard-library/Imageio]].
+
+**std.imageio**
+
+- Images read and written in every format the standard library knows ([[MYLA-966]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.imageio (MYLA-966)]]): PNG, JPEG, GIF, TIFF, BMP, the Netpbm formats (PBM, PGM, PPM, PAM) and QOI, through [[Language/Standard-library/Png]], [[Language/Standard-library/Jpeg]], [[Language/Standard-library/Gif]], [[Language/Standard-library/Tiff]], [[Language/Standard-library/Bmp]], [[Language/Standard-library/Pnm]] and [[Language/Standard-library/Qoi]]. It is the module most programs import: `load` a file whatever its format, `save` one in the format its name asks for. A file is read by its contents, never by its name; it is written by its name. Images and errors are [[Language/Standard-library/Image]]'s (`Image8`, `Image16`, `ImageInfo`, `ImageError`).
+
+**Writing**
+
+- JPEG: baseline 4:2:0 at `quality`, std.jpeg's `encode` ([[MYLA-963]], the bytes libjpeg writes); a side of 0 or past 65535 is a failure of `encode` and `Unsupported` from `save`
+
+**Cost**
+
+- std.imageio imports all seven codecs, so it costs a program more to check and to build than one codec does. A program that loads an image and prints its size through `imageio.load`, against the same through `png.decode` alone, one that imports the seven codecs itself (and calls each one's `info`), and `print("hi")`, on a shared 4-core x86-64 machine (2026-11-25, the best of seven runs of `build/myla` with the library it embeds):
+
+**Tests**
+
+- The module's `#test` cases (on `sniff`, `format_of`, `info`, `decode`, `decode16`, `encode`, `encode16`, the extension rules) and test functions (every lossless format and layout in memory and through a temporary directory, 16 bits, GIF's colours, a file named for another format, the Netpbm kinds by extension, a JPEG turned by `load`, the errors, JPEG saved once std.jpeg encodes) pass interpreted and natively. `tests/burn/test_imageio.py` runs the image corpus (`tests/burn/data/images/`, MYLA-971) through `decode` against the manifest's pixels natively, `--checked` and the smallest file of each format interpreted, and fuzzes it plain and `--checked`; checks that `decode` and `info` are each codec's on every file, that `sniff` names every readable file's format, that a file under a wrong extension or none loads by its contents, that `load` turns the corpus's EXIF-oriented JPEGs to Pillow's `exif_transpose` pixels (vendored hashes), that every readable file saved and loaded in each format comes back with the same pixels (16-bit files through `save16` and `load16` too), and, with Pillow installed, that Pillow reads what `save` wrote as the same pixels.
+
+## Imgproc
+
+From [[Language/Standard-library/Imgproc]].
+
+**std.imgproc**
+
+- Image processing over std.image's `Image<S>` ([[Project/Standard-library-roadmap/Images-vision-and-fonts#std.imgproc (MYLA-967, MYLA-970)]]). Tier A ([[MYLA-967]]): colour and point operations, resizing and warps, filters and derivatives, morphology, Canny's edges, corners, template matching, connected components, the distance transform and quality measures. Tier B ([[MYLA-970]]): contours and shapes, Hough transforms, FAST and ORB features and their matching, robust homographies and affine maps (RANSAC), optical flow, and the bilateral filter, fast rectangle morphology, the watershed and CLAHE. The module imports std.image, std.vector32, std.matrix32, std.unionfind, std.random, std.float, std.list, std.option and std.math.
+
+**Conventions**
+
+- **Failures.** A size or layout that doesn't fit (`abs_diff` of two sizes, a template larger than the image, `ssim` of an image under 11 by 11) is `Err(ImageError.Mismatch(…))`. A bad argument that is a programming error (a kernel of the wrong length, a negative radius to `pad`, a singular matrix to a warp, an even block to `adaptive_threshold`) is a failure, as an index out of range is. So is a result of more than 2147483647 samples, which no list holds: `resize`, `thumbnail`, `warp_affine`, `warp_perspective`, `rotate`, `pad`, `pyr_up` and `median`'s padded plane count their sizes in `int64` and name them (`resize: 65536 by 65536 pixels of 1 channels are more than 2147483647 samples`), as `image.new` does ([[MYLA-1102]]), where they used to overflow an `int` interpreted and index or allocate wrongly natively; and so are a structuring element or a kernel past that many weights, and a resize whose filter weights (its output side times the taps a pixel) are past it. The radii of the blurs count in `int64` too ([[MYLA-1060]]): `gaussian_blur` refuses a kernel of more weights than a list holds (σ past about 3.6·10⁸: `gaussian_blur: a sigma of 1000000000 needs 6000000001 weights, more than 2147483647`) and `bilateral` a disc or a padded image past it; `box_blur` and `adaptive_threshold` take any radius or block.
+
+**Regions and quality**
+
+- `flood_fill(img: Image8, x: int, y: int, value: Color, tolerance: int = 0, connectivity: int = 4) -> Image8`: The pixels joined to the seed whose every channel is within `tolerance` of the seed's, set to `value`
+
+**Lines and circles**
+
+- `hough_segments(img: Image8, rho: float32, theta: float32, threshold: int, min_length: int, max_gap: int, seed: uint64 = 1u64) -> [Segment]`: The progressive probabilistic transform (OpenCV's `HoughLinesP`): pixels in a random order (std.random seeded by `seed`) vote until a line has `threshold`; its segment is walked both ways across gaps of up to `max_gap`, kept if it spans `min_length` in x or y, and its pixels removed. `Segment { x0, y0, x1, y1: int }`
+
+**Estimation and motion**
+
+- `find_homography(src: [Vec2], dst: [Vec2], threshold: float32 = 3.0f32, seed: uint64 = 1u64, max_iters: int = 2000) -> Option<(Mat3, [bool])>`: The homography taking `src` to `dst` despite outliers: RANSAC over samples of four (std.random seeded by `seed`, so the result is reproducible; at most `max_iters` samples, fewer once a 0.995 confidence is reached; collinear samples skipped), the one that takes the most points within `threshold` pixels of their match, refitted to those by the normalised direct linear transform (Hartley; the smallest eigenvector of AᵀA by Jacobi's rotations) until they stay the same. The matrix (bottom right 1, source to destination as `warp_perspective` takes it) and the inliers; None for fewer than four pairs, lists of different lengths or only degenerate samples
+- `find_affine(src, dst, threshold = 3.0f32, seed = 1u64, max_iters = 2000) -> Option<(Mat3, [bool])>`: The same for an affine map: samples of three, a least-squares refit
+
+**How it is tested and how fast it is**
+
+- Natively at 1024 by 1024 gray (x86-64, `myla build`, 2026-11-25; the best of five), beside Pillow 13 on the same machine:
+- Natively at 1024 by 1024 gray (x86-64, `myla build`, 2026-11-25, the best of five, with five other jobs on the machine's four cores), beside OpenCV 5.1 on one thread:
+
+## Png
+
+From [[Language/Standard-library/Png]].
+
+**std.png**
+
+- PNG images read and written ([[MYLA-961]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): every colour type and bit depth, transparency, interlacing and the five filters on the way in, with every chunk's CRC checked; adaptive filtering, zlib at any level and the smallest lossless colour type on the way out. Its images are std.image's ([[Language/Standard-library/Image]]); the compression is std.compress's ([[Language/Standard-library/Compress]]).
+
+**Speed**
+
+- Natively, on the shared 4-core x86-64 machine of 2026-11-25, the 12-megapixel picture of `benchmarks/images_std.my` (a photo-like RGB image):
+
+## Jpeg
+
+From [[Language/Standard-library/Jpeg]].
+
+**std.jpeg**
+
+- JPEG decoding ([[MYLA-962]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): baseline, extended sequential and progressive JPEG, Huffman coded, 8 bits a sample, gray, YCbCr, RGB and Adobe's CMYK and YCCK, every sampling factor libjpeg reads, restart intervals, and the metadata beside the pixels (JFIF's density, EXIF and its orientation, the ICC profile). It decodes to the same pixels as libjpeg with its defaults, bit for bit, so to what Pillow gives, on every target. And baseline encoding ([[MYLA-963]], [below](#encoding)): a JFIF file at a quality of 1 to 100 with the chroma at 4:4:4, 4:2:2 or 4:2:0, byte for byte the file libjpeg (Pillow) writes with the same settings. Images are std.image's ([[Language/Standard-library/Image]]).
+
+**Exactness**
+
+- The decoder is libjpeg's, step by step, so a JPEG decodes to the same pixels everywhere and to what Pillow (libjpeg-turbo) gives (D313, decision 7):
+- The corpus of [[MYLA-971]] (`tests/burn/data/images/jpeg/`) holds every sampling factor, progressive files with spectral selection, successive approximation and restart markers, optimised tables, Adobe CMYK and EXIF orientations: each decodes to Pillow's pixels exactly, natively and `--checked`, under qemu-aarch64 and on wasm32 under Node; so do 12-megapixel baseline (4:2:0, 4:4:4) and progressive photos ([below](#speed)). Not covered by the corpus: YCCK, and a progressive file whose scans leave a coefficient not fully known, where libjpeg smooths the blocks (`do_block_smoothing`) and this decoder doesn't.
+
+**Speed**
+
+- Natively (`myla build`, bounds checks on), the fastest of 5 runs, over several runs on the shared 4-core x86-64 machine (other work running, so runs vary by 10 to 15 %), 2026-11-25, beside Pillow 13 (libjpeg-turbo 3.2 with SIMD) on the same files: `benchmarks/images_pillow.py`'s 4000x3000 photo saved by Pillow at quality 85 (`benchmarks/images_std.my` times a JPEG file given as an argument):
+- Where the time of the baseline 4:2:0 decode goes (phases timed with std.time): the scan about 225 ms (allocating the planes 45, Huffman decoding about 100, the IDCT about 80), then `finish` about 210 ms (allocating the output 85, upsampling 60, colour conversion 65). A third of the whole is `list.filled`, which pushes an element at a time ([[MYLA-949]]): 18 MB of planes and 36 MB of output here, and the 18 million coefficients of a progressive file (60 ms more). The progressive decode's scans take about 330 ms (their Huffman decoding about 225) and its IDCT 145.
+
+**Speed of the encoder**
+
+- Natively (`myla build`, bounds checks on), the fastest of 5 runs on the shared 4-core x86-64 machine, 2026-11-25, beside Pillow 13 (libjpeg-turbo 3.2 with SIMD) on `benchmarks/images_pillow.py`'s 4000x3000 picture, quality 85 (`benchmarks/images_std.my`):
+
+## Gif
+
+From [[Language/Standard-library/Gif]].
+
+**std.gif**
+
+- GIF images and animations ([[MYLA-964]], D313): GIF87a and GIF89a, global and local palettes, transparency, interlacing, each frame's delay and disposal (the graphic control extension) and the NETSCAPE2.0 loop count, read and written. The pixel data is LZW, from [[Language/Standard-library/Compress#LZW and PackBits]]; the images are [[Language/Standard-library/Image]]'s `Image8`, and the encoder reduces colours with its `quantize`. The plan is [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.gif (MYLA-964)]].
+
+**Speed**
+
+- Natively on x86-64, on a machine shared with other work (2026-11-25), against Pillow 13 on the same machine:
+- Most of a decode is allocating its buffers: std.list's `filled` pushes one sample at a time ([[MYLA-949]]); the encoder's time is `image.quantize`'s.
+
+## Bmp
+
+From [[Language/Standard-library/Bmp]].
+
+**std.bmp**
+
+- Windows bitmaps ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): the format of Windows' clipboard and of the images inside icons. It reads what is in use, from 1-bit palettes to 32 bits with an alpha mask, uncompressed or run-length encoded, and writes 24 bits, or 32 when the image has alpha. Images are [[Language/Standard-library/Image]]'s.
+
+**Speed**
+
+- Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB image (50 MB, 24 bits): `encode` 120 to 124 ms, `decode` 113 to 114 ms, about 420 MB a second; most of the time is making the 50 MB list.
+
+## Tiff
+
+From [[Language/Standard-library/Tiff]].
+
+**std.tiff**
+
+- Baseline TIFF files, read and written ([[MYLA-965]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): every page of a file, strips and tiles, both planar configurations, the compressions none, PackBits, LZW and Deflate with their predictors, 1 to 16-bit samples and 32-bit floats, bilevel, gray, RGB and palette images with an alpha sample; every tag of a page as stored. The pixels come as a [[Language/Standard-library/Image]] `Image8`, `Image16` or `ImageF`. The compression is [[Language/Standard-library/Compress]]'s.
+
+**What the decoders read**
+
+- Pages: The chain of IFDs, walked with a guard: an IFD met a second time ends it, and so does one that takes the IFDs' bytes past the file's size, which only IFDs that overlap do (`pages` and `info` stop there; a page past it is `Mismatch`). `info` and a page's decoder read only where each IFD before it points, not its tags, so a long hostile chain costs time in proportion to the file ([[MYLA-965]]'s review: 20,000 overlapping IFDs of 20,000 entries each, 320 KB, took `info` 9 s; now 2 ms)
+
+**Speed**
+
+- Natively on x86-64, the best of three runs on a 4096×4096 RGB picture (50 MB of samples: smooth gradients and a little noise), in memory, on a machine shared with other work (2026-11-25, `d784466`):
+- The compression is std.compress's (its own speed is on [[Language/Standard-library/Compress]]): Deflate's encoder at level 6 dominates its row. An uncompressed file whose strips lie one after the other is taken in one slice of the file; even so, copying a list natively costs about 2 ns a byte, a slice as much as a loop of `push`es ([[MYLA-951]]), which is most of the 111 ms. An 8-bit gray or RGB(A) page is the stored samples as they are; other pages go through a table a channel from each stored value to the sample (a page of fewer pixels than a sample has values converts each sample on its own, which keeps the interpreter fast on small 16-bit images).
+
+## Pnm
+
+From [[Language/Standard-library/Pnm]].
+
+**std.pnm**
+
+- The Netpbm formats ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): PBM (bilevel), PGM (gray) and PPM (RGB), each in its plain (ASCII) and its binary form, and PAM with every tuple type of one to four channels, at any MAXVAL from 1 to 65535. They are the simplest image files there are, a short text header and the samples as they are, so the image tests write their expected pixels in PAM, and any program can read or write them with no library at all. Images are [[Language/Standard-library/Image]]'s.
+
+**Speed**
+
+- Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB image (50 MB): `encode` (P6) 108 to 110 ms and `decode` 114 to 116 ms, about 450 MB a second. Both are a copy of the samples behind the header, and most of the time is making the 50 MB list. Decoding another MAXVAL goes through a table of every raw value, and the plain forms parse a number a sample.
+
+## Qoi
+
+From [[Language/Standard-library/Qoi]].
+
+**std.qoi**
+
+- The Quite OK Image format ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): lossless RGB and RGBA in a format whose whole specification ([qoiformat.org](https://qoiformat.org/qoi-specification.pdf), version 1.0) is a page. Its files are larger than PNG's but much quicker to write and read: for output when PNG's size doesn't matter. Images are [[Language/Standard-library/Image]]'s.
+
+**The format**
+
+- After the header (`qoif`, width and height as 32-bit big-endian numbers, channels, colour space) each pixel is one of: a run of 1 to 62 copies of the pixel before, an entry of a table of 64 colours seen recently (by a hash of the colour), a difference of -2 to 1 from the pixel before in each of red, green and blue, a "luma" difference (green -32 to 31, red and blue -8 to 7 relative to green's), or the colour itself, as RGB or RGBA. The pixel before the first is opaque black, and the arithmetic wraps around 256. Eight bytes, seven zeros and a one, end the file.
+
+**Speed**
+
+- Natively (`myla build`, a shared 4-core x86-64 machine, 2026-11-25), the best of three runs on a 4096×4096 RGB picture of gradients with noise and flat bands (50 MB of samples, 23.6 MB as QOI): `encode` 259 to 298 ms (about 60 megapixels a second), `decode` 337 to 363 ms (about 48 megapixels a second), of which some 100 ms is making the 50 MB list. The loops keep the pixel before in local variables and the table as 64 packed `uint32`s (red, green, blue and alpha), which took encoding from 425 ms down; reading the samples into a list made up front or a push at a time costs the same.
+
+**Tests**
+
+- The module's 12 cases pass interpreted, natively and on wasm32 under Node: `#test` cases on `info`, `encode` and `decode` with every operation, and test functions for Pillow's encoding of a 70-pixel row (a run of 62 and one, a difference, colours as they are, the table, an alpha change) read and written back byte for byte, pseudo-random RGB, RGBA and gray images round-tripping, runs to the end, an empty image, every truncation and the errors. The corpus (`tests/burn/data/images/qoi/`) decodes to Pillow's pixels (`tests.burn.test_images`' `QoiDecoder`), natively, `--checked` and interpreted, and its truncations and 10,000 seeded mutations are `Ok` or `Err`, never a runtime error; `tests.burn.test_simple_images` checks the encoder against the corpus's files byte for byte and has Pillow read what it writes. Once, on 2026-11-25, the eight reference test images of qoiformat.org (`qoi_test_images.zip`, 5.6 MB, not vendored: past the corpus's size limit) decoded to their PNGs' pixels as Pillow reads them, and seven of them encoded again byte for byte. The eighth, `edgecase.qoi`, takes the colour of an opening run (opaque black) from the table later on, which a decoder must allow (it stores every pixel's colour, a run's too) but `qoi.h`'s encoder never writes, as its table only gets colours it wrote out.
