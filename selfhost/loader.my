@@ -390,13 +390,15 @@ pub fun warning_reports(prog: Loaded, ws: [CheckErr]) -> [Report] {
 // `generated`: the entry's text is the toolchain's own program (a test
 // harness, a preview's host: a file's checked text with code appended),
 // whose names may start with `__myla_`, which a program's can't (D399).
-pub struct LoadOptions { stdlib_root: str, packages: [(str, str)], root: str, overrides: [str: str], runtime: bool, program: str, generated: bool }
+// `features`: the parts of packages the build sets (`with_features`), by
+// name (`ui.automation`), a later one before an earlier.
+pub struct LoadOptions { stdlib_root: str, packages: [(str, str)], root: str, overrides: [str: str], runtime: bool, program: str, generated: bool, features: [(str, bool)] }
 
 // The options for a program without packages, rooted at its entry's directory.
-#test("")[LoadOptions { stdlib_root: "", packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false }]
-#test("/work/myla/lib")[LoadOptions { stdlib_root: "/work/myla/lib", packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false }]
+#test("")[LoadOptions { stdlib_root: "", packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false, features: [] }]
+#test("/work/myla/lib")[LoadOptions { stdlib_root: "/work/myla/lib", packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false, features: [] }]
 pub fun load_options(stdlib_root: str) -> LoadOptions {
-    return LoadOptions { stdlib_root: stdlib_root, packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false }
+    return LoadOptions { stdlib_root: stdlib_root, packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false, features: [] }
 }
 
 // `opts` for the target `t`: wasm32 on WASI takes the standard library's
@@ -528,8 +530,8 @@ fun same_file(a: str, b: str) -> bool {
 // where `opts` gives the module a text of its own (a test harness built of
 // it: `myla test lib/std/path.my --target x86_64-windows` runs that
 // module's cases).
-#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false, program: "", generated: false }, "std/path", "std/path_windows.my")[load_options("/x")] // the module has a text of its own: kept
-#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w_windows.my": "t"], runtime: false, program: "", generated: false }, "ui/w", "ui/w_windows.my")[LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w.my": "t"], runtime: false, program: "", generated: false }] // a module of `ui` the same way (D350)
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false, program: "", generated: false, features: [] }, "std/path", "std/path_windows.my")[load_options("/x")] // the module has a text of its own: kept
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w_windows.my": "t"], runtime: false, program: "", generated: false, features: [] }, "ui/w", "ui/w_windows.my")[LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w.my": "t"], runtime: false, program: "", generated: false, features: [] }] // a module of `ui` the same way (D350)
 fun own_copy(o: LoadOptions, opts: LoadOptions, rel: str, file: str) -> LoadOptions {
     let own = normalize(opts.stdlib_root + "/" + rel + ".my")
     for k in opts.overrides.keys() {
@@ -3231,6 +3233,111 @@ fun check_packages(packages: [(str, str)]) -> Result<[(str, str)], Report> {
     return Ok(out)
 }
 
+// --- Features (D520, MYLA-1739) -------------------------------------------------
+//
+// A package offers parts a program can be built without as constants of its
+// module `features`: `pub const AUTOMATION: bool = true` in `ui/features.my`
+// is the feature `ui.automation`. A build sets them (`[features]` in the
+// root package's myla.toml, `--feature`): the module is read with the value
+// in the constant's place, and an `if` on it leaves the side not taken out
+// (D519). Nothing else of the toolchain knows of them.
+
+// The file that holds the features of the package `pkg`: the first that is
+// there of a dependency's, the program's own and lib/ui's; "" for none.
+// The flag: whether the build has such a package.
+fun features_file(pkg: str, opts: LoadOptions, stdlib: str, root: str, packages: [(str, str)], overrides: [str: str]) -> (str, bool) {
+    var dirs: [str] = []
+    for (name, dir) in packages { if name == pkg { dirs.push(dir) } }
+    if opts.program == pkg { dirs.push(root) }
+    if pkg == "ui" && stdlib != "" { dirs.push(join_path(stdlib, "ui")) }
+    for d in dirs {
+        let path = normalize(join_path(d, "features.my"))
+        if overrides.contains(path) || is_embedded(path) || readable(path) { return (path, true) }
+    }
+    return ("", dirs.len() > 0)
+}
+
+// The features of the module `text` with their values: each `pub const
+// NAME: bool = true` (or `false`), its value's token.
+#test("const OWN: bool = false\npub const N: int = 1\n")[[]]
+fun features_of(text: str) -> [(str, Token)] {
+    var out: [(str, Token)] = []
+    let toks = tokens_of(text)
+    var i = 0
+    while i + 6 < toks.len() {
+        if toks[i].lexeme == "pub" && toks[i + 1].lexeme == "const" && toks[i + 4].lexeme == "bool" && toks[i + 5].lexeme == "=" {
+            let value = toks[i + 6]
+            if value.lexeme == "true" || value.lexeme == "false" { out.push((toks[i + 2].lexeme.to_lower(), value)) }
+        }
+        i += 1
+    }
+    return out
+}
+
+// `text` with the token `t` replaced by `with`.
+#test("a true\nb true\n", tokens_of("a true\nb true\n")[4], "false")["a true\nb false\n"]
+fun with_token(text: str, t: Token, with: str) -> str {
+    var lines = split_on(text, '\n')
+    let cps = lines[t.line - 1].chars()
+    var sb = StringBuilder()
+    var i = 0
+    while i < cps.len() {
+        if i == t.column - 1 {
+            sb.append(with)
+            i = t.ecol - 1
+        } else {
+            sb.append_char(cps[i])
+            i += 1
+        }
+    }
+    lines[t.line - 1] = sb.build()
+    return join(lines, "\n")
+}
+
+// `overrides` with the features `opts` sets put into their modules.
+fun with_features(opts: LoadOptions, stdlib: str, root: str, packages: [(str, str)], overrides: [str: str]) -> Result<[str: str], Report> {
+    var out = overrides
+    for (name, on) in opts.features {
+        let dot = match name.find(".") { Some(i) => i, None => { return Err(list_error(format("feature '{}' needs its package's name before it, as 'ui.{}'", name, name))) } }
+        let pkg = name[0:dot]
+        let want = name[dot + 1:]
+        let (path, known) = features_file(pkg, opts, stdlib, root, packages, out)
+        if !known { return Err(list_error(format("feature '{}': this build has no package '{}'", name, pkg))) }
+        if path == "" { return Err(list_error(format("feature '{}': the package '{}' has no features (constants 'pub const NAME: bool = true' in a module 'features')", name, pkg))) }
+        let text = match source_text(path, out) {
+            Some(t) => t,
+            None => match read_to_string(path) {
+                Ok(t) => t,
+                Err(e) => { return Err(list_error(format("feature '{}': cannot read '{}'", name, slashed(path)))) },
+            },
+        }
+        var found = false
+        var names: [str] = []
+        for (f, value) in features_of(text) {
+            names.push(pkg + "." + f)
+            if f == want {
+                found = true
+                out[path] = with_token(text, value, if on { "true" } else { "false" })
+            }
+        }
+        if !found {
+            var r = list_error(format("the package '{}' has no feature '{}'", pkg, name))
+            if names.len() > 0 { r.notes = [Note { label: "help", msg: "it has " + join(names, ", "), line: 0, col: 0, sp: no_span() }] }
+            return Err(r)
+        }
+    }
+    return Ok(out)
+}
+
+// `name=true` or `name=false`, the value of a `--feature` flag.
+#test("ui.atspi=false")[Ok(("ui.atspi", false))]
+#test("ui.atspi")[Err(list_error("malformed --feature 'ui.atspi': expected name=true or name=false"))]
+pub fun parse_feature_flag(text: str) -> Result<(str, bool), Report> {
+    if text.ends_with("=true") && text.len() > 5 { return Ok((text[0:text.len() - 5], true)) }
+    if text.ends_with("=false") && text.len() > 6 { return Ok((text[0:text.len() - 6], false)) }
+    return Err(list_error(format("malformed --feature '{}': expected name=true or name=false", text)))
+}
+
 // Load and link the program rooted at `entry`; `std.*` imports resolve under
 // `stdlib_root` ("" for none).
 pub fun load_program(entry: str, stdlib_root: str) -> Result<Loaded, Report> {
@@ -3277,6 +3384,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
     let packages = check_packages(opts.packages)?
     var normalized: [str: str] = [:]
     for p in opts.overrides.keys() { normalized[normalize(p)] = opts.overrides[p] }
+    if opts.features.len() > 0 { normalized = with_features(opts, stdlib, project_root, packages, normalized)? }
     var ld = Loader { stdlib_root: stdlib, project_root: project_root, packages: packages, entry: e, modules: [], next_id: 0, spans: [], overrides: normalized, lazy: [:] }
     // the standard library's method modules, for a program outside it
     // (D164, MYLA-320), their functions' bodies left unparsed, also where

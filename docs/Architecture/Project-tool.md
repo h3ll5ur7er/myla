@@ -100,8 +100,14 @@ path = "vendor/big"
 | `i18n.locales` | string | The catalogs' folder, relative to the package directory (default `"locales"`): one `<tag>.ftl` per locale |
 | `i18n.module` | string | The generated module, a `.my` file under `src/` (default `"src/msg.my"`) |
 | `i18n.domain` | string | The messages' domain (default the package's name) |
+| `i18n.features` | boolean | Whether a build may leave each locale but the reference out: the generated module asks the constant `LOCALE_DE_CH`, … of the package's module `features` (default `false`; lib/ui's is made with `--features`) |
+| `features.<package>.<name>` | boolean | A feature of a package of the build put in or left out ([#features](#features), D520, [[MYLA-1739]]) |
 
 A dependency has exactly one of `path` and `git`. Its name must equal the `package.name` in its own manifest, so a package is imported by one name everywhere. Unknown tables and keys are errors (a misspelt `[dependecies]` would otherwise be ignored); a later version may add tables, such as build configuration (D73 (1)).
+
+### Features
+
+A package's **features** ([[MYLA-1739]], D520) are the `pub const NAME: bool = true` (or `false`) of its module `features`: `src/features.my` of a package, [[lib/ui/features.my]] of lib/ui; `AUTOMATION` there is `ui.automation`. The root's `[features]`, then `--feature name=true|false` in order, reach the loader as `LoadOptions.features`, and `with_features` ([[selfhost/loader.my]]) puts each value in the constant's place in the module's text before it is parsed, for every command. The rest is D519: an `if` on the constant is decided when the program is built, and the side not taken isn't in it. The packages' own `[features]` are read and checked, not used: they are for their own builds. A name no package has is a `module error` whether the program imports the package or not. `myla run`'s cache keys its entries by them. The language server doesn't look at them: both sides of such an `if` are checked anyway.
 
 ### TOML
 

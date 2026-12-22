@@ -621,6 +621,25 @@ What the protocol is made of, shared by the server, the client and the preview's
 | `test_source(recording: str, name: str, start: str, imports: [str]) -> Result<str, str>`, `statement_of(line: str, n: int) -> Result<str, str>`, `query_source(q: Query) -> str`, `source_str(s: str) -> str` (`ui.record`) | A recording printed as a Myla test file: a `#test` function `name` that starts the program with the expression `start` (brought by the lines `imports`), does each request with `RemoteApp`'s call for it and closes the window, expecting 0; why not, for a line that isn't a request. One request as a statement; a query, a string as Myla source |
 | `pixels(n: int, scale: float) -> int`, `scaled(e: Event, k: float) -> Event` (`ui.preview`) | Points in pixels; an event's positions in points in pixels at `k` |
 
+## Leaving parts out
+
+Some parts of the library are in every program although it may never use them. A project that needs a small program can turn them off, each by its name, in `myla.toml` or for one build with `--feature` ([[Language/Modules#parts-a-program-can-be-built-without]]):
+
+```toml
+[features]
+ui.automation = false
+```
+
+| Feature | Without it | Smaller by (x86-64 Linux) |
+| --- | --- | ---: |
+| `ui.automation` | `ui.launch`, and tools that drive the program from outside, can't reach it. With `MYLA_UI_AUTOMATION` set the program says `not served` and goes on. `ui.test` and `myla preview` work as before | 170 to 185 KB |
+| `ui.atspi` | Screen readers and other assistive tools can't read the program on Linux | about 290 KB |
+| `ui.locale_de_ch`, `ui.locale_en_us` | The library's own words (Cut, Copy, OK, …), and numbers and dates, are in British English there, unless the program brings that language itself | 10 KB each when the program has no translations of its own, else 1 KB |
+
+In code each is a constant of `ui.features`: `AUTOMATION`, `ATSPI`, `LOCALE_DE_CH`, `LOCALE_EN_US`.
+
+Leave `ui.atspi` on in every program other people use: people who depend on a screen reader can't use it otherwise. Turning `ui.automation` off for a release only (`myla build --feature ui.automation=false`) keeps it for your tests.
+
 ## Pictures and layout without a model
 
 | Function | Does |

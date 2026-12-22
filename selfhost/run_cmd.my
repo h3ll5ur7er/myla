@@ -203,6 +203,7 @@ fun entry_key(file: str, opts: LoadOptions, target: Target) -> str {
     var sb = StringBuilder()
     sb.append(format("cwd={} file={} stdlib={} root={} target={}", cwd, file, opts.stdlib_root, opts.root, target.name))
     for (name, dir) in opts.packages { sb.append(format(" package={}={}", name, dir)) }
+    for (name, on) in opts.features { sb.append(format(" feature={}={}", name, on)) }
     return one_line(sb.build())
 }
 

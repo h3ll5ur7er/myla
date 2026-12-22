@@ -5,7 +5,8 @@
 //   1. `find_manifest` looks for `myla.toml` in a directory and its parents.
 //   2. `parse_manifest` reads and checks one manifest (pure): `[package]` with
 //      `name` and `version`, `[dependencies]` with a `path` or a `git` each,
-//      `[i18n]` (`i18n_table`, MYLA-1634);
+//      `[i18n]` (`i18n_table`, MYLA-1634), `[features]` (`features_table`,
+//      MYLA-1739);
 //      unknown keys are errors. Errors point at the key or value in the file.
 //   3. `resolve_project` follows the dependencies breadth first, each name
 //      once: a path dependency at its directory, a Git dependency in its
@@ -74,8 +75,9 @@ pub struct GitPackage { name: str, git: GitSource, dir: str }
 // and its transitive dependencies sorted by name (the root not among them,
 // also when a dependency depends on it). `missing` and `unlocked` (sorted by
 // name) are the Git packages whose own dependencies couldn't be followed;
-// a build needs both empty.
-pub struct Project { manifest: str, root: Package, deps: [Package], missing: [GitPackage], unlocked: [GitPackage] }
+// a build needs both empty. `features`: what the root's manifest sets of
+// its `[features]` (a dependency's are for its own builds).
+pub struct Project { manifest: str, root: Package, deps: [Package], missing: [GitPackage], unlocked: [GitPackage], features: [(str, bool)] }
 
 // Why the packages couldn't be worked out. `line` 0: no position; otherwise
 // the error is at `line`:`col` of the file `path` (a manifest or the lock
@@ -90,8 +92,9 @@ pub struct LockEntry { name: str, git: GitSource }
 
 // A checked manifest: its package's name ("" where it sets none: the
 // folder's then, D400), version and dependencies, and where its `[package]`
-// table is (for an error about the name it leaves out).
-pub struct Manifest { name: str, version: str, deps: [Dependency], at: TomlPos }
+// table is (for an error about the name it leaves out); the features it sets
+// (`features_table`).
+pub struct Manifest { name: str, version: str, deps: [Dependency], at: TomlPos, features: [(str, bool)] }
 
 // A dependency as a manifest declares it; `pos` is its key (or its header),
 // where errors about it point.
@@ -534,7 +537,7 @@ pub fun find_manifest(start: str) -> Option<str> {
 // --- The manifest ---------------------------------------------------------------
 
 // The manifest in `text` (from the file `path`, for errors), checked.
-#test("[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[dependencies]\n", "/work/myla/build/harvest/proj/geo/myla.toml")[Ok(Manifest { name: "geo", version: "0.1.0", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 } })]
+#test("[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[dependencies]\n", "/work/myla/build/harvest/proj/geo/myla.toml")[Ok(Manifest { name: "geo", version: "0.1.0", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [] })]
 pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
     let doc = match parse_doc(text) {
         Ok(d) => d
@@ -543,6 +546,7 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
     var package: [(str, Toml)] = []
     var has_package = false
     var deps: [(str, Toml)] = []
+    var features: [(str, bool)] = []
     for top in table_members(doc.root) {
         let (key, v) = top
         if key == "package" || key == "dependencies" {
@@ -561,6 +565,8 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
             // the catalogs of `myla i18n` (MYLA-1634), checked here so that
             // every command reports a mistake in them
             let c = i18n_table(doc, path, v, "")?
+        } else if key == "features" {
+            features = features_table(doc, path, v)?
         } else {
             let what = match v { Toml.Table(m) => "table", _ => "key" }
             return Err(error_at(path, key_at(doc, [key]), format("unknown {} '{}'", what, key)))
@@ -603,7 +609,37 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
     for d in deps {
         out.push(parse_dependency(doc, path, d.0, d.1)?)
     }
-    return Ok(Manifest { name: name, version: version, deps: out, at: key_at(doc, ["package"]) })
+    return Ok(Manifest { name: name, version: version, deps: out, at: key_at(doc, ["package"]), features: features })
+}
+
+// --- What a build leaves out: [features] (MYLA-1739, D520) ----------------------
+
+// The `[features]` table `v` of the manifest `doc`: each `<package>.<name>`
+// true or false, as the loader's `with_features` takes them, which knows
+// whether there is such a feature.
+#test(doc_of("[features]\nui.atspi = false\n"), "m.toml", Toml.Table([("ui", Toml.Table([("atspi", Toml.Bool(false))]))]))[Ok([("ui.atspi", false)])]
+#test(doc_of("[features]\nui = false\n"), "m.toml", Toml.Table([("ui", Toml.Bool(false))]))[Err(error_at("m.toml", TomlPos { line: 2, col: 6, end_line: 2, end_col: 11 }, "a feature is named with its package, as 'ui.automation = false'"))]
+#test(doc_of("[features]\nui.atspi = 0\n"), "m.toml", Toml.Table([("ui", Toml.Table([("atspi", Toml.Int(0))]))]))[Err(error_at("m.toml", TomlPos { line: 2, col: 12, end_line: 2, end_col: 13 }, "the feature 'ui.atspi' must be true or false"))]
+#test(doc_of("features = 1\n"), "m.toml", Toml.Int(1))[Err(error_at("m.toml", TomlPos { line: 1, col: 12, end_line: 1, end_col: 13 }, "'features' must be a table"))]
+fun features_table(doc: TomlDoc, path: str, v: Toml) -> Result<[(str, bool)], ProjectError> {
+    var out: [(str, bool)] = []
+    let packages = match v {
+        Toml.Table(ms) => ms
+        _ => { return Err(error_at(path, value_at(doc, ["features"]), "'features' must be a table")) }
+    }
+    for (pkg, names) in packages {
+        let members = match names {
+            Toml.Table(ms) => ms
+            _ => { return Err(error_at(path, value_at(doc, ["features", pkg]), "a feature is named with its package, as 'ui.automation = false'")) }
+        }
+        for (name, value) in members {
+            match value {
+                Toml.Bool(on) => { out.push((pkg + "." + name, on)) },
+                _ => { return Err(error_at(path, value_at(doc, ["features", pkg, name]), format("the feature '{}.{}' must be true or false", pkg, name))) },
+            }
+        }
+    }
+    return Ok(out)
 }
 
 // --- The catalogs: [i18n] (MYLA-1634, D482) -------------------------------------
@@ -611,17 +647,19 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
 // Where a project's message catalogs are and what `myla i18n gen` makes of
 // them: the reference locale (`en-GB` unless set), the catalogs' folder
 // (`locales`) and the generated module (`src/msg.my`), both relative to the
-// package directory, and the messages' domain (the package's name).
-pub struct I18nConfig { reference: str, locales: str, module: str, domain: str }
+// package directory, and the messages' domain (the package's name);
+// `features`: whether each locale but the reference can be left out of a
+// build (D520), the feature `locale_de_ch` of the package.
+pub struct I18nConfig { reference: str, locales: str, module: str, domain: str, features: bool }
 
 // The `[i18n]` table `v` of the manifest `doc` checked (`name`, the package's
 // name, is the domain's default).
-#test(doc_of("[i18n]\nreference = \"de-CH\"\n"), "m.toml", Toml.Table([("reference", Toml.Str("de-CH"))]), "app")[Ok(I18nConfig { reference: "de-CH", locales: "locales", module: "src/msg.my", domain: "app" })]
-#test(doc_of("[i18n]\nfolder = \"x\"\n"), "m.toml", Toml.Table([("folder", Toml.Str("x"))]), "app")[Err(error_at("m.toml", TomlPos { line: 2, col: 1, end_line: 2, end_col: 7 }, "unknown key 'folder' in [i18n] (it has reference, locales, module and domain)"))]
+#test(doc_of("[i18n]\nreference = \"de-CH\"\n"), "m.toml", Toml.Table([("reference", Toml.Str("de-CH"))]), "app")[Ok(I18nConfig { reference: "de-CH", locales: "locales", module: "src/msg.my", domain: "app", features: false })]
+#test(doc_of("[i18n]\nfolder = \"x\"\n"), "m.toml", Toml.Table([("folder", Toml.Str("x"))]), "app")[Err(error_at("m.toml", TomlPos { line: 2, col: 1, end_line: 2, end_col: 7 }, "unknown key 'folder' in [i18n] (it has reference, locales, module, domain and features)"))]
 #test(doc_of("[i18n]\nmodule = \"src/msg.txt\"\n"), "m.toml", Toml.Table([("module", Toml.Str("src/msg.txt"))]), "app")[Err(error_at("m.toml", TomlPos { line: 2, col: 10, end_line: 2, end_col: 23 }, "'i18n.module' must be a .my file under src/, as \"src/msg.my\""))]
 #test(doc_of("i18n = 1\n"), "m.toml", Toml.Int(1), "app")[Err(error_at("m.toml", TomlPos { line: 1, col: 8, end_line: 1, end_col: 9 }, "'i18n' must be a table"))]
 pub fun i18n_table(doc: TomlDoc, path: str, v: Toml, name: str) -> Result<I18nConfig, ProjectError> {
-    var c = I18nConfig { reference: "en-GB", locales: "locales", module: "src/msg.my", domain: name }
+    var c = I18nConfig { reference: "en-GB", locales: "locales", module: "src/msg.my", domain: name, features: false }
     let members = match v {
         Toml.Table(ms) => ms
         _ => { return Err(error_at(path, value_at(doc, ["i18n"]), "'i18n' must be a table")) }
@@ -629,8 +667,15 @@ pub fun i18n_table(doc: TomlDoc, path: str, v: Toml, name: str) -> Result<I18nCo
     for m in members {
         let (key, value) = m
         let at = ["i18n", key]
+        if key == "features" {
+            match value {
+                Toml.Bool(on) => { c.features = on },
+                _ => { return Err(error_at(path, value_at(doc, at), "'i18n.features' must be true or false")) },
+            }
+            continue
+        }
         if key != "reference" && key != "locales" && key != "module" && key != "domain" {
-            return Err(error_at(path, key_at(doc, at), format("unknown key '{}' in [i18n] (it has reference, locales, module and domain)", key)))
+            return Err(error_at(path, key_at(doc, at), format("unknown key '{}' in [i18n] (it has reference, locales, module, domain and features)", key)))
         }
         let s = match value {
             Toml.Str(s) => s
@@ -655,7 +700,7 @@ pub fun i18n_table(doc: TomlDoc, path: str, v: Toml, name: str) -> Result<I18nCo
 // The `[i18n]` table of the manifest `text` (the file `path`), if it has
 // one; `folder` names the package where `[package]` has no name.
 #test("[package]\nname = \"app\"\nversion = \"1\"\n", "m.toml", "f")[Ok(None)]
-#test("[package]\nversion = \"1\"\n[i18n]\nmodule = \"src/text.my\"\n", "m.toml", "greet")[Ok(Some(I18nConfig { reference: "en-GB", locales: "locales", module: "src/text.my", domain: "greet" }))]
+#test("[package]\nversion = \"1\"\n[i18n]\nmodule = \"src/text.my\"\n", "m.toml", "greet")[Ok(Some(I18nConfig { reference: "en-GB", locales: "locales", module: "src/text.my", domain: "greet", features: false }))]
 pub fun i18n_config(text: str, path: str, folder: str) -> Result<Option<I18nConfig>, ProjectError> {
     let m = parse_manifest(text, path)?
     let doc = match parse_doc(text) {
@@ -1006,7 +1051,7 @@ fun lock_entry(lock: Lock, name: str) -> Option<LockEntry> {
 // The lock file of the project `p`: an entry for each Git package it reads or
 // has yet to check out (the current entries; `myla fetch` adds the ones it
 // resolves for `p.unlocked`).
-#test(Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "0.1.0", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }, Package { name: "zed", version: "2", dir: "/w/g/zed", has_program: false, has_library: true, source: Source.Git(GitSource { url: "https://x/zed.git", reference: GitRef.Tag("v2"), commit: "c" }) }], missing: [GitPackage { name: "abc", git: GitSource { url: "https://x/abc.git", reference: GitRef.DefaultBranch, commit: "a" }, dir: "/w/g/abc" }], unlocked: [GitPackage { name: "new", git: GitSource { url: "https://x/new.git", reference: GitRef.Branch("main"), commit: "" }, dir: "" }] })[Lock { entries: [LockEntry { name: "abc", git: GitSource { url: "https://x/abc.git", reference: GitRef.DefaultBranch, commit: "a" } }, LockEntry { name: "zed", git: GitSource { url: "https://x/zed.git", reference: GitRef.Tag("v2"), commit: "c" } }] }] // the Git packages read or missing, by name; not the unlocked
+#test(Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "0.1.0", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }, Package { name: "zed", version: "2", dir: "/w/g/zed", has_program: false, has_library: true, source: Source.Git(GitSource { url: "https://x/zed.git", reference: GitRef.Tag("v2"), commit: "c" }) }], missing: [GitPackage { name: "abc", git: GitSource { url: "https://x/abc.git", reference: GitRef.DefaultBranch, commit: "a" }, dir: "/w/g/abc" }], unlocked: [GitPackage { name: "new", git: GitSource { url: "https://x/new.git", reference: GitRef.Branch("main"), commit: "" }, dir: "" }], features: [] })[Lock { entries: [LockEntry { name: "abc", git: GitSource { url: "https://x/abc.git", reference: GitRef.DefaultBranch, commit: "a" } }, LockEntry { name: "zed", git: GitSource { url: "https://x/zed.git", reference: GitRef.Tag("v2"), commit: "c" } }] }] // the Git packages read or missing, by name; not the unlocked
 pub fun lock_of(p: Project) -> Lock {
     var entries: [LockEntry] = []
     for d in p.deps {
@@ -1148,15 +1193,15 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
             queue.push(Pending { name: d.name, manifest: dep_manifest, deps: dm.deps, dir: dir, checkout: checkout })
         }
     }
-    return Ok(Project { manifest: path, root: root, deps: sorted_packages(deps), missing: sorted_git(missing), unlocked: sorted_git(unlocked) })
+    return Ok(Project { manifest: path, root: root, deps: sorted_packages(deps), missing: sorted_git(missing), unlocked: sorted_git(unlocked), features: m.features })
 }
 
 // The name of the package with the manifest `m` (at `path`, in the folder
 // `dir`, which gives it the name `folder`): the manifest's, else `folder`
 // (D400); an error at its `[package]` where neither is one.
-#test(Manifest { name: "geo", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 } }, "/w/x/myla.toml", "x", "/w/x")[Ok("geo")]
-#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 } }, "/w/x/myla.toml", "x", "/w/x")[Ok("x")]
-#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 } }, "/w/my-x/myla.toml", "my-x", "/w/my-x")[Err(ProjectError { msg: "the package in '/w/my-x' has no name: its folder's name 'my-x' is not a valid package name; set one in its myla.toml ([package] name = \"my_x\")", path: "/w/my-x/myla.toml", line: 1, col: 1, end_line: 1, end_col: 10 })]
+#test(Manifest { name: "geo", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [] }, "/w/x/myla.toml", "x", "/w/x")[Ok("geo")]
+#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [] }, "/w/x/myla.toml", "x", "/w/x")[Ok("x")]
+#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [] }, "/w/my-x/myla.toml", "my-x", "/w/my-x")[Err(ProjectError { msg: "the package in '/w/my-x' has no name: its folder's name 'my-x' is not a valid package name; set one in its myla.toml ([package] name = \"my_x\")", path: "/w/my-x/myla.toml", line: 1, col: 1, end_line: 1, end_col: 10 })]
 fun named(m: Manifest, path: str, folder: str, dir: str) -> Result<str, ProjectError> {
     if m.name != "" { return Ok(m.name) }
     if name_error(folder) != "" { return Err(error_at(path, m.at, unnamed_package(dir))) }
@@ -1186,7 +1231,7 @@ fun read_manifest(path: str) -> Result<Manifest, ProjectError> {
 
 // The `--package` list for the loader: `(name, dir/src)` for each dependency
 // (not the root package, whose `src/` is the project root).
-#test(Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "0.1.0", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [] })[[("geo", "/w/geo/src")]] // the dependencies' `src/`, not the root's
+#test(Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "0.1.0", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [], features: [] })[[("geo", "/w/geo/src")]] // the dependencies' `src/`, not the root's
 pub fun loader_packages(p: Project) -> [(str, str)] {
     var out: [(str, str)] = []
     for d in p.deps { out.push((d.name, d.dir + "/src")) }
@@ -1260,7 +1305,7 @@ fun sorted_entries(xs: [LockEntry]) -> [LockEntry] {
 
 // `p` in lines, for tests and debugging: the manifest, the root package, each
 // dependency, each missing or unlocked Git package, and the loader's list.
-#test(Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "0.1.0", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }, Package { name: "zed", version: "2", dir: "/w/g/zed", has_program: false, has_library: true, source: Source.Git(GitSource { url: "https://x/zed.git", reference: GitRef.Tag("v2"), commit: "c" }) }], missing: [GitPackage { name: "abc", git: GitSource { url: "https://x/abc.git", reference: GitRef.DefaultBranch, commit: "a" }, dir: "/w/g/abc" }], unlocked: [GitPackage { name: "new", git: GitSource { url: "https://x/new.git", reference: GitRef.Branch("main"), commit: "" }, dir: "" }] })["manifest /w/app/myla.toml\nroot app 0.1.0 root /w/app program\ndep geo 1 path /w/geo library\ndep zed 2 git https://x/zed.git tag v2 c /w/g/zed library\nmissing abc git https://x/abc.git a /w/g/abc\nunlocked new git https://x/new.git branch main\n--package geo=/w/geo/src\n--package zed=/w/g/zed/src\n"]
+#test(Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "0.1.0", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }, Package { name: "zed", version: "2", dir: "/w/g/zed", has_program: false, has_library: true, source: Source.Git(GitSource { url: "https://x/zed.git", reference: GitRef.Tag("v2"), commit: "c" }) }], missing: [GitPackage { name: "abc", git: GitSource { url: "https://x/abc.git", reference: GitRef.DefaultBranch, commit: "a" }, dir: "/w/g/abc" }], unlocked: [GitPackage { name: "new", git: GitSource { url: "https://x/new.git", reference: GitRef.Branch("main"), commit: "" }, dir: "" }], features: [] })["manifest /w/app/myla.toml\nroot app 0.1.0 root /w/app program\ndep geo 1 path /w/geo library\ndep zed 2 git https://x/zed.git tag v2 c /w/g/zed library\nmissing abc git https://x/abc.git a /w/g/abc\nunlocked new git https://x/new.git branch main\n--package geo=/w/geo/src\n--package zed=/w/g/zed/src\n"]
 pub fun describe_project(p: Project) -> str {
     var sb = StringBuilder()
     sb.append(format("manifest {}\n", p.manifest))

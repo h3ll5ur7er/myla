@@ -25,7 +25,8 @@
 // name=dir` (repeatable), a dependency whose modules `import name…` finds in
 // `dir` (MYLA-92), or `--package dir`, named by its myla.toml or its folder
 // (D400, MYLA-1503), and `--root <dir>`, the project root (D162: `myla test`
-// runs a project's test programs through this tool with it). `run` and `interp` pass the other arguments after the file to the
+// runs a project's test programs through this tool with it), and `--feature
+// ui.automation=false` (D520). `run` and `interp` pass the other arguments after the file to the
 // program (its argv is the file, then those), as the Python `myla run` did.
 // What the commands do with a file is in driver.my. The standard library is
 // the one this binary carries, unless `--stdlib` or MYLA_STDLIB name a
@@ -36,7 +37,7 @@ from std.io import eprintln, println
 from std.rt import heap_huge_pages
 from std.test import tool_mode
 from .repl import repl
-from .loader import load_options, LoadOptions, parse_package_flag
+from .loader import load_options, LoadOptions, parse_package_flag, parse_feature_flag
 from .stdroot import default_stdlib_root
 from .diag import render
 from .target import Target, Names, host, parse_target, target_names
@@ -79,13 +80,15 @@ fun usage_lines() -> [str] {
         "  check [options]                      type-check every file under src/",
         "  clean [--deps]                       remove build/ (--deps: and the fetched dependencies, .myla/)",
         "  fetch [--update]                     resolve the Git dependencies, check them out and write myla.lock",
-        "  i18n  check|gen [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>]  the message",
+        "  i18n  check|gen [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>] [--features]  the message",
         "                                       catalogs (myla.toml's [i18n]): check them against the reference's, or",
         "                                       write their typed module",
         "options:",
         "  --stdlib <dir>        the directory holding std/ (default: $MYLA_STDLIB, else the standard library built into myla)",
         "  --package <name=dir>  a dependency: imports of <name> resolve in <dir> (repeatable); --package <dir>: named by",
         "                        its myla.toml ([package] name, its modules in its src/) or else by its folder",
+        "  --feature <name=bool> a part of a package put in or left out, as ui.automation=false (repeatable; a project's myla.toml",
+        "                        sets them in [features], this flag wins)",
         "  --root <dir>          with a file: the project root its absolute imports resolve in (default: the file's directory;",
         "                        what `myla test` gives the test programs of tests/)",
     ]
@@ -152,6 +155,12 @@ fun parse_command_line(argv: [str]) -> Result<CommandLine, CliError> {
                     Ok(pkg) => { cl.opts.packages.push(pkg) },
                     Err(msg) => { return Err(CliError { msg: msg, usage: false }) },
                 }
+            }
+            j = j + 2
+        } else if a == "--feature" && has_value {
+            match parse_feature_flag(argv[j + 1]) {
+                Ok(f) => { cl.opts.features.push(f) },
+                Err(r) => { return Err(CliError { msg: render(r), usage: false }) },
             }
             j = j + 2
         } else if a == "--root" && has_value {

@@ -21,6 +21,8 @@ The code generator starts at the program's entry point and at the runtime functi
 | `#test` cases, checks for them | never, but under `myla test --native` |
 | The symbol table (ELF), the name section (wasm) | built with `--symbols` or `-g`, or by `myla run` and `test` (D518, [[MYLA-1738]]; what reads them: [[Development/Debugging]]). In a Windows program likewise |
 
+A project's features are such constants too ([[MYLA-1739]], D520, [[Architecture/Project-tool#features]]): `[features] ui.automation = false`.
+
 What isn't known before the program runs keeps both sides: an environment variable (`MYLA_UI_AUTOMATION`), a `match` on a value whose variant this target never makes, a function kept in a list and never called.
 
 ### A condition on constants
@@ -103,9 +105,25 @@ Without the names ([[MYLA-1738]], D518), later the same day:
 | `ui_todo` | 2,778,856 → 2,380,360 | 4,647,360 → 4,193,488 | 2,076,672, as before | 2,899,236 → 2,780,323 |
 | Genbeya Lite | 3,937,096 → 3,254,432 | 6,609,912 → 5,852,888 | 3,004,928, as before | 4,135,790 → 3,924,980 |
 
+With features left out ([[MYLA-1739]], D520; `myla build --feature ui.atspi=false`), Genbeya Lite and the to-do list, bytes:
+
+| Left out | x86-64 Linux | aarch64 Linux | x86-64 Windows | wasm32 |
+| --- | ---: | ---: | ---: | ---: |
+| nothing: Genbeya Lite | 3,254,432 | 5,853,640 | 3,005,440 | 3,925,843 |
+| `ui.automation` | -172,648 | -282,408 | -188,416 | -32,367 |
+| `ui.atspi` | -286,344 | -488,616 | 0 | 0 |
+| `ui.locale_de_ch`, `ui.locale_en_us` | -1,136 | -1,664 | -1,536 | -1,671 |
+| all four | -463,176 | -776,424 | -190,464 | -34,038 |
+| nothing: the to-do list | 2,380,360 | 4,194,240 | 2,077,184 | 2,781,186 |
+| `ui.automation` | -184,704 | -303,336 | -205,312 | -34,059 |
+| `ui.atspi` | -290,440 | -495,560 | 0 | 0 |
+| `ui.locale_de_ch`, `ui.locale_en_us` | -23,920 | -30,296 | -22,528 | -29,941 |
+| all four | -501,848 | -833,512 | -227,840 | -64,000 |
+
+Genbeya Lite ships the same two locales itself, so their data stays; what goes is lib/ui's words in them. A page has no server to leave out (`SOCKETS`), only what it is made of.
+
 ## What was left
 
-- The parts a run turns on by an environment variable or finds on the desktop can't go without a build that says so: [[MYLA-1739]], a decision.
 - The carried font as compressed text: about 60 KB less for a decompression at each start that uses it ([[MYLA-1740]]).
 - Functions that are the same but for their names (instances over types of one layout) made one: 30 KB of x86-64's code, 69 KB of aarch64's as it was. Not worth the risk to what tells functions apart (their positions, gdb's names).
 - aarch64's code is still 1.9 times x86-64's: every temporary has a frame cell there ([[MYLA-1736]]).

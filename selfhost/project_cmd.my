@@ -69,8 +69,8 @@ pub fun project_fetch(update: bool) -> int32 {
 }
 
 // `path` (absolute) as the commands show it.
-#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [] } }, "/w/app/src/main.my")["src/main.my"] // from the working directory
-#test(Here { cwd: "/w/app/src", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [] } }, "/w/geo/src/geo.my")["../../geo/src/geo.my"]
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [], features: [] } }, "/w/app/src/main.my")["src/main.my"] // from the working directory
+#test(Here { cwd: "/w/app/src", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [], features: [] } }, "/w/geo/src/geo.my")["../../geo/src/geo.my"]
 fun shown(h: Here, path: str) -> str {
     return relative_path(h.cwd, path)
 }
@@ -78,7 +78,7 @@ fun shown(h: Here, path: str) -> str {
 // The load options of a build of the project: those of the command line (the
 // standard library, extra `--package` flags) with the project's packages
 // first and `src/` as the project root.
-#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [] } }, LoadOptions { stdlib_root: "/l", packages: [("x", "/x")], root: "", overrides: [:], runtime: false, program: "", generated: false })[LoadOptions { stdlib_root: "/l", packages: [("geo", "/w/geo/src"), ("x", "/x")], root: "src", overrides: [:], runtime: false, program: "app", generated: false }] // the project's packages first, `src/` the root, the root package's name the program's
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [], features: [] } }, LoadOptions { stdlib_root: "/l", packages: [("x", "/x")], root: "", overrides: [:], runtime: false, program: "", generated: false, features: [] })[LoadOptions { stdlib_root: "/l", packages: [("geo", "/w/geo/src"), ("x", "/x")], root: "src", overrides: [:], runtime: false, program: "app", generated: false, features: [] }] // the project's packages first, `src/` the root, the root package's name the program's
 fun options(h: Here, base: LoadOptions) -> LoadOptions {
     var opts = base
     var packages = loader_packages(h.project)
@@ -86,6 +86,9 @@ fun options(h: Here, base: LoadOptions) -> LoadOptions {
     opts.packages = packages
     opts.root = shown(h, h.project.root.dir + "/src")
     opts.program = h.project.root.name
+    // the command line's after the manifest's, before which they go
+    opts.features = h.project.features
+    for f in base.features { opts.features.push(f) }
     return opts
 }
 
