@@ -17,7 +17,7 @@ import std.fs as fs
 import std.ioerror as ioerror
 from std.bytes import reader, writer, to_str
 from .tensor import Tensor, Real, real_bits, size_of, shape_text
-from .graph import Graph, Var
+from .graph import Graph
 from .model import Model
 
 // Why weights couldn't be read.

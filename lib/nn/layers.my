@@ -7,7 +7,7 @@
 // numbers, [channels, height, width] for images, [steps, features] for
 // sequences.
 
-from .tensor import Tensor, Real, zeros, filled, size_of, shape_text
+from .tensor import Real, zeros, filled, size_of, shape_text
 from .graph import Graph, Var, Activation
 from .kernels import Window
 from .init import Init, started

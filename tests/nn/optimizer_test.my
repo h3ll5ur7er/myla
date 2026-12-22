@@ -3,7 +3,7 @@
 // gradient 0.5. (MYLA-1912)
 
 import std.test as t
-from nn.nn import Optimizer, Real, Graph, graph, tensor, sgd, momentum, nesterov, rmsprop, adagrad, adam, adamw, step_decay
+from nn.nn import Optimizer, Real, graph, tensor, sgd, momentum, nesterov, rmsprop, adagrad, adam, adamw, step_decay
 
 // The weight after each of two updates.
 fun two_steps(o: Optimizer) -> (Real, Real) {

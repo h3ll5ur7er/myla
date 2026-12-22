@@ -9,7 +9,7 @@
 // In the formulas g is a parameter's gradient, w the parameter, rate the
 // learning rate; everything is done number by number.
 
-from .tensor import Tensor, Real, zeros
+from .tensor import Real, zeros
 from .graph import Graph
 
 // How the step is made from the gradient.

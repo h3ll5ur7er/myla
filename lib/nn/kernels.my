@@ -14,7 +14,7 @@
 // list stays the only copy, and the compiler then checks once before the
 // loop, not at every write, that it is.
 
-from .tensor import Tensor, Real, size_of, zeros, tensor, filled
+from .tensor import Tensor, Real, tensor
 
 // How the elements of a matrix lie in a tensor's flat data: element [i, j] is
 // at `start + i * down + j * across`. A row-major matrix of `cols` columns

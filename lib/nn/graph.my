@@ -24,7 +24,7 @@
 
 import std.random as random
 import std.list as list
-from .tensor import Tensor, Real, tensor, zeros, size_of, shape_text, largest
+from .tensor import Tensor, Real, zeros, size_of, shape_text, largest
 from .kernels import Window, rows_of, columns_of
 
 // A tensor of a `Graph`, by its number there.
