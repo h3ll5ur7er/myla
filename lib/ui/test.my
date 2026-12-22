@@ -39,7 +39,7 @@ pub struct TestApp<S, M, D> {
     rt: Runtime<S, M, D>,
     priv theme: Theme,
     face: Option<font.Font>,
-    priv bold_face: Option<font.Font>,
+    priv faces: Typeface,
     priv width: int,
     priv height: int,
     scale: float,
@@ -69,7 +69,7 @@ pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     rt.hearing = true
     rt.keep_said = true
     return TestApp { rt: rt, theme: light(), face: face,
-                     bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
+                     faces: typeface(face), width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
 }
 
 impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
@@ -77,7 +77,10 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         var t = self
         let px = ((self.width as float) * self.scale) as int
         let py = ((self.height as float) * self.scale) as int
-        t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, typeface(self.face, self.bold_face), px, py, self.scale)
+        // `face` may have been set by itself
+        let fs = self.faces
+        let tf = typeface(self.face, fs.bold, fs.italic, fs.bold_italic, fs.ligatures)
+        t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, tf, px, py, self.scale)
         t.rt.set_lang(self.rt.lang())
         t.rt.hearing = true
         t.rt.keep_said = true
@@ -112,7 +115,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     fun typeface(self, tf: Typeface) -> TestApp<S, M, D> {
         var t = self
         t.face = tf.regular
-        t.bold_face = tf.bold
+        t.faces = tf
         return t.remake()
     }
 

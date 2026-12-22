@@ -1,0 +1,73 @@
+// A family's italic faces (MYLA-1413): an italic span is drawn in the
+// family's italic face, a bold italic one in its bold italic face, else
+// the nearest face made bold or slanted. The faces stand in for each other
+// here (the carried font's bold as another's italic), so that a picture of
+// one style must be a picture of another.
+
+import std.font as font
+import std.image as image
+import ui
+from ui import Model, Context, Job, View, Typeface, rich_text, span, Span
+from ui.app import typeface_of
+from ui.fonts import carried, typeface
+
+enum Msg { None_ }
+
+struct Line {
+    spans: [Span],
+}
+
+impl Model<Msg, ()> for Line {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return rich_text(self.spans)
+    }
+}
+
+fun drawn(tf: Typeface, s: Span) -> image.Image<uint8> {
+    var a = ui.test(Line { spans: [span("ab "), s, span(" cd")] }, ()).typeface(tf).size(180, 30)
+    return a.picture()
+}
+
+#test
+fun an_italic_span_is_drawn_in_the_italic_face() {
+    let c = carried()
+    let word = span("quick fox")
+    let bold = drawn(typeface(c.regular, bold: c.bold), word.bold())
+    // the same glyphs, not slanted: the face is an italic already
+    assert(drawn(typeface(c.regular, italic: c.bold), word.italic()).data == bold.data)
+    assert(drawn(typeface(c.regular, bold: c.regular, italic: c.regular, bold_italic: c.bold), word.bold().italic()).data == bold.data)
+    // without one, the regular face slanted
+    let slanted = drawn(c, word.italic())
+    assert(slanted.data != drawn(c, word).data && slanted.data != bold.data)
+}
+
+#test
+fun a_bold_italic_without_its_face_is_the_italic_struck_twice() {
+    let c = carried()
+    let word = span("quick fox")
+    let struck = drawn(typeface(c.regular), word.bold())
+    assert(drawn(typeface(c.regular, bold: c.bold, italic: c.regular), word.bold().italic()).data == struck.data)
+}
+
+#test
+fun code_takes_the_ligatures_the_typeface_names() {
+    let c = carried()
+    let arrow = span("a -> b").code()
+    let on = drawn(c, arrow)
+    assert(on.data != drawn(typeface(c.regular, ligatures: []), arrow).data)
+    assert(on.data == drawn(typeface(c.regular, ligatures: ["liga", "calt"]), arrow).data)
+}
+
+#test
+fun a_run_takes_a_typeface() {
+    let c = carried()
+    let o = ui.options().typeface(typeface(c.regular, italic: c.bold))
+    let tf = typeface_of(o)
+    assert(tf.italic.is_some() && tf.bold.is_none() && tf.monospaced)
+    // `face` given after it is what counts
+    assert(typeface_of(o.face(c.regular.expect("a face"))).italic.is_none())
+}

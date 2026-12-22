@@ -202,7 +202,8 @@ pub trait Model<M, D> {
 }
 
 // How a run starts: the window's title and size in points, the theme, and
-// the font: faces given (`face`, with a bold one or not), a file to read
+// the font: faces given (`face`, with a bold one or not, or a whole
+// `typeface`), a file to read
 // (`font_path`), a family of the system's fonts (`family`, "" its sans
 // serif), else the font the tools carry (Fira Code, `ui.fonts`), so a
 // program looks the same on every machine (MYLA-1283).
@@ -213,6 +214,7 @@ pub struct Options {
     theme: Theme,
     face: Option<font.Font>,
     bold_face: Option<font.Font>,
+    faces: Option<Typeface>,
     font_path: str,
     family: Option<str>,
     // the system's frame left as it is (`system_frame()`), not tinted with
@@ -231,7 +233,7 @@ pub struct Options {
 }
 
 pub fun options() -> Options {
-    return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, font_path: "",
+    return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, faces: None, font_path: "",
                      family: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None }
 }
 
@@ -300,6 +302,15 @@ impl Options {
         var o = self
         o.face = Some(f)
         o.bold_face = bold
+        o.faces = None
+        return o
+    }
+
+    // The faces `tf` for text: a family's regular, bold and italic ones,
+    // and the features code takes (`ui.typeface(…)`).
+    fun typeface(self, tf: Typeface) -> Options {
+        var o = self
+        o.faces = Some(tf)
         return o
     }
 
@@ -347,6 +358,9 @@ impl Options {
 // family named, else (and when a file or family isn't found) the carried
 // font.
 pub fun typeface_of(o: Options) -> Typeface {
+    if let Some(tf) = o.faces {
+        return tf
+    }
     if o.face.is_some() {
         return typeface(o.face, o.bold_face)
     }
@@ -368,8 +382,9 @@ pub fun face_of(o: Options) -> Option<font.Font> {
     return typeface_of(o).regular
 }
 
-// The faces of the file `path`: its first face, and a face of weight 600
-// or more of the same family when it is a collection that has one.
+// The faces of the file `path`: its first face, and, when it is a
+// collection that has them, faces of the same family of weight 600 or more
+// and italic ones.
 pub fun file_typeface(path: str) -> Option<Typeface> {
     let Ok(bytes) = fs.read_bytes(path) else {
         return None
@@ -378,19 +393,28 @@ pub fun file_typeface(path: str) -> Option<Typeface> {
         return None
     }
     var bold: Option<font.Font> = None
+    var italic: Option<font.Font> = None
+    var bold_italic: Option<font.Font> = None
     for i in 1..font.face_count(bytes) {
         if let Ok(f) = font.parse(bytes, i) {
-            if bold.is_none() && f.family == regular.family && f.weight >= 600 && !f.italic {
-                bold = Some(f)
+            if f.family != regular.family {
+                continue
+            }
+            if f.weight >= 600 && f.italic {
+                bold_italic = Some(bold_italic.unwrap_or(f))
+            } else if f.weight >= 600 {
+                bold = Some(bold.unwrap_or(f))
+            } else if f.italic {
+                italic = Some(italic.unwrap_or(f))
             }
         }
     }
-    return Some(typeface(Some(regular), bold))
+    return Some(typeface(Some(regular), bold, italic, bold_italic))
 }
 
 // The faces of the system's family `name` ("" its sans serif): its face
-// nearest weight 400, upright, and its face nearest 700 when that is 600
-// or more.
+// nearest weight 400, upright, its face nearest 700 when that is 600 or
+// more, and the italic ones where it has them.
 fun family_typeface(name: str) -> Option<Typeface> {
     let faces = font.scan(font.system_dirs())
     let Some(info) = font.find_in(faces, name, 400, false) else {
@@ -399,13 +423,18 @@ fun family_typeface(name: str) -> Option<Typeface> {
     let Some(regular) = parse_face(info.path, info.index) else {
         return None
     }
-    var bold: Option<font.Font> = None
-    if let Some(b) = font.find_in(faces, info.family, 700, false) {
-        if b.weight >= 600 {
-            bold = parse_face(b.path, b.index)
-        }
+    let bold = family_face(faces, info.family, true, false)
+    let italic = family_face(faces, info.family, false, true)
+    let bold_italic = family_face(faces, info.family, true, true)
+    return Some(typeface(Some(regular), bold, italic, bold_italic))
+}
+
+// The family's face of a style, None when the nearest isn't one.
+fun family_face(faces: [font.FaceInfo], family: str, bold: bool, italic: bool) -> Option<font.Font> {
+    let Some(i) = font.find_in(faces, family, if bold { 700 } else { 400 }, italic) else {
+        return None
     }
-    return Some(typeface(Some(regular), bold))
+    return if (i.weight >= 600) == bold && i.italic == italic { parse_face(i.path, i.index) } else { None }
 }
 
 fun parse_face(path: str, index: int) -> Option<font.Font> {
