@@ -37,7 +37,7 @@ pub fun max_new<T: Ord>() -> Heap<T> {
     return Heap { items: [], max: true }
 }
 
-// A heap of the elements of `xs` that gives the least first, built in O(n).
+// A heap with the items of `xs` that gives the smallest first.
 pub fun of<T: Ord>(xs: [T]) -> Heap<T> {
     return heapified(xs, false)
 }
@@ -113,16 +113,13 @@ impl<T: Ord> Heap<T> {
         return Some(self.items[0])
     }
 
-    // An iterator over the elements in the order `pop` gives them: `for x in
-    // h.iter()`, or a pipeline of `std.iter`. It pops a copy of the heap as
-    // it is now, O(log n) a step, so `h.iter() |> iter.take(k)` gives the
-    // `k` least without sorting the rest; `h` stays as it is.
+    // The values in the order `pop` gives them, for a `for` loop. The heap
+    // stays as it is.
     fun iter(self) -> HeapIter<T> {
         return HeapIter { h: self }
     }
 
-    // The elements in the order `pop` gives them: ascending, or descending
-    // for a max-heap. Sorts in place, in O(n log n).
+    // All values as a list, in the order `pop` gives them.
     fun into_sorted(self) -> [T] {
         // Heapsort: the first element goes to the end of the heap, which
         // shrinks by one, so the list ends up in the order opposite to pop's.

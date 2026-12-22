@@ -121,10 +121,9 @@ fun with_spec(v: View, f: (ListSpec) -> ListSpec) -> View {
 }
 
 impl View {
-    // On a list: each row `h` points high; or, with `estimated`, each
-    // row as high as it is at the list's width, measured when it is built,
-    // `estimated` points until rows are measured (then the rows not
-    // measured are the mean of those measured).
+    // On a list: how high its rows are, in points. With `estimated`, each row
+    // is as high as its content; the number is a guess for the rows that
+    // weren't shown yet.
     fun row_height(self, h: int = 0, estimated: int = 0) -> View {
         return with_spec(self, (s) => {
             var t = s
@@ -169,10 +168,8 @@ impl View {
     }
 }
 
-// Children in `columns` columns of equal width, `spacing` points apart
-// both ways, left to right and then down; each row as high as its
-// tallest child, each child at the top left of its cell. (Not virtual:
-// every child is built; a long grid in a scroll view costs its length.)
+// The children in rows of `columns` cells of equal width. All of them are
+// built, so use a list for very many.
 pub fun grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View {
     let n = columns.max(1)
     let kids = flatten(children)

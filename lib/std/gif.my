@@ -75,9 +75,8 @@ impl Format for Disposal {
     }
 }
 
-// A frame: its image (`Rgba` when decoded) drawn with its top left corner
-// at `(x, y)` of the canvas, shown for `delay_ms` milliseconds (GIF stores
-// hundredths of a second), then disposed of by `disposal`.
+// One frame: its picture, where its top left corner goes, how long it is shown
+// in milliseconds (stored in steps of 10), and what happens to it afterwards.
 #derive(Eq)
 pub struct Frame {
     image: Image8,
@@ -87,13 +86,8 @@ pub struct Frame {
     disposal: Disposal,
 }
 
-// An animation: a `width` by `height` canvas, its frames in order, and
-// `loops`, the NETSCAPE2.0 loop count: 0 to loop forever, -1 if the file has
-// no loop extension (shown once). `background` is the canvas before the
-// first frame, and what `Disposal.Background` clears a rectangle to; the
-// decoder sets it as Pillow does: the first frame's transparent colour with
-// alpha 0 if it has one, else the global palette's background colour,
-// opaque. (Browsers clear to transparent: `image.rgba(0, 0, 0, 0)`.)
+// An animation: its size, its frames in order, how often it repeats (`loops`:
+// 0 for ever, -1 once), and the colour behind the frames.
 #derive(Eq)
 pub struct Animation {
     width: int,
@@ -519,12 +513,8 @@ pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {
 
 // --- compositing -------------------------------------------------------------
 
-// Each frame of `a` as it is shown: the canvas, `Rgba`, `a.width` by
-// `a.height`. The canvas starts as `a.background`; a frame's pixels with
-// alpha 0 leave it as it is, the others replace it (GIF's transparency is
-// all or nothing), clipped to the canvas; then the frame's disposal
-// applies to its rectangle before the next frame: `Background` clears it to
-// `a.background`, `Previous` puts back what it was before the frame.
+// The frames as you see them, each a full picture: every frame is laid over
+// what the ones before it left.
 pub fun composite(a: Animation) -> [Image8] {
     var c = Canvas { w: a.width, h: a.height, data: list_m.filled(a.width * a.height * 4, 0u8) }
     c.fill(0, 0, a.width, a.height, a.background)
@@ -634,27 +624,19 @@ impl Canvas {
 
 // --- encoding ----------------------------------------------------------------
 
-// The image `img` (any layout) as a GIF of one frame. A pixel of alpha
-// below 128 is transparent, the others opaque. An image of at most 256
-// colours (255 with transparent pixels) keeps them exactly; one of more is
-// reduced by `image.quantize`, dithered if `dither`. More than 65535 pixels
-// wide or high is a failure.
+// The bytes of a GIF with one frame. More than 256 colours are reduced, with
+// mixed dots if `dither`. Opacity below 128 becomes transparent, the rest
+// solid. A side over 65,535 stops the program.
 pub fun encode(img: Image8, dither: bool = true) -> [uint8] {
     let f = Frame { image: img, x: 0, y: 0, delay_ms: 0, disposal: Disposal.Unspecified }
     let a = Animation { width: img.width, height: img.height, loops: -1, background: image.rgba(0u8, 0u8, 0u8, 0u8), frames: [f] }
     return encode_all(a, dither)
 }
 
-// The animation `a` as a GIF: each frame as `composite` shows it, with its
-// delay (rounded to hundredths of a second) and `a.loops` (no loop
-// extension if it is negative). Colours as for `encode`, a palette for each
-// frame (the first one's global, the others local where they differ). Each
-// frame after the first is written as the rectangle of what changed since
-// the one before, with the disposal that makes it show right (`Keep`, or
-// `Background` where pixels become transparent), so a decoder's frames
-// differ from `a.frames` but `composite` shows the same. An animation
-// without frames or a canvas more than 65535 pixels wide or high is a
-// failure.
+// The bytes of an animated GIF. Only what changes from frame to frame is
+// stored, so a decoder's frames differ from `a.frames`, but `composite` shows
+// the same. An animation without frames, or a side over 65,535, stops the
+// program.
 #track_caller
 pub fun encode_all(a: Animation, dither: bool = true) -> [uint8] {
     let n = a.frames.len()

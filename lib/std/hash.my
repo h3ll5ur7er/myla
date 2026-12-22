@@ -53,9 +53,8 @@ pub fun with_seed(seed: uint64) -> Hasher {
 }
 
 impl Hasher {
-    // Adds a 64-bit word: one folded multiplication. Every other integer,
-    // `bool` and `char` is widened to one (a signed one sign-extended), so
-    // `add_u8(255)` and `add_u64(255)` give the same state.
+    // Adds a number. The other `add_` methods for numbers give the same result
+    // for the same value.
     #test(new(), 0u64)[Hasher { state: 0x42bc986dc5eec4d3u64 }]
     #test(new(), 1u64)[Hasher { state: 0x59b81abf6522ad07u64 }]
     #test(with_seed(9u64), 1u64)[Hasher { state: 0x6f9257817c090e77u64 }]

@@ -2,104 +2,7 @@
 
 D-Bus is how programs on a Linux desktop talk to each other and to the system: show a notification, ask for the network's state, control a music player. With this module your program can call other programs, listen to their signals, and offer functions itself.
 
-It needs Linux. On Windows and WebAssembly, connecting gives `Unsupported`.
-
-[TOC]
-
-## Values
-
-A `Value` is one D-Bus value of any type. An array and a dictionary carry their elements' signatures, so an empty one still has a type.
-
-| Variant | Signature | Holds |
-| --- | --- | --- |
-| `Byte(uint8)`, `Bool(bool)` | `y`, `b` | |
-| `Int16(int16)`, `Uint16(uint16)`, `Int32(int32)`, `Uint32(uint32)`, `Int64(int64)`, `Uint64(uint64)`, `Double(float64)` | `n`, `q`, `i`, `u`, `x`, `t`, `d` | |
-| `Str(str)`, `Path(str)`, `Signature(str)` | `s`, `o`, `g` | a string (UTF-8, no NUL), an object path, a signature |
-| `Fd(uint32)` | `h` | a file descriptor's index among a message's; this module passes no descriptors |
-| `Bytes([uint8])` | `ay` | an `ay` is read as `Bytes`; `Array("y", …)` is written the same |
-| `Array(str, [Value])` | `a<t>` | the elements' signature and the elements |
-| `Dict(str, str, [(Value, Value)])` | `a{kv}` | the keys' signature, the values', the entries |
-| `Struct([Value])` | `(…)` | one field at least |
-| `Variant(Value)` | `v` | |
-
-`Value` is `Eq` and has a text form close to GVariant's: `'text'`, `uint32 7`, `[1, 2]`, `{'Name': <'x'>}`, `(1, 'x')`, `<5>`, `@as []`, `objectpath '/a'`.
-
-| Item | Meaning |
-| --- | --- |
-| `v.signature() -> str`, `signature_of(vs: [Value]) -> str` | A value's signature; a body's (the values one after another) |
-| `v.as_str()`, `as_bool()`, `as_int() -> Option<int64>`, `as_double()`, `as_bytes()` | The value read as a Myla value: `as_str` takes a string, a path or a signature, `as_int` an integer of any width (a `uint64` past `int64` is `None`). Every reader looks through variants |
-| `v.items() -> Option<[Value]>`, `v.entries() -> Option<[(Value, Value)]>`, `v.inner()` | An array's elements or a struct's fields; a dictionary's entries; a variant's content |
-| `v.get(key: str) -> Option<Value>` | The value under a string key of an `a{sv}` (or `a{ss}`…), its variant opened |
-| `v.as_strs()`, `v.as_refs() -> Option<[(str, str)]>`, `v.as_ints() -> Option<[int64]>` | `as`; `a(so)` (AT-SPI's references: a bus name and a path); a struct's or an array's integers (`(iiii)`, `au`) |
-| `strs(xs: [str])`, `dict_sv(entries: [(str, Value)])`, `refs(xs: [(str, str)])`, `ints(xs: [int])` | Building `as`; `a{sv}` (each value wrapped in a variant); `a(so)`; a struct of `int32`s, such as a box's `(iiii)` |
-| `valid_signature(s)`, `single_type(s)`, `valid_path(p)`, `valid_member(s)`, `valid_interface(s)`, `valid_bus_name(s)` | The specification's rules: a signature of at most 255 bytes, 32 arrays and 32 structs deep; one complete type; `/` or `/a/b_1`; `GetRole`; `org.a11y.atspi.Accessible`; `:1.42` or `org.a11y.Bus` |
-
-## Messages and the wire format
-
-| Item | Meaning |
-| --- | --- |
-| `struct Message { kind, flags, serial, path, interface, member, error_name, reply_serial, destination, sender, signature, body }` | A message: `kind` a `MessageKind` (`Call`, `Return`, `Error`, `Signal`), the header fields (`""` or `0` where absent), the body's values. `Eq` |
-| `method_call(destination, path, interface, member, args)`, `signal(path, interface, member, args)` | A call and a signal |
-| `m.reply(args)`, `m.error(name, text)` | The return or the error replying to the call `m` |
-| `m.arg(i)`, `m.expects_reply()`, `m.error_text()` | The `i`th value; whether a call waits for a reply (not `NO_REPLY_EXPECTED`); an error's text |
-| `encode(m) -> Result<[uint8], DbusError>` | The message's bytes, little-endian, its serial `m.serial` (not 0) and the body's signature. `Invalid` for what a bus would refuse: an invalid path or name, a field the kind needs missing, a value that doesn't fit its array's signature, a string with a NUL or that isn't UTF-8, more than 128 MiB |
-| `decode(b: [uint8]) -> Result<Message, DbusError>` | Exactly one message of either byte order. `Malformed` for anything else (below) |
-| `message_length(b) -> Result<int, DbusError>` | The length of the message `b` starts with, once its first 16 bytes are there (0 before) |
-| `marshal(vs: [Value])`, `unmarshal(sig, b, big: bool)` | A body's values alone, aligned from offset 0 |
-
-What a broken or hostile peer sends is an error, never a runtime error or a hang: every length read is checked against the bytes there and against the limits (`MAX_MESSAGE` 128 MiB, `MAX_ARRAY` 64 MiB, `MAX_DEPTH` 64 containers in a value, variants included); a signature is validated before it is used; padding must be zeros, a boolean 0 or 1, a string NUL-ended, UTF-8 and without a NUL, an object path valid; a message must fill its length exactly, its header fields have their types, and the fields its kind needs be there. The cases in `lib/std/dbus.my` read GLib's bytes (`Gio.DBusMessage`, both byte orders) and pin this module's, which GLib reads back.
-
-```myla
-import std.dbus as dbus
-from std.dbus import Value
-
-fun main() {
-    var m = dbus.signal("/org/example", "org.example.Box", "Moved", [dbus.ints([10, 20, 300, 200]), dbus.dict_sv([("Name", Value.Str("box"))])])
-    m.serial = 7u32
-    let bytes = dbus.encode(m).expect("a valid message")
-    match dbus.decode(bytes) {
-        Ok(back) => {
-            print(f"{back.signature}: {back.body[0]} {back.body[1]}")
-            print(f"name {back.body[1].get("Name").expect("Name")}, same {back == m}")
-        }
-        Err(e) => print(f"{e}")
-    }
-    var cut = bytes
-    cut.pop()
-    match dbus.decode(cut) {
-        Ok(_) => print("decoded")
-        Err(e) => print(f"{e}")
-    }
-}
-// output:
-// (iiii)a{sv}: (10, 20, 300, 200) {'Name': <'box'>}
-// name 'box', same true
-// malformed message: cut short
-```
-
-## Connecting
-
-| Item | Meaning |
-| --- | --- |
-| `connect(address, timeout_ms = 25000)` (async) | A `Bus`: the socket of `address` connected, `AUTH EXTERNAL` with the process's uid (`std.process.uid()`; without one the bus takes the socket's credentials), `BEGIN`, `Hello`, all within the timeout |
-| `session(timeout_ms)`, `system(timeout_ms)` (async) | The session bus (`DBUS_SESSION_BUS_ADDRESS`, else `$XDG_RUNTIME_DIR/bus`) and the system bus (`DBUS_SYSTEM_BUS_ADDRESS`, else `/var/run/dbus/system_bus_socket`) |
-| `parse_address(s) -> Result<[BusAddress], DbusError>`, `session_address()`, `system_address()` | An address's sockets in order: `unix:path=…`, `unix:abstract=…` (a path starting with NUL, as std.net takes it), `;`-separated, `%`-escaped; other transports (`tcp:`, `autolaunch:`) are left out |
-| `bus.run()` (async) | **The connection's task**: it reads every message and hands each reply to the call waiting for it, each signal to the subscriptions it matches, each method call to its object in a task of its own; run it beside the code that uses the bus (`async let conn = bus.run()`). `Ok` once `close` ended it; why it ended otherwise. It closes the socket |
-| `bus.close()` (async) | Nothing more is read; the calls being answered are answered and what was sent goes out, then `run` returns. A handler may close its own connection |
-| `bus.unique_name()`, `bus.ended()` (async), `bus.dropped_signals()` (async) | `:1.42`; why the connection ended, `None` while it runs; how many signals a full subscription dropped |
-| `enum DbusError { Address(str), Io(IoError), Auth(str), Malformed(str), Invalid(str), Remote(name, text), TimedOut, Closed, Unsupported(str) }` | `Eq`, `message()`, `name()` (a remote error's), `Format` |
-
-## Calling, signals, names
-
-| Item | Meaning |
-| --- | --- |
-| `bus.call(destination, path, interface, member, args, timeout_ms = 25000)` (async) | The reply's values; an error reply is `Remote(name, text)`, no reply in time `TimedOut`, the end of the connection `Closed`. The calling task waits suspended; nothing blocks a worker |
-| `bus.call_message(m, timeout_ms)`, `bus.send(m)` (async) | A whole call and its reply message; any message sent without waiting (its serial) |
-| `bus.emit(path, interface, member, args)`, `bus.emit_properties_changed(path, interface, changed, invalidated)` (async) | A signal; `org.freedesktop.DBus.Properties.PropertiesChanged` |
-| `rule()` and `.sender(s)`, `.path(p)`, `.path_namespace(p)`, `.interface(i)`, `.member(m)`, `.arg0(s)`; `r.text()` | A match rule (every field "" matches anything) and the bus's text of it, `type='signal',interface='…'` |
-| `bus.subscribe(r)` (async) → `Subscription`; `s.next()`, `s.next_timeout(ms)` (async); `bus.unsubscribe(s)` | The signals `r` matches (`AddMatch`), each subscription's own, also filtered here (a well-known sender followed to its owner); `next` gives `None` once the connection ends. A subscription holds 1024 signals not yet taken; past that it drops the next ones rather than hold up the connection |
-| `bus.request_name(name, flags = 0)` → `NameReply` (`PrimaryOwner`, `InQueue`, `Exists`, `AlreadyOwner`), `bus.release_name(name)` (async) | `NAME_ALLOW_REPLACEMENT`, `NAME_REPLACE_EXISTING`, `NAME_DO_NOT_QUEUE` |
-| `bus.get_property`, `get_all_properties` (an `a{sv}`), `set_property`, `introspect`, `ping` (async) | `org.freedesktop.DBus.Properties`, `Introspectable` and `Peer` of another peer |
+This asks the desktop to show a notification:
 
 ```myla fragment
 import std.dbus as dbus
@@ -107,40 +10,153 @@ from std.dbus import Value
 
 #main
 async fun main() {
-    let bus = match await dbus.session() {
-        Ok(b) => b
-        Err(e) => {
-            print(f"no session bus: {e}")
-            return
-        }
-    }
-    async let conn = bus.run()
-    match await bus.call(dbus.BUS_NAME, dbus.BUS_PATH, dbus.BUS_INTERFACE, "ListNames", []) {
-        Ok(vs) => print(f"{vs[0].as_strs().unwrap_or([]).len()} names")
-        Err(e) => print(f"{e}")
-    }
-    let changes = (await bus.subscribe(dbus.rule().interface("org.freedesktop.DBus").member("NameOwnerChanged"))).expect("AddMatch")
-    if let Some(m) = await changes.next_timeout(1000) {
-        print(f"{m.body[0]} changed owner")
+    let bus = (await dbus.session()).expect("no desktop session")
+    async let connection = bus.run()
+    let result = await bus.call(
+        "org.freedesktop.Notifications",   // which program
+        "/org/freedesktop/Notifications",  // which of its objects
+        "org.freedesktop.Notifications",   // which group of functions
+        "Notify",                          // which function
+        [Value.Str("demo"), Value.Uint32(0), Value.Str(""), Value.Str("Hello"),
+         Value.Str("from Myla"), dbus.strs([]), dbus.dict_sv([]), Value.Int32(5000)])
+    match result {
+        Ok(values) => print(f"notification {values[0]}")
+        Err(e) => print(f"failed: {e}")
     }
     await bus.close()
-    let ended = await conn
+    let _ = await connection
 }
 ```
 
-## Serving objects
+It needs Linux. On Windows and WebAssembly, connecting gives `Unsupported`.
 
-An object is exported at a path with the interfaces it has and one async handler. The connection answers `org.freedesktop.DBus.Peer` (`Ping`, `GetMachineId`), `Introspectable` (from the interfaces' descriptions, with the child nodes that lead to other exported objects) and `Properties` (`Get`, `GetAll`, `Set` through the handler) itself, checks a call against the interface's description before the handler sees it, and answers what nobody serves with the standard errors: `UnknownObject`, `UnknownInterface`, `UnknownMethod`, `InvalidArgs` (a call's signature isn't the method's), `UnknownProperty`, `PropertyReadOnly`. A reply whose values aren't the method's result signature is `Failed`, as is one the protocol can't carry. Each call runs in a task of its own, so a handler may call out over the same connection; a handler that panics ends the program, as any task's failure does.
+[TOC]
 
-| Item | Meaning |
+## The words of D-Bus
+
+- A **bus** connects programs. Each user has a *session bus* for the desktop; the whole machine has a *system bus*.
+- A program is reached by its **bus name**, such as `org.freedesktop.Notifications`.
+- It offers **objects**, each at a **path** such as `/org/example/counter`.
+- An object has **interfaces**: groups of **methods** (functions to call), **properties** (values to read and perhaps set) and **signals** (news it sends out).
+- Values have types, written as short **signatures**: `s` is a string, `i` an `int32`.
+
+## Connect
+
+| Function | Does |
 | --- | --- |
-| `interface(name)` and `.method(name, args, result)`, `.property(name, signature)`, `.writable_property(name, signature)`, `.signal(name, signature)` | An interface's description, `Eq` |
-| `enum Request { Call(Message), Get(path, interface, property), Set(path, interface, property, Value) }` | What a handler is asked |
-| `enum Reply { Return([Value]), Error(name, text) }`, `failed(text)` | Its answer: a method's results, a property's value (one), a `Set`'s nothing; an error (`failed` is `org.freedesktop.DBus.Error.Failed`) |
-| `bus.export(path, interfaces, handler)`, `bus.export_tree(prefix, interfaces, handler)` (async) | The object at `path`, or at `prefix` and every path below it (one handler for a tree of elements, AT-SPI's `/org/a11y/atspi/accessible/<id>`: the handler reads the path from its request); exporting at a path again replaces it |
-| `bus.unexport(path)` (async) | No longer served |
-| `introspection_xml(interfaces, children)` | The introspection document |
-| `ERROR_FAILED`, `ERROR_UNKNOWN_METHOD`, … , `PEER`, `INTROSPECTABLE`, `PROPERTIES`, `BUS_NAME`, `BUS_PATH`, `BUS_INTERFACE`, `DEFAULT_TIMEOUT_MS` | The standard names |
+| `session(timeout_ms: int = 25000) -> Result<Bus, DbusError>` (async) | connects to the user's session bus |
+| `system(timeout_ms: int = 25000) -> Result<Bus, DbusError>` (async) | connects to the system bus |
+| `connect(address: str, timeout_ms: int = 25000) -> Result<Bus, DbusError>` (async) | connects to the bus at an address such as `unix:path=/run/bus` |
+
+**`run` does the work.** Start it beside your code with `async let connection = bus.run()`; without it no answer arrives.
+
+| Method of `Bus` | Does |
+| --- | --- |
+| `run() -> Result<(), DbusError>` (async) | reads and hands out what arrives, until the connection ends |
+| `close()` (async) | sends what is waiting, then ends the connection |
+| `unique_name() -> str` | your program's own name on the bus, such as `:1.42` |
+| `ended() -> Option<DbusError>` (async) | why the connection ended, `None` while it runs |
+
+## Call a method
+
+`bus.call(destination, path, interface, member, args)` gives the list of results. The names come from the other program's documentation, or from `introspect`.
+
+```myla fragment
+let result = await bus.call(dbus.BUS_NAME, dbus.BUS_PATH, dbus.BUS_INTERFACE, "ListNames", [])
+if let Ok(values) = result {
+    print(values[0].as_strs().unwrap_or([]).len())
+}
+```
+
+| Method of `Bus` (all async) | Does |
+| --- | --- |
+| `call(destination: str, path: str, interface: str, member: str, args: [Value], timeout_ms: int = 25000) -> Result<[Value], DbusError>` | calls a method and waits for its results |
+| `get_property(destination: str, path: str, interface: str, name: str) -> Result<Value, DbusError>` | reads a property |
+| `get_all_properties(destination: str, path: str, interface: str) -> Result<Value, DbusError>` | reads all of them, as a dictionary |
+| `set_property(destination: str, path: str, interface: str, name: str, v: Value) -> Result<(), DbusError>` | sets one |
+| `introspect(destination: str, path: str) -> Result<str, DbusError>` | the object's description, as XML |
+| `ping(destination: str) -> Result<(), DbusError>` | whether the program answers |
+
+## Values
+
+A `Value` holds one value together with its D-Bus type. The type must match what the other side expects: `Int32` and `Uint32` are different.
+
+```myla
+import std.dbus as dbus
+from std.dbus import Value
+
+fun main() {
+    let options = dbus.dict_sv([("name", Value.Str("box")), ("width", Value.Int32(300))])
+    print(options)
+    print(options.signature())
+    print(options.get("width").expect("width").as_int().unwrap_or(0))
+}
+// output:
+// {'name': <'box'>, 'width': <300>}
+// a{sv}
+// 300
+```
+
+| Variant | Signature | Holds |
+| --- | --- | --- |
+| `Str(str)` | `s` | text |
+| `Bool(bool)` | `b` | true or false |
+| `Byte(uint8)`, `Int16`, `Uint16`, `Int32`, `Uint32`, `Int64`, `Uint64` | `y`, `n`, `q`, `i`, `u`, `x`, `t` | a whole number of that size |
+| `Double(float64)` | `d` | a number with a fraction |
+| `Path(str)`, `Signature(str)` | `o`, `g` | an object's path; a signature |
+| `Bytes([uint8])` | `ay` | bytes |
+| `Array(str, [Value])` | `a` and the type | the items' signature, the items |
+| `Dict(str, str, [(Value, Value)])` | `a{…}` | the keys' and the values' signature, the entries |
+| `Struct([Value])` | `(…)` | several values together |
+| `Variant(Value)` | `v` | a value whose type the receiver learns from the message |
+| `Fd(uint32)` | `h` | the number of an open file; the file itself can't be sent |
+
+Functions that build common ones:
+
+| Function | Builds |
+| --- | --- |
+| `strs(xs: [str]) -> Value` | a list of strings, `as` |
+| `dict_sv(entries: [(str, Value)]) -> Value` | named options of any type, `a{sv}` |
+| `ints(xs: [int]) -> Value` | a struct of `int32`, such as a rectangle, `(iiii)` |
+| `refs(xs: [(str, str)]) -> Value` | references to objects, `a(so)` |
+
+Methods to take a value apart. Each gives `None` when the value has another type, and looks inside a `Variant` by itself:
+
+| Method of `Value` | Gives |
+| --- | --- |
+| `as_str()`, `as_bool()`, `as_int()`, `as_double()`, `as_bytes()` | the value as `str`, `bool`, `int64`, `float64`, `[uint8]` |
+| `as_strs()`, `as_ints()`, `as_refs()` | a list of `str`, of `int64`, of `(str, str)` |
+| `get(key: str) -> Option<Value>` | the entry of a dictionary |
+| `items() -> Option<[Value]>`, `entries() -> Option<[(Value, Value)]>` | an array's or struct's values; a dictionary's entries |
+| `inner() -> Value` | what a `Variant` holds |
+| `signature() -> str` | its type; `signature_of(vs: [Value])` gives that of several |
+
+## Listen to signals
+
+Describe the signals you want with a `rule()`, subscribe, then take them one by one:
+
+```myla fragment
+let rule = dbus.rule().interface("org.freedesktop.DBus").member("NameOwnerChanged")
+let changes = (await bus.subscribe(rule)).expect("subscribe")
+while let Some(message) = await changes.next() {
+    print(f"{message.body[0]} came or went")
+}
+```
+
+| Function or method | Does |
+| --- | --- |
+| `rule() -> Rule` | fits every signal; narrow it with the next ones |
+| `sender(s)`, `path(p)`, `path_namespace(p)`, `interface(i)`, `member(m)`, `arg0(s)` | only from this program, this object, this object and those below it, this interface, with this name, with this first value |
+| `text() -> str` | the rule as the bus gets it |
+| `bus.subscribe(r: Rule) -> Result<Subscription, DbusError>` (async) | starts listening |
+| `next() -> Option<Message>` (async) | the next signal; `None` when the connection has ended |
+| `next_timeout(ms: int) -> Option<Message>` (async) | the same, or `None` when none came in time |
+| `bus.unsubscribe(s: Subscription) -> Result<(), DbusError>` (async) | stops listening |
+| `bus.dropped_signals() -> int` (async) | how many were lost, because more than 1024 waited |
+
+## Offer your own object
+
+Describe the interface, then `export` it at a path with one handler for all requests. With a name of your own, others can find you.
 
 ```myla fragment
 import std.dbus as dbus
@@ -149,29 +165,109 @@ from std.dbus import Value, Request, Reply
 
 #main
 async fun main() {
-    let bus = (await dbus.session()).expect("a session bus")
-    async let conn = bus.run()
+    let bus = (await dbus.session()).expect("no session bus")
+    async let connection = bus.run()
     let counter = dbus.interface("org.example.Counter").method("Add", "i", "i").property("Count", "i")
-    let made = await bus.export("/org/example/counter", [counter], async (req: Request) => {
-        return match req {
-            Call(m) => Reply.Return([Value.Int32(m.body[0].as_int().unwrap_or(0i64) as int + 1)])
-            Get(path, iface, name) => Reply.Return([Value.Int32(5)])
-            Set(path, iface, name, v) => dbus.failed("read-only")
+    let _ = await bus.export("/org/example/counter", [counter], async (r: Request) => {
+        return match r {
+            Call(m) => Reply.Return([Value.Int32(m.body[0].as_int().unwrap_or(0) as int + 1)])
+            Get(path, interface, name) => Reply.Return([Value.Int32(5)])
+            Set(path, interface, name, value) => dbus.failed("read-only")
         }
     })
-    let named = await bus.request_name("org.example.Counter")
+    let _ = await bus.request_name("org.example.Counter")
     await task.sleep(60000)
     await bus.close()
-    let ended = await conn
+    let _ = await connection
 }
 ```
 
-`gdbus call --session -d org.example.Counter -o /org/example/counter -m org.example.Counter.Add 41` then answers `(42,)`.
+Try it from a terminal: `gdbus call --session -d org.example.Counter -o /org/example/counter -m org.example.Counter.Add 41` prints `(42,)`.
+
+| Function or method | Does |
+| --- | --- |
+| `interface(name: str) -> Interface` | an empty description |
+| `method(name, args, result)`, `property(name, signature)`, `writable_property(name, signature)`, `signal(name, signature)` | adds one, with the signatures of its values |
+| `bus.export(path: str, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError>` (async) | offers an object |
+| `bus.export_tree(prefix: str, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError>` (async) | offers all paths at and below `prefix` with one handler |
+| `bus.unexport(path: str) -> bool` (async) | stops offering it |
+| `bus.request_name(name: str, flags: uint32 = 0) -> Result<NameReply, DbusError>` (async) | takes a name |
+| `bus.release_name(name: str) -> Result<(), DbusError>` (async) | gives it back |
+| `bus.emit(path: str, interface: str, member: str, args: [Value]) -> Result<(), DbusError>` (async) | sends a signal |
+| `bus.emit_properties_changed(path: str, interface: str, changed: [(str, Value)], invalidated: [str]) -> Result<(), DbusError>` (async) | tells others that properties have changed |
+
+- **The handler** gets a `Request`: `Call(message)`, `Get(path, interface, property)` or `Set(path, interface, property, value)`. It answers with a `Reply`: `Return(values)` or `Error(name, text)`; `failed(text)` is a general error.
+- Calls that don't fit your description are refused before they reach the handler. Reading the description (`introspect`) and `ping` work without your help.
+- Each request runs in a task of its own, so a handler may call other programs.
+- **`request_name`** gives a `NameReply`: `PrimaryOwner` (it is yours), `AlreadyOwner`, `InQueue` (you get it when the owner leaves) or `Exists`. The flags `NAME_ALLOW_REPLACEMENT`, `NAME_REPLACE_EXISTING` and `NAME_DO_NOT_QUEUE` can be combined with `|`.
+
+## Errors
+
+`DbusError` can be printed and compared. `message()` says it in words.
+
+| Error | Cause |
+| --- | --- |
+| `Remote(str, str)` | the other program answered with an error: its name (also `name()`) and text |
+| `TimedOut` | no answer in time |
+| `Closed` | the connection has ended |
+| `Io(IoError)`, `Address(str)`, `Auth(str)` | connecting failed: the socket, the address, the login |
+| `Invalid(str)` | what you wanted to send isn't allowed, for example a wrong path |
+| `Malformed(str)` | what arrived isn't valid |
+| `Unsupported(str)` | no D-Bus on this system |
+
+## Messages
+
+The parts above are enough for most programs. Below them are messages, which you can build, send and take apart yourself:
+
+```myla
+import std.dbus as dbus
+
+fun main() {
+    var m = dbus.signal("/org/example", "org.example.Box", "Moved", [dbus.ints([10, 20])])
+    m.serial = 7
+    let bytes = dbus.encode(m).expect("a valid message")
+    if let Ok(back) = dbus.decode(bytes) { print(f"{back.member} {back.body[0]}") }
+    if let Err(e) = dbus.decode(bytes[0:20]) { print(e) }
+}
+// output:
+// Moved (10, 20)
+// malformed message: cut short
+```
+
+A `Message` has `kind` (a `MessageKind`: `Call`, `Return`, `Error`, `Signal`), `path`, `interface`, `member`, `destination`, `sender`, `body` (the values), `signature`, `error_name`, `serial`, `reply_serial` and `flags` (`NO_REPLY_EXPECTED`, `NO_AUTO_START`, `ALLOW_INTERACTIVE_AUTHORIZATION`).
+
+| Function or method | Does |
+| --- | --- |
+| `method_call(destination: str, path: str, interface: str, member: str, args: [Value]) -> Message` | a call |
+| `signal(path: str, interface: str, member: str, args: [Value]) -> Message` | a signal |
+| `m.reply(args: [Value]) -> Message`, `m.error(name: str, text: str) -> Message` | the answer to a call |
+| `m.arg(i: int) -> Option<Value>`, `m.error_text() -> str`, `m.expects_reply() -> bool` | one value; an error's text; whether an answer is wanted |
+| `bus.call_message(m: Message, timeout_ms: int = 25000) -> Result<Message, DbusError>` (async) | sends a call and gives the whole answer |
+| `bus.send(m: Message) -> Result<uint32, DbusError>` (async) | sends without waiting; gives the serial number |
+| `encode(m: Message) -> Result<[uint8], DbusError>`, `decode(b: [uint8]) -> Result<Message, DbusError>` | to bytes and back; set `serial` to something other than 0 first |
+| `message_length(b: [uint8]) -> Result<int, DbusError>` | how long the message at the start of `b` is; 0 if fewer than 16 bytes are there |
+| `marshal(vs: [Value]) -> Result<[uint8], DbusError>`, `unmarshal(sig: str, b: [uint8], big: bool = false) -> Result<[Value], DbusError>` | only the values to bytes and back; `big` for big-endian bytes |
+
+Checks and descriptions:
+
+| Item | Is |
+| --- | --- |
+| `valid_path(p)`, `valid_bus_name(s)`, `valid_interface(s)`, `valid_member(s)`, `valid_signature(s)`, `single_type(s)` | whether a text is a valid path, name, signature, or the signature of exactly one value |
+| `introspection_xml(ifaces: [Interface], kids: [str]) -> str` | the XML description of an object |
+| `parse_address(s: str) -> Result<[BusAddress], DbusError>` | the sockets in an address, each with `path` and `guid` |
+| `session_address() -> Result<str, DbusError>`, `system_address() -> str` | the address `session` and `system` use |
+| `MethodInfo`, `PropertyInfo`, `SignalInfo` | the entries of an `Interface` |
+| `BUS_NAME`, `BUS_PATH`, `BUS_INTERFACE` | the names of the bus itself |
+| `PEER`, `INTROSPECTABLE`, `PROPERTIES` | the names of the standard interfaces |
+| `ERROR_FAILED`, `ERROR_UNKNOWN_METHOD`, `ERROR_UNKNOWN_OBJECT`, `ERROR_UNKNOWN_INTERFACE`, `ERROR_UNKNOWN_PROPERTY`, `ERROR_PROPERTY_READ_ONLY`, `ERROR_INVALID_ARGS` | the names of the standard errors |
+| `DEFAULT_TIMEOUT_MS`, `MAX_MESSAGE`, `MAX_ARRAY`, `MAX_DEPTH` | the limits: 25 seconds, 128 MiB, 64 MiB, 64 levels |
 
 ## Pitfalls
 
+- **Nothing ever answers**: `bus.run()` isn't running beside your code.
 - **No desktop, no session bus**: on a server or in a container `session()` fails.
-- **Values have exact types.** A method that wants a `uint32` refuses an `int32`; look at the signature in the other program's documentation.
+- **Values have exact types.** A method that wants a `Uint32` refuses an `Int32`; look at the signature in the other program's documentation.
+- **Options (`a{sv}`) hold variants.** `dict_sv` wraps them for you.
 - **Close the connection** when you are done.
 
 ## See also

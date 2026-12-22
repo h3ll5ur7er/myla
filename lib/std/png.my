@@ -39,9 +39,8 @@ import std.list as list_m // `filled`, `extend`, `truncate`
 import std.option as option_m // `unwrap_or`, `expect` in the tests
 import std.encoding as encoding // `hex_decode`, in the tests
 
-// How the encoder filters a row: one of PNG's five filters for every row,
-// or `Adaptive`, each row by the filter whose output has the smallest sum
-// of absolute values (each byte read as a signed one), as libpng chooses.
+// How the rows are prepared for the compression. `Adaptive` picks the best way
+// for each row; the others use one way for all.
 #derive(Eq)
 pub enum Filter {
     NoFilter
@@ -61,9 +60,9 @@ pub struct Phys {
     meter: bool,
 }
 
-// A text chunk: `tEXt` and `zTXt` (Latin-1, here as UTF-8) or `iTXt`
-// (UTF-8, with a language tag and a translated keyword). `compressed` says
-// whether it was stored compressed (`zTXt`, or a compressed `iTXt`).
+// A text stored beside the pixels: its name (`keyword`, such as `Title`) and
+// the text. `language` and `translated` are empty unless the file has them;
+// `compressed` says how it was stored.
 #derive(Eq)
 pub struct TextChunk {
     keyword: str,
@@ -73,11 +72,9 @@ pub struct TextChunk {
     compressed: bool,
 }
 
-// What a PNG tells beside its pixels. `gamma` is `gAMA`'s value, the gamma
-// times 100000 (45455 for 1 / 2.2); `srgb` is `sRGB`'s rendering intent (0
-// to 3); `icc_name` and `icc_profile` are `iCCP`'s name and its profile,
-// decompressed but not applied (empty without one); `phys` is `pHYs`; `text`
-// holds the text chunks in file order. Nothing of it changes the pixels.
+// What a PNG says beside its pixels: `text`, the resolution `phys`, the colour
+// profile (`icc_name`, `icc_profile`), and brightness information (`gamma`,
+// times 100000, and `srgb`). None of it changes the pixels.
 #derive(Eq)
 pub struct PngMeta {
     gamma: Option<int64>,
@@ -904,9 +901,8 @@ pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {
     return Ok(ImageInfo { width: p.width, height: p.height, layout: p.layout(), bit_depth: p.depth, frames: 1, format: "png" })
 }
 
-// The image of the PNG `b`, with 8-bit samples (16 bits rounded): `Gray`,
-// `GrayAlpha`, `Rgb` or `Rgba`. More than `max_pixels` pixels is `TooLarge`,
-// found before anything is allocated.
+// The picture in the bytes of a PNG, with 8 bits for each value. More than
+// `max_pixels` pixels is `TooLarge`.
 #test(unhex("89504e470d0a1a0a0000000d49484452000000030000000204030000006f5a7b2900000009504c5445ff000000ff000000ff2d4acd8a0000000274524e5380004d1055730000000e4944415478da636054605064000000cd00437a58dbad0000000049454e44ae426082"), image.MAX_PIXELS)[Ok(Image { width: 3, height: 2, layout: Layout.Rgba, data: [255u8, 0u8, 0u8, 128u8, 0u8, 255u8, 0u8, 0u8, 0u8, 0u8, 255u8, 255u8, 0u8, 0u8, 255u8, 255u8, 0u8, 255u8, 0u8, 0u8, 255u8, 0u8, 0u8, 128u8] })] // 4-bit palette, tRNS
 #test(unhex("89504e470d0a1a0a0000000d49484452000000030000000204030000006f5a7b2900000009504c5445ff000000ff000000ff2d4acd8a0000000274524e5380004d1055730000000e4944415478da636054605064000000cd00437a58dbad0000000049454e44ae426082"), 5i64)[Err(ImageError.TooLarge(6i64))]
 #test(unhex("89504e470d0a1a0a0000000d4948445200000002000000021002000000ad4446300000000674524e530000000000006ea60791000000124944415478da63f80f060c10006134800100a7fc0af94048cfc80000000049454e44ae426082"), image.MAX_PIXELS)[Ok(Image { width: 2, height: 2, layout: Layout.Rgba, data: [255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 255u8, 128u8, 128u8, 128u8, 255u8] })] // 16-bit RGB with a black key
@@ -1230,10 +1226,9 @@ fun assemble(w: int, h: int, depth: int, ctype: int, plte: [uint8], trns: [uint8
     return put_chunk(out, "IEND", [])
 }
 
-// The PNG of `img`, compressed at `level` (0 to 9, as zlib's) with rows
-// filtered by `filter`, in the smallest colour type that loses nothing:
-// gray if every pixel is gray, without alpha if every pixel is opaque. An
-// image of no pixels, or whose samples don't fill it, is a failure.
+// The bytes of a PNG. `level` goes from 0 (no compression) to 9 (smallest). A
+// picture that is only gray is stored as gray, and transparency that isn't
+// used is left out. A picture without pixels stops the program.
 #test(Image { width: 1, height: 1, layout: Layout.Rgba, data: [9u8, 9u8, 9u8, 255u8] }, 6, Filter.NoFilter)[unhex("89504e470d0a1a0a0000000d49484452000000010000000108000000003a7e9b550000000a49444154789c63e00400000b000ac32bee920000000049454e44ae426082")] // opaque gray: colour type 0
 #track_caller
 pub fun encode(img: Image8, level: int = 6, filter: Filter = Filter.Adaptive) -> [uint8] {
@@ -1282,13 +1277,8 @@ fun index_depth(colors: int) -> int {
     return 8
 }
 
-// The palette image `ix` as a PNG, its palette in `PLTE` and its alphas
-// in `tRNS` (up to the last that isn't opaque), its indices at the
-// smallest bit depth that holds them and unfiltered (as libpng advises for
-// palettes), compressed at `level`. An index past the palette is
-// transparent black, as `ix.to_image()` gives it. A palette of more than
-// 256 colours, an image of no pixels or indices that don't fill it is a
-// failure.
+// The bytes of a PNG with a palette, which is small for few colours. A palette
+// of more than 256 colours, or a picture without pixels, stops the program.
 #test(Indexed { width: 3, height: 1, palette: [image.rgb(255u8, 0u8, 0u8), image.rgba(0u8, 0u8, 255u8, 128u8)], indices: [0u8, 1u8, 0u8] }, 6)[unhex("89504e470d0a1a0a0000000d4948445200000003000000010103000000212e86f700000006504c5445ff00000000ff6ca1fd8e0000000274524e53ff80080fb36a0000000a49444154789c63700000004200412937f4ef0000000049454e44ae426082")]
 #track_caller
 pub fun encode_indexed(ix: Indexed, level: int = 6) -> [uint8] {

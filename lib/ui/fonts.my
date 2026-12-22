@@ -31,9 +31,9 @@ pub struct Typeface {
     ligatures: [str],
 }
 
-// How a style is drawn in a family: the face, its number (0 the regular, 1
-// the bold, 2 the italic, 3 the bold italic one), and what the face lacks
-// (`strike`: struck twice for bold; `slant`: slanted).
+// Which font of a family draws a style, by its number (0 regular, 1 bold, 2
+// italic, 3 bold italic), and what has to be imitated: bold by drawing twice
+// (`strike`), italic by slanting (`slant`).
 pub struct Drawn {
     face: Option<font.Font>,
     index: int,

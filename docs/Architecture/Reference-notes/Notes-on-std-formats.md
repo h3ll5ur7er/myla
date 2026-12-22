@@ -151,7 +151,7 @@ From [[Language/Standard-library/Json]].
 
 **YAML and TOML**
 
-- [[Language/Standard-library/Toml]] has a derive of its own, `#derive(Toml)` ([[MYLA-407]], [[Language/Standard-library/Toml#typed-values]]), which maps structs and enums as this one does; a type may derive both, `#derive(Json, Toml)`.
+- [[Language/Standard-library/Toml]] has a derive of its own, `#derive(Toml)` ([[MYLA-407]], [[Language/Standard-library/Toml#your-own-types]]), which maps structs and enums as this one does; a type may derive both, `#derive(Json, Toml)`.
 
 ## Toml
 
@@ -355,7 +355,7 @@ From [[Language/Standard-library/I18n]].
 
 **Locales and formatting**
 
-- The output is the same bytes on every target (D484): Myla's own formatting, tested against ICU 78.3 (CLDR 48) over 7,784 cases in seven locales, interpreted and natively (`tests/burn/test_i18n.py`). Where ICU's `Intl.DateTimeFormat.format` in V8 replaces the narrow no-break space before `AM`/`PM` with a space for old web pages, std.i18n keeps CLDR's U+202F, as `formatToParts` does.
+- The output is the same bytes on every target (D484): Myla's own formatting, tested against ICU 78.3 (CLDR 48) over 10,008 cases in nine locales, interpreted and natively (`tests/burn/test_i18n.py`). Where ICU's `Intl.DateTimeFormat.format` in V8 replaces the narrow no-break space before `AM`/`PM` with a space for old web pages, std.i18n keeps CLDR's U+202F, as `formatToParts` does.
 
 **Tags and the system's locales**
 

@@ -586,10 +586,9 @@ pub fun encode(img: Image8) -> [uint8] {
     return encode_as(img, natural_kind(img.layout), false)
 }
 
-// `img` as `kind`, plain (ASCII: P1, P2, P3) if `ascii` (PAM has no plain
-// form, so `ascii` is ignored for it). PGM and PPM convert the image to gray
-// or RGB, dropping alpha; PBM writes a sample below 128 (of its gray) as
-// black.
+// The bytes of a file of this kind, as readable text if `ascii` (not for
+// `Pam`). The picture is converted if needed: for `Pbm`, darker than half
+// becomes black.
 #test(image.from_data<uint8>(2, 1, Layout.Gray, [7u8, 200u8]).expect(""), Kind.Pgm, true)[[80u8, 50u8, 10u8, 50u8, 32u8, 49u8, 10u8, 50u8, 53u8, 53u8, 10u8, 55u8, 32u8, 50u8, 48u8, 48u8, 10u8]]
 #test(image.from_data<uint8>(2, 1, Layout.Gray, [7u8, 200u8]).expect(""), Kind.Pbm, false)[[80u8, 52u8, 10u8, 50u8, 32u8, 49u8, 10u8, 128u8]]
 pub fun encode_as(img: Image8, kind: Kind, ascii: bool = false) -> [uint8] {

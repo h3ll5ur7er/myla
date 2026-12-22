@@ -135,10 +135,8 @@ fun class_at(t: str, at: int) -> int {
     return if c == ' ' || c == '\t' { 0 } else { 2 }
 }
 
-// The word a double click at `at` selects, as its start and end: the run of
-// word clusters (letters, digits, `_`) around it, or of spaces, or of other
-// characters; at the text's end, the run before it. std.unicode has no word
-// boundaries yet (UAX #29's), so a word is what ctrl and an arrow move over.
+// What a double click at this position selects: the word around it, as its
+// start and end.
 #test("one two, three", 5)[(4, 7)]
 #test("one two, three", 7)[(7, 8)] // the comma
 #test("one two, three", 3)[(3, 4)] // the space after one

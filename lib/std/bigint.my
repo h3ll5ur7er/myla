@@ -1048,8 +1048,8 @@ impl BigInt {
         return (make(self.negative != other.negative, qr.0), make(self.negative, qr.1))
     }
 
-    // The quotient rounded down and the remainder with the sign of `other`,
-    // as Python's `//` and `%` give them.
+    // The quotient rounded down, and in `mod_floor` its remainder, which has
+    // the sign of `other`.
     #test(BigInt { negative: true, mag: [7u32] }, BigInt { negative: false, mag: [2u32] })[BigInt { negative: true, mag: [4u32] }]
     #test(BigInt { negative: true, mag: [6u32] }, BigInt { negative: false, mag: [2u32] })[BigInt { negative: true, mag: [3u32] }]
     fun div_floor(self, other: BigInt) -> BigInt {
@@ -1107,8 +1107,8 @@ impl BigInt {
         return make(self.negative, mag_shl(self.mag, n))
     }
 
-    // self / 2^n rounded down, as Python's `>>`: -1 stays -1. A negative
-    // `n` is a runtime error.
+    // The number divided by 2^n and rounded down, so -1 stays -1. A negative
+    // `n` stops the program.
     #test(BigInt { negative: false, mag: [0u32, 3u32] }, 33)[BigInt { negative: false, mag: [1u32] }]
     #test(BigInt { negative: true, mag: [5u32] }, 1)[BigInt { negative: true, mag: [3u32] }]
     #test(BigInt { negative: true, mag: [1u32] }, 100)[BigInt { negative: true, mag: [1u32] }]
@@ -1267,11 +1267,9 @@ fun fill_to(text: str, sp: fmt.Spec) -> str {
     return sb.build()
 }
 
-// In decimal, or in hex, binary or octal with the kinds `x`, `X`, `b` and
-// `o` (`#` adds the prefix 0x, 0b or 0o); `+` writes the sign of a number
-// that isn't negative, `0` zeros after the sign up to the width; fill,
-// alignment (right by default) and width as for an integer. A precision is a
-// runtime error, as is a spec that isn't one.
+// The number as text: in decimal, or with `x`, `X`, `b` and `o` in
+// hexadecimal, binary or octal (`#` adds `0x`, `0b` or `0o`). Fill, alignment,
+// width, `+` and `0` work as for an `int`. Another format stops the program.
 impl Format for BigInt {
     #test(BigInt { negative: true, mag: [0u32, 1u32] }, "")["-4294967296"]
     #test(BigInt { negative: false, mag: [255u32] }, "#x")["0xff"]

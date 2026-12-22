@@ -31,7 +31,7 @@ pub enum ErrorKind {
     InvalidEscape,
     // A class range whose end comes before its start, `[z-a]`.
     InvalidClassRange,
-    // A `[:name:]` that isn't one of the POSIX classes.
+    // A `[:name:]` with an unknown name.
     InvalidPosixClass,
     // A non-ASCII character in a class: classes match bytes.
     NonAsciiInClass,
@@ -64,7 +64,7 @@ pub struct RegexError {
 }
 
 impl RegexError {
-    // The reason in words, mostly as Go's `regexp` words it.
+    // The reason in words.
     fun message(self) -> str {
         return match self.kind {
             MissingParen => "missing closing )"
@@ -1309,8 +1309,8 @@ impl Regex {
         return sb.build()
     }
 
-    // The pieces of `s` between the matches: `n` matches give `n + 1`
-    // pieces, empty ones included, as Rust's `Regex::split` gives them.
+    // The pieces of the text between the matches. `n` matches give `n + 1`
+    // pieces, some perhaps empty.
     fun split(self, s: str) -> [str] {
         var pieces: [str] = []
         var last = 0
