@@ -11,7 +11,7 @@ from std.i18n import Message
 from ui import Context, Command, command
 from core.settings import Settings
 from core.task import Task
-from core.workflow import Verdict, can_move
+from core.workflow import Verdict, can_move, refused
 import views.editor as editor
 
 // What a command asks the app for.
@@ -69,9 +69,17 @@ pub struct Facts {
 
 // The languages the window speaks: each tag and its name in its own
 // language (MYLA-1640).
-#test()[[("en-GB", "English (UK)"), ("en-US", "English (US)"), ("de-CH", "Deutsch (Schweiz)")]]
 pub fun languages() -> [(str, str)] {
-    return [("en-GB", "English (UK)"), ("en-US", "English (US)"), ("de-CH", "Deutsch (Schweiz)")]
+    return [("en-GB", "English (UK)"), ("en-US", "English (US)"), ("de-CH", "Deutsch (Schweiz)"),
+            ("fr-CH", "Français (Suisse)"), ("it-CH", "Italiano (Svizzera)"), ("vi", "Tiếng Việt")]
+}
+
+#test
+fun every_language_offered_is_shipped() {
+    assert(languages().map<str>((l) => l.0) == ["en-GB", "en-US", "de-CH", "fr-CH", "it-CH", "vi"])
+    for (tag, name) in languages() {
+        assert(msg.locales().contains(tag), f"{name} ({tag})")
+    }
 }
 
 // The words of a move's command, and whether it may run, from the rules.
@@ -79,7 +87,7 @@ pub fun move_title(id: str, to: str, v: Verdict) -> (Message, bool) {
     return match v {
         Allowed => (msg.move_command(id, to), true)
         Ask(_) => (msg.move_command_asks(id, to), true)
-        Refused(why) => (msg.move_command_refused(id, to, why), false)
+        Refused(r) => (msg.move_command_refused(id, to, r.why), false)
     }
 }
 
@@ -92,8 +100,8 @@ fun move_words(id: str, to: str, v: Verdict) -> (str, bool) {
 #test
 fun a_moves_words() {
     assert(move_words("X-1", "review", Verdict.Allowed) == ("Move X-1 to review", true))
-    assert(move_words("X-1", "done", Verdict.Ask("2 boxes are not ticked")) == ("Move X-1 to done…", true))
-    assert(move_words("X-1", "review", Verdict.Refused("review needs evidence")) == ("Move X-1 to review (review needs evidence)", false))
+    assert(move_words("X-1", "done", Verdict.Ask(msg.open_boxes(2, "X-1", "done"))) == ("Move X-1 to done…", true))
+    assert(move_words("X-1", "review", refused("evidence", "X-1", "review")) == ("Move X-1 to review (review needs an '## Evidence' heading: say what proves the work)", false))
 }
 
 // The commands, in the palette's order before it ranks them.
@@ -128,7 +136,7 @@ pub fun commands_of(f: Facts, cx: Context<Do, ()>) -> [Command] {
         out.push(command("toggle-source", if toggled == editor.Mode.Source { msg.edit_source() } else { msg.show_rendered() }, cx.send(.ShowAs(toggled)))
             .shortcut("ctrl+e"))
         for m in [editor.Mode.Rendered, editor.Mode.Source, editor.Mode.Both] {
-            out.push(command(f"show:{editor.mode_title(m)}", msg.show_file_as(editor.mode_title(m)), cx.send(.ShowAs(m))).enabled(m != f.mode))
+            out.push(command(f"show:{editor.mode_title(m)}", msg.show_file_as(editor.mode_title(m).to_lower()), cx.send(.ShowAs(m))).enabled(m != f.mode))
         }
     }
     out.push(command("new-task", msg.new_task_command(), cx.send(.NewTask)).shortcut("ctrl+n"))

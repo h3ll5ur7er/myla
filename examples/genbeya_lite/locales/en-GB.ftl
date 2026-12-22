@@ -69,6 +69,23 @@ tasks_shown = { $shown } of { $total ->
    *[other] { $total } tasks
 }
 clear_all = Clear all
+# The filter's chips, which the window's title lists too.
+# Variables:
+#   $epic (str) - the epic
+chip_epic = epic: { $epic }
+chip_no_epic = no epic
+# Variables:
+#   $label (str) - the label
+chip_label = label: { $label }
+# Variables:
+#   $type (str) - the type
+chip_type = type: { $type }
+# Variables:
+#   $priority (str) - the priority
+chip_priority = priority: { $priority }
+# Variables:
+#   $text (str) - what an id or a title holds
+chip_text = “{ $text }”
 
 ## The board's columns and cards
 
@@ -122,6 +139,69 @@ findings_title = The board check: { $n ->
 }
 hide = Hide
 
+# One finding, as scripts/check_tasks.py prints it: the file and its line,
+# error or warning, what is wrong. The names of the front matter's fields
+# (id, title, status, type, priority) and "## Evidence" are what stands in
+# the files: they stay as they are in every language.
+
+-error = error
+-warning = warning
+
+# Variables:
+#   $where (str) - the file, or the file and the line
+check_no_front_matter = { $where }: { -error }: no front matter
+# Variables:
+#   $where (str) - the file
+#   $field (str) - the field left out
+check_no_field = { $where }: { -error }: no { $field }
+# Variables:
+#   $where (str) - the file
+#   $id (str) - the id in it
+#   $prefix (str) - what the board's ids start with
+check_bad_id = { $where }: { -error }: id '{ $id }' is not { $prefix }-<number>
+# Variables:
+#   $where (str) - the file
+#   $id (str) - the id in it
+check_file_name = { $where }: { -error }: id '{ $id }' does not match the file name
+# Variables:
+#   $where (str) - the file
+#   $field (str) - the field: status, type or priority
+#   $value (str) - its value
+#   $allowed (str) - the values the board has, joined
+check_bad_value = { $where }: { -error }: { $field } '{ $value }' is not one of { $allowed }
+# Variables:
+#   $id (str) - the id
+#   $files (str) - the files, joined
+check_shared_id = { -error }: { $id } is the id of more than one file: { $files }
+# Evidence under another heading.
+# Variables:
+#   $where (str) - the file and the line
+#   $word (str) - the heading: Outcome or Results
+check_evidence_heading = { $where }: { -warning }: '## { $word }' holds evidence: the heading is '## Evidence'
+# Variables:
+#   $where (str) - the file and the line
+#   $target (str) - the reference
+check_no_task = { $where }: { -error }: [[{ $target }]] names no task
+# Variables:
+#   $where (str) - the file and the line
+#   $target (str) - the reference
+check_no_such_file = { $where }: { -warning }: [[{ $target }]] names a file that doesn't exist (any more)
+# Variables:
+#   $where (str) - the file and the line
+#   $target (str) - the reference
+check_nothing = { $where }: { -error }: [[{ $target }]] names no task, page or file
+# Variables:
+#   $where (str) - the file
+#   $n (int) - the boxes not ticked
+check_unticked = { $where }: { -warning }: done with { $n ->
+    [one] { $n } unticked item
+   *[other] { $n } unticked items
+}
+# Variables:
+#   $where (str) - the file
+#   $status (str) - the task's state
+check_no_evidence = { $where }: { -warning }: { $status } without an '## Evidence' heading
+
 ## The wiki
 
 pick_page = Pick a page.
@@ -150,6 +230,9 @@ searching = Searching… { found } so far
 #   $snippet (str) - the line's text
 hit_line = line { $line }: { $snippet }
 hit_title = in its id or title
+# What a hit is, on its chip.
+hit_task = task
+hit_page = page
 
 ## The editor of a task's or a page's file
 
@@ -165,9 +248,25 @@ revert = Revert
 save = Save
 saving = Saving…
 saved = Saved
+# Why a file couldn't be written.
 # Variables:
-#   $why (str) - why the file wasn't written
-not_saved = Not saved: { $why }
+#   $what (str) - "changed", "exists", or anything else: what the system says
+#   $detail (str) - the system's words, in English
+save_error = { $what ->
+    [changed] the file changed on disk since it was read
+    [exists] a file of that name is there already
+   *[other] { $detail }
+}
+# Variables:
+#   $what (str) - save_error's
+#   $detail (str) - save_error's
+not_saved = Not saved: { save_error }
+# A new file that couldn't be made.
+# Variables:
+#   $file (str) - its path
+#   $what (str) - save_error's
+#   $detail (str) - save_error's
+not_made = { $file }: { save_error }
 reloaded = The file changed on disk: reloaded
 save_or_revert_first = Save or revert the source first
 reverted = Reverted to the file on disk
@@ -184,6 +283,8 @@ on_disk = On disk
 ## The new file's dialog
 
 create = Create
+title_needed = A title is needed
+title_slash = a title can't hold '/'
 
 ## Questions
 
@@ -193,7 +294,55 @@ move_question = Move to { $to }?
 unsaved_question = The file has changes that aren't saved. Save them before you leave?
 discard = Discard
 
+## The rules of the workflow
+
+# Why a task can't go to a state. "## Evidence" is a heading in the task's
+# file: it stays as it is in every language.
+# Variables:
+#   $why (str) - "unknown", "already", "elsewhere" or "evidence"
+#   $id (str) - the task's id
+#   $to (str) - the state
+refusal = { $why ->
+    [unknown] '{ $to }' is not a state of this board
+    [already] { $id } is in { $to } already
+    [elsewhere] not a task of this board
+   *[evidence] { $to } needs an '## Evidence' heading: say what proves the work
+}
+# The question before a task moves to the last state.
+# Variables:
+#   $n (int) - the boxes not ticked
+#   $id (str) - the task's id
+#   $to (str) - the state
+open_boxes = { $n ->
+    [one] { $n } box is not ticked: move { $id } to { $to } anyway?
+   *[other] { $n } boxes are not ticked: move { $id } to { $to } anyway?
+}
+# The same for several tasks at once.
+# Variables:
+#   $n (int) - the tasks with boxes not ticked, two or more
+#   $to (str) - the state
+tasks_open_boxes = { $n } tasks have boxes not ticked: move them to { $to } anyway?
+
 ## What happened
+
+# A task that didn't move, and why (refusal).
+# Variables:
+#   $id (str) - the task's id
+#   $was (str) - the state it stays in
+#   $why (str) - refusal's
+#   $to (str) - the state it was to go to
+stays = { $id } stays in { $was }: { refusal }
+# Several that didn't move.
+# Variables:
+#   $n (int) - how many
+#   $reasons (str) - each one's text, joined by semicolons
+several_stay = { $n } stay: { $reasons }
+# Some moved, some didn't.
+# Variables:
+#   $n (int) - how many moved
+#   $to (str) - the state they moved to
+#   $rest (str) - the text about those that stay
+moved_but = { $n } moved to { $to }; { $rest }
 
 # Variables:
 #   $n (int) - the moves undone
@@ -204,6 +353,20 @@ moves_undone = { $n ->
 # Variables:
 #   $files (str) - the files, joined
 unreadable = No longer readable: { $files }
+no_front_matter = no front matter
+a_task_needs_a_title = a task needs a title
+
+# Where a link or a reference leads to nothing the window can show.
+# Variables:
+#   $file (str) - a file of the repository
+link_file = { $file } is a file: files open in a later version
+link_heading = a heading of this page: the rendering can't scroll to it yet
+# Variables:
+#   $target (str) - the reference as written, without its brackets
+link_nothing = [[{ $target }]] names no task, page or file
+# Variables:
+#   $target (str) - a web address
+link_outside = { $target } is outside the repository: the app can't open a browser
 
 ## The commands (the menu and the palette)
 
@@ -229,19 +392,23 @@ move_command = Move { $id } to { $to }
 #   $id (str) - the task's id
 #   $to (str) - the state
 move_command_asks = Move { $id } to { $to }…
-# A move the rules refuse.
+# A move the rules refuse, and why (refusal).
 # Variables:
 #   $id (str) - the task's id
 #   $to (str) - the state
-#   $why (str) - the rule's reason
-move_command_refused = Move { $id } to { $to } ({ $why })
+#   $why (str) - refusal's
+move_command_refused = Move { $id } to { $to } ({ refusal })
 save_file = Save the file
 revert_file = Revert the file's unsaved changes
 edit_source = Edit the source
 show_rendered = Show it rendered
 # Variables:
-#   $mode (str) - how the file is shown: Rendered, Source, Both
-show_file_as = Show the file: { $mode }
+#   $mode (str) - how the file is shown: "rendered", "source" or "both"
+show_file_as = Show the file: { $mode ->
+    [source] { mode_source }
+    [both] { mode_both }
+   *[rendered] { mode_rendered }
+}
 new_task_command = New task…
 new_page_command = New page…
 # Variables:

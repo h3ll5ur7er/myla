@@ -1,4 +1,4 @@
-// i18n_cmd.my -- `myla i18n check` and `myla i18n gen` (MYLA-1634, D482).
+// i18n_cmd.my -- `myla i18n check`, `gen` (MYLA-1634, D482) and `stats` (MYLA-1656).
 //
 // A program's messages live in catalogs, `locales/<tag>.ftl` in a strict
 // subset of Fluent (D481), the reference locale's defining what exists. The
@@ -15,6 +15,9 @@
 //          `catalog_for(tags)` and `locales()`, the catalogs' text in it
 //          (compiled in: the first version loads none at run time, MYLA-1646).
 //          The output is deterministic; the module is committed (D482).
+//   stats  how far each locale is: messages translated and missing, those
+//          that read as the reference's, and the messages the sources beside
+//          the module never name. Exit status 0 unless a catalog has errors.
 //
 // Where: `myla.toml`'s `[i18n]` table (project.my's `I18nConfig`), or the
 // options `--locales <dir>`, `--reference <tag>`, `--module <file>` and
@@ -29,15 +32,17 @@ import std.locale_en_us as locale_en_us
 import std.locale_de_ch as locale_de_ch
 import std.locale_de as locale_de
 import std.locale_fr as locale_fr
+import std.locale_fr_ch as locale_fr_ch
 import std.locale_it as locale_it
+import std.locale_it_ch as locale_it_ch
 import std.locale_vi as locale_vi
 from .project import find_manifest, parent_dir, relative_path, join_path, i18n_config, I18nConfig, render_project_error, package_folder
 
 // The tags whose data std carries (`std.locale_<tag>`, written by
 // scripts/gen_std_cldr.py; test_i18n checks the two lists agree).
-#test()[["en-GB", "en-US", "de-CH", "de", "fr", "it", "vi"]]
+#test()[["en-GB", "en-US", "de-CH", "de", "fr", "fr-CH", "it", "it-CH", "vi"]]
 pub fun data_tags() -> [str] {
-    return ["en-GB", "en-US", "de-CH", "de", "fr", "it", "vi"]
+    return ["en-GB", "en-US", "de-CH", "de", "fr", "fr-CH", "it", "it-CH", "vi"]
 }
 
 // The data of one of `data_tags()`.
@@ -48,7 +53,9 @@ fun data_locale(tag: str) -> Locale {
         "de-CH" => locale_de_ch.locale()
         "de" => locale_de.locale()
         "fr" => locale_fr.locale()
+        "fr-CH" => locale_fr_ch.locale()
         "it" => locale_it.locale()
+        "it-CH" => locale_it_ch.locale()
         _ => locale_vi.locale()
     }
 }
@@ -95,16 +102,17 @@ struct Catalog { tag: str, file: str, text: str, entries: [Entry], errors: [Cata
 struct Counts { errors: int, warnings: int }
 
 fun usage() {
-    eprintln("usage: myla i18n check|gen [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>]")
+    eprintln("usage: myla i18n check|gen|stats [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>]")
     eprintln("  check  check every catalog against the reference's and the generated module is current")
     eprintln("  gen    check, then write the typed module of the messages")
+    eprintln("  stats  what each locale translates and lacks, and the messages no source names")
     eprintln("  Without options, myla.toml's [i18n] table says where (its defaults: locales/, en-GB, src/msg.my,")
     eprintln("  the package's name as the domain).")
 }
 
-// `myla i18n <check|gen> [options]`, `argv` the arguments after `i18n`.
+// `myla i18n <check|gen|stats> [options]`, `argv` the arguments after `i18n`.
 pub fun cmd_i18n(argv: [str]) -> int32 {
-    if argv.len() == 0 || (argv[0] != "check" && argv[0] != "gen") {
+    if argv.len() == 0 || !["check", "gen", "stats"].any((w) => w == argv[0]) {
         if argv.len() > 0 { eprintln(f"myla i18n: unknown command '{argv[0]}'") }
         usage()
         return 2
@@ -130,7 +138,7 @@ pub fun cmd_i18n(argv: [str]) -> int32 {
             return 1
         }
     }
-    return run(setup, what == "gen")
+    return run(setup, what)
 }
 
 // `myla i18n check` of the project whose manifest is `manifest`, for `myla
@@ -146,7 +154,7 @@ pub fun check_project(manifest: str) -> Option<int32> {
         Err(e) => { return None }
     }
     return match find_setup([]) {
-        Ok(s) => Some(run(s, false))
+        Ok(s) => Some(run(s, "check"))
         Err(msg) => {
             eprintln(msg)
             Some(1)
@@ -284,8 +292,23 @@ fun count_text(n: int, noun: str) -> str {
     return if n == 1 { f"1 {noun}" } else { f"{n} {noun}s" }
 }
 
-// The check, then (`gen`) the module written: 0, or 1 after an error.
-fun run(s: Setup, gen: bool) -> int32 {
+// The tag of the catalog that a locale `tag` takes the texts it lacks from:
+// the first along its tag with a catalog of its own (fr for fr-CH), else the
+// reference's.
+fun parent_of(tag: str, cats: [Catalog]) -> str {
+    for t in i18n.fallbacks(tag)[1:] {
+        if cats.any((c) => c.tag == t) {
+            return t
+        }
+    }
+    return cats[0].tag
+}
+
+// The check, then (`what` "gen") the module written or ("stats") the figures
+// printed, without the warnings they count: 0, or 1 after an error.
+fun run(s: Setup, what: str) -> int32 {
+    let gen = what == "gen"
+    let stats = what == "stats"
     let (cats, problems) = match read_catalogs(s) {
         Ok(r) => r
         Err(msg) => {
@@ -318,8 +341,8 @@ fun run(s: Setup, gen: bool) -> int32 {
             found = found.concat(ref_findings).concat(i18n.select_findings(c.entries, sigs, loc))
         } else {
             found = found.concat(i18n.check_locale(c.entries, sigs, loc, ref_name))
-            // a region of the reference's language takes the rest from it
-            if language_of(c.tag) != ref_language {
+            // a region of a language that has a catalog takes the rest from it
+            if language_of(c.tag) != ref_language && parent_of(c.tag, cats) == s.reference {
                 for key in i18n.untranslated(c.entries, sigs) {
                     found.push(Finding { error: false, line: 0, text: f"'{key}' isn't translated; '{c.tag}' shows the reference's text" })
                 }
@@ -328,11 +351,20 @@ fun run(s: Setup, gen: bool) -> int32 {
         // by line, those of the whole file last
         found.sort_by((a: Finding, b: Finding) => a.line > 0 && (b.line == 0 || a.line < b.line))
         for f in found {
+            if stats && !f.error {
+                continue
+            }
             eprintln(show(f, c.file))
             if f.error { counts.errors += 1 } else { counts.warnings += 1 }
         }
     }
     let shown_module = relative_path(s.cwd, s.module)
+    if stats && counts.errors == 0 {
+        for line in stats_lines(s, cats, sigs) {
+            println(line)
+        }
+        return 0
+    }
     if counts.errors == 0 {
         let text = module_text(s, cats, sigs)
         if gen {
@@ -368,6 +400,185 @@ fun run(s: Setup, gen: bool) -> int32 {
     return 0
 }
 
+// --- The figures --------------------------------------------------------------------
+
+// What `stats` prints: a line a locale, with the keys it lacks and those
+// whose text is the reference's word for word (a name, or not translated
+// yet), then the messages no source names.
+fun stats_lines(s: Setup, cats: [Catalog], sigs: [Signature]) -> [str] {
+    var width = 0
+    for c in cats {
+        width = width.max(c.tag.len())
+    }
+    let reference = cats[0]
+    let language = language_of(s.reference)
+    var out = [f"{reference.tag.pad_end(width, ' ')}  {count_text(sigs.len(), "message")}, the reference"]
+    for c in cats[1:] {
+        let missing = i18n.untranslated(c.entries, sigs)
+        let own = sigs.len() - missing.len()
+        let parent = parent_of(c.tag, cats)
+        let named = c.tag.pad_end(width, ' ')
+        if parent != s.reference || language_of(c.tag) == language {
+            // a region: the rest is its language's
+            var lacking: [str] = []
+            for p in cats {
+                if p.tag == parent {
+                    lacking = i18n.untranslated(p.entries, sigs).filter((k) => missing.contains(k))
+                }
+            }
+            let gaps = if lacking.len() > 0 { f", {lacking.len()} missing" } else { "" }
+            out.push(f"{named}  {own} of its own, {missing.len() - lacking.len()} from {parent}{gaps}")
+            continue
+        }
+        var same: [str] = []
+        for sig in sigs {
+            if let Some(ps) = pattern_of(c.entries, sig.key) {
+                if let Some(rs) = pattern_of(reference.entries, sig.key) {
+                    if one_line(ps) == one_line(rs) {
+                        same.push(sig.key)
+                    }
+                }
+            }
+        }
+        let share = if sigs.len() > 0 { 100 * own / sigs.len() } else { 100 }
+        let gaps = if missing.len() > 0 { f", {missing.len()} missing" } else { "" }
+        let alike = if same.len() > 0 { f"; {same.len()} the same as in {s.reference}" } else { "" }
+        out.push(f"{named}  {own} of {sigs.len()} translated ({share}%){gaps}{alike}")
+        let indent = " ".repeat(width + 4)
+        if missing.len() > 0 {
+            out.push(f"{indent}missing: {missing.join(", ")}")
+        }
+        if same.len() > 0 {
+            out.push(f"{indent}the same: {same.join(", ")}")
+        }
+    }
+    let unused = unused_keys(s, cats, sigs)
+    if unused.len() > 0 {
+        let verb = if unused.len() == 1 { "is" } else { "are" }
+        out.push(f"{count_text(unused.len(), "message")} {verb} used nowhere in {relative_path(s.cwd, parent_dir(s.module))}: {unused.join(", ")}")
+    }
+    return out
+}
+
+// The messages no source beside the module names (`msg.title(…)`, or a name
+// imported from it) and no message in use refers to.
+fun unused_keys(s: Setup, cats: [Catalog], sigs: [Signature]) -> [str] {
+    var named: [str: bool] = [:]
+    let file = s.module.split("/")[^1]
+    let stem = file.strip_suffix(".my").unwrap_or(file)
+    for path in sources_below(parent_dir(s.module)) {
+        if path == s.module {
+            continue
+        }
+        if let Ok(text) = read_to_string(path) {
+            for n in names_used(text, stem) {
+                named[n] = true
+            }
+        }
+    }
+    var used: [str: bool] = [:]
+    var next: [str] = sigs.filter((g) => named.contains(function_name(g.key))).map<str>((g) => g.key)
+    // what the messages in use refer to, in any locale, is in use too
+    while next.len() > 0 {
+        let key = next.pop()
+        if used.contains(key) {
+            continue
+        }
+        used[key] = true
+        for c in cats {
+            if let Some(ps) = pattern_of(c.entries, key) {
+                next.extend(references(ps))
+            }
+        }
+    }
+    return sigs.map<str>((g) => g.key).filter((k) => !used.contains(k))
+}
+
+// The keys of the messages a pattern refers to.
+#test([Part.Text("a "), Part.MessageRef("found", "", 1), Part.MessageRef("search", "tip", 1)])[["found", "search.tip"]]
+fun references(ps: [Part]) -> [str] {
+    var out: [str] = []
+    for p in ps {
+        match p {
+            MessageRef(id, attr, _) => out.push(if attr.len() > 0 { id + "." + attr } else { id })
+            Select(_, vs) => {
+                for v in vs {
+                    out.extend(references(v.pattern))
+                }
+            }
+            _ => {}
+        }
+    }
+    return out
+}
+
+// The `.my` files below `dir`, but in hidden folders and `build`.
+fun sources_below(dir: str) -> [str] {
+    var out: [str] = []
+    for n in list_dir(dir).unwrap_or([]) {
+        let path = join_path(dir, n)
+        if n.ends_with(".my") {
+            out.push(path)
+        } else if !n.starts_with(".") && n != "build" && is_dir(path) {
+            out.extend(sources_below(path))
+        }
+    }
+    return out
+}
+
+// The names a source takes from the module `stem`: `x.f` for each name `x`
+// it imports the module as, and those of a `from`. Comments don't count.
+#test("import msg as tr\nfrom msg import a, b\nlet x = tr.c() // tr.d\nlet y = msg.e(z.f)\n", "msg")[["a", "b", "c", "e"]]
+#test("from .messages import ok\nui.messages.cut()\n", "messages")[["ok", "cut"]]
+fun names_used(text: str, stem: str) -> [str] {
+    var called = [stem]
+    var out: [str] = []
+    for whole in text.split("\n") {
+        let line = match whole.find("//") { Some(k) => whole[:k], None => whole }
+        let words = words_of(line)
+        let k = if words.len() > 0 && words[0].0 == "pub" { 1 } else { 0 }
+        if words.len() > k && words[k].0 == "import" && words[^1].0 != stem && words.any((w) => w.0 == stem) {
+            // `import a.msg as tr`
+            called.push(words[^1].0)
+            continue
+        }
+        if words.len() > k && words[k].0 == "from" {
+            if let Some(i) = words.position((w) => w.0 == "import") {
+                if words[i - 1].0 == stem {
+                    out.extend(words[i + 1:].map<str>((w) => w.0))
+                }
+            }
+            continue
+        }
+        for i in 1..words.len() {
+            if words[i].1 && called.contains(words[i - 1].0) {
+                out.push(words[i].0)
+            }
+        }
+    }
+    return out
+}
+
+// The names of a line, each with whether a `.` joins it to the one before.
+#test("a.b(c, d.e)")[[("a", false), ("b", true), ("c", false), ("d", false), ("e", true)]]
+fun words_of(line: str) -> [(str, bool)] {
+    var out: [(str, bool)] = []
+    var start = -1
+    var last_end = -1
+    for i in 0..line.len() + 1 {
+        let part = i < line.len() && (line[i] == '_' || line[i] >= 'a' && line[i] <= 'z' || line[i] >= 'A' && line[i] <= 'Z' || line[i] >= '0' && line[i] <= '9')
+        if part && start < 0 {
+            start = i
+        }
+        if !part && start >= 0 {
+            out.push((line[start:i], last_end >= 0 && start == last_end + 1 && line[last_end] == '.'))
+            last_end = i
+            start = -1
+        }
+    }
+    return out
+}
+
 // --- The generated module ---------------------------------------------------------
 
 // `s` as a Myla string literal.
@@ -393,6 +604,34 @@ pub fun literal(s: str) -> str {
         }
     }
     sb.append("\"")
+    return sb.build()
+}
+
+// A catalog's text as the module carries it: without its comments, which
+// are the translators' (a binary holds the rest), and the blank lines
+// between its messages. A `#` at a line's start is always a comment; a
+// blank line before an indented one is a pattern's.
+#test("# c\n\na = A\r\n## d\n\n\nb =\n    x\n\n    # y\n}\n")["a = A\nb =\n    x\n\n    # y\n}\n"]
+fun carried_text(text: str) -> str {
+    var sb = StringBuilder(text.len())
+    var blank = 0
+    for line in text.replace("\r\n", "\n").split("\n") {
+        if line.starts_with("#") {
+            continue
+        }
+        if line.trim().len() == 0 {
+            blank += 1
+            continue
+        }
+        if line.starts_with(" ") {
+            for _ in 0..blank {
+                sb.append("\n")
+            }
+        }
+        blank = 0
+        sb.append(line)
+        sb.append("\n")
+    }
     return sb.build()
 }
 
@@ -537,7 +776,7 @@ pub fun module_text(s: Setup, cats: [Catalog], sigs: [Signature]) -> str {
     }
     sb.append("    ]\n}\n")
     for c in cats {
-        sb.append(f"\n// {dir}/{c.tag}.ftl\nconst {const_name(c.tag)}: str = {literal(c.text.replace("\r\n", "\n"))}\n")
+        sb.append(f"\n// {dir}/{c.tag}.ftl\nconst {const_name(c.tag)}: str = {literal(carried_text(c.text))}\n")
     }
     return sb.build()
 }

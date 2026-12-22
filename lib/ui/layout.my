@@ -512,7 +512,10 @@ impl Engine {
     }
 
     // The sizes a stack gives its children for the proposal `p`: space
-    // along the axis offered in order of priority, then of flexibility.
+    // along the axis offered in order of priority, then of flexibility, an
+    // equal share each; a child whose share is less than it would like gets
+    // all it would like where the others fit too, so a label doesn't wrap in
+    // a row that has room for it.
     priv fun stack_sizes(var self, fp: uint64, spec: StackSpec, kids: [View], e0: Env, p: Proposal) -> [Size] {
         // kept by the stack's fingerprint (MYLA-1379): placing asks again
         if self.keep && fp != 0u64 {
@@ -547,11 +550,13 @@ impl Engine {
             })
         }
         var lows: [float] = []
+        var highs: [float] = []
         var flex: [float] = []
         for k in kids {
             let lo = main_of(self.size_of(k, e, along(a, Some(0.0), cross)), a)
             let hi = main_of(self.size_of(k, e, along(a, Some(BIG), cross)), a)
             lows.push(lo)
+            highs.push(hi)
             flex.push(hi - lo)
             sizes.push(size(0.0, 0.0))
         }
@@ -578,15 +583,21 @@ impl Engine {
             let i = order[j]
             var same = 0
             var reserve = 0.0
+            var liked = 0.0
             for q in j..n {
                 let o = order[q]
                 if prio[o] == prio[i] {
                     same += 1
+                    liked += highs[o]
                 } else {
                     reserve += lows[o]
                 }
             }
-            let share = ((remaining - reserve).max(0.0)) / (same as float)
+            let room = (remaining - reserve).max(0.0)
+            var share = room / (same as float)
+            if liked <= room + 0.01 {
+                share = share.max(highs[i])
+            }
             let s = self.size_of(kids[i], e, along(a, Some(share), cross))
             sizes[i] = s
             remaining -= main_of(s, a)

@@ -538,7 +538,7 @@ view asking_delete(delete: Action) {
 
 | Modifier | Shows |
 | --- | --- |
-| `alert(title, message, is_presented: Binding<bool>) { … }` | a question with buttons; without any, an OK |
+| `alert(title, message, is_presented: Binding<bool>) { … }` | a question with buttons, one under the other when they don't fit side by side; without any, an OK |
 | `dialog(is_presented: Binding<bool>) { … }`, `sheet(is_presented: Binding<bool>) { … }` | anything in the middle, or at the top, of the window; nothing else can be used meanwhile |
 | `popover(is_presented: Binding<bool>, placement: Placement = .Below) { … }` | something beside the view; a click elsewhere closes it |
 

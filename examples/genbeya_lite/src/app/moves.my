@@ -5,6 +5,9 @@
 // app carries a plan out (writing each file's `status:` line through a
 // job) and keeps what it changed, so the last move can be undone.
 
+import msg
+from std.i18n import Message
+from ui import Label
 from core.settings import Settings
 from core.task import Task, Heading, sample
 from core.workflow import Verdict, can_move, sample_settings
@@ -16,8 +19,8 @@ pub struct Plan {
     to: str,
     moving: [str],
     asking: [str],
-    question: str,
-    staying: [str],
+    question: Label,
+    staying: [Message],
 }
 
 // A move made: the file and the state it was in, to undo it.
@@ -29,8 +32,8 @@ pub struct Moved {
 
 // The plan of moving the tasks in the files `keys` to `to`.
 pub fun plan(s: Settings, tasks: [Task], keys: [str], to: str) -> Plan {
-    var p = Plan { to: to, moving: [], asking: [], question: "", staying: [] }
-    var questions: [str] = []
+    var p = Plan { to: to, moving: [], asking: [], question: Label.Plain(""), staying: [] }
+    var questions: [Message] = []
     for key in keys {
         let Some(t) = tasks.find((x) => x.path == key) else {
             continue
@@ -44,26 +47,42 @@ pub fun plan(s: Settings, tasks: [Task], keys: [str], to: str) -> Plan {
                 p.asking.push(key)
                 questions.push(why)
             }
-            Refused(why) => p.staying.push(f"{t.id} stays in {t.status}: {why}")
+            Refused(why) => p.staying.push(msg.stays(t.id, t.status, why.why, to))
         }
     }
-    p.question = if questions.len() == 1 { questions[0] } else if questions.len() > 1 { f"{questions.len()} tasks have boxes not ticked: move them to {to} anyway?" } else { "" }
+    if questions.len() > 0 {
+        p.question = Label.Said(if questions.len() == 1 { questions[0] } else { msg.tasks_open_boxes(questions.len(), to) })
+    }
     return p
 }
 
 // The notice after a plan was carried out: how many moved, then each
-// refusal ("" when all moved and nothing was refused).
-#test(1, ["X-2 stays in todo: no"], "review")["1 moved to review; X-2 stays in todo: no"]
-#test(0, ["X-2 stays in todo: no"], "review")["X-2 stays in todo: no"]
-#test(2, ["a", "b"], "done")["2 moved to done; 2 stay: a; b"]
-#test(3, [], "done")[""]
-pub fun summary(moved: int, staying: [str], to: str) -> str {
+// refusal ("" when all moved and nothing was refused). `say` makes a
+// message text: the parts of a line of several are in the language shown
+// when it was made.
+pub fun summary(moved: int, staying: [Message], to: str, say: (Message) -> str) -> Label {
     if staying.len() == 0 {
-        return ""
+        return Label.Plain("")
     }
-    let head = if moved > 0 { f"{moved} moved to {to}; " } else { "" }
-    let rest = if staying.len() == 1 { staying[0] } else { f"{staying.len()} stay: " + staying.join("; ") }
-    return head + rest
+    let rest = if staying.len() == 1 { staying[0] } else { msg.several_stay(staying.len(), staying.map<str>(say).join("; ")) }
+    return Label.Said(if moved > 0 { msg.moved_but(moved, to, say(rest)) } else { rest })
+}
+
+#test
+fun a_summary_says_what_moved_and_what_stays() {
+    let en = msg.catalog("en-GB")
+    let say = (m: Message) => en.text(m)
+    let said = (moved: int, staying: [Message], to: str) => match summary(moved, staying, to, say) {
+        Plain(s) => s
+        Said(m) => say(m)
+    }
+    let a = msg.stays("X-2", "todo", "evidence", "review")
+    let b = msg.stays("X-3", "todo", "unknown", "review")
+    let why = "X-2 stays in todo: review needs an '## Evidence' heading: say what proves the work"
+    assert(said(0, [a], "review") == why)
+    assert(said(1, [a], "review") == "1 moved to review; " + why)
+    assert(said(2, [a, b], "review") == "2 moved to review; 2 stay: " + why + "; X-3 stays in todo: 'review' is not a state of this board")
+    assert(said(3, [], "done") == "")
 }
 
 #test
@@ -76,10 +95,10 @@ fun several_cards_are_judged_one_by_one() {
     proven.headings = [Heading { line: 9, level: 2, text: "Evidence" }]
     // review: X-1 has no evidence, X-2 has
     let p = plan(s, [t, proven], ["tasks/X-1.md", "tasks/X-2.md"], "review")
-    assert(p.moving == ["tasks/X-2.md"] && p.staying == ["X-1 stays in todo: review needs an '## Evidence' heading: say what proves the work"])
+    assert(p.moving == ["tasks/X-2.md"] && p.staying == [msg.stays("X-1", "todo", "evidence", "review")])
     // done: X-2's open box asks
     let d = plan(s, [t, proven], ["tasks/X-2.md"], "done")
-    assert(d.asking == ["tasks/X-2.md"] && d.question == "1 box is not ticked: move X-2 to done anyway?")
+    assert(d.asking == ["tasks/X-2.md"] && d.question == Label.Said(msg.open_boxes(1, "X-2", "done")))
     // a task already there, or not known, is left alone
-    assert(plan(s, [t], ["tasks/X-1.md", "tasks/nope.md"], "todo") == Plan { to: "todo", moving: [], asking: [], question: "", staying: [] })
+    assert(plan(s, [t], ["tasks/X-1.md", "tasks/nope.md"], "todo") == Plan { to: "todo", moving: [], asking: [], question: Label.Plain(""), staying: [] })
 }
