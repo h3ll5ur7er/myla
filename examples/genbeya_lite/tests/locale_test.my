@@ -114,3 +114,23 @@ async fun the_language_audit_finds_nothing_in_the_pseudo_locale() {
     await t.press(by.id("card-tasks/Board/DEMO-4.md"))
     expect_eq(findings_text(t.language_audit()), "")
 }
+
+// In Swiss German no button's label takes a second line that the
+// reference's doesn't (MYLA-1707): the board, a task open, the wiki.
+#test
+async fun the_language_audit_finds_no_wrapped_label_in_swiss_german() {
+    // (in the font the program draws with as well as in the tests')
+    var c = app(fixture_root(), "de-CH").typeface(ui.carried())
+    var t = app(fixture_root(), "de-CH")
+    let wrapped = (x: TestApp<App, Msg, ()>) => {
+        var a = x
+        return findings_text(a.language_audit().filter((f) => f.rule == "wrapped"))
+    }
+    expect_eq(wrapped(c), "")
+    expect_eq(wrapped(t), "")
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    expect_eq(wrapped(t), "")
+    await t.press(by.message(msg.wiki()))
+    await t.settle()
+    expect_eq(wrapped(t), "")
+}

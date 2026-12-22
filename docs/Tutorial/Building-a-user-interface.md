@@ -865,7 +865,7 @@ assert(app.find(by.id("status")).label == "2 Dateien gelöscht")
 let found = app.locale("qps").language_audit()     // words that aren't messages, text that doesn't fit
 ```
 
-The pseudo-locale `qps` makes every message longer and bracketed: text a catalog didn't make shows at once, and so does text that won't fit once it is translated. Genbeya Lite speaks British and American English and Swiss German this way ([[Project/Genbeya-lite#languages]]).
+The pseudo-locale `qps` makes every message longer and bracketed: text a catalog didn't make shows at once, and so does text that won't fit once it is translated. In a language you ship, the finding `wrapped` is a button's label that takes a second line there and not in the reference: `app.locale("de-CH").language_audit().filter((f) => f.rule == "wrapped")`. A stepper's number, a slider's value and a progress bar's percentage are in the window's language by themselves, and a screen reader is told which language it is. Genbeya Lite speaks British and American English and Swiss German this way ([[Project/Genbeya-lite#languages]]).
 
 ## What isn't there yet
 

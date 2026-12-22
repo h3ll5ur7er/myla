@@ -458,7 +458,7 @@ The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/U
 | --- | --- |
 | `size(w: int, h: int)`, `scale(k: float)`, `theme(th: Theme)` | The driver with another window (the model kept) |
 | `locale(tag: str)`, `messages(domain, make)`, `lang_tag() -> str` | The driver speaking `tag` (by default the reference, never the machine's: [[MYLA-1636]]), with a domain's catalogs; the negotiated tag the window speaks |
-| `language_audit() -> [Finding]` | In `qps`: labels that are no message (`plain-text`), text cut or too wide (`truncated`), elements clipped (`clipped`) or outside the window (`outside`) ([[MYLA-1641]]) |
+| `language_audit() -> [Finding]` | In `qps`: labels that are no message (`plain-text`), text cut or too wide (`truncated`), elements clipped (`clipped`) or outside the window (`outside`) ([[MYLA-1641]]); in any locale but the reference, a control's label on more lines than there (`wrapped`, [[MYLA-1707]]) |
 | `typeface(tf: Typeface)` | The driver drawing with the faces `tf`: `.typeface(ui.carried())` tests a program as it runs, in the carried font (the test font's bold is synthesized, so the pictures pinned with it stay as they were) |
 | `model() -> S` | The model now |
 | `tree() -> str` | The semantic tree as text, a line an element: `button "Save" #save [disabled, focused]` |
