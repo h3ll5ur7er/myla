@@ -21,7 +21,7 @@ NATIVE_ONLY = {"pictures_test.my", "controls_pictures_test.my", "scroll_pictures
                "measured_list_pictures_test.my", "selection_pictures_test.my",
                # a shadow's blur at scale 2: over a case's minute interpreted on aarch64
                "paint_native_test.my",
-               # four deflated faces inflated and 150 strings shaped in each: 21 s interpreted on x86-64
+               # four faces decoded and 150 strings shaped in each: 10 s interpreted on x86-64
                "mylamono_test.my"}
 
 

@@ -205,10 +205,7 @@ impl Mat2 {
         return self.x_axis.x.is_finite() && self.x_axis.y.is_finite() && self.y_axis.x.is_finite() && self.y_axis.y.is_finite()
     }
 
-    // The inverse; None for a matrix with no inverse: one whose determinant
-    // is 0, or whose inverse isn't finite in float32. Computed in float64, so
-    // the determinant of a well-conditioned matrix neither under- nor
-    // overflows.
+    // The matrix that undoes this one; `None` if there is none.
     #test(mat2(vec2(2.0, 1.0), vec2(3.0, 2.0)))[Some(mat2(vec2(2.0, -1.0), vec2(-3.0, 2.0)))]
     #test(mat2(vec2(1.0, 2.0), vec2(2.0, 4.0)))[None]
     #test(Mat2.zero())[None]
@@ -412,10 +409,7 @@ impl Mat3 {
         return self.x_axis.x.is_finite() && self.x_axis.y.is_finite() && self.x_axis.z.is_finite() && self.y_axis.x.is_finite() && self.y_axis.y.is_finite() && self.y_axis.z.is_finite() && self.z_axis.x.is_finite() && self.z_axis.y.is_finite() && self.z_axis.z.is_finite()
     }
 
-    // The inverse; None for a matrix with no inverse: one whose determinant
-    // is 0, or whose inverse isn't finite in float32. Computed in float64, so
-    // the determinant of a well-conditioned matrix neither under- nor
-    // overflows.
+    // The matrix that undoes this one; `None` if there is none.
     #test(mat3(vec3(1.0, 0.0, 2.0), vec3(2.0, 1.0, 4.0), vec3(0.0, 3.0, 1.0)))[Some(mat3(vec3(-11.0, 6.0, -2.0), vec3(-2.0, 1.0, 0.0), vec3(6.0, -3.0, 1.0)))]
     #test(mat3(vec3(1.0, 4.0, 7.0), vec3(2.0, 5.0, 8.0), vec3(3.0, 6.0, 9.0)))[None]
     #test(Mat3.zero())[None]
@@ -640,10 +634,7 @@ impl Mat4 {
         return self.x_axis.x.is_finite() && self.x_axis.y.is_finite() && self.x_axis.z.is_finite() && self.x_axis.w.is_finite() && self.y_axis.x.is_finite() && self.y_axis.y.is_finite() && self.y_axis.z.is_finite() && self.y_axis.w.is_finite() && self.z_axis.x.is_finite() && self.z_axis.y.is_finite() && self.z_axis.z.is_finite() && self.z_axis.w.is_finite() && self.w_axis.x.is_finite() && self.w_axis.y.is_finite() && self.w_axis.z.is_finite() && self.w_axis.w.is_finite()
     }
 
-    // The inverse; None for a matrix with no inverse: one whose determinant
-    // is 0, or whose inverse isn't finite in float32. Computed in float64, so
-    // the determinant of a well-conditioned matrix neither under- nor
-    // overflows.
+    // The matrix that undoes this one; `None` if there is none.
     #test(mat4(vec4(1.0, 0.0, 2.0, 0.0), vec4(2.0, 1.0, 4.0, 0.0), vec4(0.0, 3.0, 1.0, 1.0), vec4(1.0, 0.0, 2.0, 1.0)))[Some(mat4(vec4(-13.0, 6.0, -2.0, 2.0), vec4(-2.0, 1.0, 0.0, 0.0), vec4(7.0, -3.0, 1.0, -1.0), vec4(-1.0, 0.0, 0.0, 1.0)))]
     #test(mat4(vec4(1.0, -1.0, 3.0, 3.0), vec4(-2.0, -2.0, -2.0, 3.0), vec4(1.0, -1.0, 3.0, 1.0), vec4(-1.0, -3.0, 1.0, 6.0)))[None]
     #test(Mat4.zero())[None]
@@ -1129,11 +1120,8 @@ impl Matrix {
         return det
     }
 
-    // The inverse of a square matrix, by Gauss-Jordan elimination with
-    // partial pivoting; None when a pivot is 0 (as LAPACK's `getrf` says a
-    // matrix is singular), so a matrix singular only by its elements'
-    // rounding may give one of huge elements: `Mat4.inverse` of its
-    // `to_mat4` tells by the determinant.
+    // The matrix that undoes this one; `None` if there is none. Only square
+    // matrices have one.
     #test(from_rows([[4.0, 2.0], [2.0, 2.0]]))[Some(from_rows([[0.5, -0.5], [-0.5, 1.0]]))]
     #test(from_rows([[1.0, 2.0], [2.0, 4.0]]))[None]
     #test(matrix(1, 2, [1.0, 2.0]))[panic("a 1x2 matrix has no inverse")]

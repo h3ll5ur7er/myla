@@ -2512,9 +2512,8 @@ pub fun sha384_hex(s: str) -> str {
 
 // ---- HMAC (RFC 2104)
 
-// The HMAC of `msg` under `key` with the digest of `d`, a new hasher:
-// `hmac(new_sha256(), key, msg)`. A key longer than the digest's block is
-// hashed first, as the RFC says.
+// The HMAC of `msg` with the secret `key` and the digest `d`:
+// `hmac(new_sha256(), key, msg)`.
 pub fun hmac<D: Digest>(d: D, key: [uint8], msg: [uint8]) -> [uint8] {
     let size = d.block_size()
     var k = key
@@ -2539,7 +2538,7 @@ pub fun hmac<D: Digest>(d: D, key: [uint8], msg: [uint8]) -> [uint8] {
     return outer.finish()
 }
 
-// HMAC-MD5 (RFC 2202) of `msg` under `key`, 16 bytes.
+// The HMAC with MD5, 16 bytes. Not secure; for old formats.
 #test([0x6bu8, 0x65u8, 0x79u8], [0x61u8, 0x62u8, 0x63u8])[[0xd2u8, 0xfeu8, 0x98u8, 0x06u8, 0x3fu8, 0x87u8, 0x6bu8, 0x03u8, 0x19u8, 0x3au8, 0xfbu8, 0x49u8, 0xb4u8, 0x97u8, 0x95u8, 0x91u8]]
 pub fun hmac_md5(key: [uint8], msg: [uint8]) -> [uint8] {
     return hmac(new_md5(), key, msg)
@@ -2551,7 +2550,7 @@ pub fun hmac_md5_hex(key: str, msg: str) -> str {
     return enc_m.hex_encode(hmac(new_md5(), bytes_of(key), bytes_of(msg)))
 }
 
-// HMAC-SHA-1 (RFC 2202), 20 bytes.
+// The HMAC with SHA-1, 20 bytes. Not secure; for old formats.
 #test([0x6bu8, 0x65u8, 0x79u8], [0x61u8, 0x62u8, 0x63u8])[[0x4fu8, 0xd0u8, 0xb2u8, 0x15u8, 0x27u8, 0x6eu8, 0xf1u8, 0x2fu8, 0x2bu8, 0x3eu8, 0x4cu8, 0x8eu8, 0xcau8, 0xc2u8, 0x81u8, 0x14u8, 0x98u8, 0xb6u8, 0x56u8, 0xfcu8]]
 pub fun hmac_sha1(key: [uint8], msg: [uint8]) -> [uint8] {
     return hmac(new_sha1(), key, msg)
@@ -2562,7 +2561,7 @@ pub fun hmac_sha1_hex(key: str, msg: str) -> str {
     return enc_m.hex_encode(hmac(new_sha1(), bytes_of(key), bytes_of(msg)))
 }
 
-// HMAC-SHA-256 (RFC 4231), 32 bytes.
+// The HMAC with SHA-256, 32 bytes.
 #test([0x6bu8, 0x65u8, 0x79u8], [0x61u8, 0x62u8, 0x63u8])[[0x9cu8, 0x19u8, 0x6eu8, 0x32u8, 0xdcu8, 0x01u8, 0x75u8, 0xf8u8, 0x6fu8, 0x4bu8, 0x1cu8, 0xb8u8, 0x92u8, 0x89u8, 0xd6u8, 0x61u8, 0x9du8, 0xe6u8, 0xbeu8, 0xe6u8, 0x99u8, 0xe4u8, 0xc3u8, 0x78u8, 0xe6u8, 0x83u8, 0x09u8, 0xedu8, 0x97u8, 0xa1u8, 0xa6u8, 0xabu8]]
 pub fun hmac_sha256(key: [uint8], msg: [uint8]) -> [uint8] {
     return hmac(new_sha256(), key, msg)
@@ -2573,7 +2572,7 @@ pub fun hmac_sha256_hex(key: str, msg: str) -> str {
     return enc_m.hex_encode(hmac(new_sha256(), bytes_of(key), bytes_of(msg)))
 }
 
-// HMAC-SHA-512 (RFC 4231), 64 bytes.
+// The HMAC with SHA-512, 64 bytes.
 #test([0x6bu8, 0x65u8, 0x79u8], [0x61u8, 0x62u8, 0x63u8])[[0x39u8, 0x26u8, 0xa2u8, 0x07u8, 0xc8u8, 0xc4u8, 0x2bu8, 0x0cu8, 0x41u8, 0x79u8, 0x2cu8, 0xbdu8, 0x3eu8, 0x1au8, 0x1au8, 0xaau8, 0xf5u8, 0xf7u8, 0xa2u8, 0x57u8, 0x04u8, 0xf6u8, 0x2du8, 0xfcu8, 0x93u8, 0x9cu8, 0x49u8, 0x87u8, 0xddu8, 0x7cu8, 0xe0u8, 0x60u8, 0x00u8, 0x9cu8, 0x5bu8, 0xb1u8, 0xc2u8, 0x44u8, 0x73u8, 0x55u8, 0xb3u8, 0x21u8, 0x6fu8, 0x10u8, 0xb5u8, 0x37u8, 0xe9u8, 0xafu8, 0xa7u8, 0xb6u8, 0x4au8, 0x4eu8, 0x53u8, 0x91u8, 0xb0u8, 0xd6u8, 0x31u8, 0x17u8, 0x2du8, 0x07u8, 0x93u8, 0x9eu8, 0x08u8, 0x7au8]]
 pub fun hmac_sha512(key: [uint8], msg: [uint8]) -> [uint8] {
     return hmac(new_sha512(), key, msg)

@@ -2,106 +2,177 @@
 
 What a program in a terminal needs beyond `print`: colours and bold text, the width of the window, single key presses without Enter, moving the cursor, and a line the user can edit with a history.
 
-It works on Linux and Windows. On WebAssembly nothing is a terminal and raw mode is `Unsupported`.
-
-[TOC]
-
-## Streams and size
-
-| Item | Meaning |
-| --- | --- |
-| `enum Stream { Stdin, Stdout, Stderr }` | A standard stream. `Eq`, `Hash` |
-| `is_tty(s: Stream) -> bool` | Whether `s` is a terminal |
-| `size() -> Option<(int, int)>` | The terminal's columns and rows: the standard output's, else the standard error's, else the input's; `None` when none is a terminal (or it doesn't know its size) |
-| `size_of(s: Stream) -> Option<(int, int)>` | The columns and rows of the terminal `s` is |
-| `enable_ansi(s: Stream) -> bool` | Escape sequences written to `s` interpreted from now on: the system asked to where it must be (a Windows console); false when `s` isn't a terminal |
-| `colors(s: Stream) -> bool` | Whether `s` should get colours: a terminal (`enable_ansi`), `TERM` not `dumb`, `NO_COLOR` unset or empty |
-| `enum TermError { NotATerminal, Unsupported, Interrupted, Other(int) }` | Why the terminal can't: not a terminal, a target without them, Ctrl-C while a line was edited, another cause. `Eq`, `message()`, `Format` |
-
-## Raw mode and keys
-
-`raw_mode()` puts the terminal on the standard input in raw mode: each key comes as it is typed, not echoed, Ctrl-C and Ctrl-Z as keys rather than signals, special keys as their escape sequences. Output is unchanged, so `"\n"` still starts a line. It gives a `RawMode` whose `restore()` puts the terminal back as it was; restore it with `defer`, so every way out does.
-
-The terminal is also put back when the program ends in another way: by `exit`, a runtime error or Ctrl+C sent from outside.
-
-| Item | Meaning |
-| --- | --- |
-| `raw_mode() -> Result<RawMode, TermError>` | Raw mode on the input: `NotATerminal` when it isn't one |
-| `cbreak_mode() -> Result<RawMode, TermError>` | A key at a time, as raw mode has it, but echoed, with Ctrl-C and Ctrl-Z still signals and the line ends as they were: what a program keeps while it is busy, so what is typed meanwhile waits whole for it, where the terminal's own line editing keeps 4,095 bytes of a line and drops the rest (`myla repl` between lines). A read of the input gets the keys as typed, without that editing. It ends with the program, signals included, as raw mode does; a `raw_mode` inside it restores to it |
-| `RawMode`: `restore() -> Result<(), TermError>` | The mode from before `raw_mode` |
-| `enum Key { Char(char), Ctrl(char), Alt(char), Enter, Tab, Backspace, Escape, Up, Down, Left, Right, Home, End, PageUp, PageDown, Insert, Delete, F(int), Unknown(str) }` | A key. `Ctrl('c')` is Ctrl-C; `Alt(c)` is ESC and a character; an arrow with a modifier is the arrow. `Eq`, `Hash` |
-| `parse_key(s: str) -> Option<(Key, int)>` | The first key in the bytes `s` and how many bytes it takes; `None` when `s` is the start of one cut short (an escape sequence, a character's UTF-8) |
-| `key_reader() -> KeyReader`; `KeyReader`: `next() -> Result<Option<Key>, TermError>` | The keys typed on the input, waiting for each; `None` at the input's end. A lone ESC is `Escape` once 50 ms pass without the rest of a sequence |
-
-```myla fragment
-let raw = term.raw_mode()?
-defer {
-    let r = raw.restore()
-}
-var keys = term.key_reader()
-while let Ok(Some(k)) = keys.next() {
-    if k == Key.Ctrl('c') || k == Key.Char('q') {
-        break
-    }
-}
-```
-
-## Styles and colours
-
-| Item | Meaning |
-| --- | --- |
-| `enum Color { Default, Black, Red, Green, Yellow, Blue, Magenta, Cyan, White, BrightBlack, …, BrightWhite, Index(int), Rgb(int, int, int) }` | The terminal's own, the 16 named ones, the 256 of the extended palette, or 24-bit. `Eq`, `Hash` |
-| `style() -> Style` | The plain style |
-| `Style`: `fg(c)`, `bg(c)`, `bold()`, `dim()`, `italic()`, `underline()`, `reverse()`, `strike()` | A new style with that added |
-| `Style`: `sgr() -> str`, `paint(text) -> str`, `is_plain()` | Its escape sequence (SGR, `""` for the plain style); `text` between it and the reset |
-| `colored(text, c)`, `reset()` | `style().fg(c).paint(text)`; the sequence back to the plain style |
-| `strip(s) -> str` | `s` without its escape sequences: CSI (styles, cursor moves), OSC (titles, links), the two-byte ones |
-| `width(s) -> int`, `char_width(c) -> int` | The columns a text takes, escapes left out: two for a wide (East Asian) character or an emoji, none for a combining mark or a control character. A hand list of ranges, which differs from the Unicode data on some characters (Hangul vowels and final consonants, combining marks outside U+0300 to U+036F, emoji outside U+1F300 to U+1F64F): `std.unicode`'s `width` and `char_width` follow the data ([[Language/Standard-library/Unicode]]) |
-
-Write styles only where `colors(stream)` says so; `paint` doesn't ask.
-
 ```myla
 import std.term as term
-from std.term import Color, Key, Stream
+from std.term import Color, Stream
 
 fun main() {
-    let warn = term.style().fg(Color.Yellow).bold()
-    let text = warn.paint("careful") + " 日本"
-    print(f"{term.strip(text)}: {term.width(text)} columns, {text.len()} bytes")
-    print(f"colours on stdout: {term.colors(Stream.Stdout)}")
-    match term.parse_key("\u{1b}[A") {
-        Some((k, n)) => print(f"{n} bytes, up: {k == Key.Up}")
-        None => print("cut short")
+    let warning = term.style().fg(Color.Yellow).bold()
+    if term.colors(Stream.Stdout) {
+        print(warning.paint("careful"))
+    } else {
+        print("careful")
     }
 }
 // output:
-// careful 日本: 12 columns, 25 bytes
-// colours on stdout: false
-// 3 bytes, up: true
+// careful
 ```
 
-## The cursor and the screen
+It works on Linux and Windows. On WebAssembly nothing is a terminal.
 
-`cursor_up(n)`, `cursor_down(n)`, `cursor_right(n)`, `cursor_left(n)` (`""` for `n <= 0`), `cursor_column(col)`, `move_to(row, col)` (1, 1 the top left), `clear_screen()`, `clear_line()`, `clear_to_end()`, `hide_cursor()` and `show_cursor()` give the escape sequences; write them yourself.
+[TOC]
 
-## Editing a line
+## Is it a terminal?
 
-A `LineEdit` is a line being edited, a value with no input or output, so it is tested without a terminal. An `Editor` reads lines with it from a terminal, which is what `myla repl` does there.
+The output of a program may go to a file or another program. Colours would be garbage there, so ask first.
 
-| Item | Meaning |
+| Function | Gives |
 | --- | --- |
-| `line_edit(history: int) -> LineEdit` | An empty line, with a history of `history` lines behind it |
-| `LineEdit`: `apply(k, history) -> EditStep`, `text()`, `render(prompt, cols) -> str` | The key applied: typing inserts at the cursor; Left, Right, Home, End (and Ctrl-B, F, A, E; Alt-B, F a word) move; Backspace, Delete, Ctrl-K (to the end), Ctrl-U (to the start), Ctrl-W (a word) delete; Up and Down (Ctrl-P, N) go through the history; Tab inserts four spaces. `render` redraws it on one row, scrolling sideways to keep the cursor in view |
-| `enum EditStep { Editing, Accept, EndOfInput, Cancel }` | What the key did: Enter accepts, Ctrl-D on an empty line ends the input (else it deletes), Ctrl-C cancels |
-| `editor(out: Stream) -> Editor` | An editor drawing on `out` |
-| `Editor`: `read_line(prompt) -> Result<Option<str>, TermError>`, `add_history(line)` | A line read in raw mode, restored before it returns: `None` at the input's end, `Interrupted` for Ctrl-C; a line added to the history (not a blank one, nor the last again) |
+| `colors(s: Stream) -> bool` | whether to write colours: it is a terminal, and the user hasn't switched them off (`NO_COLOR` is set, or `TERM` is `dumb`) |
+| `is_tty(s: Stream) -> bool` | whether it is a terminal |
+| `size() -> Option<(int, int)>` | columns and rows of the window; `None` without a terminal |
+| `size_of(s: Stream) -> Option<(int, int)>` | the same for one stream |
+| `enable_ansi(s: Stream) -> bool` | switches on colours and cursor moves in a Windows console; `colors` does it for you |
+
+A `Stream` is `Stdin`, `Stdout` or `Stderr`.
+
+## Colours and styles
+
+Start with `style()`, add what you want, and `paint` a text:
+
+| Function or method | Gives |
+| --- | --- |
+| `style() -> Style` | a plain style |
+| `fg(c: Color)`, `bg(c: Color)` | with this text colour, this background |
+| `bold()`, `dim()`, `italic()`, `underline()`, `reverse()`, `strike()` | with this look; `reverse` swaps text and background |
+| `paint(text: str) -> str` | the text in this style |
+| `colored(text: str, c: Color) -> str` | short for `style().fg(c).paint(text)` |
+| `sgr() -> str`, `reset() -> str` | only the codes that switch the style on, and back to plain |
+| `is_plain() -> bool`, `with(a: int) -> Style` | whether nothing is added; adds a style code by its number |
+
+`Color` has `Default`, `Black`, `Red`, `Green`, `Yellow`, `Blue`, `Magenta`, `Cyan`, `White`, and brighter ones: `BrightBlack`, `BrightRed`, `BrightGreen`, `BrightYellow`, `BrightBlue`, `BrightMagenta`, `BrightCyan`, `BrightWhite`. `Rgb(r, g, b)` is any colour with parts from 0 to 255, `Index(n)` one of the terminal's 256.
+
+A coloured text contains codes that nobody sees. To line up columns, count what is seen:
+
+```myla
+import std.term as term
+from std.term import Color
+
+fun main() {
+    let text = term.colored("ok", Color.Green)
+    print(text.len())
+    print(term.width(text))
+    print(term.width("日本"))
+    print(term.strip(text))
+}
+// output:
+// 11
+// 2
+// 4
+// ok
+```
+
+| Function | Gives |
+| --- | --- |
+| `width(s: str) -> int`, `char_width(c: char) -> int` | the columns it takes: 2 for Chinese or Japanese characters and emoji |
+| `strip(s: str) -> str` | the text without colours and other codes |
+
+For rare characters, the functions of the same name in [[Language/Standard-library/Unicode]] are more exact.
+
+## Cursor and screen
+
+These functions give a code as a text. Write it with `io.write(1, code)` from [[Language/Standard-library/Io]], which adds no line break:
+
+| Function | Does |
+| --- | --- |
+| `clear_screen()`, `clear_line()`, `clear_to_end()` | clears everything, the line, from the cursor on |
+| `move_to(row: int, col: int)` | puts the cursor there; `1, 1` is the top left |
+| `cursor_up(n)`, `cursor_down(n)`, `cursor_left(n)`, `cursor_right(n)` | moves it |
+| `cursor_column(col: int)` | moves it within the line |
+| `hide_cursor()`, `show_cursor()` | hides and shows it |
+
+## Single keys
+
+Normally a program gets a line when the user presses Enter. In *raw mode* it gets each key at once, and nothing is shown by itself. Switch it off again with `defer`:
+
+```myla fragment
+import std.term as term
+from std.term import Key, TermError
+
+fun wait_for_q() -> Result<(), TermError> {
+    let raw = term.raw_mode()?
+    defer { let _ = raw.restore() }
+    var keys = term.key_reader()
+    while let Some(key) = keys.next()? {
+        match key {
+            Key.Up => print("up")
+            Key.Char('q') => { return Ok(()) }
+            Key.Ctrl('c') => { return Ok(()) }
+            _ => {}
+        }
+    }
+    return Ok(())
+}
+```
+
+| Function or method | Does |
+| --- | --- |
+| `raw_mode() -> Result<RawMode, TermError>` | switches raw mode on |
+| `restore() -> Result<(), TermError>` | on a `RawMode`: puts the terminal back |
+| `key_reader() -> KeyReader` | reads keys |
+| `next() -> Result<Option<Key>, TermError>` | waits for the next key; `None` at the end of the input |
+| `cbreak_mode() -> Result<RawMode, TermError>` | single keys too, but they are shown, and Ctrl+C still ends the program |
+| `parse_key(s: str) -> Option<(Key, int)>` | the first key in a text of codes, and how many bytes it takes |
+
+A `Key` is one of:
+
+- `Char(c)`, a character; `Ctrl(c)` and `Alt(c)`, one with that key held: `Ctrl('c')`.
+- `Enter`, `Tab`, `Backspace`, `Escape`, `Insert`, `Delete`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`.
+- `F(n)`, a function key; `Unknown(s)`, codes that mean none of these.
+
+The terminal is also put back when the program ends by `exit`, a runtime error or a signal.
+
+## Let the user edit a line
+
+An `Editor` reads a line with everything a shell offers: arrow keys, deleting words, and Up for earlier lines.
+
+```myla fragment
+import std.term as term
+
+fun main() {
+    var editor = term.editor(term.Stream.Stdout)
+    while let Ok(Some(line)) = editor.read_line("> ") {
+        editor.add_history(line)
+        print(f"you typed {line}")
+    }
+}
+```
+
+| Function or method | Does |
+| --- | --- |
+| `editor(out: Stream) -> Editor` | an editor that shows the line on `out` |
+| `read_line(prompt: str) -> Result<Option<str>, TermError>` | one line; `None` for Ctrl+D, the error `Interrupted` for Ctrl+C |
+| `add_history(line: str)` | makes the line available with Up |
+
+To build an editor of your own, use the part without input and output. A `LineEdit` takes keys and tells what to show:
+
+| Function or method | Does |
+| --- | --- |
+| `line_edit(history: int) -> LineEdit` | an empty line; `history` is the number of earlier lines |
+| `apply(k: Key, history: [str]) -> EditStep` | applies a key. The result is `Editing`, `Accept` (Enter), `EndOfInput` (Ctrl+D on an empty line) or `Cancel` (Ctrl+C) |
+| `text() -> str`, `cursor` | the line so far; where the cursor is |
+| `render(prompt: str, cols: int) -> str` | the codes that show it in a window `cols` wide |
+
+## Errors
+
+A `TermError` is `NotATerminal`, `Unsupported` (WebAssembly), `Interrupted` (Ctrl+C while a line was edited) or `Other(code)`. `message()` says it in words.
 
 ## Pitfalls
 
 - **Colours in a file**: ask `term.colors(Stdout)` first, so that `myla run app.my > out.txt` gets plain text.
 - **Always `restore()` raw mode**, with `defer` directly after switching it on. Otherwise the terminal shows no input after your program.
 - **In raw mode Ctrl+C is only a key.** Handle it, or the user can't stop the program.
-- **Coloured text has more bytes than it shows.** `width(s)` counts what is seen.
+- **Coloured text has more bytes than it shows.** Use `width`.
 
 ## See also
 

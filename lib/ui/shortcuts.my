@@ -329,11 +329,9 @@ pub fun command<L: Labelled>(id: str, title: L, action: Action) -> Command {
     return Command { id: id, title: title.label(), action: action, chord: "", enabled: true }
 }
 
-// The editing commands of the focused text view (a field, an editor,
-// selected rich text), for a program's menu or palette, read from the
-// environment (`with_env((e) => menu_from(edit_commands(e)))`): `edit.cut`,
-// `edit.copy`, `edit.paste`, `edit.select_all`, each enabled as the view can
-// (none of the clipboard's where the window has none).
+// Cut, copy, paste and select all for the text in use, each enabled when it
+// can be done. For an Edit menu: `with_env((e) => menu_button("Edit") {
+// menu_from(edit_commands(e)) })`.
 pub fun edit_commands(e: Env) -> [Command] {
     let port = e.edit
     let on = (c: EditCommand) => (port.can & edit_bit(c)) != 0

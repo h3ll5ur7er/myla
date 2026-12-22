@@ -60,9 +60,8 @@ impl Format for Level {
     }
 }
 
-// The most verbose level a setting of MYLA_LOG lets through, `None` for
-// `off`. Unset, or a value it doesn't know, is `warn`; spaces around it and
-// the case don't matter.
+// The level that a setting such as `Some("info")` stands for; `None` for
+// `off`. Without a setting, or for an unknown one, `Warn`.
 #test(None)[Some(Level.Warn)]
 #test(Some("off"))[None]
 #test(Some("error"))[Some(Level.Error)]
@@ -120,7 +119,7 @@ fun normalized(s: str) -> str {
     return sb.build()
 }
 
-// The threshold MYLA_LOG sets now.
+// The level that the environment variable `MYLA_LOG` sets now.
 pub fun current() -> Option<Level> {
     return threshold(env("MYLA_LOG"))
 }
@@ -137,8 +136,8 @@ fun passes(level: Level, max: Option<Level>) -> bool {
     }
 }
 
-// Whether MYLA_LOG lets messages of `level` through now: to skip building
-// one that would be dropped.
+// Whether messages of this level are shown now. Ask before you build a message
+// that takes long.
 pub fun enabled(level: Level) -> bool {
     return passes(level, current())
 }
@@ -158,7 +157,8 @@ fun write_at(level: Level, max: Option<Level>, message: str) {
     }
 }
 
-// `message` of `level` to the standard error, if MYLA_LOG lets it through.
+// Writes a message with this level to the error output, if `MYLA_LOG` lets it
+// through.
 pub fun log(level: Level, message: str) {
     write_at(level, current(), message)
 }
@@ -191,7 +191,7 @@ pub struct Logger {
     priv max: Option<Level>,
 }
 
-// A logger with MYLA_LOG's threshold as it is now.
+// A logger with the level that `MYLA_LOG` sets now.
 pub fun logger() -> Logger {
     return Logger { max: current() }
 }

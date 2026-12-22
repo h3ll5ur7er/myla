@@ -199,10 +199,9 @@ impl Tables {
     }
 }
 
-// The face `index` of a TrueType font (`.ttf`, index 0) or collection
-// (`.ttc`). The tables `head`, `hhea`, `hmtx`, `maxp`, `cmap` (a Unicode
-// subtable of format 4 or 12), `loca` and `glyf` are needed; `kern`
-// (format 0), `name` and `OS/2` are read when there.
+// The font in the bytes of a `.ttf` file, or number `index` of those in a
+// `.ttc`. Fonts with other kinds of outlines, as in most `.otf` files, are
+// `Unsupported`.
 #test([], 0)[Err(FontError.Truncated)]
 #test([0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], 0)[Err(FontError.MissingTable("head"))]
 #test([79u8, 84u8, 84u8, 79u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], 0)[Err(FontError.Unsupported("CFF outlines (OpenType 'OTTO')"))]
@@ -1795,11 +1794,8 @@ fun tag_text(b: [uint8], o: int) -> str {
     return sb.build()
 }
 
-// The glyphs `gs` (-1 for a character not in the face) with the lookups of
-// the face's features (`with_features`) applied in turn, each over the
-// whole sequence from its start, as OpenType's shaping does; without
-// features, `gs`. As many glyphs as `gs` has: characters joined into fewer
-// glyphs or split into more keep their own.
+// The signs `gs` with the font's switched-on features applied. The result has
+// as many signs as `gs`. -1 stands for a character the font lacks.
 pub fun substitute(f: Font, gs: [int]) -> [int] {
     if f.lookups.len() == 0 {
         return gs
@@ -1822,8 +1818,8 @@ pub fun substitute(f: Font, gs: [int]) -> [int] {
 }
 
 // The glyphs of `text`'s characters in `f`, its features applied (-1 for a
-// character below U+0020, and for a combining mark drawn with the letter
-// before it).
+// character below U+0020, and for an accent drawn with the letter before
+// it).
 pub fun glyphs_of(f: Font, text: str) -> [int] {
     return shaped(f, composed([f], text.chars()))
 }
@@ -1881,14 +1877,9 @@ fun composed(faces: [Font], cs: [char]) -> [char] {
 
 // --- rendering -----------------------------------------------------------------
 
-// Glyph `g` at `px` pixels to the em, its outline moved right by `dx`
-// pixels (a pen position's fraction), as a coverage mask placed from the
-// pen on the baseline: the mask's top left pixel is `(m.x, m.y)` from it,
-// y down. Unhinted: each pixel gets the exact area of it the outline
-// covers, its curves cut into lines as FreeType's smooth renderer cuts
-// them (`Pen.quad`), so the masks match FreeType's within a few levels. An
-// empty mask (0 by 0) for a glyph without an outline or a size that isn't
-// positive.
+// One sign as a mask, `px` pixels large and moved right by `dx`. `(m.x, m.y)`
+// is where its top left corner goes, measured from the pen on the baseline. A
+// space gives an empty mask.
 pub fun render_glyph(f: Font, g: int, px: float32, dx: float32 = 0.0) -> Mask {
     let empty = Mask { image: Image { width: 0, height: 0, layout: Layout.Gray, data: [] }, x: 0, y: 0 }
     if !(px > 0.0f32) || !px.is_finite() || !dx.is_finite() {
@@ -1928,12 +1919,10 @@ pub enum Truncation {
     Start
 }
 
-// A layout's options: `max_width` in pixels (0 for no wrapping), the
-// alignment, the line height as a factor of the font's (ascender minus
-// descender plus line gap), a tab's width in spaces, whether the `kern`
-// table's pairs apply, the most lines (0 for any number), where a text
-// that doesn't fit is cut, and whether a word wider than `max_width` is
-// broken inside.
+// How `layout` arranges text: the width at which lines break (0 for none),
+// alignment, line height, tab width, kerning, the most lines (0 for any
+// number), where a text that is cut gets its `…`, and whether long words may
+// be broken. Change them with the `with_` methods.
 #derive(Eq)
 pub struct LayoutOptions {
     max_width: float32,
@@ -2025,10 +2014,9 @@ impl LayoutOptions {
     }
 }
 
-// A glyph placed: its pen position on its line's baseline, in pixels from
-// the layout's top left corner, the byte offset in the text of the
-// character it shows, and the face it comes from (an index of a font
-// set's faces; 0 for a layout with one font).
+// A sign in its place: the pen's position in pixels from the layout's top left
+// corner, the position of its character in the text, and which font it comes
+// from.
 #derive(Eq)
 pub struct Placed {
     glyph: int,
@@ -2038,11 +2026,8 @@ pub struct Placed {
     face: int,
 }
 
-// A line of a layout: the bytes of the text it holds (`start` to `end`:
-// the spaces and tabs at its end included, the `\n` that ends it not), its
-// baseline from the layout's top, its left edge (where the alignment put
-// it) and its advance (the pen after its last character, trailing spaces
-// and tabs included), in pixels.
+// A line of a layout: which part of the text it holds (`start` to `end`), its
+// left edge, its baseline and its width, in pixels.
 #derive(Eq)
 pub struct TextLine {
     start: int,
@@ -2072,15 +2057,8 @@ pub struct TextRect {
     h: float32,
 }
 
-// Text laid out: its glyphs (not the spaces, tabs and line breaks), the
-// widest line's advance, the height from the first line's ascender to the
-// last line's descender, the number of lines, and the size. Then where
-// every character is: the lines (one for an empty text too, where its
-// caret stands), a caret stop for every character and one for the text's
-// end, in the order of their offsets, and the font's ascent and descent in
-// pixels (both positive), a caret's extent above and below a baseline.
-// `truncated` says whether lines were left out (`max_lines`) or cut with an
-// ellipsis (the truncation).
+// A text laid out: every sign in its place, the size, the lines, and every
+// place where a cursor can stand.
 #derive(Eq)
 pub struct TextLayout {
     glyphs: [Placed],
@@ -2112,12 +2090,8 @@ impl TextLayout {
         return lo
     }
 
-    // Where the caret stands before the character at byte `offset`:
-    // `(x, y, height)`, its top `(x, y)` from the layout's top left corner,
-    // in pixels. An offset inside a character is that character's; one
-    // before the text its start, one past it its end. At a wrapped line's
-    // break the caret stands at the next line's start; at a `\n` it stands
-    // at its line's end, trailing spaces included.
+    // Where the cursor stands before the character at `offset`: `(x, y,
+    // height)`, from the layout's top left corner.
     #test(layout(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32)), 3)[(0.0f32, 11.0f32, 10.0f32)] // the second line's start
     #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 4)[(32.0f32, 0.0f32, 10.0f32)] // the end
     fun caret(self, offset: int) -> (float32, float32, float32) {
@@ -2126,12 +2100,7 @@ impl TextLayout {
         return (st.x, ln.baseline - self.ascent, self.ascent + self.descent)
     }
 
-    // The byte offset nearest the point `(x, y)` (a click, in pixels from
-    // the layout's top left corner): on the line whose top is the last at
-    // or above `y` (the first line above it, the last below), the caret
-    // stop of that line nearest `x`, which is the nearer side of the
-    // character under it. A wrapped line's end is its last character's
-    // start, since the offset after it stands on the next line.
+    // The position in the text that a click at `(x, y)` means, in bytes.
     #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 13.0f32, 5.0f32)[1]
     #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 15.0f32, 5.0f32)[2] // nearer B's end
     #test(layout(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32)), 40.0f32, 30.0f32)[4] // below the last line
@@ -2177,10 +2146,8 @@ impl TextLayout {
         return self.stops[self.stop_index(offset)].x
     }
 
-    // The rectangles that show the bytes `start` to `end` (either order)
-    // selected: one a line the range touches, from the caret at its first
-    // character to the caret after its last on that line, a caret's height
-    // tall. An empty range gives none.
+    // What to colour when the text from `start` to `end` is selected: one
+    // rectangle for each line.
     #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 1, 3)[[TextRect { x: 9.5f32, y: 0.0f32, w: 12.5f32, h: 10.0f32 }]]
     #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 2, 2)[[]]
     fun selection_rects(self, start: int, end: int) -> [TextRect] {
@@ -2824,20 +2791,9 @@ fun char_offsets(cs: [char], total: int) -> [int] {
     return offs
 }
 
-// `text` laid out at `px` pixels to the em: each character's glyph (from
-// `cmap`) at its pen position, advanced by the glyphs' advances and kerned
-// by the `kern` table's pairs. A line ends at `\n` and, with a
-// `max_width`, before a word that would pass it (a word longer than the
-// width overflows its line); a word runs from one of UAX #14's break
-// opportunities to the next (std.unicode's `line_breaks`). Spaces at a break are dropped. Lines are
-// `line_height` times the font's line height apart, aligned within
-// `max_width` (or the widest line without one). Characters below U+0020
-// other than `\t` and `\n` are left out. The layout also says where each
-// character is: its lines, and a caret stop for every grapheme cluster.
-// With `break_words` a word wider than `max_width` is broken between
-// clusters; with `max_lines` the lines past them go; with a truncation
-// the last line kept, and a line wider than `max_width`, are cut and show
-// an ellipsis.
+// Places every sign of `text` at the size `px`. Lines end at `\n` and, with a
+// `max_width`, where a line may break. A word that is too long sticks out
+// unless `break_words` is on.
 #test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32, offset: 3, face: 0 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32, text_lines: [TextLine { start: 0, end: 4, baseline: 8.0f32, x: 0.0f32, advance: 32.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 22.0f32, line: 0 }, CaretStop { offset: 4, x: 32.0f32, line: 0 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // kerned: A B is -50 units
 #test(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32))[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 0.0f32, y: 19.0f32, offset: 3, face: 0 }], width: 19.5f32, height: 21.0f32, lines: 2, px: 10.0f32, text_lines: [TextLine { start: 0, end: 3, baseline: 8.0f32, x: 0.0f32, advance: 22.0f32 }, TextLine { start: 3, end: 4, baseline: 19.0f32, x: 0.0f32, advance: 10.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 0.0f32, line: 1 }, CaretStop { offset: 4, x: 10.0f32, line: 1 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // wrapped
 pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {
@@ -2980,10 +2936,8 @@ pub fun measure(f: Font, text: str, px: float32) -> (float32, float32) {
 
 // --- font sets, styles and the system's fonts -----------------------------------
 
-// Faces tried in turn: a layout takes each character's glyph from the first
-// face that has it, so that one text can mix scripts, symbols and emoji
-// that no single font covers. Each `Placed` glyph names its face (an index
-// of `faces`); the line metrics are the first face's.
+// Several fonts, tried in turn: each character comes from the first that has
+// it. The first font decides the height of the lines.
 pub struct FontSet {
     faces: [Font],
 }
@@ -3070,9 +3024,8 @@ fun nearest_style(styles: [(int, bool)], weight: int, italic: bool) -> int {
     return best
 }
 
-// The face of a family's `faces` (regular, bold, italic, bold italic …)
-// nearest the weight (400 regular, 700 bold) and slope asked for, by
-// their OS/2 weight classes and slopes; `None` for no faces.
+// The font of a family nearest to the weight (400 regular, 700 bold) and slant
+// you want. `None` for an empty list.
 #test([], 400, false)[None]
 pub fun choose(faces: [Font], weight: int, italic: bool) -> Option<Font> {
     var styles: [(int, bool)] = []
@@ -3095,11 +3048,7 @@ pub struct FaceInfo {
     italic: bool,
 }
 
-// Where the system keeps fonts, for `scan`: on Linux `/usr/share/fonts`,
-// `/usr/local/share/fonts`, `~/.fonts` and `~/.local/share/fonts` (or
-// `$XDG_DATA_HOME/fonts`); on Windows `%WINDIR%\Fonts` and the user's
-// (`%LOCALAPPDATA%\Microsoft\Windows\Fonts`); none on wasm32, which has no
-// system.
+// The folders where the system keeps fonts, for `scan`. None on WebAssembly.
 pub fun system_dirs() -> [str] {
     if TARGET == "wasm32-wasi" {
         return []
@@ -3241,12 +3190,8 @@ fun scan_file(path: str) -> [FaceInfo] {
     return out
 }
 
-// The faces of the `.ttf` and `.ttc` files in `dirs` and their
-// subdirectories (8 deep at most), in the order of their paths, each
-// file's faces in its order. Only each file's table directory and its
-// `name`, `OS/2` and `head` tables are read; directories that aren't there
-// and files that aren't fonts are passed over. The scan reads every file:
-// keep its result.
+// All fonts in these folders and the ones below. It reads every file, so keep
+// the result.
 pub fun scan(dirs: [str]) -> [FaceInfo] {
     var out: [FaceInfo] = []
     for d in dirs {
@@ -3284,10 +3229,9 @@ fun scan_dir(dir: str, depth: int) -> [FaceInfo] {
     return out
 }
 
-// The face of `family` (by its name, ASCII letters of either case) in a
-// scan's `faces` nearest the weight and slope asked for (as `choose`
-// picks), the first of equals; for an empty family, that of the first of
-// `default_families()` there is. `None` when there is none.
+// The font of this family in a list from `scan`, nearest to the weight and
+// slant you want. `""` stands for the system's usual font. `None` if the
+// family isn't there.
 pub fun find_in(faces: [FaceInfo], family: str, weight: int, italic: bool) -> Option<FaceInfo> {
     let wanted = if family.len() > 0 { [family] } else { default_families() }
     for fam in wanted {
@@ -3308,22 +3252,17 @@ pub fun find_in(faces: [FaceInfo], family: str, weight: int, italic: bool) -> Op
     return None
 }
 
-// `find_in` over a scan of `system_dirs()`: the system's face of `family`
-// (or of its sans serif, for an empty family) nearest the weight and
-// slope. Each call scans the directories again: a program that looks for
-// several faces scans once and calls `find_in`. Load the face with
-// `parse(fs.read_bytes(info.path)?, info.index)`.
+// An installed font of this family, nearest to the weight and slant you want;
+// `""` for the system's usual one. It searches the disk each time. Load the
+// font with `parse(fs.read_bytes(info.path)?, info.index)`.
 pub fun find(family: str, weight: int, italic: bool) -> Option<FaceInfo> {
     return find_in(scan(system_dirs()), family, weight, italic)
 }
 
 // --- the glyph cache -----------------------------------------------------------
 
-// Glyph masks rasterised once per face, glyph, size and quarter-pixel
-// offset. `font` is the first of `fonts`, the faces of a font set. With a
-// `limit` (bytes of mask samples, 0 for none) the least recently used
-// masks go when the masks pass it; `size` is their bytes, `used` when each
-// was last asked for (counted by `tick`, kept only with a limit).
+// Letters that were drawn already, to be used again. Made by `glyph_cache`.
+// Its fields are its own.
 pub struct GlyphCache {
     priv font: Font,
     priv fonts: [Font],
@@ -3348,10 +3287,8 @@ pub fun glyph_cache_for(set: FontSet) -> GlyphCache {
 }
 
 impl GlyphCache {
-    // A copy that keeps at most about `bytes` bytes of masks (0 for no
-    // limit): past it, the least recently used masks go, down to three
-    // quarters of the limit so that it isn't sorted for every new mask;
-    // the newest stays even when it alone is larger.
+    // A cache that keeps about this many bytes of letters at most and forgets
+    // those unused for longest; 0 for no limit.
     fun with_limit(self, bytes: int) -> GlyphCache {
         var c = self
         c.limit = if bytes > 0 { bytes } else { 0 }
@@ -3457,17 +3394,8 @@ impl GlyphCache {
         return if i >= 0 && i < self.fonts.len() { self.fonts[i] } else { self.font }
     }
 
-    // The masks of a layout's glyphs drawn on `c` with its top left corner
-    // at `(x, y)` in `c`'s user space, so that they follow its transform.
-    // Under a translation and a uniform scale `k` (the common case: a
-    // display's scale), the glyphs are this cache's masks at `px × k` at the
-    // transformed pen positions, which is the text laid out at `px × k`
-    // (advances scale exactly; the pens are rounded to quarter pixels as
-    // `masks` does). Under any other transform (a rotation, a skew, unequal
-    // scales, a flip) each glyph's outline is transformed and filled within
-    // `c`'s clip: exact, but rasterised anew every time and not cached:
-    // about 12 µs a glyph at 16 px natively, against 0.1 µs for a cached
-    // mask.
+    // The letters of a layout for the canvas `c`, with the top left corner at
+    // `(x, y)`. They follow the canvas when it is moved, scaled or turned.
     fun masks_on(var self, c: Canvas, l: TextLayout, x: float32, y: float32) -> [Mask] {
         let m = c.transform
         let k = m.x_axis.x
@@ -3509,10 +3437,8 @@ impl Canvas {
         }
     }
 
-    // Lays out `text` at `px` and draws it with its top left corner at
-    // `(x, y)` in user space, following the transform (as a glyph cache's
-    // `masks_on`), each glyph rasterised for this call: a glyph cache's
-    // `masks_on` and `fill_masks` reuse them.
+    // Draws a text with its top left corner at `(x, y)`, `px` pixels large. If
+    // you draw often, keep a `GlyphCache` instead.
     fun fill_text(var self, f: Font, text: str, x: float32, y: float32, px: float32, paint: Paint) {
         var cache = glyph_cache(f)
         let l = layout(f, text, px, layout_options())

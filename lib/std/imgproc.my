@@ -34,11 +34,9 @@ import std.option as option_m // `expect` in the test functions
 import std.math as math
 import std.random as random // RANSAC's samples, the probabilistic Hough transform
 
-// How a filter or a warp sees the pixels past the edge (OpenCV's set):
-// with an image `abcdefgh`, `Constant(v)` is `vvv|abcdefgh|vvv` (in sample
-// units: 255.0 is white in an `Image8`), `Replicate` `aaa|abcdefgh|hhh`,
-// `Reflect` `cba|abcdefgh|hgf`, `Reflect101` `dcb|abcdefgh|gfe` (the
-// default, as in OpenCV) and `Wrap` `fgh|abcdefgh|abc`.
+// What a filter takes for the pixels beyond the edge. For a row `abcdefgh`:
+// `Reflect101` goes on with `gfe`, `Reflect` with `hgf`, `Replicate` with
+// `hhh`, `Wrap` with `abc`, `Constant(v)` with the value `v`.
 #derive(Eq)
 pub enum Border {
     Constant(float32)
@@ -48,10 +46,9 @@ pub enum Border {
     Wrap
 }
 
-// A resampling filter. `Nearest`, `Bilinear`, `Bicubic` (a = -0.5) and
-// `Lanczos3` are Pillow's, antialiased when shrinking; `Area` averages the
-// source over each target pixel's footprint (OpenCV's INTER_AREA for
-// shrinking, Pillow's BOX for whole factors).
+// How new pixels are computed. `Bilinear` suits most things, `Area` makes
+// pictures much smaller, `Lanczos3` is the sharpest, `Bicubic` lies between,
+// `Nearest` keeps the pixels of pixel art.
 #derive(Eq)
 pub enum Filter {
     Nearest
@@ -61,10 +58,9 @@ pub enum Filter {
     Lanczos3
 }
 
-// What `threshold` gives for a sample `v` against `t` (OpenCV's types):
-// `Binary` max if v > t else 0, `BinaryInv` 0 if v > t else max, `Trunc`
-// t if v > t else v, `ToZero` v if v > t else 0, `ToZeroInv` 0 if v > t
-// else v.
+// What `threshold` gives for a value `v`: `Binary` the maximum above `t`, else
+// 0; `BinaryInv` the opposite; `Trunc` at most `t`; `ToZero` `v` above `t`,
+// else 0; `ToZeroInv` the opposite.
 #derive(Eq)
 pub enum Threshold {
     Binary
@@ -82,9 +78,9 @@ pub enum Adaptive {
     Gaussian
 }
 
-// A morphological operation of `morph`: opening (erode, then dilate),
-// closing, gradient (dilate minus erode), top hat (the image minus its
-// opening) and black hat (the closing minus the image).
+// What `morph` does: `Open` removes small dots, `Close` fills small holes,
+// `Gradient` leaves the outline, `TopHat` what `Open` removes, `BlackHat` what
+// `Close` fills.
 #derive(Eq)
 pub enum Morph {
     Open
@@ -94,11 +90,8 @@ pub enum Morph {
     BlackHat
 }
 
-// How `match_template` scores a window against the template: the sum of
-// squared differences (`Ssd`, 0 is a perfect match), normalised
-// cross-correlation (`Ncc`, OpenCV's TM_CCORR_NORMED) and zero-mean
-// normalised cross-correlation (`Zncc`, TM_CCOEFF_NORMED, 1 is a perfect
-// match).
+// How `match_template` compares: `Ssd` sums the differences, 0 is equal; `Ncc`
+// and `Zncc` give 1 for equal, and `Zncc` ignores brightness.
 #derive(Eq)
 pub enum Match {
     Ssd
@@ -132,10 +125,8 @@ pub struct Region {
     centroid: Vec2,
 }
 
-// The connected components of a mask: `count` regions labelled 1 to
-// `count` in the order of their first pixel (row by row), `labels` a label
-// a pixel (0 the background), `stats[l]` the region of label `l`, as in
-// OpenCV: `stats[0]` is the background's.
+// The white parts of a picture, numbered 1 to `count`. `stats[l]` tells about
+// part `l` (0 is the background), `labels` has the number of each pixel.
 #derive(Eq)
 pub struct Components {
     count: int,
@@ -157,9 +148,7 @@ pub struct Extremes {
     max_y: int,
 }
 
-// A summed-area table: `sums[y * (width + 1) + x]` is the sum of the
-// pixels above and left of (x, y), so any rectangle sums in four reads
-// (none for an image without pixels, whose sums are all 0).
+// A table that gives the sum over any rectangle at once, with `sum`.
 #derive(Eq)
 pub struct Integral {
     width: int,
@@ -1040,9 +1029,8 @@ fun as_ints(k: [float64]) -> [int32] {
 
 // ---- colour and point operations ----
 
-// The image in gray, with Pillow's integer luma for colour,
-// L = (R * 19595 + G * 38470 + B * 7471 + 0x8000) >> 16 (ITU-R 601-2);
-// alpha is dropped.
+// The picture in shades of gray, by brightness as the eye sees it. Opacity is
+// left out.
 #test(Image { width: 2, height: 1, layout: Layout.Rgb, data: [255u8, 0u8, 0u8, 10u8, 20u8, 30u8] })[Image { width: 2, height: 1, layout: Layout.Gray, data: [76u8, 18u8] }]
 #test(Image { width: 1, height: 1, layout: Layout.GrayAlpha, data: [7u8, 9u8] })[Image { width: 1, height: 1, layout: Layout.Gray, data: [7u8] }]
 #test(Image { width: 1, height: 1, layout: Layout.Rgba, data: [255u8, 255u8, 255u8, 0u8] })[Image { width: 1, height: 1, layout: Layout.Gray, data: [255u8] }]
@@ -1096,9 +1084,8 @@ pub fun to_rgb(img: Image8) -> Image8 {
     return image8(img.width, img.height, Layout.Rgb, out)
 }
 
-// Hue in degrees (0 to 360), saturation and value (0 to 1) of each pixel,
-// as Python's colorsys computes them: an `ImageF` of three channels.
-// Gray is gray of saturation 0; alpha is dropped.
+// The picture as hue (0 to 360 degrees), saturation and value (0 to 1).
+// Transparency is left out.
 #test(Image { width: 2, height: 1, layout: Layout.Rgb, data: [255u8, 0u8, 0u8, 0u8, 0u8, 255u8] })[Image { width: 2, height: 1, layout: Layout.Rgb, data: [0.0f32, 1.0f32, 1.0f32, 240.0f32, 1.0f32, 1.0f32] }]
 pub fun to_hsv(img: Image8) -> ImageF {
     let src = to_rgb(img)
@@ -1383,10 +1370,9 @@ fun gaussian_kernel(sigma: float64, radius: int) -> [float64] {
     return k
 }
 
-// A local threshold: 255 where the gray sample is above its `block` by
-// `block` neighbourhood's mean (or Gaussian-weighted mean, sigma
-// 0.3 * ((block - 1) / 2 - 1) + 0.8 as OpenCV) minus `c`, else 0; the
-// border replicates. `block` is odd, at least 3.
+// White where a pixel is brighter than the average of its surroundings,
+// `block` pixels wide (odd, at least 3), minus `c`; else black. For pictures
+// with uneven light.
 #test(Image { width: 3, height: 3, layout: Layout.Gray, data: [10u8, 10u8, 10u8, 10u8, 50u8, 10u8, 10u8, 10u8, 10u8] }, 3, 0.0f32, Adaptive.Mean)[Image { width: 3, height: 3, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8, 0u8] }]
 #test(Image { width: 2, height: 1, layout: Layout.Gray, data: [10u8, 10u8] }, 3, 1.0f32, Adaptive.Mean)[Image { width: 2, height: 1, layout: Layout.Gray, data: [255u8, 255u8] }]
 #track_caller
@@ -1475,9 +1461,8 @@ pub fun in_range(img: Image8, lo: Color, hi: Color) -> Image8 {
     return image8(img.width, img.height, Layout.Gray, out)
 }
 
-// Histogram equalisation of each colour channel (OpenCV's formula):
-// `v` becomes round((cdf(v) - cdf_min) * 255 / (pixels - cdf_min)), where
-// cdf_min is the count of the darkest value present; alpha stays.
+// The picture with all brightnesses used about equally often, which shows
+// details in a flat picture.
 #test(Image { width: 4, height: 1, layout: Layout.Gray, data: [50u8, 50u8, 60u8, 70u8] })[Image { width: 4, height: 1, layout: Layout.Gray, data: [0u8, 0u8, 128u8, 255u8] }]
 #test(Image { width: 2, height: 1, layout: Layout.Gray, data: [9u8, 9u8] })[Image { width: 2, height: 1, layout: Layout.Gray, data: [9u8, 9u8] }]
 pub fun equalize(img: Image8) -> Image8 {
@@ -1933,12 +1918,8 @@ fun nearest_table(in_size: int, out_size: int) -> [int] {
     return t
 }
 
-// The image resized to `w` by `h`. For an `Image8` this is Pillow's
-// `Image.resize` pixel for pixel (without its premultiplied alpha: RGBA
-// is resized channel by channel); other sample types are resampled in
-// float64 with the same coefficients. Each pass is skipped when its size
-// doesn't change, and they run in Pillow's order: vertical first when the
-// height shrinks by more than twice the width, else horizontal first.
+// The picture in the size `w` by `h`. For pictures with transparent parts, use
+// `premultiplied()` before and `unpremultiplied()` after.
 #track_caller
 pub fun resize<S: Sample>(img: Image<S>, w: int, h: int, filter: Filter = Filter.Bilinear) -> Image<S> {
     if w <= 0 || h <= 0 {
@@ -2184,9 +2165,8 @@ fun fill_of(b: Border, c: int) -> [float64] {
     return list_m.filled(c, border_value(b))
 }
 
-// The image under the affine map `m`, which takes a source pixel's
-// coordinates to the result's (OpenCV's `warpAffine`): a `w` by `h` image
-// whose pixel p is the source sampled at m⁻¹·p. `m` must be invertible.
+// The picture moved, turned, scaled or slanted by `m`, in a new size. `m` says
+// where each point goes. A matrix that can't be undone stops the program.
 #track_caller
 pub fun warp_affine<S: Sample>(img: Image<S>, m: Mat3, w: int, h: int, filter: Filter = Filter.Bilinear, border: Border = Border.Constant(0.0f32)) -> Image<S> {
     let rows = mat_rows(m)
@@ -2197,8 +2177,8 @@ pub fun warp_affine<S: Sample>(img: Image<S>, m: Mat3, w: int, h: int, filter: F
     return warp_core(img, inv, false, w, h, filter, border, fill_of(border, img.layout.channels()))
 }
 
-// The image under the homography `m` (source to result, as OpenCV's
-// `warpPerspective`), `w` by `h`. `m` must be invertible.
+// The picture seen from another side, as `m` says where each point goes, in a
+// new size. A matrix that can't be undone stops the program.
 #track_caller
 pub fun warp_perspective<S: Sample>(img: Image<S>, m: Mat3, w: int, h: int, filter: Filter = Filter.Bilinear, border: Border = Border.Constant(0.0f32)) -> Image<S> {
     let Some(inv) = inverse3(mat_rows(m)) else {
@@ -2207,9 +2187,9 @@ pub fun warp_perspective<S: Sample>(img: Image<S>, m: Mat3, w: int, h: int, filt
     return warp_core(img, inv, true, w, h, filter, border, fill_of(border, img.layout.channels()))
 }
 
-// The image turned `degrees` counterclockwise about its centre, bilinear;
-// `fill` where no source pixel lands. With `expand` the result is large
-// enough to hold the whole turned image, else the size stays.
+// The picture turned counterclockwise around its centre. `fill` is the colour
+// of the corners. With `expand` the result is large enough for the whole
+// picture.
 pub fun rotate<S: Sample>(img: Image<S>, degrees: float32, fill: Color = Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }, expand: bool = false) -> Image<S> {
     let a = (degrees as float64).to_radians()
     let cs = a.cos()
@@ -2292,8 +2272,8 @@ fun mat_of_rows(r: [float64]) -> Mat3 {
         v32.vec3(r[6] as float32, r[7] as float32, r[8] as float32))
 }
 
-// The affine map that takes the three points `src` to `dst` (OpenCV's
-// `getAffineTransform`); None if `src` is collinear or not three points.
+// The change (move, turn, scale, slant) that takes three points to three
+// others. `None` if they lie on a line or aren't three.
 #test([Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 1.0, y: 0.0 }, Vec2 { x: 0.0, y: 1.0 }], [Vec2 { x: 2.0, y: 3.0 }, Vec2 { x: 4.0, y: 3.0 }, Vec2 { x: 2.0, y: 6.0 }])[Some(m32.mat3_from_rows(v32.vec3(2.0, 0.0, 2.0), v32.vec3(0.0, 3.0, 3.0), v32.vec3(0.0, 0.0, 1.0)))]
 #test([Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 1.0, y: 1.0 }, Vec2 { x: 2.0, y: 2.0 }], [Vec2 { x: 2.0, y: 3.0 }, Vec2 { x: 4.0, y: 3.0 }, Vec2 { x: 2.0, y: 6.0 }])[None]
 pub fun affine_from(src: [Vec2], dst: [Vec2]) -> Option<Mat3> {
@@ -2314,9 +2294,8 @@ pub fun affine_from(src: [Vec2], dst: [Vec2]) -> Option<Mat3> {
     return Some(mat_of_rows([u[0], u[1], u[2], v[0], v[1], v[2], 0.0, 0.0, 1.0]))
 }
 
-// The homography that takes the four points `src` to `dst` (OpenCV's
-// `getPerspectiveTransform`), its bottom right 1; None if three of `src`
-// are collinear or they aren't four points.
+// The change that takes four points to four others, such as the corners of a
+// page to a rectangle. `None` if three lie on a line or they aren't four.
 #test([Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 1.0, y: 0.0 }, Vec2 { x: 1.0, y: 1.0 }, Vec2 { x: 0.0, y: 1.0 }], [Vec2 { x: 1.0, y: 1.0 }, Vec2 { x: 3.0, y: 1.0 }, Vec2 { x: 3.0, y: 3.0 }, Vec2 { x: 1.0, y: 3.0 }])[Some(m32.mat3_from_rows(v32.vec3(2.0, 0.0, 1.0), v32.vec3(0.0, 2.0, 1.0), v32.vec3(0.0, 0.0, 1.0)))]
 pub fun perspective_from(src: [Vec2], dst: [Vec2]) -> Option<Mat3> {
     if src.len() != 4 || dst.len() != 4 {
@@ -2367,8 +2346,7 @@ fun pyr_kernel(k: float64) -> [float64] {
     return [k, 4.0 * k, 6.0 * k, 4.0 * k, k]
 }
 
-// The image blurred with the 5 by 5 binomial kernel and halved (OpenCV's
-// `pyrDown`): (w + 1) / 2 by (h + 1) / 2, the even pixels kept.
+// The picture in half the size, smoothed.
 pub fun pyr_down<S: Sample>(img: Image<S>, border: Border = Border.Reflect101) -> Image<S> {
     let c = img.layout.channels()
     let k = pyr_kernel(1.0 / 16.0)
@@ -2392,11 +2370,7 @@ pub fun pyr_down<S: Sample>(img: Image<S>, border: Border = Border.Reflect101) -
     return from_f64(out, ow, oh, img.layout)
 }
 
-// The image doubled (OpenCV's `pyrUp`): zeros put between the pixels,
-// then blurred with the binomial kernel times 4; 2w by 2h. `Reflect101`
-// and `Wrap` reflect or wrap the doubled image, as OpenCV does; the other
-// borders extend the image before zeros go between its pixels, so that
-// the zeros alternate past the edge too (a flat image stays flat).
+// The picture in double size, smoothed.
 #track_caller
 pub fun pyr_up<S: Sample>(img: Image<S>, border: Border = Border.Reflect101) -> Image<S> {
     let c = img.layout.channels()
@@ -2504,9 +2478,8 @@ pub fun kernel(w: int, h: int, data: [float32]) -> Kernel {
     return Kernel { w: w, h: h, data: data }
 }
 
-// The image correlated with `k` (as OpenCV's `filter2D`: the kernel isn't
-// flipped), anchored at its middle; rounded and clamped for integer
-// samples.
+// The picture filtered with the weights `k`: each pixel becomes the weighted
+// sum of its surroundings.
 pub fun convolve<S: Sample>(img: Image<S>, k: Kernel, border: Border = Border.Reflect101) -> Image<S> {
     let f = corr2d(to_f64(img), img.width, img.height, img.layout.channels(), k, border)
     return from_f64(f, img.width, img.height, img.layout)
@@ -2830,13 +2803,7 @@ fun gaussian_radius(sigma: float32) -> int {
     return if r < 1 { 1 } else { r }
 }
 
-// The image blurred by a Gaussian of `sigma` pixels, separably, its kernel
-// ceil(3 sigma) pixels to each side. Integer samples are filtered in fixed
-// point (weights of 1/4096 a pass, rounded once at the end). A kernel wider
-// than the image is folded onto it (`folded_gaussian`): its 6 sigma + 1
-// weights are computed once, and the filtering costs what the image's size
-// needs; a kernel of more weights than a list holds (sigma past about 3.6e8)
-// is refused.
+// The picture blurred; the larger `sigma` (in pixels), the softer.
 #track_caller
 pub fun gaussian_blur<S: Sample>(img: Image<S>, sigma: float32, border: Border = Border.Reflect101) -> Image<S> {
     if !(sigma > 0.0f32) {
@@ -2864,9 +2831,8 @@ pub fun gaussian_blur<S: Sample>(img: Image<S>, sigma: float32, border: Border =
     return from_f64(f, w, h, img.layout)
 }
 
-// The median of each (2r + 1) by (2r + 1) square, every channel by itself,
-// by Huang's sliding histogram; the border replicates by default, as
-// Pillow's `MedianFilter(2r + 1)` and OpenCV's `medianBlur`.
+// Each pixel replaced by the middle value of a square of `2r + 1` pixels.
+// Removes single wrong pixels and keeps edges.
 #test(Image { width: 3, height: 3, layout: Layout.Gray, data: [1u8, 2u8, 3u8, 4u8, 200u8, 6u8, 7u8, 8u8, 9u8] }, 1, Border.Replicate)[Image { width: 3, height: 3, layout: Layout.Gray, data: [2u8, 3u8, 3u8, 4u8, 6u8, 6u8, 7u8, 8u8, 9u8] }]
 pub fun median(img: Image8, r: int, border: Border = Border.Replicate) -> Image8 {
     if r <= 0 || img.width == 0 || img.height == 0 {
@@ -3015,8 +2981,8 @@ fun deriv<S: Sample>(img: Image<S>, kx: [float64], ky: [float64], border: Border
     return to_image_f(f, img.width, img.height, img.layout)
 }
 
-// The Sobel derivative of order `dx` in x and `dy` in y (OpenCV's
-// `Sobel`): `size` 1, 3, 5 or 7, unscaled, in sample units, every channel.
+// How fast the brightness changes to the right (`dx` 1, `dy` 0) or downwards
+// (0, 1). `size` is 1, 3, 5 or 7. The result has signs.
 #track_caller
 pub fun sobel<S: Sample>(img: Image<S>, dx: int, dy: int, size: int = 3, border: Border = Border.Reflect101) -> ImageF {
     if size != 1 && size != 3 && size != 5 && size != 7 {
@@ -3129,7 +3095,7 @@ pub fun cross(w: int, h: int) -> Element {
     return e
 }
 
-// The ellipse inscribed in `w` by `h` (OpenCV's `MORPH_ELLIPSE`).
+// An ellipse of this size, for `dilate`, `erode` and `morph`.
 #test(5, 5)[Element { w: 5, h: 5, mask: [false, false, true, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, true, false, false] }]
 pub fun ellipse(w: int, h: int) -> Element {
     var e = rect(w, h)
@@ -3330,12 +3296,9 @@ fun reflected(img: Image8, se: Element, take_max: bool) -> Image8 {
 
 // ---- edges, corners, matching ----
 
-// Canny's edges of the image's gray (OpenCV's `Canny` with an L2
-// gradient): 3 by 3 Sobel derivatives (the border replicated), thinned to
-// the local maxima across the edge, then kept where the magnitude is above
-// `high` or joined (8-connected) to such a pixel through pixels above
-// `low` (the two swapped if `low` is the larger, as OpenCV does). 255 on
-// an edge, else 0. Blur first: it doesn't.
+// The edges of the picture as thin white lines on black: where the brightness
+// changes by more than `high`, and what is connected to that and changes by
+// more than `low`. Blur the picture first.
 #test(Image { width: 4, height: 3, layout: Layout.Gray, data: [0u8, 0u8, 200u8, 200u8, 0u8, 0u8, 200u8, 200u8, 0u8, 0u8, 200u8, 200u8] }, 100.0f32, 300.0f32)[Image { width: 4, height: 3, layout: Layout.Gray, data: [0u8, 255u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8] }]
 pub fun canny(img: Image8, low: float32, high: float32) -> Image8 {
     let g = gray(img)
@@ -3498,12 +3461,9 @@ pub fun harris<S: Sample>(img: Image<S>, block: int = 3, k: float32 = 0.04f32, b
     return Image { width: img.width, height: img.height, layout: Layout.Gray, data: r }
 }
 
-// Shi and Tomasi's corners of the first channel (OpenCV's
-// `goodFeaturesToTrack`): the pixels whose smaller structure tensor
-// eigenvalue is at least `quality` times the largest and the largest in
-// its 3 by 3 neighbourhood, strongest first (ties row by row), each at
-// least `min_distance` from those before it; at most `max_corners` (all
-// when 0).
+// The clearest corners, strongest first, at most `max_corners` (all for 0) and
+// at least `min_distance` pixels apart. `quality` is how weak a corner may be,
+// compared with the strongest.
 pub fun good_features<S: Sample>(img: Image<S>, max_corners: int, quality: float32 = 0.01f32, min_distance: float32 = 10.0f32, block: int = 3) -> [Vec2] {
     let w = img.width
     let h = img.height
@@ -3617,11 +3577,8 @@ fun window_sums(v: [float64], w: int, h: int, tw: int, th: int) -> [float64] {
     return out
 }
 
-// How well the template `t` matches at each position of `img` (OpenCV's
-// `matchTemplate`): an `ImageF` of one channel, (W - w + 1) by (H - h + 1),
-// the score of the window whose top left corner is there, over every
-// channel (see `Match`; `Zncc` takes each channel's own mean off, as
-// OpenCV). A flat window or template scores 0 under `Ncc` and `Zncc`.
+// How well the small picture `t` fits at each position of `img`. `min_max`
+// finds the best place. A template larger than the picture is `Mismatch`.
 pub fun match_template<S: Sample>(img: Image<S>, t: Image<S>, method: Match = Match.Zncc) -> Result<ImageF, ImageError> {
     if t.layout != img.layout || t.width > img.width || t.height > img.height || t.width == 0 || t.height == 0 {
         return Err(ImageError.Mismatch(f"match_template: a {t.width}x{t.height} {t.layout} template in a {img.width}x{img.height} {img.layout} image"))
@@ -3922,9 +3879,9 @@ impl Components {
     }
 }
 
-// The image with the region around (x, y) set to `value`: the pixels
-// connected to it (4- or 8-) whose every channel is within `tolerance` of
-// the seed's. A seed outside leaves the image as it is.
+// The area around `(x, y)` filled with `value`: all connected pixels whose
+// colour differs by at most `tolerance`. With `connectivity` 8 it also spreads
+// over corners.
 #test(Image { width: 3, height: 2, layout: Layout.Gray, data: [5u8, 6u8, 9u8, 5u8, 9u8, 5u8] }, 0, 0, Color { r: 1u8, g: 0u8, b: 0u8, a: 0u8 }, 1, 4)[Image { width: 3, height: 2, layout: Layout.Gray, data: [1u8, 1u8, 9u8, 1u8, 9u8, 5u8] }]
 #test(Image { width: 2, height: 2, layout: Layout.Gray, data: [5u8, 9u8, 9u8, 5u8] }, 0, 0, Color { r: 1u8, g: 0u8, b: 0u8, a: 0u8 }, 0, 8)[Image { width: 2, height: 2, layout: Layout.Gray, data: [1u8, 9u8, 9u8, 1u8] }]
 pub fun flood_fill(img: Image8, x: int, y: int, value: Color, tolerance: int = 0, connectivity: int = 4) -> Image8 {
@@ -4094,10 +4051,8 @@ pub fun psnr<S: Sample>(a: Image<S>, b: Image<S>) -> Result<float64, ImageError>
     return Ok(10.0 * (mx * mx / e).log10())
 }
 
-// The structural similarity of Wang, Bovik, Sheikh and Simoncelli (2004):
-// an 11 by 11 Gaussian window of sigma 1.5, K1 0.01, K2 0.03, the mean of
-// the map over the windows inside the image ("valid") and over the
-// channels; 1 for equal images. Both images are at least 11 by 11.
+// How alike two pictures look to people: 1 for equal ones. Both must be at
+// least 11 by 11 pixels.
 pub fun ssim<S: Sample>(a: Image<S>, b: Image<S>) -> Result<float64, ImageError> {
     same_shape(a, b, "ssim")?
     if a.width < 11 || a.height < 11 {
@@ -4210,9 +4165,8 @@ fun zero_by_huge_images() {
 
 // ---- contours and shapes ----
 
-// Which contours `find_contours` gives: only the outer borders that no
-// other border surrounds (`External`), every border without the nesting
-// (`List`, each `parent` -1), or every border with its parent (`Tree`).
+// Which borders `find_contours` gives: only the outermost (`External`), all
+// without their nesting (`List`), or all with their `parent` (`Tree`).
 #derive(Eq)
 pub enum RetrievalMode {
     External
@@ -4220,11 +4174,8 @@ pub enum RetrievalMode {
     Tree
 }
 
-// A border of a region of a mask: its pixels in order (x, y), whether it
-// is the border of a hole, and the index of the border around it in the
-// list `find_contours` gave (-1 for none, and always in `List` and
-// `External` mode). An outer border goes counterclockwise on the screen
-// (down its left side first), a hole's clockwise.
+// A border: its pixels in order, whether it surrounds a hole, and the number
+// of the border around it in the list (-1 for none).
 #derive(Eq)
 pub struct Contour {
     points: [(int, int)],
@@ -4232,10 +4183,8 @@ pub struct Contour {
     parent: int,
 }
 
-// A rectangle at any angle: its centre, its size (`size.x` along the
-// direction `angle`, `size.y` across it) and `angle` in degrees, 0 to 90
-// (not 90), from the x axis toward the y axis (clockwise on the screen,
-// where y grows down).
+// A rectangle at any angle: its centre, its size, and its angle in degrees,
+// from 0 to below 90, clockwise.
 #derive(Eq)
 pub struct RotatedRect {
     center: Vec2,
@@ -4266,10 +4215,9 @@ impl RotatedRect {
     }
 }
 
-// The moments of a shape (a polygon's, by Green's theorem, or an image's):
-// the raw moments m_pq = Σ x^p y^q, the central ones mu_pq about the
-// centroid (m10 / m00, m01 / m00) and the normalised ones
-// nu_pq = mu_pq / m00^(1 + (p + q) / 2), as OpenCV's `moments`.
+// Numbers about the position and form of a shape. `m00` is the area; `m10 /
+// m00` and `m01 / m00` are the centre. Those with `mu` are relative to the
+// centre, those with `nu` independent of the size too.
 #derive(Eq)
 pub struct Moments {
     m00: float64,
@@ -4298,14 +4246,8 @@ pub struct Moments {
     nu03: float64,
 }
 
-// The borders of the regions of the pixels whose first channel isn't 0,
-// by Suzuki and Abe's border following (the regions 8-connected, the
-// holes 4-connected; pixels past the edge count as 0), as OpenCV's
-// `findContours` with `CHAIN_APPROX_NONE`: every border pixel, each
-// border starting at its first pixel in raster order, and in OpenCV's
-// order: for `Tree` a depth-first walk of the nesting, of two borders at
-// the same level the one found later first; else the borders found later
-// (in raster order of their first pixels) first.
+// The borders of the white parts of a picture, and of the holes in them, as
+// lists of pixels.
 #test(Image { width: 3, height: 3, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 0u8, 9u8, 0u8, 0u8, 0u8, 0u8] }, RetrievalMode.Tree)[[Contour { points: [(1, 1)], hole: false, parent: -1 }]]
 #test(Image { width: 3, height: 3, layout: Layout.Gray, data: [1u8, 1u8, 1u8, 1u8, 0u8, 1u8, 1u8, 1u8, 1u8] }, RetrievalMode.Tree)[[Contour { points: [(0, 0), (0, 1), (0, 2), (1, 2), (2, 2), (2, 1), (2, 0), (1, 0)], hole: false, parent: -1 }, Contour { points: [(0, 1), (1, 0), (2, 1), (1, 2)], hole: true, parent: 0 }]]
 #test(Image { width: 3, height: 3, layout: Layout.Gray, data: [1u8, 1u8, 1u8, 1u8, 0u8, 1u8, 1u8, 1u8, 1u8] }, RetrievalMode.External)[[Contour { points: [(0, 0), (0, 1), (0, 2), (1, 2), (2, 2), (2, 1), (2, 0), (1, 0)], hole: false, parent: -1 }]]
@@ -4462,10 +4404,8 @@ pub fun find_contours(img: Image8, mode: RetrievalMode = RetrievalMode.Tree) -> 
     return out
 }
 
-// The area of a polygon (the shoelace formula, as OpenCV's
-// `contourArea`): with `oriented`, negative for the outer borders of
-// `find_contours` (counterclockwise on the screen) and positive for its
-// holes.
+// The area inside the points. With `oriented`, negative for outer borders and
+// positive for holes.
 #test([(1, 1), (1, 5), (6, 5), (6, 1)], true)[-20.0]
 #test([(1, 1), (1, 5), (6, 5), (6, 1)], false)[20.0]
 #test([(0, 0), (4, 0)], false)[0.0]
@@ -4498,8 +4438,7 @@ pub fun arc_length(points: [(int, int)], closed: bool = true) -> float64 {
     return s
 }
 
-// The smallest upright rectangle holding every point (its `w` and `h`
-// count pixels, as OpenCV's `boundingRect`); empty for no points.
+// The smallest upright rectangle around the points; empty for none.
 #test([(3, 4), (1, 6), (2, 2)])[Rect { x: 1, y: 2, w: 3, h: 5 }]
 #test([])[Rect { x: 0, y: 0, w: 0, h: 0 }]
 pub fun bounding_rect(points: [(int, int)]) -> Rect {
@@ -4534,10 +4473,7 @@ fun cross3(a: (int, int), b: (int, int), c: (int, int)) -> int64 {
     return ((bx - ax) as int64) * ((cy - ay) as int64) - ((by - ay) as int64) * ((cx - ax) as int64)
 }
 
-// The convex hull of the points (Andrew's monotone chain): its corners
-// without the points along its sides, from the smallest (x, y), in the
-// order whose `contour_area(oriented)` is positive (clockwise on the
-// screen), as OpenCV's `convexHull`'s.
+// The corners of the shape you get by putting a rubber band around the points.
 #test([(0, 0), (4, 0), (4, 3), (0, 3), (2, 1), (1, 2), (2, 0), (3, 3), (5, 1)])[[(0, 0), (4, 0), (5, 1), (4, 3), (0, 3)]]
 #test([(2, 2), (2, 2)])[[(2, 2)]]
 #test([(0, 0), (1, 1), (2, 2)])[[(0, 0), (2, 2)]]
@@ -4617,10 +4553,8 @@ fun rdp(points: [(int, int)], i0: int, i1: int, eps2: float64) -> [int] {
     return out
 }
 
-// The polygon (`closed`) or polyline simplified by Ramer, Douglas and
-// Peucker: no point of the original is farther than `epsilon` from it. A
-// closed one is split at the point farthest from the first and the point
-// farthest from that one, and starts at the former.
+// The shape with fewer points: none of the old ones is more than `epsilon`
+// away from the new lines. A rectangle becomes 4 points.
 #test([(0, 0), (1, 0), (2, 0), (3, 1), (4, 0), (5, 0), (5, 5), (0, 5)], 1.5f32, true)[[(5, 5), (0, 5), (0, 0), (5, 0)]]
 #test([(0, 0), (1, 0), (2, 0), (3, 1), (4, 0), (5, 0), (5, 5), (0, 5)], 1.5f32, false)[[(0, 0), (5, 0), (5, 5), (0, 5)]]
 #test([(0, 0), (1, 1), (2, 0)], 0.5f32, false)[[(0, 0), (1, 1), (2, 0)]]
@@ -4666,9 +4600,7 @@ pub fun approx_poly(points: [(int, int)], epsilon: float32, closed: bool = true)
     return out
 }
 
-// The rectangle of least area around the points (the rotating calipers
-// over their convex hull, as OpenCV's `minAreaRect`, in this module's
-// convention for `RotatedRect`).
+// The smallest rectangle around the points, turned if necessary.
 #test([(0, 0), (10, 0), (10, 5), (0, 5)])[RotatedRect { center: Vec2 { x: 5.0, y: 2.5 }, size: Vec2 { x: 10.0, y: 5.0 }, angle: 0.0 }]
 #test([(5, 0), (10, 5), (5, 10), (0, 5)])[RotatedRect { center: Vec2 { x: 5.0, y: 5.0 }, size: Vec2 { x: 7.071068, y: 7.071068 }, angle: 45.0 }]
 #test([(3, 4)])[RotatedRect { center: Vec2 { x: 3.0, y: 4.0 }, size: Vec2 { x: 0.0, y: 0.0 }, angle: 0.0 }]
@@ -4792,8 +4724,7 @@ fun moments_of(m00: float64, m10: float64, m01: float64, m20: float64, m11: floa
     }
 }
 
-// The moments of a polygon's area (Green's theorem, as OpenCV's `moments`
-// of a contour): the same whichever way it goes round.
+// Numbers about the position and form of the area inside the points.
 #test([(0, 0), (2, 0), (2, 2), (0, 2)])[moments_of(4.0, 4.0, 4.0, 16.0 / 3.0, 4.0, 16.0 / 3.0, 8.0, 16.0 / 3.0, 16.0 / 3.0, 8.0)]
 pub fun moments(points: [(int, int)]) -> Moments {
     let n = points.len()
@@ -4893,8 +4824,7 @@ pub fun hu_moments(m: Moments) -> [float64] {
         b * t0 * (q0 - 3.0 * q1) - a * t1 * (3.0 * q0 - q1)]
 }
 
-// Where `p` lies against the polygon: 1 inside, 0 on its border, -1
-// outside (the even-odd rule, as OpenCV's `pointPolygonTest`).
+// Where `p` lies: 1 inside the shape, 0 on its border, -1 outside.
 #test([(0, 0), (10, 0), (10, 5), (0, 5)], Vec2 { x: 3.0, y: 2.0 })[1]
 #test([(0, 0), (10, 0), (10, 5), (0, 5)], Vec2 { x: 0.0, y: 2.0 })[0]
 #test([(0, 0), (10, 0), (10, 5), (0, 5)], Vec2 { x: 12.0, y: 2.0 })[-1]
@@ -4926,8 +4856,7 @@ pub fun point_in_polygon(points: [(int, int)], p: Vec2) -> int {
     return if inside { 1 } else { -1 }
 }
 
-// The signed distance from `p` to the polygon's border: positive inside,
-// negative outside (OpenCV's `pointPolygonTest` measuring).
+// How far `p` is from the border of the shape; negative outside.
 #test([(0, 0), (10, 0), (10, 5), (0, 5)], Vec2 { x: 3.0, y: 2.0 })[2.0]
 #test([(0, 0), (10, 0), (10, 5), (0, 5)], Vec2 { x: 13.0, y: 9.0 })[-5.0]
 pub fun polygon_distance(points: [(int, int)], p: Vec2) -> float64 {
@@ -5108,12 +5037,9 @@ fun hough_tables(numangle: int, rho: float32, theta: float32) -> ([float64], [fl
     return (cs, sn)
 }
 
-// The lines through the pixels of a mask whose first channel isn't 0 (the
-// standard Hough transform, OpenCV's `HoughLines`): every pixel votes for
-// the lines through it, `rho` and `theta` (radians) the steps of the
-// accumulator, θ from 0 to π. A line is kept where it has more than
-// `threshold` votes and is a local maximum, and the lines come strongest
-// first. It votes as OpenCV does, in float32, so the lines are OpenCV's.
+// The straight lines through the white pixels, strongest first. `rho` and
+// `theta` are the steps to try, in pixels and radians; a line needs more than
+// `threshold` pixels.
 #test(Image { width: 5, height: 4, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 9u8, 9u8, 9u8, 9u8, 9u8, 0u8, 0u8, 0u8, 0u8, 0u8] }, 1.0f32, 0.7853982f32, 4)[[Line { rho: 2.0, theta: 1.5707964, votes: 5 }]]
 #test(Image { width: 1, height: 1, layout: Layout.Gray, data: [1u8] }, 0.0f32, 0.5f32, 1)[panic("a Hough transform in steps of 0 and 0.5")]
 #track_caller
@@ -5169,14 +5095,8 @@ pub fun hough_lines(img: Image8, rho: float32, theta: float32, threshold: int) -
     return out
 }
 
-// Segments of lines through the pixels of a mask whose first channel
-// isn't 0, by the progressive probabilistic Hough transform (Matas,
-// Galambos and Kittler, as OpenCV's `HoughLinesP`): pixels taken in a
-// random order (std.random seeded by `seed`, so the result is
-// reproducible) vote, and once a line has `threshold` votes the segment
-// along it is walked both ways, bridging gaps of up to `max_gap` pixels;
-// it is kept if it spans `min_length` pixels in x or in y, and its pixels
-// are removed.
+// Pieces of straight lines through the white pixels, at least `min_length`
+// long, across gaps of up to `max_gap`. The same `seed` gives the same result.
 #track_caller
 pub fun hough_segments(img: Image8, rho: float32, theta: float32, threshold: int, min_length: int, max_gap: int, seed: uint64 = 1u64) -> [Segment] {
     let w = img.width
@@ -5313,15 +5233,9 @@ pub fun hough_segments(img: Image8, rho: float32, theta: float32, threshold: int
     return out
 }
 
-// Circles by the Hough gradient method: Canny's edges of the gray
-// (thresholds `canny_high` / 2 and `canny_high`) vote for the centres along
-// their gradient, both ways, at every radius from `min_radius` to
-// `max_radius`; a centre with more than `threshold` votes that is a local
-// maximum is a candidate, strongest first. A candidate within `min_dist`
-// of a circle already found is dropped; otherwise its radius is the one
-// most of the edge pixels around it agree on, kept if they cover at least
-// `support` of its circumference, and the centre and radius are refined by
-// a least-squares fit of a circle to those pixels.
+// The circles in a picture, strongest first, with a radius between
+// `min_radius` and `max_radius` and their centres at least `min_dist` apart. A
+// lower `threshold` or `support` (the visible share of a circle) finds more.
 pub fun hough_circles(img: Image8, min_radius: int, max_radius: int, min_dist: float32, canny_high: float32 = 100.0f32, threshold: int = 20, support: float32 = 0.3f32) -> [Circle] {
     let g = gray(img)
     let w = g.width
@@ -5518,9 +5432,8 @@ fun hough() {
 
 // ---- features ----
 
-// A keypoint: where it is (in the image's pixels, (x, y)), its score
-// (FAST's, or Harris's response for `orb`), its orientation in degrees (0
-// to 360, 0 for `fast`) and the pyramid level it was found at.
+// A place that can be recognized: where it is, how clear (`score`), its
+// direction in degrees, and at which size it was found (`octave`).
 #derive(Eq)
 pub struct Keypoint {
     pt: Vec2,
@@ -5529,16 +5442,16 @@ pub struct Keypoint {
     octave: int,
 }
 
-// A keypoint and its 256-bit binary descriptor, in four words (bit k of
-// test k in word k / 64, bit k % 64).
+// A place that can be recognized, and a description (`descriptor`) to compare
+// it by.
 #derive(Eq)
 pub struct Feature {
     keypoint: Keypoint,
     descriptor: [uint64],
 }
 
-// A match of feature `a` of the first list with feature `b` of the second,
-// and the Hamming distance of their descriptors.
+// Feature `a` of the first list belongs to feature `b` of the second. The
+// smaller `distance`, the more alike they are.
 #derive(Eq)
 pub struct FeatureMatch {
     a: int,
@@ -5580,11 +5493,9 @@ fun fast_score(d: [int], threshold: int) -> int {
     return best - 1
 }
 
-// FAST-9 corners of the gray (Rosten and Drummond, as OpenCV's `FAST`): a
-// pixel at least 3 from the edge is a corner when nine contiguous pixels
-// of the circle of radius 3 around it are all brighter than it by more
-// than `threshold`, or all darker. With `nms` only the corners whose score
-// is above each of their eight neighbours' are kept. Row by row.
+// Corners, found very quickly: pixels where a part of the circle around them
+// is brighter or darker by more than `threshold`. With `nms` only the best of
+// neighbours.
 #test(Image { width: 7, height: 7, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 200u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] }, 50, true)[[Keypoint { pt: Vec2 { x: 3.0, y: 3.0 }, score: 199.0, angle: 0.0, octave: 0 }]]
 pub fun fast(img: Image8, threshold: int, nms: bool = true) -> [Keypoint] {
     let g = gray(img)
@@ -5783,15 +5694,8 @@ fun best_keypoints(ks: [Keypoint], n: int) -> [Keypoint] {
     return s
 }
 
-// ORB's features (Rublee et al.): FAST-9 corners (threshold 20) on a
-// pyramid of eight levels each 1.2 times smaller (each the one before
-// `resize`d, `Bilinear`: round(size / 1.2^level) pixels),
-// at least 20 pixels from each level's edge, the best by Harris's
-// response, `n` in all shared among the levels by their area; each given
-// the orientation of its intensity centroid (a disc of radius 15) and a
-// descriptor of 256 tests between pairs of points of the level blurred
-// (a 7 by 7 Gaussian of σ 2, in integers: weights of 1/4096), the pattern (see `orb_pattern`) turned by
-// the orientation. The keypoints are in the image's pixels.
+// Up to `n` features of the picture: corners at several sizes, each with a
+// description to compare it by.
 pub fun orb(img: Image8, n: int = 500) -> [Feature] {
     let base = gray(img)
     let levels = 8
@@ -5887,7 +5791,7 @@ fun popcount64(v: uint64) -> int {
     return (x.wrapping_mul(0x0101010101010101u64) >> 56u64) as int
 }
 
-// The Hamming distance of two descriptors.
+// How different two descriptors are: 0 for equal ones, at most 256.
 #test([1u64, 0u64, 0u64, 3u64], [0u64, 0u64, 0u64, 1u64])[2]
 pub fun hamming(a: [uint64], b: [uint64]) -> int {
     var d = 0
@@ -5898,10 +5802,8 @@ pub fun hamming(a: [uint64], b: [uint64]) -> int {
     return d
 }
 
-// Each feature of `a` matched with the feature of `b` nearest it by the
-// Hamming distance (the first of equals), by brute force; with
-// `cross_check` only the pairs that are each other's nearest. In the order
-// of `a`.
+// For each feature of `a` the most similar one of `b`. With `cross_check` only
+// pairs that choose each other.
 pub fun match_features(a: [Feature], b: [Feature], cross_check: bool = true) -> [FeatureMatch] {
     var out: [FeatureMatch] = []
     if a.len() == 0 || b.len() == 0 {
@@ -6242,15 +6144,9 @@ fun coords(ps: [Vec2]) -> ([float64], [float64]) {
     return (xs, ys)
 }
 
-// The homography that takes `src` to `dst` despite outliers (RANSAC over
-// samples of four, drawn from std.random seeded by `seed`, at most
-// `max_iters` of them and fewer once a 0.995 confidence is reached): the
-// sample whose homography takes the most points within `threshold` pixels
-// of their match, then refitted to all of those by the normalised direct
-// linear transform until they stay the same. It gives the matrix (its
-// bottom right 1, source to destination as `warp_perspective` takes it)
-// and which points are inliers; None for fewer than four pairs, lists of
-// different lengths or no sample that isn't degenerate.
+// The change that takes the points `src` to `dst`, ignoring pairs that don't
+// fit, and which pairs were good (at most `threshold` pixels off). `None` if
+// there is none, or for fewer than four pairs.
 pub fun find_homography(src: [Vec2], dst: [Vec2], threshold: float32 = 3.0f32, seed: uint64 = 1u64, max_iters: int = 2000) -> Option<(Mat3, [bool])> {
     let n = src.len()
     if n < 4 || dst.len() != n {
@@ -6562,19 +6458,8 @@ fun window_derivs(img: [uint8], w: int, h: int, x: float64, y: float64, n: int) 
     return (a, ax, ay)
 }
 
-// Where the `points` of `prev` went in `next`, by Bouguet's pyramidal
-// Lucas and Kanade (as OpenCV's `calcOpticalFlowPyrLK`): on `levels`
-// levels above the image (`pyr_down`, fewer if the image gets smaller
-// than the window), coarse to fine, the motion that best matches each
-// point's `window` by `window` neighbourhood (window odd), refined by
-// Newton steps (Scharr's derivatives of `prev`, bilinear samples, the
-// border replicated; at most 30 steps a level, until one is under 0.01
-// pixel). Each point's new place and whether it was found: false where its
-// neighbourhood has too little texture (the structure tensor's smaller
-// eigenvalue a pixel under OpenCV's `minEigThreshold` of 10⁻⁴, in its
-// units: unscaled Scharr derivatives of samples of 0 to 255, times 2⁻²⁰)
-// or it left the image.
-// `Err(Mismatch)` if the images' sizes differ.
+// Where each of the points in `prev` is in `next`, the following frame, and
+// whether it was found. Pictures of different sizes are `Mismatch`.
 #track_caller
 pub fun optical_flow(prev: Image8, next: Image8, points: [Vec2], window: int = 21, levels: int = 3) -> Result<[(Vec2, bool)], ImageError> {
     if prev.width != next.width || prev.height != next.height {
@@ -6724,15 +6609,9 @@ fun motion() {
 
 // ---- more filters ----
 
-// The bilateral filter (Tomasi and Manduchi, as OpenCV's `bilateralFilter`):
-// each sample the mean of the disc of radius `d / 2` around it
-// (round(1.5·sigma_space) if `d` <= 0, at least 1), each neighbour weighted
-// by exp(-r² / 2σs²) for its distance r and exp(-c² / 2σc²) for its colour
-// difference c (the sum of the colour channels' absolute differences), so
-// edges stay sharp. Every channel is filtered with the colour channels'
-// weights; the border is `Reflect101`. It costs about 3.14 r² weights a
-// sample, a radius past the image's size too; a disc or a padded image of
-// more than a list holds is refused.
+// Smooths surfaces and keeps edges. `d` is the width it looks at;
+// `sigma_color` how different colours may be to be mixed, `sigma_space` how
+// far away.
 #test(Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 20u8, 200u8] }, 3, 30.0f32, 5.0f32)[Image { width: 3, height: 1, layout: Layout.Gray, data: [14u8, 18u8, 200u8] }]
 #track_caller
 pub fun bilateral(img: Image8, d: int, sigma_color: float32, sigma_space: float32) -> Image8 {
@@ -6977,13 +6856,9 @@ fun is_full(se: Element) -> bool {
     return true
 }
 
-// Meyer's flooding watershed (as OpenCV's `watershed`): `markers` (a
-// label a pixel, row by row) holds the seeds, labels above 0, and 0 where
-// the region is unknown; the unknown pixels are flooded from the seeds in
-// the order of the colour difference (the largest of the colour channels'
-// absolute differences) between each and the neighbour it is reached
-// from, 4-connected. Each gets its region's label, or -1 where two regions
-// meet; the image's outermost pixels are -1 too, as in OpenCV.
+// Grows the areas you have marked until they meet. `markers` has a number
+// above 0 for each pixel you know, and 0 for the others. The result has the
+// area's number for each pixel, -1 at the borders.
 #test(Image { width: 5, height: 3, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 10u8, 90u8, 10u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] }, [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 1i32, 0i32, 2i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32])[[-1i32, -1i32, -1i32, -1i32, -1i32, -1i32, 1i32, -1i32, 2i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32]]
 #track_caller
 pub fun watershed(img: Image8, markers: [int32]) -> [int32] {
@@ -7118,13 +6993,8 @@ pub fun watershed(img: Image8, markers: [int32]) -> [int32] {
     return out
 }
 
-// Contrast-limited adaptive histogram equalisation (Zuiderveld, as
-// OpenCV's `CLAHE` with `tiles` by `tiles` tiles): each tile's histogram
-// clipped at `clip` times its mean bin (the excess spread evenly), made
-// into an equalising table, and each pixel mapped by the bilinear blend of
-// the four nearest tiles' tables. An image whose size isn't a multiple of
-// `tiles` is extended (`Reflect101`) for the tables, as OpenCV does. Each
-// colour channel alike; alpha stays.
+// The brightness spread out for each part of the picture separately, `tiles`
+// by `tiles` of them. `clip` limits how much; lower is gentler.
 #test(Image { width: 2, height: 2, layout: Layout.Gray, data: [0u8, 100u8, 100u8, 200u8] }, 40.0f32, 1)[Image { width: 2, height: 2, layout: Layout.Gray, data: [128u8, 191u8, 191u8, 255u8] }]
 #track_caller
 pub fun clahe(img: Image8, clip: float32 = 40.0f32, tiles: int = 8) -> Image8 {

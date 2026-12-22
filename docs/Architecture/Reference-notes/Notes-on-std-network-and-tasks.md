@@ -179,7 +179,7 @@ One `Parser` reads every message. It is given the bytes that have come and takes
 
 The server's workers wait on its lot, the parked listener and connections ([[MYLA-468]]): one notifier, notified once for each socket that became ready, so a connection wakes one worker. With a request limit they count the requests in an actor and the server stops them; without one they count their own, as two actor calls a request cost a third of the requests a second.
 
-Everything goes through `std.net` and std.rt's socket primitives: a port to another system ([[Language/Standard-library/Net#porting-sockets-to-another-system]]) needs nothing here.
+Everything goes through `std.net` and std.rt's socket primitives: a port to another system ([[Language/Standard-library/Net]]) needs nothing here.
 
 ### Speed
 

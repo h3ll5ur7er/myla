@@ -133,8 +133,8 @@ fun has(cp: int, f: int) -> bool {
     return field(record(cp), 4) & f != 0
 }
 
-// A general category (UAX #44): letters (L), marks (M), numbers (N),
-// punctuation (P), symbols (S), separators (Z) and others (C).
+// A category of the Unicode standard: letters (L…), marks (M…), numbers (N…),
+// punctuation (P…), symbols (S…), separators (Z…) and others (C…).
 #derive(Eq, Hash)
 pub enum Category {
     Lu
@@ -170,7 +170,7 @@ pub enum Category {
 }
 
 impl Category {
-    // The category's long name, as UAX #44 spells it.
+    // The long name, such as `Uppercase_Letter`.
     #test(Category.Lu)["Uppercase_Letter"]
     #test(Category.Cn)["Unassigned"]
     fun name(self) -> str {
@@ -347,11 +347,8 @@ pub fun is_whitespace(c: char) -> bool {
     return has(c as int, WHITE_SPACE)
 }
 
-// The columns a terminal gives `c`: 0 for controls, combining and enclosing
-// marks, formats (but the soft hyphen) and the Hangul vowels and final
-// consonants that join a syllable; 2 for East Asian Wide and Fullwidth
-// characters (UAX #11), emoji among them; 1 for the rest, ambiguous
-// characters too.
+// The columns a character takes in a terminal: 2 for Chinese, Japanese and
+// emoji, 0 for accents and control characters, else 1.
 #test('a')[1]
 #test('\t')[0]
 #test('\u{300}')[0]
@@ -599,11 +596,10 @@ fun final_sigma(s: str, at: int, end: int) -> bool {
 
 // --- composition --------------------------------------------------------------------
 
-// The character that is canonically the same as `a` followed by the
-// combining mark `b`: `é` for `e` and U+0301. The marks `a` already has are
-// put in their order with `b`, so `ê` and a dot below are `ệ`. None when
-// Unicode has no such character. Hangul's vowels and final consonants
-// compose with the syllable before them.
+// The one character that `a` and the combining accent `b` after it make:
+// `é` for `e` and U+0301. A letter that has an accent takes another: `ê` and
+// a dot below make `ệ`. None when there is no such character. Korean letters
+// join to syllables too.
 #test('e', '\u{301}')[Some('é')]
 #test('ê', '\u{301}')[Some('ế')]
 #test('ê', '\u{323}')[Some('ệ')] // the dot below comes before the circumflex
@@ -746,9 +742,8 @@ pub fun fold(s: str) -> str {
     return map_str(s, MAP_FOLD)
 }
 
-// `s` in title case: the first cased character of each word in title case,
-// the others in lower case. A word starts after a character that is neither
-// cased nor case-ignorable, so "o'neil" is "O'neil".
+// Each word with a capital first letter and the rest in small ones: `O'neil`
+// for `o'NEIL`.
 #test("hello world")["Hello World"]
 #test("HELLO wORLD")["Hello World"]
 #test("ǆungla")["ǅungla"]
@@ -1262,10 +1257,8 @@ fun line_break_at(it: [Item], k: int) -> int {
     return 1
 }
 
-// Where a line of `s` may break, in order: the byte offset of each line
-// break opportunity and whether the break is required (after a hard line
-// break, and at the end). The start isn't one; the end is, unless `s` is
-// empty.
+// The places, in bytes, where a new line may start, and whether it must. The
+// end of the text is one.
 #test("")[[]]
 #test("ab")[[LineBreak { at: 2, required: true }]]
 #test("a b")[[LineBreak { at: 2, required: false }, LineBreak { at: 3, required: true }]]

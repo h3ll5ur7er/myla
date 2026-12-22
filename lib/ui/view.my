@@ -69,13 +69,7 @@ pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
 #derive(Eq, Hash)
 pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, TextArea, Tab, TabList }
 
-// A state of an element as assistive technology sees it: `Semantic.has(s)`.
-// `Checked` a toggle or a menu item on (`Mixed` neither), `Selected` a row,
-// a tab or a picker's segment chosen, `Expandable` what opens and closes (a
-// tree's row, a menu's button) and `Expanded` while it is open, `Editable` a
-// field or an editor that takes text (`ReadOnly` one that doesn't), `Modal`
-// a dialog's layer (what is under it inert), `Busy` a task under way whose
-// end isn't known.
+// A state of an element, as `Semantic.has(s)` asks for it.
 #derive(Eq, Hash)
 pub enum AccessState {
     Disabled
@@ -171,13 +165,8 @@ pub fun state_of_name(name: str) -> Option<AccessState> {
     return None
 }
 
-// What assistive technology can do to an element without a pointer:
-// `Semantic.can(a)`, done by the runtime when a bridge asks
-// (`AccessPort.act`). `Press` a button, a link, a menu item, a tab; `Toggle`
-// a toggle; `Increment` and `Decrement` a slider, a stepper, a picker;
-// `Expand` and `Collapse` a tree's row; `ShowMenu` a menu's button;
-// `ScrollIntoView` an element inside a scroll view; `SetValue` a slider (a
-// number); `SetText` a text field; `Focus` what takes focus; `Select` a row.
+// What a screen reader can do to an element, as `Semantic.can(a)` asks and
+// `TestApp.act` does.
 #derive(Eq, Hash)
 pub enum AccessAction {
     Press
@@ -470,10 +459,9 @@ pub enum Mod {
     Messages(str, ([str]) -> Catalog)
 }
 
-// A view. `kind` and `mods` are what was built; `key`, `id`, `tap` and
-// `priority` attributes; `eid` the element it was matched with (written by
-// the framework; internal, as are all fields: use the functions and
-// methods).
+// What a window shows: a text, a button, a container with other views. Make
+// one with the functions and change it with its methods; its fields are
+// internal.
 pub struct View {
     priv kind: Kind,
     priv mods: [Mod],
@@ -587,11 +575,8 @@ pub const VERBATIM: str = "ui.verbatim"
 
 // ---- labels -------------------------------------------------------------
 
-// The view `build` makes of the label `l`'s text: at once for a plain
-// text; for a message, where the view is placed, in the environment's
-// language (the matcher makes the text, then the view, and notes the
-// message on it for the semantic tree). How a function that takes a label
-// takes a message too.
+// The view that `build` makes of a label's text. With it, a function of yours
+// takes a plain text or a message to translate.
 pub fun labelled<L: Labelled>(l: L, build: (str) -> View) -> View {
     return match l.label() {
         Plain(s) => build(s)
@@ -702,13 +687,8 @@ fun bitmap_px(px: float, scale: float) -> int {
 }
 
 impl Env {
-    // The whole points that `lines` lines of text in the style `f` take in
-    // this environment (its face, its theme's sizes and line height, its
-    // scale): never less than such a text measures, less than a point more.
-    // What a size that holds text is made of, read in `with_env`:
-    // `e.text_height(.Callout, lines: 2) + 16`, not a number tuned for one
-    // font. Everything it reads is in the layout's key of the environment
-    // (`Env.fp`).
+    // How high this many lines of text are here, in whole points. For a size
+    // that must hold text, whatever the font.
     fun text_height(self, f: Font = Font.Body, lines: int = 1) -> int {
         let n = lines.max(1)
         var sample = "Mg"
@@ -732,10 +712,7 @@ impl Env {
         return (device / k - 0.001).ceil() as int
     }
 
-    // The whole points the text `s` takes across on one line in the style
-    // `f` in this environment, as `text_height` takes down: for a width
-    // that must hold some text (a column a title's line of characters
-    // wide, a label column).
+    // How wide this text is here on one line, in whole points.
     fun text_width(self, s: str, f: Font = Font.Body) -> int {
         let px = self.theme.size_of(f) as float
         let k = self.scale
@@ -965,11 +942,8 @@ impl View {
         return self.environment(LIGATURES, if on { "on" } else { "off" })
     }
 
-    // The view's name to assistive technology (SwiftUI's
-    // `accessibilityLabel`): what a screen reader says for it and what
-    // `by.label` finds, in place of its text. An image or a button made of
-    // an icon has no text, so it needs one; a text field's name is its
-    // placeholder without one (the placeholder is then its description).
+    // The name a screen reader says for this view, and that `by.label` finds.
+    // A picture, or a button with only an icon, needs one.
     fun accessibility_label<L: Labelled>(self, l: L) -> View {
         let v = self
         return labelled(l, (s: str) => v.with(Mod.AccessLabel(s)))
@@ -990,12 +964,8 @@ impl View {
         return self.environment(VERBATIM, if yes { "on" } else { "off" })
     }
 
-    // The locales the views inside speak: `tag` (`"de-CH"`, `"qps"` for the
-    // pseudo-locale); `""` leaves the locale as it is around the view (a
-    // model's choice of "the default": the system's in a window, the
-    // reference in a test). A message inside is made text in the best of the
-    // locales its catalogs ship. At a window's root it is the window's
-    // language.
+    // The language of the views inside, such as `"de-CH"`; `""` changes
+    // nothing.
     fun locale(self, tag: str) -> View {
         if tag.len() == 0 {
             return self
@@ -1009,10 +979,8 @@ impl View {
         return self.with(Mod.Locale(tags))
     }
 
-    // The catalogs of the messages of `domain` inside, by the tags asked for:
-    // a generated module's `catalog_for` (`.messages(msg.DOMAIN,
-    // msg.catalog_for)`). lib/ui's own domain, `ui`, has its catalogs; a
-    // program that gives others for it adds a locale lib/ui lacks.
+    // The translations for the views inside: `.messages(msg.DOMAIN,
+    // msg.catalog_for)` with the module that `myla i18n gen` writes.
     fun messages(self, domain: str, make: ([str]) -> Catalog) -> View {
         return self.with(Mod.Messages(domain, make))
     }
@@ -1031,10 +999,8 @@ impl View {
         }
     }
 
-    // The view and what is inside it left out of the semantic tree, but
-    // drawn and taking input as before: decoration a screen reader should
-    // pass over (an icon beside a text that says the same, a divider drawn
-    // with shapes). `hidden()` hides it from the eye too.
+    // Lets a screen reader pass over this view, because it is only decoration.
+    // It is still shown.
     fun accessibility_hidden(self, yes: bool = true) -> View {
         if !yes {
             return self
@@ -1042,10 +1008,8 @@ impl View {
         return self.with(Mod.AccessHidden)
     }
 
-    // A change of the view's text (its label and value, a container's
-    // texts inside) announced by a screen reader, politely (when it is done
-    // speaking) or at once (`.Assertive`): a status line, a count of items
-    // left, an error under a field. ARIA's `aria-live`.
+    // Lets a screen reader say the text inside when it changes: when there is
+    // time (`.Polite`) or at once (`.Assertive`).
     fun live(self, how: Live = Live.Polite) -> View {
         return self.with(Mod.SetLive(how))
     }
