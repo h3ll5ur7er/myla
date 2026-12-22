@@ -20,13 +20,14 @@
 //     --measure-edit    typing into a 500-line task (writes tasks/MYLA-99999.md: use a copy)
 //
 // The window speaks the system's language (`MYLA_LOCALE`, `LANG`, …) among
-// en-GB, en-US and de-CH (locales/); the Commands menu and the palette
+// those of locales/ (English, German, French, Italian, Vietnamese); the Commands menu and the palette
 // switch it.
 
 import std.process as process
 import std.io as io
 import std.num as num
 import std.window as window
+import msg
 from ui import options, run_titled
 from core.store import read_settings, task_files, read_sources, wiki_pages, index_of
 from core.check import check_board, summary
@@ -49,11 +50,13 @@ fun print_check(root: str) -> int {
     let files = task_files(root, s).unwrap_or([])
     let pages = wiki_pages(root, s).unwrap_or([])
     let r = check_board(s, read_sources(root, files), index_of(root, s, pages))
+    // in the script's words: the reference's
+    let en = msg.catalog(msg.REFERENCE)
     for f in r.errors() {
-        print(f.text)
+        print(en.text(f.said))
     }
     for f in r.warnings() {
-        print(f.text)
+        print(en.text(f.said))
     }
     for line in summary(s, r) {
         print(line)
@@ -161,7 +164,7 @@ async fun main() {
         }
         return
     }
-    // the font the tools carry (Fira Code, MYLA-1283)
+    // the font the tools carry (Myla Mono, MYLA-1762)
     let o = options().title("Genbeya Lite").size(1280, 800)
     match window.open(o.title, o.width, o.height) {
         Ok(w) => {

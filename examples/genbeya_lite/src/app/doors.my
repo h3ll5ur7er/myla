@@ -150,7 +150,7 @@ impl App {
             self.ask = p
             self.asking = true
         }
-        self.notice = Label.Plain(summary(p.moving.len(), p.staying, to))
+        self.notice = summary(p.moving.len(), p.staying, to, (m) => cx.text(m))
         return jobs
     }
 
@@ -193,8 +193,8 @@ impl App {
         let t = self.tasks[i]
         let text = match with_status(t.text, to) {
             Ok(s) => s
-            Err(e) => {
-                self.notice = Label.Plain(e)
+            Err(_) => {
+                self.notice = Label.Said(msg.no_front_matter())
                 return []
             }
         }

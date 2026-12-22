@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D568, …; D565 to D567 (lane D2: the reference pages; 2026-12-22) and D539 to D543 are proposed; D544 to D564 are reserved for running lanes; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D568, …; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (lane E1: the font switch) and D560 to D564 (lane E4: French, Italian, Vietnamese), of 2026-12-22, are proposed; D549 to D559 are reserved for running lanes; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -15,6 +15,16 @@ Add a row at the top with the next number (D568, …; D565 to D567 (lane D2: the
 | [D567](#d567) | 2026-12-22 | Examples in reader pages don't depend on the font |  |
 | [D566](#d566) | 2026-12-22 | A `pub` item of lib/ui that only tools or tests use is documented on the internals page |  |
 | [D565](#d565) | 2026-12-22 | A reference page gives functions by task, errors by cause, and pitfalls |  |
+| [D564](#d564) | 2026-12-22 | Generated message modules leave out catalog comments |  |
+| [D563](#d563) | 2026-12-22 | A stack gives a child its natural size when its siblings of the same priority fit too |  |
+| [D562](#d562) | 2026-12-22 | An alert whose buttons don't fit in a row stacks them |  |
+| [D561](#d561) | 2026-12-22 | Key names are those printed on the keyboards of the locale |  |
+| [D560](#d560) | 2026-12-22 | Catalogs are named by language; a region's catalog holds only what differs |  |
+| [D548](#d548) | 2026-12-22 | A frame is laid out up to six times while rows are missing |  |
+| [D547](#d547) | 2026-12-22 | A letter and its marks are drawn as the composed character where the font has it |  |
+| [D546](#d546) | 2026-12-22 | A font module's bold and italic faces are decoded at first use |  |
+| [D545](#d545) | 2026-12-22 | The library holds one font |  |
+| [D544](#d544) | 2026-12-22 | The interpreter may run a pure std function as compiled code |  |
 | [D543](#d543) | 2026-12-22 | A constant negative index is a compile-time error |  |
 | [D542](#d542) | 2026-12-22 | A warning for a pattern name close to a variant's name |  |
 | [D541](#d541) | 2026-12-22 | The tutorial is the one learning path |  |
@@ -532,7 +542,7 @@ Add a row at the top with the next number (D568, …; D565 to D567 (lane D2: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* One that needs a font uses the carried one and prints no font-dependent sizes
+**Decision.** One that needs a font uses the carried one and prints no font-dependent sizes
 
 **Rationale.** They run anywhere and survive a change of the carried font
 
@@ -541,7 +551,7 @@ Add a row at the top with the next number (D568, …; D565 to D567 (lane D2: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* [[Architecture/UI-library-internals]]
+**Decision.** [[Architecture/UI-library-internals]]
 
 **Rationale.** Keeps the reader's page to what a program needs
 
@@ -550,16 +560,106 @@ Add a row at the top with the next number (D568, …; D565 to D567 (lane D2: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* Algorithms, format details and corner cases go to [[Architecture/Reference-notes]]
+**Decision.** Algorithms, format details and corner cases go to [[Architecture/Reference-notes]]
 
 **Rationale.** A reader looks for what to write, not how it works ([[MYLA-1784]])
+
+<a id="d564"></a>
+### D564: Generated message modules leave out catalog comments
+
+*2026-12-22*
+
+**Decision.** *(proposed)*
+
+**Rationale.** They are for translators, not for the binary (3.3 KB)
+
+<a id="d563"></a>
+### D563: A stack gives a child its natural size when its siblings of the same priority fit too
+
+*2026-12-22*
+
+**Decision.** *(proposed)*
+
+**Rationale.** An equal share made labels wrap in rows that had room
+
+<a id="d562"></a>
+### D562: An alert whose buttons don't fit in a row stacks them
+
+*2026-12-22*
+
+**Decision.** *(proposed)* The last button on top
+
+**Rationale.** Translations are longer, and a cut-off button is unusable
+
+<a id="d561"></a>
+### D561: Key names are those printed on the keyboards of the locale
+
+*2026-12-22*
+
+**Decision.** *(proposed)* `fr` Maj, Suppr, Échap; `it` Maiusc, Canc, Invio; `fr-CH`, `it-CH` and `de-CH` the English names of a Swiss keyboard; `vi` English
+
+**Rationale.** Extends the owner's correction for German
+
+<a id="d560"></a>
+### D560: Catalogs are named by language; a region's catalog holds only what differs
+
+*2026-12-22*
+
+**Decision.** *(proposed)* `fr`, `it`, `vi`; `fr-CH` and `it-CH` on top, with Swiss numbers and dates ([[MYLA-1830]])
+
+**Rationale.** One text serves every region
+
+<a id="d548"></a>
+### D548: A frame is laid out up to six times while rows are missing
+
+*2026-12-22*
+
+**Decision.** *(proposed)*
+
+**Rationale.** A Markdown page with rows much lower than estimated left its last blocks undrawn ([[MYLA-1763]])
+
+<a id="d547"></a>
+### D547: A letter and its marks are drawn as the composed character where the font has it
+
+*2026-12-22*
+
+**Decision.** *(proposed)* `unicode.compose(a, b)`; carets stop at letters ([[MYLA-1764]])
+
+**Rationale.** Decomposed Vietnamese showed missing glyphs; full normalization is [[MYLA-1787]]
+
+<a id="d546"></a>
+### D546: A font module's bold and italic faces are decoded at first use
+
+*2026-12-22*
+
+**Decision.** *(proposed)* Their fields on `carried()` are `None` until then; `tf.face(i)` and `tf.unpacked()` give them
+
+**Rationale.** Saves about 5 ms natively and 1.3 s interpreted in programs that never draw them
+
+<a id="d545"></a>
+### D545: The library holds one font
+
+*2026-12-22*
+
+**Decision.** *(proposed)* Fira Code leaves `lib/ui`; `scripts/gen_ui_font.py` still makes a module of it or of another family
+
+**Rationale.** Every module in `lib/` makes the tools larger for everybody (213 KB for Fira Code)
+
+<a id="d544"></a>
+### D544: The interpreter may run a pure std function as compiled code
+
+*2026-12-22*
+
+**Decision.** *(proposed)* For now `std.compress.inflate`: the interpreter calls the function compiled into it; a call that fails is interpreted, so errors keep their text and place ([[MYLA-1786]])
+
+**Rationale.** Inflating the carried font took 2.9 s a face interpreted; `gunzip` and `zlib_decompress` keep the interpreted decoder tested. Extends D469
 
 <a id="d543"></a>
 ### D543: A constant negative index is a compile-time error
 
 *2026-12-22*
 
-**Decision.** *(proposed, not built)* ([[MYLA-1785]])
+**Decision.** ([[MYLA-1785]])
 
 **Rationale.** `xs[-1]` always fails at run time; people coming from Python write it
 
@@ -568,7 +668,7 @@ Add a row at the top with the next number (D568, …; D565 to D567 (lane D2: the
 
 *2026-12-22*
 
-**Decision.** *(proposed, not built)* ([[MYLA-1785]])
+**Decision.** ([[MYLA-1785]])
 
 **Rationale.** A misspelt variant in a pattern is a binding that catches every value, silently
 
@@ -577,7 +677,7 @@ Add a row at the top with the next number (D568, …; D565 to D567 (lane D2: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* Its 23 lessons set the order; the course's chapters and the website follow it
+**Decision.** Its 23 lessons set the order; the course's chapters and the website follow it
 
 **Rationale.** A concept is never used before it is taught, in either place
 
@@ -586,7 +686,7 @@ Add a row at the top with the next number (D568, …; D565 to D567 (lane D2: the
 
 *2026-12-22*
 
-**Decision.** *(proposed, not built)* ([[MYLA-1785]])
+**Decision.** ([[MYLA-1785]])
 
 **Rationale.** A user of the checker sees `(D315)` in a warning and `scripts/to_methods.py` in an error today, which mean nothing outside this repository
 
@@ -595,7 +695,7 @@ Add a row at the top with the next number (D568, …; D565 to D567 (lane D2: the
 
 *2026-12-22*
 
-**Decision.** *(proposed)* The language pages, the library's pages and doc comments, the tutorial and the course follow [[Development/Writing-docs]]: what it is, syntax with runnable examples, rules, pitfalls, see also; no decision or task numbers and no history. Internal remarks go to [[Architecture/Reference-notes]]
+**Decision.** The language pages, the library's pages and doc comments, the tutorial and the course follow [[Development/Writing-docs]]: what it is, syntax with runnable examples, rules, pitfalls, see also; no decision or task numbers and no history. Internal remarks go to [[Architecture/Reference-notes]]
 
 **Rationale.** The owner found the pages unusable for a learner: they told how the language came to be, not how to use it ([[MYLA-1775]])
 

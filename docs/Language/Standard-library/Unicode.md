@@ -76,6 +76,37 @@ fun main() {
 
 All positions count bytes, ready for `s[a:b]`.
 
+## Join a letter and its accent
+
+`compose(a: char, b: char) -> Option<char>` gives the one character that `a` and the accent `b` after it make: `é` for `'e'` and `'\u{301}'`, `None` where there is none (`x` and an acute). A letter that has an accent takes another, so `ê` with a dot below is `ệ`. Go through the characters to join those of a whole text:
+
+```myla
+import std.unicode as unicode
+
+fun composed(s: str) -> str {
+    var out: [char] = []
+    for c in s {
+        if out.len() > 0 {
+            if let Some(both) = unicode.compose(out[^1], c) {
+                out[out.len() - 1] = both
+                continue
+            }
+        }
+        out.push(c)
+    }
+    return out.map((c) => f"{c}").join("")
+}
+
+fun main() {
+    print(composed("Vie\u{323}\u{302}t Nam") == "Việt Nam")
+}
+// output:
+// true
+```
+
+- Korean syllables written as single letters are joined too.
+- An accent that makes no character with its letter stays, and those after it are not joined.
+
 ## What kind of character?
 
 | Function | Tells |
@@ -134,7 +165,7 @@ The end of the text counts as a required one. To wrap plain text at a width, [[L
 - **Three ways to count**: `s.len()` counts bytes, `s.chars().len()` characters of Unicode, `unicode.grapheme_count(s)` what a reader sees.
 - **Comparing without regard to case**: compare `fold(a) == fold(b)`, not `to_lower`.
 - **`to_upper` can make text longer**: `ß` becomes `SS`.
-- **The same `é` can be written in two ways**, as one character or as `e` with an accent. `==` tells them apart, and there is no function to make them equal.
+- **The same `é` can be written in two ways**, as one character or as `e` with an accent. `==` tells them apart. `compose` joins them ([[#join-a-letter-and-its-accent]]).
 - **Sorting by a language's rules** isn't available: `sorted()` puts `é` after `z`.
 
 ## See also

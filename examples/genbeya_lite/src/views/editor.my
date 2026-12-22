@@ -287,7 +287,7 @@ impl Model<Msg, ()> for State {
                         }
                     }
                     Err(e) => {
-                        self.news = Label.Said(tr.not_saved(f"{e}"))
+                        self.news = Label.Said(tr.not_saved(e.what(), e.detail()))
                         if e == SaveError.ChangedOnDisk {
                             return [self.look_job(cx)]
                         }
@@ -348,10 +348,12 @@ impl Model<Msg, ()> for State {
 
 impl State {
     fun source_view(self, cx: Context<Msg, ()>) -> View {
-        return text_editor(cx.bind(self.source, Msg.Edit), placeholder: "The file's text")
+        // its placeholder a message through the environment: a text editor
+        // takes a string (MYLA-1701)
+        return ui.with_env((e) => text_editor(cx.bind(self.source, Msg.Edit), placeholder: e.text_of(tr.file_text()))
             .line_numbers()
             .id("source")
-            .verbatim()
+            .verbatim())
     }
 
     // The rendering of `shown`: references that name nothing struck.
@@ -402,13 +404,14 @@ impl State {
 }
 
 // The mode picker's width in `e`: 130 points, or the longest mode's word
-// and the picker's chrome (its padding, the chevron, the focus ring).
+// and the picker's chrome (its padding, the chevron with 8 points on both
+// sides of the space before it, the focus ring).
 pub fun mode_width(e: ui.Env) -> int {
     var w = 0
     for m in [Mode.Rendered, Mode.Source, Mode.Both] {
         w = w.max(e.text_width(e.text_of(mode_label(m))))
     }
-    return (w + 2 * e.theme.control.padding_h + 8 + 8 + 6).max(130)
+    return (w + 2 * e.theme.control.padding_h + 8 + 16 + 6).max(130)
 }
 
 // The news `n` in the reference's words (en-GB), for a measurement's

@@ -14,6 +14,7 @@
 
 import ui
 import msg
+from std.i18n import Message
 from ui import View, Color, Binding, Action, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle, constant
 from core.settings import Settings
 from core.task import Task, sample, with_status
@@ -42,19 +43,40 @@ pub fun value_title(v: str) -> ui.Label {
     return if v == "none" { ui.Label.Said(msg.none()) } else { ui.Label.Plain(v) }
 }
 
+// Why a change was refused, from what the view keeps of it (a view's state
+// can't hold a message, D426): `why` is "title" (an empty one), "front" (a
+// file without front matter) or a rule's (`core/workflow.my`'s Refusal), on
+// moving the task `id` to the state `to`.
+pub fun refusal_message(why: str, id: str, to: str) -> Message {
+    return match why {
+        "title" => msg.a_task_needs_a_title()
+        "front" => msg.no_front_matter()
+        _ => msg.refusal(why, id, to)
+    }
+}
+
+// The question the rules ask before `t` moves to `to` ("" for none).
+fun question_of(s: Settings, t: Task, to: str) -> ui.Label {
+    return match can_move(s, t, to) {
+        Ask(m) => ui.Label.Said(m)
+        _ => ui.Label.Plain("")
+    }
+}
+
 // The task `t`'s front matter as controls under the board's settings
 // `s`, the labels `in_use` offered; `write(text)` asks for the file's new
 // text, while `editable`.
 pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write: (str) -> Action) {
     // whether the title is edited and its draft, the label typed, the
-    // state a move asks about and the question, why the last change was
-    // refused; every change but a refusal clears the refusal
+    // state a move asks about, why the last change was refused (what
+    // `refusal_message` takes) and the state it was to; every change but a
+    // refusal clears the refusal
     state editing = false
     state title = ""
     state label = ""
     state asking = ""
-    state question = ""
     state refused = ""
+    state refused_to = ""
     // another task's fields start again
     key t.path
 
@@ -71,7 +93,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 refused = ""
                 match edited {
                     Ok(x) => { if x != t.text { write(x) } }
-                    Err(e) => { refused = e }
+                    Err(_) => { refused = "front" }
                 }
             }
         }
@@ -83,14 +105,18 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
         return action {
             match can_move(s, t, to) {
                 Allowed => { ask(with_status(t.text, to)) }
-                Ask(why) => {
+                Ask(_) => {
                     if editable {
                         refused = ""
                         asking = to
-                        question = why
                     }
                 }
-                Refused(why) => { if editable { refused = why } }
+                Refused(r) => {
+                    if editable {
+                        refused = r.why
+                        refused_to = to
+                    }
+                }
             }
         }
     }
@@ -102,7 +128,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 editing = false
                 let x = title.trim()
                 if x.len() == 0 {
-                    refused = "a task needs a title"
+                    refused = "title"
                 } else {
                     ask(with_field(t.text, "title", x))
                 }
@@ -136,7 +162,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 // its name is the text beside it, which a screen reader doesn't join to it
                 .accessibility_label(msg.status())
                 .id("status-menu")
-                .alert(msg.move_task_question(t.id, asking), question, is_presented: Binding { value: asking.len() > 0, set: (on: bool) => action { if !on { refused = ""; asking = "" } } }) {
+                .alert(msg.move_task_question(t.id, asking), if asking.len() > 0 { question_of(s, t, asking) } else { ui.Label.Plain("") }, is_presented: Binding { value: asking.len() > 0, set: (on: bool) => action { if !on { refused = ""; asking = "" } } }) {
                     alert_button(msg.cancel(), role: .Cancel) {
                         refused = ""
                         asking = ""
@@ -146,7 +172,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                     }
                 })
             if refused.len() > 0 {
-                text(refused)
+                text(refusal_message(refused, t.id, refused_to))
                     .font(.Caption)
                     .foreground(.Danger)
                     .id("refused")
@@ -233,9 +259,10 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                     .corner_radius(4)
                 }
             }
-            text_field(msg.add_label(), Binding { value: label, set: (d: str) => action { label = d; refused = "" } })
+            // 160 points, or as wide as its placeholder needs
+            ui.with_env((e) => text_field(msg.add_label(), Binding { value: label, set: (d: str) => action { label = d; refused = "" } })
                 .id("label-field")
-                .frame(width: 160)
+                .frame(width: (e.text_width(e.text_of(msg.add_label())) + 2 * e.theme.control.padding_h + 2).max(160)))
             // SEAM (MYLA-1361): a popover takes the focus and the keys from
             // the field, so the completions are listed under it
             if offered.len() > 0 {
@@ -252,15 +279,20 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
     }
 }
 
+// The width of the column of the names `names` in `e`: 64 points, or as wide
+// as the longest is in a longer language, so the values stay in line
+// (MYLA-1641, MYLA-1832).
+pub fun names_width(e: ui.Env, names: [Message]) -> int {
+    return names.fold(64, (w, n) => w.max(e.text_width(e.text_of(n), .Caption)))
+}
+
 // A row of a name and its value.
-fun field<L: ui.Labelled>(name: L, value: View) -> View {
+fun field(name: Message, value: View) -> View {
     return hstack(spacing: 8, alignment: .Center) {
-        // 64 points, or as wide as the name is in a longer language
-        // (MYLA-1641: the language audit found the pseudo-locale's cut)
         ui.with_env((e) => text(name)
             .font(.Caption)
             .foreground(.SecondaryText)
-            .frame(width: e.text_width(e.text_of(name), .Caption).max(64), alignment: .Leading))
+            .frame(width: names_width(e, [msg.status(), msg.priority(), msg.type(), msg.epic(), msg.labels(), msg.file()]), alignment: .Leading))
         // a field's value is the task's: data
         value
             .font(.Callout)

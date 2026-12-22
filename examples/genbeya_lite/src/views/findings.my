@@ -1,5 +1,5 @@
 // The board check's findings in a panel under the board (MYLA-1310): a
-// line each, in the check script's words, as a list that builds only what
+// line each, in the window's language, as a list that builds only what
 // shows (this repository has more than a thousand); a click opens the
 // task the finding is about. The cards mark the same files. A function
 // (D394, MYLA-1479): the findings are the app's (it sets them after each
@@ -7,18 +7,19 @@
 
 import ui
 import msg
+from std.i18n import Message
 from ui import View, Action, INFINITY, vstack, hstack, text, spacer, button, list
 
 // A finding's row key: its place in the list and its file.
-#test(3, ("tasks/X-1.md", "warning"))["3 tasks/X-1.md"]
-pub fun row_key(i: int, f: (str, str)) -> str {
-    return f"{i} {f.0}"
+#test(3, "tasks/X-1.md")["3 tasks/X-1.md"]
+pub fun row_key(i: int, file: str) -> str {
+    return f"{i} {file}"
 }
 
 // The panel of `lines` (each finding's file and its line): `open(file)`
 // opens the task a finding is about, `hide` hides the panel.
-pub fun findings_view(lines: [(str, str)], open: (str) -> Action, hide: Action) -> View {
-    var rows: [(int, (str, str))] = []
+pub fun findings_view(lines: [(str, Message)], open: (str) -> Action, hide: Action) -> View {
+    var rows: [(int, (str, Message))] = []
     for i in 0..lines.len() {
         rows.push((i, lines[i]))
     }
@@ -34,7 +35,7 @@ pub fun findings_view(lines: [(str, str)], open: (str) -> Action, hide: Action) 
         // a finding in two caption lines at most, its padding and 4
         // points between two: rows measured (MYLA-1226), estimated at
         // one line (22 points with the test font, MYLA-1420)
-        ui.with_env((e) => list(rows, (r) => row_key(r.0, r.1)) { (r) =>
+        ui.with_env((e) => list(rows, (r) => row_key(r.0, r.1.0)) { (r) =>
             text(r.1.1)
                 .font(.Caption)
                 .line_limit(2)

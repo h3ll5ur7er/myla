@@ -78,8 +78,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         let px = ((self.width as float) * self.scale) as int
         let py = ((self.height as float) * self.scale) as int
         // `face` may have been set by itself
-        let fs = self.faces
-        let tf = typeface(self.face, fs.bold, fs.italic, fs.bold_italic, fs.ligatures)
+        let tf = self.faces.with_regular(self.face)
         t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, tf, px, py, self.scale)
         t.rt.set_lang(self.rt.lang())
         t.rt.hearing = true

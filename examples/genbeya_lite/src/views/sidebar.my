@@ -118,8 +118,9 @@ pub fun place<L: Labelled>(title: L, current: bool, action: ui.Action) -> View {
 // An epic and its count; picking it filters the board.
 pub fun row<L: Labelled>(title: L, count: int, current: bool, action: ui.Action) -> View {
     return button_view(hstack(spacing: 6) {
+        // an epic's name is cut, the app's own words take a second line
         text(title)
-            .line_limit(1)
+            .line_limit(match title.label() { Plain(_) => 1, Said(_) => 2 })
         spacer()
         text(f"{count}")
             .font(.Caption)

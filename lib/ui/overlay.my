@@ -34,9 +34,9 @@
 // in the semantic tree (its nodes are `hidden`).
 
 from std.window import Event, Key, Button, Modifiers
-from .geometry import Size, Point, Rect, Proposal, rect, size, point
+from .geometry import Size, Point, Rect, Proposal, rect, size, point, INFINITY
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, ButtonState, view_of, vstack, hstack, text, spacer, button, no_action, prominent, with_env, AccessState, state_bit
+from .view import View, Kind, Env, Role, Action, ButtonState, view_of, vstack, hstack, text, spacer, button, button_view, no_action, prominent, with_env, AccessState, state_bit
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler
 from .element import Matcher, matcher, no_marks, no_element
@@ -264,7 +264,8 @@ impl View {
         return presented(self, is_presented, p, panel(one(content, 8)))
     }
 
-    // A question in the middle of the window while the binding is true;
+    // A question in the middle of the window while the binding is true, its
+    // buttons side by side, or one under the other when they don't fit;
     // without buttons, it gets an OK. Enter presses the default button, Escape
     // the one that cancels. Nothing else can be used meanwhile.
     fun alert<T: Labelled, L: Labelled>(self, title: T, message: L, is_presented: Binding<bool>, buttons: [AlertButton] = []) -> View {
@@ -285,6 +286,7 @@ impl View {
         var cancel: Option<Action> = None
         var accept: Option<Action> = None
         var row: [View] = [spacer()]
+        var column: [View] = []
         for i in 0..given.len() {
             let b = given[i]
             let a = then(b.action, close)
@@ -296,20 +298,38 @@ impl View {
             }
             let style = if b.role == ButtonRole.Destructive { destructive } else if i == def { prominent } else { bordered }
             row.push(button(b.title, a).button_style(style))
+            column.push(button_view(text(b.title).frame(max_width: INFINITY), a).button_style(style))
         }
         let content = vstack(spacing: 12, alignment: .Leading) {
             text(title).font(.Headline)
             if message.label() != Label.Plain("") {
                 text(message).foreground(.SecondaryText)
             }
-            hstack(spacing: 8, children: row)
+            with_env((e) => if row_width(e, given) <= ALERT_WIDTH - 2 * ALERT_PADDING {
+                hstack(spacing: 8, children: row)
+            } else {
+                vstack(spacing: 6, children: column.reversed())
+            })
         }
-        .padding(16)
-        .frame(width: 280)
+        .padding(ALERT_PADDING)
+        .frame(width: ALERT_WIDTH)
         let p = Presented { kind: LayerKind.Alert, dismiss: close, placement: Placement.Center, modal: true,
                             initial: if def >= 0 { given[def].title } else { Label.Plain("") }, cancel: cancel, accept: accept }
         return presented(self, is_presented, p, panel(content))
     }
+}
+
+const ALERT_WIDTH: int = 280
+const ALERT_PADDING: int = 16
+
+// The width the alert's buttons `bs` take in a row in `e`: each its title,
+// its style's padding and the room of its focus ring, 8 points before it.
+fun row_width(e: Env, bs: [AlertButton]) -> int {
+    var w = 8 * bs.len()
+    for b in bs {
+        w += e.text_width(e.text_of(b.title)) + 2 * e.theme.control.padding_h + 6
+    }
+    return w
 }
 
 // How long the pointer rests on a view before its tooltip shows, ns.

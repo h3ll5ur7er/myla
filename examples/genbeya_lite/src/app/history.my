@@ -75,17 +75,13 @@ pub fun place_message(p: Place) -> Message {
     }
 }
 
-// A place in words, for the window's title and the history's buttons.
+// A place in the reference's words.
 #test(Place.Board(""))["Board"]
 #test(Place.Board("tasks/X-1.md"))["Board, X-1"]
 #test(Place.Wiki("Guide/Keys"))["Wiki, Guide/Keys"]
 #test(Place.Search("drag"))["Search “drag”"]
-pub fun place_words(p: Place) -> str {
-    return match p {
-        Board(key) => if key.len() > 0 { f"Board, {key.split("/")[^1].strip_suffix(".md").unwrap_or(key)}" } else { "Board" }
-        Wiki(page) => f"Wiki, {page}"
-        Search(q) => f"Search “{q}”"
-    }
+fun place_words(p: Place) -> str {
+    return msg.catalog(msg.REFERENCE).text(place_message(p))
 }
 
 #test

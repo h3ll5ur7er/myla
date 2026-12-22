@@ -15,7 +15,9 @@ import std.locale_en_us as en_us
 import std.locale_de_ch as de_ch
 import std.locale_de as de
 import std.locale_fr as fr
+import std.locale_fr_ch as fr_ch
 import std.locale_it as it
+import std.locale_it_ch as it_ch
 import std.locale_vi as vi
 
 #test("de-CH")["de-CH"]
@@ -30,7 +32,9 @@ fun locale_of(tag: str) -> Locale {
         "de-CH" => de_ch.locale()
         "de" => de.locale()
         "fr" => fr.locale()
+        "fr-CH" => fr_ch.locale()
         "it" => it.locale()
+        "it-CH" => it_ch.locale()
         _ => vi.locale()
     }
 }

@@ -31,7 +31,9 @@ fun main() {
 | `std.locale_de` | `de` | German |
 | `std.locale_de_ch` | `de-CH` | German, Switzerland |
 | `std.locale_fr` | `fr` | French |
+| `std.locale_fr_ch` | `fr-CH` | French, Switzerland |
 | `std.locale_it` | `it` | Italian |
+| `std.locale_it_ch` | `it-CH` | Italian, Switzerland |
 | `std.locale_vi` | `vi` | Vietnamese |
 
 Each has two functions:
@@ -64,6 +66,7 @@ fun main() {
 | --- | --- | --- |
 | `tag` | its name | `de-CH` |
 | `decimal`, `group`, `minus` | the signs in numbers | `.`, `'`, `-` |
+| `currency_decimal` | the sign before the cents, where it differs from other numbers: Swiss French writes `1'234,5` but `1'234.50 CHF` | `.` |
 | `min_grouping` | how many digits must stand before the first separator: with 2, `1234` but `12.345` | 1 |
 | `percent` | `#` is the number | `#%` |
 | `currencies` | for each a `Currency`: `code`, `positive`, `negative`, `digits` | `CHF #`, `CHF-#`, 2 |

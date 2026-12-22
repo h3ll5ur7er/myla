@@ -1,4 +1,4 @@
-// A command-line program in three locales (MYLA-1634, D480 to D484): its
+// A command-line program in several languages (MYLA-1634, D480 to D484): its
 // texts are messages of the catalogs in locales/, made by the functions of
 // src/msg.my (which `myla i18n gen` writes) and resolved by a catalog;
 // numbers, dates, lists and relative times are formatted by the locale's

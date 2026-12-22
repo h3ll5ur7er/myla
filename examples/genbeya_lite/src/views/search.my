@@ -129,7 +129,7 @@ pub fun hit_row(h: Hit, selected: bool, open: ui.Action) -> View {
     let where_ = if h.line > 0 { msg.hit_line(h.line, h.snippet) } else { msg.hit_title() }
     return vstack(spacing: 3, alignment: .Leading) {
         hstack(spacing: 6) {
-            chip(h.kind, if h.kind == "task" { Color.Rgba(10, 132, 255, 56) } else { Color.Rgba(48, 176, 96, 56) })
+            chip(if h.kind == "task" { msg.hit_task() } else { msg.hit_page() }, if h.kind == "task" { Color.Rgba(10, 132, 255, 56) } else { Color.Rgba(48, 176, 96, 56) })
             text(h.label)
                 .font(.Caption)
                 .foreground(.SecondaryText)

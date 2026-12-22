@@ -6,7 +6,7 @@
 import std.test as t
 from std.window import Key, Event, Button
 import ui
-from ui import by, Model, Context, Job, View, Role, ButtonRole, vstack, hstack, text, button, text_field, picker, menu_picker, alert_button, no_action
+from ui import by, Binding, Model, Context, Job, View, Role, ButtonRole, vstack, hstack, text, button, text_field, picker, menu_picker, alert_button, no_action
 
 #derive(Eq)
 enum Msg { Ask(bool), Delete, Kept, Sheet(bool), Size(str), Name(str) }
@@ -107,6 +107,49 @@ async fun a_button_pressed_closes_the_alert() {
     await app.press(by.id("behind"))
     t.expect_eq(app.model().kept, 1)
     t.expect(app.model().asking)
+}
+
+struct Asked {
+    titles: [str],
+    said: str,
+}
+
+impl Model<str, ()> for Asked {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.said = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        let open = Binding { value: self.said == "", set: (on: bool) => no_action() }
+        return vstack() { text("behind") }
+            .fill()
+            .alert("Save your changes?", "", is_presented: open, buttons: [
+                alert_button(self.titles[0], cx.send("cancel"), role: .Cancel),
+                alert_button(self.titles[1], cx.send("discard"), role: .Destructive),
+                alert_button(self.titles[2], cx.send("save"), role: .Default),
+            ])
+    }
+}
+
+// Buttons whose titles don't fit beside each other stand one under the
+// other, the default on top, each whole and as wide as the alert; before,
+// the row ran out of it.
+#test
+async fun buttons_too_wide_for_a_row_are_stacked() {
+    var short = ui.test(Asked { titles: ["Cancel", "Discard", "Save"], said: "" }, ()).size(400, 300)
+    t.expect_eq(short.find(by.label("Cancel")).rect.y, short.find(by.label("Save")).rect.y)
+    var long = ui.test(Asked { titles: ["Annuler", "Ne pas enregistrer", "Enregistrer"], said: "" }, ()).size(400, 300)
+    let dialog = long.find(by.role(Role.Dialog)).rect
+    var last = 0.0
+    for l in ["Enregistrer", "Ne pas enregistrer", "Annuler"] {
+        let r = long.find(by.label(l)).rect
+        t.expect(r.y > last && r.x >= dialog.x && r.max_x() <= dialog.max_x() && r.height < 40.0, f"{l}: {r} in {dialog}")
+        t.expect_eq(r.width, long.find(by.label("Annuler")).rect.width)
+        last = r.y
+    }
+    await long.key(.Enter)
+    t.expect_eq(long.model().said, "save")
 }
 
 #test

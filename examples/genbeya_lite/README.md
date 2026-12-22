@@ -8,7 +8,7 @@ Wave 2's board (MYLA-1308 to MYLA-1310): a filter bar (epic, labels, type, prior
 
 ## Languages
 
-Genbeya Lite speaks British English (the reference), American English and Swiss German (MYLA-1640): its words are messages of `locales/en-GB.ftl`, `en-US.ftl` and `de-CH.ftl`, which `myla i18n gen` turns into `src/msg.my` (committed; `myla i18n check` and `myla test` check them). It starts in the system's language (`MYLA_LOCALE=de-CH ../../build/myla run ../..`, or `LANG`); the Commands menu and the palette (`ctrl+k`, type "language" or "Sprache") switch it at once. The board's own words (states, types, labels, epics, titles) are data and stay as they are.
+Genbeya Lite speaks British English (the reference), American English, Swiss German, French, Italian and Vietnamese (MYLA-1640, MYLA-1832): its words are messages of the catalogs in `locales/` (`fr-CH.ftl` and `it-CH.ftl` hold only what Switzerland writes otherwise), which `myla i18n gen` turns into `src/msg.my` (committed; `myla i18n check` and `myla test` check them). It starts in the system's language (`MYLA_LOCALE=de-CH ../../build/myla run ../..`, or `LANG`); the Commands menu and the palette (`ctrl+k`, type "language" or "Sprache") switch it at once. The board's own words (states, types, labels, epics, titles) are data and stay as they are.
 
 ## Running it
 
@@ -48,7 +48,7 @@ src/
     links.my           [[references]] found outside code and classified
     wiki.my            pages, titles, the tree's order, what a reference resolves to
     workflow.my        can_move(settings, task, to) -> Verdict: the workflow's rules
-    check.my           the rules of scripts/check_tasks.py, in its words
+    check.my           the rules of scripts/check_tasks.py, its words in the reference locale
     store.my           the files on disk: find, read, save atomically, notice changes
     filter.my          what the board shows: epic, labels, type, priority, text
     search.my          a document matched against a query, ranked
@@ -106,7 +106,7 @@ tests/
   automation_edit_test.my  the same for editing: save, leaving with unsaved changes, a status refused, a conflict
 ```
 
-**Which pictures use which font.** `tests/pictures/carried_*.png` (the window with a task open, light and dark; the cards in each state, light and dark; the task pane; the search) are drawn in Fira Code, the font the tools carry and a window draws with; every other picture of `tests/pictures/` is drawn in the test font (`tests/burn/data/images/fonts/MylaTestSans.ttf`, a proportional face), which the layouts were first tuned with. `--picture` and `--edit-pictures` draw in the carried font, with `--test-font` in the test font. Sizes that hold text come from the font's metrics (MYLA-1420): a card is as tall as its lines (`card_size`: 92 points in the test font, 97 in Fira Code), a column as wide as a title line of 28 characters (`column_width`), the search's, the findings' and the filter bar's rows the same way; `tests/card_test.my` asserts the card's padding in both.
+**Which pictures use which font.** `tests/pictures/carried_*.png` (the window with a task open, light and dark; the cards in each state, light and dark; the task pane; the search) are drawn in Myla Mono, the font the tools carry and a window draws with; every other picture of `tests/pictures/` is drawn in the test font (`tests/burn/data/images/fonts/MylaTestSans.ttf`, a proportional face), which the layouts were first tuned with. `--picture` and `--edit-pictures` draw in the carried font, with `--test-font` in the test font. Sizes that hold text come from the font's metrics (MYLA-1420): a card is as tall as its lines (`card_size`: 92 points in the test font, 97 in Myla Mono), a column as wide as a title line of 28 characters (`column_width`), the search's, the findings' and the filter bar's rows the same way; `tests/card_test.my` asserts the card's padding in both.
 
 The layers only look down: `core` knows no UI, `views` know `core` but not `app`, `app` puts them together. Every public function of `core` has `#test` cases beside it.
 

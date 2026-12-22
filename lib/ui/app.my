@@ -191,12 +191,10 @@ pub trait Model<M, D> {
     fun body(self, cx: Context<M, D>) -> View
 }
 
-// How a run starts: the window's title and size in points, the theme, and
-// the font: faces given (`face`, with a bold one or not, or a whole
-// `typeface`), a file to read
-// (`font_path`), a family of the system's fonts (`family`, "" its sans
-// serif), else the font the tools carry (Fira Code, `ui.fonts`), so a
-// program looks the same on every machine.
+// How a window starts: its title, its size in points, its theme and its
+// font. Make them with `options()` and change what you need with the methods
+// below. Without a font named, the program draws with Myla Mono, which comes
+// with the library, so it looks the same on every computer.
 pub struct Options {
     title: str,
     width: int,
@@ -425,6 +423,9 @@ fun parse_face(path: str, index: int) -> Option<font.Font> {
     }
     return font.parse(bytes, index).ok()
 }
+
+// The most times a frame is laid out until its lists show all they can.
+const PASSES: int = 6
 
 // A run's state (internal; the test driver works it step by step): the
 // model, the last body, the element tree, the nodes shown, the interaction,
@@ -732,9 +733,11 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         // what the text views' menus and a program's editing commands can do
         self.env.edit = self.ui.refresh_edits(self.nodes)
         let k = self.env.scale
-        // twice when a list's rows didn't cover what it shows (ui/list.my)
+        // again while a list's rows don't cover what it shows (ui/list.my):
+        // once for a jump or a resize, more where measured rows are much
+        // lower than estimated
         var passes = 0
-        while passes < 2 {
+        while passes < PASSES {
             var m = matcher(self.next_eid, self.ui.marks)
             m.scroll = self.ui.scroll
             m.overlay = self.ui.overlay // lane O
@@ -774,7 +777,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.ui.scroll = g.scroll
             self.ui.take_overlay(g.overlay) // lane O
             self.wake = m.wake.min(g.wake)
-            passes = if g.scroll.again { passes + 1 } else { 2 }
+            passes = if g.scroll.again { passes + 1 } else { PASSES }
         }
         // `cx.text` speaks the language of the window's root view
         self.cx.lang = env_inside(self.body, self.env).lang.with_made(self.cats)
@@ -839,6 +842,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         let bg = self.env.theme.color(Color.Window)
         // painted in place: a copy of the painter would share the canvas, and
         // the first change would copy all its pixels
+        self.painter.share(self.ui.scroll.text.decoded)
         for r in painted {
             self.painter.paint_region(self.nodes, bg, r)
         }

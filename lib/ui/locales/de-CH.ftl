@@ -1,5 +1,4 @@
-### lib/ui's own words in Swiss High German (de-CH): no ß; the key names as
-### German Windows writes them in menus.
+### lib/ui's own words in Swiss High German (de-CH): no ß.
 
 ## A text view's context menu, and the editing commands
 

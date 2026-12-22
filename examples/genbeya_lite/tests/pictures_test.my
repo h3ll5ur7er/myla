@@ -10,10 +10,14 @@ import std.process as process
 import ui
 from std.window import Event
 from ui import TestApp, Model, by, dark
+from ui.mylamono import myla_mono
+from app.model import Msg
+import msg
 from app.headless import test_font
 from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app, cards, column_shown, sidebar_shown, pane_shown, tree_shown
 from views.host import Still
 import views.sidebar as sidebar
+import views.editor as editor
 from views.board_previews import sample_bar, sample_search, sample_palette, sample_asking, refusing_column
 
 fun wanted() -> bool {
@@ -149,7 +153,7 @@ async fun the_palette_and_the_alert_over_the_board() {
 
 // ---- in the font the tools carry (MYLA-1420) --------------------------------
 // The pictures above use the test font, which every layout was tuned with;
-// a window draws with Fira Code, wider and with taller lines, so its main
+// a window draws with Myla Mono, wider and with taller lines, so its main
 // states and a card in each state are pinned in it too (`carried_*.png`).
 
 // `start` in the carried font, as `sized` makes it in the test font.
@@ -187,5 +191,42 @@ async fun a_task_and_the_search_in_the_carried_font() {
         p.expect_picture(pinned("carried_task_pane"))
         var s = await carried(ui.test(Still { view: sample_search() }, ()), 600, 320)
         s.expect_picture(pinned("carried_search"))
+    }
+}
+
+// ---- in French, Italian and Vietnamese (MYLA-1832) ---------------------------
+// Drawn with Myla Mono, which has every letter of the three (the test font
+// has none of Vietnamese's own).
+
+#test
+async fun the_window_in_french_italian_and_vietnamese() {
+    if wanted() {
+        for tag in ["fr-CH", "it-CH", "vi"] {
+            var t = ui.test(sample_app("tasks/Board/DEMO-5.md", false), ()).locale(tag).typeface(myla_mono()).size(1280, 800).scale(2.0)
+            let first = t.picture()
+            await t.send(Event.Resize(2560, 1600, 2.0))
+            t.expect_picture(pinned(f"window.{tag}"))
+        }
+    }
+}
+
+// A dialog with fields, and the alert whose buttons don't fit on a row in
+// French.
+#test
+async fun two_dialogs_in_french_italian_and_vietnamese() {
+    if wanted() {
+        for tag in ["fr-CH", "it-CH", "vi"] {
+            var t = ui.test(sample_app("", false), ()).locale(tag).typeface(myla_mono()).size(640, 420).scale(2.0)
+            t.rt.apply(Msg.NewTask)
+            await t.press(by.id("new-create"))
+            t.expect_picture(pinned(f"new_task.{tag}"))
+        }
+        // three buttons that a point or two keep from a row in Vietnamese
+        for tag in ["fr-CH", "vi"] {
+            var a = ui.test(sample_app("tasks/Board/DEMO-5.md", false), ()).locale(tag).typeface(myla_mono()).size(640, 420).scale(2.0)
+            a.rt.apply(Msg.Editor(editor.Msg.Edit("# Changed")))
+            await a.press(by.message(msg.wiki()))
+            a.expect_picture(pinned(f"unsaved.{tag}"))
+        }
     }
 }

@@ -51,6 +51,8 @@ impl Model<int, ()> for Faults {
             text(m("note")).line_limit(1).frame(width: 200).id("cut")
             // a word taller than its box once it wraps, clipped
             text(m("save")).frame(width: 30, height: 14).clipped().id("narrow")
+            // a button's own label cut
+            ui.button_view(text(m("note")).line_limit(1).frame(width: 100), cx.send(3)).id("short")
             // pushed out of the window
             hstack(spacing: 6) {
                 spacer(min: 250)
@@ -80,6 +82,7 @@ async fun each_fault_in_the_pseudo_locale() {
     t.expect(r.contains("plain-text by.id(\"hard\")"), r)
     t.expect(r.contains("truncated by.id(\"cut\")"), r)
     t.expect(r.contains("truncated by.id(\"narrow\")") || r.contains("clipped by.id(\"narrow\")"), r)
+    t.expect(r.contains("truncated by.id(\"short\")"), r)
     t.expect(r.contains("outside by.id(\"out\")"), r)
     // the bracketed messages aren't text in the code
     t.expect(!r.contains("plain-text by.message_key"), r)
@@ -129,4 +132,33 @@ async fun a_label_that_wraps_where_the_references_doesnt() {
     // nothing to compare in the reference itself
     var e = ui.test(Squeezed { n: 0 }, ())
     t.expect_eq(findings_text(e.language_audit().filter((f) => f.rule == "wrapped")), "")
+}
+
+struct Row {
+    label: ui.Label,
+}
+
+impl Model<int, ()> for Row {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return hstack(spacing: 8) {
+            text(self.label).layout_priority(1).id("words")
+            ui.progress(0.5).frame(max_width: ui.INFINITY)
+        }
+        .frame(width: 240)
+        .messages("faults", catalog_for)
+    }
+}
+
+// A message keeps the priority its view was given: it was lost where the
+// message was made text, and the bar beside it took half the row.
+#test
+async fun a_messages_view_keeps_its_layout_priority() {
+    var plain = ui.test(Row { label: ui.Label.Plain("A sentence that is long") }, ())
+    var said = ui.test(Row { label: ui.Label.Said(m("note")) }, ())
+    t.expect(plain.find(by.id("words")).rect.width > 130.0)
+    t.expect(said.find(by.id("words")).rect.width > 130.0, f"{said.find(by.id("words")).rect}")
 }
