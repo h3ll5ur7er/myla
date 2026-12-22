@@ -87,7 +87,7 @@ fun main() {
 
 - `xs[a:b:step]` takes every `step`-th element; a negative step goes backwards.
 - Bounds beyond the end are cut to the list: `xs[2:99]` is the rest. A single index beyond it is an error.
-- `^n` counts from the end. A negative number doesn't: `xs[-1]` and `xs[1:-1]` are runtime errors.
+- `^n` counts from the end. A negative number doesn't: `xs[-1]` is an error of the checker, and `xs[i]` with a negative `i` and `xs[1:-1]` are runtime errors.
 - A string is sliced by bytes. A bound in the middle of a character is the runtime error `a slice bound inside a character`.
 - A slice can't be assigned to.
 
@@ -264,7 +264,7 @@ fun main() {
 - **`xs.is_empty()`** doesn't exist: write `xs.len() == 0`.
 - **`let xs = []`**: ``cannot infer the element type of an empty list `[]`; annotate it (e.g. `: [int]`)``.
 - **`{"a": 1}`** as in Python or JavaScript: maps are written with square brackets, `["a": 1]`.
-- **`xs[-1]`** compiles but fails when it runs. Write `xs[^1]`.
+- **`xs[-1]`**: `a list has no index -1: the first is 0`. Write `xs[^1]`. In a slice, `xs[1:-1]` compiles but fails when it runs; write `xs[1:^1]`.
 - **`m["x"]` of a missing key** ends the program with `map key 'x' not found`. Use `get` or `get_or`.
 - **`print(xs)`** and `f"{xs}"`: lists, maps, tuples and `Option`s have no printed form.
 - **`s[i]` is a byte, not a character.** For characters use `s.chars()` or `for c in s`.

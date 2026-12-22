@@ -5585,6 +5585,24 @@ impl Checker {
         return Err(terr_at(ln.line, ln.col, ln.sp, format("type mismatch: '{}' vs '{}' (no implicit conversion between numeric types)", type_name(lt), type_name(rt))))
     }
 
+    // The index `ix` of `t`, a list or a string (`what`): a number below 0
+    // written there, or a constant that is one, always fails when it runs,
+    // and is what other languages count from the end by (D543, MYLA-1785).
+    fun check_index_sign(self, t: Expr, ix: Expr, what: str) -> Result<int32, CheckErr> {
+        var n = 0i64
+        match ix.kind {
+            ExprKind.Unary("-", x) => { match x.kind { ExprKind.IntLit(v, suf, isc, big) => { n = -v }, _ => {} } },
+            ExprKind.Name(c) => {
+                if self.lookup_frame(c) < 0 { match self.const_values.get(c) { Some(CV.CVInt(v)) => { n = v }, _ => {} } }
+            },
+            _ => {},
+        }
+        if n >= 0i64 { return Ok(0) }
+        let whose = match t.kind { ExprKind.Name(v) => v, _ => "xs" }
+        let help = Note { label: "help", msg: format("'^' counts from the end: '{}[^{}]'", whose, -n), line: 0, col: 0, sp: no_span() }
+        return Err(with_notes(terr_at(ix.line, ix.col, ix.sp, format("a {} has no index {}: the first is 0", what, n)), [help]))
+    }
+
     // A slice's bounds and step: integers, a bound possibly `^n` (D142).
     #test(checker_on(""), Expr { id: 90, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", expr_of("1"), Expr { id: 92, line: 1, col: 1, sp: no_span(), kind: ExprKind.Unary("^", expr_of("2")) }) })[Ok(0)] // a bound from the end (D142)
     #test(checker_on(""), Expr { id: 90, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", expr_of("1"), expr_of("\"a\"")) })[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, "a slice's bounds and step are integers, found 'str'"))]
@@ -6917,11 +6935,13 @@ impl Checker {
             Type.TStr => {
                 let it = self.expect_value(ix, Some(t_int()))?
                 if !is_int(it) { return Err(terr_at(ix.line, ix.col, ix.sp, format("string index must be an integer, found '{}'", type_name(it)))) }
+                self.check_index_sign(t, ix, "string")?
                 return Ok(t_byte())
             },
             Type.TList(el) => {
                 let it = self.expect_value(ix, Some(t_int()))?
                 if !is_int(it) { return Err(terr_at(ix.line, ix.col, ix.sp, format("list index must be an integer, found '{}'", type_name(it)))) }
+                self.check_index_sign(t, ix, "list")?
                 return Ok(el)
             },
             _ => {},
@@ -9119,6 +9139,7 @@ impl Checker {
                     Type.TList(el) => {
                         let it = self.expect_value(index, Some(t_int()))?
                         if !is_int(it) { return Err(terr_at(index.line, index.col, index.sp, format("list index must be an integer, found '{}'", type_name(it)))) }
+                        self.check_index_sign(target, index, "list")?
                         Ok(LValue { ty: el, mutable: base.mutable })
                     },
                     // `g[0].a = 5` on a type with `Index` (D200): its element
