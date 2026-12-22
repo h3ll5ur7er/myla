@@ -35,7 +35,7 @@ fun check(starts: [Tensor], pass: Pass) {
     let (made, loss) = pass(g, ps)
     var after = made
     after.backward(loss)
-    let h: Real = if real_bits() == 64 { 0.0001 } else { 0.01 }
+    let h: Real = if real_bits() == 64 { 0.0001 } else { 0.002 }
     let tolerance: Real = if real_bits() == 64 { 0.000001 } else { 0.01 }
     for p in 0..starts.len() {
         for i in 0..starts[p].data.len() {
