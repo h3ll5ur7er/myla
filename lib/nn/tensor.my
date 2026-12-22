@@ -1,0 +1,150 @@
+// nn.tensor: numbers in a shape. `Tensor` is what every other module of nn
+// computes with: a flat list of numbers and the sizes it is read by, the last
+// one running fastest, so the element [i, j] of a tensor of the shape
+// [rows, cols] is `data[i * cols + j]`.
+
+import std.list as list
+
+// The number type of everything in nn: weights, gradients, data. Changing
+// this one line (and nothing else) makes the whole library compute in
+// float32.
+pub typealias Real = float64
+
+// How many bits a `Real` has: 64, or 32 when it is float32.
+pub fun real_bits() -> int {
+    // 2^-30 beside 1 is lost in float32
+    let x: Real = 1.0 + 1.0 / 1073741824.0
+    return if x > 1.0 { 64 } else { 32 }
+}
+
+// Numbers in a shape: `shape` holds the sizes, `data` their product of
+// numbers, row by row.
+#derive(Eq)
+pub struct Tensor {
+    shape: [int],
+    data: [Real],
+}
+
+// How many numbers a tensor of the shape has: the product of its sizes, 1
+// for `[]`.
+#test([2, 3, 4])[24]
+#test([])[1]
+#test([5, 0])[0]
+pub fun size_of(shape: [int]) -> int {
+    var n = 1
+    for s in shape { n *= s }
+    return n
+}
+
+// The shape as text, `[2, 3]`.
+#test([2, 3])["[2, 3]"]
+#test([])["[]"]
+pub fun shape_text(shape: [int]) -> str {
+    return "[" + shape.map((s) => f"{s}").join(", ") + "]"
+}
+
+// A tensor of the shape with `data` in it. A failure when the shape has
+// another number of elements.
+#test([2, 2], [1.0, 2.0, 3.0, 4.0])[Tensor { shape: [2, 2], data: [1.0, 2.0, 3.0, 4.0] }]
+#test([2, 3], [1.0])[panic("tensor: the shape [2, 3] has 6 numbers, the data 1")]
+#track_caller
+pub fun tensor(shape: [int], data: [Real]) -> Tensor {
+    if size_of(shape) != data.len() {
+        panic(f"tensor: the shape {shape_text(shape)} has {size_of(shape)} numbers, the data {data.len()}")
+    }
+    return Tensor { shape: shape, data: data }
+}
+
+// A tensor of the shape with every number `value`.
+#test([2], 0.5)[Tensor { shape: [2], data: [0.5, 0.5] }]
+pub fun filled(shape: [int], value: Real) -> Tensor {
+    return Tensor { shape: shape, data: list.filled(size_of(shape), value) }
+}
+
+// A tensor of the shape with every number 0.
+#test([1, 2])[Tensor { shape: [1, 2], data: [0.0, 0.0] }]
+pub fun zeros(shape: [int]) -> Tensor {
+    return filled(shape, 0.0)
+}
+
+// Rows of equal length as a tensor of the shape [rows, length]. A failure
+// when a row has another length than the first.
+#test([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])[Tensor { shape: [3, 2], data: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] }]
+#test([[1.0, 2.0], [3.0]])[panic("from_rows: row 1 has 1 numbers, row 0 has 2")]
+#track_caller
+pub fun from_rows(rows: [[Real]]) -> Tensor {
+    let width = if rows.len() > 0 { rows[0].len() } else { 0 }
+    var data: [Real] = []
+    for i in 0..rows.len() {
+        if rows[i].len() != width { panic(f"from_rows: row {i} has {rows[i].len()} numbers, row 0 has {width}") }
+        data.extend(rows[i])
+    }
+    return Tensor { shape: [rows.len(), width], data: data }
+}
+
+// The index of the largest number of `xs`, the first of equal ones; 0 for an
+// empty list.
+#test([0.1, 0.7, 0.2])[1]
+#test([2.0, 2.0])[0]
+pub fun argmax(xs: [Real]) -> int {
+    return largest(xs, 0, xs.len())
+}
+
+// `argmax` of the `n` numbers from `start`, counted from `start`.
+#test([9.0, 0.1, 0.7], 1, 2)[1]
+pub fun largest(xs: [Real], start: int, n: int) -> int {
+    var best = 0
+    for i in 0..n {
+        if xs[start + i] > xs[start + best] { best = i }
+    }
+    return best
+}
+
+impl Tensor {
+    // How many numbers it has.
+    #test(zeros([2, 3]))[6]
+    fun size(self) -> int {
+        return self.data.len()
+    }
+
+    // The number at `index`, one position for each size of the shape.
+    #test(tensor([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), [1, 2])[6.0]
+    #test(zeros([2, 3]), [1])[panic("at: 1 positions for the shape [2, 3]")]
+    #test(zeros([2, 3]), [1, 3])[panic("at: position 3 of a size 3 in [2, 3]")]
+    #track_caller
+    fun at(self, index: [int]) -> Real {
+        if index.len() != self.shape.len() { panic(f"at: {index.len()} positions for the shape {shape_text(self.shape)}") }
+        var i = 0
+        for d in 0..self.shape.len() {
+            if index[d] < 0 || index[d] >= self.shape[d] { panic(f"at: position {index[d]} of a size {self.shape[d]} in {shape_text(self.shape)}") }
+            i = i * self.shape[d] + index[d]
+        }
+        return self.data[i]
+    }
+
+    // Row `i` along the first size: the `i`-th sample of a batch.
+    #test(tensor([2, 2], [1.0, 2.0, 3.0, 4.0]), 1)[[3.0, 4.0]]
+    fun row(self, i: int) -> [Real] {
+        let n = self.row_size()
+        return self.data[i * n:(i + 1) * n]
+    }
+
+    // How many numbers a row along the first size has.
+    #test(zeros([5, 2, 3]))[6]
+    #test(zeros([5]))[1]
+    fun row_size(self) -> int {
+        return size_of(self.shape[1:])
+    }
+
+    // The same numbers in another shape. A failure when it has another
+    // number of elements.
+    #test(tensor([4], [1.0, 2.0, 3.0, 4.0]), [2, 2])[Tensor { shape: [2, 2], data: [1.0, 2.0, 3.0, 4.0] }]
+    #test(zeros([4]), [3])[panic("reshaped: [4] has 4 numbers, [3] has 3")]
+    #track_caller
+    fun reshaped(self, shape: [int]) -> Tensor {
+        if size_of(shape) != self.data.len() {
+            panic(f"reshaped: {shape_text(self.shape)} has {self.data.len()} numbers, {shape_text(shape)} has {size_of(shape)}")
+        }
+        return Tensor { shape: shape, data: self.data }
+    }
+}
