@@ -25,6 +25,7 @@ import sys
 import tempfile
 import unittest
 
+from ._native import HOST_TARGET
 from ._tools import STDLIB_ROOT, native_compiler, selfhost_tool
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
@@ -33,16 +34,16 @@ I18N = "examples/i18n_cli/src/main.my"
 TODO = "examples/ui_todo.my"
 
 # (program, target): bytes, as `myla build` writes it (2026-12-22, MYLA-1731
-# to MYLA-1735)
+# to MYLA-1735, and without the functions' names, MYLA-1738)
 SIZES = {
-    ("hello", "x86_64-linux"): 23_976,
-    ("hello", "wasm32-wasi"): 23_863,
-    (I18N, "x86_64-linux"): 268_424,
-    (I18N, "wasm32-wasi"): 383_782,
-    (TODO, "x86_64-linux"): 2_757_928,
-    (TODO, "aarch64-linux"): 4_611_992,
-    (TODO, "x86_64-windows"): 2_058_752,
-    (TODO, "wasm32-wasi"): 2_869_583,
+    ("hello", "x86_64-linux"): 18_208,
+    ("hello", "wasm32-wasi"): 22_154,
+    (I18N, "x86_64-linux"): 235_424,
+    (I18N, "wasm32-wasi"): 371_280,
+    (TODO, "x86_64-linux"): 2_380_360,
+    (TODO, "aarch64-linux"): 4_193_488,
+    (TODO, "x86_64-windows"): 2_076_672,
+    (TODO, "wasm32-wasi"): 2_780_323,
 }
 MARGIN = 1.05
 TOOLS = {"x86_64-linux": ("as", "ld"), "aarch64-linux": ("clang", "ld.lld"), "wasm32-wasi": ("clang", "wasm-ld"),
@@ -70,6 +71,47 @@ class BinarySize(unittest.TestCase):
                     self.assertLessEqual(n, int(size * MARGIN), f"{program} for {target} is {n:,} bytes, {n - size:+,} "
                                          f"over what was measured ({size:,}): what came with is what "
                                          "scripts/size_report.py says (see this test's docstring)")
+
+
+class Names(unittest.TestCase):
+    """The names of a program's functions are in it only on request (D518,
+    MYLA-1738): `--symbols` or, where there is one, `-g`."""
+
+    SOURCE = 'fun quite_a_name(n: int) -> int {\n    if n < 2 { return n }\n    return quite_a_name(n - 1) + quite_a_name(n - 2)\n}\nfun main() {\n    print(quite_a_name(9))\n    panic("on purpose")\n}\n'
+
+    def test_names_on_request(self) -> None:
+        myla = selfhost_tool("main")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "prog.my")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(self.SOURCE)
+            for target, tools in TOOLS.items():
+                if any(not shutil.which(t) for t in tools):
+                    continue
+                with self.subTest(target=target):
+                    def build(*flags: str) -> bytes:
+                        out = os.path.join(tmp, "out")
+                        proc = subprocess.run([myla, "build", src, "-o", out, "--target", target, "--stdlib", STDLIB_ROOT, *flags],
+                                              capture_output=True, text=True, cwd=tmp)
+                        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+                        with open(out, "rb") as fh:
+                            return fh.read()
+                    def says_name(exe: bytes) -> bool:
+                        return b"quite_a_name" in exe
+                    plain, named = build(), build("--symbols")
+                    self.assertEqual((says_name(plain), says_name(named)), (False, True))
+                    self.assertLess(len(plain), len(named))
+                    if target.startswith("x86_64"):
+                        both = build("-g")
+                        self.assertTrue(says_name(both))
+                        self.assertTrue(both == build("--symbols", "-g") == build("-g", "--symbols"), "-g has the names")
+                    if target != HOST_TARGET:
+                        continue
+                    # a runtime error's message and position don't need them
+                    build()
+                    ran = subprocess.run([os.path.join(tmp, "out")], capture_output=True, text=True)
+                    self.assertEqual((ran.returncode, ran.stdout), (1, "34\n"))
+                    self.assertEqual(ran.stderr, f"runtime error: on purpose\n  --> {src}:7:10\n")
 
 
 class SizeReport(unittest.TestCase):

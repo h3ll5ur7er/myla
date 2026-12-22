@@ -347,9 +347,10 @@ def native_build(program: Program, binary: str, entry_path: str | None = None, d
     """Compile `program` to the native binary `binary` with the self-hosted CLI.
     `entry_path` names the entry file in runtime-error positions, as `myla
     build <entry_path>` would; `checked`: integer overflow traps (`--checked`,
-    D175)."""
+    D175). With the functions' names (`--symbols`), which the stacks of a
+    program that hangs are read by."""
     cmd = [selfhost_tool("main"), "build", entry_path or program.entry_file, "-o", binary,
-           "--stdlib", STDLIB_ROOT, *target_flags()]
+           "--symbols", "--stdlib", STDLIB_ROOT, *target_flags()]
     if debug:
         cmd.append("-g")
     if checked:

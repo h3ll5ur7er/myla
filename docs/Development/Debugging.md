@@ -4,6 +4,20 @@ Debug information (`myla build -g`) is written for x86-64, Linux and Windows ([[
 
 [TOC]
 
+## Names without debug information
+
+A built program carries the names of its functions only when asked to (D518, [[MYLA-1738]]):
+
+| Built by | Names | Read by |
+| --- | --- | --- |
+| `myla build` | none | |
+| `myla build --symbols` | the symbol table (ELF's; COFF's in a Windows program), wasm's name section | gdb's `bt`, `perf`, valgrind with `nm`, the stack traces of a browser and of Node |
+| `myla build -g` | those and the DWARF below | gdb, lldb |
+| `myla run`, `myla test`, `myla preview` | as `--symbols` | |
+| `scripts/bootstrap.sh` (`build/myla`, `build/myla-lsp`) | as `--symbols` | |
+
+A runtime error never needs them: its message and its `file:line:column` are text the compiler puts into the program, and Myla prints no stack trace.
+
 ## In VS Code
 
 With the VS Code extension and gdb installed, `F5` on a `.my` file builds it with `myla build -g` and debugs it: breakpoints (conditions, hit counts, functions), stepping, the call stack, locals and arguments to expand, evaluation in the Debug Console and on hover, and a stop where a runtime error happens, with its message. The extension's own debug adapter drives gdb through its machine interface (D78, [[MYLA-99]]); how it works is on [[Architecture/Editor-tooling]], the launch attributes in the extension's README.

@@ -17,7 +17,7 @@ from std.io import write, eprintln, errno_text
 from std.fs import write_to_file, remove_file
 from .loader import load_program_opts, load_options, LoadOptions, for_target, for_host, copied_modules, file_of, Loaded, type_errors, warning_reports, in_stdlib, normalize, is_absolute, is_library_module, std_tree_root, same_dir
 from .stdroot import EMBEDDED_ROOT, is_embedded
-from .target import Target, Os, parse_target, host, toolchain, with_files, with_libs, missing_tool, unsupported, targets
+from .target import Target, Names, names_link, Os, parse_target, host, toolchain, with_files, with_libs, missing_tool, unsupported, targets
 from .diag import render, Report
 from .checker import build_checker_lazy, Checker, CheckErr
 from .codegen import new_codegen
@@ -112,7 +112,7 @@ pub fun compile_program(entry: str, given: LoadOptions, debug: bool, checked: bo
     var native = for_target(opts, target)
     native.runtime = true
     let (ch, warnings) = load_and_check_warned(file, native)?
-    if debug && !target.debug_info { return Err(after_warnings(warnings, format("myla: -g is not supported for {} yet", target.name))) }
+    if debug && !target.debug_info { return Err(after_warnings(warnings, format("myla: -g is not supported for {} yet (--symbols keeps the functions' names)", target.name))) }
     var g = new_codegen(ch.checker)
     g.set_target(target)
     g.checked = checked
@@ -329,7 +329,7 @@ pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, targ
     if entry != file { nopts.overrides[copy_key(entry, opts.stdlib_root, target.copies)] = h.source }
     else { nopts.overrides[file] = h.source }
     // built checked: overflow traps under `myla test`, natively too (D175)
-    if cmd_build(entry, out, nopts, false, true, target) != 0 {
+    if cmd_build(entry, out, nopts, Names.Symbols, true, target) != 0 {
         // the harness kept, for a look at the code added to the file
         let kept = write_to_file(out + ".my", h.source)
         return Err(format("myla: the test harness of {} didn't build: its errors above are at positions past the file's end, in the code added to it (kept at {}.my)", file, out))
@@ -718,16 +718,16 @@ fun removed(path: str) -> bool {
 // and lld for another Linux target (MYLA-163) and for wasm32-wasi (a module
 // for a WASI host such as tools/wasm/run.mjs, MYLA-158; MYLA-276); clang and
 // lld-link for Windows, linking the import libraries `libs`
-// (`import_files`, D211, MYLA-702, MYLA-722). With `debug` (`-g`) the
-// link keeps the debug information (the toolchain's `debug_link`, MYLA-757).
-#test(targets()[0], targets()[0], "a.s", "a.o", "a", [], false)[(["as", "--64", "-o", "a.o", "a.s"], ["ld", "-o", "a", "a.o"])] // the host's own: GNU as and ld
-#test(targets()[1], targets()[0], "a.s", "a.o", "a", [], false)[(["clang", "--target=aarch64-linux-gnu", "-c", "-o", "a.o", "a.s"], ["ld.lld", "-static", "-o", "a", "a.o"])] // another Linux: clang and lld (MYLA-163)
-#test(targets()[3], targets()[0], "a.s", "a.o", "a.exe", ["k.lib", "u.lib"], true)[(["clang", "--target=x86_64-pc-windows-msvc", "-c", "-o", "a.o", "a.s"], ["lld-link", "/nologo", "/Brepro", "/subsystem:console", "/entry:_start", "/nodefaultlib", "/stack:125829120", "/out:a.exe", "a.o", "k.lib", "u.lib", "/debug:dwarf", "/opt:ref"])] // the libraries for `{libs}`, `-g`'s words last (MYLA-757)
-pub fun build_commands(target: Target, host: Target, asm: str, obj: str, out: str, libs: [str], debug: bool = false) -> ([str], [str]) {
+// (`import_files`, D211, MYLA-702, MYLA-722). `names`: which names of its
+// functions the program carries (D518, the toolchain's `names_link`).
+#test(targets()[0], targets()[0], "a.s", "a.o", "a", [], Names.Bare)[(["as", "--64", "-o", "a.o", "a.s"], ["ld", "-o", "a", "a.o", "-s"])] // the host's own: GNU as and ld
+#test(targets()[1], targets()[0], "a.s", "a.o", "a", [], Names.Bare)[(["clang", "--target=aarch64-linux-gnu", "-c", "-o", "a.o", "a.s"], ["ld.lld", "-static", "-o", "a", "a.o", "-s"])] // another Linux: clang and lld (MYLA-163)
+#test(targets()[3], targets()[0], "a.s", "a.o", "a.exe", ["k.lib", "u.lib"], Names.Debug)[(["clang", "--target=x86_64-pc-windows-msvc", "-c", "-o", "a.o", "a.s"], ["lld-link", "/nologo", "/Brepro", "/subsystem:console", "/entry:_start", "/nodefaultlib", "/stack:125829120", "/out:a.exe", "a.o", "k.lib", "u.lib", "/debug:dwarf", "/opt:ref"])] // the libraries for `{libs}`, `-g`'s words last (MYLA-757)
+pub fun build_commands(target: Target, host: Target, asm: str, obj: str, out: str, libs: [str], names: Names) -> ([str], [str]) {
     let tools = toolchain(target, host)
     let files = ["asm": asm, "obj": obj, "out": out]
     var link = with_libs(with_files(tools.link, files), libs)
-    if debug { for w in tools.debug_link { link.push(w) } }
+    for w in names_link(tools, names) { link.push(w) }
     return (with_files(tools.assemble, files), link)
 }
 
@@ -768,12 +768,12 @@ fun each_target_has_its_tools() {
     let x86 = parse_target("x86_64-linux").expect("x86_64-linux")
     let a64 = parse_target("aarch64-linux").expect("aarch64-linux")
     let wasm = parse_target("wasm32-wasi").expect("wasm32-wasi")
-    assert(build_commands(x86, x86, "a.s", "a.o", "a", []) == (["as", "--64", "-o", "a.o", "a.s"], ["ld", "-o", "a", "a.o"]), "x86-64 on x86-64")
-    assert(build_commands(a64, a64, "a.s", "a.o", "a", []) == (["as", "-o", "a.o", "a.s"], ["ld", "-o", "a", "a.o"]), "aarch64 on aarch64")
-    assert(build_commands(a64, x86, "a.s", "a.o", "a", []) == (["clang", "--target=aarch64-linux-gnu", "-c", "-o", "a.o", "a.s"], ["ld.lld", "-static", "-o", "a", "a.o"]), "aarch64 on x86-64")
-    assert(build_commands(x86, a64, "a.s", "a.o", "a", []) == (["clang", "--target=x86_64-linux-gnu", "-c", "-o", "a.o", "a.s"], ["ld.lld", "-static", "-o", "a", "a.o"]), "x86-64 on aarch64")
+    assert(build_commands(x86, x86, "a.s", "a.o", "a", [], Names.Symbols) == (["as", "--64", "-o", "a.o", "a.s"], ["ld", "-o", "a", "a.o"]), "x86-64 on x86-64")
+    assert(build_commands(a64, a64, "a.s", "a.o", "a", [], Names.Symbols) == (["as", "-o", "a.o", "a.s"], ["ld", "-o", "a", "a.o"]), "aarch64 on aarch64")
+    assert(build_commands(a64, x86, "a.s", "a.o", "a", [], Names.Symbols) == (["clang", "--target=aarch64-linux-gnu", "-c", "-o", "a.o", "a.s"], ["ld.lld", "-static", "-o", "a", "a.o"]), "aarch64 on x86-64")
+    assert(build_commands(x86, a64, "a.s", "a.o", "a", [], Names.Symbols) == (["clang", "--target=x86_64-linux-gnu", "-c", "-o", "a.o", "a.s"], ["ld.lld", "-static", "-o", "a", "a.o"]), "x86-64 on aarch64")
     let wasm_tools = (["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext", "-c", "-o", "a.o", "a.s"], ["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", "a", "a.o"])
-    assert(build_commands(wasm, x86, "a.s", "a.o", "a", []) == wasm_tools && build_commands(wasm, a64, "a.s", "a.o", "a", []) == wasm_tools, "wasm32 on either")
+    assert(build_commands(wasm, x86, "a.s", "a.o", "a", [], Names.Symbols) == wasm_tools && build_commands(wasm, a64, "a.s", "a.o", "a", [], Names.Symbols) == wasm_tools, "wasm32 on either")
     for t in [x86, a64, wasm] { assert(import_command(t, x86, "a", "kernel32.dll").len() == 0, t.name + " has no import library") }
     // Windows from either (D211)
     let win = parse_target("x86_64-windows").expect("x86_64-windows")
@@ -781,15 +781,18 @@ fun each_target_has_its_tools() {
     let libs = ["a.exe.kernel32.lib", "a.exe.bcrypt.lib"]
     let win_tools = (["clang", "--target=x86_64-pc-windows-msvc", "-c", "-o", "a.exe.o", "a.exe.s"],
                      ["lld-link", "/nologo", "/Brepro", "/subsystem:console", "/entry:_start", "/nodefaultlib", "/stack:125829120", "/out:a.exe", "a.exe.o", "a.exe.kernel32.lib", "a.exe.bcrypt.lib"])
-    assert(build_commands(win, x86, "a.exe.s", "a.exe.o", "a.exe", libs) == win_tools && build_commands(win, a64, "a.exe.s", "a.exe.o", "a.exe", libs) == win_tools, "windows")
+    assert(build_commands(win, x86, "a.exe.s", "a.exe.o", "a.exe", libs, Names.Bare) == win_tools && build_commands(win, a64, "a.exe.s", "a.exe.o", "a.exe", libs, Names.Bare) == win_tools, "windows")
     assert(import_command(win, x86, "a.exe", "kernel32.dll") == ["llvm-dlltool", "-m", "i386:x86-64", "-d", "a.exe.kernel32.def", "-l", "a.exe.kernel32.lib"], "windows' import library")
     assert(import_command(win, x86, "a.exe", "bcrypt.dll") == ["llvm-dlltool", "-m", "i386:x86-64", "-d", "a.exe.bcrypt.def", "-l", "a.exe.bcrypt.lib"], "bcrypt's")
     // -g: lld-link keeps the DWARF and still leaves out what isn't called
     // (MYLA-757); the other linkers keep it anyway
     var win_debug = win_tools.1
     for w in ["/debug:dwarf", "/opt:ref"] { win_debug.push(w) }
-    assert(build_commands(win, x86, "a.exe.s", "a.exe.o", "a.exe", libs, true) == (win_tools.0, win_debug), "windows -g")
-    for t in [x86, a64, wasm] { assert(build_commands(t, x86, "a.s", "a.o", "a", [], true) == build_commands(t, x86, "a.s", "a.o", "a", []), t.name + " -g links as without") }
+    assert(build_commands(win, x86, "a.exe.s", "a.exe.o", "a.exe", libs, Names.Debug) == (win_tools.0, win_debug), "windows -g")
+    for t in [x86, a64, wasm] { assert(build_commands(t, x86, "a.s", "a.o", "a", [], Names.Debug) == build_commands(t, x86, "a.s", "a.o", "a", [], Names.Symbols), t.name + " -g links as --symbols") }
+    // without names (D518)
+    assert(build_commands(x86, x86, "a.s", "a.o", "a", [], Names.Bare).1 == ["ld", "-o", "a", "a.o", "-s"], "x86-64 without names")
+    assert(build_commands(wasm, x86, "a.s", "a.o", "a", [], Names.Bare).1[^1] == "--strip-all", "wasm32 without names")
 }
 
 // Run one step of a build: false when it worked; a missing tool named, with
@@ -811,9 +814,10 @@ fun build_step(argv: [str], label: str, target: Target, needs: str) -> bool {
 }
 
 // `target`'s tools are `build_commands`'. `checked`: integer overflow traps
-// (`--checked`, D175).
-pub fun cmd_build(file: str, output: str, opts: LoadOptions, debug: bool, checked: bool, target: Target) -> int32 {
-    let c = match compile_program(file, opts, debug, checked, target) {
+// (`--checked`, D175). `names`: the names the program carries, `-g`'s debug
+// information among them.
+pub fun cmd_build(file: str, output: str, opts: LoadOptions, names: Names, checked: bool, target: Target) -> int32 {
+    let c = match compile_program(file, opts, names == Names.Debug, checked, target) {
         Ok(c) => c,
         Err(e) => {
             eprintln(e)
@@ -821,15 +825,15 @@ pub fun cmd_build(file: str, output: str, opts: LoadOptions, debug: bool, checke
         },
     }
     for w in c.warnings { eprintln(w) }
-    return link_program(c, output, target, debug)
+    return link_program(c, output, target, names)
 }
 
 // The compiled program `c` assembled and linked for `target` to the
-// executable `output` (`debug`: the link keeps the debug information): its
+// executable `output` (`names`: those it carries of its functions): its
 // assembly written to `<output>.s`, the target's assembler and linker run,
 // and the intermediate files removed; the exit status, 1 with the reason
 // printed when a step failed.
-pub fun link_program(c: Compiled, output: str, target: Target, debug: bool) -> int32 {
+pub fun link_program(c: Compiled, output: str, target: Target, names: Names) -> int32 {
     let asm = c.asm
     let imports = c.imports
     let asm_path = output + ".s"
@@ -843,7 +847,7 @@ pub fun link_program(c: Compiled, output: str, target: Target, debug: bool) -> i
     }
     let here = host()
     let needs = toolchain(target, here).needs
-    let assemble = build_commands(target, here, asm_path, obj_path, output, []).0
+    let assemble = build_commands(target, here, asm_path, obj_path, output, [], names).0
     if build_step(assemble, "myla: assembler failed", target, needs) {
         return 1
     }
@@ -870,7 +874,7 @@ pub fun link_program(c: Compiled, output: str, target: Target, debug: bool) -> i
             libs.push(lib_path)
         }
     }
-    let link = build_commands(target, here, asm_path, obj_path, output, libs, debug).1
+    let link = build_commands(target, here, asm_path, obj_path, output, libs, names).1
     if build_step(link, "myla: linker failed", target, needs) {
         return 1
     }

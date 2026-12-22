@@ -1,6 +1,6 @@
 # Binary size
 
-What a program built by `myla build` carries and why, how to find out for one, and what was done about it ([[MYLA-1730]] to [[MYLA-1737]], 2026-12-22).
+What a program built by `myla build` carries and why, how to find out for one, and what was done about it ([[MYLA-1730]] to [[MYLA-1739]], 2026-12-22).
 
 [TOC]
 
@@ -19,7 +19,7 @@ The code generator starts at the program's entry point and at the runtime functi
 | A runtime error's position | the function it can happen in is there |
 | The other side of an `if` on a constant | never, see below |
 | `#test` cases, checks for them | never, but under `myla test --native` |
-| The symbol table (ELF), the name section (wasm) | always: 14 % of the to-do list's x86-64 binary and 4 % of its module. A Windows program has none |
+| The symbol table (ELF), the name section (wasm) | built with `--symbols` or `-g`, or by `myla run` and `test` (D518, [[MYLA-1738]]; what reads them: [[Development/Debugging]]). In a Windows program likewise |
 
 What isn't known before the program runs keeps both sides: an environment variable (`MYLA_UI_AUTOMATION`), a `match` on a value whose variant this target never makes, a function kept in a list and never called.
 
@@ -94,9 +94,17 @@ What each step took from the to-do list, in that order of targets:
 | Copies of large values as loops ([[MYLA-1734]]) | 0 | 2,028,744 | 0 | 0 |
 | Values left on wasm's stack ([[MYLA-1735]]) | 0 | 0 | 0 | 93,862 |
 
+Without the names ([[MYLA-1738]], D518), later the same day:
+
+| Program | x86-64 Linux | aarch64 Linux | x86-64 Windows | wasm32 |
+| --- | ---: | ---: | ---: | ---: |
+| hello world | 23,960 → 18,208 | 33,832 → 27,952 | 22,528, as before | 23,849 → 22,154 |
+| `i18n_cli` | 268,408 → 235,424 | 473,144 → 437,272 | 252,928, as before | 383,769 → 371,280 |
+| `ui_todo` | 2,778,856 → 2,380,360 | 4,647,360 → 4,193,488 | 2,076,672, as before | 2,899,236 → 2,780,323 |
+| Genbeya Lite | 3,937,096 → 3,254,432 | 6,609,912 → 5,852,888 | 3,004,928, as before | 4,135,790 → 3,924,980 |
+
 ## What was left
 
-- The symbol table and the name section: [[MYLA-1738]], a decision.
 - The parts a run turns on by an environment variable or finds on the desktop can't go without a build that says so: [[MYLA-1739]], a decision.
 - The carried font as compressed text: about 60 KB less for a decompression at each start that uses it ([[MYLA-1740]]).
 - Functions that are the same but for their names (instances over types of one layout) made one: 30 KB of x86-64's code, 69 KB of aarch64's as it was. Not worth the risk to what tells functions apart (their positions, gdb's names).

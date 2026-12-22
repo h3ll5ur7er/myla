@@ -15,7 +15,7 @@ from std.fs import exists, is_dir, list_dir, make_dir_all, write_to_file, curren
 from std.process import args, command
 from std.test import run_code
 from .loader import LoadOptions
-from .target import Target
+from .target import Target, Names
 from .driver import cmd_build, cmd_interp, own_tests, native_tests, emulator, load_for_host, decode, scratch_dir, scratch_sep, test_in_own_job
 from .interp import TestOptions, selected
 from .diag import write_report   // the report, and why it failed (MYLA-1120)
@@ -106,10 +106,10 @@ fun with_program() -> Option<Here> {
     return Some(h)
 }
 
-// `myla build [-g] [--checked] [--target <t>]`: `src/main.my` to
+// `myla build [-g] [--symbols] [--checked] [--target <t>]`: `src/main.my` to
 // `build/<name>` (with the target's suffix: `build/<name>.exe` for
 // Windows, MYLA-700).
-pub fun project_build(base: LoadOptions, debug: bool, checked: bool, target: Target) -> int32 {
+pub fun project_build(base: LoadOptions, names: Names, checked: bool, target: Target) -> int32 {
     let h = match with_program() {
         Some(h) => h
         None => { return 1 }
@@ -123,7 +123,7 @@ pub fun project_build(base: LoadOptions, debug: bool, checked: bool, target: Tar
         },
     }
     let entry = shown(h, h.project.root.dir + "/src/main.my")
-    return cmd_build(entry, shown(h, out_dir + "/" + h.project.root.name + target.exe_suffix), options(h, base), debug, checked, target)
+    return cmd_build(entry, shown(h, out_dir + "/" + h.project.root.name + target.exe_suffix), options(h, base), names, checked, target)
 }
 
 // `myla run [args…]`: `src/main.my` built (checked, as `myla run` builds
@@ -168,7 +168,7 @@ pub fun project_test(base: LoadOptions, sel: TestOptions, native: bool, target: 
     var options = sel
     if is_dir(tests_dir) && h.project.root.has_program && !sel.list {
         // built checked, as everything `myla test` runs is (D175)
-        let built = project_build(base, false, true, target)
+        let built = project_build(base, Names.Symbols, true, target)
         if built != 0 { return built }
         options.program = h.project.root.dir + "/build/" + h.project.root.name + target.exe_suffix
     }
@@ -276,7 +276,7 @@ fun run_test_program_natively(h: Here, path: str, opts: LoadOptions, target: Tar
     }
     let out = dir + scratch_sep() + "program" + target.exe_suffix
     // checked, as `myla test` runs everything (D175)
-    if cmd_build(file, out, opts, false, true, target) != 0 {
+    if cmd_build(file, out, opts, Names.Symbols, true, target) != 0 {
         let gone = remove_dir_all(dir)
         return [format("FAIL  {}: didn't build\n", file)]
     }
