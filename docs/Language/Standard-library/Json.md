@@ -1,201 +1,74 @@
 # std.json
 
-JSON values, parsing and writing ([[MYLA-79]]), following Python's `json` module: the burn tests compare them on thousands of random and broken texts.
-
-```myla
-from std.json import Json, parse, to_string, field
-
-fun main() {
-    match parse("{\"id\": 1, \"method\": \"initialize\"}") {
-        Ok(msg) => {
-            match field(msg, "method") {
-                Some(Json.Str(m)) => { print(m) },
-                _ => { print("no method") },
-            }
-            print(to_string(Json.Array([Json.Int(1), Json.Null])))
-        },
-        Err(e) => { print(format("{}:{}: {}", e.line, e.col, e.msg)) },
-    }
-}
-// output:
-// initialize
-// [1,null]
-```
-
-| Item | Meaning |
-| --- | --- |
-| `enum Json { Null, Bool(bool), Int(int64), Float(float64), Str(str), Array([Json]), Object([(str, Json)]) }` | A number without fraction or exponent that fits in int64 is an `Int`, any other a `Float`; an object keeps its members in order, duplicates included |
-| `parse(text: str) -> Result<Json, JsonError>` | One value, with whitespace around it allowed. A number of any length reads in time linear in its length: past 800 significant digits the rest only count as whether one isn't 0, which rounds to the same float64 ([[MYLA-795]]; a number of 64,000 digits took 11 s, now under 1 ms, 2026-11-18 at e659342) |
-| `struct JsonError { kind: JsonErrorKind, msg: str, line: int32, col: int32, path: str }` | A `Syntax` error of `parse` has Python 3.13's message and position (the column counts characters) and an empty `path`; the others come from decoding ([below](#typed-values)). `e.message()` is `msg`; `{e}` writes `line:col: msg` for an error in the text, `path: msg` for the others |
-| `to_string(j: Json) -> str` | Compact text, as `json.dumps(j, ensure_ascii=False, separators=(",", ":"))` writes it: floats in their shortest form, control characters escaped, other characters as they are; but NaN and the infinities, which JSON has no form for, are `null` |
-| `field(j: Json, key: str) -> Option<Json>` | An object's member (the last one with that key, as Python keeps it) |
-| `at(j: Json, path: str) -> Option<Json>` | The value at a path, below |
-| `pretty(j: Json, indent: int = 2) -> str` | Text with one item or member on a line, below |
-| `obj(members: [(str, Json)])`, `arr(items: [Json])`, `num(x: float64)`, `text(s: str)` | Constructors, all `-> Json`, below |
-| `j.as_int()`, `j.as_float()`, `j.as_str()`, `j.as_bool()`, `j.as_list()`, `j.as_object()` | Typed getters, below |
-
-Like Python, `parse` reads `NaN`, `Infinity` and `-Infinity`; unlike Python, `to_string` and `pretty` write them as `null`, as JavaScript's `JSON.stringify` does, since a text with them isn't JSON and most readers refuse it (Python writes them, Go's `encoding/json` fails; [[MYLA-424]]). Unlike Python, a `\u` escape of a lone surrogate is an error, since a Myla string holds UTF-8, and nesting is limited to 200 levels (what every implementation's stack takes: the interpreters run the parser's recursion on their own).
-
-## Building, reading and printing values
-
-The constructors, the getters, paths and the pretty printer came with [[MYLA-332]].
+JSON is a text format for data that nearly every language and web service understands. This module turns your structs into JSON and back, and reads JSON whose shape you don't know beforehand.
 
 ```myla
 import std.json as json
 
+#derive(Json)
+struct Player {
+    name: str,
+    scores: [int],
+    team: Option<str>,
+}
+
 fun main() {
-    let doc = json.obj([
-        ("name", json.text("demo")),
-        ("version", json.num(2.0)),
-        ("ratio", json.num(0.75)),
-        ("tags", json.arr([json.text("a"), json.text("b")])),
-        ("owner", json.obj([("emails", json.arr([json.text("ada@example.org")]))])),
-    ])
-    print(json.pretty(doc))
-    match json.at(doc, "owner.emails[0]") {
-        Some(v) => print(v.as_str().unwrap_or("not a string"))
-        None => print("none")
+    let text = json.encode(Player { name: "Ann", scores: [3, 9], team: None })
+    print(text)
+    match json.decode<Player>("{\"name\": \"Bob\", \"scores\": [], \"team\": \"red\"}") {
+        Ok(p) => print(p.team.unwrap_or("no team"))
+        Err(e) => print(f"{e}")
     }
-    print(json.at(doc, "version").and_then((v) => v.as_int()).unwrap_or(0))
-    print(json.at(doc, "ratio").and_then((v) => v.as_float()).unwrap_or(0.0))
-    print(json.at(doc, "tags[5]").is_none())
-    print(json.to_string(json.parse("[1, {\"x\": [true]}]").expect("valid")))
+    match json.decode<Player>("{\"name\": \"Cem\"}") {
+        Ok(p) => print(p.name)
+        Err(e) => print(f"{e}")
+    }
 }
 // output:
-// {
-//   "name": "demo",
-//   "version": 2,
-//   "ratio": 0.75,
-//   "tags": [
-//     "a",
-//     "b"
-//   ],
-//   "owner": {
-//     "emails": [
-//       "ada@example.org"
-//     ]
-//   }
-// }
-// ada@example.org
-// 2
-// 0.75
-// true
-// [1,{"x":[true]}]
+// {"name":"Ann","scores":[3,9]}
+// red
+// $.scores: missing field
 ```
 
-| Item | Meaning |
-| --- | --- |
-| `obj(members: [(str, Json)]) -> Json` | `Json.Object(members)` |
-| `arr(items: [Json]) -> Json` | `Json.Array(items)` |
-| `num(x: float64) -> Json` | An `Int` when `x` is a whole number of size below 2^53 (every such float64 is exact), as JavaScript writes `2.0` as `2`; a `Float` otherwise. A larger integer is `Json.Int(n)`, made directly |
-| `text(s: str) -> Json` | `Json.Str(s)` |
-| `j.as_int() -> Option<int64>` | The integer of an `Int`; a `Float` such as `1e2` gives none |
-| `j.as_float() -> Option<float64>` | The number of a `Float` or an `Int` |
-| `j.as_str() -> Option<str>`, `j.as_bool() -> Option<bool>` | The string of a `Str`, the truth value of a `Bool` |
-| `j.as_list() -> Option<[Json]>`, `j.as_object() -> Option<[(str, Json)]>` | The items of an `Array`, the members of an `Object` in order |
-
-A path for `at` is a series of steps: a key of an object after a dot, or an index of an array in brackets, as in `a.b[2].c`. The first key has no dot, and a path may start with an index (`[0].name`); "" is the value itself. A key is every byte up to the next `.` or `[`, and finds what `field` finds. `at` gives none when a step finds nothing (a missing key, an index past the end, an object where an array should be) or when the path isn't of that form (`a..b`, `a.`, `[x]`).
-
-`pretty(j, indent)` writes what Python's `json.dumps(j, indent=indent, ensure_ascii=False)` writes: each item or member on a line of its own, indented by `indent` more spaces a level, `": "` after a key, an empty array or object as `[]` or `{}`; an `indent` of 0 or less starts every item on a line without indenting it. A scratch comparison with Python found the same text for 2,000 random values at indents 0, 1, 2 and 4.
+[TOC]
 
 ## Typed values
 
-`#derive(Json)` on a struct or an enum writes its `impl ToJson` and `impl FromJson` ([[MYLA-385]], D172); `json.encode(v)` and `json.decode<T>(text)` go through them.
+Put `#derive(Json)` above a struct or enum, and import the module.
 
-```myla
-import std.json as json
-
-#derive(Json)
-struct Point {
-    x: int,
-    y: int,
-}
-
-#derive(Json)
-enum Shape {
-    Empty,
-    Circle(Point, float64),
-    Polygon([Point]),
-}
-
-#derive(Json)
-struct Drawing {
-    title: str,
-    shapes: [Shape],
-    tags: [str: int],
-    author: Option<str>,
-}
-
-fun main() {
-    let d = Drawing {
-        title: "demo",
-        shapes: [Shape.Empty, Shape.Circle(Point { x: 1, y: 2 }, 0.5), Shape.Polygon([Point { x: 0, y: 0 }])],
-        tags: ["draft": 1],
-        author: None,
-    }
-    let text = json.encode(d)
-    print(text)
-    match json.decode<Drawing>(text) {
-        Ok(back) => print(back.shapes.len())
-        Err(e) => print(f"{e}")
-    }
-    let p: Result<Point, json.JsonError> = json.decode("{\"x\": 3, \"y\": 4, \"z\": 5}")
-    print(p.map((v: Point) => v.x + v.y).unwrap_or(0))
-    match json.decode<Drawing>("{\"title\": \"t\", \"shapes\": [\"Empty\", {\"Circle\": [{\"x\": 1}, 2]}], \"tags\": {}}") {
-        Ok(back) => print("read")
-        Err(e) => print(f"{e}")
-    }
-}
-// output:
-// {"title":"demo","shapes":["Empty",{"Circle":[{"x":1,"y":2},0.5]},{"Polygon":[{"x":0,"y":0}]}],"tags":{"draft":1}}
-// 3
-// 7
-// $.shapes[1].Circle[0].y: missing field
-```
-
-| Item | Meaning |
+| Function | Does |
 | --- | --- |
-| `trait ToJson { fun to_json(self) -> Json }` | A value's JSON form. Writing never fails |
-| `trait FromJson { fun from_json(j: Json) -> Result<Self, JsonError> }` | A value read from its JSON form, a function without `self` (D172): `Point.from_json(j)`, or `T.from_json(j)` under `T: FromJson` |
-| `encode<T: ToJson>(v: T) -> str` | `to_string(v.to_json())` |
-| `decode<T: FromJson>(text: str) -> Result<T, JsonError>` | `parse`, then `T.from_json`. The type comes from explicit type arguments, `json.decode<Point>(text)`, or from where the result goes (`let p: Result<Point, JsonError> = json.decode(text)`, D169). Unlike `parse`, it refuses an integer beyond `int64`, below 2^64 in size, that a float64 doesn't hold exactly: `1:8: 9223372036854775809 can't be read exactly: beyond int64's range a number is a float64` (`OutOfRange`, at its line and column; D184) |
-| `enum JsonErrorKind { Syntax, MissingField, WrongType, OutOfRange, UnknownVariant }` | What is wrong: the text isn't JSON; an object lacks a field; a value of another kind than the type takes (a string for a number, a fraction for an integer, a variant with a payload it hasn't); an integer outside its type's range; a name that isn't one of the enum's variants |
-| `wrong_type(expected: str, found: Json) -> JsonError` | For an impl written by hand: `expected a version, found a string` at the value |
-| `members(j: Json, name: str) -> Result<[(str, Json)], JsonError>` | The members of an object; another value is an error naming the type `name` |
-| `member<T: FromJson>(fields: [(str, Json)], name: str) -> Result<T, JsonError>` | The member `name` (the last of that name, as `field` finds it) read as a `T`, its path step added to an error; a missing one is `MissingField` |
-| `optional_member<T: FromJson>(fields, name) -> Result<Option<T>, JsonError>` | The same, `None` when the member is absent or `null` |
-| `within<T>(r: Result<T, JsonError>, step: str) -> Result<T, JsonError>` | `r` with its error's path one step further in: `json.within(float64.from_json(item), "[2]")` reports `$[2]: …` (an array's element read by hand, as std.vector's `FromJson` does) |
+| `encode(v) -> str` | the value as JSON |
+| `decode<T>(text: str) -> Result<T, JsonError>` | a `T` read from JSON |
 
-What the derive writes:
+The type of `decode` can also come from where the result goes: `let p: Result<Player, json.JsonError> = json.decode(text)`.
 
-- **A struct** is an object of its fields, named as they are written, in their order. An `Option` field is left out when it is `None`, and reads back as `None` from an absent member or `null`. Any other field must be there; members the struct has no field for are ignored, and of two members of one name the last counts.
-- **An enum** is externally tagged: a variant without payload is its name, `"Empty"`; one with one payload an object of one member, `{"Dot": {"x": 1, "y": 2}}`; one with more an object whose member is the array of them, `{"Circle": [{"x": 1, "y": 2}, 0.5]}`. A variant without payload is read from its string only.
-- **Fields and payloads** must be `ToJson` and `FromJson` themselves, or the derive names the one that isn't: `cannot derive Json for struct 'Edge': field 'ends' has type '(int32, int32)', which isn't ToJson and FromJson (a tuple has no JSON form: make it a struct)`. A recursive type works (`struct Tree { kids: [Tree] }`). A type that derives `Json` can't also write either impl. A generic type derives it too ([[MYLA-379]]): `#derive(Json) struct Page<T> { items: [T], next: Option<str> }` gives `impl<T: ToJson> ToJson for Page<T>` and `impl<T: FromJson> FromJson for Page<T>`, so `json.decode<Page<Point>>(text)` works and `json.encode` of a `Page<Pos>` whose `Pos` has no JSON form is `type 'Page<Pos>' does not satisfy the bound 'T: ToJson' required by 'encode': 'Pos' isn't ToJson`. A program that derives it imports `std.json` (`cannot derive Json for 'P': std.json isn't imported (write 'import std.json as json')`).
+How values look:
 
-The built-in types:
+| Myla | JSON |
+| --- | --- |
+| a struct | an object with the fields' names |
+| numbers, `bool`, `str` | the same |
+| `char` | a string of one character |
+| `[T]` | an array |
+| `[str: V]` | an object |
+| `Option<T>` | the value or `null`; as a field, left out when `None` |
+| an enum's variant | `"Red"`; with one value `{"Dot": 5}`; with more `{"Line": [1, 2]}` |
 
-| Type | JSON | Read from |
-| --- | --- | --- |
-| `int8` … `int64`, `uint8` … `uint32` | a number | an `Int`, or a whole `Float` (`2.0`, `1e3`), in the type's range: `128` for an `int8` is `OutOfRange`, `1.5` `WrongType` |
-| `uint64` | a number; above `int64`'s range the nearest float, `1.8446744073709552e+19` | the same, or a whole `Float` below 2^64. Above 2^63 only a value a float64 holds (a multiple of 2048) comes back as itself: `decode` refuses an integer in the text that would lose its low bits, and the largest values, whose float is 2^64, are out of range; but `encode` of `9223372036854775809` writes the float `9.223372036854776e+18`, which reads back as `9223372036854775808` ([[MYLA-424]]) |
-| `float64`, `float32` | a number; NaN and the infinities `null` | a `Float` or an `Int`; `null` is NaN, so a NaN reads back and an infinity comes back as NaN ([[MYLA-851]], as a vector's component, D291); a finite number beyond `float32`'s range `OutOfRange`. A `float32` is written in its shortest form, `0.1` and not `0.10000000149011612` |
-| `bool`, `str` | `true`/`false`, a string | the same |
-| `char` | a string of the one character | a string of exactly one character |
-| `[T]` | an array | an array, each item's index in an error's path |
-| `[str: V]` | an object, in the map's order | an object, its last member of a key winning |
-| `Option<T>` | `null` for `None`, else the value (a field leaves `None` out) | `null` is `None`, so the `Some(None)` of an `Option<Option<T>>` comes back as `None` |
-| `Json` | itself | anything |
+- Every field's type must have a JSON form. Tuples and maps with other keys don't; use a struct.
+- A field that isn't an `Option` must be there. Fields the struct doesn't have are ignored.
+- NaN and infinity become `null`.
+- Generic types work: `#derive(Json) struct Page<T> { items: [T] }`.
 
-**Errors and paths.** A decoding error is a `JsonError` whose `path` says where in the document it is: `$` is the whole value, `.name` a member, `[2]` an item of an array, `["a b"]` a member whose key isn't a name. A missing field's path is the field's, `$.items[2].label`, and `{e}` writes `$.items[2].label: missing field`. Its `line` and `col` are 0: decoding works on a `Json` value, which keeps no positions. A text that isn't JSON is a `Syntax` error with its line and column and no path.
+### Your own form
 
-**An impl by hand.** A type with a JSON form of its own writes both impls; the helpers give its errors their paths, and a derived type can then have it as a field:
+To write a type in another way, implement `ToJson` and `FromJson`:
 
 ```myla
 import std.json as json
 import std.num as num
 from std.json import Json, JsonError, ToJson, FromJson
 
-// A version written as the string "1.2", by hand.
 struct Version {
     major: int64,
     minor: int64,
@@ -211,72 +84,95 @@ impl FromJson for Version {
     fun from_json(j: Json) -> Result<Version, JsonError> {
         let parts = str.from_json(j)?.split(".")
         if parts.len() == 2 {
-            match (num.parse_int(parts[0]), num.parse_int(parts[1])) {
-                (Some(a), Some(b)) => { return Ok(Version { major: a, minor: b }) }
-                _ => {}
+            if let (Some(a), Some(b)) = (num.parse_int(parts[0]), num.parse_int(parts[1])) {
+                return Ok(Version { major: a, minor: b })
             }
         }
-        return Err(json.wrong_type("a version \"major.minor\"", j))
+        return Err(json.wrong_type("a version", j))
     }
 }
 
-#derive(Json)
-struct Package {
-    name: str,
-    version: Version,
-}
-
 fun main() {
-    print(json.encode(Package { name: "demo", version: Version { major: 1, minor: 2 } }))
-    match json.decode<Package>("{\"name\": \"x\", \"version\": \"one\"}") {
-        Ok(p) => print(p.version.major)
+    print(json.encode([Version { major: 1, minor: 2 }]))
+    match json.decode<[Version]>("[\"1.2\", \"x\"]") {
+        Ok(vs) => print(vs.len())
         Err(e) => print(f"{e}")
     }
 }
 // output:
-// {"name":"demo","version":"1.2"}
-// $.version: expected a version "major.minor", found a string
+// ["1.2"]
+// $[1]: expected a version, found a string
 ```
 
-The impls of the built-in types are trait impls in `std.json` itself, not methods of the implicit modules (D164): only a program that imports `std.json`, directly or through another module, has them, and a program that doesn't pays nothing for them. They add about 5 ms to the check of every program that imports it (a hello world: 65 ms before, 71 ms after with the embedded library).
+Helpers for this:
 
-### YAML and TOML
+| Function | Gives |
+| --- | --- |
+| `wrong_type(expected: str, found: Json) -> JsonError` | an error for a value of the wrong kind |
+| `members(j: Json, name: str)` | the members of an object, or an error that names your type |
+| `member<T>(fields, name: str)` | one member as a `T`; an error when it is missing |
+| `optional_member<T>(fields, name: str)` | the same, `None` when it is missing or `null` |
+| `within(r, step: str)` | adds a step such as `"[2]"` to the path in an error |
 
-[[Language/Standard-library/Yaml]] converts its values to and from `Json`, so a derived type reads a YAML document, and writes one, through them:
+## Values of unknown shape
+
+`parse` gives a `Json`, an enum: `Null`, `Bool(b)`, `Int(n)`, `Float(x)`, `Str(s)`, `Array(items)`, `Object(members)`.
 
 ```myla
 import std.json as json
-import std.yaml as yaml
-from std.json import FromJson
-
-#derive(Json)
-struct Service {
-    name: str,
-    port: uint16,
-    hosts: [str],
-    debug: Option<bool>,
-}
 
 fun main() {
-    let text = "name: web\nport: 8080\nhosts:\n  - a.example\n  - b.example\n"
-    match yaml.parse(text) {
-        Ok(doc) => {
-            match Service.from_json(yaml.to_json(doc)) {
-                Ok(s) => print(f"{s.name} on {s.port}, {s.hosts.len()} hosts, debug {s.debug.unwrap_or(false)}")
-                Err(e) => print(f"{e}")
-            }
-            let back = Service { name: "db", port: 5432, hosts: [], debug: Some(true) }
-            print(yaml.to_string(yaml.from_json(back.to_json())).trim())
-        }
-        Err(e) => print(f"{e}")
-    }
+    let text = "{\"user\": {\"name\": \"Ada\", \"mails\": [\"ada@example.org\"]}}"
+    let doc = json.parse(text).unwrap_or(json.Json.Null)
+    print(json.at(doc, "user.mails[0]").and_then((v) => v.as_str()).unwrap_or("none"))
+    print(json.at(doc, "user.age").is_none())
+
+    let made = json.obj([("ok", json.Json.Bool(true)), ("items", json.arr([json.num(1.0), json.text("a")]))])
+    print(json.to_string(made))
+    print(json.pretty(made))
 }
 // output:
-// web on 8080, 2 hosts, debug false
-// name: db
-// port: 5432
-// hosts: []
-// debug: true
+// ada@example.org
+// true
+// {"ok":true,"items":[1,"a"]}
+// {
+//   "ok": true,
+//   "items": [
+//     1,
+//     "a"
+//   ]
+// }
 ```
 
-[[Language/Standard-library/Toml]] has a derive of its own, `#derive(Toml)` ([[MYLA-407]], [[Language/Standard-library/Toml#typed-values]]), which maps structs and enums as this one does; a type may derive both, `#derive(Json, Toml)`.
+| Function | Gives |
+| --- | --- |
+| `parse(text: str) -> Result<Json, JsonError>` | the value in the text |
+| `at(j: Json, path: str) -> Option<Json>` | the value at a path such as `a.b[2].c` |
+| `field(j: Json, key: str) -> Option<Json>` | one member of an object |
+| `to_string(j: Json) -> str` | compact text |
+| `pretty(j: Json, indent: int = 2) -> str` | text with line breaks |
+| `obj(members)`, `arr(items)`, `num(x: float64)`, `text(s: str)` | a value to write |
+
+| Method | Gives |
+| --- | --- |
+| `as_str()`, `as_int()`, `as_float()`, `as_bool()` | the value as an `Option` of that type (`int64`, `float64`) |
+| `as_list()`, `as_object()` | the items; the members as `(str, Json)` pairs |
+
+## Errors
+
+A `JsonError` has a `kind`, `msg` (also `message()`), and where it happened: `line` and `col` when the text isn't JSON, `path` when a value doesn't fit your type (`$` is the whole value). `f"{e}"` shows both forms.
+
+The kinds (`JsonErrorKind`) are `Syntax`, `MissingField`, `WrongType`, `OutOfRange` and `UnknownVariant`.
+
+## Pitfalls
+
+- **`std.json isn't imported`**: `#derive(Json)` needs `import std.json as json` in the same file.
+- **Quotes inside a Myla string** need a backslash: `"{\"a\": 1}"`.
+- **`as_int()` of `1.5`** is `None`; `as_float()` takes both kinds of number.
+- **Big `uint64` numbers** above 9,223,372,036,854,775,807 can lose digits: JSON numbers are floats there. Write them as strings.
+- **Objects nested deeper than 200 levels** are refused.
+- **`json.Json.Null`** has the module's name in front; with `from std.json import Json` it is `Json.Null`.
+
+## See also
+
+[[Language/Standard-library/Toml]], [[Language/Standard-library/Yaml]] (converts to and from `Json`), [[Language/Standard-library/Http]], the lesson [[Tutorial/Standard-library-tour]].

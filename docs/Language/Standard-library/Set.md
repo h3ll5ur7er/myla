@@ -1,78 +1,57 @@
 # std.set
 
-`Set<T>`, a set of values that keeps the order in which they were inserted ([[MYLA-330]]). It is a map from its elements to `()`, so it has the map's order (D105) and its average constant time for `insert`, `remove` and `contains` ([[MYLA-310]]). The module imports nothing.
+A set holds values without duplicates and answers at once whether it has one. Use it to remember what you have seen, or to compare groups.
 
 ```myla
 import std.set as set
-from std.set import Set
 
 fun main() {
-    var seen: Set<str> = set.new()
+    var seen = set.new<str>()
     for w in ["to", "be", "or", "not", "to", "be"] {
-        if !seen.insert(w) {
-            print(f"again: {w}")
-        }
+        if !seen.insert(w) { print(f"again: {w}") }
     }
     print(seen.len())
-    let vowels: Set<char> = set.of("aeiou".chars())
-    let word: Set<char> = set.of("education".chars())
-    var common = ""
-    for c in word.intersection(vowels).items() {
-        common += f"{c}"
-    }
-    print(common)
-    print(vowels.is_subset(word))
-    print(word.difference(vowels).len())
+
+    let a = set.of([1, 2, 3])
+    let b = set.of([2, 3, 4])
+    print(a.intersection(b).items().map((x) => f"{x}").join(" "))
 }
 // output:
 // again: to
 // again: be
 // 4
-// euaio
-// true
-// 4
+// 2 3
 ```
 
-| Function | Result |
+A set keeps the order in which its values were inserted.
+
+| Function | Gives |
 | --- | --- |
-| `new<T: Eq + Hash>() -> Set<T>` | An empty set |
-| `of<T: Eq + Hash>(xs: [T]) -> Set<T>` | The elements of `xs`, in the order they first occur there |
+| `set.new<T>() -> Set<T>` | an empty set |
+| `set.of(xs: [T]) -> Set<T>` | a set of the list's elements |
 
-| Method | Result |
+| Method | Does |
 | --- | --- |
-| `s.insert(x: T) -> bool` | Adds `x`; true if it wasn't there. An element already there keeps its place. Needs a `var` place |
-| `s.remove(x: T) -> bool` | Removes `x`; true if it was there. Needs a `var` place |
-| `s.contains(x: T) -> bool` | Whether `x` is in the set |
-| `s.len() -> int`, `s.is_empty() -> bool` | The number of elements; whether there are none |
-| `s.items() -> [T]` | The elements, in insertion order |
-| `s.iter() -> ListIter<T>` | An iterator over the elements, in insertion order (D171) |
-| `s.union(other) -> Set<T>` | The elements of either: `s`'s, then those of `other` that `s` hasn't, each in its set's order |
-| `s.intersection(other) -> Set<T>` | The elements of both, in `s`'s order |
-| `s.difference(other) -> Set<T>` | The elements of `s` that `other` hasn't, in `s`'s order |
-| `s.is_subset(other) -> bool` | Whether every element of `s` is in `other` |
+| `s.insert(x: T) -> bool` | adds `x`; `false` when it was there already |
+| `s.remove(x: T) -> bool` | removes `x`; `false` when it wasn't there |
+| `s.contains(x: T) -> bool` | whether `x` is in it |
+| `s.len() -> int`, `s.is_empty() -> bool` | its size |
+| `s.items() -> [T]` | the values as a list |
+| `s.iter() -> ListIter<T>` | an iterator: `for x in s.iter()` |
+| `s.union(other) -> Set<T>` | the values in either |
+| `s.intersection(other) -> Set<T>` | the values in both |
+| `s.difference(other) -> Set<T>` | the values of `s` that aren't in `other` |
+| `s.is_subset(other) -> bool` | whether `other` has all values of `s` |
 
-The order is the map's: an element inserted again keeps its place, one removed and inserted again goes last. `==` and `!=` compare two sets by their elements, in any order: `set.of([1, 2]) == set.of([2, 1])` ([[MYLA-425]]). A `Set` isn't `Hash`, so it isn't a map key or an element of another set.
+`==` compares two sets whatever their order. The values must be able to be map keys ([[Language/Collections-and-strings#keys]]). Changing a set needs a `var`.
 
-## Elements
+## Pitfalls
 
-An element is what a map key can be: a type that is `Eq` and `Hash` (D163, [[MYLA-313]]): an integer, `char`, `bool`, `str`, a tuple or list of such, or a struct or enum that derives or implements both. The functions and methods say so, `T: Eq + Hash`.
+- **`let s = set.new()`**: `cannot infer type parameter(s) T`. Write `set.new<int>()`.
+- **`for x in s`** doesn't work: write `for x in s.iter()`.
+- **The type is written `set.Set<int>`**, or `Set<int>` after `from std.set import Set`.
+- **A set can't be in another set** or be a map key.
 
-## Making one
+## See also
 
-A set's element type comes from where the set goes ([[MYLA-315]]): an annotation (`var s: Set<int> = set.new()`), a field, a parameter or a return type. With nothing expected, `let s = set.new()` is an error, "cannot infer type parameter(s) T": annotate the binding. `set.of(xs)` takes its type from `xs`, unless `xs` is `[]`.
-
-## Visiting the elements
-
-`for x in s.iter()` visits the elements in insertion order, and `s.iter()` starts a pipeline of [[Language/Standard-library/Iter]] (D171, [[MYLA-425]]): `s.iter() |> iter.filter((x) => x > 2) |> iter.count()`. The iterator holds the elements as `s.items()` gives them, as a map's `iter()` holds its pairs, so changing the set afterwards doesn't change what it visits; a copy of an iterator keeps its own position. `for x in s` without `iter()` isn't a loop over the set: a `Set` isn't an iterator itself.
-
-## Speed
-
-Measured natively on x86-64, best of five runs:
-
-| Work | Time |
-| --- | --- |
-| 1 million `insert`, then 1 million `remove`, of random `int` | 148 ms (a bare `[int: ()]` map: 153 ms) |
-| Breadth-first search of a 1000×1000 grid, `Deque` and a `Set<int>` of the cells seen | 156 ms (a bare map: 141 ms) |
-| The same search with a `[bool]` per cell | 19 ms |
-
-The set costs what its map costs. When the elements are small integers, such as the cells of a grid, a `[bool]` of them is eight times faster.
+[[Language/Standard-library/Map]], [[Language/Standard-library/Btree]] for a sorted set, [[Language/Standard-library/Bitset]] for small numbers, the lesson [[Tutorial/Maps-and-sets]].

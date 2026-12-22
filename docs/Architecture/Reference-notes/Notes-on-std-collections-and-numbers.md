@@ -217,7 +217,7 @@ From [[Language/Standard-library/Grid]].
 - A position is an `(int, int)` tuple `(x, y)`. `x` counts columns from the left, `y` rows from the top, so "up" is `y - 1`, as the text reads. A tuple is a map key and a `Set` element as it is (D163), it is written and taken apart without an import (`(x + 1, y)`, `let (x, y) = p`), and it is the node a search of `std.graph` over the grid wants.
 - A `#derive(Eq, Hash)` struct `Pos { x, y }` was the other choice. It gives names (`p.x`) and could have methods, but its literal `Pos { x: 1, y: 2 }` needs a `from std.grid import Pos` (D170 covers types, not literals), and it isn't faster: a breadth-first search over a 1000×1000 grid keyed by each took 461 to 477 ms with tuples and 465 to 504 ms with the struct.
 
-**Limits**
+### Limits
 
 - `print(g)` and `f"{g}"` aren't possible: a `Format` impl on the generic `Grid<T>` doesn't link natively ([[MYLA-367]]); write `print(g.text())`.
 - `for c in g` isn't possible: a grid isn't an iterator itself (D171), and the checker's message says to write `g.iter()` for the cells; `for p in g.positions()` visits the positions.

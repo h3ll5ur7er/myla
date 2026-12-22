@@ -21,14 +21,15 @@ From [[Language/Standard-library/Regex]].
 - Strings are bytes (D164), and so are patterns:
 - Positions are byte offsets, and a match may start or end inside a character. Its `text` keeps the bytes, as `StringBuilder.append(s, start, end)` does, where a slice `s[a:b]` would stop with an error inside a well-formed character (D174).
 
-**How it matches**
+### How it matches
 
+A pattern is parsed to a tree and compiled to a Thompson NFA, a program of byte tests, splits, jumps, saves and assertions (`x{2,5}` becomes `xx(x(x(x)?)?)?`, as Go expands it). Three engines run it:
+
+- **The Pike VM** walks the text once with a list of threads in priority order, at most one per instruction, each with the positions of its groups. It finds the groups, and it is the whole search on a text of fewer than 96 bytes.
 - **A forward DFA**, built lazily from the program with `.*?` in front: a state is the ordered list of threads of the Pike VM without their groups, plus the class of the byte read last (for `^`, `$` and `\b`), and its transitions are made the first time the text needs them. A match drops the threads after it, so it finds the end of the leftmost-first match. `is_match` stops at the first match it sees. An assertion is decided only on the next byte, when both sides are known; a state whose threads hold one keeps the instructions they were followed from instead, and its transition follows them again in one pass, as the Pike VM does at that position. Followed on from the assertion alone, a repetition around it (`(^|a)+`, `(\b|b)*`) could go round once more through instructions the Pike VM had already visited, and give the threads another order (MYLA-421).
+- **A reverse DFA** of the reversed pattern runs back from that end and finds the start: the longest match backwards.
 
-**Tests**
-
-- Cases on texts of 96 bytes and more, searched as a caller searches them (the DFAs first): `find`, `captures`, `is_match`, `find_all` and the Pike VM alone must agree, and Go gave the results. Among them the assertions inside a repetition of MYLA-421.
-- The burn test `tests/burn/test_regex.py` is a differential job against Go's `regexp` and Python's `re` (MYLA-421): random patterns of the whole syntax, nested three deep, on texts mostly of 96 bytes and more; `is_match`, `find`, `find_all` and `captures` must give the oracle's answers. Go checks all of it and skips when `go` isn't installed; Python's `re`, which backtracks, checks the patterns where no repetition can match empty. 40,000 cases against Go natively, 10,000 against Python, and a few hundred interpreted.
+With both ends known, `find` is done; `captures` runs the Pike VM from the start only. The DFAs keep up to 2,000 states per search; past that the search goes on in the Pike VM. A pattern that starts with literal bytes skips to them before each search.
 
 ### Measured
 
@@ -52,6 +53,18 @@ The pathological patterns, which a backtracking matcher takes exponential time o
 | 10,000 | 1.1 ms | 39 µs | 1.4 ms | 39 µs |
 | 100,000 | 11.7 ms | 381 µs | 13.7 ms | 368 µs |
 | 1,000,000 | 115 ms | 3.7 ms | 110 ms | 3.7 ms |
+
+### Tests
+
+The module's cases (`myla test lib/std/regex.my`, interpreted and `--native`) are:
+
+- RE2's `re2-search.txt`, as Go's `regexp/testdata` carries it: its leftmost-first column, 1,660 cases of pattern, text and the spans of every group. Left out are the patterns with `\p`, `\Q` or `\C` (which Go doesn't have) and the cases with text outside ASCII, where Go's characters and these bytes differ.
+- About 160 cases of the rest of the syntax (POSIX classes, flags, lazy and counted repetitions, named groups, anchors), with the results Go's `regexp` gave, and cases on bytes, which Go can't give.
+- Every one of them is also searched by the DFAs and the Pike VM alone, which must agree: the groups, and the whole match as `find` searches it.
+- Cases on texts of 96 bytes and more, searched as a caller searches them (the DFAs first): `find`, `captures`, `is_match`, `find_all` and the Pike VM alone must agree, and Go gave the results. Among them the assertions inside a repetition of MYLA-421.
+- Errors with their positions, `find_all`'s empty matches, replacements, `split`, and the pathological patterns on 10,000 bytes.
+
+The burn test `tests/burn/test_regex.py` is a differential job against Go's `regexp` and Python's `re` (MYLA-421): random patterns of the whole syntax, nested three deep, on texts mostly of 96 bytes and more; `is_match`, `find`, `find_all` and `captures` must give the oracle's answers. Go checks all of it and skips when `go` isn't installed; Python's `re`, which backtracks, checks the patterns where no repetition can match empty. 40,000 cases against Go natively, 10,000 against Python, and a few hundred interpreted.
 
 ## Bytes
 
@@ -91,6 +104,10 @@ Using the fields without locals, with a call of `refill()` only when they run lo
 | 13-bit codes written, MSB first, `put_bits` | 508 ms | 298 ms | 1.7 |
 
 So the task's aim, within 20 % of the hand-written loop, isn't reached: the readers take 1.7 to 2.6 times as long. The time goes to the shape, not to the checks: the same reader declared in the benchmark's own module is as slow, so is a `bits` without the `Option` (-1 past the end), and the fields used inline still take 1.9 times as long. Each read is a call that loads and stores the buffer through a pointer, where the hand-written loop keeps it in registers. Inlining across modules, or keeping a struct's fields in registers through a loop, is compiler work that would help every library type, not this one alone. Until then a codec whose bit reading dominates (JPEG's Huffman decoding, inflate) can keep the buffer in locals as [In a hot loop](#in-a-hot-loop) says; header parsing, chunk walking and table reading don't need to.
+
+### Tests
+
+The module's 183 cases pass interpreted, natively (where they run checked) and on wasm32 under Node: `#test` cases on every method with values to compare, and test functions for each bit reader against a bit-by-bit reference (reads of every width from 0 to 32, skips and alignments, from a start inside the data, in both orders), the writers round-tripping through the readers (400 values of random widths, in both orders and JPEG's), every integer and float type both ways, the position after reads that don't fit, and JPEG's stuffing, fill bytes, markers and restarts. A fuzz test runs 300 random sequences of every operation, with invalid widths and starts among them, on random bytes rich in 0xFF, 0x00 and markers, against a byte-at-a-time reference of the segment; natively, 200,000 such sequences (12 million operations) pass, built plain and `--checked`.
 
 ## Encoding
 
@@ -159,9 +176,9 @@ From [[Language/Standard-library/Toml]].
 - **Fields and payloads** must be `ToToml` and `FromToml` themselves (`(a tuple has no TOML form: make it a struct)`, `(a map is a table only with 'str' keys)`). A recursive type works; a generic type derives it bounded per parameter, as [[MYLA-379]] does for `Eq`, `Hash` and `Json`: `#derive(Toml) struct Page<T> { items: [T] }` gives `impl<T: ToToml> ToToml for Page<T>` and `impl<T: FromToml> FromToml for Page<T>`. A type that derives `Toml` can't also write either impl; a program that derives it imports `std.toml` (`cannot derive Toml for 'P': std.toml isn't imported (write 'import std.toml as toml')`); `toml.decode<Point>` of a type without the impls names the derive in its help. A type may derive both formats, `#derive(Json, Toml)`.
 - The impls of the built-in types are trait impls in `std.toml` itself, as std.json's are (D164): only a program that imports `std.toml` has them.
 
-**Tests**
+### Tests
 
-- [[tests/burn/test_toml.py]] generates TOML 1.0 documents from a seed, every construct above with random spacing, comments and CRLF, and broken ones (a character deleted, inserted or doubled, the text cut short): `parse` must refuse what `tomllib` refuses and read the rest as `tomllib` does, keys in order (3000 documents, 4000 broken ones, natively; 60 interpreted), and what `to_string` writes must read back, with `parse` and `tomllib`, as the original. It also writes 2000 random values (arrays of tables, floats, dates among them) and reads them with `tomllib`. The [toml-test](https://github.com/toml-lang/toml-test) suite's TOML 1.0 files are in [[tests/burn/data/toml_test_1.0.json]] (MIT, its commit named there; `python3 -m tests.burn.test_toml --vendor <checkout>` makes the file again, `MYLA_TOML_TEST=<checkout>` runs a checkout instead): all 208 valid files read as their JSON says and written back, all 509 invalid ones refused (2026-11-09). `lib/std/toml.my`'s `#test` cases cover each construct and error, interpreted, natively and on aarch64.
+[[tests/burn/test_toml.py]] generates TOML 1.0 documents from a seed, every construct above with random spacing, comments and CRLF, and broken ones (a character deleted, inserted or doubled, the text cut short): `parse` must refuse what `tomllib` refuses and read the rest as `tomllib` does, keys in order (3000 documents, 4000 broken ones, natively; 60 interpreted), and what `to_string` writes must read back, with `parse` and `tomllib`, as the original. It also writes 2000 random values (arrays of tables, floats, dates among them) and reads them with `tomllib`. The [toml-test](https://github.com/toml-lang/toml-test) suite's TOML 1.0 files are in [[tests/burn/data/toml_test_1.0.json]] (MIT, its commit named there; `python3 -m tests.burn.test_toml --vendor <checkout>` makes the file again, `MYLA_TOML_TEST=<checkout>` runs a checkout instead): all 208 valid files read as their JSON says and written back, all 509 invalid ones refused (2026-11-09). `lib/std/toml.my`'s `#test` cases cover each construct and error, interpreted, natively and on aarch64.
 
 ## Yaml
 
@@ -180,9 +197,17 @@ From [[Language/Standard-library/Yaml]].
 
 - `to_string(v)` writes a map's entries as `key: value` lines and a list's items as `- item` lines, a nested collection on the lines below its key indented two more spaces, a map or list inside a list in the compact form (`- key: v`), and an empty map or list as `{}` or `[]`. A string is plain when it reads back as the same string: not empty, no leading or trailing space, no indicator first, no `: ` or ` #`, no control character, and not one that would resolve to another type (`"123"`, `"true"`, `"null"`) or that YAML 1.1 reads as something else (`"no"`, `"1_000"`, `"2001-12-14"`). Any other string is double-quoted, with escapes for `"`, `\`, control characters, C1 controls, U+2028, U+2029 and U+FEFF. Floats are written in their shortest form, and as `.inf`, `-.inf` and `.nan`.
 
-**Tests**
+### Tests
 
-- The module's cases run interpreted, natively, on aarch64 and on wasm32. `tests/burn/test_yaml.py` runs the 402 cases of the YAML test suite's data release `data-2022-01-17` (it clones the release once, or reads `$MYLA_YAML_TEST_SUITE`), taking what each case means from its parse events:
+The module's cases run interpreted, natively, on aarch64 and on wasm32. `tests/burn/test_yaml.py` runs the 402 cases of the YAML test suite's data release `data-2022-01-17` (it clones the release once, or reads `$MYLA_YAML_TEST_SUITE`), taking what each case means from its parse events:
+
+- 198 cases in the subset give the value the events describe, with the core schema, and written by `to_string` read back the same.
+- 98 cases that use a left-out feature are refused with the error that names one of their features, 11 with an explicit key (which the events don't show) with `ExplicitKey`, and 1 that repeats a key with `DuplicateKey`.
+- The 94 texts that aren't YAML are all refused.
+- 4,000 of the suite's texts with a character deleted, inserted or doubled, or cut short, are read or refused without a crash, and what is read is written back the same.
+- 6,000 strings made of the pieces of YAML 1.1's numbers, booleans, timestamps and keys are written by `to_string`, as an item and as a key, and PyYAML (a YAML 1.1 reader) reads every one back as the same string (skipped without PyYAML; 56 were misread when only the booleans were quoted).
+
+A float read is converted with `to_json` as any other, and `std.json` writes NaN and the infinities as `null`.
 
 ### Speed
 
@@ -212,6 +237,10 @@ From [[Language/Standard-library/Xml]].
 **Errors**
 
 - `XmlError { kind: XmlErrorKind, line: int, col: int }` says what is wrong and where (D168): line and column count from 1, the column in characters, as `std.json`'s and `std.csv`'s errors do; a line ends at LF, CRLF or a lone CR. `e.message()` says it in words, and its `Format` impl writes `line:col: message`, as in the example.
+
+### Tests
+
+The module's 118 cases cover parsing and every kind of error with its position, the tree's methods, the writer and the escapes, and test functions for the pull reader and its iterator, whole documents, ISO-8859-1, bytes that aren't UTF-8, round trips through `to_string` and `pretty`, the stream reader over streams that give 1 to 64 bytes a read (every event as the text reader gives it), a 250,000-byte attribute over reads of 1 to 16 bytes, events given before a stream that fails after them (each kind of markup, cut in pieces of 1 to 64 bytes), every event the bytes read hold given before a failure and nothing lost to it (`stream_every_cut`: seven documents of every kind of event, each cut in two at every byte and in pieces of every size, a failure after each part, against what the text reader gives of the bytes so far), a bound on the reader's work, the bytes it lexes again, over reads of 1 to 16 bytes, which the machine's load doesn't change (`stream_work_is_linear`: below four times the document for a long event of each kind), a failing stream, nesting and a tag of 41 attributes. They pass interpreted, natively, on aarch64 under qemu and on wasm32 under Node.
 
 ### Speed
 
@@ -337,9 +366,9 @@ From [[Language/Standard-library/I18n]].
 
 - `qps` (D488): the reference's text with every letter that has an accented look-alike in Latin-1 or Latin Extended-A (the carried font's) made one, about 40 % longer (a `·` for every 2.5 letters) and each message in brackets, so that untranslated, clipped and concatenated text shows without a translator: `[Ñö fíĺéš ďéĺéťéď······]`. Arguments are left as they are. `pseudo_text(t)` does it to a text. `qps-rtl` waits for right-to-left (D486).
 
-**Not yet**
+### Not yet
 
-- Catalogs loaded at run time ([[MYLA-1646]]), time zones ([[MYLA-1639]]), compact numbers, currency names, skeletons (`yMMMd`), other calendars, collation ([[MYLA-1654]]), bidi.
+Catalogs loaded at run time ([[MYLA-1646]]), time zones ([[MYLA-1639]]), compact numbers, currency names, skeletons (`yMMMd`), other calendars, collation ([[MYLA-1654]]), bidi.
 
 ## Locale
 
