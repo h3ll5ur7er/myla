@@ -31,6 +31,7 @@ import .record as record
 from .access import AccessHub, AccessPort, no_hub, bridges_off
 from .mirror import with_mirror
 import .atspi as atspi
+import .uia as uia
 from .lang import Lang, Label, Labelled, lang_of
 from .view import env_inside
 import std.i18n as i18n
@@ -958,6 +959,11 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             // Linux's accessibility bridge, AT-SPI2 (MYLA-1585, D453)
             let port = rt.bridge(Some(w.waker()))
             let started = await g.spawn(bridge_task(atspi.atspi_bridge, port))
+        }
+        if uia.ON_WINDOWS && !w.is_headless() {
+            // Windows' accessibility bridge, UI Automation (MYLA-1591)
+            let port = rt.bridge(Some(w.waker()))
+            let started = await g.spawn(bridge_task(uia.uia_bridge(w.id()), port))
         }
     }
     // whether the window has the keyboard's focus, for the bridges

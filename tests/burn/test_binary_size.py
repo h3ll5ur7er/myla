@@ -46,7 +46,9 @@ SIZES = {
     (I18N, "wasm32-wasi"): 464_965,
     (TODO, "x86_64-linux"): 3_197_896,
     (TODO, "aarch64-linux"): 5_129_600,
-    (TODO, "x86_64-windows"): 2_492_928,
+    # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
+    # std.window_com 6 KB, the runtime's stubs 1 KB, what they use of std
+    (TODO, "x86_64-windows"): 2_567_168,
     (TODO, "wasm32-wasi"): 3_366_630,
 }
 MARGIN = 1.05

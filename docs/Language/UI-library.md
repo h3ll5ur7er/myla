@@ -800,7 +800,7 @@ view next() {
 
 `cx.announce("Saved")` reads something out that isn't shown.
 
-On Linux, screen readers such as Orca work with every program. The environment variable `MYLA_UI_ACCESSIBILITY=off` switches that off. In a browser, the page gets hidden elements that a screen reader finds.
+Screen readers work with every program: Orca on Linux, Narrator and NVDA on Windows (there a field's text is read whole, not yet word by word). The environment variable `MYLA_UI_ACCESSIBILITY=off` switches that off. In a browser, the page gets hidden elements that a screen reader finds.
 
 `app.audit()` in a [test](#testing) finds missing names, weak contrast and targets that are too small.
 

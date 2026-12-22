@@ -502,7 +502,8 @@ impl CodeGen {
     // to take, 56 the next to put, 64 the records dropped, 72 the picture,
     // 80 and 88 its size, 96 its BITMAPINFOHEADER, 136 the class's name,
     // 144 the title, 152 and 160 the window's size, 168 the module, 176
-    // the style, 192 the cursor asked for).
+    // the style, 192 the cursor asked for, 200 the object server's port,
+    // `emit_windows_com`'s).
     //
     // `__win_window_thread` (the record in %rcx, CreateThread's parameter):
     // CreateWindowExW with the record as its last argument; the window (or
@@ -519,7 +520,9 @@ impl CodeGen {
     // under the lock, EndPaint); WM_SETCURSOR in the client area
     // (HTCLIENT in lParam's low word) is answered with the record's cursor
     // (word 192, a HCURSOR of LoadCursorW's) when it has one, else
-    // DefWindowProcW's, which shows the class's arrow (MYLA-1141); WM_CLOSE
+    // DefWindowProcW's, which shows the class's arrow (MYLA-1141);
+    // WM_GETOBJECT asking for UI Automation's root is the port's (word 200)
+    // when there is one (MYLA-1591); WM_CLOSE
     // is recorded only (the program decides); WM_APP + 1 destroys the window; WM_DESTROY is recorded and
     // ends the loop (PostQuitMessage); size, focus, keys, WM_CHAR and the
     // pointer's messages (WM_MOUSEMOVE to WM_MOUSEHWHEEL) are recorded and
@@ -623,7 +626,7 @@ impl CodeGen {
         self.raw("\ttestq %rax, %rax")
         self.raw("\tjz .Lwin_wp_default")
         self.raw("\tmovq %rax, %rbx")
-        for (msg, label) in [(15, "paint"), (16, "close"), (2, "destroy"), (32769, "app_destroy"), (5, "pass"), (7, "pass"), (8, "pass"), (261, "swallow"), (262, "no_pass"), (32, "setcursor")] {
+        for (msg, label) in [(15, "paint"), (16, "close"), (2, "destroy"), (32769, "app_destroy"), (5, "pass"), (7, "pass"), (8, "pass"), (261, "swallow"), (262, "no_pass"), (32, "setcursor"), (61, "getobject")] {
             self.raw(f"\tcmpl ${msg}, %r13d")
             self.raw(f"\tje .Lwin_wp_{label}")
         }
@@ -670,6 +673,21 @@ impl CodeGen {
         self.raw("\tjz .Lwin_wp_default")
         self.win_call("SetCursor")
         self.raw("\tmovl $1, %eax")
+        self.raw("\tjmp .Lwin_wp_ret")
+        // WM_GETOBJECT for UI Automation's root (UiaRootObjectId, -25):
+        // the record's object server (word 200) answers, through the
+        // routine its fourth word names; anything else (MSAA's OBJID_CLIENT,
+        // a window without one) is DefWindowProcW's
+        self.raw(".Lwin_wp_getobject:")
+        self.raw("\tcmpl $-25, %r15d")
+        self.raw("\tjne .Lwin_wp_default")
+        self.raw("\tmovq 200(%rbx), %r9")
+        self.raw("\ttestq %r9, %r9")
+        self.raw("\tjz .Lwin_wp_default")
+        self.raw("\tmovq %r12, %rcx")
+        self.raw("\tmovq %r14, %rdx")
+        self.raw("\tmovq %r15, %r8")
+        self.raw("\tcall *32(%r9)")
         self.raw("\tjmp .Lwin_wp_ret")
         self.raw(".Lwin_wp_swallow:")
         self.raw("\tcall .Lwin_wp_put")
@@ -786,6 +804,183 @@ impl CodeGen {
         self.raw("\tmovq 16(%rbx), %rcx")
         self.win_call("SetEvent")
         self.raw("\taddq $40, %rsp")
+        self.raw("\tret")
+        self.raw("")
+    }
+
+    // The routines that let the system call COM objects whose methods are
+    // answered by a task (MYLA-1591), for lib/ui's `com.my`, which names
+    // them (`__rt_addr`): emitted only in a program that does (`generate`:
+    // it imports `QueueUserWorkItem`). A COM method is called on a thread
+    // of the system's, which has no state block of the runtime's, and its
+    // caller waits for the answer. So a method is one of 24 stubs that puts
+    // the call in a list of the object's port and waits, asleep, until a
+    // task of the program has taken it and written the answer: no Myla code
+    // runs on that thread, and none of the interface is in here.
+    //
+    // An interface pointer is the address of a cell `[vtable][object]`; an
+    // object starts `[references][port]` (com.my's). The port: 0 its lock
+    // (an SRWLOCK), 8 its condition variable, 16 the first call waiting, 24
+    // the event a task waits on, 32 `__win_com_object`'s address (which
+    // `__win_wndproc` calls), 40 whether the port is closed, 48 the
+    // milliseconds a call waits at most, 56 the root's cell, 64 the
+    // function a WM_GETOBJECT is answered with.
+    //
+    // `__win_com_stubs`: 24 stubs of 16 bytes, one for each slot of a
+    // vtable; each goes to `.Lwin_com_enter` with its number in %eax. That
+    // keeps the call in a frame of its own stack: 0 the next frame, 8 its
+    // state (0 waiting, 1 taken, 2 answered), 16 the result, 24 the slot, 32
+    // the cell, 40, 48, 56 the second to the fourth argument, 64 and 72
+    // the second and the third as doubles, 80 and 88 the fifth and the
+    // sixth; puts it at the list's head and sets the event under the lock,
+    // then sleeps on the condition variable (which gives the lock back)
+    // until it is answered, the port is closed (UIA_E_ELEMENTNOTAVAILABLE)
+    // or the time is over (UIA_E_TIMEOUT); then the frame leaves the list,
+    // so that no answer is written to a call that has returned.
+    //
+    // `__win_com_addref`, `__win_com_release`: IUnknown's, counted at once,
+    // on the caller's thread. A count of 0 frees nothing: the task that
+    // made the object does, once it has no more use for it.
+    //
+    // `__win_com_object` (the window, wParam, lParam, the port):
+    // WM_GETOBJECT's answer, on the window's thread: until word 64 is set,
+    // a call of slot 255 on the root's cell, on which the task finds the
+    // function (UiaReturnRawElementProvider) and sets it; then that
+    // function called with the window, wParam, lParam and the root's cell. 0
+    // (no object) when the port is closed or nothing answered.
+    //
+    // `__win_com_calls` (a batch in %rcx; the thread pool's callback):
+    // `[count][event][done]`, then count blocks of `__win_call`'s: each
+    // called in order, its result put in its first word; then `done` set to
+    // 1, after which the batch may be freed, and the event set.
+    fun emit_windows_com(var self) {
+        self.raw("\t.p2align 4")
+        self.raw("__win_com_stubs:")
+        for k in 0..24 {
+            self.raw("\t.p2align 4")
+            self.raw(f"\tmovl ${k}, %eax")
+            self.raw("\tjmp .Lwin_com_enter")
+        }
+        self.raw(".Lwin_com_enter:")
+        for r in ["%rbx", "%rsi", "%rdi"] { self.raw(f"\tpushq {r}") }
+        self.raw("\tsubq $144, %rsp")
+        self.raw("\tmovl %eax, %eax")
+        self.raw("\tmovq $0, 40(%rsp)")
+        self.raw("\tmovq $0, 48(%rsp)")
+        self.raw("\tmovq %rax, 56(%rsp)")
+        self.raw("\tmovq %rcx, 64(%rsp)")
+        self.raw("\tmovq %rdx, 72(%rsp)")
+        self.raw("\tmovq %r8, 80(%rsp)")
+        self.raw("\tmovq %r9, 88(%rsp)")
+        self.raw("\tmovq %xmm1, 96(%rsp)")
+        self.raw("\tmovq %xmm2, 104(%rsp)")
+        self.raw("\tmovq 208(%rsp), %rax")
+        self.raw("\tmovq %rax, 112(%rsp)")
+        self.raw("\tmovq 216(%rsp), %rax")
+        self.raw("\tmovq %rax, 120(%rsp)")
+        self.raw("\tmovq 8(%rcx), %rax")
+        self.raw("\tmovq 8(%rax), %rbx")
+        self.raw("\tleaq 32(%rsp), %rsi")
+        self.raw("\tmovl $0x80040201, %edi")
+        self.raw("\tmovq %rbx, %rcx")
+        self.win_call("AcquireSRWLockExclusive")
+        self.raw("\tcmpq $0, 40(%rbx)")
+        self.raw("\tjne .Lwin_com_unlock")
+        self.raw("\tmovq 16(%rbx), %rax")
+        self.raw("\tmovq %rax, (%rsi)")
+        self.raw("\tmovq %rsi, 16(%rbx)")
+        self.raw("\tmovq 24(%rbx), %rcx")
+        self.win_call("SetEvent")
+        self.raw(".Lwin_com_sleep:")
+        self.raw("\tleaq 8(%rbx), %rcx")
+        self.raw("\tmovq %rbx, %rdx")
+        self.raw("\tmovl 48(%rbx), %r8d")
+        self.raw("\txorl %r9d, %r9d")
+        self.win_call("SleepConditionVariableSRW")
+        self.raw("\tcmpq $2, 8(%rsi)")
+        self.raw("\tje .Lwin_com_answered")
+        self.raw("\tcmpq $0, 40(%rbx)")
+        self.raw("\tjne .Lwin_com_leave")
+        self.raw("\ttestl %eax, %eax")
+        self.raw("\tjnz .Lwin_com_sleep")
+        self.raw("\tmovl $0x80131505, %edi")
+        self.raw("\tjmp .Lwin_com_leave")
+        self.raw(".Lwin_com_answered:")
+        self.raw("\tmovq 16(%rsi), %rdi")
+        self.raw(".Lwin_com_leave:")
+        self.raw("\tleaq 16(%rbx), %rax")
+        self.raw(".Lwin_com_find:")
+        self.raw("\tmovq (%rax), %rcx")
+        self.raw("\tcmpq %rsi, %rcx")
+        self.raw("\tje .Lwin_com_found")
+        self.raw("\tmovq %rcx, %rax")
+        self.raw("\tjmp .Lwin_com_find")
+        self.raw(".Lwin_com_found:")
+        self.raw("\tmovq (%rsi), %rcx")
+        self.raw("\tmovq %rcx, (%rax)")
+        self.raw(".Lwin_com_unlock:")
+        self.raw("\tmovq %rbx, %rcx")
+        self.win_call("ReleaseSRWLockExclusive")
+        self.raw("\tmovl %edi, %eax")
+        self.raw("\taddq $144, %rsp")
+        for r in ["%rdi", "%rsi", "%rbx"] { self.raw(f"\tpopq {r}") }
+        self.raw("\tret")
+        for (name, by) in [("addref", 1), ("release", -1)] {
+            for line in [f"__win_com_{name}:", "\tmovq 8(%rcx), %rcx", f"\tmovl ${by}, %eax", "\tlock xaddl %eax, (%rcx)",
+                f"\taddl ${by}, %eax", "\tret"] {
+                self.raw(line)
+            }
+        }
+        self.raw("__win_com_object:")
+        for r in ["%rbx", "%rsi", "%rdi", "%r12"] { self.raw(f"\tpushq {r}") }
+        self.raw("\tsubq $40, %rsp")
+        self.raw("\tmovq %rcx, %rsi")
+        self.raw("\tmovq %rdx, %rdi")
+        self.raw("\tmovq %r8, %r12")
+        self.raw("\tmovq %r9, %rbx")
+        self.raw("\tcmpq $0, 64(%rbx)")
+        self.raw("\tjne .Lwin_com_known")
+        self.raw("\tmovq 56(%rbx), %rcx")
+        self.raw("\tmovl $255, %eax")
+        self.raw("\tcall .Lwin_com_enter")
+        self.raw(".Lwin_com_known:")
+        self.raw("\txorl %eax, %eax")
+        self.raw("\tcmpq $0, 40(%rbx)")
+        self.raw("\tjne .Lwin_com_object_end")
+        self.raw("\tmovq 64(%rbx), %r10")
+        self.raw("\ttestq %r10, %r10")
+        self.raw("\tjz .Lwin_com_object_end")
+        self.raw("\tmovq %rsi, %rcx")
+        self.raw("\tmovq %rdi, %rdx")
+        self.raw("\tmovq %r12, %r8")
+        self.raw("\tmovq 56(%rbx), %r9")
+        self.raw("\tcall *%r10")
+        self.raw(".Lwin_com_object_end:")
+        self.raw("\taddq $40, %rsp")
+        for r in ["%r12", "%rdi", "%rsi", "%rbx"] { self.raw(f"\tpopq {r}") }
+        self.raw("\tret")
+        self.raw("__win_com_calls:")
+        for r in ["%rbx", "%rsi", "%rdi"] { self.raw(f"\tpushq {r}") }
+        self.raw("\tsubq $32, %rsp")
+        self.raw("\tmovq %rcx, %rbx")
+        self.raw("\tmovq (%rbx), %rdi")
+        self.raw("\tleaq 24(%rbx), %rsi")
+        self.raw(".Lwin_com_next:")
+        self.raw("\ttestq %rdi, %rdi")
+        self.raw("\tjz .Lwin_com_done")
+        self.raw("\tmovq %rsi, %rcx")
+        self.raw("\tcall __win_call")
+        self.raw("\tmovq %rax, (%rsi)")
+        self.raw("\taddq $104, %rsi")
+        self.raw("\tdecq %rdi")
+        self.raw("\tjmp .Lwin_com_next")
+        self.raw(".Lwin_com_done:")
+        self.raw("\tmovq 8(%rbx), %rcx")
+        self.raw("\tmovq $1, 16(%rbx)")
+        self.win_call("SetEvent")
+        self.raw("\txorl %eax, %eax")
+        self.raw("\taddq $32, %rsp")
+        for r in ["%rdi", "%rsi", "%rbx"] { self.raw(f"\tpopq {r}") }
         self.raw("\tret")
         self.raw("")
     }
