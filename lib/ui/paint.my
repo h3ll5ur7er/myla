@@ -27,9 +27,9 @@ pub struct Painter {
     canvas: Canvas,
     priv scale: float,
     priv face: Option<font.Font>,
-    priv bold: Option<font.Font>,
-    // the regular face's glyph cache, then the bold face's when the
-    // family has one
+    priv faces: Typeface,
+    // a glyph cache for each of the family's four faces, by its number
+    // (`Typeface.styled`), empty for one it lacks; none without a face
     priv cache: [GlyphCache],
     priv layouts: [(str, float32, float32, int): TextLayout],
     priv shadows: [ShadowKey: draw.Mask],
@@ -50,12 +50,11 @@ pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, 
 pub fun painter_for(width: int, height: int, scale: float, tf: Typeface, bg: image.Color) -> Painter {
     var cache: [GlyphCache] = []
     if let Some(f) = tf.regular {
-        cache.push(font.glyph_cache(f).with_limit(GLYPHS))
-        if let Some(b) = tf.bold {
-            cache.push(font.glyph_cache(b).with_limit(GLYPHS))
+        for face in [tf.regular, tf.bold, tf.italic, tf.bold_italic] {
+            cache.push(font.glyph_cache(face.unwrap_or(f)).with_limit(GLYPHS))
         }
     }
-    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: tf.regular, bold: tf.bold, cache: cache, layouts: [:], shadows: [:] }
+    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: tf.regular, faces: tf, cache: cache, layouts: [:], shadows: [:] }
 }
 
 fun path_of(o: Outline, k: float) -> Path {
