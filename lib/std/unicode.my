@@ -1,12 +1,12 @@
 // std.unicode: grapheme clusters, line break opportunities, case mapping,
-// general categories and character widths beyond ASCII (MYLA-983).
+// general categories and character widths beyond ASCII.
 //
 // From the Unicode Character Database 15.1.0, the version of the compiler's
-// identifier tables (selfhost/unicode.my), by scripts/gen_std_unicode.py:
-// every property of a code point is a record found through a three-stage
-// trie, and the case mappings are runs of code points that move by one
-// delta. The module is imported (`import std.unicode as unicode`), never
-// implicit, so a program that doesn't import it carries none of it (D258).
+// identifier tables, by scripts/gen_std_unicode.py: every property of a code
+// point is a record found through a three-stage trie, and the case mappings
+// are runs of code points that move by one delta. The module is imported
+// (`import std.unicode as unicode`), never implicit, so a program that
+// doesn't import it carries none of it.
 //
 // Strings are UTF-8 bytes and every position is a byte offset. A byte that
 // doesn't start a well-formed character counts as one character on its own

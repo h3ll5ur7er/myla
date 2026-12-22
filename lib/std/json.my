@@ -1,20 +1,20 @@
-// std.json — JSON values, parsing and serialization (MYLA-79).
+// std.json — JSON values, parsing and serialization.
 //
 // `parse` reads a JSON text into a `Json` value and `to_string` writes one
-// compactly. Both follow Python's `json` module, which the tests compare them
-// with: the same values, the same error messages and positions (Python
-// 3.13's wording), and `to_string` writes what
-// `json.dumps(v, ensure_ascii=False, separators=(",", ":"))` writes. Like
-// Python, `parse` accepts `NaN`, `Infinity` and `-Infinity`; unlike it,
-// `to_string` writes them as `null`, which JSON has (MYLA-424), and a float
-// reads `null` as NaN (MYLA-851). Unlike Python, a `\u` escape of a lone
-// surrogate is an error, since a Myla string holds UTF-8.
+// compactly. Both follow Python's `json` module, which the tests compare
+// them with: the same values, the same error messages and positions (Python
+// 3.13's wording), and `to_string` writes what `json.dumps(v,
+// ensure_ascii=False, separators=(",", ":"))` writes. Like Python, `parse`
+// accepts `NaN`, `Infinity` and `-Infinity`; unlike it, `to_string` writes
+// them as `null`, which JSON has, and a float reads `null` as NaN. Unlike
+// Python, a `\u` escape of a lone surrogate is an error, since a Myla string
+// holds UTF-8.
 //
-// Typed values (D172, MYLA-385): `ToJson` and `FromJson`, their impls for
-// the built-in types, and `encode`/`decode<T>` over them; `#derive(Json)`
-// writes a struct's or an enum's impls, calling the helpers below
-// (`members`, `member`, `optional_member`, `variant_of`, `unit_variant`,
-// `payload`, `unknown_variant`) by name, so they keep their signatures.
+// Typed values: `ToJson` and `FromJson`, their impls for the built-in types,
+// and `encode`/`decode<T>` over them; `#derive(Json)` writes a struct's or
+// an enum's impls, calling the helpers below (`members`, `member`,
+// `optional_member`, `variant_of`, `unit_variant`, `payload`,
+// `unknown_variant`) by name, so they keep their signatures.
 
 from .num import parse_int, parse_float, format_float
 
@@ -32,7 +32,7 @@ pub enum Json {
 }
 
 // What is wrong: a text that isn't JSON (`parse`), or a value that doesn't
-// fit the type it is read into (`decode`, `FromJson`, D172).
+// fit the type it is read into (`decode`, `FromJson`).
 #derive(Eq)
 pub enum JsonErrorKind {
     // The text isn't JSON: `msg` is Python's message, `line` and `col` where
@@ -655,7 +655,7 @@ fun round_trip(text: str) -> str {
 
 // --- Building values ------------------------------------------------------------
 
-// An object with these members, in order (MYLA-332).
+// An object with these members, in order.
 #test([("a", Json.Int(1)), ("b", Json.Null)])[Json.Object([("a", Json.Int(1)), ("b", Json.Null)])]
 pub fun obj(members: [(str, Json)]) -> Json {
     return Json.Object(members)
@@ -935,8 +935,8 @@ fun pretty_round_trip() {
 // object of its fields, named as written, an `Option` field left out when it
 // is `None`) and for an enum (`"Red"` for a variant without payload,
 // `{"Dot": x}` for one with one, `{"Line": [a, b]}` for one with more).
-// Writing never fails: a non-finite float is `null` (which a float reads
-// as NaN, MYLA-851), a `uint64` beyond `int64` a float.
+// Writing never fails: a non-finite float is `null` (which a float reads as
+// NaN), a `uint64` beyond `int64` a float.
 pub trait ToJson {
     fun to_json(self) -> Json
 }
@@ -959,8 +959,8 @@ pub fun encode<T: ToJson>(v: T) -> str {
 // = json.decode(text)`). A text that isn't JSON is a `Syntax` error, a value
 // that doesn't fit `T` an error with its path. Unlike `parse`, it refuses an
 // integer beyond int64, below 2^64 in size, that a float64 doesn't hold
-// exactly (`OutOfRange` at its line and column, D184), which an integer
-// type would read without its low bits.
+// exactly (`OutOfRange` at its line and column), which an integer type would
+// read without its low bits.
 pub fun decode<T: FromJson>(text: str) -> Result<T, JsonError> {
     let j = parse_with(text, true)?
     return T.from_json(j)
@@ -1266,9 +1266,9 @@ impl ToJson for float64 {
 }
 
 impl FromJson for float64 {
-    // `null` is NaN, as `to_json` writes a NaN and the infinities, so that
-    // a float reads back (MYLA-851, as the linear algebra types' components
-    // do, D291); an `Option<float64>`'s `null` is still `None`
+    // `null` is NaN, as `to_json` writes a NaN and the infinities, so that a
+    // float reads back (as the linear algebra types' components do); an
+    // `Option<float64>`'s `null` is still `None`
     #test(Json.Int(2))[Ok(2.0)]
     #test(Json.Bool(true))[Err(JsonError { kind: JsonErrorKind.WrongType, msg: "expected a number, found true", line: 0, col: 0, path: "$" })]
     fun from_json(j: Json) -> Result<float64, JsonError> {

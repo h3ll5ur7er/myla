@@ -1,9 +1,9 @@
-// Events (MYLA-1183, docs/Architecture/UI.md): the window's events go to
-// the element tree. Hit testing finds the topmost node that takes input;
-// a press marks it pressed and captures the pointer, the release over it
-// fires it; moving marks the hovered element; Tab moves the focus; keys and
-// typed text go to the focused element. And the semantic tree: what each
-// element is to a test or an assistive tool.
+// Events (docs/Architecture/UI.md): the window's events go to the element
+// tree. Hit testing finds the topmost node that takes input; a press marks
+// it pressed and captures the pointer, the release over it fires it; moving
+// marks the hovered element; Tab moves the focus; keys and typed text go to
+// the focused element. And the semantic tree: what each element is to a test
+// or an assistive tool.
 
 from std.window import Event, Key, Button, Modifiers, Cursor
 from .geometry import Rect, num
@@ -23,10 +23,10 @@ from std.i18n import Message
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state. `clicks` counts the
-// presses of a double or triple click (MYLA-1216): 1, 2, 3, then 1 again,
-// the last one's time and place in `click_at`, `click_x`, `click_y`;
-// `by`, `by_lo` and `by_hi` are what a text field's drag extends by (1 a
-// cluster, 2 a word, 3 all) and the word a double click selected.
+// presses of a double or triple click: 1, 2, 3, then 1 again, the last one's
+// time and place in `click_at`, `click_x`, `click_y`; `by`, `by_lo` and
+// `by_hi` are what a text field's drag extends by (1 a cluster, 2 a word, 3
+// all) and the word a double click selected.
 pub struct Interaction {
     marks: Marks,
     priv capture: int,
@@ -51,9 +51,9 @@ pub struct Interaction {
     // the pointer's shape now (MYLA-1219), which the runtime gives the
     // window when it changes
     priv cursor: Cursor,
-    // the views' own state (MYLA-1474): the slots' values by element, the
-    // queue their writes come through (the runtime's), and the slots the
-    // last match expanded, with their first values
+    // the views' own state: the slots' values by element, the queue their
+    // writes come through (the runtime's), and the slots the last match
+    // expanded, with their first values
     slots: [int: Json],
     priv slot_queue: SlotQueue,
     priv locals: [int: Json],
@@ -65,9 +65,9 @@ pub fun interaction() -> Interaction {
                          copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:] }.with_edits()
 }
 
-// The editing commands a text view takes (MYLA-1215), for a program's
-// menu or palette (`edit_commands`) and the framework's context menu.
-// `CopyText(t)` puts `t` itself on the clipboard (`copy_action`).
+// The editing commands a text view takes, for a program's menu or palette
+// (`edit_commands`) and the framework's context menu. `CopyText(t)` puts `t`
+// itself on the clipboard (`copy_action`).
 #derive(Eq)
 pub enum EditCommand { Cut, Copy, Paste, SelectAll, CopyText(str) }
 
@@ -83,8 +83,8 @@ pub fun edit_bit(c: EditCommand) -> int {
     }
 }
 
-// The action that puts `text` on the clipboard (MYLA-1215: a menu's "Copy
-// id"), through the runtime of the environment `e` (`with_env`).
+// The action that puts `text` on the clipboard, through the runtime of the
+// environment `e` (`with_env`).
 pub fun copy_action(e: Env, text: str) -> Action {
     return edit_action(e.edit, EditCommand.CopyText(text))
 }
@@ -145,17 +145,14 @@ pub fun many_lines(s: str) -> str {
 }
 
 impl Interaction {
-    // Every map kept by element (D392, MYLA-1473) without the elements
-    // `gone`, which the last match found no view for: a gone element's
-    // state goes with it. Removed in place (no copy of a world taken
-    // here: a map shared would be copied whole by its first change); the
-    // tables the layout writes again each frame
-    // (`placed`, `grips`, the sources and targets, the triggers) need
-    // nothing.
-    // The elements the maps kept by element have an entry for, once a map
-    // (MYLA-1481: what a test of D392 checks without reaching the maps,
-    // which are the library's own): the state kept across frames and the
-    // tables the layout writes each frame.
+    // Every map kept by element without the elements `gone`, which the last
+    // match found no view for: a gone element's state goes with it. Removed
+    // in place (no copy of a world taken here: a map shared would be copied
+    // whole by its first change); the tables the layout writes again each
+    // frame (`placed`, `grips`, the sources and targets, the triggers) need
+    // nothing. The elements the maps kept by element have an entry for, once
+    // a map: the state kept across frames and the tables the layout writes
+    // each frame.
     fun kept_elements(self) -> [int] {
         let s = self.scroll
         let t = s.text
@@ -867,29 +864,27 @@ impl Interaction {
 
 // ---- the semantic tree ---------------------------------------------------
 
-// An element as a test or an assistive tool sees it. `selection` is a
-// text's selection, its anchor and its caret as byte offsets in its value
-// (a field's, an editor's text; (-1, -1) for an element without one, and
-// for rich text, whose positions are in its document), `selected` the text
-// selected, its first 1,000 bytes (MYLA-1221).
+// An element as a test or an assistive tool sees it. `selection` is a text's
+// selection, its anchor and its caret as byte offsets in its value (a
+// field's, an editor's text; (-1, -1) for an element without one, and for
+// rich text, whose positions are in its document), `selected` the text
+// selected, its first 1,000 bytes.
 //
-// For assistive technology (MYLA-1580, D451): `eid` is the element's
-// number, the same across frames while the element lives (D353), and
-// `parent` its parent's (0: the window, the tree's root); its states are
-// `has(s)` and `states()`, what can be done to it without a pointer
-// `can(a)` and `actions()`; `range` a slider's, a stepper's or a progress
-// bar's numbers, `level` a heading's level (a tree's row's depth from 1;
-// 0: none), `index` and `count` a row's place in its list (from 1; 0:
-// none), `hint` its description, `live` how a change of its text is
-// announced, `chars` its selection as `selection` is, in characters (code
-// points) rather than bytes, as AT-SPI counts.
+// For assistive technology: `eid` is the element's number, the same across
+// frames while the element lives, and `parent` its parent's (0: the window,
+// the tree's root); its states are `has(s)` and `states()`, what can be done
+// to it without a pointer `can(a)` and `actions()`; `range` a slider's, a
+// stepper's or a progress bar's numbers, `level` a heading's level (a tree's
+// row's depth from 1; 0: none), `index` and `count` a row's place in its
+// list (from 1; 0: none), `hint` its description, `live` how a change of its
+// text is announced, `chars` its selection as `selection` is, in characters
+// (code points) rather than bytes, as AT-SPI counts.
 //
-// `payload` is the text a drag source carries (`.draggable(kind, text)`,
-// "" for any other element): the program's data, an id often, for a test
-// to find it by (`by.payload`). It is no name, and no bridge says it.
-// `lang` is the tag of the locale it and what is inside it speak where that
-// isn't the one around it (`.locale(tag)`, MYLA-1718; "": the same, and
-// the window's is `Snapshot.lang`).
+// `payload` is the text a drag source carries (`.draggable(kind, text)`, ""
+// for any other element): the program's data, an id often, for a test to
+// find it by (`by.payload`). It is no name, and no bridge says it. `lang` is
+// the tag of the locale it and what is inside it speak where that isn't the
+// one around it.
 #derive(Eq)
 pub struct Semantic {
     role: Role,
@@ -914,8 +909,8 @@ pub struct Semantic {
     hint: str,
     live: Live,
     chars: (int, int),
-    // the message its label came from (MYLA-1636), None for a plain text:
-    // what `by.message` finds, in any language
+    // the message its label came from, None for a plain text: what
+    // `by.message` finds, in any language
     message: Option<Message>,
     payload: str,
     lang: str,
@@ -983,8 +978,6 @@ fun no_selection(n: Node) -> Picked {
 
 // The element of the slot `name` (`local`) around the node `at` (its own
 // view's, the nearest enclosing it), else the first inside it; 0 for none.
-// The test driver's `local` and `set_local` and a preview's `set_local`
-// find a slot so (MYLA-1475, MYLA-1501).
 pub fun slot_around(ns: [Node], at: int, name: str) -> int {
     let tag = "local:" + name
     var i = at
@@ -1002,9 +995,9 @@ pub fun slot_around(ns: [Node], at: int, name: str) -> int {
     return 0
 }
 
-// The element of the slot of the view `view`'s state ("" for any view's,
-// D423) around the node `at` (the nearest enclosing it), else the first
-// inside it, as `slot_around` finds a slot by name; 0 for none.
+// The element of the slot of the view `view`'s state ("" for any view's)
+// around the node `at` (the nearest enclosing it), else the first inside it,
+// as `slot_around` finds a slot by name; 0 for none.
 pub fun view_slot_around(ns: [Node], at: int, view: str) -> int {
     var i = at
     while i >= 0 {

@@ -1,6 +1,6 @@
-// std.window_page — a window in a web page: the host's canvas (MYLA-1145,
-// D344): what std.window's page backend asks of std.platform and how it
-// reads the canvas's events.
+// std.window_page — a window in a web page: the host's canvas: what
+// std.window's page backend asks of std.platform and how it reads the
+// canvas's events.
 //
 // - On wasm32 std.platform's `window_*` functions are the imports of
 //   module `myla_window`, which a page's host (tools/wasm/window_host.mjs)
@@ -141,11 +141,11 @@ pub fun char_text(cp: int) -> Option<str> {
     return Some(f"{(cp as char)}")
 }
 
-// The page's accessibility mirror (MYLA-1588, D455): invisible elements
-// the host keeps over the canvas for assistive technology, from what a
-// program sends it (lib/ui's snapshot of its semantic tree, encoded), and
-// the actions a screen reader did to them, as text, for the program to
-// take. Its descriptor is ready, for the poller, while actions wait.
+// The page's accessibility mirror: invisible elements the host keeps over
+// the canvas for assistive technology, from what a program sends it
+// (lib/ui's snapshot of its semantic tree, encoded), and the actions a
+// screen reader did to them, as text, for the program to take. Its
+// descriptor is ready, for the poller, while actions wait.
 pub struct Mirror {
     fd: int64,
 }

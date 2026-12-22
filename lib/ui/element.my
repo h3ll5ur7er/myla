@@ -1,11 +1,10 @@
-// The element tree (MYLA-1183, docs/Architecture/UI.md, D353): what
-// survives a rebuild. Each frame's views are matched with the last frame's
-// elements, by key among siblings or else by position among the unkeyed
-// siblings of the same kind; a matched view takes the element's number
-// (`eid`), which keys everything an element keeps (its box, pressed,
-// hovered, focused, a field's text). Matching also resolves the tree:
-// groups join their container, `with_env` views are made, and a control
-// gets its look from its state.
+// The element tree (docs/Architecture/UI.md): what survives a rebuild. Each
+// frame's views are matched with the last frame's elements, by key among
+// siblings or else by position among the unkeyed siblings of the same kind;
+// a matched view takes the element's number (`eid`), which keys everything
+// an element keeps (its box, pressed, hovered, focused, a field's text).
+// Matching also resolves the tree: groups join their container, `with_env`
+// views are made, and a control gets its look from its state.
 
 import std.hash as hash
 from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, text, rectangle, group, for_each, with_env, button, no_action, env
@@ -44,10 +43,9 @@ pub fun no_element() -> Element {
 }
 
 // Matches views with the last tree and numbers new elements (internal);
-// `gone` collects the last tree's elements that no view matched (D392:
-// what they kept goes with them). The slots' values by element (`slots`,
-// lent by the runtime), where their writes go, and the slots it expanded
-// with their first values (`locals`).
+// `gone` collects the last tree's elements that no view matched. The slots'
+// values by element (`slots`, lent by the runtime), where their writes go,
+// and the slots it expanded with their first values (`locals`).
 pub struct Matcher {
     priv next: int,
     priv gone: [int],

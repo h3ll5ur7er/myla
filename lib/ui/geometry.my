@@ -1,10 +1,9 @@
-// Geometry for the UI framework (MYLA-1182, docs/Architecture/UI.md):
-// sizes, points, rectangles and insets in points (float), the proposal a
-// parent makes to a child, and the alignments of stacks and frames.
+// Geometry for the UI framework (docs/Architecture/UI.md): sizes, points,
+// rectangles and insets in points (float), the proposal a parent makes to a
+// child, and the alignments of stacks and frames.
 
-// As much as a child wants: a proposal of this size asks a flexible view
-// to take all it can. Whole points at the API (D352): `frame(max_width:
-// INFINITY)`.
+// As much as a child wants: a proposal of this size asks a flexible view to
+// take all it can. Whole points at the API: `frame(max_width: INFINITY)`.
 pub const INFINITY: int = 1000000000
 
 #derive(Eq)

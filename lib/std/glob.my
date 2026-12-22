@@ -1,4 +1,4 @@
-// std.glob: glob patterns and directory walks (MYLA-326, D164).
+// std.glob: glob patterns and directory walks.
 //
 // A pattern is matched a component at a time, the components being what the
 // slashes separate, so a `/` in a path is matched only by a `/` in the
@@ -14,18 +14,17 @@
 // components with a table over (pattern component, path component).
 //
 // A symbolic link is a path like any other, but neither `walk` nor a `**`
-// goes into a link to a directory (MYLA-363), as bash's globstar doesn't: a
-// link back to a directory above it would be gone round until the path
-// held 40 links (Linux's limit), and two such links make about 2^40 paths.
-// `walk_with(dir, true)` follows links, but not into a directory it is
-// already in (one the device and file number of `__path_stat` name); a
-// component of a pattern that isn't `**` (`link/*`, `link/x`) follows a
-// link, as shells do.
+// goes into a link to a directory, as bash's globstar doesn't: a link back
+// to a directory above it would be gone round until the path held 40 links
+// (Linux's limit), and two such links make about 2^40 paths. `walk_with(dir,
+// true)` follows links, but not into a directory it is already in (one the
+// device and file number of `__path_stat` name); a component of a pattern
+// that isn't `**` (`link/*`, `link/x`) follows a link, as shells do.
 //
-// On Windows (D215, std.path) a path's `\` separates components as its `/`
-// does, and an absolute pattern starts at its anchor, a drive's (`C:/`) or
-// a UNC share's (`//srv/share/`), matched whatever the case of its letters;
-// a pattern's own separators are `/`, as its `\` makes a character literal.
+// On Windows (std.path) a path's `\` separates components as its `/` does,
+// and an absolute pattern starts at its anchor, a drive's (`C:/`) or a UNC
+// share's (`//srv/share/`), matched whatever the case of its letters; a
+// pattern's own separators are `/`, as its `\` makes a character literal.
 
 import std.fs as fs
 from std.fs import IoError

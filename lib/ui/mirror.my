@@ -1,15 +1,14 @@
-// The browser's accessibility bridge (MYLA-1588, MYLA-1589, D455, D456):
-// in a page a window is a <canvas>, which has no accessibility tree, so
-// the page's host keeps a *mirror* over it, invisible elements with ARIA
-// roles, names and states, one per element of the semantic tree, in each
-// element's box (tools/wasm/mirror.mjs). This bridge keeps it: lib/ui
-// starts it on a page's window that has a mirror (`with_mirror`), listening
-// from the first frame (D456: a screen reader looks before it asks), and
-// copies each update into the page (`encode`) through std.window_page's
-// `Mirror`, one import of `myla_window` (`access`); what a screen reader
-// does to a mirror element (a press, a toggle, focus, a field's text)
-// comes back as text (`parse_actions`) and goes to the loop as the port's
-// actions, never as a pointer's events.
+// The browser's accessibility bridge: in a page a window is a <canvas>,
+// which has no accessibility tree, so the page's host keeps a *mirror* over
+// it, invisible elements with ARIA roles, names and states, one per element
+// of the semantic tree, in each element's box (tools/wasm/mirror.mjs). This
+// bridge keeps it: lib/ui starts it on a page's window that has a mirror
+// (`with_mirror`), listening from the first frame, and copies each update
+// into the page (`encode`) through std.window_page's `Mirror`, one import of
+// `myla_window` (`access`); what a screen reader does to a mirror element (a
+// press, a toggle, focus, a field's text) comes back as text
+// (`parse_actions`) and goes to the loop as the port's actions, never as a
+// pointer's events.
 //
 // What goes to the page is JSON, by element number: a whole tree at first
 // (`whole`), then what changed. Each element is

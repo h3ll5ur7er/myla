@@ -1,4 +1,4 @@
-// std.url: percent-encoding, query strings and URLs (MYLA-329, D164).
+// std.url: percent-encoding, query strings and URLs.
 //
 // After RFC 3986: the unreserved bytes (letters, digits, `-`, `.`, `_`,
 // `~`) never need encoding, every other byte may be written `%XX`. A query
@@ -24,7 +24,7 @@ pub enum UrlError {
 }
 
 impl UrlError {
-    // The reason in words, with its position (D168).
+    // The reason in words, with its position.
     #test(UrlError.BadPercent(2))["'%' without two hex digits at byte 2"]
     #test(UrlError.BadChar(10))["a byte not allowed there at byte 10"]
     #test(UrlError.BadScheme(0))["a bad scheme at byte 0"]

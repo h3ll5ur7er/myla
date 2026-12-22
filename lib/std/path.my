@@ -1,4 +1,4 @@
-// std.path: paths as strings (MYLA-326, D164).
+// std.path: paths as strings.
 //
 // Every function works on the text of a path alone: none of them looks at
 // the file system. The separator is `/` on every target, and a run of
@@ -7,9 +7,8 @@
 // keeps exactly two, `//a`, as they are).
 //
 // These are Linux's and WASI's paths. On Windows std.path is
-// `std/path_windows.my` (MYLA-704, D215: the loader's copy for the target,
-// as Python's `os.path` is `ntpath` there), the same functions on Windows'
-// paths: `\` a separator too, a drive or a UNC share before the root.
+// `std/path_windows.my`, the same functions on Windows' paths: `\` a
+// separator too, a drive or a UNC share before the root.
 
 import std.list as list_m // `join`
 

@@ -1,15 +1,15 @@
-// std.cache: an LRU cache and memoising (MYLA-404).
+// std.cache: an LRU cache and memoising.
 //
 // `Lru<K, V>` keeps at most `capacity` entries and forgets the least
 // recently used one to make room. Myla has no references, so the recency
-// list is a doubly linked list of indices: an entry lives in a slot (its key,
-// its value, the slots before and after it in the list), a map takes a key to
-// its slot, and the list runs from `head` (the most recently used) to `tail`
-// (the least). `get`, `put`, `remove` and `contains` are a map operation and
-// a few index writes: constant time on average (MYLA-310). A removed entry's
-// slot goes to a free list for the next `put`, so the slots never outnumber
-// the capacity, and a slot keeps its old key and value until it is written
-// again (a generic `V` has nothing else to fill it with).
+// list is a doubly linked list of indices: an entry lives in a slot (its
+// key, its value, the slots before and after it in the list), a map takes a
+// key to its slot, and the list runs from `head` (the most recently used) to
+// `tail` (the least). `get`, `put`, `remove` and `contains` are a map
+// operation and a few index writes: constant time on average. A removed
+// entry's slot goes to a free list for the next `put`, so the slots never
+// outnumber the capacity, and a slot keeps its old key and value until it is
+// written again (a generic `V` has nothing else to fill it with).
 //
 // `Memo<K, V>` computes a missing value with a closure and keeps it in a
 // map. A closure can't reach the memo it is in (a capture is a copy, and a
@@ -19,9 +19,8 @@
 // `get` keeps the keys it is computing on a stack of its own, so a recursion
 // a million deep needs no call stack.
 //
-// A constructor needs an expected type, which fixes `K` and `V` (MYLA-315):
-// `var c: Lru<str, int> = cache.new(100)`, a field, a parameter or a return
-// type.
+// A constructor needs an expected type, which fixes `K` and `V`: `var c:
+// Lru<str, int> = cache.new(100)`, a field, a parameter or a return type.
 
 import .map as map_m // `m.get(k)`
 
@@ -184,10 +183,10 @@ impl<K: Eq + Hash, V> Lru<K, V> {
         return out
     }
 
-    // An iterator over the entries, the most recently used first (D171):
-    // `for (k, v) in c.iter()`, or a pipeline of `std.iter`, without the
-    // list `items()` makes. Visiting isn't using: the order stays. It holds
-    // the cache as it is now (MYLA-553).
+    // An iterator over the entries, the most recently used first: `for (k,
+    // v) in c.iter()`, or a pipeline of `std.iter`, without the list
+    // `items()` makes. Visiting isn't using: the order stays. It holds the
+    // cache as it is now.
     fun iter(self) -> LruIter<K, V> {
         return LruIter { c: self, at: self.head }
     }

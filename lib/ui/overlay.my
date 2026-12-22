@@ -1,12 +1,11 @@
-// The overlay layer (MYLA-1303, docs/Architecture/UI.md, "Overlays",
-// D372): views above all of the window's content. A program presents one
-// with a modifier on the view it belongs to, its *anchor*, open while a
-// binding of its model says so (`.popover(is_presented: b) { … }`,
-// `.dialog`, `.sheet`, `.alert`, `.command_palette`); a menu opened by a
-// button or a secondary click and a tooltip are open by the framework's
-// own state, by element (ui/menu.my). Each is a view of the kind
-// `Kind.Layer(LayerSpec, [View])`: its anchor first, its content after,
-// kept only while it is open.
+// The overlay layer (docs/Architecture/UI.md, "Overlays"): views above all
+// of the window's content. A program presents one with a modifier on the
+// view it belongs to, its *anchor*, open while a binding of its model says
+// so (`.popover(is_presented: b) { … }`, `.dialog`, `.sheet`, `.alert`,
+// `.command_palette`); a menu opened by a button or a secondary click and a
+// tooltip are open by the framework's own state, by element (ui/menu.my).
+// Each is a view of the kind `Kind.Layer(LayerSpec, [View])`: its anchor
+// first, its content after, kept only while it is open.
 //
 // The layout places the anchor in the flow and lifts the content out: it
 // is placed after the whole tree (`Engine.place_layers`), at the anchor
@@ -22,9 +21,8 @@
 // opens and back where it was when it closes, in a second layout pass of
 // the same rebuild.
 //
-// The internal API for a picture that follows the pointer (a dragged
-// view, MYLA-1304): `OverlayWorld` lives in the interaction state
-// (`Interaction.overlay`), and
+// The internal API for a picture that follows the pointer (a dragged view):
+// `OverlayWorld` lives in the interaction state (`Interaction.overlay`), and
 //
 //     self.overlay.float(v, x, y)    // paint the view `v` at (x, y) points
 //     self.overlay.clear_floating()  // and no more
@@ -228,9 +226,9 @@ fun one(kids: [View], spacing: int) -> View {
     return vstack(spacing: spacing, children: kids)
 }
 
-// A panel's look around `v`: the surface, a hairline border, rounded as
-// the theme's cards. No shadow: a small one costs a menu 14 ms a frame at
-// scale 2 (std.draw's blur, MYLA-1218; tests/ui/overlay_bench.my).
+// A panel's look around `v`: the surface, a hairline border, rounded as the
+// theme's cards. No shadow: a small one costs a menu 14 ms a frame at scale
+// 2.
 pub fun panel(v: View) -> View {
     return with_env((e) => v.background(Color.Surface).border(Color.Border).corner_radius(e.theme.radius.card))
 }

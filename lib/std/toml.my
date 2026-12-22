@@ -1,5 +1,4 @@
-// std.toml — TOML 1.0 documents, read and written (MYLA-89, MYLA-402,
-// MYLA-407).
+// std.toml — TOML 1.0 documents, read and written.
 //
 // `parse` reads a TOML 1.0 document into a `Toml` table: strings (basic,
 // literal and both multi-line kinds), integers (decimal, hexadecimal, octal
@@ -10,17 +9,16 @@
 // wrong and where (line and column).
 //
 // `parse_doc` also keeps where each key and its value are, so a program that
-// checks the document (the project tool, MYLA-93) can point at them.
+// checks the document (the project tool) can point at them.
 //
-// `to_string` writes a document back (MYLA-402), so that `parse` reads it as
-// the same value, keys in the same order (see "Writing" below).
+// `to_string` writes a document back, so that `parse` reads it as the same
+// value, keys in the same order (see "Writing" below).
 //
-// Typed values (MYLA-407, as std.json's D172): `ToToml` and `FromToml`,
-// their impls for the built-in types, and `encode`/`decode<T>` over them;
-// `#derive(Toml)` writes a struct's or an enum's impls, calling the helpers
-// below (`members`, `member`, `optional_member`, `variant_of`,
-// `unit_variant`, `payload`, `unknown_variant`) by name, so they keep their
-// signatures.
+// Typed values: `ToToml` and `FromToml`, their impls for the built-in types,
+// and `encode`/`decode<T>` over them; `#derive(Toml)` writes a struct's or
+// an enum's impls, calling the helpers below (`members`, `member`,
+// `optional_member`, `variant_of`, `unit_variant`, `payload`,
+// `unknown_variant`) by name, so they keep their signatures.
 
 import std.map as map_m // `m.get(k)`
 import std.bytes as bytes_m // `utf8_error`

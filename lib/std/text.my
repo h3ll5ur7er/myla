@@ -1,5 +1,5 @@
 // std.text: a scanner for hand-written parsers, the integers in a line, and
-// text layout (MYLA-341, D164).
+// text layout.
 
 import std.option as option_m // `ok`; `unwrap_or` and `is_none` in the test functions
 import std.str as str_m // `words`, `pad_start`, `pad_end`
@@ -478,7 +478,7 @@ fun scanner_skips_space() {
 // Every integer in `line`, in order. A `-` right before a digit is a sign,
 // unless an ASCII letter or digit comes before it: then it joins words or
 // numbers, as in a date or a range (`"5-3"` is `[5, 3]`). A number out of
-// `int`'s range is an `Overflow` error where it starts (D184; `longs` reads
+// `int`'s range is an `Overflow` error where it starts (`longs` reads
 // `int64`s).
 #test("x=-3, y=12")[Ok([-3, 12])]
 #test("5-3")[Ok([5, 3])] // a `-` after a digit is no sign

@@ -1,4 +1,4 @@
-// std.regex: regular expressions in linear time (MYLA-335, D164).
+// std.regex: regular expressions in linear time.
 //
 // RE2's model: a pattern is parsed to a tree, compiled to a Thompson NFA
 // (a program of byte tests, splits and saves) and run by a Pike VM, which
@@ -11,8 +11,8 @@
 //
 // The syntax is RE2's (and Go's `regexp`'s), the matches are its
 // leftmost-first ones, and the tests compare them with RE2's own search
-// tests. Strings are bytes (D164): a class matches one byte, `.` matches one
-// byte, case folding is ASCII, and positions are byte offsets.
+// tests. Strings are bytes: a class matches one byte, `.` matches one byte,
+// case folding is ASCII, and positions are byte offsets.
 
 import std.map as map_m // `m.get(k)`
 

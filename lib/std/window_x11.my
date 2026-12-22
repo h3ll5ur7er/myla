@@ -1,7 +1,7 @@
-// std.window_x11 — the X11 core protocol, in Myla (MYLA-986): what
-// std.window's Linux backend says to an X server and how it reads the
-// answers. No primitive: the connection is std.net's Unix-domain socket
-// (MYLA-984), or TCP for a remote display.
+// std.window_x11 — the X11 core protocol, in Myla: what std.window's Linux
+// backend says to an X server and how it reads the answers. No primitive:
+// the connection is std.net's Unix-domain socket, or TCP for a remote
+// display.
 //
 // - `parse_display` reads `DISPLAY` (`:0`, `:1.0`, `unix:0`, `host:0`);
 //   `parse_xauthority` and `pick_cookie` find its MIT-MAGIC-COOKIE-1.
@@ -16,7 +16,7 @@
 //   number here is little-endian; the image's pixels follow the server's
 //   image byte order.
 //
-// - The selections (MYLA-1042): `Conn.own` takes `CLIPBOARD` or `PRIMARY`
+// - The selections: `Conn.own` takes `CLIPBOARD` or `PRIMARY`
 //   with a text, `Conn.serve` answers other clients' `SelectionRequest`s
 //   for it (TARGETS, UTF8_STRING, STRING, TEXT, text/plain; INCR for a
 //   text past the largest request) and forgets it on `SelectionClear`;
@@ -27,8 +27,8 @@
 //   `Conn.set_cursor`), the frame's theme variant (`_GTK_THEME_VARIANT`,
 //   MYLA-1432).
 //
-// Not here (their own tasks): the shared-memory extension (MYLA-1041),
-// input methods (MYLA-1044), Xcursor's themes.
+// Not here (their own tasks): the shared-memory extension, input methods,
+// Xcursor's themes.
 
 from .net import UnixStream, TcpStream
 import .net as net
@@ -459,9 +459,9 @@ pub fun parse_setup(b: [uint8]) -> Result<Setup, XError> {
 
 // --- requests ------------------------------------------------------------------
 
-// The events a window of std.window selects: key press and release,
-// button press and release, pointer motion, exposure, structure (its size)
-// focus and property changes (INCR's pieces of a selection, MYLA-1042).
+// The events a window of std.window selects: key press and release, button
+// press and release, pointer motion, exposure, structure (its size) focus
+// and property changes (INCR's pieces of a selection).
 pub const EVENT_MASK: int64 = 6455375
 
 // CreateWindow (1): `wid` a child of `parent`, `w` by `h` at (0, 0), its
@@ -916,9 +916,9 @@ pub enum XEvent {
     Focus(bool)
     // a rectangle to paint again, and how many Expose events follow
     Expose(int, int, int, int, int)
-    // the window's size, its corner's place (in its parent's coordinates;
-    // in the root's in one a window manager sent, MYLA-1590) and whether it
-    // was sent (SendEvent)
+    // the window's size, its corner's place (in its parent's coordinates; in
+    // the root's in one a window manager sent) and whether it was sent
+    // (SendEvent)
     Configure(int, int, int, int, bool)
     // the window was given another parent (a window manager's frame)
     Reparent
@@ -1089,13 +1089,13 @@ async fun stream_wait(s: Stream) -> Result<[uint8], IoError> {
     }
 }
 
-// One read on the connection's stream `s`, then `n` notified (`notify_one`): a
-// window's wait for its socket as a task of its own, so that the window's
-// task can wait on its waker's notifier for both (MYLA-1190). The read's
-// result goes back to `Conn.took_read`, also when the task was cancelled
-// after it read: no byte is dropped. A read the cancel ended notifies no
-// one (its permit would end the window's next wait at once, whose cancel
-// would leave another: a busy loop).
+// One read on the connection's stream `s`, then `n` notified (`notify_one`):
+// a window's wait for its socket as a task of its own, so that the window's
+// task can wait on its waker's notifier for both. The read's result goes
+// back to `Conn.took_read`, also when the task was cancelled after it read:
+// no byte is dropped. A read the cancel ended notifies no one (its permit
+// would end the window's next wait at once, whose cancel would leave
+// another: a busy loop).
 pub async fun read_then_notify(s: Stream, n: task.Notifier) -> Result<[uint8], IoError> {
     let r = await stream_wait(s)
     if r != Err(IoError.Cancelled) {
@@ -1156,22 +1156,21 @@ pub struct Conn {
     wm_protocols: int64,
     net_wm_name: int64,
     utf8_string: int64,
-    // the selections (MYLA-1042): their atoms once interned, the texts
-    // this client owns, the transfers by INCR under way
+    // the selections: their atoms once interned, the texts this client owns,
+    // the transfers by INCR under way
     atoms: Option<SelectionAtoms>,
     clipboard: Option<[uint8]>,
     primary: Option<[uint8]>,
     sending: [Sending],
     // the cursor font (0 until opened) and the cursors made of it, by glyph
-    // (MYLA-1043)
     cursor_font: int64,
     cursors: [int: int64],
     // errors the server reported for requests nobody waited for
     errors: int,
 }
 
-// The atoms of the selections' conversation (MYLA-1042), interned at the
-// first use; PRIMARY (1), ATOM (4), STRING (31) are predefined.
+// The atoms of the selections' conversation, interned at the first use;
+// PRIMARY (1), ATOM (4), STRING (31) are predefined.
 pub struct SelectionAtoms {
     clipboard: int64,
     targets: int64,
@@ -1183,9 +1182,9 @@ pub struct SelectionAtoms {
     landing: int64,
 }
 
-// A selection sent by INCR (MYLA-1042): to `requestor`'s `property`, as
-// `kind`, the bytes `data` from `at` on, a piece each time the requestor
-// deletes the property, the empty piece last.
+// A selection sent by INCR: to `requestor`'s `property`, as `kind`, the
+// bytes `data` from `at` on, a piece each time the requestor deletes the
+// property, the empty piece last.
 pub struct Sending {
     requestor: int64,
     property: int64,
@@ -1363,9 +1362,7 @@ impl Conn {
     }
 
     // How many bytes past `pos` the next whole packet takes: 32, or a
-    // reply's or a generic event's length once its head is there. (Asking
-    // for 32 more than there are would wait for the next packet, which may
-    // never come: a reply's tail of 8 bytes, MYLA-1042.)
+    // reply's or a generic event's length once its head is there.
     fun wanted(self) -> int {
         if self.buf.len() - self.pos < 32 {
             return 32
@@ -1537,7 +1534,7 @@ impl Conn {
     }
 
     // The window's top-left corner on the screen (the root window's
-    // coordinates): TranslateCoordinates, a round trip (MYLA-1590).
+    // coordinates): TranslateCoordinates, a round trip.
     fun origin(var self) -> Result<(int, int), XError> {
         let r = self.reply(translate_coordinates(self.window, self.setup.root, 0, 0))?
         return Ok((i16_at(r, 12), i16_at(r, 14)))
@@ -1557,7 +1554,7 @@ impl Conn {
         return scale_of_resources(bytes_m.to_str(r[32:32 + n]))
     }
 
-    // The selections' atoms, interned at the first call (MYLA-1042).
+    // The selections' atoms, interned at the first call.
     fun selection_atoms(var self) -> Result<SelectionAtoms, XError> {
         if let Some(a) = self.atoms {
             return Ok(a)
@@ -1601,10 +1598,10 @@ impl Conn {
         return if n < 4096 { 4096 } else { n }
     }
 
-    // The selections' events answered (MYLA-1042): a client's
-    // SelectionRequest for a selection this one owns, a requestor's deletion
-    // of the property an INCR transfer waits for, the loss of a selection.
-    // Whether the event was one of them.
+    // The selections' events answered: a client's SelectionRequest for a
+    // selection this one owns, a requestor's deletion of the property an
+    // INCR transfer waits for, the loss of a selection. Whether the event
+    // was one of them.
     fun serve(var self, e: XEvent) -> bool {
         match e {
             SelectionClear(sel) => {
@@ -1738,7 +1735,7 @@ impl Conn {
     }
 
     // The frame's theme variant: `_GTK_THEME_VARIANT` "dark" or "light",
-    // which some window managers read (MYLA-1432).
+    // which some window managers read.
     fun set_theme_variant(var self, dark: bool) -> Result<(), XError> {
         let a = self.atom("_GTK_THEME_VARIANT")?
         let s = self.send(change_property(self.window, a, self.utf8_string, 8,

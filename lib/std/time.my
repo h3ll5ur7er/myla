@@ -1,5 +1,4 @@
-// std.time — the clock (D124, MYLA-230), durations, instants and civil time
-// in UTC (MYLA-334).
+// std.time — the clock, durations, instants and civil time in UTC.
 //
 // - `now_ns` and `now_ms` read a monotonic clock: it never goes back and
 //   doesn't follow changes to the date, so the difference of two readings is
@@ -99,7 +98,7 @@ const NS_PER_MIN: int64 = 60000000000
 const NS_PER_H: int64 = 3600000000000
 
 // A span of time in nanoseconds, positive or negative. Arithmetic past about
-// 292 years either way is a runtime error, in every build (D184).
+// 292 years either way is a runtime error, in every build.
 #derive(Eq)
 pub struct Duration {
     ns: int64,

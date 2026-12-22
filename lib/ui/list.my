@@ -1,14 +1,11 @@
-// Lists (MYLA-1187, docs/Architecture/UI.md): a scroll view over many
-// items whose rows are views and elements only while they are visible,
-// with a margin. `list(items, key, row)` keeps the items and two
-// closures, not views: the matcher asks for the rows the viewport shows
-// (from the offset and the viewport of the last layout), each a keyed
-// element, so a row's state follows its item; the layout places them at
-// `index * row_height`, or, with `.row_height(estimated: h)`, each row at
-// its own height, measured as it is built (MYLA-1226, the proposed D385:
-// ui/heights.my keeps the heights by key and the index of their sums, and
-// the first row shown is the anchor that corrections above it don't
-// move). A selection goes through a binding of the rows' keys (their text
+// Lists (docs/Architecture/UI.md): a scroll view over many items whose rows
+// are views and elements only while they are visible, with a margin.
+// `list(items, key, row)` keeps the items and two closures, not views: the
+// matcher asks for the rows the viewport shows (from the offset and the
+// viewport of the last layout), each a keyed element, so a row's state
+// follows its item; the layout places them at `index * row_height`, or, with
+// `.row_height(estimated: h)`, each row at its own height, measured as it is
+// built. A selection goes through a binding of the rows' keys (their text
 // form): `.selection(b)` for one, `.selections(b)` for several; the arrows
 // move it and keep it in view.
 

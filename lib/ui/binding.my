@@ -1,7 +1,7 @@
-// Bindings (MYLA-1184, docs/Project/GUI-plan/Data-bindings.md): a value
-// and the action that sets a new one, handed to a control so that it
-// doesn't know where the value lives. `cx.bind(self.name, Msg.Rename)`
-// makes one; `map` converts it both ways.
+// Bindings (docs/Project/GUI-plan/Data-bindings.md): a value and the action
+// that sets a new one, handed to a control so that it doesn't know where the
+// value lives. `cx.bind(self.name, Msg.Rename)` makes one; `map` converts it
+// both ways.
 
 from .view import Action, no_action
 

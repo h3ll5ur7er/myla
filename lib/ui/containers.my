@@ -1,21 +1,21 @@
-// Split panes, tabs and trees (MYLA-1305, docs/Architecture/UI.md, "Split
-// panes, tabs and trees").
+// Split panes, tabs and trees (docs/Architecture/UI.md, "Split panes, tabs
+// and trees").
 //
-// `split(axis: .Horizontal) { a; b }` shows two panes with a divider
-// between them that the pointer drags and the arrows move when it has the
-// focus; each pane keeps the least size it answers to a proposal of none
-// (`.frame(min_width: 120)`), a double click or Enter puts the divider
-// back, and the panes are clipped. Its position is the element's own state
-// (as a scroll view's offset is, D359), or a binding's
-// (`.split_position(b)`); `keep` says what a resize keeps: the
-// proportion, or the leading or the trailing pane's size in points (a
-// sidebar that stays 220 points). Three panes are two splits nested.
+// `split(axis: .Horizontal) { a; b }` shows two panes with a divider between
+// them that the pointer drags and the arrows move when it has the focus;
+// each pane keeps the least size it answers to a proposal of none
+// (`.frame(min_width: 120)`), a double click or Enter puts the divider back,
+// and the panes are clipped. Its position is the element's own state (as a
+// scroll view's offset is), or a binding's (`.split_position(b)`); `keep`
+// says what a resize keeps: the proportion, or the leading or the trailing
+// pane's size in points (a sidebar that stays 220 points). Three panes are
+// two splits nested.
 //
 // `tabs(selection: b) { tab(value, "Title") { content } }` shows a tab bar
-// (its look a function of each tab's state, D357) and only the selected
-// tab's content: the others are not built, and what their elements kept
-// (a scroll offset, a caret) goes with them (D375, proposed). The arrows
-// move between tabs while the bar has the focus.
+// (its look a function of each tab's state) and only the selected tab's
+// content: the others are not built, and what their elements kept (a scroll
+// offset, a caret) goes with them (proposed). The arrows move between tabs
+// while the bar has the focus.
 //
 // `tree(roots, children, key) { (it) => row }` is a list (ui/list.my)
 // whose items are the nodes shown: a root, and the children of a node
@@ -69,7 +69,7 @@ pub struct TabState {
 // only while it is selected.
 pub struct TabItem<T> {
     value: T,
-    // a `str` or a message (MYLA-1635)
+    // a `str` or a message
     title: Label,
     content: () -> View,
 }

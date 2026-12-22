@@ -1,7 +1,7 @@
-// Painting (MYLA-1183, docs/Architecture/UI.md): the display list onto a
-// std.draw canvas at the display's scale, text through a glyph cache, and
-// damage: the rectangles where two frames' lists differ, so only they are
-// cleared, repainted and shown.
+// Painting (docs/Architecture/UI.md): the display list onto a std.draw
+// canvas at the display's scale, text through a glyph cache, and damage: the
+// rectangles where two frames' lists differ, so only they are cleared,
+// repainted and shown.
 
 import std.draw as draw
 import std.font as font
@@ -22,7 +22,7 @@ const GLYPHS: int = 4000000
 // A canvas and what painting on it keeps between frames (internal): the
 // glyph cache (none without a face; in a list, so that it is changed in
 // place: a copy taken out of an `Option` copied its maps at each text
-// drawn, MYLA-1379), the text layouts by text, size, width and lines.
+// drawn), the text layouts by text, size, width and lines.
 pub struct Painter {
     canvas: Canvas,
     priv scale: float,
@@ -500,12 +500,10 @@ impl Painter {
         }
     }
 
-    // The nodes painted over the region `region` (device pixels), cleared
-    // to `bg` first. Where an opaque rectangle (a pane's background) hides
-    // most of the region, the part it hides is painted from that fill on,
-    // and the rest as usual: what is under it isn't drawn only to be
-    // drawn over (MYLA-1326: a task opened painted its pane three times,
-    // the clear, the window's background and the pane's).
+    // The nodes painted over the region `region` (device pixels), cleared to
+    // `bg` first. Where an opaque rectangle (a pane's background) hides most
+    // of the region, the part it hides is painted from that fill on, and the
+    // rest as usual: what is under it isn't drawn only to be drawn over.
     fun paint_region(var self, nodes: [Node], bg: image.Color, region: image.Rect) {
         let ops = in_order(nodes)
         match hiding_fill(ops, region, self.scale) {

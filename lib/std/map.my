@@ -1,12 +1,12 @@
-// std.map: methods on maps, and `counts` (MYLA-324, D164).
+// std.map: methods on maps, and `counts`.
 //
-// A map keeps its keys in insertion order (D105): a key written again keeps
-// its place, one removed and added again goes last. `values` and `items`
-// follow that order, as `keys()` and `for k in m` do. The builtins `len`,
-// `contains`, `keys` and `remove` stay the builtins' (D151); `get` is here,
-// the prelude's free `get(m, k)` gone (MYLA-393). The methods that take a
-// key, and `counts`, report a NaN key's `cannot hash NaN` at their call
-// (`#track_caller`, MYLA-850).
+// A map keeps its keys in insertion order: a key written again keeps its
+// place, one removed and added again goes last. `values` and `items` follow
+// that order, as `keys()` and `for k in m` do. The builtins `len`,
+// `contains`, `keys` and `remove` stay the builtins'; `get` is here, the
+// prelude's free `get(m, k)` gone. The methods that take a key, and
+// `counts`, report a NaN key's `cannot hash NaN` at their call
+// (`#track_caller`).
 
 import std.list as list_m // `m.iter()` is an iterator over `items()`
 
@@ -56,8 +56,8 @@ impl<K: Eq + Hash, V> [K: V] {
     }
 
     // An iterator over the entries as `(key, value)` pairs, in insertion
-    // order (D171): `m.iter()` starts a lazy pipeline of `std.iter`. It
-    // holds the pairs `items()` gives.
+    // order: `m.iter()` starts a lazy pipeline of `std.iter`. It holds the
+    // pairs `items()` gives.
     fun iter(self) -> list_m.ListIter<(K, V)> {
         return self.items().iter()
     }

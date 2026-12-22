@@ -1,9 +1,9 @@
-// std.http: an HTTP/1.1 client and server over std.net (MYLA-347).
+// std.http: an HTTP/1.1 client and server over std.net.
 //
 // - A `Request` and a `Response` are values: a start line's parts, `Headers`
 //   (their names compared without case, kept in order, repeats allowed), a
 //   body and the trailers of a chunked one. A body is a `str` of bytes,
-//   any bytes (D164); `text()` gives it as UTF-8, `bytes()` as `[uint8]`.
+//   any bytes; `text()` gives it as UTF-8, `bytes()` as `[uint8]`.
 // - The client: `fetch(url)` (a GET: the prelude's `get` takes that name),
 //   `post(url, body)`, `send(request(method,
 //   url).with_header(…).with_body(…).with_timeout(ms))`, and a `Client`
@@ -17,8 +17,8 @@
 //   an async handler, and stops after a number of requests or when its task
 //   is cancelled. A pool of `workers` tasks serves the requests, with
 //   keep-alive: a connection between its requests waits on the reactor,
-//   holding no task (MYLA-468).
-// - The router (D202, MYLA-613): `router(base)` with routes by method and
+//   holding no task.
+// - The router: `router(base)` with routes by method and
 //   path pattern (`/users/{id:int}`), sub-routers, static files and
 //   middleware, itself a handler (`r.handler()`); `json` and `json_body`
 //   make handlers of typed endpoints.
@@ -28,10 +28,10 @@
 //
 // HTTP's line end is CRLF: it is always written, and a bare LF is accepted
 // when reading. Everything goes through std.net and std.rt's socket
-// primitives (a server's parked connections, MYLA-468), nothing through
-// the platform. The parsing is one incremental `Parser`, which the functions
-// that read a whole message (`parse_request`, `parse_response`) and the
-// connections (sync and async) share.
+// primitives (a server's parked connections), nothing through the platform.
+// The parsing is one incremental `Parser`, which the functions that read a
+// whole message (`parse_request`, `parse_response`) and the connections
+// (sync and async) share.
 
 import std.net as net
 from std.net import TcpStream, TcpListener, SocketAddr, IpAddr
@@ -53,8 +53,7 @@ import std.num as num_m
 
 // --- errors --------------------------------------------------------------------------
 
-// Why a request or response couldn't be sent, read or served (D168: the
-// variants carry different data, so it is a bare enum).
+// Why a request or response couldn't be sent, read or served.
 pub enum HttpError {
     // A URL that doesn't parse, or has no host: the text
     InvalidUrl(str),
@@ -804,9 +803,8 @@ impl Request {
 
     // The request accepting a response head of at most `header_bytes` bytes
     // and a body of at most `body_bytes` (as received, before decoding; a
-    // body is a `str`, so 2,147,483,647 bytes at most whatever the limit:
-    // a longer one is `BodyTooLarge`). A negative limit is a runtime error
-    // (D184).
+    // body is a `str`, so 2,147,483,647 bytes at most whatever the limit: a
+    // longer one is `BodyTooLarge`). A negative limit is a runtime error.
     #test(request("GET", "/"), -1, 5)[panic("with_limits: header_bytes -1 is negative")]
     #test(request("GET", "/"), 5, -2)[panic("with_limits: body_bytes -2 is negative")]
     #track_caller
@@ -876,8 +874,8 @@ impl Request {
         return bytes_m.from_str(self.body)
     }
 
-    // The path parameter `name` a router matched (`{id}` in
-    // `/users/{id}`, D202), decoded.
+    // The path parameter `name` a router matched (`{id}` in `/users/{id}`),
+    // decoded.
     fun param(self, name: str) -> Option<str> {
         for kv in self.params {
             if kv.0 == name { return Some(kv.1) }
@@ -905,11 +903,11 @@ impl Request {
     }
 }
 
-// An HTTP response: the status, its reason phrase, the version, headers,
-// the body and the trailers of a chunked one. The client sets `url` to the
-// URL it came from, after the redirects. A body sent from a file
-// (`static_files`, D260) is `file`, its path, with `body` empty: the server
-// sends the file as it reads it, and `text()` and `bytes()` read it.
+// An HTTP response: the status, its reason phrase, the version, headers, the
+// body and the trailers of a chunked one. The client sets `url` to the URL
+// it came from, after the redirects. A body sent from a file
+// (`static_files`) is `file`, its path, with `body` empty: the server sends
+// the file as it reads it, and `text()` and `bytes()` read it.
 #derive(Eq)
 pub struct Response {
     status: int,
@@ -2524,7 +2522,7 @@ pub fun get(url: str) -> Result<Response, HttpError> {
     return send(request("GET", url))
 }
 
-// `GET url`: `get` by its older name (MYLA-347, MYLA-393).
+// `GET url`: `get` by its older name.
 pub fun fetch(url: str) -> Result<Response, HttpError> {
     return send(request("GET", url))
 }
@@ -2557,7 +2555,7 @@ pub async fun post_async(url: str, body: str) -> Result<Response, HttpError> {
 // longest since it last got on is closed for a new one), how many requests
 // before it stops
 // (negative: no limit), the limits of a request's head and body, and its
-// time limits, in milliseconds, each negative for none (MYLA-422):
+// time limits, in milliseconds, each negative for none:
 // - `keep_alive_ms`: how long after it was accepted a connection takes
 //   new requests. Past it a wait for the next request ends and a response
 //   says `Connection: close`; a request being read and a response being
@@ -2571,14 +2569,14 @@ pub async fun post_async(url: str, body: str) -> Result<Response, HttpError> {
 //   then the connection is closed (a client that doesn't read can't hold
 //   a worker).
 // A connection waiting for its next request (its first too) is parked on
-// the reactor with no task and holds no worker (MYLA-468), and so is one
-// whose request has begun and waits for more of it, its parser kept
-// (MYLA-549), the bodies so kept within `workers` times `max_body_bytes`
-// (past it 503, MYLA-794), and so is one whose response its socket didn't
-// take at once, until it takes more (MYLA-833), the bytes so kept within
+// the reactor with no task and holds no worker, and so is one
+// whose request has begun and waits for more of it, its parser kept,
+// the bodies so kept within `workers` times `max_body_bytes`
+// (past it 503), and so is one whose response its socket didn't
+// take at once, until it takes more, the bytes so kept within
 // `workers` times `max_body_bytes` too (past it the worker sends the
 // response itself, within `write_ms`, but for the last worker that
-// doesn't, which parks it within twice that, MYLA-927); a
+// doesn't, which parks it within twice that); a
 // keeper task closes those whose time runs out (a request begun answered
 // 408). The handler's own time isn't limited.
 pub struct ServerOptions {
@@ -4313,14 +4311,14 @@ impl Router {
 
     // The regular files below the directory `dir` at `prefix` (`/assets`
     // serves `dir/app.css` as `/assets/app.css`), for GET, each sent from
-    // the file as it is read (D260, MYLA-795). A symbolic link below `dir`
-    // is followed when where it leads stays under `dir` (MYLA-841). Anything
-    // else is 404: a path that leaves `dir`, a link that leads out of it, a
-    // directory, a FIFO or a device, a file that can't be read, a dot file's
-    // (`.env`, `.git/`) unless `dot_files`, a link's too, and on Windows a
-    // device's name (`nul`, `con.txt`), a name ending in a dot or a space,
-    // one with `:` and the like, or a short name's (`~1`);
-    // `served_segments` has the rules.
+    // the file as it is read. A symbolic link below `dir` is followed when
+    // where it leads stays under `dir`. Anything else is 404: a path that
+    // leaves `dir`, a link that leads out of it, a directory, a FIFO or a
+    // device, a file that can't be read, a dot file's (`.env`, `.git/`)
+    // unless `dot_files`, a link's too, and on Windows a device's name
+    // (`nul`, `con.txt`), a name ending in a dot or a space, one with `:`
+    // and the like, or a short name's (`~1`); `served_segments` has the
+    // rules.
     #track_caller
     fun static_files(var self, prefix: str, dir: str, dot_files: bool = false) {
         let d = dir

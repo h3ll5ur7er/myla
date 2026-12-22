@@ -1,5 +1,5 @@
 // std.term — the terminal: whether a stream is one, its size, raw mode,
-// styles and colours, escape sequences, keys and a line editor (MYLA-350).
+// styles and colours, escape sequences, keys and a line editor.
 //
 // - `is_tty(stream)` says whether a standard stream is a terminal, `size()`
 //   gives the terminal's columns and rows.
@@ -176,9 +176,9 @@ pub fun raw_mode() -> Result<RawMode, TermError> {
 // but echoed, with Ctrl-C and Ctrl-Z still signals and the line ends as they
 // were: what a program keeps while it is busy, so that what is typed
 // meanwhile waits whole for it (the terminal's own line editing holds 4,095
-// bytes of a line and drops the rest, MYLA-548); a read of the input gets
-// the keys as typed, without that editing. `restore` puts the mode back; it
-// ends with the program, signals included, as raw mode does (D187, D192).
+// bytes of a line and drops the rest); a read of the input gets the keys as
+// typed, without that editing. `restore` puts the mode back; it ends with
+// the program, signals included, as raw mode does.
 pub fun cbreak_mode() -> Result<RawMode, TermError> {
     return keys_mode(false)
 }

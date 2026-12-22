@@ -1,7 +1,7 @@
 // std.imageio: images read and written in any format the standard library
-// knows (MYLA-966), the module most programs import. A file's format is
-// found by its contents (`sniff`, the magic bytes), never by its name, when
-// it is read; by its name's extension (`format_of`) when it is written.
+// knows, the module most programs import. A file's format is found by its
+// contents (`sniff`, the magic bytes), never by its name, when it is read;
+// by its name's extension (`format_of`) when it is written.
 //
 // PNG, JPEG, GIF, TIFF, BMP, the Netpbm formats (PBM, PGM, PPM, PAM) and
 // QOI, through std.png, std.jpeg, std.gif, std.tiff, std.bmp, std.pnm and
@@ -90,7 +90,7 @@ impl Format {
     }
 }
 
-// A format in an f-string's hole is its name (MYLA-953); the spec is ignored.
+// A format in an f-string's hole is its name; the spec is ignored.
 impl Format for Format {
     #test(Format.Tiff, "")["tiff"]
     fun format(self, spec: str) -> str {

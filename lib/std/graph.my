@@ -1,5 +1,4 @@
-// std.graph: searches of a graph given by its neighbour function (MYLA-342,
-// D164).
+// std.graph: searches of a graph given by its neighbour function.
 //
 // No graph is stored: a search asks `next(u)` for the nodes an edge leads to
 // from `u`, as it reaches `u`, so the graph can be a grid, a puzzle's states
@@ -7,18 +6,17 @@
 // weighted edge is a `(node, weight)` pair, its weight an `int64` (a path's
 // cost is a sum, and `std.heap`'s priorities are `int64`s), and weights must
 // not be negative: a negative one is a failure, as is a path's cost past
-// `int64`'s range (D184).
+// `int64`'s range.
 //
-// A node is any type a map key can be, `T: Eq + Hash` (D163, D167): an
-// integer, a string, a tuple such as a grid position `(x, y)`, or a struct
-// that derives both. The searches keep a map keyed by node; `bfs_dense` and
-// `dijkstra_dense` take nodes numbered 0 to n - 1 and keep lists instead,
-// four to ten times faster on a grid (`std.grid`'s `index` and `pos` number
-// its cells).
+// A node is any type a map key can be, `T: Eq + Hash`: an integer, a string,
+// a tuple such as a grid position `(x, y)`, or a struct that derives both.
+// The searches keep a map keyed by node; `bfs_dense` and `dijkstra_dense`
+// take nodes numbered 0 to n - 1 and keep lists instead, four to ten times
+// faster on a grid (`std.grid`'s `index` and `pos` number its cells).
 //
 // The results: a map from each node reached to its distance, in the order
-// the search settled them (D105), or a `Path` of nodes from the start to a
-// goal with its cost; `None` when no goal is reachable.
+// the search settled them, or a `Path` of nodes from the start to a goal
+// with its cost; `None` when no goal is reachable.
 
 import std.deque as deque
 from std.deque import Deque

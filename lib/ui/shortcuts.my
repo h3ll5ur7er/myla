@@ -1,13 +1,13 @@
-// Keyboard shortcuts and commands (MYLA-1303, docs/Architecture/UI.md,
-// "Shortcuts and commands", D373). A shortcut is a view's:
-// `.shortcut("ctrl+s", action)` is active while the view is placed and
-// enabled, `.commands(list)` gives a window its table, and a menu item's
-// `.shortcut("f2")` shows the keys and fires the item while its menu is
-// closed. A key goes to the focused control first when it is one that
-// control takes (a text field keeps its typing, arrows and ctrl+a), then
-// to the shortcuts: the deepest view's wins, and while a modal layer is
-// open only that layer's count. Two views of one level with one chord are
-// a mistake a test finds (`conflicts`), not the program at run time.
+// Keyboard shortcuts and commands (docs/Architecture/UI.md, "Shortcuts and
+// commands"). A shortcut is a view's: `.shortcut("ctrl+s", action)` is
+// active while the view is placed and enabled, `.commands(list)` gives a
+// window its table, and a menu item's `.shortcut("f2")` shows the keys and
+// fires the item while its menu is closed. A key goes to the focused control
+// first when it is one that control takes (a text field keeps its typing,
+// arrows and ctrl+a), then to the shortcuts: the deepest view's wins, and
+// while a modal layer is open only that layer's count. Two views of one
+// level with one chord are a mistake a test finds (`conflicts`), not the
+// program at run time.
 //
 // A chord is written in std.window's text form, `ctrl+shift+p`, `f2`,
 // `alt+enter`; `cmd+…` and `primary+…` mean the platform's primary
@@ -61,7 +61,7 @@ pub struct KeyEntry {
 // show and do. Its `id` names it (to a program and a test).
 pub struct Command {
     id: str,
-    // a `str` or a message (MYLA-1635)
+    // a `str` or a message
     title: Label,
     action: Action,
     chord: str,
@@ -330,10 +330,10 @@ pub fun command<L: Labelled>(id: str, title: L, action: Action) -> Command {
 }
 
 // The editing commands of the focused text view (a field, an editor,
-// selected rich text: MYLA-1215), for a program's menu or palette, read
-// from the environment (`with_env((e) => menu_from(edit_commands(e)))`):
-// `edit.cut`, `edit.copy`, `edit.paste`, `edit.select_all`, each enabled
-// as the view can (none of the clipboard's where the window has none).
+// selected rich text), for a program's menu or palette, read from the
+// environment (`with_env((e) => menu_from(edit_commands(e)))`): `edit.cut`,
+// `edit.copy`, `edit.paste`, `edit.select_all`, each enabled as the view can
+// (none of the clipboard's where the window has none).
 pub fun edit_commands(e: Env) -> [Command] {
     let port = e.edit
     let on = (c: EditCommand) => (port.can & edit_bit(c)) != 0

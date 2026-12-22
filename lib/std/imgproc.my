@@ -1,9 +1,9 @@
-// std.imgproc: image processing over std.image's `Image<S>` (D313,
-// MYLA-967): colour and point operations, geometry, filters, morphology,
-// edges and corners, template matching, connected regions and quality
-// measures; and tier B (MYLA-970, after `empty_images`): contours and
-// shapes, Hough transforms, FAST and ORB features, RANSAC estimation,
-// optical flow, the bilateral filter, the watershed and CLAHE.
+// std.imgproc: image processing over std.image's `Image<S>`: colour and
+// point operations, geometry, filters, morphology, edges and corners,
+// template matching, connected regions and quality measures; and tier B
+// (after `empty_images`): contours and shapes, Hough transforms, FAST and
+// ORB features, RANSAC estimation, optical flow, the bilateral filter, the
+// watershed and CLAHE.
 //
 // Free functions, image first, so they chain with `|>`:
 // `img |> imgproc.gray() |> imgproc.gaussian_blur(1.4f32) |> imgproc.canny(40.0f32, 120.0f32)`.
@@ -2520,8 +2520,7 @@ pub fun convolve_sep<S: Sample>(img: Image<S>, kx: [float32], ky: [float32], bor
 }
 
 // The mean of each (2r + 1) by (2r + 1) square, by running sums: the same
-// work for any `r` (a square wider than the image by sums in closed form,
-// MYLA-1060).
+// work for any `r` (a square wider than the image by sums in closed form).
 pub fun box_blur<S: Sample>(img: Image<S>, r: int, border: Border = Border.Reflect101) -> Image<S> {
     if r <= 0 || img.width == 0 || img.height == 0 {
         return img
@@ -2831,13 +2830,13 @@ fun gaussian_radius(sigma: float32) -> int {
     return if r < 1 { 1 } else { r }
 }
 
-// The image blurred by a Gaussian of `sigma` pixels, separably, its
-// kernel ceil(3 sigma) pixels to each side. Integer samples are filtered
-// in fixed point (weights of 1/4096 a pass, rounded once at the end). A
-// kernel wider than the image is folded onto it (`folded_gaussian`): its
-// 6 sigma + 1 weights are computed once, and the filtering costs what the
-// image's size needs; a kernel of more weights than a list holds (sigma
-// past about 3.6e8) is refused (MYLA-1060).
+// The image blurred by a Gaussian of `sigma` pixels, separably, its kernel
+// ceil(3 sigma) pixels to each side. Integer samples are filtered in fixed
+// point (weights of 1/4096 a pass, rounded once at the end). A kernel wider
+// than the image is folded onto it (`folded_gaussian`): its 6 sigma + 1
+// weights are computed once, and the filtering costs what the image's size
+// needs; a kernel of more weights than a list holds (sigma past about 3.6e8)
+// is refused.
 #track_caller
 pub fun gaussian_blur<S: Sample>(img: Image<S>, sigma: float32, border: Border = Border.Reflect101) -> Image<S> {
     if !(sigma > 0.0f32) {
@@ -6725,16 +6724,15 @@ fun motion() {
 
 // ---- more filters ----
 
-// The bilateral filter (Tomasi and Manduchi, as OpenCV's
-// `bilateralFilter`): each sample the mean of the disc of radius `d / 2`
-// around it (round(1.5·sigma_space) if `d` <= 0, at least 1), each
-// neighbour weighted by exp(-r² / 2σs²) for its distance r and
-// exp(-c² / 2σc²) for its colour difference c (the sum of the colour
-// channels' absolute differences), so edges stay sharp. Every channel is
-// filtered with the colour channels' weights; the border is `Reflect101`.
-// It costs about 3.14 r² weights a sample, a radius past the image's size
-// too; a disc or a padded image of more than a list holds is refused
-// (MYLA-1060).
+// The bilateral filter (Tomasi and Manduchi, as OpenCV's `bilateralFilter`):
+// each sample the mean of the disc of radius `d / 2` around it
+// (round(1.5·sigma_space) if `d` <= 0, at least 1), each neighbour weighted
+// by exp(-r² / 2σs²) for its distance r and exp(-c² / 2σc²) for its colour
+// difference c (the sum of the colour channels' absolute differences), so
+// edges stay sharp. Every channel is filtered with the colour channels'
+// weights; the border is `Reflect101`. It costs about 3.14 r² weights a
+// sample, a radius past the image's size too; a disc or a padded image of
+// more than a list holds is refused.
 #test(Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 20u8, 200u8] }, 3, 30.0f32, 5.0f32)[Image { width: 3, height: 1, layout: Layout.Gray, data: [14u8, 18u8, 200u8] }]
 #track_caller
 pub fun bilateral(img: Image8, d: int, sigma_color: float32, sigma_space: float32) -> Image8 {

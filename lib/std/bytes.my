@@ -1,12 +1,12 @@
-// std.bytes: strings and bytes (MYLA-329, D164).
+// std.bytes: strings and bytes.
 //
-// A `str` is bytes (D164), so these move between `str` and `[uint8]` as the
-// bytes are, any bytes; `is_utf8`, `utf8_error`, `encode_char` and
-// `decode_char` are where UTF-8 is checked and built.
+// A `str` is bytes, so these move between `str` and `[uint8]` as the bytes
+// are, any bytes; `is_utf8`, `utf8_error`, `encode_char` and `decode_char`
+// are where UTF-8 is checked and built.
 //
-// The readers and writers of binary data at the end (MYLA-957) read and
-// write integers of both byte orders, floats, and bit streams of both bit
-// orders, for the codecs.
+// The readers and writers of binary data at the end read and write integers
+// of both byte orders, floats, and bit streams of both bit orders, for the
+// codecs.
 
 import std.float as float_m // `from_bits`, `from_bits32`, `to_bits`
 

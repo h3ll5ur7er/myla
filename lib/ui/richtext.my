@@ -1,16 +1,16 @@
-// Styled text (MYLA-1306, docs/Architecture/UI.md): runs of text, each with
-// a size, a weight, a slant, a colour, a background, a strike, an underline
-// and an optional link, broken into lines together as one paragraph, and
-// the glyphs' drawing operation the editor (ui/textarea.my) shares.
+// Styled text (docs/Architecture/UI.md): runs of text, each with a size, a
+// weight, a slant, a colour, a background, a strike, an underline and an
+// optional link, broken into lines together as one paragraph, and the
+// glyphs' drawing operation the editor (ui/textarea.my) shares.
 //
 // std.font lays out one font at one size a call, so a paragraph of runs is
 // broken into lines here: by std.unicode's line-break opportunities across
 // the whole paragraph, each run measured with its own font and size, the
 // pieces of a line placed on one baseline (the tallest ascent). A bold run
-// is drawn with the family's bold face (the carried Fira Code has one,
-// MYLA-1331), else twice a fraction of a pixel apart; an italic run's
-// glyph outlines are sheared, as neither Fira Code nor the test font has an
-// italic face ("synthesized", as a browser does without the face).
+// is drawn with the family's bold face (the carried Fira Code has one), else
+// twice a fraction of a pixel apart; an italic run's glyph outlines are
+// sheared, as neither Fira Code nor the test font has an italic face
+// ("synthesized", as a browser does without the face).
 
 import std.draw as draw
 import std.font as font
@@ -246,10 +246,9 @@ pub fun ignore_link(target: str) -> Action {
 
 // Spans broken into lines together as one paragraph, at the width it is
 // offered; a span with a link is a link (role `Link`): a click or Enter
-// fires `on_link` with its target, Tab reaches it.
-// The text can be selected with the pointer (MYLA-1333): a drag, a double
-// click (a word), a triple click (the paragraph), shift and a click;
-// `.selectable(false)` turns it off.
+// fires `on_link` with its target, Tab reaches it. The text can be selected
+// with the pointer: a drag, a double click (a word), a triple click (the
+// paragraph), shift and a click; `.selectable(false)` turns it off.
 pub fun rich_text(spans: [Span], on_link: (str) -> Action = ignore_link) -> View {
     return paragraph_at(spans, on_link, 0, 0)
 }
@@ -723,11 +722,10 @@ impl Engine {
 
 // Rows that scroll, built only while they show, each measured when it is
 // built (internal): how many, a row's view by its index, a row's height
-// estimated before it is measured (its index, the width), what the rows
-// are (`key`: a change forgets the heights measured), the space between
-// rows, and the first row built (written by the matcher). A list of rows
-// of one height is `list`; this is the one of measured heights
-// (MYLA-1226 can build on it).
+// estimated before it is measured (its index, the width), what the rows are
+// (`key`: a change forgets the heights measured), the space between rows,
+// and the first row built (written by the matcher). A list of rows of one
+// height is `list`; this is the one of measured heights.
 pub struct RowsSpec {
     priv count: int,
     priv build: (int) -> View,

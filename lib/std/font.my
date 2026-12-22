@@ -1,10 +1,9 @@
-// std.font: TrueType fonts (D313, MYLA-969). Parsing of `.ttf` files and
-// `.ttc` collections, glyph outlines as std.draw paths, glyph masks
-// rasterised unhinted at a quarter of a pixel, and a simple text layout:
-// characters to glyphs through `cmap`, advances, `kern` pairs, lines broken
-// within a width at Unicode's line-break opportunities and at `\n`, carets
-// at grapheme clusters (std.unicode, MYLA-1050), left, centred or right
-// aligned.
+// std.font: TrueType fonts. Parsing of `.ttf` files and `.ttc` collections,
+// glyph outlines as std.draw paths, glyph masks rasterised unhinted at a
+// quarter of a pixel, and a simple text layout: characters to glyphs through
+// `cmap`, advances, `kern` pairs, lines broken within a width at Unicode's
+// line-break opportunities and at `\n`, carets at grapheme clusters
+// (std.unicode), left, centred or right aligned.
 //
 // A font is untrusted input. `parse` checks the tables it keeps (their
 // places in the file and the lengths of their arrays); the glyphs are read
@@ -42,7 +41,7 @@ pub const MAX_DEPTH: int = 8
 const MAX_COMPONENTS: int = 4096
 const MAX_POINTS: int = 262144
 
-// Why a font couldn't be read (D168: a bare enum with `message()`).
+// Why a font couldn't be read.
 #derive(Eq)
 pub enum FontError {
     // The file ends inside a header, a table directory or a table.
@@ -3226,14 +3225,14 @@ impl GlyphCache {
     // The masks of a layout's glyphs drawn on `c` with its top left corner
     // at `(x, y)` in `c`'s user space, so that they follow its transform.
     // Under a translation and a uniform scale `k` (the common case: a
-    // display's scale), the glyphs are this cache's masks at `px × k` at
-    // the transformed pen positions, which is the text laid out at `px × k`
+    // display's scale), the glyphs are this cache's masks at `px × k` at the
+    // transformed pen positions, which is the text laid out at `px × k`
     // (advances scale exactly; the pens are rounded to quarter pixels as
     // `masks` does). Under any other transform (a rotation, a skew, unequal
     // scales, a flip) each glyph's outline is transformed and filled within
     // `c`'s clip: exact, but rasterised anew every time and not cached:
     // about 12 µs a glyph at 16 px natively, against 0.1 µs for a cached
-    // mask (2026-12-02).
+    // mask.
     fun masks_on(var self, c: Canvas, l: TextLayout, x: float32, y: float32) -> [Mask] {
         let m = c.transform
         let k = m.x_axis.x

@@ -1,17 +1,15 @@
-// The host of `myla preview` (MYLA-1264, the proposed D365; the protocol is
-// docs/Project/Editor-plan.md's, version 1; docs/Architecture/UI.md,
-// "Previews and the host"). The program `myla preview` builds is the file
+// The host of `myla preview`. The program `myla preview` builds is the file
 // with a generated `#main` that calls `serve` with the file's previews.
 //
-// `serve` writes `hello`, then runs the preview shown (`preview.my`'s
-// loop) on a headless window it owns, while a task of its own reads the
-// standard input a line at a time: each line, a JSON object, becomes
-// commands posted to the loop, which wakes on the session's notifier as
-// it does on the inbox's posts (D361). After each frame that painted, a
-// `frame` line goes out: the union of the frame's damage as a PNG, in
-// base64. The input's end or `{"quit": true}` ends the process with 0; a
-// runtime error ends it as any program's does, and `myla preview`, which
-// reads the program's stderr, reports it as an `error` line.
+// `serve` writes `hello`, then runs the preview shown (`preview.my`'s loop)
+// on a headless window it owns, while a task of its own reads the standard
+// input a line at a time: each line, a JSON object, becomes commands posted
+// to the loop, which wakes on the session's notifier as it does on the
+// inbox's posts. After each frame that painted, a `frame` line goes out: the
+// union of the frame's damage as a PNG, in base64. The input's end or
+// `{"quit": true}` ends the process with 0; a runtime error ends it as any
+// program's does, and `myla preview`, which reads the program's stderr,
+// reports it as an `error` line.
 //
 // This is the core of the testing plan's automation server: the commands
 // are the events a user makes, the answers what a user sees.
@@ -406,8 +404,8 @@ fun show_line(x: Shown) {
     }
 }
 
-// A `cursor`: the pointer's shape over the preview changed (MYLA-1219;
-// optional, protocol 1: a client that doesn't know it passes it over).
+// A `cursor`: the pointer's shape over the preview changed (optional,
+// protocol 1: a client that doesn't know it passes it over).
 #test(Cursor.ResizeHorizontal)["{\"cursor\":\"resize-horizontal\"}"]
 #test(Cursor.Text)["{\"cursor\":\"text\"}"]
 pub fun cursor_line(c: Cursor) -> str {
@@ -517,9 +515,9 @@ fun node_json(s: Semantic) -> Json {
     return json.obj(members)
 }
 
-// A message as the protocol writes it (MYLA-1636): `{"domain": "ui",
-// "key": "copy", "args": [["n", {"int": 3}], …]}`, each argument by its
-// type: `int`, `float`, `str` or `time` (Unix seconds).
+// A message as the protocol writes it: `{"domain": "ui", "key": "copy",
+// "args": [["n", {"int": 3}], …]}`, each argument by its type: `int`,
+// `float`, `str` or `time` (Unix seconds).
 pub fun message_json(m: Message) -> Json {
     var args: [Json] = []
     for (name, a) in m.args {
@@ -585,9 +583,7 @@ pub fun live_of_name(name: str) -> Live {
 }
 
 // The element `node_json` wrote, as the in-process driver has it (its node
-// in the display list unknown: -1), or why `j` is none. A protocol 2 node
-// written before MYLA-1580 reads with its states from its flags, no actions
-// and no element numbers.
+// in the display list unknown: -1), or why `j` is none.
 pub fun node_of(j: Json) -> Result<Semantic, str> {
     let kind = text_field(j, "kind")
     let Some(r) = role_of_name(kind) else {

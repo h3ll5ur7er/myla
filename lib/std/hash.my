@@ -1,4 +1,4 @@
-// std.hash: the Hasher and wyhash (MYLA-327).
+// std.hash: the Hasher and wyhash.
 //
 // - `Hasher` is the state the `Hash` trait passes through by value (D163,
 //   MYLA-313): `h = h.add_u64(x)`, or a chain,
@@ -8,8 +8,8 @@
 //   seed is fixed for now, so a hash is the same in every run and runner.
 // - `wyhash` hashes a `str` or a `[uint8]` at once.
 //
-// Every program has this module (D166): the checksums, FNV-1a, CRC-32 and
-// Adler-32, are std.checksum's, which a program imports (MYLA-359).
+// Every program has this module: the checksums, FNV-1a, CRC-32 and Adler-32,
+// are std.checksum's, which a program imports.
 //
 // Every operation has a `str` form and a `[uint8]` form (`_bytes`), equal on
 // equal bytes. The integers wrap (D4), which these algorithms rely on. Myla
@@ -142,9 +142,9 @@ impl Hasher {
         return self.state
     }
 
-    // Adds a value of any `Hash` type through its `hash` (D163): what a
-    // `Hash` impl calls for each of its fields, `h.add(self.x).add(self.y)`.
-    // `h.add(x)` is `x.hash(h)`.
+    // Adds a value of any `Hash` type through its `hash`: what a `Hash` impl
+    // calls for each of its fields, `h.add(self.x).add(self.y)`. `h.add(x)`
+    // is `x.hash(h)`.
     fun add<T: Hash>(self, x: T) -> Hasher {
         return x.hash(self)
     }

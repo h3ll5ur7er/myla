@@ -1,8 +1,8 @@
-// Views: what a program builds (MYLA-1182, docs/Architecture/UI.md). A
-// `View` is one non-generic value (D351): a kind, the modifiers applied to
-// it in order, and a few attributes. Containers take their children last,
-// so a trailing block collects them (`vstack(spacing: 8) { … }`); modifiers
-// are methods that return a changed copy.
+// Views: what a program builds (docs/Architecture/UI.md). A `View` is one
+// non-generic value: a kind, the modifiers applied to it in order, and a few
+// attributes. Containers take their children last, so a trailing block
+// collects them (`vstack(spacing: 8) { … }`); modifiers are methods that
+// return a changed copy.
 
 import std.draw as draw
 import std.font as font
@@ -38,9 +38,9 @@ pub fun no_action() -> Action {
     return Action { fire: async () => {} }
 }
 
-// What an action block lowers to (D421, `action { … }`, a trailing block
-// where an `Action` is expected): `make` runs when the action fires, not
-// when the view is built (D411), and its action fires then.
+// What an action block lowers to (`action { … }`, a trailing block where an
+// `Action` is expected): `make` runs when the action fires, not when the
+// view is built, and its action fires then.
 pub fun view_action(make: ([Action]) -> Action) -> Action {
     return Action { fire: async () => {
         let a = make([])
@@ -48,8 +48,8 @@ pub fun view_action(make: ([Action]) -> Action) -> Action {
     } }
 }
 
-// The `Action` statements of an action block that assigns no state, fired
-// in order (D421).
+// The `Action` statements of an action block that assigns no state, fired in
+// order.
 pub fun view_fire_all(acts: [Action]) -> Action {
     return Action { fire: async () => {
         for a in acts {
@@ -69,13 +69,13 @@ pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
 #derive(Eq, Hash)
 pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, TextArea, Tab, TabList }
 
-// A state of an element as assistive technology sees it (MYLA-1580,
-// D451): `Semantic.has(s)`. `Checked` a toggle or a menu item on (`Mixed`
-// neither), `Selected` a row, a tab or a picker's segment chosen,
-// `Expandable` what opens and closes (a tree's row, a menu's button) and
-// `Expanded` while it is open, `Editable` a field or an editor that takes
-// text (`ReadOnly` one that doesn't), `Modal` a dialog's layer (what is
-// under it inert), `Busy` a task under way whose end isn't known.
+// A state of an element as assistive technology sees it: `Semantic.has(s)`.
+// `Checked` a toggle or a menu item on (`Mixed` neither), `Selected` a row,
+// a tab or a picker's segment chosen, `Expandable` what opens and closes (a
+// tree's row, a menu's button) and `Expanded` while it is open, `Editable` a
+// field or an editor that takes text (`ReadOnly` one that doesn't), `Modal`
+// a dialog's layer (what is under it inert), `Busy` a task under way whose
+// end isn't known.
 #derive(Eq, Hash)
 pub enum AccessState {
     Disabled
@@ -171,14 +171,13 @@ pub fun state_of_name(name: str) -> Option<AccessState> {
     return None
 }
 
-// What assistive technology can do to an element without a pointer
-// (MYLA-1580, D451): `Semantic.can(a)`, done by the runtime when a bridge
-// asks (`AccessPort.act`, MYLA-1583). `Press` a button, a link, a menu
-// item, a tab; `Toggle` a toggle; `Increment` and `Decrement` a slider, a
-// stepper, a picker; `Expand` and `Collapse` a tree's row; `ShowMenu` a
-// menu's button; `ScrollIntoView` an element inside a scroll view;
-// `SetValue` a slider (a number); `SetText` a text field; `Focus` what
-// takes focus; `Select` a row.
+// What assistive technology can do to an element without a pointer:
+// `Semantic.can(a)`, done by the runtime when a bridge asks
+// (`AccessPort.act`). `Press` a button, a link, a menu item, a tab; `Toggle`
+// a toggle; `Increment` and `Decrement` a slider, a stepper, a picker;
+// `Expand` and `Collapse` a tree's row; `ShowMenu` a menu's button;
+// `ScrollIntoView` an element inside a scroll view; `SetValue` a slider (a
+// number); `SetText` a text field; `Focus` what takes focus; `Select` a row.
 #derive(Eq, Hash)
 pub enum AccessAction {
     Press
@@ -260,9 +259,8 @@ pub fun action_of_name(name: str) -> Option<AccessAction> {
 #derive(Eq, Hash)
 pub enum Live { Off, Polite, Assertive }
 
-// Something said to assistive technology (MYLA-1581): `cx.announce(text)`
-// (element 0), or a live region's text that changed (`.live`, its
-// element), and how.
+// Something said to assistive technology: `cx.announce(text)` (element 0),
+// or a live region's text that changed (`.live`, its element), and how.
 #derive(Eq)
 pub struct Announcement {
     text: str,
@@ -309,14 +307,14 @@ pub struct Access {
     level: int,
     index: int,
     count: int,
-    // the message its label came from (MYLA-1636): a view made of a
-    // message's text, a button whose label is one
+    // the message its label came from: a view made of a message's text, a
+    // button whose label is one
     message: Option<Message>,
-    // its text isn't translated on purpose (`.verbatim()`, MYLA-1641): the
-    // language audit passes over it
+    // its text isn't translated on purpose (`.verbatim()`): the language
+    // audit passes over it
     verbatim: bool,
     // the tag of the locale it speaks where that isn't the one around it
-    // (`.locale(tag)`, MYLA-1718); "" for the same
+    // (`.locale(tag)`); "" for the same
     lang: str,
 }
 
@@ -392,15 +390,14 @@ pub struct Env {
     styles: Styles,
     now: int64,
     // where editing commands go and what the focused text view can do
-    // (`edit_commands`, MYLA-1215)
+    // (`edit_commands`)
     edit: EditPort,
     // what a size can depend on (the theme, the scale, the face, the font,
     // the line limit, the locale) as a number: the layout's memo keys
-    // answers by it (MYLA-1379; written by the layout and `env_with`,
-    // internal)
+    // answers by it (written by the layout and `env_with`, internal)
     fp: uint64,
     // the language: the locales asked for and the catalogs that make
-    // messages text (MYLA-1635, `.locale(tag)`, `.messages(domain, f)`)
+    // messages text (`.locale(tag)`, `.messages(domain, f)`)
     lang: Lang,
 }
 
@@ -431,8 +428,8 @@ pub enum Kind {
     Pane(PaneKind, [View])
     // a view's own state (`local`), its one child made by the matcher
     Local(LocalSpec, [View])
-    // a view made of a message's text (MYLA-1635): the matcher makes the
-    // text in the environment's language and the view of it
+    // a view made of a message's text: the matcher makes the text in the
+    // environment's language and the view of it
     Said(Message, (str) -> View)
 }
 
@@ -457,16 +454,15 @@ pub enum Mod {
     SetTheme(Theme)
     Environment(str, str)
     Style((Styles) -> Styles)
-    // the view's node to assistive technology (MYLA-1580, MYLA-1581): a
-    // heading of a level, its name, its description, left out of the
-    // tree, its changes announced
+    // the view's node to assistive technology: a heading of a level, its
+    // name, its description, left out of the tree, its changes announced
     AccessHeading(int)
     AccessLabel(str)
     AccessHint(str)
     AccessHidden
     SetLive(Live)
-    // the message the view's label came from (written by the matcher when
-    // it makes a `Said` view: the semantic tree carries it, MYLA-1636)
+    // the message the view's label came from (written by the matcher when it
+    // makes a `Said` view: the semantic tree carries it)
     Message(Message)
     // the locales asked for inside (`.locale(tag)`), and a domain's
     // catalogs (`.messages(domain, f)`)
@@ -576,8 +572,7 @@ pub fun env_with(e: Env, m: Mod) -> Env {
 // ---- leaves -------------------------------------------------------------
 
 // Text, wrapped at the width it is offered: a `str` (an f-string), or a
-// message made text in the language of the environment where it is placed
-// (MYLA-1635).
+// message made text in the language of the environment where it is placed.
 pub fun text<L: Labelled>(l: L) -> View {
     return labelled(l, plain_text)
 }
@@ -707,13 +702,13 @@ fun bitmap_px(px: float, scale: float) -> int {
 }
 
 impl Env {
-    // The whole points that `lines` lines of text in the style `f` take
-    // in this environment (its face, its theme's sizes and line height, its
-    // scale): never less than such a text measures, less than a point
-    // more. What a size that holds text is made of (MYLA-1420), read in
-    // `with_env`: `e.text_height(.Callout, lines: 2) + 16`, not a number
-    // tuned for one font. Everything it reads is in the layout's key of
-    // the environment (`Env.fp`).
+    // The whole points that `lines` lines of text in the style `f` take in
+    // this environment (its face, its theme's sizes and line height, its
+    // scale): never less than such a text measures, less than a point more.
+    // What a size that holds text is made of, read in `with_env`:
+    // `e.text_height(.Callout, lines: 2) + 16`, not a number tuned for one
+    // font. Everything it reads is in the layout's key of the environment
+    // (`Env.fp`).
     fun text_height(self, f: Font = Font.Body, lines: int = 1) -> int {
         let n = lines.max(1)
         var sample = "Mg"
@@ -961,16 +956,16 @@ impl View {
         return self.with(Mod.Environment(name, value))
     }
 
-    // Ligatures on or off for the text inside (MYLA-1283): by default code
-    // (Markdown's code spans and blocks, a monospaced editor) takes the
-    // face's ligatures (the carried Fira Code's `->`, `!=`, `===`, which
-    // keep a caret stop a character) and other text doesn't; `on` gives
-    // every editor inside them, `false` none.
+    // Ligatures on or off for the text inside: by default code (Markdown's
+    // code spans and blocks, a monospaced editor) takes the face's ligatures
+    // (the carried Fira Code's `->`, `!=`, `===`, which keep a caret stop a
+    // character) and other text doesn't; `on` gives every editor inside
+    // them, `false` none.
     fun ligatures(self, on: bool = true) -> View {
         return self.environment(LIGATURES, if on { "on" } else { "off" })
     }
 
-    // The view's name to assistive technology (MYLA-1581, SwiftUI's
+    // The view's name to assistive technology (SwiftUI's
     // `accessibilityLabel`): what a screen reader says for it and what
     // `by.label` finds, in place of its text. An image or a button made of
     // an icon has no text, so it needs one; a text field's name is its
@@ -988,19 +983,19 @@ impl View {
         return labelled(l, (s: str) => v.with(Mod.AccessHint(s)))
     }
 
-    // The text inside isn't translated, on purpose (MYLA-1641): user
-    // content (a task's title, a file's name), ids, code. The language
-    // audit doesn't report it as text that isn't a message.
+    // The text inside isn't translated, on purpose: user content (a task's
+    // title, a file's name), ids, code. The language audit doesn't report it
+    // as text that isn't a message.
     fun verbatim(self, yes: bool = true) -> View {
         return self.environment(VERBATIM, if yes { "on" } else { "off" })
     }
 
-    // The locales the views inside speak (MYLA-1635): `tag` (`"de-CH"`,
-    // `"qps"` for the pseudo-locale); `""` leaves the locale as it is
-    // around the view (a model's choice of "the default": the system's in
-    // a window, the reference in a test). A message inside is made text in
-    // the best of the locales its catalogs ship. At a window's root it is
-    // the window's language.
+    // The locales the views inside speak: `tag` (`"de-CH"`, `"qps"` for the
+    // pseudo-locale); `""` leaves the locale as it is around the view (a
+    // model's choice of "the default": the system's in a window, the
+    // reference in a test). A message inside is made text in the best of the
+    // locales its catalogs ship. At a window's root it is the window's
+    // language.
     fun locale(self, tag: str) -> View {
         if tag.len() == 0 {
             return self
@@ -1055,9 +1050,9 @@ impl View {
         return self.with(Mod.SetLive(how))
     }
 
-    // A heading of the level `level` (1 to 6) to assistive technology
-    // (MYLA-1580): what a screen reader's heading navigation jumps
-    // between. Markdown's headings are; a program's title text can say so.
+    // A heading of the level `level` (1 to 6) to assistive technology: what
+    // a screen reader's heading navigation jumps between. Markdown's
+    // headings are; a program's title text can say so.
     fun accessibility_heading(self, level: int = 1) -> View {
         return self.with(Mod.AccessHeading(level.clamp(1, 6)))
     }
@@ -1069,7 +1064,7 @@ impl View {
         return v
     }
 
-    // Identity among its siblings (docs/Architecture/UI.md, D353).
+    // Identity among its siblings (docs/Architecture/UI.md).
     fun key(self, s: str) -> View {
         var v = self
         v.key = s
@@ -1089,7 +1084,7 @@ impl View {
         return v
     }
 
-    // The kind's name: what identity compares (D353).
+    // The kind's name: what identity compares.
     #test(text("a"))["text"]
     #test(vstack())["vstack"]
     #test(button("a", no_action()))["button"]

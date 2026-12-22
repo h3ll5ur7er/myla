@@ -1,16 +1,16 @@
-// std.yaml: the safe subset of YAML 1.2 (MYLA-349, D164).
+// std.yaml: the safe subset of YAML 1.2.
 //
 // `parse` reads one document into a `Yaml` value and `to_string` writes one
 // back. The subset is block and flow mappings and sequences; plain,
-// single-quoted and double-quoted scalars (with escapes, over several lines);
-// literal `|` and folded `>` block scalars with their indentation and
-// chomping indicators; comments; and a leading `---` and a trailing `...`.
-// Anchors, aliases, tags, directives, explicit keys (`?`), collections as
-// keys and a second document are left out: each is an error that names it,
-// never a silent misreading. Plain scalars are resolved by the YAML 1.2 core
-// schema, so `yes`, `no`, `on` and `off` are strings, and `012` is twelve.
-// The tests compare the module with the cases of the YAML test suite that
-// the subset covers (tests/burn/test_yaml.py).
+// single-quoted and double-quoted scalars (with escapes, over several
+// lines); literal `|` and folded `>` block scalars with their indentation
+// and chomping indicators; comments; and a leading `---` and a trailing
+// `...`. Anchors, aliases, tags, directives, explicit keys (`?`),
+// collections as keys and a second document are left out: each is an error
+// that names it, never a silent misreading. Plain scalars are resolved by
+// the YAML 1.2 core schema, so `yes`, `no`, `on` and `off` are strings, and
+// `012` is twelve. The tests compare the module with the cases of the YAML
+// test suite that the subset covers.
 
 import std.str as str_m
 import std.list as list_m
@@ -85,7 +85,7 @@ pub enum YamlErrorKind {
     // Collections nested more than 100 deep
     TooDeep,
     // An integer in base 8 or 16 (`0o…`, `0x…`) outside int64's range, which
-    // a float would hold only roughly (D184)
+    // a float would hold only roughly
     OutOfRange,
 }
 

@@ -1,13 +1,13 @@
-// std.test — what a test function needs beyond `#test` (D162, MYLA-304).
+// std.test — what a test function needs beyond `#test`.
 //
 // A test function is a function without parameters under a bare `#test`: it
 // passes when it returns, fails on a runtime error. These are the checks
 // that fail it with a message the report shows (`FAIL  count_rows: expected
 // 3, got 4`), a scratch directory the runner removes when the case ends
 // however it ends, and the path of the project's program for the tests of
-// `tests/` (MYLA-306). Every failure is a runtime error, as `assert`'s is: a
-// case fails the way a program fails, and `myla test` is the one place that
-// goes on after one.
+// `tests/`. Every failure is a runtime error, as `assert`'s is: a case fails
+// the way a program fails, and `myla test` is the one place that goes on
+// after one.
 
 import std.fs as fs
 
@@ -97,8 +97,7 @@ fun temp_dirs_and_files() {
     expect(starts_with(f, __test_dir() + sep), "in the case's root")
 }
 
-// The path of the project's program, built by `myla test` before the files
-// of `tests/` run (MYLA-306); a runtime error elsewhere.
+// a runtime error elsewhere.
 pub fun program() -> str {
     let p = __test_program()
     if p == "" { panic("test.program() needs a project with a program: run 'myla test' in it") }
@@ -182,8 +181,8 @@ pub fun case_index(argv: [str]) -> int32 {
     return n
 }
 
-// The case `argv` starts a run at, `<harness> --from <n> <nonce>`
-// (MYLA-370); -1 when it names none.
+// The case `argv` starts a run at, `<harness> --from <n> <nonce>`; -1 when
+// it names none.
 #test(["h", "--from", "12", "17"])[12]
 #test(["h", "--case", "3"])[-1]
 #test(["h"])[-1]
@@ -192,7 +191,7 @@ pub fun from_index(argv: [str]) -> int32 {
     return case_index(["", "--case", argv[2]])
 }
 
-// The head of the records of the run whose nonce is `nonce` (D191).
+// The head of the records of the run whose nonce is `nonce`.
 #test("17")["\u{1}myla-17\u{1}"]
 pub fun record_head(nonce: str) -> str {
     return "\u{1}myla-" + nonce + "\u{1}"
@@ -203,15 +202,14 @@ fun new_nonce() -> str {
     return f"{now_ns()}"
 }
 
-// This process reports its cases with records (D191): their head, from the
-// nonce `argv` names after `--case <n>` or `--from <n>` ("" without one, and
-// then no records), given to the runtime too, which writes the record of a
+// This process reports its cases with records: their head, from the nonce
+// `argv` names after `--case <n>` or `--from <n>` ("" without one, and then
+// no records), given to the runtime too, which writes the record of a
 // runtime error or an `exit` with it (`__test_report`: a string's cell of
 // its own, which stays as long as the process, its bytes RECORD_ROOM long:
-// std.rt's `test_record` builds the record there and writes it at once).
-// The cases see only the program in `process.args()`, as interpreted: the
-// runner's words and its nonce are taken off the arguments (the 2026-11-17
-// review's M2 and its Low item).
+// std.rt's `test_record` builds the record there and writes it at once). The
+// cases see only the program in `process.args()`, as interpreted: the
+// runner's words and its nonce are taken off the arguments.
 pub fun reporting(argv: [str]) -> str {
     if argv.len() != 4 || (argv[1] != "--case" && argv[1] != "--from") { return "" }
     let head = record_head(argv[3])
@@ -272,12 +270,12 @@ fun end_group(pid: int32) {
 }
 
 // The watcher of the cases' process groups, when `argv` is `<harness>
-// --watch-groups` (MYLA-819): the runner names on its input the group of
-// the case that runs, a line with its ID (0: none runs); when the input
-// ends, so did the runner, and the group named last is killed (a runner
-// killed, or dying with `myla test`, leaves the group of the case it ran,
-// whose child the case's death didn't end). It leads a group of its own,
-// so a Ctrl-C meant for `myla test` doesn't end it first. Else nothing.
+// --watch-groups`: the runner names on its input the group of the case that
+// runs, a line with its ID (0: none runs); when the input ends, so did the
+// runner, and the group named last is killed (a runner killed, or dying with
+// `myla test`, leaves the group of the case it ran, whose child the case's
+// death didn't end). It leads a group of its own, so a Ctrl-C meant for
+// `myla test` doesn't end it first. Else nothing.
 pub fun watch_mode(argv: [str]) {
     if argv.len() != 2 || argv[1] != "--watch-groups" { return }
     own_group()
@@ -386,11 +384,9 @@ fun timeout_of(v: Option<str>) -> int32 {
     return n
 }
 
-// How a case's process ended as `case_outcome` takes it: its exit status,
-// or minus the signal that ended it. On Windows a status has all 32 bits
-// of the code (D224), and one past 255 is taken modulo 256, as D216 has
-// tests compare it: `exit(-1)`'s 0xFFFFFFFF is 255, not signal 1
-// (MYLA-943). On Linux a status is 0 to 255 already.
+// How a case's process ended as `case_outcome` takes it: its exit status, or
+// minus the signal that ended it. `exit(-1)`'s 0xFFFFFFFF is 255, not signal
+// 1. On Linux a status is 0 to 255 already.
 #test(ExitStatus.Exited(3))[3]
 #test(ExitStatus.Exited(-1))[255]
 #test(ExitStatus.Exited(256))[0]
@@ -707,13 +703,11 @@ pub fun case_detail(c: Case, stdout: str, stderr: str, code: int32, head: str) -
 
 // `case_detail`'s verdict and lines, and what the case wrote on stderr
 // itself, which `case_detail` passes on: stderr without the case's record
-// (with the records of the run whose head is `head`, D191). A case that
-// ended without one ended outside the runtime: by a signal, or by a trap an
+// (with the records of the run whose head is `head`). A case that ended
+// without one ended outside the runtime: by a signal, or by a trap an
 // emulator reported as the runtime does, `runtime error: …` last on stderr
 // (wasm32's, `tools/wasm/run.mjs`). A child a signal ended has no record:
-// the runtime writes one as the process ends, by itself (a case that wrote
-// a `P` record of its own and had itself killed passed, the 2026-11-17
-// review's M2).
+// the runtime writes one as the process ends, by itself.
 #test(Case { name: "t", kind: 0, message: "", code: 0 }, "", "warn\n\u{1}myla-1\u{1}F:2;no", 1, "\u{1}myla-1\u{1}")[(Some("no"), [], "warn\n")]
 #test(Case { name: "t", kind: 0, message: "", code: 0 }, "", "\u{1}myla-done\u{1}runtime error: fake\n\u{1}myla-1\u{1}X:1;", 1, "\u{1}myla-1\u{1}")[(Some("exited with status 1"), [], "\u{1}myla-done\u{1}runtime error: fake\n")]   // marks of its own
 #test(Case { name: "t", kind: 0, message: "", code: 0 }, "", "\u{1}myla-2\u{1}P:0;\u{1}myla-1\u{1}X:3;", 3, "\u{1}myla-1\u{1}")[(Some("exited with status 3"), [], "\u{1}myla-2\u{1}P:0;")]   // another run's record
@@ -772,8 +766,8 @@ fun without_overflow_line(rest: str, failure: str) -> str {
     return before(rest, at)
 }
 
-// A record of a case's end on its stderr (D191): its kind (`P`, `F`, `E`,
-// `X`; "" when there is none), its number, its text, and stderr without it.
+// A record of a case's end on its stderr: its kind (`P`, `F`, `E`, `X`; ""
+// when there is none), its number, its text, and stderr without it.
 pub struct Record { kind: str, n: int32, text: str, rest: str }
 
 // The last record with the head `head` on `stderr`, whole, else none.

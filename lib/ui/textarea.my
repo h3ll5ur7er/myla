@@ -1,11 +1,11 @@
-// The multi-line text editor (MYLA-1302, docs/Architecture/UI.md): a
-// binding's text as lines, soft-wrapped at the view's width or scrolled
-// sideways, a caret and a selection across lines (the text field's keys
-// and clicks, plus Up and Down keeping the wanted column, the pages,
-// ctrl+Home and ctrl+End, Home and End on the row), Enter keeping the
-// indentation, Tab indenting (Escape then Tab lets the focus go), undo and
-// redo grouped by words and pauses, line numbers, a monospaced grid, a
-// read-only mode, and a style that is a function of its state.
+// The multi-line text editor (docs/Architecture/UI.md): a binding's text as
+// lines, soft-wrapped at the view's width or scrolled sideways, a caret and
+// a selection across lines (the text field's keys and clicks, plus Up and
+// Down keeping the wanted column, the pages, ctrl+Home and ctrl+End, Home
+// and End on the row), Enter keeping the indentation, Tab indenting (Escape
+// then Tab lets the focus go), undo and redo grouped by words and pauses,
+// line numbers, a monospaced grid, a read-only mode, and a style that is a
+// function of its state.
 //
 // Only what shows costs: the text is kept as a list of lines; the matcher
 // builds an element for each line the viewport shows and a few more each

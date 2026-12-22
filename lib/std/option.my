@@ -1,4 +1,4 @@
-// std.option: methods on `Option<T>` and `Result<T, E>` (MYLA-324, D164).
+// std.option: methods on `Option<T>` and `Result<T, E>`.
 //
 // Rust's combinators, with Rust's names: `o.map(f)`, `o.unwrap_or(d)`,
 // `r.map_err(f)`, `r.ok()`. Every method takes `self` and gives a new value;
@@ -73,7 +73,7 @@ impl<T> Option<T> {
     }
 
     // The `Some`'s value; a `None` fails with `msg` (`panic`), at the call
-    // (`#track_caller`, MYLA-435).
+    // (`#track_caller`).
     #track_caller
     fun expect(self, msg: str) -> T {
         return match self {
@@ -148,8 +148,8 @@ impl<T, E> Result<T, E> {
     }
 
     // The `Ok`'s value; an `Err` fails with `msg` (`panic`), at the call
-    // (`#track_caller`, MYLA-435). Unlike Rust's, the message doesn't show
-    // the error, which may have no `Format`.
+    // (`#track_caller`). Unlike Rust's, the message doesn't show the error,
+    // which may have no `Format`.
     #track_caller
     fun expect(self, msg: str) -> T {
         return match self {

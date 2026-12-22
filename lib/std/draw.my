@@ -1,8 +1,8 @@
-// std.draw: 2D vector drawing (D313, MYLA-968). Paths of lines and Bézier
-// curves, a rasteriser that gives each pixel the exact area of it a path
-// covers (as FreeType's "smooth" renderer and font-rs compute it), by the
-// non-zero or the even-odd rule, and an RGBA canvas that fills, strokes and
-// composites onto an `Image8`.
+// std.draw: 2D vector drawing. Paths of lines and Bézier curves, a
+// rasteriser that gives each pixel the exact area of it a path covers (as
+// FreeType's "smooth" renderer and font-rs compute it), by the non-zero or
+// the even-odd rule, and an RGBA canvas that fills, strokes and composites
+// onto an `Image8`.
 //
 // Coordinates are float32 pixels, x to the right and y down; the pixel
 // `(x, y)` is the square from `(x, y)` to `(x + 1, y + 1)`, its centre at
@@ -1546,10 +1546,10 @@ impl Canvas {
     // the list taken out of the canvas. How text arrives, so the fast path:
     // a call or a write through `self.image` a pixel would cost more than
     // the blend. A pixel's result depends on its coverage and the pixel
-    // only, so work done is reused (MYLA-1218): a row whose coverage and
-    // pixels are the row above's (as they were) is that row's result; a
-    // run of one coverage over pixels all alike is its first pixel's.
-    // Shadows and large shapes are mostly such rows and runs.
+    // only, so work done is reused: a row whose coverage and pixels are the
+    // row above's (as they were) is that row's result; a run of one coverage
+    // over pixels all alike is its first pixel's. Shadows and large shapes
+    // are mostly such rows and runs.
     fun mask_solid(var self, m: Mask, r: Rect, c: Color) {
         let ca = c.a as int
         if ca == 0 || r.w <= 0 {
@@ -1983,12 +1983,12 @@ impl Canvas {
         }
     }
 
-    // The coverage `shadow` fills with its colour: `path` (user space)
-    // moved by `(dx, dy)` pixels and blurred by `blur`, over the canvas's
-    // pixels whatever the clip, placed in pixels. `fill_mask(m,
+    // The coverage `shadow` fills with its colour: `path` (user space) moved
+    // by `(dx, dy)` pixels and blurred by `blur`, over the canvas's pixels
+    // whatever the clip, placed in pixels. `fill_mask(m,
     // Paint.Solid(color))` of it draws what `shadow` draws, to the byte,
     // through any clip: a painter can keep it and draw a shadow again
-    // without blurring it again (MYLA-1218).
+    // without blurring it again.
     #track_caller
     fun shadow_mask(self, path: Path, blur: float32, dx: float32, dy: float32) -> Mask {
         return self.shadow_within(path, blur, dx, dy, Rect { x: 0, y: 0, w: self.width(), h: self.height() })
@@ -2769,10 +2769,10 @@ impl Canvas {
 
     // A line of whole pixels from `(x0, y0)` to `(x1, y1)`, both ends
     // included (Bresenham's), `color` blended onto each. Only the part
-    // within the clip's bounds is walked (MYLA-1061): the walk's pixel
-    // after k steps along the longer axis (of length `a`, the shorter's `b`)
-    // is k and floor((2bk + a) / 2a), so the walk starts at the clip's edge
-    // with that quotient and its remainder, and stops at the other.
+    // within the clip's bounds is walked: the walk's pixel after k steps
+    // along the longer axis (of length `a`, the shorter's `b`) is k and
+    // floor((2bk + a) / 2a), so the walk starts at the clip's edge with that
+    // quotient and its remainder, and stops at the other.
     fun line_aliased(var self, x0: int, y0: int, x1: int, y1: int, color: Color) {
         // the distances in int64: ends far apart don't overflow
         let dx = if x1 > x0 { (x1 as int64) - (x0 as int64) } else { (x0 as int64) - (x1 as int64) }

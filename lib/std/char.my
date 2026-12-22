@@ -1,13 +1,13 @@
-// std.char: character classes and digits, on `char` (MYLA-322, D164).
+// std.char: character classes and digits, on `char`.
 //
-// ASCII only (D164 (2)): a character outside ASCII is in none of the
-// classes, and `to_upper` and `to_lower` leave it as it is. The radix of
-// `to_digit` and `from_digit` is 2 to 36, the digits after 9 being the
-// letters `a` to `z` (either case when read, lower case when written), as
-// in Rust; another radix is a runtime error.
+// ASCII only: a character outside ASCII is in none of the classes, and
+// `to_upper` and `to_lower` leave it as it is. The radix of `to_digit` and
+// `from_digit` is 2 to 36, the digits after 9 being the letters `a` to `z`
+// (either case when read, lower case when written), as in Rust; another
+// radix is a runtime error.
 //
-// Imported into every program by MYLA-320; until then, `import std.char`.
-// It imports nothing, so a program that gets it gets nothing else.
+// Imported into every program by MYLA-320; until then, `import std.char`. It
+// imports nothing, so a program that gets it gets nothing else.
 
 impl char {
     // `0` to `9`.

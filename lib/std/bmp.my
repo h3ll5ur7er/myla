@@ -1,9 +1,8 @@
-// std.bmp: Windows bitmaps (MYLA-960). Reads 1, 4 and 8 bits a pixel with a
-// palette, 16, 24 and 32 bits, bottom-up and top-down, uncompressed
-// (BI_RGB), RLE8, RLE4 and BI_BITFIELDS (with an alpha mask, or
-// BI_ALPHABITFIELDS), in the core (OS/2 1.x), BITMAPINFOHEADER, V2, V3, V4
-// and V5 headers. Writes 24 bits, or 32 with an alpha mask (a V4 header)
-// when the image has alpha.
+// std.bmp: Windows bitmaps. Reads 1, 4 and 8 bits a pixel with a palette,
+// 16, 24 and 32 bits, bottom-up and top-down, uncompressed (BI_RGB), RLE8,
+// RLE4 and BI_BITFIELDS (with an alpha mask, or BI_ALPHABITFIELDS), in the
+// core (OS/2 1.x), BITMAPINFOHEADER, V2, V3, V4 and V5 headers. Writes 24
+// bits, or 32 with an alpha mask (a V4 header) when the image has alpha.
 //
 // A palette image decodes to Rgb; 16 and 32 bits to Rgba where an alpha mask
 // is given, else Rgb. A channel of fewer than 8 bits is scaled as Pillow

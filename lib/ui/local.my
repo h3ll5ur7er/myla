@@ -1,13 +1,12 @@
-// A view's own state (MYLA-1474, D390 to D393, docs/Architecture/UI.md):
-// `local(name, initial) { (b) => view }` is a slot its element keeps, as
-// it keeps a scroll offset. The value is stored erased, as std.json's
-// `Json`, by element (`Interaction.slots`), and read back typed when the
-// matcher expands the view once its element is known (as `with_env`'s
-// views are made); a value that doesn't decode is the initial one. A
-// write is a request: the binding's action posts the element and the new
-// value to the runtime, which stores it after the event's actions and
-// matches the last views again, without `update` or `body` (as D387's
-// editing commands are carried out).
+// A view's own state (docs/Architecture/UI.md): `local(name, initial) { (b)
+// => view }` is a slot its element keeps, as it keeps a scroll offset. The
+// value is stored erased, as std.json's `Json`, by element
+// (`Interaction.slots`), and read back typed when the matcher expands the
+// view once its element is known (as `with_env`'s views are made); a value
+// that doesn't decode is the initial one. A write is a request: the
+// binding's action posts the element and the new value to the runtime, which
+// stores it after the event's actions and matches the last views again,
+// without `update` or `body`.
 
 import std.task as task
 from std.json import Json, ToJson, FromJson
@@ -32,9 +31,8 @@ pub fun local_tag(s: LocalSpec) -> str {
     return "local:" + s.name
 }
 
-// Whether the tag `tag` is the slot of a `view` declaration's state (D419:
-// its slot is named `view:<name>`, `view:<name>#<key>` with a `key`, D422),
-// of the view `view`, or of any view for "".
+// Whether the tag `tag` is the slot of a `view` declaration's state, of the
+// view `view`, or of any view for "".
 #test("local:view:hits", "hits")[true]
 #test("local:view:hits#q", "hits")[true]
 #test("local:view:hits", "")[true]
@@ -52,9 +50,9 @@ pub fun is_view_tag(tag: str, view: str) -> bool {
     return rest == view || rest.starts_with(view + "#")
 }
 
-// A view's state field as a test or a preview names it (D423): `"field"`,
-// or `"view_name.field"` where the view must be named; the view's name
-// ("" for the nearest view's) and the field.
+// A view's state field as a test or a preview names it: `"field"`, or
+// `"view_name.field"` where the view must be named; the view's name ("" for
+// the nearest view's) and the field.
 #test("picked")[("", "picked")]
 #test("hits_view.picked")[("hits_view", "picked")]
 pub fun state_path(path: str) -> (str, str) {
@@ -68,8 +66,7 @@ pub fun state_path(path: str) -> (str, str) {
     return ("", path)
 }
 
-// The field `k` of the object `j` (a view's state, D423), None when it has
-// none.
+// The field `k` of the object `j` (a view's state), None when it has none.
 #test(Json.Object([("a", Json.Int(1i64))]), "a")[Some(Json.Int(1i64))]
 #test(Json.Object([("a", Json.Int(1i64))]), "b")[None]
 #test(Json.Null, "a")[None]
@@ -126,11 +123,11 @@ pub fun local<T: ToJson + FromJson>(name: str, initial: T, build: (Binding<T>) -
     } }, []))
 }
 
-// What an action block of a `view` that assigns its state lowers to
-// (D421): the view's state `now`, which the block made from the value the
-// view was built with (`b.value`), written as one write when it differs,
-// then the block's `Action` statements in order. A later write in the same
-// event composes with it (D416).
+// What an action block of a `view` that assigns its state lowers to: the
+// view's state `now`, which the block made from the value the view was built
+// with (`b.value`), written as one write when it differs, then the block's
+// `Action` statements in order. A later write in the same event composes
+// with it.
 pub fun view_fire<T: ToJson>(b: Binding<T>, now: T, acts: [Action]) -> Action {
     let changed = !same(now.to_json(), b.value.to_json())
     let write = b.set(now)
@@ -144,9 +141,9 @@ pub fun view_fire<T: ToJson>(b: Binding<T>, now: T, acts: [Action]) -> Action {
     } }
 }
 
-// What `$f` and `$form.title` lower to (D424): a binding to a part of the
-// view's state `b`, whose value is `value` and whose writes put a new one
-// into the state as `put` does.
+// What `$f` and `$form.title` lower to: a binding to a part of the view's
+// state `b`, whose value is `value` and whose writes put a new one into the
+// state as `put` does.
 pub fun view_bind<S, U>(b: Binding<S>, value: U, put: (S, U) -> S) -> Binding<U> {
     let old = b.value
     let set = b.set
@@ -171,13 +168,13 @@ pub fun local_child(s: LocalSpec, eid: int, stored: Option<Json>, q: SlotQueue) 
     return make(stored.unwrap_or(s.first), (j: Json) => slot_write(q, eid, j))
 }
 
-// Two writes to one slot in one event composed (D416 proposed): `w` was
-// worked out from `base`, the value the view was built with, and `cur` is
-// the slot's value after the event's earlier writes. What `w` changed from
-// `base` is taken, the rest kept from `cur`: an object field by field
-// (a field absent, an `Option`'s `None`, is a value too), anything else
-// whole. So an alert's button that writes one field and its dismissal
-// that writes another both take; a field both changed is the later's.
+// Two writes to one slot in one event composed: `w` was worked out from
+// `base`, the value the view was built with, and `cur` is the slot's value
+// after the event's earlier writes. What `w` changed from `base` is taken,
+// the rest kept from `cur`: an object field by field (a field absent, an
+// `Option`'s `None`, is a value too), anything else whole. So an alert's
+// button that writes one field and its dismissal that writes another both
+// take; a field both changed is the later's.
 #test(Json.Int(0i64), Json.Int(1i64), Json.Int(0i64))[Json.Int(1i64)]
 #test(Json.Int(0i64), Json.Int(1i64), Json.Int(2i64))[Json.Int(2i64)]
 #test(Json.Object([("a", Json.Int(0i64)), ("b", Json.Bool(false))]), Json.Object([("a", Json.Int(1i64)), ("b", Json.Bool(false))]), Json.Object([("a", Json.Int(0i64)), ("b", Json.Bool(true))]))[Json.Object([("a", Json.Int(1i64)), ("b", Json.Bool(true))])]

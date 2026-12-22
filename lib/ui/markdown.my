@@ -1,8 +1,7 @@
-// Markdown (MYLA-1306, docs/Architecture/UI.md): the subset this
-// repository's tasks and wiki use, parsed by a pure function into a small
-// document tree, and a view built from the tree as rows of measured
-// heights that scroll (ui/richtext.my), so a long page builds only the
-// rows that show.
+// Markdown (docs/Architecture/UI.md): the subset this repository's tasks and
+// wiki use, parsed by a pure function into a small document tree, and a view
+// built from the tree as rows of measured heights that scroll
+// (ui/richtext.my), so a long page builds only the rows that show.
 //
 // The subset: front matter (shown as a code block), ATX headings,
 // paragraphs, emphasis, strong, strikethrough, code spans, fenced code

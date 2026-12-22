@@ -1,11 +1,11 @@
-// std.window_windows — a window of Windows' own, `user32` and `gdi32`
-// (MYLA-1106): what std.window's Windows backend asks of std.platform and
-// how it reads Windows' messages.
+// std.window_windows — a window of Windows' own, `user32` and `gdi32`: what
+// std.window's Windows backend asks of std.platform and how it reads
+// Windows' messages.
 //
 // - The window belongs to a thread of the runtime's that made it and runs
 //   its message loop; its window procedure, a routine of the runtime's too,
 //   puts the messages std.window wants in a ring as records `[message]
-//   [wParam][lParam][extra]` and sets an event (D343, proposed;
+//   [wParam][lParam][extra]` and sets an event (proposed;
 //   std.platform's `window_*` functions, selfhost/runtime_x86.my's
 //   `emit_windows_window`).
 // - `Win.open` makes one, `Win.take` gives the records waiting, decoded by
@@ -18,10 +18,9 @@
 //
 // - The clipboard as CF_UNICODETEXT (`Win.set_clipboard`, `Win.clipboard`,
 //   MYLA-1140), the cursor WM_SETCURSOR shows (`Win.set_cursor`,
-//   MYLA-1141), the frame's DWM attributes (`Win.frame`, MYLA-1432).
+//   MYLA-1141), the frame's DWM attributes (`Win.frame`).
 //
-// Not here (their own tasks): input methods, drag and drop (MYLA-1142,
-// MYLA-1143).
+// Not here (their own tasks): input methods, drag and drop.
 
 from .image import Image, Image8, Rect, Layout, Color
 import .image as image
@@ -281,8 +280,8 @@ pub struct Win {
     fd: int64,
 }
 
-// Why std.platform's window failed, as a cause (D209): std.window turns it
-// into a `WindowError`.
+// Why std.platform's window failed, as a cause: std.window turns it into a
+// `WindowError`.
 pub fun cause_error(cause: int64) -> IoError {
     return ioerror.from_cause(cause as int32)
 }

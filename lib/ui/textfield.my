@@ -1,23 +1,21 @@
-// The text field (MYLA-1186, docs/Architecture/UI.md): one line of text
-// with a caret that blinks on the frame clock, a selection made with the
-// pointer (a click places the caret, a drag selects, shift and a click
-// extend) or with the keys (arrows, Home and End, with shift to select and
-// ctrl to go by word; ctrl+a selects all), editing by grapheme cluster
-// (Backspace, Delete) or by word (with ctrl), typed text replacing the
-// selection, scrolling sideways to keep the caret in view, a placeholder,
-// and a secure variant showing a dot for each character. Positions come
-// from std.font's layout: its caret stops (grapheme clusters, MYLA-1050),
-// `caret`, `offset_at` and `selection_rects` (MYLA-976).
+// The text field (docs/Architecture/UI.md): one line of text with a caret
+// that blinks on the frame clock, a selection made with the pointer (a click
+// places the caret, a drag selects, shift and a click extend) or with the
+// keys (arrows, Home and End, with shift to select and ctrl to go by word;
+// ctrl+a selects all), editing by grapheme cluster (Backspace, Delete) or by
+// word (with ctrl), typed text replacing the selection, scrolling sideways
+// to keep the caret in view, a placeholder, and a secure variant showing a
+// dot for each character. Positions come from std.font's layout: its caret
+// stops (grapheme clusters), `caret`, `offset_at` and `selection_rects`.
 //
 // Its state is kept by element (`FieldState`, in ui/layout.my): the core's
 // events call `Interaction.field_*` here, its layout `Engine.place_field`
 // and `Engine.editor_ops`.
 //
-// A double click selects a word (`word_at`), a triple click all, and a
-// drag after a double click extends by words (MYLA-1216).
+// A double click selects a word (`word_at`), a triple click all, and a drag
+// after a double click extends by words.
 //
-// Not yet: the clipboard (std.window has none, MYLA-1215), input methods
-// (MYLA-1044, MYLA-1142).
+// Not yet: the clipboard (std.window has none), input methods.
 
 import std.draw as draw
 import std.font as font
@@ -137,11 +135,10 @@ fun class_at(t: str, at: int) -> int {
     return if c == ' ' || c == '\t' { 0 } else { 2 }
 }
 
-// The word a double click at `at` selects, as its start and end: the run
-// of word clusters (letters, digits, `_`) around it, or of spaces, or of
-// other characters; at the text's end, the run before it. std.unicode has
-// no word boundaries yet (UAX #29's, MYLA-1453), so a word is what ctrl
-// and an arrow move over.
+// The word a double click at `at` selects, as its start and end: the run of
+// word clusters (letters, digits, `_`) around it, or of spaces, or of other
+// characters; at the text's end, the run before it. std.unicode has no word
+// boundaries yet (UAX #29's), so a word is what ctrl and an arrow move over.
 #test("one two, three", 5)[(4, 7)]
 #test("one two, three", 7)[(7, 8)] // the comma
 #test("one two, three", 3)[(3, 4)] // the space after one
