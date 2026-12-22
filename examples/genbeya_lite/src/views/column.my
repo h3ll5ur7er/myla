@@ -13,7 +13,7 @@
 import ui
 import msg
 from ui import View, Action, Binding, Color, DropState, DragPayload, DropInfo, vstack, hstack, text, spacer, list, item, separator, submenu, drop_zone, with_env
-from core.workflow import Verdict
+from core.workflow import Verdict, Refusal
 from views.card import CardInfo, CardSize, card, card_size
 
 // The column's state: its workflow state, its cards (the parent sets them
@@ -69,15 +69,15 @@ pub fun column_view(c: State, asks: Asks) -> View {
 pub const ROW_PAD: int = 4
 
 impl State {
-    // Why the card open can't come here, "" when it can (or none is).
-    fun refusal(self) -> str {
+    // Why the card open can't come here, None when it can (or none is).
+    fun refusal(self) -> Option<Refusal> {
         let key = self.open
         if key.len() == 0 || self.cards.any((c) => c.key == key) {
-            return ""
+            return None
         }
         return match self.judge(key, self.status) {
-            Refused(why) => why
-            _ => ""
+            Refused(why) => Some(why)
+            _ => None
         }
     }
 
@@ -157,8 +157,8 @@ impl State {
     }
 }
 
-#test(Verdict.Refused("no"))[true]
-#test(Verdict.Ask("sure?"))[false]
+#test(Verdict.Refused(Refusal { why: "evidence", id: "X-1", to: "review" }))[true]
+#test(Verdict.Ask(msg.open_boxes(1, "X-1", "done")))[false]
 fun refused(v: Verdict) -> bool {
     return match v {
         Refused(_) => true
@@ -171,17 +171,17 @@ fun refused(v: Verdict) -> bool {
 // the innermost target, so not over the column itself); the one under the
 // pointer ringed, in the accent colour when it takes the card, in red
 // when it refuses.
-pub fun looked(content: View, s: DropState, why: str) -> View {
+pub fun looked(content: View, s: DropState, why: Option<Refusal>) -> View {
     if !s.active {
         return content
     }
-    let note = !s.accepts && why.len() > 0
+    let note = !s.accepts && why.is_some()
     if !note && !s.over {
         return content
     }
     return vstack(spacing: 4, alignment: .Leading) {
-        if note {
-            text(why)
+        if let Some(w) = if note { why } else { None } {
+            text(w.message())
                 .font(.Caption)
                 .foreground(.OnAccent)
                 .padding(h: 8, v: 4)

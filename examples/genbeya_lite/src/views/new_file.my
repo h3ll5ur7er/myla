@@ -9,9 +9,10 @@
 
 import ui
 import msg
-from ui import View, Action, Binding, vstack, hstack, text, spacer, button, picker, menu_picker, text_field
+from std.i18n import Message
+from ui import Label, View, Action, Binding, vstack, hstack, text, spacer, button, picker, menu_picker, text_field
 from core.edit import NewTask
-from views.fields import PRIORITIES, shown_value, written_value, value_title
+from views.fields import PRIORITIES, shown_value, written_value, value_title, names_width
 
 #derive(Eq)
 pub enum Kind {
@@ -33,11 +34,11 @@ pub struct Dialog {
     epics: [str],
     // why the last Create didn't make the file (the app says it too when
     // the store couldn't)
-    error: str,
+    error: Label,
 }
 
 pub fun closed_form(types: [str], epics: [str]) -> Dialog {
-    return Dialog { kind: None, types: types, epics: epics, error: "" }
+    return Dialog { kind: None, types: types, epics: epics, error: Label.Plain("") }
 }
 
 pub fun blank() -> NewTask {
@@ -48,14 +49,14 @@ impl Dialog {
     // The dialog opened for a `k`.
     fun open(var self, k: Kind) {
         self.kind = Some(k)
-        self.error = ""
+        self.error = Label.Plain("")
     }
 
     // What the form `form` asks for, None when it is refused (a title is
     // needed) or the dialog is closed.
     fun asked(var self, form: NewTask) -> Option<Out> {
         if form.title.trim().len() == 0 {
-            self.error = "A title is needed"
+            self.error = Label.Said(msg.title_needed())
             return None
         }
         return match self.kind {
@@ -66,14 +67,14 @@ impl Dialog {
     }
 
     // The file asked for couldn't be made: the dialog stays, saying why.
-    fun failed(var self, why: str) {
-        self.error = why
+    fun failed(var self, why: Message) {
+        self.error = Label.Said(why)
     }
 
     // The file was made: the dialog closes.
     fun made(var self) {
         self.kind = None
-        self.error = ""
+        self.error = Label.Plain("")
     }
 }
 
@@ -109,7 +110,7 @@ pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
                     .accessibility_label(msg.epic())
                     .id("new-epic"))
             }
-            if d.error.len() > 0 {
+            if d.error != Label.Plain("") {
                 text(d.error)
                     .font(.Caption)
                     .foreground(.Danger)
@@ -130,14 +131,12 @@ pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
     }
 }
 
-fun row<L: ui.Labelled>(name: L, value: View) -> View {
+fun row(name: Message, value: View) -> View {
     return hstack(spacing: 8) {
-        // 64 points, or as wide as the name is in a longer language
-        // (MYLA-1641: the language audit found the pseudo-locale's cut)
         ui.with_env((e) => text(name)
             .font(.Caption)
             .foreground(.SecondaryText)
-            .frame(width: e.text_width(e.text_of(name), .Caption).max(64), alignment: .Leading))
+            .frame(width: names_width(e, [msg.type(), msg.priority(), msg.epic()]), alignment: .Leading))
         value
         spacer()
     }

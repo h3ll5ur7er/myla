@@ -12,6 +12,7 @@
 
 import ui
 import msg
+from std.i18n import Message
 from ui import Context, Job, View, Action, INFINITY, vstack, hstack, text, spacer, divider, button, progress
 from core.task import Task
 from core.settings import Settings
@@ -24,7 +25,7 @@ from views.editor import Out
 pub struct State {
     task: Option<Task>,
     // the board check's lines about the task's file
-    findings: [str],
+    findings: [Message],
     // what the fields are given: the board's settings, its labels
     settings: Settings,
     in_use: [str],
@@ -88,10 +89,13 @@ impl State {
     fun shown(self, t: Task, ecx: Context<editor.Msg, ()>, close: Action, new: Action) -> View {
         return vstack(spacing: 0, alignment: .Leading) {
             vstack(spacing: 10, alignment: .Leading) {
+                // where a language's words leave no room, the type's chip
+                // gives way (the fields say it too), not the buttons
                 hstack(spacing: 6) {
                     text(t.id).verbatim()
                         .font(.Caption)
                         .foreground(.SecondaryText)
+                        .layout_priority(1)
                     if t.type.len() > 0 {
                         chip(t.type, type_tint(t.type)).verbatim()
                     }
@@ -100,10 +104,12 @@ impl State {
                     }
                     spacer()
                     new_button(new)
+                        .layout_priority(1)
                     button(msg.close(), close)
                         .button_style(ui.plain)
                         .id("close")
                         .tooltip(msg.escape())
+                        .layout_priority(1)
                 }
                 fields.fields_view(
                     t,
@@ -132,6 +138,8 @@ impl State {
                     hstack(spacing: 8) {
                         text(msg.checklist(t.ticked(), t.checks.len()))
                             .font(.Headline)
+                            // the bar takes what the words leave
+                            .layout_priority(1)
                             .id("checklist")
                         progress((t.ticked() as float) / (t.checks.len() as float))
                             .frame(max_width: INFINITY)

@@ -2,8 +2,11 @@
 // a state, and why not. The board check reports a `review` or `done` task
 // without evidence and a `done` task with open boxes after the fact; here
 // the same rules stand in the way of the move itself, so the app can say
-// so before it writes anything (docs/Development/Conventions.md).
+// so before it writes anything (docs/Development/Conventions.md). The
+// reasons are messages (MYLA-1703): the window says them in its language.
 
+import msg
+from std.i18n import Message
 from core.settings import Settings
 from core.task import Task, Check, Heading, sample
 
@@ -12,8 +15,28 @@ from core.task import Task, Check, Heading, sample
 #derive(Eq)
 pub enum Verdict {
     Allowed
-    Ask(str)
-    Refused(str)
+    Ask(Message)
+    Refused(Refusal)
+}
+
+// Why a task can't go to a state: `why` is what the message `refusal`
+// chooses its words by ("evidence", "already", "unknown", "elsewhere": not
+// a task of the board).
+#derive(Eq)
+pub struct Refusal {
+    why: str,
+    id: str,
+    to: str,
+}
+
+impl Refusal {
+    fun message(self) -> Message {
+        return msg.refusal(self.why, self.id, self.to)
+    }
+}
+
+pub fun refused(why: str, id: str, to: str) -> Verdict {
+    return Verdict.Refused(Refusal { why: why, id: id, to: to })
 }
 
 // The states that need an `## Evidence` heading: review and the last one
@@ -30,18 +53,17 @@ pub fun needs_evidence(s: Settings, status: str) -> bool {
 // with unticked boxes only after asking.
 pub fun can_move(s: Settings, t: Task, to: str) -> Verdict {
     if !s.statuses.contains(to) {
-        return Verdict.Refused(f"'{to}' is not a state of this board")
+        return refused("unknown", t.id, to)
     }
     if to == t.status {
-        return Verdict.Refused(f"{t.id} is in {to} already")
+        return refused("already", t.id, to)
     }
     if needs_evidence(s, to) && !t.has_evidence() {
-        return Verdict.Refused(f"{to} needs an '## Evidence' heading: say what proves the work")
+        return refused("evidence", t.id, to)
     }
     let open = t.checks.len() - t.ticked()
     if to == s.statuses[^1] && open > 0 {
-        let boxes = if open == 1 { "box is" } else { "boxes are" }
-        return Verdict.Ask(f"{open} {boxes} not ticked: move {t.id} to {to} anyway?")
+        return Verdict.Ask(msg.open_boxes(open, t.id, to))
     }
     return Verdict.Allowed
 }
@@ -55,15 +77,21 @@ pub fun sample_settings() -> Settings {
 fun moves_are_judged_by_the_rules() {
     let s = sample_settings()
     let t = sample()
+    let en = msg.catalog("en-GB")
+    let words = (v: Verdict) => match v {
+        Allowed => "allowed"
+        Ask(m) => en.text(m)
+        Refused(r) => en.text(r.message())
+    }
     assert(can_move(s, t, "in-progress") == Verdict.Allowed)
     assert(can_move(s, t, "backlog") == Verdict.Allowed)
-    assert(can_move(s, t, "todo") == Verdict.Refused("X-1 is in todo already"))
-    assert(can_move(s, t, "nowhere") == Verdict.Refused("'nowhere' is not a state of this board"))
-    assert(can_move(s, t, "review") == Verdict.Refused("review needs an '## Evidence' heading: say what proves the work"))
+    assert(words(can_move(s, t, "todo")) == "X-1 is in todo already")
+    assert(words(can_move(s, t, "nowhere")) == "'nowhere' is not a state of this board")
+    assert(words(can_move(s, t, "review")) == "review needs an '## Evidence' heading: say what proves the work")
     var proven = t
     proven.headings = [Heading { line: 9, level: 2, text: "Evidence" }]
     assert(can_move(s, proven, "review") == Verdict.Allowed)
-    assert(can_move(s, proven, "done") == Verdict.Ask("1 box is not ticked: move X-1 to done anyway?"))
+    assert(words(can_move(s, proven, "done")) == "1 box is not ticked: move X-1 to done anyway?")
     proven.checks = proven.checks.map<Check>((c) => Check { line: c.line, done: true, text: c.text })
     assert(can_move(s, proven, "done") == Verdict.Allowed)
 }

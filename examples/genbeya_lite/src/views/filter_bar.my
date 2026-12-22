@@ -8,6 +8,7 @@
 
 import ui
 import msg
+from std.i18n import Message
 from ui import View, Color, Binding, hstack, text, spacer, button, button_view, text_field, menu_button, item, separator
 from core.filter import Filter, no_filter
 
@@ -102,8 +103,6 @@ pub fun with_priority(f: Filter, p: str) -> Filter {
     return Filter { epic: f.epic, labels: f.labels, type: f.type, priority: p, text: f.text }
 }
 
-pub const PLACEHOLDER: str = "Filter by id or title"
-
 // The text field's width in `e`: its placeholder, the field's padding on
 // both sides and the caret's room, at least 200 points (MYLA-1420): 200
 // with the test font, 220 with the carried one.
@@ -120,7 +119,7 @@ pub fun row_height(e: ui.Env) -> int {
 
 // A part of the filter and the × that removes it: the whole chip a
 // button, labelled by what it says.
-pub fun chip(words: str, remove: ui.Action) -> View {
+pub fun chip(words: Message, remove: ui.Action) -> View {
     return button_view(hstack(spacing: 4) {
         text(words)
             .font(.Caption)

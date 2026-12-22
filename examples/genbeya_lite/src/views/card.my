@@ -83,7 +83,7 @@ pub fun priority_color(p: str) -> Color {
 
 // A small rounded label: a task's type or one of its labels (a caption
 // line and a point above and below it: `CardSize.chips`).
-pub fun chip(s: str, tint: Color) -> View {
+pub fun chip<L: ui.Labelled>(s: L, tint: Color) -> View {
     return text(s)
         .font(.Caption)
         .line_limit(1)
