@@ -222,7 +222,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                         text(l).font(.Caption)
                         // "×" says "times": its name says what it does
                         button("×") { ask(with_labels(t.text, t.labels.filter((x) => x != l))) }
-                            .button_style(chip_mark)
+                            .button_style(ui.plain)
                             .font(.Caption)
                             .accessibility_label(msg.remove_label(l))
                             .id(f"remove-{l}")
@@ -250,20 +250,6 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
             }
         }
     }
-}
-
-// A chip's remove mark: `plain` in the text's colour, not the accent's,
-// which on a chip's grey in the dark look is under 4.5:1 (the
-// accessibility audit, MYLA-1582).
-fun chip_mark(s: ui.ButtonState) -> View {
-    var v = s.label.foreground(if s.pressed { Color.SecondaryText } else { Color.Text }).padding(h: 4, v: 2)
-    if s.focused {
-        v = v.border(Color.Accent, width: 1)
-    }
-    if !s.enabled {
-        v = v.opacity(0.4)
-    }
-    return v
 }
 
 // A row of a name and its value.

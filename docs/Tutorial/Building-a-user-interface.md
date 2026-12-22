@@ -733,7 +733,7 @@ A screen reader reads a window through its **semantic tree**, the same tree the 
 
 - **Name what has no text.** An `image`, a `button_view` made of an icon, a slider: `.accessibility_label("Delete")` gives the name a screen reader says (and `by.label` finds). A field whose name is a text beside it gets the name too; its placeholder then becomes its description. `.accessibility_hint("Removes the task")` adds a description when the name isn't enough.
 - **Hide decoration, announce changes.** `.accessibility_hidden()` leaves an ornament out of the tree (it is still drawn). `.live()` on a status line makes a screen reader say its new text when it changes; `cx.announce("Saved")`, returned from `update`, says something that isn't on screen.
-- **Run the audit in a test.** `app.audit()` lists what an assistive tool would trip over: a control or an image without a name, text whose colour against what is under it is below 4.5:1 (3:1 for large text), something to press smaller than 24 by 24 points next to another, Tab going against the reading order. Each finding names its element by a query and says why.
+- **Run the audit in a test.** `app.audit()` lists what an assistive tool would trip over: a control or an image without a name, text whose colour against what is under it is below 4.5:1 (3:1 for large text), something to press smaller than 24 by 24 points next to another, Tab going against the reading order. Each finding names its element by a query and says why. lib/ui's two themes pass it with every built-in style in every state; a theme of your own, or a colour you give a text yourself, is what it finds.
 
 ```myla
 import ui
