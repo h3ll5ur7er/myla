@@ -4,7 +4,8 @@
 //     myla run [repository] [mode]
 //
 // Without a mode it opens a window on the repository (the working
-// directory by default); with MYLA_WINDOW=headless that window is headless,
+// directory by default), with --title-bar one whose title bar lib/ui draws
+// in the app's colours; with MYLA_WINDOW=headless that window is headless,
 // and lib/ui's automation server drives it where MYLA_UI_AUTOMATION asks
 // (`ui.launch`: the end-to-end tests, tests/automation_test.my). The modes
 // run without a display:
@@ -28,7 +29,7 @@ import std.io as io
 import std.num as num
 import std.window as window
 import msg
-from ui import options, run_titled
+from ui import options, run_titled, TitleBar
 from core.store import read_settings, task_files, read_sources, wiki_pages, index_of
 from core.check import check_board, summary
 from app.model import Msg, app_at, window_title
@@ -165,8 +166,9 @@ async fun main() {
         return
     }
     // the font the tools carry (Myla Mono, MYLA-1762)
-    let o = options().title("Genbeya Lite").size(1280, 800)
-    match window.open(o.title, o.width, o.height) {
+    let own_bar = option(args, "title-bar", "on").len() > 0
+    let o = options().title("Genbeya Lite").size(1280, 800).title_bar(if own_bar { TitleBar.Drawn } else { TitleBar.System })
+    match window.open(o.title, o.width, o.height, framed: !own_bar) {
         Ok(w) => {
             // the title says where the window is and what the board shows;
             // the files on disk are looked at once a second

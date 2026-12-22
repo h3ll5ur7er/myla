@@ -5,7 +5,8 @@
 // listed with its reason (`found`).
 
 import ui
-from ui import by, Role, TestApp, Finding, findings_text
+from std.window import WindowRequest
+from ui import by, Role, TitleBar, TestApp, Finding, findings_text
 from app.model import App, Msg
 from app.headless import driver
 from .fixture import fixture_root
@@ -58,4 +59,21 @@ async fun the_wiki_and_the_search_pass_the_audit() {
     await t.press(by.label("Search"))
     let search = found(t)
     assert(search == "", search)
+}
+
+// The window with lib/ui's title bar (`--title-bar`): it passes too, the
+// board below it works, and the dark look, which the app sets at its root,
+// reaches the bar.
+#test
+async fun the_app_under_a_title_bar_of_its_own_passes_the_audit() {
+    var t = app("").title_bar(TitleBar.Drawn, title: "Genbeya Lite")
+    let light = found(t)
+    assert(light == "", light)
+    let was = t.picture().color_at(400, 4)
+    await t.press(by.label("Dark"))
+    let dark = found(t)
+    assert(dark == "", dark)
+    assert(t.picture().color_at(400, 4) != was)
+    await t.press(by.label("Close"))
+    assert(t.window_requests() == [WindowRequest.Close])
 }

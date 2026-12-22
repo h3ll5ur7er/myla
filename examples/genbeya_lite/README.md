@@ -16,6 +16,7 @@ From this folder, with `build/myla` bootstrapped (`scripts/bootstrap.sh` at the 
 
 ```sh
 ../../build/myla run ../..                 # a window on this repository's own board
+../../build/myla run ../.. --title-bar     # the same, its title bar drawn by lib/ui in the app's colours
 ../../build/myla run tests/fixtures/repo   # on the small fixture board
 ../../build/myla run ../.. --headless      # no display: the app in a headless window, one line
 ../../build/myla run ../.. --check         # the board check, printed as scripts/check_tasks.py prints it
