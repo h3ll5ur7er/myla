@@ -5981,7 +5981,7 @@ fun workers_started() {
 // put, how many were dropped while it was full, the picture and its size,
 // its BITMAPINFOHEADER (top-down), the class's name and the title (UTF-16),
 // the window's size with its frame, the module, the style, the thread, the
-// cursor asked for.
+// cursor asked for, the port of its COM objects.
 
 const WB_HWND: int64 = 0
 const WB_STATE: int64 = 8
@@ -6006,7 +6006,11 @@ const WB_THREAD: int64 = 184
 // the cursor WM_SETCURSOR shows in the client area, 0 for the class's
 // (MYLA-1141)
 const WB_CURSOR: int64 = 192
-const WB_SIZE: int64 = 200
+// the port of the window's COM objects (lib/ui's accessibility bridge sets
+// it, through the window's GWLP_USERDATA), 0 for none: WM_GETOBJECT is
+// answered through it (MYLA-1591)
+const WB_OBJECTS: int64 = 200
+const WB_SIZE: int64 = 208
 // a record's bytes, and the records a ring holds
 const WREC: int64 = 32
 const WRING: int64 = 1024
