@@ -63,6 +63,7 @@ fun main() {
 | [[Language/Concurrency]] | `async`, `await`, tasks, actors, channels |
 | [[Language/Targets]] | Linux, Windows and WebAssembly: what works where |
 | [[Language/UI-library]] | Programs with a window |
+| [[Language/Neural-networks]] | Programs that learn from examples |
 | [[Language/Standard-library]] | The built-in functions and every module of the library |
 | [[Language/Grammar]] | The exact syntax in EBNF |
 | [[Language/Glossary]] | What the words in these pages mean |

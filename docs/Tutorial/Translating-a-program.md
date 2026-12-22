@@ -205,4 +205,4 @@ A program with a window passes messages to its views instead of strings, and lib
 
 [[Language/Standard-library/I18n]], [[Language/Standard-library/Locale]].
 
-This was the last lesson. From here: the [[Language]] reference, the [[Language/Standard-library]], and the example programs listed in [[Getting started#the-examples-in-reading-order]].
+Next: [[Tutorial/Training-a-network]].
