@@ -149,6 +149,9 @@ def wine_env(persist: str = "60") -> None:
         os.environ["LC_ALL"] = "C.UTF-8"
     if not wine():
         return
+    # Wine 9 aborts at its start ("free(): invalid pointer") where TMPDIR is
+    # set, which it reads for the place of its own files
+    os.environ.pop("TMPDIR", None)
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     server = wine_server()
     prefix = os.environ["WINEPREFIX"]

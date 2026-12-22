@@ -2292,10 +2292,10 @@ impl Window {
     // The top-left corner of the window's client area on the screen, in
     // device pixels (MYLA-1590): X11's from the window manager's
     // ConfigureNotify or a TranslateCoordinates round trip, a headless
-    // window's where `set_origin` put it ((0, 0) at first). `None` where the
+    // window's where `set_origin` put it ((0, 0) at first), Windows' asked
+    // for at each call (`ClientToScreen`, MYLA-1615). `None` where the
     // system doesn't say: in a page (a browser tells no page where its
-    // canvas is on the screen), on Windows until std.platform calls
-    // `ClientToScreen` (MYLA-1615), and on a closed window.
+    // canvas is on the screen), and on a closed window.
     fun origin(var self) -> Option<(int, int)> {
         if self.closed {
             return None
@@ -2319,7 +2319,7 @@ impl Window {
                     Err(_) => None
                 }
             }
-            Win32(_) => { return None }
+            Win32(ww) => { return ww.win.origin() }
             Web(_) => { return None }
         }
     }

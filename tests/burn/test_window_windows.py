@@ -18,6 +18,11 @@
   the selection apart, every cursor set and the DWM attributes asked for
   without a failure, and the clipboard's text kept after the program that
   set it exited, read by another.
+  And the window's place on the screen (MYLA-1615), the one ClientToScreen
+  gives another process, before and after that process moves it.
+- `UnderWine` (Wine and Xvfb, Linux): the window's place on the screen
+  before and after another program moves it, and as lib/ui's accessibility
+  bridges get it.
 - `Imports` also: a program that sets the frame's colours imports
   dwmapi.dll, a window that doesn't, doesn't.
 
@@ -35,10 +40,13 @@ import subprocess
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 
-from ._native import CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, native_build, write_program
+from ._native import CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, native_build, wine, wine_server, write_program
 from ._tools import STDLIB_ROOT, selfhost_tool
+from .test_window import xvfb_display
 
+QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 TOOLS = ("clang", "llvm-dlltool", "lld-link")
 HAVE_TOOLS = all(shutil.which(t) for t in TOOLS)
 
@@ -179,6 +187,106 @@ error: the window is closed
 """
 CLIP_KEPT = "29 bytes 1223305016 'from another'\n"
 
+# The window's place on the screen (MYLA-1615): printed, then again once it
+# has moved (the test moves it), with a point of the client area there.
+ORIGIN_PROGRAM = """import std.window as window
+import std.task as task
+
+fun shown(o: Option<(int, int)>) -> str {
+    return match o {
+        Some((x, y)) => f"{x} {y}"
+        None => "none"
+    }
+}
+
+#main
+async fun main() {
+    var w = match window.open("std.window origin", 240, 120) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    let first = w.origin()
+    print(f"window {w.id()} at {shown(first)}")
+    var waited = 0
+    while w.origin() == first && waited < 2000 {
+        await task.sleep(10)
+        waited += 1
+    }
+    print(f"moved to {shown(w.origin())}, (3, 4) at {shown(w.to_screen(3, 4))}")
+    w.close()
+    print(f"closed: {shown(w.origin())}")
+}
+"""
+
+# And as lib/ui's accessibility bridges get it, in an `Update`'s `origin`.
+BRIDGE_PROGRAM = """import std.window as window
+import std.process as process
+from ui.app import Model, Context, Job, run_on, options
+from ui.access import AccessPort
+from ui.view import View, text
+
+struct App {
+    n: int,
+}
+
+impl Model<(), ()> for App {
+    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<(), ()>) -> View {
+        return text("somewhere")
+    }
+}
+
+#main
+async fun main() {
+    var w = match window.open("std.window origin", 240, 120) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    let at = w.origin()
+    let watch = async (port: AccessPort) => {
+        let u = await port.next()
+        print(match u {
+            Some(up) => f"known {up.origin != None}, the window's {up.origin == at}"
+            None => "no update"
+        })
+        process.exit(0)
+    }
+    let o = options().bridge(watch, listening: true)
+    let end = await run_on(App { n: 0 }, (), o, [], w)
+}
+"""
+
+BRIDGE_OUT = "known true, the window's true\n"
+
+# How far the test moves it: across the screen's left edge where Wine and
+# Windows put a first window, so a negative place is read too.
+MOVE = (-500, 21)
+
+# What moves it under Wine, where the test's Python can't call user32 (and
+# std's list of user32's functions has no SetWindowPos): a program of its
+# own, built for Windows with clang without a C library.
+MOVER_C = """typedef void *H;
+struct rect { int left, top, right, bottom; };
+__declspec(dllimport) H FindWindowW(const unsigned short *cls, const unsigned short *title);
+__declspec(dllimport) int GetWindowRect(H h, struct rect *r);
+__declspec(dllimport) int SetWindowPos(H h, H after, int x, int y, int w, int t, unsigned flags);
+__declspec(dllimport) void ExitProcess(unsigned code);
+void start(void) {
+    struct rect r;
+    H h = FindWindowW(0, L"std.window origin");
+    ExitProcess(h && GetWindowRect(h, &r) && SetWindowPos(h, 0, r.left - 500, r.top + 21, 0, 0, 0x15) ? 0 : 1);
+}
+"""
+
 HELLO = 'fun main() {\n    print("hi")\n}\n'
 
 # (message, wParam, lParam) posted, in order
@@ -313,6 +421,129 @@ class OnWindows(unittest.TestCase):
             # the text outlives the program that set it (Windows keeps it)
             self.assertEqual(run("set", "from another program: grüße"), (CLIP_KEPT, "", 0))
             self.assertEqual(run("get"), (CLIP_KEPT, "", 0))
+
+    def test_the_window_s_place_on_the_screen(self):
+        # MYLA-1615: the place is the one ClientToScreen gives another
+        # process, before the window is moved and after
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.SetProcessDPIAware()
+        user32.ClientToScreen.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, *[ctypes.c_int] * 4, ctypes.c_uint]
+
+        def place(hwnd: int) -> tuple[int, int]:
+            point = (ctypes.c_long * 2)(0, 0)
+            self.assertTrue(user32.ClientToScreen(hwnd, point))
+            return point[0], point[1]
+
+        def move(hwnd: int, at: tuple[int, int]) -> None:
+            self.assertEqual(place(hwnd), at)
+            rect = (ctypes.c_long * 4)()
+            self.assertTrue(user32.GetWindowRect(hwnd, rect))
+            self.assertTrue(user32.SetWindowPos(hwnd, None, rect[0] + MOVE[0], rect[1] + MOVE[1], 0, 0, 0x15))
+            self.assertEqual(place(hwnd), (at[0] + MOVE[0], at[1] + MOVE[1]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "prog.exe")
+            native_build(Program(write_program(tmp, ORIGIN_PROGRAM)), exe)
+            env = {k: v for k, v in os.environ.items() if k != "MYLA_WINDOW"}
+            check_origin(self, [exe], env, move)
+            native_build(Program(write_program(tmp, BRIDGE_PROGRAM)), exe)
+            proc = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
+            self.assertEqual((proc.stdout.replace("\r\n", "\n"), proc.stderr, proc.returncode), (BRIDGE_OUT, "", 0))
+
+
+def check_origin(case: unittest.TestCase, cmd: list[str], env: dict[str, str],
+                 move: Callable[[int, tuple[int, int]], None]) -> None:
+    """ORIGIN_PROGRAM run by `cmd`, its window moved by MOVE by `move`, which
+    gets its HWND and the place the program printed."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", env=env)
+    try:
+        line = proc.stdout.readline().rstrip()
+        at = re.fullmatch(r"window (\d+) at (-?\d+) (-?\d+)", line)
+        if at is None:
+            proc.kill()
+            case.fail(f"{line!r} {proc.stdout.read()!r}")
+        x, y = int(at.group(2)), int(at.group(3))
+        move(int(at.group(1)), (x, y))
+        rest = proc.stdout.read()
+        case.assertEqual(proc.wait(60), 0)
+    finally:
+        proc.kill()
+        proc.stdout.close()
+        proc.stderr.close()
+    x, y = x + MOVE[0], y + MOVE[1]
+    case.assertEqual(rest, f"moved to {x} {y}, (3, 4) at {x + 3} {y + 4}\nclosed: none\n")
+
+
+@unittest.skipIf(ON_WINDOWS, "OnWindows checks it on Windows itself")
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(HAVE_TOOLS, "the Windows builds need clang, llvm-dlltool and lld-link")
+@unittest.skipUnless(wine() and shutil.which("Xvfb"), "a window of Wine's needs Wine and Xvfb")
+class UnderWine(unittest.TestCase):
+    """What Wine's user32 says, on Xvfb: Wine's behaviour, not Windows'."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.dir = tempfile.mkdtemp(prefix="myla_wine_")
+        cls.addClassCleanup(shutil.rmtree, cls.dir, True)
+        display = f":{xvfb_display()}"
+        # a Wine prefix of its own: the suites' one has a server without a
+        # display (TMPDIR: `_native.wine_env`)
+        cls.env = {k: v for k, v in os.environ.items() if k not in ("MYLA_WINDOW", "TMPDIR")}
+        cls.env |= {"WINEPREFIX": os.path.join(cls.dir, "wine"), "WINEDEBUG": "-all", "DISPLAY": display, "LC_ALL": "C.UTF-8"}
+        xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "640x480x24", "-nolisten", "tcp", "-noreset"], **QUIET)
+        cls.addClassCleanup(xvfb.wait)
+        cls.addClassCleanup(xvfb.kill)
+        for _ in range(200):
+            if os.path.exists(f"/tmp/.X11-unix/X{display[1:]}"):
+                break
+            time.sleep(0.05)
+        subprocess.run([*wine(), "wineboot", "-i"], env=cls.env, timeout=300, **QUIET)
+        if wine_server():
+            cls.addClassCleanup(subprocess.run, [wine_server(), "-k"], env=cls.env, timeout=60, **QUIET)
+
+    def build(self, name: str, source: str) -> str:
+        exe = os.path.join(self.dir, name + ".exe")
+        path = write_program(self.dir, source, name + ".my")
+        built = subprocess.run([selfhost_tool("main"), "build", path, "-o", exe, "--stdlib", STDLIB_ROOT, "--target",
+                                "x86_64-windows"], capture_output=True, text=True, timeout=600)
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        return exe
+
+    def test_the_window_s_place_on_the_screen(self):
+        exe, mover = self.build("origin", ORIGIN_PROGRAM), self.build_mover()
+
+        def move(hwnd: int, at: tuple[int, int]) -> None:
+            self.assertEqual(subprocess.run([*wine(), mover], env=self.env, timeout=120, **QUIET).returncode, 0)
+
+        check_origin(self, [*wine(), exe], self.env, move)
+
+    def test_the_bridges_get_it(self):
+        exe = self.build("bridge", BRIDGE_PROGRAM)
+        proc = subprocess.run([*wine(), exe], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual((proc.stdout, proc.returncode), (BRIDGE_OUT, 0))
+
+    def build_mover(self) -> str:
+        tmp, exe = self.dir, os.path.join(self.dir, "mover.exe")
+        source = os.path.join(tmp, "mover.c")
+        with open(source, "w", encoding="utf-8") as fh:
+            fh.write(MOVER_C)
+        libs = []
+        for dll, names in (("user32", ["FindWindowW", "GetWindowRect", "SetWindowPos"]), ("kernel32", ["ExitProcess"])):
+            definition = os.path.join(tmp, f"{dll}.def")
+            with open(definition, "w", encoding="utf-8") as fh:
+                fh.write(f"LIBRARY {dll}.dll\nEXPORTS\n" + "".join(f"  {n}\n" for n in names))
+            libs.append(os.path.join(tmp, f"{dll}.lib"))
+            subprocess.run(["llvm-dlltool", "-m", "i386:x86-64", "-d", definition, "-l", libs[-1]], check=True, timeout=60)
+        obj = os.path.join(tmp, "mover.obj")
+        subprocess.run(["clang", "--target=x86_64-pc-windows-msvc", "-O1", "-fshort-wchar", "-c", source, "-o", obj],
+                       check=True, timeout=60)
+        subprocess.run(["lld-link", "/nologo", "/subsystem:console", "/entry:start", "/nodefaultlib", f"/out:{exe}", obj, *libs],
+                       check=True, timeout=60)
+        return exe
 
 
 if __name__ == "__main__":

@@ -2215,6 +2215,13 @@ pub fun window_dpi(w: int64) -> int64 {
     return 0
 }
 
+// The client area's top-left corner of the window `w` on the screen, in
+// pixels (MYLA-1615): 0, x and y, or minus the cause, 0 and 0. (Not one
+// packed number: a corner left of or above the first screen is negative.)
+pub fun window_origin(w: int64) -> (int64, int64, int64) {
+    return (-UNSUPPORTED, 0, 0)
+}
+
 // The system's id of the window `w`.
 pub fun window_handle(w: int64) -> int64 {
     return 0

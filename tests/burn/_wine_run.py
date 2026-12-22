@@ -57,6 +57,8 @@ def main(argv: list[str]) -> int:
             os.dup2(1, 2)
     # (Python ignores SIGPIPE; the program gets it as it would from its caller)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    # (Wine 9 aborts where TMPDIR is set: `_native.wine_env`)
+    os.environ.pop("TMPDIR", None)
     os.execvp(argv[0], argv)
     return 127
 

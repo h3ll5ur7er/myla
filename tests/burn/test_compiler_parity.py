@@ -10,7 +10,7 @@ import unittest
 from tests.burn._targets import program_excuse
 from tests.burn._tools import STDLIB_ROOT, peak_memory, selfhost_tool
 from tests.burn._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST_TARGET, Program, build_and_run, build_and_run_full, interpret,
-                                native_build, run_argv, run_file_both_now, selfhost_run, shown, write_program)
+                                native_build, run_argv, run_file_both_now, selfhost_run, shown, wine_run, write_program)
 
 PROGRAMS = {
     # H13 (MYLA-792, MYLA-715): a constant made of an imported constant, or of
@@ -11763,7 +11763,7 @@ class TestCompilerParity(unittest.TestCase):
         # others under their emulator; None: built only (x86-64 Linux's has
         # none, on a Windows or aarch64 host)
         runners = {"x86_64-linux": None, "aarch64-linux": ["qemu-aarch64"],
-                   "wasm32-wasi": ["node", os.path.join(root, "tools", "wasm", "run.mjs")], "x86_64-windows": ["wine"]}
+                   "wasm32-wasi": ["node", os.path.join(root, "tools", "wasm", "run.mjs")], "x86_64-windows": wine_run() or ["wine"]}
         if HOST_TARGET in runners:
             runners[HOST_TARGET] = []
         tools = {"x86_64-linux": ["as", "ld"], "aarch64-linux": ["clang", "ld.lld"], "wasm32-wasi": ["clang", "wasm-ld"],
