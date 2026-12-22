@@ -1,0 +1,297 @@
+// nn.model: a network of layers one after the other, and how it is trained.
+//
+//     var net = sequential([2], [dense(8), tanh(), dense(1)], 7)
+//     let epochs = net.fit(data, training(200, 4, adam(0.01), Loss.MeanSquared))
+//     let y = net.predict([0.5, 1.0])
+//
+// `fit` is this loop, whose parts can be used by themselves for a loop of
+// one's own: shuffle the samples, and for each batch of them `train_batch`,
+// which runs the network, takes the loss, runs backwards and updates.
+
+import std.random as random
+from .tensor import Tensor, Real, tensor, size_of, shape_text, largest, argmax
+from .graph import Graph, Var, graph
+from .layers import Layer, Placed, layer_text
+from .optim import Optimizer
+from .data import Dataset
+
+// What a network is to make small: how far its answers are from the targets.
+#derive(Eq)
+pub enum Loss {
+    MeanSquared,          // the mean squared difference, for numbers
+    CrossEntropy,         // for one of several classes: the network gives a score for each
+    BinaryCrossEntropy,   // for yes or no: the network gives a score, above 0 for yes
+}
+
+// A network: layers one after the other, with their parameters. Make one with
+// `sequential`.
+pub struct Model {
+    layers: [Placed],
+    graph: Graph,
+    input: [int],           // the shape of a sample
+    output: [int],          // the shape of an answer
+    rng: random.Rng,        // for the order of the samples
+}
+
+// A network of `layers` for samples of the shape `input`: [features],
+// [channels, height, width] or [steps, features]. All that is random in it,
+// the first weights, the order of the samples and dropout, follows from
+// `seed`. A failure names the layer that can't take what the one before it
+// gives.
+#track_caller
+pub fun sequential(input: [int], layers: [Layer], seed: uint64) -> Model {
+    var g = graph(seed)
+    var placed: [Placed] = []
+    var shape = input
+    for i in 0..layers.len() {
+        let p = g.place(f"{i}", layers[i], shape)
+        placed.push(p)
+        shape = p.output
+    }
+    return Model { layers: placed, graph: g, input: input, output: shape, rng: random.seeded(seed.wrapping_add(1)) }
+}
+
+// How well a network does on some samples: the mean loss, and the share of
+// samples it gets right. For `Loss.MeanSquared`, where nothing is right or
+// wrong, the share is 0.
+#derive(Eq)
+pub struct Score {
+    loss: Real,
+    accuracy: Real,
+}
+
+// One time through all samples of a training.
+pub struct Epoch {
+    number: int,                    // from 1
+    loss: Real,                     // the mean over the batches, as they were trained
+    validation: Option<Score>,      // on the samples kept apart, if there are some
+}
+
+impl Epoch {
+    // It as a line of text.
+    #test(Epoch { number: 3, loss: 0.25, validation: None })["epoch 3: loss 0.2500"]
+    #test(Epoch { number: 3, loss: 0.25, validation: Some(Score { loss: 0.5, accuracy: 0.975 }) })["epoch 3: loss 0.2500, validation loss 0.5000, accuracy 97.5%"]
+    fun line(self) -> str {
+        let start = f"epoch {self.number}: loss {self.loss:.4}"
+        return match self.validation {
+            Some(s) => start + f", validation loss {s.loss:.4}, accuracy {s.accuracy * 100.0:.1}%"
+            None => start
+        }
+    }
+}
+
+// How to train; made by `training`.
+pub struct Training {
+    epochs: int,
+    batch: int,
+    optimizer: Optimizer,
+    loss: Loss,
+    validation: Option<Dataset>,
+    watch: (Epoch) -> bool,
+}
+
+// A training of `epochs` times through the samples, `batch` samples to an
+// update.
+pub fun training(epochs: int, batch: int, optimizer: Optimizer, loss: Loss) -> Training {
+    return Training { epochs: epochs, batch: batch, optimizer: optimizer, loss: loss, validation: None, watch: (e: Epoch) => true }
+}
+
+impl Training {
+    // The same, with the network tried on `data` after each epoch.
+    fun validated_on(self, data: Dataset) -> Training {
+        var t = self
+        t.validation = Some(data)
+        return t
+    }
+
+    // The same, with `watch` called after each epoch, to print it or to stop:
+    // training goes on while it returns `true`.
+    fun watched(self, watch: (Epoch) -> bool) -> Training {
+        var t = self
+        t.watch = watch
+        return t
+    }
+}
+
+impl Model {
+    // Trains the network on `data`. Returns what each epoch gave.
+    #allow(unused_result)
+    #track_caller
+    fun fit(var self, data: Dataset, how: Training) -> [Epoch] {
+        self.check(data, how.loss)
+        if how.batch < 1 { panic(f"fit: a batch of {how.batch} samples") }
+        var history: [Epoch] = []
+        let all = [for i in 0..data.len() { i }]
+        for number in 1..how.epochs + 1 {
+            let order = self.rng.shuffled(all)
+            var sum: Real = 0.0
+            var start = 0
+            while start < order.len() {
+                let picks = order[start:start + how.batch]
+                sum += self.train_batch(data, picks, how.loss, how.optimizer) * picks.len() as Real
+                start += how.batch
+            }
+            let validation = match how.validation {
+                Some(d) => Some(self.evaluate(d, how.loss))
+                None => None
+            }
+            let epoch = Epoch { number: number, loss: sum / data.len() as Real, validation: validation }
+            history.push(epoch)
+            let watch = how.watch
+            if !watch(epoch) { break }
+        }
+        return history
+    }
+
+    // One update from the samples `picks` of `data`. Returns the loss before
+    // it.
+    fun train_batch(var self, data: Dataset, picks: [int], loss: Loss, optimizer: Optimizer) -> Real {
+        self.graph.training = true
+        let (_, l) = self.run(data, picks, loss)
+        self.graph.backward(l)
+        self.graph.update(optimizer)
+        return self.graph.value(l).data[0]
+    }
+
+    // How well the network does on `data`, `batch` samples at a time (which
+    // only matters for the memory it takes).
+    #track_caller
+    fun evaluate(var self, data: Dataset, loss: Loss, batch: int = 100) -> Score {
+        self.check(data, loss)
+        self.graph.training = false
+        var sum: Real = 0.0
+        var right = 0
+        var answers = 0
+        var start = 0
+        while start < data.len() {
+            let end = if start + batch < data.len() { start + batch } else { data.len() }
+            let picks = [for i in start..end { i }]
+            let (y, l) = self.run(data, picks, loss)
+            sum += self.graph.value(l).data[0] * picks.len() as Real
+            let (r, n) = hits(self.graph.value(y), rows_of_targets(data, picks), loss)
+            right += r
+            answers += n
+            start = end
+        }
+        let n = data.len() as Real
+        return Score { loss: sum / n, accuracy: if answers == 0 { 0.0 } else { right as Real / answers as Real } }
+    }
+
+    // The network's answer to one sample: the numbers its last layer gives.
+    #track_caller
+    fun predict(var self, sample: [Real]) -> [Real] {
+        let x = tensor([1].concat(self.input), sample)
+        return self.predict_all(x).data
+    }
+
+    // The network's answers to a batch of samples, [samples, then the
+    // network's input shape]; [samples, then its output shape].
+    #track_caller
+    fun predict_all(var self, samples: Tensor) -> Tensor {
+        if samples.shape.len() == 0 || samples.shape[1:] != self.input {
+            panic(f"predict_all: {shape_text(samples.shape)} isn't a batch of samples of {shape_text(self.input)}")
+        }
+        self.graph.training = false
+        self.graph.reset()
+        let x = self.graph.input(samples)
+        let y = self.forward(x)
+        return self.graph.value(y)
+    }
+
+    // The class a classifier gives one sample: the one with the largest score.
+    #track_caller
+    fun classify(var self, sample: [Real]) -> int {
+        return argmax(self.predict(sample))
+    }
+
+    // The network's layers applied to a batch in its graph.
+    fun forward(var self, x: Var) -> Var {
+        var y = x
+        for p in self.layers { y = self.graph.apply(p, y) }
+        return y
+    }
+
+    // How many numbers are trained.
+    fun trained_size(self) -> int {
+        return self.graph.trained_size()
+    }
+
+    // The network layer by layer: what each gets, gives and trains.
+    fun summary(self) -> str {
+        var lines: [str] = []
+        for i in 0..self.layers.len() {
+            let p = self.layers[i]
+            var n = 0
+            for v in p.params {
+                if self.graph.is_trained(v) { n += self.graph.value(v).size() }
+            }
+            lines.push(f"{i}  {layer_text(p.layer)}: {shape_text(p.input)} -> {shape_text(p.output)}, {n} parameters")
+        }
+        lines.push(f"{self.trained_size()} parameters")
+        return lines.join("\n")
+    }
+
+    // A pass through the network and the loss: the answers and the loss.
+    priv fun run(var self, data: Dataset, picks: [int], loss: Loss) -> (Var, Var) {
+        self.graph.reset()
+        var x = self.graph.input_rows(data.inputs, picks)
+        x = self.graph.reshape(x, [picks.len()].concat(self.input))
+        let y = self.forward(x)
+        let t = self.graph.input_rows(data.targets, picks)
+        let shape = self.graph.shape(y)
+        let l = match loss {
+            MeanSquared => self.graph.mean_squared(y, self.graph.reshape(t, shape))
+            CrossEntropy => self.graph.cross_entropy(y, self.graph.reshape(t, shape[:shape.len() - 1]))
+            BinaryCrossEntropy => self.graph.binary_cross_entropy(y, self.graph.reshape(t, shape))
+        }
+        return y, l
+    }
+
+    // Whether `data` is made for this network and loss; a failure says what
+    // isn't.
+    #track_caller
+    priv fun check(self, data: Dataset, loss: Loss) {
+        if data.len() == 0 { panic("there are no samples") }
+        let n = data.inputs.row_size()
+        if n != size_of(self.input) {
+            panic(f"a sample has {n} numbers, the network takes {shape_text(self.input)}, {size_of(self.input)} numbers")
+        }
+        let given = data.targets.row_size()
+        let wanted = match loss {
+            CrossEntropy => size_of(self.output[:self.output.len() - 1])
+            _ => size_of(self.output)
+        }
+        if given != wanted {
+            let what = if loss == Loss.CrossEntropy { "classes" } else { "numbers" }
+            panic(f"a sample's target has {given} {what}, for the network's answer {shape_text(self.output)} it must have {wanted}")
+        }
+    }
+}
+
+fun rows_of_targets(data: Dataset, picks: [int]) -> [Real] {
+    let n = data.targets.row_size()
+    return data.targets.data[picks[0] * n:(picks[^1] + 1) * n]
+}
+
+// How many of the answers are right, and how many there are.
+#test(Tensor { shape: [2, 3], data: [0.1, 0.9, 0.0, 0.5, 0.2, 0.1] }, [1.0, 2.0], Loss.CrossEntropy)[(1, 2)]
+#test(Tensor { shape: [3, 1], data: [2.0, -1.0, 0.5] }, [1.0, 0.0, 0.0], Loss.BinaryCrossEntropy)[(2, 3)]
+#test(Tensor { shape: [1, 1], data: [2.0] }, [1.0], Loss.MeanSquared)[(0, 0)]
+fun hits(answers: Tensor, targets: [Real], loss: Loss) -> (int, int) {
+    var right = 0
+    match loss {
+        MeanSquared => { return 0, 0 }
+        CrossEntropy => {
+            let width = answers.shape[^1]
+            for i in 0..targets.len() {
+                if largest(answers.data, i * width, width) == targets[i] as int { right += 1 }
+            }
+        }
+        BinaryCrossEntropy => {
+            for i in 0..targets.len() {
+                if (answers.data[i] > 0.0) == (targets[i] > 0.5) { right += 1 }
+            }
+        }
+    }
+    return right, targets.len()
+}

@@ -1,0 +1,15 @@
+// nn: neural networks, the names of its modules in one. A program says
+// `import nn as nn` and writes `nn.sequential`, `nn.dense`, `nn.adam`.
+//
+// docs/Language/Neural-networks.md is the reference, docs/Architecture/
+// Neural-networks.md says how it is built. nn.idx, which reads MNIST's files,
+// is imported by itself.
+
+pub from .tensor import Tensor, Real, tensor, zeros, filled, from_rows, argmax, size_of, shape_text, real_bits
+pub from .data import Dataset, samples, classified
+pub from .init import Init
+pub from .graph import Graph, Var, Activation, graph
+pub from .layers import Layer, Placed, Cell, dense, relu, leaky_relu, sigmoid, tanh, softmax, dropout, flatten, conv2d, max_pool, avg_pool, batch_norm, rnn, lstm, gru, layer_text
+pub from .optim import Optimizer, Rule, sgd, momentum, nesterov, rmsprop, adagrad, adam, adamw, constant, step_decay, cosine, warmup
+pub from .model import Model, Loss, Score, Epoch, Training, sequential, training
+pub from .weights import WeightsError

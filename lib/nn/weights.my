@@ -1,0 +1,168 @@
+// nn.weights: a network's parameters as a file, in the safetensors format
+// (https://github.com/huggingface/safetensors), which other tools read and
+// write too:
+//
+//     8 bytes    how long the header is, little-endian
+//     header     a JSON object: for each tensor's name its "dtype" ("F64" or
+//                "F32"), its "shape", and its "data_offsets", where its bytes
+//                begin and end after the header
+//     the rest   the tensors' numbers, little-endian, one after the other
+//
+// The names are the graph's: "0.weight", "0.bias", "2.weight" for a network
+// of `sequential`. A dense layer's weight is [features, units], the transpose
+// of what PyTorch keeps.
+
+import std.json as json
+import std.fs as fs
+import std.ioerror as ioerror
+from std.bytes import reader, writer, to_str
+from .tensor import Tensor, Real, real_bits, size_of, shape_text
+from .graph import Graph, Var
+from .model import Model
+
+// Why weights couldn't be read.
+pub enum WeightsError {
+    Io(ioerror.IoError),     // the file couldn't be read
+    Format(str),             // it isn't a safetensors file, or holds numbers of another type
+    Missing(str),            // it has no tensor of this name
+    Shape(str, [int], [int]), // the name, the shape in the file, the network's
+}
+
+impl WeightsError {
+    #test(WeightsError.Missing("0.bias"))["the file has no weights '0.bias'"]
+    #test(WeightsError.Shape("0.bias", [3], [4]))["'0.bias' is [3] in the file, [4] in the network"]
+    #test(WeightsError.Format("it is too short"))["not a file of weights: it is too short"]
+    fun message(self) -> str {
+        return match self {
+            Io(e) => e.message()
+            Format(why) => f"not a file of weights: {why}"
+            Missing(name) => f"the file has no weights '{name}'"
+            Shape(name, file, network) => f"'{name}' is {shape_text(file)} in the file, {shape_text(network)} in the network"
+        }
+    }
+}
+
+impl Format for WeightsError {
+    fun format(self, spec: str) -> str { return self.message() }
+}
+
+impl Graph {
+    // All parameters and memories as a safetensors file's bytes.
+    fun weights(self) -> [uint8] {
+        let width = real_bits() / 8
+        var header: [(str, json.Json)] = []
+        var end = 0
+        for v in self.parameters() {
+            let x = self.value(v)
+            let start = end
+            end += x.size() * width
+            header.push((self.names[v.id], json.obj([
+                ("dtype", json.text(f"F{real_bits()}")),
+                ("shape", list_of(x.shape)),
+                ("data_offsets", list_of([start, end])),
+            ])))
+        }
+        var text = json.to_string(json.obj(header))
+        // spaces up to a multiple of 8, so that the numbers are aligned
+        while text.len() % 8 != 0 { text = text + " " }
+        var w = writer()
+        w.put_u64_le(text.len() as uint64)
+        w.put_str(text)
+        for v in self.parameters() {
+            for x in self.value(v).data {
+                if width == 8 { w.put_f64_le(x as float64) } else { w.put_f32_le(x as float32) }
+            }
+        }
+        return w.finish()
+    }
+
+    // Takes every parameter and memory from a safetensors file's bytes, by
+    // name; tensors the graph doesn't have are left. When one is missing or
+    // has another shape, nothing is changed.
+    fun set_weights(var self, file: [uint8]) -> Result<(), WeightsError> {
+        var r = reader(file)
+        let n = match r.u64_le() {
+            Some(v) => v
+            None => { return Err(WeightsError.Format("it is too short")) }
+        }
+        if n > r.remaining() as uint64 { return Err(WeightsError.Format("its header is longer than the file")) }
+        let text = match r.take(n as int) {
+            Some(b) => to_str(b)
+            None => { return Err(WeightsError.Format("its header is longer than the file")) }
+        }
+        let header = match json.parse(text) {
+            Ok(j) => j
+            Err(e) => { return Err(WeightsError.Format(f"its header isn't JSON: {e.message()}")) }
+        }
+        let start = 8 + n as int
+        var found: [Tensor] = []
+        for v in self.parameters() {
+            let name = self.names[v.id]
+            let entry = match json.field(header, name) {
+                Some(j) => j
+                None => { return Err(WeightsError.Missing(name)) }
+            }
+            let x = read_tensor(file, start, name, entry)?
+            if x.shape != self.shape(v) { return Err(WeightsError.Shape(name, x.shape, self.shape(v))) }
+            found.push(x)
+        }
+        for v in self.parameters() { self.set_value(v, found[v.id]) }
+        return Ok(())
+    }
+}
+
+// The tensor the header's `entry` describes, from the bytes after `start`.
+fun read_tensor(file: [uint8], start: int, name: str, entry: json.Json) -> Result<Tensor, WeightsError> {
+    let broken = WeightsError.Format(f"the entry of '{name}' isn't right")
+    let Some(kind) = json.field(entry, "dtype") else { return Err(broken) }
+    let Some(shape) = numbers_at(entry, "shape") else { return Err(broken) }
+    let Some(ends) = numbers_at(entry, "data_offsets") else { return Err(broken) }
+    let width = match kind {
+        Str("F64") => 8
+        Str("F32") => 4
+        _ => { return Err(WeightsError.Format(f"'{name}' holds numbers of another type than F64 and F32")) }
+    }
+    if ends.len() != 2 || ends[1] - ends[0] != size_of(shape) * width || ends[1] > file.len() - start { return Err(broken) }
+    var r = reader(file)
+    if !r.seek(start + ends[0]) { return Err(broken) }
+    var data: [Real] = []
+    for i in 0..size_of(shape) {
+        let x: Option<Real> = if width == 8 { r.f64_le().map<Real>((v) => v as Real) } else { r.f32_le().map<Real>((v) => v as Real) }
+        data.push(x.unwrap_or(0.0))
+    }
+    return Ok(Tensor { shape: shape, data: data })
+}
+
+#test([2, 3])[json.Json.Array([json.Json.Int(2i64), json.Json.Int(3i64)])]
+fun list_of(xs: [int]) -> json.Json {
+    return json.arr([for x in xs { json.Json.Int(x as int64) }])
+}
+
+// The list of numbers, from 0 to what an `int` holds, that is the member
+// `key` of an object; `None` for anything else.
+fun numbers_at(j: json.Json, key: str) -> Option<[int]> {
+    var out: [int] = []
+    for item in json.field(j, key)?.as_list()? {
+        let n = item.as_int()?
+        if n < 0 || n > 2147483647 { return None }
+        out.push(n as int)
+    }
+    return Some(out)
+}
+
+impl Model {
+    // Writes the network's weights to a file, in the safetensors format.
+    fun save(self, path: str) -> Result<(), ioerror.IoError> {
+        return fs.write_bytes(path, self.graph.weights())
+    }
+
+    // Reads the weights of a file `save` wrote for a network of the same
+    // layers. On an error the network is as it was.
+    fun load(var self, path: str) -> Result<(), WeightsError> {
+        let file = match fs.read_bytes(path) {
+            Ok(b) => b
+            Err(e) => { return Err(WeightsError.Io(e)) }
+        }
+        return self.graph.set_weights(file)
+    }
+}
