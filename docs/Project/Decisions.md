@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI bridge and the browser's mirror, 2026-12-10) are proposed; D504 to D510 (internationalization in lib/ui, 2026-12-10) are proposed, so the next free number is D511; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 (std.i18n and `myla i18n` as built, 2026-12-10) are proposed; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D511, …; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -501,7 +501,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* A generic parameter can't have a default value ([[MYLA-1701]])
+**Decision.** A generic parameter can't have a default value ([[MYLA-1701]])
 
 **Rationale.** The two views whose label is optional; the language's limit, not a choice
 
@@ -510,7 +510,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* So a program can add a locale to a library's domain, checked against the library's reference ([[MYLA-1637]])
+**Decision.** So a program can add a locale to a library's domain, checked against the library's reference ([[MYLA-1637]])
 
 **Rationale.** D485: lib/ui ships three locales, a program may need a fourth
 
@@ -519,7 +519,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* ([[MYLA-1643]])
+**Decision.** ([[MYLA-1643]])
 
 **Rationale.** The reference's pictures keep their names, so none had to change
 
@@ -528,7 +528,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `app.language_audit()` under the `qps` pseudo-locale reports text that came from no message, truncated and clipped text and elements outside the window; `.verbatim()` marks text that is content, not interface; what a scroll view clips is exempt ([[MYLA-1641]])
+**Decision.** `app.language_audit()` under the `qps` pseudo-locale reports text that came from no message, truncated and clipped text and elements outside the window; `.verbatim()` marks text that is content, not interface; what a scroll view clips is exempt ([[MYLA-1641]])
 
 **Rationale.** D488: untranslated and squeezed text shows without a translator; a file's name must not be reported
 
@@ -537,7 +537,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* A run the system's; `.locale("")` leaves it as it is and no tags mean the reference; a test the reference unless it says otherwise; `ui.launch` starts its program in the reference (`MYLA_LOCALE=C`) unless given one ([[MYLA-1636]])
+**Decision.** A run the system's; `.locale("")` leaves it as it is and no tags mean the reference; a test the reference unless it says otherwise; `ui.launch` starts its program in the reference (`MYLA_LOCALE=C`) unless given one ([[MYLA-1636]])
 
 **Rationale.** D483: a test must not depend on the machine it runs on
 
@@ -546,7 +546,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `.messages(domain, catalog_for)` on a view or `Options.messages`; a message of a domain nobody registered shows `{domain:key}` ([[MYLA-1635]])
+**Decision.** `.messages(domain, catalog_for)` on a view or `Options.messages`; a message of a domain nobody registered shows `{domain:key}` ([[MYLA-1635]])
 
 **Rationale.** D483: no global registry; the generated module's function is all a program passes
 
@@ -555,7 +555,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `str`, `i18n.Message` and `Label` are; every place a view takes a label accepts one. A message becomes text when the views are matched, from the environment's language, and the semantic tree keeps its key; a plain string builds the view it built before ([[MYLA-1635]])
+**Decision.** `str`, `i18n.Message` and `Label` are; every place a view takes a label accepts one. A message becomes text when the views are matched, from the environment's language, and the semantic tree keeps its key; a plain string builds the view it built before ([[MYLA-1635]])
 
 **Rationale.** D480 in lib/ui: a view needs no locale and a kept message follows a switch. The cost: a wrong label's error names a bound instead of `str` ([[MYLA-1700]])
 
@@ -564,7 +564,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* ([[MYLA-1588]])
+**Decision.** ([[MYLA-1588]])
 
 **Rationale.** A live region speaks additions; old lines must not be read again by someone browsing the page
 
@@ -573,7 +573,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Anything pressable that isn't a button is a button, a picker's segments are radios, a list is a list, a listbox or a tree by its rows, the root a region named by the window's title ([[MYLA-1588]])
+**Decision.** Anything pressable that isn't a button is a button, a picker's segments are radios, a list is a list, a listbox or a tree by its rows, the root a region named by the window's title ([[MYLA-1588]])
 
 **Rationale.** ARIA has fewer roles than lib/ui; these are what Chromium's tree showed as expected
 
@@ -582,7 +582,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* The mirror's root has `opacity: 0`, `pointer-events: none` and `overflow: clip`; a click or a focus an element didn't ask for goes to `port.act` as the first fitting action ([[MYLA-1588]])
+**Decision.** The mirror's root has `opacity: 0`, `pointer-events: none` and `overflow: clip`; a click or a focus an element didn't ask for goes to `port.act` as the first fitting action ([[MYLA-1588]])
 
 **Rationale.** D460's rule in the page; the canvas keeps every real pointer event
 
@@ -591,7 +591,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* DOM focus follows lib/ui's focus, the hidden textarea isn't made, and the window counts as focused while focus is anywhere in the mirror ([[MYLA-1588]])
+**Decision.** DOM focus follows lib/ui's focus, the hidden textarea isn't made, and the window counts as focused while focus is anywhere in the mirror ([[MYLA-1588]])
 
 **Rationale.** A screen reader announces what has DOM focus; a second, hidden focus target would be what it reads
 
@@ -600,7 +600,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* A text field is a real `<input>`, an editor a `<textarea>`, each a view of lib/ui's text and selection, set again at every change (not while an input method composes); typed or inserted text goes back as text records, any other change as the whole new text ([[MYLA-1589]])
+**Decision.** A text field is a real `<input>`, an editor a `<textarea>`, each a view of lib/ui's text and selection, set again at every change (not while an input method composes); typed or inserted text goes back as text records, any other change as the whole new text ([[MYLA-1589]])
 
 **Rationale.** Two owners of one caret can't agree; the browser's input methods and dictation still work because the element is real
 
@@ -609,7 +609,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* The tree's changes go to the page as JSON by element number; a screen reader's actions come back as text through a queue with a descriptor of its own, which the bridge waits on through the poller. It is the twelfth entry of the compiler's `window_calls` and needs no Stage commit, the seed never compiling for wasm32 ([[MYLA-1588]])
+**Decision.** The tree's changes go to the page as JSON by element number; a screen reader's actions come back as text through a queue with a descriptor of its own, which the bridge waits on through the poller. It is the twelfth entry of the compiler's `window_calls` and needs no Stage commit, the seed never compiling for wasm32 ([[MYLA-1588]])
 
 **Rationale.** D389's rule holds (imported only when reached); one call keeps the host's interface small
 
@@ -618,7 +618,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* On any page window whose host answers `myla_window.access`, listening from the first frame (D456); `runWindowProgram(…, {mirror: false})` or `&mirror=0` gives the page as it was ([[MYLA-1588]])
+**Decision.** On any page window whose host answers `myla_window.access`, listening from the first frame (D456); `runWindowProgram(…, {mirror: false})` or `&mirror=0` gives the page as it was ([[MYLA-1588]])
 
 **Rationale.** Accessibility must not depend on the program asking; a host without the import, or a page that opts out, loses nothing
 
@@ -627,7 +627,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Whether to fold them out of the tree is decided after a check with Orca ([[MYLA-1671]], [[MYLA-1592]])
+**Decision.** Whether to fold them out of the tree is decided after a check with Orca ([[MYLA-1671]], [[MYLA-1592]])
 
 **Rationale.** Only a screen reader's user can say whether they are noise
 
@@ -636,7 +636,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* libatspi through the system Python's bindings against at-spi2-core's registry on a private bus, required in CI's x86-64 job; a std.dbus client and a registry written in Myla, needing only `dbus-daemon`, everywhere else, aarch64 under qemu included ([[MYLA-1587]])
+**Decision.** libatspi through the system Python's bindings against at-spi2-core's registry on a private bus, required in CI's x86-64 job; a std.dbus client and a registry written in Myla, needing only `dbus-daemon`, everywhere else, aarch64 under qemu included ([[MYLA-1587]])
 
 **Rationale.** D458: libatspi is what Orca and Accerciser are built on; a second client that needs nothing installed keeps the other targets covered
 
@@ -645,7 +645,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `origin` and `active` beside the snapshot, not in it, and an update is published when either changes ([[MYLA-1585]])
+**Decision.** `origin` and `active` beside the snapshot, not in it, and an update is published when either changes ([[MYLA-1585]])
 
 **Rationale.** They change without the tree changing; the snapshot and its diff stay as D464 has them
 
@@ -654,7 +654,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Set, insert, delete and cut go to the loop as `SetText`; setting the caret or the selection is refused until there is an action for it ([[MYLA-1586]], [[MYLA-1673]])
+**Decision.** Set, insert, delete and cut go to the loop as `SetText`; setting the caret or the selection is refused until there is an action for it ([[MYLA-1586]], [[MYLA-1673]])
 
 **Rationale.** The one text action the tree offers today; shared with the browser's mirror ([[MYLA-1685]])
 
@@ -663,7 +663,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Pure functions of the latest snapshot inside an actor, one handler for the whole tree, the cache exported empty; an action is answered at once and goes to the loop as a request ([[MYLA-1585]])
+**Decision.** Pure functions of the latest snapshot inside an actor, one handler for the whole tree, the cache exported empty; an action is answered at once and goes to the loop as a request ([[MYLA-1585]])
 
 **Rationale.** D450: no query waits for the UI task; one handler instead of an object per element keeps registering cheap
 
@@ -672,7 +672,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Any call but the registry's own on `Application`, or a listener registered with the registry; from then on the snapshot is kept for the rest of the run ([[MYLA-1585]])
+**Decision.** Any call but the registry's own on `Application`, or a listener registered with the registry; from then on the snapshot is kept for the rest of the run ([[MYLA-1585]])
 
 **Rationale.** D456 made concrete: with a bus and no client nothing is built or sent beyond registering; stopping again when clients leave gains little
 
@@ -681,7 +681,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Through `AT_SPI_BUS_ADDRESS`, else the session bus's `org.a11y.Bus`; silent without one. A headless window gets it only when `AT_SPI_BUS_ADDRESS` is set, so a test never reaches a desktop's bus; `MYLA_UI_ACCESSIBILITY=off` turns it off ([[MYLA-1585]])
+**Decision.** Through `AT_SPI_BUS_ADDRESS`, else the session bus's `org.a11y.Bus`; silent without one. A headless window gets it only when `AT_SPI_BUS_ADDRESS` is set, so a test never reaches a desktop's bus; `MYLA_UI_ACCESSIBILITY=off` turns it off ([[MYLA-1585]])
 
 **Rationale.** A person who needs a screen reader must not have to ask each program for it; a test must never talk to the machine's desktop
 
@@ -771,7 +771,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* As one test case of a project with an `[i18n]` table, a stale generated module included ([[MYLA-1634]])
+**Decision.** As one test case of a project with an `[i18n]` table, a stale generated module included ([[MYLA-1634]])
 
 **Rationale.** D482 asked for it; a forgotten `gen` fails where people look
 
@@ -780,7 +780,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Placeables nest at most 12 deep and a message resolves at most 200; a cycle prints its name; a message's id is a Myla function's name ([[MYLA-1631]])
+**Decision.** Placeables nest at most 12 deep and a message resolves at most 200; a cycle prints its name; a message's id is a Myla function's name ([[MYLA-1631]])
 
 **Rationale.** A translation file is input from outside; an id that is a keyword couldn't be called
 
@@ -789,7 +789,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `MYLA_LOCALE` alone if set; else `LANGUAGE` (not under `C`), `LC_ALL`, `LC_MESSAGES`, `LANG`, then the system's own (Windows' preferred UI languages); one list for messages and formats ([[MYLA-1638]])
+**Decision.** `MYLA_LOCALE` alone if set; else `LANGUAGE` (not under `C`), `LC_ALL`, `LC_MESSAGES`, `LANG`, then the system's own (Windows' preferred UI languages); one list for messages and formats ([[MYLA-1638]])
 
 **Rationale.** What gettext's programs do, with one variable to override for a test or a person
 
@@ -798,7 +798,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `scripts/gen_std_cldr.py` reads Node's `Intl` (ICU 78.3, CLDR 48) and tests compare every format with it; the plural rules are written by hand and checked against `Intl.PluralRules` before anything is written; CLDR's own JSON is [[MYLA-1657]] ([[MYLA-1632]])
+**Decision.** `scripts/gen_std_cldr.py` reads Node's `Intl` (ICU 78.3, CLDR 48) and tests compare every format with it; the plural rules are written by hand and checked against `Intl.PluralRules` before anything is written; CLDR's own JSON is [[MYLA-1657]] ([[MYLA-1632]])
 
 **Rationale.** The data's source is on every development machine and in CI; D484's "from CLDR's release" follows when more locales are wanted
 
@@ -807,7 +807,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `myla i18n check` warns about untranslated messages only for other languages ([[MYLA-1634]])
+**Decision.** `myla i18n check` warns about untranslated messages only for other languages ([[MYLA-1634]])
 
 **Rationale.** en-US with two messages of its own would otherwise warn about every other one
 
@@ -816,7 +816,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* en-US text taken from en-GB's catalog shows en-US dates and numbers; text from another language keeps its own locale's formats ([[MYLA-1631]])
+**Decision.** en-US text taken from en-GB's catalog shows en-US dates and numbers; text from another language keeps its own locale's formats ([[MYLA-1631]])
 
 **Rationale.** A regional catalog then holds only the words that differ; an English sentence with German number formats would read wrong
 
@@ -825,7 +825,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `int` for a variable that selects, `float` for one only in `NUMBER`, `DateTime` for one only in `DATETIME`, `str` otherwise; Fluent's `Number`, `String` and `Date` are read as these; a time is kept as Unix seconds ([[MYLA-1631]])
+**Decision.** `int` for a variable that selects, `float` for one only in `NUMBER`, `DateTime` for one only in `DATETIME`, `str` otherwise; Fluent's `Number`, `String` and `Date` are read as these; a time is kept as Unix seconds ([[MYLA-1631]])
 
 **Rationale.** D481's rule completed; `Message` stays `Eq` and `Hash`
 
@@ -834,7 +834,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* The module `myla i18n gen` writes holds each locale's catalog as a constant, parsed when a catalog is made; loading them at run time is [[MYLA-1646]] ([[MYLA-1634]])
+**Decision.** The module `myla i18n gen` writes holds each locale's catalog as a constant, parsed when a catalog is made; loading them at run time is [[MYLA-1646]] ([[MYLA-1634]])
 
 **Rationale.** No file embedding or build hook exists; a binary carries its translations and needs no files beside it
 
@@ -843,7 +843,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `XEvent.Configure` carries the position and whether it was synthetic; after the server's own or a ReparentNotify the next `origin()` asks with TranslateCoordinates ([[MYLA-1590]])
+**Decision.** `XEvent.Configure` carries the position and whether it was synthetic; after the server's own or a ReparentNotify the next `origin()` asks with TranslateCoordinates ([[MYLA-1590]])
 
 **Rationale.** The server's own event gives coordinates in the parent, which a reparenting window manager makes meaningless
 
@@ -852,7 +852,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* The client area's place on the screen where the platform says it; a headless window has one, set with `set_origin`; a page has none; Windows' is [[MYLA-1615]] ([[MYLA-1590]])
+**Decision.** The client area's place on the screen where the platform says it; a headless window has one, set with `set_origin`; a page has none; Windows' is [[MYLA-1615]] ([[MYLA-1590]])
 
 **Rationale.** Accessibility's bounds are in screen coordinates; a page's canvas has no place a program may know
 
@@ -861,7 +861,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Where only a system call can answer (`uid`), the interpreter takes the function over by its name, as it does `std.task`'s, instead of a new primitive ([[MYLA-1584]])
+**Decision.** Where only a system call can answer (`uid`), the interpreter takes the function over by its name, as it does `std.task`'s, instead of a new primitive ([[MYLA-1584]])
 
 **Rationale.** No seed change for one system call; the interpreter can't make system calls
 
@@ -870,7 +870,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Past that, signals are dropped and counted (`dropped_signals`) ([[MYLA-1584]])
+**Decision.** Past that, signals are dropped and counted (`dropped_signals`) ([[MYLA-1584]])
 
 **Rationale.** A reader that falls behind must not stall the connection or grow without bound
 
@@ -879,7 +879,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `bus.run()` reads, writes and answers; `bus.close()` ends it; each incoming call is answered in a task of its own, in no promised order ([[MYLA-1584]])
+**Decision.** `bus.run()` reads, writes and answers; `bus.close()` ends it; each incoming call is answered in a task of its own, in no promised order ([[MYLA-1584]])
 
 **Rationale.** Structured concurrency as everywhere in std: no hidden task; a slow handler must not hold up the others
 
@@ -888,7 +888,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Connections on Linux only; the wire format, the values and the validators on every target, where `connect` answers `Unsupported` ([[MYLA-1584]])
+**Decision.** Connections on Linux only; the wire format, the values and the validators on every target, where `connect` answers `Unsupported` ([[MYLA-1584]])
 
 **Rationale.** D-Bus serves more than accessibility (notifications, portals); code that builds messages should compile everywhere
 
@@ -897,7 +897,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* What it says is taken when `update` returns; a live region speaks when its text changes, not when it appears; announcements are kept only while something hears them ([[MYLA-1581]])
+**Decision.** What it says is taken when `update` returns; a live region speaks when its text changes, not when it appears; announcements are kept only while something hears them ([[MYLA-1581]])
 
 **Rationale.** `update` already answers with jobs; an announcement nobody hears must not pile up
 
@@ -906,7 +906,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* A bridge is an async function with an `AccessPort`, given by `Options.bridge`; the loop publishes only while one listens and only when a rebuilt tree differs; the diff is by element number and leaves out bounds, hover and press ([[MYLA-1583]])
+**Decision.** A bridge is an async function with an `AccessPort`, given by `Options.bridge`; the loop publishes only while one listens and only when a rebuilt tree differs; the diff is by element number and leaves out bounds, hover and press ([[MYLA-1583]])
 
 **Rationale.** D450 and D456 made concrete; about 0.12 ms a keystroke with a listener at 12 elements, nothing measurable without
 
@@ -915,7 +915,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* Contrast from the display list's fills at the text's centre, disabled text exempt; targets under 24 × 24 points with WCAG 2.5.8's exceptions; focus order judged within a column and along a line; a finding names its element by the recorder's query ([[MYLA-1582]])
+**Decision.** Contrast from the display list's fills at the text's centre, disabled text exempt; targets under 24 × 24 points with WCAG 2.5.8's exceptions; focus order judged within a column and along a line; a finding names its element by the recorder's query ([[MYLA-1582]])
 
 **Rationale.** WCAG 2.2 AA's bar, without reading pixels; a finding a test can assert on and a person can find
 
@@ -924,7 +924,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed; the owner's to decide)* Accent on control (light 4.37, dark 4.01), accent on border (3.61, 3.22), secondary text on control (4.04, 4.41) and the light green on white (4.40) are below 4.5:1 today; fixing them repaints most pinned pictures ([[MYLA-1582]])
+**Decision.** Accent on control (light 4.37, dark 4.01), accent on border (3.61, 3.22), secondary text on control (4.04, 4.41) and the light green on white (4.40) are below 4.5:1 today; fixing them repaints most pinned pictures ([[MYLA-1582]])
 
 **Rationale.** The audit found them; a library whose defaults fail its own audit teaches the wrong thing
 
@@ -933,7 +933,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `.accessibility_label` replaces the element's label (so `by.label` finds it), `.accessibility_hint`, `.accessibility_hidden`, `.live`; a text field's name is its label, else its placeholder, and beside a label the placeholder is the hint; the modifiers aren't inherited and the outermost wins ([[MYLA-1581]])
+**Decision.** `.accessibility_label` replaces the element's label (so `by.label` finds it), `.accessibility_hint`, `.accessibility_hidden`, `.live`; a text field's name is its label, else its placeholder, and beside a label the placeholder is the hint; the modifiers aren't inherited and the outermost wins ([[MYLA-1581]])
 
 **Rationale.** One name for tests, automation and assistive technology; a placeholder disappears when a person types, a label doesn't
 
@@ -942,7 +942,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `Runtime.perform(eid, action, text)` goes through the element's handler or the keyboard's path; what an element offers is derived from its handler, role and states ([[MYLA-1580]])
+**Decision.** `Runtime.perform(eid, action, text)` goes through the element's handler or the keyboard's path; what an element offers is derived from its handler, role and states ([[MYLA-1580]])
 
 **Rationale.** A screen reader's "press" has no point; an element out of view must still be operable
 
@@ -951,7 +951,7 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 
 *2026-12-10*
 
-**Decision.** *(proposed)* `Semantic` carries `eid`, the same across frames, and `parent` (0: the window, an implicit root that isn't printed); states are states (`has(.Checked)`), and `tree()` prints in its brackets the ones that used to be words in `value` ([[MYLA-1580]])
+**Decision.** `Semantic` carries `eid`, the same across frames, and `parent` (0: the window, an implicit root that isn't printed); states are states (`has(.Checked)`), and `tree()` prints in its brackets the ones that used to be words in `value` ([[MYLA-1580]])
 
 **Rationale.** A bridge must name an element across frames; a state inside the value can't be mapped to a platform's
 
