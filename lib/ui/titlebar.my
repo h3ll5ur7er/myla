@@ -10,7 +10,6 @@
 // Windows the system does most of it itself, from the parts
 // (`Interaction.window_parts`) it is told after each frame.
 
-import std.task as task
 import std.image as image
 import std.window as window
 from std.window import Event, Button, Cursor, WindowState, WindowRequest, WindowEdge, WindowPart
@@ -19,7 +18,7 @@ from .theme import Color, Font
 from .view import View, Kind, Mod, Env, Action, ButtonState, view_of, no_action, plain_text, text, button_view, empty, hstack, vstack, zstack, divider, with_env, rectangle
 from .controls import Ctl, Styles, MarkShape, mark, styled
 from .layout import Node, Handler
-from .events import Interaction, hit, find, takes_input
+from .events import Interaction, EditPort, EditCommand, edit_action, no_edit_port, hit, find, takes_input
 from .overlay import LayerKind
 import .messages as words
 
@@ -49,24 +48,20 @@ pub struct WindowInfo {
     framed: bool,
     can_minimize: bool,
     can_maximize: bool,
-    priv queue: Option<task.Channel<WindowRequest>>,
+    // where the actions go: with the editing commands (`Env.edit`)
+    priv port: EditPort,
 }
 
 impl WindowInfo {
     // An action that asks the window for something: `e.window.request(.Close)`.
     fun request(self, r: WindowRequest) -> Action {
-        let Some(ch) = self.queue else {
-            return no_action()
-        }
-        return Action { fire: async () => {
-            let sent = await ch.send(r)
-        } }
+        return edit_action(self.port, EditCommand.AskWindow(r))
     }
 }
 
 // The window of an environment without a run.
 pub fun no_window() -> WindowInfo {
-    return WindowInfo { title: "", active: true, maximized: false, framed: true, can_minimize: false, can_maximize: false, queue: None }
+    return WindowInfo { title: "", active: true, maximized: false, framed: true, can_minimize: false, can_maximize: false, port: no_edit_port() }
 }
 
 // What a title bar's style is given: what is in the bar, the window's
@@ -314,8 +309,8 @@ pub fun edge_cursor(e: WindowEdge) -> Cursor {
 // What a window without the system's frame keeps (internal; in
 // `Interaction.frame`): whether it is one, whether its edges are lib/ui's to
 // resize by (Windows has borders of its own), its size in points, its state
-// and title, a press on the bar that may become a drag, and the requests: of
-// events (`asked`) and of actions (`queue`).
+// and title, a press on the bar that may become a drag, and what is asked of
+// the window, for the runtime to pass on.
 pub struct FrameWorld {
     own: bool,
     edges: bool,
@@ -325,15 +320,13 @@ pub struct FrameWorld {
     active: bool,
     title: str,
     priv press: Option<(float, float)>,
-    priv asked: [WindowRequest],
-    priv queue: Option<task.Channel<WindowRequest>>,
+    asked: [WindowRequest],
 }
 
 pub fun frame_world() -> FrameWorld {
-    let ch: task.Channel<WindowRequest> = task.unbounded()
     return FrameWorld { own: false, edges: true, width: 0.0, height: 0.0,
                         state: WindowState { maximized: false, framed: true, can_minimize: true, can_maximize: true }, active: true,
-                        title: "", press: None, asked: [], queue: Some(ch) }
+                        title: "", press: None, asked: [] }
 }
 
 impl FrameWorld {
@@ -343,28 +336,16 @@ impl FrameWorld {
         return self.own && !self.state.framed
     }
 
-    // The window for the views' environment.
-    priv fun info(self) -> WindowInfo {
+    // The window for the views' environment, its actions through `port`.
+    priv fun info(self, port: EditPort) -> WindowInfo {
         let s = self.state
         return WindowInfo { title: self.title, active: self.active, maximized: s.maximized, framed: !self.bare(),
-                            can_minimize: s.can_minimize, can_maximize: s.can_maximize, queue: self.queue }
+                            can_minimize: s.can_minimize, can_maximize: s.can_maximize, port: port }
     }
 
     // The edge at (`x`, `y`) points that the pointer resizes by.
     priv fun edge(self, x: float, y: float) -> Option<WindowEdge> {
         return if self.bare() && self.edges && !self.state.maximized { edge_at(x, y, self.width, self.height) } else { None }
-    }
-
-    // The requests made since the last call.
-    priv async fun taken(var self) -> [WindowRequest] {
-        var out = self.asked
-        self.asked = []
-        if let Some(ch) = self.queue {
-            while let Ok(r) = await ch.try_recv() {
-                out.push(r)
-            }
-        }
-        return out
     }
 }
 

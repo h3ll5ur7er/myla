@@ -727,7 +727,7 @@ async fun painted<S: Model<M, D>, M, D>(start: Served<S, M, D>, g: Group<()>) ->
     var st = start
     let n = await st.rt.drain()
     await st.rt.start_jobs(g)
-    st.win = await st.rt.ask_window(st.win)
+    st.win = st.rt.ask_window(st.win)
     st.rt.tick(st.win.now())
     if st.rt.dirty() {
         let (img, rs) = st.rt.frame()

@@ -759,7 +759,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         let k = self.env.scale
         self.ui.frame.width = (self.width as float) / k
         self.ui.frame.height = (self.height as float) / k
-        self.env.window = self.ui.frame.info()
+        self.env.window = self.ui.frame.info(self.env.edit)
         let shown = if self.ui.frame.own { framed_body(self.body, self.bar, self.ui.frame.bare() && self.ui.frame.edges && !self.ui.frame.state.maximized) } else { self.body }
         // again while a list's rows don't cover what it shows (ui/list.my):
         // once for a jump or a resize, more where measured rows are much
@@ -907,11 +907,12 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
 
     // The window `win` asked for what the title bar, the edges and the
     // program's actions want of it; the window again.
-    async fun ask_window(var self, win: Window) -> Window {
+    fun ask_window(var self, win: Window) -> Window {
         var w = win
-        for r in await self.ui.frame.taken() {
+        for r in self.ui.frame.asked {
             w.request(r)
         }
+        self.ui.frame.asked = []
         return w
     }
 
@@ -1116,6 +1117,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             // the bridges' requests, after the inbox, as the automation
             // server's (one comparison while there is no bridge)
             await rt.serve_access()
+            await rt.clip_with(w)
             let m = await rt.drain()
             await rt.start_jobs(g)
             if rt.hub_on() && !rt.dirty() {
@@ -1137,7 +1139,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             }
         }
         // what the title bar and the program's actions ask of the window
-        w = await rt.ask_window(w)
+        w = rt.ask_window(w)
         if let Some(title) = rt.title {
             let t = title(rt.model)
             if t != w.title() {

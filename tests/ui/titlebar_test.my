@@ -325,3 +325,30 @@ async fun a_run_works_the_window() {
     let (_, framed) = await ui.run_on(notes(false), (), o, first, window.headless(300, 200, 1.0))
     t.expect(framed.parts().len() == 0)
 }
+
+// An action that goes through the run's queue does its work at once when a
+// screen reader presses it, not at the next event.
+struct Ids { n: int }
+
+impl Model<Msg, ()> for Ids {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return with_env((e) => vstack {
+            button("Copy id", ui.copy_action(e, "NOTE-1"))
+            button("Away", e.window.request(.Minimize))
+        })
+    }
+}
+
+#test
+async fun a_screen_readers_press_copies_and_asks() {
+    var a = ui.test(Ids { n: 0 }, ())
+    await a.act(by.label("Copy id"), AccessAction.Press)
+    t.expect(await a.clipboard() == "NOTE-1")
+    // the window's actions work under the system's title bar too
+    await a.act(by.label("Away"), AccessAction.Press)
+    t.expect(a.window_requests() == [WindowRequest.Minimize])
+}

@@ -384,7 +384,7 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
         await rt.start_jobs(g)
         // the title bar's requests and what the window says to them (a
         // preview has nothing to close: the button does nothing)
-        w = await rt.ask_window(w)
+        w = rt.ask_window(w)
         while let Some(e) = await w.next_event() {
             if let State(_) = e {
                 await rt.event(e)

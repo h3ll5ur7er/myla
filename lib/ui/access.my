@@ -121,6 +121,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         for act in acts {
             await act.fire()
         }
+        // what the actions asked of the text views and the window, as after
+        // an event
+        await self.run_edits()
         await self.run_slots()
         return ""
     }
