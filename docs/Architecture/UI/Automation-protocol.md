@@ -50,6 +50,7 @@ An element is found the way the in-process driver finds it (`by.my`), in the sem
 | `{"by": "text", "text": "3 left"}` | A text showing `3 left`, or a field holding it |
 | `{"by": "role", "role": "Button"}` | An element of the role (a `Role`'s name: `Button`, `Toggle`, `TextField`, `List`, `Row`, …) |
 | `{"by": "message", "message": {"domain": "ui", "key": "copy", "args": []}}`, `{"by": "message_key", "text": "ui:copy"}` | The element whose label came from that message, in any language (its arguments too; `message_key` whatever they are: [[MYLA-1636]]) |
+| `{"by": "payload", "text": "1"}` | The drag source that carries `1` (`.draggable(kind, "1")`, [[MYLA-1670]]) |
 | `{…, "within": Q}` | What the query matches inside an element `Q` matches |
 
 An action's query must match exactly one element; otherwise the answer is an error with the tree, and nothing is done.
@@ -91,6 +92,8 @@ What assistive technology needs of an element ([[MYLA-1580]], D451) came later w
 | `index`, `count` | Only on a list's row: its place from 1 and the list's count, the rows not built included |
 | `hint`, `live` | Only when set: the description (`.accessibility_hint`), `polite` or `assertive` (`.live`) |
 | `message` | Only when its label came from a message ([[MYLA-1636]]): `{"domain", "key", "args"}`, each argument `[name, {"int"|"float"|"str"|"time": value}]` |
+| `lang` | Only where its locale isn't the one around it: the tag, `de-CH` ([[MYLA-1718]]) |
+| `payload` | Only on a drag source: the text it carries, which is not its label ([[MYLA-1670]]) |
 
 A toggle's, a tab's, a row's, a menu item's, a disclosure mark's, an indeterminate progress bar's and a draggable's state is no longer a word in `value` (`"on"`, `"selected"`, `"busy"`, …): it is in `states`.
 
@@ -113,8 +116,8 @@ A window `W` is `{"id": 0, "title", "width", "height" (points), "scale", "headle
 {"wait":{"by":"label","text":"Write the UI guide"},"timeout":10000}
 {"drag":{"by":"label","text":"Write the UI guide"},"to":{"by":"label","text":"Buy pears"}}
 {"key":"tab"}
-{"wait":{"by":"label","text":"Remove","within":{"by":"label","text":"3"}},"timeout":10000}
-{"press":{"by":"label","text":"Remove","within":{"by":"label","text":"3"}}}
+{"wait":{"by":"label","text":"Remove","within":{"by":"payload","text":"3"}},"timeout":10000}
+{"press":{"by":"label","text":"Remove","within":{"by":"payload","text":"3"}}}
 ```
 
 | The person did | Recorded |
@@ -127,7 +130,7 @@ A window `W` is `{"id": 0, "title", "width", "height" (points), "scale", "headle
 | A wheel's steps over an element | `{"scroll": Q, "dx": …, "dy": …}`, the steps in a row over one element added up |
 | Moves without a button, the window's size, its focus | nothing: a replay runs at its own size |
 
-Before each action a `{"wait": Q, "timeout": 10000}` for what it finds (but where the action before found the same), so that a replay waits for the jobs the person waited for. The element is the one on top under the pointer, else the next one out up to the one that takes the press; its query is `by.id` where it has an id, else `by.message_key` where its label came from a message (a recording replays in any language), else `by.label`, else its label, else its role, within the nearest element around it that has an id or a label of its own, each checked against the tree of the moment to find that element alone. An element no query finds alone is recorded as protocol 1's `pointer` lines at the point (and a wheel as its `scroll` at a point), which replay at the recording's size only.
+Before each action a `{"wait": Q, "timeout": 10000}` for what it finds (but where the action before found the same), so that a replay waits for the jobs the person waited for. The element is the one on top under the pointer, else the next one out up to the one that takes the press; its query is `by.id` where it has an id, else `by.message_key` where its label came from a message (a recording replays in any language), else `by.label`, else `by.payload` for a drag source, else its label, else its role, within the nearest element around it that has a query of its own, each checked against the tree of the moment to find that element alone. An element no query finds alone is recorded as protocol 1's `pointer` lines at the point (and a wheel as its `scroll` at a point), which replay at the recording's size only.
 
 `RemoteApp.replay(path)` sends a recording's lines through `ui.launch`'s connection, each answered before the next (a wait that runs out fails the test, with the tree); `ui.record`'s `test_source(recording, name, start, imports)` prints it as a Myla test file, a call of `RemoteApp` for each request (`await app.press(by.label("Add"))`), anything else through `app.request(…)`. `tests/ui_automation/todo_test.my` records a session on the to-do list from pixel events, compares the recording with `todo_session.jsonl` and replays it in a window of another size; `todo_recorded_test.my` is its printed test.
 

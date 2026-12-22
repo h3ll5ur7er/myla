@@ -6,8 +6,8 @@ has GObject introspection's `Atspi` (the system's: `python3-gi` and
 It reads one command a line on stdin and answers each with one JSON line:
 
 - `walk APP`: the application APP's tree (each element's depth, role, name,
-  states, interfaces, its index in its parent and its box in window
-  coordinates);
+  states, interfaces, its index in its parent, its locale and its box in
+  window coordinates);
 - `do ROLE NAME I`: the element's action I done (`Action.DoAction`);
 - `set_text ROLE|NAME|TEXT`, `insert ROLE|NAME|POS|TEXT`: through
   `EditableText`;
@@ -57,7 +57,8 @@ def app_named(name: str):
 def walk(a, depth: int, out: list) -> None:
     a.clear_cache()
     entry = {"depth": depth, "role": a.get_role_name(), "name": a.get_name(), "states": states(a),
-             "interfaces": sorted(a.get_interfaces()), "index": a.get_index_in_parent()}
+             "interfaces": sorted(a.get_interfaces()), "index": a.get_index_in_parent(),
+             "locale": a.get_object_locale()}
     if "Component" in entry["interfaces"]:
         e = a.get_extents(Atspi.CoordType.WINDOW)
         entry["box"] = [e.x, e.y, e.width, e.height]

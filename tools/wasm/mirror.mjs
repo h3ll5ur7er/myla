@@ -71,6 +71,7 @@ export class MirrorModel {
     this.focus = 0;
     this.size = [0, 0];
     this.title = "";
+    this.lang = "";
     this.said = [];
     this.messages = 0;
   }
@@ -86,6 +87,7 @@ export class MirrorModel {
       structure = true;
     }
     if (m.title !== undefined) this.title = m.title;
+    if (m.lang !== undefined) this.lang = m.lang;
     if (m.size) this.size = m.size;
     for (const e of m.gone ?? []) {
       if (this.nodes.delete(e)) structure = true;
@@ -262,6 +264,9 @@ export class PageMirror {
     }
     const ch = this.model.apply(m);
     if (m.title !== undefined) this.root.setAttribute("aria-label", m.title || "window");
+    // the window's language (what a screen reader pronounces it in; the page
+    // around it may be in another), the live regions' too, inside the root
+    if (m.lang !== undefined) this.set(this.root, "lang", m.lang || null);
     for (const d of m.add ?? []) {
       const old = this.els.get(d.e);
       if (old) this.drop(old);
@@ -407,6 +412,7 @@ export class PageMirror {
     this.set(el, "aria-description", d.d || null);
     this.set(el, "aria-hidden", d.r === "shape" && role === null ? "true" : null);
     this.set(el, "data-myla-id", d.id || null);
+    this.set(el, "lang", d.la || null);
     this.set(el, "aria-disabled", s & STATE.Disabled ? "true" : null);
     if (role === "checkbox" || role === "menuitemcheckbox") {
       this.set(el, "aria-checked", s & STATE.Mixed ? "mixed" : s & STATE.Checked ? "true" : "false");

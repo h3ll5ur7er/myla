@@ -297,6 +297,9 @@ class Libatspi(unittest.TestCase):
                 self.assertIsInstance(walked, list, walked)
                 tree = s.ask({"tree": True})["tree"]["nodes"]
                 compare(self, walked, tree, "To do")
+                # no element is named by an id a row carries (MYLA-1670)
+                self.assertEqual([n["payload"] for n in tree if "payload" in n], ["1", "2"])
+                self.assertEqual([e for e in walked if e["name"] in ("1", "2")], [])
                 # the interfaces each kind of element has
                 by_name = {(e["role"], e["name"]): e for e in walked}
                 self.assertEqual(by_name[("entry", "New item")]["interfaces"],
@@ -310,6 +313,20 @@ class Libatspi(unittest.TestCase):
                 status, out, err = s.end()
             self.assertEqual((status, out), (0, "ended with 2 items\n"), err)
             self.assertNotIn("myla-ui-atspi", err)
+
+    def test_the_language_reaches_libatspi(self) -> None:
+        for given, want in (("de-CH", "de_CH"), ("C", "en_GB")):
+            with self.subTest(locale=given), a11y_bus() as address:
+                s = Served({"AT_SPI_BUS_ADDRESS": address, "MYLA_LOCALE": given})
+                client = Client(address)
+                try:
+                    s.hello()
+                    walked = client.ask("walk ui_todo")
+                    self.assertIsInstance(walked, list, walked)
+                    self.assertEqual({e["locale"] for e in walked}, {want})
+                finally:
+                    client.close()
+                    s.end()
 
     def test_actions_typing_and_their_events(self) -> None:
         with a11y_bus() as address:

@@ -7,7 +7,8 @@
 // its requests: a place, an epic, the other look, reading the board again.
 
 import ui
-from ui import View, Action, Color, ButtonState, Command, Label, Labelled, vstack, hstack, text, spacer, divider, button, button_view, scroll_view, menu_button, menu_from
+from std.i18n import Message
+from ui import View, Action, Color, ButtonState, Command, Label, Labelled, vstack, hstack, text, spacer, divider, button, button_view, scroll_view, menu_button, menu_from, with_env
 import msg
 
 #derive(Eq)
@@ -80,17 +81,32 @@ impl State {
                 .button_style(ui.bordered)
                 .id("commands")
                 .padding(h: 8, v: 2)
-            hstack(spacing: 6) {
-                button(msg.reload(), reload)
-                    .button_style(ui.bordered)
-                button(if self.dark { msg.light() } else { msg.dark() }, toggle_dark)
-
-                    .button_style(ui.bordered)
-            }
-            .padding(h: 8, v: 6)
+            two_buttons(msg.reload(), reload, if self.dark { msg.light() } else { msg.dark() }, toggle_dark)
+                .padding(h: 8, v: 6)
         }
         .padding(v: 4)
     }
+}
+
+// The room for the sidebar's buttons at the width it starts with
+// (210, views/shell.my's `SIDEBAR_WIDTH`), its margins and theirs off.
+const BUTTONS_WIDTH: int = 178
+
+// Two buttons side by side, or one under the other in a language whose
+// words don't fit there on a line each: the German ones would wrap inside
+// their buttons (MYLA-1707).
+fun two_buttons(a: Message, on_a: Action, b: Message, on_b: Action) -> View {
+    return with_env((e) => {
+        let parts = [button(a, on_a).button_style(ui.bordered), button(b, on_b).button_style(ui.bordered)]
+        // the bordered style's padding, and the room of its focus ring
+        let chrome = 2 * e.theme.control.padding_h + 6
+        let wide = e.text_width(e.text_of(a)) + e.text_width(e.text_of(b)) + 2 * chrome + 6
+        return if wide <= BUTTONS_WIDTH {
+            hstack(spacing: 6, children: parts)
+        } else {
+            vstack(spacing: 2, alignment: .Leading, children: parts)
+        }
+    })
 }
 
 // A place to go: the whole row a button, the current one highlighted.

@@ -165,6 +165,11 @@ impl Lang {
         }
     }
 
+    // Where the catalog `tag` reads is kept (internal).
+    priv fun main_key(self) -> str {
+        return catalog_key(if self.main.len() > 0 && self.speaks(self.main) { self.main } else { UI_DOMAIN }, self.tags)
+    }
+
     // The catalog whose locale formats numbers and dates: the program's
     // first domain's, else lib/ui's own.
     priv fun main_catalog(self) -> Catalog {
@@ -195,6 +200,31 @@ impl Lang {
 // What a message of a domain without catalogs shows.
 pub fun unknown_domain(m: Message) -> str {
     return "{" + m.domain + ":" + m.key + "}"
+}
+
+// ---- the numbers lib/ui itself shows (MYLA-1719) --------------------------------
+
+impl Lang {
+    // Whether no language was asked for and the program has no messages:
+    // numbers are then lib/ui's reference's, and no catalog is needed.
+    priv fun unasked(self) -> bool {
+        return self.tags.len() == 0 && self.main.len() == 0
+    }
+}
+
+// A number lib/ui shows or says itself (a stepper's, a slider's: `text`,
+// English digits as `num` writes them) in the locale `loc`: its decimal
+// sign and its minus. No groups: a stepper's 2026 may be a year.
+#test("-2026.50", messages.catalog_for([]).locale())["-2026.50"]
+pub fun digits_in(text: str, loc: Locale) -> str {
+    return text.replace("-", loc.data.minus).replace(".", loc.data.decimal)
+}
+
+// A percentage lib/ui says itself (`text`: its digits) in `loc`: `40%`,
+// `40 %` in French.
+#test("40", messages.catalog_for([]).locale())["40%"]
+pub fun percent_text(text: str, loc: Locale) -> str {
+    return loc.data.percent.replace("#", digits_in(text, loc))
 }
 
 // ---- numbers and dates in a language ------------------------------------------

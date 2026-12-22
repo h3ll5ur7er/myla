@@ -55,6 +55,7 @@ impl Model<Msg, ()> for Kinds {
                 link("Help", cx.send(.Save))
             }
             text(f"{self.saved} saved").live().id("saved")
+            text("Grüezi").locale("de-CH").id("greeting")
             list(["a", "b", "c"], (s) => s) { (s) => text(f"Row {s}") }
                 .row_height(20)
                 .selection(cx.bind(self.picked, Msg.Pick))

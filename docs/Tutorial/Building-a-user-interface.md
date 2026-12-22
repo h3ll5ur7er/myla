@@ -308,7 +308,7 @@ async fun main() {
 
 A `vstack` of rows is cut off where the window ends. For more rows than fit, put them in `scroll_view { … }`, which the wheel, the keys and its scroll bar scroll; for many, use `list(self.items, (it) => it.id) { (it) => row(it) }.row_height(32)`, which builds only the rows on screen (100,000 items cost what 1,000 do) and selects rows through a binding: `.selection(cx.bind(self.selected, Msg.Select))`, with the key's text as the value ([[Language/UI-library#scroll-views-and-lists-uiscroll-uilist]]). Rows whose content differs in height (a title and a wrapped note) take `.row_height(estimated: 48)` instead: each row is measured as it is built, 48 points the guess for the rest, and the rows shown stay put while those above them are measured.
 
-Rows can be dragged: `.draggable("task", it.id)` on a row and `.drop_target(accepts: (p) => p.kind == "task", on_drop: (p, at) => cx.send(Msg.Move(p.text, i)))` on the place it goes make a drop a message like any other (`examples/ui_todo.my` reorders its rows so); a list reorders its own with `.reorderable(on_move: (key, to) => cx.send(Msg.Move(key, to)))`. For a window of several parts, `split { sidebar; detail }` puts a divider between two panes, `tabs(selection: b) { tab(v, "Title") { content } }` shows one of several, and `tree(roots, children, key) { (it) => row }` a list of nested items ([[Language/UI-library#drag-and-drop-uidnd]], [[Language/UI-library#split-panes-tabs-and-trees-uicontainers]]).
+Rows can be dragged: `.draggable("task", it.id)` on a row and `.drop_target(accepts: (p) => p.kind == "task", on_drop: (p, at) => cx.send(Msg.Move(p.text, i)))` on the place it goes make a drop a message like any other (`examples/ui_todo.my` reorders its rows so; the id is data, not a name: `by.payload("3")` finds the row in a test, and `.accessibility_label` names it for a screen reader); a list reorders its own with `.reorderable(on_move: (key, to) => cx.send(Msg.Move(key, to)))`. For a window of several parts, `split { sidebar; detail }` puts a divider between two panes, `tabs(selection: b) { tab(v, "Title") { content } }` shows one of several, and `tree(roots, children, key) { (it) => row }` a list of nested items ([[Language/UI-library#drag-and-drop-uidnd]], [[Language/UI-library#split-panes-tabs-and-trees-uicontainers]]).
 
 ## A view's own state
 
@@ -733,7 +733,7 @@ A screen reader reads a window through its **semantic tree**, the same tree the 
 
 - **Name what has no text.** An `image`, a `button_view` made of an icon, a slider: `.accessibility_label("Delete")` gives the name a screen reader says (and `by.label` finds). A field whose name is a text beside it gets the name too; its placeholder then becomes its description. `.accessibility_hint("Removes the task")` adds a description when the name isn't enough.
 - **Hide decoration, announce changes.** `.accessibility_hidden()` leaves an ornament out of the tree (it is still drawn). `.live()` on a status line makes a screen reader say its new text when it changes; `cx.announce("Saved")`, returned from `update`, says something that isn't on screen.
-- **Run the audit in a test.** `app.audit()` lists what an assistive tool would trip over: a control or an image without a name, text whose colour against what is under it is below 4.5:1 (3:1 for large text), something to press smaller than 24 by 24 points next to another, Tab going against the reading order. Each finding names its element by a query and says why.
+- **Run the audit in a test.** `app.audit()` lists what an assistive tool would trip over: a control or an image without a name, text whose colour against what is under it is below 4.5:1 (3:1 for large text), something to press smaller than 24 by 24 points next to another, Tab going against the reading order. Each finding names its element by a query and says why. lib/ui's two themes pass it with every built-in style in every state; a theme of your own, or a colour you give a text yourself, is what it finds.
 
 ```myla
 import ui
@@ -865,7 +865,7 @@ assert(app.find(by.id("status")).label == "2 Dateien gelöscht")
 let found = app.locale("qps").language_audit()     // words that aren't messages, text that doesn't fit
 ```
 
-The pseudo-locale `qps` makes every message longer and bracketed: text a catalog didn't make shows at once, and so does text that won't fit once it is translated. Genbeya Lite speaks British and American English and Swiss German this way ([[Project/Genbeya-lite#languages]]).
+The pseudo-locale `qps` makes every message longer and bracketed: text a catalog didn't make shows at once, and so does text that won't fit once it is translated. In a language you ship, the finding `wrapped` is a button's label that takes a second line there and not in the reference: `app.locale("de-CH").language_audit().filter((f) => f.rule == "wrapped")`. A stepper's number, a slider's value and a progress bar's percentage are in the window's language by themselves, and a screen reader is told which language it is. Genbeya Lite speaks British and American English and Swiss German this way ([[Project/Genbeya-lite#languages]]).
 
 ## What isn't there yet
 

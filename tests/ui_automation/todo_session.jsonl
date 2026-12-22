@@ -8,8 +8,8 @@
 {"key":"tab"}
 {"wait":{"by":"label","text":"Buy pears"},"timeout":10000}
 {"double_click":{"by":"label","text":"Buy pears"}}
-{"wait":{"by":"label","text":"Remove","within":{"by":"label","text":"3"}},"timeout":10000}
-{"press":{"by":"label","text":"Remove","within":{"by":"label","text":"3"}}}
+{"wait":{"by":"label","text":"Remove","within":{"by":"payload","text":"3"}},"timeout":10000}
+{"press":{"by":"label","text":"Remove","within":{"by":"payload","text":"3"}}}
 {"wait":{"by":"label","text":"Add"},"timeout":10000}
 {"secondary_press":{"by":"label","text":"Add"}}
 {"wait":{"by":"label","text":"1 left"},"timeout":10000}

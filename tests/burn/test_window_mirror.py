@@ -102,16 +102,13 @@ def automation_tree(binary: str, size: tuple[int, int] | None = None) -> dict:
     where the examples' test font isn't (as on a page: the font the tools
     carry). With `size` (its points), at scale 2 as a page's at a device
     scale factor of 2 is (a headless window is the size asked for in
-    pixels: a resize to twice that first)."""
+    pixels: it is resized to `size` first)."""
     with tempfile.TemporaryDirectory() as cwd:
         env = dict(os.environ, MYLA_WINDOW="headless", MYLA_UI_AUTOMATION="127.0.0.1:0")
         env.pop("MYLA_WINDOW_SCALE", None)
         env.pop("MYLA_WINDOW_EVENTS", None)
         if size is not None:
-            events = os.path.join(cwd, "events.txt")
-            with open(events, "w", encoding="utf-8") as fh:
-                fh.write(f"resize {2 * size[0]} {2 * size[1]} 2\n")
-            env.update(MYLA_WINDOW_SCALE="2", MYLA_WINDOW_EVENTS=events)
+            env.update(MYLA_WINDOW_SCALE="2")
         proc = subprocess.Popen([binary, "show"], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=env)
         try:
@@ -127,6 +124,11 @@ def automation_tree(binary: str, size: tuple[int, int] | None = None) -> dict:
                     return json.loads(f.readline())
 
                 window = ask({"hello": {"protocol": 2}})["hello"]["windows"][0]
+                if size is not None:
+                    # answered after its frame (as an event given at the start
+                    # the resize could come after the tree, on a loaded machine)
+                    said = ask({"resize": {"width": size[0], "height": size[1], "scale": 2}})
+                    assert said == {"ok": True}, said
                 nodes = ask({"tree": True})["tree"]["nodes"]
                 ask({"close": True})
             proc.communicate(timeout=60)
@@ -228,11 +230,14 @@ class InBrowser(unittest.TestCase):
             run = self.got["runs"][key]
             with self.subTest(run=key):
                 self.assertEqual(run["errors"], [])
+                if key.startswith("todo"):
+                    # its rows are drag sources without a name (MYLA-1687)
+                    self.assertEqual([(n["payload"], n["label"]) for n in tree["nodes"] if "payload" in n], [("1", ""), ("2", "")])
                 dom = by_eid(run["dom"]["elements"])
                 ax = by_eid([n for n in run["ax"]["nodes"] if not n["ignored"] or n["role"] in (None, "generic", "none")])
                 self.assertEqual(run["dom"]["canvasHidden"], "true")
                 self.assertFalse(run["ax"]["canvasInTree"])
-                self.assertEqual(run["dom"]["root"], {"role": "region", "label": tree["window"]["title"]})
+                self.assertEqual(run["dom"]["root"], {"role": "region", "label": tree["window"]["title"], "lang": "en-GB"})
                 self.assertEqual(run["ax"]["region"], tree["window"]["title"])
                 self.assertEqual(sorted(dom), sorted(n["eid"] for n in tree["nodes"]))
                 for n in tree["nodes"]:
@@ -255,6 +260,8 @@ class InBrowser(unittest.TestCase):
             self.assertLessEqual(abs(got - w), 1.0, f"{where}: box {el['box']} for {want}")
         if n["w"] > 0 and n["h"] > 0:
             self.assertIn(el["hit"], ("canvas", None), f"{where}: the pointer finds a mirror element")
+        self.assertEqual(el["attrs"].get("lang", ""), "de-CH" if n["id"] == "greeting" else "", where)
+        self.assertEqual(n.get("lang", ""), el["attrs"].get("lang", ""), where)
         states = set(n["states"])
         role = ARIA[n["kind"]]
         if n["kind"] == "Text" and n.get("level", 0) > 0:
@@ -267,6 +274,9 @@ class InBrowser(unittest.TestCase):
             role = "radio" if self.in_picker(key, n) else "button"
         if n["kind"] == "Group" and n["label"]:
             role = "group"
+        if n.get("payload") and ax is not None:
+            # what a row carries when dragged is an id, not a name (MYLA-1687)
+            self.assertNotEqual(ax["name"], n["payload"], where)
         if role is None:
             if n["kind"] == "Text":
                 self.assertEqual(el["text"], n["label"] or n["value"], where)

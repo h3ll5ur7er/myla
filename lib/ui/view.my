@@ -315,11 +315,14 @@ pub struct Access {
     // its text isn't translated on purpose (`.verbatim()`, MYLA-1641): the
     // language audit passes over it
     verbatim: bool,
+    // the tag of the locale it speaks where that isn't the one around it
+    // (`.locale(tag)`, MYLA-1718); "" for the same
+    lang: str,
 }
 
 // An element's access with nothing set.
 pub fun no_access() -> Access {
-    return Access { name: "", hint: "", live: Live.Off, hidden: false, range: None, level: 0, index: 0, count: 0, message: None, verbatim: false }
+    return Access { name: "", hint: "", live: Live.Off, hidden: false, range: None, level: 0, index: 0, count: 0, message: None, verbatim: false, lang: "" }
 }
 
 // The message the view `v`'s text came from: the outermost noted on it,

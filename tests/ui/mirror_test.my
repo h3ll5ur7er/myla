@@ -94,6 +94,7 @@ async fun the_first_update_is_the_whole_tree() {
     t.expect_eq(js(at(m, "whole")), "1")
     t.expect_eq(js(at(m, "title")), "\"\"")
     t.expect_eq(js(at(m, "size")), "[320,240]")
+    t.expect_eq(js(at(m, "lang")), "\"en-GB\"")
     var eids: [int] = []
     for s in us[0].snapshot.nodes {
         eids.push(s.eid)
@@ -227,4 +228,22 @@ async fun a_page_s_action_does_what_the_loop_does() {
     }
     await a.settle()
     t.expect_eq(a.model().n, 1)
+}
+
+#test
+async fun a_switch_of_language_reaches_the_page() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let was = (await p.poll())[^1].snapshot
+    a.rt.set_lang(a.rt.lang().with_tags(["de-CH"]))
+    await a.settle()
+    let us = await p.poll()
+    t.expect(us.len() >= 1)
+    let m = parsed(encode(us[^1], Some(was)))
+    t.expect_eq(js(at(m, "lang")), "\"de-CH\"")
+    // an element in another language than what is around it says so
+    var e = a.find(by.id("add"))
+    e.lang = "fr"
+    t.expect_eq(js(at(parsed(element_json(e)), "la")), "\"fr\"")
 }

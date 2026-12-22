@@ -15,7 +15,8 @@
 // `{"wait": Q}` for the element it finds, so a replay waits for the jobs
 // the person waited for. A query is `by.id` where the element has one,
 // else `by.message_key` where its label came from a message (it replays
-// in any language), else `by.label`, else one of those or its role within
+// in any language), else `by.label`, else `by.payload` (a drag source's),
+// else one of those or its role within
 // the nearest element
 // around it that has a query of its own; each is checked to match that
 // element alone in the tree of the moment. An element no query finds
@@ -119,8 +120,8 @@ fun alone(q: Query, ns: [Semantic], i: int) -> bool {
     return matches(q, ns) == [i]
 }
 
-// The element's own query: by its id, else by its label, if that finds it
-// alone.
+// The element's own query: by its id, else by its label, else by what it
+// carries as a drag source, if that finds it alone.
 fun own_query(ns: [Semantic], i: int) -> Option<Query> {
     let e = ns[i]
     if e.id.len() > 0 && alone(by.id(e.id), ns, i) {
@@ -136,6 +137,10 @@ fun own_query(ns: [Semantic], i: int) -> Option<Query> {
     }
     if e.label.len() > 0 && alone(by.label(e.label), ns, i) {
         return Some(by.label(e.label))
+    }
+    // a row told from the others by what it carries (MYLA-1670)
+    if e.payload.len() > 0 && alone(by.payload(e.payload), ns, i) {
+        return Some(by.payload(e.payload))
     }
     return None
 }

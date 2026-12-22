@@ -23,7 +23,9 @@
 //   box;
 // - `clipped`: an element whose box an ancestor's clip cuts;
 // - `outside`: an element partly outside the window (neither for what
-//   is inside a scroll view, a list or an editor: it is scrolled to).
+//   is inside a scroll view, a list or an editor: it is scrolled to);
+// - `wrapped`: a control's label on more lines than in the reference
+//   locale, where it takes one (MYLA-1707; in a shipped locale too).
 //
 // Each finding names the element by a query that finds it alone (as the
 // recorder's queries do, `record.my`), its box and the rule.
@@ -32,7 +34,7 @@ import std.image as image
 import std.num as num
 from .geometry import Rect, rect
 from .view import Role, AccessAction, AccessState
-from .layout import Node, Op
+from .layout import Node, Op, TextRun
 from .events import Semantic
 from .record import query_for
 from .by import role_name, role_of_name
@@ -498,9 +500,11 @@ fun query_text(ns: [Semantic], i: int) -> str {
 // What a window of `w` by `h` points shows that won't survive translation
 // (run it in `qps`): text that is no message, text cut or clipped, elements
 // outside the window. `face` measures text (None: the sizes aren't
-// checked).
-pub fun language_audit_of(nodes: [Node], ns: [Semantic], face: Option<font.Font>, w: float, h: float) -> [Finding] {
+// checked); `reference` the controls' labels as the same window shows them
+// in the reference locale (`labels_of`; empty: not compared).
+pub fun language_audit_of(nodes: [Node], ns: [Semantic], face: Option<font.Font>, w: float, h: float, reference: [int: Shown] = [:], tag: str = "") -> [Finding] {
     let window = rect(0.0, 0.0, w, h)
+    let shown = if reference.len() > 0 { labels_of(nodes, ns, face) } else { reference }
     var out: [Finding] = []
     for i in 0..ns.len() {
         let s = ns[i]
@@ -531,8 +535,67 @@ pub fun language_audit_of(nodes: [Node], ns: [Semantic], face: Option<font.Font>
                 out.push(finding(ns, i, "truncated", why))
             }
         }
+        if let Some(there) = reference.get(s.eid) {
+            if let Some(here) = shown.get(s.eid) {
+                if there.lines == 1 && here.lines > 1 {
+                    out.push(finding(ns, i, "wrapped", f"\"{here.text}\" takes {here.lines} lines, \"{there.text}\" 1 in {tag}"))
+                }
+            }
+        }
     }
     return out
+}
+
+// The text of a control's look that takes the most lines, and how many.
+pub struct Shown {
+    text: str,
+    lines: int,
+}
+
+// Whether a control's label is meant to stay on one line.
+fun one_line(r: Role) -> bool {
+    return match r {
+        Button | Toggle | Link | MenuItem | Tab | Stepper | Picker => true
+        _ => false
+    }
+}
+
+// What each control of the window shows, by its element's number: its
+// longest text's lines, as `face` breaks them (None: nothing).
+pub fun labels_of(nodes: [Node], ns: [Semantic], face: Option<font.Font>) -> [int: Shown] {
+    var out: [int: Shown] = [:]
+    let Some(f) = face else {
+        return out
+    }
+    for s in ns {
+        if s.node < 0 || s.node >= nodes.len() || !one_line(s.role) {
+            continue
+        }
+        var most = Shown { text: "", lines: 0 }
+        for i in s.node..nodes[s.node].end + 1 {
+            for op in nodes[i].pre {
+                if let Text(run) = op {
+                    let n = laid_out(run, f).lines
+                    if n > most.lines {
+                        most = Shown { text: run.text, lines: n }
+                    }
+                }
+            }
+        }
+        if most.lines > 0 {
+            out[s.eid] = most
+        }
+    }
+    return out
+}
+
+// The text `run` as the painter breaks it, in points.
+fun laid_out(run: TextRun, f: font.Font) -> font.TextLayout {
+    var opts = font.layout_options().with_max_width(run.wrap as float32).with_break_words(breaks_words(run.text))
+    if run.lines > 0 {
+        opts = opts.with_max_lines(run.lines).with_truncation(font.Truncation.End)
+    }
+    return font.layout(f, run.text, run.px as float32, opts)
 }
 
 // Whether `a` lies within `b`, give or take half a point.
@@ -565,14 +628,10 @@ pub fun plain_words(label: str) -> bool {
 fun cut_text(n: Node, f: font.Font, verbatim: bool) -> str {
     for op in n.pre {
         if let Text(run) = op {
-            var opts = font.layout_options().with_max_width(run.wrap as float32).with_break_words(breaks_words(run.text))
-            if run.lines > 0 {
-                opts = opts.with_max_lines(run.lines).with_truncation(font.Truncation.End)
-            }
             if run.rect.width > n.rect.width + 1.0 || run.rect.height > n.rect.height + 1.0 {
                 return f"\"{run.text}\" takes {run.rect.width}x{run.rect.height} points in a box of {n.rect.width}x{n.rect.height}"
             }
-            let l = font.layout(f, run.text, run.px as float32, opts)
+            let l = laid_out(run, f)
             if l.truncated && !verbatim {
                 return f"\"{run.text}\" is cut at {run.lines} lines"
             }

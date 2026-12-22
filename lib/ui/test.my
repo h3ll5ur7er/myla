@@ -26,7 +26,7 @@ from .shortcuts import conflicts
 from .view import AccessAction, Announcement
 import .access as access
 from .access import AccessPort
-from .audit import Finding, audit_of, language_audit_of
+from .audit import Finding, audit_of, labels_of, language_audit_of
 from std.i18n import Catalog
 
 // The vendored test font, so pictures don't depend on the machine.
@@ -379,11 +379,20 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // What the window shows that won't survive translation (MYLA-1641):
     // text that is no message, text cut or clipped, elements outside the
     // window. Run it in the pseudo-locale, `.locale("qps")`, whose words are
-    // longer and bracketed.
+    // longer and bracketed. In any locale but the reference it also reports
+    // a control's label on more lines than in the reference (MYLA-1707):
+    // the same window is laid out in the reference beside it. (A body that
+    // sets its own `.locale(tag)` is in that language both times.)
     fun language_audit(var self) -> [Finding] {
         self.fresh()
+        // a copy of the run, in the reference's language: its elements keep
+        // their numbers, and this one stays as it is
+        var other = self.rt
+        other.set_lang(other.lang().with_tags([]))
+        other.rebuild()
+        let reference = labels_of(other.nodes, semantics_of(other.nodes, other.ui), self.face)
         return language_audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.face,
-                                 self.width as float, self.height as float)
+                                 self.width as float, self.height as float, reference: reference, tag: other.lang_tag())
     }
 
     // What was said to assistive technology so far, in order (MYLA-1581):

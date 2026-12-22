@@ -883,6 +883,13 @@ impl Interaction {
 // none), `hint` its description, `live` how a change of its text is
 // announced, `chars` its selection as `selection` is, in characters (code
 // points) rather than bytes, as AT-SPI counts.
+//
+// `payload` is the text a drag source carries (`.draggable(kind, text)`,
+// "" for any other element): the program's data, an id often, for a test
+// to find it by (`by.payload`). It is no name, and no bridge says it.
+// `lang` is the tag of the locale it and what is inside it speak where that
+// isn't the one around it (`.locale(tag)`, MYLA-1718; "": the same, and
+// the window's is `Snapshot.lang`).
 #derive(Eq)
 pub struct Semantic {
     role: Role,
@@ -910,6 +917,8 @@ pub struct Semantic {
     // the message its label came from (MYLA-1636), None for a plain text:
     // what `by.message` finds, in any language
     message: Option<Message>,
+    payload: str,
+    lang: str,
     // its states and actions as bits (`state_bit`, `action_bit`)
     priv bits: int,
     priv acts: int,
@@ -954,11 +963,12 @@ impl Semantic {
 
 // What a text view's node has selected (`semantics_with`'s question): the
 // anchor and caret in bytes, the text selected, and the anchor and caret in
-// characters.
+// characters; and what the node carries as a drag source.
 pub struct Picked {
     bytes: (int, int),
     text: str,
     chars: (int, int),
+    payload: str,
 }
 
 // The semantic tree of a frame's nodes, in order: hidden nodes left out,
@@ -968,7 +978,7 @@ pub fun semantics(nodes: [Node], marks: Marks) -> [Semantic] {
 }
 
 fun no_selection(n: Node) -> Picked {
-    return Picked { bytes: (-1, -1), text: "", chars: (-1, -1) }
+    return Picked { bytes: (-1, -1), text: "", chars: (-1, -1), payload: "" }
 }
 
 // The element of the slot `name` (`local`) around the node `at` (its own
@@ -1022,6 +1032,10 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
     // that scrolls
     var owner: [int: int] = [:]
     var scrolled: [int: bool] = [:]
+    // by node, where there is one: the language of what is inside it, and
+    // the one the nearest element kept around that says
+    var tongues: [int: str] = [:]
+    var told: [int: str] = [:]
     let none = no_access()
     for i in 0..nodes.len() {
         let n = nodes[i]
@@ -1038,6 +1052,14 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         let up = if n.parent >= 0 { owner.get_or(n.parent, 0) } else { 0 }
         let inside = n.parent >= 0 && (scrolled.get_or(n.parent, false) || scrolls_kids(nodes[n.parent]))
         scrolled[i] = inside
+        let around = if n.parent >= 0 && told.len() > 0 { told.get_or(n.parent, "") } else { "" }
+        var tongue = a.lang
+        if tongue.len() == 0 && n.parent >= 0 && tongues.len() > 0 {
+            tongue = tongues.get_or(n.parent, "")
+        }
+        if tongue.len() > 0 {
+            tongues[i] = tongue
+        }
         if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == EDIT_MENU_TAG || is_local_tag(n.tag) {
             // `.on_double_click`'s wrapper, a text's own menu and a slot
             // (`local`) aren't elements of their own here: an id set on
@@ -1047,10 +1069,17 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
             if n.id.len() > 0 {
                 carried[i + 1] = n.id
             }
+            if around.len() > 0 {
+                told[i] = around
+            }
             continue
         }
         depth_of[i] = d
         owner[i] = n.eid
+        if tongue.len() > 0 {
+            told[i] = tongue
+        }
+        let lang = if tongue != around { tongue } else { "" }
         let p = sel(n)
         let id = if n.id.len() > 0 { n.id } else { carried.get_or(i, "") }
         let focused = marks.focused == n.eid && n.eid > 0
@@ -1065,7 +1094,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: id, rect: n.rect, depth: d,
                             disabled: n.disabled, focused: focused, pressed: pressed, hovered: hovered,
                             selection: p.bytes, selected: p.text, eid: n.eid, parent: up, range: a.range, level: a.level,
-                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars, message: a.message,
+                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars, message: a.message, payload: p.payload, lang: lang,
                             bits: bits, acts: actions_of(n, bits, inside), node: i })
         if hides_inside(n.role) {
             skip_until = n.end
@@ -1152,17 +1181,17 @@ impl Interaction {
                 // a secure field's characters are its dots, a cluster each
                 let a = dots(st.text[:st.anchor.clamp(0, st.text.len())]).chars().len()
                 let c = dots(st.text[:st.caret.clamp(0, st.text.len())]).chars().len()
-                return Picked { bytes: (st.anchor, st.caret), text: dots(picked), chars: (a, c) }
+                return Picked { bytes: (st.anchor, st.caret), text: dots(picked), chars: (a, c), payload: "" }
             }
-            return Picked { bytes: (st.anchor, st.caret), text: bounded([picked]), chars: (chars_before(st.text, st.anchor), chars_before(st.text, st.caret)) }
+            return Picked { bytes: (st.anchor, st.caret), text: bounded([picked]), chars: (chars_before(st.text, st.anchor), chars_before(st.text, st.caret)), payload: "" }
         }
         let w = self.area_of(n.eid)
         if w >= 0 {
             let area = self.scroll.text.areas[w]
             let (bytes, picked) = area.selection_info()
-            return Picked { bytes: bytes, text: picked, chars: area.char_selection() }
+            return Picked { bytes: bytes, text: picked, chars: area.char_selection(), payload: "" }
         }
-        return Picked { bytes: (-1, -1), text: self.scroll.text.selected_text(n.eid, true), chars: (-1, -1) }
+        return Picked { bytes: (-1, -1), text: self.scroll.text.selected_text(n.eid, true), chars: (-1, -1), payload: self.scroll.dnd.payload_of(n.eid) }
     }
 }
 
@@ -1201,6 +1230,9 @@ pub fun describe(s: Semantic) -> str {
     }
     if s.selected.len() > 0 {
         line = line + " selected " + quoted(s.selected)
+    }
+    if s.payload.len() > 0 {
+        line = line + " carries " + quoted(s.payload)
     }
     return line
 }

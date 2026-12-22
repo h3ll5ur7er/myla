@@ -260,3 +260,25 @@ async fun a_slider_is_set_through_its_value_and_says_so() {
     t2.active = false
     t.expect_eq(events_text(t2, t1, []), "window:Deactivate: 0 0 0 ''\nobject:StateChanged:active 0 0 0 0")
 }
+
+#test
+async fun the_language_is_a_posix_locale() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let (first, _) = await latest(p, atspi_tree(no_snapshot(), ":1.5", "shop"))
+    var tree = first
+    let locale = (x: AtspiTree, eid: int) => shown(x.property(if eid < 0 { "/org/a11y/atspi/accessible/root" } else { path_of(eid) }, "org.a11y.atspi.Accessible", "Locale"))
+    t.expect_eq(locale(tree, 0), "'en_GB'")
+    t.expect_eq(locale(tree, -1), "'en_GB'")
+    // LC_MESSAGES of the application
+    t.expect_eq(f"{values(call(tree, -1, "org.a11y.atspi.Application", "GetLocale", [Value.Uint32(0u32)]))[0]}", "'en_GB'")
+    let add = a.find(by.id("add")).eid
+    t.expect_eq(locale(tree, add), "'en_GB'")
+    // the panel around it in another language: what is inside has it too
+    let top = tree.snap.nodes[0].eid
+    tree.snap.nodes[0].lang = "zh-Hant-TW"
+    t.expect_eq(locale(tree, top), "'zh_TW'")
+    t.expect_eq(locale(tree, add), "'zh_TW'")
+    t.expect_eq(locale(tree, 0), "'en_GB'")
+}
