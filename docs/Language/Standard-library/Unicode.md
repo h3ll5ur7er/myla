@@ -76,6 +76,36 @@ A grapheme cluster is what a reader takes for one character: a letter with its a
 
 The rules are UAX #14's default ones (LB1 to LB31, revision 51), with the regular expression for numbers of its Example 7 in place of LB25, which is what the conformance file expects: `$(12.35)` and `12.54¢` stay whole. Classes the algorithm leaves to an implementation are resolved as LB1 suggests: AI, SG and XX to AL, SA to CM when it is a mark (Mn, Mc) and to AL otherwise, CJ to NS. A line breaker that fits text to a width takes the last opportunity that fits; that layout is left to the caller (see [[Language/Standard-library/Text]] for ASCII word wrap).
 
+## Composition
+
+`compose(a: char, b: char) -> Option<char>` gives the one character that `a` and the combining mark `b` after it are: `é` for `'e'` and `'\u{301}'`, `None` when Unicode has none (`x` and an acute). A letter that has marks already takes another in Unicode's order, so `ê` with a dot below is `ệ`. Hangul's vowels and final consonants compose with the syllable before them. A text in decomposed form is composed by going through its characters:
+
+```myla
+import std.unicode as unicode
+
+fun composed(s: str) -> str {
+    var out: [char] = []
+    for c in s {
+        if out.len() > 0 {
+            if let Some(both) = unicode.compose(out[^1], c) {
+                out[out.len() - 1] = both
+                continue
+            }
+        }
+        out.push(c)
+    }
+    return out.map((c) => f"{c}").join("")
+}
+
+fun main() {
+    print(composed("Vie\u{323}\u{302}t Nam") == "Việt Nam")
+}
+// output:
+// true
+```
+
+It is not a whole normalization (NFC): a mark that doesn't compose stops the ones after it.
+
 ## Case mapping
 
 The full mappings of the UCD, without a language's tailoring: `to_upper("ß")` is `"SS"`, `to_lower("İ")` is `"i\u{307}"`. Lithuanian, Turkish and Azeri rules (the dotted and dotless i) are not applied.

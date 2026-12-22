@@ -75,12 +75,14 @@ A `FontError` (with `message()`) says why a file can't be used: `Truncated` (cut
 
 A character the font lacks is glyph 0.
 
+A letter followed by combining marks, as in `e\u{301}`, is laid out as the one letter they are (`é`) when the font has it. A mark that has no such letter gets a sign of its own.
+
 A glyph can be made of others, as `é` often is of `e` and an accent; `outline` puts them together.
 
 ### Glyph substitution
 
 ```myla fragment
-fun with_features(self, tags: [str]) -> Font      // a method of Font: ["calt"] turns on Fira Code's ligatures
+fun with_features(self, tags: [str]) -> Font      // a method of Font: ["calt", "liga"] turns on a coding font's ligatures
 fun features(self) -> [str]                       // the GSUB feature tags the face has
 pub fun substitute(f: Font, gs: [int]) -> [int]   // glyphs (-1: not the face's) with f's features applied
 pub fun glyphs_of(f: Font, text: str) -> [int]    // a glyph a character, f's features applied
