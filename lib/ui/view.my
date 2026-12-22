@@ -935,7 +935,7 @@ impl View {
 
     // Ligatures on or off for the text inside: by default code (Markdown's
     // code spans and blocks, a monospaced editor) takes the face's ligatures
-    // (the carried Fira Code's `->`, `!=`, `===`, which keep a caret stop a
+    // (the carried Myla Mono's `->`, `!=`, `===`, which keep a caret stop a
     // character) and other text doesn't; `on` gives every editor inside
     // them, `false` none.
     fun ligatures(self, on: bool = true) -> View {

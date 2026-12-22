@@ -1,0 +1,269 @@
+// The Windows bridge's answers and events (MYLA-1591), without Windows: the
+// snapshots the test driver publishes (`app.listen()`) read as UI Automation
+// reads the elements, through `UiaTree.answer`, and their changes made into
+// its events by `uia_events`. The same bridge called by the system is
+// tests/burn/test_window_uia.py's.
+
+import std.test as t
+from std.window import Key
+import ui
+from ui import by, Model, Context, Job, View, AccessAction, AccessPort, vstack, hstack, text, button, toggle, text_field, secure_field, slider, picker, list, menu_button, item
+from ui.view import action_name
+from ui.uia import UiaTree, UiaValue, UiaAnswer, uia_tree, uia_events, no_tree, I_SIMPLE, I_FRAGMENT, I_ROOT, I_INVOKE, I_TOGGLE, I_VALUE, I_RANGE, I_EXPAND, I_SELECTION, I_SELECTION_ITEM, I_SCROLL_ITEM
+
+enum Msg { Add, Flip(bool), Name(str), Secret(str), Level(float), Size(str), Pick(str) }
+
+struct Shop {
+    n: int,
+    on: bool,
+    name: str,
+    secret: str,
+    level: float,
+    size: str,
+    picked: str,
+}
+
+impl Model<Msg, ()> for Shop {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Add => {
+                self.n += 1
+                return [cx.announce("Added")]
+            }
+            Flip(b) => { self.on = b }
+            Name(s) => { self.name = s }
+            Secret(s) => { self.secret = s }
+            Level(x) => { self.level = x }
+            Size(s) => { self.size = s }
+            Pick(s) => { self.picked = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 6, alignment: .Leading) {
+            text(f"{self.n} in the cart").id("count").accessibility_heading(2)
+            hstack(spacing: 6) {
+                button("Add", cx.send(.Add)).id("add")
+                button("Never", cx.send(.Add)).id("never").disabled(true)
+                menu_button("More") { item("Again", cx.send(.Add)) }
+            }
+            toggle("Gift wrap", cx.bind(self.on, Msg.Flip)).id("gift").accessibility_hint("Costs 2")
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            secure_field("Code", cx.bind(self.secret, Msg.Secret)).id("code")
+            slider(cx.bind(self.level, Msg.Level), min: 0.0, max: 10.0).id("level")
+            picker("Size", cx.bind(self.size, Msg.Size), ["S", "M"]) { (s) => s }
+            list(["a", "b", "c"], (s) => s) { (s) => text(f"Row {s}") }
+                .row_height(20)
+                .selection(cx.bind(self.picked, Msg.Pick))
+                .id("rows")
+                .frame(height: 50)
+        }
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun shop() -> ui.TestApp<Shop, Msg, ()> {
+    return ui.test(Shop { n: 0, on: false, name: "", secret: "ab", level: 2.5, size: "M", picked: "" }, ()).size(320, 420)
+}
+
+// The tree of the updates waiting on `p`, the window at (100, 50), and the
+// events they make after the tree `before`.
+async fun latest(p: AccessPort, before: UiaTree) -> (UiaTree, str) {
+    let us = await p.poll()
+    t.expect(us.len() >= 1)
+    var tree = before
+    var lines: [str] = []
+    for u in us {
+        let now = uia_tree(u.snapshot, Some((100, 50)), u.active)
+        for e in uia_events(now, tree, u.changes) {
+            lines.push(f"{e}")
+        }
+        tree = now
+    }
+    return (tree, lines.join("\n"))
+}
+
+// The element whose `.id` is `id`.
+fun eid_of(tree: UiaTree, id: str) -> int {
+    for s in tree.snap.nodes {
+        if s.id == id {
+            return s.eid
+        }
+    }
+    return -1
+}
+
+fun value(a: UiaAnswer) -> str {
+    return if a.result == 0 { f"{a.value}" } else { f"error {a.result:x}" }
+}
+
+// What an action's answer asks of the loop.
+fun asked(a: UiaAnswer) -> str {
+    let Some((e, act, s)) = a.act else {
+        return value(a)
+    }
+    return f"{action_name(act)} {e} {s}"
+}
+
+#test
+async fun the_tree_as_a_client_walks_it() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let (tree, _) = await latest(p, no_tree())
+    t.expect_eq(tree.dump(), "50032 \"\"\n" +
+        "  50026 \"\" raw\n" +
+        "    50020 \"0 in the cart\"\n" +
+        "    50026 \"\" raw\n" +
+        "      50000 \"Add\" invoke\n" +
+        "      50000 \"Never\" invoke\n" +
+        "      50026 \"\" raw\n" +
+        "        50000 \"More\" invoke expand\n" +
+        "    50002 \"Gift wrap\" toggle\n" +
+        "    50004 \"Name\" value\n" +
+        "    50004 \"Code\" value\n" +
+        "    50015 \"\" value range\n" +
+        "    50026 \"Size\" value selection\n" +
+        "      50026 \"\" raw\n" +
+        "        50020 \"Size\"\n" +
+        "        50026 \"\" raw\n" +
+        "        50026 \"\" raw\n" +
+        "          50013 \"S\" item\n" +
+        "          50013 \"M\" item\n" +
+        "    50008 \"\" selection\n" +
+        "      50007 \"Row a\" item scroll-item\n" +
+        "        50020 \"Row a\" scroll-item\n" +
+        "      50007 \"Row b\" item scroll-item\n" +
+        "        50020 \"Row b\" scroll-item\n" +
+        "      50007 \"Row c\" item scroll-item\n" +
+        "        50020 \"Row c\" scroll-item")
+    // from the window down, across and up again; the ends are empty
+    let top = tree.children(0)[0]
+    t.expect_eq(value(tree.answer(0, I_FRAGMENT, 3, 3)), f"element {top} interface 1")
+    t.expect_eq(value(tree.answer(0, I_FRAGMENT, 3, 1)), "empty")
+    t.expect_eq(value(tree.answer(0, I_FRAGMENT, 3, 0)), "empty")
+    t.expect_eq(value(tree.answer(top, I_FRAGMENT, 3, 0)), "element 0 interface 1")
+    let ks = tree.children(top)
+    t.expect_eq(value(tree.answer(ks[0], I_FRAGMENT, 3, 1)), f"element {ks[1]} interface 1")
+    t.expect_eq(value(tree.answer(ks[1], I_FRAGMENT, 3, 2)), f"element {ks[0]} interface 1")
+    t.expect_eq(value(tree.answer(ks[0], I_FRAGMENT, 3, 2)), "empty")
+    t.expect_eq(value(tree.answer(top, I_FRAGMENT, 3, 4)), f"element {ks[^1]} interface 1")
+    t.expect_eq(value(tree.answer(ks[0], I_FRAGMENT, 8)), "element 0 interface 2")
+    t.expect_eq(value(tree.answer(ks[0], I_FRAGMENT, 4)), f"runtime id {ks[0]}")
+}
+
+#test
+async fun properties_boxes_and_patterns() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let (tree, _) = await latest(p, no_tree())
+    let of = (id: str, prop: int) => f"{tree.property(eid_of(tree, id), prop)}"
+    t.expect_eq(of("count", 30173), "80052")              // a heading of level 2
+    t.expect_eq(of("gift", 30013), "\"Costs 2\"")
+    t.expect_eq(of("gift", 30011), "\"gift\"")
+    t.expect_eq(of("never", 30010), "false")
+    t.expect_eq(of("add", 30010), "true")
+    t.expect_eq(of("add", 30009), "true")
+    t.expect_eq(of("count", 30009), "false")
+    t.expect_eq(of("code", 30019), "true")
+    t.expect_eq(of("add", 30022), "false")
+    t.expect_eq(of("add", 30015), "language en-GB")
+    t.expect_eq(of("add", 30999), "empty")
+    // the window's own are its host's, but for these
+    t.expect_eq(f"{tree.property(0, 30003)} {tree.property(0, 30024)} {tree.property(0, 30020)}", "50032 \"Myla\" empty")
+    t.expect_eq(value(tree.answer(0, I_SIMPLE, 6)), "host")
+    // boxes on the screen, what is under a point, and outside everything
+    let add = a.find(by.id("add"))
+    let r = add.rect
+    t.expect_eq(value(tree.answer(add.eid, I_FRAGMENT, 5)), f"box {r.x.round() + 100.0} {r.y.round() + 50.0} {r.width.round()} {r.height.round()}")
+    t.expect_eq(value(tree.answer(0, I_ROOT, 3, x: r.x + 105.0, y: r.y + 55.0)), f"element {add.eid} interface 1")
+    t.expect_eq(value(tree.answer(0, I_ROOT, 3, x: 5.0, y: 5.0)), "element 0 interface 1")
+    // the third row starts below the list's edge
+    let rows = tree.children(a.find(by.id("rows")).eid)
+    t.expect_eq(f"{tree.property(rows[0], 30022)} {tree.property(rows[2], 30022)}", "false false")
+    t.expect_eq(f"{tree.property(rows[1], 30152)} of {tree.property(rows[1], 30153)}", "2 of 3")
+    // patterns: asked for by their numbers, refused where there is none
+    t.expect_eq(value(tree.answer(add.eid, I_SIMPLE, 4, 10000)), f"element {add.eid} interface 3")
+    t.expect_eq(value(tree.answer(add.eid, I_SIMPLE, 4, 10015)), "empty")
+    t.expect_eq(value(tree.answer(add.eid, I_SIMPLE, 4, 10014)), "empty")
+    let code = a.find(by.id("code")).eid
+    t.expect_eq(value(tree.answer(code, I_VALUE, 4)), "\"••\"")
+    t.expect_eq(value(tree.answer(code, I_VALUE, 5)), "false")
+    let level = a.find(by.id("level")).eid
+    t.expect_eq(value(tree.answer(level, I_RANGE, 4)), "2.5")
+    t.expect_eq(value(tree.answer(level, I_RANGE, 6)), "10")
+    t.expect_eq(value(tree.answer(level, I_RANGE, 7)), "0")
+    let size = a.find(by.label("M"))
+    t.expect_eq(value(tree.answer(size.eid, I_SELECTION_ITEM, 6)), "true")
+    t.expect_eq(value(tree.answer(a.find(by.label("S")).eid, I_SELECTION_ITEM, 6)), "false")
+    // an element that is gone
+    t.expect_eq(value(tree.answer(99999, I_FRAGMENT, 5)), "error 80040201")
+}
+
+#test
+async fun actions_and_what_refuses_them() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let (tree, _) = await latest(p, no_tree())
+    let e = (id: str) => eid_of(tree, id)
+    t.expect_eq(asked(tree.answer(e("add"), I_INVOKE, 3)), f"press {e("add")} ")
+    t.expect_eq(asked(tree.answer(e("never"), I_INVOKE, 3)), "error 80040200")
+    t.expect_eq(asked(tree.answer(e("gift"), I_TOGGLE, 3)), f"toggle {e("gift")} ")
+    t.expect_eq(asked(tree.answer(e("name"), I_VALUE, 3, text: "Bo")), f"set-text {e("name")} Bo")
+    t.expect_eq(asked(tree.answer(e("level"), I_RANGE, 3, x: 7.0)), f"set-value {e("level")} 7")
+    t.expect_eq(asked(tree.answer(e("level"), I_RANGE, 3, x: 11.0)), "error 80070057")
+    t.expect_eq(asked(tree.answer(e("name"), I_FRAGMENT, 7)), f"focus {e("name")} ")
+    t.expect_eq(asked(tree.answer(e("count"), I_FRAGMENT, 7)), "error 80131509")
+    // a menu's button: opened by its menu, closed as it is: nothing to do
+    let more = a.find(by.label("More")).eid
+    t.expect_eq(asked(tree.answer(more, I_EXPAND, 3)), f"show-menu {more} ")
+    t.expect_eq(asked(tree.answer(more, I_EXPAND, 4)), "nothing")
+    // an item: chosen, and the focus given to its list
+    let row = tree.children(e("rows"))[1]
+    t.expect_eq(asked(tree.answer(row, I_SELECTION_ITEM, 3)), f"select {row} ")
+    t.expect_eq(asked(tree.answer(row, I_FRAGMENT, 7)), f"focus {e("rows")} ")
+    t.expect_eq(asked(tree.answer(row, I_SCROLL_ITEM, 3)), f"scroll-into-view {row} ")
+    t.expect_eq(asked(tree.answer(a.find(by.label("S")).eid, I_SELECTION_ITEM, 3)), f"press {a.find(by.label("S")).eid} ")
+}
+
+#test
+async fun changes_become_events() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let (first, _) = await latest(p, no_tree())
+    let e = (id: str) => eid_of(first, id)
+    await a.press(by.id("add"))
+    let (t1, pressed) = await latest(p, first)
+    // (the press moves the focus, the release does it)
+    t.expect_eq(pressed, f"event 20005 on {e("add")}\n" +
+        f"property 30005 of {e("count")}: \"0 in the cart\" -> \"1 in the cart\"\nsaid polite on 0: Added")
+    await a.press(by.id("gift"))
+    let (t2, flipped) = await latest(p, t1)
+    t.expect_eq(flipped, f"event 20005 on {e("gift")}\nproperty 30086 of {e("gift")}: 0 -> 1")
+    await a.type_into(by.id("name"), "B")
+    let (t3, typed) = await latest(p, t2)
+    t.expect_eq(typed, f"event 20005 on {e("name")}\nproperty 30045 of {e("name")}: \"\" -> \"B\"")
+    // a row chosen: the focus is on the row, not on its list
+    await a.press(by.label("Row b"))
+    let (t4, chosen) = await latest(p, t3)
+    let rows = t4.children(e("rows"))
+    t.expect_eq(chosen, f"property 30079 of {rows[1]}: false -> true\nevent 20012 on {rows[1]}\nevent 20005 on {rows[1]}")
+    t.expect_eq(value(t4.answer(0, I_ROOT, 4)), f"element {rows[1]} interface 1")
+    t.expect_eq(f"{t4.property(rows[1], 30008)} {t4.property(e("rows"), 30008)}", "true false")
+    await a.key(Key.Up)
+    let (t5, moved) = await latest(p, t4)
+    t.expect_eq(moved, f"property 30079 of {rows[0]}: false -> true\nevent 20012 on {rows[0]}\n" +
+        f"property 30079 of {rows[1]}: true -> false\nevent 20005 on {rows[0]}")
+    // a menu opened and closed
+    let more = a.find(by.label("More")).eid
+    await a.press(by.label("More"))
+    let (t6, opened) = await latest(p, t5)
+    t.expect(opened.contains("children of 0") && opened.contains("event 20003 on ") && opened.contains(f"property 30070 of {more}: 0 -> 1"))
+    await a.key(Key.Escape)
+    let (_, closed) = await latest(p, t6)
+    t.expect(closed.contains("children of 0") && closed.contains("event 20007 on 0") && closed.contains(f"property 30070 of {more}: 1 -> 0"))
+}

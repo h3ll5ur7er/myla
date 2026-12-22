@@ -174,7 +174,7 @@ impl App {
     fun created(var self, c: Created, cx: Context<Msg, ()>) -> [Job] {
         match c.result {
             Err(e) => {
-                self.new_file.failed(f"{c.path}: {e}")
+                self.new_file.failed(msg.not_made(c.path, e.what(), e.detail()))
                 return []
             }
             Ok(stamp) => { self.new_file.made() }
@@ -279,7 +279,7 @@ impl App {
                 if i >= 0 {
                     self.replace_text(i, s.was)
                 }
-                self.notice = Label.Said(msg.not_saved(f"{e}"))
+                self.notice = Label.Said(msg.not_saved(e.what(), e.detail()))
             }
         }
         return []

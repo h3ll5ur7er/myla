@@ -14,14 +14,14 @@ import std.path as path
 import ui
 import msg as tr
 import std.i18n as i18n
-from std.i18n import Catalog
+from std.i18n import Catalog, Message
 from ui import Label
 from ui import Model, Context, Job, View, light, dark, alert_button
 from core.settings import Settings, default_settings, columns
 from core.task import Task, parse_task
 from core.filter import Filter, no_filter, values_of
 from core.edit import NewTask
-from core.workflow import Verdict, can_move
+from core.workflow import can_move, refused
 from core.store import TaskFile, Stamp, Board, task_files
 from core.wiki import Page, Index, Resolved, page_names, resolve, tree_order
 from core.check import Report
@@ -43,7 +43,7 @@ import views.filter_bar as filter_bar
 from views.filter_bar import Offer
 from views.board import BoardAsks
 import views.search as search
-from app.history import Place, History, no_history, place_words, place_message
+from app.history import Place, History, no_history, place_message
 from app.searching import Found
 from app.commands import Do, commands_of
 from app.moves import Plan, Moved, plan
@@ -111,7 +111,7 @@ pub struct App {
     pages: [Page],
     // what didn't read as a task, and the check's lines by file
     problems: [str],
-    findings: [str: [str]],
+    findings: [str: [Message]],
     // how far a load got, and why it stopped if it did
     loading: bool,
     failed: str,
@@ -153,7 +153,7 @@ pub struct App {
     // MYLA-1310: the findings (each one's file and line), the panel shown
     // or not, and how often the files on disk are looked at (0: never;
     // tests drive it by hand)
-    checks: [(str, str)],
+    checks: [(str, Message)],
     checks_shown: bool,
     watch_ms: int,
     // MYLA-1640: the locale the window speaks ("": the system's, the
@@ -237,7 +237,7 @@ impl App {
         // the rules on moving the task in a file to a state, for the columns
         let judge = (key: str, to: str) => match by_path.get(key) {
             Some(t) => can_move(settings, t, to)
-            None => Verdict.Refused("not a task of this board")
+            None => refused("elsewhere", key, to)
         }
         self.board.fill((status) => shown.filter((t) => t.status == status).map<CardInfo>((t) => card_of(t, findings.get_or(t.path, []).len())), judge)
         self.board.select(self.open)
@@ -263,14 +263,14 @@ impl App {
 
     // The board check's findings shown by their files; the load is over.
     fun take_report(var self, r: Report) {
-        var by: [str: [str]] = [:]
+        var by: [str: [Message]] = [:]
         for f in r.findings {
             var lines = by.get_or(f.file, [])
-            lines.push(f.text)
+            lines.push(f.said)
             by[f.file] = lines
         }
         self.findings = by
-        self.checks = r.findings.map<(str, str)>((f) => (f.file, f.text))
+        self.checks = r.findings.map<(str, Message)>((f) => (f.file, f.said))
         self.loading = false
         self.pane.findings = by.get_or(self.open, [])
         self.refresh()
@@ -326,22 +326,22 @@ impl App {
         match link_destination(self.settings.prefix, self.tasks, self.pages, exists_below(self.root), target) {
             Task(key) => { return self.go(Place.Board(key), cx) }
             Page(p) => { return self.go(Place.Wiki(p), cx) }
-            Stay(why) => { self.notice = Label.Plain(why) }
+            Stay(why) => { self.notice = Label.Said(why) }
         }
         return []
     }
 }
 
 // The window's title: the board's name, where the window is, the filter;
-// in the window's language once it has a catalog (MYLA-1640).
+// in the window's language once it has a catalog (MYLA-1640), else the
+// reference's.
 pub fun window_title(a: App) -> str {
-    let words = a.filter.words()
-    let filtered = words.len() > 0 && a.sidebar.section == sidebar.Section.Board
-    let Some(cat) = a.cat else {
-        let name = if a.settings.name.len() > 0 { a.settings.name } else { "Genbeya Lite" }
-        let filter = if filtered { f" — filtered: {words}" } else { "" }
-        return f"{name} — {place_words(a.place())}{filter}"
+    let cat = match a.cat {
+        Some(c) => c
+        None => tr.catalog(tr.REFERENCE)
     }
+    let words = a.filter.words(cat)
+    let filtered = words.len() > 0 && a.sidebar.section == sidebar.Section.Board
     let name = if a.settings.name.len() > 0 { a.settings.name } else { cat.text(tr.app_name()) }
     let place = cat.text(place_message(a.place()))
     return cat.text(if filtered { tr.window_title_filtered(name, place, words) } else { tr.window_title(name, place) })

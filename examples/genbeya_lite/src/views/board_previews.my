@@ -6,6 +6,8 @@
 // The samples are functions the picture tests use too.
 
 import ui
+import msg
+from core.workflow import Refusal
 from views.host import preview_view
 from ui import View, Preview, DropState, preview, dark, constant, no_action
 from core.filter import no_filter
@@ -46,9 +48,9 @@ pub fun sample_search() -> View {
 }
 
 pub fun sample_findings() -> View {
-    return findings.findings_view([("tasks/Board/DEMO-5.md", "tasks/Board/DEMO-5.md: warning: done with 1 unticked item"),
-                                   ("tasks/Board/DEMO-5.md", "tasks/Board/DEMO-5.md: warning: done without an '## Evidence' heading"),
-                                   ("tasks/Editor/DEMO-11.md", "tasks/Editor/DEMO-11.md: error: duplicate id DEMO-2")], (k) => no_action(), no_action())
+    return findings.findings_view([("tasks/Board/DEMO-5.md", msg.check_unticked("tasks/Board/DEMO-5.md", 1)),
+                                   ("tasks/Board/DEMO-5.md", msg.check_no_evidence("tasks/Board/DEMO-5.md", "done")),
+                                   ("tasks/Editor/DEMO-11.md", msg.check_file_name("tasks/Editor/DEMO-11.md", "DEMO-2"))], (k) => no_action(), no_action())
 }
 
 // The window with a task open and the palette showing its moves.
@@ -61,7 +63,7 @@ pub fun sample_palette() -> App {
 // The window asking whether to move a task with open boxes to done.
 pub fun sample_asking() -> App {
     var a = sample_app("tasks/Board/DEMO-2.md", false)
-    a.ask = Plan { to: "done", moving: [], asking: ["tasks/Board/DEMO-2.md"], question: "2 boxes are not ticked: move DEMO-2 to done anyway?", staying: [] }
+    a.ask = Plan { to: "done", moving: [], asking: ["tasks/Board/DEMO-2.md"], question: ui.Label.Said(msg.open_boxes(2, "DEMO-2", "done")), staying: [] }
     a.asking = true
     return a
 }
@@ -71,7 +73,7 @@ pub fun refusing_column() -> View {
     var c = sample_column(3)
     c.status = "review"
     let s = DropState { active: true, over: true, accepts: false, index: -1 }
-    return column.looked(column_shown(c), s, "review needs an '## Evidence' heading: say what proves the work")
+    return column.looked(column_shown(c), s, Some(Refusal { why: "evidence", id: "DEMO-2", to: "review" }))
         .padding(8)
         .fill(alignment: .Top)
         .background(.Window)

@@ -18,8 +18,8 @@
 // `myla check` take every file under `src/`; and `myla new <name>` creates a
 // project, `myla clean [--deps]` removes `build/` (and `.myla/`), `myla fetch
 // [--update]` resolves the Git dependencies and writes `myla.lock` (MYLA-95);
-// `myla i18n check|gen` checks the message catalogs and writes their module
-// (i18n_cmd.my, MYLA-1634).
+// `myla i18n check|gen|stats` checks the message catalogs, writes their module
+// and says how far each locale is (i18n_cmd.my, MYLA-1634, MYLA-1656).
 //
 // The options, before or after the file: `--stdlib <dir>`, `--package
 // name=dir` (repeatable), a dependency whose modules `import name…` finds in
@@ -80,9 +80,9 @@ fun usage_lines() -> [str] {
         "  check [options]                      type-check every file under src/",
         "  clean [--deps]                       remove build/ (--deps: and the fetched dependencies, .myla/)",
         "  fetch [--update]                     resolve the Git dependencies, check them out and write myla.lock",
-        "  i18n  check|gen [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>] [--features]  the message",
+        "  i18n  check|gen|stats [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>] [--features]  the message",
         "                                       catalogs (myla.toml's [i18n]): check them against the reference's, or",
-        "                                       write their typed module",
+        "                                       write their typed module; stats: how far each locale is",
         "options:",
         "  --stdlib <dir>        the directory holding std/ (default: $MYLA_STDLIB, else the standard library built into myla)",
         "  --package <name=dir>  a dependency: imports of <name> resolve in <dir> (repeatable); --package <dir>: named by",

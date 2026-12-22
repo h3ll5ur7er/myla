@@ -538,7 +538,7 @@ view asking_delete(delete: Action) {
 
 | Modifier | Shows |
 | --- | --- |
-| `alert(title, message, is_presented: Binding<bool>) { … }` | a question with buttons; without any, an OK |
+| `alert(title, message, is_presented: Binding<bool>) { … }` | a question with buttons, one under the other when they don't fit side by side; without any, an OK |
 | `dialog(is_presented: Binding<bool>) { … }`, `sheet(is_presented: Binding<bool>) { … }` | anything in the middle, or at the top, of the window; nothing else can be used meanwhile |
 | `popover(is_presented: Binding<bool>, placement: Placement = .Below) { … }` | something beside the view; a click elsewhere closes it |
 
@@ -700,7 +700,7 @@ A size that must hold text should come from the font: `e.text_height(f: Font = .
 
 ## Fonts
 
-A program that names no font draws with the one that comes with the library, so it looks the same on every computer. Its name is `CARRIED_FAMILY`; it is a font of fixed width.
+A program that names no font draws with Myla Mono (`CARRIED_FAMILY`), so it looks the same on every computer. It is a font of fixed width with real bold and italic letters, Latin (Vietnamese too), Greek and Cyrillic, and ligatures in code. It adds about 0.5 MB to a program.
 
 ```myla fragment
 let system = ui.options().font_family("")            // the system's usual font
@@ -714,18 +714,12 @@ A name or file that isn't found leaves the font as it was.
 | --- | --- |
 | `Typeface` | a family: `regular`, `bold`, `italic`, `bold_italic` (each may be missing and is then imitated), `monospaced`, `ligatures` |
 | `typeface(regular, bold = None, italic = None, bold_italic = None, ligatures: [str] = ["calt"]) -> Typeface` | a family from fonts of [[Language/Standard-library/Font]] |
-| `carried() -> Typeface`, `carried_regular()` | the font that comes with the library; keep it, making it takes a moment |
+| `carried() -> Typeface`, `carried_regular()` | the font that comes with the library; keep it, making it takes a moment. `myla_mono()` in `ui.mylamono` is the same |
 | `file_typeface(path: str) -> Option<Typeface>` | the family in a file (in `ui.app`) |
 | `is_monospaced(f) -> bool` | whether all characters have the same width |
-| `tf.styled(bold: bool, italic: bool) -> Drawn` | the font of a family for a style, and what has to be imitated: `face`, `index`, `strike`, `slant` |
-
-**Myla Mono** (`ui.mylamono`, made by `myla_mono()`) is a second font for programs, with Latin (Vietnamese too), Greek and Cyrillic letters, real italics and ligatures. It isn't part of `import ui`, because it adds about 0.5 MB to a program:
-
-```myla fragment
-from ui.mylamono import myla_mono
-
-let o = ui.options().typeface(myla_mono())
-```
+| `tf.styled(bold: bool, italic: bool) -> Drawn` | the font of a family for a style, and what has to be imitated: `index` (0 regular, 1 bold, 2 italic, 3 bold italic), `strike`, `slant` |
+| `tf.face(index: int) -> Option<Font>`, `tf.has(index: int) -> bool` | the font of that number; whether the family has one |
+| `tf.unpacked() -> Typeface`, `tf.is_packed(index: int) -> bool` | the family with every font decoded; whether one isn't yet. `carried()` leaves `bold`, `italic` and `bold_italic` empty until text needs them, so ask with `face` |
 
 `.ligatures(on: bool = true)` on a view lets text join signs such as `->` or `!=`, or with `false` keeps code from doing so.
 
@@ -806,7 +800,7 @@ view next() {
 
 `cx.announce("Saved")` reads something out that isn't shown.
 
-On Linux, screen readers such as Orca work with every program. The environment variable `MYLA_UI_ACCESSIBILITY=off` switches that off. In a browser, the page gets hidden elements that a screen reader finds.
+Screen readers work with every program: Orca on Linux, Narrator and NVDA on Windows (there a field's text is read whole, not yet word by word). The environment variable `MYLA_UI_ACCESSIBILITY=off` switches that off. In a browser, the page gets hidden elements that a screen reader finds.
 
 `app.audit()` in a [test](#testing) finds missing names, weak contrast and targets that are too small.
 
@@ -1037,15 +1031,16 @@ Some parts of the library are in every program although it may never use them. A
 ui.automation = false
 ```
 
-| Feature | Without it | Smaller by (x86-64 Linux) |
+| Feature | Without it | Smaller by (x86-64) |
 | --- | --- | ---: |
-| `ui.automation` | `ui.launch`, and tools that drive the program from outside, can't reach it. With `MYLA_UI_AUTOMATION` set the program says `not served` and goes on. `ui.test` and `myla preview` work as before | 170 to 185 KB |
+| `ui.automation` | `ui.launch`, and tools that drive the program from outside, can't reach it. With `MYLA_UI_AUTOMATION` set the program says `not served` and goes on. `ui.test` and `myla preview` work as before | 170 to 190 KB |
 | `ui.atspi` | Screen readers and other assistive tools can't read the program on Linux | about 290 KB |
-| `ui.locale_de_ch`, `ui.locale_en_us` | The library's own words (Cut, Copy, OK, …), and numbers and dates, are in British English there, unless the program brings that language itself | 10 KB each when the program has no translations of its own, else 1 KB |
+| `ui.uia` | Screen readers can't read the program on Windows | about 75 KB, on Windows only |
+| `ui.locale_de_ch`, `ui.locale_en_us`, `ui.locale_fr`, `ui.locale_fr_ch`, `ui.locale_it`, `ui.locale_it_ch`, `ui.locale_vi` | The library's own words (Cut, Copy, OK, …), and numbers and dates, are in British English there, unless the program brings that language itself | 85 KB for all seven when the program has no translations of its own, else 4 KB |
 
-In code each is a constant of `ui.features`: `AUTOMATION`, `ATSPI`, `LOCALE_DE_CH`, `LOCALE_EN_US`.
+`fr_ch` and `it_ch` take most of their words from `fr` and `it`: leave those in when you keep the Swiss ones. In code each feature is a constant of `ui.features`: `AUTOMATION`, `ATSPI`, `UIA`, `LOCALE_DE_CH`, `LOCALE_EN_US`, `LOCALE_FR`, `LOCALE_FR_CH`, `LOCALE_IT`, `LOCALE_IT_CH`, `LOCALE_VI`.
 
-Leave `ui.atspi` on in every program other people use: people who depend on a screen reader can't use it otherwise. Turning `ui.automation` off for a release only (`myla build --feature ui.automation=false`) keeps it for your tests.
+Leave `ui.atspi` and `ui.uia` on in every program other people use: people who depend on a screen reader can't use it otherwise. Turning `ui.automation` off for a release only (`myla build --feature ui.automation=false`) keeps it for your tests.
 
 ## Where the names come from
 

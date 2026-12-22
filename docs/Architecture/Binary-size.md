@@ -65,13 +65,15 @@ The to-do list (`examples/ui_todo.my`) on x86-64 Linux after the round, 2,357,89
 | | Bytes | When it runs |
 | --- | ---: | --- |
 | AT-SPI bridge and std.dbus | 289,928 | a desktop with an accessibility bus (D490) |
-| The carried font, two faces | 206,185 | the program names no font, or its font isn't found; always in a page |
+| The carried font (Fira Code's two faces then) | 206,185 | the program names no font, or its font isn't found; always in a page |
 | Automation server (std.json, the audit, the PNG of a screenshot) | 190,410 | `MYLA_UI_AUTOMATION` (D434) |
 | std.i18n, three locales, lib/ui's catalogs | 152,310 | a message is shown; of it the locales `de-CH` and `en-US` 20,444, lib/ui's catalogs and what only they use 95,920 |
 | Deep copies of values crossing tasks | 130,048 | such a value is shared |
 | X11 | 76,453 | a window that isn't headless |
 | Audit | 27,031 | the automation server's `audit` |
 | Recording of events and requests | 21,838 | `MYLA_UI_RECORD` |
+
+What a further locale costs (2026-12-22, [[MYLA-1831]], x86-64 Linux): in every program with a window lib/ui's own words and the locale's numbers, 15,784 bytes for `fr`, 16,888 `it`, 8,064 `vi`, 12,872 `fr-CH`, 9,000 `it-CH`, 62,608 together (2.3 % of the to-do list); in Genbeya Lite, whose locales' numbers lib/ui carries already, about 8 KB for each language's 152 messages; in a program without a window that ships it 8 to 20 KB, in one that doesn't nothing. The generated module leaves the catalogs' comments out (3,288 bytes of the to-do list).
 
 `i18n_cli`, a command line program with three locales, is 230,151 bytes: std.i18n 87,838, std.num (decimal texts, 20,856 of it a table of powers of ten) 32,746, the runtime 38 KB, the locales 28,790, its own code and catalogs 13,814.
 
@@ -109,22 +111,35 @@ With features left out ([[MYLA-1739]], D520; `myla build --feature ui.atspi=fals
 
 | Left out | x86-64 Linux | aarch64 Linux | x86-64 Windows | wasm32 |
 | --- | ---: | ---: | ---: | ---: |
-| nothing: Genbeya Lite | 3,254,432 | 5,853,640 | 3,005,440 | 3,925,843 |
-| `ui.automation` | -172,648 | -282,408 | -188,416 | -32,367 |
-| `ui.atspi` | -286,344 | -488,616 | 0 | 0 |
-| `ui.locale_de_ch`, `ui.locale_en_us` | -1,136 | -1,664 | -1,536 | -1,671 |
-| all four | -463,176 | -776,424 | -190,464 | -34,038 |
-| nothing: the to-do list | 2,380,360 | 4,194,240 | 2,077,184 | 2,781,186 |
-| `ui.automation` | -184,704 | -303,336 | -205,312 | -34,059 |
-| `ui.atspi` | -290,440 | -495,560 | 0 | 0 |
-| `ui.locale_de_ch`, `ui.locale_en_us` | -23,920 | -30,296 | -22,528 | -29,941 |
-| all four | -501,848 | -833,512 | -227,840 | -64,000 |
+| nothing: Genbeya Lite | 3,725,648 | 6,409,168 | 3,552,768 | 4,449,381 |
+| `ui.automation` | -171,040 | -282,312 | -188,416 | -32,367 |
+| `ui.atspi` | -290,760 | -488,608 | 0 | 0 |
+| `ui.uia` | 0 | 0 | -73,728 | 0 |
+| the seven `ui.locale_…` | -3,896 | -4,848 | -5,120 | -4,868 |
+| all of them | -464,568 | -779,520 | -267,264 | -37,235 |
+| nothing: the to-do list | 2,797,312 | 4,670,040 | 2,568,192 | 3,245,852 |
+| `ui.automation` | -188,800 | -303,784 | -204,800 | -34,059 |
+| `ui.atspi` | -294,536 | -495,560 | 0 | 0 |
+| `ui.uia` | 0 | 0 | -74,752 | 0 |
+| the seven `ui.locale_…` | -85,208 | -113,328 | -82,432 | -111,910 |
+| all of them | -564,776 | -916,984 | -362,496 | -145,969 |
 
-Genbeya Lite ships the same two locales itself, so their data stays; what goes is lib/ui's words in them. A page has no server to leave out (`SOCKETS`), only what it is made of.
+Measured with Myla Mono, Windows' bridge and the five locales of the same week in. Genbeya Lite ships the same locales itself, so their data stays; what goes is lib/ui's words in them. A page has no server to leave out (`SOCKETS`), only what it is made of.
 
 ## What was left
 
-- The carried font as compressed text: about 60 KB less for a decompression at each start that uses it ([[MYLA-1740]]).
+- The carried font as compressed text: done with Myla Mono (below).
 - Functions that are the same but for their names (instances over types of one layout) made one: 30 KB of x86-64's code, 69 KB of aarch64's as it was. Not worth the risk to what tells functions apart (their positions, gdb's names).
 - aarch64's code is still 1.9 times x86-64's: every temporary has a frame cell there ([[MYLA-1736]]).
 - `as -O` picks shorter encodings: 26 KB of x86-64's code, on the machine's own assembler only.
+
+## Myla Mono
+
+The carried font became Myla Mono ([[MYLA-1762]]): four faces instead of two, with Vietnamese, Greek and Cyrillic, 518 KB as deflated base-95 text where Fira Code's were 203 KB stored; std.compress's inflate, which a program that decodes no PNG didn't carry; and the table of `unicode.compose` (6 KB, [[MYLA-1764]]). Bytes before and after, with what else changed in that branch:
+
+| Program | x86-64 Linux | aarch64 Linux | x86-64 Windows | wasm32 |
+| --- | ---: | ---: | ---: | ---: |
+| `ui_todo` | 2,779,936 → 3,137,528 | 4,650,528 → 5,045,520 | 2,079,744 → 2,432,512 | 2,902,166 → 3,284,252 |
+| Genbeya Lite | 3,936,368 → 4,293,296 | 6,611,464 → 7,005,744 | 3,006,464 → 3,359,232 | 4,137,391 → 4,517,968 |
+
+`myla` went from 11,934,464 to 11,781,848 bytes and `myla-lsp` from 10,144,264 to 9,957,248: they carry `lib/`, which held Myla Mono's module already and no longer has Fira Code's.

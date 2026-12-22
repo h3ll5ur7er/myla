@@ -34,16 +34,23 @@ I18N = "examples/i18n_cli/src/main.my"
 TODO = "examples/ui_todo.my"
 
 # (program, target): bytes, as `myla build` writes it (2026-12-22, MYLA-1731
-# to MYLA-1735, and without the functions' names, MYLA-1738)
+# to MYLA-1735, and without the functions' names, MYLA-1738; the to-do list's with Myla Mono as the font a UI program
+# carries, MYLA-1762: four faces, 518 KB deflated, where Fira Code's two were
+# 203 KB, and std.compress's inflate; the to-do list and i18n_cli again with
+# French, Italian and Vietnamese, and Switzerland's French and Italian,
+# MYLA-1831, MYLA-1833: 63 KB of words and numbers in every program with a
+# window, 61 KB in i18n_cli)
 SIZES = {
     ("hello", "x86_64-linux"): 18_208,
     ("hello", "wasm32-wasi"): 22_154,
-    (I18N, "x86_64-linux"): 235_424,
-    (I18N, "wasm32-wasi"): 371_280,
-    (TODO, "x86_64-linux"): 2_380_360,
-    (TODO, "aarch64-linux"): 4_193_488,
-    (TODO, "x86_64-windows"): 2_076_672,
-    (TODO, "wasm32-wasi"): 2_780_323,
+    (I18N, "x86_64-linux"): 295_272,
+    (I18N, "wasm32-wasi"): 451_952,
+    (TODO, "x86_64-linux"): 2_797_312,
+    (TODO, "aarch64-linux"): 4_670_040,
+    # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
+    # std.window_com 6 KB, the runtime's stubs 1 KB, what they use of std
+    (TODO, "x86_64-windows"): 2_568_192,
+    (TODO, "wasm32-wasi"): 3_245_852,
 }
 MARGIN = 1.05
 TOOLS = {"x86_64-linux": ("as", "ld"), "aarch64-linux": ("clang", "ld.lld"), "wasm32-wasi": ("clang", "wasm-ld"),

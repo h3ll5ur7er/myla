@@ -105,7 +105,7 @@ class Features(unittest.TestCase):
         with open(src, "w", encoding="utf-8") as fh:
             fh.write("import ui.messages as messages\nfun main() {\n    print(messages.locales().join(\" \"))\n"
                      "    print(messages.catalog(\"de-CH\").text(messages.copy()))\n}\n")
-        for flags, want in (((), "en-GB de-CH en-US\nKopieren\n"), (("--feature", "ui.locale_de_ch=false"), "en-GB en-US\nCopy\n")):
+        for flags, want in (((), "en-GB de-CH en-US fr fr-CH it it-CH vi\nKopieren\n"), (("--feature", "ui.locale_de_ch=false"), "en-GB en-US fr fr-CH it it-CH vi\nCopy\n")):
             proc = subprocess.run([self.myla, "interp", *flags, "--stdlib", STDLIB_ROOT, src], capture_output=True, text=True)
             self.assertEqual((proc.stdout, proc.stderr), (want, ""))
 

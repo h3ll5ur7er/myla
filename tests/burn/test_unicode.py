@@ -155,6 +155,33 @@ class UnicodeConformance:
         self.assertEqual(got, b"|".join([offsets, offsets, offsets, b"7 9!", b"A\xff\xc3\x89\xe2\x82 X\xef",
                                          b"A\xff\xc3\x89\xe2\x82 X\xef", b"a\xff\xc3\xa9\xe2\x82 x\xef"]) + b"\n")
 
+    def check_composites(self, cps: range) -> None:
+        """`compose` against NFC: each character that decomposes to two or
+        more, from all its marks and from what is left of it without each
+        mark in turn (`ê` and a dot below: `ệ`)."""
+        if unicodedata.unidata_version != VERSION:
+            self.skipTest(f"Python's unicodedata is {unicodedata.unidata_version}, not {VERSION}")
+        want: dict[str, str] = {}
+        for c in cps:
+            if 0xD800 <= c <= 0xDFFF:
+                continue
+            whole = unicodedata.normalize("NFD", chr(c))
+            if len(whole) < 2:
+                continue
+            texts = {whole}
+            for i in range(1, len(whole)):
+                rest = unicodedata.normalize("NFC", whole[:i] + whole[i + 1:])
+                if len(rest) == 1:
+                    texts.add(rest + whole[i])
+            for t in texts:
+                nfc = unicodedata.normalize("NFC", t)
+                if len(t) == 2 or len(nfc) == 1:
+                    want[" ".join(f"{ord(x):04X}" for x in t)] = " ".join(f"{ord(x):X}" for x in nfc)
+        self.assertGreater(len(want), 500)
+        got = self.runner.run("compose", "\n".join(want) + "\n")
+        bad = [f"{t}: want {w}, got {g}" for (t, w), g in zip(want.items(), got, strict=True) if w != g]
+        self.assertEqual(bad[:20], [], f"{len(bad)} of {len(want)} differ from NFC")
+
     def check_chars(self, ranges: list[tuple[int, int]]) -> None:
         if unicodedata.unidata_version != VERSION:
             self.skipTest(f"Python's unicodedata is {unicodedata.unidata_version}, not {VERSION}")
@@ -195,6 +222,10 @@ class TestUnicodeNative(UnicodeConformance, unittest.TestCase):
         self.check_chars([(0, 0x10FFFF)])
 
 
+    def test_every_composite(self) -> None:
+        self.check_composites(range(0x110000))
+
+
 class TestUnicodeInterpreted(UnicodeConformance, unittest.TestCase):
     runner = Runner(None)
 
@@ -203,6 +234,9 @@ class TestUnicodeInterpreted(UnicodeConformance, unittest.TestCase):
 
     def test_line_break_test(self) -> None:
         self.assertEqual(self.check_lines(), 10274)
+
+    def test_some_composites(self) -> None:
+        self.check_composites(range(0xC0, 0x2000))
 
     def test_some_scalars(self) -> None:
         self.check_chars([(0, 0x24F), (0x370, 0x3FF), (0x1E00, 0x1FFF), (0xFB00, 0xFB4F), (0x1F600, 0x1F64F)])

@@ -5,6 +5,7 @@
 // functions the picture tests use too.
 
 import ui
+import msg
 from views.host import preview_view
 from ui import View, Preview, vstack, hstack, light, dark, preview, with_env, INFINITY, no_action, context_for_tests
 from core.task import Task, parse_task
@@ -87,7 +88,7 @@ pub fun sample_pane() -> task_pane.State {
     var p = task_pane.empty_pane()
     let t = sample_task("DEMO-5", "board: count the boxes on a card", "improvement", "done", "medium", "board", "- [x] Count them\n- [ ] Show them")
     p.open("", t, sample_settings(), ["board", "docs", "ui"], editor.Mode.Rendered, (r) => r == "Guide")
-    p.findings = ["tasks/Board/DEMO-5.md: warning: done with 1 unticked item", "tasks/Board/DEMO-5.md: warning: done without an '## Evidence' heading"]
+    p.findings = [msg.check_unticked("tasks/Board/DEMO-5.md", 1), msg.check_no_evidence("tasks/Board/DEMO-5.md", "done")]
     return p
 }
 

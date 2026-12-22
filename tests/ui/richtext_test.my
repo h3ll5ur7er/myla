@@ -133,3 +133,35 @@ fun spans_share_a_baseline_and_wrap_together() {
     t.expect_eq(bases.len(), 2)
     t.expect((bases[0] - bases[1]).abs() < 0.01)
 }
+
+// MYLA-1763: rows lower than estimated leave room below the rows built for
+// more, which are built in the same frame.
+fun shows_its_end(source: str, w: int, h: int, scale: float) {
+    var a = page(source).size(w, h).scale(scale)
+    assert(a.tree().contains("the last block"), f"{w} by {h} at {scale}: the last block isn't built")
+}
+
+#test
+fun a_page_that_fits_shows_all_its_blocks() {
+    // more blocks than are built before the window's height is known (8)
+    for blocks in [8, 9, 10, 11, 12] {
+        var s = ""
+        for i in 1..blocks {
+            s = s + (if i % 2 == 1 { f"## Heading {i}\n\n" } else { "A paragraph that says a little about its heading.\n\n" })
+        }
+        for h in [400, 440, 500, 660] {
+            shows_its_end(s + "the last block\n", 620, h, 1.0)
+            shows_its_end(s + "the last block\n", 620, h, 2.0)
+        }
+    }
+}
+
+#test
+fun blocks_much_lower_than_estimated_are_built_until_the_page_is_full() {
+    // an estimate counts bytes, and these letters have three each
+    var s = ""
+    for i in 0..40 {
+        s = s + "ếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớ\n\n"
+    }
+    shows_its_end(s + "the last block\n", 620, 1300, 1.0)
+}

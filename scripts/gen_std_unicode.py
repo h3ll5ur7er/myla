@@ -10,6 +10,7 @@ directory (`--ucd DIR`), or downloads them into one first (`--fetch DIR`):
     UnicodeData.txt  SpecialCasing.txt  CaseFolding.txt  PropList.txt
     DerivedCoreProperties.txt  LineBreak.txt  EastAsianWidth.txt
     auxiliary/GraphemeBreakProperty.txt  emoji/emoji-data.txt
+    CompositionExclusions.txt
 
     python3 scripts/gen_std_unicode.py --fetch /tmp/ucd           # download, then write
     python3 scripts/gen_std_unicode.py --ucd /tmp/ucd             # write the tables
@@ -37,6 +38,12 @@ every table is a `str` constant of digits in base 95, one byte each, the byte
   unconditional ones, CaseFolding.txt's status F) are `*_FULL` (six digits
   an entry: the code point (3), the byte offset into `*_FULL_TEXT` (2) and
   the length in bytes (1)) and the text they index.
+- Canonical composition (`compose`): the primary composites by the mark that
+  ends them. `COMPOSE_MARKS` has seven digits a mark, sorted: the mark (3),
+  its canonical combining class (2) and where its entries start in `COMPOSE`
+  (2), a last one for the end; `COMPOSE` six digits an entry, sorted by the
+  first character within a mark: the first character (3) and the composite
+  (3). Hangul's syllables are computed, not in the table.
 """
 from __future__ import annotations
 
@@ -51,7 +58,8 @@ VERSION = "15.1.0"
 BASE_URL = f"https://www.unicode.org/Public/{VERSION}/ucd/"
 FILES = ["UnicodeData.txt", "SpecialCasing.txt", "CaseFolding.txt", "PropList.txt",
          "DerivedCoreProperties.txt", "LineBreak.txt", "EastAsianWidth.txt",
-         "auxiliary/GraphemeBreakProperty.txt", "emoji/emoji-data.txt"]
+         "auxiliary/GraphemeBreakProperty.txt", "emoji/emoji-data.txt",
+         "CompositionExclusions.txt"]
 BEGIN = "// --- BEGIN GENERATED TABLES"
 END = "// --- END GENERATED TABLES"
 N = 0x110000
@@ -90,6 +98,8 @@ class Ucd:
         self.upper: dict[int, int] = {}
         self.lower: dict[int, int] = {}
         self.title: dict[int, int] = {}
+        self.ccc: dict[int, int] = {}
+        pairs: dict[int, tuple[int, int]] = {}
         prev = 0
         for line in self.lines("UnicodeData.txt", strip_comments=False):
             f = line.split(";")
@@ -99,12 +109,22 @@ class Ucd:
                     self.gc[c] = f[2]
             self.gc[cp] = f[2]
             prev = cp
+            if f[3] != "0":
+                self.ccc[cp] = int(f[3])
+            if f[5] and "<" not in f[5] and " " in f[5]:
+                a, b = (int(x, 16) for x in f[5].split())
+                pairs[cp] = (a, b)
             if f[12]:
                 self.upper[cp] = int(f[12], 16)
             if f[13]:
                 self.lower[cp] = int(f[13], 16)
             if f[12] or f[14]:
                 self.title[cp] = int(f[14], 16) if f[14] else self.upper[cp]
+        # the primary composites: what an excluded or a non-starter's
+        # decomposition gives is never composed (UAX #15)
+        excluded = {int(line, 16) for line in self.lines("CompositionExclusions.txt")}
+        self.composites = {cp: p for cp, p in pairs.items()
+                           if cp not in excluded and cp not in self.ccc and p[0] not in self.ccc}
         self.gcb = self.prop("GraphemeBreakProperty.txt", "Other")
         self.lb = self.prop("LineBreak.txt", "XX")
         self.eaw = self.prop("EastAsianWidth.txt", "N")
@@ -302,6 +322,12 @@ def tables(u: Ucd) -> tuple[str, dict[str, int]]:
         const(name + "_FULL", ds, f"{len(m)} full {name.lower()} case mappings")
         sizes[name + "_FULL_TEXT"] = nbytes
         out.append(f"const {name}_FULL_TEXT: str = \"{text}\"\n")
+    by_mark = sorted((b, a, cp) for cp, (a, b) in u.composites.items())
+    marks = sorted({b for b, _, _ in by_mark})
+    starts = {b: i for i, (b, _, _) in reversed(list(enumerate(by_mark)))}
+    ends = [d for b in marks for d in digits(b, 3) + digits(u.ccc.get(b, 0), 2) + digits(starts[b], 2)]
+    const("COMPOSE_MARKS", ends + digits(0, 5) + digits(len(by_mark), 2), f"{len(marks)} marks that compose, and the end")
+    const("COMPOSE", [d for _, a, cp in by_mark for d in digits(a, 3) + digits(cp, 3)], f"{len(by_mark)} composites by their marks")
     return "\n".join(out), sizes
 
 

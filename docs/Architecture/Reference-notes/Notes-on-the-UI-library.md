@@ -35,7 +35,7 @@ From [[Language/UI-library]].
 
 - `disabled(yes: bool = true)`: inherits: The controls inside take no input and no focus, and show it; one disabled while it has the focus keeps it, inert, until Tab moves on ([[MYLA-1245]])
 - `theme(t: Theme)`: inherits: The theme inside (the window's own background stays the run's, [[MYLA-1244]])
-- `ligatures(on: bool = true)`: inherits: The face's ligatures (the carried Fira Code's `->`, `!=`, `===`, `//`, which keep a caret stop a character) on for every editor inside, or (`false`) off for everything inside. Without it, code takes them (Markdown's code spans and blocks, a span marked `code()`, a monospaced editor) and other text doesn't ([[MYLA-1283]])
+- `ligatures(on: bool = true)`: inherits: The face's ligatures (the carried font's `->`, `!=`, `===`, `//`, which keep a caret stop a character) on for every editor inside, or (`false`) off for everything inside. Without it, code takes them (Markdown's code spans and blocks, a span marked `code()`, a monospaced editor) and other text doesn't ([[MYLA-1283]])
 - `accessibility_label(s: str)`: the view: Its name to assistive technology ([[MYLA-1581]]): what a screen reader says and `by.label` finds, in place of its text. An `image`, a `button_view` of an icon have none without it. On a text field it wins over the placeholder, which then becomes its description: the name is the label, else the placeholder
 - `accessibility_heading(level: int = 1)`: the view: A heading of that level (1 to 6) to assistive technology ([[MYLA-1580]]): `Semantic.level`. Markdown's headings are
 - `focused(b: Binding<bool>)`: wraps: The focus bound ([[MYLA-1478]], D393): the view's first element that takes focus gets it when the binding turns true (or the view appears with it true) and loses it when the binding turns false; the user moving the focus into the view writes true, out of it false. A change while a modal layer the view isn't in is open is passed over. A field shown to be typed into at once: `text_field("Title", t).focused(cx.bind(self.editing, Msg.Edit))` ([[Architecture/UI#state-the-program-may-set]])
@@ -114,7 +114,7 @@ From [[Language/UI-library]].
 
 **Fonts: `ui.fonts`**
 
-- The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/UI#fonts]]). The tools carry a subset of Fira Code 6.2, Regular and Bold (`ui.firacode`, written by `scripts/gen_ui_font.py`; sources and the SIL Open Font License in `lib/ui/fonts/`): a program that names no font draws with it. It has no italic face (an italic is sheared) and is monospaced.
+- The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/UI#fonts]]). The tools carry Myla Mono ([[MYLA-1762]]; `ui.mylamono`, written by `scripts/gen_ui_font.py`; its source and the SIL Open Font License in `lib/ui/fonts/`): a program that names no font draws with it.
 
 **Testing: `ui.test` and `ui.by`**
 

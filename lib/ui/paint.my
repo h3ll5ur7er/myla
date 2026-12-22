@@ -29,8 +29,13 @@ pub struct Painter {
     priv face: Option<font.Font>,
     priv faces: Typeface,
     // a glyph cache for each of the family's four faces, by its number
-    // (`Typeface.styled`), empty for one it lacks; none without a face
+    // (`Typeface.styled`), the regular face's for one it lacks or that is
+    // still packed (`load_face`); none without a face
     priv cache: [GlyphCache],
+    // the packed faces decoded, by number: the layout's (`share`)
+    priv decoded: [int: font.Font],
+    // the numbers `load_face` made a cache for
+    priv loaded: [int],
     priv layouts: [(str, float32, float32, int): TextLayout],
     priv shadows: [ShadowKey: draw.Mask],
 }
@@ -50,11 +55,48 @@ pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, 
 pub fun painter_for(width: int, height: int, scale: float, tf: Typeface, bg: image.Color) -> Painter {
     var cache: [GlyphCache] = []
     if let Some(f) = tf.regular {
+        // (None for one still packed: `load_face` puts its cache here)
         for face in [tf.regular, tf.bold, tf.italic, tf.bold_italic] {
             cache.push(font.glyph_cache(face.unwrap_or(f)).with_limit(GLYPHS))
         }
     }
-    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: tf.regular, faces: tf, cache: cache, layouts: [:], shadows: [:] }
+    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: tf.regular, faces: tf, cache: cache, decoded: [:], loaded: [], layouts: [:], shadows: [:] }
+}
+
+impl Painter {
+    // The faces the layout decoded (`TextWorld.decoded`), for what is
+    // painted next.
+    fun share(var self, decoded: [int: font.Font]) {
+        self.decoded = decoded
+    }
+
+    // The glyph cache of the face number `index` made for it, if the face is
+    // one the typeface holds packed.
+    priv fun load_face(var self, index: int) {
+        if !self.faces.is_packed(index) || self.loaded.contains(index) {
+            return
+        }
+        self.loaded.push(index)
+        if let Some(f) = self.face_at(index) {
+            self.cache[index] = font.glyph_cache(f).with_limit(GLYPHS)
+        }
+    }
+
+    // The face number `index`, decoded once.
+    priv fun face_at(var self, index: int) -> Option<font.Font> {
+        if index == 0 {
+            return self.face
+        }
+        if self.faces.is_packed(index) && !self.decoded.contains(index) {
+            if let Some(f) = self.faces.face(index) {
+                self.decoded[index] = f
+            }
+        }
+        if let Some(f) = self.decoded.get(index) {
+            return Some(f)
+        }
+        return self.faces.face(index)
+    }
 }
 
 fun path_of(o: Outline, k: float) -> Path {

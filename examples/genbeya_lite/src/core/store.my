@@ -146,6 +146,26 @@ pub enum SaveError {
     Exists
 }
 
+impl SaveError {
+    // What the message `save_error` chooses its words by, and the system's
+    // words where it has none of its own (std's, in English).
+    fun what(self) -> str {
+        return match self {
+            ChangedOnDisk => "changed"
+            Exists => "exists"
+            _ => "other"
+        }
+    }
+
+    fun detail(self) -> str {
+        return match self {
+            Io(why) => why
+            Busy(why) => why
+            _ => ""
+        }
+    }
+}
+
 impl Format for SaveError {
     fun format(self, spec: str) -> str {
         return match self {

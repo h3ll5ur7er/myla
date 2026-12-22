@@ -784,17 +784,10 @@ def mat_block(p: Precision, n: int) -> str:
     singular = {2: [[1.0, 2.0], [2.0, 4.0]], 3: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]], 4: SINGULAR4}[n]
     big = 2.0 ** (600 if f64 else 100)
     if f64:
-        inv_doc = """    // The inverse; None for a matrix with no inverse: one whose determinant
-    // is 0, or whose inverse isn't finite. Where its determinant under- or
-    // overflows, of the matrix scaled by a power of two that brings its
-    // largest element near 1, so a well-conditioned matrix of tiny or huge
-    // elements has one (`identity * 2^-600`).
+        inv_doc = """    // The matrix that undoes this one; `None` if there is none.
 """
     else:
-        inv_doc = """    // The inverse; None for a matrix with no inverse: one whose determinant
-    // is 0, or whose inverse isn't finite in float32. Computed in float64, so
-    // the determinant of a well-conditioned matrix neither under- nor
-    // overflows.
+        inv_doc = """    // The matrix that undoes this one; `None` if there is none.
 """
     out = f"""
 #derive(Eq, Hash)
@@ -1596,11 +1589,8 @@ impl Matrix {
         return det
     }
 
-    // The inverse of a square matrix, by Gauss-Jordan elimination with
-    // partial pivoting; None when a pivot is 0 (as LAPACK's `getrf` says a
-    // matrix is singular), so a matrix singular only by its elements'
-    // rounding may give one of huge elements: `Mat4.inverse` of its
-    // `to_mat4` tells by the determinant.
+    // The matrix that undoes this one; `None` if there is none. Only square
+    // matrices have one.
     #test(from_rows([[4.0, 2.0], [2.0, 2.0]]))[Some(from_rows([[0.5, -0.5], [-0.5, 1.0]]))]
     #test(from_rows([[1.0, 2.0], [2.0, 4.0]]))[None]
     #test(matrix(1, 2, [1.0, 2.0]))[panic("a 1x2 matrix has no inverse")]

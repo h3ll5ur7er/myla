@@ -7,19 +7,19 @@
 import std.i18n as i18n
 from std.i18n import Locale, LocaleData, Currency
 
-// The locale, its plural rules parsed: what `i18n.number(x, loc)` and the
-// other formatting functions and a catalog's layer take.
+// The locale, for the functions of `std.i18n`: `i18n.number(x, locale())`.
 pub fun locale() -> Locale {
     return i18n.locale_of(data())
 }
 
-// The data as it is.
+// The same as raw data, to read or to change a detail of.
 pub fun data() -> LocaleData {
     return LocaleData {
         tag: "fr",
         plural: "one: i = 0,1; many: e = 0 and i != 0 and i % 1000000 = 0 and v = 0 or e != 0..5",
         ordinal: "one: n = 1",
         decimal: ",",
+        currency_decimal: ",",
         group: "\u{202f}",
         minus: "-",
         min_grouping: 1,

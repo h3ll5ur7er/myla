@@ -212,7 +212,7 @@ fun needs_env(k: Kind) -> bool {
 }
 
 // `r`, made of the reader or message `v`, with `v`'s modifiers outside its
-// own and `v`'s key, id and tap where it has none.
+// own and `v`'s key, id, tap and priority where it has none.
 fun outside(made: View, v: View) -> View {
     var r = made
     for m in v.mods {
@@ -226,6 +226,9 @@ fun outside(made: View, v: View) -> View {
     }
     if r.tap.is_none() {
         r.tap = v.tap
+    }
+    if r.priority == 0 {
+        r.priority = v.priority
     }
     return r
 }
@@ -261,6 +264,7 @@ impl Matcher {
                 s.key = v.key
                 s.id = v.id
                 s.tap = v.tap
+                s.priority = v.priority
                 return s
             }
             _ => { return v }

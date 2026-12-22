@@ -144,7 +144,7 @@ class TestExample(unittest.TestCase):
     def test_check_passes(self):
         proc = myla("i18n", "check", cwd=EXAMPLE)
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
-        self.assertEqual(proc.stdout, "3 locales, 6 messages: 0 errors, 0 warnings\n")
+        self.assertEqual(proc.stdout, "8 locales, 6 messages: 0 errors, 0 warnings\n")
 
     def test_gen_writes_the_committed_module(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,7 +156,7 @@ class TestExample(unittest.TestCase):
             self.assertIn("error: src/msg.my doesn't exist; run `myla i18n gen`", stale.stderr)
             proc = myla("i18n", "gen", cwd=copy)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(proc.stdout, "wrote src/msg.my: 6 messages in 3 locales; 0 errors, 0 warnings\n")
+            self.assertEqual(proc.stdout, "wrote src/msg.my: 6 messages in 8 locales; 0 errors, 0 warnings\n")
             with open(os.path.join(copy, "src", "msg.my"), encoding="utf-8") as a, \
                     open(os.path.join(EXAMPLE, "src", "msg.my"), encoding="utf-8") as b:
                 self.assertEqual(a.read(), b.read())
@@ -182,6 +182,49 @@ class TestExample(unittest.TestCase):
             proc = myla("i18n", "check", cwd=tmp)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("no myla.toml with an [i18n] table here or above", proc.stderr)
+
+    def write_project(self, tmp: str, catalogs: dict[str, str], main: str = "") -> None:
+        os.makedirs(os.path.join(tmp, "locales"))
+        os.makedirs(os.path.join(tmp, "src"))
+        for name, text in {"myla.toml": '[package]\nname = "x"\nversion = "1"\n\n[i18n]\n', "src/main.my": main,
+                           **{f"locales/{t}.ftl": c for t, c in catalogs.items()}}.items():
+            with open(os.path.join(tmp, name), "w", encoding="utf-8") as fh:
+                fh.write(text)
+
+    def test_a_region_takes_the_rest_from_its_language(self):
+        # fr-CH shows fr's texts, so what only fr has isn't untranslated; what
+        # fr lacks is said once, for fr
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_project(tmp, {"en-GB": "yes = Yes\nno = No\nname = English\n",
+                                     "fr": "yes = Oui\nname = Français\n", "fr-CH": "name = Français (Suisse)\n"})
+            proc = myla("i18n", "gen", cwd=tmp)
+            self.assertEqual((proc.returncode, proc.stderr),
+                             (0, "warning: locales/fr.ftl: 'no' isn't translated; 'fr' shows the reference's text\n"))
+
+    def test_stats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_project(tmp, {"en-GB": "yes = Yes\nno = No\nname = English\nok = OK\nboth = { yes } { no }\n",
+                                     "en-US": "name = American\n",
+                                     "fr": "yes = Oui\nname = Français\nok = OK\nboth = { yes }\n",
+                                     "fr-CH": "name = Français (Suisse)\n"},
+                               'import msg as tr\nfrom msg import name\nfun main() {\n    let m = name()\n'
+                               '    // tr.ok() in a comment is no use\n    let b = tr.both()\n}\n')
+            proc = myla("i18n", "stats", cwd=tmp)
+            self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+            self.assertEqual(proc.stdout, (
+                "en-GB  5 messages, the reference\n"
+                "en-US  1 of its own, 4 from en-GB\n"
+                "fr     4 of 5 translated (80%), 1 missing; 1 the same as in en-GB\n"
+                "         missing: no\n"
+                "         the same: ok\n"
+                "fr-CH  1 of its own, 3 from fr, 1 missing\n"
+                "1 message is used nowhere in src: ok\n"))
+            # a catalog with errors has no figures
+            with open(os.path.join(tmp, "locales", "fr.ftl"), "a", encoding="utf-8") as fh:
+                fh.write("oui = Oui\n")
+            proc = myla("i18n", "stats", cwd=tmp)
+            self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+            self.assertIn("error: locales/fr.ftl:5: 'oui' is no message of the reference locale", proc.stderr)
 
     def test_manifest_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -213,7 +256,7 @@ class TestTargets(unittest.TestCase):
     def run_on(self, target: str, runner: list[str]) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             exe = self.build(tmp, target)
-            for tag in ("en-GB", "de-CH"):
+            for tag in ("en-GB", "de-CH", "fr-CH", "vi"):
                 proc = subprocess.run([*runner, exe, "--locale", tag], capture_output=True, text=True,
                                       encoding="utf-8", timeout=300)
                 self.assertEqual(proc.stdout, self.expected(tag), proc.stderr)
