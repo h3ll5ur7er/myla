@@ -1,0 +1,5 @@
+type error: 'become' can only pass a '(int32) -> int32' that is (a part of) a parameter, not the default this call leaves to 'f'
+  --> examples/errors/type_become_default_function.my:8:19
+  |
+8 |     become applied(n)
+  |            ^^^^^^^^^^

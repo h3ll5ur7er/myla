@@ -1,0 +1,5 @@
+type error: type 'int32' does not satisfy the bound 'S: Shape' required by 'paint': 'Shape' is implemented for 'Square'
+  --> examples/errors/type_default_unmet_bound.my:15:44
+   |
+15 | fun paint<S: Shape>(times: int, shape: S = 4) -> int {
+   |                                            ^

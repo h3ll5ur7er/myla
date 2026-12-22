@@ -144,7 +144,7 @@ An overloaded operator's operands have the same type unless the type has an impl
 - `typealias Name = Type` is transparent and takes no type parameters.
 
 **Functions** (`check_defaults`, `call_arity`)
-- Default values: `fun greet(name: str, punct: str = "!")`. Only the trailing parameters may have them, not one whose type mentions a type parameter, and not on a trait's methods. Calls may leave them out: `function 'f' expects 1 to 2 argument(s), got 3`.
+- Default values: `fun greet(name: str, punct: str = "!")`. Only the trailing parameters may have them, not one with a type parameter inside its type (`[T]`), and not on a trait's methods. One whose type is a type parameter alone gives it the default's own type when left out (D530); no other parameter's type may name that type parameter. Calls may leave them out: `function 'f' expects 1 to 2 argument(s), got 3`.
 - A non-generic top-level function is a value of type `(A, B) -> R` (`async (A) -> R` for an async one). A generic function or a method is not a value: `generic function 'id' cannot be used as a value`, and `xs.len` without `()` is `type '[int32]' has no fields`.
 - A call of a function that gives nothing is the value `()` (`let v = f()` is fine).
 
@@ -173,7 +173,7 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 - Literal patterns are integers, `char`, `bool` and `str` only (no float patterns).
 - A struct pattern may list only some fields (`P { x: 1 }`); the rest are ignored.
 - The alternatives of an or-pattern must bind the same names with the same types.
-- **A bare name in a pattern** that is a payload-less variant of the scrutinee's enum matches that variant (`Red => …`). Any other bare name binds anything, so a misspelt `Gren =>` catches all values silently.
+- **A bare name in a pattern** that is a payload-less variant of the scrutinee's enum matches that variant (`Red => …`). Any other bare name binds anything, so a misspelt `Gren =>` catches all values, with a warning only where it is close to a variant's name.
 - In patterns a variant may be bare (`Circle(_, r)`) or qualified by its own enum (`C.Red`), and that works for an enum reached through `import m as m` too. In expressions only `Some`, `None`, `Ok` and `Err` may be bare, and `.V`/`.V(x)` names a variant of the enum the context expects (D318). A variant with a payload written without arguments where a function type is expected is the function that builds it (`Msg.Rename` as a `(str) -> Msg`, D319), and in a generic call it solves the type parameters as a named function does (`sender(Msg.Progress)` for `sender<T>(f: (T) -> Msg)`, `xs.map(Msg.Progress)`, `apply(1, Some)`; D363); elsewhere it is `variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(...)'`.
 - `if let` and `while let` need a refutable pattern (`the pattern of this 'if let' always matches: use 'let' instead`).
 - `let P = e else { … }` (let-else): the `else` must leave the block, with `return`, `become`, `break`, `continue`, `panic` or `unreachable`.

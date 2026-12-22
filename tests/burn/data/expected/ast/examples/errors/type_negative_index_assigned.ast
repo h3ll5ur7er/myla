@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "var" "rows" nil (list [(list [(int 1 nil false) (int 2 nil false)]) (list [(int 3 nil false)])])) (assign (index (index (name "rows") (int 0 nil false)) (unary "-" (int 1 nil false))) (int 4 nil false)) (exprstmt (call (name "print") [(call (getfield (name "rows") "len") [])]))]) [] [] nil false)

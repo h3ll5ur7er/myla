@@ -141,6 +141,41 @@ Without a project, name the package on the command line: `myla run app.my --pack
 
 A package is called what its `myla.toml` says (`[package] name`), else like its folder. `--package name=dir` gives it a name directly. A name starts with a letter and has only letters, digits and `_`; `std` is taken. A folder such as `my-shapes` is no valid name, so set one in its `myla.toml`.
 
+### Parts a program can be built without
+
+A package can let programs leave parts of it out, to make them smaller. Such a part is called a feature. Your project turns one off in its `myla.toml`:
+
+```toml
+[features]
+ui.automation = false
+ui.locale_de_ch = false
+```
+
+- Every feature is on until you turn it off. The UI library's are listed in [[Language/UI-library#leaving-parts-out]].
+- For one build, or without a project, use the flag, which wins over `myla.toml`: `myla build --feature ui.automation=false`. This way a release can be smaller while your tests keep everything.
+- All commands follow the setting: `run`, `test`, `interp`, `check` and `build`.
+- Only the `[features]` of the project you build count, not those of its packages.
+- A name that doesn't exist is an error: `the package 'ui' has no feature 'ui.automaton'`, with the names there are.
+
+To offer a feature in your own package, declare a public `bool` constant in its module `features` (`src/features.my`) and ask it where the part starts:
+
+```myla fragment
+// src/features.my
+pub const GRIDS: bool = true
+```
+
+```myla fragment
+// src/geo.my
+from .features import GRIDS
+
+pub fun kinds() -> [str] {
+    if GRIDS { return ["points", "grids"] }
+    return ["points"]
+}
+```
+
+A program that says `geo.grids = false` is built without the first `return` and without everything only that part uses. The value in the file must be `true` or `false`, and the `if` must ask the constant itself: a copy in a `let` is looked at when the program runs, and nothing is left out.
+
 ## Names from Myla's own libraries
 
 - `std` is reserved: a program can't have a folder `std` or a file `std.my` beside its main file.

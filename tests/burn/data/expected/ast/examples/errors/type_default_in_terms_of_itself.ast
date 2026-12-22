@@ -1,0 +1,2 @@
+(fun "show" [(param "times" (tref "int" [])) (param "label" (tref "L" []))] (tref "L" []) (block [(return (name "label"))]) [] [(tp "L" [])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "show") [(int 2 nil false) (str "a")])]))]) [] [] nil false)

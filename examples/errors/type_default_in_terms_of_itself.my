@@ -1,0 +1,9 @@
+//~ type error: the default of parameter 'label' is defined in terms of itself
+// The type of `label` is known only once the type of `label` is.
+fun show<L>(times: int, label: L = show(1)) -> L {
+    return label
+}
+
+fun main() {
+    print(show(2, "a"))
+}

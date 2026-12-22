@@ -3,4 +3,4 @@ type error: 'draft' is the view's state: it changes only in an action block, who
    |
 14 |             draft = s
    |             ^^^^^
-help: write 'action { draft = … }', or a block after a button or a modifier that takes an action: 'button("…") { draft = … }' (D421)
+help: write 'action { draft = … }', or a block after a button or a modifier that takes an action: 'button("…") { draft = … }'

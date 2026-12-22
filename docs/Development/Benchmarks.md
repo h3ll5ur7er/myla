@@ -43,7 +43,7 @@ It needs gcc, and ideally clang and valgrind. Each benchmark is a directory unde
   - wall, user and system time (the median of several runs);
   - page faults, peak memory and binary size;
   - the instructions valgrind's callgrind counts, at a smaller size: exact, so the noisy machine doesn't matter;
-  - for the Myla version, the functions those instructions go to. Myla's labels have no symbol type, so `run.py` names valgrind's addresses with `nm`.
+  - for the Myla version, the functions those instructions go to. Myla's labels have no symbol type, so `run.py` names valgrind's addresses with `nm`; it builds with `--symbols`, as a plain build has no names ([[MYLA-1738]]), and so the binary size it gives counts them, as the C programs' do.
 - **Time and instructions disagree on purpose.** A microcoded instruction (`rep movsq`), a cache miss or a page fault takes much longer than its count says, so both are needed.
 
 ## Results (2026-11-03)

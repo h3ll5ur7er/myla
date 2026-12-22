@@ -1,0 +1,9 @@
+//~ type error: the default of parameter 'first' is a 'int32', but 'N' is 'int64' in this call: give 'first' an argument
+// `<int64>` and the default's type, an int, disagree.
+fun start<N>(steps: int, first: N = 0) -> N {
+    return first
+}
+
+fun main() {
+    print(start<int64>(3))
+}

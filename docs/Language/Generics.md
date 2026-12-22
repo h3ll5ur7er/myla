@@ -118,6 +118,43 @@ fun main() {
 - The first argument decides: with `big: int64`, `max_of(big, 1)` works and `max_of(1, big)` doesn't.
 - The elements of a list and the branches of an `if` or `match` help each other: `[None, Some(2)]` is a list of `Option<int>`.
 
+## Defaults
+
+A parameter whose type is a type parameter can have a default. When a call leaves the argument out, the type parameter is the default's type:
+
+```myla
+trait Labelled {
+    fun shown(self) -> str
+}
+
+impl Labelled for str {
+    fun shown(self) -> str { return self }
+}
+
+impl Labelled for int {
+    fun shown(self) -> str { return f"no. {self}" }
+}
+
+fun progress<L: Labelled>(percent: int, label: L = "working") -> str {
+    return f"{label.shown()}: {percent} %"
+}
+
+fun main() {
+    print(progress(10))
+    print(progress(20, "copying"))
+    print(progress(30, label: 4))
+}
+// output:
+// working: 10 %
+// copying: 20 %
+// no. 4: 30 %
+```
+
+- The default's type must meet the bounds of the type parameter.
+- What the call expects doesn't change it: with `fun start<N>(n: N = 0) -> N`, `let x: int64 = start()` is an error, as `0` alone is an `int`. Pass the argument: `start(0i64)`.
+- The type parameter may be the type of this one parameter only. In `fun larger<T: Ord>(a: T, b: T = 0)` both `a` and the default would say what `T` is: `parameter 'b' can't have a default: its type 'T' is in the type of 'a' too, which may fix it otherwise`.
+- In a method, a type parameter of the `impl` can't get its type from a default: the value the method is called on says it.
+
 ## Limits
 
 - A generic function can't be used as a value or partially applied. Wrap it in a lambda.

@@ -33,6 +33,7 @@ from std.task import Group, Channel, Listener
 from std.window import Window, Event, Waker, Key, no_modifiers
 from std.ioerror import IoError
 from std.platform import SOCKETS
+import .features as features
 import .by as by
 from .app import Model, Runtime
 from .titlebar import system_bar
@@ -485,6 +486,12 @@ pub fun server_off() -> Server {
 // Where it listens, or why it doesn't, is said on stderr; a run it can't
 // serve goes on without it.
 pub async fun start(k: Waker, g: Group<()>) -> Server {
+    if !features.AUTOMATION {
+        if process.env("MYLA_UI_AUTOMATION").unwrap_or("").len() > 0 {
+            io.eprintln(f"{ANNOUNCE}not served: this program was built without the automation server (the feature ui.automation)")
+        }
+        return server_off()
+    }
     let at = match process.env("MYLA_UI_AUTOMATION") {
         Some(v) => where_of(v)
         None => Where.Off
