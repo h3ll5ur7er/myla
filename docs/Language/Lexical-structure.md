@@ -166,4 +166,4 @@ After a `:` comes how the value is formatted ([[Language/Collections-and-strings
 
 ## See also
 
-[[Language/Types]], [[Language/Statements]], [[Language/Grammar]] for the exact rules, the lesson [[Tutorial/First-steps]].
+[[Language/Types]], [[Language/Statements]], [[Language/Grammar]] for the exact rules, the lesson [[Tutorial/Running-a-program]].

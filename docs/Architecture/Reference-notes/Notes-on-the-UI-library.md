@@ -190,3 +190,61 @@ By module:
 - `ui.palette`: `PaletteSpec`, `filtered`; `Matcher.palette_view`; `Engine.place_palette`; `Interaction.palette_event`.
 - `ui.dnd`: `DndKind` (the kinds it adds, `Kind.Dnd`), `DragSpec`, `DropSpec`, `Reorder`, `dnd_tag`, `drag_row` (a list's row made draggable), `SourceInfo`, `TargetInfo`, `DragWorld` and `drag_world` (a drag's state, `ScrollWorld.dnd`; its `reset`, and `payload_of(eid)`, what a source carries), `insertion_index`; `Matcher.dnd_look`; `Engine.dnd_size`, `place_dnd`, `list_drag`, `last_pass`; `TestApp.drag_aim`; `Interaction.drag_held`, `drag_over_with`, `lift` (the picture on the overlay layer), `source_bounds`, `drag_bounds`, `drag_event`, `source_at`, `holds_its_own_drag`, `drag_start`, `target_at`, `index_in`, `drag_move`, `drag_drop`, `dropped`, `drag_key`, `keyboard_targets`, `aim`, `drag_step`.
 - `ui.containers`: `PaneKind` (the kinds it adds, `Kind.Pane`), `SplitSpec`, `TabBarSpec`, `TabSpec`, `pane_tag`, `TreeSpec` and `TreeRows` (a tree's list, `ListSpec.tree`), `GripInfo`, `TreeInfo`, `PaneWorld` and `pane_world` (the panes' state, `ScrollWorld.panes`), `first_of`, `value_of`; `Matcher.pane_look`, `tree_spec`; `Engine.pane_size`, `place_pane`, `note_tree`, `panes_settled`; `Interaction.pane_held`, `pane_event`, `grip_at`, `move_grip`, `disclosure_press`, `toggle`, `tree_key`.
+
+## Building a user interface
+
+From [[Tutorial/Building-a-user-interface]].
+
+**Building a user interface**
+
+- Every program on this page ends with a `main` that drives it with the framework's test driver instead of opening a window, so that it runs anywhere (the wiki's code is tested, D114), and prints what a user would see as text. [[#running-it]] shows the `main` that opens the window.
+
+**Before you start**
+
+- `ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` and calls `ui.test(…)`, `ui.run(…)`, or imports the names it uses with `from ui import …`. `ui` is not reserved: a program may have a `ui/` folder of its own, for its own views, and `import ui.views` then reaches the program's `ui/views.my` while `ui.app` is still the library's; a module of the program with the full name of one of the library's (its own `ui.my`) hides that one, and an error it causes says where the library has the name. The toolchain carries the library once a bootstrap has embedded it; in a checkout where `lib/ui` changed since, pass `--stdlib lib`, as with `lib/std` (`build/myla run counter.my --stdlib lib`).
+
+**A counter**
+
+- **`cx`**, the `Context`, is how the views reach back: `cx.send(.Increment)` is an `Action` that posts `Msg.Increment` when the button fires. `.Increment` is enough where a `Msg` is expected (D318). The `()` in `Model<Msg, ()>` and `Context<Msg, ()>` is the program's dependencies, none here ([[#dependencies]]).
+
+**Views and modifiers**
+
+- A view is a value. Leaves show something: `text(s)`, `image(img)`, the shapes `rectangle()`, `rounded(r)`, `capsule()` and `circle()`, `spacer()`, `divider()`. Containers arrange their children: `vstack` one under another, `hstack` side by side, `zstack` on top of one another. A container takes its settings as named arguments and its children in a block after the call (a trailing block, D320, D321): each expression in it is a child, an `if` adds its children only when it holds, and a `for` adds them for each turn.
+
+**State and bindings**
+
+- A control that edits a value takes a `Binding`: the value and the way to set a new one. `cx.bind(self.name, Msg.Rename)` gives the value of `self.name` and, for a new one, the action that posts `Msg.Rename(new)`; a variant with a payload is the function that builds it (D319). The control never changes the model itself: it posts the message, `update` decides, and the next `body` shows the result.
+
+**A view's own state**
+
+- Some state belongs to a view and to nobody else: whether a disclosure is open, a title's draft while it is being edited, how many times a counter was pressed. The program never reads it, so it needs no field in the model, no message and no arm in `update`. A `view` declares it (D419):
+- `fun`s beside `body` are the view's helpers (D420): they see its parameters and its state as the body does, and are called by their names (`row(item)`, or `row` as a function, `for_each(items, (it) => it.id, row)`); a helper can't have a state field's name.
+- A write doesn't go through `update`: the window is matched again with the views it has, and `body` isn't asked. Two action blocks that fire in one event (an alert's button and its dismissal) both take: each changes the fields it assigns (D416).
+- A view's state lives as long as its element ([[#lists-and-identity]]): another key resets it, a list's row scrolled out of view forgets it, and a view that leaves the window starts again when it comes back. A `key k` line among the view's members keys its state by its parameters (`key task.path`: another task's view starts again); a caller's `.key(…)` works beside it, and either one changing starts the state again (D422).
+- In a test, read the state's effect in the window first (`exists`, `find`); `app.state<T>(query, "field")` reads a field of the nearest view's state around (or else inside) the element the query finds, `"view_name.field"` where another view's is nearer, and `app.set_state(query, "field", value)` starts a view in a state (D423). A preview starts every view at its first values; a view whose state a preview should show takes that value as a parameter (`state open = starts_open`), or a model's preview starts it: `ui.preview(app, ()).set_state(by.label("> Notes"), "open", true)`.
+
+**What a view is made of: `local`**
+
+- A `view` with state is a function around a *slot*, `local(name, initial) { (b) => view }`: a value its element keeps, as a list keeps a row's focus, and a `Binding` to it (D390). The view's state fields are one struct, the slot's value; a read is `b.value.f`, an action block's write `b.set(…)` of a struct with the fields it changed. `local` is there to use directly for a one-off flag inside a function, where a declaration is too much:
+- `app.local<T>(query, name)` and `app.set_local(query, name, value)` read and start a slot by its name, and `Preview.set_local` starts one in a preview. A slot's write is the whole value, made from the one the view was built with: two writes of one event compose field by field (D416).
+
+**Background work: jobs**
+
+- Under the test driver jobs run only in `settle()`, which runs them and applies the messages they post until none is left (D355). In a window they start as soon as `update` returns, and the window stays responsive meanwhile.
+- A job that posts a message whose `update` asks for another job (a ticking clock) keeps `settle()` going for as long as it ticks; `examples/ui_timer.my` counts down so that its test ends ([[MYLA-1241]]).
+
+**Trying it with a screen reader on Linux**
+
+- This was checked with libatspi, the library Orca and Accerciser are built on, not with Orca itself: what Orca says is for someone who uses it to confirm ([[MYLA-1592]]). If nothing shows, the desktop may not run an accessibility bus (`gsettings set org.gnome.desktop.interface toolkit-accessibility true` turns it on in GNOME, from knowledge: not checked here), and `MYLA_UI_ACCESSIBILITY=off` must not be set.
+
+**What isn't there yet**
+
+- A list's sections ([[MYLA-1226]]), formats other than text on the clipboard, animation, input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.
+
+## Translating a program
+
+From [[Tutorial/Translating-a-program]].
+
+**Translating a program**
+
+- A program that speaks more than one language keeps its texts out of its code: in **catalogs**, one file a locale, which translators edit. Myla checks them against each other and turns them into ordinary functions, so the compiler checks every use (D480 to D484). This chapter walks through the example `examples/i18n_cli/`, a command-line program in British English, American English and Swiss German; the same works in a program with a window. The reference is [[Language/Standard-library/I18n]] and [[Architecture/Project-tool#message-catalogs-myla-i18n]].

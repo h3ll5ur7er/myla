@@ -2,43 +2,51 @@
 
 Learn Myla from the beginning, one small step at a time. You need no experience with programming. If you have some, skim the examples and read the "Common mistakes" of each lesson.
 
-Each lesson has a short introduction, a few programs with their output, exercises with solutions, the mistakes people make first, and links to the reference pages. A lesson uses only what the lessons before it explained, so take them in order.
+Each lesson has a short introduction, a few programs with their output, exercises with solutions, the mistakes people make first, and links to the reference. A lesson uses only what the lessons before it explained, so take them in order.
 
-Before you start, install Myla ([[Getting started]]). To follow along without installing anything, run the examples on the website; its interactive course has more exercises on the same topics.
+First install Myla ([[Getting started]]), or run the examples on the website without installing anything. The website also has an interactive course with more exercises on the same topics.
 
-## The lessons
+## The basics
 
-**The basics**
+| | Lesson | You learn |
+| --- | --- | --- |
+| 1 | [[Tutorial/Running-a-program]] | to write a file, run it, and read an error message |
+| 2 | [[Tutorial/Values-and-expressions]] | to calculate, compare, and join text |
+| 3 | [[Tutorial/Variables]] | to give values names with `let` and `var` |
+| 4 | [[Tutorial/Data-types]] | what `int`, `float`, `bool`, `char` and `str` are, and how to convert |
+| 5 | [[Tutorial/Text]] | to examine, change and format text |
+| 6 | [[Tutorial/Decisions]] | `if`, `else`, and `match` on values |
+| 7 | [[Tutorial/Loops]] | to repeat with `for` and `while` |
+| 8 | [[Tutorial/Functions]] | to write your own functions |
 
-1. Running a program: write a file, run it, read an error message
-2. Values and expressions: numbers, text, true and false, calculating
-3. Variables: `let`, `var`, changing a value
-4. Data types: `int`, `float`, `bool`, `char`, `str`, converting between them
-5. Text: joining, f-strings, looking into a string
-6. Decisions: `if`, `else`, comparisons, `match` on values
-7. Loops: `for`, `while`, `break`, `continue`
-8. Functions: parameters, `return`, default values
+## Data
 
-**Data**
+| | Lesson | You learn |
+| --- | --- | --- |
+| 9 | [[Tutorial/Lists]] | to keep many values in order |
+| 10 | [[Tutorial/Maps-and-sets]] | to find values by a key, and to remember what you have seen |
+| 11 | [[Tutorial/Structs-and-methods]] | to make your own types |
+| 12 | [[Tutorial/Enums-and-match]] | to describe a choice, and to handle every case |
+| 13 | [[Tutorial/Missing-values-and-errors]] | `Option`, `Result` and `?` |
 
-9. Lists
-10. Maps and sets
-11. Structs and methods
-12. Enums and match
-13. Missing values and errors: `Option`, `Result`, `?`
+## Writing less, saying more
 
-**Abstraction**
+| | Lesson | You learn |
+| --- | --- | --- |
+| 14 | [[Tutorial/Generics-and-traits]] | to write code for many types |
+| 15 | [[Tutorial/Functions-as-values]] | lambdas, `map` and `filter`, pipelines |
+| 16 | [[Tutorial/Iterators]] | to process values one after the other |
 
-14. Generics and traits
-15. Functions as values: lambdas, closures, pipelines
-16. Iterators
+## Real programs
 
-**Real programs**
+| | Lesson | You learn |
+| --- | --- | --- |
+| 17 | [[Tutorial/Modules-and-packages]] | to split a program into files, and to use packages |
+| 18 | [[Tutorial/Testing]] | to check your functions with `#test` |
+| 19 | [[Tutorial/Files-and-the-command-line]] | files, arguments, input |
+| 20 | [[Tutorial/Standard-library-tour]] | what comes with Myla |
+| 21 | [[Tutorial/Concurrency]] | to do several things at once |
+| 22 | [[Tutorial/Building-a-user-interface]] | to make a window with buttons |
+| 23 | [[Tutorial/Translating-a-program]] | to make a program speak several languages |
 
-17. Modules and packages
-18. Testing
-19. Files and the command line
-20. A tour of the standard library
-21. Concurrency
-22. Building a user interface
-23. Translating a program
+A word you don't know? See the [[Language/Glossary]]. The full rules are in the [[Language]] reference.

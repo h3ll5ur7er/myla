@@ -14,6 +14,8 @@ test("routes of wiki pages", () => {
   assert.equal(routeOf("Language/Standard-library"), "/reference");
   assert.equal(routeOf("Language/Standard-library/Json.md"), "/reference/json");
   assert.equal(routeOf("Getting-started"), "/quickstart");
+  assert.equal(routeOf("Tutorial"), "/tutorial");
+  assert.equal(routeOf("Tutorial/Values-and-expressions"), "/tutorial/values-and-expressions");
   assert.equal(routeOf("Project/Decisions"), null);
 });
 

@@ -3,7 +3,7 @@
 //
 // Some of the wiki's examples need what a page doesn't give a program: a
 // socket to listen on, a child process, a signal. In the browser their Run
-// button could only fail. The build runs every `run` example of the docs
+// button could only fail. The build runs every `run` example of the docs, the tutorial
 // and the reference through play.wasm, as the site's worker does (the same
 // shim, the same time limit), and turns one that doesn't print its expected
 // output into a `native` example: shown with its code and a Check button,
@@ -25,7 +25,7 @@ function exampleFiles(contentDir) {
     const examples = json.examples ?? json.wiki?.examples;
     if (examples?.length) out.push({ file, json, examples });
   };
-  for (const dir of ["docs", "reference"]) {
+  for (const dir of ["docs", "tutorial", "reference"]) {
     const d = path.join(contentDir, dir);
     if (fs.existsSync(d)) for (const f of fs.readdirSync(d).sort()) add(path.join(d, f));
   }

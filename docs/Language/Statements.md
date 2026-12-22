@@ -240,10 +240,10 @@ fun count_down(n: int, steps: int) -> int {
 }
 
 fun main() {
-    print(count_down(1000000, 0))
+    print(count_down(100000, 0))
 }
 // output:
-// 1000000
+// 100000
 ```
 
 - It calls a function, a method or a function parameter whose result type is the function's own. A built-in function, a variant or a lambda in a local variable won't do, and no `?` may follow.

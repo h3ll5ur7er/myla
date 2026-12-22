@@ -1,6 +1,8 @@
 # Translating a program
 
-A program that speaks more than one language keeps its texts out of its code: in **catalogs**, one file a locale, which translators edit. Myla checks them against each other and turns them into ordinary functions, so the compiler checks every use (D480 to D484). This chapter walks through the example `examples/i18n_cli/`, a command-line program in British English, American English and Swiss German; the same works in a program with a window. The reference is [[Language/Standard-library/I18n]] and [[Architecture/Project-tool#message-catalogs-myla-i18n]].
+Lesson 23 of the [[Tutorial]].
+
+A program that speaks more than one language keeps its texts out of its code: in **catalogs**, one file a locale, which translators edit. Myla checks them against each other and turns them into ordinary functions, so a missing or misspelt message is an error before the program runs. This lesson walks through the example `examples/i18n_cli/`, a command-line program in British English, American English and Swiss German; the same works in a program with a window. The reference is [[Language/Standard-library/I18n]].
 
 [TOC]
 
@@ -130,7 +132,7 @@ Alex, Sam und Kim | vor 3 Tagen | morgen
 myla i18n check
 ```
 
-compares every locale with the reference and the module with the catalogs. A mistake is an error with its line and how to fix it; a missing translation is a warning. On a broken German catalog (`tests/i18n/errors/broken_locale/`, its messages cut to five):
+compares every locale with the reference and the module with the catalogs. A mistake is an error with its line and how to fix it; a missing translation is a warning. On a German catalog with mistakes:
 
 ```text
 error: locales/de-CH.ftl:1: 'cancel' has no argument $count (it has none)
@@ -141,8 +143,26 @@ warning: locales/de-CH.ftl: 'title' isn't translated; 'de-CH' shows the referenc
 …
 ```
 
-`myla test` runs the check in a project with `[i18n]`, so a broken translation or a module someone forgot to regenerate fails the tests, and CI with them.
+`myla test` runs the check in a project with `[i18n]`, so a broken translation or a module you forgot to regenerate fails the tests.
 
 ## 7. In a window
 
 A program with a window passes messages to its views instead of strings, and lib/ui makes them text in the window's language, which a user can switch while it runs: [[Tutorial/Building-a-user-interface#speaking-more-than-one-language]].
+
+## Common mistakes
+
+- **Changing a catalog without running `myla i18n gen`**: the program still shows the old text. `myla i18n check` says so.
+- **Building a sentence from pieces** in the code, such as `n + " files"`: other languages order words differently. Make the whole sentence one message with an argument.
+- **Printing a `Message`**: it is not a text yet. Ask the catalog: `cat.text(msg.cancel())`.
+
+## Summary
+
+- Catalogs hold the texts, one file for each language; `myla i18n gen` turns them into functions.
+- `cat.text(msg.name(arguments))` gives the text in the reader's language.
+- `myla i18n check` finds what is missing or wrong.
+
+## Look it up
+
+[[Language/Standard-library/I18n]], [[Language/Standard-library/Locale]].
+
+This was the last lesson. From here: the [[Language]] reference, the [[Language/Standard-library]], and the example programs listed in [[Getting started#the-examples-in-reading-order]].

@@ -21,6 +21,8 @@ const PAGES: [string, RegExp][] = [
   ['docs', /The Myla language/],
   ['docs/types', /^Types$/],
   ['docs/concurrency', /Concurrency/],
+  ['tutorial', /^Tutorial$/],
+  ['tutorial/variables', /^Variables$/],
   ['reference', /The standard library/],
   ['reference/builtins', /Builtins/],
   ['reference/vector', /std\.vector/],
