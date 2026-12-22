@@ -1,0 +1,5 @@
+type error: cannot infer type argument(s) for 'None'; annotate the binding (e.g. ': Option<...>')
+  --> examples/errors/type_default_without_a_type.my:3:37
+  |
+3 | fun first<T>(times: int, other: T = None) -> T {
+  |                                     ^^^^

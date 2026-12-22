@@ -15,7 +15,7 @@ from std.fs import exists, is_dir, list_dir, make_dir_all, write_to_file, curren
 from std.process import args, command
 from std.test import run_code
 from .loader import LoadOptions
-from .target import Target
+from .target import Target, Names
 from .driver import cmd_build, cmd_interp, own_tests, native_tests, emulator, load_for_host, decode, scratch_dir, scratch_sep, test_in_own_job
 from .interp import TestOptions, selected
 from .diag import write_report   // the report, and why it failed (MYLA-1120)
@@ -69,8 +69,8 @@ pub fun project_fetch(update: bool) -> int32 {
 }
 
 // `path` (absolute) as the commands show it.
-#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [] } }, "/w/app/src/main.my")["src/main.my"] // from the working directory
-#test(Here { cwd: "/w/app/src", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [] } }, "/w/geo/src/geo.my")["../../geo/src/geo.my"]
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [], features: [] } }, "/w/app/src/main.my")["src/main.my"] // from the working directory
+#test(Here { cwd: "/w/app/src", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [], features: [] } }, "/w/geo/src/geo.my")["../../geo/src/geo.my"]
 fun shown(h: Here, path: str) -> str {
     return relative_path(h.cwd, path)
 }
@@ -78,7 +78,7 @@ fun shown(h: Here, path: str) -> str {
 // The load options of a build of the project: those of the command line (the
 // standard library, extra `--package` flags) with the project's packages
 // first and `src/` as the project root.
-#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [] } }, LoadOptions { stdlib_root: "/l", packages: [("x", "/x")], root: "", overrides: [:], runtime: false, program: "", generated: false })[LoadOptions { stdlib_root: "/l", packages: [("geo", "/w/geo/src"), ("x", "/x")], root: "src", overrides: [:], runtime: false, program: "app", generated: false }] // the project's packages first, `src/` the root, the root package's name the program's
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [], features: [] } }, LoadOptions { stdlib_root: "/l", packages: [("x", "/x")], root: "", overrides: [:], runtime: false, program: "", generated: false, features: [] })[LoadOptions { stdlib_root: "/l", packages: [("geo", "/w/geo/src"), ("x", "/x")], root: "src", overrides: [:], runtime: false, program: "app", generated: false, features: [] }] // the project's packages first, `src/` the root, the root package's name the program's
 fun options(h: Here, base: LoadOptions) -> LoadOptions {
     var opts = base
     var packages = loader_packages(h.project)
@@ -86,6 +86,9 @@ fun options(h: Here, base: LoadOptions) -> LoadOptions {
     opts.packages = packages
     opts.root = shown(h, h.project.root.dir + "/src")
     opts.program = h.project.root.name
+    // the command line's after the manifest's, before which they go
+    opts.features = h.project.features
+    for f in base.features { opts.features.push(f) }
     return opts
 }
 
@@ -106,10 +109,10 @@ fun with_program() -> Option<Here> {
     return Some(h)
 }
 
-// `myla build [-g] [--checked] [--target <t>]`: `src/main.my` to
+// `myla build [-g] [--symbols] [--checked] [--target <t>]`: `src/main.my` to
 // `build/<name>` (with the target's suffix: `build/<name>.exe` for
 // Windows, MYLA-700).
-pub fun project_build(base: LoadOptions, debug: bool, checked: bool, target: Target) -> int32 {
+pub fun project_build(base: LoadOptions, names: Names, checked: bool, target: Target) -> int32 {
     let h = match with_program() {
         Some(h) => h
         None => { return 1 }
@@ -123,7 +126,7 @@ pub fun project_build(base: LoadOptions, debug: bool, checked: bool, target: Tar
         },
     }
     let entry = shown(h, h.project.root.dir + "/src/main.my")
-    return cmd_build(entry, shown(h, out_dir + "/" + h.project.root.name + target.exe_suffix), options(h, base), debug, checked, target)
+    return cmd_build(entry, shown(h, out_dir + "/" + h.project.root.name + target.exe_suffix), options(h, base), names, checked, target)
 }
 
 // `myla run [args…]`: `src/main.my` built (checked, as `myla run` builds
@@ -168,7 +171,7 @@ pub fun project_test(base: LoadOptions, sel: TestOptions, native: bool, target: 
     var options = sel
     if is_dir(tests_dir) && h.project.root.has_program && !sel.list {
         // built checked, as everything `myla test` runs is (D175)
-        let built = project_build(base, false, true, target)
+        let built = project_build(base, Names.Symbols, true, target)
         if built != 0 { return built }
         options.program = h.project.root.dir + "/build/" + h.project.root.name + target.exe_suffix
     }
@@ -276,7 +279,7 @@ fun run_test_program_natively(h: Here, path: str, opts: LoadOptions, target: Tar
     }
     let out = dir + scratch_sep() + "program" + target.exe_suffix
     // checked, as `myla test` runs everything (D175)
-    if cmd_build(file, out, opts, false, true, target) != 0 {
+    if cmd_build(file, out, opts, Names.Symbols, true, target) != 0 {
         let gone = remove_dir_all(dir)
         return [format("FAIL  {}: didn't build\n", file)]
     }

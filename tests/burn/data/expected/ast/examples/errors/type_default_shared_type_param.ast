@@ -1,0 +1,2 @@
+(fun "larger" [(param "a" (tref "T" [])) (param "b" (tref "T" []))] (tref "T" []) (block [(if (binary ">" (name "a") (name "b")) (block [(return (name "a"))]) nil) (return (name "b"))]) [] [(tp "T" ["Ord"])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "larger") [(int 3 nil false)])]))]) [] [] nil false)

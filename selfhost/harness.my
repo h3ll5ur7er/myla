@@ -97,7 +97,7 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
     if g.cases.len() == 0 { return None }
     var sb = StringBuilder()
     sb.append(blank_spans(text, blanked))
-    sb.append("\n\n// ---- the harness of `myla test --native` (D162) ----\n")
+    sb.append("\n\n// ---- the harness of `myla test --native` ----\n")
     sb.append("import std.test as __myla_t\nfrom std.test import Case as __myla_Case\n")
     sb.append("from std.process import args as __myla_args\n")
     for imp in g.imports { sb.append(imp) }

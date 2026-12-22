@@ -5,6 +5,7 @@
 
 import std.i18n as i18n
 from std.i18n import Message, Arg, Catalog, Source
+import .features as features
 import std.locale_en_gb as locale_en_gb
 import std.locale_de_ch as locale_de_ch
 import std.locale_en_us as locale_en_us
@@ -322,7 +323,7 @@ pub fun key_caps_lock() -> Message {
 
 // The shipped locales, the reference first.
 pub fun locales() -> [str] {
-    return ["en-GB", "de-CH", "en-US", "fr", "fr-CH", "it", "it-CH", "vi"]
+    return ["en-GB", if features.LOCALE_DE_CH { "de-CH" }, if features.LOCALE_EN_US { "en-US" }, if features.LOCALE_FR { "fr" }, if features.LOCALE_FR_CH { "fr-CH" }, if features.LOCALE_IT { "it" }, if features.LOCALE_IT_CH { "it-CH" }, if features.LOCALE_VI { "vi" }]
 }
 
 // The catalog for a reader who asked for `tag` (`de-CH`, `de_CH.UTF-8`, `qps` for
@@ -342,13 +343,13 @@ pub fun catalog_for(tags: [str]) -> Catalog {
 pub fun sources() -> [Source] {
     return [
         Source { tag: "en-GB", text: CATALOG_EN_GB, locale: locale_en_gb.locale },
-        Source { tag: "de-CH", text: CATALOG_DE_CH, locale: locale_de_ch.locale },
-        Source { tag: "en-US", text: CATALOG_EN_US, locale: locale_en_us.locale },
-        Source { tag: "fr", text: CATALOG_FR, locale: locale_fr.locale },
-        Source { tag: "fr-CH", text: CATALOG_FR_CH, locale: locale_fr_ch.locale },
-        Source { tag: "it", text: CATALOG_IT, locale: locale_it.locale },
-        Source { tag: "it-CH", text: CATALOG_IT_CH, locale: locale_it_ch.locale },
-        Source { tag: "vi", text: CATALOG_VI, locale: locale_vi.locale },
+        if features.LOCALE_DE_CH { Source { tag: "de-CH", text: CATALOG_DE_CH, locale: locale_de_ch.locale } },
+        if features.LOCALE_EN_US { Source { tag: "en-US", text: CATALOG_EN_US, locale: locale_en_us.locale } },
+        if features.LOCALE_FR { Source { tag: "fr", text: CATALOG_FR, locale: locale_fr.locale } },
+        if features.LOCALE_FR_CH { Source { tag: "fr-CH", text: CATALOG_FR_CH, locale: locale_fr_ch.locale } },
+        if features.LOCALE_IT { Source { tag: "it", text: CATALOG_IT, locale: locale_it.locale } },
+        if features.LOCALE_IT_CH { Source { tag: "it-CH", text: CATALOG_IT_CH, locale: locale_it_ch.locale } },
+        if features.LOCALE_VI { Source { tag: "vi", text: CATALOG_VI, locale: locale_vi.locale } },
     ]
 }
 

@@ -1,0 +1,6 @@
+type error: a list has no index -1: the first is 0
+  --> examples/errors/type_negative_index.my:7:16
+  |
+7 |     print(days[-1])
+  |                ^^
+help: '^' counts from the end: 'days[^1]'

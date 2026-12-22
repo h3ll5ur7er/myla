@@ -69,7 +69,7 @@ def build(name: str, variant: str, myla: str) -> str | None:
     exe = os.path.join(OUT, f"{name}.{variant}")
     os.makedirs(OUT, exist_ok=True)
     if variant == "myla":
-        cmd = [myla, "build", os.path.join(src, f"{name}.my"), "-o", exe]
+        cmd = [myla, "build", os.path.join(src, f"{name}.my"), "-o", exe, "--symbols"]   # the names callgrind's addresses are given
     else:
         cc, opt = {"c": ("gcc", "-O2"), "c_myla_gcc": ("gcc", "-O2"), "c_myla_clang": ("clang", "-O2"),
                    "c_myla_O0": ("gcc", "-O0")}[variant]

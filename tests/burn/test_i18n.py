@@ -232,7 +232,7 @@ class TestExample(unittest.TestCase):
                 fh.write('[package]\nname = "x"\nversion = "1"\n\n[i18n]\nfolder = "locales"\n')
             proc = myla("i18n", "check", cwd=tmp)
             self.assertEqual(proc.returncode, 1)
-            self.assertIn("unknown key 'folder' in [i18n] (it has reference, locales, module and domain)", proc.stderr)
+            self.assertIn("unknown key 'folder' in [i18n] (it has reference, locales, module, domain and features)", proc.stderr)
             proc = myla("check", cwd=tmp)
             self.assertIn("unknown key 'folder' in [i18n]", proc.stderr)
 

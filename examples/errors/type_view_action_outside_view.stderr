@@ -3,4 +3,4 @@ type error: an action block outside a view has no state to change: 'n' is a vari
   |
 9 |     return button("+") { n += 1 }
   |                          ^
-help: state a view keeps is a 'state' of a 'view' (D419); a change for the program goes through an action, 'cx.send(…)'
+help: state a view keeps is a 'state' of a 'view'; a change for the program goes through an action, 'cx.send(…)'

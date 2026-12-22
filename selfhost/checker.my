@@ -255,6 +255,41 @@ fun is_internal_name(name: str) -> bool {
     return false
 }
 
+// The one of the variants `names` that `n`, a name in a pattern, is likely a
+// misspelling of (D542); "" for none. A name with a capital is one: values
+// are named in lower case, so any variant within two edits (one for a name
+// of three letters) counts. A name in lower case is a value's unless it is
+// the variant's but for the case: `none`, `green` (`warn_near_variant` lets
+// `err` pass beside a variant `Err(…)`, whose value it may well name).
+#test("Gren", ["Red", "Green"])["Green"]
+#test("Rde", ["Red", "Green"])["Red"]
+#test("Bleu", ["Red", "Blue"])["Blue"]
+#test("Rest", ["Red", "Blue"])["Red"]
+#test("Rest", ["Green", "Blue"])[""]
+#test("X", ["Y"])[""] // one letter says nothing
+#test("green", ["Red", "Green"])["Green"]
+#test("gren", ["Red", "Green"])[""]
+#test("%list", ["List"])[""] // the compiler's own
+fun near_variant(n: str, names: [str]) -> str {
+    if n.len() < 3 { return "" }
+    let capital = n[0] >= 'A' && n[0] <= 'Z'
+    let limit = if n.len() == 3 { 1 } else { 2 }
+    var best = ""
+    var best_d = limit + 1
+    for v in names {
+        if !capital {
+            if v.to_lower() == n { return v }
+            continue
+        }
+        let d = edit_distance(n, v)
+        if d < best_d {
+            best = v
+            best_d = d
+        }
+    }
+    return best
+}
+
 // A help line naming the candidate closest to `name`, if one is within a third
 // of its length in edits; the alphabetically first of equally close ones
 // (types.py: _did_you_mean).
@@ -2818,6 +2853,9 @@ pub struct Checker {
     stmt_match: bool,
     resolved: [int32: Type],        // expr node id -> resolved type (v0.8 interp side table)
     call_defaults: [int32: [Expr]], // call node id -> the defaults it leaves to its trailing parameters (D136)
+    default_types: [int32: Type],   // the node id of the default of a parameter typed by a type parameter -> its type, which a call that leaves it out takes (D530, `solve_default_types`)
+    default_wait: bool,             // whether a call met one of those whose type isn't known yet
+    default_cycles: [int32: bool],  // those defined by themselves
     rewrites: [int32: Expr],        // node id -> the node `fill_in` puts in its place, same id: a call with named arguments as its positional one (D317)
     collects: [int32: Collect],     // a collecting block's statement (`%collect(x)`), by its id: the list it adds to (D321)
     fill_decls: [int32: bool],      // the declarations holding a recorded default, `for` over an iterator or rename: those `fill_in` rewrites (MYLA-382)
@@ -2901,6 +2939,8 @@ pub struct Checker {
     call_async: bool,
     suspended: int32,
     task_init: bool,                // checking an `async let`'s initializer, outside its lambdas
+    task_base: int32,               // and the frames around it, whose variables its child task holds copies of
+    task_own: int32,                // and the variable whose method the child task is (`async let r = p.bump()`), by its node, -1 for none: the child may change its copy
     in_guard: bool,                 // checking a match guard, outside its lambdas
     neg_lit: int32,                 // the integer literal under a unary minus, or -1 (MYLA-175)
     // the first `async let`, which the compiler doesn't build yet (D91,
@@ -2927,12 +2967,12 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], call_defaults: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
-        lams: [], awaited: [:], call_key: "", call_async: false, suspended: -1, task_init: false, in_guard: false, neg_lit: -1,
+        lams: [], awaited: [:], call_key: "", call_async: false, suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
         task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
     }
 }
@@ -5380,7 +5420,7 @@ impl Checker {
                 StmtKind.ForS(v, lo, hi, body, it) => StmtKind.ForS(v, lo, hi, self.collect_block(body, list, elem, action)?, it),
                 StmtKind.ReturnS(v, bec) => {
                     let word = if bec { "become" } else { "return" }
-                    if action { return Err(terr_at(st.line, st.col, st.sp, format("an action block can't '{}': its statements run when the action fires, and its 'Action' statements fire after its writes (D421)", word))) }
+                    if action { return Err(terr_at(st.line, st.col, st.sp, format("an action block can't '{}': its statements run when the action fires, and its 'Action' statements fire after its writes", word))) }
                     return Err(terr_at(st.line, st.col, st.sp, format("a collecting block can't '{}': it isn't a function's body, it gives the list", word)))
                 },
                 _ => st.kind,
@@ -5444,7 +5484,7 @@ impl Checker {
                 self.rewrites[e.id] = x
                 return Ok(None)
             }
-            if c.action { return Err(terr_at(x.line, x.col, x.sp, format("a statement of an action block gives a '{}': only an 'Action', which fires after the block's writes, or no value can stand there (D421)", type_name(t)))) }
+            if c.action { return Err(terr_at(x.line, x.col, x.sp, format("a statement of an action block gives a '{}': only an 'Action', which fires after the block's writes, or no value can stand there", type_name(t)))) }
             return Err(terr_at(x.line, x.col, x.sp, format("a statement of a block collecting '{}' gives a '{}': only a '{}', a '{}' or no value can stand there", type_name(lt), type_name(t), type_name(c.elem), type_name(lt))))
         }
         let target = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Name(c.list) }
@@ -5545,6 +5585,24 @@ impl Checker {
             if type_eq(lt, rt) { return Ok(lt) }
         }
         return Err(terr_at(ln.line, ln.col, ln.sp, format("type mismatch: '{}' vs '{}' (no implicit conversion between numeric types)", type_name(lt), type_name(rt))))
+    }
+
+    // The index `ix` of `t`, a list or a string (`what`): a number below 0
+    // written there, or a constant that is one, always fails when it runs,
+    // and is what other languages count from the end by (D543, MYLA-1785).
+    fun check_index_sign(self, t: Expr, ix: Expr, what: str) -> Result<int32, CheckErr> {
+        var n = 0i64
+        match ix.kind {
+            ExprKind.Unary("-", x) => { match x.kind { ExprKind.IntLit(v, suf, isc, big) => { n = -v }, _ => {} } },
+            ExprKind.Name(c) => {
+                if self.lookup_frame(c) < 0 { match self.const_values.get(c) { Some(CV.CVInt(v)) => { n = v }, _ => {} } }
+            },
+            _ => {},
+        }
+        if n >= 0i64 { return Ok(0) }
+        let whose = match t.kind { ExprKind.Name(v) => v, _ => "xs" }
+        let help = Note { label: "help", msg: format("'^' counts from the end: '{}[^{}]'", whose, -n), line: 0, col: 0, sp: no_span() }
+        return Err(with_notes(terr_at(ix.line, ix.col, ix.sp, format("a {} has no index {}: the first is 0", what, n)), [help]))
     }
 
     // A slice's bounds and step: integers, a bound possibly `^n` (D142).
@@ -6879,11 +6937,13 @@ impl Checker {
             Type.TStr => {
                 let it = self.expect_value(ix, Some(t_int()))?
                 if !is_int(it) { return Err(terr_at(ix.line, ix.col, ix.sp, format("string index must be an integer, found '{}'", type_name(it)))) }
+                self.check_index_sign(t, ix, "string")?
                 return Ok(t_byte())
             },
             Type.TList(el) => {
                 let it = self.expect_value(ix, Some(t_int()))?
                 if !is_int(it) { return Err(terr_at(ix.line, ix.col, ix.sp, format("list index must be an integer, found '{}'", type_name(it)))) }
+                self.check_index_sign(t, ix, "list")?
                 return Ok(el)
             },
             _ => {},
@@ -6905,7 +6965,7 @@ impl Checker {
                     // where a function type is expected, the function that builds it (D319)
                     let callee = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(target, field) }
                     match self.variant_value(e, callee, payload.len(), expected)? { Some(ft) => { return Ok(ft) }, None => {} }
-                    let help = Note { label: "help", msg: "as a value it is the function that builds it where a function type is expected: an argument, an annotated 'let', a field (D319)", line: 0, col: 0, sp: no_span() }
+                    let help = Note { label: "help", msg: "as a value it is the function that builds it where a function type is expected: an argument, an annotated 'let', a field", line: 0, col: 0, sp: no_span() }
                     return Err(with_notes(terr_at(e.line, e.col, e.sp, format("variant '{}.{}' takes {} argument(s); call it like '{}.{}(...)'", enum_name, field, payload.len(), enum_name, field)), [help]))
                 }
                 let ei = self.enum_idx(enum_name)
@@ -7526,6 +7586,7 @@ impl Checker {
                             if payload.len() > 0 { return Err(terr_at(pat.line, pat.col, pat.sp, format("variant '{}.{}' carries a payload; write '{}(...)' to match it", en, n, n))) }
                             return Ok(0)
                         }
+                        self.warn_near_variant(pat, n, en)
                         if !self.define_at(n, t, false, pat.line, pat.col, pat.sp) { return Err(terr_at(pat.line, pat.col, pat.sp, format("'{}' is bound more than once in this pattern", n))) }
                         Ok(0)
                     },
@@ -7851,10 +7912,12 @@ impl Checker {
 
     fun check_redundant(self, arms: [MatchArm], st: Type) -> Result<int32, CheckErr> {
         var saw_irrefutable = false
+        // the help for the arm that matches everything, a misspelt variant (D542)
+        var help: [Note] = []
         var covered: [str] = []        // enum variants covered in full so far
         var rows: [[NPat]] = []
         for arm in arms {
-            if saw_irrefutable { return Err(terr_at(arm.line, arm.col, arm.sp, "unreachable match arm (a previous arm already matches everything)")) }
+            if saw_irrefutable { return Err(with_notes(terr_at(arm.line, arm.col, arm.sp, "unreachable match arm (a previous arm already matches everything)"), help)) }
             let has_guard = match arm.guard { Some(g) => true, None => false }
             let row = [self.norm_pat(arm.pattern, st)]
             var vs: [str] = []
@@ -7868,7 +7931,20 @@ impl Checker {
             if has_guard { continue }
             for v in vs { if !contains_str(covered, v) { covered.push(v) } }
             rows.push(row)
-            if self.irrefutable(arm.pattern, st) { saw_irrefutable = true }
+            if self.irrefutable(arm.pattern, st) {
+                saw_irrefutable = true
+                match arm.pattern.kind {
+                    PatternKind.PBind(n) => {
+                        match st {
+                            Type.TEnum(tn, args) => {
+                                for h in self.near_variant_help(n, tn) { help.push(Note { label: h.label, msg: format("'{}' is a new name, which matches everything: {}", n, h.msg), line: 0, col: 0, sp: no_span() }) }
+                            },
+                            _ => {},
+                        }
+                    },
+                    _ => {},
+                }
+            }
         }
         return Ok(0)
     }
@@ -8418,7 +8494,9 @@ impl Checker {
             },
             _ => {},
         }
-        for a in args { all.push(a) }
+        // named arguments in their parameters' places (D317)
+        let given = match self.rewrites.get(ve.id) { Some(c) => call_args_of(c), None => args }
+        for a in given { all.push(a) }
         var i = 0
         while i < all.len() {
             let arg = all[i]
@@ -8462,7 +8540,17 @@ impl Checker {
             let fi = self.func_idx(target)
             var k = ats.len()
             for d in self.call_defaults[ve.id] {
-                if fi >= 0 && k < self.functions[fi].params.len() { ats.push(self.functions[fi].params[k]) } else { ats.push(Type.TBool) }
+                // (one whose type is a type parameter: the default's, D530)
+                if self.default_types.contains(d.id) { ats.push(self.default_types[d.id]) }
+                else if fi >= 0 && k < self.functions[fi].params.len() { ats.push(self.functions[fi].params[k]) } else { ats.push(Type.TBool) }
+                // handed over as an argument is, above (MYLA-1800); a
+                // function value would live in the frame that goes
+                let dt = ats[^1]
+                if !has_error(dt) && is_tfunc_type(dt) { return Err(terr_at(ve.line, ve.col, ve.sp, format("'become' can only pass a '{}' that is (a part of) a parameter, not the default this call leaves to '{}'", type_name(dt), if fi >= 0 { self.functions[fi].decl.params[k].name } else { "a parameter" }))) }
+                if !has_error(dt) && !is_scalar_type(dt) {
+                    let key = format("{}\t{}", target, k)
+                    if !self.handovers.contains(key) { self.handovers[key] = Handover { func: target, index: k, by: self.fun_name, line: ve.line, col: ve.col, sp: ve.sp } }
+                }
                 if fi >= 0 && k < self.functions[fi].decl.params.len() { defaults.push(self.functions[fi].decl.params[k].name) }
                 k = k + 1
             }
@@ -8941,6 +9029,8 @@ impl Checker {
         if !opt_has_error(declared) {
             match init.kind { ExprKind.Call(c, a, _) => { self.awaited[init.id] = true }, _ => {} }
             self.task_init = true
+            self.task_base = self.frames.len()
+            self.task_own = receiver_root(init)
             let it = self.infer(init, declared)
             self.task_init = false
             t = it?
@@ -9014,6 +9104,10 @@ impl Checker {
                     if self.lams[self.lams.len() - 1].action { return Err(self.action_assign_err(e, n)) }
                     return Err(with_notes(terr_at(e.line, e.col, e.sp, format("a lambda can't change '{}', a variable it captures: it holds a copy of its own", n)), [Note { label: "help", msg: "return the new value, or keep shared state in an actor", line: 0, col: 0, sp: no_span() }]))
                 }
+                // so does an `async let`'s child task (MYLA-1845)
+                if self.task_init && e.id != self.task_own && self.frame_of(n) >= 0 && self.frame_of(n) < self.task_base {
+                    return Err(with_notes(terr_at(e.line, e.col, e.sp, format("an 'async let' can't change '{}': its child task works on a copy, so '{}' would stay as it is", n, n)), [Note { label: "help", msg: "make the call in a 'let' on a line before, and use its value here", line: 0, col: 0, sp: no_span() }]))
+                }
                 match self.lookup(n) { Some(b) => Ok(LValue { ty: b.ty, mutable: b.mutable }), None => Err(with_notes(terr_at(e.line, e.col, e.sp, format("unknown name '{}'", n)), did_you_mean(n, self.scope_names()))) }
             },
             ExprKind.GetField(target, field) => {
@@ -9053,6 +9147,7 @@ impl Checker {
                     Type.TList(el) => {
                         let it = self.expect_value(index, Some(t_int()))?
                         if !is_int(it) { return Err(terr_at(index.line, index.col, index.sp, format("list index must be an integer, found '{}'", type_name(it)))) }
+                        self.check_index_sign(target, index, "list")?
                         Ok(LValue { ty: el, mutable: base.mutable })
                     },
                     // `g[0].a = 5` on a type with `Index` (D200): its element
@@ -9212,9 +9307,10 @@ impl Checker {
 
     // The defaults of `fd`'s parameters (D136): only trailing ones, each of
     // its parameter's type, checked before any parameter is in scope (a
-    // default can't name one). A default whose parameter's type mentions a
-    // type parameter isn't supported: the caller, which evaluates it, has no
-    // binding for it.
+    // default can't name one). One whose parameter's type is a type
+    // parameter gives that its own type where a call leaves it out (D530,
+    // `check_generic_default`); in a larger type (`[T]`) a type parameter
+    // isn't supported.
     fun check_defaults(var self, fd: FunData, sig: FuncSig) -> Result<bool, CheckErr> {
         var seen = false
         var i = 0
@@ -9225,6 +9321,11 @@ impl Checker {
                     seen = true
                     let pt = sig.params[i]
                     if !has_error(pt) {
+                        if is_type_param(pt) {
+                            self.check_generic_default(p, d, i, sig)?
+                            i = i + 1
+                            continue
+                        }
                         if contains_type_param(pt) { return Err(terr_at(d.line, d.col, d.sp, format("parameter '{}' can't have a default: its type mentions a type parameter", p.name))) }
                         let dt = self.expect_value(d, Some(pt))?
                         if !type_eq(dt, pt) { return Err(terr_at(d.line, d.col, d.sp, format("the default of parameter '{}' is a '{}', but the parameter is a '{}'", p.name, type_name(dt), type_name(pt)))) }
@@ -9237,6 +9338,141 @@ impl Checker {
             i = i + 1
         }
         return Ok(true)
+    }
+
+    // The default `d` of the parameter `p`, the `i`-th of `sig`, whose type
+    // is a type parameter (D530): its own type is that parameter's in a call
+    // that leaves it out, so nothing else may fix it, and it meets the bounds
+    // (those naming other type parameters are each call's to check). Its type.
+    fun check_generic_default(var self, p: Param, d: Expr, i: int32, sig: FuncSig) -> Result<Type, CheckErr> {
+        let tp = type_name(sig.params[i])
+        var own = false
+        for t in sig.type_params[sig.type_params.len() - sig.own_type_params:] { if t == tp { own = true } }
+        if !own { return Err(terr_at(d.line, d.col, d.sp, format("parameter '{}' can't have a default: its type '{}' is the impl's type parameter, which the value the method is called on fixes", p.name, tp))) }
+        var j = 0
+        while j < sig.params.len() {
+            if j != i && mentions_param(sig.params[j], tp) { return Err(terr_at(d.line, d.col, d.sp, format("parameter '{}' can't have a default: its type '{}' is in the type of '{}' too, which may fix it otherwise", p.name, tp, sig.decl.params[j].name))) }
+            j += 1
+        }
+        if self.default_cycles.contains(d.id) { return Err(terr_at(d.line, d.col, d.sp, format("the default of parameter '{}' is defined in terms of itself", p.name))) }
+        let dt = self.expect_value(d, None)?
+        if contains_type_param(dt) { return Err(terr_at(d.line, d.col, d.sp, format("the default of parameter '{}' is a '{}': it needs a type of its own, which fixes '{}' where a call leaves it out", p.name, type_name(dt), tp))) }
+        var s = sig
+        s.bounds = []
+        for b in sig.bounds {
+            var closed = b.tp == tp
+            for args in b.args { for a in args { if contains_type_param(a) && !type_eq(a, sig.params[i]) { closed = false } } }
+            if closed { s.bounds.push(b) }
+        }
+        let subst = [Subst { name: tp, ty: dt }]
+        self.check_generic_bounds(s, subst, d)?
+        self.check_call_bounds(s, subst, d)?
+        return Ok(dt)
+    }
+
+    // The types of the defaults whose parameters' types are type parameters
+    // (D530), before any body is checked: a call may come before the
+    // declaration, or be in another module's default. A default that calls
+    // a function with such a default waits for that one's; those that wait
+    // for each other are `default_cycles`. An error in one is reported
+    // where its declaration is checked (`check_defaults`), and what calls it
+    // fails silently.
+    fun solve_default_types(var self) {
+        var open: [(FuncSig, int32)] = []
+        for sig in self.functions { if sig.own_type_params > 0 { for i in generic_defaults(sig) { open.push((sig, i)) } } }
+        for m in self.methods { if m.sig.own_type_params > 0 { for i in generic_defaults(m.sig) { open.push((m.sig, i)) } } }
+        if open.len() == 0 { return }
+        while open.len() > 0 {
+            var later: [(FuncSig, int32)] = []
+            for (sig, i) in open {
+                let p = sig.decl.params[i]
+                let d = p.default.expect("generic_defaults gives those with one")
+                let errs = self.errs.len()
+                let warnings = self.warnings.len()
+                self.reset_state(sig.decl_id)
+                self.type_params = sig.type_params
+                self.bounds_cur = sig.bounds
+                self.push_scope()
+                self.default_wait = false
+                let r = self.check_generic_default(p, d, i, sig)
+                while self.errs.len() > errs { let e = self.errs.pop() }
+                while self.warnings.len() > warnings { let w = self.warnings.pop() }
+                match r {
+                    Ok(t) => { self.default_types[d.id] = t },
+                    Err(e) => {
+                        if self.default_wait { later.push((sig, i)) } else { self.default_types[d.id] = Type.TError }
+                    },
+                }
+            }
+            if later.len() == open.len() {
+                for (sig, i) in later {
+                    match sig.decl.params[i].default {
+                        Some(d) => {
+                            self.default_cycles[d.id] = true
+                            self.default_types[d.id] = Type.TError
+                        },
+                        None => {},
+                    }
+                }
+                later = []
+            }
+            open = later
+        }
+        self.reset_state(-1)
+    }
+
+    // The type the argument `arg` of the parameter `i` of `sig` has when it
+    // is that parameter's own default, put between a call's named arguments
+    // (`positional_args`), and the parameter's type a type parameter (D530):
+    // the default's own type, whatever the call expects. None for another.
+    fun default_arg_type(var self, sig: FuncSig, i: int32, arg: Expr) -> Result<Option<Type>, CheckErr> {
+        if i >= sig.decl.params.len() || !is_type_param(sig.params[i]) { return Ok(None) }
+        return match sig.decl.params[i].default {
+            Some(d) => if d.id == arg.id { Ok(Some(self.default_type(d)?)) } else { Ok(None) },
+            None => Ok(None),
+        }
+    }
+
+    // The type of the default `d` (`solve_default_types`), poisoned where it
+    // failed or isn't known yet.
+    fun default_type(var self, d: Expr) -> Result<Type, CheckErr> {
+        match self.default_types.get(d.id) {
+            Some(t) => {
+                if has_error(t) { return Err(poisoned()) }
+                return Ok(t)
+            },
+            None => {},
+        }
+        self.default_wait = true
+        return Err(poisoned())
+    }
+
+    // `subst` with the type parameters of the parameters of `sig` from the
+    // one `given` on, which the call `e` leaves to their defaults (D530):
+    // each its default's type. An explicit type argument that says
+    // otherwise is an error.
+    fun left_out(var self, e: Expr, sig: FuncSig, given: int32, subst: [Subst]) -> Result<[Subst], CheckErr> {
+        var s = subst
+        var i = given
+        while i < sig.decl.params.len() {
+            match sig.params[i] {
+                Type.TParam(tp) => {
+                    match sig.decl.params[i].default {
+                        Some(d) => {
+                            let t = self.default_type(d)?
+                            match subst_get(s, tp) {
+                                Some(have) => { if !type_eq(have, t) { return Err(default_clash(e, sig.decl.params[i].name, t, tp, have)) } },
+                                None => { s.push(Subst { name: tp, ty: t }) },
+                            }
+                        },
+                        None => {},
+                    }
+                },
+                _ => {},
+            }
+            i += 1
+        }
+        return Ok(s)
     }
 
     #test(checker_on("fun f(n: int) -> int { return n * 2 }"), fun_of("fun f(n: int) -> int { return n * 2 }"))[Ok(0)]
@@ -9287,7 +9523,7 @@ impl Checker {
                     self.bounds_cur = []
                     self.key_ctx = false
                     let role = view_role(fd.attributes)
-                    if role == "body" || role == "view" { return Err(terr_at(fd.line, fd.col, fd.sp, format("the body of the view '{}' must end with the view it shows (D419)", view_of_decl(fd.attributes)))) }
+                    if role == "body" || role == "view" { return Err(terr_at(fd.line, fd.col, fd.sp, format("the body of the view '{}' must end with the view it shows", view_of_decl(fd.attributes)))) }
                     return Err(terr_at(fd.line, fd.col, fd.sp, format("function '{}' may finish without returning a '{}'", fd.name, opt_type_name(sig.ret))))
                 }
             },
@@ -9586,16 +9822,14 @@ struct Serial {
     table: str,
     table_word: str,
     has_null: bool,
-    // the decision that gave the format its derive
-    decision: str,
 }
 
 fun json_serial() -> Serial {
-    return Serial { name: "Json", method: "json", title: "JSON", table: "Object", table_word: "an object", has_null: true, decision: "D172" }
+    return Serial { name: "Json", method: "json", title: "JSON", table: "Object", table_word: "an object", has_null: true }
 }
 
 fun toml_serial() -> Serial {
-    return Serial { name: "Toml", method: "toml", title: "TOML", table: "Table", table_word: "a table", has_null: false, decision: "D176" }
+    return Serial { name: "Toml", method: "toml", title: "TOML", table: "Table", table_word: "a table", has_null: false }
 }
 
 // The source of the derived impls of `f` (`impl ToJson` and `impl
@@ -10053,7 +10287,7 @@ impl Checker {
     // (D182) or a standard library module's, whose file the program doesn't
     // change, nor is its position one of the program's files (MYLA-507).
     fun record_beside_impl(var self, decl: Decl, name: str, derive: str, full: str, shown: str) -> Result<int32, CheckErr> {
-        let module = if name == "Option" || name == "Result" { "the prelude (D182)" } else { std_module_of(name) }
+        let module = if name == "Option" || name == "Result" { "the prelude" } else { std_module_of(name) }
         if module != "" {
             for d in self.impl_decls {
                 match impl_target_name(d, full) {
@@ -10321,13 +10555,13 @@ impl Checker {
             _ => "",
         }
         if name == "std$net$TcpStream" && trnm == "std$io$Pollable" {
-            return [Note { label: "help", msg: "in a task, read a TCP stream's lines with 'net.line_reader(s)' and 'await r.read_line_async()' (D180)", line: 0, col: 0, sp: no_span() }]
+            return [Note { label: "help", msg: "in a task, read a TCP stream's lines with 'net.line_reader(s)' and 'await r.read_line_async()'", line: 0, col: 0, sp: no_span() }]
         }
         for f in [json_serial(), toml_serial()] {
             match self.serial_prefix(f) {
                 Some(pre) => {
                     if name != "" && (trnm == f"{pre}To{f.name}" || trnm == f"{pre}From{f.name}") {
-                        return [Note { label: "help", msg: f"'#derive({f.name})' on '{name}' gives it 'To{f.name}' and 'From{f.name}' ({f.decision})", line: 0, col: 0, sp: no_span() }]
+                        return [Note { label: "help", msg: f"'#derive({f.name})' on '{name}' gives it 'To{f.name}' and 'From{f.name}'", line: 0, col: 0, sp: no_span() }]
                     }
                 },
                 None => {},
@@ -10774,7 +11008,7 @@ fun exprs_roots(xs: [Expr]) -> [str] {
 // Assigning the state field `n` of a view where it is only read: in its
 // body or helper, or a lambda that isn't an action block (D421).
 fun state_assign_err(at: Expr, n: str) -> CheckErr {
-    return with_notes(terr_at(at.line, at.col, at.sp, format("'{}' is the view's state: it changes only in an action block, whose code runs when the action fires", n)), [Note { label: "help", msg: format("write 'action {{ {} = … }}', or a block after a button or a modifier that takes an action: 'button(\"…\") {{ {} = … }}' (D421)", n, n), line: 0, col: 0, sp: no_span() }])
+    return with_notes(terr_at(at.line, at.col, at.sp, format("'{}' is the view's state: it changes only in an action block, whose code runs when the action fires", n)), [Note { label: "help", msg: format("write 'action {{ {} = … }}', or a block after a button or a modifier that takes an action: 'button(\"…\") {{ {} = … }}'", n, n), line: 0, col: 0, sp: no_span() }])
 }
 
 impl Checker {
@@ -10821,7 +11055,7 @@ impl Checker {
     // An action block assigning `n`, which isn't a state field of its view.
     fun action_assign_err(self, at: Expr, n: str) -> CheckErr {
         if self.state_struct() == "" {
-            return with_notes(terr_at(at.line, at.col, at.sp, format("an action block outside a view has no state to change: '{}' is a variable it captures, a copy of its own", n)), [Note { label: "help", msg: "state a view keeps is a 'state' of a 'view' (D419); a change for the program goes through an action, 'cx.send(…)'", line: 0, col: 0, sp: no_span() }])
+            return with_notes(terr_at(at.line, at.col, at.sp, format("an action block outside a view has no state to change: '{}' is a variable it captures, a copy of its own", n)), [Note { label: "help", msg: "state a view keeps is a 'state' of a 'view'; a change for the program goes through an action, 'cx.send(…)'", line: 0, col: 0, sp: no_span() }])
         }
         return with_notes(terr_at(at.line, at.col, at.sp, format("an action block changes only its view's state, and '{}' isn't a state field of the view: the block holds a copy of it", n)), [Note { label: "help", msg: format("to keep '{}' between events, make it a 'state' of the view; a change for the program goes through an action, 'cx.send(…)'", n), line: 0, col: 0, sp: no_span() }])
     }
@@ -10887,7 +11121,7 @@ impl Checker {
                     ok = false
                     var at = Field { line: decl.line, col: decl.col, sp: decl.sp, name: fd.name, ty: TypeExpr { id: 0, line: 0, col: 0, sp: no_span(), kind: TypeKind.TRef("", []) }, is_priv: false }
                     for w in written { if w.name == fd.name { at = w } }
-                    self.record(with_notes(terr_at(at.line, at.col, at.sp, format("the state '{}' of the view '{}' has type '{}', which a view can't keep: a state's type must be ToJson and FromJson, as a slot's is (D426){}", fd.name, view, type_name(fd.ty), serial_note(json_serial(), fd.ty))), [Note { label: "help", msg: "'#derive(Json)' on a struct or enum gives it both; a function or a tuple has no JSON form", line: 0, col: 0, sp: no_span() }]))?
+                    self.record(with_notes(terr_at(at.line, at.col, at.sp, format("the state '{}' of the view '{}' has type '{}', which a view can't keep: a state's type must be ToJson and FromJson{}", fd.name, view, type_name(fd.ty), serial_note(json_serial(), fd.ty))), [Note { label: "help", msg: "'#derive(Json)' on a struct or enum gives it both; a function or a tuple has no JSON form", line: 0, col: 0, sp: no_span() }]))?
                 }
                 fields.push((fd.name, fd.ty))
             }
@@ -11729,7 +11963,7 @@ impl Checker {
             }
             if attr.name != "test" { return Err(terr_at(attr.line, attr.col, attr.sp, format("attribute '#{}' can't be applied to a method (a method takes only '#test', '#allow' and '#track_caller')", attr.name))) }
             if self.actors.contains(key) { return Err(terr_at(attr.line, attr.col, attr.sp, "'#test' can't run an actor method (its receiver is an actor, not a value)")) }
-            if fd.is_async { return Err(terr_at(attr.line, attr.col, attr.sp, "'#test' can't run an async method (test it through an async test function, D162)")) }
+            if fd.is_async { return Err(terr_at(attr.line, attr.col, attr.sp, "'#test' can't run an async method (call it in an 'async fun' that is a '#test')")) }
             if fd.type_params.len() > 0 { return Err(terr_at(attr.line, attr.col, attr.sp, "attribute '#test' cannot be applied to a generic method (it has no single concrete instantiation)")) }
             self.check_test_attr(fd, attr)?
         }
@@ -12213,7 +12447,7 @@ impl Checker {
         if self.in_std() || self.primitives { return }
         for i in lone_minus(stmts) {
             let s = stmts[i]
-            self.warnings.push(CheckErr { line: s.line, col: s.col, sp: s.sp, msg: "a line that starts with '-' is a statement of its own: the line before doesn't go on, and this value is dropped (D315)", decl: self.cur_decl, notes: [Note { label: "help", msg: "to subtract it, put the '-' at the end of the line before", line: 0, col: 0, sp: no_span() }] })
+            self.warnings.push(CheckErr { line: s.line, col: s.col, sp: s.sp, msg: "a line that starts with '-' is a statement of its own: the line before doesn't go on, and this value is dropped", decl: self.cur_decl, notes: [Note { label: "help", msg: "to subtract it, put the '-' at the end of the line before", line: 0, col: 0, sp: no_span() }] })
         }
     }
 
@@ -12240,6 +12474,28 @@ impl Checker {
         return files.len() < 2 || self.cur_decl < files[1].0
     }
 
+    // A name `n` in a pattern of the enum `en` that matches every value but
+    // is nearly one of its variants (`near_variant`; D542, MYLA-1785): a
+    // warning, once per place. Not in the standard library.
+    fun warn_near_variant(var self, at: Pattern, n: str, en: str) {
+        if self.in_std() && !self.in_entry_file() { return }
+        let help = self.near_variant_help(n, en)
+        if help.len() == 0 { return }
+        let msg = format("'{}' is no variant of '{}' but a new name, which matches every value here", n, unqualified(en))
+        for w in self.warnings { if w.msg == msg && w.line == at.line && w.col == at.col { return } }
+        self.warnings.push(CheckErr { line: at.line, col: at.col, sp: at.sp, msg: msg, decl: self.cur_decl, notes: help })
+    }
+
+    // The help for such a name; none for another.
+    fun near_variant_help(self, n: str, en: str) -> [Note] {
+        let near = near_variant(n, self.enum_variant_names(en))
+        if near == "" { return [] }
+        let payload = match self.enum_variant_payload(en, [], near) { Some(p) => p.len(), None => 0 }
+        if payload > 0 && n[0] >= 'a' { return [] }
+        let written = if payload > 0 { "." + near + "(…)" } else { "." + near }
+        return [Note { label: "help", msg: format("did you mean '{}'? To match every value, write '_' or another name", written), line: 0, col: 0, sp: no_span() }]
+    }
+
     // A call of a `__` primitive outside the standard library: allowed, with
     // a warning (D100, MYLA-186), once per place (types.py: _warn_primitive).
     // A file of the standard library checked on its own (`primitives`) gets none.
@@ -12263,6 +12519,7 @@ impl Checker {
         self.check_derived_fields()?
         self.check_pending_keys()?
         self.fold_consts()?
+        self.solve_default_types()
         return Ok(0)
     }
 
@@ -13683,7 +13940,10 @@ impl Checker {
         var arg_types: [Type] = []
         var i = 0
         while i < args.len() {
-            let at = self.expect_value(args[i], self.arg_hint_of(args[i], sig.params[i], subst_then(subst, from_expected))?)?
+            let at = match self.default_arg_type(sig, i, args[i])? {
+                Some(t) => t,
+                None => self.expect_value(args[i], self.arg_hint_of(args[i], sig.params[i], subst_then(subst, from_expected))?)?,
+            }
             arg_types.push(at)
             let r = unify_param(sig.params[i], at, subst)
             // what a bound fixes is known for the next argument's hint (D171)
@@ -13691,6 +13951,7 @@ impl Checker {
             if sig.bounds.len() > 0 { self.check_generic_bounds(sig, subst, args[i])? }
             i = i + 1
         }
+        subst = self.left_out(e, sig, args.len(), subst)?
         subst = self.solve_bounds(sig.bounds, subst_then(subst, from_expected))
         var missing: [str] = []
         for tp in sig.type_params { if !subst_has(subst, tp) { missing.push(tp) } }
@@ -13706,6 +13967,7 @@ impl Checker {
         while j < args.len() {
             let want = subst_type(sig.params[j], subst)
             if !type_eq(arg_types[j], want) {
+                match self.default_arg_type(sig, j, args[j])? { Some(t) => { return Err(default_clash(e, sig.decl.params[j].name, t, type_name(sig.params[j]), want)) }, None => {} }
                 if is_int(want) && is_flexible_int_lit(args[j]) { self.infer_int_lit(args[j], Some(want))? }
                 else { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(want), type_name(arg_types[j])))) }
             }
@@ -14246,12 +14508,16 @@ impl Checker {
         var i = 0
         while i < args.len() {
             let pt = sig.params[i + 1]
-            let at = self.expect_value(args[i], self.arg_hint_of(args[i], pt, subst_then(subst, from_expected))?)?
+            let at = match self.default_arg_type(sig, i + 1, args[i])? {
+                Some(t) => t,
+                None => self.expect_value(args[i], self.arg_hint_of(args[i], pt, subst_then(subst, from_expected))?)?,
+            }
             arg_types.push(at)
             let r = unify_param(pt, at, subst)
             subst = self.solve_bounds(sig.bounds, r.subst)
             i = i + 1
         }
+        subst = self.left_out(e, sig, args.len() + 1, subst)?
         subst = self.solve_bounds(sig.bounds, subst_then(subst, from_expected))
         var missing: [str] = []
         for tp in sig.type_params { if !subst_has(subst, tp) { missing.push(tp) } }
@@ -14267,6 +14533,7 @@ impl Checker {
             let pt = sig.params[j + 1]
             let want = subst_type(pt, subst)
             if !type_eq(arg_types[j], want) {
+                match self.default_arg_type(sig, j + 1, args[j])? { Some(t) => { return Err(default_clash(e, sig.decl.params[j + 1].name, t, type_name(pt), want)) }, None => {} }
                 if is_int(want) && is_flexible_int_lit(args[j]) { self.infer_int_lit(args[j], Some(want))? }
                 else { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", method, type_name(want), type_name(arg_types[j])))) }
             }
@@ -14972,12 +15239,12 @@ impl Reads {
 
 // A builtin that is a method called as a function (`push(xs, v)`): its
 // function form went (D103, MYLA-221); the error names the method.
-#test(expr_of("push"), "push")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 5 }, msg: "'push' is a method: call it as 'x.push(…)'", decl: -1, notes: [Note { label: "help", msg: "`scripts/to_methods.py FILE` rewrites a file's calls", line: 0, col: 0, sp: no_span() }] }]
-#test(expr_of("len"), "len")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, msg: "'len' is a method: call it as 'x.len()'", decl: -1, notes: [Note { label: "help", msg: "`scripts/to_methods.py FILE` rewrites a file's calls", line: 0, col: 0, sp: no_span() }] }] // a method of the receiver alone
+#test(expr_of("push"), "push")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 5 }, msg: "'push' is a method: call it as 'x.push(…)'", decl: -1, notes: [Note { label: "help", msg: "the first argument goes before the dot: 'push(xs, v)' is written 'xs.push(v)'", line: 0, col: 0, sp: no_span() }] }]
+#test(expr_of("len"), "len")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, msg: "'len' is a method: call it as 'x.len()'", decl: -1, notes: [Note { label: "help", msg: "the first argument goes before the dot: 'push(xs, v)' is written 'xs.push(v)'", line: 0, col: 0, sp: no_span() }] }] // a method of the receiver alone
 fun function_form(at: Expr, name: str) -> CheckErr {
     var msg = format("'{}' is a method: call it as 'x.{}(…)'", name, name)
     if is_receiver_only_method(name) { msg = format("'{}' is a method: call it as 'x.{}()'", name, name) }
-    return with_notes(terr_at(at.line, at.col, at.sp, msg), [Note { label: "help", msg: "`scripts/to_methods.py FILE` rewrites a file's calls", line: 0, col: 0, sp: no_span() }])
+    return with_notes(terr_at(at.line, at.col, at.sp, msg), [Note { label: "help", msg: "the first argument goes before the dot: 'push(xs, v)' is written 'xs.push(v)'", line: 0, col: 0, sp: no_span() }])
 }
 
 // The error for a builtin method called with other than its `n` arguments
@@ -15679,6 +15946,29 @@ fun is_block_arg(e: Expr) -> bool {
     }
 }
 
+// The node of the variable a method call's receiver is (a part of), -1 for
+// another call or a receiver that is no variable's: `p` of `p.a[0].bump()`.
+#test(expr_of("p.bump()"))[0]
+#test(expr_of("p.a[i].bump()"))[0]
+#test(expr_of("f(p)"))[-1]
+fun receiver_root(call: Expr) -> int32 {
+    var at = match call.kind {
+        ExprKind.Call(c, args, targs) => c,
+        _ => { return -1 },
+    }
+    var inside = false
+    while true {
+        match at.kind {
+            ExprKind.GetField(t, f) => { at = t },
+            ExprKind.Index(t, i) => { at = t },
+            ExprKind.Name(n) => { return if inside { at.id } else { -1 } },
+            _ => { return -1 },
+        }
+        inside = true
+    }
+    unreachable()
+}
+
 // The arguments of the call `e` (none for any other node).
 #test(expr_of("f(1, 2)"))[[Expr { id: 1, line: 1, col: 3, sp: SrcSpan { sline: 1, scol: 3, eline: 1, ecol: 4 }, kind: ExprKind.IntLit(1, None, false, "") }, Expr { id: 2, line: 1, col: 6, sp: SrcSpan { sline: 1, scol: 6, eline: 1, ecol: 7 }, kind: ExprKind.IntLit(2, None, false, "") }]]
 #test(expr_of("x"))[[]]
@@ -15687,6 +15977,30 @@ fun call_args_of(e: Expr) -> [Expr] {
         ExprKind.Call(c, args, targs) => args,
         _ => [],
     }
+}
+
+// The parameters of `sig` with a default whose types are type parameters
+// (D530).
+#test(FuncSig { name: "f", params: [Type.TParam("T"), Type.TStr], ret: None, type_params: ["T"], own_type_params: 1, bounds: [], decl: fun_of("fun f<T>(a: T, b: str = \"x\") { }"), has_decl: true, decl_id: 0 })[[]]
+fun generic_defaults(sig: FuncSig) -> [int32] {
+    var out: [int32] = []
+    var i = 0
+    while i < sig.params.len() && i < sig.decl.params.len() {
+        match sig.decl.params[i].default {
+            Some(d) => { if is_type_param(sig.params[i]) { out.push(i) } },
+            None => {},
+        }
+        i += 1
+    }
+    return out
+}
+
+// The call `e` leaves out the parameter `param`, whose default has the type
+// `t`, while something else in it makes the parameter's type `tp` the type
+// `want` (D530).
+#test(expr_of("f()"), "x", Type.TInt(32, true), "T", Type.TStr)[CheckErr { line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, msg: "the default of parameter 'x' is a 'int32', but 'T' is 'str' in this call: give 'x' an argument", decl: -1, notes: [] }]
+fun default_clash(e: Expr, param: str, t: Type, tp: str, want: Type) -> CheckErr {
+    return terr_at(e.line, e.col, e.sp, format("the default of parameter '{}' is a '{}', but '{}' is '{}' in this call: give '{}' an argument", param, type_name(t), tp, type_name(want), param))
 }
 
 // How many of `ps`, from the last, have a default (D136).
