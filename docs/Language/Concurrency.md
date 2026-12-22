@@ -252,6 +252,7 @@ A long computation without any `await` keeps its processor to itself. `await tas
 - **`let x = fetch(1)`**: `a call to the async function 'fetch' needs 'await'`.
 - **`await` in an ordinary function**: `'await' can only stand in an async function`. Make it `async`.
 - **`c.count`** from outside an actor: `'count' belongs to the actor 'Counter': only its own methods reach it`. Write a method.
+- **`async let a = f(x.next())`** calls `next` on a copy, so `x` itself doesn't change. Call it on a line before: `let n = x.next()`.
 - **`await a` right after `async let a`** gives no speed-up. Start all children first, then await them.
 - **Counting in a shared variable** from lambdas: `a lambda can't change 'n', a variable it captures`. Use an actor, or return values and add them up.
 - **On WebAssembly**, all tasks share one processor.

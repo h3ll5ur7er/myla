@@ -6,7 +6,7 @@ status: done
 priority: medium
 labels: [std, http, security, round-5]
 ---
-Found by [[MYLA-422]]. The server serves each connection with one of `workers` tasks for as long as it is open (a fixed pool, as structured concurrency keeps a task started per connection until the server returns: [[Language/Standard-library/Http#the-server]]). [[MYLA-422]] bounds each wait (`idle_ms`, `read_ms`, `write_ms`), so a silent connection holds its worker for `idle_ms` at most, 5 s by default, where it was `keep_alive_ms`, 60 s. But `workers` clients that connect and say nothing, again every 5 s, still keep a default server from answering anyone: 64 sockets are enough.
+Found by [[MYLA-422]]. The server serves each connection with one of `workers` tasks for as long as it is open (a fixed pool, as structured concurrency keeps a task started per connection until the server returns: [[Language/Standard-library/Http#write-a-server]]). [[MYLA-422]] bounds each wait (`idle_ms`, `read_ms`, `write_ms`), so a silent connection holds its worker for `idle_ms` at most, 5 s by default, where it was `keep_alive_ms`, 60 s. But `workers` clients that connect and say nothing, again every 5 s, still keep a default server from answering anyone: 64 sockets are enough.
 
 ```python
 import socket, time

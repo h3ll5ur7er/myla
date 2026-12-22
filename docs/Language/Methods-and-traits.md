@@ -296,7 +296,7 @@ fun main() {
 | `#derive(Eq)` | `==` and `!=`: all fields equal |
 | `#derive(Eq, Hash)` | also a map key |
 | `#derive(Json)` | `json.encode` and `json.decode` ([[Language/Standard-library/Json#typed-values]]) |
-| `#derive(Toml)` | `toml.encode` and `toml.decode` ([[Language/Standard-library/Toml#typed-values]]) |
+| `#derive(Toml)` | `toml.encode` and `toml.decode` ([[Language/Standard-library/Toml#your-own-types]]) |
 
 ```myla
 #derive(Eq, Hash)
