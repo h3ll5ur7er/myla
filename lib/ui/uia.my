@@ -220,13 +220,15 @@ fun acts(s: Semantic, a: AccessAction, text: str = "") -> UiaAnswer {
 // What the bridge answers from: the latest snapshot, the client area's
 // place on the screen, whether the window has the keyboard's focus; the
 // elements' places in the snapshot by number, and by parent their
-// children's numbers (decorations, `Shape`, left out).
+// children's numbers (decorations, `Shape`, left out); the element said to
+// have the focus (`focus_item`), which each element is asked about.
 pub struct UiaTree {
     snap: Snapshot,
     origin: (int, int),
     active: bool,
     priv at: [int: int],
     priv kids: [int: [int]],
+    priv focus: int,
 }
 
 // The tree of the snapshot `snap`.
@@ -242,7 +244,9 @@ pub fun uia_tree(snap: Snapshot, origin: Option<(int, int)>, active: bool) -> Ui
             kids[s.parent] = ks
         }
     }
-    return UiaTree { snap: snap, origin: origin.unwrap_or((0, 0)), active: active, at: at, kids: kids }
+    var t = UiaTree { snap: snap, origin: origin.unwrap_or((0, 0)), active: active, at: at, kids: kids, focus: 0 }
+    t.focus = t.focus_item()
+    return t
 }
 
 // An empty tree: the window before the loop sent a snapshot.
@@ -331,7 +335,7 @@ impl UiaTree {
     // but where that is a list, a tab list or a picker with something
     // selected, the item selected, which is what the arrow keys move and a
     // person wants to hear.
-    fun focus(self) -> int {
+    priv fun focus_item(self) -> int {
         let Some(s) = self.element(self.snap.focus) else {
             return 0
         }
@@ -578,8 +582,8 @@ impl UiaTree {
         return match id {
             30003 => UiaValue.Int(self.control_type(s))    // ControlType
             30005 => UiaValue.Text(self.name_of(s))    // Name
-            30008 => UiaValue.Bool(self.active && eid == self.focus())    // HasKeyboardFocus
-            30009 => UiaValue.Bool(s.has(AccessState.Focusable) || eid == self.focus())    // IsKeyboardFocusable
+            30008 => UiaValue.Bool(self.active && eid == self.focus)    // HasKeyboardFocus
+            30009 => UiaValue.Bool(s.has(AccessState.Focusable) || eid == self.focus)    // IsKeyboardFocusable
             30010 => UiaValue.Bool(!s.disabled)    // IsEnabled
             30011 => UiaValue.Text(s.id)    // AutomationId
             30013 => UiaValue.Text(s.hint)    // HelpText
@@ -662,7 +666,7 @@ impl UiaTree {
             return match slot {
                 3 => gives(UiaValue.Element(self.at_point(x, y), I_FRAGMENT))
                 4 => {
-                    let f = self.focus()
+                    let f = self.focus
                     gives(if f > 0 { UiaValue.Element(f, I_FRAGMENT) } else { UiaValue.Empty })
                 }
                 _ => fails(com.E_NOT_IMPLEMENTED)
@@ -889,8 +893,8 @@ pub fun uia_events(t: UiaTree, was: UiaTree, changes: [Change]) -> [UiaEvent] {
             Title(_) => { out.push(changed(0, P_NAME)) }
         }
     }
-    let f = t.focus()
-    if t.active && f > 0 && (!was.active || f != was.focus()) {
+    let f = t.focus
+    if t.active && f > 0 && (!was.active || f != was.focus) {
         out.push(UiaEvent.Raised(f, EV_FOCUS_CHANGED))
     }
     return out
