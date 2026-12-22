@@ -7,6 +7,7 @@
 // for every family without an italic face. It is monospaced, so code spans,
 // fenced blocks and the editor's `.monospaced()` use it as it is.
 
+import std.compress as compress
 import std.font as font
 from .firacode import REGULAR, REGULAR_LEN, BOLD, BOLD_LEN
 
@@ -89,6 +90,18 @@ fun carried_face(digits: str, n: int) -> font.Font {
     return match font.parse(decode95(digits, n), 0) {
         Ok(f) => f
         Err(e) => panic(f"internal error: the carried font doesn't parse: {e}")
+    }
+}
+
+// A face of a generated module that holds it deflated (`ui.mylamono`): `n`
+// bytes of it as base-95 digits, its features `on` turned on.
+pub fun packed_face(digits: str, n: int, on: [str]) -> font.Font {
+    let Ok(b) = compress.inflate(decode95(digits, n)) else {
+        panic("internal error: a font module's face doesn't inflate")
+    }
+    return match font.parse(b, 0) {
+        Ok(f) => f.with_features(on)
+        Err(e) => panic(f"internal error: a font module's face doesn't parse: {e}")
     }
 }
 
