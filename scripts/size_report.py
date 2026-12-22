@@ -214,7 +214,7 @@ def measure(asm: str, units: dict[str, Unit], target: str, tmp: str) -> None:
     features = ["-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext"] if target == "wasm32-wasi" else []
     _run(["clang", "--target=" + triple, *features, "-c", "-o", obj, src])
     if target == "wasm32-wasi":
-        _run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "-o", out, obj])
+        _run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", out, obj])
         for name, size in wasm_functions(out).items():
             if name in units: units[name].size = size
         return

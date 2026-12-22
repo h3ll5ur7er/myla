@@ -202,7 +202,7 @@ def assemble(asm_path: str, out: str) -> None:
     elif TEST_TARGET == "wasm32-wasi":
         subprocess.run(["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint",
                         "-msign-ext", "-c", "-o", obj, asm_path], check=True, capture_output=True, text=True)
-        subprocess.run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "-o", out, obj], check=True,
+        subprocess.run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", out, obj], check=True,
                        capture_output=True, text=True)
     elif BUILD_TARGET == "x86_64-windows":
         # as `myla build` does (D211): an import library of each DLL the

@@ -772,7 +772,7 @@ fun each_target_has_its_tools() {
     assert(build_commands(a64, a64, "a.s", "a.o", "a", []) == (["as", "-o", "a.o", "a.s"], ["ld", "-o", "a", "a.o"]), "aarch64 on aarch64")
     assert(build_commands(a64, x86, "a.s", "a.o", "a", []) == (["clang", "--target=aarch64-linux-gnu", "-c", "-o", "a.o", "a.s"], ["ld.lld", "-static", "-o", "a", "a.o"]), "aarch64 on x86-64")
     assert(build_commands(x86, a64, "a.s", "a.o", "a", []) == (["clang", "--target=x86_64-linux-gnu", "-c", "-o", "a.o", "a.s"], ["ld.lld", "-static", "-o", "a", "a.o"]), "x86-64 on aarch64")
-    let wasm_tools = (["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext", "-c", "-o", "a.o", "a.s"], ["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "-o", "a", "a.o"])
+    let wasm_tools = (["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext", "-c", "-o", "a.o", "a.s"], ["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", "a", "a.o"])
     assert(build_commands(wasm, x86, "a.s", "a.o", "a", []) == wasm_tools && build_commands(wasm, a64, "a.s", "a.o", "a", []) == wasm_tools, "wasm32 on either")
     for t in [x86, a64, wasm] { assert(import_command(t, x86, "a", "kernel32.dll").len() == 0, t.name + " has no import library") }
     // Windows from either (D211)
