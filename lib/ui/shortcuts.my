@@ -254,14 +254,14 @@ pub fun takes_own(h: Handler, k: Key, m: Modifiers) -> bool {
 fun focused_controls_keep_their_keys() {
     let none = no_modifiers()
     let ctrl = Modifiers { shift: false, ctrl: true, alt: false, meta: false }
-    let field = Handler.Edit("", (s: str) => Action { fire: async () => {} })
+    let field = Handler.Edit("", (s: str) => no_action())
     assert(takes_own(field, Key.Char('a'), none))
     assert(takes_own(field, Key.Char('a'), ctrl))
     assert(takes_own(field, Key.Left, ctrl))
     assert(!takes_own(field, Key.Char('s'), ctrl))
     assert(!takes_own(field, Key.F(2), none))
     assert(!takes_own(Handler.Inert, Key.Char('a'), none))
-    let tap = Handler.Tap(Action { fire: async () => {} })
+    let tap = Handler.Tap(no_action())
     assert(takes_own(tap, Key.Enter, none))
     assert(!takes_own(tap, Key.Down, none))
 }

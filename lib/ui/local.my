@@ -10,7 +10,7 @@
 
 import std.task as task
 from std.json import Json, ToJson, FromJson
-from .view import View, Kind, Action, view_of, no_action
+from .view import View, Kind, Action, view_of, no_action, action_of, action_of_parts
 from .binding import Binding
 
 // A slot's view before it is matched (internal): its name, its first value
@@ -129,14 +129,7 @@ pub fun local<T: ToJson + FromJson>(name: str, initial: T, build: (Binding<T>) -
 pub fun view_fire<T: ToJson>(b: Binding<T>, now: T, acts: [Action]) -> Action {
     let changed = !same(now.to_json(), b.value.to_json())
     let write = b.set(now)
-    return Action { fire: async () => {
-        if changed {
-            await write.fire()
-        }
-        for a in acts {
-            await a.fire()
-        }
-    } }
+    return action_of_parts(() => if changed { [write].concat(acts) } else { acts })
 }
 
 // What `$f` and `$form.title` lower to: a binding to a part of the view's
@@ -154,9 +147,9 @@ pub fun slot_write(q: SlotQueue, eid: int, j: Json) -> Action {
     let Some(ch) = q else {
         return no_action()
     }
-    return Action { fire: async () => {
+    return action_of(async () => {
         let r = await ch.send((eid, j))
-    } }
+    })
 }
 
 // The child of the slot `s` of the element `eid`, from the value `stored`

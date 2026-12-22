@@ -8,7 +8,7 @@
 
 import std.image as image
 from std.window import Event, Key, Button, Modifiers, no_modifiers
-from .geometry import Size, Rect, Proposal, HAlign, VAlign, rect, size, num
+from .geometry import Point, Size, Rect, Proposal, HAlign, VAlign, rect, size, num
 from .theme import Color
 from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack
 from .layout import Engine, Node, Op, Outline, Handler, TextRun
@@ -627,11 +627,12 @@ fun moved_op(op: Op, dx: float, dy: float) -> Op {
         PushClip(o) => Op.PushClip(moved_outline(o, dx, dy))
         PushLayer(x, r) => Op.PushLayer(x, r.moved(dx, dy))
         Glyphs(g) => Op.Glyphs(g.moved(dx, dy))
+        Lines(ps, w, c) => Op.Lines(ps.map((p) => Point { x: p.x + dx, y: p.y + dy }), w, c)
         other => other
     }
 }
 
-fun moved_ops(ops: [Op], dx: float, dy: float) -> [Op] {
+pub fun moved_ops(ops: [Op], dx: float, dy: float) -> [Op] {
     var out: [Op] = []
     for op in ops {
         out.push(moved_op(op, dx, dy))

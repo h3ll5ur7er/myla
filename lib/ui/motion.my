@@ -1,0 +1,830 @@
+// Animation (docs/Architecture/UI/Animation.md). A change is laid out once;
+// what is shown then goes from the old frame's display list to the new one's
+// over a few frames, on the frame clock. `Motion` keeps what is under way by
+// element: its *legs*, each the look it left, when, and the curve. The nodes
+// the runtime keeps (`Runtime.nodes`: hit testing, the semantic tree) are
+// the new ones from the first frame on; only what is painted moves.
+
+import std.hash as hash
+import std.image as image
+import std.process as process
+from std.window import Window
+from .geometry import Rect, rect
+from .view import View, Mod, Action
+from .binding import Binding
+from .layout import Node, Op, Outline, NEVER
+from .paint import node_bounds
+from .scroll import moved_ops
+
+// How a change goes from the old picture to the new one: its curve and how
+// many seconds it takes. `Spring` takes the seconds and how much it
+// overshoots (0: not at all, up to 1). `After` waits some seconds first.
+#derive(Eq, Hash)
+pub enum Animation {
+    Default
+    Linear(float)
+    EaseIn(float)
+    EaseOut(float)
+    EaseInOut(float)
+    Spring(float, float)
+    After(float, Animation)
+}
+
+// An edge of a view's box.
+#derive(Eq, Hash)
+pub enum Edge { Top, Leading, Bottom, Trailing }
+
+// How a view comes and goes in an animated change. `Opacity` fades it.
+// `Slide` fades it while it moves in from an edge, by its own size; `Offset`
+// while it moves in from so many points away. `Instant` doesn't animate it.
+#derive(Eq, Hash)
+pub enum Transition {
+    Opacity
+    Slide(Edge)
+    Offset(int, int)
+    Instant
+}
+
+// Whether a program's animations run: as the system says, always, or not at
+// all (each change shows its end at once).
+#derive(Eq)
+pub enum MotionSetting { System, Full, Reduced }
+
+// Whether a run in the window `w` shows each change's end at once:
+// `MYLA_UI_MOTION` (`full`, `reduced`) says first, then the program, then the
+// system. Nobody looks at a headless window: its changes are at their end,
+// unless asked otherwise.
+pub fun motion_reduced(m: MotionSetting, w: Window) -> bool {
+    let said = process.env("MYLA_UI_MOTION").unwrap_or("")
+    if said == "full" || said == "reduced" {
+        return said == "reduced"
+    }
+    return match m {
+        Full => false
+        Reduced => true
+        System => w.is_headless() || w.reduces_motion()
+    }
+}
+
+// The curve and seconds of `.Default`.
+const DEFAULT_SECONDS: float = 0.2
+
+// A frame of 60 a second, ns.
+pub const FRAME_NS: int64 = 16666667
+
+const TAU: float = 6.283185307179586
+
+impl Animation {
+    // The seconds it takes from its start to its end.
+    #test(Animation.Default)[0.2]
+    #test(Animation.After(0.1, .Linear(0.5)))[0.6]
+    #test(Animation.Linear(-1.0))[0.0]
+    fun seconds(self) -> float {
+        return match self {
+            Default => DEFAULT_SECONDS
+            Linear(d) | EaseIn(d) | EaseOut(d) | EaseInOut(d) => d.max(0.0)
+            // until what is left to go is under a thousandth of the way
+            Spring(d, b) => 9.3 * d.max(0.0) / (TAU * damping(b))
+            After(d, a) => d.max(0.0) + a.seconds()
+        }
+    }
+
+    // How much of the way is done `t` seconds after the start: 0 at first, 1
+    // at the end. A spring that overshoots passes 1 on the way.
+    #test(Animation.Linear(2.0), 0.5)[0.25]
+    #test(Animation.EaseIn(1.0), 0.5)[0.125]
+    #test(Animation.EaseOut(1.0), 0.5)[0.875]
+    #test(Animation.EaseInOut(1.0), 0.25)[0.0625]
+    #test(Animation.EaseInOut(1.0), 0.75)[0.9375]
+    #test(Animation.Default, 0.1)[0.875]
+    #test(Animation.After(1.0, .Linear(1.0)), 1.5)[0.5]
+    #test(Animation.After(1.0, .Linear(1.0)), 0.5)[0.0]
+    #test(Animation.Linear(0.0), 0.0)[1.0]
+    fun at(self, t: float) -> float {
+        if t >= self.seconds() {
+            return 1.0
+        }
+        if t <= 0.0 {
+            return 0.0
+        }
+        return match self {
+            Default => ease_out(t / DEFAULT_SECONDS)
+            Linear(d) => t / d
+            EaseIn(d) => cubed(t / d)
+            EaseOut(d) => ease_out(t / d)
+            EaseInOut(d) => {
+                let x = t / d
+                if x < 0.5 { 4.0 * cubed(x) } else { 1.0 - 4.0 * cubed(1.0 - x) }
+            }
+            Spring(d, b) => sprung(TAU * t / d, damping(b))
+            After(d, a) => a.at(t - d)
+        }
+    }
+}
+
+fun cubed(x: float) -> float {
+    return x * x * x
+}
+
+fun ease_out(x: float) -> float {
+    return 1.0 - cubed(1.0 - x)
+}
+
+// A spring's damping ratio for its bounce: 1 comes to rest without passing
+// the end.
+fun damping(bounce: float) -> float {
+    return 1.0 - bounce.clamp(0.0, 0.9)
+}
+
+// Where a spring of damping ratio `z`, let go at 0 at rest, is on its way to
+// 1 at the phase `x` (its angular frequency times the time).
+fun sprung(x: float, z: float) -> float {
+    if z >= 1.0 {
+        return 1.0 - (1.0 + x) * (-x).exp()
+    }
+    let w = (1.0 - z * z).sqrt()
+    return 1.0 - (-z * x).exp() * ((w * x).cos() + z / w * (w * x).sin())
+}
+
+// ---- what a program writes ------------------------------------------------
+
+// The action `then`, and what it changes in the window animated.
+pub fun with_animation(a: Animation, then: Action) -> Action {
+    var out = then
+    out.animation = Some(a)
+    return out
+}
+
+impl<T> Binding<T> {
+    // The binding whose changes are animated: a toggle that opens a part of
+    // the window, `toggle("Details", open.animation())`.
+    fun animation(self, a: Animation = Animation.Default) -> Binding<T> {
+        let set = self.set
+        return Binding { value: self.value, set: (x: T) => with_animation(a, set(x)) }
+    }
+}
+
+impl View {
+    // Animates what changes in the view, and the view's own place, whenever
+    // `value` is another than in the last frame.
+    fun animation<T: Hash>(self, a: Animation, value: T) -> View {
+        return self.with(Mod.Animation(a, hash.new().add(value).finish()))
+    }
+
+    // How the view comes and goes when it is added or taken away in an
+    // animated change; without one it fades. With `animation` it comes and
+    // goes so in any change.
+    fun transition(self, t: Transition, animation: Option<Animation> = None) -> View {
+        var v = self.with(Mod.Transition(t, animation))
+        if v.key.len() == 0 {
+            // known from the views beside it: the next one of its kind would
+            // take its place when it goes
+            v.key = "ui.transition"
+        }
+        return v
+    }
+}
+
+// ---- looks and what is between two of them ----------------------------------
+
+// What of a node is painted, and how much of it is there: its box, its
+// operations, the product of its own layers' opacities, 0 to 1 for one that
+// comes or goes.
+#derive(Eq)
+struct Look {
+    rect: Rect,
+    pre: [Op],
+    post: [Op],
+    alpha: float,
+    there: float,
+}
+
+fun look_of(n: Node) -> Look {
+    return Look { rect: n.rect, pre: n.pre, post: n.post, alpha: opacity_of(n.pre), there: 1.0 }
+}
+
+fun opacity_of(ops: [Op]) -> float {
+    var a = 1.0
+    for op in ops {
+        if let PushLayer(x, _) = op {
+            a = a * x
+        }
+    }
+    return a
+}
+
+fun mix(a: float, b: float, p: float) -> float {
+    return a + (b - a) * p
+}
+
+// Between `a` and `b`, a whole number of device pixels from `b`: what moves
+// together stays together, and a text or an edge is as sharp as at rest.
+#test(0.0, 10.5, 0.52, 1.0)[5.5]
+#test(0.0, 10.5, 1.0, 2.0)[10.5]
+fun mix_on(a: float, b: float, p: float, k: float) -> float {
+    return b + ((a - b) * (1.0 - p) * k).round() / k
+}
+
+fun mix_rect(a: Rect, b: Rect, p: float, k: float) -> Rect {
+    let x0 = mix_on(a.x, b.x, p, k)
+    let y0 = mix_on(a.y, b.y, p, k)
+    let x1 = mix_on(a.max_x(), b.max_x(), p, k)
+    let y1 = mix_on(a.max_y(), b.max_y(), p, k)
+    return rect(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+}
+
+fun byte(x: float) -> uint8 {
+    return x.round().clamp(0.0, 255.0) as uint8
+}
+
+// Between two colours; one that can't be seen has no colour of its own.
+#test(image.rgba(0u8, 0u8, 0u8, 0u8), image.rgba(200u8, 100u8, 0u8, 255u8), 0.5)[image.rgba(200u8, 100u8, 0u8, 128u8)]
+#test(image.rgba(0u8, 0u8, 0u8, 255u8), image.rgba(200u8, 100u8, 0u8, 255u8), 0.5)[image.rgba(100u8, 50u8, 0u8, 255u8)]
+fun mix_color(a0: image.Color, b0: image.Color, p: float) -> image.Color {
+    var a = a0
+    var b = b0
+    if a.a == 0u8 {
+        a = clear_of(b)
+    } else if b.a == 0u8 {
+        b = clear_of(a)
+    }
+    let of = (x: uint8, y: uint8) => byte(mix(x as float, y as float, p))
+    return image.rgba(of(a.r, b.r), of(a.g, b.g), of(a.b, b.b), of(a.a, b.a))
+}
+
+fun clear_of(c: image.Color) -> image.Color {
+    return image.rgba(c.r, c.g, c.b, 0u8)
+}
+
+fun mix_outline(a: Outline, b: Outline, p: float, k: float) -> Outline {
+    var o = b
+    o.rect = mix_rect(a.rect, b.rect, p, k)
+    o.radius = mix(a.radius, b.radius, p).clamp(0.0, o.rect.width.min(o.rect.height) / 2.0)
+    return o
+}
+
+// Which operations go into one another: those of the same kind (0: a clip's
+// or a layer's end, which only its own node's place decides).
+fun kind_of(op: Op) -> int {
+    return match op {
+        Fill(_, _) => 1
+        Stroke(_, _, _) => 2
+        Text(_) => 3
+        Picture(_, _) => 4
+        Shadow(_, _, _, _, _) => 5
+        Lines(_, _, _) => 6
+        Glyphs(_) => 7
+        PushClip(_) => 8
+        PushLayer(_, _) => 9
+        PopClip | PopLayer => 0
+    }
+}
+
+// Whether the operation begins or ends a clip or a layer.
+fun brackets(op: Op) -> bool {
+    let n = kind_of(op)
+    return n == 0 || n >= 8
+}
+
+// `op` with its colour's opacity times `a`; None for one without a colour.
+fun faded_op(op: Op, a: float) -> Option<Op> {
+    let of = (c: image.Color) => image.rgba(c.r, c.g, c.b, byte((c.a as float) * a))
+    return match op {
+        Fill(o, c) => Some(Op.Fill(o, of(c)))
+        Stroke(o, w, c) => Some(Op.Stroke(o, w, of(c)))
+        Text(t) => {
+            var r = t
+            r.color = of(t.color)
+            Some(Op.Text(r))
+        }
+        Shadow(o, b, x, y, c) => Some(Op.Shadow(o, b, x, y, of(c)))
+        Lines(ps, w, c) => Some(Op.Lines(ps, w, of(c)))
+        Glyphs(g) => {
+            var r = g
+            r.color = of(g.color)
+            Some(Op.Glyphs(r))
+        }
+        _ => None
+    }
+}
+
+// Between two operations of one kind.
+fun mix_op(a: Op, b: Op, p: float, k: float) -> Op {
+    match (a, b) {
+        (Fill(oa, ca), Fill(ob, cb)) => { return Op.Fill(mix_outline(oa, ob, p, k), mix_color(ca, cb, p)) }
+        (Stroke(oa, wa, ca), Stroke(ob, wb, cb)) => { return Op.Stroke(mix_outline(oa, ob, p, k), mix(wa, wb, p).max(0.0), mix_color(ca, cb, p)) }
+        (Text(ta), Text(tb)) => {
+            // the new text in its own box, so that it wraps as it will
+            var t = tb
+            t.rect.x = mix_on(ta.rect.x, tb.rect.x, p, k)
+            t.rect.y = mix_on(ta.rect.y, tb.rect.y, p, k)
+            t.color = mix_color(ta.color, tb.color, p)
+            return Op.Text(t)
+        }
+        (Picture(_, ra), Picture(img, rb)) => { return Op.Picture(img, mix_rect(ra, rb, p, k)) }
+        (Shadow(oa, ba, xa, ya, ca), Shadow(ob, bb, xb, yb, cb)) => {
+            return Op.Shadow(mix_outline(oa, ob, p, k), mix(ba, bb, p).max(0.0), mix(xa, xb, p), mix(ya, yb, p), mix_color(ca, cb, p))
+        }
+        (Lines(_, _, ca), Lines(ps, w, cb)) => { return Op.Lines(ps, w, mix_color(ca, cb, p)) }
+        (Glyphs(ga), Glyphs(gb)) => {
+            var g = gb
+            g.x = mix_on(ga.x, gb.x, p, k)
+            g.y = mix_on(ga.y, gb.y, p, k)
+            g.color = mix_color(ga.color, gb.color, p)
+            return Op.Glyphs(g)
+        }
+        (PushClip(oa), PushClip(ob)) => { return Op.PushClip(mix_outline(oa, ob, p, k)) }
+        _ => { return b }
+    }
+}
+
+// The operations between `xs` and `ts`, in `ts`'s order. One goes into the
+// next of its kind; one only in `ts` fades in, one only in `xs` out. The
+// clips and layers are `ts`'s.
+fun mix_ops(xs: [Op], ts: [Op], p: float, k: float) -> [Op] {
+    var out: [Op] = []
+    let old = xs.filter((x) => !brackets(x))
+    let clips = xs.filter((x) => kind_of(x) == 8)
+    var j = 0
+    var c = 0
+    for t in ts {
+        if brackets(t) {
+            if kind_of(t) == 8 && c < clips.len() {
+                out.push(mix_op(clips[c], t, p, k))
+                c += 1
+            } else {
+                out.push(t)
+            }
+            continue
+        }
+        var m = j
+        while m < old.len() && kind_of(old[m]) != kind_of(t) {
+            m += 1
+        }
+        if m >= old.len() {
+            out.push(faded_op(t, p).unwrap_or(t))
+            continue
+        }
+        for q in j..m {
+            if let Some(gone) = faded_op(old[q], 1.0 - p) {
+                out.push(gone)
+            }
+        }
+        out.push(mix_op(old[m], t, p, k))
+        j = m + 1
+    }
+    for q in j..old.len() {
+        if let Some(gone) = faded_op(old[q], 1.0 - p) {
+            out.push(gone)
+        }
+    }
+    return out
+}
+
+// Between two looks at one place.
+fun mix_look(x: Look, t: Look, p: float, k: float) -> Look {
+    return Look { rect: mix_rect(x.rect, t.rect, p, k), pre: mix_ops(x.pre, t.pre, p, k), post: mix_ops(x.post, t.post, p, k),
+                  alpha: mix(x.alpha, t.alpha, p).clamp(0.0, 1.0), there: mix(x.there, t.there, p).clamp(0.0, 1.0) }
+}
+
+// The look `l` `(dx, dy)` points away.
+fun moved_look(l: Look, dx: float, dy: float) -> Look {
+    var m = l
+    m.rect = l.rect.moved(dx, dy)
+    m.pre = moved_ops(l.pre, dx, dy)
+    m.post = moved_ops(l.post, dx, dy)
+    return m
+}
+
+// ---- what is under way --------------------------------------------------------
+
+// One change of an element's look: the look it left, when, and how.
+struct Leg {
+    left: Look,
+    start: int64,
+    how: Animation,
+}
+
+// An element on its way to its node, the node at `at`: its changes, the
+// oldest first, each on its way to the next one's look while that is on its
+// way already. So a change turned round halfway slows down before it goes
+// back.
+struct Flight {
+    at: int,
+    legs: [Leg],
+    transition: Transition,
+}
+
+// What was taken away and still goes: its nodes as they were shown, where
+// among the nodes they are painted (in the element `parent`, 0 for the
+// window; after the element `after`, 0 for first), and how it goes.
+struct Ghost {
+    nodes: [Node],
+    parent: int,
+    after: int,
+    left: float,
+    start: int64,
+    how: Animation,
+    transition: Transition,
+}
+
+// The most changes of an element kept at once: past it, the next one starts
+// where the element is.
+const MOST_LEGS: int = 4
+
+// The animations of a run (internal), kept by the runtime: the elements on
+// their way, what is going, the values `.animation` saw (by element and by
+// which of its modifiers), what `with_animation` asked for the next change,
+// and whether motion is reduced.
+pub struct Motion {
+    priv flights: [int: Flight],
+    priv ghosts: [Ghost],
+    priv seen: [(int, int): uint64],
+    priv asked: Option<Animation>,
+    priv reduced: bool,
+}
+
+pub fun motion() -> Motion {
+    return Motion { flights: [:], ghosts: [], seen: [:], asked: None, reduced: false }
+}
+
+// The seconds from `start` to `now`, both ns.
+fun since(start: int64, now: int64) -> float {
+    return ((now - start) as float) / 1000000000.0
+}
+
+// Where an element of the look `target` with the changes `legs` is at `now`.
+// Its place and what it draws there go apart: what is left of each change's
+// way is added up for the place, so that a change of its colours leaves it
+// beside what it moves with.
+fun look_at(legs: [Leg], target: Look, now: int64, k: float) -> Look {
+    let first = legs[0].left
+    var x = moved_look(first, -first.rect.x, -first.rect.y)
+    var dx = 0.0
+    var dy = 0.0
+    for i in 0..legs.len() {
+        let t = if i + 1 < legs.len() { legs[i + 1].left } else { target }
+        let p = legs[i].how.at(since(legs[i].start, now))
+        dx += (legs[i].left.rect.x - t.rect.x) * (1.0 - p)
+        dy += (legs[i].left.rect.y - t.rect.y) * (1.0 - p)
+        x = mix_look(x, moved_look(t, -t.rect.x, -t.rect.y), p, k)
+    }
+    return moved_look(x, mix_on(target.rect.x + dx, target.rect.x, 0.0, k), mix_on(target.rect.y + dy, target.rect.y, 0.0, k))
+}
+
+// `n` painted as the look `l` says, but for its opacity.
+fun posed(n: Node, l: Look) -> Node {
+    var o = n
+    o.rect = l.rect
+    o.pre = l.pre
+    o.post = l.post
+    return o
+}
+
+// The box around what the nodes `at` to its last descendant draw.
+fun drawn_by(nodes: [Node], at: int) -> Rect {
+    var b = node_bounds(nodes[at])
+    for i in at + 1..nodes[at].end + 1 {
+        b = b.union(node_bounds(nodes[i]))
+    }
+    return b
+}
+
+// The nodes with the one at `at` and all inside it drawn through a layer of
+// the opacity `a`.
+fun layered(nodes: [Node], at: int, a: float) -> [Node] {
+    if a >= 1.0 {
+        return nodes
+    }
+    var out = nodes
+    let n = nodes[at]
+    if n.end == at && n.pre.len() == 1 && n.post.len() == 0 {
+        if let Fill(_, _) = n.pre[0] {
+            // one colour (what dims the window behind a sheet): no layer as
+            // large as the window for it
+            out[at].pre = [faded_op(n.pre[0], a.max(0.0)).unwrap_or(n.pre[0])]
+            return out
+        }
+    }
+    var pre = [Op.PushLayer(a.max(0.0), drawn_by(nodes, at))]
+    pre.extend(nodes[at].pre)
+    out[at].pre = pre
+    out[at].post.push(Op.PopLayer)
+    return out
+}
+
+// The nodes with the node at `at` of the opacity `a` of its own: in its own
+// layer where it has one.
+fun with_opacity(nodes: [Node], at: int, a: float) -> [Node] {
+    var out = nodes
+    var pre = nodes[at].pre
+    var first = true
+    for i in 0..pre.len() {
+        if let PushLayer(_, r) = pre[i] {
+            pre[i] = Op.PushLayer(if first { a } else { 1.0 }, r)
+            first = false
+        }
+    }
+    if first {
+        return layered(nodes, at, a)
+    }
+    out[at].pre = pre
+    return out
+}
+
+// The nodes with the one at `at` and all inside it as far there as `there`
+// says (0: not at all), coming by `t`.
+fun arriving(nodes: [Node], at: int, there: float, t: Transition, k: float) -> [Node] {
+    let r = nodes[at].rect
+    let (fx, fy) = match t {
+        Slide(e) => match e {
+            Top => (0.0, -r.height)
+            Leading => (-r.width, 0.0)
+            Bottom => (0.0, r.height)
+            Trailing => (r.width, 0.0)
+        }
+        Offset(x, y) => (x as float, y as float)
+        _ => (0.0, 0.0)
+    }
+    var out = nodes
+    let dx = mix_on(fx, 0.0, there, k)
+    let dy = mix_on(fy, 0.0, there, k)
+    if dx != 0.0 || dy != 0.0 {
+        for i in at..nodes[at].end + 1 {
+            out[i].rect = nodes[i].rect.moved(dx, dy)
+            out[i].pre = moved_ops(nodes[i].pre, dx, dy)
+            out[i].post = moved_ops(nodes[i].post, dx, dy)
+        }
+    }
+    return layered(out, at, there)
+}
+
+// Each element's place in the list.
+fun places(nodes: [Node]) -> [int: int] {
+    var at: [int: int] = [:]
+    for i in 0..nodes.len() {
+        at[nodes[i].eid] = i
+    }
+    return at
+}
+
+fun transition_at(tells: [(int, Mod)], i: int) -> (Transition, Option<Animation>) {
+    for (at, m) in tells {
+        if at == i {
+            if let Transition(t, how) = m {
+                return (t, how)
+            }
+        }
+    }
+    return (Transition.Opacity, None)
+}
+
+fun comes_by_itself(m: Mod) -> bool {
+    return match m {
+        Transition(_, Some(_)) => true
+        _ => false
+    }
+}
+
+// The list `nodes` with the nodes of `g` painted in their place.
+fun spliced(nodes: [Node], g: [Node], parent: int, after: int) -> [Node] {
+    var p = -1
+    var pos = 0
+    for i in 0..nodes.len() {
+        if parent != 0 && nodes[i].eid == parent {
+            p = i
+            pos = pos.max(i + 1)
+        }
+        if after != 0 && nodes[i].eid == after {
+            pos = nodes[i].end + 1
+        }
+    }
+    if parent != 0 && p < 0 {
+        // where it was is gone too
+        return nodes
+    }
+    let n = g.len()
+    var out = nodes[:pos]
+    // what it is painted in reaches past it
+    while p >= 0 {
+        out[p].end += n
+        p = nodes[p].parent
+    }
+    for q in g {
+        var o = q
+        o.end = q.end + pos
+        out.push(o)
+    }
+    for q in nodes[pos:] {
+        var o = q
+        o.end = q.end + n
+        o.parent = if q.parent >= pos { q.parent + n } else { q.parent }
+        out.push(o)
+    }
+    return out
+}
+
+impl Motion {
+    // Whether anything is on its way, so that the next frame shows another
+    // picture.
+    fun busy(self) -> bool {
+        return self.flights.len() > 0 || self.ghosts.len() > 0
+    }
+
+    // The next change is animated so (`with_animation`, `cx.animate`).
+    priv fun ask(var self, a: Animation) {
+        self.asked = Some(a)
+    }
+
+    // A frame laid out at `now`: the nodes went from `old` to `new`, with
+    // what `.animation` and `.transition` said at the nodes of each (`was`,
+    // `tells`). What changed under an animation is on its way from here on;
+    // what is on its way goes to where it now belongs.
+    priv fun turn(var self, old: [Node], was: [(int, Mod)], new: [Node], tells: [(int, Mod)], now: int64, k: float) {
+        let asked = self.asked
+        self.asked = None
+        if self.reduced {
+            self.flights = [:]
+            self.ghosts = []
+            return
+        }
+        // the parts of the window whose value changed, outer before inner
+        var parts: [(int, int, Animation)] = []
+        if tells.len() > 0 || self.seen.len() > 0 {
+            var seen: [(int, int): uint64] = [:]
+            var last = -1
+            var which = 0
+            for (i, m) in tells {
+                if let Animation(a, h) = m {
+                    which = if i == last { which + 1 } else { 0 }
+                    last = i
+                    let key = (new[i].eid, which)
+                    seen[key] = h
+                    if self.seen.get(key).unwrap_or(h) != h {
+                        parts.push((i, new[i].end, a))
+                    }
+                }
+            }
+            self.seen = seen
+        }
+        let begins = old.len() > 0 && (asked.is_some() || parts.len() > 0 || tells.any((t) => comes_by_itself(t.1)) || was.any((t) => comes_by_itself(t.1)))
+        if !begins && !self.busy() {
+            return
+        }
+        let new_at = places(new)
+        // the animation of what changes at a node: the innermost part's
+        let how_at = (i: int) => {
+            var how = asked
+            for (lo, hi, a) in parts {
+                if i >= lo && i <= hi {
+                    how = Some(a)
+                }
+            }
+            return how
+        }
+        if begins {
+            let old_at = places(old)
+            self.take_away(old, was, new_at, asked, how_at, now, k)
+            var i = 0
+            while i < new.len() {
+                let n = new[i]
+                var next = i + 1
+                if let Some(j) = old_at.get(n.eid) {
+                    if let Some(how) = how_at(i) {
+                        let left = look_of(old[j])
+                        if left != look_of(n) {
+                            self.depart(n.eid, i, left, how, now, k)
+                        }
+                    }
+                } else {
+                    // a view added, with all that is in it
+                    next = n.end + 1
+                    let (t, own) = transition_at(tells, i)
+                    if let Some(how) = if own.is_some() { own } else { how_at(i) } {
+                        if t != Transition.Instant {
+                            var left = look_of(n)
+                            left.there = 0.0
+                            self.flights[n.eid] = Flight { at: i, legs: [Leg { left: left, start: now, how: how }], transition: t }
+                        }
+                    }
+                }
+                i = next
+            }
+        }
+        var flights: [int: Flight] = [:]
+        for (eid, f) in self.flights.items() {
+            if let Some(i) = new_at.get(eid) {
+                var g = f
+                g.at = i
+                flights[eid] = g
+            }
+        }
+        self.flights = flights
+    }
+
+    // The element `eid`, now the node at `at`, leaves the look `from`.
+    priv fun depart(var self, eid: int, at: int, left: Look, how: Animation, now: int64, k: float) {
+        var f = self.flights.get(eid).unwrap_or(Flight { at: at, legs: [], transition: Transition.Opacity })
+        if f.legs.len() >= MOST_LEGS {
+            f.legs = [Leg { left: look_at(f.legs, left, now, k), start: now, how: how }]
+        } else {
+            f.legs.push(Leg { left: left, start: now, how: how })
+        }
+        self.flights[eid] = f
+    }
+
+    // The elements of `old` that no new node is, taken away: the outermost
+    // of each go as ghosts, as they are shown now.
+    priv fun take_away(var self, old: [Node], was: [(int, Mod)], new_at: [int: int], asked: Option<Animation>, how_at: (int) -> Option<Animation>, now: int64, k: float) {
+        var j = 0
+        while j < old.len() {
+            let n = old[j]
+            if new_at.contains(n.eid) {
+                j += 1
+                continue
+            }
+            let start = j
+            j = n.end + 1
+            let (t, own) = transition_at(was, start)
+            var how = own
+            if how.is_none() {
+                how = if n.parent >= 0 { how_at(new_at.get_or(old[n.parent].eid, -1)) } else { asked }
+            }
+            let Some(a) = how else {
+                continue
+            }
+            if t == Transition.Instant {
+                continue
+            }
+            var nodes = old[start:n.end + 1]
+            var left = 1.0
+            for q in 0..nodes.len() {
+                nodes[q].end -= start
+                if let Some(f) = self.flights.get(nodes[q].eid) {
+                    let l = look_at(f.legs, look_of(old[start + q]), now, k)
+                    nodes[q] = posed(nodes[q], l)
+                    nodes = with_opacity(nodes, q, l.alpha)
+                    if q == 0 {
+                        left = l.there
+                    }
+                }
+            }
+            // the sibling before it that stays
+            var after = 0
+            var b = start - 1
+            while b >= 0 && b != n.parent {
+                if old[b].parent == n.parent && new_at.contains(old[b].eid) {
+                    after = old[b].eid
+                    break
+                }
+                b -= 1
+            }
+            self.ghosts.push(Ghost { nodes: nodes, parent: if n.parent >= 0 { old[n.parent].eid } else { 0 }, after: after, left: left, start: now,
+                                     how: a, transition: t })
+        }
+    }
+
+    // What is painted at `now` for the nodes `nodes`: the same list when
+    // nothing is on its way. What has arrived is forgotten.
+    priv fun present(var self, nodes: [Node], now: int64, k: float) -> [Node] {
+        if !self.busy() {
+            return nodes
+        }
+        var out = nodes
+        var going: [int: Flight] = [:]
+        // the nodes whose opacity or presence is on its way, in the list's
+        // order: (node, opacity of its own, there)
+        var veiled: [(int, float, float, Transition)] = []
+        for (eid, f) in self.flights.items() {
+            let last = f.legs[^1]
+            if since(last.start, now) >= last.how.seconds() {
+                continue
+            }
+            going[eid] = f
+            let t = look_of(nodes[f.at])
+            let l = look_at(f.legs, t, now, k)
+            out[f.at] = posed(nodes[f.at], l)
+            if l.alpha != t.alpha || l.there < 1.0 {
+                veiled.push((f.at, l.alpha, l.there, f.transition))
+            }
+        }
+        self.flights = going
+        // inner ones first: a layer's box is around what is drawn in it
+        veiled.sort_by((a: (int, float, float, Transition), b: (int, float, float, Transition)) => a.0 > b.0)
+        for (i, alpha, there, t) in veiled {
+            out = with_opacity(out, i, alpha)
+            if there < 1.0 {
+                out = arriving(out, i, there, t, k)
+            }
+        }
+        self.ghosts = self.ghosts.filter((g) => since(g.start, now) < g.how.seconds())
+        var i = self.ghosts.len()
+        while i > 0 {
+            i -= 1
+            let g = self.ghosts[i]
+            let there = g.left * (1.0 - g.how.at(since(g.start, now)).clamp(0.0, 1.0))
+            out = spliced(out, arriving(g.nodes, 0, there, g.transition, k), g.parent, g.after)
+        }
+        return out
+    }
+}

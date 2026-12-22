@@ -152,6 +152,9 @@ pub struct Engine {
     // its changes are announced and its text, for the runtime to compare
     // with the last frame's
     priv lives: [(int, Live, str)],
+    // what `.animation` and `.transition` say, each with its node's place in
+    // the list, for the runtime's animations (ui/motion.my)
+    priv tells: [(int, Mod)],
     // the languages of parts of the window (MYLA-1718): the tags asked for
     // outside the root view, and the catalogs that say their locale and that no
     // message needed yet, by key (each parsed once, not every frame)
@@ -164,7 +167,7 @@ pub const NEVER: int64 = 9223372036854775807
 
 pub fun engine() -> Engine {
     return Engine { memo: [:], keep: true, frame: 0, texts: [:], nodes: [], focused: 0, fields: [:], wake: NEVER, scroll: scroll_world(),
-                    overlay: overlay_world(), lives: [], tags: [], tongues: [:] }
+                    overlay: overlay_world(), lives: [], tells: [], tags: [], tongues: [:] }
 }
 
 // The text of a live region placed as the nodes `start` to `end`: its own
@@ -715,6 +718,7 @@ impl Engine {
                     env = env_with(env, m)
                     tongue = true
                 }
+                Animation(_, _) | Transition(_, _) => { self.tells.push((index, m)) }
                 _ => { env = env_with(env, m) }
             }
             level -= 1
@@ -932,6 +936,7 @@ impl Engine {
         }
         self.nodes = []
         self.lives = []
+        self.tells = []
         self.tags = e.lang.tags
         self.wake = NEVER
         var re = e

@@ -36,7 +36,7 @@
 from std.window import Event, Key, Modifiers
 from .geometry import Rect, Point, Size, Proposal, INFINITY, rect, size, num
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, Axis, view_of, vstack, hstack, text, rectangle, empty, divider, spacer, AccessState, state_bit
+from .view import View, Kind, Env, Role, Action, Axis, view_of, no_action, vstack, hstack, text, rectangle, empty, divider, spacer, AccessState, state_bit
 from .binding import Binding
 from .layout import Engine, Node, Handler, Op, Outline
 from .element import Matcher, flatten
@@ -150,7 +150,7 @@ pub struct TreeRows {
 // from 0 to 1, or the size of one part in points.
 pub fun split(axis: Axis = Axis.Horizontal, at: float = 0.5, keep: SplitKeep = SplitKeep.Ratio, children: [View] = []) -> View {
     return view_of(Kind.Pane(PaneKind.Split(SplitSpec { axis: axis, at: at, keep: keep, bound: false, value: at,
-                                                        set: (x: float) => Action { fire: async () => {} } }), children))
+                                                        set: (x: float) => no_action() }), children))
 }
 
 // A tab of `tabs`: its value, its title, its content.
