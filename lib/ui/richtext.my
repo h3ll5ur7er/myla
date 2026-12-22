@@ -244,11 +244,8 @@ pub fun ignore_link(target: str) -> Action {
     return no_action()
 }
 
-// Spans broken into lines together as one paragraph, at the width it is
-// offered; a span with a link is a link (role `Link`): a click or Enter
-// fires `on_link` with its target, Tab reaches it. The text can be selected
-// with the pointer: a drag, a double click (a word), a triple click (the
-// paragraph), shift and a click; `.selectable(false)` turns it off.
+// A paragraph of pieces with different looks. A click on a link does
+// `on_link(target)`. The user can select and copy the text.
 pub fun rich_text(spans: [Span], on_link: (str) -> Action = ignore_link) -> View {
     return paragraph_at(spans, on_link, 0, 0)
 }
@@ -745,18 +742,15 @@ pub struct DocState {
     priv heights: [float],
 }
 
-// `count` rows, each `build(i)`, scrolling vertically, of which only those
-// that show (and a few more) are built and laid out; `estimate(i, w)` is a
-// row's height at the width `w` until it has been measured, `key` names
-// the rows (when it changes, the heights measured are forgotten).
+// Rows of any height that scroll; only those in sight are built. `estimate(i,
+// width)` guesses the height of a row not yet shown. Another `key` means other
+// rows.
 pub fun measured_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, spacing: int = 0) -> View {
     return view_of(Kind.Rich(RichPart.Rows(RowsSpec { count: count, build: build, estimate: estimate, key: key, spacing: spacing, first: 0, doc: None }), []))
 }
 
-// Rows of measured heights that are one document (internal: `markdown`'s
-// page): a selection goes across its paragraphs, their positions the rows'
-// and the paragraphs' numbers (`paragraph_at`), its text from `doc`, which
-// knows the rows not built.
+// Like `measured_rows`, for rows whose text can be selected across: `doc`
+// gives the text of every row.
 pub fun document_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, doc: DocText) -> View {
     return view_of(Kind.Rich(RichPart.Rows(RowsSpec { count: count, build: build, estimate: estimate, key: key, spacing: 0, first: 0, doc: Some(doc) }), []))
 }
@@ -1111,11 +1105,8 @@ impl Matcher {
 pub const SELECTABLE: str = "selectable"
 
 impl View {
-    // Whether the rich text inside can be selected with the pointer (it can
-    // by default; `false` turns it off, as for a label). On a `text` view
-    // itself, `true` makes it a paragraph of one span that can be selected:
-    // plain text is a label by default, as on the platforms (a click on a
-    // card's title or a list row's shouldn't start a selection).
+    // Whether the user can select the text inside. Rich text can be selected
+    // unless you switch it off; a plain `text` only if you switch it on.
     fun selectable(self, yes: bool = true) -> View {
         if yes {
             if let Text(s) = self.kind {
@@ -1128,9 +1119,8 @@ impl View {
     }
 }
 
-// A place in a document of rich text: the row `row` of its page (0 for a
-// paragraph alone), its paragraph `para` (0 for the first) and the byte
-// offset `at` in that paragraph's text (at a grapheme cluster's start).
+// A place in a document of rich text: the row, the paragraph in it, and the
+// position in its text.
 #derive(Eq)
 pub struct TextPos {
     priv row: int,
@@ -1177,11 +1167,9 @@ fun sel_of(a: TextPos, b: TextPos, by: int) -> RichSel {
     return RichSel { anchor: a, caret: b, by: by, lo: a, hi: b }
 }
 
-// A document's text by rows (internal): what a page hands the framework
-// so that a selection knows its text where its rows aren't built. `paras(i)`
-// is row `i`'s paragraphs, in order, each as what separates it from the
-// paragraph before (a line break; a tab between a table's cells) and its
-// text (its spans' texts joined, as `paragraph_at` was given them).
+// The text of a document, row by row, for selecting across rows that aren't
+// shown. `paras(i)` gives a row's paragraphs, each with what separates it from
+// the one before.
 pub struct DocText {
     priv count: int,
     priv paras: (int) -> [(str, str)],

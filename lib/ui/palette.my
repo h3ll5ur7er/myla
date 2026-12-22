@@ -53,11 +53,8 @@ fun is_word_start(t: str, i: int) -> bool {
     return p == ' ' || p == '-' || p == '_' || p == '/' || p == '.' || p == ':' || (p >= 'a' && p <= 'z' && t[i] >= 'A' && t[i] <= 'Z')
 }
 
-// How well `query` matches `text`: -1 when its letters aren't in `text` in
-// order (ignoring case), else higher the better: a point a letter, more
-// for letters together and at the start of a word, less the later the
-// first one and the longer the text. An empty query matches everything
-// with 0.
+// How well a text fits what was typed: -1 if its letters don't occur in order,
+// else the higher the better.
 #test("", "Open file")[0]
 #test("of", "Open file")[14]
 #test("xyz", "Open file")[-1]
@@ -149,9 +146,8 @@ fun filtered_by(list: [Command], titles: [str], query: str) -> [int] {
 // ---- views ------------------------------------------------------------------
 
 impl View {
-    // A command palette over the window while the binding is true: a field
-    // filtering `commands` by their titles, the one picked fired by Enter.
-    // The commands' shortcuts are active all along (as `.commands(list)`).
+    // A field to search and run commands, shown while the binding is true. The
+    // commands' keys work all the time.
     fun command_palette(self, is_presented: Binding<bool>, commands: [Command] = []) -> View {
         let spec = PaletteSpec { shown: is_presented.value, dismiss: is_presented.set(false), commands: commands, count: 0 }
         let keyed = view_of(Kind.Layer(LayerSpec.Keys(shortcuts_of(commands)), [self]))
