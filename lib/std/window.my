@@ -564,6 +564,14 @@ pub const CLIPBOARD_WAIT_MS: int = 2000
 const CLIPBOARD_TRIES: int = 50
 const CLIPBOARD_RETRY_MS: int = 10
 
+// Which windows `open` makes on this target. A method asks before it does
+// what only one system's window needs: the compiler decides such an `if`
+// (MYLA-1731), so a program holds its own system's code alone (X11's is
+// 75 KB, and 145 KB as wasm, MYLA-1732).
+const ON_X11: bool = TARGET == "x86_64-linux" || TARGET == "aarch64-linux"
+const ON_WINDOWS: bool = TARGET == "x86_64-windows"
+const ON_PAGE: bool = TARGET == "wasm32-wasi"
+
 // A Windows clipboard call's result (0, or minus a cause): a clipboard still
 // held open by another program after the tries is `Protocol`.
 fun clipboard_result(r: int64) -> Result<(), WindowError> {
@@ -1636,14 +1644,17 @@ impl Window {
                 return None
             }
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 let e = await self.next_x11(xw)
                 return e
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 let e = await self.next_win32(ww)
                 return e
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 let e = await self.next_page(pw)
                 return e
             }
@@ -1917,6 +1928,7 @@ impl Window {
                 self.backend = Backend.InMemory(st)
             }
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 var st = xw
                 if st.shown.width != self.width || st.shown.height != self.height {
                     var p = blank_picture(self.width, self.height)
@@ -1938,6 +1950,7 @@ impl Window {
                 }
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 var st = ww
                 if st.shown.width != self.width || st.shown.height != self.height {
                     var p = blank_picture(self.width, self.height)
@@ -1959,6 +1972,7 @@ impl Window {
                 }
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 var st = pw
                 if st.shown.width != self.width || st.shown.height != self.height {
                     var p = blank_picture(self.width, self.height)
@@ -1993,14 +2007,17 @@ impl Window {
         self.title = title
         match self.backend {
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 var st = xw
                 let r = st.conn.set_title(title)
                 self.backend = Backend.X11(st)
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 let r = ww.win.set_title(title)
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 let r = pw.page.set_title(title)
             }
             InMemory(_) => {}
@@ -2070,6 +2087,7 @@ impl Window {
                 return Ok(())
             }
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 var st = xw
                 let r = st.conn.own(primary, bytes_m.from_str(text))
                 self.backend = Backend.X11(st)
@@ -2079,6 +2097,7 @@ impl Window {
                 }
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 if primary {
                     var st = ww
                     st.primary = text
@@ -2096,6 +2115,7 @@ impl Window {
                 return clipboard_result(r)
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 if primary {
                     var st = pw
                     st.primary = text
@@ -2117,11 +2137,13 @@ impl Window {
                 return Ok(t)
             }
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 let (st, r) = await x11_selection(xw, primary)
                 self.backend = Backend.X11(st)
                 return r
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 if primary {
                     return Ok(ww.primary)
                 }
@@ -2142,6 +2164,7 @@ impl Window {
                 }
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 if primary {
                     return Ok(pw.primary)
                 }
@@ -2165,14 +2188,17 @@ impl Window {
         }
         match self.backend {
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 var st = xw
                 let r = st.conn.set_cursor(x11.cursor_glyph(cursor_number(c)))
                 self.backend = Backend.X11(st)
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 let r = ww.win.set_cursor(win32.cursor_id(cursor_number(c)))
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 let r = pw.page.set_cursor(cursor_number(c))
             }
             InMemory(_) => {}
@@ -2198,11 +2224,13 @@ impl Window {
         }
         match self.backend {
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 var st = xw
                 let r = st.conn.set_theme_variant(dark)
                 self.backend = Backend.X11(st)
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 // each attribute on its own: an older Windows refuses those
                 // it doesn't know, which is no error
                 let on: int64 = if dark { 1 } else { 0 }
@@ -2230,6 +2258,7 @@ impl Window {
     fun protocol_errors(var self) -> int {
         match self.backend {
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 var st = xw
                 let r = st.conn.sync()
                 self.backend = Backend.X11(st)
@@ -2247,16 +2276,19 @@ impl Window {
         self.closed = true
         match self.backend {
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 var st = xw
                 st.conn.close()
                 self.backend = Backend.X11(st)
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 var st = ww
                 st.win.close()
                 self.backend = Backend.Win32(st)
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 var st = pw
                 st.page.close()
                 self.backend = Backend.Web(st)
@@ -2303,6 +2335,7 @@ impl Window {
         match self.backend {
             InMemory(h) => { return Some(h.origin) }
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 match xw.origin {
                     Some(o) => { return Some(o) }
                     None => {}
@@ -2368,6 +2401,7 @@ impl Window {
         match self.backend {
             InMemory(h) => { return Ok(h.picture) }
             X11(xw) => {
+                if !ON_X11 { unreachable() }
                 var st = xw
                 let r = st.conn.grab(0, 0, self.width, self.height)
                 self.backend = Backend.X11(st)
@@ -2380,6 +2414,7 @@ impl Window {
                 }
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 return match ww.win.grab(self.width, self.height) {
                     Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
                         Ok(img) => Ok(img)
@@ -2389,6 +2424,7 @@ impl Window {
                 }
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 return match pw.page.grab(self.width, self.height) {
                     Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
                         Ok(img) => Ok(img)

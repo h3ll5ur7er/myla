@@ -27,7 +27,7 @@ So `Pair<A_B, C>` is `Pair__3A_B1C`, `Pair<A, B_C>` is `Pair__1A3B_C`, and `firs
 
 ## Cost
 
-Only functions reachable from the entry point are emitted, each instantiation once. (The Python backend emitted every non-generic function, called or not.)
+Only functions reachable from the entry point are emitted, each instantiation once, and the side of an `if` on constants that isn't taken reaches nothing ([[Architecture/Binary-size]]). (The Python backend emitted every non-generic function, called or not.)
 
 ## Polymorphic recursion
 

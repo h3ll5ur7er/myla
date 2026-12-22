@@ -81,7 +81,6 @@ impl CodeGen {
         self.raw(format("\t.set __free, myla_{}", names.1))
         self.raw("")
         self.emit_compose_runtime()
-        self.emit_derived_eq()
     }
 
     // Linux's `_start`: the stack's limit, the stack-overflow handler, SIGPIPE

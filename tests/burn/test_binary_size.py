@@ -1,0 +1,113 @@
+"""How large a few programs' binaries are (MYLA-1737): a feature every lib/ui
+program carries costs each of them its share: the automation server, the AT-SPI
+bridge, the browser's mirror and std.i18n made the to-do list 0.8 MB larger
+in two rounds before anybody looked (MYLA-1705).
+
+The bounds are the sizes measured, plus five percent. A program past its
+bound: see what came with
+
+    python3 scripts/size_report.py examples/ui_todo.my --target <target>
+    python3 scripts/size_report.py examples/ui_todo.my --without '<regex>'
+
+and first ask whether it must be there (docs/Architecture/Binary-size.md: what
+a binary carries). Where it must, raise the bound on purpose: the new size
+and what it is for in SIZES, in the commit that adds it. A change that makes
+programs smaller lowers them, so that they keep guarding.
+
+A build is the same bytes each time, so nothing here depends on the machine
+but its assembler and linker, a matter of a few bytes."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from ._tools import STDLIB_ROOT, native_compiler, selfhost_tool
+
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
+HELLO = 'fun main() {\n    print("hello")\n}\n'
+I18N = "examples/i18n_cli/src/main.my"
+TODO = "examples/ui_todo.my"
+
+# (program, target): bytes, as `myla build` writes it (2026-12-22, MYLA-1731
+# to MYLA-1735)
+SIZES = {
+    ("hello", "x86_64-linux"): 23_976,
+    ("hello", "wasm32-wasi"): 23_863,
+    (I18N, "x86_64-linux"): 268_424,
+    (I18N, "wasm32-wasi"): 383_782,
+    (TODO, "x86_64-linux"): 2_757_928,
+    (TODO, "aarch64-linux"): 4_611_992,
+    (TODO, "x86_64-windows"): 2_058_752,
+    (TODO, "wasm32-wasi"): 2_869_583,
+}
+MARGIN = 1.05
+TOOLS = {"x86_64-linux": ("as", "ld"), "aarch64-linux": ("clang", "ld.lld"), "wasm32-wasi": ("clang", "wasm-ld"),
+         "x86_64-windows": ("clang", "llvm-dlltool", "lld-link")}
+
+
+class BinarySize(unittest.TestCase):
+    def test_programs_stay_within_their_bounds(self) -> None:
+        myla = selfhost_tool("main")
+        with tempfile.TemporaryDirectory() as tmp:
+            hello = os.path.join(tmp, "hello.my")
+            with open(hello, "w", encoding="utf-8") as fh:
+                fh.write(HELLO)
+            for (program, target), size in SIZES.items():
+                with self.subTest(program=program, target=target):
+                    missing = [t for t in TOOLS[target] if not shutil.which(t)]
+                    if missing:
+                        self.skipTest(f"building for {target} needs {', '.join(missing)}")
+                    src = hello if program == "hello" else os.path.join(_REPO, program)
+                    out = os.path.join(tmp, "out")
+                    proc = subprocess.run([myla, "build", src, "-o", out, "--target", target, "--stdlib", STDLIB_ROOT],
+                                          capture_output=True, text=True, cwd=_REPO)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    n = os.path.getsize(out)
+                    self.assertLessEqual(n, int(size * MARGIN), f"{program} for {target} is {n:,} bytes, {n - size:+,} "
+                                         f"over what was measured ({size:,}): what came with is what "
+                                         "scripts/size_report.py says (see this test's docstring)")
+
+
+class SizeReport(unittest.TestCase):
+    """scripts/size_report.py on a program whose parts are known."""
+
+    SOURCE = ("fun used(n: int) -> str { return f\"{n} of these\" }\n"
+              "fun only_by_used(n: int) -> int { return n * 7 }\n"
+              "fun outer(n: int) -> str { return used(only_by_used(n)) }\n"
+              "async fun later(n: int) -> int { return n }\n"
+              "#main\nasync fun main() {\n    print(outer(await later(3)))\n}\n")
+
+    @unittest.skipUnless(all(shutil.which(t) for t in ("clang", "llvm-nm", "llvm-size", "wasm-ld")),
+                         "the report needs clang, llvm-nm, llvm-size and wasm-ld")
+    def test_it_adds_up_and_says_why(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(self.SOURCE)
+
+            def report(*args: str) -> str:
+                proc = subprocess.run([sys.executable, os.path.join(_REPO, "scripts", "size_report.py"), path, *args],
+                                      capture_output=True, text=True, env=dict(os.environ, MYLA_COMPILER=native_compiler()))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return proc.stdout
+
+            for target in TOOLS:
+                with self.subTest(target=target):
+                    head, *rest = report("--target", target).splitlines()
+                    total = int(head.split("together ")[1].split(" ")[0].replace(",", ""))
+                    self.assertGreater(total, 8_000)
+                    # the modules' rows add up to the whole
+                    rows = rest[2:rest.index("", 2)]
+                    self.assertEqual(sum(int(r.split()[2].replace(",", "")) for r in rows), total)
+                    self.assertTrue(any(r.endswith("  std.rt") for r in rows) and any(r.endswith("  (the program)") for r in rows), rows)
+                    why = report("--target", target, "--why", "outer").splitlines()
+                    self.assertTrue(why[0].startswith("_start") and why[-1].strip().startswith("outer "), why)
+                    self.assertIn("(the program)", report("--target", target, "--without", "^outer$"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -32,6 +32,7 @@ from std.json import Json
 from std.task import Group, Channel, Listener
 from std.window import Window, Event, Waker, Key, no_modifiers
 from std.ioerror import IoError
+from std.platform import SOCKETS
 import .by as by
 from .app import Model, Runtime
 from .test import TestApp
@@ -507,6 +508,11 @@ pub async fun start(k: Waker, g: Group<()>) -> Server {
                 return server_off()
             }
         }
+    }
+    if !SOCKETS {
+        // (nothing listens there: the compiler leaves the server out,
+        // MYLA-1732)
+        return server_off()
     }
     var path = ""
     match socket {
