@@ -82,7 +82,9 @@ Options of `myla build`:
 
 - `--checked`: a number that gets too big for its type stops the program, as under `myla run`. Without it, the number silently wraps around.
 - `-g`: adds what a debugger needs.
+- `--symbols`: keeps the names of the functions in the program, which makes it larger. Profilers, and the stack traces of a browser, show them. The messages of your program's runtime errors are the same with and without it.
 - `--target`: builds [for another system](#building-for-other-systems).
+- `--feature name=false`: leaves a part of a package out ([[Language/Modules#parts-a-program-can-be-built-without]]).
 
 `myla run` ends with the status your program sets, 0 if it sets none, and 1 after an error.
 

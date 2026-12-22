@@ -196,7 +196,7 @@ fun main() {
 ## Common mistakes
 
 - **`Red` instead of `Light.Red`**: `unknown name 'Red'`. Outside a `match`, name the enum.
-- **A pattern without the dot**: `Red => …` works too, but a misspelt `Rde => …` would fit everything, without a warning. With the dot, `.Rde` is an error.
+- **A pattern without the dot**: `Red => …` works too, but a misspelt `Rde => …` is a new name that fits everything. You get only a warning, `'Rde' is no variant of 'Light' but a new name, which matches every value here`, and none for a name further off. With the dot, `.Rde` is an error.
 - **`_` on your own enums**: it hides the cases you add later. Name them all when you can.
 
 ## Summary

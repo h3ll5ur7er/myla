@@ -1,0 +1,2 @@
+(const "BACK" (tref "int" []) (unary "-" (int 2 nil false)) [] false)
+(fun "main" [] nil (block [(vardecl "let" "name" nil (str "Myla")) (exprstmt (call (name "print") [(index (name "name") (name "BACK"))]))]) [] [] nil false)

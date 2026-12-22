@@ -92,6 +92,130 @@ _WANT = ("example.org:80 x3\nexample.org:8080 x3\nexample.org:8080 x5\n60\n6\nhe
          "h:1 x2\n60\n12\n27\n")
 
 
+# D530, MYLA-1701: a parameter typed by a type parameter alone; left out, the
+# type parameter is the default's own type
+_GENERIC = """import std.task as task
+
+trait Labelled { fun said(self) -> str }
+impl Labelled for str { fun said(self) -> str { return self } }
+impl Labelled for int { fun said(self) -> str { return f"no {self}" } }
+struct Msg { key: str }
+impl Labelled for Msg { fun said(self) -> str { return "msg:" + self.key } }
+
+// called before it is declared
+fun early() -> str { return progress(1.0) + progress(2.0, 5) + progress(3.0, label: Msg { key: "k" }) }
+
+fun progress<L: Labelled>(value: float, label: L = "(none)") -> str {
+    return f"[{value} {label.said()}]"
+}
+
+// a default that calls a function with such a default, declared later
+fun two<A: Labelled, B: Labelled>(a: A = 7, b: B = Msg { key: later() }, times: int = 1) -> str {
+    return a.said() + "/" + b.said() + f"x{times}"
+}
+fun later<T: Labelled>(x: T = "late") -> str { return x.said() }
+fun same<T>(x: T = 41) -> T { return x }
+fun apply<F: Labelled, U>(f: (int) -> U, label: F = first()) -> U {
+    print(label.said())
+    return f(2)
+}
+fun first() -> str { return later() + "!" }
+fun chosen<G>(g: G = (x: int) => x + 1) -> G { return g }
+
+struct Box<T> { v: T }
+impl<T> Box<T> {
+    fun tagged<L: Labelled>(self, tag: L = "tag", n: int = 3) -> str { return tag.said() + f"{n}" }
+}
+fun outer<T: Labelled>(t: T) -> str { return progress(9.0) + two(t) + two(b: t) }
+fun spin<L: Labelled>(n: int, acc: int = 0, l: L = Msg { key: "a" }) -> str {
+    if n == 0 { return f"{acc}" + l.said() }
+    return spin(n - 1, acc + n)
+}
+fun tail<L: Labelled>(n: int, l: L = Msg { key: "a" }) -> str { return f"{n}" + l.said() }
+fun to_tail(n: int, m: int) -> str { become tail(n) }
+async fun waits<L: Labelled>(l: L = "w") -> str {
+    await task.yield()
+    return l.said()
+}
+
+#test(progress(1.0))["[1 (none)]"]
+fun id(s: str) -> str { return s }
+
+#main
+async fun main() {
+    print(early())
+    print(two())
+    print(two("A"))
+    print(two("A", "B", 2))
+    print(two(b: "B"))
+    print(two(times: 5))
+    print(two(b: 1, times: 5))
+    let n: int = same()
+    let big: int64 = same(5)
+    print(n)
+    print(big)
+    print(apply((x: int) => x * 3))
+    print(apply((x: int) => f"{x}", 4))
+    print(chosen()(4))
+    let b = Box { v: 2.5 }
+    print(b.tagged())
+    print(b.tagged(n: 4))
+    print(b.tagged(8))
+    print(b.tagged<str>())
+    print(outer("o") + outer(3))
+    print(spin(4))
+    print(to_tail(4, 5))
+    print(await waits())
+    print(await waits(6))
+    print(3.0 |> progress())
+}
+"""
+
+_GENERIC_WANT = """[1 (none)][2 no 5][3 msg:k]
+no 7/msg:latex1
+A/msg:latex1
+A/Bx2
+no 7/Bx1
+no 7/msg:latex5
+no 7/no 1x5
+41
+5
+late!
+6
+no 4
+2
+5
+tag3
+tag4
+no 83
+tag3
+[9 (none)]o/msg:latex1no 7/ox1[9 (none)]no 3/msg:latex1no 7/no 3x1
+10msg:a
+4msg:a
+w
+no 6
+[3 (none)]
+"""
+
+_BECOME = """struct Msg { key: str }
+fun tail(n: int, l: Msg = Msg { key: "a" }, m: [int] = [1, 2], s: str = f"{1 + 1}") -> str { return f"{n}" + l.key + f"{m.len()}" + s }
+fun to_tail(n: int, m: int) -> str { become tail(n) }
+fun named(n: int, m: int) -> str { become tail(n: n, m: [3]) }
+fun reordered(n: int, m: int) -> str { become tail(l: Msg { key: "z" }, n: 1) }
+struct C { n: int }
+impl C {
+    fun shown(self, l: [str] = ["q"]) -> str { return f"{self.n}" + l[0] }
+    fun go(self) -> str { become self.shown() }
+}
+fun main() {
+    print(to_tail(4, 5))
+    print(named(1, 2))
+    print(reordered(1, 2))
+    print(C { n: 3 }.go())
+}
+"""
+
+
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class DefaultParams(unittest.TestCase):
     def setUp(self) -> None:
@@ -106,16 +230,37 @@ class DefaultParams(unittest.TestCase):
         return path
 
     def test_in_the_interpreter_and_natively(self):
-        path = self.write("defaults.my", _PROGRAM)
+        self.runs_as("defaults.my", _PROGRAM, _WANT)
+
+    def test_of_a_type_parameter(self):
+        path = self.runs_as("generic.my", _GENERIC, _GENERIC_WANT)
+        for flags in ([], ["--native"]):
+            proc = subprocess.run([self.myla, "test", *flags, path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True, timeout=120)
+            self.assertEqual((proc.stdout, proc.returncode), ("PASS  id #1\n\n1/1 passed.\n", 0), proc.stderr)
+
+    def test_of_a_type_parameter_in_another_module(self):
+        self.write("bar.my", "pub trait Named { fun name(self) -> str }\nimpl Named for str { fun name(self) -> str { return self } }\n"
+                             "const EMPTY: str = \"none\"\nfun made() -> str { return EMPTY }\n"
+                             "pub fun bar<L: Named>(n: int, label: L = made()) -> str { return f\"{n} {label.name()}\" }\n")
+        self.runs_as("uses.my", "from .bar import bar\nfun main() {\n    print(bar(1))\n    print(bar(2, \"two\"))\n}\n", "1 none\n2 two\n")
+
+    def test_become_hands_over_defaults(self):
+        # MYLA-1800: `myla build` stopped with an internal error
+        self.runs_as("become.my", _BECOME, "4a22\n1a12\n1z22\n3q\n")
+
+    def runs_as(self, name: str, src: str, want: str) -> str:
+        """`src` interpreted and natively prints `want`; its path."""
+        path = self.write(name, src)
         proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
                               timeout=60)
-        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_WANT, "", 0))
-        exe = os.path.join(self.tmp.name, "defaults")
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (want, "", 0))
+        exe = os.path.join(self.tmp.name, "exe")
         built = subprocess.run([self.myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT, *target_flags()], capture_output=True,
                                text=True)
         self.assertEqual(built.returncode, 0, built.stderr)
         proc = subprocess.run(run_argv(exe, exe)[0], capture_output=True, text=True, timeout=60)
-        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_WANT, "", 0))
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (want, "", 0))
+        return path
 
     def test_a_split_ge_before_a_default(self):
         # `Option<int>= None`: the `>=` splits, the `=` starts a default (it

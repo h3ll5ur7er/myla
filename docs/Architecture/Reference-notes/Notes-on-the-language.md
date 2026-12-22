@@ -267,6 +267,7 @@ From [[Language/Functions-and-closures]].
 **Default values**
 
 - A function's or method's trailing parameters may have default values (`port: int = 80`), and a call may leave out a suffix of them (D136, [[MYLA-255]]). The caller evaluates each default it leaves out, at each call, so a default may be any expression of the parameter's type that doesn't name another parameter: a constant, a call, a literal. A positional call leaves out only the last parameters; with [named arguments](#named-arguments) any parameter with a default can be left out.
+- A default of a parameter whose type is a type parameter (D530, [[MYLA-1701]]): the checker types each before any body (`solve_default_types`), as a call may come before the declaration; a default that calls a function with such a default waits for that one's, and those that wait for each other are errors. A call that leaves it out takes that type (`left_out`), before what the call expects; nothing else may fix the type parameter, so a call can't disagree unless it writes the type argument.
 - **Implementation:** once the program is checked, every call that leaves arguments out gets its defaults (the checker's `fill_in`), so the interpreter and every backend see each call whole; `become`'s word rule counts them (D131).
 
 **Named arguments**

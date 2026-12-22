@@ -1,0 +1,10 @@
+//~ type error: parameter 'b' can't have a default: its type 'T' is in the type of 'a' too, which may fix it otherwise
+// A default can't fix a type parameter another argument may fix otherwise.
+fun larger<T: Ord>(a: T, b: T = 0) -> T {
+    if a > b { return a }
+    return b
+}
+
+fun main() {
+    print(larger(3))
+}

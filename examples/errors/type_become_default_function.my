@@ -1,0 +1,13 @@
+//~ type error: 'become' can only pass a '(int32) -> int32' that is (a part of) a parameter, not the default this call leaves to 'f'
+// A `become` ends its function's frame, where the default's lambda would be.
+fun applied(n: int, f: (int) -> int = (x: int) => x + 1) -> int {
+    return f(n)
+}
+
+fun ahead(n: int) -> int {
+    become applied(n)
+}
+
+fun main() {
+    print(ahead(3))
+}

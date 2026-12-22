@@ -1,0 +1,23 @@
+//~ type error: an 'async let' can't change 'tickets': its child task works on a copy, so 'tickets' would stay as it is
+//~ span: tickets
+//~ help: make the call in a 'let' on a line before, and use its value here
+// The child task evaluates the call's arguments, on copies of what they name.
+struct Tickets { last: int }
+
+impl Tickets {
+    fun next(var self) -> int {
+        self.last += 1
+        return self.last
+    }
+}
+
+async fun serve(ticket: int) -> int {
+    return ticket * 10
+}
+
+async fun main() {
+    var tickets = Tickets { last: 0 }
+    async let first = serve(tickets.next())
+    print(await first)
+    print(tickets.last)
+}

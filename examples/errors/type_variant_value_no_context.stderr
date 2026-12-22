@@ -3,4 +3,4 @@ type error: variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(.
    |
 11 |     let f = Msg.Rename
    |             ^^^^^^^^^^
-help: as a value it is the function that builds it where a function type is expected: an argument, an annotated 'let', a field (D319)
+help: as a value it is the function that builds it where a function type is expected: an argument, an annotated 'let', a field

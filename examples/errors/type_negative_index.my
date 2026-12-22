@@ -1,0 +1,8 @@
+//~ type error: a list has no index -1: the first is 0
+//~ span: -1
+//~ help: '^' counts from the end: 'days[^1]'
+// Python's last element: a negative index always fails when it runs.
+fun main() {
+    let days = ["Mon", "Tue", "Wed"]
+    print(days[-1])
+}

@@ -1,0 +1,10 @@
+//~ type error: a string has no index -2: the first is 0
+//~ span: BACK
+//~ help: '^' counts from the end: 'name[^2]'
+// A constant below 0 is known as well as a number written there.
+const BACK: int = -2
+
+fun main() {
+    let name = "Myla"
+    print(name[BACK])
+}

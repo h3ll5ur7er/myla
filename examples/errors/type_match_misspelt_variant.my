@@ -1,0 +1,17 @@
+//~ type error: unreachable match arm (a previous arm already matches everything)
+//~ help: 'Gren' is a new name, which matches everything: did you mean '.Green'?
+// A bare name that is no variant is a new name for any value.
+enum Color {
+    Red
+    Green
+    Blue
+}
+
+fun main() {
+    let c = Color.Blue
+    match c {
+        Red => print("red")
+        Gren => print("green")
+        Blue => print("blue")
+    }
+}

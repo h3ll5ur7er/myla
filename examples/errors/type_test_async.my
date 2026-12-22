@@ -1,4 +1,4 @@
-//~ type error: '#test' can't run an async method (test it through an async test function, D162)
+//~ type error: '#test' can't run an async method (call it in an 'async fun' that is a '#test')
 //~ span: #test(Fetcher { n: 1 })[10]
 // An async method takes no cases (D116, D162); an async function does, run
 // as the entry task of a program of its own.

@@ -1,0 +1,6 @@
+type error: unreachable match arm (a previous arm already matches everything)
+  --> examples/errors/type_match_misspelt_variant.my:15:14
+   |
+15 |         Blue => print("blue")
+   |         ^^^^^^^^^^^^^^^^^^^^^
+help: 'Gren' is a new name, which matches everything: did you mean '.Green'? To match every value, write '_' or another name

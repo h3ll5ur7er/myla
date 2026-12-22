@@ -1022,6 +1022,26 @@ Positions and sizes that the library gives you are `float` points, `x` to the ri
 
 Made by `point(x, y)`, `size(width, height)`, `rect(x, y, width, height)`, `insets(all)`, `proposal(width, height)`, `exactly(s: Size)` and `ideal()`. `INFINITY` means "as much as there is". `num(x) -> str` writes a number of points. `aligned(outer, inner, fraction)`, `h_fraction(a)`, `v_fraction(a)` and `fractions(a)` calculate alignments.
 
+## Leaving parts out
+
+Some parts of the library are in every program although it may never use them. A project that needs a small program can turn them off, each by its name, in `myla.toml` or for one build with `--feature` ([[Language/Modules#parts-a-program-can-be-built-without]]):
+
+```toml
+[features]
+ui.automation = false
+```
+
+| Feature | Without it | Smaller by (x86-64) |
+| --- | --- | ---: |
+| `ui.automation` | `ui.launch`, and tools that drive the program from outside, can't reach it. With `MYLA_UI_AUTOMATION` set the program says `not served` and goes on. `ui.test` and `myla preview` work as before | 170 to 190 KB |
+| `ui.atspi` | Screen readers and other assistive tools can't read the program on Linux | about 290 KB |
+| `ui.uia` | Screen readers can't read the program on Windows | about 75 KB, on Windows only |
+| `ui.locale_de_ch`, `ui.locale_en_us`, `ui.locale_fr`, `ui.locale_fr_ch`, `ui.locale_it`, `ui.locale_it_ch`, `ui.locale_vi` | The library's own words (Cut, Copy, OK, …), and numbers and dates, are in British English there, unless the program brings that language itself | 85 KB for all seven when the program has no translations of its own, else 4 KB |
+
+`fr_ch` and `it_ch` take most of their words from `fr` and `it`: leave those in when you keep the Swiss ones. In code each feature is a constant of `ui.features`: `AUTOMATION`, `ATSPI`, `UIA`, `LOCALE_DE_CH`, `LOCALE_EN_US`, `LOCALE_FR`, `LOCALE_FR_CH`, `LOCALE_IT`, `LOCALE_IT_CH`, `LOCALE_VI`.
+
+Leave `ui.atspi` and `ui.uia` on in every program other people use: people who depend on a screen reader can't use it otherwise. Turning `ui.automation` off for a release only (`myla build --feature ui.automation=false`) keeps it for your tests.
+
 ## Where the names come from
 
 `import ui` collects them from smaller modules, which can be imported alone (`from ui.theme import dark`):

@@ -26,6 +26,7 @@ from .local import merged
 from std.json import Json
 from std.platform import SOCKETS
 from .scroll import Blit, scroll_damage, scroll_world
+import .features as features
 import .automation as automation
 import .record as record
 from .access import AccessHub, AccessPort, no_hub, bridges_off
@@ -955,12 +956,12 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             }
             let started = await g.spawn(bridge_task(b.0, port))
         }
-        if atspi.ON_LINUX && atspi.atspi_wanted(w.is_headless()) {
+        if atspi.ON_LINUX && features.ATSPI && atspi.atspi_wanted(w.is_headless()) {
             // Linux's accessibility bridge, AT-SPI2 (MYLA-1585, D453)
             let port = rt.bridge(Some(w.waker()))
             let started = await g.spawn(bridge_task(atspi.atspi_bridge, port))
         }
-        if uia.ON_WINDOWS && !w.is_headless() {
+        if uia.ON_WINDOWS && features.UIA && !w.is_headless() {
             // Windows' accessibility bridge, UI Automation (MYLA-1591)
             let port = rt.bridge(Some(w.waker()))
             let started = await g.spawn(bridge_task(uia.uia_bridge(w.id()), port))
@@ -1062,7 +1063,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                 await rt.publish(w.title(), w.origin(), active)
             }
         }
-        if SOCKETS && auto.serving() {
+        if SOCKETS && features.AUTOMATION && auto.serving() {
             // the client's requests, after the inbox: each answered once the
             // frame that followed it is painted
             let st = await automation.serve<S, M, D>(auto, rt, w, g)

@@ -1,0 +1,5 @@
+type error: the default of parameter 'label' is defined in terms of itself
+  --> examples/errors/type_default_in_terms_of_itself.my:3:40
+  |
+3 | fun show<L>(times: int, label: L = show(1)) -> L {
+  |                                    ^^^^^^^

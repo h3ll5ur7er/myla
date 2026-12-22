@@ -3,4 +3,4 @@ type error: type 'Point' does not satisfy the bound 'T: FromJson' required by 'd
    |
 12 |     match json.decode<Point>("{\"x\": 1, \"y\": 2}") {
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-help: '#derive(Json)' on 'Point' gives it 'ToJson' and 'FromJson' (D172)
+help: '#derive(Json)' on 'Point' gives it 'ToJson' and 'FromJson'

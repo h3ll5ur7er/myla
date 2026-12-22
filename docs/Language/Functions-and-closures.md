@@ -53,7 +53,8 @@ fun main() {
 ```
 
 - The default is evaluated at each call. It can't use the other parameters or `self`.
-- A trait's methods and parameters of a generic type can't have defaults.
+- In a generic function a parameter whose type is a type parameter can have a default too: [[Language/Generics#defaults]].
+- A trait's methods can't have defaults, and neither can a parameter with a type parameter inside its type, such as `[T]`.
 - A function kept in a variable has lost its defaults and takes every argument.
 
 ### Named arguments

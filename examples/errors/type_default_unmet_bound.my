@@ -1,0 +1,22 @@
+//~ type error: type 'int32' does not satisfy the bound 'S: Shape' required by 'paint'
+//~ span: 4
+// The default's own type stands for the type parameter: it must meet the
+// bound. Said once, not again for the call that leaves it out.
+trait Shape {
+    fun area(self) -> int
+}
+
+struct Square { side: int }
+
+impl Shape for Square {
+    fun area(self) -> int { return self.side * self.side }
+}
+
+fun paint<S: Shape>(times: int, shape: S = 4) -> int {
+    return times * shape.area()
+}
+
+fun main() {
+    print(paint(2, Square { side: 3 }))
+    print(paint(2))
+}
