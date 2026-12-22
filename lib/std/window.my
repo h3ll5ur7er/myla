@@ -681,10 +681,9 @@ struct Wakes {
     seen: task.Listener,
 }
 
-// A handle that ends a window's wait: `wake()` from any task or actor makes
-// the window's waiting or next `next_event` give `Event.Wake`. Copies reach
-// the same window; wakes before the window looks coalesce into one `Wake`,
-// and none is lost.
+// Ends a window's waiting from another task: after `wake()`, the window's
+// `next_event` gives `Event.Wake`. Copies reach the same window. Several calls
+// may give one event, but none is lost.
 pub struct Waker {
     n: task.Notifier,
 }
@@ -729,9 +728,8 @@ pub enum Cursor {
     Crosshair
 }
 
-// The colours of the system's frame around a window: a dark frame, and the
-// title bar's, its text's and the border's colours where the platform takes
-// them (`None`: the system's own). Alpha is ignored.
+// The colours of a window's frame: whether it is dark, and those of the title
+// bar, its text and the border (`None`: the system's).
 #derive(Eq)
 pub struct FrameColors {
     dark: bool,
@@ -797,11 +795,8 @@ fun blank_picture(w: int, h: int) -> Image8 {
     return image.new<uint8>(w, h, Layout.Rgba, 255u8)
 }
 
-// A window in memory of `width` by `height` pixels at the display scale
-// `scale`, on every target: its first event is `Resize(width, height,
-// scale)`; then the events `inject` gives it, and a `Frame` when one is
-// asked for and no event waits. Its picture starts white. A size below 1
-// is a runtime error.
+// A window in memory, for tests. Its first event is `Resize`, then come the
+// events you `inject`. It starts white.
 pub fun headless(width: int, height: int, scale: float) -> Window {
     if width < 1 || height < 1 {
         panic(f"headless: a window of {width}x{height}")
@@ -813,13 +808,9 @@ pub fun headless(width: int, height: int, scale: float) -> Window {
                     colors: no_frame_colors() }
 }
 
-// A window titled `title`, of `width` by `height` pixels: the system's
-// (X11 on Linux, from `DISPLAY`; user32 on Windows; on wasm32 the host's
-// canvas, of `width` by `height` CSS pixels at the page's scale), or a headless one
-// when the environment says `MYLA_WINDOW=headless` (at the scale
-// `MYLA_WINDOW_SCALE`, 1 by default, with the events of the file
-// `MYLA_WINDOW_EVENTS`, if set, in `parse_events`' form). `NoDisplay` when there is no display,
-// `Unsupported` on a target without windows.
+// Opens a window, `width` by `height` pixels large. `NoDisplay` without a
+// screen, `Unsupported` where there are no windows. With
+// `MYLA_WINDOW=headless` in the environment, a window in memory.
 pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError> {
     if width < 1 || height < 1 || width > 32767 || height > 32767 {
         return Err(WindowError.Mismatch(f"a window of {width}x{height}"))
@@ -1219,10 +1210,8 @@ fun button_of_number(b: int) -> Button {
 
 // --- Windows' messages as std.window's events (MYLA-1106) --------------------------
 
-// The key of a virtual-key code `vk`, given the character `ch` its key makes
-// unshifted (MapVirtualKeyW's, 0 for none): the named keys by their codes,
-// the number pad's digits and operators, else that character (lower case
-// for a letter), else `Unknown(vk)`.
+// The key for a Windows key code and the character it types without shift;
+// `Unknown(vk)` for another.
 #test(65, 65)[Key.Char('a')]
 #test(65, 0)[Key.Char('a')]
 #test(49, 49)[Key.Char('1')]
@@ -1570,9 +1559,8 @@ impl X11Window {
 }
 
 impl Window {
-    // The window's waker, made at the first call: a handle any task may
-    // keep, whose `wake()` makes this window's waiting or next `next_event`
-    // give `Event.Wake`. Every call gives the same one.
+    // A handle with which other tasks can end this window's waiting. Every
+    // call gives the same one.
     fun waker(var self) -> Waker {
         match self.wakes {
             Some(k) => { return Waker { n: k.n } }
@@ -1611,13 +1599,8 @@ impl Window {
         }
     }
 
-    // The next event, the task waiting for it: `None` once the window is
-    // closed. A headless window gives its injected events in order, then
-    // a frame if one was asked for, then a `Wake` if its waker was woken;
-    // `None` when none is left (it never waits). An X11 or a Windows
-    // window's task waits on its socket or event, the other tasks running,
-    // until an event, a frame due or a wake; `None` too when the server
-    // went away.
+    // Waits for the next event while other tasks go on. `None` once the window
+    // is closed; for a headless window, when no event is left.
     async fun next_event(var self) -> Option<Event> {
         if self.closed {
             return None
@@ -1892,10 +1875,9 @@ impl Window {
         return Event.Frame(t)
     }
 
-    // The RGBA picture `img` (std.draw's canvas's `image`; another layout
-    // is converted) shown in the window: the rectangles `damage` of it, or
-    // all of it for `[]`. `Mismatch` for a picture whose size isn't the
-    // window's, `Closed` after `close`.
+    // Shows a picture. `damage` are the parts that changed, `[]` means
+    // everything. `Mismatch` if the picture doesn't have the window's size,
+    // `Closed` after `close`.
     fun present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
@@ -2021,31 +2003,21 @@ impl Window {
         }
     }
 
-    // `text` put on the system's clipboard (X11's `CLIPBOARD`), for this and
-    // other programs to paste, until another program puts something there.
-    // Async because it may have to wait: on Windows for another program that
-    // holds the clipboard open, on a headless window for the clipboard it
-    // shares. `Closed` after `close`.
+    // Puts text on the system's clipboard. `Closed` after `close`.
     async fun set_clipboard(var self, text: str) -> Result<(), WindowError> {
         let r = await self.put_text(false, text)
         return r
     }
 
-    // The text on the system's clipboard, whoever put it there: `""` when
-    // there is none or it holds no text. The task waits for the program that
-    // owns it to answer (on X11 a conversation through the server), at most
-    // `CLIPBOARD_WAIT_MS`: the events that come meanwhile are kept for
-    // `next_event`, in order, and the window goes on answering for its own
-    // clipboard. A program that doesn't answer in time is `Protocol`.
+    // The text on the clipboard, `""` if there is none. It waits for the
+    // program that owns it, at most `CLIPBOARD_WAIT_MS`; then `Protocol`.
     async fun clipboard(var self) -> Result<str, WindowError> {
         let r = await self.get_text(false)
         return r
     }
 
-    // The selection a middle click pastes (X11's `PRIMARY`): `set_clipboard`
-    // and `clipboard` of the other one. Where the system has none (Windows,
-    // headless) it is the program's own, shared by its windows as the
-    // clipboard is.
+    // Sets what a middle click pastes on Linux. Elsewhere only this program
+    // sees it.
     async fun set_selection(var self, text: str) -> Result<(), WindowError> {
         let r = await self.put_text(true, text)
         return r
@@ -2056,11 +2028,7 @@ impl Window {
         return r
     }
 
-    // The clipboard and selection of the headless window `other` shared by
-    // this one, which must be headless too (else nothing changes): what one
-    // puts there the other reads, as two windows of a program on a display
-    // would. A headless window's clipboard is its own (and its copies')
-    // until then: Myla has no global variables.
+    // Gives two headless windows one clipboard. Without it, each has its own.
     fun share_clipboard(var self, other: Window) {
         match (self.backend, other.backend) {
             (InMemory(h), InMemory(o)) => {
@@ -2204,12 +2172,8 @@ impl Window {
         return self.cursor
     }
 
-    // The system's frame around the window in a theme's colours, where the
-    // platform takes them: `dark` for a dark title bar, and on Windows 11
-    // the title bar's, its text's and the border's colours (`None`: the
-    // system's). A hint: a platform or a window manager that doesn't take it
-    // leaves the frame as it was, and nothing fails. `frame_colors()` gives
-    // what was asked.
+    // Colours the window's frame where the system allows it; elsewhere nothing
+    // happens. `None` keeps the system's colour.
     fun set_frame_colors(var self, dark: bool, caption: Option<Color> = None, text: Option<Color> = None,
                          border: Option<Color> = None) {
         self.colors = FrameColors { dark: dark, caption: caption, text: text, border: border }
@@ -2315,13 +2279,8 @@ impl Window {
         }
     }
 
-    // The top-left corner of the window's client area on the screen, in
-    // device pixels: X11's from the window manager's ConfigureNotify or a
-    // TranslateCoordinates round trip, a headless window's where
-    // `set_origin` put it ((0, 0) at first), Windows' asked for at each call
-    // (`ClientToScreen`). `None` where the system doesn't say: in a page (a
-    // browser tells no page where its canvas is on the screen), and on a
-    // closed window.
+    // Where the top left corner of the window's content is on the screen, in
+    // pixels. `None` in a web page and for a closed window.
     fun origin(var self) -> Option<(int, int)> {
         if self.closed {
             return None
@@ -2361,9 +2320,8 @@ impl Window {
         }
     }
 
-    // A headless window moved to (`x`, `y`) of its imagined screen, as a
-    // window manager would move a real one: what `origin` gives then. On
-    // the other backends nothing: the user moves their windows.
+    // Moves a headless window on an imagined screen. Does nothing for a real
+    // one.
     fun set_origin(var self, x: int, y: int) {
         match self.backend {
             InMemory(h) => {

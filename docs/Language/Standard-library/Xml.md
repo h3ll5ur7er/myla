@@ -1,165 +1,173 @@
 # std.xml
 
-Read and write XML, the format of many documents, feeds and office files. `parse` gives the whole document as a tree; the pull reader goes through a large one piece by piece.
+Read and write XML, the format of many documents, feeds and office files. An XML text is a tree: an *element* such as `<book>` can have *attributes* and contain text and more elements.
 
-It checks that the document is well-formed. It doesn't read DTDs, and it treats a namespace prefix as part of the name: `svg:rect` is simply a name.
+```myla
+import std.xml as xml
+
+fun main() {
+    let text = "<library><book id=\"1\">Dune</book><book id=\"2\">Solaris</book></library>"
+    match xml.parse(text) {
+        Ok(library) => {
+            for book in library.find_all("book") {
+                print(f"{book.attr("id").unwrap_or("?")}: {book.text()}")
+            }
+        }
+        Err(e) => print(e)
+    }
+    if let Err(e) = xml.parse("<a><b></a>") { print(e) }
+}
+// output:
+// 1: Dune
+// 2: Solaris
+// 1:7: an end tag that doesn't match the open element
+```
+
+[TOC]
+
+## Read a document
+
+| Function | Gives |
+| --- | --- |
+| `parse(text: str) -> Result<Element, XmlError>` | the outermost element |
+| `parse_document(text: str) -> Result<Document, XmlError>` | everything, with what stands before and after that element |
+| `parse_stream<R: Read>(r: R) -> Result<Document, XmlError>` | the same from an open file or another stream |
+
+What you can ask an `Element`:
+
+| Method or field | Gives |
+| --- | --- |
+| `name: str` | its name |
+| `attr(name: str) -> Option<str>` | the value of an attribute |
+| `text() -> str` | all text inside, that of inner elements too |
+| `find(name: str) -> Option<Element>`, `find_all(name: str) -> [Element]` | the first child with this name; all of them |
+| `elements() -> [Element]` | all child elements |
+| `attrs: [(str, str)]`, `children: [Node]` | all attributes; everything inside, in order |
+
+`find` looks at the direct children only. To go deeper, call it again:
+
+```myla
+import std.xml as xml
+
+fun main() {
+    let feed = xml.parse("<feed><entry><title>News</title></entry></feed>").expect("valid XML")
+    if let Some(entry) = feed.find("entry") {
+        if let Some(title) = entry.find("title") { print(title.text()) }
+    }
+}
+// output:
+// News
+```
+
+A `Node`, a piece of the content, is `Element(e)`, `Text(s)`, `Comment(s)`, or `Pi(target, data)` for an instruction such as `<?xml-stylesheet …?>`.
+
+A `Document` has `root: Element`, `declaration` (an `Option<Declaration>` with `version`, `encoding` and `standalone`), `doctype`, and the nodes before and after the root in `prolog` and `epilog`.
+
+## Write
+
+Build elements with `element(name, attributes, children)` and turn them into text. Special characters are escaped for you:
+
+```myla
+import std.xml as xml
+from std.xml import Node
+
+fun main() {
+    let to = xml.element("to", [], [Node.Text("Ada & Alan")])
+    let note = xml.element("note", [("id", "7")], [Node.Element(to), Node.Comment(" draft ")])
+    print(xml.to_string(note))
+    print(xml.pretty(note))
+}
+// output:
+// <note id="7"><to>Ada &amp; Alan</to><!-- draft --></note>
+// <note id="7">
+//   <to>Ada &amp; Alan</to>
+//   <!-- draft -->
+// </note>
+```
+
+| Function | Gives |
+| --- | --- |
+| `element(name: str, attrs: [(str, str)], children: [Node]) -> Element` | an element |
+| `to_string(e: Element) -> str` | its text on one line |
+| `pretty(e: Element, indent: int = 2) -> str` | its text with line breaks; elements that contain text stay on one line |
+| `escape_text(s: str) -> str`, `escape_attr(s: str) -> str` | a text ready to stand between tags; in an attribute's quotes |
+
+The writer adds no `<?xml …?>` line; put it in front if you need it. Names and comments are written as they are, so a `--` in a comment gives a text that can't be read again.
+
+## Large documents, piece by piece
+
+A reader gives one *event* after another, without building a tree. Use it for documents that are too large for the memory:
 
 ```myla
 import std.xml as xml
 from std.xml import Event
 
 fun main() {
-    let text = "<?xml version=\"1.0\"?>\n<library>\n  <book id=\"1\">Dune &amp; more</book>\n  <book id=\"2\"><title>Solaris</title></book>\n</library>\n"
-    match xml.parse(text) {
-        Ok(lib) => {
-            for b in lib.find_all("book") {
-                print(f"{b.attr("id").unwrap_or("?")}: {b.text()}")
-            }
-        }
-        Err(e) => print(f"{e}")
-    }
-    match xml.parse("<a><b></a>") {
-        Ok(_) => print("read")
-        Err(e) => print(f"{e}")
-    }
-
-    var r = xml.reader("<a><b x='1'/>hi<![CDATA[<raw>]]></a>")
-    while true {
-        match r.read_event() {
-            Ok(Event.Start(name, attrs)) => print(f"start {name}, {attrs.len()} attribute(s)")
-            Ok(Event.End(name)) => print(f"end {name}")
-            Ok(Event.Text(t)) => print(f"text {t}")
-            Ok(Event.CData(t)) => print(f"cdata {t}")
-            Ok(Event.Eof) => { break }
+    for event in xml.reader("<list><item>one</item><item>two</item></list>") {
+        match event {
+            Ok(Event.Start(name, attributes)) => print(f"<{name}>")
+            Ok(Event.Text(text)) => print(text)
             Ok(_) => {}
-            Err(e) => {
-                print(f"{e}")
-                break
-            }
+            Err(e) => print(e)
         }
     }
-
-    let note = xml.element("note", [("to", "Ada & \"Alan\"")], [xml.Node.Text("1 < 2"), xml.Node.Element(xml.element("sig", [], []))])
-    print(xml.to_string(note))
-    print(xml.pretty(xml.element("list", [], [xml.Node.Element(note), xml.Node.Comment(" end ")])))
 }
 // output:
-// 1: Dune & more
-// 2: Solaris
-// 1:7: an end tag that doesn't match the open element
-// start a, 0 attribute(s)
-// start b, 1 attribute(s)
-// end b
-// text hi
-// cdata <raw>
-// end a
-// <note to="Ada &amp; &quot;Alan&quot;">1 &lt; 2<sig/></note>
 // <list>
-//   <note to="Ada &amp; &quot;Alan&quot;">1 &lt; 2<sig/></note>
-//   <!-- end -->
-// </list>
+// <item>
+// one
+// <item>
+// two
 ```
 
-## What it reads
-
-Everything of XML 1.0 (fifth edition) but the DTD: elements, attributes, text, CDATA sections, comments, processing instructions and the XML declaration. The parser checks the well-formedness constraints that don't need a DTD:
-
-- Elements nest, an end tag names the open element, and there is one root element, with only comments, processing instructions and whitespace around it.
-- A tag doesn't give an attribute twice, and needs whitespace between attributes. A value is quoted and holds no `<`.
-- Names are XML's (fifth edition): a letter, `_` or `:` first, in any script.
-- A reference is to a character XML allows (`&#65;`, `&#x20AC;`) or to one of the five predefined entities, `&lt;` `&gt;` `&amp;` `&apos;` `&quot;`. Any other is an error.
-- Every character is one XML allows: no control characters but tab, LF and CR, no U+FFFE or U+FFFF, no lone surrogates, and the bytes are well-formed UTF-8.
-- A comment holds no `--`, text holds no `]]>`, a processing instruction isn't named `xml` in any case, and the declaration stands at the very start, with a version `1.` and digits, then optionally an encoding and `standalone="yes"` or `"no"`, in that order.
-
-What XML asks of a processor before it parses is done too: CRLF and a lone CR become LF everywhere (2.11), and in an attribute value a literal tab, LF or CR becomes a space (3.3.3; a `&#10;` stays a line end). An attribute's value is normalized no further, as without a DTD every attribute is CDATA.
-
-**The DOCTYPE** is read and skipped: its name, its external id and its internal subset, whose declarations are scanned to their `>` (quotes, comments and processing instructions included) but not used. So no entity is declared, no attribute has a default, and a reference to an entity the subset declares is an `UndefinedEntity` error. A DTD may come later.
-
-**Namespaces** aren't processed: a prefix stays part of the name (`svg:rect`), and `xmlns` attributes are attributes.
-
-**Encodings.** The text is UTF-8, with or without a byte order mark. A declaration may name UTF-8, US-ASCII or ISO-8859-1 (also `latin1`), which is converted to UTF-8 first; any other, or a text in UTF-16, is `UnsupportedEncoding`. Strings are bytes, so the names, text and values the parser gives are UTF-8 bytes.
-
-## The tree
-
-| Item | Meaning |
+| Function or method | Does |
 | --- | --- |
-| `parse(text: str) -> Result<Element, XmlError>` | The root element. The declaration, the DOCTYPE and what stands outside the root are dropped |
-| `parse_document(text: str) -> Result<Document, XmlError>` | The whole document |
-| `parse_stream<R: Read>(r: R) -> Result<Document, XmlError>` | The document a stream holds (`std.io`'s `Read`), read in chunks |
-| `struct Element { name: str, attrs: [(str, str)], children: [Node] }` | An element: the attributes in the order written, values with their references replaced |
-| `enum Node { Element(Element), Text(str), Comment(str), Pi(str, str) }` | A piece of content; `Pi` holds the target and the data |
-| `struct Document { declaration: Option<Declaration>, doctype: Option<str>, prolog: [Node], root: Element, epilog: [Node] }` | `doctype` is what stands between `<!DOCTYPE` and its `>`, trimmed; `prolog` and `epilog` hold the comments and processing instructions before and after the root |
-| `struct Declaration { version: str, encoding: str, standalone: str }` | The declaration's values; `encoding` and `standalone` are `""` when it doesn't give them |
-| `element(name: str, attrs: [(str, str)], children: [Node]) -> Element` | An element made of its parts (a struct literal of another module's type can't be written) |
-| `e.attr(name: str) -> Option<str>` | The value of an attribute |
-| `e.elements() -> [Element]` | The child elements |
-| `e.find(name: str) -> Option<Element>`, `e.find_all(name: str) -> [Element]` | The first child element of that name, and all of them |
-| `e.text() -> str` | The text inside, its descendants' included, in order (Python's `itertext`, joined) |
+| `reader(text: str) -> XmlReader` | reads from a text |
+| `stream_reader<R: Read>(r: R) -> XmlStreamReader<R>` | reads from a stream, such as a file |
+| `next()` | what the `for` loop calls |
+| `read_event() -> Result<Event, XmlError>` | the next event without a loop; `Eof` at the end |
+| `io_error() -> Option<IoError>` | for a stream: what went wrong, after the error `Io` |
 
-Text holds the characters with the references replaced. A CDATA section is text: the tree joins it with the text around it, so no two `Text` nodes follow each other and an empty CDATA section is no node. Whitespace between elements is text too, as in Python's `ElementTree`; `pretty` drops it when it writes. Comments and processing instructions inside the root stay in the tree.
-
-## The pull reader
-
-`reader(text)` is an `XmlReader` at the start of a text; `r.read_event()` gives the next `Event`, or the error at the first place the text isn't well-formed. It is a value: keep it in a `var`. It is also an `Iterator<Result<Event, XmlError>>`, which ends before `Eof` and after an error (`for ev in xml.reader(text) { … }`). `parse` builds its tree from these events.
-
-| `Event` | What |
+| Event | Is |
 | --- | --- |
-| `Declaration(Declaration)` | The XML declaration |
-| `Doctype(str)` | The DOCTYPE, as `Document.doctype` holds it |
-| `Start(str, [(str, str)])` | A start tag: the name and the attributes. An empty element `<a/>` gives a `Start` and an `End` |
-| `End(str)` | An end tag |
-| `Text(str)` | Character data, the references replaced; whitespace outside the root gives none |
-| `CData(str)` | A CDATA section's content |
-| `Comment(str)`, `Pi(str, str)` | A comment, a processing instruction (target and data) |
-| `Eof` | The end, after the root; it comes again if asked for |
+| `Start(name, attributes)`, `End(name)` | a tag; `<a/>` gives both |
+| `Text(s)`, `CData(s)` | text; text from a `<![CDATA[…]]>` part. Long text from a stream may come in several events |
+| `Comment(s)`, `Pi(target, data)` | a comment, an instruction |
+| `Declaration(d)`, `Doctype(s)` | the `<?xml …?>` line, the `<!DOCTYPE …>` |
+| `Eof` | the end |
 
-`stream_reader(r)` reads from a stream, such as a `File`, in pieces, so the document needn't fit into memory. It is an `XmlStreamReader<R>` with the same `read_event` and the same iterator. A long text may come as several `Text` events. An error is given when the stream has ended. If the stream itself fails, the error is of kind `Io`, and `r.io_error()` gives the cause; you may call `read_event` again to go on.
+(`XmlReader` also has `text` and `doctype`, steps of `read_event` that you don't need.)
 
-## Writing
+## What is read
 
-| Function | Result |
-| --- | --- |
-| `to_string(e: Element) -> str` | The element as XML text, without a declaration |
-| `pretty(e: Element, indent: int = 2) -> str` | The same with each child on a line of its own, indented by `indent` more spaces a level (with 0 or less, not indented) |
-| `escape_text(s: str) -> str` | `s` as element text: `&`, `<` and `>` as references, a CR as `&#13;` |
-| `escape_attr(s: str) -> str` | `s` as an attribute value in double quotes: `&`, `<`, `>` and `"` as references, a tab, LF and CR as `&#9;`, `&#10;` and `&#13;` |
-
-Attributes are written in double quotes, in their order, and an element without content as `<a/>`. A CR in text and a tab, LF or CR in a value are written as references because a parser would turn them into LF and spaces; so what `to_string` writes, `parse` reads back as the same tree, which the burn test checks for every document it reads. `pretty` writes an element that holds text other than whitespace as `to_string` does, so its text stays as it is (mixed content isn't indented); in the others it drops the whitespace-only text and puts each child on its own line. Names, comments and processing instructions are written as they are: a comment holding `--`, data holding `?>` or a name that isn't one gives text that doesn't parse.
-
-Nesting has no limit in the module: the reader, the tree builder and the writer loop over stacks, not recursions. A document nested a million levels deep is read and written back on x86-64, on aarch64 and on wasm32: the runtime releases such a tree in a bounded stack on every target.
+- XML 1.0 in UTF-8. A declaration may also name US-ASCII or ISO-8859-1; other encodings are an error.
+- Line breaks become `\n`, and a line break or tab inside an attribute becomes a space.
+- `&lt;`, `&gt;`, `&amp;`, `&quot;`, `&apos;` and numbers such as `&#8364;` are replaced. A DOCTYPE is skipped, so names defined there are unknown.
+- A name with a prefix, `svg:rect`, is one name. The module doesn't look up what the prefix stands for.
 
 ## Errors
 
-`XmlError { kind: XmlErrorKind, line: int, col: int }` says what is wrong and where: line and column count from 1, the column in characters, as `std.json`'s and `std.csv`'s errors do; a line ends at LF, CRLF or a lone CR. `e.message()` says it in words, and its `Format` impl writes `line:col: message`, as in the example.
+An `XmlError` has a `kind`, a `line` and a `col`, both counted from 1. Printing it shows them; `message()` gives only the words.
 
-| `XmlErrorKind` | Meaning |
+| Kind (`XmlErrorKind`) | Cause |
 | --- | --- |
-| `UnexpectedEnd` | The text ends inside markup or with an element still open (the position is the end) |
-| `Expected(str)` | Something else stands where the text says: `'='`, `'>'`, `"a quote"`, `"whitespace"`, … |
-| `InvalidChar` | A character XML doesn't allow, or bytes that aren't UTF-8 |
-| `InvalidName` | A name expected: a tag's, an attribute's, a processing instruction's |
-| `MismatchedTag` | An end tag that doesn't match the open element, or one with none open |
-| `DuplicateAttribute` | An attribute given twice (at the second) |
-| `InvalidReference` | A `&` that doesn't start a reference, or a character reference to a character XML doesn't allow (`&#0;`) |
-| `UndefinedEntity` | A reference to an entity other than the five predefined ones |
-| `LtInAttribute` | A `<` in an attribute value |
-| `InvalidComment` | A `--` inside a comment |
-| `CDataEndInText` | A `]]>` in text |
-| `MisplacedDeclaration` | An XML declaration after the start, or a processing instruction named `xml` in another case |
-| `InvalidDeclaration` | A declaration without a version, with a malformed value or with its parts out of order |
-| `UnsupportedEncoding` | An encoding other than UTF-8, US-ASCII and ISO-8859-1, or UTF-16 |
-| `TextOutsideRoot` | Text before or after the root element |
-| `MultipleRoots` | A second root element |
-| `NoRoot` | A text without an element |
-| `MisplacedMarkup` | A DOCTYPE after the start or a second one, or CDATA outside the root |
-| `Io` | The stream reader's stream failed |
+| `MismatchedTag` | an end tag that doesn't fit |
+| `UnexpectedEnd` | the text stops too early, often a missing end tag |
+| `Expected(str)`, `InvalidName` | something else should stand here: a quote, a `>`, a name |
+| `UndefinedEntity`, `InvalidReference` | an unknown name such as `&nbsp;`; a `&` that should be `&amp;` |
+| `LtInAttribute`, `InvalidComment`, `CDataEndInText` | a `<` in an attribute, `--` in a comment, `]]>` in text |
+| `DuplicateAttribute` | an attribute twice |
+| `NoRoot`, `MultipleRoots`, `TextOutsideRoot`, `MisplacedMarkup` | no outermost element, more than one, or something beside it |
+| `MisplacedDeclaration`, `InvalidDeclaration`, `UnsupportedEncoding` | a problem with the `<?xml …?>` line |
+| `InvalidChar` | a character XML forbids, or text that isn't UTF-8 |
+| `Io` | the stream failed |
 
 ## Pitfalls
 
-- **Spaces and line breaks between elements** are text nodes in the tree. Skip those that are blank.
+- **Spaces and line breaks between elements** are text nodes in `children`. Use `elements()`, or skip those that are blank.
 - **HTML isn't XML**: `<br>` without an end is an error.
 - **Build text with the writer**, not by joining strings: it turns `<` and `&` into `&lt;` and `&amp;`.
-- **`&nbsp;` and other named entities** of HTML are unknown. Only `&lt;`, `&gt;`, `&amp;`, `&quot;`, `&apos;` and numbers such as `&#160;` work.
+- **`&nbsp;` and other named entities** of HTML are unknown. Write `&#160;`.
 
 ## See also
 

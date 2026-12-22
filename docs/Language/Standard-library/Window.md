@@ -2,229 +2,227 @@
 
 Open a window, show a picture in it, and react to keys and the mouse. This is the bare window, for games and for tools that draw everything themselves with [[Language/Standard-library/Draw]]. For buttons, text fields and lists, use the [[Language/UI-library]].
 
-A program reads events in a loop with `await w.next_event()` and shows a new picture with `present`. A **headless** window exists only in memory; tests use it, and it works everywhere.
+This program shows a square and moves it with the arrow keys. It ends when the window is closed.
+
+```myla fragment
+import std.draw as draw
+import std.image as image
+import std.window as window
+from std.window import Event, Key
+
+#main
+async fun main() {
+    var w = window.open("Square", 320, 240).expect("no window")
+    var x = 100.0f32
+    while let Some(event) = await w.next_event() {
+        match event {
+            Resize(_, _, _) => w.request_frame()
+            Key(Key.Left, _, true) => { x -= 10.0; w.request_frame() }
+            Key(Key.Right, _, true) => { x += 10.0; w.request_frame() }
+            Frame(_) => {
+                let (width, height) = w.size()
+                var c = draw.blank(width, height, image.rgb(255, 255, 255))
+                c.fill_rect(x, 100.0, 40.0, 40.0, draw.Paint.Solid(image.rgb(200, 0, 0)))
+                let _ = w.present(c.image, [])
+            }
+            Close => w.close()
+            _ => {}
+        }
+    }
+}
+```
+
+It works in a circle: something happens, `next_event` tells you, you ask for a *frame*, and when it is time you draw a new picture and `present` it.
 
 [TOC]
 
-## A window and its events
+## The window
+
+| Function or method | Does |
+| --- | --- |
+| `open(title: str, width: int, height: int) -> Result<Window, WindowError>` | opens a window |
+| `next_event() -> Option<Event>` (async) | waits for the next [event](#events); `None` once the window is closed. Other tasks go on |
+| `request_frame()` | asks for one `Frame` event, at most 60 a second. Ask again for the next one |
+| `present(img: Image8, damage: [Rect]) -> Result<(), WindowError>` | shows a picture, which must have the size of the window. `damage` are the parts that changed; `[]` means everything |
+| `size() -> (int, int)`, `scale() -> float` | its size in pixels; how many pixels a point has, 2.0 on many sharp screens |
+| `title() -> str`, `set_title(title: str)` | the text at its top |
+| `close()` | closes it |
+
+Keep the window in one place, in one task: a copy of the value doesn't notice when its size changes.
+
+## Events
+
+| `Event` | When |
+| --- | --- |
+| `Resize(width, height, scale)` | at the start, and when the size changes. Draw anew |
+| `Frame(time)` | it is time to draw, after `request_frame`. `time` in nanoseconds, for animations |
+| `Close` | the user wants to close the window. It stays until you call `close()` |
+| `Key(key, modifiers, down)` | a key goes down (`true`) or up |
+| `Text(s)` | what the user typed, for writing |
+| `PointerMove(x, y)` | the mouse moved, in pixels from the top left |
+| `PointerButton(button, down, x, y)` | a mouse button goes down or up |
+| `Scroll(x, y)` | the wheel; one step down is `y` 1 |
+| `Focus(yes)` | the window gets the keyboard, or loses it |
+| `Wake` | another task has called, see [below](#wake-the-window-from-another-task) |
+
+- A **`Key`** is `Char('a')` (always the small letter), `Enter`, `Tab`, `Backspace`, `Escape`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`, `F(1)`, `Shift`, `Control`, `Alt`, `Meta`, `CapsLock` or `Unknown(code)`.
+- **`Modifiers`** say what is held with it: `shift`, `ctrl`, `alt`, `meta`. `modifiers(shift, ctrl, alt, meta)` and `no_modifiers()` make them.
+- A **`Button`** is `Left`, `Middle`, `Right`, `Back`, `Forward` or `Other(n)`.
+
+## Without a screen
+
+A *headless* window exists only in memory. Give it events, and look at the picture. Tests use it, and it works everywhere:
 
 ```myla
-import std.window as window
-from std.window import Event, Key
 import std.draw as draw
 import std.image as image
+import std.window as window
+from std.window import Event, Key
 
 #main
 async fun main() {
     var w = window.headless(32, 16, 1.0)
-    // what a user would do, given to the headless window
-    w.inject(Event.Key(Key.Char('q'), window.modifiers(false, true, false, false), true))
-    var quit = false
-    while let Some(e) = await w.next_event() {
-        print(f"{e}")
-        match e {
-            Resize(_, _, _) => { w.request_frame() }
-            Frame(_) => {
-                var c = draw.blank(32, 16, image.rgb(255u8, 255u8, 255u8))
-                c.fill_rect(0.0, 0.0, 8.0, 8.0, draw.Paint.Solid(image.rgb(200u8, 0u8, 0u8)))
-                let shown = w.present(c.image, [])
-                if quit {
-                    w.close()
-                }
-            }
-            Key(Key.Char('q'), m, true) => {
-                quit = m.ctrl
+    w.inject(Event.Key(Key.Char('r'), window.no_modifiers(), true))
+    var color = image.rgb(255, 255, 255)
+    while let Some(event) = await w.next_event() {
+        print(event)
+        match event {
+            Key(Key.Char('r'), _, true) => {
+                color = image.rgb(200, 0, 0)
                 w.request_frame()
             }
+            Frame(_) => { let _ = w.present(draw.blank(32, 16, color).image, []) }
             _ => {}
         }
     }
-    print(f"{w.picture().color_at(2, 2)} after {w.presented()} picture")
+    print(w.picture().color_at(2, 2))
 }
 // output:
 // resize 32 16 1
-// key ctrl+q down
+// key r down
 // frame 0
-// #c80000ff after 1 picture
+// #c80000ff
 ```
 
-A frame asked for comes once no other event waits: here the key came first, then the one frame both asked for.
+When no event is left, `next_event` gives `None`, so the loop ends.
 
-| Item | Meaning |
+| Function or method | Does |
 | --- | --- |
-| `open(title: str, width: int, height: int) -> Result<Window, WindowError>` | The system's window: on Linux an X11 window on the display `DISPLAY` names, on Windows a window of `user32`'s ([[#on-windows]]); `NoDisplay` when there is none, `Unsupported` on another target. With `MYLA_WINDOW=headless` in the environment, a headless one instead ([[#headless-windows]]) |
-| `headless(width: int, height: int, scale: float) -> Window` | A window in memory, on every target. A size below 1 is a runtime error |
-| `Window`: `async next_event(var self) -> Option<Event>` | The next event, the task waiting for it (the other tasks run) until an event, a frame due or a wake ([[#waking-a-window]]); `None` once the window is closed |
-| `Window`: `waker(var self) -> Waker` | The window's waker, made at the first call (every call gives the same one): a handle any task or actor may keep, whose `wake()` ends the window's wait with `Event.Wake` ([[#waking-a-window]]) |
-| `Window`: `present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError>` | The picture shown: an RGBA `Image8` as std.draw's `Canvas.image` holds it (another layout is converted), the rectangles `damage` of it, or all of it for `[]`. `Mismatch` when its size isn't the window's (paint at the size the last `Resize` gave), `Closed` after `close` |
-| `Window`: `request_frame(var self)` | One `Frame` event asked for, given once the frame is due: on X11 a sixtieth of a second after the last one; headless, as soon as no other event waits. Ask again for the next |
-| `Window`: `set_title(var self, title)`, `title()`, `size() -> (int, int)`, `scale() -> float`, `is_headless()`, `id() -> int64` | The title the window manager shows; the size and scale the last `Resize` gave; the system's id of the window (an X11 XID, 0 headless) |
-| `Window`: `origin(var self) -> Option<(int, int)>`, `to_screen(var self, x: int, y: int) -> Option<(int, int)>` | The client area's top-left corner on the screen in device pixels, and a point of the client area there; negative on a screen left of or above the first one. A headless window is at (0, 0) unless `set_origin` puts it elsewhere. `None` in a web page, and once the window is closed |
-| `Window`: `set_origin(var self, x: int, y: int)` | A headless window moved to (`x`, `y`) of its imagined screen, as a window manager would move a real one; nothing on the other backends |
-| `Window`: `screenshot(var self) -> Result<Image8, WindowError>` | What the window shows, read back from the system (X11's GetImage), RGBA; a headless window's picture |
-| `Window`: `close(var self)` | The window closed: `next_event` gives `None` from then on, `present` `Closed` |
-| `Window`: `set_clock(var self, now_ns: () -> int64)`, `now() -> int64` | The frame clock injected: `Frame` events carry its time. By default the system's monotonic clock, and a headless window's virtual one |
-| `FRAME_NS: int64` | A frame's length, 16,666,667 ns |
-| `CLIPBOARD_WAIT_MS: int` | How long `clipboard()` waits for the clipboard's owner, 2,000 ms ([[#the-clipboard-the-pointers-shape-and-the-frame]]) |
+| `headless(width: int, height: int, scale: float) -> Window` | a window in memory |
+| `inject(e: Event)` | an event to come |
+| `picture() -> Image8`, `presented() -> int` | what it shows; how many pictures were presented |
+| `advance(ns: int64)` | lets time pass, for animations. Each frame takes `FRAME_NS`, a sixtieth of a second |
+| `set_origin(x: int, y: int)` | moves it on an imagined screen |
+| `share_clipboard(other: Window)` | gives two headless windows one clipboard |
+| `is_headless() -> bool` | whether it is one |
 
-A `Window` is a struct the program owns, changed by `var self` methods, as a `TcpStream` is. A copy reaches the same connection but keeps its own size, title and queue: keep one, in one task.
+To run a whole program so, set `MYLA_WINDOW=headless`: then `open` gives a headless window. `MYLA_WINDOW_SCALE` sets its scale, and `MYLA_WINDOW_EVENTS` names a file with events to inject.
 
-## Waking a window
+**Events as text.** An event prints as `key ctrl+shift+a down`, `text A`, `move 10 20.5`, `button left down 10 20`, `scroll 0 -1`, `resize 640 480 2`, `focus in`, `close`. This is also the form in the file, one on each line.
 
-A task that reads a window often has other things to wait for: the results of work running in other tasks, messages from an actor, a timer. There is no `select` over channels; instead the window's wait can be ended from outside (proposed). `w.waker()` gives a `Waker`, a handle (copies reach the same window, as a `task.Notifier`'s do) that the other tasks keep, and `wk.wake()`, which never waits, makes the window's waiting `next_event` return `Event.Wake`, or its next one return it without waiting. The pattern: the other task posts its message (a `task.Channel`, the program's inbox) and then wakes; the window's task, after every event, takes what its inbox holds without waiting (`try_recv`).
+| Function | Gives |
+| --- | --- |
+| `parse_event(line: str) -> Result<Event, str>`, `parse_events(text: str) -> Result<[Event], str>` | the event, the events of a text |
+| `key_name(k: Key) -> str`, `key_of_name(name: str) -> Option<Key>` | the name of a key in it: `pageup`, `f5`; and back |
+
+## Clipboard, pointer and frame
 
 ```myla
 import std.window as window
+from std.window import Cursor
+
+#main
+async fun main() {
+    var w = window.headless(32, 16, 1.0)
+    let _ = await w.set_clipboard("copied")
+    print((await w.clipboard()).unwrap_or(""))
+    w.set_cursor(Cursor.Hand)
+}
+// output:
+// copied
+```
+
+| Method | Does |
+| --- | --- |
+| `set_clipboard(text: str) -> Result<(), WindowError>` (async) | puts text on the clipboard |
+| `clipboard() -> Result<str, WindowError>` (async) | the text on it, `""` if there is none |
+| `set_selection(text: str)`, `selection()` (async) | the same for what a middle click pastes on Linux |
+| `set_cursor(c: Cursor)`, `cursor() -> Cursor` | the shape of the mouse pointer |
+| `set_frame_colors(dark: bool, caption: Option<Color> = None, text: Option<Color> = None, border: Option<Color> = None)` | the colours of the title bar, where the system allows it |
+| `frame_colors() -> FrameColors` | what was asked for: `dark`, `caption`, `text`, `border`; `no_frame_colors()` is the system's own look |
+
+A `Cursor` is `Arrow`, `Text`, `Hand`, `ResizeHorizontal`, `ResizeVertical`, `ResizeTopLeft`, `ResizeTopRight`, `Move`, `NotAllowed`, `Wait`, `Progress` or `Crosshair`.
+
+Use the clipboard in the task that reads the events. Reading may take a moment, because another program has to answer; after `CLIPBOARD_WAIT_MS` (2 seconds) it is given up.
+
+## Wake the window from another task
+
+While `next_event` waits, a result may arrive from other work. A `Waker` ends the waiting:
+
+```myla
 import std.task as task
+import std.window as window
 from std.window import Event, Waker
 
-async fun work(results: task.Channel<int>, wk: Waker) {
-    let r = await results.send(42)
-    wk.wake()
+async fun work(results: task.Channel<int>, waker: Waker) {
+    let _ = await results.send(42)     // first the result,
+    waker.wake()                       // then the call
 }
 
 #main
 async fun main() {
     var w = window.headless(32, 16, 1.0)
     let results: task.Channel<int> = task.unbounded()
-    let wk = w.waker()
-    async let job = work(results, wk)
-    // (a headless window never waits: let the work finish first)
+    let waker = w.waker()
+    async let job = work(results, waker)
     await job
-    while let Some(e) = await w.next_event() {
-        print(f"{e}")
-        if e == Event.Wake {
-            while let Ok(v) = await results.try_recv() {
-                print(f"result {v}")
-            }
+    while let Some(event) = await w.next_event() {
+        if event == Event.Wake {
+            while let Ok(v) = await results.try_recv() { print(v) }
         }
     }
 }
 // output:
-// resize 32 16 1
-// wake
-// result 42
+// 42
 ```
 
-The contract of a wake:
+`waker() -> Waker` gives a handle that other tasks may keep. `wake()` never waits and never gets lost, but several calls may give a single `Wake`. So take everything that has arrived.
 
-- **None is lost**, on any number of workers: a `wake()` that lands while the window's task is between "nothing pending" and "start waiting" still ends that wait. The window listens to its waker's notifier before it looks at anything, as `task.Notifier`'s `listen()` is meant to be used.
-- **Wakes coalesce.** Several `wake()`s before the window looks give one `Wake`; there are never more `Wake`s than `wake()`s, and never a `Wake` without one.
-- **After what is already there.** A `Wake` comes after the events already received and a frame that is due, so a storm of wakes can't starve input or painting; a reader looks at its inbox after every event anyway.
-- **Harmless after the close.** A `wake()` after `close()` does nothing (a job that ends late doesn't fail).
+## Everything else
 
-How it waits: the window's task parks on the waker's notifier, and the backend's own wait (X11's socket, Windows' event) runs as a task of its own that notifies the same notifier when the window has something; the window's task then cancels it and takes what it read. A `wake()` is `notify_all()`, which the window tells from its own notification by the notifier's generation (`task.Listener.notified()`). A headless window never waits: with nothing left (no event, no frame, no wake) `next_event` is `None`.
-
-## The clipboard, the pointer's shape and the frame
-
-What a framework asks of the system around its window beside pictures and events: text to copy and paste, the pointer's shape over a control, the title bar in the theme's colours.
-
-```myla
-import std.window as window
-import std.image as image
-from std.window import Cursor
-
-#main
-async fun main() {
-    var w = window.headless(32, 16, 1.0)
-    var other = window.headless(32, 16, 1.0)
-    other.share_clipboard(w)
-    let copied = await w.set_clipboard("grüße")
-    match await other.clipboard() {
-        Ok(text) => print(f"pasted {text}")
-        Err(e) => print(f"{e}")
-    }
-    w.set_cursor(Cursor.Text)
-    w.set_frame_colors(true, caption: Some(image.rgb(32u8, 33u8, 36u8)))
-    print(f"{w.cursor() == Cursor.Text} {w.frame_colors().dark}")
-}
-// output:
-// pasted grüße
-// true true
-```
-
-| Item | Meaning |
+| Function or method | Does |
 | --- | --- |
-| `Window`: `async set_clipboard(var self, text: str) -> Result<(), WindowError>` | `text` on the system's clipboard (X11's `CLIPBOARD`) for this and other programs, until another puts something there. `Closed` after `close` |
-| `Window`: `async clipboard(var self) -> Result<str, WindowError>` | The clipboard's text, whoever put it there; `""` when there is none or it holds no text. |
-| `Window`: `async set_selection(var self, text)`, `async selection(var self)` | The same for the selection a middle click pastes (X11's `PRIMARY`); where the system has none (Windows, headless), the program's own |
-| `Window`: `share_clipboard(var self, other: Window)` | A headless window's clipboard and selection shared with the headless window `other`'s (else nothing changes) |
-| `Window`: `set_cursor(var self, c: Cursor)`, `cursor() -> Cursor` | The pointer's shape while it is over the window, until the next call; the shape asked for last (`Arrow` at first) |
-| `enum Cursor { Arrow, Text, Hand, ResizeHorizontal, ResizeVertical, ResizeTopLeft, ResizeTopRight, Move, NotAllowed, Wait, Progress, Crosshair }` | The shapes: the arrow, an I-beam, a pointing hand, double arrows (`ResizeTopLeft` from the top left to the bottom right, `ResizeTopRight` the other diagonal), four arrows, a refusal, busy, busy but answering, a crosshair. `Eq`, `Hash` |
-| `Window`: `set_frame_colors(var self, dark: bool, caption: Option<Color> = None, text: Option<Color> = None, border: Option<Color> = None)`, `frame_colors() -> FrameColors` | The system's frame in a theme's colours where the platform takes them: a dark title bar, and the title bar's, its text's and the border's colours (std.image's `Color`, alpha ignored; `None`: the system's). What was asked last |
-| `struct FrameColors { dark: bool, caption: Option<Color>, text: Option<Color>, border: Option<Color> }`, `no_frame_colors()` | The colours asked for; the frame as it comes (light, the system's colours). `Eq` |
-| `Window`: `protocol_errors(var self) -> int` | How many errors the display server reported for requests nobody waited for, after a round trip (X11: a cursor it couldn't make, a property it refused); 0 elsewhere. For tests |
+| `screenshot() -> Result<Image8, WindowError>` | what the window really shows, read back from the system |
+| `origin() -> Option<(int, int)>`, `to_screen(x: int, y: int) -> Option<(int, int)>` | where its content is on the screen; where a point of it is |
+| `set_clock(now_ns: () -> int64)`, `now() -> int64` | another clock for the `Frame` events; its time |
+| `frame() -> Event` | the next frame event, for a loop of your own |
+| `id() -> int64`, `protocol_errors() -> int` | the system's number for the window; errors the system reported |
+| `term_key(k: Key, m: Modifiers) -> Option<Key>` | the key as [[Language/Standard-library/Term]] has it, for code that serves windows and terminals |
+| `key_of_keysym(sym)`, `key_of_vk(vk, ch)`, `key_of_page(code)` | the key for a code of X11, Windows, a web page |
 
-`clipboard()` and `set_clipboard` are `async` because another program may have to answer first. Call them in the task that reads the window's events, for example when the user presses Ctrl+V. Events that arrive meanwhile are kept. A program that doesn't answer is given up after `CLIPBOARD_WAIT_MS`.
+## Errors
 
-**Text only, for now.** UTF-8 in and out. Other formats (images, file lists, rich text) would come as `set_clipboard_data(format: str, data: [uint8])` and `clipboard_data(format) -> Result<Option<[uint8]>, WindowError>` with MIME names, beside `clipboard_formats()`; X11 names its targets by MIME type already, Windows registers formats by name.
+A `WindowError` can be printed; `message()` says it in words.
 
-**The pointer's shape and the frame are hints**: they return nothing. A shape the system lacks is shown as the nearest it has, and a frame colour the platform or the window manager ignores leaves the frame as it was; a program has nothing to do differently either way, and `cursor()` and `frame_colors()` say what was asked, which a test reads.
-
-**Headless.** The clipboard is a window's own and its copies' (an actor's), shared with another headless window by `share_clipboard`: Myla has no global variables, so two windows made apart can't meet otherwise. Its cursor and frame colours are only recorded. A test driver copies and pastes without a display.
-
-## Events
-
-| `Event` | When | Text form |
-| --- | --- | --- |
-| `Close` | The close button, or the window manager closing the window. The program decides: `close()` ends it | `close` |
-| `Resize(int, int, float)` | The size in pixels and the display's scale (2 on a screen of twice the usual density). The first event of every window | `resize 640 480 2` |
-| `Frame(int64)` | A frame asked for is due: the frame clock's time in nanoseconds | `frame 16666667` |
-| `Key(Key, Modifiers, bool)` | A key pressed (true) or released, by its meaning in the keyboard's layout | `key ctrl+shift+a down` |
-| `Text(str)` | The characters a key press typed, after the layout and shift | `text A` |
-| `PointerMove(float, float)` | The pointer, in pixels from the window's top left | `move 10 20.5` |
-| `PointerButton(Button, bool, float, float)` | A button pressed (true) or released, where the pointer is | `button left down 10 20` |
-| `Scroll(float, float)` | A wheel or a touchpad, in steps: x to the right, y down; a wheel's notch is 1 | `scroll 0 -1` |
-| `Focus(bool)` | The keyboard's focus gained (true) or lost | `focus in`, `focus out` |
-| `Wake` | The window's `Waker` was woken, once or more, since the last `Wake` ([[#waking-a-window]]) | `wake` |
-
-| Item | Meaning |
+| Error | Cause |
 | --- | --- |
-| `enum Key { Char(char), Enter, Tab, Backspace, Escape, Up, Down, Left, Right, Home, End, PageUp, PageDown, Insert, Delete, F(int), Shift, Control, Alt, Meta, CapsLock, Unknown(int) }` | A key by its meaning: a character's key is that character, lower case for a letter; shift is in the modifiers and the typed text is the `Text` event. `Unknown` holds the system's code (an X11 key symbol). `Eq`, `Hash` |
-| `struct Modifiers { shift: bool, ctrl: bool, alt: bool, meta: bool }`, `modifiers(shift, ctrl, alt, meta)`, `no_modifiers()` | The modifier keys held (`meta`: the logo key). `Eq`, `Hash` |
-| `enum Button { Left, Middle, Right, Back, Forward, Other(int) }` | A pointer's button. `Eq`, `Hash` |
-| `term_key(k: Key, m: Modifiers) -> Option<term.Key>` | The key as std.term reads it from a terminal: `Ctrl(c)`, `Alt(c)`, shift's upper-case letter; `None` for a modifier key alone or an unknown one. Code that handles keys can serve a window and a terminal alike |
-| `Event`'s `Format`, `parse_event(line) -> Result<Event, str>`, `parse_events(text) -> Result<[Event], str>` | The text form, one event a line (the table above); `parse_events` skips empty lines and lines starting with `#`, and its error names the line (`2: unknown event 'wiggle'`). A `Text` event holds the rest of its line, so a text with a line break has no text form |
-| `key_name(k) -> str`, `key_of_name(name) -> Option<Key>` | A key's name in the text form: its character, `space`, or its name in lower case (`pageup`, `f5`, `unknown:65027`) |
-| `enum WindowError { Unsupported(str), NoDisplay(str), Refused(str), Protocol(str), Mismatch(str), Closed, Io(IoError) }` | Why a window failed: no windows on the target, no display to open one on, the display server refused the connection (its reason), it said something this module doesn't understand, a picture of the wrong size, the window closed, the connection's error. `Eq`, `message()`, `Format` |
+| `NoDisplay(str)` | there is no screen, as on a server |
+| `Unsupported(str)` | this system has no windows |
+| `Mismatch(str)` | the picture doesn't have the size of the window |
+| `Closed` | the window is closed |
+| `Refused(str)`, `Protocol(str)`, `Io(IoError)` | the system's display refused, or the connection to it failed |
 
-## Headless windows
+## On each system
 
-A headless window is a window in memory: its first event is `Resize(width, height, scale)`, then the events `inject` gives it, in order, then a `Frame` when one was asked for, then a `Wake` when its waker was woken; `next_event` is `None` once none is left (it never waits), so a program's event loop ends when its script does. `present` keeps the picture, which starts white, and a `Resize` keeps what fits of it.
-
-| Item | Meaning |
-| --- | --- |
-| `Window`: `inject(var self, e: Event)` | The event given after those before it (on another backend it does nothing) |
-| `Window`: `picture() -> Image8` | Every picture presented, RGBA, as the window shows it (on X11, the pictures as presented, which `screenshot()` reads back from the server) |
-| `Window`: `presented() -> int` | How many pictures were presented |
-| `Window`: `advance(var self, ns: int64)` | The virtual clock moved on. Each `Frame` carries the clock's time and moves it on by `FRAME_NS`, so a test of an animation needs no sleep |
-
-`open` gives a headless window when the environment has `MYLA_WINDOW=headless`, so a whole program runs in a test: at the scale `MYLA_WINDOW_SCALE` (1 by default), with the events of the file `MYLA_WINDOW_EVENTS` (in the text form) injected. A bad file is `NoDisplay` naming the file and the line.
-
-Pictures are the same from both runners, to the byte, but painting is about 3,000 times slower interpreted: keep interpreted pictures to a few dozen pixels a side, and compare real-sized ones natively (`myla test --native`). `examples/window_counter.my` counts key presses in a headless window and prints its picture's CRC-32; run with `show`, it opens a real window.
-
-## On Linux
-
-The window opens on the X11 display that `DISPLAY` names; on a Wayland desktop this works through XWayland. Without a display, `open` fails with `NoDisplay`. The title bar is the desktop's own; whether it follows the colours of `set_frame_colors` depends on the desktop. Accents typed with a dead key, and input methods for scripts such as Chinese, aren't supported yet.
-
-## On Windows
-
-The window, the clipboard and the cursors are the system's. On Windows 11 the title bar takes the colours of `set_frame_colors`, on Windows 10 only light or dark. Under `myla interp` a real window can't be opened; use `myla run`. Input methods aren't supported yet.
-
-## In a web page: wasm32
-
-A program built for `wasm32-wasi` draws on a canvas of the page. The page loads `tools/wasm/window_host.mjs`, whose `runWindowProgram` starts the program. The browser needs WebAssembly's JavaScript Promise Integration; `canRunWindows()` tells whether it has it.
-
-- One window for each program; its title is the page's.
-- The clipboard needs the browser's permission.
-- A long computation without `await` freezes the page.
-
-Without a page, as under Node, `open` gives `Unsupported`.
+- **Linux**: the window opens on the display that `DISPLAY` names; on a Wayland desktop this works too. Whether the title bar takes your colours depends on the desktop. Accents typed with a dead key, and input methods for scripts such as Chinese, don't work.
+- **Windows**: on Windows 11 the title bar takes your colours, on Windows 10 only light or dark. Start the program with `myla run`, not `myla interp`. Input methods don't work.
+- **A web page**: a program built for `wasm32-wasi` draws into the page. The page loads `tools/wasm/window_host.mjs` and calls `runWindowProgram`; `canRunWindows()` tells whether the browser can do it. There is one window for each program, the clipboard needs the browser's permission, and a long computation without `await` freezes the page.
 
 ## Pitfalls
 
-- **`Unsupported` or `NoDisplay`**: there is no screen, as on a server. Use a headless window (`MYLA_WINDOW=headless`).
-- **Sizes are in pixels.** On a high-resolution screen, look at the window's scale.
+- **`Unsupported` or `NoDisplay`**: there is no screen. Use a headless window (`MYLA_WINDOW=headless`).
+- **Sizes are in pixels.** On a sharp screen, multiply by `scale()`, or everything is tiny.
+- **`Mismatch` after a resize**: draw with the size of the last `Resize`, or `w.size()`.
 - **The window doesn't redraw itself.** After a `Resize`, present a new picture.
 - **Closing is an event**: the window stays until your program closes it.
 - **`Key` and `Text` differ**: `Key` is the key pressed, `Text` what the user typed with it. For writing, use `Text`.

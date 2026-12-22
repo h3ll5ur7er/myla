@@ -15,9 +15,7 @@ const FNV32_PRIME: uint32 = 16777619
 const FNV64_BASIS: uint64 = 0xcbf29ce484222325
 const FNV64_PRIME: uint64 = 0x100000001b3
 
-// FNV-1a with 32 bits: for each byte, xor it in, then multiply by the prime.
-// Simple and short, but a byte at a time, so slower than wyhash on long
-// input. The vectors are the reference's (Fowler, Noll and Vo).
+// The FNV-1a hash of the text, 32 bits: simple, and the same in every program.
 #test("")[0x811c9dc5u32]
 #test("a")[0xe40c292cu32]
 #test("foobar")[0xbf9cf968u32]
@@ -208,8 +206,7 @@ const ADLER_MOD: uint32 = 65521
 // once per block (zlib's NMAX).
 const ADLER_BLOCK: int = 5552
 
-// Adler-32 as zlib computes it (RFC 1950): the sum of the bytes plus 1, and
-// the sum of those sums, each modulo 65521.
+// The Adler-32 of the text, as zlib uses it.
 #test("")[1u32]
 #test("Wikipedia")[0x11E60398u32]
 #test("123456789")[0x091E01DEu32]
@@ -224,9 +221,7 @@ pub fun adler32_bytes(b: [uint8]) -> uint32 {
     return adler32_update_bytes(1, b)
 }
 
-// The Adler-32 of the bytes behind `adler` followed by `s`, as zlib's
-// `adler32(adler, buf, len)`: start from 1 (not 0, as for `crc32_update`),
-// and `adler32_update(adler32(a), b) == adler32(a + b)`.
+// The Adler-32 of more data: `adler` is the result so far, 1 at the start.
 #test(1u32, "Wikipedia")[0x11E60398u32]
 #test(adler32("Wiki"), "pedia")[0x11E60398u32]
 pub fun adler32_update(adler: uint32, s: str) -> uint32 {

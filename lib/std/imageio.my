@@ -74,11 +74,9 @@ impl Format {
         }
     }
 
-    // Whether `encode` keeps every pixel of any 8-bit image: false for JPEG,
-    // and for GIF, which keeps 256 colours (and alpha only as full or none).
-    // The layout may come back another: PNG writes gray pixels as gray and
-    // drops an alpha that is all opaque, BMP and QOI write gray as RGB. 16
-    // bits are written at 8 by all but PNG, TIFF and PNM.
+    // Whether `encode` keeps every pixel of an `Image8`: all but `Jpeg` and
+    // `Gif`. The layout may change: PNG stores a gray picture as gray,
+    // whatever its layout.
     #test(Format.Png)[true]
     #test(Format.Gif)[false]
     #test(Format.Jpeg)[false]
@@ -119,11 +117,8 @@ fun has_prefix(b: [uint8], p: str) -> bool {
     return true
 }
 
-// The format of the file `b` by its first bytes (its magic number): PNG's
-// signature, FF D8 FF for JPEG, `GIF87a` or `GIF89a`, `II*\0` or `MM\0*`
-// for TIFF (and BigTIFF's `II+\0` and `MM\0+`, which std.tiff names as
-// unsupported), `BM` for BMP, `P1` to `P7` and a whitespace byte for the
-// Netpbm formats, `qoif`; None for anything else.
+// The format of a file, from its first bytes. `None` if it is none of those
+// this module reads.
 #test([0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x0Du8, 0x0Au8, 0x1Au8, 0x0Au8, 0u8])[Some(Format.Png)]
 #test([0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x0Du8, 0x0Au8, 0x1Au8])[None] // the signature cut short
 #test([0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8])[Some(Format.Jpeg)]
@@ -199,10 +194,8 @@ fun extension_of(path: str) -> str {
     return ""
 }
 
-// The format of the file `path` names, by its extension, in any case:
-// `.png`; `.jpg`, `.jpeg`, `.jpe`, `.jfif`; `.gif`; `.tif`, `.tiff`; `.bmp`,
-// `.dib`; `.pbm`, `.pgm`, `.ppm`, `.pnm`, `.pam`; `.qoi`. None for another
-// extension or none.
+// The format that a file name stands for, by its ending: `.png`, `.jpg`,
+// `.gif`, … in capitals or small letters. `None` for another ending.
 #test("out/edges.png")[Some(Format.Png)]
 #test("IMG_0001.JPG")[Some(Format.Jpeg)]
 #test("a.jpeg")[Some(Format.Jpeg)]
@@ -258,11 +251,9 @@ fun format_or_err(b: [uint8]) -> Result<Format, ImageError> {
     }
 }
 
-// What the file `b` says of its image without decoding it (its format
-// found by `sniff`), as its codec's `info` gives it: the size, the layout
-// `decode` gives, the bits of a sample as stored, the frames (a GIF's) or
-// pages (a TIFF's), and `format`, `Format.name()`. `BadSignature` if no
-// format matches.
+// What a file says about its picture, without reading the pixels: size,
+// layout, bits, number of frames, format. `BadSignature` if it isn't a
+// picture.
 #test([0x71u8, 0x6Fu8, 0x69u8, 0x66u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 3u8, 4u8, 0u8])[Ok(ImageInfo { width: 2, height: 3, layout: Layout.Rgba, bit_depth: 8, frames: 1, format: "qoi" })]
 #test([80u8, 53u8, 10u8, 49u8, 32u8, 49u8, 10u8, 50u8, 53u8, 53u8, 10u8, 7u8])[Ok(ImageInfo { width: 1, height: 1, layout: Layout.Gray, bit_depth: 8, frames: 1, format: "pnm" })]
 #test([1u8, 2u8, 3u8])[Err(ImageError.BadSignature)]
@@ -279,11 +270,9 @@ pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {
     }
 }
 
-// The image of the file `b`, its format found by `sniff`, with 8-bit
-// samples, as its codec's `decode` gives it: a GIF's first frame as it is
-// shown (`Rgba`), a TIFF's first page, a JPEG's pixels as stored (not
-// turned: `load` turns them), 16 bits rounded to 8. `BadSignature` if no
-// format matches; more than `max_pixels` pixels is `TooLarge`.
+// The picture in the bytes of a file, whatever its format; of a GIF the first
+// frame, of a TIFF the first page. A photo isn't turned upright; `load` does
+// that. More than `max_pixels` pixels is `TooLarge`.
 #test([80u8, 53u8, 10u8, 50u8, 32u8, 49u8, 10u8, 50u8, 53u8, 53u8, 10u8, 7u8, 200u8], 268435456i64)[Ok(Image { width: 2, height: 1, layout: Layout.Gray, data: [7u8, 200u8] })]
 #test([80u8, 53u8, 10u8, 50u8, 32u8, 49u8, 10u8, 50u8, 53u8, 53u8, 10u8, 7u8, 200u8], 1i64)[Err(ImageError.TooLarge(2i64))]
 #test([0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x0Du8, 0x0Au8, 0x1Au8, 0x0Au8], 268435456i64)[Err(ImageError.Truncated)]
@@ -311,9 +300,8 @@ fun widened(img: Image8) -> Image16 {
     return Image { width: img.width, height: img.height, layout: img.layout, data: out }
 }
 
-// The image of the file `b` with 16-bit samples: PNG, TIFF and PNM as
-// their `decode16` give them (fewer bits widened), the other formats, which
-// hold 8 bits at most, decoded and widened by 257.
+// The picture in the bytes of a file with 16 bits for each value. Formats with
+// 8 bits are widened.
 #test([80u8, 53u8, 10u8, 50u8, 32u8, 49u8, 10u8, 54u8, 53u8, 53u8, 51u8, 53u8, 10u8, 1u8, 2u8, 255u8, 255u8], 268435456i64)[Ok(Image { width: 2, height: 1, layout: Layout.Gray, data: [258u16, 65535u16] })]
 #test([0x71u8, 0x6Fu8, 0x69u8, 0x66u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 3u8, 0u8, 0xFEu8, 1u8, 2u8, 255u8], 268435456i64)[Ok(Image { width: 1, height: 1, layout: Layout.Rgb, data: [257u16, 514u16, 65535u16] })]
 #test([0u8], 268435456i64)[Err(ImageError.BadSignature)]
@@ -334,11 +322,8 @@ fun read_file(path: str) -> Result<[uint8], ImageError> {
     }
 }
 
-// The image in the file at `path`, read by its contents whatever its name
-// says (`decode`), and shown upright: a JPEG turned as its EXIF orientation
-// says (`jpeg.apply_orientation`), as viewers and Pillow's
-// `ImageOps.exif_transpose` do. A file that can't be read is
-// `ImageError.Io`.
+// Reads the picture in a file, whatever its name says, and turns a photo
+// upright as the camera noted. A file that can't be read is `ImageError.Io`.
 pub fun load(path: str, max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {
     let b = read_file(path)?
     let img = decode(b, max_pixels)?
@@ -384,12 +369,8 @@ fun encoded(img: Image8, f: Format, quality: int) -> Result<[uint8], ImageError>
     }
 }
 
-// `img` as a file of the format `f`, written as its codec's `encode`
-// writes it by default: PNG at zlib level 6 with adaptive filters, JPEG at
-// `quality` (1 to 100; the other formats ignore it), GIF dithered to 256
-// colours if it has more, TIFF with LZW, BMP 24 or 32 bits, Netpbm the
-// image's own kind (PGM, PPM or PAM), QOI. A JPEG side of 0 or past 65535
-// is a failure; `save` gives `Unsupported` for it instead.
+// The bytes of a file in the format `f`. `quality`, 1 to 100, is for JPEG. A
+// picture that JPEG can't hold (a side of 0 or over 65,535) stops the program.
 #test(Image { width: 2, height: 1, layout: Layout.Gray, data: [7u8, 200u8] }, Format.Pnm, 90)[[80u8, 53u8, 10u8, 50u8, 32u8, 49u8, 10u8, 50u8, 53u8, 53u8, 10u8, 7u8, 200u8]]
 #test(Image { width: 1, height: 1, layout: Layout.Rgb, data: [1u8, 2u8, 3u8] }, Format.Qoi, 90)[[113u8, 111u8, 105u8, 102u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 3u8, 0u8, 162u8, 121u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8]] // a luma difference from black
 #track_caller
@@ -410,9 +391,8 @@ fun encoded16(img: Image16, f: Format, quality: int) -> Result<[uint8], ImageErr
     }
 }
 
-// `img` with 16-bit samples as a file of `f`: PNG, TIFF and PNM at 16 bits
-// (`encode16`), the others, which hold 8 bits at most, rounded to 8 first
-// (`img.to_u8()`) and written by `encode`.
+// The bytes of a file with 16 bits for each value, in the formats that have
+// them (PNG, TIFF, Netpbm); the others get 8.
 #test(Image { width: 2, height: 1, layout: Layout.Gray, data: [258u16, 65535u16] }, Format.Pnm, 90)[[80u8, 53u8, 10u8, 50u8, 32u8, 49u8, 10u8, 54u8, 53u8, 53u8, 51u8, 53u8, 10u8, 1u8, 2u8, 255u8, 255u8]]
 #test(Image { width: 1, height: 1, layout: Layout.Rgb, data: [257u16, 514u16, 65535u16] }, Format.Qoi, 90)[[113u8, 111u8, 105u8, 102u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 3u8, 0u8, 162u8, 117u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8]] // rounded to (1, 2, 255), a luma difference
 #track_caller
@@ -447,13 +427,9 @@ fun write_file(path: str, b: [uint8]) -> Result<(), ImageError> {
     }
 }
 
-// `img` written to the file at `path` (created or replaced) in the format
-// its extension names (`format_of`), as `encode` writes it, JPEG at
-// `quality`. `.pbm`, `.pgm`, `.ppm` and `.pam` write that Netpbm kind
-// (`pnm.encode_as`: PGM and PPM convert to gray or RGB, dropping alpha, PBM
-// to black and white), `.pnm` the image's own. An extension no format has
-// is `Unsupported("extension .webp")`; a file that can't be written
-// `ImageError.Io`.
+// Writes the picture to a file, in the format its name asks for. `quality`, 1
+// to 100, is for JPEG. Another ending is `Unsupported`; a file that can't be
+// written `ImageError.Io`.
 pub fun save(path: str, img: Image8, quality: int = 90) -> Result<(), ImageError> {
     let f = format_to_write(path)?
     if let Some(kind) = pnm_kind_of(path) {

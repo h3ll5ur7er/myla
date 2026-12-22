@@ -79,10 +79,9 @@ pub fun plural_of_key(k: str) -> Option<Plural> {
     }
 }
 
-// CLDR's operands of a number as it is shown: `i` its integer digits, `v`
-// the count of its visible fraction digits and `f` those digits, `w` and `t`
-// the same without trailing zeros, `e` the exponent of a compact number
-// (always 0 here). `n` (the absolute value) is `i` when `f` is 0.
+// The digits of a number as the plural rules see them: `i` those before the
+// point, `v` how many after it, `f` those after it, `w` and `t` the same
+// without zeros at the end. `e` is 0.
 #derive(Eq)
 pub struct Operands {
     i: int64,
@@ -157,20 +156,15 @@ struct Relation {
     ranges: [(int64, int64)],
 }
 
-// A locale's plural rules (cardinal or ordinal), parsed once: each
-// category but `other` with its condition, an `or` of `and`s of relations.
-// The first category whose condition holds is the number's; else `other`.
+// The plural rules of a language, made by `parse_rules`.
 #derive(Eq)
 pub struct Rules {
     priv text: str,
     priv rules: [(Plural, [[Relation]])],
 }
 
-// The rules of CLDR's syntax, `one: i = 1 and v = 0; few: …`: categories
-// separated by `;`, each `name: condition`, conditions of relations joined
-// by `and` and `or`, a relation `operand [% m] (= | !=) ranges` with the
-// operands n, i, v, w, f, t, e and c (c and e are 0) and ranges `a`, `a..b`,
-// joined by `,`. CLDR's samples (`@integer …`) are ignored.
+// Reads plural rules in the notation of the Unicode CLDR, such as `one: i = 1
+// and v = 0; few: …`.
 #test("")[Ok(Rules { text: "", rules: [] })]
 #test("one: i == 1")[Err("plural rule 'one': '==' is no relation; write '=' or '!='")]
 #test("uno: i = 1")[Err("plural rule 'uno': no plural category (zero, one, two, few, many, other)")]
@@ -502,12 +496,9 @@ pub fun fallbacks(tag: str) -> [str] {
     return out
 }
 
-// The tag of `available` that serves a reader who asked for `requested`
-// (most wanted first) best: for each requested tag in turn, the first
-// available one along its fallbacks (`de-CH-1996` → `de-CH` → `de`); then,
-// for each, the first available one of the same language (`de-AT` → `de-CH`);
-// else `default`. Tags are compared in their canonical form; `qps`, the
-// pseudo-locale, is found only by its name.
+// The best tag of `available` for a reader who wants `requested`, the
+// favourite first: the same one, a more general one (`de` for `de-CH`), or one
+// of the same language (`de-CH` for `de-AT`); else `default`.
 #test(["de-AT", "fr"], ["en-GB", "de-CH", "fr"], "en-GB")["fr"]
 #test(["de-AT"], ["en-GB", "de-CH", "fr"], "en-GB")["de-CH"]
 #test(["de_CH.UTF-8"], ["en-GB", "de", "de-CH"], "en-GB")["de-CH"]
@@ -797,9 +788,8 @@ fun clamp_digits(k: int) -> int {
     return if k < 0 { 0 } else if k > 20 { 20 } else { k }
 }
 
-// How a number is written: the least digits before the point, the least
-// and most after it, whether groups are separated, a percent (the number
-// times 100), and a currency's code (`""` for none).
+// How a number is written: how many digits before and after the point, with or
+// without separators, as a percentage, as an amount of a currency.
 #derive(Eq, Hash)
 pub struct NumberOptions {
     priv min_int: int,
@@ -884,9 +874,8 @@ fun currency_of(data: LocaleData, code: str) -> Currency {
     return Currency { code: code, positive: code + "\u{a0}#", negative: "-" + code + "\u{a0}#", digits: 2 }
 }
 
-// `x` in the locale's way, at most `max_fraction` digits after the point
-// (rounded half away from zero), at least `min_fraction`: `1,234.5` in
-// en-GB, `1'234.5` in de-CH, `1 234,5` in fr.
+// The number as this locale writes it, rounded to `max_fraction` digits after
+// the point: `1,234.5` in British English, `1'234.5` in Swiss German.
 pub fun number(x: float, loc: Locale, min_fraction: int = 0, max_fraction: int = 3) -> str {
     var o = number_options()
     o.min_frac = min_fraction
@@ -1187,9 +1176,8 @@ fun relative_entry(d: LocaleData, key: str) -> Option<str> {
     return None
 }
 
-// `n` units from now: `yesterday`, `in 3 days`, `2 hours ago`, `vorgestern`;
-// the locale's name for the offset where it has one, else its pattern for
-// the past (`n` < 0) or the future, by `n`'s plural category.
+// A time relative to now in words: `yesterday`, `in 3 days`, `2 hours ago`.
+// `n` is negative for the past.
 pub fun relative(n: int64, unit: Unit, loc: Locale) -> str {
     let u = unit_name(unit)
     match relative_entry(loc.data, f"{u}:{n}") {
@@ -1208,14 +1196,8 @@ pub fun relative(n: int64, unit: Unit, loc: Locale) -> str {
 
 // --- The system's locales -------------------------------------------------------------
 
-// The languages the user of this process wants, most wanted first, as
-// canonical tags: `MYLA_LOCALE` alone when it is set (a tag, or tags
-// separated by `:`); else GNU's `LANGUAGE` list (unless the locale is `C` or
-// `POSIX`), then the first of `LC_ALL`, `LC_MESSAGES` and `LANG`
-// (`de_CH.UTF-8` → `de-CH`); then what the system says beyond them (Windows'
-// display languages and locale). `C`, `POSIX` and what is no tag are left
-// out, as are repeats; `[]` when nothing names a language. A program passes
-// them to its generated `catalog_for`, which falls back to the reference.
+// The languages the user wants, the favourite first, from the system's
+// settings. `MYLA_LOCALE`, if set, replaces them. `[]` if nothing says.
 pub fun system_locales() -> [str] {
     return locales_from(process.env, os.locale_names())
 }
@@ -1296,10 +1278,8 @@ pub enum Arg {
     Time(int64)
 }
 
-// A message: a value until a catalog makes it text. `domain` names the
-// catalogs it belongs to (a program's, a library's), `key` the message
-// (`files_deleted`, or `search.placeholder` for an attribute), `args` its
-// arguments by name.
+// A text to be shown, by its name and its arguments. It becomes words when a
+// catalog is asked: `cat.text(m)`.
 #derive(Eq, Hash)
 pub struct Message {
     domain: str,
@@ -1400,9 +1380,8 @@ pub struct Attribute {
     line: int,
 }
 
-// A message or a term (`term`, its id without the `-`) of a catalog: its
-// value (`has_value` false for a message of attributes only), attributes,
-// line and the comment above it (without the `# `).
+// One text of a catalog file, with its attributes, its line and the comment
+// above it. `term` is true for a `-name`.
 #derive(Eq)
 pub struct Entry {
     id: str,
@@ -2100,9 +2079,8 @@ fun hex_value(s: str, n: int) -> Option<int> {
     return Some(v)
 }
 
-// The entries of a catalog file and its errors (each with its line, what
-// and how to fix it); an entry with an error is left out, the others kept,
-// so that a broken entry doesn't hide the rest. Line ends may be `\r\n`.
+// Reads a catalog file. Gives its texts and its mistakes, each with its line
+// and how to fix it. A text with a mistake is left out.
 pub fun parse_catalog(source: str) -> ([Entry], [CatalogError]) {
     let s = source.replace("\r\n", "\n")
     var p = Parser { s: s, i: 0, depth: 0, starts: line_starts(s) }
@@ -2304,11 +2282,8 @@ pub struct Source {
     locale: () -> Locale,
 }
 
-// The catalog of `domain` for a reader who asked for the tags `requested`,
-// most wanted first (`qps` first for the pseudo-locale): the best shipped
-// locale (`negotiate`) and the shipped ones along its tag, then the
-// reference's (`reference`, one of `sources`), each with its data. What the
-// generated `catalog(tag)` and `catalog_for(tags)` call.
+// The catalog for a reader who wants the languages `requested`, from those in
+// `sources`. What is missing comes from the language `reference`.
 pub fun catalog_of(domain: str, requested: [str], sources: [Source], reference: str) -> Catalog {
     var tags: [str] = []
     for s in sources {
@@ -2417,11 +2392,8 @@ impl Catalog {
         return -1
     }
 
-    // The text of `m`: from the first layer that has it, with its arguments
-    // in their places, numbers and dates in that layer's locale's way, the
-    // variant of each select chosen (an exact key, then the plural category,
-    // then the default). A message no layer has shows as `{key}`, one of
-    // another domain as `{domain:key}`, an argument it lacks as `{$name}`.
+    // The words of a message, with its arguments in place. A missing text
+    // shows as `{key}`, a missing argument as `{$name}`; it never fails.
     fun text(self, m: Message) -> str {
         if m.domain != self.domain && m.domain.len() > 0 && self.domain.len() > 0 {
             return "{" + m.domain + ":" + m.key + "}"
@@ -2671,10 +2643,8 @@ fun key_is_number(key: str, d: Dec) -> bool {
 
 // --- The pseudo-locale ----------------------------------------------------------------
 
-// Every ASCII letter that has an accented look-alike in Latin-1 or Latin
-// Extended-A (the carried font's) made one, and the text about 40 % longer
-// (a `·` for every 2.5 letters), so that untranslated, clipped and
-// concatenated text shows.
+// The text with accents and longer than it is, for finding what isn't
+// translated or doesn't fit.
 #test("Files")["Fíĺéš··"]
 #test("{ok}")["{öķ}·"]
 #test("")[""]
@@ -2913,10 +2883,8 @@ fun fits(ty: str, kind: str) -> bool {
     return true
 }
 
-// The signatures of the reference's messages (each attribute one of its
-// own, `id.attr`), in the file's order, and the errors that make a
-// generated module impossible: names that are no Myla function's, unknown
-// or conflicting types, references to nothing, cycles.
+// The texts of the reference file with their arguments, and the mistakes that
+// would keep a module from being generated.
 pub fun signatures(entries: [Entry], file: str) -> ([Signature], [Finding]) {
     var findings: [Finding] = []
     var by_key: [str: (Uses, int, str)] = [:]
@@ -3109,12 +3077,8 @@ pub fun function_name_error(name: str) -> str {
     return ""
 }
 
-// A locale's catalog checked against the reference's signatures: errors for
-// messages the reference lacks, variables a message isn't given, variables
-// used as their type can't be, references to nothing, cycles and variants a
-// select can't have; warnings for messages not translated, plural keys the
-// locale never chooses and categories it chooses that a select lacks.
-// `ref_file` names the reference in the texts.
+// What is wrong in a translation, compared with the reference: unknown texts
+// and arguments (errors), missing or useless plural forms (warnings).
 pub fun check_locale(entries: [Entry], sigs: [Signature], loc: Locale, ref_file: str) -> [Finding] {
     var out: [Finding] = []
     var by_key: [str: Signature] = [:]
@@ -3207,9 +3171,7 @@ pub fun check_locale(entries: [Entry], sigs: [Signature], loc: Locale, ref_file:
     return out
 }
 
-// The reference's messages (keys) a catalog doesn't translate, in the
-// reference's order: a warning for another language, the expected case for
-// a region of the reference's own (en-US beside en-GB).
+// The names of the texts that a translation lacks.
 pub fun untranslated(entries: [Entry], sigs: [Signature]) -> [str] {
     var out: [str] = []
     for s in sigs {

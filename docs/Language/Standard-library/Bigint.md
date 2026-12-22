@@ -4,106 +4,91 @@ Whole numbers without a limit: factorials, large powers, cryptography puzzles. T
 
 ```myla
 import std.bigint as bigint
-from std.bigint import BigInt, ParseBigIntError
+from std.bigint import BigInt
 
-fun factorial(n: int) -> BigInt {
-    var r = bigint.from_int(1)
-    for k in 2..n + 1 {
-        r = r * bigint.from_int(k as int64)
-    }
-    return r
+fun factorial(n: int64) -> BigInt {
+    var result = bigint.from_int(1)
+    for k in 2..n + 1 { result = result * bigint.from_int(k) }
+    return result
 }
 
 fun main() {
     print(factorial(30))
-    let big = bigint.from_int(2).pow(100)
-    print(f"{big:#x}")
-    let n = bigint.parse("-170141183460469231731687303715884105727").unwrap_or(bigint.zero())
-    let d = bigint.from_int(1000000007)
-    print(f"{n / d} {n % d}")
-    print(f"{n.div_floor(d)} {n.mod_floor(d)}")
-    print(n < big && big.cmp(n) > 0)
-    match bigint.parse("12x4") {
-        Ok(v) => print(v)
-        Err(e) => print(e)
-    }
-    var seen: [BigInt: str] = [:]
-    seen[big] = "2^100"
-    print(seen[bigint.from_int(1).shl(100)])
-    print(factorial(1000).to_str_radix(36).len())
+    print(bigint.from_int(2).pow(100))
 }
 // output:
 // 265252859812191058636308480000000
-// 0x10000000000000000000000000
-// -170141182269480955845320612798 -639816141
-// -170141182269480955845320612799 360183866
-// true
-// invalid digit at byte 2
-// 2^100
-// 1650
+// 1267650600228229401496703205376
 ```
 
-Both operands of an operator are `BigInt`s: `n + 1` is written `n + bigint.from_int(1)`. There is no unary minus on a struct, so `-n` is `n.neg()`.
+[TOC]
 
-## Making one
+## Make one
 
-| Function | Result |
+| Function | Gives |
 | --- | --- |
-| `zero() -> BigInt` | Zero |
-| `from_int(n: int64) -> BigInt` | `n` |
-| `from_uint(n: uint64) -> BigInt` | `n` |
-| `parse(s: str) -> Result<BigInt, ParseBigIntError>` | The decimal integer in `s` |
-| `parse_radix(s: str, radix: int) -> Result<BigInt, ParseBigIntError>` | The integer written in `s` in `radix` |
+| `from_int(n: int64) -> BigInt`, `from_uint(n: uint64) -> BigInt` | an ordinary number as a big one |
+| `zero() -> BigInt` | 0 |
+| `parse(s: str) -> Result<BigInt, ParseBigIntError>` | the number in a text: digits, with a `+` or `-` in front if you like |
+| `parse_radix(s: str, radix: int) -> Result<BigInt, ParseBigIntError>` | the same in another base, 2 to 36: `parse_radix("ff", 16)` |
 
-The text is an optional `+` or `-` and then one or more digits, of any length. A digit past 9 is a letter, in either case. Leading zeros are allowed, and `-0` is zero. Nothing else is: no spaces, no prefix, no `_`. A radix outside 2 to 36 is a runtime error.
+A `ParseBigIntError` is `Empty` (no digits) or `InvalidDigit(position)`. `message()` says it in words.
 
-```myla fragment
-#derive(Eq)
-pub enum ParseBigIntError {
-    Empty,              // no digits: "", "-" or "+"
-    InvalidDigit(int),  // the byte at this index isn't a digit of the radix
+## Calculate
+
+`+`, `-`, `*`, `/`, `%`, `==`, `<` and the others work between two `BigInt`s.
+
+```myla
+import std.bigint as bigint
+
+fun main() {
+    let a = bigint.parse("100000000000000000000").expect("a number")
+    let b = bigint.from_int(7)
+    print(a / b)
+    print(a % b)
+    print(a > b)
+    print(a.neg() + b)
 }
+// output:
+// 14285714285714285714
+// 2
+// true
+// -99999999999999999993
 ```
 
-It has `message()` (`"no digits"`, `"invalid digit at byte 2"`) and implements `Format` with it.
-
-## Arithmetic
-
-| Operator or method | Result |
+| Method | Gives |
 | --- | --- |
-| `a + b`, `a - b`, `a * b` | The sum, difference and product |
-| `a / b`, `a % b`, `a.div_rem(b) -> (BigInt, BigInt)` | The quotient rounded toward zero, and the remainder with the sign of `a` |
-| `a.div_floor(b)`, `a.mod_floor(b)` | The quotient rounded down, and the remainder with the sign of `b` |
-| `a.div_euclid(b)`, `a.rem_euclid(b)` | The quotient and remainder of Euclidean division: the remainder is never negative and less than the size of `b` |
-| `a.pow(exp: uint32)` | `a` to the power `exp`; zero to the power 0 is 1 |
-| `a.neg()`, `a.abs()` | The other sign, no sign |
-| `a.shl(n: int)`, `a.shr(n: int)` | `a * 2^n`, and `a / 2^n` rounded down, as Python's `>>`: -1 shifted right stays -1. A negative `n` is a runtime error |
-| `a.signum() -> int`, `a.is_zero()`, `a.is_negative()` | -1, 0 or 1; whether it is zero, below zero |
-| `a.bit_len() -> int` | The number of bits of the magnitude, 0 for zero |
+| `pow(exp: uint32) -> BigInt` | the power |
+| `neg()`, `abs()` | with the other sign, without sign |
+| `div_rem(other: BigInt) -> (BigInt, BigInt)` | `/` and `%` in one step |
+| `div_floor(other)`, `mod_floor(other)` | division rounded down, and its remainder |
+| `div_euclid(other)`, `rem_euclid(other)` | division with a remainder that is never negative |
+| `shl(n: int)`, `shr(n: int)` | times 2ⁿ; divided by 2ⁿ, rounded down |
+| `signum() -> int`, `is_zero() -> bool`, `is_negative() -> bool` | -1, 0 or 1; whether it is 0; whether it is below 0 |
+| `cmp(other: BigInt) -> int` | negative, 0 or positive: which is larger |
+| `bit_len() -> int` | how many bits it needs |
 
-A number holds at most 2^26 - 1 limbs of 32 bits (2,147,483,616 bits, 256 MiB), so its bit length, and the position of any of its bits, is an `int`. An operation whose result would be larger is a runtime error: `shl` and `pow` say so before they compute, naming the shift or the exponent (`bigint.shl: a shift of 2147483646 makes more than 2147483616 bits`), a product of operands that are together too long is `bigint: a product of more than 2147483616 bits`, and any other result `bigint: a number of more than 2147483616 bits`.
+`/` rounds towards 0, as for `int`: -7 / 2 is -3 with the remainder -1. `div_floor` gives -4, with the remainder 1.
 
-`/` and `%` truncate, as they do on Myla's integers ([[Language/Expressions-and-operators]]): `-7 / 2` is -3 and `-7 % 2` is -1. Python's `//` and `%` round down instead, giving -4 and 1: those are `div_floor` and `mod_floor`. Division by zero is a runtime error, `bigint: division by zero`.
+Dividing by 0 stops the program: `bigint: division by zero`. So does a result of more than about 640 million digits.
 
-## Comparing, hashing, converting
+## Convert and print
 
-| Operator or method | Result |
+| Method | Gives |
 | --- | --- |
-| `a == b`, `a != b` | Equality (derived: every value has one form) |
-| `a < b` and the others, `a.cmp(b) -> int` | The order of the integers (`Ord`) |
-| `a.hash(h)` | Derived `Hash`: a `BigInt` can be a map key or a [[Language/Standard-library/Set]] element |
-| `a.to_int64() -> Option<int64>`, `a.to_uint64() -> Option<uint64>` | The value, if it fits |
-| `a.to_str_radix(radix: int) -> str` | The digits in `radix`, lower case, after a `-` when negative |
-| `f"{a}"`, `format("{:>20}", a)` | `Format`: decimal by default |
+| `to_int64() -> Option<int64>`, `to_uint64() -> Option<uint64>` | the ordinary number, `None` if it doesn't fit |
+| `to_str_radix(radix: int) -> str` | the digits in another base |
 
-The format spec is an integer's ([[Language/Standard-library/Fmt]]): fill, alignment (right by default) and width; `+` for the sign of a number that isn't negative; `0` for zeros after the sign; the kinds `x`, `X`, `b` and `o`, with `#` for the prefix `0x`, `0b` or `0o`. A negative number keeps its `-` in every radix (`-ff`), where `format("{:x}", n)` on an `int64` writes its two's complement. A precision is a runtime error.
+`print(n)` writes the decimal digits. In an f-string, the formats of whole numbers work: `f"{n:>40}"`, `f"{n:#x}"`.
+
+A `BigInt` can be a map key.
 
 ## Pitfalls
 
 - **`n + 1`** doesn't work: write `n + bigint.from_int(1)`.
 - **`-n`** doesn't work: write `n.neg()`.
 - **`/` rounds toward zero**, as for `int`. For rounding down, use `div_floor` and `mod_floor`.
-- **From text**: `bigint.parse("123…")`; there is no literal for big numbers.
+- **There is no literal for big numbers**: write `bigint.parse("123…")`.
 
 ## See also
 

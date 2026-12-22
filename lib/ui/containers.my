@@ -145,10 +145,9 @@ pub struct TreeRows {
 
 // ---- views --------------------------------------------------------------
 
-// Two panes side by side (`.Vertical`: one over the other) with a divider
-// between them, the leading one `at` of the way (`keep: .Ratio`, 0 to 1)
-// or `at` points (`.Leading`: the leading pane's size, `.Trailing`: the
-// trailing's).
+// Two views side by side, or one over the other with `.Vertical`, and a line
+// between them that the user can drag. `keep` says what `at` means: a share
+// from 0 to 1, or the size of one part in points.
 pub fun split(axis: Axis = Axis.Horizontal, at: float = 0.5, keep: SplitKeep = SplitKeep.Ratio, children: [View] = []) -> View {
     return view_of(Kind.Pane(PaneKind.Split(SplitSpec { axis: axis, at: at, keep: keep, bound: false, value: at,
                                                         set: (x: float) => Action { fire: async () => {} } }), children))
@@ -186,9 +185,7 @@ pub fun tabs<T: Eq>(selection: Binding<T>, children: [TabItem<T>]) -> View {
     }
 }
 
-// The default tab: its title, the secondary colour unless selected, over
-// a line in the accent colour while selected (the border colour while the
-// pointer is over it); ringed while the bar has the focus.
+// The usual look of a tab: its title, with a line under the chosen one.
 pub fun underlined_tab(s: TabState) -> View {
     let line = rectangle()
         .foreground(if s.selected { Color.Accent } else if s.hovered { Color.Border } else { Color.Clear })

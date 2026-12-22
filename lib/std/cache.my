@@ -89,10 +89,9 @@ impl<K: Eq + Hash, V> Lru<K, V> {
         }
     }
 
-    // Sets the value of `k` to `v` and makes it the most recently used. When
-    // `k` is new and the cache full, the least recently used entry makes
-    // room: that entry, else None. A cache of no capacity keeps nothing and
-    // gives `(k, v)` back.
+    // Stores `v` under `k`, which then counts as used last. Gives the entry
+    // that had to go to make room, or `None`. A cache for no entries gives
+    // `(k, v)` back.
     fun put(var self, k: K, v: V) -> Option<(K, V)> {
         match self.index.get(k) {
             Some(i) => {
@@ -183,10 +182,8 @@ impl<K: Eq + Hash, V> Lru<K, V> {
         return out
     }
 
-    // An iterator over the entries, the most recently used first: `for (k,
-    // v) in c.iter()`, or a pipeline of `std.iter`, without the list
-    // `items()` makes. Visiting isn't using: the order stays. It holds the
-    // cache as it is now.
+    // The entries for a `for` loop, the one used last first: `for (k, v) in
+    // c.iter()`. Looking at them doesn't count as a use.
     fun iter(self) -> LruIter<K, V> {
         return LruIter { c: self, at: self.head }
     }
@@ -242,10 +239,9 @@ pub fun new_memo<K: Eq + Hash, V>(f: (K) -> V) -> Memo<K, V> {
     return Memo { step: (k: K, known: [K: V]) => Ok(f(k)), known: [:] }
 }
 
-// A memo of a recursive function, given as a step: `step(k, known)` is
-// `Ok(v)`, the value of `k`, when the values it needs are in `known`, else
-// `Err(j)`, a key whose value it needs first (which `get` computes, then
-// asks again).
+// A memo for a function that calls itself. `step(k, known)` returns `Ok(v)`
+// when the results it needs are in `known`, else `Err(j)` with an argument
+// that must be computed first.
 pub fun recursive<K: Eq + Hash, V>(step: (K, [K: V]) -> Result<V, K>) -> Memo<K, V> {
     return Memo { step: step, known: [:] }
 }

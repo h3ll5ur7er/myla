@@ -43,10 +43,8 @@ pub enum Input<M> {
     Done(int)
 }
 
-// Work `update` asks for: an async closure run as a task of its own. A job
-// with a key cancels the running job of that key first (the latest wins).
-// A job that says something (`cx.announce`, internal: `say`, `live`)
-// runs nothing: what it says is announced when `update` returns it.
+// Background work that `update` asks for. A job with a key first stops the
+// running one with the same key. Made by `cx.perform`, `job` and `keyed_job`.
 pub struct Job {
     key: str,
     run: async () -> (),
@@ -68,12 +66,9 @@ pub struct Sender<T> {
     post: async (T) -> (),
 }
 
-// What `update` and `body` are given: the way to make actions, senders,
-// bindings and jobs that post to the inbox, and the program's dependencies
-// (`deps`). `inbox`, `waker` (the window's, which every post wakes) and
-// `relay` are internal. A component's context, made by `map`, posts through
-// `relay` (its messages wrapped in the parent's), and its `inbox` is one
-// nobody reads.
+// What `update` and `body` get: it makes actions, bindings and jobs that send
+// messages, and holds what the program was given as `deps`. The other fields
+// are internal.
 pub struct Context<M, D> {
     inbox: task.Channel<Input<M>>,
     deps: D,
@@ -130,19 +125,15 @@ impl<M, D> Context<M, D> {
         } } }
     }
 
-    // `text` said by a screen reader, though nothing on screen shows it:
-    // "Saved", "3 results". Returned from `update`, it is announced as
-    // `update` returns, politely (when the screen reader is done speaking)
-    // or at once (`.Assertive`). A text that is on screen and changes is
-    // better a live region (`.live()`).
+    // Lets a screen reader say something that isn't shown, such as "Saved".
+    // Return it from `update`. For text on the screen that changes, use
+    // `.live()`.
     fun announce<L: Labelled>(self, text: L, how: Live = Live.Polite) -> Job {
         return Job { key: "", run: async () => {}, say: self.lang.text_of(text), live: if how == Live.Off { Live.Polite } else { how } }
     }
 
-    // The text of `l` (a message) in the window's language, as its last
-    // frame showed it: for what `update` needs as a string (the clipboard, a
-    // file's name). A message kept in the model and shown by a view follows
-    // a language switch by itself; a string made here doesn't.
+    // The text of a label or message in the window's language now, for a file
+    // name or the clipboard.
     fun text<L: Labelled>(self, l: L) -> str {
         return self.lang.text_of(l)
     }
@@ -169,10 +160,8 @@ impl<M, D> Context<M, D> {
         })
     }
 
-    // The context of a component whose messages are `C`s: what it posts
-    // reaches this context wrapped, `wrap(c)` (a variant, `Msg.Sidebar`,
-    // or a lambda, `(c) => Msg.Column(i, c)`), and its jobs are this
-    // context's jobs. The dependencies are the same.
+    // A context for a part of the program with its own messages: `wrap` turns
+    // them into yours, as `Msg.Sidebar` or `(c) => Msg.Column(i, c)`.
     fun map<C>(self, wrap: (C) -> M) -> Context<C, D> {
         let post = self.poster()
         let unread: task.Channel<Input<C>> = task.unbounded()
@@ -218,8 +207,8 @@ pub struct Options {
     faces: Option<Typeface>,
     font_path: str,
     family: Option<str>,
-    // the system's frame left as it is (`system_frame()`), not tinted with
-    // the theme
+    // Leaves the window's frame in the system's colours instead of the
+    // theme's.
     system_frame: bool,
     // accessibility bridges the loop starts (`bridge`, MYLA-1583), and
     // whether each listens from the first frame
@@ -265,10 +254,8 @@ impl Options {
         }
     }
 
-    // The locale the window speaks (`"de-CH"`; `"qps"` the pseudo-locale;
-    // `""` each domain's reference); by default the system's
-    // (`i18n.system_locales()`: `MYLA_LOCALE`, `LANGUAGE`, `LANG`, …). A
-    // view's `.locale(tag)` changes it for what is inside.
+    // The language to start in, such as `"de-CH"`; without it, the system's.
+    // `"qps"` shows a test language.
     fun locale(self, tag: str) -> Options {
         var o = self
         o.locales = Some(if tag.len() > 0 { [tag] } else { [] })
@@ -323,29 +310,25 @@ impl Options {
         return o
     }
 
-    // The system's family `name` ("" for its sans serif, std.font's
-    // `default_families`), with its bold face if it has one. The window's
-    // frame (its title bar and border) left in the system's colours: by
-    // default it takes the theme's, dark with a dark theme, where the
-    // platform allows.
+    // Leaves the window's frame in the system's colours instead of the
+    // theme's.
     fun system_frame(self, yes: bool = true) -> Options {
         var o = self
         o.system_frame = yes
         return o
     }
 
-    // An accessibility bridge: `f` runs as a task of the run's group with
-    // its port to the loop, from the loop's start until the window closes;
-    // it asks for snapshots with `port.listen()` while it has a client,
-    // reads them with `port.next()`, and sends actions with `port.act(eid,
-    // a)`. With `listening`, it is sent updates from the first frame without
-    // asking. `MYLA_UI_ACCESSIBILITY=off` starts none.
+    // Runs an accessibility service of your own beside the window. `f` gets
+    // the port to it; with `listening`, it is sent every change from the
+    // start.
     fun bridge(self, f: async (AccessPort) -> (), listening: bool = false) -> Options {
         var o = self
         o.bridges.push((f, listening))
         return o
     }
 
+    // An installed font by its name; `""` for the system's usual one. If it
+    // isn't there, the library's font stays.
     fun font_family(self, name: str) -> Options {
         var o = self
         o.family = Some(name)
@@ -915,10 +898,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     }
 }
 
-// The model run in the window `win` until the window closes or, for a
-// headless window, its events are used up and no job runs: the model and
-// the window as they end. `first` are messages applied before the first
-// frame.
+// Runs the model in a window you have opened, until it is closed; a headless
+// one until its events are used up. Gives the model and the window as they are
+// at the end.
 pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window) {
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime_with(model, deps, o.theme, typeface_of(o), w0, h0, win.scale())
@@ -935,9 +917,7 @@ pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first:
     return done
 }
 
-// The frame colours of a window showing the theme `t`: dark for a dark theme
-// (its window's colour darker than its text's), the title bar in its
-// surface's colour, its title in its text's, the border its border's.
+// The colours a window's frame gets for this theme.
 pub fun frame_colors_of(t: Theme) -> FrameColors {
     let bg = t.color(Color.Window)
     let fg = t.color(Color.Text)

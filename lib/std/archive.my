@@ -33,9 +33,7 @@ import std.bytes as bytes_m // `from_str`, `to_str`
 pub enum ArchiveError {
     // The archive ends inside a header or an entry's data
     Truncated,
-    // A tar header whose checksum is wrong or whose number fields aren't
-    // numbers, a pax record that isn't one; a zip record without its
-    // signature, or whose lengths point outside the archive
+    // It isn't an archive of this kind, or it is damaged
     BadHeader,
     // An entry to write whose name is empty or holds a NUL byte, or whose
     // link holds one
@@ -120,11 +118,10 @@ pub enum EntryKind {
     Other(uint8),
 }
 
-// An entry of an archive. `name` is relative, its parts split by `/`,
-// without a `/` at its end for a directory; `mode` is the permission bits
-// (0o644); `mtime` seconds since 1970 (UTC); `link` the target of a symbolic
-// or hard link; `data` a file's bytes. zip has no owners: uid and gid are 0
-// and the names empty.
+// A file, folder or link in an archive. `name` is its path, with `/` between
+// the parts; `mode` the permissions (`0o644`); `mtime` the time of the last
+// change in seconds since 1970; `link` where a link leads; `data` a file's
+// content. A zip has no owners.
 #derive(Eq)
 pub struct Entry {
     name: str,
@@ -174,10 +171,8 @@ fun no_trailing_slash(s: str) -> str {
     return s[:n]
 }
 
-// Whether an entry's name, joined to a directory, stays under it: it isn't
-// empty and holds no NUL byte, doesn't start at a root (`/`, `\`) or with a
-// drive (`C:`), and has no part `..`. `/` and `\` both split it into parts,
-// as Windows reads a path.
+// Whether an entry's name stays inside the folder you unpack to: it isn't
+// empty, has no `..`, and doesn't start with `/`, `\` or a drive such as `C:`.
 #test("a/b.txt")[true]
 #test("./a/./b")[true]
 #test("a/..b/c..")[true]
@@ -859,10 +854,9 @@ pub fun tar_read(b: [uint8]) -> Result<[Entry], ArchiveError> {
 
 // --- zip ----------------------------------------------------------------------------
 
-// An entry of a zip archive's central directory: where its data is and how
-// it is stored, before it is read. `method` 0 is stored, 8 deflate;
-// `flags` bit 0 says it is encrypted; `size` and `csize` are its lengths
-// whole and compressed; `offset` is where its local header starts.
+// An entry in the table of contents of a zip. `size` is the unpacked size,
+// `csize` the packed one. The other fields are technical: how and where the
+// data is stored.
 #derive(Eq)
 pub struct ZipFile {
     name: str,
@@ -975,11 +969,8 @@ pub fun zip_list(b: [uint8]) -> Result<[ZipFile], ArchiveError> {
     return Ok(out)
 }
 
-// The data of the entry `f` of the zip archive `b`, decompressed, its
-// length and CRC-32 checked. An entry whose size is more than `max_output`
-// bytes is `TooLarge`, before its data is read; a deflate entry is
-// decompressed up to its size and no further, so its data can't take more
-// memory than its size says.
+// The unpacked content of one entry. More than `max_output` bytes is
+// `TooLarge`, damaged data `ChecksumMismatch`.
 #track_caller
 pub fun zip_data(b: [uint8], f: ZipFile, max_output: int = 0x7FFFFFFF) -> Result<[uint8], ArchiveError> {
     if max_output < 0 { panic(f"archive.zip_data: max_output {max_output} is below 0") }
@@ -1010,13 +1001,8 @@ pub fun zip_data(b: [uint8], f: ZipFile, max_output: int = 0x7FFFFFFF) -> Result
     return Ok(data)
 }
 
-// Every entry of the zip archive `b` with its data, or the first error. A
-// symbolic link's target is its `link`. Entries whose sizes add up to more
-// than `max_output` bytes are `TooLarge`, before any data is read, and each
-// is decompressed up to its size and no further, so the entries take no
-// more memory than that (MYLA-550: a bomb was `out of memory`).
-// Python's zipfile: "a.txt" stored, then "d/" and "d/b.txt" deflated
-// (2021-01-01 00:00, mode 0o644; the directory 0o755)
+// All entries of a zip with their content, or the first error. If they are
+// larger than `max_output` bytes together, nothing is unpacked: `TooLarge`.
 #test(unhex("504b03041400000000000000215286a61036050000000500000005000000612e74787468656c6c6f504b010214031400" +
     "000000000000215286a610360500000005000000050000000000000000000000a48100000000612e747874504b050600" +
     "0000000100010033000000280000000000"), 2147483647)[Ok([zip_entry("a.txt", bytes_m.from_str("hello"), 1609459200)])]

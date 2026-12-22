@@ -2,54 +2,75 @@
 
 React when the user presses Ctrl+C or the system asks the program to end: save, close connections, say goodbye. Without this module, both simply end the program.
 
-[TOC]
-
-## Listening
-
-| Item | Meaning |
-| --- | --- |
-| `enum Signal { Interrupt, Terminate }` | A signal. `Eq`, `Hash`, `Format`: `interrupt`, `terminate` |
-| `listen() -> Result<Signals, SignalError>` | Starts listening: from now on the signals come to you and don't end the program |
-| `Signals`: `next() -> Result<Signal, SignalError>` (async) | The next signal, the task waiting for it while the other tasks run (outside a task the program waits); `Cancelled` when the task is asked to stop (`task.cancel`, `task.timeout`) |
-| `Signals`: `try_next() -> Option<Signal>` | The next one if it came, without waiting |
-| `Signals`: `close()` | No longer listening: once nobody listens, the signals end the program again, and those not taken are dropped. Several may be open, and they share what comes. Copies are the same listener |
-| `interrupted() -> Result<Signal, SignalError>` (async) | `listen`, `next` and `close` in one: the first interrupt or termination, after which a second Ctrl-C ends the program |
-| `enum SignalError { Unsupported, Cancelled, Other(int) }` | `Eq`, `message()`, `Format` |
-
-A server stops on Ctrl-C and finishes what it was doing:
+This program works until it is told to stop, then cleans up:
 
 ```myla fragment
+import std.signal as signal
+import std.task as task
+
+async fun work() {
+    while !task.cancelled() {
+        print("working")
+        await task.sleep(1000)
+    }
+}
+
 #main
 async fun main() {
-    async let server = serve(listener)
-    match await signal.interrupted() {
-        Ok(sig) => println(f"stopping on {sig}")
-        Err(e) => println(f"no signals: {e}")
-    }
-    task.cancel(server)
-    println(f"{await server} requests served")
+    async let worker = work()
+    let _ = await signal.interrupted()
+    print("stopping")
+    task.cancel(worker)
+    await worker
+    print("all saved")
 }
 ```
+
+A second Ctrl+C then ends the program at once.
+
+[TOC]
+
+## Wait once
+
+`interrupted() -> Result<Signal, SignalError>` (async) waits for the first signal and stops listening. This is enough for most programs. Other tasks go on while it waits.
+
+A `Signal` is `Interrupt` (Ctrl+C) or `Terminate` (the system or another program asks it to end).
+
+## Listen for longer
 
 ```myla
 import std.signal as signal
 
 fun main() {
     match signal.listen() {
-        Ok(s) => {
-            let waiting = match s.try_next() {
-                Some(sig) => f"{sig}"
-                None => "nothing"
+        Ok(signals) => {
+            for step in 1..4 {
+                if signals.try_next().is_some() { break }
+                print(f"step {step}")
             }
-            print(f"listening, {waiting} yet")
-            s.close()
+            signals.close()
         }
-        Err(e) => print(f"{e}")
+        Err(e) => print(e)
     }
 }
 // output:
-// listening, nothing yet
+// step 1
+// step 2
+// step 3
 ```
+
+| Function or method | Does |
+| --- | --- |
+| `listen() -> Result<Signals, SignalError>` | from now on, signals come to you and don't end the program |
+| `next() -> Result<Signal, SignalError>` (async) | waits for the next one |
+| `try_next() -> Option<Signal>` | the next one if it is there, without waiting |
+| `close()` | stops listening; signals end the program again |
+
+If several listeners are open, each signal goes to one of them.
+
+## Errors
+
+A `SignalError` is `Unsupported` (WebAssembly), `Cancelled` (the waiting task was cancelled) or `Other(code)`. `message()` says it in words.
 
 ## Pitfalls
 
