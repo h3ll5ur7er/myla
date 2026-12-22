@@ -74,6 +74,14 @@ pub fun languages() -> [(str, str)] {
             ("fr-CH", "Français (Suisse)"), ("it-CH", "Italiano (Svizzera)"), ("vi", "Tiếng Việt")]
 }
 
+#test
+fun every_language_offered_is_shipped() {
+    assert(languages().map<str>((l) => l.0) == ["en-GB", "en-US", "de-CH", "fr-CH", "it-CH", "vi"])
+    for (tag, name) in languages() {
+        assert(msg.locales().contains(tag), f"{name} ({tag})")
+    }
+}
+
 // The words of a move's command, and whether it may run, from the rules.
 pub fun move_title(id: str, to: str, v: Verdict) -> (Message, bool) {
     return match v {
