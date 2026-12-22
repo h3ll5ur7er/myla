@@ -1027,9 +1027,13 @@ impl Engine {
             y += h + gap
         }
         self.scroll.text.scope = outer
-        let (need_a, need_b) = st.shown(spec, ss.y, cur.height)
-        if spec.count > 0 && (need_a + ROWS_MARGIN < spec.first || need_b - ROWS_MARGIN > spec.first + kids.len()) {
-            self.scroll.again = true
+        // the rows built don't cover what is shown: lay out again (the rows
+        // seen, without `shown`'s margin, which stops at the last row)
+        if spec.count > 0 {
+            let seen_b = st.row_at(spec, ss.y + cur.height - 1.0 / k) + 1
+            if st.row_at(spec, ss.y) < spec.first || seen_b > spec.first + kids.len() {
+                self.scroll.again = true
+            }
         }
         self.scroll.states[eid] = ss
         self.scroll.text.docs[eid] = st
