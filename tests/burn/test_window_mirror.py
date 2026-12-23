@@ -232,7 +232,7 @@ class InBrowser(unittest.TestCase):
                 self.assertEqual(run["errors"], [])
                 if key.startswith("todo"):
                     # its rows are drag sources without a name (MYLA-1687)
-                    self.assertEqual([(n["payload"], n["label"]) for n in tree["nodes"] if "payload" in n], [("1", ""), ("2", "")])
+                    self.assertEqual([(n["payload"], n["label"]) for n in tree["nodes"] if "payload" in n], [("1", "Move Buy pears"), ("2", "Move Write the UI guide")])
                 dom = by_eid(run["dom"]["elements"])
                 ax = by_eid([n for n in run["ax"]["nodes"] if not n["ignored"] or n["role"] in (None, "generic", "none")])
                 self.assertEqual(run["dom"]["canvasHidden"], "true")
