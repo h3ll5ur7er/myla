@@ -232,6 +232,7 @@ async fun main() {
 
 - The greeting is derived: it isn't stored, `body` computes it from the model each time.
 - `.id("name")` names an element for tests; `by.id("name")` finds it. A text field is found by its placeholder too (`by.label("Your name")`), a text by what it shows (`by.text(…)`).
+- `.on_submit(cx.send(.Greet))` on a field, or around a form, does something when Enter is pressed there. `.on_focus_change((on) => …)` tells when the focus comes and goes, to check an input once it is left.
 - `type_into` clicks the field (giving it focus) and types; each change posts `Rename` with the whole new text.
 - The controls are `button`, `toggle`, `checkbox`, `text_field` and `secure_field` (one line, with a caret and a selection), `slider(binding, min:, max:)`, `stepper(label, binding, min:, max:)`, `picker(label, binding, choices) { (c) => title }`, `progress(x)`, `label(title, icon:)` and `link(title, action)`; each takes a binding or an action like the field, and a style of your own ([[Language/UI-library#buttons-and-other-controls]]).
 - For more than one line, `text_editor(cx.bind(self.notes, Msg.Notes))` edits a whole text: lines that wrap (or `.wraps(false)`), `.line_numbers()`, undo with ctrl+z; Escape then Tab leaves it, since its Tab indents ([[Language/UI-library#text-input]]). To show text rather than edit it, `rich_text([span("Hello, "), span("world").bold()])` styles spans of one paragraph, and `markdown(source, on_link: (t) => cx.send(.Open(t)))` shows a Markdown page that builds only what is on screen ([[Language/UI-library#text-with-several-styles]]). Both can be selected with the pointer and copied (ctrl+c, or their context menu); a plain `text` is a label and isn't, unless `.selectable()`.
@@ -588,7 +589,7 @@ async fun main() {
 - `job(f)` is a job without a result; `keyed_job(key, f)` first cancels the running job with the same key, so the latest wins (a search as the user types, a timer's next tick). Jobs are cancelled when the window closes.
 - A job, a task or an actor that reports more than once uses a `Sender`: `let s = cx.sender(Msg.Progress)` in `update` (a `Sender<int>`: the variant's payload gives the type), then `await s.post(n)` from anywhere. `examples/ui_notes.my` saves through an actor that reports its progress this way.
 
-A job that posts a message whose `update` asks for another job (a ticking clock) keeps `settle()` going for as long as it ticks; `examples/ui_timer.my` counts down so that its test ends.
+A job that posts a message whose `update` asks for another job (a ticking clock) keeps `settle()` going for as long as it ticks. `await app.settle_for(10)` stops after ten messages, and `app.post(.Tick(now))` applies a message without a job; `examples/ui_timer.my` is tested with both.
 
 ### Dependencies
 
@@ -736,7 +737,7 @@ async fun the_buttons_count() {
 }
 ```
 
-`build/myla test counter.my` runs both, interpreted; `--native` runs them built. The queries are `by.id`, `by.label`, `by.text`, `by.role(Role.Button)` and `by.within(outer, inner)`; `find` gives a `Semantic`, whose `label`, `value`, `rect`, `disabled`, `focused`, `pressed` and `hovered` a test may check. Keys come from std.window (`from std.window import Key`, then `await app.key(Key.Tab)`). `.size(w, h)`, `.scale(k)` and `.theme(t)` set the driver's window.
+`build/myla test counter.my` runs both, interpreted; `--native` runs them built. The queries are `by.id`, `by.label`, `by.text`, `by.role(Role.Button)` and `by.within(outer, inner)`; `find` gives a `Semantic`, whose `label`, `value`, `rect`, `disabled`, `focused`, `pressed` and `hovered` a test may check. A key is pressed with `await app.key(ui.Key.Tab)`. `.size(w, h)`, `.scale(k)` and `.theme(t)` set the driver's window.
 
 **Pictures**: `app.expect_picture("tests/pictures/counter.png")` compares the window's pixels with a PNG. When they differ or the file is missing it fails and writes `counter.png.new.png` and a difference picture `counter.png.diff.png` beside it; `MYLA_PIN_PICTURES=1` accepts the new picture. Compare pictures in native tests (`myla test --native`): painting a frame interpreted takes seconds. A picture depends on the font, so a test that compares one loads a font file (the repository's tests use the vendored `tests/burn/data/images/fonts/MylaTestSans.ttf`, `ui.TEST_FONT`, found from the repository's root).
 
@@ -853,9 +854,8 @@ import ui
 
 #main
 async fun main() {
-    let first: [Msg] = []
     let o = ui.options().title("Counter").size(240, 180).font_file("fonts/Inter.ttf")
-    match await ui.run_with(Counter { count: 0 }, (), o, first) {
+    match await ui.run_with(Counter { count: 0 }, (), o, []) {
         Ok(end) => print(f"ended at {end.count}")
         Err(e) => print(f"no window: {e}")
     }
@@ -863,6 +863,7 @@ async fun main() {
 ```
 
 - `build/myla run counter.my` builds the program and runs it (`--stdlib lib` in a checkout, [[#before-you-start]]). On Linux the window is an X11 one; on Windows a user32 one ([[Language/Standard-library/Window]]). `run` returns when the window is closed, with the model as it ended.
+- A program with something to save puts `.on_window_close(cx.send(.AskFirst), enabled: self.unsaved)` on its outermost view: the close button then sends the message instead, and `cx.close_window()`, returned from `update`, closes the window ([[Language/UI-library#before-the-window-closes]]).
 - `build/myla interp counter.my` interprets it: the same behaviour, but each frame is painted by interpreted code, which takes seconds for a large window. Use it for tests that compare trees, `myla run` to look at the window.
 - Without a font named, the run draws with the font the tools carry, Myla Mono (monospaced, with real bold and italics, Vietnamese, Greek and Cyrillic letters, and ligatures in code), so the window looks the same on every machine. `ui.options().font_file(path)` takes a file, `.face(f, bold: b)` parsed faces, `.font_family("DejaVu Sans")` a family of the system's fonts with its bold face ([[Architecture/UI#fonts]]).
 - `MYLA_WINDOW=headless` gives a window without a display; `MYLA_WINDOW_EVENTS=<file>` feeds it events, one a line (`key tab down`, `text Ada`, `button left down 40 30`). Such a run ends when its events are used up and no job runs. The examples use the same thing from their code (`window.headless`, `run_on`) to print a line when they're run without `show`.
