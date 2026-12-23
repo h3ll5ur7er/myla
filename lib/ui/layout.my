@@ -13,7 +13,7 @@ from std.window import Key, Modifiers, Composition
 from .geometry import Size, Point, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
 from .theme import Color, Font
 from .lang import Lang, digits_in
-from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access, said_message, VERBATIM, on_tint
+from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access, ImageFit, said_message, VERBATIM, on_tint
 from std.i18n import Message, Catalog
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
 from .scroll import ScrollWorld, ScrollInfo, scroll_world
@@ -327,6 +327,31 @@ fun along(a: Axis, main: Option<float>, cross: Option<float>) -> Proposal {
     return if a == Axis.Vertical { Proposal { width: cross, height: main } } else { Proposal { width: main, height: cross } }
 }
 
+// The picture's size in its proportions within `w` by `h`, or (`cover`) around
+// it.
+fun image_fitted(img: Image8, w: float, h: float, cover: bool) -> Size {
+    let iw = (img.width as float).max(1.0)
+    let ih = (img.height as float).max(1.0)
+    let k = if cover { (w / iw).max(h / ih) } else { (w / iw).min(h / ih) }
+    return size(iw * k, ih * k)
+}
+
+// What a picture answers to the proposal `p`: its own size, or, resizable,
+// what it is offered (in its proportions where one length is left open or it
+// is to be seen whole).
+fun image_size(img: Image8, fit: Option<ImageFit>, p: Proposal) -> Size {
+    let own = size(img.width as float, img.height as float)
+    let Some(f) = fit else {
+        return own
+    }
+    return match (p.width, p.height) {
+        (None, None) => own
+        (Some(w), None) => image_fitted(img, w, BIG, false)
+        (None, Some(h)) => image_fitted(img, BIG, h, false)
+        (Some(w), Some(h)) => if f == ImageFit.Fit { image_fitted(img, w, h, false) } else { size(w.min(BIG), h.min(BIG)) }
+    }
+}
+
 fun outline(r: Rect, radius: float) -> Outline {
     return Outline { rect: r, radius: radius.min(r.width / 2.0).min(r.height / 2.0).max(0.0), oval: false }
 }
@@ -454,7 +479,7 @@ impl Engine {
         match v.kind {
             Empty => { return size(0.0, 0.0) }
             Text(s) => { return self.text_size(s, e, p.width) }
-            Image(img) => { return size(img.width as float, img.height as float) }
+            Image(img, fit) => { return image_size(img, fit, p) }
             Shape(_) => { return size(offer(p.width, 10.0), offer(p.height, 10.0)) }
             Spacer(least) => {
                 let lo = least as float
@@ -476,6 +501,17 @@ impl Engine {
                 for s in sizes {
                     main += main_of(s, spec.axis)
                     cross = cross.max(cross_of(s, spec.axis))
+                }
+                if spec.axis == Axis.Horizontal && spec.v == VAlign.FirstBaseline {
+                    // what is above the line, and what is below it
+                    let lines = self.baselines(kids, sizes, e)
+                    var above = 0.0
+                    var below = 0.0
+                    for i in 0..kids.len() {
+                        above = above.max(lines[i])
+                        below = below.max(sizes[i].height - lines[i])
+                    }
+                    cross = above + below
                 }
                 if sizes.len() > 1 {
                     main += (spec.spacing as float) * ((sizes.len() - 1) as float)
@@ -511,6 +547,112 @@ impl Engine {
             Pane(pk, kids) => { return self.pane_size(pk, kids, e, p) }
             Local(_, kids) => { return self.look_size(kids, e, p) }
         }
+    }
+
+    // Where the first line of text of each of a row's children `kids` stands,
+    // from its top; a child without one: its lower edge.
+    priv fun baselines(var self, kids: [View], sizes: [Size], e0: Env) -> [float] {
+        var e = e0
+        e.axis = Axis.Horizontal
+        var out: [float] = []
+        for i in 0..kids.len() {
+            out.push(self.baseline_of(kids[i], kids[i].mods.len(), e, sizes[i]).unwrap_or(sizes[i].height))
+        }
+        return out
+    }
+
+    // The first baseline of `v`, with its first `n` modifiers, in a box of the
+    // size `s`: what `.baseline(at:)` says, else its text's or that of the
+    // first of its parts that has one. None: it has none.
+    priv fun baseline_of(var self, v: View, n: int, e: Env, s: Size) -> Option<float> {
+        if n > 0 {
+            let m = v.mods[n - 1]
+            return match m {
+                Baseline(at) => Some(at as float)
+                Padding(i) => self.baseline_of(v, n - 1, e, size(s.width - i.horizontal(), s.height - i.vertical())).map((y) => y + i.top)
+                Frame(f) => {
+                    // the child in the frame, as `place` puts it
+                    let cw = if f.width >= 0 { Some(f.width as float) } else { clamp_offer(Some(s.width), f.min_width, f.max_width) }
+                    let ch = if f.height >= 0 { Some(f.height as float) } else { clamp_offer(Some(s.height), f.min_height, f.max_height) }
+                    let child = self.measure(v, n - 1, e, Proposal { width: cw, height: ch })
+                    let (_, fy) = fractions(f.alignment)
+                    let down = aligned(s.height, child.height, fy)
+                    self.baseline_of(v, n - 1, e, child).map((y) => y + down)
+                }
+                Offset(_, dy) => self.baseline_of(v, n - 1, e, s).map((y) => y + (dy as float))
+                Background(_) | Border(_, _) | CornerRadius(_) | Shadow(_, _, _, _) | Opacity(_) | Clipped => self.baseline_of(v, n - 1, e, s)
+                _ => self.baseline_of(v, n - 1, env_with(e, m), s)
+            }
+        }
+        match v.kind {
+            Text(_) => { return Some(self.text_baseline(e)) }
+            Control(Editor(_, _, _), _) => {
+                // one line, in the middle of the field
+                let line = self.text_size("Mg", e, None)
+                return Some(((s.height - line.height) / 2.0).max(0.0) + self.text_baseline(e))
+            }
+            Stack(spec, kids) => {
+                let sizes = self.stack_sizes(v.fp, spec, kids, e, Proposal { width: Some(s.width), height: Some(s.height) })
+                if spec.axis == Axis.Horizontal {
+                    if spec.v == VAlign.FirstBaseline {
+                        let lines = self.baselines(kids, sizes, e)
+                        return if lines.len() > 0 { Some(lines.fold(0.0, (a, b) => a.max(b))) } else { None }
+                    }
+                    var inside = e
+                    inside.axis = Axis.Horizontal
+                    for i in 0..kids.len() {
+                        if let Some(y) = self.baseline_of(kids[i], kids[i].mods.len(), inside, sizes[i]) {
+                            return Some(aligned(s.height, sizes[i].height, v_fraction(spec.v)) + y)
+                        }
+                    }
+                    return None
+                }
+                var inside = e
+                inside.axis = Axis.Vertical
+                var top = 0.0
+                for i in 0..kids.len() {
+                    if let Some(y) = self.baseline_of(kids[i], kids[i].mods.len(), inside, sizes[i]) {
+                        return Some(top + y)
+                    }
+                    top += sizes[i].height + (spec.spacing as float)
+                }
+                return None
+            }
+            ZStack(al, kids) => {
+                let (_, fy) = fractions(al)
+                for kid in kids {
+                    let ks = self.size_of(kid, e, Proposal { width: Some(s.width), height: Some(s.height) })
+                    if let Some(y) = self.baseline_of(kid, kid.mods.len(), e, ks) {
+                        return Some(aligned(s.height, ks.height, fy) + y)
+                    }
+                }
+                return None
+            }
+            Rich(Para(sp), _) => {
+                let pl = self.para_layout(sp.spans, e, Some(s.width))
+                return if pl.lines.len() > 0 { Some(pl.lines[0].baseline) } else { None }
+            }
+            Scroll(_, _) | List(_, _) | TextArea(_, _) | Shape(_) | Image(_, _) => { return None }
+            _ => {
+                // a control's look, a wrapper's view: in its box
+                let kids = v.children()
+                return if kids.len() > 0 { self.baseline_of(kids[0], kids[0].mods.len(), e, s) } else { None }
+            }
+        }
+    }
+
+    // Where the first line of a text in `e` stands, from its top, on the
+    // device's pixels.
+    priv fun text_baseline(self, e: Env) -> float {
+        let px = e.theme.size_of(e.font) as float
+        let k = e.scale
+        let Some(f) = e.face else {
+            // the bitmap font stands on its box
+            return (draw.text_size("M", bitmap_scale(px, k)).1 as float) / k
+        }
+        let opts = font.layout_options().with_line_height((e.theme.text.line_height as float32) / 100.0f32)
+        let l = font.layout(f, "M", (px * k) as float32, opts)
+        return ((l.text_lines[0].baseline as float) + 0.5).floor() / k
     }
 
     priv fun look_size(var self, look: [View], e: Env, p: Proposal) -> Size {
@@ -756,10 +898,18 @@ impl Engine {
                     pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: th.color(on_tint(fg_role, env)), wrap: cur.width, lines: env.line_limit }))
                 }
             }
-            Image(img) => {
+            Image(img, fit) => {
                 role = Role.Image
                 if !env.hidden {
-                    pre.push(Op.Picture(img, cur))
+                    if fit == Some(ImageFit.Fill) {
+                        // as large as covers the box, about its centre
+                        let s = image_fitted(img, cur.width, cur.height, true)
+                        pre.push(Op.PushClip(outline(cur, 0.0)))
+                        pre.push(Op.Picture(img, rect(cur.x + (cur.width - s.width) / 2.0, cur.y + (cur.height - s.height) / 2.0, s.width, s.height)))
+                        pre.push(Op.PopClip)
+                    } else {
+                        pre.push(Op.Picture(img, cur))
+                    }
                 }
             }
             Shape(sh) => {
@@ -788,6 +938,12 @@ impl Engine {
                 var ce = env
                 ce.axis = spec.axis
                 var pos = if spec.axis == Axis.Vertical { cur.y } else { cur.x }
+                var lines: [float] = []
+                var line = 0.0
+                if spec.axis == Axis.Horizontal && spec.v == VAlign.FirstBaseline {
+                    lines = self.baselines(kids, sizes, env)
+                    for b in lines { line = line.max(b) }
+                }
                 for i in 0..kids.len() {
                     let s = sizes[i]
                     var cr = cur
@@ -795,7 +951,8 @@ impl Engine {
                         cr = rect(cur.x + aligned(cur.width, s.width, h_fraction(spec.h)), pos, s.width, s.height)
                         pos += s.height + (spec.spacing as float)
                     } else {
-                        cr = rect(pos, cur.y + aligned(cur.height, s.height, v_fraction(spec.v)), s.width, s.height)
+                        let down = if lines.len() > 0 { line - lines[i] } else { aligned(cur.height, s.height, v_fraction(spec.v)) }
+                        cr = rect(pos, cur.y + down, s.width, s.height)
                         pos += s.width + (spec.spacing as float)
                     }
                     // each edge rounded from where it falls, so neighbours share edges

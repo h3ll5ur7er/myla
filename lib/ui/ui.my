@@ -31,7 +31,7 @@ pub from .richtext import Span, span, rich_text, measured_rows
 pub from .markdown import markdown, parse_markdown, Block, Inline, Item
 pub from .dnd import DragPayload, DropInfo, DragState, DropState, drag_payload, drag_source, drop_zone, dimmed_while_dragged, ringed_while_over
 pub from .containers import SplitKeep, TabState, TabItem, split, tab, tabs, tree, underlined_tab
-pub from .view import Axis, AccessState, AccessAction, Live, ValueRange, Announcement
+pub from .view import ImageFit, Axis, AccessState, AccessAction, Live, ValueRange, Announcement
 pub from .local import local
 pub from .titlebar import TitleBar, WindowButton, WindowInfo, TitleBarState, WindowButtonState, title_bar, window_title, window_buttons, window_button, standard_title_bar, standard_window_button
 pub from .motion import Animation, Transition, Edge, MotionSetting, with_animation

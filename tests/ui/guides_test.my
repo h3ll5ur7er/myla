@@ -1,0 +1,145 @@
+// Text on one line by its baseline, a view's own guide, pictures that take
+// another size, and values of a program's own type in the environment
+// (MYLA-1274). Numbers, on both runners.
+
+import std.test as t
+import std.image as image
+from std.image import Layout, Image8
+import std.json as json
+import ui
+from ui import by, VAlign, ImageFit, Model, Context, Job, View, vstack, hstack, text, button, text_field, rectangle, image as picture_view, constant, no_action, with_env
+
+struct Still { view: View }
+
+impl Model<int, ()> for Still {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return self.view
+    }
+}
+
+fun app_of(v: View) -> ui.TestApp<Still, int, ()> {
+    return ui.test(Still { view: vstack(alignment: .Leading) { v }.fill(alignment: .TopLeading) }, ()).size(400, 200)
+}
+
+fun at(a: ui.TestApp<Still, int, ()>, id: str) -> ui.Rect {
+    var app = a
+    return app.find(by.id(id)).rect
+}
+
+fun box(w: int, h: int) -> View {
+    return rectangle().frame(width: w, height: h)
+}
+
+#test
+fun text_of_two_sizes_stands_on_one_line() {
+    let big = text("Title").font(.LargeTitle).id("big")
+    let small = text("caption").font(.Caption).id("small")
+    var app = app_of(hstack(spacing: 4, alignment: .FirstBaseline) { big; small }.id("row"))
+    // both drawn: the lowest ink of letters without a tail is on one row
+    let img = app.picture()
+    let foot = (r: ui.Rect) => {
+        var low = 0
+        for y in r.y as int..r.max_y() as int {
+            for x in r.x as int..(r.x + r.height * 0.45) as int {
+                if (img.color_at(x, y).r as int) < 140 { low = y }
+            }
+        }
+        return low
+    }
+    // T and c (whose curve reaches a pixel lower)
+    let a = foot(at(app, "big"))
+    let b = foot(at(app, "small"))
+    t.expect((a - b).abs() <= 1, f"{a} and {b}")
+    t.expect(at(app, "small").y > at(app, "big").y)
+    // as high as what is above the line and what is below it
+    t.expect_eq(at(app, "row").height, at(app, "big").height.max(at(app, "small").max_y()))
+}
+
+#test
+fun a_label_stands_on_a_control_s_line() {
+    let line = (v: View) => hstack(alignment: .FirstBaseline) { text("Name").id("label"); v.id("other") }
+    // the button's label is the same text, deeper in its box
+    var app = app_of(line(button("Name", no_action())))
+    let l = at(app, "label")
+    let b = at(app, "other")
+    t.expect_eq(l.y - b.y, (b.height - l.height) / 2.0)
+    var field = app_of(line(text_field("Name", constant("Ada"))))
+    let fl = at(field, "label")
+    let fb = at(field, "other")
+    t.expect_eq(fl.y - fb.y, (fb.height - fl.height) / 2.0)
+}
+
+#test
+fun a_view_gives_its_own_guide() {
+    var app = app_of(hstack(spacing: 0, alignment: .FirstBaseline) {
+        box(10, 40).baseline(at: 30).id("a")
+        box(10, 20).baseline(at: 5).id("b")
+        // without text or guide: its lower edge
+        box(10, 12).id("c")
+        box(10, 10).padding(4).baseline(at: 0).id("d")
+    }
+    .id("row"))
+    t.expect_eq(at(app, "a").y, 0.0)
+    t.expect_eq(at(app, "b").y, 25.0)
+    t.expect_eq(at(app, "c").y, 18.0)
+    t.expect_eq(at(app, "d").y, 30.0)
+    t.expect_eq(at(app, "row").height, 48.0)
+}
+
+fun pic(w: int, h: int) -> Image8 {
+    return image.new<uint8>(w, h, Layout.Rgba, 90u8)
+}
+
+#test
+fun a_picture_takes_the_room_it_is_given() {
+    let p = picture_view(pic(40, 20))
+    t.expect_eq(f"{at(app_of(p.id("p")), "p")}", "0,0 40x20")
+    // whole and undistorted, as large as fits
+    let fit = p.resizable().id("p").frame(width: 100, height: 100, alignment: .TopLeading)
+    t.expect_eq(f"{at(app_of(fit), "p")}", "0,0 100x100")
+    var a = app_of(vstack { p.resizable().id("p"); text("below").id("t") }.frame(width: 100, height: 60))
+    t.expect(at(a, "t").y > 40.0)
+    // the box filled, what sticks out cut
+    let fill = p.resizable(.Fill).id("p").frame(width: 50, height: 50)
+    t.expect_eq(f"{at(app_of(fill), "p")}", "0,0 50x50")
+}
+
+#test
+fun its_pixels_are_where_the_fit_puts_them() {
+    // left half red, right half blue
+    var img = pic(40, 20)
+    for y in 0..20 { for x in 0..40 { img.set_color(x, y, if x < 20 { image.rgb(255u8, 0u8, 0u8) } else { image.rgb(0u8, 0u8, 255u8) }) } }
+    let p = (f: ImageFit) => {
+        var a = app_of(picture_view(img).resizable(f).frame(width: 80, height: 80))
+        return a.picture()
+    }
+    let ground = ui.light().color(ui.Color.Window)
+    let red = (c: image.Color) => c.r > 200u8 && c.b < 60u8
+    // fit: 80 by 40, above and below it nothing
+    t.expect(p(.Fit).color_at(10, 10) == ground)
+    t.expect(red(p(.Fit).color_at(10, 40)))
+    // fill: 160 by 80, its middle seen
+    t.expect(red(p(.Fill).color_at(2, 2)) && !red(p(.Fill).color_at(78, 78)))
+    t.expect(p(.Fill).color_at(90, 40) == ground)
+    // stretch: all of it, twice as high
+    t.expect(red(p(.Stretch).color_at(2, 78)))
+}
+
+#derive(Eq, Json)
+struct Density { rows: int, name: str }
+
+#test
+fun a_value_of_the_program_s_own_type_flows_down() {
+    let show = (d: str) => with_env((e) => text(match e.value<Density>(d) { Some(x) => f"{x.rows} {x.name}", None => "none" }).id("t"))
+    var a = app_of(vstack { show("density") }.environment_value("density", Density { rows: 3, name: "tight" }))
+    t.expect_eq(a.find(by.id("t")).label, "3 tight")
+    var b = app_of(vstack { show("other") }.environment_value("density", Density { rows: 3, name: "tight" }))
+    t.expect_eq(b.find(by.id("t")).label, "none")
+    // the nearest one
+    var c = app_of(vstack { vstack { show("d") }.environment_value("d", Density { rows: 1, name: "in" }) }.environment_value("d", Density { rows: 2, name: "out" }))
+    t.expect_eq(c.find(by.id("t")).label, "1 in")
+}

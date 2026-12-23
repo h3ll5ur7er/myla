@@ -50,8 +50,10 @@ pub struct Proposal {
 pub enum HAlign { Leading, Center, Trailing }
 
 // Where a child goes across a horizontal stack, or within a frame's height.
+// `FirstBaseline` puts the first lines of text on one line, whatever their
+// sizes; a view without text stands on it with its lower edge.
 #derive(Eq, Hash)
-pub enum VAlign { Top, Center, Bottom }
+pub enum VAlign { Top, Center, Bottom, FirstBaseline }
 
 // Where a child goes within a frame or a zstack, both ways.
 #derive(Eq, Hash)
@@ -249,6 +251,8 @@ pub fun v_fraction(a: VAlign) -> float {
         Top => 0.0
         Center => 0.5
         Bottom => 1.0
+        // (a row puts its children by their own baselines)
+        FirstBaseline => 0.0
     }
 }
 

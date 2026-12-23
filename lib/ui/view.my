@@ -7,6 +7,8 @@
 import std.draw as draw
 import std.font as font
 import std.hash as hash
+import std.json as json
+from std.json import ToJson, FromJson
 from .fonts import Typeface, typeface
 from std.image import Image8
 from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY
@@ -360,6 +362,12 @@ pub fun said_message(v: View) -> Option<Message> {
     return None
 }
 
+// How a picture that takes any size (`.resizable`) fills its room: whole and
+// in its proportions, covering all of the room with what sticks out cut off,
+// or stretched to it.
+#derive(Eq, Hash)
+pub enum ImageFit { Fit, Fill, Stretch }
+
 // A stack's settings.
 #derive(Eq)
 pub struct StackSpec {
@@ -434,7 +442,7 @@ pub struct Env {
 pub enum Kind {
     Empty
     Text(str)
-    Image(Image8)
+    Image(Image8, Option<ImageFit>)
     Shape(Shape)
     Spacer(int)
     Divider
@@ -500,6 +508,8 @@ pub enum Mod {
     // and how the view comes and goes (ui/motion.my)
     Animation(Animation, uint64)
     Transition(Transition, Option<Animation>)
+    // where the view's baseline is, in points from its top (`.baseline`)
+    Baseline(int)
 }
 
 // What a window shows: a text, a button, a container with other views. Make
@@ -563,7 +573,7 @@ pub fun on_tint(c: Color, e: Env) -> Color {
 fun inherits(m: Mod) -> bool {
     return match m {
         Padding(_) | Frame(_) | Background(_) | Border(_, _) | CornerRadius(_) | Shadow(_, _, _, _) | Opacity(_) | Clipped | Offset(_, _) => false
-        AccessHeading(_) | AccessLabel(_) | AccessHint(_) | AccessHidden | SetLive(_) | Message(_) | Animation(_, _) | Transition(_, _) => false
+        AccessHeading(_) | AccessLabel(_) | AccessHint(_) | AccessHidden | SetLive(_) | Message(_) | Animation(_, _) | Transition(_, _) | Baseline(_) => false
         _ => true
     }
 }
@@ -653,7 +663,7 @@ fun labels_from(ls: [Label], at: int, done: [str], build: ([str]) -> View) -> Vi
 
 // An image, a pixel to a point.
 pub fun image(img: Image8) -> View {
-    return view_of(Kind.Image(img))
+    return view_of(Kind.Image(img, None))
 }
 
 // Shapes take the space they are offered and fill it with the foreground.
@@ -781,6 +791,18 @@ impl Env {
     // made text by its catalog), for a view made in `with_env`.
     fun text_of<L: Labelled>(self, l: L) -> str {
         return self.lang.text_of(l)
+    }
+
+    // The value of your own type that the nearest `.environment_value(name,
+    // …)` around set; `None` without one.
+    fun value<T: FromJson>(self, name: str) -> Option<T> {
+        let Some(s) = self.values.get(name) else {
+            return None
+        }
+        let Ok(j) = json.parse(s) else {
+            return None
+        }
+        return T.from_json(j).ok()
     }
 
     // The locale of this environment's language, whose data formats
@@ -983,6 +1005,29 @@ impl View {
         return self.with(Mod.Environment(name, value))
     }
 
+    // A value of your own type for everything inside, read with
+    // `e.value<T>(name)` in `with_env`. `T` needs a JSON form.
+    fun environment_value<T: ToJson>(self, name: str, value: T) -> View {
+        return self.environment(name, json.to_string(value.to_json()))
+    }
+
+    // Where a row aligned by `.FirstBaseline` puts this view: the line `at`
+    // points below its top. For a picture or a control of your own that has no
+    // text to go by.
+    fun baseline(self, at: int) -> View {
+        return self.with(Mod.Baseline(at))
+    }
+
+    // On an image: takes the size it is given instead of its own, in its
+    // proportions (`.Fit`), covering its room (`.Fill`) or stretched.
+    fun resizable(self, fit: ImageFit = ImageFit.Fit) -> View {
+        var v = self
+        if let Image(img, _) = self.kind {
+            v.kind = Kind.Image(img, Some(fit))
+        }
+        return v
+    }
+
     // Ligatures on or off for the text inside: by default code (Markdown's
     // code spans and blocks, a monospaced editor) takes the face's ligatures
     // (the carried Myla Mono's `->`, `!=`, `===`, which keep a caret stop a
@@ -1106,7 +1151,7 @@ impl View {
         return match self.kind {
             Empty => "empty"
             Text(_) => "text"
-            Image(_) => "image"
+            Image(_, _) => "image"
             Shape(_) => "shape"
             Spacer(_) => "spacer"
             Divider => "divider"
