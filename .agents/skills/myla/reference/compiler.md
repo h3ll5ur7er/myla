@@ -46,6 +46,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `util.my` | 172 | UTF-8, escaping, char classes, `format_specs`, `written_type_name` |
 | `ast.my` | 693 | AST node structs/enums, `dump_*` canonical S-expressions, `names_in_expr/block`, `bind_elems`, unread-body markers |
 | `parser.my` | 3013 | Recursive descent, error recovery (`recovered`, `sync`, MAX_ERRORS), all syntactic desugarings; `expr_of`/`stmt_of`/`block_of`/`fun_of`/… for `#test` cases; `parse_source*` |
+| `internal.my` | 130 | `[modules] internal` of a manifest: the list checked, its patterns (MYLA-2000); `Loader.guard` asks it |
 | `loader.my` | 2137 | Module graph, qualification (`Renamer`), exports, implicit modules, per-target platform file (`for_target`), lazy bodies |
 | `astcache.my` | 1605 | Text encoding of a std module's parse (`Writer`/`Reader`, `cache_entry`, `decode`), stored in embedded_std.my (MYLA-412) |
 | `stdroot.my` | 96 | `EMBEDDED_ROOT = "<myla>"`, `default_stdlib_root` (MYLA_STDLIB), embedded file lookup |

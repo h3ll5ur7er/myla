@@ -8,10 +8,10 @@ How `std.window` opens a window on a Wayland compositor, without XWayland and wi
 
 | Module | Has |
 | --- | --- |
-| `std.window_wayland` | the wire format, the connection, its one window, pictures, input, selections (`Conn`, `WlEvent`) |
-| `std.window_xkb` | the keymap's text and what each key gives (`parse_keymap`, `Keymap`) |
-| `std.window_keys` | shared with X11: the symbols' names and characters, dead keys, the compose key |
-| `std.window_cursor` | the pointer's pictures from the desktop's cursor theme |
+| `std.window.wayland` | the wire format, the connection, its one window, pictures, input, selections (`Conn`, `WlEvent`) |
+| `std.window.xkb` | the keymap's text and what each key gives (`parse_keymap`, `Keymap`) |
+| `std.window.keys` | shared with X11: the symbols' names and characters, dead keys, the compose key |
+| `std.window.cursor` | the pointer's pictures from the desktop's cursor theme |
 | `std.platform` | `sock_send_fd`, `sock_recv_fds`, `shared_memory`, `map_shared`, `open_pipe`: Linux's alone |
 | `std.window` | `WaylandWindow`: `WlEvent`s made into `Event`s, the waiting |
 
@@ -47,7 +47,7 @@ A buffer is behind by what changed since it was written (`Buffer.stale`): those 
 
 ## The keyboard
 
-The keymap comes as text, 65 KB of it: every key's symbols by name, and types that say which modifiers choose which. `std.window_xkb` reads it in 2 ms and answers what X11's server answers for the X11 window, a symbol for a key at a state of the modifiers; from there on both are one (`key_events`).
+The keymap comes as text, 65 KB of it: every key's symbols by name, and types that say which modifiers choose which. `std.window.xkb` reads it in 2 ms and answers what X11's server answers for the X11 window, a symbol for a key at a state of the modifiers; from there on both are one (`key_events`).
 
 - **Layouts are the file's**, all of them: nothing of a layout is in Myla. What is in Myla are the symbols' names (8 KB, `SymbolNames`): all that stand for a character, not only the layouts' own, since an on-screen keyboard makes keymaps of others (`ecircumflexacute` for `ế`). The Compose file's sequences that name Greek, Cyrillic, Hebrew or kana keys are read now as well, on X11 too.
 - **`Key` in another script's layout** is the Latin letter another layout of the keymap has there, so Ctrl+C is Ctrl+C in a Russian layout beside an English one.
@@ -107,7 +107,7 @@ A compositor without the protocol (Weston) has no input method here, but dead ke
 
 Not seen by anybody: a real screen, a laptop with two scales, WSLg, a GNOME or Plasma session. That check is [[MYLA-1950]].
 
-**Size** (2026-12-23): `examples/ui_todo.my` grows by 156 KB for x86-64 Linux (3.02 to 3.17 MB), 279 KB for aarch64 Linux, 11 KB for Windows and 7 KB for wasm32 (the routines that copy and free the types, which are in every target's `Window`); a program over the bare window by 136, 253, 2 and 8 KB. On x86-64: `std.window_wayland` 54 KB, `std.window_xkb` 23, the symbols' names 12, `std.window_cursor` 6, lib/ui's bar 12, the rest std.window's.
+**Size** (2026-12-23): `examples/ui_todo.my` grows by 156 KB for x86-64 Linux (3.02 to 3.17 MB), 279 KB for aarch64 Linux, 11 KB for Windows and 7 KB for wasm32 (the routines that copy and free the types, which are in every target's `Window`); a program over the bare window by 136, 253, 2 and 8 KB. On x86-64: `std.window.wayland` 54 KB, `std.window.xkb` 23, the symbols' names 12, `std.window.cursor` 6, lib/ui's bar 12, the rest std.window's.
 
 ## Not yet
 

@@ -101,6 +101,7 @@ path = "vendor/big"
 | `i18n.module` | string | The generated module, a `.my` file under `src/` (default `"src/msg.my"`) |
 | `i18n.domain` | string | The messages' domain (default the package's name) |
 | `i18n.features` | boolean | Whether a build may leave each locale but the reference out: the generated module asks the constant `LOCALE_DE_CH`, … of the package's module `features` (default `false`; lib/ui's is made with `--features`) |
+| `modules.internal` | array of strings | The package's modules no other package may import ([#internal-modules](#internal-modules), [[MYLA-2000]]) |
 | `features.<package>.<name>` | boolean | A feature of a package of the build put in or left out ([#features](#features), D520, [[MYLA-1739]]) |
 
 A dependency has exactly one of `path` and `git`. Its name must equal the `package.name` in its own manifest, so a package is imported by one name everywhere. Unknown tables and keys are errors (a misspelt `[dependecies]` would otherwise be ignored); a later version may add tables, such as build configuration (D73 (1)).
@@ -108,6 +109,19 @@ A dependency has exactly one of `path` and `git`. Its name must equal the `packa
 ### Features
 
 A package's **features** ([[MYLA-1739]], D520) are the `pub const NAME: bool = true` (or `false`) of its module `features`: `src/features.my` of a package, [[lib/ui/features.my]] of lib/ui; `AUTOMATION` there is `ui.automation`. The root's `[features]`, then `--feature name=true|false` in order, reach the loader as `LoadOptions.features`, and `with_features` ([[selfhost/loader.my]]) puts each value in the constant's place in the module's text before it is parsed, for every command. The rest is D519: an `if` on the constant is decided when the program is built, and the side not taken isn't in it. The packages' own `[features]` are read and checked, not used: they are for their own builds. A name no package has is a `module error` whether the program imports the package or not. `myla run`'s cache keys its entries by them. The language server doesn't look at them: both sides of such an `if` are checked anyway.
+
+### Internal modules
+
+`[modules] internal` ([[MYLA-2000]]) lists modules only the package itself imports. What a library's author needs to know is on [[Language/Modules#internal-modules]]; here is how it is made.
+
+- **The patterns** ([[selfhost/internal.my]]): a module's dotted path below the package, exact, or a path and `.*`, everything below it at any depth and not the path itself, whose module is the folder's public face. No other wildcard, no exceptions, no way to list the public ones instead. A folder's root module (`parts/parts.my`) goes by the folder's name.
+- **Who reads it.** The project tool checks the list with the manifest (`modules_table`) and, for the package being built, that each pattern names a module (`names_module`). The loader reads it itself, unlike the rest of a manifest (D73 (6)), because every way to load a program must obey it, the single-file commands, `--package` and the libraries included: `Loader.guard` looks up the package of an import's target (`package_place`, which `package_of` is made of) when that isn't the importer's, and reads that package's manifest once (`internals_in`): beside its modules, or above where they are in `src/`. So a package nobody enters from outside costs nothing, and a program reads one small file for std.
+- **One manifest a package**, at its root (D400). A `myla.toml` in a folder below isn't looked for.
+- **What is refused** is the import, wherever it stands: from the program, from another package, by `from`, `import` or `pub`. What a public module passes on is reached through that module, so nothing is checked where a name is used. The entry file is of the package its path is under (D400), so `myla test lib/std/rt.my` reaches std's.
+- **A list that isn't right** is a `manifest error` at its place in the manifest, also for a program that only uses the package. The loader looks at `[modules]` alone: other mistakes in a dependency's manifest are the project tool's to report.
+- **`myla run`'s cache** counts the manifests read among the program's sources (`Loaded.manifests`).
+- **The tools.** The language server leaves internal modules out of an import's completion (`internals_seen_from`, `offered` in [[tools/lsp/imports.my]]) and offers none of their names; an import that is there keeps its hover and its definition. `tools/doc` leaves them out of the reference unless `--internal` asks for them.
+- **Tests** outside a package that need its inside go through a module in their own copy of it, as D529 has it for std's handles (`std.forge` passes on `std.window.keys` and `std.window.xkb`).
 
 ### TOML
 

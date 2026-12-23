@@ -17,7 +17,7 @@ What a system frame does (moving with snapping, tiling, double click, the window
 
 ## X11
 
-`std.window_x11_wm`, `X11Window.bare_event` and `ask`.
+`std.window.x11_wm`, `X11Window.bare_event` and `ask`.
 
 - **No frame**: `_MOTIF_WM_HINTS` (decorations 0) before the window is mapped.
 - **What the window manager takes** is asked once: `_NET_SUPPORTING_WM_CHECK` (a name left by one that ended doesn't count), `_NET_SUPPORTED`, and who has the root's SubstructureRedirect for one older than EWMH.

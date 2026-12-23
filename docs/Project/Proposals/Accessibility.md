@@ -40,7 +40,7 @@ lib/ui already builds what such an interface serves: the **semantic tree** ([[Ar
 | std.net's Unix sockets | [[lib/std/net.my#L1165-L1220]] | `unix_connect`, abstract names (a path starting with NUL) included; Linux only |
 | Windows calls | `win_call` in [[lib/std/platform_windows.my#L2030-L2050]], `windows_dlls` in [[selfhost/codegen.my#L336-L366]] | std.platform calls any function of a listed DLL by its import slot, or **any address** (so through a COM vtable) with up to twelve word arguments, on the calling thread |
 | The window procedure | `__win_wndproc` in [[selfhost/runtime_x86.my#L516-L541]] | an assembly routine of the runtime's on a thread of its own: it answers `WM_PAINT` from the record's picture under a lock and puts the other messages in a ring the UI task reads. **No Myla code runs on that thread**, and nothing calls Myla code from outside |
-| The page's window | [[lib/std/window_page.my]], `tools/wasm/window_host.mjs` | std.window on a `<canvas>` through the `myla_window` imports; records `[kind][a][b][c]` from the host |
+| The page's window | [[lib/std/window/page.my]], `tools/wasm/window_host.mjs` | std.window on a `<canvas>` through the `myla_window` imports; records `[kind][a][b][c]` from the host |
 
 What the tree is not yet: a tree with identities. `Semantic` has no public element number (its `node` is an index into one frame's nodes), only a depth for structure, and several states are spelled into `value` as words (a toggle's `"on"`/`"off"`, a tab's `"selected"`). The full list is under [[#what-the-semantic-tree-is-missing]].
 
