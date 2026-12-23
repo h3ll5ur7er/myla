@@ -5,7 +5,7 @@
 // the focused element. And the semantic tree: what each element is to a test
 // or an assistive tool.
 
-from std.window import Event, Key, Button, Modifiers, Cursor, Composition
+from std.window import Event, Key, Button, Modifiers, Cursor, WindowRequest, Composition
 from .geometry import Rect, num
 from .view import action_of, no_action, Action, Role, Axis, AccessState, AccessAction, ValueRange, Live, Access, state_bit, action_bit, access_states, access_actions, no_access
 from .layout import Node, Handler, FieldState
@@ -20,6 +20,7 @@ from .textarea import bounded
 from std.json import Json
 from .local import SlotQueue, is_local_tag, is_view_tag
 from std.i18n import Message
+from .titlebar import FrameWorld, frame_world, edge_cursor, is_window_button, MOVES_TAG, WINDOW_BUTTON_TAG, MAXIMIZE_TAG
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state. `clicks` counts the
@@ -57,6 +58,8 @@ pub struct Interaction {
     slots: [int: Json],
     priv slot_queue: SlotQueue,
     priv locals: [int: Json],
+    // the window's own frame, where the program draws it (ui/titlebar.my)
+    frame: FrameWorld,
     // the field or the editor an input method composes in (0: none)
     priv composer: int,
 }
@@ -64,14 +67,15 @@ pub struct Interaction {
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
                          clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
-                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:], composer: 0 }.with_edits()
+                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:], frame: frame_world(), composer: 0 }.with_edits()
 }
 
 // The editing commands a text view takes, for a program's menu or palette
 // (`edit_commands`) and the framework's context menu. `CopyText(t)` puts `t`
-// itself on the clipboard (`copy_action`).
+// itself on the clipboard (`copy_action`). `AskWindow(r)`, of `e.window`'s
+// actions, comes the same way: it asks the window, not a text.
 #derive(Eq)
-pub enum EditCommand { Cut, Copy, Paste, SelectAll, CopyText(str) }
+pub enum EditCommand { Cut, Copy, Paste, SelectAll, CopyText(str), AskWindow(WindowRequest) }
 
 // A command's bit in an `EditPort`'s `can`.
 #test(EditCommand.Paste)[4]
@@ -82,6 +86,7 @@ pub fun edit_bit(c: EditCommand) -> int {
         Paste => 4
         SelectAll => 8
         CopyText(_) => 16
+        AskWindow(_) => 0
     }
 }
 
@@ -299,6 +304,10 @@ impl Interaction {
             self.copy_out = Some(t)
             return []
         }
+        if let AskWindow(r) = c {
+            self.frame.asked.push(r)
+            return []
+        }
         let eid = self.edit_target(nodes)
         if eid <= 0 || (self.edit_can(nodes, eid) & edit_bit(c)) == 0 {
             return []
@@ -331,7 +340,7 @@ impl Interaction {
                     all.caret = st.text.len()
                     self.put_field(n, all)
                 }
-                CopyText(_) => []
+                _ => []
             }
         }
         let w = self.area_of(eid)
@@ -347,7 +356,7 @@ impl Interaction {
                 }
                 Paste => { self.paste_into = eid }
                 SelectAll => { st.select_everything(self.now) }
-                CopyText(_) => {}
+                _ => {}
             }
             self.put_area(w, st)
             return acts
@@ -459,7 +468,7 @@ pub fun interrupts(e: Event) -> bool {
     }
 }
 
-fun takes_input(n: Node) -> bool {
+pub fun takes_input(n: Node) -> bool {
     return match n.handler {
         Inert => false
         _ => true
@@ -494,15 +503,21 @@ pub fun find(nodes: [Node], eid: int) -> int {
     return -1
 }
 
-// The elements that take focus, in the order they are drawn.
+// The elements that take focus, in the order they are drawn; a window's
+// own buttons last, so that Tab starts with what the window is for.
 pub fun focus_order(nodes: [Node]) -> [int] {
     var out: [int] = []
-    for n in nodes {
-        if n.focusable {
-            out.push(n.eid)
+    var last: [int] = []
+    for i in 0..nodes.len() {
+        if nodes[i].focusable {
+            if is_window_button(nodes, i) {
+                last.push(nodes[i].eid)
+            } else {
+                out.push(nodes[i].eid)
+            }
         }
     }
-    return out
+    return out.concat(last)
 }
 
 // The next element to focus after `current` (`back`: before it), wrapping.
@@ -775,6 +790,11 @@ impl Interaction {
     // editor and text that can be selected the I-beam; a link the hand;
     // anything else (buttons too, as desktop toolkits do) the arrow.
     priv fun cursor_at(self, nodes: [Node], x: float, y: float) -> Cursor {
+        if self.capture == 0 && !self.scroll.dnd.active && self.scroll.panes.held == 0 {
+            if let Some(e) = self.frame.edge(x, y) {
+                return edge_cursor(e)
+            }
+        }
         let d = self.scroll.dnd
         if d.active && !d.keyboard {
             return if d.over > 0 && !d.accepted { Cursor.NotAllowed } else { Cursor.Move }
@@ -883,6 +903,10 @@ impl Interaction {
         // ends it, not a popover under it; no shortcut fires), and so does a
         // divider held; a press on a draggable, a divider or a disclosure
         // mark inside the top layer is theirs; then the layers; then the rest
+        if self.frame.bare() {
+            // the window's title bar and edges before all of it
+            if let Some(done) = self.frame_event(nodes, e, k) { return done }
+        }
         if let Some(done) = self.drag_held(nodes, e, k) { return done }
         if let Some(done) = self.pane_held(nodes, e, k) { return done }
         if let Some(done) = self.overlay_event(nodes, e, k) { return done }
@@ -1222,7 +1246,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         if tongue.len() > 0 {
             tongues[i] = tongue
         }
-        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == EDIT_MENU_TAG || is_local_tag(n.tag) {
+        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == EDIT_MENU_TAG || n.tag == MOVES_TAG || n.tag == WINDOW_BUTTON_TAG || n.tag == MAXIMIZE_TAG || is_local_tag(n.tag) {
             // `.on_double_click`'s wrapper, a text's own menu and a slot
             // (`local`) aren't elements of their own here: an id set on
             // them is their first child's (the view they wrap)

@@ -519,6 +519,19 @@ impl RemoteApp {
         self.height = h
     }
 
+    // What the title bar the program draws has asked of the window so far
+    // (`"move"`, `"minimize"`, `"resize left"`, …), in a headless window.
+    async fun window_requests(var self) -> [str] {
+        let j = await self.must(json.obj([("windows", Json.Bool(true))]))
+        var out: [str] = []
+        if let Some(Array(rs)) = json.at(j, "windows.0.requests") {
+            for r in rs {
+                out.push(r.as_str().unwrap_or(""))
+            }
+        }
+        return out
+    }
+
     // The theme `"light"` or `"dark"`.
     async fun set_theme(var self, name: str) {
         let j = await self.must(json.obj([("theme", json.text(name))]))

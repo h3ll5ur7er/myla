@@ -33,6 +33,7 @@ from .access import AccessHub, AccessPort, no_hub, bridges_off
 from .mirror import with_mirror
 import .atspi as atspi
 import .uia as uia
+from .titlebar import TitleBar, BarPlan, system_bar, bar_plan, framed_body
 import .ibus as ibus
 from .lang import Lang, Label, Labelled, lang_of
 from .view import env_inside
@@ -232,13 +233,15 @@ pub struct Options {
     priv catalogs: [(str, ([str]) -> Catalog)],
     // the title when it is a message (`title` is then "")
     priv said_title: Option<Message>,
+    // who draws the title bar (`title_bar`)
+    priv bar: BarPlan,
     // whether animations run
     priv motion: MotionSetting,
 }
 
 pub fun options() -> Options {
     return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, faces: None, font_path: "",
-                     family: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None, motion: MotionSetting.System }
+                     family: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None, bar: system_bar(), motion: MotionSetting.System }
 }
 
 impl Options {
@@ -337,6 +340,16 @@ impl Options {
     fun system_frame(self, yes: bool = true) -> Options {
         var o = self
         o.system_frame = yes
+        return o
+    }
+
+    // Who draws the window's title bar: the system, the library in the look
+    // of your program (`.Drawn`), or your own views with a `title_bar` among
+    // them (`.Own`). Where a system insists on its own, there is no second
+    // one.
+    fun title_bar(self, t: TitleBar) -> Options {
+        var o = self
+        o.bar = bar_plan(t)
         return o
     }
 
@@ -514,6 +527,9 @@ pub struct Runtime<S, M, D> {
     priv cats: [str: Catalog],
     // the window's title when it is a message (`Options.title`)
     priv said_title: Option<Message>,
+    // the title bar the library puts above the body, in a window without
+    // the system's frame (`ui.frame`, ui/titlebar.my)
+    priv bar: Option<() -> View>,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -532,7 +548,7 @@ pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: 
                      painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
                      next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, tree_wake: NEVER, blits: [], title: None, tint: false,
-                     hearing: false, said: [], lives: [:], hub: no_hub(), bridges: [], keep_said: false, cats: [:], said_title: None }
+                     hearing: false, said: [], lives: [:], hub: no_hub(), bridges: [], keep_said: false, cats: [:], said_title: None, bar: None }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -653,7 +669,15 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                 self.full = true
                 self.look_dirty = true
             }
+            State(st) => {
+                self.ui.frame.state = st
+                self.look_dirty = true
+            }
             _ => {
+                if let Focus(on) = e {
+                    self.look_dirty = self.look_dirty || on != self.ui.frame.active
+                    self.ui.frame.active = on
+                }
                 // input goes to the tree as it now is
                 if self.stale() {
                     self.rebuild()
@@ -848,6 +872,10 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         // what the text views' menus and a program's editing commands can do
         self.env.edit = self.ui.refresh_edits(self.nodes)
         let k = self.env.scale
+        self.ui.frame.width = (self.width as float) / k
+        self.ui.frame.height = (self.height as float) / k
+        self.env.window = self.ui.frame.info(self.env.edit)
+        let shown = if self.ui.frame.own { framed_body(self.body, self.bar, self.ui.frame.bare() && self.ui.frame.edges && !self.ui.frame.state.maximized) } else { self.body }
         // again while a list's rows don't cover what it shows (ui/list.my):
         // once for a jump or a resize, more where measured rows are much
         // lower than estimated
@@ -860,7 +888,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             m.slot_queue = self.ui.slot_queue
             m.cats = self.cats
             self.cats = [:]
-            let (rv, el) = m.resolve(self.body, self.env, self.element)
+            let (rv, el) = m.resolve(shown, self.env, self.element)
             self.cats = m.cats
             // the layout says numbers in a language too: from the same catalogs
             self.env.lang = self.env.lang.with_made(self.cats)
@@ -1002,6 +1030,35 @@ pub fun lang_from(o: Options) -> Lang {
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
+    // The run's window is `w`, whose title bar is made by `plan` where the
+    // system draws none.
+    fun frame_of(var self, w: Window, plan: BarPlan) {
+        let st = w.state()
+        self.ui.frame.own = !st.framed
+        self.ui.frame.edges = !(uia.ON_WINDOWS && !w.is_headless())
+        self.ui.frame.state = st
+        self.ui.frame.title = w.title()
+        self.bar = plan.make
+        self.look_dirty = true
+    }
+
+    // The window `win` asked for what the title bar, the edges and the
+    // program's actions want of it; the window again.
+    fun ask_window(var self, win: Window) -> Window {
+        var w = win
+        for r in self.ui.frame.asked {
+            w.request(r)
+        }
+        self.ui.frame.asked = []
+        return w
+    }
+
+    // The window's title changed.
+    priv fun titled(var self, t: str) {
+        self.ui.frame.title = t
+        self.look_dirty = true
+    }
+
     // The run speaks the language `o` asks for; a title that is a message is
     // made text again when it changes.
     fun speak(var self, o: Options) {
@@ -1051,6 +1108,7 @@ pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first:
     var w = win
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame
+    rt.frame_of(w, o.bar)
     rt.bridges = o.bridges
     for m in first {
         rt.apply(m)
@@ -1163,6 +1221,11 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                             if rs.len() > 0 {
                                 let shown = w.present(img, rs)
                             }
+                            if rt.ui.frame.own && (uia.ON_WINDOWS || w.is_headless()) {
+                                // the title bar's place, which Windows moves
+                                // the window by
+                                w.set_parts(rt.ui.window_parts(rt.nodes, rt.env.scale))
+                            }
                         }
                         if rt.hub_on() {
                             // the tree after the frame, to the bridges
@@ -1201,6 +1264,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             // the bridges' requests, after the inbox, as the automation
             // server's (one comparison while there is no bridge)
             await rt.serve_access()
+            await rt.clip_with(w)
             let m = await rt.drain()
             await rt.start_jobs(g)
             if rt.hub_on() && !rt.dirty() {
@@ -1221,16 +1285,20 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                 break
             }
         }
+        // what the title bar and the program's actions ask of the window
+        w = rt.ask_window(w)
         if let Some(title) = rt.title {
             let t = title(rt.model)
             if t != w.title() {
                 w.set_title(t)
+                rt.titled(t)
             }
         } else if let Some(m) = rt.said_title {
             // a title that is a message follows a language switch
             let t = rt.cx.lang.text(m)
             if t != w.title() {
                 w.set_title(t)
+                rt.titled(t)
             }
         }
         if rt.rebuilds != input_at && !rt.stale() {
@@ -1252,7 +1320,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
 // The model run in a window of its own (the system's; headless with
 // `MYLA_WINDOW=headless`), titled and sized by `o`: the model as it ends.
 pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError> {
-    let w = window.open(o.title_text(), o.width, o.height)?
+    let w = window.open(o.title_text(), o.width, o.height, framed: !o.bar.own)?
     let (end, _) = await run_on(model, deps, o, first, w)
     return Ok(end)
 }
@@ -1270,6 +1338,7 @@ pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, fi
     w.set_title(title(rt.model))
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame
+    rt.frame_of(w, o.bar)
     rt.bridges = o.bridges
     for m in first {
         rt.apply(m)

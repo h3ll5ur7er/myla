@@ -363,7 +363,8 @@ pub fun windows_dlls() -> [(str, [str])] {
                         "UpdateWindow", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "SetWindowTextW", "GetKeyState",
                         "MapVirtualKeyW", "SetCapture", "ReleaseCapture", "SetCursor", "GetCursorPos", "SetCursorPos",
                         "WindowFromPoint", "OpenClipboard", "CloseClipboard", "EmptyClipboard", "SetClipboardData",
-                        "GetClipboardData", "ClientToScreen", "SystemParametersInfoW"]),
+                        "GetClipboardData", "ClientToScreen", "ScreenToClient", "GetClientRect", "IsZoomed",
+                        "GetSystemMetrics", "TrackMouseEvent", "GetCapture", "SystemParametersInfoW"]),
         ("gdi32.dll", ["GetStockObject", "SetDIBitsToDevice", "CreateCompatibleDC", "CreateCompatibleBitmap", "SelectObject",
                        "BitBlt", "GetDIBits", "DeleteObject", "DeleteDC", "GetDeviceCaps"]),
         ("dwmapi.dll", ["DwmSetWindowAttribute"]),
@@ -379,6 +380,7 @@ pub fun windows_dlls() -> [(str, [str])] {
 #test("SetDIBitsToDevice")["gdi32.dll"]
 #test("OpenClipboard")["user32.dll"]
 #test("ClientToScreen")["user32.dll"]
+#test("TrackMouseEvent")["user32.dll"]
 #test("DwmSetWindowAttribute")["dwmapi.dll"]
 #test("GlobalAlloc")["kernel32.dll"]
 #test("CreateEventW")["kernel32.dll"]

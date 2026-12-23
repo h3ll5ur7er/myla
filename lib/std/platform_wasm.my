@@ -1384,6 +1384,21 @@ pub fun window_request_frame(w: int64) -> int64 {
     return call(W_WIN_FRAME)
 }
 
+// A window without the system's frame (MYLA-1430) and what its title bar
+// asks of the system: Windows' alone, `UNSUPPORTED` and nothing here.
+pub fun window_open_bare(title: str, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+pub fun window_command(w: int64, sc: int64) {
+}
+
+pub fun window_menu(w: int64, x: int64, y: int64) {
+}
+
+pub fun window_set_parts(w: int64, parts: [int64]) {
+}
+
 // The page's accessibility mirror (MYLA-1588, D455): `text` given to it
 // ("" for nothing), and with `take` the actions its elements were given
 // since the last take (a screen reader's press, focus, text) taken: 0, the

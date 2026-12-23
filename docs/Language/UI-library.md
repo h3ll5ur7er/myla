@@ -72,6 +72,7 @@ async fun main() {
 | --- | --- |
 | `title(t)`, `size(w: int, h: int)`, `theme(t: Theme)` | the title, the size in points, the [theme](#themes) |
 | `system_frame(yes: bool = true)` | leaves the window's frame in the system's colours instead of the theme's |
+| `title_bar(t: TitleBar)` | who draws the [title bar](#your-own-title-bar): `.System`, `.Drawn` or `.Own` |
 | `font_family(name: str)`, `font_file(path: str)`, `typeface(tf: Typeface)`, `face(f: Font, bold: Option<Font> = None)` | the [font](#fonts) |
 | `motion(m: MotionSetting)` | whether animations run: `.Full`, else each change is at its end at once |
 | `locale(tag: str)`, `messages(domain, make)` | the [language](#translation) |
@@ -754,11 +755,11 @@ fun main() {
 | `t.color(c: Color)`, `t.size_of(f: Font) -> int` | what a role is in this theme: a colour of [[Language/Standard-library/Image]], a size |
 | `hex(s: str)` | the colour of a text such as `#b0261c`; magenta for a mistake |
 
-The window's frame gets the theme's colours where the system allows it (`frame_colors_of(t)` says which).
+The window's frame gets the theme's colours where the system allows it (`frame_colors_of(t)` says which). To draw the title bar as well, see [Your own title bar](#your-own-title-bar).
 
 ### What a view can ask
 
-`with_env((e) => …)` makes a view that depends on where it stands. `e`, the `Env`, has the `theme`, the `scale` (pixels for a point), the `font`, the `foreground` colour, whether it is `disabled`, the `line_limit`, and `reduce_motion` (less motion wanted, [[#animation]]), and `values`, your own: `.environment(name: str, value: str)` on a view sets one for everything inside.
+`with_env((e) => …)` makes a view that depends on where it stands. `e`, the `Env`, has the `theme`, the `scale` (pixels for a point), the `font`, the `foreground` colour, whether it is `disabled`, the `line_limit`, the [`window`](#the-window-as-a-view-sees-it), `reduce_motion` (less motion wanted, [[#animation]]), and `values`, your own: `.environment(name: str, value: str)` on a view sets one for everything inside.
 
 A size that must hold text should come from the font: `e.text_height(f: Font = .Body, lines: int = 1) -> int` and `e.text_width(s: str, f: Font = .Body) -> int` measure it in points.
 
@@ -837,9 +838,83 @@ Parts to build styles from:
 | `focus_ring(v: View, focused: bool, radius: int)` | room for the ring that shows the focus, and the ring |
 | `faded(v: View, enabled: bool)` | the view, pale when it isn't enabled |
 | `track(fraction: float, filled: View, rest: View, thumb: View)` | the parts of a slider or a progress bar |
-| `mark(shape: MarkShape)` | a check mark, minus or plus |
+| `mark(shape: MarkShape)` | a sign of lines: `Check`, `Minus`, `Plus`, `Cross`, `Square`, `Squares` |
 
 Modifiers can be put into functions as well: `.through(f: (View) -> View)` applies one in a chain.
+
+## Your own title bar
+
+The system draws a title bar above your views. With one option the library draws it instead, in the look of your program:
+
+```myla fragment
+let o = ui.options().title("Notes").title_bar(.Drawn)
+```
+
+With `.Own` there is none until your views have one. A `title_bar` holds what you put into it, then the window's buttons:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, spacer, title_bar, window_title, text_field
+
+struct Notes { query: str }
+
+impl Model<str, ()> for Notes {
+    fun update(var self, query: str, cx: Context<str, ()>) -> [Job] {
+        self.query = query
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return vstack(spacing: 0, alignment: .Leading) {
+            title_bar {
+                window_title()
+                spacer()
+                text_field("Search", cx.bind(self.query, (q) => q))
+            }
+            text("Buy milk").padding(16)
+        }
+        .fill(alignment: .TopLeading)
+    }
+}
+
+#main
+async fun main() {
+    // to show it: ui.run_with(Notes { query: "" }, (), ui.options().title_bar(.Own), [])
+    var app = ui.test(Notes { query: "" }, ()).size(480, 200).title_bar(.Own, title: "Notes")
+    await app.press(by.label("Maximise"))
+    await app.press(by.label("Close"))
+    for request in app.window_requests() { print(request) }
+}
+// output:
+// maximize
+// close
+```
+
+The window behaves as every other one: dragging the bar moves it, a double click fills the screen, the edges resize it, a right click opens the system's menu where there is one. Buttons, fields and menus in the bar keep their clicks; plain text and empty space belong to the bar.
+
+| Function | Shows |
+| --- | --- |
+| `title_bar(height: int = 40) { … }` | the bar. Without anything in it, the window's title |
+| `window_title()` | the title of the window, on one line |
+| `window_buttons()` | minimise, maximise or restore, and close, as far as they work here |
+| `window_button(b: WindowButton)` | one of them: `.Minimize`, `.Maximize` or `.Close` |
+
+Put `.moves_window()` on any other view to move the window by it.
+
+Some systems insist on their own title bar, and in a web page the browser has it. Then the buttons and the title are left out, and a `title_bar` shows only what you put into it.
+
+### Its look
+
+Two [styles](#your-own-look) draw it:
+
+| Modifier | The function gets | Ready style |
+| --- | --- | --- |
+| `title_bar_style(f)` | `TitleBarState`: `content`, `buttons`, `height`, `active`, `maximized` | `standard_title_bar` |
+| `window_button_style(f)` | `WindowButtonState`: `button`, `maximized`, `active`, `pressed`, `hovered`, `focused` | `standard_window_button` |
+
+### The window, as a view sees it
+
+`with_env((e) => …)` gives you `e.window`, a `WindowInfo`: its `title`, whether it is `active` (has the keyboard) and `maximized`, whether it is `framed` by somebody else, and `can_minimize` and `can_maximize`. `e.window.request(r)` is an action that asks for `.Minimize`, `.Maximize`, `.Restore` or `.Close`, for a menu item for example. It works under the system's title bar too.
 
 ## Accessibility
 
@@ -1006,6 +1081,8 @@ These are async; write `await` before them.
 | `selection(q) -> (int, int)`, `selected_text(q) -> str`, `rich_selection() -> str` | what is selected |
 | `clipboard() -> str`, `set_clipboard(t: str)` (async), `clipboard_window()`, `share_clipboard(w: Window)` | the clipboard; one shared by two apps |
 | `cursor() -> Cursor` | the shape of the pointer |
+| `title_bar(t: TitleBar, title: str = "")` | the driver with a [title bar of your own](#your-own-title-bar) |
+| `window_requests() -> [WindowRequest]` | what the title bar has asked of the window: `.Move`, `.Minimize`, …. `window_parts()` says which part of the window it covers |
 | `state<T>(q, path: str) -> Option<T>`, `set_state<T>(q, path: str, v: T)` | a field of a `view`'s state: `"open"`, or `"more.open"` for the view `more` |
 | `local<T>(q, name: str) -> Option<T>`, `set_local<T>(q, name: str, v: T)` | the same for `local` |
 | `listen() -> AccessPort`, `advance_and_publish(ms: int)` | for testing an accessibility bridge |
@@ -1038,6 +1115,7 @@ A `RemoteApp` has the methods of a `TestApp` under the same names, all async: `t
 | `settle(timeout_ms: int = 5000) -> bool` | waits until nothing is going on |
 | `type_text(s: str)` | types where the focus is |
 | `resize(w: int, h: int)`, `set_theme(name: str)`, `set_locale(tag: str)` | changes the window |
+| `window_requests() -> [str]` | what a title bar of your own has asked of the window: `"move"`, `"minimize"`, … |
 | `close() -> int`, `kill()` | closes the window and gives the exit status; ends the program at once |
 | `stdout() -> str`, `stderr() -> str` | what it has written so far |
 | `size() -> (int, int)`, `scale() -> float` | the window's size in points, and its scale |
@@ -1058,8 +1136,8 @@ fun order_preview() -> View {
 
 | Function or method | Gives |
 | --- | --- |
-| `preview(model: S, deps: D) -> Preview` | a whole program: controls and jobs work |
-| `preview_with(model: S, deps: D, first: [M]) -> Preview` | the same after some messages |
+| `preview(model: S, deps: D, title_bar: TitleBar = .System) -> Preview` | a whole program: controls and jobs work |
+| `preview_with(model: S, deps: D, first: [M], title_bar: TitleBar = .System) -> Preview` | the same after some messages |
 | `preview_view(v: View) -> Preview` | a view; a `#preview` that returns a `View` does this by itself |
 | `theme(t: Theme)`, `size(w: int, h: int)`, `scale(k: float)` | the preview with this look or size |
 | `set_state(q: Query, path: str, value: T)`, `set_local(q: Query, name: str, value: T)` | the preview with a view's state set, such as an open dialog |
@@ -1128,6 +1206,7 @@ Leave `ui.atspi` and `ui.uia` on in every program other people use: people who d
 | `ui.binding`, `ui.local`, `ui.dnd` | `Binding`, `constant`; `local`; the types and functions of drag and drop |
 | `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `run_titled`, `context_for_tests` |
 | `ui.fonts`, `ui.paint`, `ui.layout` | `Typeface`, `typeface`, `carried`, `CARRIED_FAMILY`; `picture`; `layout_of`, `boxes` |
+| `ui.titlebar` | `TitleBar`, `WindowButton`, `WindowInfo`, `TitleBarState`, `WindowButtonState`, `title_bar`, `window_title`, `window_buttons`, `window_button`, `standard_title_bar`, `standard_window_button` |
 | `ui.lang` | `Labelled`, `Label`, `Lang`, `labelled`, `labelled_all`, `plain_text`, `UI_DOMAIN` |
 | `ui.test`, `ui.by`, `ui.audit`, `ui.remote` | `TestApp`, `test`, `TEST_FONT`; the queries, as `by`; `Finding`, `findings_text`; `RemoteApp`, `launch` |
 | `ui.events`, `ui.access` | `Semantic`, `tree_text`; `Snapshot`, `Change`, `Update`, `AccessPort`, `AccessRequest` |

@@ -76,6 +76,11 @@ async fun main() {
 }
 """
 
+# The form with its first field in a title bar of the program's own (MYLA-1431).
+BAR_FORM = (FORM.replace('            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")\n',
+                         '            ui.title_bar { text_field("Name", cx.bind(self.name, Msg.Name)).id("name") }\n')
+            .replace("size(300, 200)", "size(380, 200).title_bar(.Own)"))
+
 FAKE = """import std.dbus as dbus
 import std.task as task
 import std.process as process
@@ -228,8 +233,8 @@ class Fake:
         return out.splitlines()
 
 
-def begin(env: dict[str, str]) -> subprocess.Popen:
-    argv, exe = run_argv(built("form", FORM), "form", [])
+def begin(env: dict[str, str], name: str = "form", source: str = FORM) -> subprocess.Popen:
+    argv, exe = run_argv(built(name, source), name, [])
     full = dict(os.environ, XAUTHORITY="/nonexistent", MYLA_UI_ACCESSIBILITY="off", **env)
     full.pop("MYLA_WINDOW", None)
     return subprocess.Popen(argv, executable=exe, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -257,7 +262,7 @@ class _OnXvfb(unittest.TestCase):
         cls.xvfb.wait(10)
 
     @contextlib.contextmanager
-    def form(self, env: dict[str, str]):
+    def form(self, env: dict[str, str], begin=begin):
         """The form on the display, focused, its first field pressed."""
         s = Session(dict(env, DISPLAY=f":{self.display}"), begin=begin)
         self.session = s
@@ -286,8 +291,8 @@ class _OnXvfb(unittest.TestCase):
         n, = self.x.struct.unpack_from("<I", r, 16)
         return r[32:32 + n]
 
-    def focus(self, on: bool) -> None:
-        self.x.send(self.win, 2097152, self.x.struct.pack("<BBHIB23x", 9 if on else 10, 0, 0, self.win, 0))
+    def focus(self, on: bool, mode: int = 0) -> None:
+        self.x.send(self.win, 2097152, self.x.struct.pack("<BBHIB23x", 9 if on else 10, 0, 0, self.win, mode))
         self.x.sync()
 
     def keys(self, text: str, state: int = 0) -> None:
@@ -373,6 +378,29 @@ class FakeIbus(_OnXvfb):
         self.assertLess(places[0][1], max(y for _, y in places))
         self.assertIn("Reset", told)
         self.assertEqual([t for t in told if t.startswith("Focus")], ["FocusIn", "FocusOut", "FocusIn", "FocusOut"])
+
+    def test_a_title_bar_s_field_composes_while_the_window_is_moved(self) -> None:
+        """A window manager borrows the focus while it moves a window
+        (NotifyGrab, NotifyUngrab): neither the program nor the input method
+        hears of it where the program draws the title bar, so the word goes on."""
+        with bus() as address:
+            fake = Fake(address)
+            with self.form({"IBUS_ADDRESS": address}, begin=lambda env: begin(env, "bar_form", BAR_FORM)):
+                time.sleep(0.5)
+                self.keys("ab")
+                self.expect("name", ("", "ab"))
+                self.focus(False, 1)
+                self.focus(True, 2)
+                self.keys("c")
+                self.expect("name", ("", "abc"))
+                self.keys(" ")
+                self.expect("name", ("<abc>", ""))
+                self.keys("d")
+                self.expect("name", ("<abc>", "d"))
+                self.focus(False)
+                self.expect("name", ("<abc>d", ""))
+            told = fake.end()
+        self.assertEqual([t for t in told if t.startswith("Focus")], ["FocusIn", "FocusOut"])
 
     def test_one_that_stops_answering_is_given_up(self) -> None:
         with bus() as address:
@@ -498,6 +526,19 @@ async fun main() {
 """
 
 
+# The same of a window without the system's frame, whose title bar's parts and
+# requests share the window's record and its messages with the input method.
+BARE_PLACES = PLACES.replace("240, 120)", "240, 120, framed: false)").replace("    w.close()\n", """    w.set_parts([(window.WindowPart.Caption, image.rect(0, 0, 240, 30))])
+    w.request(window.WindowRequest.Maximize)
+    await task.sleep(500)
+    print(f"maximised {com.call(com.function("user32.dll", "IsZoomed"), [w.id()]) & 4294967295i64}")
+    w.set_text_input(Some(TextInput { x: 20, y: 5, width: 1, height: 16, secure: false, multiline: false }))
+    await task.sleep(300)
+    told(w.id())
+    w.close()
+""").replace("import std.window as window\n", "import std.window as window\nimport std.image as image\n", 1)
+
+
 @unittest.skipIf(ON_WINDOWS, "an input method of Windows' own is MYLA-1878's check")
 @unittest.skipUnless(HAVE_TOOLS and wine() and shutil.which("Xvfb"), "needs the Windows build tools, Wine and Xvfb")
 class UnderWine(windows.UnderWine):
@@ -513,6 +554,14 @@ class UnderWine(windows.UnderWine):
                            stderr=subprocess.DEVNULL, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(p.stdout.splitlines(), ["context true, candidates at 20 46", "context false, candidates at 0 0",
                                                  "context true, candidates at 20 76"])
+
+    def test_beside_a_title_bar_of_the_program_s_own(self) -> None:
+        exe = self.build("bare_places", BARE_PLACES)
+        p = subprocess.run([*wine(), exe], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(p.stdout.splitlines(), ["context true, candidates at 20 46", "context false, candidates at 0 0",
+                                                 "context true, candidates at 20 76", "maximised 1",
+                                                 "context true, candidates at 20 21"])
 
     @unittest.skipUnless(LINUX and telex_engine() and DAEMON and shutil.which("xdotool"),
                          "no IBus with a Telex engine, or no xdotool, is installed (ibus, ibus-unikey, xdotool)")

@@ -83,14 +83,14 @@ fun u16_at(b: [uint8], at: int) -> int {
 
 // The little-endian signed 16-bit number at `at`.
 #test([254u8, 255u8], 0)[-2]
-fun i16_at(b: [uint8], at: int) -> int {
+pub fun i16_at(b: [uint8], at: int) -> int {
     let v = u16_at(b, at)
     return if v >= 32768 { v - 65536 } else { v }
 }
 
 // The little-endian 32-bit number at `at`.
 #test([1u8, 0u8, 0u8, 128u8], 0)[2147483649i64]
-fun u32_at(b: [uint8], at: int) -> int64 {
+pub fun u32_at(b: [uint8], at: int) -> int64 {
     return (b[at] as int64) | ((b[at + 1] as int64) << 8) | ((b[at + 2] as int64) << 16) | ((b[at + 3] as int64) << 24)
 }
 
@@ -140,13 +140,13 @@ impl Out {
 }
 
 // A request's start: its opcode, the byte after it, and room for its length.
-fun request(opcode: int, data: int) -> Out {
+pub fun request(opcode: int, data: int) -> Out {
     return Out { b: [opcode as uint8, data as uint8, 0u8, 0u8] }
 }
 
 // The bytes as hex, for the cases.
 #test([0u8, 171u8, 16u8])["00ab10"]
-fun hex(b: [uint8]) -> str {
+pub fun hex(b: [uint8]) -> str {
     let digits = "0123456789abcdef"
     var sb = StringBuilder()
     for x in b {
@@ -534,7 +534,7 @@ pub fun change_property(wid: int64, property: int64, type_atom: int64, format: i
 }
 
 // A list of 32-bit items as a property's data.
-fun words(xs: [int64]) -> [uint8] {
+pub fun words(xs: [int64]) -> [uint8] {
     var o = Out { b: [] }
     for x in xs {
         o.u32(x)
@@ -1470,12 +1470,15 @@ impl Conn {
     }
 
     // The window made and mapped, titled `title`, `w` by `h`: its close
-    // button sends WM_DELETE_WINDOW.
-    priv fun make_window(var self, title: str, w: int, h: int) -> Result<(), XError> {
+    // button sends WM_DELETE_WINDOW. Not `framed`: without the window
+    // manager's frame, where it agrees (std.window_x11_wm).
+    priv fun make_window(var self, title: str, w: int, h: int, framed: bool = true) -> Result<(), XError> {
         self.window = self.new_id()
         self.gc = self.new_id()
         let wid = self.window
-        let s = self.send(create_window(wid, self.setup.root, w, h, self.setup.white, EVENT_MASK))?
+        // a window without a frame also hears the pointer leave it (LeaveWindow)
+        let events = if framed { EVENT_MASK } else { EVENT_MASK | 32 }
+        let s = self.send(create_window(wid, self.setup.root, w, h, self.setup.white, events))?
         let g = self.send(create_gc(self.gc, wid))?
         self.wm_protocols = self.atom("WM_PROTOCOLS")?
         self.wm_delete = self.atom("WM_DELETE_WINDOW")?
@@ -1483,7 +1486,18 @@ impl Conn {
         self.utf8_string = self.atom("UTF8_STRING")?
         let p = self.send(change_property(wid, self.wm_protocols, 4, 32, words([self.wm_delete])))?
         self.set_title(title)?
+        if !framed {
+            self.no_decorations()?
+        }
         let m = self.send(map_window(wid))?
+        return Ok(())
+    }
+
+    // No frame around this window, asked before it is mapped:
+    // `_MOTIF_WM_HINTS` with its decorations field used and 0.
+    priv fun no_decorations(var self) -> Result<(), XError> {
+        let a = self.atom("_MOTIF_WM_HINTS")?
+        let s = self.send(change_property(self.window, a, a, 32, words([2, 0, 0, 0, 0])))?
         return Ok(())
     }
 

@@ -25,6 +25,18 @@ palette_prompt = Type a command
 # Shown when no command matches what was typed.
 palette_none = No matching commands
 
+## A window's title bar
+
+# The names of the window's buttons for a screen reader, as the system's own
+# title bars have them: puts the window away to the task bar.
+window_minimize = Minimise
+# Makes the window fill the screen.
+window_maximize = Maximise
+# Puts a window that fills the screen back to its size before.
+window_restore = Restore
+# Closes the window.
+window_close = Close
+
 ## Key names, as a menu shows a shortcut (Ctrl+Shift+P)
 
 key_ctrl = Ctrl

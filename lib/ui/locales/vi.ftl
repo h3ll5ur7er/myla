@@ -17,6 +17,13 @@ ok = OK
 palette_prompt = Nhập lệnh
 palette_none = Không có lệnh nào phù hợp
 
+## A window's title bar
+
+window_minimize = Thu nhỏ
+window_maximize = Phóng to
+window_restore = Khôi phục
+window_close = Đóng
+
 ## Key names, as a menu shows a shortcut (Ctrl+Shift+P)
 
 key_ctrl = Ctrl

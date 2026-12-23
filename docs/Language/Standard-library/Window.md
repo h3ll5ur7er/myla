@@ -40,7 +40,7 @@ It works in a circle: something happens, `next_event` tells you, you ask for a *
 
 | Function or method | Does |
 | --- | --- |
-| `open(title: str, width: int, height: int) -> Result<Window, WindowError>` | opens a window |
+| `open(title: str, width: int, height: int, framed: bool = true) -> Result<Window, WindowError>` | opens a window; with `framed: false` [without the system's title bar](#without-the-systems-title-bar) |
 | `next_event() -> Option<Event>` (async) | waits for the next [event](#events); `None` once the window is closed. Other tasks go on |
 | `request_frame()` | asks for one `Frame` event, at most 60 a second. Ask again for the next one |
 | `present(img: Image8, damage: [Rect]) -> Result<(), WindowError>` | shows a picture, which must have the size of the window. `damage` are the parts that changed; `[]` means everything |
@@ -64,6 +64,7 @@ Keep the window in one place, in one task: a copy of the value doesn't notice wh
 | `PointerButton(button, down, x, y)` | a mouse button goes down or up |
 | `Scroll(x, y)` | the wheel; one step down is `y` 1 |
 | `Focus(yes)` | the window gets the keyboard, or loses it |
+| `State(state)` | the window was maximised or put back, see [below](#without-the-systems-title-bar) |
 | `Wake` | another task has called, see [below](#wake-the-window-from-another-task) |
 
 - A **`Key`** is `Char('a')` (always the small letter), `Enter`, `Tab`, `Backspace`, `Escape`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`, `F(1)`, `Shift`, `Control`, `Alt`, `Meta`, `CapsLock` or `Unknown(code)`.
@@ -144,7 +145,7 @@ When no event is left, `next_event` gives `None`, so the loop ends.
 
 | Function or method | Does |
 | --- | --- |
-| `headless(width: int, height: int, scale: float) -> Window` | a window in memory |
+| `headless(width: int, height: int, scale: float, framed: bool = true) -> Window` | a window in memory |
 | `inject(e: Event)` | an event to come |
 | `picture() -> Image8`, `presented() -> int` | what it shows; how many pictures were presented |
 | `advance(ns: int64)` | lets time pass, for animations. Each frame takes `FRAME_NS`, a sixtieth of a second |
@@ -155,7 +156,7 @@ When no event is left, `next_event` gives `None`, so the loop ends.
 
 To run a whole program so, set `MYLA_WINDOW=headless`: then `open` gives a headless window. `MYLA_WINDOW_SCALE` sets its scale, and `MYLA_WINDOW_EVENTS` names a file with events to inject.
 
-**Events as text.** An event prints as `key ctrl+shift+a down`, `text A`, `move 10 20.5`, `button left down 10 20`, `scroll 0 -1`, `resize 640 480 2`, `focus in`, `close`. This is also the form in the file, one on each line.
+**Events as text.** An event prints as `key ctrl+shift+a down`, `text A`, `move 10 20.5`, `button left down 10 20`, `scroll 0 -1`, `resize 640 480 2`, `focus in`, `state maximized`, `close`. This is also the form in the file, one on each line.
 
 | Function | Gives |
 | --- | --- |
@@ -191,6 +192,56 @@ async fun main() {
 A `Cursor` is `Arrow`, `Text`, `Hand`, `ResizeHorizontal`, `ResizeVertical`, `ResizeTopLeft`, `ResizeTopRight`, `Move`, `NotAllowed`, `Wait`, `Progress` or `Crosshair`.
 
 Use the clipboard in the task that reads the events. Reading may take a moment, because another program has to answer; after `CLIPBOARD_WAIT_MS` (2 seconds) it is given up.
+
+## Without the system's title bar
+
+A window opened with `framed: false` is only your picture: no title, no buttons, no border. You draw them, and *ask* for what they do. The system still does the work, so the window snaps to edges and moves as every other one. (In the UI library, all of this is [[Language/UI-library#your-own-title-bar|one option]].)
+
+```myla
+import std.window as window
+from std.window import Event, Button, WindowRequest
+
+const BAR: float = 30.0
+
+#main
+async fun main() {
+    var w = window.headless(300, 200, 1.0, framed: false)     // a real one: window.open("Mine", 300, 200, framed: false)
+    w.inject(Event.PointerButton(Button.Left, true, 100.0, 10.0))
+    w.inject(Event.PointerButton(Button.Left, true, 290.0, 10.0))
+    while let Some(event) = await w.next_event() {
+        if let PointerButton(Button.Left, true, x, y) = event {
+            if y < BAR && x > 270.0 {
+                w.request(if w.state().maximized { WindowRequest.Restore } else { WindowRequest.Maximize })
+            } else if y < BAR {
+                w.request(WindowRequest.Move)
+            }
+        }
+    }
+    for r in w.requested() { print(r) }
+    print(w.state().maximized)
+}
+// output:
+// move
+// maximize
+// true
+```
+
+| `WindowRequest` | Asks |
+| --- | --- |
+| `Move` | that the mouse, whose left button is down, moves the window until it is let go |
+| `Resize(edge)` | the same for an edge: `Top`, `Bottom`, `Left`, `Right`, `TopLeft`, `TopRight`, `BottomLeft` or `BottomRight` of `WindowEdge` |
+| `Minimize`, `Maximize`, `Restore` | to put it away, to fill the screen, to go back to the size before |
+| `Close` | for a `Close` event |
+| `Menu(x, y)` | for the system's menu of the window, at a point of it. Not every desktop has one |
+
+| Method | Does |
+| --- | --- |
+| `request(r: WindowRequest)` | asks. The answer comes later, as a `State` or `Resize` event |
+| `state() -> WindowState` | how the window stands: `maximized`; `framed`, when the system draws a frame after all; `can_minimize` and `can_maximize`, whether that works here |
+| `set_parts(parts: [(WindowPart, Rect)])`, `parts()` | tells Windows where your title bar is: rectangles in pixels that are `Caption`, `MaximizeButton` or `Content`, the last one winning. Windows then moves the window itself, and offers its layouts over the maximise button. Other systems ignore it |
+| `requested() -> [WindowRequest]` | what a headless window was asked |
+
+When the mouse leaves such a window, a `PointerMove(-1, -1)` says so, to end a highlight.
 
 ## Wake the window from another task
 
@@ -251,9 +302,9 @@ A `WindowError` can be printed; `message()` says it in words.
 
 ## On each system
 
-- **Linux**: the window opens on the display that `DISPLAY` names; on a Wayland desktop this works too. Whether the title bar takes your colours depends on the desktop.
+- **Linux**: the window opens on the display that `DISPLAY` names; on a Wayland desktop this works too. Whether the title bar takes your colours depends on the desktop. A few old window managers keep their title bar when you ask for none; `state().framed` says so.
 - **Windows**: on Windows 11 the title bar takes your colours, on Windows 10 only light or dark. Start the program with `myla run`, not `myla interp`.
-- **A web page**: a program built for `wasm32-wasi` draws into the page. The page loads `tools/wasm/window_host.mjs` and calls `runWindowProgram`; `canRunWindows()` tells whether the browser can do it. There is one window for each program, the clipboard needs the browser's permission, and a long computation without `await` freezes the page.
+- **A web page**: a program built for `wasm32-wasi` draws into the page. The page loads `tools/wasm/window_host.mjs` and calls `runWindowProgram`; `canRunWindows()` tells whether the browser can do it. There is one window for each program, `framed: false` changes nothing, the clipboard needs the browser's permission, and a long computation without `await` freezes the page.
 
 ## Pitfalls
 

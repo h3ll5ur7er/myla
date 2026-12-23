@@ -5981,7 +5981,8 @@ fun workers_started() {
 // put, how many were dropped while it was full, the picture and its size,
 // its BITMAPINFOHEADER (top-down), the class's name and the title (UTF-16),
 // the window's size with its frame, the module, the style, the thread, the
-// cursor asked for, the port of its COM objects.
+// cursor asked for, the port of its COM objects, whether it has no frame
+// of the system's and the parts of its title bar.
 
 const WB_HWND: int64 = 0
 const WB_STATE: int64 = 8
@@ -6013,7 +6014,12 @@ const WB_OBJECTS: int64 = 200
 // what the window procedure needs of the input method, once text was typed
 // anywhere (`window_text_input`), 0 before (MYLA-1874)
 const WB_IME: int64 = 208
-const WB_SIZE: int64 = 216
+// 1 for a window without the system's frame, and the list its WM_NCHITTEST
+// is answered from (0: none), `[count]` and five words each: the answer,
+// then the rectangle's left, top, right and bottom (MYLA-1430)
+const WB_BARE: int64 = 216
+const WB_PARTS: int64 = 224
+const WB_SIZE: int64 = 232
 // the message that tells the window procedure where text is typed (WM_APP +
 // 2), the block's words (selfhost/runtime_x86.my's) and its size
 const WM_APP_TEXT_INPUT: int64 = 32770
@@ -6026,6 +6032,11 @@ const WRING: int64 = 1024
 const WINDOW_STYLE: int64 = 282001408
 // the message on which the window procedure destroys the window (WM_APP + 1)
 const WM_APP_DESTROY: int64 = 32769
+// the message on which it lets the pointer go and does the system menu's
+// command in wParam (WM_APP + 3), and the one the taskbar sends for a
+// window's system menu (WM_POPUPSYSTEMMENU, undocumented)
+const WM_APP_COMMAND: int64 = 32771
+const WM_POPUPSYSTEMMENU: int64 = 787
 // ERROR_CLASS_ALREADY_EXISTS: the class a window before registered
 const CLASS_EXISTS: int64 = 1410
 // IDC_ARROW, WHITE_BRUSH, LOGPIXELSX, SRCCOPY
@@ -6097,7 +6108,7 @@ fun window_picture(b: int64, width: int64, height: int64) {
 
 // The record `b` and what it holds freed (its event is the caller's).
 fun window_free(b: int64) {
-    for at in [WB_RING, WB_PIXELS, WB_CLASS, WB_TITLE, WB_IME] {
+    for at in [WB_RING, WB_PIXELS, WB_CLASS, WB_TITLE, WB_PARTS, WB_IME] {
         let p = __load64(b + at)
         if p != 0 {
             __free(p)
@@ -6132,6 +6143,18 @@ fun window_class(name: int64, inst: int64, proc: int64) -> int64 {
 // The process is made DPI aware first (sizes are pixels, the scale is the
 // screen's, `window_dpi`).
 pub fun window_open(title: str, width: int64, height: int64) -> int64 {
+    return window_made(title, width, height, false)
+}
+
+// The same without the system's title bar (MYLA-1430): the client area
+// reaches to the window's top, where the caption is with it (WM_NCCALCSIZE).
+// The styles stay, and with them the shadow, the rounded corners, the
+// borders that resize and snapping.
+pub fun window_open_bare(title: str, width: int64, height: int64) -> int64 {
+    return window_made(title, width, height, true)
+}
+
+fun window_made(title: str, width: int64, height: int64, bare: bool) -> int64 {
     let (thread_fn, proc_fn) = window_routines()
     if thread_fn == 0 || proc_fn == 0 {
         return -UNSUPPORTED
@@ -6153,7 +6176,8 @@ pub fun window_open(title: str, width: int64, height: int64) -> int64 {
     __store32(rect + 12, (height & LOW32) as uint32)
     let adj = __syscall(__rt_get("__imp_AdjustWindowRectEx"), rect, WINDOW_STYLE, 0)
     __store64(b + WB_OUTER_W, int32_at(rect + 8) - int32_at(rect))
-    __store64(b + WB_OUTER_H, int32_at(rect + 12) - int32_at(rect + 4))
+    __store64(b + WB_OUTER_H, int32_at(rect + 12) - (if bare { 0 } else { int32_at(rect + 4) }))
+    __store64(b + WB_BARE, if bare { 1 } else { 0 })
     __free(rect)
     __store64(b + WB_INSTANCE, inst)
     __store64(b + WB_STYLE, WINDOW_STYLE)
@@ -6500,6 +6524,48 @@ pub fun window_frame(w: int64, attr: int64, value: int64) -> int64 {
     let r = win_call(__rt_get("__imp_DwmSetWindowAttribute"), [__load64(w + WB_HWND), attr, v, 4])
     __free(v)
     return r & LOW32
+}
+
+// The command `sc` (SC_*) of the window `w`'s system menu, done on its
+// thread: for a move or a resize by the pointer, from where it is now.
+pub fun window_command(w: int64, sc: int64) {
+    let pt = __alloc(8)
+    __store64(pt, 0)
+    let g = __syscall(__rt_get("__imp_GetCursorPos"), pt, 0, 0)
+    let at = packed_point(int32_at(pt), int32_at(pt + 4))
+    __free(pt)
+    let p = win_call(__rt_get("__imp_PostMessageW"), [__load64(w + WB_HWND), WM_APP_COMMAND, sc, at])
+}
+
+// A point as a message's lParam has it (MAKELPARAM).
+#test(2i64, 3i64)[196610i64]
+#test(-1i64, 0i64)[65535i64]
+fun packed_point(x: int64, y: int64) -> int64 {
+    return (x & 65535) | ((y & 65535) << 16)
+}
+
+// The system menu of the window `w` at (`x`, `y`) on the screen.
+pub fun window_menu(w: int64, x: int64, y: int64) {
+    let p = win_call(__rt_get("__imp_PostMessageW"), [__load64(w + WB_HWND), WM_POPUPSYSTEMMENU, 0, packed_point(x, y)])
+}
+
+// The parts of the window `w`'s title bar, five words each as WB_PARTS has
+// them, in client coordinates; the last that has the pointer counts.
+pub fun window_set_parts(w: int64, parts: [int64]) {
+    let block = __alloc((parts.len() as int64) * 8 + 8)
+    __store64(block, (parts.len() / 5) as int64)
+    var at = block + 8
+    for v in parts {
+        __store64(at, v)
+        at += 8
+    }
+    let s = __syscall(__rt_get("__imp_AcquireSRWLockExclusive"), w + WB_LOCK, 0, 0)
+    let old = __load64(w + WB_PARTS)
+    __store64(w + WB_PARTS, block)
+    let u = __syscall(__rt_get("__imp_ReleaseSRWLockExclusive"), w + WB_LOCK, 0, 0)
+    if old != 0 {
+        __free(old)
+    }
 }
 
 // Whether windows animate what is in them (SPI_GETCLIENTAREAANIMATION): 0

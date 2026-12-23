@@ -18,6 +18,13 @@ ok = OK
 palette_prompt = Saisissez une commande
 palette_none = Aucune commande correspondante
 
+## A window's title bar
+
+window_minimize = Réduire
+window_maximize = Agrandir
+window_restore = Restaurer
+window_close = Fermer
+
 ## Key names, as a menu shows a shortcut (Ctrl+Maj+P)
 
 key_ctrl = Ctrl

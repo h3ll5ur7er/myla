@@ -22,6 +22,7 @@ from .overlay import LayerSpec, layer_tag, layer_text
 from .dnd import DndKind, dnd_tag
 from .containers import PaneKind, pane_tag
 from .local import LocalSpec, local_tag
+from .titlebar import WindowInfo, no_window
 from .lang import Lang, Label, Labelled, lang_of, number_in, integer_in, date_in, time_in
 from std.i18n import Message, Catalog, Locale, Style
 from .motion import Animation, Transition
@@ -417,6 +418,9 @@ pub struct Env {
     // the language: the locales asked for and the catalogs that make
     // messages text (`.locale(tag)`, `.messages(domain, f)`)
     lang: Lang,
+    // the window: its title, whether it is active or maximised, who draws
+    // its title bar
+    window: WindowInfo,
     // whether the person asked the system for less motion: animations show
     // their end at once, and a view of yours that moves by itself should rest
     reduce_motion: bool,
@@ -525,7 +529,7 @@ pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
 pub fun env_for(t: Theme, scale: float, tf: Typeface) -> Env {
     return Env { theme: t, scale: scale, face: tf.regular, faces: tf, font: Font.Body, foreground: None, disabled: false,
                  line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
-                 styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64, lang: lang_of([]), reduce_motion: false }
+                 styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64, lang: lang_of([]), window: no_window(), reduce_motion: false }
 }
 
 // The environment inside `v`, placed where the environment is `e`: its

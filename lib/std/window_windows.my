@@ -115,6 +115,31 @@ pub fun colorref(c: Option<Color>) -> int64 {
     }
 }
 
+// What WM_NCHITTEST answers for a part of a window without the system's
+// frame (winuser.h).
+pub const HTCLIENT: int64 = 1
+pub const HTCAPTION: int64 = 2
+pub const HTMAXBUTTON: int64 = 9
+
+// The system menu's commands (WM_SYSCOMMAND). A move's low bits are
+// HTCAPTION and a size's the edge when the pointer does it.
+pub const SC_SIZE: int64 = 61440
+pub const SC_MOVE: int64 = 61456
+pub const SC_MINIMIZE: int64 = 61472
+pub const SC_MAXIMIZE: int64 = 61488
+pub const SC_RESTORE: int64 = 61728
+
+// The low bits of SC_SIZE for std.window's edge number (clockwise from the
+// top left): WMSZ_TOPLEFT, TOP, TOPRIGHT, RIGHT, BOTTOMRIGHT, BOTTOM,
+// BOTTOMLEFT, LEFT.
+#test(0)[4i64]
+#test(3)[2i64]
+#test(5)[6i64]
+pub fun size_command(edge: int) -> int64 {
+    let codes = [4i64, 3i64, 5i64, 2i64, 8i64, 6i64, 7i64, 1i64]
+    return codes[edge & 7]
+}
+
 // A wheel's notch (WHEEL_DELTA).
 const NOTCH: float = 120.0
 
@@ -123,6 +148,9 @@ const NOTCH: float = 120.0
 pub enum WinEvent {
     // the client area's new size in pixels
     Size(int, int)
+    // maximised, or no longer (every WM_SIZE of a window that isn't
+    // minimised says so: `Win.take` gives it before the size)
+    Zoomed(bool)
     Focus(bool)
     // the close button, alt+F4 or the system menu's Close
     Close
@@ -384,8 +412,10 @@ pub fun cause_error(cause: int64) -> IoError {
 // A window titled `title` with a client area of `width` by `height` pixels,
 // shown: its `Win`, or the cause std.platform gave (UNSUPPORTED on a target
 // without Windows' windows).
-pub fun open(title: str, width: int, height: int) -> Result<Win, int64> {
-    let r = os.window_open(title, width as int64, height as int64)
+// Not `framed`: without the system's title bar (std.platform's
+// `window_open_bare`).
+pub fun open(title: str, width: int, height: int, framed: bool = true) -> Result<Win, int64> {
+    let r = if framed { os.window_open(title, width as int64, height as int64) } else { os.window_open_bare(title, width as int64, height as int64) }
     if r < 0 {
         return Err(-r)
     }
@@ -407,6 +437,9 @@ impl Win {
         let words = os.window_take(self.rec)
         var i = 0
         while i + 3 < words.len() {
+            if words[i] == WM_SIZE && (words[i + 1] == 0 || words[i + 1] == 2) {
+                out.push(WinEvent.Zoomed(words[i + 1] == 2))        // SIZE_RESTORED, SIZE_MAXIMIZED
+            }
             out.push(decode(words[i], words[i + 1], words[i + 2], words[i + 3]))
             i += 4
         }
@@ -540,6 +573,35 @@ impl Win {
             return -os.BAD_HANDLE
         }
         return os.window_frame(self.rec, attr, value)
+    }
+
+    // The command `sc` of the system's menu, as if chosen there.
+    fun command(self, sc: int64) {
+        if self.rec != 0 {
+            os.window_command(self.rec, sc)
+        }
+    }
+
+    // The system's menu for the window, at (`x`, `y`) on the screen.
+    fun menu(self, x: int, y: int) {
+        if self.rec != 0 {
+            os.window_menu(self.rec, x as int64, y as int64)
+        }
+    }
+
+    // What WM_NCHITTEST answers for the rectangles `parts` of a window
+    // without the system's frame, the last that has the point.
+    fun set_parts(self, parts: [(int64, Rect)]) {
+        if self.rec == 0 {
+            return
+        }
+        var xs: [int64] = []
+        for (code, r) in parts {
+            for v in [code, r.x as int64, r.y as int64, (r.x + r.w) as int64, (r.y + r.h) as int64] {
+                xs.push(v)
+            }
+        }
+        os.window_set_parts(self.rec, xs)
     }
 
     // The system's id of the window (its HWND).

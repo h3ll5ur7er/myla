@@ -1,0 +1,120 @@
+// A window whose title bar belongs to the program: a menu, the title and a
+// search field in it, in the program's own colours. The window still moves by
+// it, resizes by its edges and fills the screen on a double click, because
+// the bar asks the system for that. Run with `show` it opens a real window
+// (`show system` leaves the system's title bar, and the same views under it);
+// without, it runs in a headless window fed a few clicks and prints what the
+// window was asked for.
+//
+//     build/myla run examples/ui_title_bar.my --stdlib lib [show [system]]
+
+import std.process as process
+import std.window as window
+from std.window import Event, Button
+import ui
+from ui import by, Model, Context, Job, View, Preview, TitleBar, WindowInfo, vstack, hstack, text, spacer, text_field, menu_button, item, with_env, title_bar, window_title, list
+from ui import light, dark, options, run_on, run_with
+
+#test()[["Aarau", "Basel", "Bern", "Biel", "Chur", "Lausanne", "Lugano", "Luzern", "Zug", "Zürich"]]
+fun towns() -> [str] {
+    return ["Aarau", "Basel", "Bern", "Biel", "Chur", "Lausanne", "Lugano", "Luzern", "Zug", "Zürich"]
+}
+
+#derive(Eq)
+enum Msg {
+    Search(str)
+    Dark(bool)
+}
+
+struct Towns {
+    query: str,
+    dark: bool,
+}
+
+impl Towns {
+    fun found(self) -> [str] {
+        return towns().filter((t) => t.to_lower().contains(self.query.to_lower()))
+    }
+}
+
+impl Model<Msg, ()> for Towns {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Search(q) => { self.query = q }
+            Dark(on) => { self.dark = on }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 0, alignment: .Leading) {
+            title_bar {
+                menu_button("View") {
+                    item("Dark", cx.send(Msg.Dark(!self.dark))).checked(self.dark)
+                    // the window's own actions work from anywhere
+                    with_env((e) => item("Fill the screen", e.window.request(.Maximize)).disabled(e.window.maximized))
+                }
+                .button_style(ui.plain)
+                window_title()
+                spacer()
+                text_field("Search", cx.bind(self.query, Msg.Search))
+                    .frame(width: 140)
+            }
+            list(self.found(), (t) => t) { (t) => text(t).verbatim().padding(h: 16, v: 0) }
+        }
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+        .theme(if self.dark { dark() } else { light() })
+    }
+}
+
+#preview("A title bar of its own", width: 460, height: 260)
+fun towns_preview() -> Preview {
+    return ui.preview(Towns { query: "", dark: false }, (), title_bar: .Own)
+}
+
+#test
+async fun the_bar_searches_and_moves_the_window() {
+    var app = ui.test(Towns { query: "", dark: false }, ()).size(460, 260).title_bar(.Own, title: "Towns")
+    await app.type_into(by.label("Search"), "lu")
+    assert(app.model().found() == ["Lugano", "Luzern"])
+    // dragged by its title
+    let title = app.find(by.text("Towns")).rect
+    await app.pointer_drag(title.x + 4.0, title.y + 4.0, title.x + 60.0, title.y + 20.0)
+    await app.press(by.label("Close"))
+    assert(app.window_requests() == [.Move, .Close])
+    for th in [false, true] {
+        var a = ui.test(Towns { query: "", dark: th }, ()).size(460, 260).title_bar(.Own, title: "Towns")
+        assert(a.audit() == [], ui.findings_text(a.audit()))
+    }
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let start = Towns { query: "", dark: false }
+    let first: [Msg] = []
+    let o = options().title("Towns").size(460, 300)
+    if args.len() > 1 && args[1] == "show" {
+        let bar = if args.len() > 2 && args[2] == "system" { TitleBar.System } else { TitleBar.Own }
+        match await run_with(start, (), o.title_bar(bar), first) {
+            Ok(_) => {}
+            Err(e) => print(f"no window: {e}")
+        }
+        return
+    }
+    var w = window.headless(460, 300, 1.0, framed: false)
+    w.set_title("Towns")
+    // the maximise button, then the title dragged
+    for (x, y) in [(460.0 - 46.0 * 1.5, 20.0), (120.0, 20.0)] {
+        w.inject(Event.PointerMove(x, y))
+        w.inject(Event.PointerButton(Button.Left, true, x, y))
+        w.inject(Event.PointerMove(x + 10.0, y))
+        w.inject(Event.PointerButton(Button.Left, false, x + 10.0, y))
+    }
+    let (_, done) = await run_on(start, (), o.title_bar(.Own), first, w)
+    for r in done.requested() {
+        print(r)
+    }
+    print(done.state().maximized)
+}

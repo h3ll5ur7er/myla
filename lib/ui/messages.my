@@ -91,6 +91,49 @@ pub fun palette_none() -> Message {
     return Message { domain: DOMAIN, key: "palette_none", args: [] }
 }
 
+// The names of the window's buttons for a screen reader, as the system's own
+// title bars have them: puts the window away to the task bar.
+// en-GB: Minimise
+// de-CH: Minimieren
+// en-US: Minimize
+// fr: Réduire
+// it: Riduci a icona
+// vi: Thu nhỏ
+pub fun window_minimize() -> Message {
+    return Message { domain: DOMAIN, key: "window_minimize", args: [] }
+}
+
+// Makes the window fill the screen.
+// en-GB: Maximise
+// de-CH: Maximieren
+// en-US: Maximize
+// fr: Agrandir
+// it: Ingrandisci
+// vi: Phóng to
+pub fun window_maximize() -> Message {
+    return Message { domain: DOMAIN, key: "window_maximize", args: [] }
+}
+
+// Puts a window that fills the screen back to its size before.
+// en-GB: Restore
+// de-CH: Wiederherstellen
+// fr: Restaurer
+// it: Ripristina
+// vi: Khôi phục
+pub fun window_restore() -> Message {
+    return Message { domain: DOMAIN, key: "window_restore", args: [] }
+}
+
+// Closes the window.
+// en-GB: Close
+// de-CH: Schliessen
+// fr: Fermer
+// it: Chiudi
+// vi: Đóng
+pub fun window_close() -> Message {
+    return Message { domain: DOMAIN, key: "window_close", args: [] }
+}
+
 // en-GB: Ctrl
 // de-CH: Ctrl
 // fr: Ctrl
@@ -354,25 +397,25 @@ pub fun sources() -> [Source] {
 }
 
 // locales/en-GB.ftl
-const CATALOG_EN_GB: str = "cut = Cut\ncopy = Copy\npaste = Paste\nselect_all = Select all\nok = OK\npalette_prompt = Type a command\npalette_none = No matching commands\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Shift\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Control\nkey_space = Space\nkey_enter = Enter\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_home = Home\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
+const CATALOG_EN_GB: str = "cut = Cut\ncopy = Copy\npaste = Paste\nselect_all = Select all\nok = OK\npalette_prompt = Type a command\npalette_none = No matching commands\nwindow_minimize = Minimise\nwindow_maximize = Maximise\nwindow_restore = Restore\nwindow_close = Close\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Shift\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Control\nkey_space = Space\nkey_enter = Enter\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_home = Home\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
 
 // locales/de-CH.ftl
-const CATALOG_DE_CH: str = "cut = Ausschneiden\ncopy = Kopieren\npaste = Einfügen\nselect_all = Alles auswählen\nok = OK\npalette_prompt = Befehl eingeben\npalette_none = Keine passenden Befehle\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Shift\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Control\nkey_space = Space\nkey_enter = Enter\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_home = Home\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
+const CATALOG_DE_CH: str = "cut = Ausschneiden\ncopy = Kopieren\npaste = Einfügen\nselect_all = Alles auswählen\nok = OK\npalette_prompt = Befehl eingeben\npalette_none = Keine passenden Befehle\nwindow_minimize = Minimieren\nwindow_maximize = Maximieren\nwindow_restore = Wiederherstellen\nwindow_close = Schliessen\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Shift\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Control\nkey_space = Space\nkey_enter = Enter\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_home = Home\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
 
 // locales/en-US.ftl
-const CATALOG_EN_US: str = ""
+const CATALOG_EN_US: str = "window_minimize = Minimize\nwindow_maximize = Maximize\n"
 
 // locales/fr.ftl
-const CATALOG_FR: str = "cut = Couper\ncopy = Copier\npaste = Coller\nselect_all = Tout sélectionner\nok = OK\npalette_prompt = Saisissez une commande\npalette_none = Aucune commande correspondante\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Maj\nkey_cmd = Cmd\nkey_meta = Méta\nkey_control = Ctrl\nkey_space = Espace\nkey_enter = Entrée\nkey_tab = Tab\nkey_backspace = Retour arrière\nkey_escape = Échap\nkey_up = Haut\nkey_down = Bas\nkey_left = Gauche\nkey_right = Droite\nkey_home = Origine\nkey_end = Fin\nkey_page_up = Pg préc\nkey_page_down = Pg suiv\nkey_insert = Inser\nkey_delete = Suppr\nkey_caps_lock = Verr Maj\n"
+const CATALOG_FR: str = "cut = Couper\ncopy = Copier\npaste = Coller\nselect_all = Tout sélectionner\nok = OK\npalette_prompt = Saisissez une commande\npalette_none = Aucune commande correspondante\nwindow_minimize = Réduire\nwindow_maximize = Agrandir\nwindow_restore = Restaurer\nwindow_close = Fermer\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Maj\nkey_cmd = Cmd\nkey_meta = Méta\nkey_control = Ctrl\nkey_space = Espace\nkey_enter = Entrée\nkey_tab = Tab\nkey_backspace = Retour arrière\nkey_escape = Échap\nkey_up = Haut\nkey_down = Bas\nkey_left = Gauche\nkey_right = Droite\nkey_home = Origine\nkey_end = Fin\nkey_page_up = Pg préc\nkey_page_down = Pg suiv\nkey_insert = Inser\nkey_delete = Suppr\nkey_caps_lock = Verr Maj\n"
 
 // locales/fr-CH.ftl
 const CATALOG_FR_CH: str = "key_shift = Shift\nkey_meta = Meta\nkey_space = Space\nkey_enter = Enter\nkey_backspace = Backspace\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_home = Home\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
 
 // locales/it.ftl
-const CATALOG_IT: str = "cut = Taglia\ncopy = Copia\npaste = Incolla\nselect_all = Seleziona tutto\nok = OK\npalette_prompt = Digita un comando\npalette_none = Nessun comando corrispondente\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Maiusc\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Ctrl\nkey_space = Spazio\nkey_enter = Invio\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Esc\nkey_up = Su\nkey_down = Giù\nkey_left = Sinistra\nkey_right = Destra\nkey_home = Home\nkey_end = Fine\nkey_page_up = Pag su\nkey_page_down = Pag giù\nkey_insert = Ins\nkey_delete = Canc\nkey_caps_lock = Bloc Maiusc\n"
+const CATALOG_IT: str = "cut = Taglia\ncopy = Copia\npaste = Incolla\nselect_all = Seleziona tutto\nok = OK\npalette_prompt = Digita un comando\npalette_none = Nessun comando corrispondente\nwindow_minimize = Riduci a icona\nwindow_maximize = Ingrandisci\nwindow_restore = Ripristina\nwindow_close = Chiudi\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Maiusc\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Ctrl\nkey_space = Spazio\nkey_enter = Invio\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Esc\nkey_up = Su\nkey_down = Giù\nkey_left = Sinistra\nkey_right = Destra\nkey_home = Home\nkey_end = Fine\nkey_page_up = Pag su\nkey_page_down = Pag giù\nkey_insert = Ins\nkey_delete = Canc\nkey_caps_lock = Bloc Maiusc\n"
 
 // locales/it-CH.ftl
 const CATALOG_IT_CH: str = "key_shift = Shift\nkey_space = Space\nkey_enter = Enter\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
 
 // locales/vi.ftl
-const CATALOG_VI: str = "cut = Cắt\ncopy = Sao chép\npaste = Dán\nselect_all = Chọn tất cả\nok = OK\npalette_prompt = Nhập lệnh\npalette_none = Không có lệnh nào phù hợp\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Shift\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Control\nkey_space = Space\nkey_enter = Enter\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_home = Home\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
+const CATALOG_VI: str = "cut = Cắt\ncopy = Sao chép\npaste = Dán\nselect_all = Chọn tất cả\nok = OK\npalette_prompt = Nhập lệnh\npalette_none = Không có lệnh nào phù hợp\nwindow_minimize = Thu nhỏ\nwindow_maximize = Phóng to\nwindow_restore = Khôi phục\nwindow_close = Đóng\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Shift\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Control\nkey_space = Space\nkey_enter = Enter\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_home = Home\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
