@@ -38,7 +38,7 @@ import subprocess
 import tempfile
 import unittest
 
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON, run_argv, target_flags
+from ._native import CAN_BUILD_NATIVE, SKIP_REASON, run_argv, shown, target_flags
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
@@ -401,9 +401,9 @@ class PrivMembers(unittest.TestCase):
         proc = self.bare("check", self.program("dir_invalid.my", REFUSED["package_field"][0]), "--package", where)
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(proc.stderr, (
-            f"module error: the package in '{where}' has no name: its folder's name 'my-shapes' is not a valid"
+            f"module error: the package in '{shown(where)}' has no name: its folder's name 'my-shapes' is not a valid"
             " package name; set one in its myla.toml ([package] name = \"my_shapes\") or write --package"
-            f" name={where}\n"))
+            f" name={shown(where)}\n"))
         # a name given with the directory needs none
         proc = self.bare("check", self.program("dir_named.my", "from geo.shapes import circle\nfun main() {\n    print(circle(\"x\", 1).area())\n}\n"),
                          "--package", f"geo={where}")

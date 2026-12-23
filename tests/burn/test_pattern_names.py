@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+from ._native import shown
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 HEAD = "enum Color { Red\n    Green\n    Custom(int) }\n\n"
@@ -24,7 +25,7 @@ class PatternNames(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(src)
             proc = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
-            return proc.returncode, proc.stderr.replace(path, "p.my")
+            return proc.returncode, proc.stderr.replace(shown(path), "p.my")
 
     def test_a_near_variant_is_warned_of(self) -> None:
         self.assertEqual(self.check(matching('        .Red => "r"\n        Gren => "g"\n')), (0,

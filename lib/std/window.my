@@ -1659,8 +1659,8 @@ fun with_event(pending: [Event], e: Event) -> [Event] {
     let n = out.len()
     if n > 0 {
         let merged = match (out[n - 1], e) {
-            (PointerMove(_, _), PointerMove(_, _)) => true
-            (Resize(_, _, _), Resize(_, _, _)) => true
+            (Event.PointerMove(_, _), Event.PointerMove(_, _)) => true
+            (Event.Resize(_, _, _), Event.Resize(_, _, _)) => true
             _ => false
         }
         if merged {
@@ -2070,7 +2070,8 @@ impl Win32Window {
 impl WaylandWindow {
     // What the compositor said since the last time, as `pending`'s events.
     fun absorb(var self) {
-        for m in self.conn.take() {
+        let said: [wayland.WlEvent] = self.conn.take()
+        for m in said {
             match m {
                 Size(w, h, k) => { self.pending = with_event(self.pending, Event.Resize(w, h, k)) }
                 State(maximized, framed, can_minimize, can_maximize) => {

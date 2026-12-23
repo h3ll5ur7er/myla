@@ -25,7 +25,7 @@ import sys
 import tempfile
 import unittest
 
-from ._native import HOST_TARGET
+from ._native import HOST_TARGET, shown
 from ._tools import STDLIB_ROOT, native_compiler, selfhost_tool
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
@@ -129,7 +129,7 @@ class Names(unittest.TestCase):
                     build()
                     ran = subprocess.run([os.path.join(tmp, "out")], capture_output=True, text=True)
                     self.assertEqual((ran.returncode, ran.stdout), (1, "34\n"))
-                    self.assertEqual(ran.stderr, f"runtime error: on purpose\n  --> {src}:7:10\n")
+                    self.assertEqual(ran.stderr, f"runtime error: on purpose\n  --> {shown(src)}:7:10\n")
 
 
 class SizeReport(unittest.TestCase):

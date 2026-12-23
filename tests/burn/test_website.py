@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.burn._native import shown
 from tests.burn._tools import STDLIB_ROOT, myla_tool, selfhost_tool
 
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -276,7 +277,7 @@ class Reference(unittest.TestCase):
             bad = os.path.join(tmp, "my-app", "x.my")
             p = subprocess.run([doc, "-o", out, bad], capture_output=True, text=True, timeout=300)
             self.assertEqual((p.stderr, p.returncode), (
-                f"{bad}: the package in '{os.path.join(tmp, 'my-app')}' has no name: its folder's name 'my-app' is not a"
+                f"{bad}: the package in '{shown(os.path.join(tmp, 'my-app'))}' has no name: its folder's name 'my-app' is not a"
                 " valid package name; set one in its myla.toml ([package] name = \"my_app\")\n", 1))
 
     def test_the_ui_library_s_page_names_every_public_item(self) -> None:
