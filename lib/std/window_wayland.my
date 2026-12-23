@@ -557,7 +557,7 @@ impl Conn {
         self.flush()
         let room: int64 = 16384
         let p = __alloc(room)
-        let got = __alloc(8 + os.MOST_FDS * 8)
+        let got = __alloc(29 * 8)                            // (`sock_recv_fds`' room)
         while self.failed.len() == 0 {
             let n = os.sock_recv_fds(self.fd, p, room, got)
             if n == -os.WOULD_BLOCK {

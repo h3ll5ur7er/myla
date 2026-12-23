@@ -49,7 +49,7 @@ A buffer is behind by what changed since it was written (`Buffer.stale`): those 
 
 The keymap comes as text, 65 KB of it: every key's symbols by name, and types that say which modifiers choose which. `std.window_xkb` reads it in 2 ms and answers what X11's server answers for the X11 window, a symbol for a key at a state of the modifiers; from there on both are one (`key_events`).
 
-- **Layouts are the file's**, all of them: nothing of a layout is in Myla. What is in Myla are the symbols' names (7 KB, `SymbolNames`: those that a layout of xkeyboard-config or libX11's Compose file uses). The Compose file's sequences that name Greek, Cyrillic, Hebrew or kana keys are read now as well, on X11 too.
+- **Layouts are the file's**, all of them: nothing of a layout is in Myla. What is in Myla are the symbols' names (8 KB, `SymbolNames`): all that stand for a character, not only the layouts' own, since an on-screen keyboard makes keymaps of others (`ecircumflexacute` for `ế`). The Compose file's sequences that name Greek, Cyrillic, Hebrew or kana keys are read now as well, on X11 too.
 - **`Key` in another script's layout** is the Latin letter another layout of the keymap has there, so Ctrl+C is Ctrl+C in a Russian layout beside an English one.
 - **Repeating** is the client's job: the loop has the time of the next repeat, and types once however late it is.
 - `Key.Unknown` is minus the key's number where the symbol has no name here (the media keys).
@@ -96,7 +96,7 @@ A compositor without the protocol (Weston) has no input method here, but dead ke
 | Resize, maximise, restore | yes | labwc, Mutter; a drag of the corner on Sway and labwc |
 | Fractional and whole scales | yes | Sway, changed while it runs |
 | Keys, layouts, dead keys, repeating | yes | Sway and labwc (a German keymap, wlroots' virtual keyboard), Mutter (US) |
-| Every layout's keymap | | 589 of xkeyboard-config against libxkbcommon by hand, 48 in the test |
+| Every layout's keymap | | 589 of xkeyboard-config against libxkbcommon by hand, 48 in the test, and every name of a character up to U+3200 |
 | Pointer, wheel, a drag by the title bar | yes | Sway, labwc; lib/ui's bar on Mutter |
 | Touchpad, `axis_value120` | yes | |
 | The pointer's shape, by name and from a theme | yes | taken without an error; nobody looked |

@@ -948,6 +948,17 @@ fun main() {
     }
 }
 """
+NAMED = """import std.window_keys as keys
+import std.process as process
+import std.fs as fs
+
+fun main() {
+    let names = keys.symbol_names()
+    for n in fs.read_to_string(process.args()[1]).unwrap_or("").split(" ") {
+        print(match keys.symbol_char(names.symbol(n)) { Some(c) => c as int32, None => 0 })
+    }
+}
+"""
 # (layout, variant, options)
 LAYOUTS = [("us", "", ""), ("us", "intl", ""), ("us", "dvorak", "compose:ralt"), ("gb", "", ""), ("de", "", ""), ("de", "neo", ""), ("ch", "", ""),
            ("ch", "fr", ""), ("fr", "", ""), ("fr", "bepo", ""), ("be", "", ""), ("es", "", ""), ("it", "", ""), ("pt", "", ""), ("br", "", ""),
@@ -962,6 +973,31 @@ STATES = [0, SHIFT, LOCK, SHIFT | LOCK, NUM, NUM | SHIFT, ALTGR, ALTGR | SHIFT, 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 @unittest.skipUnless(ON_LINUX, "Linux's keymaps")
 class Keymaps(unittest.TestCase):
+    def test_every_named_character(self) -> None:
+        """What a keymap may call a character, not only the layouts' own: an
+        on-screen keyboard's keymap has `ecircumflexacute` for Vietnamese."""
+        lib = xkbcommon()
+        if lib is None:
+            self.skipTest("libxkbcommon isn't installed")
+        lib.xkb_utf32_to_keysym.restype = ctypes.c_uint32
+        names: dict[str, int] = {}
+        for c in [*range(0x20, 0x7f), *range(0xa0, 0x3200)]:
+            text = ctypes.create_string_buffer(64)
+            lib.xkb_keysym_get_name(lib.xkb_utf32_to_keysym(c), text, 64)
+            names[text.value.decode()] = c
+        self.assertIn("ecircumflexacute", names)
+        with tempfile.TemporaryDirectory() as tmp:
+            path, binary, listed = write_program(tmp, NAMED), os.path.join(tmp, "named"), os.path.join(tmp, "names")
+            native_build(Program(path), binary)
+            with open(listed, "w", encoding="utf-8") as fh:
+                fh.write(" ".join(names))
+            argv, executable = run_argv(binary, "named", (listed,))
+            got = subprocess.run(argv, executable=executable, capture_output=True, text=True, timeout=300).stdout.split()
+        # (braille's keys and Hangul's letters are no keyboard's symbols here)
+        wrong = {n: (hex(c), g) for (n, c), g in zip(names.items(), got, strict=True)
+                 if int(g) != c and not n.startswith(("braille_", "Hangul_"))}
+        self.assertEqual(wrong, {})
+
     def test_against_libxkbcommon(self) -> None:
         lib = xkbcommon()
         if lib is None or not compiled(lib, "us")[0]:

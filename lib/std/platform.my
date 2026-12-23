@@ -1584,12 +1584,11 @@ pub fun sock_send_fd(h: int64, p: int64, n: int64, fd: int64) -> int64 {
     return r
 }
 
-// How many descriptors one receive may bring (libwayland sends 28 at most),
-// and the room for them: their number, then each, eight bytes apiece.
-pub const MOST_FDS: int64 = 28
+// How many descriptors one receive may bring (libwayland sends 28 at most).
+const MOST_FDS: int64 = 28
 
 // `sock_recv` with the descriptors that came beside the bytes, closed on
-// exec: their number at `fds`, then they.
+// exec: their number at `fds`, then each (at most 28), eight bytes apiece.
 pub fun sock_recv_fds(h: int64, p: int64, n: int64, fds: int64) -> int64 {
     __store64(fds, 0)
     let m = msg_header(0, 0, p, n)
