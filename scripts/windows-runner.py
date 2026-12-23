@@ -421,10 +421,18 @@ def may_empty(out: str) -> bool:
 
 def build(out: str, myla: str, jobs: int) -> int:
     sys.path.insert(0, _REPO)
+    from tests.burn import _native
+
+    # test_windows' SOCKETS reads std's handles through `std.forge`, which
+    # only the tests' copy of the standard library has (MYLA-1484)
+    with _native.forging_std():
+        return _build(out, myla, jobs, _native.STDLIB_ROOT)
+
+
+def _build(out: str, myla: str, jobs: int, stdlib: str) -> int:
     from tests.burn import test_windows as tw
     from tests.burn.test_concurrency_stress import _DIR as STRESS_DIR, EXPECTED, EXPECTED_STDERR
 
-    stdlib = os.path.join(_REPO, "lib")
     myla = os.path.abspath(myla)
     if not may_empty(out):
         raise SystemExit(f"windows-runner: {out} isn't a bundle (no cases.json) and isn't empty: "
