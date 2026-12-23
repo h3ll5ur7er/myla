@@ -901,7 +901,7 @@ The window behaves as every other one: dragging the bar moves it, a double click
 
 Put `.moves_window()` on any other view to move the window by it.
 
-Some systems insist on their own title bar, and in a web page the browser has it. Then the buttons and the title are left out, and a `title_bar` shows only what you put into it.
+Some systems insist on their own title bar, and in a web page the browser has it. Then the buttons and the title are left out, and a `title_bar` shows only what you put into it. GNOME on Wayland has none at all: there the library draws its own, also when you ask for `.System`.
 
 ### Its look
 

@@ -30,7 +30,7 @@ from .linux_calls import SYS_READ, SYS_WRITE, SYS_OPENAT, SYS_CLOSE, SYS_NEWFSTA
 from .linux_calls import SYS_MUNMAP, SYS_MADVISE, SYS_WRITEV, SYS_PIPE2, SYS_DUP3, SYS_CLONE, SYS_EXECVE, SYS_EXIT
 from .linux_calls import SYS_WAIT4, SYS_GETCWD, SYS_RENAMEAT2, SYS_MKDIRAT, SYS_UNLINKAT, SYS_FUTEX, SYS_NANOSLEEP, SYS_SCHED_YIELD
 from .linux_calls import SYS_CLOCK_GETTIME, SYS_EPOLL_PWAIT, SYS_EPOLL_CTL, SYS_EVENTFD2, SYS_EPOLL_CREATE1, SYS_SCHED_GETAFFINITY, SYS_GETDENTS64, SYS_EXIT_GROUP
-from .linux_calls import SYS_CHDIR, SYS_MEMFD_CREATE, SYS_LSEEK, SYS_RT_SIGACTION, SYS_GETPID, SYS_KILL, SYS_PIDFD_OPEN, SYS_GETRANDOM
+from .linux_calls import SYS_CHDIR, SYS_MEMFD_CREATE, SYS_LSEEK, SYS_FTRUNCATE, SYS_RT_SIGACTION, SYS_GETPID, SYS_KILL, SYS_PIDFD_OPEN, SYS_GETRANDOM
 from .linux_calls import SYS_SOCKET, SYS_BIND, SYS_LISTEN, SYS_CONNECT, SYS_GETSOCKNAME, SYS_GETPEERNAME, SYS_SENDTO, SYS_RECVFROM
 from .linux_calls import SYS_SETSOCKOPT, SYS_GETSOCKOPT, SYS_SHUTDOWN, SYS_SENDMSG, SYS_RECVMSG, SYS_ACCEPT4, SYS_IOCTL, SYS_FCNTL
 from .linux_calls import SYS_READLINKAT, SYS_GETUID
@@ -1559,6 +1559,96 @@ fun ready_events(got: int64, events: int64) -> int64 {
 // The socket `h` closed.
 pub fun sock_close(h: int64) -> int64 {
     return sys(SYS_CLOSE, h, 0, 0)
+}
+
+// --- descriptors and memory shared with another program (MYLA-1941) ------------------
+// What a Wayland compositor is spoken to with, beside a socket's bytes: open
+// descriptors, handed over with some of them, and memory it reads too.
+
+// `sock_send` with the descriptor `fd` beside the bytes (none below 0): the
+// peer gets one of its own for the same thing.
+pub fun sock_send_fd(h: int64, p: int64, n: int64, fd: int64) -> int64 {
+    if fd < 0 {
+        return sock_send(h, p, n)
+    }
+    let m = msg_header(0, 0, p, n)
+    let c = __alloc(24)                         // a `cmsghdr` and one descriptor
+    __store64(c, 20)
+    __store64(c + 8, 1 | (1 << 32))             // SOL_SOCKET, SCM_RIGHTS
+    __store64(c + 16, fd)
+    __store64(m + 32, c)
+    __store64(m + 40, 24)
+    let r = sys(SYS_SENDMSG, h, m, 16384)       // MSG_NOSIGNAL
+    __free(c)
+    __free(m)
+    return r
+}
+
+// How many descriptors one receive may bring (libwayland sends 28 at most).
+const MOST_FDS: int64 = 28
+
+// `sock_recv` with the descriptors that came beside the bytes, closed on
+// exec: their number at `fds`, then each (at most 28), eight bytes apiece.
+pub fun sock_recv_fds(h: int64, p: int64, n: int64, fds: int64) -> int64 {
+    __store64(fds, 0)
+    let m = msg_header(0, 0, p, n)
+    let room = 16 + MOST_FDS * 4
+    let c = __alloc(room)
+    __store64(m + 32, c)
+    __store64(m + 40, room)
+    let r = sys(SYS_RECVMSG, h, m, 1073741824)  // MSG_CMSG_CLOEXEC
+    if r >= 0 && __load64(m + 40) >= 20 && __load64(c + 8) == (1 | (1 << 32)) {
+        let count = (__load64(c) - 16) / 4
+        var i: int64 = 0
+        while i < count {
+            __store64(fds + 8 + i * 8, __load32(c + 16 + i * 4) as int64)
+            i += 1
+        }
+        __store64(fds, count)
+    }
+    __free(c)
+    __free(m)
+    return r
+}
+
+// `n` bytes of zeroed memory with no name in the file system: a descriptor
+// for them, closed on exec, for `map_shared` and for another program's.
+// (UNSUPPORTED in the interpreter, which has no memory to share.)
+pub fun shared_memory(n: int64) -> int64 {
+    let fd = sys(SYS_MEMFD_CREATE, __addr_of("myla") + 8, 3, 0)  // MFD_CLOEXEC | MFD_ALLOW_SEALING
+    if fd < 0 {
+        return fd
+    }
+    let r = sys(SYS_FTRUNCATE, fd, n, 0)
+    if r < 0 {
+        close(fd)
+        return r
+    }
+    sys(SYS_FCNTL, fd, 1033, 3)                 // F_ADD_SEALS: it stays this large (F_SEAL_SHRINK), and so sealed
+    return fd
+}
+
+// The first `n` bytes of what `fd` stands for as memory: its address. With
+// `write`, what is written there is seen by all who mapped it, else it is
+// only for reading.
+pub fun map_shared(fd: int64, n: int64, write: bool) -> int64 {
+    if write {
+        return sys5(SYS_MMAP, 0, n, 3, 1, fd)   // PROT_READ | PROT_WRITE, MAP_SHARED
+    }
+    return sys5(SYS_MMAP, 0, n, 1, 2, fd)       // PROT_READ, MAP_PRIVATE
+}
+
+// A pipe: the end to read from and the end to write to, both closed on
+// exec; or minus the cause, and -1.
+pub fun open_pipe() -> (int64, int64) {
+    let v = __alloc(8)
+    let r = sys(SYS_PIPE2, v, 524288, 0)        // O_CLOEXEC
+    let (a, b) = (__load32(v) as int64, __load32(v + 4) as int64)
+    __free(v)
+    if r < 0 {
+        return (r, -1)
+    }
+    return (a, b)
 }
 
 // What std.net reads of the system's configuration: `which` 0, the path of

@@ -394,10 +394,10 @@ async fun ask(c: Client, k: RawKey) -> bool {
     return false
 }
 
-// Whether lib/ui starts an input method's client for a window that is
-// headless or not.
-pub fun ibus_wanted(headless: bool) -> bool {
-    return ON_LINUX && !headless && env("MYLA_UI_INPUT_METHOD") != "off"
+// Whether lib/ui starts an input method's client for a window that
+// `shown_by` shows (`Window.shown_by`): for X11's alone.
+pub fun ibus_wanted(shown_by: str) -> bool {
+    return ON_LINUX && shown_by == "x11" && env("MYLA_UI_INPUT_METHOD") != "off"
 }
 
 // The input method's client of a window whose waker is `waker`: what the

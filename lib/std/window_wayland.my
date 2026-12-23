@@ -1,0 +1,1741 @@
+// std.window_wayland — the Wayland protocol, in Myla: what std.window's
+// second Linux backend says to a compositor and how it reads the answers
+// (docs/Architecture/UI/Wayland.md). No library: the socket, the descriptors
+// beside its bytes and the shared memory are std.platform's.
+//
+// - Everything is messages to and from numbered objects. `Conn.call` writes a
+//   request, `Conn.dispatch` reads an event by the kind of its object
+//   (`Kind`); what concerns the program goes into `events` as `WlEvent`s,
+//   which std.window makes its own events of.
+// - A window has no surface of the compositor's to draw on: it hands over
+//   pictures in shared memory (`Buffer`) and gets each back once it is no
+//   longer read (`present`). Its size is the compositor's to say, but only
+//   the picture that has it answers (`ack_configure` in `present`).
+// - Sizes and places are the compositor's points; `scale` makes pixels of
+//   them, and every `WlEvent` is in pixels.
+// - What a compositor may lack is asked by the registry: the frame drawn by
+//   it (`xdg-decoration`), fractional scales, the pointer's shapes, the
+//   primary selection, input methods (`text-input-v3`).
+//
+// Not here (their own tasks): touch, drag and drop between programs, more
+// than one seat, `WAYLAND_SOCKET`.
+
+from .io import eprint
+from .window_x11 import XError, text_of, latin1_of
+from .ioerror import IoError, from_cause
+from .image import Rect, rect
+import .image as image
+import .platform as os
+import .str as str_m // rfind, starts_with
+import .option as option_m // unwrap_or
+import .int as int_m // max, min
+import .float as float_m // round
+import .list as list_m // insert, remove_at
+import .map as map_m // get
+import .bytes as bytes_m // from_str, to_str
+import .num as num
+import .window_xkb as xkb
+from .window_xkb import Keymap
+import .window_cursor as cursors
+from .window_cursor import CursorPicture
+
+// What happened to the window, in pixels.
+pub enum WlEvent {
+    // the window's size and scale
+    Size(int, int, float)
+    // maximised, framed by the compositor, whether it can be minimised and
+    // maximised
+    State(bool, bool, bool, bool)
+    Close
+    Focus(bool)
+    // the symbol that names the key, the one it gives now, the modifiers as
+    // X11 has them, whether it was pressed
+    Key(int64, int64, int, bool)
+    Move(float, float)
+    Leave
+    // a button by X11's number
+    Button(int, bool)
+    // steps to the right and down
+    Scroll(float, float)
+    // the picture shown last is on the screen: the next one's turn
+    Frame
+    // an input method's composition: the text and its highlighted part, or
+    // the caret (start and end alike), -1 for none
+    Composed(str, int, int)
+    Typed(str)
+}
+
+// What the object of a number is.
+enum Kind {
+    Display
+    Registry
+    Sync
+    FrameDone
+    Base
+    Surface
+    XdgSurface
+    Toplevel
+    Buffer
+    Seat
+    Pointer
+    Keyboard
+    Output
+    Fraction
+    Decoration
+    TextInput
+    // the clipboard's (false) and the primary selection's
+    Device(bool)
+    Offer(bool)
+    Source(bool)
+    // one that says nothing this module needs
+    Other
+}
+
+// --- the wire ---------------------------------------------------------------------
+
+// A message being written: the object and the request, then its arguments,
+// each a multiple of four bytes, in this machine's order (little-endian).
+struct Out {
+    b: [uint8],
+}
+
+impl Out {
+    fun u32(var self, v: int64) {
+        self.b.push((v & 255) as uint8)
+        self.b.push(((v >> 8) & 255) as uint8)
+        self.b.push(((v >> 16) & 255) as uint8)
+        self.b.push(((v >> 24) & 255) as uint8)
+    }
+
+    // The length with the NUL, the bytes, the NUL, zeros to four bytes.
+    fun text(var self, s: str) {
+        self.u32((s.len() + 1) as int64)
+        for x in bytes_m.from_str(s) {
+            self.b.push(x)
+        }
+        self.b.push(0u8)
+        while self.b.len() % 4 != 0 {
+            self.b.push(0u8)
+        }
+    }
+
+    fun done(var self) -> [uint8] {
+        let n = self.b.len()
+        self.b[6] = (n & 255) as uint8
+        self.b[7] = ((n >> 8) & 255) as uint8
+        return self.b
+    }
+}
+
+// The request `op` of the object `id` with the numbers `before`, the text
+// `text` if there is one, and the numbers `after`.
+#test(1i64, 1, [2i64], None, [])["0100000001000c0002000000"]
+#test(3i64, 2, [], Some("hi"), [])["03000000020010000300000068690000"]
+#test(2i64, 0, [7i64], Some("wl_shm"), [1i64, 5i64])["02000000000020000700000007000000776c5f73686d00000100000005000000"]
+fun message_hex(id: int64, op: int, before: [int64], text: Option<str>, after: [int64]) -> str {
+    return hex(message(id, op, before, text, after))
+}
+
+fun hex(b: [uint8]) -> str {
+    var sb = StringBuilder()
+    for x in b {
+        sb.append(f"{x:02x}")
+    }
+    return sb.build()
+}
+
+fun message(id: int64, op: int, before: [int64], text: Option<str>, after: [int64]) -> [uint8] {
+    var o = Out { b: [] }
+    o.u32(id)
+    o.u32(op as int64)
+    for v in before {
+        o.u32(v)
+    }
+    if let Some(s) = text {
+        o.text(s)
+    }
+    for v in after {
+        o.u32(v)
+    }
+    return o.done()
+}
+
+// A message read: its arguments one after the other. One that is shorter
+// than it should be gives zeros.
+struct In {
+    b: [uint8],
+    at: int,
+}
+
+impl In {
+    fun u32(var self) -> int64 {
+        let i = self.at
+        self.at += 4
+        if i + 4 > self.b.len() {
+            return 0
+        }
+        return (self.b[i] as int64) | ((self.b[i + 1] as int64) << 8) | ((self.b[i + 2] as int64) << 16) | ((self.b[i + 3] as int64) << 24)
+    }
+
+    fun i32(var self) -> int {
+        return self.u32() as int
+    }
+
+    // A number with 8 bits after the point.
+    fun fixed(var self) -> float {
+        return (self.i32() as float) / 256.0
+    }
+
+    // An array's bytes.
+    fun bytes(var self) -> [uint8] {
+        let n = self.i32()
+        let i = self.at
+        if n < 0 || i + n > self.b.len() {
+            self.at = self.b.len()
+            return []
+        }
+        self.at += (n + 3) / 4 * 4
+        return self.b[i:i + n]
+    }
+
+    fun text(var self) -> str {
+        let b = self.bytes()
+        return if b.len() == 0 { "" } else { bytes_m.to_str(b[:b.len() - 1]) }
+    }
+}
+
+#test([0u8, 1u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 104u8, 105u8, 0u8, 0u8, 128u8, 255u8, 255u8, 255u8])["256 hi -0.5"]
+#test([1u8, 0u8, 0u8, 0u8, 200u8, 0u8, 0u8, 0u8])["1  0"]
+fun read_back(b: [uint8]) -> str {
+    var m = In { b: b, at: 0 }
+    return f"{m.u32()} {m.text()} {m.fixed()}"
+}
+
+// --- pictures ---------------------------------------------------------------------
+
+// A picture in shared memory: its object, where it is mapped, its size in
+// pixels, whether the compositor may be reading it, and the parts in which
+// it is behind the picture shown last.
+struct Buffer {
+    id: int64,
+    addr: int64,
+    w: int,
+    h: int,
+    busy: bool,
+    stale: [Rect],
+}
+
+// How many pictures there are at most: one shown, one on its way, and for a
+// compositor that takes its time. All busy, the oldest is written over.
+const MOST_BUFFERS: int = 4
+
+// The most parts a buffer keeps apart that it is behind in.
+const MOST_STALE: int = 32
+
+// The RGBA pixels of the rectangle `r` of a picture `stride` pixels wide,
+// whose samples begin at `from`, written as XRGB words into the memory at
+// `to`, `width` pixels wide.
+fun put_pixels(src: int64, stride: int, to: int64, width: int, r: Rect) {
+    for y in r.y..r.y + r.h {
+        var a = src + ((y as int64) * (stride as int64) + (r.x as int64)) * 4
+        var b = to + ((y as int64) * (width as int64) + (r.x as int64)) * 4
+        var left = r.w
+        while left >= 2 {
+            let v = __load64(a)
+            __store64(b, ((v & 1095216660735) << 16) | ((v >> 16) & 1095216660735) | (v & 280375465148160) | -72057589759737856)
+            a += 8
+            b += 8
+            left -= 2
+        }
+        if left > 0 {
+            let v = __load32(a)
+            __store32(b, ((v & 255u32) << 16) | ((v >> 16) & 255u32) | (v & 65280u32) | 4278190080u32)
+        }
+    }
+}
+
+// The rectangle `r` of one buffer's memory copied to another's.
+fun copy_pixels(src: int64, stride: int, to: int64, width: int, r: Rect) {
+    for y in r.y..r.y + r.h {
+        __copy_bytes(to + ((y as int64) * (width as int64) + (r.x as int64)) * 4, src + ((y as int64) * (stride as int64) + (r.x as int64)) * 4,
+                     (r.w as int64) * 4)
+    }
+}
+
+// A program's text on a selection and what others offer there.
+struct Board {
+    // the text this window put there, its source, and whether the compositor
+    // was told
+    own: Option<[uint8]>,
+    source: int64,
+    told: bool,
+    // another program's offer (0: none)
+    offer: int64,
+}
+
+fun no_board() -> Board {
+    return Board { own: None, source: 0, told: false, offer: 0 }
+}
+
+// The names a text goes by, the best first; the last is Latin-1's.
+fun text_types() -> [str] {
+    return ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"]
+}
+
+// A text being written into another program's pipe.
+struct Sending {
+    fd: int64,
+    data: [uint8],
+    at: int,
+}
+
+// The key held down that types itself again, and when next.
+struct Repeat {
+    code: int,
+    due: int64,
+}
+
+// Where text is typed, for the input method: the caret's box in pixels,
+// whether the text has many lines.
+#derive(Eq)
+pub struct TextPlace {
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    multiline: bool,
+}
+
+pub fun text_place(x: int, y: int, width: int, height: int, multiline: bool) -> TextPlace {
+    return TextPlace { x: x, y: y, width: width, height: height, multiline: multiline }
+}
+
+// --- the connection ----------------------------------------------------------------
+
+// A connection to a compositor and the one window std.window made on it.
+pub struct Conn {
+    priv fd: int64,
+    // bytes read and not yet cut into messages, where the next one starts,
+    // and the descriptors that came beside them
+    priv buf: [uint8],
+    priv pos: int,
+    priv fds: [int64],
+    // requests not yet sent
+    priv out: [uint8],
+    priv kinds: [int64: Kind],
+    priv next_id: int64,
+    priv free: [int64],
+    // why the connection ended, "" while it goes on
+    priv failed: str,
+    // what the compositor offers: by interface, its number and version
+    priv globals: [str: (int64, int)],
+    priv synced: int64,
+    priv events: [WlEvent],
+
+    priv compositor: int64,
+    priv shm: int64,
+    priv base: int64,
+    priv seat: int64,
+    priv seat_name: int64,
+    priv surface: int64,
+    priv xdg: int64,
+    priv toplevel: int64,
+    priv viewport: int64,
+    priv decoration: int64,
+
+    // the size in points now, and when neither maximised nor tiled
+    priv width: int,
+    priv height: int,
+    priv floating: (int, int),
+    // what `configure` said and waits for `xdg_surface.configure`, and the
+    // serial that waits for a picture (-1: none)
+    priv said: (int, int, [int]),
+    priv to_ack: int64,
+    priv configured: bool,
+    priv told_size: (int, int, float),
+    priv maximized: bool,
+    priv framed: bool,
+    priv can_minimize: bool,
+    priv can_maximize: bool,
+
+    // the scale's sources: `fractional-scale-v1`'s in 120ths, the
+    // compositor's whole one, the outputs' and those the window is on
+    priv fraction: int,
+    priv whole: int,
+    priv outputs: [int64: (int64, int)],
+    priv on: [int64],
+
+    priv buffers: [Buffer],
+    // the picture shown last: its place in `buffers`, -1 for none yet
+    priv front: int,
+    priv frame_out: bool,
+
+    priv pointer: int64,
+    priv keyboard: int64,
+    priv shapes: int64,
+    priv shape_device: int64,
+    priv keymap: Option<Keymap>,
+    priv mods: int,
+    priv rate: int,
+    priv delay: int,
+    priv repeat: Option<Repeat>,
+    // the serials of the last input, of the last button pressed and of the
+    // pointer's coming in (0: it is outside)
+    priv serial: int64,
+    priv pressed: int64,
+    priv entered: int64,
+    priv wheel: Wheel,
+
+    priv shape: int,
+    priv cursor_surface: int64,
+    // the pictures made of the theme's, by shape and scale: the buffer and
+    // the point
+    priv cursor_pictures: [(int, int): (int64, int, int)],
+
+    // of the clipboard and the primary selection: the managers and devices
+    // (0: the compositor has none), and what is on them
+    priv managers: [int64],
+    priv devices_of: [int64],
+    priv boards: [Board],
+    // the offer of what is dragged over the window
+    priv dragged: int64,
+    priv offers: [int64: [str]],
+    priv sending: [Sending],
+
+    priv text_input: int64,
+    // whether the input method listens to this window, and was told a place
+    priv text_in: bool,
+    priv text_on: bool,
+    priv place: Option<TextPlace>,
+    priv composed: (str, int, int),
+    priv typed: str,
+    // what is composed now, and what was when the program ended it
+    priv composing: str,
+    priv dropped: str,
+}
+
+// The wheel's and the touchpad's turning until the pointer's `frame`: the
+// steps told, else the way in points; and whether there was any.
+struct Wheel {
+    steps: (float, float),
+    way: (float, float),
+    stepped: bool,
+    any: bool,
+}
+
+fun no_wheel() -> Wheel {
+    return Wheel { steps: (0.0, 0.0), way: (0.0, 0.0), stepped: false, any: false }
+}
+
+fun env_var(name: str) -> str {
+    let v = __getenv(name)
+    if __io_errno() != 0 {
+        return ""
+    }
+    return v
+}
+
+// The socket of the display `name`: a path, or a name in the directory
+// `runtime`.
+#test("wayland-0", "/run/user/1000")[Some("/run/user/1000/wayland-0")]
+#test("/tmp/w", "")[Some("/tmp/w")]
+#test("wayland-0", "")[None]
+fun socket_path(name: str, runtime: str) -> Option<str> {
+    if name.starts_with("/") {
+        return Some(name)
+    }
+    return if runtime.len() == 0 || name.len() == 0 { None } else { Some(runtime + "/" + name) }
+}
+
+// How long the compositor may take to answer while the window opens, in
+// milliseconds.
+const ANSWER_MS: int = 5000
+
+// A connection to the compositor `WAYLAND_DISPLAY` names and a window on it,
+// titled `title`, of `w` by `h` points, `framed` by the compositor if it
+// does that. It is on the screen from its first picture on.
+pub fun open(title: str, w: int, h: int, framed: bool) -> Result<Conn, XError> {
+    let name = env_var("WAYLAND_DISPLAY")
+    let Some(path) = socket_path(if name.len() > 0 { name } else { "wayland-0" }, env_var("XDG_RUNTIME_DIR")) else {
+        return Err(XError.NoDisplay("XDG_RUNTIME_DIR is not set"))
+    }
+    // what a picture needs: none under the interpreter
+    let probe = os.shared_memory(4096)
+    if probe < 0 {
+        return Err(XError.Unsupported("shared memory, which Wayland's windows are drawn in"))
+    }
+    let closed = os.close(probe)
+    let fd = os.sock_open(1, 1)
+    if fd < 0 {
+        return Err(XError.Io(from_cause((-fd) as int)))
+    }
+    // (std.platform's record of a socket's path)
+    let made = os.sock_connect(fd, bytes_m.to_str([1u8]) + path)
+    if made < 0 {
+        let closed = os.sock_close(fd)
+        return Err(XError.NoDisplay(f"{path}: {from_cause((-made) as int)}"))
+    }
+    let waits = os.sock_nonblocking(fd, 1)
+    var c = Conn { fd: fd, buf: [], pos: 0, fds: [], out: [], kinds: [1i64: Kind.Display], next_id: 2, free: [],
+                   failed: "", globals: [:], synced: 0, events: [], compositor: 0, shm: 0, base: 0, seat: 0, seat_name: 0, surface: 0, xdg: 0,
+                   toplevel: 0, viewport: 0, decoration: 0, width: w, height: h, floating: (w, h), said: (0, 0, []), to_ack: -1, configured: false,
+                   told_size: (0, 0, 0.0), maximized: false, framed: false, can_minimize: true, can_maximize: true, fraction: 0, whole: 0,
+                   outputs: [:], on: [], buffers: [], front: -1, frame_out: false, pointer: 0, keyboard: 0, shapes: 0, shape_device: 0, keymap: None, mods: 0,
+                   rate: 25, delay: 600, repeat: None, serial: 0, pressed: 0, entered: 0, wheel: no_wheel(), shape: 0, cursor_surface: 0,
+                   cursor_pictures: [:], managers: [0, 0], devices_of: [0, 0], boards: [no_board(), no_board()], dragged: 0, offers: [:], sending: [], text_input: 0, text_in: false, text_on: false, place: None,
+                   composed: ("", -1, -1), typed: "", composing: "", dropped: "" }
+    let r = c.start(title, framed)
+    if r.is_err() {
+        c.close()
+        return Err(r.err().unwrap_or(XError.Protocol("")))
+    }
+    return Ok(c)
+}
+
+impl Conn {
+    // --- requests
+
+    priv fun new_id(var self, k: Kind) -> int64 {
+        var id = self.next_id
+        if self.free.len() > 0 {
+            id = self.free.pop()
+        } else {
+            self.next_id += 1
+        }
+        self.kinds[id] = k
+        return id
+    }
+
+    // The request `op` of the object `id` with numbers alone.
+    priv fun call(var self, id: int64, op: int, args: [int64]) {
+        self.out.extend(message(id, op, args, None, []))
+    }
+
+    priv fun call_text(var self, id: int64, op: int, before: [int64], text: str) {
+        self.out.extend(message(id, op, before, Some(text), []))
+    }
+
+    // The global `name` bound at the version `most` or the compositor's, if
+    // that is less: its object and version, (0, 0) when there is none.
+    priv fun bind(var self, name: str, most: int, k: Kind) -> (int64, int) {
+        let Some((number, version)) = self.globals.get(name) else {
+            return (0, 0)
+        }
+        let v = version.min(most)
+        let id = self.new_id(k)
+        self.out.extend(message(2, 0, [number], Some(name), [v as int64, id]))
+        return (id, v)
+    }
+
+    // What was asked sent, with the descriptor `fd` beside it.
+    fun flush(var self, fd: int64 = -1) {
+        let b = self.out
+        self.out = []
+        var at: int64 = 0
+        let n = b.len() as int64
+        var with_fd = fd
+        while at < n && self.failed.len() == 0 {
+            let r = os.sock_send_fd(self.fd, __list_addr(b) + 16 + at, n - at, with_fd)
+            if r > 0 {
+                at += r
+                with_fd = -1
+            } else if r == -os.WOULD_BLOCK {
+                if os.sock_poll(self.fd, 2, ANSWER_MS as int64) <= 0 {
+                    self.failed = "the compositor reads no more"
+                }
+            } else if r != -os.INTERRUPTED {
+                self.failed = "the connection ended"
+            }
+        }
+    }
+
+    // --- reading
+
+    // What came since, without waiting, its messages read. Whether the
+    // connection still is there.
+    fun poll(var self) -> bool {
+        self.flush()
+        let room: int64 = 16384
+        let p = __alloc(room)
+        let got = __alloc(29 * 8)                            // (`sock_recv_fds`' room)
+        while self.failed.len() == 0 {
+            let n = os.sock_recv_fds(self.fd, p, room, got)
+            if n == -os.WOULD_BLOCK {
+                break
+            }
+            if n == -os.INTERRUPTED {
+                continue
+            }
+            if n <= 0 {
+                self.failed = "the connection ended"
+                break
+            }
+            for i in 0..__load64(got) as int {
+                self.fds.push(__load64(got + 8 + (i as int64) * 8))
+            }
+            if self.pos > 0 {
+                self.buf = self.buf[self.pos:]
+                self.pos = 0
+            }
+            var i: int64 = 0
+            while i < n {
+                self.buf.push(__load8(p + i))
+                i += 1
+            }
+            self.read_all()
+        }
+        __free(p)
+        __free(got)
+        self.flush()
+        return self.failed.len() == 0
+    }
+
+    // The whole messages in `buf`.
+    priv fun read_all(var self) {
+        while self.buf.len() - self.pos >= 8 && self.failed.len() == 0 {
+            var head = In { b: self.buf, at: self.pos }
+            let id = head.u32()
+            let word = head.u32()
+            let n = (word >> 16) as int
+            if n < 8 {
+                self.failed = "a message without a length"
+                return
+            }
+            if self.buf.len() - self.pos < n {
+                return
+            }
+            let m = In { b: self.buf[self.pos + 8:self.pos + n], at: 0 }
+            self.pos += n
+            if let Some(k) = self.kinds.get(id) {
+                self.dispatch(k, id, (word & 65535) as int, m)
+            }
+        }
+    }
+
+    // Everything asked so far answered, or an error: it blocks, while the
+    // window opens.
+    priv fun wait_for(var self, done: (Conn) -> bool) -> Result<(), XError> {
+        let end = __clock_ns() + (ANSWER_MS as int64) * 1000000
+        while self.poll() {
+            if done(self) {
+                return Ok(())
+            }
+            let left = (end - __clock_ns()) / 1000000
+            if left <= 0 {
+                return Err(XError.Protocol(f"the compositor didn't answer in {ANSWER_MS} ms"))
+            }
+            let ready = os.sock_poll(self.fd, 1, left)
+        }
+        return Err(XError.Protocol(self.failed))
+    }
+
+    priv fun roundtrip(var self) -> Result<(), XError> {
+        let id = self.new_id(Kind.Sync)
+        self.call(1, 0, [id])
+        return self.wait_for((c: Conn) => c.synced == id)
+    }
+
+    // The next descriptor that came, -1 for none.
+    priv fun take_fd(var self) -> int64 {
+        return if self.fds.len() == 0 { -1 } else { self.fds.remove_at(0) }
+    }
+
+    // The compositor's word `op` about the object `id` of the kind `k`.
+    priv fun dispatch(var self, k: Kind, id: int64, op: int, given: In) {
+        var m = given
+        match k {
+            Display => {
+                if op == 0 {
+                    let what = m.u32()
+                    let code = m.u32()
+                    self.failed = f"{m.text()} (object {what}, error {code})"
+                    // the program did nothing wrong, so its window would
+                    // end without a word
+                    eprint(f"std.window: the Wayland compositor closed the window: {self.failed}\n")
+                } else {
+                    let gone = m.u32()
+                    self.kinds.remove(gone)
+                    self.free.push(gone)
+                }
+            }
+            Registry => {
+                let number = m.u32()
+                if op == 0 {
+                    let name = m.text()
+                    let version = m.i32()
+                    if name == "wl_output" {
+                        self.output(number, version)
+                    } else {
+                        self.globals[name] = (number, version)
+                    }
+                } else {
+                    for (o, (n, _)) in self.outputs.items() {
+                        if n == number {
+                            self.outputs.remove(o)
+                            self.on = self.on.filter((x) => x != o)
+                            self.rescale()
+                        }
+                    }
+                }
+            }
+            Sync => { self.synced = id }
+            FrameDone => {
+                self.frame_out = false
+                self.events.push(WlEvent.Frame)
+            }
+            Base => { self.call(self.base, 3, [m.u32()]) }                // pong
+            Toplevel => { self.toplevel_says(op, m) }
+            XdgSurface => { self.configure(m.u32()) }
+            Decoration => { self.framed = m.u32() == 2 }
+            Surface => {
+                if op == 0 || op == 1 {
+                    let o = m.u32()
+                    self.on = self.on.filter((x) => x != o)
+                    if op == 0 {
+                        self.on.push(o)
+                    }
+                } else if op == 2 {
+                    self.whole = m.i32()
+                }
+                self.rescale()
+            }
+            Fraction => {
+                self.fraction = m.i32()
+                self.rescale()
+            }
+            Output => {
+                if op == 3 {
+                    if let Some((number, _)) = self.outputs.get(id) {
+                        self.outputs[id] = (number, m.i32())
+                    }
+                } else if op == 2 {
+                    self.rescale()
+                }
+            }
+            Buffer => {
+                for i in 0..self.buffers.len() {
+                    if self.buffers[i].id == id {
+                        self.buffers[i].busy = false
+                    }
+                }
+            }
+            Seat => {
+                if op == 0 {
+                    self.devices(m.i32())
+                }
+            }
+            Pointer => { self.pointer_says(op, m) }
+            Keyboard => { self.keyboard_says(op, m) }
+            Device(primary) => { self.device_says(primary, op, m) }
+            Offer(_) => {
+                if op == 0 {
+                    var types = self.offers.get(id).unwrap_or([])
+                    types.push(m.text())
+                    self.offers[id] = types
+                }
+            }
+            Source(primary) => { self.source_says(primary, id, op, m) }
+            TextInput => { self.text_says(op, m) }
+            Other => {}
+        }
+    }
+
+    priv fun output(var self, number: int64, version: int) {
+        let o = self.new_id(Kind.Output)
+        self.out.extend(message(2, 0, [number], Some("wl_output"), [version.min(4) as int64, o]))
+        self.outputs[o] = (number, 1)
+    }
+
+    // --- the window
+
+    priv fun start(var self, title: str, framed: bool) -> Result<(), XError> {
+        let registry = self.new_id(Kind.Registry)
+        self.call(1, 1, [registry])
+        self.roundtrip()?
+        let (compositor, _) = self.bind("wl_compositor", 6, Kind.Other)
+        let (shm, _) = self.bind("wl_shm", 1, Kind.Other)
+        let (base, _) = self.bind("xdg_wm_base", 5, Kind.Base)
+        if compositor == 0 || shm == 0 || base == 0 {
+            return Err(XError.Unsupported("a compositor without wl_compositor, wl_shm or xdg_wm_base"))
+        }
+        self.compositor = compositor
+        self.shm = shm
+        self.base = base
+        let (seat, seat_version) = self.bind("wl_seat", 8, Kind.Seat)
+        self.seat = seat
+        if seat != 0 {
+            for (i, manager) in [(0, "wl_data_device_manager"), (1, "zwp_primary_selection_device_manager_v1")] {
+                let (id, _) = self.bind(manager, 3, Kind.Other)
+                self.managers[i] = id
+                if id != 0 {
+                    self.devices_of[i] = self.new_id(Kind.Device(i == 1))
+                    self.call(id, 1, [self.devices_of[i], seat])
+                }
+            }
+            let (texts, _) = self.bind("zwp_text_input_manager_v3", 1, Kind.Other)
+            if texts != 0 {
+                self.text_input = self.new_id(Kind.TextInput)
+                self.call(texts, 1, [self.text_input, seat])
+            }
+        }
+        let (shapes, _) = self.bind("wp_cursor_shape_manager_v1", 1, Kind.Other)
+        self.shapes = shapes
+        // the outputs' scales, the seat's devices
+        self.roundtrip()?
+        self.surface = self.new_id(Kind.Surface)
+        self.call(self.compositor, 0, [self.surface])
+        let (fractions, _) = self.bind("wp_fractional_scale_manager_v1", 1, Kind.Other)
+        if fractions != 0 {
+            let (viewporter, _) = self.bind("wp_viewporter", 1, Kind.Other)
+            if viewporter != 0 {
+                let f = self.new_id(Kind.Fraction)
+                self.call(fractions, 1, [f, self.surface])
+                self.viewport = self.new_id(Kind.Other)
+                self.call(viewporter, 1, [self.viewport, self.surface])
+            }
+        }
+        self.xdg = self.new_id(Kind.XdgSurface)
+        self.call(self.base, 2, [self.xdg, self.surface])
+        self.toplevel = self.new_id(Kind.Toplevel)
+        self.call(self.xdg, 1, [self.toplevel])
+        self.set_title(title)
+        // (the desktop finds the program's icon by this name)
+        for program in __args()[:1] {
+            self.call_text(self.toplevel, 3, [], program[program.rfind("/").unwrap_or(-1) + 1:])
+        }
+        let (decorations, _) = self.bind("zxdg_decoration_manager_v1", 1, Kind.Other)
+        if decorations != 0 {
+            self.decoration = self.new_id(Kind.Decoration)
+            self.call(decorations, 1, [self.decoration, self.toplevel])
+            self.call(self.decoration, 1, [if framed { 2 } else { 1 }])
+        }
+        self.call(self.surface, 6, [])
+        self.wait_for((c: Conn) => c.configured)?
+        // the state it begins in is no news
+        self.events = self.events.filter((e) => match e {
+            State(_, _, _, _) | Size(_, _, _) => false
+            _ => true
+        })
+        self.told_size = self.pixels()
+        return Ok(())
+    }
+
+    fun set_title(var self, title: str) {
+        // (libwayland takes messages of 4 KB at most)
+        var n = title.len().min(1024)
+        while n < title.len() && (title[n] & 192u8) == 128u8 {
+            n -= 1
+        }
+        self.call_text(self.toplevel, 2, [], title[:n])
+    }
+
+    priv fun toplevel_says(var self, op: int, given: In) {
+        var m = given
+        if op == 0 {
+            let w = m.i32()
+            let h = m.i32()
+            self.said = (w, h, numbers(m.bytes()))
+        } else if op == 1 {
+            self.events.push(WlEvent.Close)
+        } else if op == 3 {
+            let can = numbers(m.bytes())
+            self.can_maximize = can.contains(2)
+            self.can_minimize = can.contains(4)
+        }
+    }
+
+    // What the last configure said holds from now on; its serial `serial` is
+    // answered by the picture of its size.
+    priv fun configure(var self, serial: int64) {
+        let (w, h, states) = self.said
+        let was = self.maximized
+        self.maximized = states.contains(1)
+        if w > 0 && h > 0 {
+            self.width = w
+            self.height = h
+        } else if was && !self.maximized {
+            self.width = self.floating.0
+            self.height = self.floating.1
+        }
+        // (maximised, fullscreen, tiled at an edge)
+        if !states.any((s) => s == 1 || s == 2 || (s >= 5 && s <= 8)) {
+            self.floating = (self.width, self.height)
+        }
+        self.to_ack = serial
+        self.configured = true
+        self.events.push(WlEvent.State(self.maximized, self.framed, self.can_minimize, self.can_maximize))
+        self.resized()
+        let (pw, ph, _) = self.pixels()
+        if self.front >= 0 && self.buffers[self.front].w == pw && self.buffers[self.front].h == ph {
+            // the picture shown has the size already
+            self.answer()
+            self.call(self.surface, 6, [])
+        }
+    }
+
+    priv fun answer(var self) {
+        if self.to_ack >= 0 {
+            self.call(self.xdg, 4, [self.to_ack])
+            self.to_ack = -1
+        }
+    }
+
+    // The pixels a point has.
+    fun scale(self) -> float {
+        if self.viewport != 0 && self.fraction > 0 {
+            return (self.fraction as float) / 120.0
+        }
+        if self.whole > 0 {
+            return self.whole as float
+        }
+        var most = 1
+        for (o, (_, s)) in self.outputs.items() {
+            if self.on.len() == 0 || self.on.contains(o) {
+                most = most.max(s)
+            }
+        }
+        return most as float
+    }
+
+    // The window's size in pixels, and its scale.
+    fun pixels(self) -> (int, int, float) {
+        let k = self.scale()
+        return (((self.width as float) * k).round() as int, ((self.height as float) * k).round() as int, k)
+    }
+
+    priv fun rescale(var self) {
+        if self.configured {
+            self.resized()
+        }
+    }
+
+    priv fun resized(var self) {
+        let now = self.pixels()
+        if now.0 != self.told_size.0 || now.1 != self.told_size.1 || now.2 != self.told_size.2 {
+            self.told_size = now
+            self.events.push(WlEvent.Size(now.0, now.1, now.2))
+            if self.entered != 0 {
+                self.show_cursor()
+            }
+        }
+    }
+
+    // --- pictures
+
+    // Memory of `w` by `h` pixels as a buffer: its object (of the kind `k`)
+    // and where it is mapped; None when the system has none to give.
+    priv fun new_buffer(var self, w: int, h: int, alpha: bool, k: Kind) -> Option<(int64, int64)> {
+        let size = (w as int64) * (h as int64) * 4
+        let fd = os.shared_memory(size)
+        if fd < 0 {
+            return None
+        }
+        let addr = os.map_shared(fd, size, true)
+        if addr < 0 {
+            let closed = os.close(fd)
+            return None
+        }
+        let pool = self.new_id(Kind.Other)
+        let id = self.new_id(k)
+        self.call(self.shm, 0, [pool, size])
+        self.flush(fd)
+        let closed = os.close(fd)
+        self.call(pool, 0, [id, 0, w as int64, h as int64, (w as int64) * 4, if alpha { 0 } else { 1 }])
+        self.call(pool, 1, [])
+        return Some((id, addr))
+    }
+
+    // The buffer the next picture goes into: a free one of the size, else a
+    // new one, else the one shown longest ago. Its place in `buffers`.
+    priv fun next_buffer(var self, w: int, h: int) -> int {
+        for attempt in 0..2 {
+            var same = 0
+            for i in 0..self.buffers.len() {
+                let b = self.buffers[i]
+                if b.w == w && b.h == h {
+                    same += 1
+                    if !b.busy && i != self.front {
+                        return i
+                    }
+                }
+            }
+            if same < 2 || (attempt == 1 && same < MOST_BUFFERS) {
+                break
+            }
+            if attempt == 0 {
+                // one may have come back meanwhile
+                let on = self.poll()
+            } else {
+                for i in 0..self.buffers.len() {
+                    if self.buffers[i].w == w && self.buffers[i].h == h && i != self.front {
+                        return i
+                    }
+                }
+            }
+        }
+        // those of another size that nobody reads go
+        var i = 0
+        while i < self.buffers.len() {
+            let b = self.buffers[i]
+            if (b.w != w || b.h != h) && !b.busy && i != self.front {
+                self.drop_buffer(b)
+                self.buffers.remove_at(i)
+                if self.front > i {
+                    self.front -= 1
+                }
+            } else {
+                i += 1
+            }
+        }
+        let Some((id, addr)) = self.new_buffer(w, h, false, Kind.Buffer) else {
+            return -1
+        }
+        self.buffers.push(Buffer { id: id, addr: addr, w: w, h: h, busy: false, stale: [rect(0, 0, w, h)] })
+        return self.buffers.len() - 1
+    }
+
+    priv fun drop_buffer(var self, b: Buffer) {
+        self.call(b.id, 0, [])
+        os.unmap_memory(b.addr, (b.w as int64) * (b.h as int64) * 4)
+    }
+
+    // The RGBA samples `rgba` of the whole window, `w` by `h` pixels, shown,
+    // of which `rects` changed since the last picture. A picture of a size
+    // the window no longer has isn't shown: the `Size` that says so is on its
+    // way.
+    fun present(var self, rgba: [uint8], w: int, h: int, rects: [Rect]) -> Result<(), XError> {
+        let (pw, ph, k) = self.pixels()
+        if pw != w || ph != h {
+            return Ok(())
+        }
+        let i = self.next_buffer(w, h)
+        if i < 0 {
+            return Err(XError.Io(IoError.Other(12)))
+        }
+        let to = self.buffers[i].addr
+        let whole = rects.any((r) => r.w == w && r.h == h)
+        if !whole {
+            if self.front >= 0 {
+                let f = self.buffers[self.front]
+                for r in self.buffers[i].stale {
+                    let cut = r.intersect(rect(0, 0, f.w, f.h))
+                    if f.w < w || f.h < h {
+                        white(to, w, r)
+                    }
+                    copy_pixels(f.addr, f.w, to, w, cut)
+                }
+            } else {
+                white(to, w, rect(0, 0, w, h))
+            }
+        }
+        for r in rects {
+            put_pixels(__list_addr(rgba) + 16, w, to, w, r)
+        }
+        for j in 0..self.buffers.len() {
+            if j != i && self.buffers[j].w == w && self.buffers[j].h == h {
+                self.buffers[j].stale.extend(rects)
+                if self.buffers[j].stale.len() > MOST_STALE {
+                    self.buffers[j].stale = [rect(0, 0, w, h)]
+                }
+            }
+        }
+        self.buffers[i].stale = []
+        self.buffers[i].busy = true
+        self.front = i
+        self.answer()
+        if self.viewport != 0 {
+            self.call(self.viewport, 2, [self.width as int64, self.height as int64])
+        } else if self.compositor_scales() {
+            self.call(self.surface, 8, [k as int64])
+        }
+        self.call(self.surface, 1, [self.buffers[i].id, 0, 0])
+        if self.version_of("wl_compositor") >= 4 {
+            for r in rects {
+                self.call(self.surface, 9, [r.x as int64, r.y as int64, r.w as int64, r.h as int64])
+            }
+        } else {
+            self.call(self.surface, 2, [0, 0, 2147483647, 2147483647])
+        }
+        if !self.frame_out {
+            self.frame_out = true
+            let f = self.new_id(Kind.FrameDone)
+            self.call(self.surface, 3, [f])
+        }
+        self.call(self.surface, 6, [])
+        self.flush()
+        return if self.failed.len() == 0 { Ok(()) } else { Err(XError.Protocol(self.failed)) }
+    }
+
+    priv fun version_of(self, name: str) -> int {
+        return self.globals.get(name).unwrap_or((0, 0)).1
+    }
+
+    priv fun compositor_scales(self) -> bool {
+        return self.version_of("wl_compositor") >= 3
+    }
+
+    // The picture shown last, RGBA, and its size; None before the first.
+    fun picture(self) -> Option<([uint8], int, int)> {
+        if self.front < 0 {
+            return None
+        }
+        let b = self.buffers[self.front]
+        // (the same exchange of red and blue, back)
+        let n = (b.w as int64) * (b.h as int64) * 4
+        let cell = __alloc(n + 16)
+        __store64(cell, n)
+        __store64(cell + 8, __load64(cell - 16) - 16)
+        put_pixels(b.addr, b.w, cell + 16, b.w, rect(0, 0, b.w, b.h))
+        return Some((__list_of(cell), b.w, b.h))
+    }
+
+    // --- what a title bar asks
+
+    // The pointer, its button held, moves the window (`edge` 0), or drags
+    // the edge with xdg_toplevel's number.
+    fun drag(var self, edge: int) {
+        if self.pressed == 0 {
+            return
+        }
+        if edge == 0 {
+            self.call(self.toplevel, 5, [self.seat, self.pressed])
+        } else {
+            self.call(self.toplevel, 6, [self.seat, self.pressed, edge as int64])
+        }
+        self.flush()
+    }
+
+    fun minimize(var self) {
+        self.call(self.toplevel, 13, [])
+        self.flush()
+    }
+
+    fun maximize(var self, on: bool) {
+        self.call(self.toplevel, if on { 9 } else { 10 }, [])
+        self.flush()
+    }
+
+    // The compositor's menu for the window at a point in pixels.
+    fun menu(var self, x: int, y: int) {
+        if self.serial != 0 {
+            let k = self.scale()
+            self.call(self.toplevel, 4, [self.seat, self.serial, ((x as float) / k) as int64, ((y as float) / k) as int64])
+            self.flush()
+        }
+    }
+
+    // --- the pointer and the keyboard
+
+    // The seat has the devices `caps` (1 a pointer, 2 a keyboard) from now
+    // on.
+    priv fun devices(var self, caps: int) {
+        let release = self.version_of("wl_seat") >= 3
+        if (caps & 1) != 0 && self.pointer == 0 {
+            self.pointer = self.new_id(Kind.Pointer)
+            self.call(self.seat, 0, [self.pointer])
+        } else if (caps & 1) == 0 && self.pointer != 0 {
+            if release {
+                self.call(self.pointer, 1, [])
+            }
+            self.pointer = 0
+            self.entered = 0
+            self.shape_device = 0
+        }
+        if (caps & 2) != 0 && self.keyboard == 0 {
+            self.keyboard = self.new_id(Kind.Keyboard)
+            self.call(self.seat, 1, [self.keyboard])
+        } else if (caps & 2) == 0 && self.keyboard != 0 {
+            if release {
+                self.call(self.keyboard, 0, [])
+            }
+            self.keyboard = 0
+            self.repeat = None
+        }
+    }
+
+    // The serial of an input event: what a request that needs one names.
+    priv fun touched(var self, serial: int64) {
+        self.serial = serial
+        for i in 0..2 {
+            if self.boards[i].own.is_some() && !self.boards[i].told {
+                self.offer_text(i == 1)
+            }
+        }
+    }
+
+    priv fun pointer_says(var self, op: int, given: In) {
+        var m = given
+        let k = self.scale()
+        match op {
+            0 => {
+                self.entered = m.u32()
+                let s = m.u32()
+                self.events.push(WlEvent.Move(m.fixed() * k, m.fixed() * k))
+                self.show_cursor()
+            }
+            1 => {
+                self.entered = 0
+                self.events.push(WlEvent.Leave)
+            }
+            2 => {
+                let time = m.u32()
+                self.events.push(WlEvent.Move(m.fixed() * k, m.fixed() * k))
+            }
+            3 => {
+                let serial = m.u32()
+                let time = m.u32()
+                let button = m.i32()
+                let down = m.u32() == 1
+                self.touched(serial)
+                if down {
+                    self.pressed = serial
+                }
+                self.events.push(WlEvent.Button(button_number(button), down))
+            }
+            4 => {
+                let time = m.u32()
+                let across = m.u32() == 1
+                let v = m.fixed()
+                self.wheel.any = true
+                self.wheel.way = if across { (self.wheel.way.0 + v, self.wheel.way.1) } else { (self.wheel.way.0, self.wheel.way.1 + v) }
+                if self.version_of("wl_seat") < 5 {
+                    self.turned()
+                }
+            }
+            5 => { self.turned() }
+            8 | 9 => {
+                let across = m.u32() == 1
+                let v = (m.i32() as float) / (if op == 9 { 120.0 } else { 1.0 })
+                self.wheel.any = true
+                self.wheel.stepped = true
+                self.wheel.steps = if across { (self.wheel.steps.0 + v, self.wheel.steps.1) } else { (self.wheel.steps.0, self.wheel.steps.1 + v) }
+            }
+            _ => {}
+        }
+    }
+
+    // A frame of the pointer's ends: what turned meanwhile is one event.
+    priv fun turned(var self) {
+        let w = self.wheel
+        if w.any {
+            self.wheel = no_wheel()
+            let (x, y) = if w.stepped { w.steps } else { (w.way.0 / WAY_OF_A_STEP, w.way.1 / WAY_OF_A_STEP) }
+            if x != 0.0 || y != 0.0 {
+                self.events.push(WlEvent.Scroll(x, y))
+            }
+        }
+    }
+
+    priv fun keyboard_says(var self, op: int, given: In) {
+        var m = given
+        match op {
+            0 => {
+                let format = m.u32()
+                let fd = self.take_fd()
+                let size = m.u32()
+                self.repeat = None
+                if format == 1 && fd >= 0 && size > 0 && size < 16777216 {
+                    self.keymap = read_keymap(fd, size)
+                }
+                if fd >= 0 {
+                    let closed = os.close(fd)
+                }
+            }
+            1 => {
+                self.touched(m.u32())
+                self.events.push(WlEvent.Focus(true))
+            }
+            2 => {
+                self.repeat = None
+                self.mods = 0
+                self.events.push(WlEvent.Focus(false))
+            }
+            3 => {
+                self.touched(m.u32())
+                let time = m.u32()
+                let code = m.i32() + 8
+                let down = m.u32() == 1
+                self.key(code, down)
+                let again = match self.keymap {
+                    Some(k) => k.repeats(code)
+                    None => false
+                }
+                if down {
+                    if again && self.rate > 0 {
+                        self.repeat = Some(Repeat { code: code, due: __clock_ns() + (self.delay as int64) * 1000000 })
+                    } else if again {
+                        self.repeat = None
+                    }
+                } else if let Some(r) = self.repeat {
+                    if r.code == code {
+                        self.repeat = None
+                    }
+                }
+            }
+            4 => {
+                let serial = m.u32()
+                let held = m.i32() | m.i32() | m.i32()
+                self.mods = (held & 255) | ((m.i32() & 3) << 13)
+            }
+            5 => {
+                self.rate = m.i32()
+                self.delay = m.i32()
+            }
+            _ => {}
+        }
+    }
+
+    priv fun key(var self, code: int, down: bool) {
+        if down {
+            self.dropped = ""
+        }
+        var name: int64 = 0
+        var sym: int64 = 0
+        if let Some(k) = self.keymap {
+            name = k.name(code, self.mods)
+            sym = k.symbol(code, self.mods)
+        }
+        self.events.push(WlEvent.Key(if name != 0 { name } else { -(code as int64) }, sym, self.mods, down))
+    }
+
+    // When the key held down types again, on the system's clock; None: none is.
+    fun repeat_due(self) -> Option<int64> {
+        return match self.repeat {
+            Some(r) => Some(r.due)
+            None => None
+        }
+    }
+
+    // The key held down typed again if it is time: once, however late.
+    fun repeat_now(var self, now: int64) {
+        if let Some(r) = self.repeat {
+            if now >= r.due {
+                self.repeat = Some(Repeat { code: r.code, due: now + 1000000000 / (self.rate.max(1) as int64) })
+                self.key(r.code, true)
+            }
+        }
+    }
+
+    // --- the pointer's shape
+
+    // The shape of std.window's number `shape` over the window.
+    fun set_cursor(var self, shape: int) {
+        self.shape = shape
+        if self.entered != 0 {
+            self.show_cursor()
+            self.flush()
+        }
+    }
+
+    // The shape shown while the pointer is over the window: by name where the
+    // compositor has the pictures, else one of the theme's.
+    priv fun show_cursor(var self) {
+        if self.entered == 0 || self.pointer == 0 {
+            return
+        }
+        if self.shapes != 0 {
+            if self.shape_device == 0 {
+                self.shape_device = self.new_id(Kind.Other)
+                self.call(self.shapes, 1, [self.shape_device, self.pointer])
+            }
+            self.call(self.shape_device, 1, [self.entered, shape_number(self.shape) as int64])
+            return
+        }
+        // (a cursor's buffer has a whole number of pixels a point)
+        let k = self.scale().ceil() as int
+        let key = (self.shape, k)
+        if !self.cursor_pictures.contains(key) {
+            let p = cursors.theme_cursor(theme_names(self.shape), cursors.cursor_size() * k).unwrap_or(cursors.plain_arrow())
+            let w = (p.width + k - 1) / k * k
+            let h = (p.height + k - 1) / k * k
+            let Some((id, addr)) = self.new_buffer(w, h, true, Kind.Other) else {
+                return
+            }
+            copy_pixels(__list_addr(p.data) + 16, p.width, addr, w, rect(0, 0, p.width, p.height))
+            os.unmap_memory(addr, (w as int64) * (h as int64) * 4)
+            self.cursor_pictures[key] = (id, p.x / k, p.y / k)
+        }
+        let (id, x, y) = self.cursor_pictures.get(key).unwrap_or((0i64, 0, 0))
+        if self.cursor_surface == 0 {
+            self.cursor_surface = self.new_id(Kind.Other)
+            self.call(self.compositor, 0, [self.cursor_surface])
+        }
+        if self.compositor_scales() {
+            self.call(self.cursor_surface, 8, [k as int64])
+        }
+        self.call(self.cursor_surface, 1, [id, 0, 0])
+        self.call(self.cursor_surface, 2, [0, 0, 2147483647, 2147483647])
+        self.call(self.cursor_surface, 6, [])
+        self.call(self.pointer, 0, [self.entered, self.cursor_surface, x as int64, y as int64])
+    }
+
+    // --- the selections
+
+    priv fun device_says(var self, primary: bool, op: int, given: In) {
+        var m = given
+        if op == 0 {
+            let id = m.u32()
+            self.kinds[id] = Kind.Offer(primary)
+            self.offers[id] = []
+        } else if op == (if primary { 1 } else { 5 }) {
+            let i = if primary { 1 } else { 0 }
+            self.drop_offer(primary, self.boards[i].offer)
+            self.boards[i].offer = m.u32()
+        } else if op == 1 {
+            // dragged over the window, which takes nothing yet
+            let serial = m.u32()
+            let surface = m.u32()
+            let at = (m.u32(), m.u32())
+            self.dragged = m.u32()
+        } else if op == 2 {
+            self.drop_offer(false, self.dragged)
+            self.dragged = 0
+        }
+    }
+
+    priv fun drop_offer(var self, primary: bool, id: int64) {
+        if id != 0 {
+            self.call(id, if primary { 1 } else { 2 }, [])
+            self.offers.remove(id)
+            self.kinds.remove(id)                             // (its number is the compositor's)
+        }
+    }
+
+    priv fun source_says(var self, primary: bool, id: int64, op: int, given: In) {
+        var m = given
+        let i = if primary { 1 } else { 0 }
+        let first = if primary { 0 } else { 1 }
+        if op == first {
+            let kind = m.text()
+            let fd = self.take_fd()
+            if fd < 0 {
+                return
+            }
+            if let Some(data) = self.boards[i].own {
+                let r = os.sock_nonblocking(fd, 1)
+                self.sending.push(Sending { fd: fd, data: if kind == "STRING" { latin1_of(bytes_m.to_str(data)) } else { data }, at: 0 })
+                self.send_on()
+            } else {
+                let closed = os.close(fd)
+            }
+        } else if op == first + 1 {
+            // another program has the selection now
+            self.call(id, 1, [])
+            if self.boards[i].source == id {
+                self.boards[i].own = None
+                self.boards[i].source = 0
+            }
+        }
+    }
+
+    // The texts on their way into other programs' pipes written on, as far
+    // as those take them.
+    fun send_on(var self) {
+        var i = 0
+        while i < self.sending.len() {
+            let s = self.sending[i]
+            let left = (s.data.len() - s.at) as int64
+            let r = if left == 0 { 0i64 } else { os.write(s.fd, __list_addr(s.data) + 16 + (s.at as int64), left) }
+            if r > 0 {
+                self.sending[i].at = s.at + (r as int)
+            } else if r == -os.WOULD_BLOCK {
+                i += 1
+            } else if r != -os.INTERRUPTED {
+                let closed = os.close(s.fd)
+                self.sending.remove_at(i)
+            }
+        }
+    }
+
+    // Whether a text is still on its way.
+    fun is_sending(self) -> bool {
+        return self.sending.len() > 0
+    }
+
+    // The compositor told that this window has a text for the selection.
+    priv fun offer_text(var self, primary: bool) {
+        let i = if primary { 1 } else { 0 }
+        self.boards[i].told = true
+        if self.managers[i] == 0 {
+            return
+        }
+        let id = self.new_id(Kind.Source(primary))
+        self.call(self.managers[i], 0, [id])
+        for t in text_types() {
+            self.call_text(id, 0, [], t)
+        }
+        self.call(self.devices_of[i], if primary { 0 } else { 1 }, [id, self.serial])
+        self.boards[i].source = id
+    }
+
+    // The text on a selection from now on; other programs see it once the
+    // window has had a key or a button (what the compositor asks for).
+    fun set_text(var self, primary: bool, data: [uint8]) {
+        let i = if primary { 1 } else { 0 }
+        self.boards[i].own = Some(data)
+        self.boards[i].told = false
+        if self.serial != 0 {
+            self.offer_text(primary)
+            self.flush()
+        }
+    }
+
+    // The text this window itself has on a selection.
+    fun own_text(self, primary: bool) -> Option<[uint8]> {
+        return self.boards[if primary { 1 } else { 0 }].own
+    }
+
+    // The pipe into which another program writes the text it has on a
+    // selection, and whether that is Latin-1; None when nobody offers one.
+    fun ask_text(var self, primary: bool) -> Option<(int64, bool)> {
+        let offer = self.boards[if primary { 1 } else { 0 }].offer
+        let have = self.offers.get(offer)?
+        let kind = text_types().find((t) => have.contains(t))?
+        let (end, to) = os.open_pipe()
+        if end < 0 {
+            return None
+        }
+        let r = os.sock_nonblocking(end, 1)
+        self.call_text(offer, if primary { 0 } else { 1 }, [], kind)
+        self.flush(to)
+        let closed = os.close(to)
+        return Some((end, kind == "STRING"))
+    }
+
+    // --- the input method
+
+    priv fun text_says(var self, op: int, given: In) {
+        var m = given
+        match op {
+            0 => {
+                self.text_in = true
+                self.text_on = false
+                self.tell_place()
+            }
+            1 => {
+                self.text_in = false
+                self.text_on = false
+                self.composed = ("", -1, -1)
+                self.typed = ""
+                self.compose()
+            }
+            2 => { self.composed = (m.text(), m.i32(), m.i32()) }
+            3 => { self.typed = m.text() }
+            5 => {
+                if self.typed.len() > 0 {
+                    // (a text the program ended itself, typed all the same)
+                    if self.typed != self.dropped {
+                        self.events.push(WlEvent.Typed(self.typed))
+                    }
+                    self.composing = ""
+                    self.dropped = ""
+                    self.typed = ""
+                }
+                self.compose()
+                self.composed = ("", -1, -1)
+            }
+            _ => {}
+        }
+    }
+
+    priv fun compose(var self) {
+        let (text, a, b) = self.composed
+        if text.len() > 0 || self.composing.len() > 0 {
+            self.composing = text
+            self.events.push(WlEvent.Composed(text, a, b))
+        }
+    }
+
+    // Where text is typed now; None: nowhere.
+    fun set_place(var self, p: Option<TextPlace>) {
+        if p != self.place {
+            self.place = p
+            self.tell_place()
+            self.flush()
+        }
+    }
+
+    priv fun tell_place(var self) {
+        if self.text_input == 0 || !self.text_in {
+            return
+        }
+        if let Some(p) = self.place {
+            let k = self.scale()
+            let points = (v: int) => ((v as float) / k) as int64
+            if !self.text_on {
+                self.call(self.text_input, 1, [])
+            }
+            self.text_on = true
+            self.call(self.text_input, 5, [if p.multiline { 512 } else { 0 }, 0])
+            self.call(self.text_input, 6, [points(p.x), points(p.y), points(p.width).max(1), points(p.height).max(1)])
+            self.call(self.text_input, 7, [])
+        } else if self.text_on {
+            self.text_on = false
+            self.call(self.text_input, 2, [])
+            self.call(self.text_input, 7, [])
+        }
+    }
+
+    // The composition forgotten by the input method.
+    fun cancel_text(var self) {
+        self.dropped = self.composing
+        self.composing = ""
+        if self.text_on {
+            self.call(self.text_input, 2, [])
+            self.call(self.text_input, 7, [])
+            self.text_on = false
+            self.tell_place()
+            self.flush()
+        }
+    }
+
+    // --- the end
+
+    fun descriptor(self) -> int {
+        return self.fd as int
+    }
+
+    // The events since the last call.
+    fun take(var self) -> [WlEvent] {
+        let es = self.events
+        self.events = []
+        return es
+    }
+
+    fun close(var self) {
+        for (id, op) in [(self.decoration, 0), (self.toplevel, 0), (self.xdg, 0), (self.surface, 0)] {
+            if id != 0 {
+                self.call(id, op, [])
+            }
+        }
+        if self.failed.len() == 0 {
+            self.flush()
+        }
+        self.failed = "closed"
+        for b in self.buffers {
+            os.unmap_memory(b.addr, (b.w as int64) * (b.h as int64) * 4)
+        }
+        self.buffers = []
+        self.front = -1
+        for s in self.sending {
+            let closed = os.close(s.fd)
+        }
+        for fd in self.fds {
+            let closed = os.close(fd)
+        }
+        self.sending = []
+        self.fds = []
+        let gone = os.sock_close(self.fd)
+    }
+}
+
+// How far a touchpad moves for a step of `Scroll`, in points: what lib/ui
+// scrolls for one, so that what is under the fingers stays there.
+const WAY_OF_A_STEP: float = 40.0
+
+// An array of 32-bit numbers.
+#test([1u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8])[[1, 4]]
+fun numbers(b: [uint8]) -> [int] {
+    var m = In { b: b, at: 0 }
+    var out: [int] = []
+    while m.at + 4 <= b.len() {
+        out.push(m.i32())
+    }
+    return out
+}
+
+// The bytes written to a pipe since the last read: None for none yet, no
+// bytes at its end.
+pub fun read_pipe(fd: int64) -> Option<[uint8]> {
+    let room: int64 = 65536
+    let p = __alloc(room)
+    let n = os.read(fd, p, room)
+    var out: [uint8] = []
+    var i: int64 = 0
+    while i < n {
+        out.push(__load8(p + i))
+        i += 1
+    }
+    __free(p)
+    return if n == -os.WOULD_BLOCK || n == -os.INTERRUPTED { None } else { Some(out) }
+}
+
+pub fun close_pipe(fd: int64) {
+    let closed = os.close(fd)
+}
+
+// The text a selection's bytes are.
+pub fun selection_text(b: [uint8], latin1: bool) -> str {
+    return text_of(b, latin1)
+}
+
+fun read_keymap(fd: int64, size: int64) -> Option<Keymap> {
+    let p = os.map_shared(fd, size, false)
+    if p < 0 {
+        return None
+    }
+    var n: int64 = 0
+    while n < size && __load8(p + n) != 0u8 {
+        n += 1
+    }
+    var sb = StringBuilder(n as int)
+    for i in 0..n as int {
+        sb.append_byte(__load8(p + (i as int64)))
+    }
+    os.unmap_memory(p, size)
+    return xkb.parse_keymap(sb.build())
+}
+
+// The rectangle `r` of the memory at `to`, `width` pixels wide, white.
+fun white(to: int64, width: int, r: Rect) {
+    for y in r.y..r.y + r.h {
+        let at = to + ((y as int64) * (width as int64) + (r.x as int64)) * 4
+        for x in 0..r.w {
+            __store32(at + (x as int64) * 4, 4294967295u32)
+        }
+    }
+}
+
+// X11's number of a button that Linux numbers so.
+#test(272)[1]
+#test(274)[2]
+#test(273)[3]
+#test(275)[8]
+#test(277)[9]
+#test(279)[279]
+fun button_number(b: int) -> int {
+    return match b {
+        272 => 1
+        274 => 2
+        273 => 3
+        275 | 278 => 8                                       // the side button; back
+        276 | 277 => 9
+        _ => b
+    }
+}
+
+// xdg_toplevel's number of an edge, by std.window's (`edge_number`): the top
+// left, the top, … clockwise.
+#test(0)[5]
+#test(3)[8]
+#test(5)[2]
+pub fun toplevel_edge(e: int) -> int {
+    return [5, 1, 9, 8, 10, 2, 6, 4][e]
+}
+
+// `cursor-shape-v1`'s number of a shape, by std.window's (`cursor_number`).
+#test(0)[1]
+#test(1)[9]
+#test(11)[8]
+fun shape_number(shape: int) -> int {
+    return [1, 9, 4, 26, 27, 29, 28, 13, 15, 6, 5, 8][shape]
+}
+
+// The names a theme may have a shape under: CSS's, then X11's.
+#test(2)[["pointer", "hand2", "hand1"]]
+fun theme_names(shape: int) -> [str] {
+    let all = ["default left_ptr", "text xterm", "pointer hand2 hand1", "ew-resize sb_h_double_arrow", "ns-resize sb_v_double_arrow",
+               "nwse-resize size_fdiag bd_double_arrow", "nesw-resize size_bdiag fd_double_arrow", "move fleur all-scroll",
+               "not-allowed crossed_circle", "wait watch", "progress left_ptr_watch", "crosshair cross"]
+    return all[shape].split(" ")
+}

@@ -106,6 +106,8 @@ pub const B_READ_LINK: int32 = 83
 // not a builtin: std.platform's `uid`, which the interpreter takes over
 // (`interp_codes`): a system call, which only native code makes (MYLA-1584)
 pub const B_UID: int32 = 84
+// nor this: its `shared_memory`, which the interpreter has none of (MYLA-1941)
+pub const B_SHARED_MEMORY: int32 = 85
 
 // Each builtin's name and its code: the one list of the builtins.
 pub fun builtin_codes() -> [str: int32] {
@@ -369,19 +371,20 @@ pub fun is_rt_function_code(c: int32) -> bool {
 }
 
 // The interpreter's codes: the builtins', and std.task's `cancel` and
-// std.platform's `uid`, which it takes over (`B_TASK_CANCEL`, `B_UID`).
+// std.platform's `uid` and `shared_memory`, which it takes over.
 #test()[true]
 fun interp_codes_take_cancel() -> bool {
     return code_of(interp_codes(builtin_codes()), "std$task$cancel") == B_TASK_CANCEL
 }
 
-// `codes` with std.task's `cancel` and std.platform's `uid`, which the
-// interpreter runs itself.
-#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL, "std$platform$uid": B_UID]]
+// `codes` with std.task's `cancel` and std.platform's `uid` and
+// `shared_memory`, which the interpreter runs itself.
+#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL, "std$platform$uid": B_UID, "std$platform$shared_memory": B_SHARED_MEMORY]]
 pub fun interp_codes(codes: [str: int32]) -> [str: int32] {
     var m = codes
     m["std$task$cancel"] = B_TASK_CANCEL
     m["std$platform$uid"] = B_UID
+    m["std$platform$shared_memory"] = B_SHARED_MEMORY
     return m
 }
 
