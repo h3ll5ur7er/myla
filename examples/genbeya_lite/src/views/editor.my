@@ -348,12 +348,10 @@ impl Model<Msg, ()> for State {
 
 impl State {
     fun source_view(self, cx: Context<Msg, ()>) -> View {
-        // its placeholder a message through the environment: a text editor
-        // takes a string (MYLA-1701)
-        return ui.with_env((e) => text_editor(cx.bind(self.source, Msg.Edit), placeholder: e.text_of(tr.file_text()))
+        return text_editor(cx.bind(self.source, Msg.Edit), placeholder: tr.file_text())
             .line_numbers()
             .id("source")
-            .verbatim())
+            .verbatim()
     }
 
     // The rendering of `shown`: references that name nothing struck.

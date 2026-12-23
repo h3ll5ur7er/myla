@@ -73,6 +73,7 @@ impl App {
         return match to {
             Go(p) => self.pass(p, cx)
             Travel(back) => self.travel_now(back, cx)
+            Window => [cx.close_window()]
         }
     }
 

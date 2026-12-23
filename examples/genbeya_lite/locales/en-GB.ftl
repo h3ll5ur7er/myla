@@ -372,6 +372,7 @@ link_outside = { $target } is outside the repository: the app can't open a brows
 
 go_board = Go to the board
 go_wiki = Go to the wiki
+go_filter = Go to the filter
 search_all = Search tasks and pages
 show_commands = Show all commands
 back = Back

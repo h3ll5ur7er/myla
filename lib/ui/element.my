@@ -138,6 +138,7 @@ fun mod_fp(h: Hasher, m: Mod) -> Hasher {
         Message(m) => h.add_u64(24u64).add(m)
         Locale(tags) => h.add_u64(25u64).add_str(tags.join(","))
         Messages(d, _) => h.add_u64(26u64).add_str(d)
+        Baseline(n) => h.add_u64(27u64).add_i32(n)
         // no size changes with these
         Animation(_, _) | Transition(_, _) => h
     }
@@ -153,7 +154,12 @@ fun layout_fp(v: View) -> uint64 {
     var h = hash.new().add_str(v.tag())
     match v.kind {
         Text(s) => { h = h.add_str(s) }
-        Image(img) => { h = h.add_i32(img.width).add_i32(img.height) }
+        Image(img, fit) => {
+            h = h.add_i32(img.width).add_i32(img.height)
+            if let Some(f) = fit {
+                h = h.add(f)
+            }
+        }
         Shape(sh) => { h = h.add(sh) }
         Spacer(n) => { h = h.add_i32(n) }
         Stack(sp, _) => { h = h.add_i32(sp.spacing).add(sp.h).add(sp.v) }
@@ -208,7 +214,7 @@ fun is_group(v: View) -> bool {
 // `k` with no children: a leaf's look needs none.
 fun needs_env(k: Kind) -> bool {
     return match k {
-        Empty | Text(_) | Image(_) | Shape(_) | Spacer(_) | Divider => false
+        Empty | Text(_) | Image(_, _) | Shape(_) | Spacer(_) | Divider => false
         _ => true
     }
 }

@@ -16,7 +16,7 @@ From [[Language/UI-library]].
 
 **What `import ui` gives**
 
-- The driver's keys are std.window's: `from std.window import Key, modifiers` ([[MYLA-1242]]).
+- The driver's keys are std.window's, in the facade too: `ui.Key`, `ui.modifiers`, `ui.Event`.
 
 **Views: `ui.view`**
 
@@ -34,7 +34,7 @@ From [[Language/UI-library]].
 **Modifiers**
 
 - `disabled(yes: bool = true)`: inherits: The controls inside take no input and no focus, and show it; one disabled while it has the focus keeps it, inert, until Tab moves on ([[MYLA-1245]])
-- `theme(t: Theme)`: inherits: The theme inside (the window's own background stays the run's, [[MYLA-1244]])
+- `theme(t: Theme)`: inherits: The theme inside; on the root view, the window's own background too ([[MYLA-1244]])
 - `ligatures(on: bool = true)`: inherits: The face's ligatures (the carried font's `->`, `!=`, `===`, `//`, which keep a caret stop a character) on for every editor inside, or (`false`) off for everything inside. Without it, code takes them (Markdown's code spans and blocks, a span marked `code()`, a monospaced editor) and other text doesn't ([[MYLA-1283]])
 - `accessibility_label(s: str)`: the view: Its name to assistive technology ([[MYLA-1581]]): what a screen reader says and `by.label` finds, in place of its text. An `image`, a `button_view` of an icon have none without it. On a text field it wins over the placeholder, which then becomes its description: the name is the label, else the placeholder
 - `accessibility_heading(level: int = 1)`: the view: A heading of that level (1 to 6) to assistive technology ([[MYLA-1580]]): `Semantic.level`. Markdown's headings are
@@ -63,7 +63,7 @@ From [[Language/UI-library]].
 **Scroll views and lists: `ui.scroll`, `ui.list`**
 
 - `row_height(h: int = 0, estimated: int = 0)`: On a list: the rows' height in points (every row has it; by default a body line and 15 points, a tree's a body line and 11: 32 and 28 with the test font, 34 and 30 with the carried one). With `estimated:`, rows of their own heights ([[MYLA-1226]], D385 proposed): each row as high as its view is at the list's width (rounded up to a whole point), measured when it is built, `estimated` points until rows are measured, then the mean of those measured; the first row shown stays where it is while rows above it are measured, a list at its end stays at its end, and selection, keys, `scroll_to`, drag-reorder and trees work as with one height
-- `grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View`: Its children in rows of `columns` cells of equal width, each row as high as its tallest cell; not virtual ([[MYLA-1230]])
+- `grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View`: Its children in rows of `columns` cells of equal width, each row as high as its tallest cell; not virtual (`grid_list(items, key, columns, cell)` is, [[MYLA-1230]])
 
 **The text editor: `ui.textarea`**
 
@@ -231,7 +231,7 @@ From [[Tutorial/Building-a-user-interface]].
 **Background work: jobs**
 
 - Under the test driver jobs run only in `settle()`, which runs them and applies the messages they post until none is left (D355). In a window they start as soon as `update` returns, and the window stays responsive meanwhile.
-- A job that posts a message whose `update` asks for another job (a ticking clock) keeps `settle()` going for as long as it ticks; `examples/ui_timer.my` counts down so that its test ends ([[MYLA-1241]]).
+- A job that posts a message whose `update` asks for another job (a ticking clock) keeps `settle()` going for as long as it ticks: `settle_for(n)` stops after `n` messages, `post(m)` applies one without a job ([[MYLA-1241]]).
 
 **Trying it with a screen reader on Linux**
 

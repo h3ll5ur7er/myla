@@ -68,6 +68,42 @@ async fun close_and_escape_ask_first() {
 }
 
 #test
+async fun the_window_s_close_button_asks_first() {
+    let root = fixture_copy()
+    var t = await edited(root)
+    await t.send(Event.Close)
+    assert(asking(t) && !t.is_closed())
+    await t.press(by.label("Cancel"))
+    assert(!t.is_closed())
+    await t.send(Event.Close)
+    await t.press(by.within(by.role(Role.Dialog), by.label("Save")))
+    await t.settle()
+    assert(t.is_closed() && read(root, FILE).ends_with("Unsaved."))
+}
+
+#test
+async fun the_palette_focuses_the_filter() {
+    var t = driver(fixture_copy(), "", 1600, 900, 1.0).expect("driver")
+    await t.press(by.label("Search"))
+    // the search is typed into at once
+    assert(t.find(by.id("search-field")).focused)
+    await t.key(.Char('k'), ctrl())
+    await t.send(Event.Text("go filter"))
+    await t.key(.Enter)
+    assert(t.find(by.id("filter-text")).focused)
+    await t.send(Event.Text("editor"))
+    assert(t.model().filter.text == "editor")
+    // again, from the field itself
+    await t.key(.Char('k'), ctrl())
+    await t.send(Event.Text("go filter"))
+    await t.key(.Enter)
+    assert(t.find(by.id("filter-text")).focused)
+    assert(!t.is_closed())
+    await t.send(Event.Close)
+    assert(t.is_closed())
+}
+
+#test
 async fun the_sidebar_s_moves_ask_first() {
     var t = await edited(fixture_copy())
     await t.press(by.label("Wiki"))

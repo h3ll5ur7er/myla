@@ -170,11 +170,24 @@ pub enum Ctl {
     Pointer(Cursor)
     // `.focused(b)`: the binding's value, its writes of true and false
     Focus(bool, Action, Action)
+    // `.on_submit`, `.on_focus_change`, `.on_window_close`
+    Hook(Hook)
     // `.moves_window()`, and the wrapper of a button of the window's
     // (ui/titlebar.my)
     Moves
     WindowButton(WindowButton)
 }
+
+// What a wrapper listens for (internal): Enter in a field inside, the focus
+// moving in and out, the window's close button (None while it isn't asked).
+pub enum Hook {
+    Submit(Action)
+    FocusMoved((bool) -> Action)
+    Closing(Option<Action>)
+}
+
+// The tag of a hook's wrapper, which the semantic tree passes over.
+pub const HOOK_TAG: str = "hook"
 
 // The tag of `.cursor`'s wrapper, which the semantic tree passes over.
 pub const CURSOR_TAG: str = "cursor"
@@ -199,6 +212,7 @@ pub fun control_tag(c: Ctl) -> str {
         Clicks(_) => CLICKS_TAG
         Pointer(_) => CURSOR_TAG
         Focus(_, _, _) => FOCUS_TAG
+        Hook(_) => HOOK_TAG
         Moves => MOVES_TAG
         WindowButton(b) => window_button_tag(b)
     }
@@ -281,14 +295,15 @@ pub fun picker<T: Eq, L: Labelled, I: Labelled>(label: L, b: Binding<T>, choices
                                                                                          set: (i: int) => set(choices[i]) }), [])))
 }
 
-// How much of a task is done, `value` from 0 to 1.
-pub fun progress(value: float, label: str = "") -> View {
-    return view_of(Kind.Control(Ctl.Progress(Some(value.clamp(0.0, 1.0)), label), []))
+// How much of a task is done, `value` from 0 to 1, with a label (a `str` or a
+// message).
+pub fun progress<L: Labelled>(value: float, label: L = "") -> View {
+    return labelled(label, (s: str) => view_of(Kind.Control(Ctl.Progress(Some(value.clamp(0.0, 1.0)), s), [])))
 }
 
 // A task under way whose end isn't known: animated on the frame clock.
-pub fun progress_indeterminate(label: str = "") -> View {
-    return view_of(Kind.Control(Ctl.Progress(None, label), []))
+pub fun progress_indeterminate<L: Labelled>(label: L = "") -> View {
+    return labelled(label, (s: str) => view_of(Kind.Control(Ctl.Progress(None, s), [])))
 }
 
 // A title with an icon before it.
@@ -336,6 +351,27 @@ impl View {
     // is told.
     fun focused(self, b: Binding<bool>) -> View {
         return view_of(Kind.Control(Ctl.Focus(b.value, b.set(true), b.set(false)), [self]))
+    }
+
+    // Does `action` when Enter is pressed in a text field of one line inside
+    // the view: on the field itself, or around a form's fields. The nearest
+    // one is asked. A text editor keeps Enter for a new line.
+    fun on_submit(self, action: Action) -> View {
+        return view_of(Kind.Control(Ctl.Hook(Hook.Submit(action)), [self]))
+    }
+
+    // Does `f(true)` when the focus comes into the view and `f(false)` when it
+    // leaves it, whoever moved it. Moving on inside the view is neither, nor is
+    // another window coming to the front.
+    fun on_focus_change(self, f: (bool) -> Action) -> View {
+        return view_of(Kind.Control(Ctl.Hook(Hook.FocusMoved(f)), [self]))
+    }
+
+    // Does `action` when the window's close button is pressed, and the window
+    // stays; with `enabled` false it closes as usual. To close it then, return
+    // `cx.close_window()` from `update`.
+    fun on_window_close(self, action: Action, enabled: bool = true) -> View {
+        return view_of(Kind.Control(Ctl.Hook(Hook.Closing(if enabled { Some(action) } else { None })), [self]))
     }
 
     // The pointer's shape over the view, in place of the one the framework
@@ -1004,6 +1040,11 @@ impl Engine {
                         if v.eid > 0 {
                             self.overlay.next_binds[v.eid] = (on, gain, lose)
                         }
+                        return part(Role.Group, "", "", Handler.Inert, false)
+                    }
+                    Hook(h) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        self.overlay.note_hook(v.eid, h)
                         return part(Role.Group, "", "", Handler.Inert, false)
                     }
                     Moves | WindowButton(_) => {

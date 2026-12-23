@@ -61,12 +61,14 @@ pub enum Leave {
     Go(Place)
     // back (true) or forward
     Travel(bool)
+    // the window's close button
+    Window
 }
 
 // Every way of leaving, for the tests that each is guarded.
 pub fun every_way() -> [Leave] {
     return [Leave.Go(Place.Board("tasks/X-1.md")), Leave.Go(Place.Board("")), Leave.Go(Place.Wiki("Home")),
-            Leave.Go(Place.Search("x")), Leave.Travel(true), Leave.Travel(false)]
+            Leave.Go(Place.Search("x")), Leave.Travel(true), Leave.Travel(false), Leave.Window]
 }
 
 // What the guard decides: go now, or ask about the unsaved changes first.

@@ -45,8 +45,7 @@ pub async fun summary(root: str, w: int, h: int) -> str {
 // The driver over the board at `root`, loaded, the task in the file
 // `open` opened ("" for none), at `w` by `h` points and scale `k`, with the
 // test font where it is found. (A card is opened in the model, not by a
-// press: a list builds only the cards it shows, and the driver can't post
-// a message, MYLA-1241.)
+// press: a list builds only the cards it shows.)
 pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp<App, Msg, ()>, str> {
     let b = load_board(root)?
     var a = app_of(b)

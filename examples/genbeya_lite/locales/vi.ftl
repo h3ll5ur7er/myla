@@ -183,6 +183,7 @@ link_outside = { $target } nằm ngoài kho mã: ứng dụng không mở đư�
 
 go_board = Đến bảng
 go_wiki = Đến wiki
+go_filter = Đến bộ lọc
 search_all = Tìm trong công việc và trang
 show_commands = Hiện tất cả lệnh
 back = Quay lại

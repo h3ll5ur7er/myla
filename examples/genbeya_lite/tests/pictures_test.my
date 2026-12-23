@@ -31,15 +31,11 @@ fun pinned(name: str) -> str {
     return path.join(base, name + ".png")
 }
 
-// `t` with the test font, at `w` by `h` points and scale 2, after a
-// first frame and a resize to the same size: a list builds two rows in its first
-// frame whatever its height (MYLA-1322), the next rebuild the rest.
+// `t` with the test font, at `w` by `h` points and scale 2.
 async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) -> TestApp<S, M, ()> {
     var t = start
     t.face = test_font()
     t = t.size(w, h).scale(2.0)
-    let first = t.picture()
-    await t.send(Event.Resize(w * 2, h * 2, 2.0))
     return t
 }
 
@@ -159,8 +155,6 @@ async fun the_palette_and_the_alert_over_the_board() {
 // `start` in the carried font, as `sized` makes it in the test font.
 async fun carried<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) -> TestApp<S, M, ()> {
     var t = start.typeface(ui.carried()).size(w, h).scale(2.0)
-    let first = t.picture()
-    await t.send(Event.Resize(w * 2, h * 2, 2.0))
     return t
 }
 
@@ -203,8 +197,6 @@ async fun the_window_in_french_italian_and_vietnamese() {
     if wanted() {
         for tag in ["fr-CH", "it-CH", "vi"] {
             var t = ui.test(sample_app("tasks/Board/DEMO-5.md", false), ()).locale(tag).typeface(myla_mono()).size(1280, 800).scale(2.0)
-            let first = t.picture()
-            await t.send(Event.Resize(2560, 1600, 2.0))
             t.expect_picture(pinned(f"window.{tag}"))
         }
     }

@@ -77,6 +77,8 @@ pub enum Msg {
     // the question about unsaved changes answered, or dismissed
     Leaving(Answer)
     LeaveShown(bool)
+    // the window's close button, while a file has unsaved changes
+    CloseAsked
     NewTask
     // the new-file dialog's form created, the dialog shown or not
     MakeFile(NewTask)
@@ -85,6 +87,8 @@ pub enum Msg {
     // MYLA-1309: the filter set, a search asked for and a hit opened, its
     // batches, the commands, the palette shown or not
     Filter(Filter)
+    // the filter's field got the focus or lost it
+    FilterFocus(bool)
     Search(str)
     OpenHit(str)
     Found(Found)
@@ -138,6 +142,7 @@ pub struct App {
     // MYLA-1309: what the board shows, the search, where the window has
     // been, whether the command palette is open
     filter: Filter,
+    filter_focus: bool,
     offer: filter_bar.Offer,
     search: search.Results,
     history: History,
@@ -170,7 +175,7 @@ pub fun app_at(root: str) -> App {
                  findings: [:], loading: false, failed: "", open: "", notice: Label.Plain(""), sidebar: sidebar.sidebar_of(""),
                  board: board.board_of([]), pane: task_pane.empty_pane(), tree: wiki_tree.tree_of([]),
                  page: wiki_page.no_page(), leaving: None, after_save: None, dirty: [:], new_file: new_file.closed_form([], []), pane_before: 0.0,
-                 filter: no_filter(), offer: filter_bar.no_offer(),
+                 filter: no_filter(), filter_focus: false, offer: filter_bar.no_offer(),
                  search: search.search_of(""), history: no_history(), palette: false,
                  sidebar_at: SIDEBAR_WIDTH as float, pane_at: PANE_WIDTH as float,
                  asking: false, ask: plan(default_settings(), [], [], ""), undo: [],
@@ -418,6 +423,7 @@ impl App {
                     self.leaving = None
                 }
             }
+            CloseAsked => { return self.guarded(Leave.Window, cx) }
             NewTask => {
                 self.new_file.types = self.settings.types
                 self.new_file.epics = self.sidebar.epics.map<str>((e) => e.0).filter((e) => e.len() > 0)
@@ -439,6 +445,7 @@ impl App {
                 self.filter = f
                 self.refresh()
             }
+            FilterFocus(on) => { self.filter_focus = on }
             Search(q) => { return self.go(Place.Search(q), cx) }
             OpenHit(k) => { return self.open_hit(k, cx) }
             Found(f) => {
@@ -481,7 +488,7 @@ impl Model<Msg, ()> for App {
             search.search_view(self.search, (q) => cx.send(Msg.Search(q)), (k) => cx.send(Msg.OpenHit(k)))
         } else {
             ui.vstack(spacing: 0, alignment: .Leading) {
-                filter_bar.bar_view(cx.bind(self.filter, Msg.Filter), self.offer)
+                filter_bar.bar_view(cx.bind(self.filter, Msg.Filter), self.offer, cx.bind(self.filter_focus, Msg.FilterFocus))
                 board.board_view(self.board, BoardAsks { pick: (i, ks) => cx.send(Msg.Pick(i, ks)), dropped: (i, k) => cx.send(Msg.Dropped(i, k)),
                                                                move_to: (k, to) => cx.send(Msg.Do(Do.Move(k, to))), open: (k) => cx.send(Msg.Do(Do.Open(k))) })
                     .padding(top: 4, leading: 10, bottom: 0, trailing: 0)
@@ -520,6 +527,8 @@ impl Model<Msg, ()> for App {
                 new_file.dialog_view(self.new_file, (f) => cx.send(Msg.MakeFile(f)), cx.send(Msg.FileDialog(false)))
             }
 
+            // the close button asks as every way of leaving does
+            .on_window_close(cx.send(.CloseAsked), enabled: self.unsaved())
             .theme(if self.sidebar.dark { dark() } else { light() })
             // its words: the catalogs, the locale picked (MYLA-1640)
             .messages(tr.DOMAIN, tr.catalog_for)

@@ -11,8 +11,8 @@ from .view import action_of, no_action, Action, Role, Axis, AccessState, AccessA
 from .layout import Node, Handler, FieldState
 from .view import Env
 from .element import Marks, no_marks
-from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG, FOCUS_TAG
-from .scroll import ScrollWorld, scroll_world
+from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG, FOCUS_TAG, HOOK_TAG
+from .scroll import ScrollWorld, scroll_world, MENU_SCROLL_TAG
 import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
 from .textfield import dots, printable
@@ -586,10 +586,12 @@ impl Interaction {
                 self.click_at = self.now
                 self.click_x = x
                 self.click_y = y
+                self.scroll.by_press = true
                 if self.clicks == 2 {
                     double = self.double_click_at(nodes, x, y)
                 }
             }
+            PointerButton(Left, false, _, _) => { self.scroll.by_press = false }
             PointerButton(Right, true, px, py) => { self.focus_for_menu(nodes, px / k, py / k) }
             // typing between two presses makes them two clicks
             Key(_, _, true) | Text(_) => { self.clicks = 0 }
@@ -779,6 +781,74 @@ impl Interaction {
                 return self.overlay.binds.get(nodes[i].eid)
             }
             i = nodes[i].parent
+        }
+        return None
+    }
+
+    // The action of the nearest `.on_submit` around the node `i`, for Enter in
+    // a field there.
+    priv fun submit_around(self, nodes: [Node], at: int) -> Option<Action> {
+        var i = at
+        while i >= 0 {
+            if nodes[i].tag == HOOK_TAG {
+                if let Some(Submit(a)) = self.overlay.hooks.get(nodes[i].eid) {
+                    return Some(a)
+                }
+            }
+            i = nodes[i].parent
+        }
+        return None
+    }
+
+    // What `.on_focus_change` asks for since it was last told: false for the
+    // views the focus is no longer in, then true for those it came into, the
+    // outer ones first. A view that is gone isn't told.
+    priv fun focus_news(var self, nodes: [Node]) -> [Action] {
+        if self.overlay.hooks.len() == 0 && self.overlay.focus_in.len() == 0 {
+            return []
+        }
+        var now: [int] = []
+        var i = find(nodes, self.marks.focused)
+        while i >= 0 {
+            if nodes[i].tag == HOOK_TAG {
+                now.push(nodes[i].eid)
+            }
+            i = nodes[i].parent
+        }
+        let was = self.overlay.focus_in
+        if now == was {
+            return []
+        }
+        self.overlay.focus_in = now
+        var out: [Action] = []
+        for w in was {
+            if !now.contains(w) {
+                if let Some(FocusMoved(f)) = self.overlay.hooks.get(w) {
+                    out.push(f(false))
+                }
+            }
+        }
+        for w in now.reversed() {
+            if !was.contains(w) {
+                if let Some(FocusMoved(f)) = self.overlay.hooks.get(w) {
+                    out.push(f(true))
+                }
+            }
+        }
+        return out
+    }
+
+    // What the window's close button does instead of closing it: the action
+    // of the last enabled `.on_window_close` drawn.
+    priv fun close_asks(self, nodes: [Node]) -> Option<Action> {
+        var i = nodes.len()
+        while i > 0 {
+            i -= 1
+            if nodes[i].tag == HOOK_TAG {
+                if let Some(Closing(Some(a))) = self.overlay.hooks.get(nodes[i].eid) {
+                    return Some(a)
+                }
+            }
         }
         return None
     }
@@ -1000,7 +1070,11 @@ impl Interaction {
     priv fun key(var self, nodes: [Node], key: Key, mods: Modifiers) -> [Action] {
         let m = self.marks
         if key == Key.Tab {
-            self.mark(m.pressed, m.hovered, next_focus(focus_order(nodes), m.focused, mods.shift))
+            self.scroll.by_press = false
+            let to = next_focus(focus_order(nodes), m.focused, mods.shift)
+            if !self.seeks_row(nodes, find(nodes, m.focused), to, mods.shift) {
+                self.mark(m.pressed, m.hovered, to)
+            }
             return []
         }
         let i = find(nodes, m.focused)
@@ -1246,7 +1320,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         if tongue.len() > 0 {
             tongues[i] = tongue
         }
-        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == EDIT_MENU_TAG || n.tag == MOVES_TAG || n.tag == WINDOW_BUTTON_TAG || n.tag == MAXIMIZE_TAG || is_local_tag(n.tag) {
+        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == HOOK_TAG || n.tag == MENU_SCROLL_TAG || n.tag == EDIT_MENU_TAG || n.tag == MOVES_TAG || n.tag == WINDOW_BUTTON_TAG || n.tag == MAXIMIZE_TAG || is_local_tag(n.tag) {
             // `.on_double_click`'s wrapper, a text's own menu and a slot
             // (`local`) aren't elements of their own here: an id set on
             // them is their first child's (the view they wrap)

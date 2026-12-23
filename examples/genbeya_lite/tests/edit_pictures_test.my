@@ -25,16 +25,13 @@ fun pinned(name: str) -> str {
     return path.join(base, name + ".png")
 }
 
-// The app `a` at 1280 by 800 points and scale 2, after a first frame and
-// a resize (a list builds two rows in its first frame, MYLA-1322).
+// The app `a` at 1280 by 800 points and scale 2.
 async fun window(a: App, dark: bool) -> TestApp<App, Msg, ()> {
     var x = a
     x.sidebar.dark = dark
     var t = ui.test(x, ())
     t.face = test_font()
     t = t.size(1280, 800).scale(2.0)
-    let first = t.picture()
-    await t.send(Event.Resize(2560, 1600, 2.0))
     return t
 }
 

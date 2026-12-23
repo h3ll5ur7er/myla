@@ -336,9 +336,67 @@ fun same_node(a: Node, b: Node) -> bool {
     return a.pre == b.pre && a.post == b.post && a.clip == b.clip && a.hidden == b.hidden
 }
 
+// Which of a sequence of places, `at` (-1: none), left their order: the
+// indices of the fewest that must go for the others to go up. A node drawn
+// before another in both of two frames keeps its picture there; one of each
+// pair that changed places is among these.
+#test([0, 1, 2])[[]]
+#test([0, 2, 1, 3])[[1]]
+#test([3, 0, 1, 2])[[0]]
+#test([2, 1, 0])[[0, 1]]
+#test([4, -1, 5, 2])[[3]]
+pub fun out_of_order(at: [int]) -> [int] {
+    var last = -1
+    var ordered = true
+    for a in at {
+        if a >= 0 {
+            ordered = ordered && a > last
+            last = a
+        }
+    }
+    if ordered {
+        // (nearly every frame)
+        return []
+    }
+    // the longest rising part: `ends[n]` the index in `at` of the lowest
+    // place that ends one of n + 1, `before` each one's predecessor
+    var ends: [int] = []
+    var before: [int] = []
+    for i in 0..at.len() {
+        before.push(-1)
+        if at[i] < 0 {
+            continue
+        }
+        var lo = 0
+        var hi = ends.len()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if at[ends[mid]] < at[i] { lo = mid + 1 } else { hi = mid }
+        }
+        if lo > 0 {
+            before[i] = ends[lo - 1]
+        }
+        if lo == ends.len() { ends.push(i) } else { ends[lo] = i }
+    }
+    var kept: [int: bool] = [:]
+    var i = ends[^1]
+    while i >= 0 {
+        kept[i] = true
+        i = before[i]
+    }
+    var out: [int] = []
+    for j in 0..at.len() {
+        if at[j] >= 0 && !kept.contains(j) {
+            out.push(j)
+        }
+    }
+    return out
+}
+
 // The device rectangles where the display lists `old` and `new` differ, in
 // a canvas of `w` by `h` pixels at `scale`: a node whose drawing changed
-// damages its old and new bounds, a node that came or went its bounds.
+// damages its old and new bounds, a node that came or went its bounds, and
+// so does one that is now drawn before or after others it wasn't.
 pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image.Rect] {
     // a node's old self is looked for where the last one found says (the
     // lists mostly line up), and through a map of the old nodes by element
@@ -351,6 +409,7 @@ pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image
         seen.push(false)
     }
     var rs: [image.Rect] = []
+    var places: [int] = []
     for i in 0..new.len() {
         let n = new[i]
         var at = i + shift
@@ -368,6 +427,7 @@ pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image
                 shift = at - i
             }
         }
+        places.push(at)
         if at >= 0 {
             seen[at] = true
             let o = old[at]
@@ -383,6 +443,9 @@ pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image
         if !seen[j] {
             rs.push(device(node_bounds(old[j]), scale, 0.0))
         }
+    }
+    for i in out_of_order(places) {
+        rs.push(device(node_bounds(new[i]), scale, 0.0))
     }
     return merged(rs, w, h, 8)
 }

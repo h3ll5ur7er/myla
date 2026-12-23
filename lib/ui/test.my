@@ -158,8 +158,10 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         }
         self.win = self.rt.ask_window(self.win)
         while let Some(e) = await self.win.next_event() {
-            if let State(_) = e {
-                await self.rt.event(e)
+            match e {
+                State(_) => { await self.rt.event(e) }
+                Close => { let going = await self.rt.close_pressed() }
+                _ => {}
             }
         }
     }
@@ -237,11 +239,31 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // A window event, as the window would give it; then the messages its
     // actions posted applied (their jobs wait for `settle`).
     async fun send(var self, e: Event) {
-        await self.rt.event(e)
+        if e == Event.Close {
+            let going = await self.rt.close_pressed()
+        } else {
+            await self.rt.event(e)
+        }
         await self.rt.clip_with(self.win)
         await self.ask_window()
         let n = await self.rt.drain()
+        if self.rt.ui.overlay.hooks.len() > 0 {
+            // a focus the model moved is told, as the loop does after a frame
+            self.fresh()
+            let m = await self.rt.drain()
+        }
         await self.rt.publish("")
+    }
+
+    // Applies the message `m`, as if a job had sent it.
+    fun post(var self, m: M) {
+        self.rt.apply(m)
+    }
+
+    // Whether the window has closed: by its close button, or by
+    // `cx.close_window()`. The driver goes on all the same.
+    fun is_closed(self) -> bool {
+        return self.rt.closing
     }
 
     // A port as an accessibility service gets it, for testing one. What it
@@ -411,7 +433,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // pass.
     fun audit(var self) -> [Finding] {
         self.fresh()
-        return audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.theme.color(Color.Window),
+        return audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.rt.ground.color(Color.Window),
                         self.width as float, self.height as float)
     }
 
@@ -548,9 +570,24 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
             await self.rt.serve_access()
             let n = await self.rt.drain()
         }
+        await self.run_jobs(-1)
+    }
+
+    // As `settle`, for a model whose jobs never end, such as a clock that asks
+    // for its next tick at each one: stops once the jobs have sent this many
+    // messages. A job that runs then is stopped; one asked for starts at the
+    // next `settle`.
+    async fun settle_for(var self, messages: int) {
+        await self.run_jobs(messages)
+    }
+
+    // The jobs run until none does, or until they sent `most` messages (-1:
+    // however many).
+    priv async fun run_jobs(var self, most: int) {
         let rt = self.rt
-        var done = await task.group(async (g: Group<()>) => await settle_in<S, M, D>(rt, g))
+        var done = await task.group(async (g: Group<()>) => await settle_in<S, M, D>(rt, g, most))
         done.keyed = [:]
+        done.running = [:]
         self.rt = done
         await self.rt.publish("")
     }
@@ -588,17 +625,30 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     }
 }
 
-// The jobs of `rt` run in the group `g` until none runs.
-async fun settle_in<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, g: Group<()>) -> Runtime<S, M, D> {
+// The jobs of `rt` run in the group `g` until none runs, or until they sent
+// `most` messages (-1: however many); those still running are stopped then.
+async fun settle_in<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, g: Group<()>, most: int) -> Runtime<S, M, D> {
     var rt = start
+    var left = most
     let n = await rt.drain()
     await rt.start_jobs(g)
-    while rt.running.len() > 0 {
+    while rt.running.len() > 0 && left != 0 {
         if let Some(i) = await rt.cx.inbox.recv() {
+            if let Message(_) = i {
+                left -= 1
+            }
             rt.take(i)
         }
+        if left != 0 {
+            if left < 0 {
+                let m = await rt.drain()
+            }
+            await rt.start_jobs(g)
+        }
+    }
+    await g.cancel_all()
+    if left != 0 {
         let m = await rt.drain()
-        await rt.start_jobs(g)
     }
     return rt
 }

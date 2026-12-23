@@ -198,7 +198,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass over the s
 - `struct DropInfo { x: float, y: float, index: int }`: Where a drop landed, in points from the target's top left; with a list inside the target, the index a row would take there (else -1)
 - `drag_source(kind: str, text: str, look: (DragState) -> View) -> View`: A draggable whose look is a function of its state (`.draggable` is `drag_source(kind, text, (s) => dimmed_while_dragged(v, s))`)
 - `struct DragState { dragging: bool, lifted: bool, focused: bool }`: A draggable's state: the source left behind while dragged; `lifted` for the picture that follows the pointer
-- `struct DropState { active: bool, over: bool, accepts: bool, index: int }`: A target's state: a drag under way, over this target, taken, the index a row would take
+- `struct DropState { active: bool, over: bool, accepts: bool, index: int, payload: Option<DragPayload> }`: A target's state: a drag under way, over this target, taken, the index a row would take, what is dragged
 - `dimmed_while_dragged(v: View, s: DragState) -> View`, `ringed_while_over(v: View, s: DropState) -> View`: The built-in looks
 - `drag_over(source: Query, to: Query)`, `drop_held()`: The same, held before the release (for a picture of a drag in flight); the release where the pointer is
 - `drag_to_index(source: Query, to: Query, index: int)`, `drag_over_index(…)`: To where a row would take `index` in the list `to` (a list, or a view around one)
@@ -244,7 +244,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass over the s
 - `o.typeface(tf: Typeface)`: A whole family: `o.typeface(myla_mono())` with `from ui.mylamono import myla_mono`
 - `o.font_family(name: str)`: A family of the system's fonts by name (`""`: the system's sans serif, std.font's `default_families`), its face nearest weight 400 and, when there is one of 600 or more, its bold face, and its italic faces. A file or a family not found leaves the carried font
 - `context_for_tests<M>() -> Context<M, ()>`: A context without dependencies whose inbox nobody reads, for `#test` cases of `update` and `body`
-- `context_with<M, D>(deps: D) -> Context<M, D>`: The same with dependencies (`from ui.app import context_with`; not in the facade yet)
+- `context_with<M, D>(deps: D) -> Context<M, D>`: The same with dependencies (in the facade since [[MYLA-1242]])
 - `struct Typeface { regular: Option<font.Font>, bold: Option<font.Font>, italic: Option<font.Font>, bold_italic: Option<font.Font>, monospaced: bool, ligatures: [str] }`: A family: its regular face (None: std.draw's bitmap font), a bold face (None: bold synthesized), an italic and a bold italic one (None: slanted), whether every character has one advance, and the font features code is drawn with
 - `typeface(regular: Option<font.Font>, bold: Option<font.Font> = None, italic: Option<font.Font> = None, bold_italic: Option<font.Font> = None, ligatures: [str] = ["calt"]) -> Typeface`: A family from its faces, `monospaced` worked out (`is_monospaced(f: font.Font) -> bool`: "i", "M", "0" and " " of one advance)
 - `myla_mono() -> Typeface`: In `ui.mylamono`, which `import ui` doesn't bring: the font Myla Mono in four faces, with Vietnamese, Greek and Cyrillic, and ligatures. Making it takes a moment, so keep it. It adds about 0.5 MB to a program

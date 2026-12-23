@@ -33,7 +33,7 @@
 // its own, painted and damaged like any node, and takes no input and isn't
 // in the semantic tree (its nodes are `hidden`).
 
-from std.window import Event, Key, Button, Modifiers
+from std.window import Event, Key, Button, Modifiers, no_modifiers
 from .geometry import Size, Point, Rect, Proposal, rect, size, point, INFINITY
 from .theme import Color
 from .view import action_of_parts, View, Kind, Env, Role, Action, ButtonState, view_of, vstack, hstack, text, spacer, button, button_view, no_action, prominent, with_env, AccessState, state_bit
@@ -41,7 +41,7 @@ from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler
 from .element import Matcher, matcher, no_marks, no_element
 from .events import Interaction, hit, find, next_focus
-from .controls import Part, part, bordered
+from .controls import Part, part, bordered, Hook
 from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, is_menu_key, type_ahead, TYPE_AHEAD_NS
 from .shortcuts import Shortcut, KeyEntry
 from .palette import PaletteSpec
@@ -177,13 +177,20 @@ pub struct OverlayWorld {
     // while one is made)
     priv binds: [int: (bool, Action, Action)],
     priv next_binds: [int: (bool, Action, Action)],
+    // what `.on_submit`, `.on_focus_change` and `.on_window_close` listen
+    // for, by their wrappers' elements, of the last layout (`next_hooks`
+    // while one is made); the wrappers the focus was last said to be in
+    priv hooks: [int: Hook],
+    priv next_hooks: [int: Hook],
+    priv focus_in: [int],
 }
 
 pub fun overlay_world() -> OverlayWorld {
     return OverlayWorld { layers: [], pending: [], refocus: -1, floating: [], px: -1.0, py: -1.0, inside: false, swallow: false,
                           open: [:], triggers: [:], contexts: [], next_triggers: [:], next_contexts: [], typed: "", typed_at: 0i64,
                           keys: [], next_keys: [], placing: -1, query: "", picked: 0, found: 0,
-                          tips: [], next_tips: [], tip: 0, tip_since: 0i64, tip_x: 0.0, tip_y: 0.0, binds: [:], next_binds: [:] }
+                          tips: [], next_tips: [], tip: 0, tip_since: 0i64, tip_x: 0.0, tip_y: 0.0, binds: [:], next_binds: [:],
+                          hooks: [:], next_hooks: [:], focus_in: [] }
 }
 
 // How far a layer stays from the window's edges, and from its anchor.
@@ -203,6 +210,13 @@ impl OverlayWorld {
 
     priv fun clear_floating(var self) {
         self.floating = []
+    }
+
+    // What the wrapper `eid` listens for, noted by the layout under way.
+    priv fun note_hook(var self, eid: int, h: Hook) {
+        if eid > 0 {
+            self.next_hooks[eid] = h
+        }
     }
 }
 
@@ -672,6 +686,13 @@ impl Engine {
                 }
             }
         }
+        // a `.focused(b)` the program turned on is asked for more than what
+        // had the focus before a layer that closed (a palette's command that
+        // focuses a field)
+        let bound = self.bound_focus(layers)
+        if bound > 0 || refocus < 0 {
+            refocus = bound
+        }
         for l in layers {
             if !has_layer(old, l.eid) {
                 // a modal layer takes the focus even when nothing in it can
@@ -681,11 +702,10 @@ impl Engine {
                 }
             }
         }
-        if refocus < 0 {
-            refocus = self.bound_focus(layers)
-        }
         self.overlay.binds = self.overlay.next_binds
         self.overlay.next_binds = [:]
+        self.overlay.hooks = self.overlay.next_hooks
+        self.overlay.next_hooks = [:]
         self.overlay.layers = layers
         if refocus >= 0 && refocus != self.focused {
             self.overlay.refocus = refocus
@@ -960,6 +980,17 @@ impl Interaction {
         }
         // a shortcut, unless a menu at the top takes the keys or the focused
         // control takes this one
+        if let Key(Enter, mods, true) = e {
+            // Enter in a field of one line: the `.on_submit` around it
+            let fi = find(nodes, m.focused)
+            if fi >= 0 && !nodes[fi].disabled && mods == no_modifiers() {
+                if let Edit(_, _) = nodes[fi].handler {
+                    if let Some(a) = self.submit_around(nodes, fi) {
+                        return Some([a])
+                    }
+                }
+            }
+        }
         if let Key(key, mods, true) = e {
             let menu_up = top >= 0 && self.overlay.layers[top].kind == LayerKind.Menu
             if !menu_up && key != Key.Escape && key != Key.Tab {
@@ -1144,9 +1175,11 @@ impl Interaction {
                         if key == Key.Down && (ti != fi || nodes[ti].role == Role.MenuItem) {
                             continue
                         }
-                        if !self.overlay.open.contains(layer) {
-                            self.open_menu(layer, true, point(0.0, 0.0))
+                        if self.overlay.open.contains(layer) {
+                            // opened by the pointer: the key is the menu's
+                            return None
                         }
+                        self.open_menu(layer, true, point(0.0, 0.0))
                         return Some(none)
                     }
                 }
@@ -1167,6 +1200,11 @@ impl Interaction {
             PointerMove(px, py) => {
                 let h = hit(nodes, px / k, py / k)
                 let j = self.layer_with(h, bottom, top)
+                if j >= 0 {
+                    // the wheel is a long menu's
+                    self.scroll.px = px / k
+                    self.scroll.py = py / k
+                }
                 if j >= 0 && nodes[h].focusable && self.capture == 0 {
                     self.mark(m.pressed, nodes[h].eid, nodes[h].eid)
                     // an item opens its submenu, and closes the others

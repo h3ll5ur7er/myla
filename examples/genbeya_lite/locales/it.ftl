@@ -235,6 +235,7 @@ link_outside = { $target } è fuori dal repository: l’app non può aprire un b
 
 go_board = Vai alla bacheca
 go_wiki = Vai al wiki
+go_filter = Vai al filtro
 search_all = Cerca nelle attività e nelle pagine
 show_commands = Mostra tutti i comandi
 back = Indietro

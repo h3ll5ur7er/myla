@@ -131,6 +131,10 @@ impl App {
                 self.filter = no_filter()
                 self.refresh()
             }
+            FocusFilter => {
+                self.filter_focus = true
+                return self.go(self.place_of(sidebar.Section.Board), cx)
+            }
             Open(key) => { return self.go(Place.Board(key), cx) }
             Move(key, to) => { return self.move_keys([key], to, cx) }
             Undo => { return self.undo_moves(cx) }

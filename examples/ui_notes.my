@@ -16,9 +16,8 @@ import std.task as task
 import std.window as window
 import ui
 from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, button, text_field, text_editor, markdown, spacer, divider, list
-from ui import Sender, Binding, Action, options, run_on, run_with, item, alert_button, no_action, local
+from ui import Sender, Binding, Action, options, run_on, run_with, item, alert_button, no_action, local, context_with
 from ui.overlay import then
-from ui.app import context_with
 
 #derive(Eq)
 struct Note {
@@ -345,12 +344,11 @@ async fun passes_the_accessibility_audit() {
 #main
 async fun main() {
     let args = process.args()
-    let first: [Msg] = []
     let shelf = Shelf { notes: [], writes: 0 }
     let store = Store { shelf: shelf, delay: 100 }
     let o = options().title("Notes").size(420, 260).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
     if args.len() > 1 && args[1] == "show" {
-        match await run_with(sample(), store, o, first) {
+        match await run_with(sample(), store, o, []) {
             Ok(m) => print(f"ended with {m.notes.len()} notes, {await shelf.count()} saved")
             Err(e) => print(f"no window: {e}")
         }
@@ -369,7 +367,7 @@ async fun main() {
             w.inject(e)
         }
     }
-    let (end, done) = await run_on(sample(), store, o, first, w)
+    let (end, done) = await run_on(sample(), store, o, [], w)
     let titles = end.notes.map<str>((n) => n.title).join(", ")
     print(f"{titles}; {await shelf.count()} saved in {end.writes} write, {end.dirty.len()} unsaved")
 }

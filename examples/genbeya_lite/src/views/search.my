@@ -75,6 +75,8 @@ pub fun search_view(r: Results, query: (str) -> Action, open: (str) -> Action) -
     let status = if r.query.trim().len() == 0 { msg.search_prompt() } else if r.done { msg.found(tasks, pages) } else { msg.searching(tasks, pages) }
     return vstack(spacing: 8, alignment: .Leading) {
         text_field(msg.search_placeholder(), Binding { value: r.query, set: query })
+            // typed into at once
+            .focused(ui.constant(true))
             .id("search-field")
         text(status)
             .font(.Caption)

@@ -350,3 +350,33 @@ async fun lib_uis_own_numbers_are_the_languages() {
     let said = a.announcements()
     t.expect_eq(said[^1].text, "-3,25")
 }
+
+// The labels that may be left out (MYLA-1701): a message is made text, and a
+// modifier of the editor's own reaches the one a message makes.
+struct Work { n: int }
+
+impl Model<Msg, ()> for Work {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            ui.progress(0.5, label: m("saved")).id("done")
+            ui.progress_indeterminate(m("wifi")).id("busy")
+            ui.text_editor(ui.constant(""), placeholder: m("name")).line_numbers().frame(height: 60).id("notes")
+        }
+    }
+}
+
+#test
+fun progress_and_editors_are_labelled_by_messages() {
+    var a = ui.test(Work { n: 0 }, ()).messages(DOMAIN, catalog_for).locale("de-CH")
+    t.expect_eq(a.find(by.id("done")).label, "Gespeichert")
+    t.expect_eq(a.find(by.id("busy")).label, "WLAN")
+    t.expect_eq(a.find(by.id("notes")).label, "Ihr Name")
+    t.expect(a.find(by.id("done")).message == Some(m("saved")))
+    // left out, or a plain text, as before
+    t.expect_eq(ui.progress(0.5).text_content(), "")
+    t.expect_eq(ui.progress(0.5, label: "Up").text_content(), "Up")
+}

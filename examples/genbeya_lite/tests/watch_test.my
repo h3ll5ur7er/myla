@@ -42,8 +42,7 @@ async fun what_a_look_finds_shows_and_is_checked_again() {
     let text = fs.read_to_string(path.join(root, rel)).expect("read").replace("title: Filter the board by epic", "title: Filtered elsewhere")
     let w = fs.write_to_file(path.join(root, rel), text)
     let m = t.model()
-    // the driver can't post a message (MYLA-1241): the runtime takes it
-    t.rt.apply(Msg.Looked(look(root, m.files, m.stamps)))
+    t.post(Msg.Looked(look(root, m.files, m.stamps)))
     assert(t.find(by.id("title")).label == "Filtered elsewhere")
     assert(t.exists(by.within(by.id(f"card-{rel}"), by.text("Filtered elsewhere"))))
     // the check runs again as a job

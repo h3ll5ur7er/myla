@@ -3,8 +3,8 @@
 //
 // `split(axis: .Horizontal) { a; b }` shows two panes with a divider between
 // them that the pointer drags and the arrows move when it has the focus;
-// each pane keeps the least size it answers to a proposal of none
-// (`.frame(min_width: 120)`), a double click or Enter puts the divider back,
+// each pane keeps the least size it says (`.frame(min_width: 120)`), else
+// what it answers to a proposal of none, a double click or Enter puts the divider back,
 // and the panes are clipped. Its position is the element's own state (as a
 // scroll view's offset is), or a binding's (`.split_position(b)`); `keep`
 // says what a resize keeps: the proportion, or the leading or the trailing
@@ -248,7 +248,7 @@ pub fun tree<T, K: Format>(roots: [T], children: (T) -> [T], key: (T) -> K, row:
 // A list whose rows the tree `t` makes (the matcher writes its closures).
 fun tree_list(t: TreeSpec) -> View {
     let ls = ListSpec { count: 0, row_height: 0, measured: false, target: "", build: (i: int) => empty(), key_at: (i: int) => "", find: (k: str) => -1,
-                        selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: Some(t) }
+                        selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: Some(t), sought: -1, columns: 1 }
     return view_of(Kind.List(ls, []))
 }
 
@@ -530,6 +530,29 @@ fun main_of(r: Rect, a: Axis) -> float {
     return if a == Axis.Horizontal { r.width } else { r.height }
 }
 
+// The least length along `a` the pane `v` says it takes: the minimum of its
+// own frame (the outermost that has one), with the padding around that; None
+// when it says none.
+#test(text("a").frame(min_width: 40), Axis.Horizontal)[Some(40.0)]
+#test(text("a").frame(min_width: 40).frame(max_width: 90).padding(5), Axis.Horizontal)[Some(50.0)]
+#test(text("a").frame(min_width: 40), Axis.Vertical)[None]
+fun said_least(v: View, a: Axis) -> Option<float> {
+    var around = 0.0
+    for m in v.mods.reversed() {
+        match m {
+            Padding(i) => { around += if a == Axis.Horizontal { i.horizontal() } else { i.vertical() } }
+            Frame(f) => {
+                let least = if a == Axis.Horizontal { f.min_width } else { f.min_height }
+                if least >= 0 {
+                    return Some(around + (least as float))
+                }
+            }
+            _ => {}
+        }
+    }
+    return None
+}
+
 fun outline(r: Rect) -> Outline {
     return Outline { rect: r, radius: 0.0, oval: false }
 }
@@ -568,12 +591,13 @@ impl Engine {
                 let main = main_of(r, s.axis)
                 let avail = (main - DIVIDER).max(0.0)
                 let value = if s.bound { s.value } else { self.scroll.panes.splits.get(v.eid).unwrap_or(s.at) }
-                // the least each pane takes: its size for a proposal of none
+                // the least each pane takes: what it says itself (its
+                // `.frame(min_width:)`), else its size for a proposal of none
                 let zero = if horizontal { Proposal { width: Some(0.0), height: Some(r.height) } } else { Proposal { width: Some(r.width), height: Some(0.0) } }
                 let za = self.size_of(kids[0], e, zero)
                 let zb = self.size_of(kids[1], e, zero)
-                let min_a = if horizontal { za.width } else { za.height }
-                let min_b = if horizontal { zb.width } else { zb.height }
+                let min_a = said_least(kids[0], s.axis).unwrap_or(if horizontal { za.width } else { za.height })
+                let min_b = said_least(kids[1], s.axis).unwrap_or(if horizontal { zb.width } else { zb.height })
                 let hi = (avail - min_b).max(min_a)
                 let first = (first_of(s.keep, value, avail).round()).clamp(min_a.min(hi), hi)
                 let a = if horizontal { rect(r.x, r.y, first, r.height) } else { rect(r.x, r.y, r.width, first) }

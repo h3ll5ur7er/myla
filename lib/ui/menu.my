@@ -18,6 +18,7 @@ from .layout import Engine, Op, Handler
 from .element import Matcher
 from .events import Interaction, EditPort, EditCommand, edit_bit, edit_action
 from .controls import PickerState, Part, part, focus_ring, faded, lines_bounds
+from .scroll import menu_scroll
 from .overlay import LayerSpec, LayerKind, Placement, panel
 from .shortcuts import Shortcut, shortcut_title, parse_chord, shortcut_words
 from .lang import Labelled, Label
@@ -107,7 +108,7 @@ pub fun separator() -> View {
 
 // The items in a menu's panel.
 fun menu_panel(items: [View]) -> View {
-    return panel(vstack(spacing: 0, alignment: .Leading, children: items).padding(4).frame(min_width: 160))
+    return panel(menu_scroll(vstack(spacing: 0, alignment: .Leading, children: items)).padding(4).frame(min_width: 160))
 }
 
 // A small shape drawn with lines in the foreground colour.

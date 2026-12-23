@@ -1,0 +1,43 @@
+// A row by its baseline beside one by its middle, and a picture in the three
+// fits (MYLA-1274), pictured. Natively, as tests/ui/pictures_test.my.
+
+import std.image as image
+from std.image import Layout
+import ui
+from ui import VAlign, ImageFit, Model, Context, Job, View, vstack, hstack, text, button, text_field, constant, no_action, image as picture_view
+
+struct Page { n: int }
+
+impl Model<int, ()> for Page {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        var img = image.new<uint8>(60, 30, Layout.Rgba, 255u8)
+        for y in 0..30 { for x in 0..60 { img.set_color(x, y, image.rgb((x * 4) as uint8, (y * 8) as uint8, 120u8)) } }
+        let row = (a: VAlign) => hstack(spacing: 10, alignment: a) {
+            text("Title").font(.LargeTitle)
+            text("caption").font(.Caption)
+            text("Name")
+            button("Save", no_action())
+            text_field("", constant("Ada")).frame(width: 90)
+        }
+        return vstack(spacing: 12, alignment: .Leading) {
+            row(.Center)
+            row(.FirstBaseline)
+            hstack(spacing: 10) {
+                for f in [ImageFit.Fit, ImageFit.Fill, ImageFit.Stretch] {
+                    picture_view(img).resizable(f).frame(width: 80, height: 80).border(.Border)
+                }
+            }
+        }
+        .padding(12)
+    }
+}
+
+#test
+fun baselines_and_fits() {
+    var app = ui.test(Page { n: 0 }, ()).size(400, 220).scale(2.0)
+    app.expect_picture("tests/ui/pictures/guides-2x.png")
+}

@@ -66,6 +66,8 @@ fun references_to_nothing_are_struck_outside_code() {
     assert(marked("see [[A]] and [[B|b]]\n```\n[[B]]\n```\n", b) == "see [[A]] and ~~[[B|b]]~~\n```\n[[B]]\n```\n")
     assert(marked("`[[B]]` [[B]]", b) == "`[[B]]` ~~[[B]]~~")
     assert(marked("[[B]] [[B]]", b) == "~~[[B]]~~ ~~[[B]]~~")
+    // a letter of several bytes before it, and one after it (MYLA-1421)
+    assert(marked("für [[B]] – später", b) == "für ~~[[B]]~~ – später")
 }
 
 // `line` with the first `raw` outside code spans that isn't struck yet,
@@ -76,7 +78,9 @@ fun strike_outside_code(line: str, raw: str) -> str {
     while i < line.len() {
         if line[i] == '`' {
             ticks += 1
-        } else if ticks % 2 == 0 && line[i:].starts_with(raw) && !line[:i].ends_with("~~") {
+        } else if line[i] == '[' && ticks % 2 == 0 && line[i:].starts_with(raw) && !line[:i].ends_with("~~") {
+            // (`raw` starts with a `[`: only there is `i` sure to be where a
+            // character starts)
             return line[:i] + "~~" + raw + "~~" + line[i + raw.len():]
         }
         i += 1
