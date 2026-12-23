@@ -50,13 +50,16 @@ SIZES = {
     # fields and editors; the rest since the measurement before is lib/ui's
     # animation (MYLA-1850), and 32 to 75 KB on each target a title bar of the
     # program's own (MYLA-1430, MYLA-1431): what a window without the system's
-    # frame is asked and says, its edges and buttons in the events
-    (TODO, "x86_64-linux"): 3_015_224,
-    (TODO, "aarch64-linux"): 5_045_112,
+    # frame is asked and says, its edges and buttons in the events;
+    # 45 to 81 KB what a form, a list and a drag lacked (2026-12-23, MYLA-1220
+    # to MYLA-1378, MYLA-1716): Enter and the focus heard, the close button
+    # asked, Tab into rows not built, grids of cells, baselines, long menus
+    (TODO, "x86_64-linux"): 3_060_544,
+    (TODO, "aarch64-linux"): 5_126_512,
     # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
     # std.window_com 6 KB, the runtime's stubs 1 KB, what they use of std
-    (TODO, "x86_64-windows"): 2_696_192,
-    (TODO, "wasm32-wasi"): 3_397_130,
+    (TODO, "x86_64-windows"): 2_743_296,
+    (TODO, "wasm32-wasi"): 3_466_268,
 }
 MARGIN = 1.05
 TOOLS = {"x86_64-linux": ("as", "ld"), "aarch64-linux": ("clang", "ld.lld"), "wasm32-wasi": ("clang", "wasm-ld"),
