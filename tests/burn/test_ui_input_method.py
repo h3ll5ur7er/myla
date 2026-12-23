@@ -264,11 +264,11 @@ class _OnXvfb(unittest.TestCase):
         self.x = _X(self.display)
         try:
             s.hello()
-            # the program's window: the root's newest child
+            # the program's window, by its title: ibus-daemon has its own
             self.x.request(self.x.struct.pack("<BxHI", 15, 0, self.x.root))
             r = self.x.reply()
             n, = self.x.struct.unpack_from("<H", r, 16)
-            self.win = self.x.struct.unpack_from(f"<{n}I", r, 32)[-1]
+            self.win = next(w for w in reversed(self.x.struct.unpack_from(f"<{n}I", r, 32)) if self.title(w) == b"Myla")
             self.focus(True)
             s.ask({"press": {"by": "id", "text": "name"}})
             yield s
@@ -278,6 +278,13 @@ class _OnXvfb(unittest.TestCase):
                 c.close()
             s.proc.kill()
             self.err = s.proc.communicate()[1]
+
+    def title(self, win: int) -> bytes:
+        """The window's WM_NAME."""
+        self.x.request(self.x.struct.pack("<BxHIIIII", 20, 0, win, 39, 0, 0, 64))
+        r = self.x.reply()
+        n, = self.x.struct.unpack_from("<I", r, 16)
+        return r[32:32 + n]
 
     def focus(self, on: bool) -> None:
         self.x.send(self.win, 2097152, self.x.struct.pack("<BBHIB23x", 9 if on else 10, 0, 0, self.win, 0))

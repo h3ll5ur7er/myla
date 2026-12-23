@@ -99,7 +99,7 @@ The page's own hidden element composes, and the page passes that on ([[MYLA-1875
 
 No list of candidates was ever on a screen: the tests run IBus without its panel. A person's check of all this is [[MYLA-1878]].
 
-**Sizes** (2026-12-22, this change against the one before it, one compiler): `examples/ui_todo.my` grows by 136 KB for x86-64 Linux (3.20 to 3.34 MB), 210 KB for aarch64 Linux, 30 KB for Windows, 40 KB for wasm32; a program over the bare window (`examples/window_counter.my`) by 70, 123, 7 and 12 KB.
+**Sizes** (2026-12-22, with this change and without it, one compiler): `examples/ui_todo.my` grows by 108 KB for x86-64 Linux (2.86 to 2.97 MB), 187 KB for aarch64 Linux, 30 KB for Windows, 38 KB for wasm32; a program over the bare window (`examples/window_counter.my`) by 59, 110, 7 and 11 KB.
 
 ## Not yet
 
