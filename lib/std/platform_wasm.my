@@ -1201,6 +1201,7 @@ const W_WIN_CLIPBOARD_GET: int64 = 40
 const W_WIN_GRAB: int64 = 41
 const W_WIN_CLOSE: int64 = 42
 const W_WIN_ACCESS: int64 = 43
+const W_WIN_TEXT_INPUT: int64 = 44
 
 // How many records a take reads at a time.
 const WIN_TAKE_CAP: int64 = 64
@@ -1423,6 +1424,19 @@ pub fun window_access(text: str, take: bool) -> (int64, int64, str) {
         given = ""
     }
     unreachable()
+}
+
+// Where text is typed in the window `w`, for its input method (MYLA-1874,
+// MYLA-1875): `how`'s bits 1 text is typed, 2 it is secret, 4 it has many
+// lines, 8 what is composed is dropped (alone: the place stays); the
+// caret's box in the window's pixels. 0, or minus the cause.
+pub fun window_text_input(w: int64, how: int64, x: int64, y: int64, width: int64, height: int64) -> int64 {
+    arg(0, how)
+    arg(1, x)
+    arg(2, y)
+    arg(3, width)
+    arg(4, height)
+    return call(W_WIN_TEXT_INPUT)
 }
 
 // --- workers: one -------------------------------------------------------------------

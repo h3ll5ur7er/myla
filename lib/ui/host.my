@@ -25,7 +25,7 @@ import std.fs as fs
 from std.ioerror import IoError
 from std.json import Json
 from std.task import Group, Notifier
-from std.window import Event, Key, Button, Modifiers, Cursor, modifiers, no_modifiers, key_of_name
+from std.window import Event, Key, Button, Modifiers, Cursor, modifiers, no_modifiers, key_of_name, composition
 from std.image import Image8
 import std.image as image
 from .theme import Theme, light, dark
@@ -226,6 +226,8 @@ fun parent_id() -> int64 {
 #test("{\"redraw\": true}")[Ok([Command.Redraw])]
 #test("{\"pointer\": \"move\", \"x\": 1, \"y\": 2, \"mods\": \"\"}")[Ok([Command.Input(Event.PointerMove(1.0, 2.0))])]
 #test("{\"text\": \"a\"}")[Ok([Command.Input(Event.Text("a"))])]
+#test("{\"compose\": \"tiê\", \"caret\": 2}")[Ok([Command.Input(Event.Compose(composition("tiê", 2)))])]
+#test("{\"compose\": \"にほん\", \"target\": [0, 6], \"keep\": false}")[Ok([Command.Input(Event.Compose(composition("にほん", target: (0, 6), keep: false)))])]
 #test("{\"pointer\": \"move\", \"x\": 3, \"y\": 4.5}")[Ok([Command.Input(Event.PointerMove(3.0, 4.5))])]
 #test("{\"pointer\": \"down\", \"x\": 3, \"y\": 4, \"button\": \"right\"}")[Ok([Command.Input(Event.PointerMove(3.0, 4.0)), Command.Input(Event.PointerButton(Button.Right, true, 3.0, 4.0))])]
 #test("{\"key\": \"Tab\", \"mods\": \"shift\", \"down\": false}")[Ok([Command.Input(Event.Key(Key.Tab, modifiers(true, false, false, false), false))])]
@@ -273,6 +275,16 @@ pub fun commands_of(line: str) -> Result<[Command], str> {
     }
     if let Some(t) = json.field(j, "text") {
         return Ok([Command.Input(Event.Text(t.as_str().unwrap_or("")))])
+    }
+    if let Some(t) = json.field(j, "compose") {
+        // an input method's text, not yet typed (MYLA-1871)
+        let caret = if json.field(j, "caret").is_some() { whole(j, "caret").max(0) } else { -1 }
+        let (a, b) = pair(j, "target")
+        let keep = match json.field(j, "keep") {
+            Some(k) => k.as_bool().unwrap_or(true)
+            None => true
+        }
+        return Ok([Command.Input(Event.Compose(composition(t.as_str().unwrap_or(""), caret, (a.max(0), b.max(0)), keep)))])
     }
     if let Some(r) = json.field(j, "resize") {
         let w = number(r, "width")?
@@ -493,6 +505,9 @@ fun node_json(s: Semantic) -> Json {
     if let Some(m) = s.message {
         members.push(("message", message_json(m)))
     }
+    if s.composing.len() > 0 {
+        members.push(("composing", json.text(s.composing)))
+    }
     if s.payload.len() > 0 {
         members.push(("payload", json.text(s.payload)))
     }
@@ -622,7 +637,7 @@ pub fun node_of(j: Json) -> Result<Semantic, str> {
                          selection: sel, selected: text_field(j, "selected"), eid: whole(j, "eid"), parent: whole(j, "parent"),
                          range: range, level: whole(j, "level"), index: whole(j, "index"), count: whole(j, "count"),
                          hint: text_field(j, "hint"), live: live_of_name(text_field(j, "live")), chars: pair(j, "chars"),
-                         message: said, payload: text_field(j, "payload"), lang: text_field(j, "lang"), bits: bits, acts: acts, node: -1 })
+                         message: said, payload: text_field(j, "payload"), lang: text_field(j, "lang"), composing: text_field(j, "composing"), bits: bits, acts: acts, node: -1 })
 }
 
 // The whole number `j` has as `name`, 0 for none.

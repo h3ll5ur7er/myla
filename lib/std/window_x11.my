@@ -27,10 +27,12 @@
 //   `Conn.set_cursor`), the frame's theme variant (`_GTK_THEME_VARIANT`,
 //   MYLA-1432).
 //
-// Not here (their own tasks): the shared-memory extension, input methods,
-// Xcursor's themes.
+// - What a key symbol types, dead keys and the compose key: std.window_keys.
+//
+// Not here (their own tasks): the shared-memory extension, Xcursor's themes.
 
 from .net import UnixStream, TcpStream
+from .window_keys import symbol_char, small_letter
 import .net as net
 from .ioerror import IoError
 import .fs as fs
@@ -1005,28 +1007,6 @@ fun decoded(kind: int, detail: int, state: int) -> str {
     }
 }
 
-// --- key symbols ---------------------------------------------------------------
-
-// The character a key symbol types, if any: Latin-1's (0x20 to 0x7e, 0xa0
-// to 0xff) as themselves, and the Unicode range (0x1000000 + the scalar).
-#test(97i64)[Some('a')]
-#test(233i64)[Some('é')]
-#test(16785580i64)[Some('€')]
-#test(65293i64)[None]
-pub fun keysym_char(sym: int64) -> Option<char> {
-    if (sym >= 32 && sym <= 126) || (sym >= 160 && sym <= 255) {
-        return Some((sym as int32) as char)
-    }
-    if sym >= 16777216 + 256 && sym <= 16777216 + 1114111 {
-        let u = (sym - 16777216) as int32
-        if u >= 55296 && u <= 57343 {
-            return None
-        }
-        return Some(u as char)
-    }
-    return None
-}
-
 // --- the connection ------------------------------------------------------------
 
 // The stream to the server.
@@ -1287,18 +1267,42 @@ impl Conn {
     // The key symbol of the key code `code` in the column `col` (0
     // unshifted, 1 shifted; a column with none takes the first), 0 for none.
     priv fun keysym(self, code: int, col: int) -> int64 {
-        if self.per == 0 || code < self.setup.min_keycode {
-            return 0
-        }
+        let s = self.column(code, col)
+        return if s != 0 { s } else { self.column(code, 0) }
+    }
+
+    // The key symbol in the column `col` alone.
+    priv fun column(self, code: int, col: int) -> int64 {
         let base = (code - self.setup.min_keycode) * self.per
-        if base + self.per > self.keysyms.len() {
+        if self.per == 0 || col >= self.per || code < self.setup.min_keycode || base + self.per > self.keysyms.len() {
             return 0
         }
-        var c = col
-        if c >= self.per || self.keysyms[base + c] == 0 {
-            c = 0
+        return self.keysyms[base + col]
+    }
+
+    // The key symbol of the key code `code` with the modifiers `state`, as
+    // XKB lays its levels out for the core protocol: two columns a group
+    // (shift the second), the third and fourth level (AltGr, Mod5) four
+    // further on; caps lock shifts a letter, number lock (Mod2) the number
+    // pad. 0 for a level the key doesn't have.
+    priv fun symbol(self, code: int, state: int) -> int64 {
+        let group = if ((state >> 13) & 3) == 1 && self.column(code, 2) != 0 { 2 } else { 0 }
+        let third = (state & 128) != 0
+        let base = if third { 4 + group } else { group }
+        let plain = self.column(code, base)
+        var shifted = (state & 1) != 0
+        let other = self.column(code, base + 1)
+        if (state & 2) != 0 {
+            if let Some(c) = symbol_char(plain) {
+                if small_letter(c) {
+                    shifted = !shifted
+                }
+            }
         }
-        return self.keysyms[base + c]
+        if (state & 16) != 0 && other >= 65408 && other <= 65469 {
+            shifted = !shifted
+        }
+        return if shifted && other != 0 { other } else { plain }
     }
 
     // A new resource id.

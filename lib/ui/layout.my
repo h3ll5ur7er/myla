@@ -9,7 +9,7 @@ import std.font as font
 import std.hash as hash
 import std.image as image
 from std.image import Image8
-from std.window import Key, Modifiers
+from std.window import Key, Modifiers, Composition
 from .geometry import Size, Point, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
 from .theme import Color, Font
 from .lang import Lang, digits_in
@@ -115,6 +115,12 @@ pub struct FieldState {
     priv scale: float,
     priv dot: float,
     priv bitmap: int,
+    // what an input method is composing in it (MYLA-1870), shown in place of
+    // the selection: `text`, `caret` and `anchor` stay the program's
+    priv pre: Option<Composition>,
+    // where it starts, or the part being converted does (else the caret), in
+    // the window's points, as last drawn with the focus
+    priv spot: Rect,
 }
 
 // A size answered: to whom (a view's fingerprint, or its element's

@@ -5,7 +5,7 @@
 // the focused element. And the semantic tree: what each element is to a test
 // or an assistive tool.
 
-from std.window import Event, Key, Button, Modifiers, Cursor
+from std.window import Event, Key, Button, Modifiers, Cursor, Composition
 from .geometry import Rect, num
 from .view import action_of, no_action, Action, Role, Axis, AccessState, AccessAction, ValueRange, Live, Access, state_bit, action_bit, access_states, access_actions, no_access
 from .layout import Node, Handler, FieldState
@@ -57,12 +57,14 @@ pub struct Interaction {
     slots: [int: Json],
     priv slot_queue: SlotQueue,
     priv locals: [int: Json],
+    // the field or the editor an input method composes in (0: none)
+    priv composer: int,
 }
 
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
                          clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
-                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:] }.with_edits()
+                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:], composer: 0 }.with_edits()
 }
 
 // The editing commands a text view takes, for a program's menu or palette
@@ -439,6 +441,24 @@ pub fun click_count(last: int, then: int64, lx: float, ly: float, now: int64, x:
     return last + 1
 }
 
+// Whether the event `e` ends a composition: a key pressed that the input
+// method left to the window (not a modifier alone), a button pressed, the
+// window's focus lost.
+#test(Event.Key(Key.Left, Modifiers { shift: false, ctrl: false, alt: false, meta: false }, true))[true]
+#test(Event.Key(Key.Shift, Modifiers { shift: true, ctrl: false, alt: false, meta: false }, true))[false]
+#test(Event.Key(Key.Left, Modifiers { shift: false, ctrl: false, alt: false, meta: false }, false))[false]
+#test(Event.Focus(false))[true]
+#test(Event.Text("a"))[false]
+pub fun interrupts(e: Event) -> bool {
+    return match e {
+        Key(Shift, _, _) | Key(Control, _, _) | Key(Alt, _, _) | Key(Meta, _, _) | Key(CapsLock, _, _) => false
+        Key(_, _, down) => down
+        PointerButton(_, down, _, _) => down
+        Focus(on) => !on
+        _ => false
+    }
+}
+
 fun takes_input(n: Node) -> bool {
     return match n.handler {
         Inert => false
@@ -533,6 +553,14 @@ impl Interaction {
     // counted first (a double or triple click); a second one inside an
     // `.on_double_click` view adds its action after what the press does.
     fun handle(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+        if let Compose(c) = e {
+            self.compose(nodes, c)
+            return []
+        }
+        if self.composer > 0 && interrupts(e) {
+            let kept = self.end_composition(nodes, k)
+            return kept.concat(self.handle(nodes, e, k))
+        }
         let was = self.marks.focused
         var double: [Action] = []
         match e {
@@ -554,6 +582,8 @@ impl Interaction {
         }
         let acts = self.dispatch(nodes, e, k)
         match e {
+            // (typed where it was composed)
+            Text(_) => { self.composer = 0 }
             PointerMove(px, py) => { self.cursor = self.cursor_at(nodes, px / k, py / k) }
             PointerButton(_, _, px, py) => {
                 if px >= 0.0 {
@@ -566,6 +596,141 @@ impl Interaction {
         }
         let all = if double.len() > 0 { acts.concat(double) } else { acts }
         return if self.marks.focused != was { all.concat(self.focus_moved(nodes, was)) } else { all }
+    }
+
+    // `c` composed in the focused field or editor (docs/Architecture/UI/
+    // Input-methods.md); nothing in a secure field, in a text that can't be
+    // edited or outside one. An empty text ends the composition.
+    priv fun compose(var self, nodes: [Node], c: Composition) {
+        let i = find(nodes, self.marks.focused)
+        let to = if i >= 0 && c.text.len() > 0 && self.composes_in(nodes[i]) { nodes[i].eid } else { 0 }
+        if self.composer > 0 && self.composer != to {
+            self.drop_composition(nodes)
+        }
+        self.clicks = 0
+        self.composer = to
+        if to == 0 {
+            return
+        }
+        let w = self.area_of(to)
+        if w < 0 {
+            self.field_compose(nodes[i], Some(c))
+            return
+        }
+        var st = self.scroll.text.areas[w]
+        st.compose(c, self.now)
+        self.put_area(w, st)
+    }
+
+    // Whether the node `n` takes a composition: a field that isn't secure,
+    // an editor that isn't read-only.
+    priv fun composes_in(self, n: Node) -> bool {
+        if n.disabled {
+            return false
+        }
+        let w = self.area_of(n.eid)
+        if w >= 0 {
+            return self.scroll.text.areas[w].editable
+        }
+        return match n.handler {
+            Edit(_, _) => n.states & state_bit(AccessState.Secure) == 0
+            _ => false
+        }
+    }
+
+    // The composition under way, None once its element is gone or the
+    // program changed its text.
+    priv fun composition(self) -> Option<Composition> {
+        if self.composer <= 0 {
+            return None
+        }
+        if let Some(st) = self.fields.get(self.composer) {
+            return st.pre
+        }
+        let w = self.area_of(self.composer)
+        if w >= 0 {
+            if let Some(p) = self.scroll.text.areas[w].pre {
+                return Some(p.c)
+            }
+        }
+        return None
+    }
+
+    // The composition dropped: the text and the selection as they were.
+    priv fun drop_composition(var self, nodes: [Node]) {
+        let eid = self.composer
+        self.composer = 0
+        let i = find(nodes, eid)
+        if i >= 0 && self.fields.contains(eid) {
+            self.field_compose(nodes[i], None)
+            return
+        }
+        let w = self.area_of(eid)
+        if w >= 0 {
+            var st = self.scroll.text.areas[w]
+            st.uncompose()
+            self.put_area(w, st)
+        }
+    }
+
+    // The composition ended by something else (a key the input method left,
+    // a press, the focus going): typed as it stands, or dropped, as the
+    // input method said.
+    priv fun end_composition(var self, nodes: [Node], k: float) -> [Action] {
+        let c = self.composition()
+        let eid = self.composer
+        self.drop_composition(nodes)
+        let Some(kept) = c else {
+            return []
+        }
+        if !kept.keep {
+            return []
+        }
+        if eid == self.marks.focused {
+            return self.handle(nodes, Event.Text(kept.text), k)
+        }
+        // the focus was moved by the program: into the text it was in
+        let i = find(nodes, eid)
+        if i < 0 || !self.composes_in(nodes[i]) {
+            return []
+        }
+        if self.fields.contains(eid) {
+            return self.field_text(nodes[i], kept.text)
+        }
+        return self.area_text(self.area_of(eid), kept.text)
+    }
+
+    // Whether the composition is no longer where the focus is, or can't be
+    // there, after a rebuild: the runtime ends it then.
+    priv fun composes_astray(self, nodes: [Node]) -> bool {
+        if self.composer <= 0 {
+            return false
+        }
+        let i = find(nodes, self.composer)
+        return self.composer != self.marks.focused || self.composition().is_none() || i < 0 || !self.composes_in(nodes[i])
+    }
+
+    // Where text is typed now, in points: the box a list of candidates
+    // stands at, whether the text is secret, whether it has many lines. None
+    // when what is focused takes no text.
+    priv fun text_place(self, nodes: [Node]) -> Option<(Rect, bool, bool)> {
+        let i = find(nodes, self.marks.focused)
+        if i < 0 || nodes[i].disabled {
+            return None
+        }
+        let n = nodes[i]
+        let w = self.area_of(n.eid)
+        if w >= 0 {
+            let st = self.scroll.text.areas[w]
+            return if st.editable { Some((st.spot(), false, true)) } else { None }
+        }
+        return match n.handler {
+            Edit(_, _) => match self.fields.get(n.eid) {
+                Some(st) => Some((st.spot, (n.states & state_bit(AccessState.Secure) != 0), false))
+                None => None
+            }
+            _ => None
+        }
     }
 
     // The writes of `.focused(b)`'s bindings the focus moving from the
@@ -914,6 +1079,9 @@ pub struct Semantic {
     message: Option<Message>,
     payload: str,
     lang: str,
+    // what an input method is composing in it, which is no part of `value`
+    // yet; "" for nothing
+    composing: str,
     // its states and actions as bits (`state_bit`, `action_bit`)
     priv bits: int,
     priv acts: int,
@@ -964,6 +1132,7 @@ pub struct Picked {
     text: str,
     chars: (int, int),
     payload: str,
+    composing: str,
 }
 
 // The semantic tree of a frame's nodes, in order: hidden nodes left out,
@@ -973,7 +1142,7 @@ pub fun semantics(nodes: [Node], marks: Marks) -> [Semantic] {
 }
 
 fun no_selection(n: Node) -> Picked {
-    return Picked { bytes: (-1, -1), text: "", chars: (-1, -1), payload: "" }
+    return Picked { bytes: (-1, -1), text: "", chars: (-1, -1), payload: "", composing: "" }
 }
 
 // The element of the slot `name` (`local`) around the node `at` (its own
@@ -1087,7 +1256,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: id, rect: n.rect, depth: d,
                             disabled: n.disabled, focused: focused, pressed: pressed, hovered: hovered,
                             selection: p.bytes, selected: p.text, eid: n.eid, parent: up, range: a.range, level: a.level,
-                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars, message: a.message, payload: p.payload, lang: lang,
+                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars, message: a.message, payload: p.payload, lang: lang, composing: p.composing,
                             bits: bits, acts: actions_of(n, bits, inside), node: i })
         if hides_inside(n.role) {
             skip_until = n.end
@@ -1174,17 +1343,20 @@ impl Interaction {
                 // a secure field's characters are its dots, a cluster each
                 let a = dots(st.text[:st.anchor.clamp(0, st.text.len())]).chars().len()
                 let c = dots(st.text[:st.caret.clamp(0, st.text.len())]).chars().len()
-                return Picked { bytes: (st.anchor, st.caret), text: dots(picked), chars: (a, c), payload: "" }
+                return Picked { bytes: (st.anchor, st.caret), text: dots(picked), chars: (a, c), payload: "", composing: "" }
             }
-            return Picked { bytes: (st.anchor, st.caret), text: bounded([picked]), chars: (chars_before(st.text, st.anchor), chars_before(st.text, st.caret)), payload: "" }
+            return Picked { bytes: (st.anchor, st.caret), text: bounded([picked]), chars: (chars_before(st.text, st.anchor), chars_before(st.text, st.caret)), payload: "",
+                            composing: match st.pre { Some(c) => c.text, None => "" } }
         }
         let w = self.area_of(n.eid)
         if w >= 0 {
-            let area = self.scroll.text.areas[w]
+            let now = self.scroll.text.areas[w]
+            let area = now.settled()
             let (bytes, picked) = area.selection_info()
-            return Picked { bytes: bytes, text: picked, chars: area.char_selection(), payload: "" }
+            return Picked { bytes: bytes, text: picked, chars: area.char_selection(), payload: "",
+                            composing: match now.pre { Some(p) => p.c.text, None => "" } }
         }
-        return Picked { bytes: (-1, -1), text: self.scroll.text.selected_text(n.eid, true), chars: (-1, -1), payload: self.scroll.dnd.payload_of(n.eid) }
+        return Picked { bytes: (-1, -1), text: self.scroll.text.selected_text(n.eid, true), chars: (-1, -1), payload: self.scroll.dnd.payload_of(n.eid), composing: "" }
     }
 }
 
@@ -1223,6 +1395,9 @@ pub fun describe(s: Semantic) -> str {
     }
     if s.selected.len() > 0 {
         line = line + " selected " + quoted(s.selected)
+    }
+    if s.composing.len() > 0 {
+        line = line + " composing " + quoted(s.composing)
     }
     if s.payload.len() > 0 {
         line = line + " carries " + quoted(s.payload)

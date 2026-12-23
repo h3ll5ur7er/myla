@@ -1,0 +1,76 @@
+// What an input method composes, drawn (MYLA-1870), natively only
+// (tests/burn/test_ui.py's NATIVE_ONLY): underlined in a field and in an
+// editor where it wraps, the part being converted under a thicker line,
+// light and dark, at scales 1 and 2. `build/myla test
+// tests/ui/compose_pictures_test.my --stdlib lib --native`;
+// `MYLA_PIN_PICTURES=1` accepts new pictures.
+
+from std.window import Key, modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Theme, vstack, text_field, text_editor, light, dark
+
+#derive(Eq)
+enum Msg { Name(str), Notes(str) }
+
+struct Form {
+    name: str,
+    notes: str,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Notes(s) => { self.notes = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text_field("Name", cx.bind(self.name, Msg.Name))
+                .id("name")
+            text_editor(cx.bind(self.notes, Msg.Notes))
+                .id("notes")
+                .frame(height: 70)
+        }
+        .padding(10)
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+    }
+}
+
+fun app(th: Theme, k: float) -> TestApp<Form, Msg, ()> {
+    return ui.test(Form { name: "xin chào  bạn", notes: "A line that is nearly full, then a word" }, ()).size(240, 130).scale(k).theme(th).typeface(ui.carried())
+}
+
+async fun compose_field(name: str, th: Theme, k: float) {
+    var a = app(th, k)
+    await a.press(by.id("name"))
+    await a.key(Key.Home)
+    await a.key(Key.Right, modifiers(false, true, false, false))
+    await a.key(Key.Right, modifiers(false, true, false, false))
+    await a.key(Key.Right)
+    await a.compose("tiế")
+    a.expect_picture(f"tests/ui/pictures/compose-field-{name}.png")
+}
+
+async fun compose_editor(name: str, th: Theme, k: float) {
+    var a = app(th, k)
+    await a.press(by.id("notes"))
+    await a.key(Key.End, modifiers(false, true, false, false))
+    await a.compose(" converted a part at a time", target: (11, 17))
+    a.expect_picture(f"tests/ui/pictures/compose-editor-{name}.png")
+}
+
+#test
+async fun a_field_light() { await compose_field("light-1x", light(), 1.0) }
+
+#test
+async fun a_field_dark() { await compose_field("dark-2x", dark(), 2.0) }
+
+#test
+async fun an_editor_light() { await compose_editor("light-2x", light(), 2.0) }
+
+#test
+async fun an_editor_dark() { await compose_editor("dark-1x", dark(), 1.0) }

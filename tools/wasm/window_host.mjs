@@ -68,7 +68,13 @@ export class PageCanvas extends WindowImports {
     this.setsTitle = title;
     this.ctx = canvas.getContext("2d", { willReadFrequently: false });
     this.rafPending = false;
+    // an input method composes in the page's own element (`composer`, the
+    // text before it its first `composedAt` units); `quiet` while this host
+    // moves the DOM's focus out and back to end that
     this.composing = false;
+    this.composer = null;
+    this.composedAt = 0;
+    this.quiet = false;
     this.cleanups = [];
     this.lastCss = [0, 0];
     this.frames = 0;
@@ -143,8 +149,17 @@ export class PageCanvas extends WindowImports {
       keys = input;
     }
 
+    // a key the input method took is none of the program's (229: a touch
+    // keyboard's, whose text comes by itself)
+    const taken = (e) => e.isComposing || this.composing || e.key === "Process" || e.keyCode === 229;
+    this.on(keys, "compositionstart", (e) => this.compositionStart(e.target));
+    this.on(keys, "input", (e) => {
+      if (this.composing && this.composer === e.target) this.compositionInput(e);
+    });
+    this.on(keys, "compositionend", (e) => this.compositionEnd(e.data || ""));
+
     this.on(keys, "keydown", (e) => {
-      if (e.isComposing || e.key === "Process") return;
+      if (taken(e)) return;
       this.push([KIND.KEY, keyCode(e.key, e.keyCode), mods(e), 1]);
       if (CAPTURED.has(e.key) || /^F[0-9]+$/.test(e.key)) e.preventDefault();
       // a mirror's element that isn't a field takes no text of its own: the
@@ -152,7 +167,7 @@ export class PageCanvas extends WindowImports {
       else if (this.mirror && e.target.tagName === "DIV" && typesText(e)) this.typed(e.key);
     });
     this.on(keys, "keyup", (e) => {
-      if (e.isComposing || e.key === "Process") return;
+      if (taken(e)) return;
       this.push([KIND.KEY, keyCode(e.key, e.keyCode), mods(e), 0]);
     });
     if (this.mirror) {
@@ -165,17 +180,12 @@ export class PageCanvas extends WindowImports {
         if (e.target === keys) this.mirror.follow();
       });
       this.on(keys, "focusout", (e) => {
-        if (this.mirror.contains(e.relatedTarget)) return;
+        if (this.quiet || this.mirror.contains(e.relatedTarget)) return;
         this.hasFocus = false;
         this.push([KIND.FOCUS, 0, 0, 0]);
       });
     } else {
       const input = keys;
-      this.on(input, "compositionstart", () => { this.composing = true; });
-      this.on(input, "compositionend", (e) => {
-        this.composing = false;
-        this.typed(e.data || "");
-      });
       this.on(input, "input", (e) => {
         if (this.composing || e.isComposing) return;
         if (e.inputType === "insertText" || e.inputType === "insertReplacementText" || e.inputType === "insertFromPaste") {
@@ -184,10 +194,12 @@ export class PageCanvas extends WindowImports {
         input.value = "";
       });
       this.on(input, "focus", () => {
+        if (this.quiet) return;
         this.hasFocus = true;
         this.push([KIND.FOCUS, 1, 0, 0]);
       });
       this.on(input, "blur", () => {
+        if (this.quiet) return;
         this.hasFocus = false;
         this.push([KIND.FOCUS, 0, 0, 0]);
       });
@@ -261,6 +273,90 @@ export class PageCanvas extends WindowImports {
       this.cleanups.push(() => mq.removeEventListener("change", changed));
     };
     watchRatio();
+  }
+
+  // ---- an input method -------------------------------------------------------
+  //
+  // The browser composes in an element of the page: the mirror's <input> or
+  // <textarea> of the focused field, or the hidden <textarea>. What it
+  // composes is given to the program as it changes (once the program says
+  // where text is typed), which draws it; what it types in the end as text.
+  // The element stands at the program's caret meanwhile, one line high and
+  // narrow, so that the browser scrolls its own caret into it: that is where
+  // it tells the system the caret is, and the list of candidates opens.
+
+  compositionStart(el) {
+    this.composing = true;
+    this.composer = el;
+    this.composedAt = Math.min(el.selectionStart ?? 0, el.selectionEnd ?? 0);
+    this.placeComposer();
+  }
+
+  compositionInput(e) {
+    if (!this.textPlace) return;
+    const el = this.composer;
+    // `data` is the whole composition; the caret in it where the element's is
+    const text = e.data ?? "";
+    this.composed(text, Math.max(0, Math.min(text.length, (el.selectionEnd ?? 0) - this.composedAt)));
+  }
+
+  compositionEnd(text) {
+    if (!this.composing) return;
+    const el = this.composer;
+    this.composing = false;
+    this.composer = null;
+    if (this.mirror) this.mirror.composedIn(el);
+    else el.value = "";
+    if (this.quiet) return;      // the program ended it: the text is its own
+    if (text.length > 0) this.typed(text);
+    else if (this.textPlace) this.composed("", 0);
+  }
+
+  // The program ended the composition itself (a click, a key): the
+  // element's is ended by its focus going and coming back, its text not
+  // given.
+  dropComposition() {
+    const el = this.composer;
+    if (!this.composing || !el) return;
+    this.quiet = true;
+    try {
+      el.blur();
+      if (this.composing) this.compositionEnd("");
+      if (this.mirror) this.mirror.focusEl(el);
+      else el.focus({ preventScroll: true });
+    } finally {
+      this.quiet = false;
+    }
+  }
+
+  // Where text is typed changed: the hidden <textarea> goes there, and asks
+  // for a touch screen's keyboard only while there is such a place (the
+  // mirror's fields are elements of their own: focused, they ask).
+  showTextPlace() {
+    const p = this.textPlace;
+    if (this.input) {
+      this.input.setAttribute("inputmode", p.typed ? "text" : "none");
+      if (p.typed) this.standAt(this.input);
+    }
+    this.placeComposer();
+  }
+
+  placeComposer() {
+    if (this.composing && this.mirror && this.composer && this.textPlace && this.textPlace.typed) this.standAt(this.composer);
+  }
+
+  // The element `el` at the program's caret, on the canvas.
+  standAt(el) {
+    const c = this.canvas;
+    const p = this.textPlace;
+    const box = c.getBoundingClientRect();
+    const q = box.width / (c.width || 1);
+    const h = Math.max(1, p.h * q);
+    Object.assign(el.style, { width: "2em", height: `${h}px`, lineHeight: `${h}px`, fontSize: `${Math.max(1, h * 0.8)}px` });
+    const now = el.getBoundingClientRect();
+    const by = (name, want, got) => { el.style[name] = `${(parseFloat(el.style[name]) || 0) + want - got}px`; };
+    by("left", box.left + p.x * q, now.left);
+    by("top", box.top + p.y * q, now.top);
   }
 
   // Text typed: a TEXT record a code point.

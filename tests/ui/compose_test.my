@@ -1,0 +1,243 @@
+// Input methods (MYLA-1870, docs/Architecture/UI/Input-methods.md): the text
+// being composed shown in a field and in an editor without the program
+// seeing it, typed over the selection when it is finished, dropped or kept
+// when something else ends it, the caret's place for the system's list of
+// candidates, and no composition in a secure field. Every event comes
+// through the test driver.
+
+import std.test as t
+from std.window import Event, Key, Button, TextInput, modifiers, no_modifiers, composition
+import ui
+from ui import by, Model, Context, Job, View, TestApp, vstack, text, button, text_field, secure_field, text_editor
+
+#derive(Eq)
+enum Msg { Name(str), Code(str), Notes(str), Clear }
+
+struct Form {
+    name: str,
+    code: str,
+    notes: str,
+    edits: int,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Code(s) => { self.code = s }
+            Notes(s) => { self.notes = s }
+            Clear => { self.name = "" }
+        }
+        self.edits += 1
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text_field("Name", cx.bind(self.name, Msg.Name))
+                .id("name")
+            secure_field("Password", cx.bind(self.code, Msg.Code))
+                .id("code")
+            text_editor(cx.bind(self.notes, Msg.Notes))
+                .id("notes")
+                .frame(height: 80)
+            button("Clear", cx.send(Msg.Clear))
+        }
+        .padding(8)
+        .frame(width: 200)
+    }
+}
+
+fun app(name: str = "", notes: str = "") -> TestApp<Form, Msg, ()> {
+    return ui.test(Form { name: name, code: "", notes: notes, edits: 0 }, ()).size(240, 220)
+}
+
+// ---- a field -----------------------------------------------------------------
+
+#test
+async fun a_field_shows_what_is_composed_and_the_program_does_not_see_it() {
+    var a = app(name: "ab")
+    await a.press(by.id("name"))
+    await a.key(Key.End)
+    await a.compose("tie")
+    t.expect_eq(a.find(by.id("name")).composing, "tie")
+    t.expect_eq(a.find(by.id("name")).value, "ab")
+    await a.compose("tiê")
+    t.expect_eq(a.find(by.id("name")).composing, "tiê")
+    t.expect_eq(a.model().edits, 0)
+    await a.commit("tiến")
+    t.expect_eq(a.model().name, "abtiến")
+    t.expect_eq(a.model().edits, 1)
+    t.expect_eq(a.find(by.id("name")).composing, "")
+    assert(a.selection(by.id("name")) == (8, 8))
+}
+
+#test
+async fun it_stands_at_the_caret_and_replaces_the_selection() {
+    var a = app(name: "one two")
+    await a.press(by.id("name"))
+    await a.key(Key.Home)
+    await a.key(Key.Right, modifiers(true, true, false, false))
+    await a.compose("x")
+    t.expect_eq(a.find(by.id("name")).value, "one two")
+    // given up: the selection is as it was
+    await a.compose("")
+    t.expect_eq(a.selected_text(by.id("name")), "one")
+    await a.compose("x")
+    await a.commit("một")
+    t.expect_eq(a.model().name, "một two")
+}
+
+#test
+async fun a_click_keeps_it_or_drops_it() {
+    var a = app()
+    await a.press(by.id("name"))
+    await a.compose("việ")
+    await a.press(by.id("notes"))
+    t.expect_eq(a.model().name, "việ")
+    await a.press(by.id("name"))
+    await a.key(Key.End)
+    await a.compose("ni", keep: false)
+    await a.press(by.id("notes"))
+    t.expect_eq(a.model().name, "việ")
+    t.expect_eq(a.find(by.id("name")).composing, "")
+}
+
+#test
+async fun a_key_and_the_focus_lost_end_it() {
+    var a = app()
+    await a.press(by.id("name"))
+    await a.compose("a")
+    // a modifier alone doesn't
+    await a.send(Event.Key(Key.Shift, modifiers(true, false, false, false), true))
+    t.expect_eq(a.find(by.id("name")).composing, "a")
+    await a.key(Key.Left)
+    t.expect_eq(a.model().name, "a")
+    assert(a.selection(by.id("name")) == (0, 0))
+    await a.compose("b")
+    await a.send(Event.Focus(false))
+    t.expect_eq(a.model().name, "ba")
+    await a.compose("c")
+    await a.key(Key.Tab)
+    t.expect_eq(a.model().name, "bca")
+}
+
+#test
+async fun a_program_that_changes_the_text_ends_it() {
+    var a = app(name: "ab")
+    await a.press(by.id("name"))
+    await a.compose("c")
+    a.rt.model = Form { name: "new", code: "", notes: "", edits: 0 }
+    a.rt.model_dirty = true
+    a.fresh()
+    t.expect_eq(a.find(by.id("name")).composing, "")
+    t.expect_eq(a.find(by.id("name")).value, "new")
+    assert(!a.rt.composing())
+}
+
+#test
+async fun a_secure_field_composes_nothing() {
+    var a = app()
+    await a.press(by.id("code"))
+    await a.compose("a")
+    t.expect_eq(a.find(by.id("code")).composing, "")
+    assert(!a.rt.composing())
+    await a.commit("á")
+    t.expect_eq(a.model().code, "á")
+    match a.rt.text_place() {
+        Some(p) => { assert(p.secure) }
+        None => { t.fail("no place to type") }
+    }
+}
+
+// ---- an editor -------------------------------------------------------------------
+
+#test
+async fun an_editor_composes_over_a_selection_of_lines() {
+    var a = app(notes: "one\ntwo\nthree")
+    await a.press(by.id("notes"))
+    await a.key(Key.Home, modifiers(false, true, false, false))
+    await a.key(Key.Right)
+    await a.key(Key.Down, modifiers(true, false, false, false))
+    await a.compose("に")
+    t.expect_eq(a.find(by.id("notes")).composing, "に")
+    t.expect_eq(a.find(by.id("notes")).value, "one\ntwo\nthree")
+    t.expect_eq(a.model().edits, 0)
+    await a.compose("")
+    t.expect_eq(a.selected_text(by.id("notes")), "ne\nt")
+    await a.compose("に")
+    await a.compose("日本")
+    await a.commit("日本")
+    t.expect_eq(a.model().notes, "o日本wo\nthree")
+    t.expect_eq(a.model().edits, 1)
+    // one step of the history, back to the text selected
+    await a.key(Key.Char('z'), modifiers(false, true, false, false))
+    t.expect_eq(a.model().notes, "one\ntwo\nthree")
+}
+
+#test
+async fun an_editor_keeps_it_when_a_key_or_a_click_ends_it() {
+    var a = app(notes: "a")
+    await a.press(by.id("notes"))
+    await a.key(Key.End)
+    await a.compose("b")
+    await a.key(Key.Enter)
+    t.expect_eq(a.model().notes, "ab\n")
+    await a.compose("c")
+    await a.press(by.id("name"))
+    t.expect_eq(a.model().notes, "ab\nc")
+}
+
+#test
+async fun a_composition_in_a_long_line_wraps_and_stays_in_view() {
+    var a = app(notes: "word word word word word word word word word word word word word word word word word word word word word word")
+    await a.press(by.id("notes"))
+    await a.key(Key.End, modifiers(false, true, false, false))
+    await a.compose("một hai ba bốn năm sáu bảy tám chín mười")
+    let Some(p) = a.rt.text_place() else { return t.fail("no place to type") }
+    let r = a.find(by.id("notes")).rect
+    assert(p.y as float >= r.y && (p.y + p.height) as float <= r.y + r.height + 1.0)
+}
+
+// ---- where the caret is ----------------------------------------------------------
+
+#test
+async fun the_window_is_told_where_text_is_typed() {
+    var a = app(name: "ab")
+    assert(a.rt.text_place().is_none())
+    await a.press(by.id("name"))
+    await a.key(Key.Home)
+    let Some(p0) = a.rt.text_place() else { return t.fail("no place to type") }
+    await a.key(Key.End)
+    let Some(p1) = a.rt.text_place() else { return t.fail("no place to type") }
+    let r = a.find(by.id("name")).rect
+    assert(p0.x as float >= r.x && p1.x > p0.x && p1.y == p0.y && p1.height > 8)
+    assert(!p1.secure && !p1.multiline)
+    // while composing, where the composed text starts: a list of candidates
+    // keeps its place
+    await a.compose("tiế")
+    assert(a.rt.text_place() == Some(p1))
+    // or where the part being converted does
+    await a.compose("tiế", target: (1, 5))
+    let Some(p2) = a.rt.text_place() else { return t.fail("no place to type") }
+    assert(p2.x > p1.x)
+    await a.press(by.id("notes"))
+    let Some(q) = a.rt.text_place() else { return t.fail("no place to type") }
+    assert(q.multiline && q.y > p1.y)
+    // in pixels
+    var b = app(name: "ab").scale(2.0)
+    await b.press(by.id("name"))
+    await b.key(Key.Home)
+    let Some(p) = b.rt.text_place() else { return t.fail("no place to type") }
+    assert(p.x >= 2 * p0.x - 1 && p.x <= 2 * p0.x + 1)
+}
+
+// ---- how it looks ---------------------------------------------------------------------
+
+#test
+async fun the_tree_says_what_is_composed() {
+    var a = app(name: "ab")
+    await a.press(by.id("name"))
+    await a.compose("tiê")
+    assert(a.tree().contains("field \"Name\" = \"ab\" #name [focused] composing \"tiê\""))
+}

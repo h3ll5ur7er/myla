@@ -161,6 +161,46 @@ async fun a_session_recorded_by_query_replays_at_another_size() {
     expect_eq(await again.close(), 0)
 }
 
+// An input method's composition over the protocol (MYLA-1871): shown, not
+// typed; typed over what it was; kept by the click that ends it. A session of
+// them recorded by query keeps what was typed, not how.
+#test
+async fun an_input_method_composes() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    await app.press(by.id("draft"))
+    await app.compose("tie")
+    await app.compose("tiê", caret: 2)
+    let s = await app.find(by.id("draft"))
+    expect_eq(s.composing, "tiê")
+    expect_eq(s.value, "")
+    await app.commit("tiến")
+    expect_eq((await app.find(by.id("draft"))).value, "tiến")
+    await app.compose("g")
+    await app.press(by.label("Add"))
+    expect(await app.exists(by.label("tiếng")))
+    expect_eq(await app.close(), 0)
+
+    let dir = test.temp_dir()
+    let script = path.join(dir, "script.txt")
+    let recorded = path.join(dir, "recorded.jsonl")
+    let events = ["move 167 74", "button left down 167 74", "button left up 167 74", "compose 1 0 0 keep v",
+                  "compose 4 0 0 keep việ", "text việt", "compose 1 0 0 keep n", "move 351 74", "button left down 351 74",
+                  "button left up 351 74"]
+    let w = fs.write_to_file(script, events.join("\n") + "\n")
+    var second = await started_with([("MYLA_WINDOW_EVENTS", script), ("MYLA_UI_RECORD_REQUESTS", recorded)])
+    defer {
+        second.kill()
+    }
+    let there = await second.wait_for(by.label("việtn"))
+    expect_eq(await second.close(), 0)
+    let said = fs.read_to_string(recorded).unwrap_or("")
+    expect(said.contains("{\"type_into\":{\"by\":\"id\",\"text\":\"draft\"},\"text\":\"việtn\"}\n"), said)
+    expect(!said.contains("compose"), said)
+}
+
 // The recording printed as a test (`test_source`) is
 // `todo_recorded_test.my`, which the suite runs too.
 #test

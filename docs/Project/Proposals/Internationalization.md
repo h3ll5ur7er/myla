@@ -549,7 +549,7 @@ Step 5 of [[Project/GUI-plan]]. A text field needs a **preedit**: the text being
 - **Linux**: XIM over X11 ([[MYLA-1044]]) is old and large; IBus has a D-Bus interface (input contexts, `ProcessKeyEvent`, commit and preedit signals), so std.dbus from the accessibility work (D453, [[MYLA-1584]]) makes IBus the cheaper path. Wayland's text-input protocol waits for a Wayland backend. Dead keys and compose sequences from the locale's Compose file are [[MYLA-1044]] already.
 - **Browser**: the mirror's inputs.
 
-3 to 5 rounds over the three, after bidi or without it ([[MYLA-1653]]).
+3 to 5 rounds over the three, after bidi or without it ([[MYLA-1653]]). *Built in one lane in December 2026:* [[Architecture/UI/Input-methods]].
 
 ### Scope of the first version
 
