@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's follow-ups; 2026-12-23) are proposed, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) are proposed; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -599,7 +599,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* A focused one-line text field doesn't take these keys, so a search's results can be moved from its field ([[MYLA-1378]]).
+**Decision.** A focused one-line text field doesn't take these keys, so a search's results can be moved from its field ([[MYLA-1378]]).
 
 **Rationale.** Alternative: a field option.
 
@@ -608,7 +608,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* `settle_for`, `post`, `is_closed`, `perform(key:)`, `DropState.payload`, and std.window's `Key`, `Event` and `modifiers` exported by the `ui` facade ([[MYLA-1241]], [[MYLA-1242]], [[MYLA-1374]]).
+**Decision.** `settle_for`, `post`, `is_closed`, `perform(key:)`, `DropState.payload`, and std.window's `Key`, `Event` and `modifiers` exported by the `ui` facade ([[MYLA-1241]], [[MYLA-1242]], [[MYLA-1374]]).
 
 **Rationale.** What a first program and its tests reached for.
 
@@ -617,7 +617,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* `.environment_value` and `e.value<T>`, as a view's state does.
+**Decision.** `.environment_value` and `e.value<T>`, as a view's state does.
 
 **Rationale.** One mechanism for values of the program's types.
 
@@ -626,7 +626,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* `VAlign.FirstBaseline`, `.baseline(at:)` and `.resizable(.Fit | .Fill | .Stretch)` ([[MYLA-1274]]).
+**Decision.** `VAlign.FirstBaseline`, `.baseline(at:)` and `.resizable(.Fit | .Fill | .Stretch)` ([[MYLA-1274]]).
 
 **Rationale.** Alternative: general alignment guides, which nothing has asked for.
 
@@ -635,7 +635,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* A sideways scroll view is as high as its content, and a pane's own `.frame(min_width:)` is its least size; a downward scroll view still fills its width ([[MYLA-1372]], [[MYLA-1373]]).
+**Decision.** A sideways scroll view is as high as its content, and a pane's own `.frame(min_width:)` is its least size; a downward scroll view still fills its width ([[MYLA-1372]], [[MYLA-1373]]).
 
 **Rationale.** Otherwise a row of chips takes the window's height, and a row of buttons makes a pane wide.
 
@@ -644,7 +644,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* So a drag can carry the selection; the payload stays one row's and the program moves its model's selection ([[MYLA-1371]]).
+**Decision.** So a drag can carry the selection; the payload stays one row's and the program moves its model's selection ([[MYLA-1371]]).
 
 **Rationale.** Alternative: a payload with a list of keys.
 
@@ -653,7 +653,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* The audit's `name` rule covers a focusable drag source ([[MYLA-1717]]).
+**Decision.** The audit's `name` rule covers a focusable drag source ([[MYLA-1717]]).
 
 **Rationale.** A screen reader's user must hear what would be moved. Alternatives: no rule, or a name taken from its content, which gives duplicates.
 
@@ -662,7 +662,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* Links and secondary text on a selection's tint are drawn in the text's colour ([[MYLA-1716]]).
+**Decision.** Links and secondary text on a selection's tint are drawn in the text's colour ([[MYLA-1716]]).
 
 **Rationale.** No opacity fixes the contrast and stays visible. Alternative: a `selection` theme token.
 
@@ -671,7 +671,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* `grid_list(items, key, columns) { cell }` builds only the cells it shows; cells are one size ([[MYLA-1230]]).
+**Decision.** `grid_list(items, key, columns) { cell }` builds only the cells it shows; cells are one size ([[MYLA-1230]]).
 
 **Rationale.** Built on the list. Alternative: turning `grid` into it, which breaks its callers.
 
@@ -680,7 +680,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* The window's ground follows the theme the root view sets ([[MYLA-1244]]).
+**Decision.** The window's ground follows the theme the root view sets ([[MYLA-1244]]).
 
 **Rationale.** A model that chooses the theme needs nothing else. Alternative: a context call that changes the run's theme.
 
@@ -689,7 +689,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* `.on_window_close(action, enabled:)` and `cx.close_window()`; the title bar's close button arrives as the same event ([[MYLA-1276]]).
+**Decision.** `.on_window_close(action, enabled:)` and `cx.close_window()`; the title bar's close button arrives as the same event ([[MYLA-1276]]).
 
 **Rationale.** `Options` knows no message type, and `enabled:` keeps the view's identity. Alternative: a message in `Options`.
 
@@ -698,7 +698,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* `.on_submit(action)` and `.on_focus_change(f)` work on any view and the nearest one wins; another window coming to the front is no focus change ([[MYLA-1220]]).
+**Decision.** `.on_submit(action)` and `.on_focus_change(f)` work on any view and the nearest one wins; another window coming to the front is no focus change ([[MYLA-1220]]).
 
 **Rationale.** They serve one field or a whole form. Alternative: an `on_submit:` parameter on each field.
 
@@ -707,7 +707,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* lib/ui's IBus client stays X11's; on Wayland the compositor's `text-input-v3` carries composition ([[MYLA-1949]] for compositors without it).
+**Decision.** lib/ui's IBus client stays X11's; on Wayland the compositor's `text-input-v3` carries composition ([[MYLA-1949]] for compositors without it).
 
 **Rationale.** It is the protocol compositors route input methods through. Alternative: IBus over D-Bus everywhere.
 
@@ -716,7 +716,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* When the compositor sends no frame callbacks (the window is hidden), the loop still gets a frame every 200 ms.
+**Decision.** When the compositor sends no frame callbacks (the window is hidden), the loop still gets a frame every 200 ms.
 
 **Rationale.** Programs that wait for a frame go on. Alternative: none until it is seen again.
 
@@ -725,7 +725,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* `std.window_xkb` reads the xkb text keymap the compositor sends, with a table of symbol names (8 KB); dead keys and compose are shared with X11.
+**Decision.** `std.window_xkb` reads the xkb text keymap the compositor sends, with a table of symbol names (8 KB); dead keys and compose are shared with X11.
 
 **Rationale.** Every layout works without layout data of ours or libxkbcommon. Alternative: US plus a few layouts.
 
@@ -734,7 +734,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* `Window.lacks_frame()` tells a program without lib/ui that nobody draws a frame; std.window draws none.
+**Decision.** `Window.lacks_frame()` tells a program without lib/ui that nobody draws a frame; std.window draws none.
 
 **Rationale.** Drawing controls belongs to lib/ui. Alternative: a minimal bar in std.window.
 
@@ -743,7 +743,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* When the compositor offers no server-side frame (GNOME), `options().title_bar(.System)` gives lib/ui's drawn bar.
+**Decision.** When the compositor offers no server-side frame (GNOME), `options().title_bar(.System)` gives lib/ui's drawn bar.
 
 **Rationale.** Otherwise the window can't be moved or closed with the mouse. About 12 KB per Linux program. Alternative: only when the program asks.
 
@@ -752,7 +752,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* The width and height a program passes to `window.open` are points on Wayland, as in a web page; the picture has the scale's pixels.
+**Decision.** The width and height a program passes to `window.open` are points on Wayland, as in a web page; the picture has the scale's pixels.
 
 **Rationale.** Otherwise a window is half as large on a scale-2 screen. Alternative: pixels, as on X11.
 
@@ -761,7 +761,7 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 
 *2026-12-23*
 
-**Decision.** *(proposed)* std.window opens a Wayland window when `WAYLAND_DISPLAY` is set and the connection works, and an X11 window otherwise; `MYLA_WINDOW=x11` or `wayland` forces one. Under `myla interp` it is X11 ([[MYLA-1940]], [[Architecture/UI/Wayland]]).
+**Decision.** std.window opens a Wayland window when `WAYLAND_DISPLAY` is set and the connection works, and an X11 window otherwise; `MYLA_WINDOW=x11` or `wayland` forces one. Under `myla interp` it is X11 ([[MYLA-1940]], [[Architecture/UI/Wayland]]).
 
 **Rationale.** A Wayland window is sharp on screens of different scales and needs no XWayland. Alternative: X11 first until somebody has looked at a real desktop.
 
