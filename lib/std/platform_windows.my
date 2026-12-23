@@ -6011,12 +6011,20 @@ const WB_CURSOR: int64 = 192
 // it, through the window's GWLP_USERDATA), 0 for none: WM_GETOBJECT is
 // answered through it (MYLA-1591)
 const WB_OBJECTS: int64 = 200
+// what the window procedure needs of the input method, once text was typed
+// anywhere (`window_text_input`), 0 before (MYLA-1874)
+const WB_IME: int64 = 208
 // 1 for a window without the system's frame, and the list its WM_NCHITTEST
 // is answered from (0: none), `[count]` and five words each: the answer,
 // then the rectangle's left, top, right and bottom (MYLA-1430)
-const WB_BARE: int64 = 208
-const WB_PARTS: int64 = 216
-const WB_SIZE: int64 = 224
+const WB_BARE: int64 = 216
+const WB_PARTS: int64 = 224
+const WB_SIZE: int64 = 232
+// the message that tells the window procedure where text is typed (WM_APP +
+// 2), the block's words (selfhost/runtime_x86.my's) and its size
+const WM_APP_TEXT_INPUT: int64 = 32770
+const IME_ON: int64 = 48
+const IME_SIZE: int64 = 3136
 // a record's bytes, and the records a ring holds
 const WREC: int64 = 32
 const WRING: int64 = 1024
@@ -6025,9 +6033,9 @@ const WINDOW_STYLE: int64 = 282001408
 // the message on which the window procedure destroys the window (WM_APP + 1)
 const WM_APP_DESTROY: int64 = 32769
 // the message on which it lets the pointer go and does the system menu's
-// command in wParam (WM_APP + 2), and the one the taskbar sends for a
+// command in wParam (WM_APP + 3), and the one the taskbar sends for a
 // window's system menu (WM_POPUPSYSTEMMENU, undocumented)
-const WM_APP_COMMAND: int64 = 32770
+const WM_APP_COMMAND: int64 = 32771
 const WM_POPUPSYSTEMMENU: int64 = 787
 // ERROR_CLASS_ALREADY_EXISTS: the class a window before registered
 const CLASS_EXISTS: int64 = 1410
@@ -6100,7 +6108,7 @@ fun window_picture(b: int64, width: int64, height: int64) {
 
 // The record `b` and what it holds freed (its event is the caller's).
 fun window_free(b: int64) {
-    for at in [WB_RING, WB_PIXELS, WB_CLASS, WB_TITLE, WB_PARTS] {
+    for at in [WB_RING, WB_PIXELS, WB_CLASS, WB_TITLE, WB_PARTS, WB_IME] {
         let p = __load64(b + at)
         if p != 0 {
             __free(p)
@@ -6580,4 +6588,51 @@ pub fun window_request_frame(w: int64) -> int64 {
 // A page's accessibility mirror (MYLA-1588): UNSUPPORTED.
 pub fun window_access(text: str, take: bool) -> (int64, int64, str) {
     return (-UNSUPPORTED, -1, "")
+}
+
+// Where text is typed in the window `w`, for its input method (MYLA-1874,
+// MYLA-1875): `how`'s bits 1 text is typed, 2 it is secret, 4 it has many
+// lines, 8 what is composed is dropped (alone: the place stays); the
+// caret's box in the window's pixels. The window's thread does it (posted);
+// the first call makes the window procedure hand over what is composed,
+// with imm32.dll's functions, loaded then. 0, or minus the cause.
+pub fun window_text_input(w: int64, how: int64, x: int64, y: int64, width: int64, height: int64) -> int64 {
+    if __load64(w + WB_IME) == 0 {
+        let b = ime_block()
+        if b == 0 {
+            return -UNSUPPORTED
+        }
+        __store_rel64(w + WB_IME, b)
+    }
+    let a = (how & 65535) | ((x & 65535) << 16) | ((y & 65535) << 32)
+    let p = __syscall5(__rt_get("__imp_PostMessageW"), __load64(w + WB_HWND), WM_APP_TEXT_INPUT, a, (width & 65535) | ((height & 65535) << 16), 0)
+    return if ok(p) { 0 } else { failed() }
+}
+
+// The input method's block: imm32.dll's functions in the window
+// procedure's order; 0 where one is missing.
+fun ime_block() -> int64 {
+    let d = spawn_wide("imm32.dll")
+    // LOAD_LIBRARY_SEARCH_SYSTEM32
+    let dll = __syscall(__rt_get("__imp_LoadLibraryExW"), d, 0, 2048)
+    __free(d)
+    if dll == 0 {
+        return 0
+    }
+    let b = __alloc(IME_SIZE)
+    zero_bytes(b, IME_SIZE)
+    var at: int64 = 0
+    for name in ["ImmGetContext", "ImmReleaseContext", "ImmGetCompositionStringW", "ImmSetCandidateWindow", "ImmNotifyIME", "ImmAssociateContextEx"] {
+        let n = name + "\0"
+        let f = __syscall(__rt_get("__imp_GetProcAddress"), dll, __addr_of(n) + 8, 0)
+        if f == 0 {
+            __free(b)
+            return 0
+        }
+        __store64(b + at, f)
+        at += 8
+    }
+    // a window starts with the system's context (IACE_DEFAULT)
+    __store64(b + IME_ON, 16)
+    return b
 }

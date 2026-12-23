@@ -32,10 +32,10 @@ import std.bytes as bytes
 import std.process as process
 import std.num as num
 from std.json import Json
-from std.window import Event, Key, Button, Modifiers, key_name, key_of_name
+from std.window import Event, Key, Button, Modifiers, key_name, key_of_name, Composition
 import .by as by
 from .by import Query, matches, query_json, query_of, role_name
-from .events import Semantic, hit, CLICK_NS, CLICK_SLOP
+from .events import Semantic, hit, CLICK_NS, CLICK_SLOP, interrupts
 from .layout import Node
 from .view import Role
 
@@ -77,12 +77,14 @@ pub struct Scribe {
     priv dragging: bool,
     priv px: float,
     priv py: float,
+    // what an input method composes: recorded when it is typed
+    priv pre: Option<Composition>,
 }
 
 // A recorder that is off.
 pub fun scribe_off() -> Scribe {
     return Scribe { file: None, held: None, last: None, down: false, button: "", down_x: 0.0, down_y: 0.0, down_q: None,
-                    dragging: false, px: 0.0, py: 0.0 }
+                    dragging: false, px: 0.0, py: 0.0, pre: None }
 }
 
 // The recorder `MYLA_UI_RECORD_REQUESTS` asks for: off when it is unset or
@@ -367,6 +369,22 @@ impl Scribe {
     priv fun take(var self, e: Event, ns: [Semantic], nodes: [Node], k: float, now: int64) {
         if !self.on() {
             return
+        }
+        if let Compose(c) = e {
+            self.pre = Some(c)
+            return
+        }
+        if let Some(c) = self.pre {
+            if interrupts(e) {
+                // typed as it stands, as the element does (`Interaction.
+                // end_composition`), where it composes
+                self.pre = None
+                if c.keep && ns.filter((s) => s.focused && s.composing.len() > 0).len() > 0 {
+                    self.take(Event.Text(c.text), ns, nodes, k, now)
+                }
+            } else if let Text(_) = e {
+                self.pre = None
+            }
         }
         match e {
             PointerMove(px, py) => {

@@ -76,8 +76,8 @@ def start(env: dict[str, str], args=("show",)) -> subprocess.Popen:
 class Session:
     """A program served, and a connection to it."""
 
-    def __init__(self, env: dict[str, str] | None = None, at: str = "127.0.0.1:0") -> None:
-        self.proc = start(dict(env or {}, MYLA_UI_AUTOMATION=at))
+    def __init__(self, env: dict[str, str] | None = None, at: str = "127.0.0.1:0", begin=start) -> None:
+        self.proc = begin(dict(env or {}, MYLA_UI_AUTOMATION=at))
         self.line = self.proc.stderr.readline().strip()
         assert self.line.startswith(ANNOUNCE + "listening on "), f"{self.line!r}; {self.rest()}"
         where = self.line[len(ANNOUNCE + "listening on "):]

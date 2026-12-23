@@ -48,18 +48,28 @@
 //                                   at buf when they fit (else kept for the
 //                                   next call); ENOTSUP for a host without
 //                                   a mirror (a fake canvas unless asked)
+//   text_input(how, x, y, w, h)     where text is typed (MYLA-1875): how's
+//                                   bits 1 it is typed at all, 2 it is
+//                                   secret, 4 it has many lines; the
+//                                   caret's box in pixels. 8: what the
+//                                   input method composes is dropped, the
+//                                   place kept. From the first call on a
+//                                   composition is given as it goes on
 //
 // The events' kinds (lib/std/window_page.my decodes them; positions in
 // pixels times 8): RESIZE (w, h, scale x 1000), KEY (code, mods, pressed:
 // `keyCode`'s code of the DOM's `key`), TEXT (a code point), MOVE (x, y),
 // BUTTON (button | pressed << 8, x, y; 1 left, 2 middle, 3 right, 4 back,
 // 5 forward), WHEEL (dx x 120, dy x 120, in notches right and down),
-// FOCUS (on), CLOSE, FRAME (ms). `node tools/wasm/canvas.mjs` runs the
+// FOCUS (on), CLOSE, FRAME (ms), COMPOSE (how many code points are being
+// composed, the caret after how many; 0: none now) and after it so many
+// COMPOSED (a code point). `node tools/wasm/canvas.mjs` runs the
 // fake's own checks.
 
 import { MirrorModel } from "./mirror.mjs";
 
-export const KIND = { RESIZE: 1, KEY: 2, TEXT: 3, MOVE: 4, BUTTON: 5, WHEEL: 6, FOCUS: 7, CLOSE: 8, FRAME: 9 };
+export const KIND = { RESIZE: 1, KEY: 2, TEXT: 3, MOVE: 4, BUTTON: 5, WHEEL: 6, FOCUS: 7, CLOSE: 8, FRAME: 9,
+  COMPOSE: 10, COMPOSED: 11 };
 // the DOM's names of std.window's named keys, in `Key`'s order
 export const NAMED_KEYS = ["Enter", "Tab", "Backspace", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home",
   "End", "PageUp", "PageDown", "Insert", "Delete", "Shift", "Control", "Alt", "Meta", "CapsLock"];
@@ -123,6 +133,7 @@ export class WindowImports {
     this.mirror = null;         // the accessibility mirror, where the host keeps one
     this.mirrorFd = null;
     this.mirrorKept = null;     // actions longer than the program's buffer, kept
+    this.textPlace = null;      // what `text_input` last said, null before
     this.enc = new TextEncoder();
     this.dec = new TextDecoder();
   }
@@ -162,6 +173,14 @@ export class WindowImports {
     // (`fatal`: wasi.mjs passes it through instead of making it an errno)
     throw Object.assign(new Error("std.window: the program waits for an event and its host has none to give"),
       { fatal: true });
+  }
+
+  // The text an input method composes now, the caret after `caret` of its
+  // UTF-16 units.
+  composed(text, caret) {
+    const cps = [...text];
+    this.push([KIND.COMPOSE, cps.length, [...text.slice(0, caret)].length, 0]);
+    for (const ch of cps) this.push([KIND.COMPOSED, ch.codePointAt(0), 0, 0]);
   }
 
   takeInto(buf, cap, out) {
@@ -259,6 +278,15 @@ export class WindowImports {
           this.closed();
           return 0;
         },
+        text_input: (how, x, y, w, h) => {
+          if (how & 8) {
+            this.dropComposition();
+          } else {
+            this.textPlace = { typed: (how & 1) !== 0, secret: (how & 2) !== 0, lines: (how & 4) !== 0, x, y, w, h };
+            this.showTextPlace();
+          }
+          return 0;
+        },
         access: (ptr, len, buf, cap, out) => {
           const m = this.mirror;
           if (!m || this.isClosed) return ENOTSUP;
@@ -293,6 +321,8 @@ export class WindowImports {
 
   // What a subclass may give.
   requestFrame() {}
+  showTextPlace() {}
+  dropComposition() {}
   showTitle(_text) {}
   showCursor(_css) {}
   writeClipboard(_text) {}
@@ -429,6 +459,10 @@ function selfTest() {
   assert(c.cursorName === "pointer", "cursor");
   imp.grab(500, 4, 2);
   assert(m[500 + (1 * 4 + 1) * 4] === 20, "grab");
+  imp.text_input(5, 1, 2, 3, 4);
+  assert(c.textPlace.typed && !c.textPlace.secret && c.textPlace.lines && c.textPlace.h === 4, "text_input");
+  c.composed("a😀b", 3);
+  assert(c.queue.length === 4 && c.queue[0].join() === `${KIND.COMPOSE},3,2,0` && c.queue[2][1] === 0x1f600, "composed");
   assert(keyCode("F5") === F_KEYS + 5 && keyCode("😀") === 0x1f600 && keyCode("Dead", 229) === UNKNOWN + 229 &&
     keyCode(" ") === 32, "keyCode");
   console.log("canvas.mjs: ok");

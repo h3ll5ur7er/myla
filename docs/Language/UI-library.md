@@ -407,6 +407,8 @@ view login(enter: (str, str) -> Action) {
 
 The usual keys work: arrows (with ctrl word by word), shift to select, Home, End, ctrl+A, ctrl+C, ctrl+X, ctrl+V; in an editor ctrl+Z and ctrl+Y. A double click selects a word, a secondary click opens a menu with Copy and Paste.
 
+Vietnamese, Chinese, Japanese, Korean and other languages can be typed with the input method of the system. What it composes is underlined in the field, and your binding gets the text when it is finished. On Linux that is IBus or Fcitx 5; `MYLA_UI_INPUT_METHOD=off` in the environment switches it off.
+
 Modifiers for a `text_editor`:
 
 | Modifier | Does |
@@ -1052,6 +1054,7 @@ These are async; write `await` before them.
 | `press(q)`, `double_click(q)`, `triple_click(q)`, `clicks(q, n: int)`, `secondary_press(q)` | clicks |
 | `press_and_hold(q)`, `release()`, `hover(q)` | presses without letting go; lets go; moves the pointer there |
 | `type_into(q, s: str)` | clicks a field and types |
+| `compose(text: str)`, `commit(text: str)` | what an input method shows before the text is typed, and what it types in the end |
 | `key(k: Key, mods: Modifiers = no_modifiers())` | presses a key: `from std.window import Key, modifiers` |
 | `scroll(q, dx: float, dy: float)` | turns the wheel |
 | `drag(source: Query, to: Query)`, `drag_to_index(source, to, index: int)` | drags one thing onto another, or to a place in a list |
@@ -1103,7 +1106,7 @@ async fun the_built_program_counts() {
 }
 ```
 
-A `RemoteApp` has the methods of a `TestApp` under the same names, all async: `tree`, `nodes`, `find`, `count`, `exists`, `press`, `double_click`, `triple_click`, `secondary_press`, `hover`, `press_and_hold`, `release`, `type_into`, `key`, `scroll`, `drag`, `advance`, `picture`, `expect_picture`, `audit`. And:
+A `RemoteApp` has the methods of a `TestApp` under the same names, all async: `tree`, `nodes`, `find`, `count`, `exists`, `press`, `double_click`, `triple_click`, `secondary_press`, `hover`, `press_and_hold`, `release`, `type_into`, `compose`, `commit`, `key`, `scroll`, `drag`, `advance`, `picture`, `expect_picture`, `audit`. And:
 
 | Method | Does |
 | --- | --- |

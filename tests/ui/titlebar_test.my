@@ -410,3 +410,35 @@ async fun a_run_takes_both_options() {
     let (m, end) = await ui.run_on(notes(false), (), o, first, w)
     t.expect(m.asking && end.requested() == [WindowRequest.Minimize])
 }
+
+// An input method composing in the bar's search field (MYLA-1870): the text
+// stands in the bar and its place is told, a click there keeps it as in any
+// field, and what the window manager does meanwhile doesn't end it; a drag of
+// the bar or a press of a button types it as it stands, then does its work.
+#test
+async fun composing_in_the_bars_field() {
+    var a = composed().size(480, 240)
+    await a.press(by.label("Search"))
+    await a.compose("tiê")
+    t.expect_eq(a.find(by.label("Search")).composing, "tiê")
+    t.expect_eq(a.model().name, "")
+    match a.rt.text_place() {
+        Some(p) => t.expect(p.y >= 0 && p.y + p.height <= 40)
+        None => t.fail("no place to type")
+    }
+    await a.send(Event.State(WindowState { maximized: true, framed: false, can_minimize: true, can_maximize: true }))
+    t.expect_eq(a.find(by.label("Search")).composing, "tiê")
+    await a.commit("tiến")
+    t.expect_eq(a.model().name, "tiến")
+    await a.compose(" sĩ")
+    let r = a.find(by.id("doc")).rect
+    a.advance(600)
+    await a.pointer_drag(r.x + 4.0, r.y + 4.0, r.x + 20.0, r.y + 4.0)
+    t.expect_eq(a.model().name, "tiến sĩ")
+    t.expect(a.window_requests() == [WindowRequest.Move])
+    // the field keeps the focus, so the next word goes on
+    await a.compose("!")
+    await a.press(by.label("Minimise"))
+    t.expect_eq(a.model().name, "tiến sĩ!")
+    t.expect(a.find(by.label("Search")).focused && a.window_requests()[1:] == [WindowRequest.Minimize])
+}

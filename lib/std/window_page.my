@@ -34,6 +34,8 @@ pub const WHEEL: int64 = 6       // dx × 120, dy × 120 (notches: right and dow
 pub const FOCUS: int64 = 7       // gained (1) or lost (0)
 pub const CLOSE: int64 = 8
 pub const FRAME: int64 = 9       // the animation frame's time in milliseconds
+pub const COMPOSE: int64 = 10    // text being composed: how many code points follow, the caret after how many
+pub const COMPOSED: int64 = 11   // one of them
 
 // A key's code: a character's code point (lower case, as the host gives
 // it), a named key NAMED plus its index in std.window's `Key` order (Enter,
@@ -72,6 +74,10 @@ pub enum PageEvent {
     Close
     // the animation frame asked for
     Frame
+    // an input method composes: so many characters, each a `Composed` after
+    // it, the caret after so many of them (0 characters: no longer)
+    Compose(int, int)
+    Composed(int)
     // a kind this module doesn't know
     Other(int)
 }
@@ -90,6 +96,8 @@ pub enum PageEvent {
 #test(7i64, 0i64, 0i64, 0i64)[PageEvent.Focus(false)]
 #test(8i64, 0i64, 0i64, 0i64)[PageEvent.Close]
 #test(9i64, 16i64, 0i64, 0i64)[PageEvent.Frame]
+#test(10i64, 2i64, 1i64, 0i64)[PageEvent.Compose(2, 1)]
+#test(11i64, 7871i64, 0i64, 0i64)[PageEvent.Composed(7871)]
 #test(42i64, 0i64, 0i64, 0i64)[PageEvent.Other(42)]
 pub fun decode(kind: int64, a: int64, b: int64, c: int64) -> PageEvent {
     if kind == RESIZE {
@@ -118,6 +126,12 @@ pub fun decode(kind: int64, a: int64, b: int64, c: int64) -> PageEvent {
     }
     if kind == FRAME {
         return PageEvent.Frame
+    }
+    if kind == COMPOSE {
+        return PageEvent.Compose(a as int, b as int)
+    }
+    if kind == COMPOSED {
+        return PageEvent.Composed(a as int)
     }
     return PageEvent.Other(kind as int)
 }
@@ -290,6 +304,16 @@ impl Page {
             return -os.BAD_HANDLE
         }
         return os.window_set_cursor(self.fd, shape as int64)
+    }
+
+    // Where text is typed, and what about it (`window_text_input`'s bits):
+    // the page's own input element stands there, for the browser's input
+    // method and a touch screen's keyboard.
+    fun text_input(self, how: int, x: int, y: int, width: int, height: int) -> int64 {
+        if self.fd == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_text_input(self.fd, how as int64, x as int64, y as int64, width as int64, height as int64)
     }
 
     // `text` on the clipboard: 0, or minus a cause (UNSUPPORTED where the

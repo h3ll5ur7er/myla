@@ -64,6 +64,7 @@ An action's query must match exactly one element; otherwise the answer is an err
 | `{"press": Q}`, `{"double_click": Q}`, `{"triple_click": Q}`, `{"secondary_press": Q}`, `{"hover": Q}`, `{"press_and_hold": Q}` | The in-process driver's action of that name at the element's centre | `{"ok": true}` |
 | `{"release": true}` | The pointer let go | `{"ok": true}` |
 | `{"type_into": Q, "text": "Tea"}` | The element pressed (so focused), then the text typed | `{"ok": true}` |
+| `{"compose": "tiê", "caret": 4, "target": [0, 0], "keep": true}` | What an input method composes, shown in the focused field and not typed yet ([[MYLA-1871]]); all but the text may be left out (the caret at its end, no part being converted, typed when something interrupts it); `""` ends it. `{"text": …}` types what it comes to | `{"ok": true}` |
 | `{"scroll": Q, "dx": 0, "dy": -3}` | A wheel's steps over the element | `{"ok": true}` |
 | `{"drag": Q, "to": Q2}` | The element dragged to `Q2`'s centre and dropped. Both centres must be in view: where the window doesn't show one (scrolled away, past the window's edge) the answer is an error saying so, with the tree, and nothing is done ([[MYLA-1555]]) | `{"ok": true}` |
 | `{"settle": true, "timeout": 5000}` | Until no job runs and nothing is left to paint, at most `timeout` ms (5000 without) | `{"settled": true}`, or `{"settled": false, "jobs": 1}` at the timeout: a job that never ends (a file watcher) never settles |
@@ -87,6 +88,7 @@ What assistive technology needs of an element ([[MYLA-1580]], D451) came later w
 | `states` | Its states by name: `disabled`, `focused`, `pressed`, `hovered`, `focusable`, `checked`, `mixed`, `selected`, `expandable`, `expanded`, `editable`, `read-only`, `multi-line`, `secure`, `modal`, `busy`, `draggable`, `dragging` |
 | `actions` | What can be done to it without a pointer: `press`, `toggle`, `increment`, `decrement`, `expand`, `collapse`, `show-menu`, `scroll-into-view`, `set-value`, `set-text`, `focus`, `select` |
 | `chars` | `selection` in characters (code points) |
+| `composing` | Only on a field or an editor an input method composes in: what it composes, no part of `value` |
 | `range` | Only on a slider, a stepper and a progress bar: `{"min", "max", "step", "now"}` (a progress bar's step 0) |
 | `level` | Only on a heading (1 to 6) and a tree's row (its depth from 1) |
 | `index`, `count` | Only on a list's row: its place from 1 and the list's count, the rows not built included |

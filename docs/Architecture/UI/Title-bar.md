@@ -39,7 +39,7 @@ What a system frame does (moving with snapping, tiling, double click, the window
 | `WM_NCRBUTTONUP` on the caption, `request(.Menu)` | `WM_POPUPSYSTEMMENU` (0x313, undocumented, what the task bar sends), which gives the menu with the right items enabled |
 | `WM_NCACTIVATE`, 0xAE, 0xAF | without drawing a caption |
 | `WM_MOUSELEAVE`, `WM_NCMOUSELEAVE` | a move to (-1, -1), unless the pointer is held or still over the window |
-| `WM_APP + 2` | `request`: the pointer let go, then the system menu's command |
+| `WM_APP + 3` | `request`: the pointer let go, then the system menu's command |
 
 Alt and space now reaches `DefWindowProcW` in every window: it was swallowed with the other `WM_SYSCHAR`s, so the system menu didn't open.
 
@@ -57,6 +57,7 @@ A canvas has no frame. `framed: false` changes nothing and `state().framed` is t
 - **The buttons**: a press leaves the focus where it was; Tab reaches them after everything else; a screen reader presses them as any button. Their names are messages of the `ui` domain. The styles are `Option`s in `Styles`, and `Options.title_bar` holds the function that makes the bar, so that a program that never asks for one doesn't carry it.
 - **`Env.window`** has the title, active, maximised, and an action for each request, through the editing commands' queue (`EditCommand.AskWindow`, `run_edits`). The loop gives the requests to the window at the end of each turn (`Runtime.ask_window`).
 - **With animations** ([[Architecture/UI/Animation]]): the parts, the edges and the buttons are read from `Runtime.nodes`, the end of a change, never from what is painted on the way. So the bar works from a dialog's first frame to its last, and a dialog on its way out no longer covers it. The bar itself doesn't animate, and maximising is the window manager's to animate.
+- **With an input method** ([[Architecture/UI/Input-methods]]): a field in the bar composes as any other. A press on the bar or on a window's button types what is composed and then does its work. While an X11 window manager moves the window it borrows the focus; neither lib/ui nor IBus hears of it (`X11Window.borrowed_focus`), so an engine doesn't give up a word. In Windows' window record the input method has word 208 and the title bar 216 and 224; their messages are `WM_APP + 2` and `+ 3`.
 - **The line around the window** keeps its room when maximised, so the elements stay the same ones and keep their state.
 
 ## What is verified, and where

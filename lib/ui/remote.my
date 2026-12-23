@@ -34,7 +34,7 @@ import std.image as image
 from std.json import Json
 from std.process import Child, ChildStderr, ChildStdout, Stdio, ExitStatus
 from std.io import Read, Pollable
-from std.window import Key, Modifiers, no_modifiers, key_name
+from std.window import Key, Modifiers, no_modifiers, key_name, composition
 from std.image import Image8, Layout
 from .by import Query, query_json, matches
 from .events import Semantic, tree_text
@@ -480,6 +480,20 @@ impl RemoteApp {
     // The text `s` typed where the focus is.
     async fun type_text(var self, s: str) {
         let j = await self.must(json.obj([("text", json.text(s))]))
+    }
+
+    // What an input method shows while it composes `text`, not typed yet
+    // (`TestApp.compose`).
+    async fun compose(var self, text: str, caret: int = -1, target: (int, int) = (0, 0), keep: bool = true) {
+        let c = composition(text, caret, target, keep)
+        let part = json.arr([Json.Int(c.target.0 as int64), Json.Int(c.target.1 as int64)])
+        let j = await self.must(json.obj([("compose", json.text(text)), ("caret", Json.Int(c.caret as int64)), ("target", part), ("keep", Json.Bool(keep))]))
+    }
+
+    // The text an input method types in the end, in place of what it was
+    // composing.
+    async fun commit(var self, text: str) {
+        await self.type_text(text)
     }
 
     // A key pressed and released.
