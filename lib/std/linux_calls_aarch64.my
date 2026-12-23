@@ -43,6 +43,7 @@ pub const SYS_EXIT_GROUP: int64 = 94
 pub const SYS_CHDIR: int64 = 49
 pub const SYS_MEMFD_CREATE: int64 = 279
 pub const SYS_LSEEK: int64 = 62
+pub const SYS_FTRUNCATE: int64 = 46
 pub const SYS_RT_SIGACTION: int64 = 134
 pub const SYS_GETPID: int64 = 172
 pub const SYS_GETUID: int64 = 174

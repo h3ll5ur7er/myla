@@ -925,6 +925,30 @@ pub fun sock_close(h: int64) -> int64 {
     return ENOSYS
 }
 
+// What another program shares (MYLA-1941): a descriptor sent and received
+// beside a socket's bytes, memory seen by both, a pipe. Linux's: UNSUPPORTED.
+pub const MOST_FDS: int64 = 28
+
+pub fun sock_send_fd(h: int64, p: int64, n: int64, fd: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+pub fun sock_recv_fds(h: int64, p: int64, n: int64, fds: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+pub fun shared_memory(n: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+pub fun map_shared(fd: int64, n: int64, write: bool) -> int64 {
+    return -UNSUPPORTED
+}
+
+pub fun open_pipe() -> (int64, int64) {
+    return (-UNSUPPORTED, -1)
+}
+
 pub fun net_config(which: int64) -> str {
     return ""
 }
