@@ -11,7 +11,7 @@ what a window offers.
   that are installed: the pixels on the screen (grim), keys and a pointer
   through wlroots' virtual devices, `wl-copy` and `wl-paste`. A compositor that
   isn't there is skipped, saying so.
-- `Keymaps`: std.window_xkb against libxkbcommon, for the layouts people have."""
+- `Keymaps`: std.window.xkb against libxkbcommon, for the layouts people have."""
 from __future__ import annotations
 
 import ctypes
@@ -25,7 +25,7 @@ import threading
 import time
 import unittest
 
-from ._native import (BUILD_TARGET, CAN_BUILD_NATIVE, SKIP_REASON, Program, native_build, run_argv, selfhost_run, write_program)
+from ._native import (BUILD_TARGET, CAN_BUILD_NATIVE, SKIP_REASON, Program, forging_std, native_build, run_argv, selfhost_run, write_program)
 from ._wayland import GLOBALS, MAXIMIZED, Client, Compositor, Fake, Remote, compiled, have, xkbcommon
 
 DATA = os.path.join(os.path.dirname(__file__), "data")
@@ -918,8 +918,7 @@ class UnderCompositors(_Program):
         self.says(out, "closed")
 
 
-KEYMAPS = """import std.window_xkb as xkb
-import std.window_keys as keys
+KEYMAPS = """from std.forge import window_xkb as xkb, window_keys as keys
 import std.process as process
 import std.fs as fs
 import std.num as num
@@ -948,7 +947,7 @@ fun main() {
     }
 }
 """
-NAMED = """import std.window_keys as keys
+NAMED = """from std.forge import window_keys as keys
 import std.process as process
 import std.fs as fs
 
@@ -988,7 +987,8 @@ class Keymaps(unittest.TestCase):
         self.assertIn("ecircumflexacute", names)
         with tempfile.TemporaryDirectory() as tmp:
             path, binary, listed = write_program(tmp, NAMED), os.path.join(tmp, "named"), os.path.join(tmp, "names")
-            native_build(Program(path), binary)
+            with forging_std():
+                native_build(Program(path), binary)
             with open(listed, "w", encoding="utf-8") as fh:
                 fh.write(" ".join(names))
             argv, executable = run_argv(binary, "named", (listed,))
@@ -1004,7 +1004,8 @@ class Keymaps(unittest.TestCase):
             self.skipTest("libxkbcommon or xkeyboard-config isn't installed")
         with tempfile.TemporaryDirectory() as tmp:
             path, binary = write_program(tmp, KEYMAPS), os.path.join(tmp, "keymaps")
-            native_build(Program(path), binary)
+            with forging_std():
+                native_build(Program(path), binary)
             maps, files = [], []
             for i, (layout, variant, options) in enumerate(LAYOUTS):
                 km, text = compiled(lib, layout, variant, options)

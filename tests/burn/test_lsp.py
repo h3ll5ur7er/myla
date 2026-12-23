@@ -945,7 +945,7 @@ def _corpus() -> list[str]:
     import glob
     return sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")) + glob.glob(os.path.join(_REPO, "selfhost", "*.my"))
                   + glob.glob(os.path.join(_REPO, "tools", "*", "*.my"))
-                  + glob.glob(os.path.join(_REPO, "lib", "std", "*.my")))
+                  + glob.glob(os.path.join(_REPO, "lib", "std", "**", "*.my"), recursive=True))
 
 
 def _view_keyword_at(line: str, column: int, lexeme: str) -> bool:
@@ -990,7 +990,8 @@ def _identifiers(path: str) -> list[tuple[str, int, int, bool]]:
     """Each identifier token of the file `path` by the self-hosted lexer
     (`lex_main`'s canonical dump, which matched the Python lexer's byte for
     byte): (lexeme, 1-based line and column, whether it follows `.` or `#`,
-    i.e. is a member or an attribute's name). (The Python lexer's answers were
+    i.e. is a member, an attribute's name or a part of an import's path, which
+    `..` may start: `import ..num as num`). (The Python lexer's answers were
     recorded, which left out every file changed since, MYLA-219.)"""
     out = subprocess.run([selfhost_tool("lex_main"), path], capture_output=True, text=True,
                          check=True).stdout
@@ -999,7 +1000,11 @@ def _identifiers(path: str) -> list[tuple[str, int, int, bool]]:
         m = re.match(r'(\w+) (\d+) (\d+) "(.*)" end=', line)
         if m:
             toks.append((m.group(1), m.group(4), int(m.group(2)), int(m.group(3))))
-    return [(lexeme, ln, col, k > 0 and toks[k - 1][0] in ("DOT", "HASH"))
+    def follows(k: int) -> bool:
+        if k > 1 and toks[k - 1][1] == ".." and toks[k - 2][1] in ("import", "from"):
+            return True
+        return k > 0 and toks[k - 1][0] in ("DOT", "HASH")
+    return [(lexeme, ln, col, follows(k))
             for k, (kind, lexeme, ln, col) in enumerate(toks) if kind == "IDENT"]
 
 

@@ -289,6 +289,8 @@ FORGE = """from std.http import Client
 from std.net import TcpListener, TcpStream
 from std.signal import Signals
 from std.task import Notifier
+pub import .window.keys as window_keys
+pub import .window.xkb as window_xkb
 
 pub fun signals(handle: int) -> Signals {
     return Signals { handle: handle }
@@ -323,7 +325,8 @@ pub fun kept_handle(c: Client) -> int {
 @contextlib.contextmanager
 def forging_std(*modules: str):
     """Runs within use a copy of the standard library with `std.forge`, which
-    builds handles by hand and reads them (FORGE); `modules`: the test modules whose own
+    builds handles by hand, reads them, and passes on internal modules a
+    test calls itself (FORGE); `modules`: the test modules whose own
     STDLIB_ROOT is that copy's meanwhile."""
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "lib")

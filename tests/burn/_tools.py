@@ -49,7 +49,8 @@ BACKEND = "selfhost"
 @functools.cache
 def _sources_hash() -> str:
     files = sorted(
-        glob.glob(os.path.join(STDLIB_ROOT, "std", "*.my"))
+        glob.glob(os.path.join(STDLIB_ROOT, "std", "**", "*.my"), recursive=True)
+        + glob.glob(os.path.join(STDLIB_ROOT, "*", "myla.toml"))
         + glob.glob(os.path.join(_REPO, "selfhost", "*.my"))
         + glob.glob(os.path.join(_REPO, "tools", "**", "*.my"), recursive=True)
         + [_SEED]

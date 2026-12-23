@@ -674,7 +674,7 @@ _PLAIN_PLATFORM = "x86_64-linux" if ON_WINDOWS else HOST_TARGET
 def _corpus() -> list[str]:
     """The files with cases whose native report must be the interpreter's."""
     files = sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")))
-    files += sorted(glob.glob(os.path.join(_REPO, "lib", "std", "*.my")))
+    files += sorted(glob.glob(os.path.join(_REPO, "lib", "std", "**", "*.my"), recursive=True))
     out = []
     for f in files:
         if f.endswith(os.path.join("std", "rt.my")):

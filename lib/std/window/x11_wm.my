@@ -1,8 +1,8 @@
-// std.window_x11_wm — a window without the system's frame on X11: what it
+// std.window.x11_wm — a window without the system's frame on X11: what it
 // asks of the window manager (EWMH, ICCCM 4.1.4, Motif's hints), and what
 // it does itself where there is none (docs/Architecture/UI/Title-bar.md).
 //
-// - `Conn.no_decorations` (std.window_x11) drops the frame before the
+// - `Conn.no_decorations` (std.window.x11) drops the frame before the
 //   window is mapped; `Conn.frame_height` says whether the window manager
 //   kept one anyway.
 // - `Conn.window_manager` finds out once what the window manager takes
@@ -12,9 +12,9 @@
 // - `dragged` is the window's box while the program moves or resizes it
 //   itself, for a display without a window manager that does.
 
-import .int as int_m // max
-import .list as list_m // contains, concat
-from .window_x11 import Conn, XError, get_property, send_event, words, hex, request, u32_at
+import ..int as int_m // max
+import ..list as list_m // contains, concat
+from .x11 import Conn, XError, get_property, send_event, words, hex, request, u32_at
 
 // _NET_WM_MOVERESIZE's directions (EWMH): the eight edges and corners
 // clockwise from the top left, then the move.

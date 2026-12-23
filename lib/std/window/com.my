@@ -1,4 +1,4 @@
-// std.window_com — COM objects of a Windows window, whose methods a task of
+// std.window.com — COM objects of a Windows window, whose methods a task of
 // the program answers: what lib/ui's accessibility bridge on Windows is
 // built on. A window's own programs don't need it.
 //
@@ -19,9 +19,9 @@
 // - Only in programs for x86-64 Windows; elsewhere `serve` is an error and
 //   there are no objects.
 
-import .platform as os
-from .platform import TARGET
-import .math as math
+import ..platform as os
+from ..platform import TARGET
+import ..math as math
 
 const ON_WINDOWS: bool = TARGET == "x86_64-windows"
 

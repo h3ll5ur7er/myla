@@ -17,11 +17,13 @@
 
 The website's own tests (its content pipeline, the gamification, the editor's
 Myla mode) run with `npm test` in website/, in CI's website job."""
+import glob
 import json
 import os
 import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 from tests.burn._native import shown
@@ -236,15 +238,18 @@ class Samples(unittest.TestCase):
 class Reference(unittest.TestCase):
     def test_tools_doc_documents_the_standard_library(self) -> None:
         std = os.path.join(_REPO, "lib", "std")
-        internal = {"rt", "platform", "linux_calls", "linux_calls_aarch64", "platform_wasm", "platform_windows", "slice"}
-        modules = [os.path.join(std, f) for f in sorted(os.listdir(std)) if f.endswith(".my") and f[:-3] not in internal]
+        modules = sorted(glob.glob(os.path.join(std, "**", "*.my"), recursive=True))
+        with open(os.path.join(std, "myla.toml"), "rb") as fh:
+            internal = {"std." + m for m in tomllib.load(fh)["modules"]["internal"]}
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "api.json")
             p = subprocess.run([myla_tool("tools/doc/main.my", "doc"), "-o", out, *modules], capture_output=True, text=True, timeout=300)
             self.assertEqual((p.stderr, p.returncode), ("", 0))
             with open(out, encoding="utf-8") as fh:
                 api = {m["name"]: m for m in json.load(fh)}
-        self.assertEqual(len(api), len(modules))
+        self.assertEqual(len(api), len(modules) - len(internal))
+        self.assertEqual(internal & set(api), set())
+        self.assertLessEqual({"std.window", "std.window.com", "std.window.mirror"}, set(api))
         vec3 = next(i for i in api["std.vector"]["items"] if i["name"] == "Vec3" and i["kind"] == "struct")
         self.assertEqual(vec3["signature"], "struct Vec3")
         self.assertEqual([m["name"] for m in vec3["members"]], ["x", "y", "z"])
@@ -289,7 +294,7 @@ class Reference(unittest.TestCase):
         modules = [os.path.join(ui, f) for f in sorted(os.listdir(ui)) if f.endswith(".my")]
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "api.json")
-            p = subprocess.run([myla_tool("tools/doc/main.my", "doc"), "-o", out, *modules], capture_output=True, text=True, timeout=300)
+            p = subprocess.run([myla_tool("tools/doc/main.my", "doc"), "-o", out, "--internal", *modules], capture_output=True, text=True, timeout=300)
             self.assertEqual((p.stderr, p.returncode), ("", 0))
             with open(out, encoding="utf-8") as fh:
                 api = json.load(fh)

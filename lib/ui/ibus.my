@@ -20,8 +20,7 @@ import std.fs as fs
 import std.io as io
 from std.dbus import Value, Message, Bus
 from std.platform import TARGET
-from std.window import Event, Composition, TextInput, RawKey, InputNotice, InputMethod, Waker, composition, modifiers, key_of_keysym
-from std.window_keys import symbol_char
+from std.window import Event, Composition, TextInput, RawKey, InputNotice, InputMethod, Waker, composition, modifiers, key_of_keysym, symbol_char
 
 pub const ON_LINUX: bool = TARGET == "x86_64-linux" || TARGET == "aarch64-linux"
 

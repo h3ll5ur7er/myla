@@ -1,4 +1,4 @@
-// std.window_cursor — the pictures of the pointer from the desktop's cursor
+// std.window.cursor — the pictures of the pointer from the desktop's cursor
 // theme, for a window that has to show the pointer itself (a Wayland
 // compositor without `cursor-shape-v1`: GNOME before 47, Weston).
 //
@@ -7,12 +7,12 @@
 // on in. `XCURSOR_THEME`, `XCURSOR_SIZE` and `XCURSOR_PATH` say which, as for
 // every other program.
 
-import .fs as fs
-import .num as num
-import .int as int_m // min, clamp
-import .list as list_m // contains
-import .str as str_m // split, trim, starts_with
-import .option as option_m // unwrap_or
+import ..fs as fs
+import ..num as num
+import ..int as int_m // min, clamp
+import ..list as list_m // contains
+import ..str as str_m // split, trim, starts_with
+import ..option as option_m // unwrap_or
 
 // A picture of the pointer: `width` by `height` pixels in ARGB words with the
 // alpha multiplied in, little-endian, and the pixel that points.
