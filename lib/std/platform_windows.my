@@ -6560,6 +6560,17 @@ pub fun window_set_parts(w: int64, parts: [int64]) {
     }
 }
 
+// Whether windows animate what is in them (SPI_GETCLIENTAREAANIMATION): 0
+// when the person turned that off, else 1.
+pub fun window_animates() -> int64 {
+    let v = __alloc(8)
+    __store64(v, 1)
+    let r = win_call(__rt_get("__imp_SystemParametersInfoW"), [0x1042, 0, v, 0])
+    let on = if r & LOW32 == 0 { 1 } else { __load64(v) & LOW32 }
+    __free(v)
+    return on
+}
+
 // One frame asked of the window `w`'s host (a page's animation frame,
 // MYLA-1145): Windows' frames come from std.window's clock, UNSUPPORTED.
 pub fun window_request_frame(w: int64) -> int64 {

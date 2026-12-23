@@ -354,16 +354,16 @@ pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image
     for i in 0..new.len() {
         let n = new[i]
         var at = i + shift
-        if n.eid <= 0 || at < 0 || at >= old.len() || old[at].eid != n.eid {
+        if n.eid == 0 || at < 0 || at >= old.len() || old[at].eid != n.eid {
             if !indexed {
                 for j in 0..old.len() {
-                    if old[j].eid > 0 {
+                    if old[j].eid != 0 {
                         by_eid[old[j].eid] = j
                     }
                 }
                 indexed = true
             }
-            at = if n.eid > 0 { by_eid.get_or(n.eid, -1) } else { -1 }
+            at = if n.eid != 0 { by_eid.get_or(n.eid, -1) } else { -1 }
             if at >= 0 {
                 shift = at - i
             }

@@ -8,6 +8,7 @@ import std.test as t
 import std.window as window
 from std.window import Event, Key, Button, Cursor, Modifiers, WindowRequest, WindowEdge, WindowPart, WindowState, no_modifiers
 import ui
+from ui.layout import NEVER
 from ui import by, Model, Context, Job, View, TestApp, TitleBar, TitleBarState, WindowButtonState, Color, AccessAction, vstack, hstack, text, button, text_field, spacer, title_bar, window_title, window_buttons, with_env, item, menu_button
 
 #derive(Eq)
@@ -351,4 +352,61 @@ async fun a_screen_readers_press_copies_and_asks() {
     // the window's actions work under the system's title bar too
     await a.act(by.label("Away"), AccessAction.Press)
     t.expect(a.window_requests() == [WindowRequest.Minimize])
+}
+
+// The bar and the library's animations (MYLA-1850): while a dialog fades in
+// over the window and out again, the bar moves the window and its buttons
+// work, the edges resize, and a window that is maximised on the way ends as
+// one that never animated. The options are taken in either order.
+#test
+async fun the_bar_works_while_something_moves() {
+    var a = ui.test(notes(false), ()).motion(.Full).title_bar(TitleBar.Drawn, title: "Notes").size(300, 240)
+    var still = drawn().size(300, 240)
+    a.advance(0)
+    await a.press(by.label("Ask"))
+    a.advance(40)
+    t.expect(a.rt.wake < NEVER)
+    // the dialog is on its way in: dragged, and minimised, all the same
+    await a.pointer_drag(60.0, 20.0, 70.0, 20.0)
+    await a.press(by.label("Minimise"))
+    t.expect(a.window_requests() == [WindowRequest.Move, WindowRequest.Minimize])
+    t.expect(a.rt.wake < NEVER)
+    await a.press(by.label("Maximise"))
+    t.expect(a.rt.wake < NEVER && a.exists(by.label("Restore")))
+    a.advance(400)
+    t.expect(a.rt.wake == NEVER)
+    // on its way out: what was the dialog's takes no press any more
+    await a.press(by.label("Yes"))
+    a.advance(40)
+    t.expect(a.rt.wake < NEVER && !a.exists(by.label("Yes")))
+    await a.press(by.label("Restore"))
+    await a.send(Event.PointerButton(Button.Left, true, 1.0, 120.0))
+    t.expect(a.window_requests()[2:] == [WindowRequest.Maximize, WindowRequest.Restore, WindowRequest.Resize(WindowEdge.Left)])
+    a.advance(400)
+    t.expect(a.rt.wake == NEVER && a.model().went == 1)
+    await a.press(by.text("went 1"))
+    // the same by a test without motion, and the same picture
+    await still.press(by.label("Ask"))
+    await still.press(by.label("Yes"))
+    await still.press(by.text("went 1"))
+    still.advance(840)
+    t.expect(a.picture() == still.picture())
+}
+
+// Both options in a run: the window's button works in the frame after a
+// change that animates began.
+#test
+async fun a_run_takes_both_options() {
+    let o = ui.options().title("Notes").size(240, 150).title_bar(TitleBar.Drawn).motion(.Full)
+    var w = window.headless(240, 150, 1.0, framed: false)
+    var a = drawn().size(240, 150)
+    let r = a.find(by.label("Ask")).rect
+    for (px, py) in [(r.x + r.width / 2.0, r.y + r.height / 2.0), (240.0 - 46.0 * 2.5, 20.0)] {
+        w.inject(Event.PointerMove(px, py))
+        w.inject(Event.PointerButton(Button.Left, true, px, py))
+        w.inject(Event.PointerButton(Button.Left, false, px, py))
+    }
+    let first: [Msg] = []
+    let (m, end) = await ui.run_on(notes(false), (), o, first, w)
+    t.expect(m.asking && end.requested() == [WindowRequest.Minimize])
 }

@@ -25,6 +25,7 @@ from .local import LocalSpec, local_tag
 from .titlebar import WindowInfo, no_window
 from .lang import Lang, Label, Labelled, lang_of, number_in, integer_in, date_in, time_in
 from std.i18n import Message, Catalog, Locale, Style
+from .motion import Animation, Transition
 from std.time import DateTime
 
 // What a button holds: an async closure the program's typed code made
@@ -32,31 +33,59 @@ from std.time import DateTime
 // UI task fires actions.
 pub struct Action {
     fire: async () -> (),
+    // how what it changes is animated (`with_animation`); for an action
+    // made of others when it fires, what makes them (`fired`)
+    priv animation: Option<Animation>,
+    priv parts: Option<() -> [Action]>,
+}
+
+// An action that does `f`.
+pub fun action_of(f: async () -> ()) -> Action {
+    return Action { fire: f, animation: None, parts: None }
+}
+
+// The actions `make` gives when it fires, fired in order.
+pub fun action_of_parts(make: () -> [Action]) -> Action {
+    return Action { fire: async () => {
+        for a in make() {
+            await a.fire()
+        }
+    }, animation: None, parts: Some(make) }
+}
+
+// `a` fired by the UI task: the animation it asked for, its own or that of an
+// action it is made of.
+pub async fun fired(a: Action) -> Option<Animation> {
+    let Some(make) = a.parts else {
+        await a.fire()
+        return a.animation
+    }
+    var how: Option<Animation> = None
+    for b in make() {
+        let h = await fired(b)
+        if h.is_some() {
+            how = h
+        }
+    }
+    return if a.animation.is_some() { a.animation } else { how }
 }
 
 // An action that does nothing.
 pub fun no_action() -> Action {
-    return Action { fire: async () => {} }
+    return action_of(async () => {})
 }
 
 // What an action block lowers to (`action { … }`, a trailing block where an
 // `Action` is expected): `make` runs when the action fires, not when the
 // view is built, and its action fires then.
 pub fun view_action(make: ([Action]) -> Action) -> Action {
-    return Action { fire: async () => {
-        let a = make([])
-        await a.fire()
-    } }
+    return action_of_parts(() => [make([])])
 }
 
 // The `Action` statements of an action block that assigns no state, fired in
 // order.
 pub fun view_fire_all(acts: [Action]) -> Action {
-    return Action { fire: async () => {
-        for a in acts {
-            await a.fire()
-        }
-    } }
+    return action_of_parts(() => acts)
 }
 
 #derive(Eq, Hash)
@@ -392,6 +421,9 @@ pub struct Env {
     // the window: its title, whether it is active or maximised, who draws
     // its title bar
     window: WindowInfo,
+    // whether the person asked the system for less motion: animations show
+    // their end at once, and a view of yours that moves by itself should rest
+    reduce_motion: bool,
 }
 
 // The kind of a view. A control's `[View]` is its look, which the
@@ -461,6 +493,10 @@ pub enum Mod {
     // catalogs (`.messages(domain, f)`)
     Locale([str])
     Messages(str, ([str]) -> Catalog)
+    // the changes in the view animated when a value (its hash) is another,
+    // and how the view comes and goes (ui/motion.my)
+    Animation(Animation, uint64)
+    Transition(Transition, Option<Animation>)
 }
 
 // What a window shows: a text, a button, a container with other views. Make
@@ -493,7 +529,7 @@ pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
 pub fun env_for(t: Theme, scale: float, tf: Typeface) -> Env {
     return Env { theme: t, scale: scale, face: tf.regular, faces: tf, font: Font.Body, foreground: None, disabled: false,
                  line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
-                 styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64, lang: lang_of([]), window: no_window() }
+                 styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64, lang: lang_of([]), window: no_window(), reduce_motion: false }
 }
 
 // The environment inside `v`, placed where the environment is `e`: its
@@ -517,7 +553,7 @@ pub fun env_inside(v: View, e: Env) -> Env {
 fun inherits(m: Mod) -> bool {
     return match m {
         Padding(_) | Frame(_) | Background(_) | Border(_, _) | CornerRadius(_) | Shadow(_, _, _, _) | Opacity(_) | Clipped | Offset(_, _) => false
-        AccessHeading(_) | AccessLabel(_) | AccessHint(_) | AccessHidden | SetLive(_) | Message(_) => false
+        AccessHeading(_) | AccessLabel(_) | AccessHint(_) | AccessHidden | SetLive(_) | Message(_) | Animation(_, _) | Transition(_, _) => false
         _ => true
     }
 }

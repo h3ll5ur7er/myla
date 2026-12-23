@@ -27,6 +27,7 @@ from .app import Model, Context, Job, Runtime, runtime_with
 from .fonts import Typeface
 from .paint import painter_for
 from .layout import NEVER
+from .motion import MotionSetting, motion_reduced
 from .events import Semantic, semantics, semantics_of, slot_around, view_slot_around
 from .local import state_path, json_with
 from .titlebar import TitleBar, BarPlan, bar_plan, system_bar
@@ -266,6 +267,8 @@ pub async fun serve_slots<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s
     if s.locale.len() > 0 {
         rt.set_lang(rt.lang().with_tags([s.locale]))
     }
+    // a person looks at it
+    rt.reduce_motion(motion_reduced(MotionSetting.Full, w))
     // the window's first event, its size, is the runtime's already
     let sized = await w.next_event()
     rt.frame_of(w, bar)

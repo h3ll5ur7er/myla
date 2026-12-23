@@ -8,13 +8,7 @@ New to it? Start with [[Tutorial/Training-a-network]].
 
 ## Using it
 
-`nn` is not built into the tools. It is the folder `lib/nn` of Myla's repository; name it when you run or build a program:
-
-```bash
-myla run xor.my --package nn=path/to/myla/lib/nn
-```
-
-Then import it:
+`nn` comes with Myla. Import it:
 
 ```myla
 import nn as nn
@@ -279,7 +273,6 @@ To give you an idea: on one core of a server, a dense network with 100,000 param
 
 ## Pitfalls
 
-- **`cannot resolve import 'nn'`**: name the package, `--package nn=…/lib/nn`.
 - **The loss doesn't move.** Try another rate, ten times smaller or larger. Give the inputs a size around 1: divide pixels by 255.
 - **It says 2.3026 and stays there, for ten classes.** That is a guess at random. Lower the rate, use `Init.He` with `relu`, or put `batch_norm()` after the convolutions.
 - **It knows its samples and nothing else.** Keep some samples apart with `split` and watch them with `validated_on`. More data, `dropout` or `adamw` help.

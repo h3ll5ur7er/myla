@@ -14,8 +14,9 @@ import std.draw as draw
 from std.window import Key, Modifiers, Cursor
 from .geometry import Rect, Point, Proposal, Alignment, rect, size, Size, aligned, fractions, num
 from .theme import Color
-from .view import View, Kind, Mod, Env, Action, Role, ButtonState, AccessState, ValueRange, state_bit, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, with_env
+from .view import action_of_parts, View, Kind, Mod, Env, Action, Role, ButtonState, AccessState, ValueRange, state_bit, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, with_env
 from .binding import Binding
+from .motion import Animation, FRAME_NS
 from .layout import Engine, Handler, Op
 from .element import Matcher
 from .textfield import editor_view
@@ -455,6 +456,7 @@ pub fun switch_toggle(s: ToggleState) -> View {
             .frame(width: 40, height: 24)
         knob
     }
+    .animation(.Default, value: s.on)
     return faded(hstack {
         s.label
         spacer()
@@ -466,14 +468,17 @@ pub fun switch_toggle(s: ToggleState) -> View {
 pub fun checkbox_toggle(s: ToggleState) -> View {
     let fill = if s.on { Color.Accent } else if s.pressed { Color.Control } else { Color.Surface }
     let edge = if s.on { Color.Accent } else { Color.Border }
-    var box = rounded(4)
-        .foreground(fill)
-        .frame(width: 18, height: 18)
-        .border(edge)
-        .corner_radius(4)
-    if s.on {
-        box = box.overlay() { mark(MarkShape.Check).foreground(Color.OnAccent).frame(width: 10, height: 10) }
+    let box = zstack {
+        rounded(4)
+            .foreground(fill)
+            .frame(width: 18, height: 18)
+            .border(edge)
+            .corner_radius(4)
+        if s.on {
+            mark(MarkShape.Check).foreground(Color.OnAccent).frame(width: 10, height: 10)
+        }
     }
+    .animation(.EaseOut(0.12), value: s.on)
     return faded(hstack(spacing: 6) {
         focus_ring(box, s.focused, 4)
         s.label
@@ -571,6 +576,7 @@ pub fun segmented_picker(s: PickerState) -> View {
         .padding(2)
         .background(Color.Control)
         .corner_radius(r)
+        .animation(.Default, value: s.selected)
         let shown = s.label.text_content().len() > 0
         return faded(hstack(spacing: 8) {
             if shown {
@@ -596,6 +602,7 @@ pub fun bar_progress(s: ProgressState) -> View {
         capsule().foreground(Color.Control).frame(height: 6)
         over
     }
+    .animation(.Default, value: s.fraction)
     if s.label.text_content().len() == 0 {
         return bar
     }
@@ -617,8 +624,6 @@ pub fun underlined_link(s: LinkState) -> View {
 
 // The period of an indeterminate progress bar's back and forth, ns.
 const SWEEP_NS: int64 = 1600000000
-// A frame of 60 a second, ns.
-const FRAME_NS: int64 = 16666667
 
 // The phase of a back and forth of period `SWEEP_NS` at `now` ns: 0 to 1
 // and back.
@@ -766,10 +771,7 @@ fun offered(p: Option<float>, fallback: float) -> float {
 // binding's `set` may do work (a file's new text worked out), so each
 // would run once per choice per rebuild.
 fun when_fired(make: () -> Action) -> Action {
-    return Action { fire: async () => {
-        let a = make()
-        await a.fire()
-    } }
+    return action_of_parts(() => [make()])
 }
 
 // What a stepper does with a key: an arrow steps it, Home and End go to

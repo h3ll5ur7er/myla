@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D591 to D598 (lib/nn: neural networks; 2026-12-23) are proposed; D568 to D590 are reserved for running lanes; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D590 are reserved for running lanes; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -19,7 +19,15 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 | [D594](#d594) | 2026-12-23 | Layers and optimizers are immutable descriptions; what changes lives in the graph |  |
 | [D593](#d593) | 2026-12-23 | Gradients come from a tape (reverse-mode differentiation) |  |
 | [D592](#d592) | 2026-12-23 | lib/nn computes in float64, behind one `typealias Real` |  |
-| [D591](#d591) | 2026-12-23 | Neural networks are the package `lib/nn`, not carried by the tools |  |
+| [D591](#d591) | 2026-12-23 | Neural networks are the package `lib/nn`, carried by the tools |  |
+| [D575](#d575) | 2026-12-23 | lib/ui's switch, checkbox, segmented picker, progress bar, tree rows, dialog, sheet, alert and popover animate |  |
+| [D574](#d574) | 2026-12-23 | Headless windows and `ui.test` show the end at once unless asked |  |
+| [D573](#d573) | 2026-12-23 | With less motion every change shows its end at once |  |
+| [D572](#d572) | 2026-12-23 | Views added or removed in an animated change fade unless told otherwise |  |
+| [D571](#d571) | 2026-12-23 | `.Default` is an ease-out of 0.2 s |  |
+| [D570](#d570) | 2026-12-23 | `Animation` is an enum with durations in seconds |  |
+| [D569](#d569) | 2026-12-23 | Five ways to start an animation |  |
+| [D568](#d568) | 2026-12-23 | An animation moves what is painted, not the layout |  |
 | [D567](#d567) | 2026-12-22 | Examples in reader pages don't depend on the font |  |
 | [D566](#d566) | 2026-12-22 | A `pub` item of lib/ui that only tools or tests use is documented on the internals page |  |
 | [D565](#d565) | 2026-12-22 | A reference page gives functions by task, errors by cause, and pitfalls |  |
@@ -557,7 +565,7 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 
 *2026-12-23*
 
-**Decision.** *(proposed)* Tests hold it
+**Decision.** Tests hold it
 
 **Rationale.** Tests and bug reports reproduce everywhere; a GPU backend would have to loosen it
 
@@ -566,7 +574,7 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 
 *2026-12-23*
 
-**Decision.** *(proposed)* The examples draw their data; MNIST is read from a path the user gives
+**Decision.** The examples draw their data; MNIST is read from a path the user gives
 
 **Rationale.** No large or licensed files in the repository
 
@@ -575,7 +583,7 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 
 *2026-12-23*
 
-**Decision.** *(proposed)*
+**Decision.** Weights are saved as safetensors files
 
 **Rationale.** A documented format that Python's libraries read
 
@@ -584,7 +592,7 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 
 *2026-12-23*
 
-**Decision.** *(proposed)* Losses take raw scores; a wrong shape is a runtime error that names the shapes
+**Decision.** Losses take raw scores; a wrong shape is a runtime error that names the shapes
 
 **Rationale.** Reads as the description of a network; a builder or `Result`s were the alternatives
 
@@ -593,7 +601,7 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 
 *2026-12-23*
 
-**Decision.** *(proposed)*
+**Decision.** Layers and optimizers are immutable descriptions; what changes lives in the graph
 
 **Rationale.** Suits value semantics and avoids copies of the weights
 
@@ -602,7 +610,7 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 
 *2026-12-23*
 
-**Decision.** *(proposed)*
+**Decision.** Gradients come from a tape (reverse-mode differentiation)
 
 **Rationale.** Layers hold no backward code, so LSTM and GRU are their forward passes only; a hand-written backward a layer was the alternative
 
@@ -611,18 +619,90 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 
 *2026-12-23*
 
-**Decision.** *(proposed)*
+**Decision.** lib/nn computes in float64, behind one `typealias Real`
 
 **Rationale.** Faster than float32 today ([[MYLA-1918]]) and sharper gradient checks; the suite passes with float32 too
 
 <a id="d591"></a>
-### D591: Neural networks are the package `lib/nn`, not carried by the tools
+### D591: Neural networks are the package `lib/nn`, carried by the tools
 
 *2026-12-23*
 
-**Decision.** *(proposed)* Programs name it with `--package nn=lib/nn` or `--stdlib lib` ([[MYLA-1910]], [[Architecture/Neural-networks]])
+**Decision.** *As the owner accepted it: the tools carry it, as they carry `lib/ui`.* A program writes `import nn` ([[MYLA-1910]], [[Architecture/Neural-networks]])
 
-**Rationale.** The tools don't grow. Carrying it like `lib/ui` would cost about 115 KB a tool and let an installed `myla` import it without a flag
+**Rationale.** A library that needs a flag is rarely found; it costs about 115 KB (1 %) a tool. Proposed as a package the tools don't carry
+
+<a id="d575"></a>
+### D575: lib/ui's switch, checkbox, segmented picker, progress bar, tree rows, dialog, sheet, alert and popover animate
+
+*2026-12-23*
+
+**Decision.** 0.12 to 0.2 s; menus, tooltips, the palette and hover looks stay immediate ([[MYLA-1851]])
+
+**Rationale.** Motion where it explains a change; menus must feel instant
+
+<a id="d574"></a>
+### D574: Headless windows and `ui.test` show the end at once unless asked
+
+*2026-12-23*
+
+**Decision.** `.motion(.Full)` or `MYLA_UI_MOTION=full` animates
+
+**Rationale.** Existing tests of programs stay valid
+
+<a id="d573"></a>
+### D573: With less motion every change shows its end at once
+
+*2026-12-23*
+
+**Decision.** `MYLA_UI_MOTION` decides first, then `options().motion(…)`, then the system (Windows' setting, the browser's `prefers-reduced-motion`) ([[MYLA-1852]])
+
+**Rationale.** The simplest promise to someone who asked for less motion; keeping fades was the alternative
+
+<a id="d572"></a>
+### D572: Views added or removed in an animated change fade unless told otherwise
+
+*2026-12-23*
+
+**Decision.** `.transition` also gives a view without a key an identity
+
+**Rationale.** As in SwiftUI; appearing at once was the alternative
+
+<a id="d571"></a>
+### D571: `.Default` is an ease-out of 0.2 s
+
+*2026-12-23*
+
+**Decision.** `.Default` is an ease-out of 0.2 s
+
+**Rationale.** Feels quick on a desktop; SwiftUI's slower spring was the alternative
+
+<a id="d570"></a>
+### D570: `Animation` is an enum with durations in seconds
+
+*2026-12-23*
+
+**Decision.** `.Linear`, `.EaseIn`, `.EaseOut`, `.EaseInOut`, `.Spring(seconds, bounce)`, `.After(delay, curve)`, `.Default`
+
+**Rationale.** Reads as SwiftUI's; whole milliseconds, as `advance(ms)` takes, were the alternative
+
+<a id="d569"></a>
+### D569: Five ways to start an animation
+
+*2026-12-23*
+
+**Decision.** `with_animation(curve, action)`, `cx.animate()`, `binding.animation()`, `.animation(curve, value: v)` and `.transition(…)`
+
+**Rationale.** They cover actions, jobs, bindings and single views; `with_animation` alone was the alternative
+
+<a id="d568"></a>
+### D568: An animation moves what is painted, not the layout
+
+*2026-12-23*
+
+**Decision.** A change is laid out once; the display list then moves from the old to the new one, element by element, so clicks, tests and screen readers see the end state from the first frame ([[MYLA-1850]], [[Architecture/UI/Animation]])
+
+**Rationale.** Works for every view and a frame is cheap (0.22 ms for a switch); laying out every frame would rewrap text on the way but never arrive in time interpreted
 
 <a id="d567"></a>
 ### D567: Examples in reader pages don't depend on the font

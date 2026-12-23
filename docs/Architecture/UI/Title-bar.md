@@ -56,6 +56,7 @@ A canvas has no frame. `framed: false` changes nothing and `state().framed` is t
 - **A drag asks for `Move` after 4 points**, not at the press: the window manager would take the pointer, and a double click could never be counted.
 - **The buttons**: a press leaves the focus where it was; Tab reaches them after everything else; a screen reader presses them as any button. Their names are messages of the `ui` domain. The styles are `Option`s in `Styles`, and `Options.title_bar` holds the function that makes the bar, so that a program that never asks for one doesn't carry it.
 - **`Env.window`** has the title, active, maximised, and an action for each request, through the editing commands' queue (`EditCommand.AskWindow`, `run_edits`). The loop gives the requests to the window at the end of each turn (`Runtime.ask_window`).
+- **With animations** ([[Architecture/UI/Animation]]): the parts, the edges and the buttons are read from `Runtime.nodes`, the end of a change, never from what is painted on the way. So the bar works from a dialog's first frame to its last, and a dialog on its way out no longer covers it. The bar itself doesn't animate, and maximising is the window manager's to animate.
 - **The line around the window** keeps its room when maximised, so the elements stay the same ones and keep their state.
 
 ## What is verified, and where

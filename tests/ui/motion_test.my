@@ -1,0 +1,571 @@
+// Animation (MYLA-1850, docs/Architecture/UI/Animation.md): what is painted
+// at given times of the frame clock while a change is under way, what starts
+// one (`with_animation`, `cx.animate`, `.animation`, `.transition`), what a
+// change in the middle does, when the frames stop, and that a test, and who
+// asked for less motion, sees the end at once. On both runners; the pictures
+// are motion_pictures_test.my's.
+
+import std.test as t
+import ui
+from ui import by, Model, Context, Job, View, Binding, Animation, Transition, with_animation, vstack, hstack, text, button, rectangle, toggle, scroll_view
+from ui.layout import Node, NEVER
+
+enum Msg { Go, Jump, Show, Later, Tick }
+
+// A box that goes from the left to the right, and a text shown or not.
+struct App {
+    right: bool,
+    shown: bool,
+    how: Animation,
+}
+
+fun app_of(how: Animation) -> App {
+    return App { right: false, shown: false, how: how }
+}
+
+impl Model<Msg, ()> for App {
+    fun update(var self, m: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match m {
+            Go | Jump => { self.right = !self.right }
+            Show => { self.shown = !self.shown }
+            Later => {
+                self.right = !self.right
+                return [cx.animate(self.how)]
+            }
+            Tick => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 0, alignment: .Leading) {
+            hstack(spacing: 0) {
+                button("go", with_animation(self.how, cx.send(.Go)))
+                button("jump", cx.send(.Jump))
+                button("show", with_animation(self.how, cx.send(.Show)))
+                button("later", cx.send(.Later))
+                button("tick", cx.send(.Tick))
+            }
+            rectangle()
+                .foreground(if self.right { .Rgb(200, 100, 0) } else { .Rgb(0, 100, 200) })
+                .frame(width: 20, height: 20)
+                .offset(x: if self.right { 100 } else { 0 })
+                .id("box")
+            if self.shown {
+                text("hello").transition(.Opacity).id("hello")
+            }
+            // the text after it stays the one it was
+            text("below").id("below")
+        }
+        .fill(alignment: .TopLeading)
+    }
+}
+
+fun moving(how: Animation) -> ui.TestApp<App, Msg, ()> {
+    return ui.test(app_of(how), ()).size(300, 100).motion(.Full)
+}
+
+// The first fill of the node with the id `id` as it is painted: where it
+// starts across and its red.
+fun fill_of(nodes: [Node], id: str) -> (float, int) {
+    for n in nodes {
+        if n.id == id {
+            for op in n.pre {
+                if let Fill(o, c) = op {
+                    return (o.rect.x, c.r as int)
+                }
+            }
+        }
+    }
+    return (-1.0, -1)
+}
+
+fun box_at(nodes: [Node]) -> str {
+    let (x, red) = fill_of(nodes, "box")
+    return f"{x} {red}"
+}
+
+// The opacity of the layer around the node with the id `id`: 1 without one,
+// -1 for a node that isn't painted.
+fun layer_of(nodes: [Node], id: str) -> float {
+    for n in nodes {
+        if n.id == id {
+            if n.pre.len() > 0 {
+                if let PushLayer(a, _) = n.pre[0] {
+                    return a
+                }
+            }
+            return 1.0
+        }
+    }
+    return -1.0
+}
+
+fun top_of(nodes: [Node], id: str) -> float {
+    for n in nodes {
+        if n.id == id {
+            return n.rect.y
+        }
+    }
+    return -1.0
+}
+
+fun near(a: float, b: float) -> bool {
+    return (a - b).abs() < 0.0001
+}
+
+// ---- a change on its way ----------------------------------------------------
+
+#test
+async fun what_an_action_changes_is_on_its_way() {
+    var a = moving(.Linear(0.1))
+    a.advance(0)
+    t.expect_eq(box_at(a.rt.painted()), "0 0")
+    await a.press(by.label("go"))
+    a.advance(0)
+    // the first frame is the old picture
+    t.expect_eq(box_at(a.rt.painted()), "0 0")
+    a.advance(25)
+    t.expect_eq(box_at(a.rt.painted()), "25 50")
+    a.advance(25)
+    t.expect_eq(box_at(a.rt.painted()), "50 100")
+    // the tree has been at its end since the change
+    t.expect_eq(box_at(a.rt.nodes), "100 200")
+    a.advance(50)
+    t.expect_eq(box_at(a.rt.painted()), "100 200")
+}
+
+#test
+async fun a_change_nobody_animates_is_there_at_once() {
+    var a = moving(.Linear(0.1))
+    await a.press(by.label("jump"))
+    a.advance(0)
+    t.expect_eq(box_at(a.rt.painted()), "100 200")
+    t.expect(a.rt.wake == NEVER)
+}
+
+#test
+async fun a_job_of_update_animates_too() {
+    var a = moving(.Linear(0.1))
+    await a.press(by.label("later"))
+    a.advance(0)
+    a.advance(50)
+    t.expect_eq(box_at(a.rt.painted()), "50 100")
+}
+
+#test
+async fun curves_and_a_delay_by_the_clock() {
+    for (how, at) in [(Animation.EaseIn(0.1), 12.0), (Animation.EaseOut(0.1), 87.0), (Animation.EaseInOut(0.1), 50.0),
+                      (Animation.Default, 58.0), (Animation.After(0.1, .Linear(0.1)), 0.0), (Animation.After(0.025, .Linear(0.1)), 25.0)] {
+        var a = moving(how)
+        await a.press(by.label("go"))
+        a.advance(0)
+        a.advance(50)
+        t.expect_eq(fill_of(a.rt.painted(), "box").0, at)
+    }
+}
+
+#test
+async fun a_spring_passes_its_end_and_comes_back() {
+    var a = moving(.Spring(0.3, 0.4))
+    await a.press(by.label("go"))
+    a.advance(0)
+    var most = 0.0
+    for _ in 0..60 {
+        a.advance(16)
+        most = most.max(fill_of(a.rt.painted(), "box").0)
+    }
+    t.expect(most > 105.0 && most < 115.0)
+    t.expect_eq(box_at(a.rt.painted()), "100 200")
+    t.expect(a.rt.wake == NEVER)
+}
+
+// ---- a change in the middle ---------------------------------------------------
+
+#test
+async fun turned_round_it_goes_back_from_where_it_is() {
+    var a = moving(.Linear(0.1))
+    await a.press(by.label("go"))
+    a.advance(0)
+    a.advance(40)
+    await a.press(by.label("go"))
+    a.advance(0)
+    // no jump
+    t.expect_eq(fill_of(a.rt.painted(), "box").0, 40.0)
+    var last = 40.0
+    for _ in 0..12 {
+        a.advance(10)
+        let x = fill_of(a.rt.painted(), "box").0
+        t.expect((x - last).abs() <= 10.0)
+        last = x
+    }
+    t.expect_eq(last, 0.0)
+    t.expect(a.rt.wake == NEVER)
+}
+
+#test
+async fun turned_round_many_times_it_never_jumps() {
+    var a = moving(.EaseInOut(0.2))
+    var last = 0.0
+    for i in 0..60 {
+        if i % 3 == 0 {
+            await a.press(by.label("go"))
+        }
+        a.advance(10)
+        let x = fill_of(a.rt.painted(), "box").0
+        t.expect(x >= 0.0 && x <= 100.0 && (x - last).abs() <= 17.0)
+        last = x
+    }
+}
+
+#test
+async fun another_frame_laid_out_meanwhile_goes_on() {
+    var a = moving(.Linear(0.1))
+    await a.press(by.label("go"))
+    a.advance(0)
+    a.advance(50)
+    // the model is asked again, with nothing changed
+    await a.press(by.label("tick"))
+    a.advance(0)
+    t.expect_eq(box_at(a.rt.painted()), "50 100")
+    a.advance(25)
+    t.expect_eq(box_at(a.rt.painted()), "75 150")
+    // a change that isn't animated moves the end: the rest of the way goes on
+    await a.press(by.label("jump"))
+    a.advance(0)
+    t.expect_eq(fill_of(a.rt.painted(), "box").0, 0.0)
+}
+
+// Two boxes that move together; one changes its colour on the way.
+view together() {
+    state down = false
+    state red = false
+
+    body {
+        vstack(alignment: .Leading) {
+            button("down") { with_animation(.Linear(0.1)) { down = !down } }
+            button("red") { with_animation(.Linear(0.1)) { red = !red } }
+            hstack {
+                rectangle().foreground(if red { .Danger } else { .Accent }).frame(width: 10, height: 10).id("a")
+                rectangle().frame(width: 10, height: 10).id("b")
+            }
+            .padding(top: if down { 100 } else { 0 })
+        }
+        .fill(alignment: .TopLeading)
+    }
+}
+
+#test
+async fun what_moves_together_stays_together() {
+    var a = ui.test(Lone { v: together }, ()).motion(.Full)
+    await a.press(by.label("down"))
+    a.advance(0)
+    a.advance(40)
+    await a.press(by.label("red"))
+    for _ in 0..5 {
+        a.advance(20)
+        t.expect_eq(top_of(a.rt.painted(), "a"), top_of(a.rt.painted(), "b"))
+    }
+}
+
+// ---- views that come and go -----------------------------------------------------
+
+#test
+async fun a_view_added_fades_in_and_the_rest_makes_room() {
+    var a = moving(.Linear(0.1))
+    a.advance(0)
+    let y = top_of(a.rt.nodes, "below")
+    await a.press(by.label("show"))
+    a.advance(0)
+    t.expect_eq(layer_of(a.rt.painted(), "hello"), 0.0)
+    t.expect_eq(top_of(a.rt.painted(), "below"), y)
+    a.advance(50)
+    t.expect(near(layer_of(a.rt.painted(), "hello"), 0.5))
+    let end = top_of(a.rt.nodes, "below")
+    t.expect((top_of(a.rt.painted(), "below") - (y + end) / 2.0).abs() <= 0.5)
+    a.advance(50)
+    t.expect_eq(layer_of(a.rt.painted(), "hello"), 1.0)
+    t.expect_eq(top_of(a.rt.painted(), "below"), end)
+}
+
+#test
+async fun a_view_taken_away_fades_and_takes_no_input() {
+    var a = moving(.Linear(0.1))
+    await a.press(by.label("show"))
+    a.advance(200)
+    a.advance(200)
+    await a.press(by.label("show"))
+    a.advance(0)
+    // gone for a test and a reader, still painted
+    t.expect(!a.exists(by.id("hello")))
+    t.expect_eq(layer_of(a.rt.painted(), "hello"), 1.0)
+    a.advance(75)
+    t.expect(near(layer_of(a.rt.painted(), "hello"), 0.25))
+    t.expect_eq(a.rt.painted().len(), a.rt.nodes.len() + 1)
+    a.advance(25)
+    t.expect_eq(layer_of(a.rt.painted(), "hello"), -1.0)
+    t.expect_eq(a.rt.painted().len(), a.rt.nodes.len())
+}
+
+#test
+async fun taken_away_half_there_it_goes_from_there() {
+    var a = moving(.Linear(0.1))
+    await a.press(by.label("show"))
+    a.advance(0)
+    a.advance(50)
+    await a.press(by.label("show"))
+    a.advance(0)
+    t.expect(near(layer_of(a.rt.painted(), "hello"), 0.5))
+    a.advance(50)
+    t.expect(near(layer_of(a.rt.painted(), "hello"), 0.25))
+}
+
+view parts(how: Transition) {
+    state open = false
+
+    body {
+        vstack(spacing: 0, alignment: .Leading) {
+            button("more") { with_animation(.Linear(0.1)) { open = !open } }
+            if open {
+                vstack(spacing: 0) {
+                    rectangle().frame(width: 40, height: 30).id("in")
+                }
+                .transition(how)
+                .id("part")
+            }
+        }
+    }
+}
+
+struct Shown {
+    how: Transition,
+}
+
+impl Model<Msg, ()> for Shown {
+    fun update(var self, m: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return parts(self.how)
+    }
+}
+
+#test
+async fun transitions_move_a_view_in() {
+    for (how, dx, dy) in [(Transition.Opacity, 0.0, 0.0), (Transition.Slide(.Top), 0.0, -15.0), (Transition.Slide(.Bottom), 0.0, 15.0),
+                          (Transition.Slide(.Leading), -20.0, 0.0), (Transition.Slide(.Trailing), 20.0, 0.0), (Transition.Offset(0, 12), 0.0, 6.0)] {
+        var a = ui.test(Shown { how: how }, ()).motion(.Full)
+        await a.press(by.label("more"))
+        a.advance(0)
+        a.advance(50)
+        t.expect(near(layer_of(a.rt.painted(), "part"), 0.5))
+        let end = a.find(by.id("in")).rect
+        for n in a.rt.painted() {
+            if n.id == "in" {
+                t.expect(n.rect.x - end.x == dx && n.rect.y - end.y == dy)
+            }
+        }
+    }
+    var a = ui.test(Shown { how: .Instant }, ()).motion(.Full)
+    await a.press(by.label("more"))
+    a.advance(0)
+    t.expect_eq(layer_of(a.rt.painted(), "part"), 1.0)
+}
+
+// ---- `.animation(…, value:)` -----------------------------------------------------
+
+struct Valued {
+    n: int,
+    x: int,
+}
+
+enum VMsg { N, X }
+
+impl Model<VMsg, ()> for Valued {
+    fun update(var self, m: VMsg, cx: Context<VMsg, ()>) -> [Job] {
+        match m {
+            N => {
+                self.n += 1
+                self.x += 40
+            }
+            X => { self.x += 40 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<VMsg, ()>) -> View {
+        return vstack(alignment: .Leading) {
+            button("n", cx.send(.N))
+            button("x", cx.send(.X))
+            rectangle().frame(width: 10, height: 10).offset(x: self.x).id("box").animation(.Linear(0.1), value: self.n)
+            rectangle().frame(width: 10, height: 10).offset(x: self.x).id("other")
+        }
+    }
+}
+
+#test
+async fun a_value_that_changes_animates_its_view() {
+    var a = ui.test(Valued { n: 0, x: 0 }, ()).motion(.Full)
+    a.advance(0)
+    let (left, _) = fill_of(a.rt.painted(), "box")
+    await a.press(by.label("x"))
+    a.advance(0)
+    // another value than the one watched
+    t.expect_eq(fill_of(a.rt.painted(), "box").0, left + 40.0)
+    await a.press(by.label("n"))
+    a.advance(0)
+    a.advance(50)
+    t.expect_eq(fill_of(a.rt.painted(), "box").0, left + 60.0)
+    // only the view that says so
+    t.expect_eq(fill_of(a.rt.painted(), "other").0, left + 80.0)
+}
+
+// ---- lib/ui's own ------------------------------------------------------------------
+
+view long_page() {
+    state target = ""
+
+    body {
+        vstack(alignment: .Leading) {
+            button("last") { with_animation(.Linear(0.1)) { target = "row 9" } }
+            scroll_view {
+                vstack(spacing: 0) {
+                    for i in 0..10 {
+                        rectangle().frame(width: 50, height: 40).id(f"row {i}")
+                    }
+                }
+            }
+            .scroll_to(target)
+        }
+    }
+}
+
+#test
+async fun a_scroll_to_a_view_can_be_animated() {
+    var a = ui.test(Lone { v: long_page }, ()).size(200, 150).motion(.Full)
+    a.advance(0)
+    let start = top_of(a.rt.nodes, "row 9")
+    await a.press(by.label("last"))
+    a.advance(0)
+    let end = top_of(a.rt.nodes, "row 9")
+    t.expect(end < start - 100.0)
+    t.expect_eq(top_of(a.rt.painted(), "row 9"), start)
+    a.advance(50)
+    t.expect((top_of(a.rt.painted(), "row 9") - (start + end) / 2.0).abs() <= 1.0)
+    a.advance(50)
+    t.expect_eq(top_of(a.rt.painted(), "row 9"), end)
+}
+
+view asks() {
+    state asking = false
+    state wifi = false
+
+    body {
+        vstack {
+            button("ask") { asking = true }
+            toggle("wifi", $wifi)
+        }
+        .sheet(is_presented: $asking) {
+            vstack { button("no") { asking = false } }.id("sheet")
+        }
+    }
+}
+
+#test
+async fun a_sheet_comes_and_goes_by_itself() {
+    var a = ui.test(Lone { v: asks }, ()).motion(.Full)
+    a.advance(0)
+    await a.press(by.label("ask"))
+    a.advance(0)
+    t.expect_eq(layer_of(a.rt.painted(), "sheet"), 0.0)
+    a.advance(75)
+    t.expect(near(layer_of(a.rt.painted(), "sheet"), 0.875))
+    // it takes input before it is all there
+    await a.press(by.label("no"))
+    a.advance(0)
+    t.expect(!a.exists(by.id("sheet")))
+    t.expect(near(layer_of(a.rt.painted(), "sheet"), 0.875))
+    a.advance(150)
+    t.expect_eq(layer_of(a.rt.painted(), "sheet"), -1.0)
+    t.expect(a.rt.wake == NEVER)
+}
+
+#test
+async fun a_switch_turns_over_a_moment() {
+    var a = ui.test(Lone { v: asks }, ()).motion(.Full)
+    a.advance(0)
+    await a.press(by.label("wifi"))
+    a.advance(0)
+    t.expect(a.rt.wake < NEVER)
+    a.advance(100)
+    t.expect(a.rt.wake < NEVER)
+    a.advance(100)
+    t.expect(a.rt.wake == NEVER)
+}
+
+// ---- frames, and motion reduced ---------------------------------------------------
+
+#test
+async fun frames_are_asked_for_only_while_something_moves() {
+    var a = moving(.Linear(0.1))
+    a.advance(10)
+    t.expect(a.rt.wake == NEVER)
+    await a.press(by.label("go"))
+    a.advance(0)
+    t.expect(a.rt.wake < NEVER)
+    a.advance(60)
+    t.expect(a.rt.wake < NEVER)
+    a.advance(60)
+    // the last frame shows the end and asks for no other
+    t.expect_eq(box_at(a.rt.painted()), "100 200")
+    t.expect(a.rt.wake == NEVER)
+    // `body` is asked for the change alone, not for the frames
+    let bodies = a.rt.bodies
+    await a.press(by.label("go"))
+    for _ in 0..5 {
+        a.advance(10)
+    }
+    t.expect_eq(a.rt.bodies, bodies + 1)
+}
+
+#test
+async fun less_motion_shows_the_end_at_once() {
+    // the driver's own way, and the program's
+    for full in [false, true] {
+        var a = ui.test(app_of(.Linear(0.1)), ()).size(300, 100)
+        if full {
+            a = a.motion(.Full).motion(.Reduced)
+        }
+        await a.press(by.label("go"))
+        await a.press(by.label("show"))
+        a.advance(0)
+        t.expect_eq(box_at(a.rt.painted()), "100 200")
+        t.expect_eq(layer_of(a.rt.painted(), "hello"), 1.0)
+        t.expect(a.rt.wake == NEVER)
+    }
+}
+
+#test
+fun a_view_can_ask_for_less_motion() {
+    let says = () => ui.with_env((e) => text(if e.reduce_motion { "rest" } else { "move" }))
+    var a = ui.test(Lone { v: says }, ())
+    t.expect(a.exists(by.text("rest")))
+    var b = ui.test(Lone { v: says }, ()).motion(.Full)
+    t.expect(b.exists(by.text("move")))
+}
+
+struct Lone {
+    v: () -> View,
+}
+
+impl Model<Msg, ()> for Lone {
+    fun update(var self, m: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let v = self.v
+        return v()
+    }
+}

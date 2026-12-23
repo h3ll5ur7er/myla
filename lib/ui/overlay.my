@@ -36,7 +36,7 @@
 from std.window import Event, Key, Button, Modifiers
 from .geometry import Size, Point, Rect, Proposal, rect, size, point, INFINITY
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, ButtonState, view_of, vstack, hstack, text, spacer, button, button_view, no_action, prominent, with_env, AccessState, state_bit
+from .view import action_of_parts, View, Kind, Env, Role, Action, ButtonState, view_of, vstack, hstack, text, spacer, button, button_view, no_action, prominent, with_env, AccessState, state_bit
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler
 from .element import Matcher, matcher, no_marks, no_element
@@ -47,6 +47,8 @@ from .shortcuts import Shortcut, KeyEntry
 from .palette import PaletteSpec
 from .local import is_local_tag
 from .lang import Label, Labelled, plain_of
+from .view import Mod
+from .motion import Animation, Transition
 import .messages as words
 
 // Where a popover goes: beside its view (on the other side where there is no
@@ -208,10 +210,7 @@ impl OverlayWorld {
 
 // The action that does `a`, then `b`.
 pub fun then(a: Action, b: Action) -> Action {
-    return Action { fire: async () => {
-        await a.fire()
-        await b.fire()
-    } }
+    return action_of_parts(() => [a, b])
 }
 
 // The children as one view: the one, or a stack of them. A slot alone
@@ -611,6 +610,15 @@ impl Engine {
             self.overlay.placing = layers.len()
             self.place(p.content, p.env, r, -1, 0, window)
             self.overlay.placing = -1
+            if p.kind == LayerKind.Dialog || p.kind == LayerKind.Sheet || p.kind == LayerKind.Alert || p.kind == LayerKind.Popover {
+                // it comes and goes with a fade, one in the middle of the
+                // window from a little below; a menu, the palette and a
+                // tooltip are there at once
+                if p.modal {
+                    self.tells.push((start, Mod.Transition(.Opacity, Some(Animation.EaseOut(0.15)))))
+                }
+                self.tells.push((top, Mod.Transition(if p.kind == LayerKind.Popover { .Opacity } else { .Offset(0, 12) }, Some(Animation.EaseOut(0.15)))))
+            }
             self.nodes[top].role = role_of(p.kind)
             self.nodes[top].tag = kind_name(p.kind)
             if p.modal {

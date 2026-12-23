@@ -364,7 +364,7 @@ pub fun windows_dlls() -> [(str, [str])] {
                         "MapVirtualKeyW", "SetCapture", "ReleaseCapture", "SetCursor", "GetCursorPos", "SetCursorPos",
                         "WindowFromPoint", "OpenClipboard", "CloseClipboard", "EmptyClipboard", "SetClipboardData",
                         "GetClipboardData", "ClientToScreen", "ScreenToClient", "GetClientRect", "IsZoomed",
-                        "GetSystemMetrics", "TrackMouseEvent", "GetCapture"]),
+                        "GetSystemMetrics", "TrackMouseEvent", "GetCapture", "SystemParametersInfoW"]),
         ("gdi32.dll", ["GetStockObject", "SetDIBitsToDevice", "CreateCompatibleDC", "CreateCompatibleBitmap", "SelectObject",
                        "BitBlt", "GetDIBits", "DeleteObject", "DeleteDC", "GetDeviceCaps"]),
         ("dwmapi.dll", ["DwmSetWindowAttribute"]),

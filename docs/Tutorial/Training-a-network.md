@@ -2,11 +2,7 @@
 
 A neural network is a function you don't write yourself. You show it examples, questions with their answers, and it adjusts its numbers until its answers come close. In this lesson you train one to tell two kinds of points apart, look at how it does on points it has never seen, and save it.
 
-The package `nn` does the work. It lies in the folder `lib/nn` of Myla's repository; name it when you run a program:
-
-```bash
-myla run points.my --package nn=path/to/myla/lib/nn
-```
+The package `nn`, which comes with Myla, does the work.
 
 ## The question
 
@@ -145,7 +141,6 @@ The file holds the weights, not the layers. To use it, make the same network and
 
 ## Common mistakes
 
-- **`cannot resolve import 'nn'`**: the package isn't named. Add `--package nn=…/lib/nn`.
 - **`cannot call the mutating method 'fit' on an immutable receiver`**: `let net`. Training changes the network, so write `var net`.
 - **`runtime error: a sample has 3 numbers, the network takes [2], 2 numbers`**: the shape given to `sequential` isn't that of your samples.
 - **The loss stays where it started**: try a rate ten times larger or smaller.
