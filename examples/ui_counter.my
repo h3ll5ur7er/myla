@@ -86,10 +86,9 @@ async fun passes_the_accessibility_audit() {
 #main
 async fun main() {
     let args = process.args()
-    let first: [Msg] = []
     let o = options().title("Counter").size(240, 180).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
     if args.len() > 1 && args[1] == "show" {
-        match await run_with(Counter { count: 0 }, (), o, first) {
+        match await run_with(Counter { count: 0 }, (), o, []) {
             Ok(c) => print(f"ended at {c.count}")
             Err(e) => print(f"no window: {e}")
         }
@@ -101,7 +100,7 @@ async fun main() {
             w.inject(e)
         }
     }
-    let (end, done) = await run_on(Counter { count: 0 }, (), o, first, w)
+    let (end, done) = await run_on(Counter { count: 0 }, (), o, [], w)
     print(f"count {end.count}, {done.presented()} pictures")
     if args.len() > 2 && args[1] == "png" {
         let wr = fs.write_bytes(args[2], png.encode(done.picture()))

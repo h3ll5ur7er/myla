@@ -216,7 +216,8 @@ pub fun is_chord(c: Chord, k: Key, m: Modifiers) -> bool {
 }
 
 // Whether a node handling input with `h` takes the key `k` with `m` held
-// itself, before any shortcut: a text field its typing, editing and
+// itself, before any shortcut: a text field its typing, editing (not up and
+// down, which only go to the line's ends when no shortcut takes them) and
 // ctrl+a (and the clipboard's and undo's keys, for when they come); a
 // slider, a stepper, a picker, a scroll view or a list their arrows and
 // paging keys; a button or a toggle Enter and Space.
@@ -232,6 +233,8 @@ pub fun takes_own(h: Handler, k: Key, m: Modifiers) -> bool {
             if bare {
                 match k {
                     F(_) | Enter | Escape | Tab | Unknown(_) => false
+                    // nothing in one line: a list of suggestions moves by them
+                    Up | Down | PageUp | PageDown => false
                     // shift+Insert pastes
                     Insert => m.shift
                     _ => true
@@ -260,6 +263,7 @@ fun focused_controls_keep_their_keys() {
     assert(takes_own(field, Key.Left, ctrl))
     assert(!takes_own(field, Key.Char('s'), ctrl))
     assert(!takes_own(field, Key.F(2), none))
+    assert(!takes_own(field, Key.Down, none))
     assert(!takes_own(Handler.Inert, Key.Char('a'), none))
     let tap = Handler.Tap(no_action())
     assert(takes_own(tap, Key.Enter, none))

@@ -773,7 +773,7 @@ async fun take<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request, g: Grou
             st = s
             let k = st.rt.env.scale
             var fs: [Json] = []
-            for f in audit_of(st.rt.nodes, ns, st.rt.env.theme.color(Color.Window), (st.rt.width as float) / k, (st.rt.height as float) / k) {
+            for f in audit_of(st.rt.nodes, ns, st.rt.ground.color(Color.Window), (st.rt.width as float) / k, (st.rt.height as float) / k) {
                 fs.push(finding_json(f))
             }
             await st.server.say(json.to_string(json.obj([("audit", json.arr(fs))])))

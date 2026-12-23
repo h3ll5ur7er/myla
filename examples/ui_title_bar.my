@@ -93,11 +93,10 @@ async fun the_bar_searches_and_moves_the_window() {
 async fun main() {
     let args = process.args()
     let start = Towns { query: "", dark: false }
-    let first: [Msg] = []
     let o = options().title("Towns").size(460, 300)
     if args.len() > 1 && args[1] == "show" {
         let bar = if args.len() > 2 && args[2] == "system" { TitleBar.System } else { TitleBar.Own }
-        match await run_with(start, (), o.title_bar(bar), first) {
+        match await run_with(start, (), o.title_bar(bar), []) {
             Ok(_) => {}
             Err(e) => print(f"no window: {e}")
         }
@@ -112,7 +111,7 @@ async fun main() {
         w.inject(Event.PointerMove(x + 10.0, y))
         w.inject(Event.PointerButton(Button.Left, false, x + 10.0, y))
     }
-    let (_, done) = await run_on(start, (), o.title_bar(.Own), first, w)
+    let (_, done) = await run_on(start, (), o.title_bar(.Own), [], w)
     for r in done.requested() {
         print(r)
     }

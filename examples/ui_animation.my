@@ -113,8 +113,7 @@ impl Model<Msg, ()> for Shop {
 async fun main() {
     let shop = Shop { items: stock() }
     if process.args().contains("show") {
-        let first: [Msg] = []
-        match await run_with(shop, (), options().title("Animation").size(340, 420), first) {
+        match await run_with(shop, (), options().title("Animation").size(340, 420), []) {
             Ok(end) => { print(f"{end.items.len()} left") }
             Err(e) => { print(f"no window: {e}") }
         }

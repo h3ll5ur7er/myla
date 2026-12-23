@@ -115,22 +115,25 @@ impl Model<Msg, ()> for Todo {
     }
 }
 
-// The field for a new item. Its draft is the view's own: Add hands it to
-// `add` and empties the field. The block runs when Add is pressed: `add`
-// is given the draft as it is on its line, so it stands before the line
-// that empties it, and it fires after the block's write (D421).
+// The field for a new item. Its draft is the view's own: Enter in the field
+// and Add hand it to `add` and empty the field. The block runs when one of
+// them fires: `add` is given the draft as it is on its line, so it stands
+// before the line that empties it, and it fires after the block's write
+// (D421).
 view new_item(add: (str) -> Action) {
     state draft = ""
 
     body {
+        let enter = action {
+            add(draft)
+            draft = ""
+        }
         hstack {
             text_field("New item", $draft)
+                .on_submit(enter)
                 .id("draft")
-            button("Add") {
-                add(draft)
-                draft = ""
-            }
-            .disabled(draft.trim().len() == 0)
+            button("Add", enter)
+                .disabled(draft.trim().len() == 0)
         }
     }
 }
@@ -204,10 +207,9 @@ async fun passes_the_accessibility_audit() {
 #main
 async fun main() {
     let args = process.args()
-    let first: [Msg] = []
     let o = options().title("To do").size(400, 300).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
     if args.len() > 1 && args[1] == "show" {
-        match await run_with(todo(), (), o, first) {
+        match await run_with(todo(), (), o, []) {
             Ok(t) => print(f"ended with {t.items.len()} items")
             Err(e) => print(f"no window: {e}")
         }
@@ -215,14 +217,13 @@ async fun main() {
     }
     let scale = if args.len() > 3 { 2.0 } else { 1.0 }
     var w = window.headless((400.0 * scale) as int, (300.0 * scale) as int, scale)
-    // focus the field (Tab), type, press Enter on... the field has no
-    // submit yet: Tab to Add and press it
-    for line in ["key tab down", "text Tea", "key tab down", "key enter down"] {
+    // focus the field (Tab), type, press Enter
+    for line in ["key tab down", "text Tea", "key enter down"] {
         if let Ok(e) = window.parse_event(line) {
             w.inject(e)
         }
     }
-    let (end, done) = await run_on(todo(), (), o, first, w)
+    let (end, done) = await run_on(todo(), (), o, [], w)
     print(f"{end.items.len()} items, {end.left()} left, {done.presented()} pictures")
     if args.len() > 2 && args[1] == "png" {
         let wr = fs.write_bytes(args[2], png.encode(done.picture()))

@@ -13,7 +13,7 @@ from .theme import Color
 from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack
 from .layout import Engine, Node, Op, Outline, Handler, TextRun
 from .events import Interaction, find
-from .paint import device, op_bounds, node_bounds, merged, damage
+from .paint import device, op_bounds, node_bounds, merged, damage, out_of_order
 from .list import ListInfo
 from .textarea import TextWorld, text_world
 from .dnd import DragWorld, drag_world
@@ -925,8 +925,10 @@ pub fun scroll_damage(old: [Node], new: [Node], k: float, w: int, h: int, pendin
             before[old[q].eid] = q
         }
         var seen: [int: bool] = [:]
+        var places: [int] = []
         for q in a + 1..s.end + 1 {
             let n = new[q]
+            places.push(before.get_or(n.eid, -1))
             match before.get(n.eid) {
                 Some(p) => {
                     seen[p] = true
@@ -938,6 +940,9 @@ pub fun scroll_damage(old: [Node], new: [Node], k: float, w: int, h: int, pendin
                 }
                 None => { rs.push(touched(node_bounds(n), k, within)) }
             }
+        }
+        for i in out_of_order(places) {
+            rs.push(touched(node_bounds(new[a + 1 + i]), k, within))
         }
         for q in b + 1..o.end + 1 {
             if !seen.contains(q) {

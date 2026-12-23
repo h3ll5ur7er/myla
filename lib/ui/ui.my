@@ -15,7 +15,7 @@ pub from .menu import item, separator, submenu, menu_button, menu_picker, glyph,
 pub from .shortcuts import Chord, Command, command, menu_from, parse_chord, chord_text, edit_commands
 pub from .palette import fuzzy_score
 pub from .binding import Binding, constant
-pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, run_titled, context_for_tests, frame_colors_of
+pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, run_titled, context_for_tests, context_with, frame_colors_of
 pub from .fonts import Typeface, typeface, carried, CARRIED_FAMILY
 pub from .paint import picture
 pub from .layout import layout_of, boxes
@@ -38,3 +38,6 @@ pub from .motion import Animation, Transition, Edge, MotionSetting, with_animati
 pub from .lang import Label, Labelled, Lang, lang_of, UI_DOMAIN
 pub from .view import labelled, labelled_all, plain_text
 pub import .messages as messages
+// what a program needs of std.window: the keys and events a test sends, the
+// pointer's shapes, what a window can be asked
+pub from std.window import Key, Modifiers, modifiers, no_modifiers, Event, Cursor, WindowRequest

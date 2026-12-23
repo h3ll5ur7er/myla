@@ -1,0 +1,115 @@
+// What is repainted when views change places over one another (MYLA-1275):
+// a `zstack` whose children come in another order, each one's own drawing
+// unchanged, shows the new order, and so does one that scrolls in the same
+// frame. On both runners.
+
+import std.test as t
+from std.image import Image8
+import ui
+from ui import by, Color, Model, Context, Job, View, vstack, zstack, text, button, rectangle, scroll_view
+
+enum Msg { Order([int]), Nudge }
+
+struct Cards { order: [int], note: str }
+
+fun color_of(i: int) -> Color {
+    return [Color.Rgb(200, 0, 0), Color.Rgb(0, 160, 0), Color.Rgb(0, 0, 220), Color.Rgb(120, 120, 0)][i]
+}
+
+impl Model<Msg, ()> for Cards {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Order(o) => { self.order = o }
+            Nudge => { self.note = self.note + "!" }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let pile = zstack(alignment: .TopLeading) {
+            for i in self.order {
+                // each where it is, whatever its place in the pile
+                rectangle().foreground(color_of(i))
+                    .frame(width: 30, height: 20)
+                    .offset(x: i * 12, y: i * 6)
+                    .key(f"{i}")
+            }
+        }
+        .frame(width: 80, height: 50, alignment: .TopLeading)
+        return vstack(spacing: 4, alignment: .Leading) {
+            text(self.note).font(.Caption).frame(height: 24)
+            scroll_view {
+                pile
+                rectangle().foreground(.Surface).frame(width: 80, height: 300)
+            }
+            .id("page")
+            .frame(width: 100, height: 80)
+        }
+    }
+}
+
+fun cards() -> ui.TestApp<Cards, Msg, ()> {
+    return ui.test(Cards { order: [0, 1, 2, 3], note: "a" }, ()).size(100, 112)
+}
+
+// What the window shows, and what it would show painted anew.
+fun shown(a: ui.TestApp<Cards, Msg, ()>) -> (ui.TestApp<Cards, Msg, ()>, bool) {
+    var app = a
+    let now = app.picture()
+    var whole = app
+    whole.rt.full = true
+    return (app, now == whole.picture())
+}
+
+fun reordered(order: [int]) -> bool {
+    let (first, ok) = shown(cards())
+    var app = first
+    app.post(Msg.Order(order))
+    let (_, same) = shown(app)
+    return ok && same
+}
+
+#test
+fun another_order_is_repainted() {
+    t.expect(reordered([3, 2, 1, 0]))
+    t.expect(reordered([1, 2, 3, 0]))
+    t.expect(reordered([0, 2, 1, 3]))
+    t.expect(reordered([3, 0, 1, 2]))
+    // one gone, two changed places
+    t.expect(reordered([2, 0, 3]))
+}
+
+#test
+fun only_what_changed_places_is() {
+    let (first, _) = shown(cards())
+    var app = first
+    app.post(Msg.Order([0, 2, 1, 3]))
+    app.fresh()
+    // one of the two that changed places (its box and where it is drawn),
+    // not the pile
+    t.expect_eq(app.rt.damage.len(), 1)
+    let d = app.rt.damage[0]
+    t.expect_eq(f"{d.w}x{d.h}", "55x34")
+    // and nothing when the order stays
+    let (second, _) = shown(app)
+    app = second
+    app.post(Msg.Nudge)
+    app.fresh()
+    t.expect(app.rt.damage.all((r) => r.y + r.h <= 27))
+}
+
+#test
+async fun while_it_scrolls_too() {
+    let (first, _) = shown(cards())
+    var app = first
+    await app.scroll(by.id("page"), 0.0, 0.25)
+    // (the wheel's bars drawn: the next step only moves pixels)
+    let (second, _) = shown(app)
+    app = second
+    await app.scroll(by.id("page"), 0.0, 0.25)
+    app.post(Msg.Order([3, 1, 0, 2]))
+    app.fresh()
+    t.expect_eq(app.rt.blits.len(), 1)
+    let (_, same) = shown(app)
+    t.expect(same)
+}

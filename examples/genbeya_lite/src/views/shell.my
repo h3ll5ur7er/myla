@@ -53,8 +53,5 @@ pub fun shell(sidebar: View, content: View, pane: Option<View>, notice: Label, s
     }
     .split_position(sidebar_at)
     .id("sidebar-split")
-    // the window's own background follows the theme set on the root
-    // (MYLA-1244)
     .fill(alignment: .TopLeading)
-    .background(.Window)
 }
