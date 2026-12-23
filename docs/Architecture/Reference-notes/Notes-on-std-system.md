@@ -146,6 +146,10 @@ From [[Language/Standard-library/Fs]].
 - `enum FileKind { File, Dir, CharDevice, BlockDevice, Fifo, Socket, Symlink, Other }`: The kind, which the platform gives (its `KIND_FILE`, …; no type bits cross, D209); `Symlink` only from `symlink_metadata`
 - Neither opens anything: they stat the path (`__path_stat`, [[MYLA-378]]), so a file the program may not read has its metadata too, and a device, a FIFO or a socket its own size and time (until November 2026 `metadata` opened files and directories to read them, and gave anything else size and time 0). On wasm32 there are no permissions: they are made up from the kind (0o644 for a file, 0o755 for a directory, 0o777 for a link, [[Language/Targets]]), and a device's or a FIFO's kind is `Other`. On Windows the permissions come from the read-only attribute (0o444 or 0o666, a directory 0o555 or 0o777, a link 0o777, D218), a directory's size is 0, and a pipe's or the console's kind is `Fifo` or `CharDevice` (below).
 
+### On Linux: Wayland
+
+Where `WAYLAND_DISPLAY` is set, `open` speaks to that compositor instead: [[Architecture/UI/Wayland]].
+
 ### On Windows
 
 On x86-64 Windows ([[MYLA-704]]) std.fs works over kernel32 through std.platform, as on the other targets: a path crosses as UTF-16 (`CreateFile2`, `GetFileInformationByHandle`, `GetFileInformationByHandleEx`'s directory records, `CreateDirectoryW`, `DeleteFileW`, `RemoveDirectoryW`, `MoveFileExW`, `GetCurrentDirectoryW`), its names UTF-8 in the program (D215), and a path's `\` separates as its `/` does, here as in std.path ([[Language/Standard-library/Path#on-windows]]). What a program sees is Linux's where Windows reports it otherwise:
@@ -494,7 +498,7 @@ From [[Language/Standard-library/Window]].
 
 ### On Linux: X11
 
-On x86-64 and aarch64 Linux `open` speaks the X11 core protocol itself, in Myla (`std.window_x11`, [[MYLA-986]]), so it reaches every X server and, through XWayland, every Wayland desktop. The window manager draws the frame and the title bar.
+On x86-64 and aarch64 Linux `open` speaks the X11 core protocol itself, in Myla (`std.window_x11`, [[MYLA-986]]), so it reaches every X server. The window manager draws the frame and the title bar.
 
 ![examples/window_counter.my run with `show` on Xvfb, after three key presses](window-counter-x11.png)
 

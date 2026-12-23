@@ -1,0 +1,125 @@
+// A Wayland window whose keys try what std.window offers:
+// tests/burn/test_window_wayland.py runs it under real compositors and under
+// one of its own.
+//
+// It prints its events. The picture's pixel at (x, y) is (3x, 5y, 40n), `n` the
+// number of the picture; F1 shows one of which only a square changed. The
+// top 30 pixels move the window, its corner at the bottom right resizes it.
+import std.window as window
+from std.window import Window, Event, WindowRequest, WindowEdge, Key, Button, Cursor, TextInput
+import std.image as image
+from std.image import Rect, Image8, Layout
+import std.process as process
+
+fun paint(img: Image8, r: Rect, n: int) -> Image8 {
+    var out = img
+    for y in r.y..r.y + r.h {
+        for x in r.x..r.x + r.w {
+            let i = (y * img.width + x) * 4
+            out.data[i] = (x * 3 & 255) as uint8
+            out.data[i + 1] = (y * 5 & 255) as uint8
+            out.data[i + 2] = (n * 40 & 255) as uint8
+        }
+    }
+    return out
+}
+
+fun said(r: Result<str, window.WindowError>) -> str {
+    return match r {
+        Ok(t) => if t.len() > 60 { f"{t.len()} bytes" } else { f"'{t}'" }
+        Err(e) => f"error: {e}"
+    }
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let framed = args.len() < 2 || args[1] != "bare"
+    var w = match window.open("Fenster", 200, 120, framed: framed) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    print(f"ready {w.shown_by()} {Event.State(w.state())}")
+    var img = image.new<uint8>(1, 1, Layout.Rgba, 255u8)
+    var n = 0
+    var typing = false
+    let wk = w.waker()
+    while let Some(e) = await w.next_event() {
+        match e {
+            Frame(_) => {}
+            _ => print(f"{e}")
+        }
+        match e {
+            Resize(x, y, _) => {
+                img = image.new<uint8>(x, y, Layout.Rgba, 255u8)
+                w.request_frame()
+            }
+            Frame(_) => {
+                n += 1
+                let all = image.rect(0, 0, img.width, img.height)
+                img = paint(img, all, n)
+                let r = w.present(img, [])
+                print(f"shown {n} {img.width}x{img.height} {r.is_ok()}")
+            }
+            PointerButton(Button.Left, true, x, y) => {
+                if x > (w.size().0 as float) - 10.0 && y > (w.size().1 as float) - 10.0 {
+                    w.request(WindowRequest.Resize(WindowEdge.BottomRight))
+                } else if y < 30.0 {
+                    w.request(WindowRequest.Move)
+                }
+            }
+            Key(Key.F(k), _, true) => {
+                match k {
+                    1 => {
+                        n += 1
+                        let r = image.rect(10 * n, 10, 7, 9)
+                        img = paint(img, r, n)
+                        let shown = w.present(img, [r])
+                        print(f"changed {n} same {w.screenshot().unwrap_or(img).data == img.data}")
+                    }
+                    2 => {
+                        let r = await w.set_clipboard("grüße, 世界")
+                        let s = await w.set_selection("picked")
+                    }
+                    3 => {
+                        print(f"clipboard {said(await w.clipboard())}")
+                        print(f"selection {said(await w.selection())}")
+                    }
+                    4 => {
+                        var sb = StringBuilder()
+                        for i in 0..100000 {
+                            sb.append("abcdefghij")
+                        }
+                        let r = await w.set_clipboard(sb.build())
+                    }
+                    5 => {
+                        // longer than a message may be
+                        var sb = StringBuilder()
+                        sb.append("Tit")
+                        for i in 0..3000 {
+                            sb.append("ä")
+                        }
+                        w.set_title(sb.build())
+                    }
+                    6 => w.request(if w.state().maximized { WindowRequest.Restore } else { WindowRequest.Maximize })
+                    7 => w.request(WindowRequest.Minimize)
+                    8 => w.request(WindowRequest.Menu(10, 20))
+                    9 => {
+                        typing = !typing
+                        w.set_text_input(if typing { Some(TextInput { x: 20, y: 40, width: 2, height: 16, secure: false, multiline: true }) } else { None })
+                    }
+                    10 => w.cancel_composition()
+                    11 => w.set_cursor(Cursor.Text)
+                    12 => w.request(WindowRequest.Close)
+                    _ => {}
+                }
+            }
+            Close => w.close()
+            _ => {}
+        }
+    }
+    print("closed")
+}
