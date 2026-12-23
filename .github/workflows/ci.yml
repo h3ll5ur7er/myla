@@ -79,11 +79,16 @@ jobs:
           ld --version | head -1
           go version
           editor/tree-sitter-myla/node_modules/.bin/tree-sitter --version
+      # every suite of tests/burn, in parallel, each within its time limit,
+      # as the aarch64 and Windows jobs run them: one after the other they
+      # took 67 of this job's 75 minutes in December 2026 and more than 75
+      # once the UI's suites had grown (the job was cancelled at test_wasm
+      # with nothing failed)
       - name: Burn tests
         # a target whose tools are missing fails instead of skipping (MYLA-268)
         env:
           MYLA_REQUIRE_TARGETS: "1"
-        run: python3 -m unittest discover -s tests/burn -t . -v
+        run: python3 scripts/test-target.py host
 
   burn-arm64:
     # the burn suites natively on an aarch64 runner (MYLA-926 step 1, D296):

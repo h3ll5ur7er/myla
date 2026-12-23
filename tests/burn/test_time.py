@@ -17,6 +17,9 @@ from tests.burn._tools import STDLIB_ROOT
 
 # children asleep for 60, 20 and 40 ms wake in deadline order, the whole
 # taking at least the longest
+# (The naps are 150 ms apart: each deadline counts from its task's own start,
+# and on Windows' runner with four workers the one 20 ms later once woke
+# first.)
 ORDER = """import std.task as task
 import std.time as time
 
@@ -29,13 +32,13 @@ async fun nap(ms: int, name: str) -> int {
 #main
 async fun main() {
     let start = time.now_ms()
-    async let a = nap(60, "a")
-    async let b = nap(20, "b")
-    async let c = nap(40, "c")
+    async let a = nap(450, "a")
+    async let b = nap(150, "b")
+    async let c = nap(300, "c")
     let total = await a + await b + await c
     let took = time.now_ms() - start
     print(total)
-    print(took >= 60)
+    print(took >= 450)
     print(took < 5000)
 }
 """
@@ -483,7 +486,7 @@ class Time(unittest.TestCase):
         self.assertLess(peak_kb / 1024, 150, f"{peak_kb / 1024:.0f} MB")
 
     def test_sleepers_wake_in_deadline_order(self):
-        want = "b\nc\na\n120\ntrue\ntrue\n"
+        want = "b\nc\na\n900\ntrue\ntrue\n"
         exe = self.native("order", ORDER)
         for workers in ["1", "4"]:
             for sched in ["", "fifo"]:
