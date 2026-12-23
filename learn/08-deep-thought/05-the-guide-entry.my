@@ -7,6 +7,8 @@
 // The Guide is stored as JSON. `std.json` turns a struct into JSON text and
 // back, once the struct derives `Json`. Add the derive so `to_text` and
 // `from_text` compile and their tests pass.
+//
+// Look it up: [[Language/Standard-library/Json]].
 import std.json as json
 
 struct Entry {

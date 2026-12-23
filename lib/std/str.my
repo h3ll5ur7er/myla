@@ -1,4 +1,4 @@
-// std.str: methods on str (MYLA-321, D164).
+// std.str: methods on str.
 //
 // Strings are bytes: positions and lengths count bytes, the
 // whitespace of `trim` and `words` and the case of `to_upper` and
@@ -52,9 +52,9 @@ impl str {
     }
 
     // The first position of `needle` at or after `start`. A plain scan,
-    // which is fastest for the needles text has; one that spends more than
-    // a few comparisons a byte on partial matches goes on with the two-way
-    // search (M25), so the time is linear in the length of the text.
+    // which is fastest for the needles text has; one that spends more than a
+    // few comparisons a byte on partial matches goes on with the two-way
+    // search, so the time is linear in the length of the text.
     #test("abcabc", "abc", 1)[Some(3)]
     #test("abcabc", "abc", 3)[Some(3)]
     #test("abcabc", "abc", 4)[None]
@@ -315,8 +315,8 @@ impl str {
         return shift_case(self, 'A', 'Z')
     }
 
-    // The bytes of the text, in one copy (D180): what a stream's `write`
-    // takes, `w.write(line.bytes())`.
+    // The bytes of the text, in one copy: what a stream's `write` takes,
+    // `w.write(line.bytes())`.
     #test("hé")[[104u8, 195u8, 169u8]]
     #test("")[[]]
     fun bytes(self) -> [uint8] {

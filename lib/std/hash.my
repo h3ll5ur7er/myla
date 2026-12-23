@@ -1,15 +1,15 @@
-// std.hash: the Hasher and wyhash (MYLA-327).
+// std.hash: the Hasher and wyhash.
 //
-// - `Hasher` is the state the `Hash` trait passes through by value (D163,
-//   MYLA-313): `h = h.add_u64(x)`, or a chain,
+// - `Hasher` is the state the `Hash` trait passes through by value:
+//   `h = h.add_u64(x)`, or a chain,
 //   `hash.new().add_u64(a).add_str(s).finish()`. Its algorithm is wyhash
 //   (final version 4, Wang Yi's, as Zig's std.hash.Wyhash has it), chosen over
 //   SipHash-1-3 by measurement (docs/Language/Standard-library/Hash.md). The
 //   seed is fixed for now, so a hash is the same in every run and runner.
 // - `wyhash` hashes a `str` or a `[uint8]` at once.
 //
-// Every program has this module (D166): the checksums, FNV-1a, CRC-32 and
-// Adler-32, are std.checksum's, which a program imports (MYLA-359).
+// Every program has this module: the checksums, FNV-1a, CRC-32 and Adler-32,
+// are std.checksum's, which a program imports.
 //
 // Every operation has a `str` form and a `[uint8]` form (`_bytes`), equal on
 // equal bytes. The integers wrap (D4), which these algorithms rely on. Myla
@@ -53,9 +53,8 @@ pub fun with_seed(seed: uint64) -> Hasher {
 }
 
 impl Hasher {
-    // Adds a 64-bit word: one folded multiplication. Every other integer,
-    // `bool` and `char` is widened to one (a signed one sign-extended), so
-    // `add_u8(255)` and `add_u64(255)` give the same state.
+    // Adds a number. The other `add_` methods for numbers give the same result
+    // for the same value.
     #test(new(), 0u64)[Hasher { state: 0x42bc986dc5eec4d3u64 }]
     #test(new(), 1u64)[Hasher { state: 0x59b81abf6522ad07u64 }]
     #test(with_seed(9u64), 1u64)[Hasher { state: 0x6f9257817c090e77u64 }]
@@ -142,9 +141,9 @@ impl Hasher {
         return self.state
     }
 
-    // Adds a value of any `Hash` type through its `hash` (D163): what a
-    // `Hash` impl calls for each of its fields, `h.add(self.x).add(self.y)`.
-    // `h.add(x)` is `x.hash(h)`.
+    // Adds a value of any `Hash` type through its `hash`: what a `Hash` impl
+    // calls for each of its fields, `h.add(self.x).add(self.y)`. `h.add(x)`
+    // is `x.hash(h)`.
     fun add<T: Hash>(self, x: T) -> Hasher {
         return x.hash(self)
     }

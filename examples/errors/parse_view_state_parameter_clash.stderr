@@ -1,0 +1,5 @@
+parse error: the state 'asking' has the name of a parameter of the view 'asking_delete': one name would be two things in its body; rename one (a parameter that gives the first value: 'starts_asking')
+  --> examples/errors/parse_view_state_parameter_clash.my:7:11
+  |
+7 |     state asking = asking
+  |           ^^^^^^

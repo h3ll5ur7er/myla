@@ -4,6 +4,8 @@
 // diff; and the new files: the next free id, a task's or a page's first
 // text. The app saves what these return through the store.
 
+import msg
+from std.i18n import Message
 from core.frontmatter import front_of, lines_of, text_of, set_field, set_raw, needs_quotes, unquote
 from core.settings import Settings, number_of
 from core.task import Task, sample
@@ -108,8 +110,9 @@ fun sample_board() -> Settings {
                       statuses: ["todo", "done"], hidden: [], types: [] }
 }
 
-// What a new task is made of: the dialog's answers.
-#derive(Eq)
+// What a new task is made of: the dialog's answers (the form is the
+// dialog view's state, so Json too).
+#derive(Eq, Json)
 pub struct NewTask {
     title: str,
     type: str,
@@ -123,11 +126,11 @@ pub struct NewTask {
 // fill. An error for a title that is empty.
 #test(sample_board(), "X-4", NewTask { title: "Fix: it", type: "bug", priority: "", epic: "Board" })[Ok(("tasks/Board/X-4.md", "---\nid: X-4\ntitle: \"Fix: it\"\ntype: bug\nstatus: todo\n---\n\n- [ ] \n"))]
 #test(sample_board(), "X-5", NewTask { title: "Plain", type: "", priority: "low", epic: "" })[Ok(("tasks/X-5.md", "---\nid: X-5\ntitle: Plain\nstatus: todo\npriority: low\n---\n\n- [ ] \n"))]
-#test(sample_board(), "X-6", NewTask { title: " ", type: "", priority: "", epic: "" })[Err("a task needs a title")]
-pub fun new_task(s: Settings, id: str, n: NewTask) -> Result<(str, str), str> {
+#test(sample_board(), "X-6", NewTask { title: " ", type: "", priority: "", epic: "" })[Err(msg.title_needed())]
+pub fun new_task(s: Settings, id: str, n: NewTask) -> Result<(str, str), Message> {
     let title = n.title.trim()
     if title.len() == 0 {
-        return Err("a task needs a title")
+        return Err(msg.title_needed())
     }
     var lines = ["---", f"id: {id}", f"title: {quote_title(title)}"]
     if n.type.len() > 0 {
@@ -152,14 +155,14 @@ fun quote_title(t: str) -> str {
 // page's path, "" for the root), the title its first heading.
 #test(sample_board(), "Getting started", "")[Ok(("docs/Getting-started.md", "Getting-started", "# Getting started\n\n"))]
 #test(sample_board(), "Keys", "Guide")[Ok(("docs/Guide/Keys.md", "Guide/Keys", "# Keys\n\n"))]
-#test(sample_board(), "a/b", "")[Err("a title can't hold '/'")]
-pub fun new_page(s: Settings, title: str, under: str) -> Result<(str, str, str), str> {
+#test(sample_board(), "a/b", "")[Err(msg.title_slash())]
+pub fun new_page(s: Settings, title: str, under: str) -> Result<(str, str, str), Message> {
     let t = title.trim()
     if t.len() == 0 {
-        return Err("a page needs a title")
+        return Err(msg.title_needed())
     }
     if t.contains("/") {
-        return Err("a title can't hold '/'")
+        return Err(msg.title_slash())
     }
     let name = t.replace(" ", "-")
     let path = if under.len() > 0 { f"{under}/{name}" } else { name }

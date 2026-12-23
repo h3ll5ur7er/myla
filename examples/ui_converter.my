@@ -161,13 +161,23 @@ async fun a_user_types_and_switches() {
     assert(app.exists(ui.by.text("Not a number")))
 }
 
+// The window passes the accessibility audit (MYLA-1582): every control
+// named, text at its contrast, targets big enough, Tab in reading order.
+#test
+async fun passes_the_accessibility_audit() {
+    for th in [ui.light(), ui.dark()] {
+        var app = ui.test(converter(), ()).size(420, 200).theme(th)
+        let found = ui.findings_text(app.audit())
+        assert(found == "", found)
+    }
+}
+
 #main
 async fun main() {
     let args = process.args()
-    let first: [Msg] = []
     let o = options().title("Convert").size(420, 200).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
     if args.len() > 1 && args[1] == "show" {
-        match await run_with(converter(), (), o, first) {
+        match await run_with(converter(), (), o, []) {
             Ok(c) => print(f"ended with {c.left} {units(c.quantity).0}")
             Err(e) => print(f"no window: {e}")
         }
@@ -180,6 +190,6 @@ async fun main() {
             w.inject(e)
         }
     }
-    let (end, done) = await run_on(converter(), (), o, first, w)
+    let (end, done) = await run_on(converter(), (), o, [], w)
     print(f"{end.left} {units(end.quantity).0} = {end.right} {units(end.quantity).1}, {done.presented()} pictures")
 }

@@ -1,7 +1,7 @@
-// Painting (MYLA-1183, docs/Architecture/UI.md): the display list onto a
-// std.draw canvas at the display's scale, text through a glyph cache, and
-// damage: the rectangles where two frames' lists differ, so only they are
-// cleared, repainted and shown.
+// Painting (docs/Architecture/UI.md): the display list onto a std.draw
+// canvas at the display's scale, text through a glyph cache, and damage: the
+// rectangles where two frames' lists differ, so only they are cleared,
+// repainted and shown.
 
 import std.draw as draw
 import std.font as font
@@ -22,17 +22,22 @@ const GLYPHS: int = 4000000
 // A canvas and what painting on it keeps between frames (internal): the
 // glyph cache (none without a face; in a list, so that it is changed in
 // place: a copy taken out of an `Option` copied its maps at each text
-// drawn, MYLA-1379), the text layouts by text, size, width and lines.
+// drawn), the text layouts by text, size, width and lines.
 pub struct Painter {
     canvas: Canvas,
-    scale: float,
-    face: Option<font.Font>,
-    bold: Option<font.Font>,
-    // the regular face's glyph cache, then the bold face's when the
-    // family has one
-    cache: [GlyphCache],
-    layouts: [(str, float32, float32, int): TextLayout],
-    shadows: [ShadowKey: draw.Mask],
+    priv scale: float,
+    priv face: Option<font.Font>,
+    priv faces: Typeface,
+    // a glyph cache for each of the family's four faces, by its number
+    // (`Typeface.styled`), the regular face's for one it lacks or that is
+    // still packed (`load_face`); none without a face
+    priv cache: [GlyphCache],
+    // the packed faces decoded, by number: the layout's (`share`)
+    priv decoded: [int: font.Font],
+    // the numbers `load_face` made a cache for
+    priv loaded: [int],
+    priv layouts: [(str, float32, float32, int): TextLayout],
+    priv shadows: [ShadowKey: draw.Mask],
 }
 
 // A shadow's blurred coverage is kept by its outline, blur and offset in
@@ -50,12 +55,48 @@ pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, 
 pub fun painter_for(width: int, height: int, scale: float, tf: Typeface, bg: image.Color) -> Painter {
     var cache: [GlyphCache] = []
     if let Some(f) = tf.regular {
-        cache.push(font.glyph_cache(f).with_limit(GLYPHS))
-        if let Some(b) = tf.bold {
-            cache.push(font.glyph_cache(b).with_limit(GLYPHS))
+        // (None for one still packed: `load_face` puts its cache here)
+        for face in [tf.regular, tf.bold, tf.italic, tf.bold_italic] {
+            cache.push(font.glyph_cache(face.unwrap_or(f)).with_limit(GLYPHS))
         }
     }
-    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: tf.regular, bold: tf.bold, cache: cache, layouts: [:], shadows: [:] }
+    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: tf.regular, faces: tf, cache: cache, decoded: [:], loaded: [], layouts: [:], shadows: [:] }
+}
+
+impl Painter {
+    // The faces the layout decoded (`TextWorld.decoded`), for what is
+    // painted next.
+    fun share(var self, decoded: [int: font.Font]) {
+        self.decoded = decoded
+    }
+
+    // The glyph cache of the face number `index` made for it, if the face is
+    // one the typeface holds packed.
+    priv fun load_face(var self, index: int) {
+        if !self.faces.is_packed(index) || self.loaded.contains(index) {
+            return
+        }
+        self.loaded.push(index)
+        if let Some(f) = self.face_at(index) {
+            self.cache[index] = font.glyph_cache(f).with_limit(GLYPHS)
+        }
+    }
+
+    // The face number `index`, decoded once.
+    priv fun face_at(var self, index: int) -> Option<font.Font> {
+        if index == 0 {
+            return self.face
+        }
+        if self.faces.is_packed(index) && !self.decoded.contains(index) {
+            if let Some(f) = self.faces.face(index) {
+                self.decoded[index] = f
+            }
+        }
+        if let Some(f) = self.decoded.get(index) {
+            return Some(f)
+        }
+        return self.faces.face(index)
+    }
 }
 
 fun path_of(o: Outline, k: float) -> Path {
@@ -295,9 +336,67 @@ fun same_node(a: Node, b: Node) -> bool {
     return a.pre == b.pre && a.post == b.post && a.clip == b.clip && a.hidden == b.hidden
 }
 
+// Which of a sequence of places, `at` (-1: none), left their order: the
+// indices of the fewest that must go for the others to go up. A node drawn
+// before another in both of two frames keeps its picture there; one of each
+// pair that changed places is among these.
+#test([0, 1, 2])[[]]
+#test([0, 2, 1, 3])[[1]]
+#test([3, 0, 1, 2])[[0]]
+#test([2, 1, 0])[[0, 1]]
+#test([4, -1, 5, 2])[[3]]
+pub fun out_of_order(at: [int]) -> [int] {
+    var last = -1
+    var ordered = true
+    for a in at {
+        if a >= 0 {
+            ordered = ordered && a > last
+            last = a
+        }
+    }
+    if ordered {
+        // (nearly every frame)
+        return []
+    }
+    // the longest rising part: `ends[n]` the index in `at` of the lowest
+    // place that ends one of n + 1, `before` each one's predecessor
+    var ends: [int] = []
+    var before: [int] = []
+    for i in 0..at.len() {
+        before.push(-1)
+        if at[i] < 0 {
+            continue
+        }
+        var lo = 0
+        var hi = ends.len()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if at[ends[mid]] < at[i] { lo = mid + 1 } else { hi = mid }
+        }
+        if lo > 0 {
+            before[i] = ends[lo - 1]
+        }
+        if lo == ends.len() { ends.push(i) } else { ends[lo] = i }
+    }
+    var kept: [int: bool] = [:]
+    var i = ends[^1]
+    while i >= 0 {
+        kept[i] = true
+        i = before[i]
+    }
+    var out: [int] = []
+    for j in 0..at.len() {
+        if at[j] >= 0 && !kept.contains(j) {
+            out.push(j)
+        }
+    }
+    return out
+}
+
 // The device rectangles where the display lists `old` and `new` differ, in
 // a canvas of `w` by `h` pixels at `scale`: a node whose drawing changed
-// damages its old and new bounds, a node that came or went its bounds.
+// damages its old and new bounds, a node that came or went its bounds, and
+// so does one that is now drawn before or after others it wasn't.
 pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image.Rect] {
     // a node's old self is looked for where the last one found says (the
     // lists mostly line up), and through a map of the old nodes by element
@@ -310,23 +409,25 @@ pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image
         seen.push(false)
     }
     var rs: [image.Rect] = []
+    var places: [int] = []
     for i in 0..new.len() {
         let n = new[i]
         var at = i + shift
-        if n.eid <= 0 || at < 0 || at >= old.len() || old[at].eid != n.eid {
+        if n.eid == 0 || at < 0 || at >= old.len() || old[at].eid != n.eid {
             if !indexed {
                 for j in 0..old.len() {
-                    if old[j].eid > 0 {
+                    if old[j].eid != 0 {
                         by_eid[old[j].eid] = j
                     }
                 }
                 indexed = true
             }
-            at = if n.eid > 0 { by_eid.get_or(n.eid, -1) } else { -1 }
+            at = if n.eid != 0 { by_eid.get_or(n.eid, -1) } else { -1 }
             if at >= 0 {
                 shift = at - i
             }
         }
+        places.push(at)
         if at >= 0 {
             seen[at] = true
             let o = old[at]
@@ -343,12 +444,15 @@ pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image
             rs.push(device(node_bounds(old[j]), scale, 0.0))
         }
     }
+    for i in out_of_order(places) {
+        rs.push(device(node_bounds(new[i]), scale, 0.0))
+    }
     return merged(rs, w, h, 8)
 }
 
 impl Painter {
     // The text layout of a run, kept.
-    fun text_layout(var self, f: font.Font, run: TextRun) -> TextLayout {
+    priv fun text_layout(var self, f: font.Font, run: TextRun) -> TextLayout {
         let k = self.scale
         let px = (run.px * k) as float32
         let wrap = (run.wrap * k + 0.5) as float32
@@ -370,7 +474,7 @@ impl Painter {
 
     // A shadow: its blurred coverage, kept, filled with `c` through the
     // clip (the same pixels as the canvas's `shadow`, MYLA-1218).
-    fun shadow(var self, o: Outline, blur: float, dx: float, dy: float, c: image.Color) {
+    priv fun shadow(var self, o: Outline, blur: float, dx: float, dy: float, c: image.Color) {
         let k = self.scale
         let key = (o.rect.x, o.rect.y, o.rect.width, o.rect.height, o.radius, o.oval, blur, dx, dy, k, self.canvas.width(), self.canvas.height())
         if let Some(m) = self.shadows.get(key) {
@@ -389,7 +493,7 @@ impl Painter {
         self.canvas.fill_mask(m, Paint.Solid(c))
     }
 
-    fun run_op(var self, op: Op) {
+    priv fun run_op(var self, op: Op) {
         let k = self.scale
         match op {
             Fill(o, c) => {
@@ -454,7 +558,7 @@ impl Painter {
         }
     }
 
-    fun run_ops(var self, ops: [Op], region: image.Rect) {
+    priv fun run_ops(var self, ops: [Op], region: image.Rect) {
         let k = self.scale
         // each layer open: whether it was left out (apart from the region,
         // it draws nothing there; a layer begun costs a copy, MYLA-1379)
@@ -500,12 +604,10 @@ impl Painter {
         }
     }
 
-    // The nodes painted over the region `region` (device pixels), cleared
-    // to `bg` first. Where an opaque rectangle (a pane's background) hides
-    // most of the region, the part it hides is painted from that fill on,
-    // and the rest as usual: what is under it isn't drawn only to be
-    // drawn over (MYLA-1326: a task opened painted its pane three times,
-    // the clear, the window's background and the pane's).
+    // The nodes painted over the region `region` (device pixels), cleared to
+    // `bg` first. Where an opaque rectangle (a pane's background) hides most
+    // of the region, the part it hides is painted from that fill on, and the
+    // rest as usual: what is under it isn't drawn only to be drawn over.
     fun paint_region(var self, nodes: [Node], bg: image.Color, region: image.Rect) {
         let ops = in_order(nodes)
         match hiding_fill(ops, region, self.scale) {

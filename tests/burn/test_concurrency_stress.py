@@ -214,7 +214,7 @@ class ConcurrencyStress(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(source)
             exe = os.path.join(tmp, "spin")
-            subprocess.run([selfhost_tool("main"), "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], check=True)
+            subprocess.run([selfhost_tool("main"), "build", path, "-o", exe, "--symbols", "--stdlib", STDLIB_ROOT], check=True)
             kept = os.path.join(tmp, "hangs")
             os.environ["MYLA_HANG_DIR"] = kept
             try:

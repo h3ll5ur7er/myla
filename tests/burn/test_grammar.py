@@ -98,7 +98,11 @@ def _corpus() -> list[str]:
 # `Box<int>` the grammar reads `.zero()` as an implicit variant on the right
 # of a comparison where the parser refuses a generic type's function (D172)
 _PARSER_LIMITS = {"parse_nested_too_deeply.my", "parse_d186_call_read_as_comparisons.my",
-                  "parse_implicit_variant_statement.my", "parse_generic_type_function.my"}
+                  "parse_implicit_variant_statement.my", "parse_generic_type_function.my",
+                  # a view's names that must agree, which the parser checks
+                  # with the view in hand (D420, D424, D426)
+                  "parse_view_dollar_outside.my", "parse_view_dollar_parameter.my", "parse_view_dollar_index.my",
+                  "parse_view_state_parameter_clash.my", "parse_view_helper_state_clash.my"}
 
 
 # Continued lines (MYLA-993): each form of D315's leading side, with a blank

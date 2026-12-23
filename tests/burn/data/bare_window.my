@@ -1,0 +1,47 @@
+// A window without the system's frame whose program asks for everything a
+// title bar does, by hand: tests/burn/test_window_bare.py runs it under X11's
+// window managers and under Windows.
+//
+// The top 30 pixels move it, but the first 40 across and the maximise
+// button's (140 to 170) don't; the corner at the bottom right resizes it; the
+// keys m, i, w and q maximise or restore, minimise, open the menu and close.
+import std.window as window
+from std.window import Event, WindowRequest, WindowPart, WindowEdge, Key, Button
+import std.draw as draw
+import std.image as image
+
+#main
+async fun main() {
+    var w = match window.open("bare", 200, 120, framed: false) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    print(f"ready {w.id()} {Event.State(w.state())}")
+    w.set_parts([(WindowPart.Caption, image.rect(0, 0, 200, 30)), (WindowPart.Content, image.rect(0, 0, 40, 30)),
+                 (WindowPart.MaximizeButton, image.rect(140, 0, 30, 30))])
+    while let Some(e) = await w.next_event() {
+        match e {
+            PointerMove(x, y) => { if x < 0.0 { print("left") } }
+            _ => print(f"{e}")
+        }
+        match e {
+            PointerButton(Button.Left, true, x, y) => {
+                if x > (w.size().0 as float) - 10.0 && y > (w.size().1 as float) - 10.0 {
+                    w.request(WindowRequest.Resize(WindowEdge.BottomRight))
+                } else if y < 30.0 && x >= 40.0 && !(x >= 140.0 && x < 170.0) {
+                    w.request(WindowRequest.Move)
+                }
+            }
+            Key(Key.Char('m'), _, true) => w.request(if w.state().maximized { WindowRequest.Restore } else { WindowRequest.Maximize })
+            Key(Key.Char('i'), _, true) => w.request(WindowRequest.Minimize)
+            Key(Key.Char('w'), _, true) => w.request(WindowRequest.Menu(10, 10))
+            Key(Key.Char('q'), _, true) => w.request(WindowRequest.Close)
+            Close => w.close()
+            _ => {}
+        }
+    }
+    print("closed")
+}

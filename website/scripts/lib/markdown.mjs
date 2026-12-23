@@ -21,10 +21,13 @@ export function routeOf(page, modules = null) {
   if (p === "Language") return "/docs";
   if (p === "Language/Standard-library") return "/reference";
   if (p === "Getting-started") return "/quickstart";
+  if (p === "Tutorial") return "/tutorial";
   let m = /^Language\/Standard-library\/([A-Za-z0-9-]+)$/.exec(p);
   if (m) return !modules || modules.has(m[1].toLowerCase()) ? `/reference/${m[1].toLowerCase()}` : null;
   m = /^Language\/([A-Za-z0-9-]+)$/.exec(p);
   if (m) return `/docs/${m[1].toLowerCase()}`;
+  m = /^Tutorial\/([A-Za-z0-9-]+)$/.exec(p);
+  if (m) return `/tutorial/${m[1].toLowerCase()}`;
   return null;
 }
 

@@ -1,0 +1,34 @@
+// The package `shapes` of the error corpus's `type_priv_*` files
+// (`//~ package: shapes=packages/shapes`, MYLA-1480, D395): a type with a
+// `priv` field and a `priv` method, which its own modules reach and a
+// program can't; its module `rules` reaches them too.
+
+pub struct Circle {
+    name: str,
+    priv r: int,
+}
+
+impl Circle {
+    fun area(self) -> int {
+        return 3 * self.r * self.r
+    }
+
+    // the getter a program reads the radius with (D178)
+    fun r(self) -> int {
+        return self.r
+    }
+
+    priv fun grow(var self, by: int) {
+        self.r += by
+    }
+
+    fun grown(self, by: int) -> Circle {
+        var c = self
+        c.grow(by)
+        return c
+    }
+}
+
+pub fun circle(name: str, r: int) -> Circle {
+    return Circle { name: name, r: r }
+}

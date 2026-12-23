@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, resource, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 
 // A demo as scripts/prepare.mjs lists it (public/demos/demos.json).
 interface Demo {
@@ -18,7 +19,7 @@ type State = 'idle' | 'loading' | 'running' | 'ended' | 'failed';
 interface WindowHost {
   canRunWindows(): boolean;
   runWindowProgram(canvas: HTMLCanvasElement, source: Promise<Response>, options: object):
-    Promise<{ host: { close(): void; frames: number }; exit: Promise<number> }>;
+    Promise<{ host: { close(): void; frames: number; mirror?: { root: HTMLElement } | null }; exit: Promise<number> }>;
 }
 
 // Live UI demos (MYLA-1146): programs with a window, built for wasm32-wasi,
@@ -26,7 +27,7 @@ interface WindowHost {
 // a few megabytes and its CPU), its source beside it.
 @Component({
   selector: 'app-demos',
-  imports: [],
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="container demos">
@@ -34,7 +35,9 @@ interface WindowHost {
       <p class="lead">
         Programs written with Myla's UI library, compiled to WebAssembly and running here, in your browser, on a canvas:
         the same code that opens a window on Linux or Windows. Start one, then click, type and tab through it.
-        The tutorial's chapter “Building a user interface” (docs/Tutorial in the repository) explains how they are made.
+        A screen reader reads it through invisible elements the page keeps over the canvas, one for each of its
+        controls, from the program's accessibility tree.
+        The tutorial's lesson <a routerLink="/tutorial/building-a-user-interface">Building a user interface</a> explains how they are made.
       </p>
       @if (!supported) {
         <p class="note" role="status">This browser can't run the demos yet: they need WebAssembly's JavaScript Promise
@@ -136,7 +139,9 @@ export class DemosPage implements OnDestroy {
       };
       requestAnimationFrame(firstFrame);
       run.exit.then((code) => this.set(d.name, 'ended', `Ended (exit code ${code}). ${output.trim()}`));
-      canvas.focus();
+      // the keyboard to the running demo: its accessibility mirror, which
+      // takes the keys for it (tools/wasm/mirror.mjs)
+      (run.host.mirror?.root ?? canvas).focus({ preventScroll: true });
     } catch (err) {
       this.set(d.name, 'failed', `It couldn't start: ${err}`);
     }

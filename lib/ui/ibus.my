@@ -1,0 +1,488 @@
+// Input methods on Linux: a client of IBus, spoken in Myla over std.dbus
+// (docs/Architecture/UI/Input-methods.md). Fcitx 5 answers the same
+// protocol, so its engines work through it too.
+//
+// The run's loop starts it by itself for an X11 window (`ibus_method`): the
+// window asks `key` about each key press and release while text can be typed
+// (`std.window`'s `InputMethod`), IBus answers whether its engine took it,
+// and what the engine composes and types comes as signals, which the client
+// turns into the window's `Compose` and `Text` events. Without an IBus on
+// this machine nothing is started and keys go their usual way; one that
+// comes later is found when the window next gets the focus; one that hangs
+// is given up after a few keys, and the keys go on.
+//
+// `MYLA_UI_INPUT_METHOD=off` starts none.
+
+import std.dbus as dbus
+import std.task as task
+import std.process as process
+import std.fs as fs
+import std.io as io
+from std.dbus import Value, Message, Bus
+from std.platform import TARGET
+from std.window import Event, Composition, TextInput, RawKey, InputNotice, InputMethod, Waker, composition, modifiers, key_of_keysym
+from std.window_keys import symbol_char
+
+pub const ON_LINUX: bool = TARGET == "x86_64-linux" || TARGET == "aarch64-linux"
+
+const SERVICE: str = "org.freedesktop.IBus"
+const FACTORY_PATH: str = "/org/freedesktop/IBus"
+const CONTEXT: str = "org.freedesktop.IBus.InputContext"
+
+// How long connecting may take, and a key's answer, in ms: a person waits
+// for the letter. After `MOST_LATE` answers in a row that didn't come the
+// input method is given up until the window next gets the focus.
+const CONNECT_MS: int = 3000
+const KEY_MS: int = 500
+const MOST_LATE: int = 3
+
+// IBus' numbers (ibustypes.h): the capabilities said (the program shows the
+// composition itself; the context can have the focus), the bit of a key's
+// release, a text's attributes, what happens to a composition the program
+// interrupts, and a field's purposes.
+const CAN_PREEDIT_AND_FOCUS: uint32 = 9u32
+const RELEASED: int64 = 1073741824
+const ATTR_UNDERLINE: int64 = 1
+const ATTR_BACKGROUND: int64 = 3
+const UNDERLINE_DOUBLE: int64 = 2
+const MODE_COMMIT: int64 = 1
+
+// ---- what IBus says ----------------------------------------------------------------
+
+// The text of an IBusText (a variant of `(sa{sv}sv)`: "IBusText", its
+// attachments, the text, its attributes) and the attributes, each its type,
+// value, start and end in characters.
+#derive(Eq)
+pub struct IbusText {
+    text: str,
+    marks: [(int64, int64, int, int)],
+}
+
+fun nth(v: Value, i: int) -> Option<Value> {
+    let items = v.inner().items()?
+    return if i < items.len() { Some(items[i].inner()) } else { None }
+}
+
+pub fun text_of(v: Value) -> IbusText {
+    let text = match nth(v, 2) {
+        Some(t) => t.as_str().unwrap_or("")
+        None => ""
+    }
+    var marks: [(int64, int64, int, int)] = []
+    if let Some(list) = nth(v, 3) {
+        if let Some(attrs) = nth(list, 2) {
+            for a in attrs.items().unwrap_or([]) {
+                let n = (i: int) => match nth(a, i) {
+                    Some(x) => x.as_int().unwrap_or(0i64)
+                    None => 0i64
+                }
+                marks.push((n(2), n(3), n(4) as int, n(5) as int))
+            }
+        }
+    }
+    return IbusText { text: text, marks: marks }
+}
+
+// The byte where the character `n` of `s` starts (its length past the end).
+#test("aéb", 2)[3]
+#test("aéb", 9)[4]
+fun byte_at(s: str, n: int) -> int {
+    var at = 0
+    var i = 0
+    for c in s {
+        if i == n {
+            return at
+        }
+        at += f"{c}".len()
+        i += 1
+    }
+    return s.len()
+}
+
+// The composition IBus' text `t` with the caret after `cursor` characters
+// makes; the part being converted is what has a background of its own, or
+// a double underline, where that isn't all of it.
+#test(IbusText { text: "tiê", marks: [(1i64, 1i64, 0, 3)] }, 3, true)[composition("tiê")]
+#test(IbusText { text: "にほん", marks: [(1i64, 1i64, 0, 3), (3i64, 255i64, 0, 2)] }, 2, false)[composition("にほん", 6, (0, 6), false)]
+#test(IbusText { text: "ab", marks: [(3i64, 1i64, 0, 2)] }, 1, true)[composition("ab", 1)]
+pub fun composed(t: IbusText, cursor: int, keep: bool) -> Composition {
+    var target = (0, 0)
+    for (kind, value, a, b) in t.marks {
+        let marked = kind == ATTR_BACKGROUND || (kind == ATTR_UNDERLINE && value == UNDERLINE_DOUBLE)
+        if marked && a < b && (a > 0 || byte_at(t.text, b) < t.text.len()) {
+            target = (byte_at(t.text, a), byte_at(t.text, b))
+        }
+    }
+    return composition(t.text, byte_at(t.text, cursor), target, keep)
+}
+
+// ---- the address ------------------------------------------------------------------------
+
+// The names, after the machine's id, IBus may give the file with its
+// address (its display's: `ibus_get_socket_path`), for the variables
+// WAYLAND_DISPLAY and DISPLAY.
+#test("", ":1.0")[["unix-1", "unix-0"]]
+#test("wayland-0", ":0")[["unix-wayland-0", "unix-0"]]
+#test("", "far:10.0")[["far-10", "unix-0"]]
+fun address_names(wayland: str, display: str) -> [str] {
+    var out: [str] = []
+    if wayland.len() > 0 {
+        out.push("unix-" + wayland)
+    }
+    if let Some(at) = display.find(":") {
+        let host = display[:at]
+        let rest = display[at + 1:]
+        let number = rest[:rest.find(".").unwrap_or(rest.len())]
+        out.push(f"{if host.len() > 0 && host != "unix" { host } else { "unix" }}-{number}")
+    }
+    if !out.contains("unix-0") {
+        out.push("unix-0")
+    }
+    return out
+}
+
+// The address in the file IBus wrote, "" for none.
+#test("# made by ibus-daemon\nIBUS_ADDRESS=unix:path=/run/x,guid=1\nIBUS_DAEMON_PID=7\n")["unix:path=/run/x,guid=1"]
+#test("nothing")[""]
+fun address_in(text: str) -> str {
+    for line in text.split("\n") {
+        if let Some(a) = line.strip_prefix("IBUS_ADDRESS=") {
+            return a.trim()
+        }
+    }
+    return ""
+}
+
+fun env(name: str) -> str {
+    return process.env(name).unwrap_or("")
+}
+
+// Where IBus may be listening, best first: IBUS_ADDRESS, else the files it
+// writes for the display (`~/.config/ibus/bus/<machine>-<host>-<display>`).
+fun addresses() -> [str] {
+    let given = env("IBUS_ADDRESS")
+    if given.len() > 0 {
+        return [given]
+    }
+    var files: [str] = []
+    let named = env("IBUS_ADDRESS_FILE")
+    if named.len() > 0 {
+        files.push(named)
+    }
+    var config = env("XDG_CONFIG_HOME")
+    if config.len() == 0 {
+        config = env("HOME") + "/.config"
+    }
+    var machine = ""
+    for p in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+        if machine.len() == 0 {
+            machine = fs.read_to_string(p).unwrap_or("").trim()
+        }
+    }
+    for n in address_names(env("WAYLAND_DISPLAY"), env("DISPLAY")) {
+        files.push(f"{config}/ibus/bus/{machine}-{n}")
+    }
+    var out: [str] = []
+    for f in files {
+        let a = address_in(fs.read_to_string(f).unwrap_or(""))
+        if a.len() > 0 && !out.contains(a) {
+            out.push(a)
+        }
+    }
+    return out
+}
+
+// ---- the client ---------------------------------------------------------------------------
+
+// What the client knows: its connection and context while it has one, where
+// text is typed and whether the window has the focus, what IBus was told of
+// that, the composition as the engine last had it.
+actor Client {
+    bus: Option<Bus>,
+    path: str,
+    input: Option<TextInput>,
+    focused: bool,
+    inside: bool,
+    late: int,
+    pre: Composition,
+    visible: bool,
+    // whether an interrupted composition is always typed: Fcitx 5 says
+    // "clear" for every engine, and its own clients type it
+    keeps: bool,
+}
+
+impl Client {
+    // The connection `b` and its context `path`; what IBus must be told of
+    // the window now. `keeps`: an interrupted composition is always typed.
+    fun connected(var self, b: Bus, path: str, keeps: bool) -> [Message] {
+        self.keeps = keeps
+        self.bus = Some(b)
+        self.path = path
+        self.inside = false
+        self.late = 0
+        self.pre = composition("")
+        self.visible = false
+        return self.told()
+    }
+
+    // The connection given up: whether a composition was shown.
+    fun lost(var self) -> bool {
+        let was = self.visible && self.pre.text.len() > 0
+        self.bus = None
+        self.visible = false
+        self.pre = composition("")
+        return was
+    }
+
+    // The connection and the context a key is sent to: None while there is
+    // none or the text isn't one to compose in.
+    fun target(self) -> Option<(Bus, str)> {
+        if !self.inside {
+            return None
+        }
+        return match self.bus {
+            Some(b) => Some((b, self.path))
+            None => None
+        }
+    }
+
+    // Whether it was given up for not answering.
+    fun given_up(self) -> bool {
+        return self.late >= MOST_LATE
+    }
+
+    fun connection(self) -> Option<Bus> {
+        return self.bus
+    }
+
+    // An answer that came, or didn't in time: whether to give up.
+    fun answered(var self, in_time: bool) -> bool {
+        self.late = if in_time { 0 } else { self.late + 1 }
+        return self.given_up()
+    }
+
+    // The notice `n` taken: what to tell IBus.
+    fun hear(var self, n: InputNotice) -> [Message] {
+        match n {
+            Input(i) => { self.input = i }
+            Focused(on) => { self.focused = on }
+            Reset => {
+                self.pre = composition("")
+                self.visible = false
+                return if self.bus.is_some() && self.inside { [self.message("Reset", [])] } else { [] }
+            }
+        }
+        return self.told()
+    }
+
+    priv fun message(self, member: str, args: [Value]) -> Message {
+        return dbus.method_call(SERVICE, self.path, CONTEXT, member, args)
+    }
+
+    // The context has IBus' focus while the window has the keyboard's and
+    // text that isn't secret is typed there.
+    priv fun told(var self) -> [Message] {
+        if self.bus.is_none() {
+            return []
+        }
+        let place = match self.input {
+            Some(i) => if self.focused && !i.secure { Some(i) } else { None }
+            None => None
+        }
+        var out: [Message] = []
+        let Some(i) = place else {
+            if self.inside {
+                self.inside = false
+                out.push(self.message("FocusOut", []))
+            }
+            return out
+        }
+        if !self.inside {
+            self.inside = true
+            out.push(self.message("FocusIn", []))
+        }
+        out.push(self.message("SetCursorLocation", [Value.Int32(i.x as int32), Value.Int32(i.y as int32), Value.Int32(i.width as int32), Value.Int32(i.height as int32)]))
+        return out
+    }
+
+    // The signal `m` of the context taken: the window's events.
+    fun signalled(var self, m: Message) -> [Event] {
+        let arg = (i: int) => m.arg(i).unwrap_or(Value.Bool(false))
+        match m.member {
+            "CommitText" => {
+                let t = text_of(arg(0)).text
+                if t.len() == 0 {
+                    return []
+                }
+                // (a text typed ends what is shown: what the engine goes on
+                // composing is shown again)
+                let more = if self.visible && self.pre.text.len() > 0 { [Event.Compose(self.pre)] } else { [] }
+                return [Event.Text(t)].concat(more)
+            }
+            "UpdatePreeditText" | "UpdatePreeditTextWithMode" => {
+                let mode = if m.member == "UpdatePreeditTextWithMode" { arg(3).as_int().unwrap_or(0i64) } else { MODE_COMMIT }
+                self.pre = composed(text_of(arg(0)), arg(1).as_int().unwrap_or(0i64) as int, self.keeps || mode == MODE_COMMIT)
+                return self.show(arg(2).as_bool().unwrap_or(true))
+            }
+            "ShowPreeditText" => { return self.show(true) }
+            "HidePreeditText" => { return self.show(false) }
+            "ForwardKeyEvent" => {
+                // a key the engine presses itself (a Backspace, mostly)
+                let sym = arg(0).as_int().unwrap_or(0i64)
+                let state = arg(2).as_int().unwrap_or(0i64)
+                let mods = modifiers((state & 1) != 0, (state & 4) != 0, (state & 8) != 0, (state & 64) != 0)
+                let down = (state & RELEASED) == 0
+                var out = [Event.Key(key_of_keysym(sym), mods, down)]
+                if down && !mods.ctrl && !mods.alt && !mods.meta {
+                    if let Some(c) = symbol_char(sym) {
+                        out.push(Event.Text(f"{c}"))
+                    }
+                }
+                return out
+            }
+            _ => { return [] }
+        }
+    }
+
+    priv fun show(var self, on: bool) -> [Event] {
+        let was = self.visible && self.pre.text.len() > 0
+        self.visible = on
+        if on {
+            return [Event.Compose(self.pre)]
+        }
+        return [Event.Compose(composition(""))]
+    }
+}
+
+fun say(why: str) {
+    io.eprintln(f"myla-ui-ibus: {why}")
+}
+
+// Messages that need no answer sent, in order.
+async fun send_all(c: Client, ms: [Message]) {
+    if ms.len() == 0 {
+        return
+    }
+    let Some(b) = await c.connection() else {
+        return
+    }
+    for m in ms {
+        let sent = await b.send(m)
+    }
+}
+
+// Whether the engine takes the key `k`.
+async fun ask(c: Client, k: RawKey) -> bool {
+    let Some((b, path)) = await c.target() else {
+        return false
+    }
+    let state = (k.state as int64) | (if k.pressed { 0i64 } else { RELEASED })
+    let args = [Value.Uint32(k.symbol as uint32), Value.Uint32((k.code - 8) as uint32), Value.Uint32(state as uint32)]
+    match await b.call(SERVICE, path, CONTEXT, "ProcessKeyEvent", args, KEY_MS) {
+        Ok(vs) => {
+            let going = await c.answered(true)
+            return vs.len() > 0 && vs[0].as_bool().unwrap_or(false)
+        }
+        Err(TimedOut) => {
+            if await c.answered(false) {
+                say("the input method doesn't answer: keys go on without it")
+                await b.close()
+            }
+        }
+        Err(_) => {}
+    }
+    return false
+}
+
+// Whether lib/ui starts an input method's client for a window that
+// `shown_by` shows (`Window.shown_by`): for X11's alone.
+pub fun ibus_wanted(shown_by: str) -> bool {
+    return ON_LINUX && shown_by == "x11" && env("MYLA_UI_INPUT_METHOD") != "off"
+}
+
+// The input method's client of a window whose waker is `waker`: what the
+// window is given (`Window.set_input_method`), and the task to run beside
+// it.
+pub fun ibus_method(waker: Waker) -> (InputMethod, async () -> ()) {
+    let c = Client { bus: None, path: "", input: None, focused: false, inside: false, late: 0, pre: composition(""), visible: false, keeps: false }
+    let events: task.Channel<Event> = task.unbounded()
+    let again = task.notifier()
+    let m = InputMethod {
+        key: async (k: RawKey) => await ask(c, k),
+        events: events,
+        tell: async (n: InputNotice) => {
+            await send_all(c, await c.hear(n))
+            if n == InputNotice.Focused(true) {
+                // an input method that came (or came back) meanwhile
+                again.notify_all()
+            }
+        },
+    }
+    return (m, async () => {
+        while !task.cancelled() {
+            let next = again.listen()
+            var served = false
+            for a in addresses() {
+                served = await serve(c, a, events, waker)
+                if served {
+                    break
+                }
+            }
+            if served {
+                // it ended: restarted, perhaps
+                await task.sleep(1000)
+            } else if await c.given_up() {
+                // until the focus comes back from now on
+                await again.listen().wait()
+            } else {
+                await next.wait()
+            }
+        }
+    })
+}
+
+// The IBus at `address` used until its connection ends; false where there is
+// none (a file left behind), it gives no context, or it was given up.
+async fun serve(c: Client, address: str, events: task.Channel<Event>, waker: Waker) -> bool {
+    let Ok(bus) = await dbus.connect(address, CONNECT_MS) else {
+        return false
+    }
+    async let conn = bus.run()
+    var served = false
+    match await context_of(bus) {
+        Ok(path) => {
+            served = true
+            match await bus.subscribe(dbus.rule().path(path).interface(CONTEXT)) {
+                Ok(sub) => {
+                    await send_all(c, await c.connected(bus, path, address.contains("fcitx")))
+                    while let Some(m) = await sub.next() {
+                        for e in await c.signalled(m) {
+                            let put = await events.send(e)
+                        }
+                        waker.wake()
+                    }
+                }
+                Err(e) => say(f"no signals from the input method: {e}")
+            }
+        }
+        Err(e) => say(f"no input context: {e}")
+    }
+    if await c.lost() {
+        let put = await events.send(Event.Compose(composition("")))
+        waker.wake()
+    }
+    await bus.close()
+    let ended = await conn
+    return served && !(await c.given_up())
+}
+
+// A new input context, told what this client can do: its path.
+async fun context_of(bus: Bus) -> Result<str, dbus.DbusError> {
+    let vs = (await bus.call(SERVICE, FACTORY_PATH, SERVICE, "CreateInputContext", [Value.Str("myla-ui")], CONNECT_MS))?
+    let path = if vs.len() > 0 { vs[0].as_str().unwrap_or("") } else { "" }
+    let set = (await bus.call(SERVICE, path, CONTEXT, "SetCapabilities", [Value.Uint32(CAN_PREEDIT_AND_FOCUS)], CONNECT_MS))?
+    // the program ends an interrupted composition itself, as the engine says
+    // (`UpdatePreeditTextWithMode`); an older IBus doesn't know the property
+    let mine = await bus.set_property(SERVICE, path, CONTEXT, "ClientCommitPreedit", Value.Struct([Value.Bool(true)]))
+    return Ok(path)
+}

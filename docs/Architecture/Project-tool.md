@@ -87,7 +87,7 @@ path = "vendor/big"
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `package.name` | string, required | The package's name: an ASCII letter, then ASCII letters, digits and `_` (`[A-Za-z][A-Za-z0-9_]*`); not a keyword, not `std`. It is the import name when the package is a dependency, the library's root module `src/<name>.my`, and the program's file name `build/<name>` |
+| `package.name` | string | The package's name: an ASCII letter, then ASCII letters, digits and `_` (`[A-Za-z][A-Za-z0-9_]*`); not a keyword, not `std`. It is the import name when the package is a dependency, the library's root module `src/<name>.my`, the program's file name `build/<name>`, and the name a message about the program's `priv` members gives it ([[Language/Modules#a-packages-name]]). Left out, the package is named after its folder (D400 as the owner revised it, [[MYLA-1503]]): a path dependency after its directory, a Git one after its key, which names its checkout; a folder whose name isn't a package name (`my-app`) is then an error at `[package]`: `the package in '/w/my-app' has no name: its folder's name 'my-app' is not a valid package name; set one in its myla.toml ([package] name = "my_app")`. `myla new` writes it |
 | `package.version` | string, required | A label for people and messages, not interpreted (no semver solving, D73 (4)); `myla new` writes `"0.1.0"` |
 | `package.description`, `package.license` | string | Optional, informational |
 | `package.authors` | array of strings | Optional, informational |
@@ -95,8 +95,19 @@ path = "vendor/big"
 | `….path` | string | A package directory (holding a `myla.toml`), relative to this manifest's directory, or absolute |
 | `….git` | string | A Git URL, anything `git clone` accepts. A local repository's path is taken from this manifest's directory and normalised, and a `file://` URL's path normalised, as the project records it (in messages and `myla.lock`); a remote URL is kept as written ([[MYLA-195]]) |
 | `….tag`, `….branch`, `….rev` | string | At most one, with `git` only; `rev` is a full 40-digit commit id; none means the remote's default branch (`HEAD`) |
+| `i18n` | table | The message catalogs of `myla i18n` ([#message-catalogs-myla-i18n](#message-catalogs-myla-i18n), [[MYLA-1634]]); every key optional |
+| `i18n.reference` | string | The reference locale, whose catalog defines the messages (default `"en-GB"`, D485), in its canonical form |
+| `i18n.locales` | string | The catalogs' folder, relative to the package directory (default `"locales"`): one `<tag>.ftl` per locale |
+| `i18n.module` | string | The generated module, a `.my` file under `src/` (default `"src/msg.my"`) |
+| `i18n.domain` | string | The messages' domain (default the package's name) |
+| `i18n.features` | boolean | Whether a build may leave each locale but the reference out: the generated module asks the constant `LOCALE_DE_CH`, … of the package's module `features` (default `false`; lib/ui's is made with `--features`) |
+| `features.<package>.<name>` | boolean | A feature of a package of the build put in or left out ([#features](#features), D520, [[MYLA-1739]]) |
 
 A dependency has exactly one of `path` and `git`. Its name must equal the `package.name` in its own manifest, so a package is imported by one name everywhere. Unknown tables and keys are errors (a misspelt `[dependecies]` would otherwise be ignored); a later version may add tables, such as build configuration (D73 (1)).
+
+### Features
+
+A package's **features** ([[MYLA-1739]], D520) are the `pub const NAME: bool = true` (or `false`) of its module `features`: `src/features.my` of a package, [[lib/ui/features.my]] of lib/ui; `AUTOMATION` there is `ui.automation`. The root's `[features]`, then `--feature name=true|false` in order, reach the loader as `LoadOptions.features`, and `with_features` ([[selfhost/loader.my]]) puts each value in the constant's place in the module's text before it is parsed, for every command. The rest is D519: an `if` on the constant is decided when the program is built, and the side not taken isn't in it. The packages' own `[features]` are read and checked, not used: they are for their own builds. A name no package has is a `module error` whether the program imports the package or not. `myla run`'s cache keys its entries by them. The language server doesn't look at them: both sides of such an `if` are checked anyway.
 
 ### TOML
 
@@ -173,7 +184,7 @@ pub fun lock_of(p: Project) -> Lock
 | Error | Message |
 | --- | --- |
 | No `[package]` | `missing table [package]` |
-| A missing field | `missing 'name' in [package]`, `missing 'version' in [package]` |
+| A missing field | `missing 'version' in [package]`; without a `name`, a folder's name that isn't one: `the package in '/w/my-app' has no name: …` |
 | A field of the wrong type | `'package.version' must be a string`, `'package.authors' must be an array of strings`, `'package' must be a table` |
 | A bad name | `'1geo' is not a valid package name: it must be an ASCII letter followed by ASCII letters, digits and '_'`, `'while' is a keyword and can't be a package name`, `'std' is the standard library and can't be a package name` |
 | Unknown keys | `unknown key 'nmae' in [package]`, `unknown table 'dependecies'`, `unknown key 'version' in dependency 'geo'` |
@@ -183,7 +194,7 @@ pub fun lock_of(p: Project) -> Lock
 
 ## The loaders: `--package name=dir`
 
-The loader ([[selfhost/loader.my]]) takes a list of packages, each a name and a directory, on the command line as `--package name=dir` (repeatable) and in its API as a parameter. `build/myla` accepts the flag for `run`, `interp`, `test`, `build`, `check` and `repl`, and so do the tools `interp_main` and `gen_main`. The project tool calls the loader in-process. (The Python loader took the same flag, so the toolchains could be compared on projects with dependencies as on single files; the tests still compare with its recorded answers, [[MYLA-219]].)
+The loader ([[selfhost/loader.my]]) takes a list of packages, each a name and a directory, on the command line as `--package name=dir` (repeatable) and in its API as a parameter. `build/myla` accepts the flag for `run`, `interp`, `test`, `build`, `check` and `repl`, and so do the tools `interp_main` and `gen_main`. `build/myla` also takes `--package dir` without a name, named as the manifest names a package, by its `myla.toml` or its folder (D400, [[MYLA-1503]], `dir_package` in [[selfhost/project.my]]): a directory with a `myla.toml` and a `src/` is a package directory and gives its `src/`; a `src/` takes the name of the folder above it ([[Language/Modules#a-packages-name]]). The stage tools keep `name=dir`. The CLI also names the program, `LoadOptions.program` (`program_name`; a project's root package in project mode), which only messages use. The project tool calls the loader in-process. (The Python loader took the same flag, so the toolchains could be compared on projects with dependencies as on single files; the tests still compare with its recorded answers, [[MYLA-219]].)
 
 ### Resolution order
 
@@ -196,7 +207,7 @@ An import without leading dots, `import a.b.c` or `from a.b import c`, resolves 
 
 Relative imports (`.x`, `..x`) are unchanged: they are relative to the importing file, wherever it lives.
 
-A project file or directory named like a package is a module error, as a project `std` is: `'geo' is a dependency and cannot be shadowed by a project file or directory`. A package named `std` is an error, and so is a malformed flag (`--package geo` without `=`, an empty name or directory, a name given twice).
+A project file or directory named like a package is a module error, as a project `std` is: `'geo' is a dependency and cannot be shadowed by a project file or directory`. A package named `std` is an error, and so is a malformed flag (an empty name or directory, a name given twice; for the stage tools, `--package geo` without `=`; for `build/myla` a directory that isn't one, `--package 'geo': not a directory (give a directory, or name=dir)`, or one without a name: `the package in '/w/my-shapes' has no name: … or write --package name=/w/my-shapes`).
 
 ### Module ids
 
@@ -209,13 +220,18 @@ A package's modules get the ids they would have if the package directory were `<
 | Command | Does | Errors |
 | --- | --- | --- |
 | `myla new [--lib] <name>` | Creates the directory `<name>` with `myla.toml` (`name`, `version = "0.1.0"`, an empty `[dependencies]`), `src/main.my` printing a greeting that a `#test` case checks, and `.gitignore` with `build/` and `.myla/`; with `--lib` a library instead: `src/<name>.my` with a public `greeting` and its `#test` case, no program ([[MYLA-244]]) | `<name>` isn't a valid package name; `<name>` exists already; a file can't be written |
-| `myla build [-g] [--checked]` | Resolves the packages (fetching what the lock file names but isn't checked out yet, see `fetch`), type-checks `src/main.my` with them and compiles it to `build/<name>`; `-g` adds line tables and `--checked` overflow checks as in file mode (`myla test` builds the program its tests run checked, D175) | No `myla.toml` here or above; a manifest error, with file, line and column; a dependency error (missing, two versions, no library, name mismatch); a Git dependency without a current lock entry (``run `myla fetch` ``, [question 1](#settled-questions)); no `src/main.my` (``'shapes' has no program (src/main.my); `myla check` checks its library``); any compile error, as in file mode |
+| `myla build [-g] [--symbols] [--checked]` | Resolves the packages (fetching what the lock file names but isn't checked out yet, see `fetch`), type-checks `src/main.my` with them and compiles it to `build/<name>`; `-g` adds line tables, `--symbols` the functions' names and `--checked` overflow checks as in file mode (`myla test` builds the program its tests run checked, D175) | No `myla.toml` here or above; a manifest error, with file, line and column; a dependency error (missing, two versions, no library, name mismatch); a Git dependency without a current lock entry (``run `myla fetch` ``, [question 1](#settled-questions)); no `src/main.my` (``'shapes' has no program (src/main.my); `myla check` checks its library``); any compile error, as in file mode |
 | `myla run [args…]` | Like `build --checked`, into the project's cache `build/run/` instead of `build/<name>` (an unchanged program isn't built again), then runs it with `args` as in file mode ([question 6](#settled-questions), [[MYLA-1180]]) | As for `build`; a runtime error; the program's exit status is `myla`'s |
 | `myla interp [args…]` | Like `build` up to the type check, then interprets `src/main.my` with `args` as in file mode | As for `build`; a runtime error; the program's exit status is `myla`'s |
 | `myla test [--only <text>] [--list] [--native] [--target <t>]` | Runs the `#test` cases of every `.my` file under `src/`, in sorted order, each file's own cases once, with the packages; prints `== <file>` and the file's PASS/FAIL lines for each file that has cases; then `tests/` (D162): its files of cases the same way, and under `== tests/` one line per test program, `PASS  tests/greets.my` or `FAIL  tests/greets.my: output differs` with the expected and the actual lines under it (`exited with status 1, expected 0` with its stderr; `stderr differs`); then `<passed>/<total> passed in <n> files.` (`no #test cases found.` without any). A project with a program and a `tests/` is built first (`build/<name>`, what `std.test.program()` names). `--only` runs the cases whose function's name, or test program whose path, has the text (`no #test cases match '<text>'.` and status 1 when none has), `--list` names them without running them. `--native` (or `--target <t>`) builds the program and the test programs for the target and runs the cases through a harness per file ([[Language/Attributes-and-testing#native-runs]]) | As for `build`, per file: a file that doesn't compile prints its error and the others still run; exits with 1 if a case fails, a file doesn't compile or the program doesn't build |
 | `myla check` | Type-checks every `.my` file under `src/` with the packages; prints nothing when all is well | Every file's errors (up to 20 each, D80) |
 | `myla fetch [--update]` | Resolves the Git dependencies of the whole build: for each one without a current lock entry (or each one, with `--update`), asks the remote for the commit, checks it out into `.myla/deps/<name>-<commit>/` if that directory doesn't exist, and writes `myla.lock` | Git isn't installed; Git fails (its stderr is shown with the dependency's name and URL); a reference doesn't exist; a dependency error as for `build` |
 | `myla clean` | Removes `build/` (with `--deps` also `.myla/`) | A file can't be removed |
+| `myla i18n check` | Checks the catalogs of `[i18n]` against the reference's and that the generated module is what `gen` writes (below) | Each finding as `error:` or `warning:`, `file:line[:col]: what; how to fix it`, then `2 errors, 1 warning`; exit 1 for an error |
+| `myla i18n gen` | The same check, then writes the module | As for `check`; nothing is written after an error |
+| `myla i18n stats` | Counts: per locale the messages translated and missing, those whose text is the reference's (a name, or not translated yet), for a region its own and what it takes from its language; then the messages no source beside the module names (`msg.f`, by the name the file imports the module as, comments left out) and no message in use refers to ([[MYLA-1656]]) | A catalog's errors, exit 1; warnings aren't printed |
+
+A project with an `[i18n]` table has `myla test` run `myla i18n check` first, as one more test (`== myla i18n check`, `PASS  the catalogs`), so CI catches a stale module or a broken translation ([[MYLA-1634]], D482).
 
 `myla test` and `myla check` load each file as an entry with `src/` as the project root, so a nested file such as `src/geo/round.my` resolves absolute imports from `src/` as `src/main.my` does; the files of `tests/` too. A test program is run through the tool itself, `myla interp tests/greets.my --root src --package …` with its input on stdin (the `--root` option is what carries the project root into file mode), so a runtime error prints as `myla interp` prints it. The loader therefore gets a project root parameter that defaults to the entry's directory ([[MYLA-92]]). `myla test` runs only the cases declared in the file itself (its functions' names are the ones the loader doesn't qualify with a module id), and so does `myla test file.my` in both CLIs ([[MYLA-187]]: it used to run every linked module's cases, the standard library's too). Paths in messages and the program's `argv[0]` are relative to the working directory (`src/main.my`, or `../main.my` from `src/util/`). A Git dependency whose locked commit isn't checked out yet is checked out first (printing `fetching …` on stderr); one without a current lock entry stops the command with ``run `myla fetch` ``. The commands are [[selfhost/project_cmd.my]], Git is [[selfhost/fetch.my]]; what they share with the file commands is [[selfhost/driver.my]].
 
@@ -232,6 +248,23 @@ manifest error: two versions of package 'util': path ../util (required by app) a
 ```
 
 An error without a position is `myla: <file>: <message>` (`myla: /home/ada/app/myla.toml: missing table [package]`), or `myla: <message>` without a file. Fetching prints one line per dependency (`fetching json5 v1.2.0 (4f3c2a1)`); a build prints nothing but errors.
+
+## Message catalogs: myla i18n
+
+A program's translatable texts are messages (D480): the reference locale's catalog, `locales/en-GB.ftl` in a strict subset of Fluent (D481, [[Language/Standard-library/I18n#the-files]]), defines them with their arguments' types; the other locales' catalogs translate them. `myla i18n gen` ([[selfhost/i18n_cmd.my]], D482) writes a typed module, `src/msg.my`, which the program imports and which is committed: a function per message (`pub fun files_deleted(n: int) -> Message`, its catalogs' texts in its comment), `locales()`, `catalog(tag)` and `catalog_for(tags)`, every catalog's text as a constant, without its comments (the first version compiles the catalogs in; loading them at run time is [[MYLA-1646]]) and the `std.locale_*` module of each locale's data (its own, one along its tag or of its language, else the reference's, with a warning). The compiler then checks every use: `msg.files_deleted("x")`, `msg.files_deleted()` and `msg.file_deleted(n)` are type errors. The output is deterministic (the reference first, then the locales by tag; the messages in the reference's order), so a stale module shows in a diff and in the check.
+
+`myla i18n check` reads the same catalogs and reports, for each locale against the reference:
+
+| Error | Warning |
+| --- | --- |
+| A syntax error, with its column (`a select needs exactly one default variant, *[other] …; it has none`) | A message the locale doesn't translate (`'title' isn't translated; 'de-CH' shows the reference's text`), except in a region of a language that has a catalog (en-US beside en-GB, fr-CH beside fr: it takes the rest from it) |
+| A message the reference lacks (`'titel' is no message of the reference locale (en-GB.ftl); remove it or add it there (did you mean 'title'?)`) | A plural key the locale never chooses (`[few] is no plural category of 'de-CH' and is never chosen`) |
+| A variable the message isn't given (`'cancel' has no argument $count (it has none)`), or used as its type can't be (`'due' uses $when (DateTime) in NUMBER(…)`) | A category the locale chooses that a select on a number lacks (`'fr' chooses [many], which the select lacks; those numbers show *[other]`) |
+| In the reference: a name no Myla function can have, a keyword, a message twice, an unknown or conflicting type, a reference to nothing, a cycle, a term that uses a variable | A locale std has no data for (`std has no locale data for 'pl' (it has en-GB, …); its plurals, numbers and dates follow 'en-GB'`) |
+| A catalog's file name that isn't its canonical tag (`rename it de-CH.ftl`), a `qps.ftl` (the pseudo-locale is computed) | |
+| The module isn't what `gen` writes: ``src/msg.my isn't what the catalogs make; run `myla i18n gen` `` | |
+
+Without a manifest, or to override it, the options `--locales <dir>`, `--reference <tag>`, `--module <file.my>` and `--domain <name>` say where; the error corpus of the check is `tests/i18n/errors/` ([[MYLA-1634]]). The example is `examples/i18n_cli/`, the walk-through [[Tutorial/Translating-a-program]].
 
 ## Git
 

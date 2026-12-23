@@ -1,0 +1,282 @@
+// End to end through lib/ui's automation server (MYLA-1552, MYLA-1555): the
+// built program (`test.program()`), started as a user starts it, on a copy
+// of the fixture, its window headless, driven with `ui.launch` (MYLA-1551).
+// Nothing here is the app's own mode: the server is any lib/ui program's
+// (`MYLA_UI_AUTOMATION`, which `ui.launch` sets), the window the one `main`
+// opens. Elements are found in the semantic tree, the files on disk looked
+// at afterwards, and written as another program writes them.
+// `automation_edit_test.my` has the editing.
+
+import std.fs as fs
+import std.path as path
+import std.task as task
+import std.process as process
+import std.random as random
+import std.json as json
+import std.num as num
+from std.json import Json
+from std.test import expect, expect_eq, fail
+from std.window import Key, modifiers
+import ui
+from ui import by, Role, RemoteApp, Semantic
+from .fixture import fixture_copy
+from .e2e import started, closed, card, until_one, until, read, write, files_of, file_changes, front_field, changed_lines
+
+// The labels of `ns`.
+fun labels(ns: [Semantic]) -> str {
+    var out: [str] = []
+    for n in ns {
+        out.push(n.label)
+    }
+    return out.join(", ")
+}
+
+#test
+async fun the_board_loads_and_the_filter_narrows_it() {
+    var app = await started(fixture_copy())
+    defer {
+        app.kill()
+    }
+    expect_eq((await app.find(by.id("status"))).label, "12 tasks, 5 pages, 15 findings")
+    expect_eq((await app.find(by.id("filter-count"))).label, "11 tasks")
+    await app.type_into(by.id("filter-text"), "board")
+    let narrowed = await app.wait_for(by.label("5 of 11 tasks"))
+    expect_eq(narrowed[0].id, "filter-count")
+    // a job that never ends (the files looked at on disk) never settles
+    expect(!await app.settle(timeout_ms: 100))
+    expect_eq(await app.close(), 0)
+    expect_eq(app.stdout(), "closed with 12 tasks\n")
+}
+
+#test
+async fun a_card_dragged_to_a_column_moves_its_file_and_ctrl_z_takes_it_back() {
+    let root = fixture_copy()
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-4.md"
+    await app.drag(card(rel), by.id("drop-in-progress"))
+    // the board at once, the file once the app's job wrote it
+    expect(await app.exists(by.within(by.id("drop-in-progress"), card(rel))))
+    await until(() => front_field(read(root, rel), "status") == "in-progress", "status: in-progress on disk")
+    await app.key(Key.Char('z'), modifiers(false, true, false, false))
+    await until(() => front_field(read(root, rel), "status") == "todo", "status: todo again")
+    let back = await app.wait_for(by.within(by.id("drop-todo"), card(rel)))
+    await closed(app)
+}
+
+// MYLA-1384: the file held open by another program while its card moves (on
+// Windows an open shares no deletion, so the app's rename over it fails
+// until it is closed): the app tries again and the move is written, not
+// dropped with "Not saved".
+#test
+async fun a_move_saved_while_another_program_reads_the_file() {
+    let root = fixture_copy()
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-4.md"
+    var held = match fs.open(path.join(root, rel)) {
+        Ok(f) => f
+        Err(e) => {
+            fail(f"{rel} doesn't open: {e}")
+            unreachable()
+        }
+    }
+    await app.drag(card(rel), by.id("drop-in-progress"))
+    let t = await app.tree()
+    await task.sleep(400)
+    let r = held.read(100000)
+    let c = held.close()
+    await until(() => front_field(read(root, rel), "status") == "in-progress", "status: in-progress on disk")
+    expect(!(await app.tree()).contains("Not saved"))
+    await closed(app)
+}
+
+#test
+async fun a_task_opened_shows_its_pane_and_the_window_is_pictured() {
+    var app = await started(fixture_copy())
+    defer {
+        app.kill()
+    }
+    await app.press(card("tasks/Editor/DEMO-7.md"))
+    let title = await app.wait_for(by.id("title"))
+    expect_eq(labels(title), "Tick a box from the task's pane")
+    // the frame the press led to, as the window shows it: the size asked
+    // for, and the pinned picture where pictures are compared
+    let img = await app.picture()
+    expect_eq(f"{img.width}x{img.height}", "1920x900")
+    if test_pictures() {
+        await app.expect_picture(pinned("automation-task-open"))
+    }
+    await closed(app)
+}
+
+// A box ticked in the task's pane writes that line of the file, and no other.
+#test
+async fun a_task_opened_and_a_box_ticked_changes_that_line() {
+    let root = fixture_copy()
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Editor/DEMO-7.md"
+    let before = read(root, rel)
+    await app.press(card(rel))
+    app = await until_one(app, by.id("title"), (n) => n.label == "Tick a box from the task's pane", "the task open")
+    await app.press(by.label("Tick writes the file"))
+    await until(() => read(root, rel) != before, "the file written")
+    let after = read(root, rel)
+    let lines = changed_lines(before, after)
+    expect_eq(lines.len(), 1)
+    expect_eq(after.split("\n")[lines[0]], "- [x] Tick writes the file\r")
+    await closed(app)
+}
+
+// The board filtered, a search, a result opened, and back (alt+Left) to the
+// search: nothing written.
+#test
+async fun filter_search_and_open_a_result() {
+    let root = fixture_copy()
+    let before = files_of(root)
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    await app.type_into(by.id("filter-text"), "board")
+    app = await until_one(app, by.id("filter-count"), (n) => n.label == "5 of 11 tasks", "the filter")
+    await app.press(by.label("Search"))
+    await app.type_into(by.id("search-field"), "workflow")
+    app = await until_one(app, by.id("search-status"), (n) => n.label.contains("page") && !n.label.starts_with("Searching"), "the search's end")
+    await app.press(by.id("hit-page:Guide/Workflow"))
+    app = await until_one(app, by.role(Role.Text), (n) => n.label.contains("backlog, todo, in-progress"), "the page")
+    await app.key(Key.Left, modifiers(false, false, true, false))
+    let back = await app.wait_for(by.id("search-field"))
+    expect_eq(file_changes(before, files_of(root)), "")
+    await closed(app)
+}
+
+// The palette (ctrl+k) offers to move a task to review only once its file
+// has evidence, which another program adds; Enter moves it on disk.
+#test
+async fun the_palette_moves_a_task_once_its_file_has_evidence() {
+    let root = fixture_copy()
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-2.md"
+    let ctrl = modifiers(false, true, false, false)
+    await app.press(card(rel))
+    await app.key(Key.Char('k'), ctrl)
+    let q = await app.wait_for(by.id("palette-query"))
+    await app.type_text("move demo-2 to review")
+    expect(!await app.exists(by.label("Move DEMO-2 to review")))
+    await app.key(Key.Escape)
+    // someone adds the evidence; the app sees it, and the palette offers the move
+    write(root, rel, read(root, rel) + "\n## Evidence\n\nThe columns show.\n")
+    let seen = await app.wait_for(by.label("The columns show."))
+    await app.key(Key.Char('k'), ctrl)
+    await app.type_text("move demo-2 to review")
+    let offered = await app.wait_for(by.label("Move DEMO-2 to review"))
+    await app.key(Key.Enter)
+    await until(() => front_field(read(root, rel), "status") == "review", "status: review on disk")
+    await closed(app)
+}
+
+// A file another program changes shows changed, and is checked again: a
+// state the board doesn't have is a finding in the panel (ctrl+shift+f).
+#test
+async fun a_file_changed_on_disk_shows_and_is_checked_again() {
+    let root = fixture_copy()
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-4.md"
+    await app.press(card(rel))
+    let text = read(root, rel)
+        .replace("title: Filter the board by epic", "title: Filter the board by epic, changed")
+        .replace("status: todo", "status: someday")
+    write(root, rel, text)
+    app = await until_one(app, by.id("title"), (n) => n.label == "Filter the board by epic, changed", "the new title")
+    await app.key(Key.Char('f'), modifiers(true, true, false, false))
+    app = await until_one(app, by.role(Role.Text), (n) => n.label.contains(rel) && n.label.contains("someday"), "the finding in the panel")
+    await closed(app)
+}
+
+// Seeded random events (GENBEYA_MONKEY_SEED, GENBEYA_MONKEY_EVENTS): no
+// runtime error, no file comes or goes, and every task file still reads as
+// a task with its id and a state of the board (any line may change: the
+// fields, the title and the source are editable, MYLA-1307).
+#test
+async fun monkey() {
+    let root = fixture_copy()
+    let before = files_of(root)
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let seed = num_env("GENBEYA_MONKEY_SEED", 1310)
+    let events = num_env("GENBEYA_MONKEY_EVENTS", 300)
+    var rng = random.seeded(seed as uint64)
+    let keys = ["tab", "enter", "escape", "up", "down", "left", "right", "space", "a", "z", "1", "home", "end"]
+    let mods = ["", "", "", "shift", "ctrl", "alt"]
+    let texts = ["a", "drag", "1307", " "]
+    for n in 0..events {
+        let r = rng.float()
+        var req = Json.Null
+        if r < 0.45 {
+            let x = rng.float() * 1920.0
+            let y = rng.float() * 900.0
+            let button = if rng.float() < 0.9 { "left" } else { "right" }
+            for state in ["down", "up"] {
+                let p = await app.request(json.obj([("pointer", json.text(state)), ("x", Json.Float(x)), ("y", Json.Float(y)), ("button", json.text(button))]))
+            }
+            continue
+        } else if r < 0.8 {
+            req = json.obj([("key", json.text(keys[rng.int_in(0, keys.len())])), ("mods", json.text(mods[rng.int_in(0, mods.len())]))])
+        } else if r < 0.9 {
+            req = json.obj([("text", json.text(texts[rng.int_in(0, texts.len())]))])
+        } else {
+            let at = json.obj([("x", Json.Float(rng.float() * 1920.0)), ("y", Json.Float(rng.float() * 900.0)),
+                               ("dx", Json.Float((rng.int_in(0, 3) - 1) as float)), ("dy", Json.Float([1.0, -1.0, 3.0][rng.int_in(0, 3)]))])
+            req = json.obj([("scroll", at)])
+        }
+        let answer = await app.request(req)
+    }
+    let t = await app.tree()
+    let after = files_of(root)
+    expect(after.keys().sorted() == before.keys().sorted(), f"seed {seed}: files came or went")
+    let states = ["backlog", "todo", "in-progress", "review", "done"]
+    for (rel, text) in after.items() {
+        if !rel.ends_with(".md") || !rel.starts_with("tasks/") || rel.contains("/.") || text == before[rel] {
+            continue
+        }
+        let st = front_field(text, "status")
+        expect(states.contains(st) || st == front_field(before[rel], "status"), f"seed {seed}: {rel} says 'status: {st}'")
+        expect_eq(front_field(text, "id"), front_field(before[rel], "id"))
+    }
+    await closed(app)
+}
+
+// The number the environment variable `name` holds, `dflt` without.
+fun num_env(name: str, dflt: int) -> int {
+    return match process.env(name) {
+        Some(v) => num.parse_int32(v).unwrap_or(dflt)
+        None => dflt
+    }
+}
+
+fun test_pictures() -> bool {
+    return process.env("GENBEYA_PICTURES").unwrap_or("") == "1"
+}
+
+// Where the pinned pictures are, from the project's folder or the
+// repository's root.
+fun pinned(name: str) -> str {
+    let base = if fs.is_dir("tests/pictures") { "tests/pictures" } else { "examples/genbeya_lite/tests/pictures" }
+    return path.join(base, name + ".png")
+}

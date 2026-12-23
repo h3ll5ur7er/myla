@@ -245,6 +245,30 @@
           }
         },
         {
+          "name": "meta.view.myla",
+          "match": "\\b({{words view}})\\s+([_\\p{L}\\p{Nl}][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "storage.type.view.myla"
+            },
+            "2": {
+              "name": "entity.name.function.myla"
+            }
+          }
+        },
+        {
+          "name": "meta.state.myla",
+          "match": "\\b({{words state}})\\s+([_\\p{L}\\p{Nl}][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}]*)(?=\\s*[:=])",
+          "captures": {
+            "1": {
+              "name": "storage.type.state.myla"
+            },
+            "2": {
+              "name": "variable.other.member.myla"
+            }
+          }
+        },
+        {
           "name": "meta.const.myla",
           "match": "\\b({{words const}})\\s+([_\\p{L}\\p{Nl}][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}]*)",
           "captures": {
@@ -315,6 +339,10 @@
         {
           "name": "keyword.control.import.myla",
           "match": "\\b({{words import from as}})\\b"
+        },
+        {
+          "name": "keyword.other.view.myla",
+          "match": "\\b({{words body key action}})(?=\\s*\\{|\\s+(?!in\\b)[_\\p{L}\\p{Nl}(\"0-9])"
         },
         {
           "name": "keyword.other.myla",

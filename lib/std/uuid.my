@@ -1,4 +1,4 @@
-// std.uuid: universally unique identifiers, RFC 9562 (MYLA-337).
+// std.uuid: universally unique identifiers, RFC 9562.
 //
 // A `Uuid` is 128 bits, kept as two `uint64`s, the first eight bytes in `hi`
 // (big-endian, as the text reads). Its text is the canonical 8-4-4-4-12 form
@@ -135,7 +135,7 @@ fun check_ms(ms: int64) {
 
 // A source of UUIDs whose random bits come from `rng`.
 pub struct Generator {
-    rng: random.Rng,
+    priv rng: random.Rng,
 }
 
 // A generator drawing from `rng`: `generator(random.seeded(1))` makes the

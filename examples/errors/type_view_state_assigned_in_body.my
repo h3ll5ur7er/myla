@@ -1,0 +1,18 @@
+//~ type error: 'count' is the view's state: it changes only in an action block
+//~ help: write 'action { count = … }'
+// The body builds the view; the state changes when an action fires
+// (D421): in `action { … }` or a block after a button.
+from ui.view import text
+
+view counter() {
+    state count = 0
+
+    body {
+        count = 1
+        text(f"{count}")
+    }
+}
+
+fun main() {
+    let v = counter()
+}

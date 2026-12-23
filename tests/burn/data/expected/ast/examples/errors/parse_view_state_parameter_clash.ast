@@ -1,0 +1,1 @@
+err 7 11 7:11-7:17 parse: the state 'asking' has the name of a parameter of the view 'asking_delete': one name would be two things in its body; rename one (a parameter that gives the first value: 'starts_asking')

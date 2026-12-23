@@ -64,7 +64,7 @@ for (const d of DEMOS) {
     source: fs.readFileSync(path.join(REPO_ROOT, d.file), "utf8") });
 }
 fs.writeFileSync(path.join(demos, "demos.json"), JSON.stringify(shown));
-for (const f of ["window_host.mjs", "canvas.mjs", "wasi.mjs", "mem_fs.mjs"]) {
+for (const f of ["window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem_fs.mjs"]) {
   fs.copyFileSync(path.join(REPO_ROOT, "tools", "wasm", f), path.join(demos, f));
 }
 
@@ -104,4 +104,4 @@ const probed = await markNativeExamples(out, play, { cacheFile: path.join(BUILD,
 console.log(`prepare: ${probed.ran} examples run through play.wasm (${probed.cached} known); ${probed.native.length} need a machine:`);
 for (const n of probed.native) console.log(`  ${n.file} #${n.i}: ${n.why}`);
 if (probed.slow.length) console.log(`prepare: still running after 10 s, so kept runnable: ${probed.slow.map((s) => `${s.file} #${s.i}`).join(", ")}`);
-console.log(`prepare: ${stats.docs} docs pages, ${stats.modules} modules, ${stats.chapters} chapters (${stats.exercises} exercises), ${stats.search} search entries, in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+console.log(`prepare: ${stats.docs} docs pages, ${stats.lessons} tutorial pages, ${stats.modules} modules, ${stats.chapters} chapters (${stats.exercises} exercises), ${stats.search} search entries, in ${((Date.now() - t0) / 1000).toFixed(1)} s`);

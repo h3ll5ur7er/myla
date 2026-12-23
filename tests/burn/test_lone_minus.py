@@ -15,7 +15,7 @@ from tests.burn._native import CAN_BUILD_NATIVE, EXE, SKIP_REASON
 from tests.burn._tools import STDLIB_ROOT, selfhost_tool
 
 WARNING = ("warning: a line that starts with '-' is a statement of its own: the line before doesn't go on, "
-           "and this value is dropped (D315)")
+           "and this value is dropped")
 HELP = "help: to subtract it, put the '-' at the end of the line before"
 
 LET = """fun main() {

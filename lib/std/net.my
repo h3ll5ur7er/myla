@@ -1,5 +1,5 @@
 // std.net — TCP and UDP sockets, Unix-domain streams, IP addresses and name
-// lookup (MYLA-346, MYLA-984).
+// lookup.
 //
 // - An `IpAddr` is an IPv4 or IPv6 address and a `SocketAddr` one with a
 //   port: Myla values, parsed by `parse_ip` and `parse_addr` and printed by
@@ -11,7 +11,7 @@
 //   nothing here is a file descriptor. Close a socket yourself (`close`).
 // - Every operation that waits has an async twin (`accept_async`,
 //   `connect_async`, `read_async`, `write_async`, `recv_from_async`, …)
-//   that waits with the task suspended, the other tasks running (D124);
+//   that waits with the task suspended, the other tasks running;
 //   outside a task it blocks as its twin does. A task asked to stop stops
 //   waiting and gets `IoError.Cancelled`.
 // - `lookup` finds a name's addresses without libc: the hosts file first,
@@ -83,7 +83,7 @@ impl Format for AddrParseError {
 }
 
 // `ip` and `port` as a socket address; a port outside 0 to 65535 is a
-// runtime error (D184).
+// runtime error.
 pub fun addr(ip: IpAddr, port: int) -> SocketAddr {
     return SocketAddr { ip: ip, port: checked_port(port) }
 }
@@ -192,9 +192,7 @@ fun ip_of_bytes(bytes: [uint8]) -> IpAddr {
     return v6_of(g)
 }
 
-// IPv4 as `a.b.c.d`; IPv6 in RFC 5952's form: lower-case hex without leading
-// zeros, the longest run of two or more zero groups (the first of equal
-// ones) as `::`, an IPv4-mapped address as `::ffff:a.b.c.d`.
+// The address as text: `192.168.0.1`, `2001:db8::1`.
 impl Format for IpAddr {
     #test(IpAddr.V4(192u8, 168u8, 0u8, 1u8), "")["192.168.0.1"]
     #test(IpAddr.V6(0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 1u16), "")["::1"]
@@ -294,10 +292,7 @@ fun hex16(v: int) -> str {
 
 // --- parsing addresses ---------------------------------------------------------
 
-// An IPv4 address, `a.b.c.d` (each 0 to 255 in decimal, without leading
-// zeros), or an IPv6 one in RFC 4291's forms: eight hex groups, `::` for a
-// run of zero groups, the last 32 bits in IPv4's form (`::ffff:1.2.3.4`).
-// No zone (`%eth0`) and no brackets.
+// The address in a text: `192.168.0.1` or `2001:db8::1`, without brackets.
 pub fun parse_ip(s: str) -> Result<IpAddr, AddrParseError> {
     if s.len() == 0 {
         return Err(AddrParseError.Empty)
@@ -769,9 +764,9 @@ fun set_option(h: int, opt: int, on: bool) -> Result<(), IoError> {
 
 // A socket listening for TCP connections.
 pub struct TcpListener {
-    handle: int,
+    priv handle: int,
     // how long `accept` waits, in milliseconds (negative: as long as it takes)
-    timeout_ms: int,
+    priv timeout_ms: int,
 }
 
 // Which way of a stream `shutdown` ends.
@@ -782,31 +777,27 @@ pub enum Shutdown {
     Both,
 }
 
-// A TCP connection: a `Read` and a `Write`. Each read gives what one
-// receive gives (fewer bytes than asked is no end; `[]` is); each write
-// sends every byte. A copy of a stream is the same connection.
+// A connection. A read gives what has arrived, `[]` at the end; a write sends
+// everything. A copy is the same connection.
 pub struct TcpStream {
-    handle: int,
-    read_ms: int,
-    write_ms: int,
+    priv handle: int,
+    priv read_ms: int,
+    priv write_ms: int,
 }
 
 // How many connections `listen` lets wait to be accepted.
 const BACKLOG: int = 128
 
-// A socket listening on `a` (port 0: one the system picks, which
-// `local_addr` tells): `AddrInUse` when another listens there,
-// `AddrNotAvailable` for an address that isn't this machine's. Its address
-// is reused while old connections to it linger (SO_REUSEADDR on POSIX).
-// Up to 128 connections wait to be accepted; `listen_with` takes more.
+// Waits for connections on this address; port 0 means any free port, which
+// `local_addr` tells. `AddrInUse` if something else listens there,
+// `AddrNotAvailable` if the address isn't this computer's.
 pub fun listen(a: SocketAddr) -> Result<TcpListener, IoError> {
     return listen_with(a, BACKLOG)
 }
 
-// `listen`, with up to `backlog` connections waiting to be accepted
-// (MYLA-548: a burst of connects past the queue is refused or reset by the
-// system). The system may take fewer (Linux: `net.core.somaxconn`, 4096 by
-// default). A `backlog` below 1 is a runtime error (D184).
+// `listen`, with up to `backlog` connections waiting to be accepted. The
+// system may take fewer (Linux: `net.core.somaxconn`, 4096 by default). A
+// `backlog` below 1 is a runtime error.
 pub fun listen_with(a: SocketAddr, backlog: int) -> Result<TcpListener, IoError> {
     if backlog < 1 {
         panic(f"listen_with: backlog {backlog} is below 1")
@@ -1168,18 +1159,18 @@ const UNIX: int = 1
 
 // A Unix-domain socket listening for connections at a path.
 pub struct UnixListener {
-    handle: int,
-    at: str,
-    timeout_ms: int,
+    priv handle: int,
+    priv at: str,
+    priv timeout_ms: int,
 }
 
 // A Unix-domain stream: a `Read` and a `Write`, as a `TcpStream` is, with
 // the same async twins. A copy of a stream is the same connection.
 pub struct UnixStream {
-    handle: int,
-    peer: str,
-    read_ms: int,
-    write_ms: int,
+    priv handle: int,
+    priv peer: str,
+    priv read_ms: int,
+    priv write_ms: int,
 }
 
 // The platform's address record of the path `path`.
@@ -1187,11 +1178,9 @@ fun unix_record(path: str) -> str {
     return bytes_m.to_str([1u8]) + path
 }
 
-// A socket listening at `path`: it makes the socket file, which stays when
-// the listener closes (remove it with `fs.remove_file`). `AddrInUse` when
-// the file exists, `InvalidInput` for an empty path or one longer than the
-// system takes (107 bytes on Linux), `NotFound` when its directory doesn't
-// exist. Up to 128 connections wait to be accepted.
+// Waits for connections at a path (Linux only). It makes the socket file,
+// which stays after `close()`: remove it with `fs.remove_file`. `AddrInUse` if
+// the file is there, `InvalidInput` for a path over 107 bytes.
 pub fun unix_listen(path: str) -> Result<UnixListener, IoError> {
     if path.len() == 0 {
         return Err(IoError.InvalidInput)
@@ -1203,10 +1192,8 @@ pub fun unix_listen(path: str) -> Result<UnixListener, IoError> {
     return Ok(UnixListener { handle: h, at: path, timeout_ms: -1 })
 }
 
-// A connection to the socket listening at `path`: `NotFound` when there is
-// no such file, `ConnectionRefused` when nobody listens on it any more (or
-// on an abstract name), `PermissionDenied`, `InvalidInput` for an empty
-// path or one too long.
+// Connects to the socket at a path (Linux only). `NotFound` without the file,
+// `ConnectionRefused` if nobody listens there any more.
 pub fun unix_connect(path: str) -> Result<UnixStream, IoError> {
     if path.len() == 0 {
         return Err(IoError.InvalidInput)
@@ -1330,25 +1317,20 @@ impl UnixStream {
 // How many bytes a `LineReader` asks for at a time.
 const LINE_CHUNK: int = 4096
 
-// Lines of text from a TCP stream (D180): `net.line_reader(s)`, then
-// `await r.read_line_async()` in a task, which waits with the task
-// suspended, as `read_async` does, where `io.buffered(s).read_line()` blocks
-// its worker. Write to the stream itself (a copy of `s` is the same
-// connection): `w.write_async(bytes.from_str(line + "\n"))`. The reader
-// owns what it read past the last line it gave; `rest()` hands that over.
+// Reads lines of text from a connection. Made by `line_reader`. Write to the
+// stream itself.
 pub struct LineReader {
-    s: TcpStream,
-    buf: [uint8],
+    priv s: TcpStream,
+    priv buf: [uint8],
     // where the next line starts in `buf`, and how many bytes after it are
     // known to hold no "\n"
-    pos: int,
-    scanned: int,
-    ended: bool,
-    // the longest line taken, in bytes without its "\n" (-1: any,
-    // MYLA-548), and whether the line given last was cut off by the end
-    // of the stream
-    max: int,
-    cut: bool,
+    priv pos: int,
+    priv scanned: int,
+    priv ended: bool,
+    // the longest line taken, in bytes without its "\n" (-1: any), and
+    // whether the line given last was cut off by the end of the stream
+    priv max: int,
+    priv cut: bool,
 }
 
 // A line reader over the stream `s`, for lines of any length: a peer that
@@ -1358,11 +1340,8 @@ pub fun line_reader(s: TcpStream) -> LineReader {
     return LineReader { s: s, buf: [], pos: 0, scanned: 0, ended: false, max: -1, cut: false }
 }
 
-// A line reader over `s` whose lines are at most `max_line` bytes, without
-// their "\n" (MYLA-548): a longer one is `InvalidData`, as soon as more
-// than `max_line` bytes of it are there, and so is every read after it, so
-// the reader holds no more than about `max_line` and a read's bytes.
-// A negative `max_line` is a runtime error (D184).
+// Reads lines of at most `max_line` bytes; a longer one is `InvalidData`, so a
+// hostile client can't fill the memory. A negative limit stops the program.
 pub fun line_reader_with(s: TcpStream, max_line: int) -> LineReader {
     if max_line < 0 {
         panic(f"line_reader_with: max_line {max_line} is negative")
@@ -1371,12 +1350,9 @@ pub fun line_reader_with(s: TcpStream, max_line: int) -> LineReader {
 }
 
 impl LineReader {
-    // The next line, without its "\n" (a "\r" before it is kept, as
-    // `io.Buffered.read_line` keeps it); a last line without "\n" counts
-    // too (`cut_off()` then says so). `None` once the peer ended the
-    // stream. The task waits for the bytes, the other tasks running; a task
-    // asked to stop gets `Cancelled`, the bytes read so far kept for the
-    // next call. A line past the reader's limit is `InvalidData`.
+    // The next line without its `\n`, or `None` at the end; other tasks go on
+    // while it waits. A last line without `\n` counts too, and `cut_off()`
+    // then tells.
     async fun read_line_async(var self) -> Result<Option<str>, IoError> {
         while true {
             if let Some(line) = self.line()? {
@@ -1400,8 +1376,8 @@ impl LineReader {
         unreachable()
     }
 
-    // Whether the line given last ended at the end of the stream, without
-    // a "\n": a peer that closed in the middle of a line (MYLA-548).
+    // Whether the line given last ended at the end of the stream, without a
+    // "\n": a peer that closed in the middle of a line.
     fun cut_off(self) -> bool {
         return self.cut
     }
@@ -1419,7 +1395,7 @@ impl LineReader {
     // The next line if the buffer holds one (`Some(None)` at the end of the
     // stream), else `None`: then more bytes are needed. `InvalidData` when
     // the line is longer than the limit (no byte past it is looked at).
-    fun line(var self) -> Result<Option<Option<str>>, IoError> {
+    priv fun line(var self) -> Result<Option<Option<str>>, IoError> {
         let n = self.buf.len()
         var end = n
         // (compared so, not as `pos + max + 1 < n`: the largest `int` as the
@@ -1459,7 +1435,7 @@ impl LineReader {
     // The bytes of one read added (none: the end of the stream); the lines
     // given before dropped once they are half the buffer, so each byte is
     // copied a bounded number of times however long its line.
-    fun took(var self, chunk: [uint8]) {
+    priv fun took(var self, chunk: [uint8]) {
         if chunk.len() == 0 {
             self.ended = true
             return
@@ -1514,8 +1490,8 @@ fun lines_given(text: str, max: int) -> str {
 
 // A UDP socket: datagrams sent to and received from any address.
 pub struct UdpSocket {
-    handle: int,
-    read_ms: int,
+    priv handle: int,
+    priv read_ms: int,
 }
 
 // A UDP socket bound to `a` (port 0: one the system picks).
@@ -1643,9 +1619,9 @@ impl UdpSocket {
 // file, then asked of the name servers over UDP (RFC 1035), an A query and
 // then an AAAA one.
 
-// Where `lookup` looks: the hosts file at `hosts_path` ("" for none), then
-// the name servers `servers`, each asked `attempts` times at most and
-// waited for `timeout_ms` milliseconds a query.
+// How names are looked up: a hosts file (`""` for none), then name servers,
+// each asked up to `attempts` times with `timeout_ms` milliseconds for the
+// answer.
 pub struct Resolver {
     hosts_path: str,
     servers: [SocketAddr],
@@ -1670,13 +1646,8 @@ pub fun lookup(name: str) -> Result<[IpAddr], IoError> {
 }
 
 impl Resolver {
-    // The addresses of `name`: an address itself; the hosts file's entries
-    // for it; `localhost` (and a name below it) the loopback addresses when
-    // the hosts file has none for it, or there is none (wasm32; RFC 6761);
-    // else what the first name server that answers gives, IPv4's first.
-    // `NotFound` when there are none (or no name server to ask),
-    // `TimedOut` when no server answered, `InvalidData` when none gave a
-    // usable answer, `InvalidInput` for a name DNS can't carry.
+    // The addresses of a name, IPv4 first. `NotFound` if there are none,
+    // `TimedOut` if no server answered, `InvalidInput` if it can't be a name.
     fun lookup(self, name: str) -> Result<[IpAddr], IoError> {
         match parse_ip(name) {
             Ok(ip) => { return Ok([ip]) }
@@ -1725,7 +1696,7 @@ impl Resolver {
 
     // The records of type `qtype` (1: A, 28: AAAA) of the encoded name `q`,
     // from the first server that answers.
-    fun ask(self, q: str, qtype: int) -> Result<[IpAddr], IoError> {
+    priv fun ask(self, q: str, qtype: int) -> Result<[IpAddr], IoError> {
         var last = IoError.TimedOut
         var attempt = 0
         while attempt < self.attempts {
@@ -1744,7 +1715,7 @@ impl Resolver {
 
     // One query of `server`, its answer waited for (a datagram from
     // elsewhere, or with another id, is ignored).
-    fun ask_one(self, server: SocketAddr, q: str, qtype: int) -> Result<[IpAddr], IoError> {
+    priv fun ask_one(self, server: SocketAddr, q: str, qtype: int) -> Result<[IpAddr], IoError> {
         let r = __random_bytes(2)
         var id = 4660
         if r.len() == 2 {
@@ -1791,9 +1762,7 @@ fun is_localhost(name: str) -> bool {
     return n == 9 || name[n - 10] == '.'
 }
 
-// The addresses the hosts file `text` gives `name` (its case ignored), in
-// the file's order. A line is an address and its names; `#` starts a
-// comment; the line ends of Windows' file too.
+// The addresses that the text of a hosts file gives for a name.
 #test("127.0.0.1 localhost\n::1 localhost ip6-localhost\n", "localhost")[[IpAddr.V4(127u8, 0u8, 0u8, 1u8), IpAddr.V6(0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 1u16)]]
 #test("# a comment\r\n10.0.0.7\tdb  DB.example # the database\r\n", "db.EXAMPLE")[[IpAddr.V4(10u8, 0u8, 0u8, 7u8)]]
 #test("10.0.0.7 db\nnot-an-ip db\n10.0.0.7 db\n", "db")[[IpAddr.V4(10u8, 0u8, 0u8, 7u8)]]

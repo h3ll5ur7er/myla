@@ -1,12 +1,15 @@
 // The sidebar: where the window goes (the board, the wiki, the search),
 // the epics with their counts (picking one filters the board), how the
 // loading goes, the app's commands as a menu, and the light or dark look.
-// A component whose state the app reads (the section, the look) and whose
-// figures it sets (the epics, the epic of the filter, the status line,
-// the commands).
+// A function (D394, MYLA-1479) of what the app keeps for it (`State`: the
+// section and the look, which the app reads, and the figures it sets: the
+// epics, the epic of the filter, the status line, the commands) and of
+// its requests: a place, an epic, the other look, reading the board again.
 
 import ui
-from ui import Model, Context, Job, View, Color, ButtonState, Command, vstack, hstack, text, spacer, divider, button, button_view, scroll_view, menu_button, menu_from
+from std.i18n import Message
+from ui import View, Action, Color, ButtonState, Command, Label, Labelled, vstack, hstack, text, spacer, divider, button, button_view, scroll_view, menu_button, menu_from, with_env
+import msg
 
 #derive(Eq)
 pub enum Section {
@@ -25,57 +28,45 @@ pub struct State {
     epics: [(str, int)],
     total: int,
     // what the loading says, or the board's figures once loaded
-    status: str,
+    // a message: it follows a switch of language (MYLA-1640)
+    status: Label,
     dark: bool,
     // the app's commands (app/commands.my), for the menu
     commands: [Command],
 }
 
-#derive(Eq)
-pub enum Msg {
-    Show(Section)
-    Epic(Option<str>)
-    Dark(bool)
-    // read the board again (the app does it)
-    Reload
-}
-
 pub fun sidebar_of(name: str) -> State {
-    return State { name: name, section: Section.Board, epic: None, epics: [], total: 0, status: "", dark: false, commands: [] }
+    return State { name: name, section: Section.Board, epic: None, epics: [], total: 0, status: Label.Plain(""), dark: false, commands: [] }
 }
 
-impl Model<Msg, ()> for State {
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        match msg {
-            Show(s) => { self.section = s }
-            Epic(e) => {
-                self.epic = e
-                self.section = Section.Board
-            }
-            Dark(on) => { self.dark = on }
-            Reload => {}
-        }
-        return []
-    }
+// The sidebar `s`: `show(section)` goes to a place, `epic(e)` filters the
+// board by an epic (None: all), `toggle_dark` switches the look, `reload`
+// reads the board again.
+pub fun sidebar_view(s: State, show: (Section) -> Action, epic: (Option<str>) -> Action, toggle_dark: Action, reload: Action) -> View {
+    return s.shown(show, epic, toggle_dark, reload)
+}
 
-    fun body(self, cx: Context<Msg, ()>) -> View {
+impl State {
+    fun shown(self, show: (Section) -> Action, epic: (Option<str>) -> Action, toggle_dark: Action, reload: Action) -> View {
         return vstack(spacing: 2, alignment: .Leading) {
-            text(if self.name.len() > 0 { self.name } else { "Genbeya Lite" })
+            text(if self.name.len() > 0 { Label.Plain(self.name) } else { Label.Said(msg.app_name()) })
+                .verbatim(self.name.len() > 0)
                 .font(.Headline)
                 .padding(h: 10, v: 8)
-            place("Board", self.section == Section.Board, cx.send(.Show(.Board)))
-            place("Wiki", self.section == Section.Wiki, cx.send(.Show(.Wiki)))
-            place("Search", self.section == Section.Search, cx.send(.Show(.Search)))
+            place(msg.board(), self.section == Section.Board, show(Section.Board))
+            place(msg.wiki(), self.section == Section.Wiki, show(Section.Wiki))
+            place(msg.search(), self.section == Section.Search, show(Section.Search))
             divider()
                 .padding(v: 6)
-            text("Epics")
+            text(msg.epics())
                 .font(.Caption)
                 .foreground(.SecondaryText)
                 .padding(h: 10, v: 2)
             scroll_view(spacing: 2) {
-                row("All epics", self.total, self.epic == None, cx.send(.Epic(None)))
+                row(msg.all_epics(), self.total, self.epic == None, epic(None))
                 for (e, n) in self.epics {
-                    row(if e.len() > 0 { e } else { "(no epic)" }, n, self.epic == Some(e), cx.send(.Epic(Some(e))))
+                    row(if e.len() > 0 { Label.Plain(e) } else { Label.Said(msg.no_epic()) }, n, self.epic == Some(e), epic(Some(e)))
+                        .verbatim(e.len() > 0)
                 }
             }
             spacer()
@@ -86,33 +77,50 @@ impl Model<Msg, ()> for State {
                 .line_limit(2)
                 .padding(h: 10, v: 4)
                 .id("status")
-            menu_button("Commands", menu_from(self.commands))
+            menu_button(msg.commands(), menu_from(self.commands))
                 .button_style(ui.bordered)
                 .id("commands")
                 .padding(h: 8, v: 2)
-            hstack(spacing: 6) {
-                button("Reload", cx.send(.Reload))
-                    .button_style(ui.bordered)
-                button(if self.dark { "Light" } else { "Dark" }, cx.send(.Dark(!self.dark)))
-                    .button_style(ui.bordered)
-            }
-            .padding(h: 8, v: 6)
+            two_buttons(msg.reload(), reload, if self.dark { msg.light() } else { msg.dark() }, toggle_dark)
+                .padding(h: 8, v: 6)
         }
         .padding(v: 4)
     }
 }
 
+// The room for the sidebar's buttons at the width it starts with
+// (210, views/shell.my's `SIDEBAR_WIDTH`), its margins and theirs off.
+const BUTTONS_WIDTH: int = 178
+
+// Two buttons side by side, or one under the other in a language whose
+// words don't fit there on a line each: the German ones would wrap inside
+// their buttons (MYLA-1707).
+fun two_buttons(a: Message, on_a: Action, b: Message, on_b: Action) -> View {
+    return with_env((e) => {
+        let parts = [button(a, on_a).button_style(ui.bordered), button(b, on_b).button_style(ui.bordered)]
+        // the bordered style's padding, and the room of its focus ring
+        let chrome = 2 * e.theme.control.padding_h + 6
+        let wide = e.text_width(e.text_of(a)) + e.text_width(e.text_of(b)) + 2 * chrome + 6
+        return if wide <= BUTTONS_WIDTH {
+            hstack(spacing: 6, children: parts)
+        } else {
+            vstack(spacing: 2, alignment: .Leading, children: parts)
+        }
+    })
+}
+
 // A place to go: the whole row a button, the current one highlighted.
-pub fun place(title: str, current: bool, action: ui.Action) -> View {
+pub fun place<L: Labelled>(title: L, current: bool, action: ui.Action) -> View {
     return button_view(text(title), action)
         .button_style((s) => look(s, current))
 }
 
 // An epic and its count; picking it filters the board.
-pub fun row(title: str, count: int, current: bool, action: ui.Action) -> View {
+pub fun row<L: Labelled>(title: L, count: int, current: bool, action: ui.Action) -> View {
     return button_view(hstack(spacing: 6) {
+        // an epic's name is cut, the app's own words take a second line
         text(title)
-            .line_limit(1)
+            .line_limit(match title.label() { Plain(_) => 1, Said(_) => 2 })
         spacer()
         text(f"{count}")
             .font(.Caption)
@@ -124,7 +132,9 @@ pub fun row(title: str, count: int, current: bool, action: ui.Action) -> View {
 // The sidebar's rows: plain, tinted when hovered, filled with the
 // accent's tint when current, a ring when focused.
 pub fun look(s: ButtonState, current: bool) -> View {
-    let fill = if current { Color.Rgba(10, 100, 216, 48) } else if s.hovered { Color.Rgba(128, 128, 128, 32) } else { Color.Clear }
+    // light enough that the accent's text and a caption keep 4.5:1 on it
+    // (the accessibility audit, MYLA-1582)
+    let fill = if current { Color.Rgba(10, 100, 216, 20) } else if s.hovered { Color.Rgba(128, 128, 128, 32) } else { Color.Clear }
     var v = s.label
         .foreground(if current { Color.Accent } else { Color.Text })
         .padding(h: 10, v: 4)

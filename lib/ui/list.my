@@ -1,14 +1,11 @@
-// Lists (MYLA-1187, docs/Architecture/UI.md): a scroll view over many
-// items whose rows are views and elements only while they are visible,
-// with a margin. `list(items, key, row)` keeps the items and two
-// closures, not views: the matcher asks for the rows the viewport shows
-// (from the offset and the viewport of the last layout), each a keyed
-// element, so a row's state follows its item; the layout places them at
-// `index * row_height`, or, with `.row_height(estimated: h)`, each row at
-// its own height, measured as it is built (MYLA-1226, the proposed D385:
-// ui/heights.my keeps the heights by key and the index of their sums, and
-// the first row shown is the anchor that corrections above it don't
-// move). A selection goes through a binding of the rows' keys (their text
+// Lists (docs/Architecture/UI.md): a scroll view over many items whose rows
+// are views and elements only while they are visible, with a margin.
+// `list(items, key, row)` keeps the items and two closures, not views: the
+// matcher asks for the rows the viewport shows (from the offset and the
+// viewport of the last layout), each a keyed element, so a row's state
+// follows its item; the layout places them at `index * row_height`, or, with
+// `.row_height(estimated: h)`, each row at its own height, measured as it is
+// built. A selection goes through a binding of the rows' keys (their text
 // form): `.selection(b)` for one, `.selections(b)` for several; the arrows
 // move it and keep it in view.
 
@@ -17,11 +14,11 @@ import std.list as list_m
 from std.window import Key
 from .geometry import Rect, Size, Proposal, Alignment, INFINITY, rect, size, num
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty
+from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty, AccessState, state_bit, no_access
 from .binding import Binding
-from .layout import Engine, Node, Op, Outline, Handler
+from .layout import Engine, Node, Op, Outline, Handler, layout_of
 from .element import Matcher, flatten
-from .events import Interaction, hit
+from .events import Interaction, hit, find
 from .scroll import ScrollAxes, ScrollState, ScrollWorld, ScrollInfo, Placed, fresh_state, clamped, revealed
 from .heights import RowHeights, RowIndex, row_heights, index_from, snapped_up
 from .dnd import Reorder, drag_row, insertion_index
@@ -37,45 +34,64 @@ from .containers import TreeSpec
 // when its rows can be dragged (ui/dnd.my), `tree` when it is a tree's
 // (ui/containers.my).
 pub struct ListSpec {
-    count: int,
-    row_height: int,
-    measured: bool,
-    target: str,
-    build: (int) -> View,
-    key_at: (int) -> str,
-    find: (str) -> int,
-    selected: [str],
-    pick: Option<([str]) -> Action>,
-    multiple: bool,
-    separators: bool,
-    first: int,
-    reorder: Option<Reorder>,
-    tree: Option<TreeSpec>,
+    priv count: int,
+    priv row_height: int,
+    priv measured: bool,
+    priv target: str,
+    priv build: (int) -> View,
+    priv key_at: (int) -> str,
+    priv find: (str) -> int,
+    priv selected: [str],
+    priv pick: Option<([str]) -> Action>,
+    priv multiple: bool,
+    priv separators: bool,
+    priv first: int,
+    priv reorder: Option<Reorder>,
+    priv tree: Option<TreeSpec>,
+    // the row Tab goes to (written by the matcher): -1 for none
+    priv sought: int,
+    // how many items stand side by side: 1, or a `grid_list`'s (whose rows
+    // are of one height, and don't reorder)
+    priv columns: int,
 }
 
 // What the interaction needs of a list between frames (internal); the
 // heights of a list of `measured` rows are in `ScrollWorld.heights`
 // (`height` is then their guess).
 pub struct ListInfo {
-    count: int,
-    height: float,
-    measured: bool,
-    key_at: (int) -> str,
-    find: (str) -> int,
-    selected: [str],
-    pick: Option<([str]) -> Action>,
-    multiple: bool,
+    priv count: int,
+    priv height: float,
+    priv measured: bool,
+    priv key_at: (int) -> str,
+    priv find: (str) -> int,
+    priv selected: [str],
+    priv pick: Option<([str]) -> Action>,
+    priv multiple: bool,
+    priv columns: int,
+}
+
+// Tab leaving a list at its last (`back`: first) row built (internal): the
+// list, the first row to look for a control in, and the element focused when
+// no row has one.
+pub struct Seek {
+    priv list: int,
+    priv row: int,
+    priv back: bool,
+    priv otherwise: int,
 }
 
 // A row's node's handler: its list's element and its index (internal).
 #derive(Eq)
 pub struct RowInfo {
-    list: int,
-    index: int,
+    priv list: int,
+    priv index: int,
 }
 
 // Rows built beyond each edge of the viewport.
 const MARGIN: int = 2
+
+// Rows Tab looks through for one with a control before it leaves the list.
+const SEEK_ROWS: int = 500
 
 // A row's height when none is given (MYLA-1420): a body line and this
 // margin, shared above and below, so rows grow with the face's lines (32
@@ -110,8 +126,20 @@ pub fun list<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> View 
         return -1
     }
     let spec = ListSpec { count: n, row_height: 0, measured: false, target: "", build: (i: int) => row(items[i]), key_at: key_at, find: find,
-                          selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: None }
+                          selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: None, sought: -1, columns: 1 }
     return view_of(Kind.List(spec, []))
+}
+
+// A grid of `columns` cells side by side, all of one size, built only while
+// they are visible: `list` with more than one item in a row. A cell keeps its
+// identity by its key when it goes to another row, and the arrows move the
+// selection both ways. `.row_height(h)` says how high the cells are.
+pub fun grid_list<T, K: Format>(items: [T], key: (T) -> K, columns: int, cell: (T) -> View) -> View {
+    return with_spec(list(items, key, cell), (s) => {
+        var t = s
+        t.columns = columns.max(1)
+        return t
+    })
 }
 
 fun with_spec(v: View, f: (ListSpec) -> ListSpec) -> View {
@@ -124,14 +152,14 @@ fun with_spec(v: View, f: (ListSpec) -> ListSpec) -> View {
 }
 
 impl View {
-    // On a list: each row `h` points high; or, with `estimated`, each
-    // row as high as it is at the list's width, measured when it is built,
-    // `estimated` points until rows are measured (then the rows not
-    // measured are the mean of those measured).
+    // On a list: how high its rows are, in points. With `estimated`, each row
+    // is as high as its content; the number is a guess for the rows that
+    // weren't shown yet.
     fun row_height(self, h: int = 0, estimated: int = 0) -> View {
         return with_spec(self, (s) => {
             var t = s
-            t.measured = estimated > 0
+            // (cells of a grid are of one size)
+            t.measured = estimated > 0 && s.columns == 1
             t.row_height = if estimated > 0 { estimated } else if h > 0 { h } else { 1 }
             return t
         })
@@ -172,10 +200,8 @@ impl View {
     }
 }
 
-// Children in `columns` columns of equal width, `spacing` points apart
-// both ways, left to right and then down; each row as high as its
-// tallest child, each child at the top left of its cell. (Not virtual:
-// every child is built; a long grid in a scroll view costs its length.)
+// The children in rows of `columns` cells of equal width. All of them are
+// built, so use a list for very many.
 pub fun grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View {
     let n = columns.max(1)
     let kids = flatten(children)
@@ -210,6 +236,14 @@ fun rows_shown(y: float, view: float, h: float, count: int) -> (int, int) {
     return (first.min(last), last)
 }
 
+// How many rows `count` items take, `columns` to a row.
+#test(9, 4)[3]
+#test(8, 4)[2]
+#test(0, 4)[0]
+fun rows_of(count: int, columns: int) -> int {
+    return (count + columns - 1) / columns
+}
+
 // The rows to build for a viewport `view` points high at the offset `y`,
 // the rows' heights in the index `x`, `count` rows now (items may have
 // come or gone since `x` was made): from the first to before the last, a
@@ -224,11 +258,13 @@ impl Matcher {
     // The list `v` (element `eid`, in the environment `e`) with the rows
     // its viewport shows: each keyed by its item, in a row of its own; its
     // rows' height decided.
-    fun list_rows(self, v: View, given: ListSpec, eid: int, e: Env) -> View {
+    priv fun list_rows(self, v: View, given: ListSpec, eid: int, e: Env) -> View {
         var spec = self.tree_spec(given, eid)
         spec.row_height = row_height_in(spec, e)
         let st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
-        var (first, last) = rows_shown(st.y, st.view.height, spec.row_height as float, spec.count)
+        var (first, last) = rows_shown(st.y, st.view.height, spec.row_height as float, rows_of(spec.count, spec.columns))
+        first = first * spec.columns
+        last = (last * spec.columns).min(spec.count)
         if spec.measured && st.view.height > 0.0 {
             if let Some(hs) = self.scroll.heights.get(eid) {
                 let (a, b) = measured_shown(hs.index, st.y, st.view.height, spec.count)
@@ -249,11 +285,41 @@ impl Matcher {
         }
         var s = spec
         s.first = first
+        s.sought = self.sought_row(spec, eid, e)
         var out = v
         out.kind = Kind.List(s, rows)
+        if let Some(tr) = spec.tree {
+            // a node opened or closed: its rows come or go, the rest moves
+            out = out.animation(.Default, value: tr.open)
+        }
         return out
     }
+
+    // The first row from where Tab left the list `eid` that has something to
+    // focus, each laid out by itself to see; -1 for none (or no Tab).
+    priv fun sought_row(self, spec: ListSpec, eid: int, e: Env) -> int {
+        let Some(s) = self.scroll.seek else {
+            return -1
+        }
+        if s.list != eid {
+            return -1
+        }
+        var i = s.row
+        var left = SEEK_ROWS
+        while i >= 0 && i < spec.count && left > 0 {
+            let build = spec.build
+            if layout_of(build(i), SEEK_WIDTH, spec.row_height, e).any((n) => n.focusable) {
+                return i
+            }
+            i += if s.back { -1 } else { 1 }
+            left -= 1
+        }
+        return -1
+    }
 }
+
+// How wide a row is laid out to see whether it has a control.
+const SEEK_WIDTH: int = 400
 
 // ---- layout -------------------------------------------------------------
 
@@ -275,18 +341,29 @@ fun current(info: ListInfo, cursor: int) -> int {
 
 pub fun info_of(spec: ListSpec) -> ListInfo {
     return ListInfo { count: spec.count, height: spec.row_height as float, measured: spec.measured, key_at: spec.key_at, find: spec.find,
-                      selected: spec.selected, pick: spec.pick, multiple: spec.multiple }
+                      selected: spec.selected, pick: spec.pick, multiple: spec.multiple, columns: spec.columns }
+}
+
+// The environment of the row `key`: on the selection's tint when it is
+// selected.
+fun row_env(e: Env, spec: ListSpec, key: str) -> Env {
+    if !spec.selected.contains(key) {
+        return e
+    }
+    var out = e
+    out.tinted = true
+    return out
 }
 
 impl Engine {
-    fun list_size(self, spec: ListSpec, p: Option<float>, q: Option<float>) -> Size {
+    priv fun list_size(self, spec: ListSpec, p: Option<float>, q: Option<float>) -> Size {
         let w = match p {
             Some(x) => x
             None => 200.0
         }
         let h = match q {
             Some(x) => x
-            None => (spec.count as float) * (spec.row_height as float)
+            None => (rows_of(spec.count, spec.columns) as float) * (spec.row_height as float)
         }
         return size(w, h)
     }
@@ -294,18 +371,22 @@ impl Engine {
     // A list `v` (the node `index`) in `cur`, seen through `clip`: its rows
     // placed at their index, the selected marked, lines between them; a
     // selection the program changed brought into view.
-    fun place_list(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
+    priv fun place_list(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
         if spec.measured {
             return self.place_measured(v, spec, kids, e, cur, index, depth, clip)
         }
         let k = e.scale
         let eid = v.eid
         let h = spec.row_height as float
+        let cols = spec.columns
+        let rows = rows_of(spec.count, cols)
         let info = info_of(spec)
+        // the row the item `i` is in, from the content's top
+        let top_of = (i: int) => ((i / cols) as float) * h
         var st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
         st.axes = ScrollAxes.Vertical
         st.view = cur
-        st.content = size(cur.width, (spec.count as float) * h)
+        st.content = size(cur.width, (rows as float) * h)
         let (x0, y0) = clamped(st, st.x, st.y, k)
         st.x = x0
         st.y = y0
@@ -314,11 +395,26 @@ impl Engine {
             let (cursor, _) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
             let i = current(info, cursor)
             if i >= 0 {
-                let (_, ny) = revealed(st, rect(cur.x, cur.y + (i as float) * h - st.y, cur.width, h), k)
+                let (_, ny) = revealed(st, rect(cur.x, cur.y + top_of(i) - st.y, cur.width, h), k)
                 st.y = ny
             }
         }
         st.picked = picked
+        if spec.target != st.target {
+            // `.scroll_to`'s row, once
+            st.target = spec.target
+            let find = spec.find
+            let i = if spec.target.len() > 0 { find(spec.target) } else { -1 }
+            if i >= 0 {
+                let (_, ny) = revealed(st, rect(cur.x, cur.y + top_of(i) - st.y, cur.width, h), k)
+                st.y = ny
+            }
+        }
+        if spec.sought >= 0 {
+            // the row Tab goes to
+            let (_, ny) = revealed(st, rect(cur.x, cur.y + top_of(spec.sought) - st.y, cur.width, h), k)
+            st.y = ny
+        }
         // a drag over the list: its edges scroll it, a gap opens (ui/dnd.my)
         let (dragged, gap) = self.list_drag(eid, spec, st, cur, k, e.now)
         st = dragged
@@ -334,14 +430,16 @@ impl Engine {
             let i = spec.first + j
             let ri = self.nodes.len()
             let shift = if gap >= 0 && i >= gap { h } else { 0.0 }
-            self.place(kids[j], e, rect(cur.x, cur.y + (i as float) * h - st.y + shift, cur.width, h), index, depth + 1, inner)
+            let w = cur.width / (cols as float)
+            self.place(kids[j], row_env(e, spec, kids[j].key), rect(cur.x + ((i % cols) as float) * w, cur.y + top_of(i) - st.y + shift, w, h), index, depth + 1, inner)
             self.dress_row(ri, kids[j].key, i, eid, spec, mark, line, k)
         }
+        st = self.follow_focus(eid, index, spec, st, k)
         // the rows built don't cover what is shown (the first layout, a
         // resize, a selection brought into view): lay out again
         // (the rows seen, without the margin: a short list's end is its count)
-        let seen_first = (st.y / h).floor() as int
-        let seen_last = (((st.y + cur.height) / h).ceil() as int).min(spec.count)
+        let seen_first = ((st.y / h).floor() as int) * cols
+        let seen_last = ((((st.y + cur.height) / h).ceil() as int) * cols).min(spec.count)
         if seen_first < spec.first || seen_last > spec.first + kids.len() {
             self.scroll.again = true
         }
@@ -352,15 +450,94 @@ impl Engine {
                         value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: ScrollAxes.Vertical, view: cur }) }
     }
 
+    // The list `eid` (its node `index`, its rows placed) of state `st` after a
+    // key or the program moved the focus into one of its rows: moved so that
+    // the focused element is in view (a press leaves the rows where they
+    // are, under the pointer). Where Tab looks for a row's control, the focus
+    // goes there once the row is built.
+    priv fun follow_focus(var self, eid: int, index: int, spec: ListSpec, given: ScrollState, k: float) -> ScrollState {
+        var st = given
+        if let Some(s) = self.scroll.seek {
+            if s.list == eid {
+                self.seek_on(index, spec, s)
+                return st
+            }
+        }
+        let f = self.focused
+        if f > 0 && f != st.focus_seen && f != eid && !self.scroll.by_press {
+            for q in index + 1..self.nodes.len() {
+                if self.nodes[q].eid == f {
+                    let (_, ny) = revealed(st, self.nodes[q].rect, k)
+                    if ny != st.y {
+                        st.y = ny
+                        // the rows placed again where they are now
+                        self.scroll.again = true
+                    }
+                    break
+                }
+            }
+        }
+        st.focus_seen = f
+        return st
+    }
+
+    // The seek `s` of the list at the node `index`: its row's first control
+    // (back: its last) focused if the row is built; else the rows are built
+    // around it first; no row with one: the focus goes on past the list.
+    priv fun seek_on(var self, index: int, spec: ListSpec, s: Seek) {
+        self.scroll.again = true
+        if spec.sought < 0 {
+            self.scroll.seek = None
+            self.overlay.refocus = s.otherwise
+            return
+        }
+        for q in index + 1..self.nodes.len() {
+            if let Row(r) = self.nodes[q].handler {
+                if r.list == s.list && r.index == spec.sought {
+                    var to = 0
+                    for c in q..self.nodes.len() {
+                        let n = self.nodes[c]
+                        if n.focusable && (to == 0 || s.back) {
+                            to = n.eid
+                        }
+                    }
+                    self.scroll.seek = None
+                    self.overlay.refocus = if to > 0 { to } else { s.otherwise }
+                    return
+                }
+            }
+        }
+    }
+
     // The row node `ri`, the row `i` (keyed `key`) of the list `eid`: a row
     // of the tree with the list's handler, drawn selected, a line under it.
-    fun dress_row(var self, ri: int, key: str, i: int, eid: int, spec: ListSpec, mark: image.Color, line: image.Color, k: float) {
+    priv fun dress_row(var self, ri: int, key: str, i: int, eid: int, spec: ListSpec, mark: image.Color, line: image.Color, k: float) {
         var n = self.nodes[ri]
         n.tag = "row"
         n.role = Role.Row
         n.handler = Handler.Row(RowInfo { list: eid, index: i })
+        // its place among the list's rows, built or not (D360), and
+        // selected as a state (MYLA-1580)
+        var a = n.access.unwrap_or(no_access())
+        a.index = i + 1
+        a.count = spec.count
+        if let Some(t) = spec.tree {
+            if let Some(rows) = t.rows {
+                // a tree's row: its level (from 1), open or closed
+                if i < rows.count {
+                    a.level = rows.depth_at(i) + 1
+                }
+                if i < rows.count && rows.has_kids(i) {
+                    n.states = n.states | state_bit(AccessState.Expandable)
+                    if t.open.contains(key) {
+                        n.states = n.states | state_bit(AccessState.Expanded)
+                    }
+                }
+            }
+        }
+        n.access = Some(a)
         if spec.selected.contains(key) {
-            n.value = if n.value == "dragging" { "selected, dragging" } else { "selected" }
+            n.states = n.states | state_bit(AccessState.Selected)
             n.pre = [Op.Fill(outline(n.rect), mark)].concat(n.pre)
         }
         if spec.separators && i < spec.count - 1 {
@@ -377,7 +554,7 @@ impl Engine {
     // a list at its end kept at its end; the rows placed at their tops, the
     // selected marked, lines between them; a selection or a `.scroll_to`
     // target brought into view, again once its row is measured.
-    fun place_measured(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
+    priv fun place_measured(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
         let k = e.scale
         let px = 1.0 / k
         // heights are whole points, as sizes are at the API (D352): every
@@ -498,6 +675,11 @@ impl Engine {
                 hs.reveal_at = -1
             }
         }
+        if spec.sought >= 0 {
+            // the row Tab goes to
+            hs.reveal = spec.key_at(spec.sought)
+            hs.reveal_at = spec.sought
+        }
         if hs.reveal.len() > 0 {
             var i = hs.reveal_at
             if i < 0 || i >= n || spec.key_at(i) != hs.reveal {
@@ -548,10 +730,11 @@ impl Engine {
             let ri = self.nodes.len()
             let h = hs.index.height(i)
             let shift = if gap >= 0 && i >= gap { gap_h } else { 0.0 }
-            self.place(kids[j], e, rect(cur.x, cur.y + top - st.y + shift, cur.width, h), index, depth + 1, inner)
+            self.place(kids[j], row_env(e, spec, kids[j].key), rect(cur.x, cur.y + top - st.y + shift, cur.width, h), index, depth + 1, inner)
             self.dress_row(ri, kids[j].key, i, eid, spec, mark, line, k)
             top += h
         }
+        st = self.follow_focus(eid, index, spec, st, k)
         // the rows built don't cover what is shown: lay out again
         if n > 0 {
             let seen_a = hs.index.row_at(st.y)
@@ -580,7 +763,7 @@ pub fun row_top(w: ScrollWorld, eid: int, info: ListInfo, i: int) -> float {
             return hs.index.top(i.clamp(0, hs.index.n))
         }
     }
-    return (i as float) * info.height
+    return ((i / info.columns) as float) * info.height
 }
 
 // Row `i`'s height in the list `eid` of `info`.
@@ -635,9 +818,53 @@ fun range_keys(info: ListInfo, a: int, b: int) -> [str] {
 }
 
 impl Interaction {
+    // Tab moving the focus from the node `at` to the element `to`: whether a
+    // list it would leave has rows beyond those built that way, which are
+    // looked through first (`Seek`).
+    priv fun seeks_row(var self, nodes: [Node], at: int, to: int, back: bool) -> bool {
+        let j = find(nodes, to)
+        var row = -1
+        var i = at
+        while i >= 0 {
+            match nodes[i].handler {
+                Row(r) => { row = r.index }
+                Scroller(_) => {
+                    let eid = nodes[i].eid
+                    if let Some(info) = self.scroll.lists.get(eid) {
+                        // on to a control in the list, or backwards from the
+                        // list itself, which comes before its rows
+                        let within = j > i && j <= nodes[i].end && (if back { j < at } else { j > at })
+                        if within || (back && row < 0) {
+                            return false
+                        }
+                        // the last row built, the first one backwards
+                        var edge = row
+                        for q in i + 1..nodes[i].end + 1 {
+                            if let Row(r) = nodes[q].handler {
+                                if r.list == eid && (edge < 0 || (if back { r.index < edge } else { r.index > edge })) {
+                                    edge = r.index
+                                }
+                            }
+                        }
+                        let next = if back { edge - 1 } else { edge + 1 }
+                        if edge >= 0 && next >= 0 && next < info.count {
+                            self.scroll.seek = Some(Seek { list: eid, row: next, back: back, otherwise: to })
+                            self.changed = true
+                            return true
+                        }
+                        row = -1
+                    }
+                }
+                _ => {}
+            }
+            i = nodes[i].parent
+        }
+        return false
+    }
+
     // The selection the row `i` of the list `eid` picks, by the modifiers
     // held: the action to fire.
-    fun pick_row(var self, eid: int, info: ListInfo, i: int, range: bool, toggle: bool) -> [Action] {
+    priv fun pick_row(var self, eid: int, info: ListInfo, i: int, range: bool, toggle: bool) -> [Action] {
         let Some(pick) = info.pick else {
             return []
         }
@@ -662,7 +889,7 @@ impl Interaction {
 
     // A press on a row of a list with a selection: the row picked, the list
     // focused. None: not a row's.
-    fun list_press(var self, nodes: [Node], k: float) -> Option<[Action]> {
+    priv fun list_press(var self, nodes: [Node], k: float) -> Option<[Action]> {
         let w = self.scroll
         let i = hit(nodes, w.px, w.py)
         if i < 0 || nodes[i].disabled {
@@ -680,13 +907,43 @@ impl Interaction {
         let m = self.marks
         self.mark(m.pressed, nodes[i].eid, r.list)
         self.changed = true
-        return Some(self.pick_row(r.list, info, r.index, w.mods.shift, w.mods.ctrl || w.mods.meta))
+        let range = w.mods.shift
+        let toggle = w.mods.ctrl || w.mods.meta
+        self.scroll.picking = None
+        if info.multiple && !range && !toggle && info.selected.len() > 1 && info.selected.contains(info.key_at(r.index)) {
+            // a drag from here takes the whole selection along
+            self.scroll.picking = Some((r.list, r.index))
+            return Some([])
+        }
+        return Some(self.pick_row(r.list, info, r.index, range, toggle))
+    }
+
+    // The button let go at `(x, y)` on the row of a selection it was pressed
+    // on: that row picked alone. None: no such press.
+    priv fun list_release(var self, nodes: [Node], x: float, y: float) -> Option<[Action]> {
+        let Some((eid, row)) = self.scroll.picking else {
+            return None
+        }
+        self.scroll.picking = None
+        let i = hit(nodes, x, y)
+        if i < 0 {
+            return None
+        }
+        if let Row(r) = nodes[i].handler {
+            if r.list == eid && r.index == row {
+                if let Some(info) = self.scroll.lists.get(eid) {
+                    self.changed = true
+                    return Some(self.pick_row(eid, info, row, false, false))
+                }
+            }
+        }
+        return None
     }
 
     // A key on the focused list `eid` with a selection: the arrows, the
     // pages, Home and End move it (with shift, a range from the anchor) and
     // bring it into view. None: a key it doesn't take.
-    fun list_key(var self, eid: int, key: Key, shift: bool, k: float) -> Option<[Action]> {
+    priv fun list_key(var self, eid: int, key: Key, shift: bool, k: float) -> Option<[Action]> {
         let Some(info) = self.scroll.lists.get(eid) else {
             return None
         }
@@ -698,11 +955,16 @@ impl Interaction {
         }
         let (cursor, _) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
         let at = current(info, cursor)
-        let page = ((st.view.height / info.height).floor() as int).max(1)
+        let cols = info.columns
+        let page = ((st.view.height / info.height).floor() as int).max(1) * cols
         let last = info.count - 1
         var to = match key {
-            Up => if at < 0 { 0 } else { (at - 1).max(0) }
-            Down => if at < 0 { 0 } else { (at + 1).min(last) }
+            // (in a grid by rows: from the first row up nowhere, down to the
+            // last item from above a gap in the last row)
+            Up => if at < 0 { 0 } else if at < cols { if cols == 1 { 0 } else { at } } else { at - cols }
+            Down => if at < 0 { 0 } else if at / cols == last / cols { at } else { (at + cols).min(last) }
+            Left => if cols == 1 { -1 } else { (at - 1).max(0) }
+            Right => if cols == 1 { -1 } else if at < 0 { 0 } else { (at + 1).min(last) }
             PageUp => (at - page).max(0)
             PageDown => if at < 0 { page.min(last) } else { (at + page).min(last) }
             Home => 0

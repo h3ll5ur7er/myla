@@ -114,7 +114,7 @@ pub fun type_errors(prog: Loaded, errs: [CheckErr]) -> Report {
 // two comparisons, so the error is about something else (`unknown module
 // 'p'` for `a < p.x, c > (d)`). Found in the tokens of the error's file,
 // read again: only on an error's way, so a program that checks pays nothing.
-#test(type_report(2, 20, SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 }, "unknown module 'p'", "/v/m.my"), ["/v/m.my": "fun main() {\n    print(both(a < p.x, c > (d)))\n}"])[Report { kind: "type error", msg: "unknown module 'p'", path: "/v/m.my", line: 2, col: 20, sp: SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 }, more: [], notes: [Note { label: "note", msg: "in a call's arguments `a < p.x, c > (d)` is a call of 'a' with the type arguments `p.x, c` (D186); for two comparisons, write `(a < p.x), c > (d)`", line: 2, col: 16, sp: SrcSpan { sline: 2, scol: 16, eline: 2, ecol: 32 } }] }]
+#test(type_report(2, 20, SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 }, "unknown module 'p'", "/v/m.my"), ["/v/m.my": "fun main() {\n    print(both(a < p.x, c > (d)))\n}"])[Report { kind: "type error", msg: "unknown module 'p'", path: "/v/m.my", line: 2, col: 20, sp: SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 }, more: [], notes: [Note { label: "note", msg: "in a call's arguments `a < p.x, c > (d)` is a call of 'a' with the type arguments `p.x, c`; for two comparisons, write `(a < p.x), c > (d)`", line: 2, col: 16, sp: SrcSpan { sline: 2, scol: 16, eline: 2, ecol: 32 } }] }]
 #test(type_report(1, 1, no_span(), "m", "/nonexistent/m.my"), [:])[type_report(1, 1, no_span(), "m", "/nonexistent/m.my")] // a file that doesn't read: no note
 pub fun with_reading_notes(r: Report, overrides: [str: str]) -> Report {
     var all = [r]
@@ -170,12 +170,12 @@ fun lexed_file(path: str, overrides: [str: str]) -> (str, [Token]) {
 // `line`, `col`, `sp` overlaps: a name, `<`, type arguments with a comma
 // between two of them, `>` and a call's `(…)`, in a call's arguments or an
 // element of a literal.
-#test("fun main() {\n    print(both(a < p.x, c > (d)))\n}", 2, 20, SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 })[Some(Note { label: "note", msg: "in a call's arguments `a < p.x, c > (d)` is a call of 'a' with the type arguments `p.x, c` (D186); for two comparisons, write `(a < p.x), c > (d)`", line: 2, col: 16, sp: SrcSpan { sline: 2, scol: 16, eline: 2, ecol: 32 } })]
-#test("fun main() {\n    let v = [pair<P, Q>(p, q)]\n}", 2, 14, SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 18 })[Some(Note { label: "note", msg: "in a list, map or tuple literal `pair<P, Q>(p, q)` is two comparisons, `pair < P` and `Q > (p, q)` (D186); for a call with type arguments, give it a `let` of its own: `let v = pair<P, Q>(p, q)`", line: 2, col: 14, sp: SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 30 } })]
-#test("fun main() {\n    let v = (idt<int, str>(7))\n}", 2, 23, SrcSpan { sline: 2, scol: 23, eline: 2, ecol: 26 })[Some(Note { label: "note", msg: "in a list, map or tuple literal `idt<int, str>(7)` is two comparisons, `idt < int` and `str > (7)` (D186); for a call with type arguments, give it a `let` of its own: `let v = idt<int, str>(7)`", line: 2, col: 14, sp: SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 30 } })]
+#test("fun main() {\n    print(both(a < p.x, c > (d)))\n}", 2, 20, SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 })[Some(Note { label: "note", msg: "in a call's arguments `a < p.x, c > (d)` is a call of 'a' with the type arguments `p.x, c`; for two comparisons, write `(a < p.x), c > (d)`", line: 2, col: 16, sp: SrcSpan { sline: 2, scol: 16, eline: 2, ecol: 32 } })]
+#test("fun main() {\n    let v = [pair<P, Q>(p, q)]\n}", 2, 14, SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 18 })[Some(Note { label: "note", msg: "in a list, map or tuple literal `pair<P, Q>(p, q)` is two comparisons, `pair < P` and `Q > (p, q)`; for a call with type arguments, give it a `let` of its own: `let v = pair<P, Q>(p, q)`", line: 2, col: 14, sp: SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 30 } })]
+#test("fun main() {\n    let v = (idt<int, str>(7))\n}", 2, 23, SrcSpan { sline: 2, scol: 23, eline: 2, ecol: 26 })[Some(Note { label: "note", msg: "in a list, map or tuple literal `idt<int, str>(7)` is two comparisons, `idt < int` and `str > (7)`; for a call with type arguments, give it a `let` of its own: `let v = idt<int, str>(7)`", line: 2, col: 14, sp: SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 30 } })]
 // a call's error in its arguments alone (a plain type error): none
 #test("fun main() {\n    print(first(pair<int, str>(1, 2)))\n}", 2, 35, SrcSpan { sline: 2, scol: 35, eline: 2, ecol: 36 })[None]
-#test("fun main() {\n    print(first(pair<int, str>(1, 2)))\n}", 2, 26, SrcSpan { sline: 2, scol: 26, eline: 2, ecol: 29 })[Some(Note { label: "note", msg: "in a call's arguments `pair<int, str>(1, 2)` is a call of 'pair' with the type arguments `int, str` (D186); for two comparisons, write `(pair < int), str > (1, 2)`", line: 2, col: 17, sp: SrcSpan { sline: 2, scol: 17, eline: 2, ecol: 37 } })]
+#test("fun main() {\n    print(first(pair<int, str>(1, 2)))\n}", 2, 26, SrcSpan { sline: 2, scol: 26, eline: 2, ecol: 29 })[Some(Note { label: "note", msg: "in a call's arguments `pair<int, str>(1, 2)` is a call of 'pair' with the type arguments `int, str`; for two comparisons, write `(pair < int), str > (1, 2)`", line: 2, col: 17, sp: SrcSpan { sline: 2, scol: 17, eline: 2, ecol: 37 } })]
 // one type argument, an index, a block, or elsewhere on the line: none
 #test("fun main() {\n    let v = [mk<int>(1)]\n}", 2, 14, SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 16 })[None]
 #test("fun main() {\n    let v = xs[pair<P, Q>(p, q)]\n}", 2, 16, SrcSpan { sline: 2, scol: 16, eline: 2, ecol: 20 })[None]
@@ -224,9 +224,9 @@ fun note_at(src: str, toks: [Token], line: int32, col: int32, sp: SrcSpan) -> Op
                         let args = text_between(lines, toks, close + 1, end)
                         var msg = ""
                         if how == "call" {
-                            msg = format("in a call's arguments `{}` is a call of '{}' with the type arguments `{}` (D186); for two comparisons, write `({} < {}), {} > {}`", whole, callee, text_between(lines, toks, k + 2, close - 1), callee, left, right, args)
+                            msg = format("in a call's arguments `{}` is a call of '{}' with the type arguments `{}`; for two comparisons, write `({} < {}), {} > {}`", whole, callee, text_between(lines, toks, k + 2, close - 1), callee, left, right, args)
                         } else {
-                            msg = format("in a list, map or tuple literal `{}` is two comparisons, `{} < {}` and `{} > {}` (D186); for a call with type arguments, give it a `let` of its own: `let v = {}`", whole, callee, left, right, args, whole)
+                            msg = format("in a list, map or tuple literal `{}` is two comparisons, `{} < {}` and `{} > {}`; for a call with type arguments, give it a `let` of its own: `let v = {}`", whole, callee, left, right, args, whole)
                         }
                         return Some(Note { label: "note", msg: msg, line: first.line, col: first.column, sp: SrcSpan { sline: first.line, scol: first.column, eline: last.eline, ecol: last.ecol } })
                     }
@@ -384,14 +384,21 @@ pub fun warning_reports(prog: Loaded, ws: [CheckErr]) -> [Report] {
 // directory, D57); and texts read instead of files (an editor's unsaved
 // buffers, path -> text).
 // `runtime`: the runtime written in Myla (`std.rt`, MYLA-162) loaded with the
-// program, for a native build.
-pub struct LoadOptions { stdlib_root: str, packages: [(str, str)], root: str, overrides: [str: str], runtime: bool }
+// program, for a native build. `program`: the name of the program's package
+// (D400: its myla.toml's, else its folder's; `project.program_name`), which a
+// message about its `priv` members names, "" where it has none.
+// `generated`: the entry's text is the toolchain's own program (a test
+// harness, a preview's host: a file's checked text with code appended),
+// whose names may start with `__myla_`, which a program's can't (D399).
+// `features`: the parts of packages the build sets (`with_features`), by
+// name (`ui.automation`), a later one before an earlier.
+pub struct LoadOptions { stdlib_root: str, packages: [(str, str)], root: str, overrides: [str: str], runtime: bool, program: str, generated: bool, features: [(str, bool)] }
 
 // The options for a program without packages, rooted at its entry's directory.
-#test("")[LoadOptions { stdlib_root: "", packages: [], root: "", overrides: [:], runtime: false }]
-#test("/work/myla/lib")[LoadOptions { stdlib_root: "/work/myla/lib", packages: [], root: "", overrides: [:], runtime: false }]
+#test("")[LoadOptions { stdlib_root: "", packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false, features: [] }]
+#test("/work/myla/lib")[LoadOptions { stdlib_root: "/work/myla/lib", packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false, features: [] }]
 pub fun load_options(stdlib_root: str) -> LoadOptions {
-    return LoadOptions { stdlib_root: stdlib_root, packages: [], root: "", overrides: [:], runtime: false }
+    return LoadOptions { stdlib_root: stdlib_root, packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false, features: [] }
 }
 
 // `opts` for the target `t`: wasm32 on WASI takes the standard library's
@@ -523,8 +530,8 @@ fun same_file(a: str, b: str) -> bool {
 // where `opts` gives the module a text of its own (a test harness built of
 // it: `myla test lib/std/path.my --target x86_64-windows` runs that
 // module's cases).
-#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false }, "std/path", "std/path_windows.my")[load_options("/x")] // the module has a text of its own: kept
-#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w_windows.my": "t"], runtime: false }, "ui/w", "ui/w_windows.my")[LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w.my": "t"], runtime: false }] // a module of `ui` the same way (D350)
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false, program: "", generated: false, features: [] }, "std/path", "std/path_windows.my")[load_options("/x")] // the module has a text of its own: kept
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w_windows.my": "t"], runtime: false, program: "", generated: false, features: [] }, "ui/w", "ui/w_windows.my")[LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w.my": "t"], runtime: false, program: "", generated: false, features: [] }] // a module of `ui` the same way (D350)
 fun own_copy(o: LoadOptions, opts: LoadOptions, rel: str, file: str) -> LoadOptions {
     let own = normalize(opts.stdlib_root + "/" + rel + ".my")
     for k in opts.overrides.keys() {
@@ -684,6 +691,64 @@ pub fun implicit_modules() -> [str] {
 #test("uix")[false]
 pub fun is_library_name(name: str) -> bool {
     return name == "std" || name == "ui"
+}
+
+// The package the module at `path` is of (D395, MYLA-1480), whose modules
+// reach each other's `priv` members, with the library root `stdlib_root`
+// and the `--package` directories `packages` (normalized, as the loader
+// keeps them): `std` and `ui` for the library root's folders (in the copy
+// the tools carry too), `pkg:name` for the innermost package directory
+// holding it, "" for the program's own modules. By the file's root, as
+// `Loader.in_std_root` decides, so an entry of the library or of a package
+// is its package's.
+#test("/l/std/io.my", "/l", [])["std"]
+#test("<myla>/std/text/scan.my", "", [])["std"]
+#test("/l/ui/view.my", "/l", [])["ui"]
+#test("/d/x/y.my", "/l", [("dep", "/d")])["pkg:dep"]
+#test("/d/x/y.my", "/l", [("dep", "/d"), ("inner", "/d/x")])["pkg:inner"] // the innermost
+#test("/p/a.my", "/l", [("dep", "/d")])[""]
+#test("/p/ui/view.my", "/l", [])[""] // the program's own `ui` folder
+#test("/l/geo.my", "/l", [])[""] // beside the library's folders
+pub fun package_of(path: str, stdlib_root: str, packages: [(str, str)]) -> str {
+    var rest: [str] = []
+    match rel_under(path, EMBEDDED_ROOT) {
+        Some(r) => { rest = r },
+        None => {
+            if stdlib_root != "" {
+                match rel_under(path, stdlib_root) {
+                    Some(r) => { rest = r },
+                    None => {},
+                }
+            }
+        },
+    }
+    if rest.len() > 1 && (rest[0] == "std" || rest[0] == "ui") { return rest[0] }
+    var best = ""
+    var depth = -1
+    for pkg in packages {
+        match rel_under(path, pkg.1) {
+            Some(r) => {
+                if depth < 0 || (r.len() as int32) < depth {
+                    best = "pkg:" + pkg.0
+                    depth = r.len() as int32
+                }
+            },
+            None => {},
+        }
+    }
+    return best
+}
+
+// The package `pkg` (`package_of`'s) with the program's named (D400):
+// `prog:<name>` for the program's own modules where it has the name
+// `program`, "" where it has none; another package as it is.
+#test("", "app")["prog:app"]
+#test("", "")[""]
+#test("pkg:app", "app")["pkg:app"] // a package of the program's name is another one
+#test("std", "app")["std"]
+pub fun program_package(pkg: str, program: str) -> str {
+    if pkg == "" && program != "" { return "prog:" + program }
+    return pkg
 }
 
 // The names a program may not give a module or package of its own: `std`,
@@ -1465,9 +1530,9 @@ fun module_exporting(id: str, names: [str]) -> Module {
     return Module { id: id, path: "", imports: [], targets: [], decls: [], exports: exports, bindings: [:], sites: [], cps: [], src: "", bytes: [], bodies: no_bodies() }
 }
 
-#test([:], [:])[Renamer { env: [:], aliases: [:], exports: [:], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:] }]
+#test([:], [:])[Renamer { env: [:], aliases: [:], exports: [:], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }]
 fun renamer_on(aliases: [str: str], exports: [str: [str: Binding]]) -> Renamer {
-    return Renamer { env: [:], aliases: aliases, exports: exports, vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:] }
+    return Renamer { env: [:], aliases: aliases, exports: exports, vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }
 }
 
 impl Loader {
@@ -1489,6 +1554,14 @@ impl Loader {
     #test(loader_on([]), "/p/ui.my")["ui"]
     fun module_id(self, path: str) -> str {
         if path == self.entry { return "" }
+        return self.path_id(path)
+    }
+
+    // The id the module at `path` has when it isn't the entry: the entry's
+    // where its names must be qualified after all (MYLA-1554).
+    #test(loader_on([]), "/p/a.my")["a"]
+    #test(loader_on([]), "/l/std/io.my")["std$io"]
+    fun path_id(self, path: str) -> str {
         // the standard library the tools carry (the runtime's fallback)
         match rel_under(path, EMBEDDED_ROOT) {
             Some(rest) => { return module_tag(rest) },
@@ -1838,6 +1911,14 @@ impl Loader {
             },
         }
         return rest.len() > 1 && rest[0] == name
+    }
+
+    // The package the module at `path` is of (`package_of`).
+    #test(loader_on([]), "/l/std/io.my")["std"]
+    #test(loader_on([]), "/d/x/y.my")["pkg:dep"]
+    #test(loader_on([]), "/p/a.my")[""] // the entry, the program's
+    fun package_of(self, path: str) -> str {
+        return package_of(path, self.stdlib_root, self.packages)
     }
 
     // The reserved library (`std`, `is_reserved_name`) a module of the
@@ -2317,6 +2398,7 @@ struct Renamer {
     err: Option<Report>,
     missed: (str, str),                 // the module id and name of the first `m.x` it doesn't export, for the error's note (`Loader.shadow_notes`)
     kinds: [str: str],                  // qualified name -> what it declares ("struct", "function", …), for `m.T` (D170)
+    hidden: [str: bool],                // the entry's members an `alias.member` named where a local of the name was in scope (MYLA-1554, `entry_renames`)
 }
 
 #test(expr_of("-n * 2"), ExprKind.IntLit(0, None, false, ""))[Expr { id: 3, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: ExprKind.IntLit(0, None, false, "") }]
@@ -2386,9 +2468,9 @@ impl Renamer {
         self.fail(line, col, sp, msg)
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, "str")["str"]
-    #test(Renamer { env: ["P": "P", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_recover_unknown_trait_impl.my", err: None, missed: ("", ""), kinds: [:] }, "Show")["Show"]
-    #test(Renamer { env: ["Clock": "Clock", "Watch": "Watch", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_become_mutating_receiver.my", err: None, missed: ("", ""), kinds: [:] }, "Watch")["Watch"]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, "str")["str"]
+    #test(Renamer { env: ["P": "P", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_recover_unknown_trait_impl.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, "Show")["Show"]
+    #test(Renamer { env: ["Clock": "Clock", "Watch": "Watch", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_become_mutating_receiver.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, "Watch")["Watch"]
     fun type_name(self, n: str) -> str {
         if !has(self.tys, n) {
             match self.env.get(n) { Some(q) => { return q }, None => {} }
@@ -2399,9 +2481,9 @@ impl Renamer {
     // A trait's name in an impl or a bound: among the names in scope, only a
     // trait's; a type of the module named like a prelude trait (`enum
     // Format`) leaves the name to the prelude (MYLA-953).
-    #test(Renamer { env: ["Format": "kinds$Format"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Format": "enum"] }, "Format")["Format"]
-    #test(Renamer { env: ["Show": "kinds$Show"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Show": "trait"] }, "Show")["kinds$Show"]
-    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "main.my", err: None, missed: ("", ""), kinds: ["P": "struct"] }, "Show")["Show"]
+    #test(Renamer { env: ["Format": "kinds$Format"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Format": "enum"], hidden: [:] }, "Format")["Format"]
+    #test(Renamer { env: ["Show": "kinds$Show"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Show": "trait"], hidden: [:] }, "Show")["kinds$Show"]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "main.my", err: None, missed: ("", ""), kinds: ["P": "struct"], hidden: [:] }, "Show")["Show"]
     fun trait_name(self, n: str) -> str {
         let q = self.type_name(n)
         match self.kinds.get(q) {
@@ -2418,7 +2500,7 @@ impl Renamer {
             DeclKind.StructDecl(n, fields, attrs, tps, isp, act) => {
                 self.tys = tp_names(tps)
                 var fs: [Field] = []
-                for f in fields { fs.push(Field { line: f.line, col: f.col, sp: f.sp, name: f.name, ty: self.ty(f.ty) }) }
+                for f in fields { fs.push(Field { line: f.line, col: f.col, sp: f.sp, name: f.name, ty: self.ty(f.ty), is_priv: f.is_priv }) }
                 self.tys = []
                 DeclKind.StructDecl(qualify(mid, n), fs, attrs, tps, isp, act)
             },
@@ -2464,9 +2546,9 @@ impl Renamer {
     }
 
     // type parameters with their bounds (trait names) renamed
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun bounds(var self, tps: [TypeParam]) -> [TypeParam] {
         var out: [TypeParam] = []
         for tp in tps {
@@ -2484,9 +2566,9 @@ impl Renamer {
         return out
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun params(var self, ps: [Param]) -> [Param] {
         var out: [Param] = []
         for p in ps {
@@ -2506,7 +2588,7 @@ impl Renamer {
         let ps = self.params(m.params)
         let rt = self.opt_ty(m.ret_type)
         self.tys = saved
-        return FunData { line: m.line, col: m.col, sp: m.sp, name: m.name, params: ps, ret_type: rt, body: m.body, attributes: m.attributes, type_params: m.type_params, receiver: m.receiver, is_pub: m.is_pub, is_async: m.is_async }
+        return FunData { line: m.line, col: m.col, sp: m.sp, name: m.name, params: ps, ret_type: rt, body: m.body, attributes: m.attributes, type_params: m.type_params, receiver: m.receiver, is_pub: m.is_pub, is_priv: m.is_priv, is_async: m.is_async }
     }
 
     fun function(var self, fd: FunData, name: str, receiver: bool, impl_params: [str]) -> FunData {
@@ -2525,13 +2607,13 @@ impl Renamer {
         match fd.body { Some(b) => { body = Some(self.block(b)) }, None => {} }
         self.vals = []
         self.tys = saved
-        return FunData { line: fd.line, col: fd.col, sp: fd.sp, name: name, params: ps, ret_type: rt, body: body, attributes: attrs, type_params: tps, receiver: fd.receiver, is_pub: fd.is_pub, is_async: fd.is_async }
+        return FunData { line: fd.line, col: fd.col, sp: fd.sp, name: name, params: ps, ret_type: rt, body: body, attributes: attrs, type_params: tps, receiver: fd.receiver, is_pub: fd.is_pub, is_priv: fd.is_priv, is_async: fd.is_async }
     }
 
     // `#test` cases are expressions in the module's scope (MYLA-11)
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun attributes(var self, attrs: [Attribute]) -> [Attribute] {
         var out: [Attribute] = []
         for a in attrs {
@@ -2557,7 +2639,7 @@ impl Renamer {
 
     // -- types --
 
-    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:] }, type_expr_of("int"))[TypeExpr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, kind: TypeKind.TRef("int", []) }]
+    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, type_expr_of("int"))[TypeExpr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, kind: TypeKind.TRef("int", []) }]
     fun ty(var self, t: TypeExpr) -> TypeExpr {
         let k = match t.kind {
             TypeKind.TRef(n, args) => {
@@ -2581,18 +2663,18 @@ impl Renamer {
         return TypeExpr { id: t.id, line: t.line, col: t.col, sp: t.sp, kind: k }
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_reassign_self.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_method_duplicate.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_reassign_self.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_method_duplicate.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun ty_list(var self, ts: [TypeExpr]) -> [TypeExpr] {
         var out: [TypeExpr] = []
         for t in ts { out.push(self.ty(t)) }
         return out
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
     fun opt_ty(var self, t: Option<TypeExpr>) -> Option<TypeExpr> {
         return match t { Some(x) => Some(self.ty(x)), None => None }
     }
@@ -2603,7 +2685,7 @@ impl Renamer {
     // `import std.deque`); a segment after it may be a module the one before
     // re-exports (`shapes.dq.Deque`). With `want_type` false, a trait (the
     // trait of `impl m.Show for P`).
-    #test(Renamer { env: [:], aliases: ["dq": "std$deque"], exports: ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: ["std$deque$Deque": "struct"] }, "dq.Deque", type_expr_of("dq.Deque"), true)["std$deque$Deque"]
+    #test(Renamer { env: [:], aliases: ["dq": "std$deque"], exports: ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: ["std$deque$Deque": "struct"], hidden: [:] }, "dq.Deque", type_expr_of("dq.Deque"), true)["std$deque$Deque"]
 #test(renamer_on(["dq": "std$deque"], ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]]), "dq.Deque", type_expr_of("dq.Deque"), true)["dq.Deque"] // not known to be a type: an error, the name kept
     #test(renamer_on(["dq": "std$deque"], ["std$deque": [:]]), "dq.Nope", type_expr_of("dq.Nope"), true)["dq.Nope"] // not exported
     fun module_type(var self, n: str, t: TypeExpr, want_type: bool) -> str {
@@ -2678,7 +2760,7 @@ impl Renamer {
 
     // -- statements --
 
-    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:] }, block_of("{ }"))[Block { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, stmts: [] }]
+    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, block_of("{ }"))[Block { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, stmts: [] }]
     fun block(var self, b: Block) -> Block {
         let saved = self.vals
         var out: [Stmt] = []
@@ -2687,7 +2769,7 @@ impl Renamer {
         return Block { line: b.line, col: b.col, sp: b.sp, stmts: out }
     }
 
-    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:] }, stmt_of("return a"))[Stmt { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 9 }, kind: StmtKind.ReturnS(Some(Expr { id: 0, line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 9 }, kind: ExprKind.Name("a") }), false) }]
+    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, stmt_of("return a"))[Stmt { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 9 }, kind: StmtKind.ReturnS(Some(Expr { id: 0, line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 9 }, kind: ExprKind.Name("a") }), false) }]
     fun stmt(var self, s: Stmt) -> Stmt {
         let k = match s.kind {
             StmtKind.VarDecl(kind, n, t, init) => {
@@ -2733,9 +2815,9 @@ impl Renamer {
         return Stmt { id: s.id, line: s.line, col: s.col, sp: s.sp, kind: k }
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_if_cond_not_bool.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_continue_outside_loop.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_missing_return_path.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_if_cond_not_bool.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_continue_outside_loop.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_missing_return_path.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
     fun else_tail(var self, t: Option<ElseTail>) -> Option<ElseTail> {
         return match t {
             Some(ElseTail.ElseBlock(b)) => Some(ElseTail.ElseBlock(self.block(b))),
@@ -2754,18 +2836,18 @@ impl Renamer {
 
     // -- expressions --
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_pop_empty.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_str_range_oob.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_list_empty_no_type.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_pop_empty.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_str_range_oob.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_list_empty_no_type.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun exprs(var self, es: [Expr]) -> [Expr] {
         var out: [Expr] = []
         for e in es { out.push(self.expr(e)) }
         return out
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["sum"], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_for_in_non_list.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["average": "average", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["xs", "sum"], tys: ["Self"], path: "examples/floats.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["sum"], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_for_in_non_list.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["average": "average", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["xs", "sum"], tys: ["Self"], path: "examples/floats.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
     fun opt_expr(var self, e: Option<Expr>) -> Option<Expr> {
         return match e { Some(x) => Some(self.expr(x)), None => None }
     }
@@ -2862,7 +2944,7 @@ impl Renamer {
     // `alias.member[.field…]`: the module prefix (the longest one that names a
     // module) folds into the qualified member; what follows stays field
     // accesses. The new nodes reuse the ids of the ones they replace.
-    #test(Renamer { env: ["Account": "Account", "fetch": "fetch", "deposit_ones": "deposit_ones", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["self"], tys: ["Self"], path: "examples/concurrency.my", err: None, missed: ("", ""), kinds: [:] }, expr_of("-n * 2"))[None]
+    #test(Renamer { env: ["Account": "Account", "fetch": "fetch", "deposit_ones": "deposit_ones", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["self"], tys: ["Self"], path: "examples/concurrency.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, expr_of("-n * 2"))[None]
     fun module_access(var self, e: Expr) -> Option<Expr> {
         var names: [str] = []       // field names, outermost first
         var nodes: [Expr] = []      // their GetField nodes
@@ -2928,6 +3010,10 @@ impl Renamer {
             self.fail(cur.line, cur.col, cur.sp, "a module reference must end in a member access")
             return Some(e)
         }
+        // the entry's names aren't qualified, so a local of the name would
+        // take the access (MYLA-1554): the loader qualifies such a member
+        // and renames again (`entry_renames`)
+        if !contains_byte(qualified, '$') && has(self.vals, qualified) { self.hidden[qualified] = true }
         // positioned at the root name, as the Python loader does; each node
         // spans the access it replaces (MYLA-65)
         var node = mk_expr_at(nodes[cnt - s], cur, ExprKind.Name(qualified))
@@ -2940,15 +3026,15 @@ impl Renamer {
 
     // -- patterns: enum and struct names --
 
-    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_arms_disagree.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_nonexhaustive.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_arms_disagree.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_nonexhaustive.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun patterns(var self, ps: [Pattern]) -> [Pattern] {
         var out: [Pattern] = []
         for p in ps { out.push(self.pattern(p)) }
         return out
     }
 
-    #test(Renamer { env: ["big": "big", "size": "size", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_await_in_guard.my", err: None, missed: ("", ""), kinds: [:] }, pattern_of("_"))[Pattern { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: PatternKind.PWild }]
+    #test(Renamer { env: ["big": "big", "size": "size", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_await_in_guard.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, pattern_of("_"))[Pattern { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: PatternKind.PWild }]
     fun pattern(var self, p: Pattern) -> Pattern {
         let k = match p.kind {
             PatternKind.PLit(x) => PatternKind.PLit(self.expr(x)),
@@ -2992,6 +3078,83 @@ fun module_env(bindings: [str: Binding]) -> [str: str] {
         if b.is_module { out[k] = b.value }
     }
     return out
+}
+
+// The entry's members to qualify (MYLA-1554), each with its qualified name:
+// those that a module the entry is imported back into names by its alias
+// (`a.start()`) where a local of the name (`start: int`) is in scope. The
+// entry's names aren't qualified (`start`, not `a$start`), so the local
+// would take the access; qualified as the module's would be were it not
+// the entry, the member is out of every local's way, and its other uses,
+// the entry's own included, follow its binding. A program whose entry no
+// module imports pays one look at the imports.
+fun entry_renames(ld: Loader, exports: [str: [str: Binding]], kinds: [str: str], order: [int32]) -> [str: str] {
+    var out: [str: str] = [:]
+    // the entry is imported back where an import leads to it (a re-export
+    // of it too, as the module that re-exports it imports it)
+    var e = -1
+    var i: int32 = 0
+    while i < ld.modules.len() {
+        if ld.modules[i].id == "" { e = i }
+        i += 1
+    }
+    var back = false
+    for m in ld.modules {
+        for t in m.targets { if t == e { back = true } }
+    }
+    if !back { return out }
+    let entry = ld.path_id(ld.modules[e].path)
+    for k in order {
+        let m = ld.modules[k]
+        var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, missed: ("", ""), kinds: kinds, hidden: [:] }
+        for d in m.decls { let d2 = r.decl(d, m.id) }
+        for n in r.hidden.keys() { out[n] = qualify(entry, n) }
+    }
+    return out
+}
+
+// `bindings` with each that names the declaration `old` naming `to`.
+#test(["start": Binding { is_module: false, value: "start" }, "a": Binding { is_module: true, value: "" }], "start", "a$start")[["start": Binding { is_module: false, value: "a$start" }, "a": Binding { is_module: true, value: "" }]]
+fun requalified(bindings: [str: Binding], old: str, to: str) -> [str: Binding] {
+    var out = bindings
+    for k in bindings.keys() {
+        let b = bindings[k]
+        if !b.is_module && b.value == old { out[k] = Binding { is_module: false, value: to } }
+    }
+    return out
+}
+
+#test([])[false]
+#test([Attribute { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 6 }, name: "main", args: [], outputs: None, label: "" }])[true]
+fun marked_main(attrs: [Attribute]) -> bool {
+    for a in attrs { if a.name == "main" { return true } }
+    return false
+}
+
+// The entry's declaration `d` under its qualified name where `names` has
+// one for it (`entry_renames`). The entry point's name is what makes it
+// one, so a `main` renamed is marked `#main`.
+#test(decl_of("fun start() -> int { return 1 }"), ["start": "begin"])[decl_of("fun begin() -> int { return 1 }")]
+#test(decl_of("const N: int = 1"), ["start": "a$start"])[decl_of("const N: int = 1")]
+fun with_entry_name(d: Decl, names: [str: str]) -> Decl {
+    if names.len() == 0 { return d }
+    let k = match d.kind {
+        DeclKind.StructDecl(n, f, a, t, p, act) => DeclKind.StructDecl(names.get_or(n, n), f, a, t, p, act),
+        DeclKind.FunDecl(fd) => {
+            var f = fd
+            f.name = names.get_or(fd.name, fd.name)
+            if fd.name == "main" && f.name != fd.name && !marked_main(fd.attributes) {
+                f.attributes.push(Attribute { line: d.line, col: d.col, sp: d.sp, name: "main", args: [], outputs: None, label: "" })
+            }
+            DeclKind.FunDecl(f)
+        },
+        DeclKind.EnumDecl(n, v, a, t, p) => DeclKind.EnumDecl(names.get_or(n, n), v, a, t, p),
+        DeclKind.TypeAliasDecl(n, t, a, p) => DeclKind.TypeAliasDecl(names.get_or(n, n), t, a, p),
+        DeclKind.TraitDecl(n, m, t, p, dattrs) => DeclKind.TraitDecl(names.get_or(n, n), m, t, p, dattrs),
+        DeclKind.ConstDecl(n, t, v, a, p) => DeclKind.ConstDecl(names.get_or(n, n), t, v, a, p),
+        _ => d.kind,
+    }
+    return Decl { id: d.id, line: d.line, col: d.col, sp: d.sp, kind: k }
 }
 
 // The text `path` has before its file's: an editor's unsaved buffer
@@ -3070,6 +3233,111 @@ fun check_packages(packages: [(str, str)]) -> Result<[(str, str)], Report> {
     return Ok(out)
 }
 
+// --- Features (D520, MYLA-1739) -------------------------------------------------
+//
+// A package offers parts a program can be built without as constants of its
+// module `features`: `pub const AUTOMATION: bool = true` in `ui/features.my`
+// is the feature `ui.automation`. A build sets them (`[features]` in the
+// root package's myla.toml, `--feature`): the module is read with the value
+// in the constant's place, and an `if` on it leaves the side not taken out
+// (D519). Nothing else of the toolchain knows of them.
+
+// The file that holds the features of the package `pkg`: the first that is
+// there of a dependency's, the program's own and lib/ui's; "" for none.
+// The flag: whether the build has such a package.
+fun features_file(pkg: str, opts: LoadOptions, stdlib: str, root: str, packages: [(str, str)], overrides: [str: str]) -> (str, bool) {
+    var dirs: [str] = []
+    for (name, dir) in packages { if name == pkg { dirs.push(dir) } }
+    if opts.program == pkg { dirs.push(root) }
+    if pkg == "ui" && stdlib != "" { dirs.push(join_path(stdlib, "ui")) }
+    for d in dirs {
+        let path = normalize(join_path(d, "features.my"))
+        if overrides.contains(path) || is_embedded(path) || readable(path) { return (path, true) }
+    }
+    return ("", dirs.len() > 0)
+}
+
+// The features of the module `text` with their values: each `pub const
+// NAME: bool = true` (or `false`), its value's token.
+#test("const OWN: bool = false\npub const N: int = 1\n")[[]]
+fun features_of(text: str) -> [(str, Token)] {
+    var out: [(str, Token)] = []
+    let toks = tokens_of(text)
+    var i = 0
+    while i + 6 < toks.len() {
+        if toks[i].lexeme == "pub" && toks[i + 1].lexeme == "const" && toks[i + 4].lexeme == "bool" && toks[i + 5].lexeme == "=" {
+            let value = toks[i + 6]
+            if value.lexeme == "true" || value.lexeme == "false" { out.push((toks[i + 2].lexeme.to_lower(), value)) }
+        }
+        i += 1
+    }
+    return out
+}
+
+// `text` with the token `t` replaced by `with`.
+#test("a true\nb true\n", tokens_of("a true\nb true\n")[4], "false")["a true\nb false\n"]
+fun with_token(text: str, t: Token, with: str) -> str {
+    var lines = split_on(text, '\n')
+    let cps = lines[t.line - 1].chars()
+    var sb = StringBuilder()
+    var i = 0
+    while i < cps.len() {
+        if i == t.column - 1 {
+            sb.append(with)
+            i = t.ecol - 1
+        } else {
+            sb.append_char(cps[i])
+            i += 1
+        }
+    }
+    lines[t.line - 1] = sb.build()
+    return join(lines, "\n")
+}
+
+// `overrides` with the features `opts` sets put into their modules.
+fun with_features(opts: LoadOptions, stdlib: str, root: str, packages: [(str, str)], overrides: [str: str]) -> Result<[str: str], Report> {
+    var out = overrides
+    for (name, on) in opts.features {
+        let dot = match name.find(".") { Some(i) => i, None => { return Err(list_error(format("feature '{}' needs its package's name before it, as 'ui.{}'", name, name))) } }
+        let pkg = name[0:dot]
+        let want = name[dot + 1:]
+        let (path, known) = features_file(pkg, opts, stdlib, root, packages, out)
+        if !known { return Err(list_error(format("feature '{}': this build has no package '{}'", name, pkg))) }
+        if path == "" { return Err(list_error(format("feature '{}': the package '{}' has no features (constants 'pub const NAME: bool = true' in a module 'features')", name, pkg))) }
+        let text = match source_text(path, out) {
+            Some(t) => t,
+            None => match read_to_string(path) {
+                Ok(t) => t,
+                Err(e) => { return Err(list_error(format("feature '{}': cannot read '{}'", name, slashed(path)))) },
+            },
+        }
+        var found = false
+        var names: [str] = []
+        for (f, value) in features_of(text) {
+            names.push(pkg + "." + f)
+            if f == want {
+                found = true
+                out[path] = with_token(text, value, if on { "true" } else { "false" })
+            }
+        }
+        if !found {
+            var r = list_error(format("the package '{}' has no feature '{}'", pkg, name))
+            if names.len() > 0 { r.notes = [Note { label: "help", msg: "it has " + join(names, ", "), line: 0, col: 0, sp: no_span() }] }
+            return Err(r)
+        }
+    }
+    return Ok(out)
+}
+
+// `name=true` or `name=false`, the value of a `--feature` flag.
+#test("ui.atspi=false")[Ok(("ui.atspi", false))]
+#test("ui.atspi")[Err(list_error("malformed --feature 'ui.atspi': expected name=true or name=false"))]
+pub fun parse_feature_flag(text: str) -> Result<(str, bool), Report> {
+    if text.ends_with("=true") && text.len() > 5 { return Ok((text[0:text.len() - 5], true)) }
+    if text.ends_with("=false") && text.len() > 6 { return Ok((text[0:text.len() - 6], false)) }
+    return Err(list_error(format("malformed --feature '{}': expected name=true or name=false", text)))
+}
+
 // Load and link the program rooted at `entry`; `std.*` imports resolve under
 // `stdlib_root` ("" for none).
 pub fun load_program(entry: str, stdlib_root: str) -> Result<Loaded, Report> {
@@ -3116,6 +3384,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
     let packages = check_packages(opts.packages)?
     var normalized: [str: str] = [:]
     for p in opts.overrides.keys() { normalized[normalize(p)] = opts.overrides[p] }
+    if opts.features.len() > 0 { normalized = with_features(opts, stdlib, project_root, packages, normalized)? }
     var ld = Loader { stdlib_root: stdlib, project_root: project_root, packages: packages, entry: e, modules: [], next_id: 0, spans: [], overrides: normalized, lazy: [:] }
     // the standard library's method modules, for a program outside it
     // (D164, MYLA-320), their functions' bodies left unparsed, also where
@@ -3151,6 +3420,19 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
             match named(d) { Some(nd) => { kinds[qualify(m.id, nd.name)] = decl_kind_word(d) }, None => {} }
         }
     }
+    // the entry's members another module names past a local of their name,
+    // qualified as another entry would see them (MYLA-1554)
+    let entry_names = entry_renames(ld, exports, kinds, merge_order(ld.modules.len() as int32, implicit))
+    for n in entry_names.keys() {
+        let q = entry_names[n]
+        kinds[q] = kinds.get_or(n, "")
+        for id in exports.keys() { exports[id] = requalified(exports[id], n, q) }
+        var t = 0
+        while t < ld.modules.len() {
+            ld.modules[t].bindings = requalified(ld.modules[t].bindings, n, q)
+            t += 1
+        }
+    }
     var decls: [Decl] = []
     var std_impls: [int32: DeclOrigin] = [:]
     // an entry file that is a module of the standard library: its own
@@ -3161,7 +3443,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
     var lazy_ids: [int32: bool] = [:]
     for k in merge_order(ld.modules.len() as int32, implicit) {
         let m = ld.modules[k]
-        var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, missed: ("", ""), kinds: kinds }
+        var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, missed: ("", ""), kinds: kinds, hidden: [:] }
         if m.sites.len() > 0 {
             // the bodies left unparsed, renamed in this scope once read
             lazy.renamers[k] = r
@@ -3212,18 +3494,30 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
             None => {},
         }
     }
+    // the entry's members qualified after all, on their declarations
+    if entry_names.len() > 0 {
+        var i = 0
+        while i < decls.len() {
+            decls[i] = with_entry_name(decls[i], entry_names)
+            i += 1
+        }
+    }
     var bodies = no_lazy_bodies()
     if lazy.bodies.len() > 0 {
         let table = lazy
         // a native build has tasks where an `async let` is in any body
         // loaded, read or not, as when every body was read (D90, MYLA-413)
         let tasks = if opts.runtime { lazy.task_line() } else { 0 }
-        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [] }
+        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [], packages: [], generated: false }
         // the oracle of the lazy load (MYLA-552): every body read now
         if eager_bodies() { decls = read_every_body(decls, bodies) }
     }
+    // the toolchain's own program, whose names start with `__myla_` (D399)
+    bodies.generated = opts.generated
     // each declaration's file, which the checker's notes name (D257)
     for sp in ld.spans { bodies.files.push((sp.first_id, sp.path)) }
+    // and its package, whose modules reach its `priv` members (D395)
+    for sp in ld.spans { bodies.packages.push((sp.first_id, program_package(ld.package_of(sp.path), opts.program))) }
     return Ok(Loaded { decls: decls, next_id: ld.next_id, spans: ld.spans, std_impls: std_impls, bodies: bodies })
 }
 

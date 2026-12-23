@@ -36,7 +36,11 @@ pub fun app_editing(file: str, mode: editor.Mode) -> App {
     return a
 }
 
-// The same with a line typed and not saved.
+// The same with a line typed and not saved, as the app has it once the
+// pause after typing is over: the editor's source changed (`Edit`), its
+// rendering following (`Paused`), the app's files with unsaved changes
+// made again (`update`). The fields are disabled, as the pane works that
+// out from the editor (`editable`).
 pub fun app_dirty(file: str, mode: editor.Mode) -> App {
     var a = app_editing(file, mode)
     a.pane.editor.source = a.pane.editor.source + "\nA line not saved yet."
@@ -45,11 +49,12 @@ pub fun app_dirty(file: str, mode: editor.Mode) -> App {
     return a
 }
 
-// Unsaved edits and the file changed on disk meanwhile.
+// Unsaved edits and the file changed on disk meanwhile (the banner's
+// comparison is its own, so it shows closed here: the picture test opens
+// it with `set_state`).
 pub fun app_conflict() -> App {
     var a = app_dirty("tasks/Board/DEMO-4.md", editor.Mode.Source)
     a.pane.editor.theirs = Some(a.pane.editor.base + "Someone else's line.\n")
-    a.pane.editor.comparing = true
     return a
 }
 
@@ -60,16 +65,15 @@ pub fun app_asking() -> App {
     return a
 }
 
-// The new-task dialog, half filled in.
+// The new-task dialog (its form is its own, so it shows blank here: the
+// picture test fills it in with `set_state`).
 pub fun app_new_task() -> App {
     var a = app_editing("tasks/Board/DEMO-4.md", editor.Mode.Rendered)
     a.new_file = new_file.closed_form(a.settings.types, ["Board", "Editor"])
     a.new_file.kind = Some(new_file.Kind.Task)
-    a.new_file.form.title = "Fold the wiki's tree"
-    a.new_file.form.priority = "high"
-    a.new_file.form.epic = "Editor"
     return a
 }
+
 
 fun shown(a: App, dark_look: bool) -> Preview {
     var x = a

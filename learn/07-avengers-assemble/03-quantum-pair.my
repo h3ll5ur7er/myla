@@ -8,6 +8,8 @@
 // The quantum realm swaps things around. `Pair` holds two values and `swap`
 // exchanges them, but it only works for `int`s, and the tests swap strings
 // too. Make `Pair` and its `impl` generic over the type `T` of the values.
+//
+// Look it up: [[Language/Generics#generic-types]].
 struct Pair {
     first: int,
     second: int,

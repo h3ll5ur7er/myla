@@ -1,77 +1,106 @@
 # std.log
 
-Messages to the standard error with a time and a level ([[MYLA-334]]). Each is one line:
+Write messages about what your program does, with a time and a level, to the error output. Whoever runs the program chooses how much they want to see.
 
-```text
-2026-11-07T17:00:00.123Z INFO message
+```myla
+import std.log as log
+
+fun main() {
+    log.info("starting")
+    log.warn("the disk is almost full")
+    print("done")
+}
+// output:
+// done
 ```
 
-the time in UTC with milliseconds (`std.time.format_rfc3339_millis`, [[Language/Standard-library/Time]]), the level and the message.
+The output shows only `done`. The error output gets one line for each message that gets through:
+
+```text
+2026-11-07T17:00:00.123Z WARN the disk is almost full
+```
+
+The time is UTC. `starting` is missing, because by default only warnings and errors are shown.
+
+[TOC]
+
+## Write a message
+
+| Function | For |
+| --- | --- |
+| `error(message: str)` | something failed |
+| `warn(message: str)` | something may be wrong |
+| `info(message: str)` | what the program is doing |
+| `debug(message: str)` | details for finding a mistake |
+| `log(level: Level, message: str)` | a level chosen by the program |
+
+A `Level` is `Error`, `Warn`, `Info` or `Debug`. Its methods are `name() -> str` (`WARN`) and `rank() -> int` (1 for `Error` to 4 for `Debug`).
+
+## Choose what is shown
+
+Set the environment variable `MYLA_LOG` when you start the program:
+
+```bash
+MYLA_LOG=info myla run app.my
+```
+
+| `MYLA_LOG` | Shows |
+| --- | --- |
+| `error` | errors |
+| `warn`, or not set | warnings and errors |
+| `info` | information too |
+| `debug` | everything |
+| `off` | nothing |
+
+`enabled(level: Level) -> bool` tells whether a level is shown. Ask it before you build a message that takes long:
 
 ```myla
 import std.log as log
 from std.log import Level
-import std.time as time
 
 fun main() {
-    log.info("starting")  // to the standard error, if MYLA_LOG lets it through
-    let at = match time.parse_rfc3339("2026-11-07T17:00:00.123Z") {
-        Ok(t) => t
-        Err(e) => { panic(f"{e}") }
+    if log.enabled(Level.Debug) {
+        log.debug(f"totals: {[3, 4, 5].map((n) => n * n).sum(0)}")
     }
-    print(log.line(at, Level.Warn, "disk almost full"))
-    match log.threshold(Some("Info")) {
-        Some(max) => print(max.name())
-        None => print("off")
-    }
+    print(log.enabled(Level.Error))
+}
+// output:
+// true
+```
+
+## A level of your own
+
+A `Logger` keeps its level instead of looking at `MYLA_LOG` for each message. Use one in a loop that logs a lot, or when an option of your program decides:
+
+```myla
+import std.log as log
+from std.log import Level
+
+fun main() {
     let quiet = log.logger_at(Some(Level.Error))
+    quiet.warn("nobody sees this")
     print(quiet.enabled(Level.Warn))
 }
 // output:
-// 2026-11-07T17:00:00.123Z WARN disk almost full
-// INFO
 // false
 ```
 
-| Function | Writes |
+| Function | Gives |
 | --- | --- |
-| `error(message: str)` | An error: something failed |
-| `warn(message: str)` | A warning: something may be wrong |
-| `info(message: str)` | Information on what the program does |
-| `debug(message: str)` | Detail for finding a fault |
-| `log(level: Level, message: str)` | A message of the level |
+| `logger() -> Logger` | a logger with the level of `MYLA_LOG` |
+| `logger_at(max: Option<Level>) -> Logger` | a logger with your level; `None` shows nothing |
+| `current() -> Option<Level>` | the level of `MYLA_LOG`, `None` for `off` |
+| `threshold(setting: Option<str>) -> Option<Level>` | the level a text such as `Some("info")` stands for |
+| `line(at: DateTime, level: Level, message: str) -> str` | the line as it would be written, for a log file of your own |
 
-`Level` is the enum `Error`, `Warn`, `Info`, `Debug`, the most important first, with `name()` (`ERROR`, `WARN`, `INFO`, `DEBUG`), `rank()` (1 to 4) and `==`.
+A `Logger` has the methods `error`, `warn`, `info`, `debug`, `log` and `enabled`.
 
-## Which levels get through
+## Pitfalls
 
-The environment variable `MYLA_LOG` says which: `error`, `warn`, `info`, `debug` (everything) or `off` (nothing). Unset, or set to a value it doesn't know, it is `warn`. Spaces around it and its case don't matter.
+- **`log.info` prints nothing**: the default shows warnings and errors only. Run with `MYLA_LOG=info`.
+- **The messages aren't in the output file**: they go to the error output. In a shell, `2> app.log` catches them.
+- **Results belong on the normal output.** Use `print` for what the user asked for, and the log for how it went.
 
-| Function | Result |
-| --- | --- |
-| `threshold(setting: Option<str>) -> Option<Level>` | The most verbose level a setting lets through, `None` for `off` |
-| `current() -> Option<Level>` | `threshold(std.process.env("MYLA_LOG"))` |
-| `enabled(level: Level) -> bool` | Whether a message of the level gets through now: to skip building one that would be dropped |
-| `line(at: DateTime, level: Level, message: str) -> str` | The line that would be written, without the newline |
+## See also
 
-Myla has no global variables (D28), so each call reads `MYLA_LOG` again. A `Logger` reads it once and keeps what it read:
-
-| Function | Result |
-| --- | --- |
-| `logger() -> Logger` | A logger with `MYLA_LOG`'s threshold as it is now |
-| `logger_at(max: Option<Level>) -> Logger` | A logger with a threshold of the program's own; `None` writes nothing |
-
-It has the methods `error`, `warn`, `info`, `debug`, `log` and `enabled`, as the functions.
-
-Measured natively on x86-64, best of three runs, with 168 environment variables (2026-11-07, `cf0595d`):
-
-| Call | Time |
-| --- | --- |
-| `log.debug(m)`, dropped | 0.23 µs: reading `MYLA_LOG` |
-| `logger.debug(m)`, dropped | 6 ns |
-| `log.warn(m)`, written to `/dev/null` | 1.45 µs |
-| `logger.warn(m)`, written to `/dev/null` | 1.22 µs: the wall clock (0.18 µs), the text and the write |
-
-So per call is fine for most programs; a loop that logs a lot takes a `Logger`.
-
-A line is one write to the descriptor, so the lines of tasks that run at once don't mix. The functions don't fail: a closed standard error ends the program quietly, as `eprint` does (D146).
+[[Language/Standard-library/Io]], [[Language/Standard-library/Time]].

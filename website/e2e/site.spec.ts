@@ -21,6 +21,8 @@ const PAGES: [string, RegExp][] = [
   ['docs', /The Myla language/],
   ['docs/types', /^Types$/],
   ['docs/concurrency', /Concurrency/],
+  ['tutorial', /^Tutorial$/],
+  ['tutorial/variables', /^Variables$/],
   ['reference', /The standard library/],
   ['reference/builtins', /Builtins/],
   ['reference/vector', /std\.vector/],
@@ -232,7 +234,8 @@ test('highlighted code without an editor near loads no CodeMirror', async ({ pag
   page.on('response', (r) => {
     if (r.url().endsWith('.js')) scripts.push(r.text().catch(() => ''));
   });
-  await page.goto('reference/ioerror');
+  // a module without a page of examples: signatures only
+  await page.goto('reference/path_windows');
   await expect(page.locator('.tok-keyword').first()).toBeVisible();
   await page.waitForTimeout(500);
   await expect(page.locator('.cm-editor')).toHaveCount(0);

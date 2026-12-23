@@ -1,0 +1,5 @@
+type error: method 'format' of 'impl Format for Money' is the trait's: it can't be 'priv'
+  --> examples/errors/type_priv_on_trait_impl_method.my:8:5
+  |
+8 |     priv fun format(self, spec: str) -> str {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

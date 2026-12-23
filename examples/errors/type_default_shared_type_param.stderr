@@ -1,0 +1,5 @@
+type error: parameter 'b' can't have a default: its type 'T' is in the type of 'a' too, which may fix it otherwise
+  --> examples/errors/type_default_shared_type_param.my:3:33
+  |
+3 | fun larger<T: Ord>(a: T, b: T = 0) -> T {
+  |                                 ^

@@ -1,0 +1,5 @@
+lex error: unexpected character '@'
+  --> examples/errors/lex_bad_char.my:5:13
+  |
+5 |     let x = @foo
+  |             ^

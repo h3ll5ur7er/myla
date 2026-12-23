@@ -1,0 +1,281 @@
+# Details of the system and the UI library
+
+What [[Architecture/Reference-notes]] describes, from the second pass over the specialised pages ([[MYLA-1784]]): the sentences and table cells of the reader-facing pages, as they were at `79fd1cf7`, whose substance is on no other page after the pages were rewritten. They are limits, formats, algorithms and behaviour in corner cases, for whoever changes the module.
+
+[TOC]
+
+## Term
+
+- `enum Stream { Stdin, Stdout, Stderr }`: A standard stream. `Eq`, `Hash`
+- `size() -> Option<(int, int)>`: The terminal's columns and rows: the standard output's, else the standard error's, else the input's; `None` when none is a terminal (or it doesn't know its size)
+- `enable_ansi(s: Stream) -> bool`: Escape sequences written to `s` interpreted from now on: the system asked to where it must be (a Windows console); false when `s` isn't a terminal
+- `colors(s: Stream) -> bool`: Whether `s` should get colours: a terminal (`enable_ansi`), `TERM` not `dumb`, `NO_COLOR` unset or empty
+- `raw_mode()` puts the terminal on the standard input in raw mode: each key comes as it is typed, not echoed, Ctrl-C and Ctrl-Z as keys rather than signals, special keys as their escape sequences. Output is unchanged, so `"\n"` still starts a line. It gives a `RawMode` whose `restore()` puts the terminal back as it was; restore it with `defer`, so every way out does.
+- `raw_mode() -> Result<RawMode, TermError>`: Raw mode on the input: `NotATerminal` when it isn't one
+- `RawMode`: `restore() -> Result<(), TermError>`: The mode from before `raw_mode`
+- `enum Key { Char(char), Ctrl(char), Alt(char), Enter, Tab, Backspace, Escape, Up, Down, Left, Right, Home, End, PageUp, PageDown, Insert, Delete, F(int), Unknown(str) }`: A key. `Ctrl('c')` is Ctrl-C; `Alt(c)` is ESC and a character; an arrow with a modifier is the arrow. `Eq`, `Hash`
+- `key_reader() -> KeyReader`; `KeyReader`: `next() -> Result<Option<Key>, TermError>`: The keys typed on the input, waiting for each; `None` at the input's end. A lone ESC is `Escape` once 50 ms pass without the rest of a sequence
+- `enum Color { Default, Black, Red, Green, Yellow, Blue, Magenta, Cyan, White, BrightBlack, …, BrightWhite, Index(int), Rgb(int, int, int) }`: The terminal's own, the 16 named ones, the 256 of the extended palette, or 24-bit. `Eq`, `Hash`
+- `Style`: `fg(c)`, `bg(c)`, `bold()`, `dim()`, `italic()`, `underline()`, `reverse()`, `strike()`: A new style with that added
+- `Style`: `sgr() -> str`, `paint(text) -> str`, `is_plain()`: Its escape sequence (SGR, `""` for the plain style); `text` between it and the reset
+- `colored(text, c)`, `reset()`: `style().fg(c).paint(text)`; the sequence back to the plain style
+- `strip(s) -> str`: `s` without its escape sequences: CSI (styles, cursor moves), OSC (titles, links), the two-byte ones
+- Write styles only where `colors(stream)` says so; `paint` doesn't ask.
+- `cursor_up(n)`, `cursor_down(n)`, `cursor_right(n)`, `cursor_left(n)` (`""` for `n <= 0`), `cursor_column(col)`, `move_to(row, col)` (1, 1 the top left), `clear_screen()`, `clear_line()`, `clear_to_end()`, `hide_cursor()` and `show_cursor()` give the escape sequences; write them yourself.
+- A `LineEdit` is a line being edited, a value with no input or output, so it is tested without a terminal. An `Editor` reads lines with it from a terminal, which is what `myla repl` does there.
+- `line_edit(history: int) -> LineEdit`: An empty line, with a history of `history` lines behind it
+- `LineEdit`: `apply(k, history) -> EditStep`, `text()`, `render(prompt, cols) -> str`: The key applied: typing inserts at the cursor; Left, Right, Home, End (and Ctrl-B, F, A, E; Alt-B, F a word) move; Backspace, Delete, Ctrl-K (to the end), Ctrl-U (to the start), Ctrl-W (a word) delete; Up and Down (Ctrl-P, N) go through the history; Tab inserts four spaces. `render` redraws it on one row, scrolling sideways to keep the cursor in view
+- `enum EditStep { Editing, Accept, EndOfInput, Cancel }`: What the key did: Enter accepts, Ctrl-D on an empty line ends the input (else it deletes), Ctrl-C cancels
+- `Editor`: `read_line(prompt) -> Result<Option<str>, TermError>`, `add_history(line)`: A line read in raw mode, restored before it returns: `None` at the input's end, `Interrupted` for Ctrl-C; a line added to the history (not a blank one, nor the last again)
+
+## Signal
+
+- `enum Signal { Interrupt, Terminate }`: A signal. `Eq`, `Hash`, `Format`: `interrupt`, `terminate`
+- `interrupted() -> Result<Signal, SignalError>` (async): `listen`, `next` and `close` in one: the first interrupt or termination, after which a second Ctrl-C ends the program
+- A server stops on Ctrl-C and finishes what it was doing:
+
+## Log
+
+- the time in UTC with milliseconds (`std.time.format_rfc3339_millis`, [[Language/Standard-library/Time]]), the level and the message.
+- `info(message: str)`: Information on what the program does
+- `debug(message: str)`: Detail for finding a fault
+- `Level` is the enum `Error`, `Warn`, `Info`, `Debug`, the most important first, with `name()` (`ERROR`, `WARN`, `INFO`, `DEBUG`), `rank()` (1 to 4) and `==`.
+- The environment variable `MYLA_LOG` says which: `error`, `warn`, `info`, `debug` (everything) or `off` (nothing). Unset, or set to a value it doesn't know, it is `warn`. Spaces around it and its case don't matter.
+- `threshold(setting: Option<str>) -> Option<Level>`: The most verbose level a setting lets through, `None` for `off`
+- `current() -> Option<Level>`: `threshold(std.process.env("MYLA_LOG"))`
+- `enabled(level: Level) -> bool`: Whether a message of the level gets through now: to skip building one that would be dropped
+- The functions are fine for most programs; in a loop that logs a lot, use a `Logger`.
+- **Building an expensive message** that is then dropped costs time. Ask `log.enabled(Level.Debug)` first.
+
+## Window
+
+- A frame asked for comes once no other event waits: here the key came first, then the one frame both asked for.
+- `open(title: str, width: int, height: int) -> Result<Window, WindowError>`: The system's window: on Linux an X11 window on the display `DISPLAY` names, on Windows a window of `user32`'s ([[Language/Standard-library/Window]]); `NoDisplay` when there is none, `Unsupported` on another target. With `MYLA_WINDOW=headless` in the environment, a headless one instead ([[Language/Standard-library/Window]])
+- `Window`: `present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError>`: The picture shown: an RGBA `Image8` as std.draw's `Canvas.image` holds it (another layout is converted), the rectangles `damage` of it, or all of it for `[]`. `Mismatch` when its size isn't the window's (paint at the size the last `Resize` gave), `Closed` after `close`
+- `Window`: `request_frame(var self)`: One `Frame` event asked for, given once the frame is due: on X11 a sixtieth of a second after the last one; headless, as soon as no other event waits. Ask again for the next
+- `Window`: `set_title(var self, title)`, `title()`, `size() -> (int, int)`, `scale() -> float`, `is_headless()`, `id() -> int64`: The title the window manager shows; the size and scale the last `Resize` gave; the system's id of the window (an X11 XID, 0 headless)
+- `Window`: `set_origin(var self, x: int, y: int)`: A headless window moved to (`x`, `y`) of its imagined screen, as a window manager would move a real one; nothing on the other backends
+- `Window`: `close(var self)`: The window closed: `next_event` gives `None` from then on, `present` `Closed`
+- `Window`: `set_clock(var self, now_ns: () -> int64)`, `now() -> int64`: The frame clock injected: `Frame` events carry its time. By default the system's monotonic clock, and a headless window's virtual one
+- `FRAME_NS: int64`: A frame's length, 16,666,667 ns
+- `CLIPBOARD_WAIT_MS: int`: How long `clipboard()` waits for the clipboard's owner, 2,000 ms ([[Language/Standard-library/Window]])
+- A `Window` is a struct the program owns, changed by `var self` methods, as a `TcpStream` is. A copy reaches the same connection but keeps its own size, title and queue: keep one, in one task.
+- **None is lost**, on any number of workers: a `wake()` that lands while the window's task is between "nothing pending" and "start waiting" still ends that wait. The window listens to its waker's notifier before it looks at anything, as `task.Notifier`'s `listen()` is meant to be used.
+- **Wakes coalesce.** Several `wake()`s before the window looks give one `Wake`; there are never more `Wake`s than `wake()`s, and never a `Wake` without one.
+- **After what is already there.** A `Wake` comes after the events already received and a frame that is due, so a storm of wakes can't starve input or painting; a reader looks at its inbox after every event anyway.
+- **Harmless after the close.** A `wake()` after `close()` does nothing (a job that ends late doesn't fail).
+- How it waits: the window's task parks on the waker's notifier, and the backend's own wait (X11's socket, Windows' event) runs as a task of its own that notifies the same notifier when the window has something; the window's task then cancels it and takes what it read. A `wake()` is `notify_all()`, which the window tells from its own notification by the notifier's generation (`task.Listener.notified()`). A headless window never waits: with nothing left (no event, no frame, no wake) `next_event` is `None`.
+- `Window`: `async clipboard(var self) -> Result<str, WindowError>`: The clipboard's text, whoever put it there; `""` when there is none or it holds no text.
+- `Window`: `async set_selection(var self, text)`, `async selection(var self)`: The same for the selection a middle click pastes (X11's `PRIMARY`); where the system has none (Windows, headless), the program's own
+- `Window`: `share_clipboard(var self, other: Window)`: A headless window's clipboard and selection shared with the headless window `other`'s (else nothing changes)
+- `enum Cursor { Arrow, Text, Hand, ResizeHorizontal, ResizeVertical, ResizeTopLeft, ResizeTopRight, Move, NotAllowed, Wait, Progress, Crosshair }`: The shapes: the arrow, an I-beam, a pointing hand, double arrows (`ResizeTopLeft` from the top left to the bottom right, `ResizeTopRight` the other diagonal), four arrows, a refusal, busy, busy but answering, a crosshair. `Eq`, `Hash`
+- `struct FrameColors { dark: bool, caption: Option<Color>, text: Option<Color>, border: Option<Color> }`, `no_frame_colors()`: The colours asked for; the frame as it comes (light, the system's colours). `Eq`
+- `Window`: `protocol_errors(var self) -> int`: How many errors the display server reported for requests nobody waited for, after a round trip (X11: a cursor it couldn't make, a property it refused); 0 elsewhere. For tests
+- `clipboard()` and `set_clipboard` are `async` because another program may have to answer first. Call them in the task that reads the window's events, for example when the user presses Ctrl+V. Events that arrive meanwhile are kept. A program that doesn't answer is given up after `CLIPBOARD_WAIT_MS`.
+- **Text only, for now.** UTF-8 in and out. Other formats (images, file lists, rich text) would come as `set_clipboard_data(format: str, data: [uint8])` and `clipboard_data(format) -> Result<Option<[uint8]>, WindowError>` with MIME names, beside `clipboard_formats()`; X11 names its targets by MIME type already, Windows registers formats by name.
+- `Close`: The close button, or the window manager closing the window. The program decides: `close()` ends it: `close`
+- `Resize(int, int, float)`: The size in pixels and the display's scale (2 on a screen of twice the usual density). The first event of every window: `resize 640 480 2`
+- `Key(Key, Modifiers, bool)`: A key pressed (true) or released, by its meaning in the keyboard's layout: `key ctrl+shift+a down`
+- `Text(str)`: The characters a key press typed, after the layout and shift: `text A`
+- `PointerButton(Button, bool, float, float)`: A button pressed (true) or released, where the pointer is: `button left down 10 20`
+- `Scroll(float, float)`: A wheel or a touchpad, in steps: x to the right, y down; a wheel's notch is 1: `scroll 0 -1`
+- `Focus(bool)`: The keyboard's focus gained (true) or lost: `focus in`, `focus out`
+- `enum Key { Char(char), Enter, Tab, Backspace, Escape, Up, Down, Left, Right, Home, End, PageUp, PageDown, Insert, Delete, F(int), Shift, Control, Alt, Meta, CapsLock, Unknown(int) }`: A key by its meaning: a character's key is that character, lower case for a letter; shift is in the modifiers and the typed text is the `Text` event. `Unknown` holds the system's code (an X11 key symbol). `Eq`, `Hash`
+- `struct Modifiers { shift: bool, ctrl: bool, alt: bool, meta: bool }`, `modifiers(shift, ctrl, alt, meta)`, `no_modifiers()`: The modifier keys held (`meta`: the logo key). `Eq`, `Hash`
+- `enum Button { Left, Middle, Right, Back, Forward, Other(int) }`: A pointer's button. `Eq`, `Hash`
+- `term_key(k: Key, m: Modifiers) -> Option<term.Key>`: The key as std.term reads it from a terminal: `Ctrl(c)`, `Alt(c)`, shift's upper-case letter; `None` for a modifier key alone or an unknown one. Code that handles keys can serve a window and a terminal alike
+- `Event`'s `Format`, `parse_event(line) -> Result<Event, str>`, `parse_events(text) -> Result<[Event], str>`: The text form, one event a line (the table above); `parse_events` skips empty lines and lines starting with `#`, and its error names the line (`2: unknown event 'wiggle'`). A `Text` event holds the rest of its line, so a text with a line break has no text form
+- `key_name(k) -> str`, `key_of_name(name) -> Option<Key>`: A key's name in the text form: its character, `space`, or its name in lower case (`pageup`, `f5`, `unknown:65027`)
+- A headless window is a window in memory: its first event is `Resize(width, height, scale)`, then the events `inject` gives it, in order, then a `Frame` when one was asked for, then a `Wake` when its waker was woken; `next_event` is `None` once none is left (it never waits), so a program's event loop ends when its script does. `present` keeps the picture, which starts white, and a `Resize` keeps what fits of it.
+- `Window`: `inject(var self, e: Event)`: The event given after those before it (on another backend it does nothing)
+- `Window`: `picture() -> Image8`: Every picture presented, RGBA, as the window shows it (on X11, the pictures as presented, which `screenshot()` reads back from the server)
+- `Window`: `advance(var self, ns: int64)`: The virtual clock moved on. Each `Frame` carries the clock's time and moves it on by `FRAME_NS`, so a test of an animation needs no sleep
+- `open` gives a headless window when the environment has `MYLA_WINDOW=headless`, so a whole program runs in a test: at the scale `MYLA_WINDOW_SCALE` (1 by default), with the events of the file `MYLA_WINDOW_EVENTS` (in the text form) injected. A bad file is `NoDisplay` naming the file and the line.
+- Pictures are the same from both runners, to the byte, but painting is about 3,000 times slower interpreted: keep interpreted pictures to a few dozen pixels a side, and compare real-sized ones natively (`myla test --native`). `examples/window_counter.my` counts key presses in a headless window and prints its picture's CRC-32; run with `show`, it opens a real window.
+- Without a page, as under Node, `open` gives `Unsupported`.
+
+## Bench
+
+- `run<T>(name: str, f: () -> T) -> Report`: `f` timed over runs for about a second: at least 5, at most 1000
+- `black_box<T>(v: T) -> T`: `v`, through a call the compiler doesn't see through, so the work that made it isn't dead code
+- `summary(name: str, batch: int, totals: [int64]) -> Report`: A report from times you measured yourself: each run made `batch` calls and took that many nanoseconds in all
+- `duration_text(ns: float64) -> str`: Nanoseconds with three significant digits and a unit: `12.3 ns`, `1.23 µs`, `123 ms`, `4.50 s`
+- `struct Report { name: str, runs: int, batch: int, times: [float64], min: float64, median: float64, max: float64, spread: float64 }`: the times are nanoseconds a call of the closure, `times` each run's in the order of the runs (its time divided by the `batch` calls it made). `spread` is the median absolute deviation, the median of the runs' distances from the median: one slow run (a page fault, another process taking the CPU) moves neither it nor the median much, where it moves a mean and a standard deviation. `r.line()` is the report on one line, the spread as a percentage of the median, and `f"{r}"` the same (`Format`):
+- **Work whose result nobody uses** may be left out by the compiler. Let the function return its result, or wrap it in `black_box`.
+
+## UI-library
+
+- `ui.controls`: `toggle`, `checkbox`, `text_field`, `secure_field`, `slider`, `stepper`, `picker`, `progress`, `progress_indeterminate`, `label`, `link`, `mark`, `track`, `focus_ring`, `faded`, `bordered`, `switch_toggle`, `checkbox_toggle`, `rounded_field`, `plain_field`, `standard_slider`, `standard_stepper`, `segmented_picker`, `bar_progress`, `underlined_link`, `ToggleState`, `TextFieldState`, `SliderState`, `StepperState`, `PickerState`, `ProgressState`, `LinkState`, `MarkShape`
+- `ui.dnd`: `DragPayload`, `DropInfo`, `DragState`, `DropState`, `drag_payload`, `drag_source`, `drop_zone`, `dimmed_while_dragged`, `ringed_while_over`
+- `ui.containers`: `SplitKeep`, `TabState`, `TabItem`, `split`, `tab`, `tabs`, `tree`, `underlined_tab` (and `Axis` of `ui.view`)
+- `ui.by`: the module itself, as `by` (`ui.by.label("+")`, or `from ui import by`)
+- `text(s: str) -> View`: Text in the environment's font and foreground, wrapped at the width it is offered; in prose (a text with a space) a word wider than that width breaks between clusters, a one-word label stays whole
+- `image(img: Image8) -> View`: An image, a pixel to a point
+- `rectangle() -> View`, `rounded(radius: int) -> View`, `capsule() -> View`, `circle() -> View`: Shapes: they take the space they are offered and fill it with the foreground colour
+- `spacer(min: int = 0) -> View`: Flexible space along its stack's axis, at least `min` points
+- `divider() -> View`: A thin line across its stack
+- `vstack(spacing: int = 8, alignment: HAlign = .Center, children: [View] = []) -> View`: Children one under another, `spacing` points apart, aligned across
+- `zstack(alignment: Alignment = .Center, children: [View] = []) -> View`: Children over one another, the first at the back
+- `button(label: str, action: Action) -> View`: A button with a text label; a press and release over it, or Enter or space while it has the focus, fires `action`
+- `button_view(label: View, action: Action) -> View`: A button with any view as its label (its label for queries is the view's text, joined: `text_content`)
+- `struct ButtonState { label: View, pressed: bool, hovered: bool, focused: bool, enabled: bool }`: What a button style is given
+- `prominent(s: ButtonState) -> View`: The default style: the label on the accent colour, rounded; darker pressed, lighter hovered, ringed focused, faded disabled
+- `plain(s: ButtonState) -> View`: The label in the accent colour, no background
+- The other controls, and the styles of each, are in [[Language/UI-library]].
+- Methods of `View`, each returning a changed copy. Those that wrap see the box of what is inside them and apply in the order written; those that inherit set a value of the environment for everything inside.
+- `padding(all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1)`: wraps: Space around the view: `all`, or `h` across and `v` down, or each side; a side not given takes the more general value
+- `frame(width: int = -1, height: int = -1, min_width: int = -1, max_width: int = -1, min_height: int = -1, max_height: int = -1, alignment: Alignment = .Center)`: wraps: A fixed or flexible frame, the view placed in it by `alignment`; `INFINITY` as a maximum takes all the space offered
+- `fill(alignment: Alignment = .Center)`: wraps: `frame(max_width: INFINITY, max_height: INFINITY, alignment:)`
+- `fill_width(alignment: Alignment = .Center)`: wraps: `frame(max_width: INFINITY, alignment:)`
+- `background(c: Color)`: wraps: A fill behind the view's box
+- `corner_radius(r: int)`: wraps: Rounds what is inside (its background) and clips it
+- `opacity(x: float)`: wraps: Drawn at `x` (0.0 to 1.0)
+- `clipped()`: wraps: Nothing inside drawn outside the box
+- `offset(x: int = 0, y: int = 0)`: wraps: Drawn moved; the layout doesn't see it
+- `font(f: Font)`: inherits: The text style inside
+- `line_limit(n: int)`: inherits: Text inside wraps to at most `n` lines, the last cut with an ellipsis
+- `button_style(f: (ButtonState) -> View)`: inherits: The style of the buttons inside
+- `environment(name: str, value: str)`: inherits: A value for everything inside, read with `with_env` (`env.values`)
+- `accessibility_hint(s: str)`: the view: Its description (`Semantic.hint`): said after its name and role
+- `accessibility_hidden(yes: bool = true)`: the view: It and what is inside it left out of the semantic tree, still drawn and taking input: decoration (an icon beside a text that says the same). `hidden()` hides it from the eye too
+- `live(how: Live = .Polite)`: the view: A live region (ARIA's `aria-live`): a change of its text (its label and value, and those of what the tree shows inside it) is announced, `.Polite`ly or `.Assertive`ly; its first showing isn't
+- `on_tap(a: Action)`: attribute: An action fired by a tap on the view
+- `layout_priority(n: int)`: attribute: A stack offers space to higher priorities first
+- `.messages(domain: str, make: ([str]) -> Catalog)`: The catalogs of `domain`'s messages inside: a generated module's `catalog_for`; `ui.UI_DOMAIN` (`"ui"`) replaces lib/ui's own
+- `ui.messages`: lib/ui's own words (`ui.messages.copy()`, `sources()`, `catalog_for(tags)`)
+- `toggle(label: str, b: Binding<bool>) -> View`: A switch with a label, on when the value is true; a press, Enter or space flips it
+- `checkbox(label: str, b: Binding<bool>) -> View`: A toggle with the checkbox style
+- `secure_field(placeholder: str, b: Binding<str>) -> View`: A text field that shows a dot for each grapheme cluster (a password)
+- `slider(b: Binding<float>, min: float = 0.0, max: float = 1.0) -> View`: A value from `min` to `max`: set by a press or a drag, moved a twentieth of the range by the arrow keys, to its ends by Home and End
+- `stepper(label: str, b: Binding<int>, min: int = -2147483648, max: int = 2147483647, step: int = 1) -> View`: A whole number stepped by `step` between `min` and `max`, by its minus and plus or the arrow keys
+- `picker<T: Eq>(label: str, b: Binding<T>, choices: [T], title: (T) -> str) -> View`: One of `choices`, as a row of segments titled by `title`; a press on a segment or the arrow keys choose
+- `progress(value: float, label: str = "") -> View`: How much of a task is done, `value` from 0 to 1 (`65%` in the semantic tree)
+- `label(title: str, icon: View) -> View`: A title with an icon before it
+- `link(title: str, action: Action) -> View`: Text that fires `action` when clicked, or on Enter or space while focused
+- Modifier of `View`: State given (`struct`, its fields): Built-in styles
+- `button_style(f)`: `ButtonState` ([[Language/UI-library]]): `prominent`, `bordered(s: ButtonState) -> View`, `plain`
+- `toggle_style(f: (ToggleState) -> View)`: `ToggleState { label: View, on: bool, pressed, hovered, focused, enabled: bool }`: `switch_toggle` (the default), `checkbox_toggle`
+- `text_field_style(f: (TextFieldState) -> View)`: `TextFieldState { content: View, focused, hovered, enabled, empty: bool }`; `content` draws the text, its selection and its caret: `rounded_field` (the default), `plain_field`
+- `picker_style(f: (PickerState) -> View)`: `PickerState { label: View, options: [str], selected: int, choose: [Action], hovered, focused, enabled: bool }`: `segmented_picker`
+- `progress_style(f: (ProgressState) -> View)`: `ProgressState { label: View, fraction: Option<float>, phase: float }`: `bar_progress`
+- `link_style(f: (LinkState) -> View)`: `LinkState { label: View, pressed, hovered, focused, enabled: bool }`: `underlined_link`
+- The built-in styles are written with these helpers, which a program's styles can use too:
+- `faded(v: View, enabled: bool) -> View`: `v` faded when not enabled
+- `mark(shape: MarkShape) -> View`, `enum MarkShape { Check, Minus, Plus }`: A check mark, a minus or a plus drawn with lines in the foreground colour across its box
+- A text field keeps, by element, its text, its caret and selection (byte offsets at grapheme clusters) and its sideways scroll. The pointer places the caret and drags a selection (shift extends it); the arrows move by a cluster (ctrl: a word), shift selects, Home and End go to the ends, ctrl+a selects all, Backspace and Delete remove (ctrl: a word). The caret blinks on the frame clock. Public for tests and styles:
+- `BLINK_NS: int64`: Half a blink: the caret shows 530 ms, then hides as long, from its last move
+- `caret_x(st: FieldState, offset: int) -> float`: Where the caret before byte `offset` stands, in points from the text's start, by the field's last layout
+- `offset_at(st: FieldState, x: float) -> int`: The offset a click at `x` points lands on
+- `by_words(t: str, lo: int, hi: int, to: int) -> (int, int)`: The anchor and caret of a drag to `to` after a double click selected `lo` to `hi`: from that word to the word at the pointer
+- `enum ScrollAxes { Vertical, Horizontal, Both }`: Which ways a scroll view scrolls
+- `selections(b: Binding<[str]>)`: On a list: several rows selected; shift and a press (or an arrow) select a range, ctrl or command and a press add or remove one
+- `wraps(yes: bool = true)`: A method of `View`, on an editor: lines wrap at its width (the default), else it scrolls sideways, a quarter of the view at a time
+- `line_numbers(yes: bool = true)`: On an editor: the lines' numbers in a gutter, the caret's line's darker
+- `monospaced(yes: bool = true)`: On an editor: each grapheme cluster in a cell as wide as the font's digits (two for a wide one, a tab to the next fourth), its glyph centred: in a monospaced face (the carried Fira Code) the face as it is, in another the window's font on a grid. A monospaced editor takes the face's ligatures unless `.ligatures(false)` is above it; any editor does under `.ligatures(true)`
+- `read_only(yes: bool = true)`: On an editor: selectable and focusable, not editable
+- `keeps_indent(yes: bool = true)`: On an editor: whether Enter starts the new line with the indentation of the line before (it does by default)
+- `text_editor_style(f: (TextEditorState) -> View)`: On an editor: its look. `TextEditorState { content: View, focused, hovered, enabled, editable, empty: bool }`; `content` is the text, its caret, selection and scroll bars. The built-in `framed_editor` (the default: the surface colour, a hairline border, the accent's 2 points while focused, the text 5 points in so that it scrolls by moving pixels) and `plain_editor`
+- `span(text: str) -> Span`: A span of text. Its methods give styled copies: `bold()`, `italic()`, `monospaced()`, `code()` (the face's ligatures, unless `.ligatures(false)` is above), `font(f: Font)` (a text style's size), `color(c: Color)`, `background(c: Color)`, `strike()`, `underline()`, `link(target: str)`. Bold is the family's bold face where it has one (the carried font has), else synthesized (the glyphs struck twice a fraction of a pixel apart); italic is the family's italic face where it has one, else the outlines sheared (Fira Code and the test font have none)
+- `rich_text(spans: [Span], on_link: (str) -> Action = ignore_link) -> View`: The spans broken into lines together, at std.unicode's line-break opportunities, a word longer than a line between clusters; each line's spans on one baseline. Role `Text` (its label the whole text); each link a `Link` node (its label the link's text, its value its target) that the pointer and Tab reach, a click and Enter firing `on_link(target)`
+- `parse_markdown(source: str) -> [Block]`: The page as a tree: `enum Block { Heading(int, [Inline]), Para([Inline]), Code(str, [str]), Quote([Block]), List(bool, int, [Item]), Rule, Table([int], [[[Inline]]]), Html([str]), Toc }`, `struct Item { task: int, line: int, blocks: [Block] }`, `enum Inline { Text(str), Emph([Inline]), Strong([Inline]), Strike([Inline]), Code(str), Link(str, [Inline]), Wiki(str) }`
+- `enum Placement { Below, Above, Leading, Trailing, Center, Top }`: Where a popover goes: beside its anchor, flipped where it doesn't fit; or the window's centre, or its top
+- `dialog(is_presented: Binding<bool>, content: [View] = [])`, `sheet(is_presented: Binding<bool>, content: [View] = [])`: Methods of `View`: `content` in a panel at the window's centre (a sheet: at its top), modal: the window behind is dimmed and takes no input, Tab stays inside, Escape closes it
+- `alert(title: str, message: str, is_presented: Binding<bool>, buttons: [AlertButton] = [])`: A method of `View`: a modal alert, its buttons in a row (none: an OK); each closes it after its action; Enter presses the default one (the one so marked, else the last that doesn't cancel), Escape the cancel one. Role `Dialog`
+- `enum ButtonRole { Normal, Default, Cancel, Destructive }`: The default button is drawn prominent and pressed by Enter, the cancel one by Escape, a destructive one is in the danger colour
+- `menu_button(label: str, items: [View] = []) -> View`: A button with a chevron that opens a menu of `items` below it (the arrows, Home, End, Enter, Space, letters typed, Escape; the pointer). Roles `Menu` and `MenuItem`
+- `item(title: str, action: Action) -> View`: A menu item; firing one closes every menu
+- `submenu(title: str, items: [View] = []) -> View`: An item that opens a menu beside it (the pointer resting on it, Right, Enter; Left closes it)
+- `menu_picker(s: PickerState) -> View`: A picker's style (`.picker_style(menu_picker)`): a button showing the chosen title that opens a menu of the choices, the chosen one checked; Enter or Space opens it, the arrows still choose
+- `glyph(shape: GlyphShape) -> View`, `enum GlyphShape { ChevronDown, ChevronRight, Check }`: A small shape drawn with lines in the foreground colour
+- `tooltip(text: str)`: A method of `View`: `text` below the pointer once it has rested on the view `TOOLTIP_NS` (600 ms on the frame clock; tests `advance` it); gone when it moves or a button is pressed; it takes no input. Role `Tooltip`
+- `command(id: str, title: str, action: Action) -> Command`, `struct Command { id, title, action, chord, enabled }`: A command, for the table, a menu and the palette; its methods `shortcut(chord: str)` and `enabled(yes: bool)`
+- `menu_from(list: [Command]) -> [View]`: The commands as menu items, with their keys, disabled where they are
+- `fuzzy_score(query: str, text: str) -> int`: -1 when `query`'s letters aren't in `text` in order (ignoring case), else higher the better: letters together and at a word's start count more, a late start and a long text less
+- The driver adds `secondary_press(q: Query)` (`async`: a press and release of the secondary button at the element's centre) and `shortcut_conflicts() -> [str]` (texts that aren't chords, and one chord given twice at one level among the shortcuts now active). Roles `Menu`, `MenuItem`, `Dialog` (popovers, dialogs, sheets, alerts, the palette) and `Tooltip` are `Role`'s.
+- `draggable(kind: str, text: str)`: A method of `View`: the view can be dragged, carrying `kind` (what sort of thing) and `text` (which one: an id); faded while dragged, ringed while focused. In the semantic tree a `draggable` (role `Group`) in the state `draggable` or `dragging`, `text` its `payload` (`by.payload(text)` finds it) and not its label: `.accessibility_label` names it
+- `reorderable(on_move: (str, int) -> Action, kind: str = "row")`: A method of `View`, on a list: its rows can be dragged, carrying `kind` and their key; dropped in the list, `on_move(key, index)` fires with the index the row takes once moved; a gap opens where it would go, and the list scrolls while the pointer rests near its top or bottom edge. Space on the focused list picks its selected row up; up and down move it
+- `struct DragPayload { kind: str, text: str }`, `drag_payload(kind: str, text: str) -> DragPayload`: What is dragged
+- `struct DropInfo { x: float, y: float, index: int }`: Where a drop landed, in points from the target's top left; with a list inside the target, the index a row would take there (else -1)
+- `drag_source(kind: str, text: str, look: (DragState) -> View) -> View`: A draggable whose look is a function of its state (`.draggable` is `drag_source(kind, text, (s) => dimmed_while_dragged(v, s))`)
+- `struct DragState { dragging: bool, lifted: bool, focused: bool }`: A draggable's state: the source left behind while dragged; `lifted` for the picture that follows the pointer
+- `struct DropState { active: bool, over: bool, accepts: bool, index: int, payload: Option<DragPayload> }`: A target's state: a drag under way, over this target, taken, the index a row would take, what is dragged
+- `dimmed_while_dragged(v: View, s: DragState) -> View`, `ringed_while_over(v: View, s: DropState) -> View`: The built-in looks
+- `drag_over(source: Query, to: Query)`, `drop_held()`: The same, held before the release (for a picture of a drag in flight); the release where the pointer is
+- `drag_to_index(source: Query, to: Query, index: int)`, `drag_over_index(…)`: To where a row would take `index` in the list `to` (a list, or a view around one)
+- `drag_points(x: float, y: float, tx: float, ty: float)`, `pointer_to(x: float, y: float)`: From and to points; the pointer moved
+- `enum SplitKeep { Ratio, Leading, Trailing }`: What a split keeps when it is resized, and what its position means: the proportion of the leading pane (0 to 1), or the leading or the trailing pane's size in points
+- `split_position(b: Binding<float>)`: A method of `View`, on a split: the position is the binding's, and the divider sets it
+- `tab<T>(value: T, title: str, content: () -> View) -> TabItem<T>`, `struct TabItem<T>`: A tab: the value the selection takes, its title, its content as a function (made only while selected)
+- `tab_style(f: (TabState) -> View)`: A method of `View`, on tabs: each tab's look
+- `struct TabState { title: str, selected: bool, hovered: bool, pressed: bool, focused: bool }`, `underlined_tab(s: TabState) -> View`: A tab's state; the default look, the title over an accent line while selected
+- `view name(parameters) { members }`, `pub view`: A function `name(parameters) -> View`; with state, `local("view:name", …)` around its body. A view without state is its body as a function. `#preview` stands on a view without parameters
+- `body { … }`: The view shown: `let`s, then a view (or an `if` with every `else`). State reads as names; it can't be assigned here
+- `$f`, `$form.title`: A `Binding` to the state field `f`, or to a field of a struct state (a plain path; `$open.set(true)` calls the binding's method). Anything else is a `Binding` written by hand with `action { … }` in its `set`
+- `b.map<U>(to: (T) -> U, back: (U, T) -> T) -> Binding<U>`: The binding seen as a `U`: `to` converts the value, `back` a new `U` with the old value (for input that doesn't convert)
+- `enum Color { Window, Surface, Control, Text, SecondaryText, Accent, OnAccent, Border, Separator, Danger, Success, Shadow, Clear, Rgb(int, int, int), Rgba(int, int, int, int) }`: A colour by its role, or a literal one (0 to 255 a channel)
+- `enum Font { LargeTitle, Title, Headline, Body, Callout, Caption, Size(int) }`: A text style by its role, or a size in points
+- `struct Theme { name: str, colors: Colors, text: TextStyles, spacing: Spacing, radius: Radii, control: ControlSizes }`: Every token a view can name; `#derive(Eq, Toml)`
+- `struct Spacing`: The spacing scale in points: `xs`, `s`, `m`, `l`, `xl`
+- `light() -> Theme`, `dark() -> Theme`: Myla's two themes; light is the default
+- `theme_from_toml(text: str) -> Result<Theme, str>`: A theme read from TOML, every key named
+- `theme_to_toml(t: Theme) -> str`: A theme as TOML
+- `t.color(c: Color) -> image.Color`: The colour a role has in the theme
+- `hex(s: str) -> image.Color`: `#rrggbb` or `#rrggbbaa` as a colour; magenta for anything else, so a mistake shows
+- Points are `float` inside the framework and whole at the API.
+- `const INFINITY: int`: As much as a child wants (1e9 points): `frame(max_width: INFINITY)`
+- `struct Size { width: float, height: float }`: Prints as `30x15` (`impl Format`, `format`, as `Rect` has)
+- `struct Rect { x: float, y: float, width: float, height: float }`: From the top left corner, y down; prints as `12,21 60x20`
+- `struct Insets { top: float, leading: float, bottom: float, trailing: float }`: `horizontal()`, `vertical()`
+- `struct Proposal { width: Option<float>, height: Option<float> }`: What a parent offers a child: `None` for its ideal size; `shrunk(dw, dh)`
+- `enum HAlign { Leading, Center, Trailing }`: Across a `vstack`, or within a frame's width
+- `enum VAlign { Top, Center, Bottom }`: Across an `hstack`, or within a frame's height
+- `enum Alignment { TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing }`: Within a frame or a `zstack`, both ways
+- `Rect`'s methods: `max_x()`, `max_y()`, `contains(x, y)`, `is_empty()`, `intersect(o)`, `union(o)`, `inset(i)`, `outset(d)`, `moved(dx, dy)`, `center()`, `snapped(scale)` (each edge on the device's pixel grid)
+- `num(x: float) -> str`: A number of points as text: whole without a fraction, else two decimals
+- `aligned(outer, inner, fraction) -> float`, `h_fraction(a: HAlign) -> float`, `v_fraction(a: VAlign) -> float`, `fractions(a: Alignment) -> (float, float)`: Alignment arithmetic
+- `cx.perform<T>(f: async () -> T, to: (T) -> M) -> Job`: A job that runs `f` and posts `to(result)`
+- `cx.poster() -> async (M) -> ()`: How a message of the context reaches the UI task (what `send`, `bind`, `sender`, `perform` and `map` use)
+- `struct Sender<T> { post: async (T) -> () }`: `await s.post(x)` posts the message made of `x`
+- `struct Job { key: str, run: async () -> () }`: Work `update` asks for, run as a task of the run's group
+- `struct Options { title: str, width: int, height: int, theme: Theme, face: Option<font.Font>, bold_face: Option<font.Font>, font_path: str, family: Option<str>, system_frame: bool }`: How a run starts
+- `o.title(t: str)`, `o.size(w: int, h: int)`, `o.theme(t: Theme)`: Each an `Options` changed
+- `o.face(f: font.Font, bold: Option<font.Font> = None)`: Faces given: `f`, and `bold` for bold text (None: bold synthesized from `f`)
+- `o.font_file(path: str)`: The font of a file: a `.ttf`, or a `.ttc` whose first face is the regular one and whose faces of the same family of weight 600 or more, and italic ones, are the bold and italic ones
+- `o.typeface(tf: Typeface)`: A whole family: `o.typeface(myla_mono())` with `from ui.mylamono import myla_mono`
+- `o.font_family(name: str)`: A family of the system's fonts by name (`""`: the system's sans serif, std.font's `default_families`), its face nearest weight 400 and, when there is one of 600 or more, its bold face, and its italic faces. A file or a family not found leaves the carried font
+- `context_for_tests<M>() -> Context<M, ()>`: A context without dependencies whose inbox nobody reads, for `#test` cases of `update` and `body`
+- `context_with<M, D>(deps: D) -> Context<M, D>`: The same with dependencies (in the facade since [[MYLA-1242]])
+- `struct Typeface { regular: Option<font.Font>, bold: Option<font.Font>, italic: Option<font.Font>, bold_italic: Option<font.Font>, monospaced: bool, ligatures: [str] }`: A family: its regular face (None: std.draw's bitmap font), a bold face (None: bold synthesized), an italic and a bold italic one (None: slanted), whether every character has one advance, and the font features code is drawn with
+- `typeface(regular: Option<font.Font>, bold: Option<font.Font> = None, italic: Option<font.Font> = None, bold_italic: Option<font.Font> = None, ligatures: [str] = ["calt"]) -> Typeface`: A family from its faces, `monospaced` worked out (`is_monospaced(f: font.Font) -> bool`: "i", "M", "0" and " " of one advance)
+- `myla_mono() -> Typeface`: In `ui.mylamono`, which `import ui` doesn't bring: the font Myla Mono in four faces, with Vietnamese, Greek and Cyrillic, and ligatures. Making it takes a moment, so keep it. It adds about 0.5 MB to a program
+- `struct Drawn { face: Option<font.Font>, index: int, strike: bool, slant: bool }`: That face, its number (0 regular, 1 bold, 2 italic, 3 bold italic), and what it lacks: struck twice for bold, slanted for italic
+- `typeface(tf: Typeface)`: The driver drawing with the faces `tf`: `.typeface(ui.carried())` tests a program as it runs, in the carried font (the test font's bold is synthesized, so the pictures pinned with it stay as they were)
+- `tree() -> str`: The semantic tree as text, a line an element: `button "Save" #save [disabled, focused]`
+- `count(q: Query) -> int`, `exists(q: Query) -> bool`: How many match; whether any does (neither fails)
+- `press_and_hold(q: Query)`, `release()`: `async`: pressed and held; let go (away from everything)
+- `hover(q: Query)`: `async`: the pointer moved over the element
+- `type_into(q: Query, s: str)`: `async`: the element pressed (so focused), then `s` typed
+- `pointer_drag(x0: float, y0: float, x1: float, y1: float, steps: int = 4, n: int = 1, shift: bool = false)`: `async`: the pointer pressed at `(x0, y0)` points (after `n - 1` clicks: 2 is a double click's drag), moved to `(x1, y1)` in `steps` steps, released; shift held with `shift`
+- `rich_selection() -> str`: The whole text of the rich text selected now: what a copy takes
+- `clipboard_window() -> Window`, `share_clipboard(w: Window)`: The window holding the app's clipboard; the clipboard shared with another's (`b.share_clipboard(a.clipboard_window())`: a copy in one pastes in the other)
+- `set_local<T: ToJson>(q: Query, name: str, v: T)`: That slot set to `v`, as a write through its binding would (the views matched again, no `body`): a test starts a view in a state; a failure without such a slot
+- `set_state<T: ToJson>(q: Query, path: str, v: T)`: That field set to `v`, as an action block's write would; a failure without such a view or field
+- `expect_picture(path: str)`: The picture compared with the PNG at `path`; a failure, with `<path>.new.png` and `<path>.diff.png` written, when it differs or is missing; `MYLA_PIN_PICTURES=1` accepts. Natively (`myla test --native`): painting interpreted takes seconds
+- Also `fresh()` (the tree rebuilt if it is behind). `struct TestApp<S, M, D>`'s fields are `priv` but `rt` (the runtime, which a test may look into: `app.rt.bodies`, `app.rt.ui.kept_elements()`), `face` and `scale`.
+- `role(r: Role) -> Query`: Elements of a role
+- `within(outer: Query, inner: Query) -> Query`: What `inner` matches inside an element `outer` matches
+- `struct Query`: A query (its fields `priv`); prints as it was written (`impl Format`, `format`): `by.label("+")`
+- `struct Preview { theme: Option<Theme>, width: int, height: int, scale: float, run: async (Session, [SlotStart]) -> () }`: A model and its dependencies, erased: `run` runs the model's app loop for a host, starting the slots given (kept in a `priv` field by `set_local`); the rest is what the preview asks for (0: the host's choice)
+- `struct SlotStart`: A slot a preview starts, as `set_local` keeps it (its fields `priv`: the query, the slot's name, the value as a `Json`, and for `set_state` the field)
+- `p.theme(t: Theme)`, `p.size(w: int, h: int)`, `p.scale(k: float)`: Each a `Preview` changed: its own theme (the host's theme picker leaves it), size in points, scale. A `#preview`'s `width:`, `height:` and `scale:` come before `size` and `scale`
+- `tree() -> str`, `nodes() -> [Semantic]`: `async`: the semantic tree, as `TestApp`'s (`node` is -1: the display list stays in the program)
+- `find(q: Query) -> Semantic`, `find_all(q: Query) -> [Semantic]`: `async`: the one element `q` matches (a failure, with the tree, for none or several); every one
+- `count(q: Query) -> int`, `exists(q: Query) -> bool`: `async`: how many match; whether any does
+- `press(q: Query)`, `double_click(q: Query)`, `triple_click(q: Query)`, `secondary_press(q: Query)`, `hover(q: Query)`, `press_and_hold(q: Query)`, `release()`: `async`: `TestApp`'s actions of those names, done by the program's server with `TestApp`'s methods
+- `type_into(q: Query, s: str)`, `type_text(s: str)`: `async`: the element pressed, then `s` typed; `s` typed where the focus is
+- `wait_for(q: Query, timeout_ms: int = 10000) -> [Semantic]`, `wait_gone(q: Query, timeout_ms: int = 10000)`: `async`: until `q` matches (its elements), until it matches nothing; a failure, with the tree, at the timeout
+- `picture() -> Image8`, `expect_picture(path: str)`: `async`: the window's screenshot, RGBA; compared with the PNG at `path` as `TestApp.expect_picture` compares it
+- `kill()`: The program killed at once (for a `defer`; nothing once it ended)
+- `stdout() -> str`, `stderr() -> str`: What the program wrote so far (all of it once `close` returned)
+- A call that fails (an element not found, the program gone, an answer later than `answer_ms`) kills the program, then fails the test with the program's stderr. The program also ends when its connection does, so a test process that dies leaves nothing behind.
+- `boxes(nodes: [Node]) -> [str]` (`ui.layout`): Each node as `tag x,y wxh`

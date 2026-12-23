@@ -8,7 +8,7 @@
 import std.test as t
 from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers
 import ui
-from ui import by, Model, Context, Job, View, TestApp, Role, vstack, text, rich_text, span, markdown
+from ui import by, Model, Context, Job, View, TestApp, Role, AccessState, vstack, text, rich_text, span, markdown
 from ui.layout import Op
 from ui.view import env
 from ui.theme import light
@@ -72,8 +72,8 @@ async fun tab_reaches_each_link_and_enter_fires_it() {
 #test
 async fun a_task_box_ticks_with_its_line() {
     var a = page(SAMPLE)
-    t.expect_eq(a.find(by.label("write the tests")).value, "off")
-    t.expect_eq(a.find(by.label("see them fail")).value, "on")
+    t.expect(!a.find(by.label("write the tests")).has(AccessState.Checked))
+    t.expect(a.find(by.label("see them fail")).has(AccessState.Checked))
     await a.press(by.label("see them fail"))
     await a.press(by.label("write the tests"))
     t.expect(a.model().ticked == [6, 5])
@@ -132,4 +132,41 @@ fun spans_share_a_baseline_and_wrap_together() {
     }
     t.expect_eq(bases.len(), 2)
     t.expect((bases[0] - bases[1]).abs() < 0.01)
+}
+
+// MYLA-1763: rows lower than estimated leave room below the rows built for
+// more, which are built in the same frame.
+fun shows_its_end(source: str, w: int, h: int, scale: float) {
+    var a = page(source).size(w, h).scale(scale)
+    assert(a.tree().contains("the last block"), f"{w} by {h} at {scale}: the last block isn't built")
+}
+
+// More blocks than are built before the window's height is known (8): a
+// page that fits shows them all. (A case for each count: the five in one
+// case took longer than a case may on a slow machine, interpreted.)
+#test(8)[true]
+#test(9)[true]
+#test(10)[true]
+#test(11)[true]
+#test(12)[true]
+fun a_page_that_fits_shows_all_its_blocks(blocks: int) -> bool {
+    var s = ""
+    for i in 1..blocks {
+        s = s + (if i % 2 == 1 { f"## Heading {i}\n\n" } else { "A paragraph that says a little about its heading.\n\n" })
+    }
+    for h in [400, 440, 500, 660] {
+        shows_its_end(s + "the last block\n", 620, h, 1.0)
+        shows_its_end(s + "the last block\n", 620, h, 2.0)
+    }
+    return true
+}
+
+#test
+fun blocks_much_lower_than_estimated_are_built_until_the_page_is_full() {
+    // an estimate counts bytes, and these letters have three each
+    var s = ""
+    for i in 0..40 {
+        s = s + "ếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớ\n\n"
+    }
+    shows_its_end(s + "the last block\n", 620, 1300, 1.0)
 }

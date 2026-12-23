@@ -1,12 +1,12 @@
-// std.bytes: strings and bytes (MYLA-329, D164).
+// std.bytes: strings and bytes.
 //
-// A `str` is bytes (D164), so these move between `str` and `[uint8]` as the
-// bytes are, any bytes; `is_utf8`, `utf8_error`, `encode_char` and
-// `decode_char` are where UTF-8 is checked and built.
+// A `str` is bytes, so these move between `str` and `[uint8]` as the bytes
+// are, any bytes; `is_utf8`, `utf8_error`, `encode_char` and `decode_char`
+// are where UTF-8 is checked and built.
 //
-// The readers and writers of binary data at the end (MYLA-957) read and
-// write integers of both byte orders, floats, and bit streams of both bit
-// orders, for the codecs.
+// The readers and writers of binary data at the end read and write integers
+// of both byte orders, floats, and bit streams of both bit orders, for the
+// codecs.
 
 import std.float as float_m // `from_bits`, `from_bits32`, `to_bits`
 
@@ -702,26 +702,22 @@ impl ByteWriter {
     }
 }
 
-// Bits read from bytes, each byte's highest bit first: JPEG, TIFF's LZW,
-// PNG's packed samples. With JPEG's rules (`jpeg_reader`) the data is an
-// entropy-coded segment: 0xFF 0x00 is the byte 0xFF, and 0xFF followed by any
-// other byte (after fill bytes 0xFF) is a marker, where the data ends.
+// Reads single bits, each byte's highest bit first, as JPEG, TIFF and PNG
+// store them. Made by `msb_reader`, or by `jpeg_reader` for the data of a
+// JPEG, which ends at a marker.
 //
-// The fields are the state, for a hot loop that keeps `acc` and `n` in local
-// variables and stores them back: the next bit to read is bit `n - 1` of
-// `acc`, and `refill()` loads bytes until `n` is at least 56 or the data
-// ends. Leave `jpeg`, `end`, `extra`, `mark` and `mark_pos` to the methods.
+// The fields are the reader's state; use the methods.
 #derive(Eq)
 pub struct MsbBitReader {
     data: [uint8],
     next: int,      // the next byte to load
     acc: uint64,    // the bytes loaded, the last in the low 8 bits
     n: int,         // the low `n` bits of `acc` (at most 63) are loaded and not read
-    jpeg: bool,
-    end: int,       // the data ends at `end`: `data.len()`, or a marker
-    extra: int,     // bytes from `next` to `end` that are no data (stuffing)
-    mark: int,      // the marker at `end` (its second byte), or -1
-    mark_pos: int,  // where it is (its 0xFF before the code), or `data.len()`
+    priv jpeg: bool,
+    priv end: int,       // the data ends at `end`: `data.len()`, or a marker
+    priv extra: int,     // bytes from `next` to `end` that are no data (stuffing)
+    priv mark: int,      // the marker at `end` (its second byte), or -1
+    priv mark_pos: int,  // where it is (its 0xFF before the code), or `data.len()`
 }
 
 // `start` moved into `0..data.len()`.
@@ -759,7 +755,7 @@ impl MsbBitReader {
     // JPEG: the end of the segment from `next` on, its marker, and the bytes
     // in it that are no data: each 0x00 after a 0xFF, and fill bytes 0xFF
     // before it. A 0xFF (or a run of them) at the very end is no data either.
-    fun find_end(var self) {
+    priv fun find_end(var self) {
         let d = self.data
         let len = d.len()
         var i = self.next
@@ -886,9 +882,8 @@ impl MsbBitReader {
         self.n -= self.n % 8
     }
 
-    // The position in `data` of the byte that holds the next bit; after
-    // `align_byte`, of the next byte. At the end of the data, `data.len()`, or
-    // for JPEG the start of the marker's fill bytes.
+    // The position of the byte that holds the next bit. At the end it is
+    // `data.len()`, or for a JPEG where the marker starts.
     #test(msb_reader([1u8, 2u8], 1))[1]
     #test(jpeg_reader([0xFFu8, 0u8, 7u8], 0))[0]
     fun byte_pos(self) -> int {
@@ -903,10 +898,8 @@ impl MsbBitReader {
         return p
     }
 
-    // JPEG: the marker (the byte after its 0xFF) where the data ends, as soon
-    // as the reader is made or `skip_marker` moved past the last one, before
-    // the bits up to it are read; `None` if the data ends without one (and
-    // always for `msb_reader`).
+    // For a JPEG: the marker that ends the data, known before the bits are
+    // read. `None` if there is none.
     #test(jpeg_reader([1u8, 0xFFu8, 0xD9u8], 0))[Some(0xD9u8)]
     #test(jpeg_reader([1u8, 0xFFu8, 0u8], 0))[None]
     fun marker(self) -> Option<uint8> {
@@ -922,9 +915,9 @@ impl MsbBitReader {
         return self.mark_pos
     }
 
-    // JPEG: past the marker where the data ends (a restart marker RSTn), the
-    // bits not read before it dropped, and on to the next segment; gives the
-    // marker, or `None` (nothing changed) without one.
+    // For a JPEG: goes past the marker that ends the data and on to what
+    // follows it. Gives the marker, or `None`, and moves nothing, if there is
+    // none.
     #test(jpeg_reader([1u8, 0xFFu8, 0xD0u8, 2u8], 0))[Some(0xD0u8)]
     #test(jpeg_reader([1u8], 0))[None]
     fun skip_marker(var self) -> Option<uint8> {
@@ -938,11 +931,10 @@ impl MsbBitReader {
     }
 }
 
-// Bits read from bytes, each byte's lowest bit first: DEFLATE, GIF's LZW.
+// Reads single bits, each byte's lowest bit first, as GIF and ZIP store them.
+// Made by `lsb_reader`.
 //
-// The fields are the state, as for `MsbBitReader`: the next bit to read is
-// bit 0 of `acc`, the bits of `acc` from `n` up are zeros, and `refill()`
-// loads bytes until `n` is at least 56 or the data ends.
+// The fields are the reader's state; use the methods.
 #derive(Eq)
 pub struct LsbBitReader {
     data: [uint8],
@@ -1051,8 +1043,8 @@ pub struct MsbBitWriter {
     out: [uint8],
     acc: uint64,    // the low `n` bits are written and not yet a byte
     n: int,
-    jpeg: bool,
-    total: int64,   // the bits written, padding included
+    priv jpeg: bool,
+    priv total: int64,   // the bits written, padding included
 }
 
 #test()[MsbBitWriter { out: [], acc: 0u64, n: 0, jpeg: false, total: 0i64 }]
@@ -1125,7 +1117,7 @@ pub struct LsbBitWriter {
     out: [uint8],
     acc: uint64,    // the low `n` bits are written and not yet a byte; the rest 0
     n: int,
-    total: int64,
+    priv total: int64,
 }
 
 #test()[LsbBitWriter { out: [], acc: 0u64, n: 0, total: 0i64 }]

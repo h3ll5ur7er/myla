@@ -1,0 +1,484 @@
+// View-declaration-compared's first view, compiled (MYLA-1529, D419 to
+// D426): Genbeya Lite's task fields (`views/fields.my`) written as a `view`,
+// the (b) side of docs/Project/Proposals/View-declaration-compared.md with
+// what it needed to compile, beside a small stand-in for the app's core (a
+// task as `key: value` lines, the board's settings, the workflow's rules).
+// The view's code, from `pub view fields_view` to its end, is the page's
+// but for its notes; its tests drive it as Genbeya Lite's own do.
+
+import std.test as t
+import ui
+from std.window import Key
+from ui import by, Role, View, Color, Binding, Action, Model, Context, Job, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle, no_action
+
+// ---- a stand-in for the core (core.task, core.edit, core.workflow) ----------
+
+struct Task {
+    id: str,
+    title: str,
+    type: str,
+    status: str,
+    priority: str,
+    epic: str,
+    labels: [str],
+    path: str,
+    text: str,
+}
+
+struct Settings {
+    statuses: [str],
+    types: [str],
+}
+
+enum Verdict {
+    Allowed
+    Ask(str)
+    Refused(str)
+}
+
+const PRIORITIES: str = "urgent,high,medium,low"
+
+// The value of the line `key: value` of `text` ("" for none).
+#test("title: A\nstatus: todo", "status")["todo"]
+#test("title: A", "epic")[""]
+fun value_of(text: str, key: str) -> str {
+    for line in text.split("\n") {
+        if line.starts_with(key + ": ") {
+            return line[key.len() + 2:]
+        }
+    }
+    return ""
+}
+
+// The task `text` describes, kept in the file `path`.
+fun task_of(path: str, text: str) -> Task {
+    let ls = value_of(text, "labels")
+    let labels = if ls.len() == 0 { [] } else { ls.split(", ") }
+    return Task { id: "T-1", title: value_of(text, "title"), type: value_of(text, "type"), status: value_of(text, "status"),
+                  priority: value_of(text, "priority"), epic: value_of(text, "epic"), labels: labels, path: path, text: text }
+}
+
+// `text` with its line `key: …` set to `value`, or without it for "".
+#test("title: A\nstatus: todo", "status", "done")[Ok("title: A\nstatus: done")]
+#test("title: A", "epic", "Core")[Ok("title: A\nepic: Core")]
+#test("title: A\nepic: Core", "epic", "")[Ok("title: A")]
+#test("", "title", "A")[Err("no front matter to change")]
+fun with_field(text: str, key: str, value: str) -> Result<str, str> {
+    if text.len() == 0 {
+        return Err("no front matter to change")
+    }
+    var out: [str] = []
+    var found = false
+    for line in text.split("\n") {
+        if line.starts_with(key + ": ") {
+            found = true
+            if value.len() > 0 {
+                out.push(key + ": " + value)
+            }
+        } else {
+            out.push(line)
+        }
+    }
+    if !found && value.len() > 0 {
+        out.push(key + ": " + value)
+    }
+    return Ok(out.join("\n"))
+}
+
+#test("status: todo", "done")[Ok("status: done")]
+fun with_status(text: str, status: str) -> Result<str, str> {
+    return with_field(text, "status", status)
+}
+
+#test("title: A", ["ui", "bug"])[Ok("title: A\nlabels: ui, bug")]
+fun with_labels(text: str, labels: [str]) -> Result<str, str> {
+    return with_field(text, "labels", labels.join(", "))
+}
+
+// The labels in use that start as `typed` does, those the task has left
+// out, `most` at most.
+#test("b", ["backend", "bug", "ui"], ["bug"], 5)[["backend"]]
+fun completions(typed: str, in_use: [str], have: [str], most: int) -> [str] {
+    let start = typed.trim()
+    var out: [str] = []
+    for l in in_use {
+        if l.starts_with(start) && !have.contains(l) && out.len() < most {
+            out.push(l)
+        }
+    }
+    return out
+}
+
+// The workflow's rules: a state the board has; `done` asks first; `review`
+// needs `in-progress` first.
+fun can_move(s: Settings, task: Task, to: str) -> Verdict {
+    if !s.statuses.contains(to) {
+        return Verdict.Refused(f"'{to}' is not a state of this board")
+    }
+    if to == "done" {
+        return Verdict.Ask(f"{task.id} hasn't been reviewed")
+    }
+    if to == "review" && task.status == "todo" {
+        return Verdict.Refused("review needs in-progress first")
+    }
+    return Verdict.Allowed
+}
+
+#test("high")[Color.Rgb(240, 140, 0)]
+#test("")[Color.Rgb(160, 160, 160)]
+fun priority_color(p: str) -> Color {
+    return match p {
+        "urgent" => Color.Rgb(230, 40, 40)
+        "high" => Color.Rgb(240, 140, 0)
+        "medium" => Color.Rgb(220, 200, 0)
+        "low" => Color.Rgb(60, 160, 60)
+        _ => Color.Rgb(160, 160, 160)
+    }
+}
+
+#test("")["none"]
+#test("high")["high"]
+fun shown_value(v: str) -> str {
+    return if v.len() == 0 { "none" } else { v }
+}
+
+#test("none")[""]
+#test("bug")["bug"]
+fun written_value(v: str) -> str {
+    return if v == "none" { "" } else { v }
+}
+
+// A row of a name and its value.
+fun field(name: str, value: View) -> View {
+    return hstack(spacing: 8, alignment: .Center) {
+        text(name)
+            .font(.Caption)
+            .foreground(.SecondaryText)
+            .frame(width: 64, alignment: .Leading)
+        value
+            .font(.Callout)
+        spacer()
+    }
+}
+
+// ---- the view (the page's (b)) ------------------------------------------------
+
+// The task `t`'s front matter as controls under the board's settings
+// `s`, the labels `in_use` offered; `write(text)` asks for the file's new
+// text, while `editable`. The caller keys it by the task's file
+// (`fields_view(…).key(t.path)`): another task's fields start again.
+pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write: (str) -> Action) {
+    // whether the title is edited and its draft, the label typed, the
+    // state a move asks about and the question, why the last change was
+    // refused; every change but a refusal clears the refusal
+    state editing = false
+    state title = ""
+    state label = ""
+    state asking = ""
+    state question = ""
+    state refused = ""
+
+    // An edit of the file's text asked for, or said when it fails; nothing
+    // while the fields can't change the file. Called inside `action { }`,
+    // so the edit is worked out when the change fires, not at every rebuild.
+    fun ask(edited: Result<str, str>) -> Action {
+        return action {
+            if editable {
+                refused = ""
+                match edited {
+                    Ok(x) => { if x != t.text { write(x) } }
+                    Err(e) => { refused = e }
+                }
+            }
+        }
+    }
+
+    // The status `to` picked, under the workflow's rules: written, asked
+    // about in the alert, or refused.
+    fun status(to: str) -> Action {
+        return action {
+            match can_move(s, t, to) {
+                Allowed => { ask(with_status(t.text, to)) }
+                Ask(why) => {
+                    if editable {
+                        refused = ""
+                        asking = to
+                        question = why
+                    }
+                }
+                Refused(why) => { if editable { refused = why } }
+            }
+        }
+    }
+
+    // The title's draft saved (the field closed): an empty one refused.
+    fun save_title() -> Action {
+        return action {
+            if editable {
+                editing = false
+                refused = ""
+                let x = title.trim()
+                if x.len() == 0 {
+                    refused = "a task needs a title"
+                } else {
+                    match with_field(t.text, "title", x) {
+                        Ok(n) => { if n != t.text { write(n) } }
+                        Err(e) => { refused = e }
+                    }
+                }
+            }
+        }
+    }
+
+    // The label `l` added (the field emptied), unless it is there.
+    fun add_label(l: str) -> Action {
+        return action {
+            if editable {
+                label = ""
+                refused = ""
+                let name = l.trim()
+                if name.len() > 0 && !t.labels.contains(name) {
+                    var ls = t.labels
+                    ls.push(name)
+                    match with_labels(t.text, ls) {
+                        Ok(n) => { if n != t.text { write(n) } }
+                        Err(e) => { refused = e }
+                    }
+                }
+            }
+        }
+    }
+
+    body {
+        // a type the board doesn't list (the check reports it) is still shown
+        let listed = ["none"].concat(s.types)
+        let types = if t.type.len() > 0 && !listed.contains(t.type) { listed.concat([t.type]) } else { listed }
+        let statuses = if s.statuses.contains(t.status) { s.statuses } else { s.statuses.concat([t.status]) }
+        vstack(spacing: 6, alignment: .Leading) {
+            title_row()
+            field("Status", picker("", Binding { value: t.status, set: (to: str) => status(to) }, statuses, (x) => x)
+                .picker_style(menu_picker)
+                .id("status-menu")
+                .alert(f"Move {t.id} to {asking}?", question, is_presented: Binding { value: asking.len() > 0, set: (on: bool) => action { if !on { refused = ""; asking = "" } } }) {
+                    alert_button("Cancel", role: .Cancel) {
+                        refused = ""
+                        asking = ""
+                    }
+                    alert_button("Move", role: .Default) {
+                        if asking.len() > 0 { ask(with_status(t.text, asking)) }
+                    }
+                })
+            if refused.len() > 0 {
+                text(refused)
+                    .font(.Caption)
+                    .foreground(.Danger)
+                    .id("refused")
+            }
+            field("Priority", hstack(spacing: 6) {
+                circle()
+                    .foreground(priority_color(t.priority))
+                    .frame(width: 8, height: 8)
+                picker("", Binding { value: shown_value(t.priority), set: (p: str) => action { ask(with_field(t.text, "priority", written_value(p))) } }, ["none"].concat(PRIORITIES.split(",")), (x) => x)
+                    .picker_style(menu_picker)
+                    .id("priority-menu")
+            })
+            field("Type", picker("", Binding { value: shown_value(t.type), set: (x: str) => action { ask(with_field(t.text, "type", written_value(x))) } }, types, (x) => x)
+                .picker_style(menu_picker)
+                .id("type-menu"))
+            field("Epic", text(if t.epic.len() > 0 { t.epic } else { "none" }))
+            field("Labels", labels())
+            field("File", text(t.path).foreground(.SecondaryText).line_limit(1))
+        }
+        .disabled(!editable)
+        // one Enter for both fields: a shortcut is the window's, the deepest
+        // winning, not the focused field's (an action on Enter: MYLA-1220);
+        // the view's state holds both drafts, so it can tell which
+        .shortcut("enter") {
+            if editing { save_title() } else { add_label(label) }
+        }
+    }
+
+    // The title as text a click edits, or the field it is edited in (not
+    // `title`: that is a state field's name now).
+    fun title_row() -> View {
+        if editing {
+            // not `$title`: typing clears the refusal too
+            return text_field("Title", Binding { value: title, set: (d: str) => action { title = d; refused = "" } })
+                .font(.Title)
+                .id("title-field")
+                .shortcut("escape") {
+                    if editable {
+                        editing = false
+                        refused = ""
+                    }
+                }
+        }
+        let shown = t.title
+        return text(if shown.len() > 0 { shown } else { "(no title)" })
+            .font(.Title)
+            .on_tap {
+                if editable {
+                    refused = ""
+                    editing = true
+                    title = shown
+                }
+            }
+            .id("title")
+            .tooltip("Click to edit the title")
+    }
+
+    // The labels as chips with a remove mark, a field to add one and,
+    // while something is typed, the labels in use that match it.
+    fun labels() -> View {
+        let offered = if label.trim().len() > 0 { completions(label, in_use, t.labels, 5) } else { [] }
+        return vstack(spacing: 4, alignment: .Leading) {
+            hstack(spacing: 4) {
+                for l in t.labels {
+                    hstack(spacing: 2) {
+                        text(l).font(.Caption)
+                        button("×") { ask(with_labels(t.text, t.labels.filter((x) => x != l))) }
+                            .button_style(ui.plain)
+                            .font(.Caption)
+                            .id(f"remove-{l}")
+                            .tooltip(f"Remove the label {l}")
+                    }
+                    .padding(h: 6, v: 1)
+                    .background(Color.Rgba(128, 128, 128, 40))
+                    .corner_radius(4)
+                }
+            }
+            text_field("Add a label", Binding { value: label, set: (d: str) => action { label = d; refused = "" } })
+                .id("label-field")
+                .frame(width: 160)
+            // SEAM (MYLA-1361): a popover takes the focus and the keys from
+            // the field, so the completions are listed under it
+            if offered.len() > 0 {
+                hstack(spacing: 4) {
+                    for c in offered {
+                        button(c) { add_label(c) }
+                            .font(.Caption)
+                            .id(f"offer-{c}")
+                    }
+                }
+                .id("completions")
+            }
+        }
+    }
+}
+
+// ---- the fields hosted, as the task pane hosts them ---------------------------
+
+// The task's text and what the fields asked to write, each kept: the app's
+// editor saves it, so the fields show the task as written.
+struct Host {
+    text: str,
+    asked: [str],
+    editable: bool,
+}
+
+impl Model<str, ()> for Host {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.asked.push(msg)
+        self.text = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        let task = task_of("tasks/T-1.md", self.text)
+        let s = Settings { statuses: ["todo", "in-progress", "review", "done"], types: ["bug", "feature"] }
+        return fields_view(task, s, ["backend", "bug", "ui"], self.editable, (text) => cx.send(text))
+            .key(task.path)
+    }
+}
+
+const SAMPLE: str = "title: Plan the release\nstatus: todo\npriority: high\nlabels: ui"
+
+fun hosted(editable: bool) -> ui.TestApp<Host, str, ()> {
+    return ui.test(Host { text: SAMPLE, asked: [], editable: editable }, ()).size(380, 420)
+}
+
+#test
+async fun the_title_is_edited_in_place_and_saved_with_enter() {
+    var a = hosted(true)
+    await a.press(by.id("title"))
+    t.expect_eq(a.find(by.id("title-field")).value, "Plan the release")
+    await a.type_into(by.id("title-field"), "!")
+    await a.key(Key.Enter)
+    t.expect(a.model().asked.len() == 1)
+    t.expect_eq(value_of(a.model().asked[0], "title"), "Plan the release!")
+    t.expect(a.exists(by.id("title")))
+    t.expect(a.state<bool>(by.id("title"), "editing") == Some(false))
+}
+
+#test
+async fun an_empty_title_is_refused_and_escape_reverts() {
+    var a = hosted(true)
+    await a.press(by.id("title"))
+    // the draft emptied as a test reaches a view's state (D423)
+    a.set_state(by.id("title-field"), "fields_view.title", "  ")
+    await a.key(Key.Enter)
+    t.expect(a.model().asked.len() == 0)
+    t.expect_eq(a.find(by.id("refused")).label, "a task needs a title")
+    // a new edit clears the refusal; Escape closes the field unsaved
+    await a.press(by.id("title"))
+    t.expect(!a.exists(by.id("refused")))
+    await a.key(Key.Escape)
+    t.expect(a.exists(by.id("title")) && a.model().asked.len() == 0)
+}
+
+#test
+async fun a_status_is_written_refused_or_asked_about() {
+    var a = hosted(true)
+    await a.press(by.id("status-menu"))
+    await a.press(by.within(by.role(Role.Menu), by.label("review")))
+    t.expect(a.model().asked.len() == 0)
+    t.expect_eq(a.find(by.id("refused")).label, "review needs in-progress first")
+    await a.press(by.id("status-menu"))
+    await a.press(by.within(by.role(Role.Menu), by.label("in-progress")))
+    t.expect_eq(value_of(a.model().asked[0], "status"), "in-progress")
+    t.expect(!a.exists(by.id("refused")))
+    // `done` asks first: Cancel leaves it, Move writes it
+    await a.press(by.id("status-menu"))
+    await a.press(by.within(by.role(Role.Menu), by.label("done")))
+    t.expect(a.exists(by.label("Move")))
+    t.expect(a.state<str>(by.id("status-menu"), "asking") == Some("done"))
+    await a.press(by.label("Cancel"))
+    t.expect(!a.exists(by.label("Move")) && a.model().asked.len() == 1)
+    await a.press(by.id("status-menu"))
+    await a.press(by.within(by.role(Role.Menu), by.label("done")))
+    await a.press(by.label("Move"))
+    t.expect_eq(value_of(a.model().asked[1], "status"), "done")
+    t.expect(!a.exists(by.label("Move")))
+}
+
+#test
+async fun a_label_is_added_from_the_field_or_the_offers_and_removed() {
+    var a = hosted(true)
+    await a.type_into(by.id("label-field"), "bu")
+    t.expect(a.exists(by.id("offer-bug")) && !a.exists(by.id("offer-backend")))
+    await a.press(by.id("offer-bug"))
+    t.expect_eq(value_of(a.model().asked[0], "labels"), "ui, bug")
+    t.expect_eq(a.find(by.id("label-field")).value, "")
+    await a.type_into(by.id("label-field"), "docs")
+    await a.key(Key.Enter)
+    t.expect_eq(value_of(a.model().asked[1], "labels"), "ui, bug, docs")
+    await a.press(by.id("remove-ui"))
+    t.expect_eq(value_of(a.model().asked[2], "labels"), "bug, docs")
+}
+
+#test
+async fun a_priority_picked_is_written() {
+    var a = hosted(true)
+    await a.press(by.id("priority-menu"))
+    await a.press(by.within(by.role(Role.Menu), by.label("none")))
+    t.expect_eq(value_of(a.model().asked[0], "priority"), "")
+}
+
+#test
+async fun nothing_changes_while_the_fields_cannot_write() {
+    var a = hosted(false)
+    await a.press(by.id("title"))
+    t.expect(!a.exists(by.id("title-field")))
+    await a.press(by.id("status-menu"))
+    t.expect(a.model().asked.len() == 0 && !a.exists(by.role(Role.Menu)))
+}

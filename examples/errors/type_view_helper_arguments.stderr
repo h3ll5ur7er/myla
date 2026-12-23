@@ -1,0 +1,5 @@
+type error: the helper 'row' of the view 'rows' expects 1 argument(s), got 2
+  --> examples/errors/type_view_helper_arguments.my:15:16
+   |
+15 |             row(names[0], picked)
+   |             ^^^^^^^^^^^^^^^^^^^^^

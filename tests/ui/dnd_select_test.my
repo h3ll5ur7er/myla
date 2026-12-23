@@ -1,0 +1,151 @@
+// Dragging out of a list with several rows selected (MYLA-1371), what a drop
+// target's look knows of the drag (MYLA-1374), and the picture that follows
+// the pointer (MYLA-1375). On both runners.
+
+import std.test as t
+from std.window import Event
+import ui
+from ui import by, Key, Color, Rect, light, modifiers, no_modifiers, Model, Context, Job, View, DropState, hstack, vstack, text, list, drop_zone, rounded, ringed_while_over
+
+enum Msg { Pick([str]), Dropped(str) }
+
+struct Mail { chosen: [str], log: [str] }
+
+impl Model<Msg, ()> for Mail {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Pick(ks) => {
+                self.chosen = ks
+                self.log.push(f"pick {ks.join("+")}")
+            }
+            Dropped(k) => {
+                // what moves: the selection the dragged one is in
+                let all = if self.chosen.contains(k) { self.chosen } else { [k] }
+                self.log.push(f"moved {all.join("+")}")
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let rows = (name: str, keys: [str]) => list(keys, (k) => k) { (k) => text(f"Letter {k}") }
+            .row_height(24)
+            .selections(cx.bind(self.chosen, Msg.Pick))
+            .reorderable((k, at) => ui.no_action(), kind: "letter")
+            .id(name)
+        return hstack(spacing: 10, alignment: .Top) {
+            rows("inbox", ["a", "b", "c", "d"]).frame(width: 100, height: 120)
+            drop_zone((p) => p.text != "d", (p, at) => cx.send(Msg.Dropped(p.text))) { (s) => vstack {
+                text(why(s)).id("why")
+                rows("bin", ["x"]).frame(width: 100, height: 60)
+            } }
+            .id("zone")
+        }
+    }
+}
+
+// What the zone says of the drag.
+fun why(s: DropState) -> str {
+    let Some(p) = s.payload else {
+        return "idle"
+    }
+    let what = if s.over && !s.accepts { "not" } else if s.over { "drop" } else { "take" }
+    return f"{what} {p.kind} {p.text}"
+}
+
+fun mail(chosen: [str]) -> ui.TestApp<Mail, Msg, ()> {
+    return ui.test(Mail { chosen: chosen, log: [] }, ()).size(260, 160)
+}
+
+fun log(a: ui.TestApp<Mail, Msg, ()>) -> str {
+    return a.model().log.join(", ")
+}
+
+#test
+async fun a_drag_from_a_selection_carries_it() {
+    var app = mail(["a", "b"])
+    await app.drag(by.text("Letter b"), by.id("why"))
+    t.expect_eq(log(app), "moved a+b")
+    t.expect_eq(app.model().chosen.join("+"), "a+b")
+}
+
+#test
+async fun a_click_on_a_row_of_the_selection_picks_it_alone_at_the_release() {
+    var app = mail(["a", "b"])
+    await app.press_and_hold(by.text("Letter b"))
+    t.expect_eq(log(app), "")
+    let r = app.find(by.text("Letter b")).rect
+    await app.send(Event.PointerButton(.Left, false, r.x + 2.0, r.y + 2.0))
+    t.expect_eq(log(app), "pick b")
+    // let go elsewhere: nothing
+    var other = mail(["a", "b"])
+    await other.press_and_hold(by.text("Letter b"))
+    await other.release()
+    t.expect_eq(log(other), "")
+}
+
+#test
+async fun a_press_on_another_row_picks_it_at_once() {
+    var app = mail(["a", "b"])
+    await app.press_and_hold(by.text("Letter c"))
+    t.expect_eq(log(app), "pick c")
+    await app.release()
+    // with one selected there is nothing to keep: no second pick
+    await app.press(by.text("Letter c"))
+    t.expect_eq(log(app), "pick c, pick c")
+    // ctrl still takes one out at the press
+    var both = mail(["a", "b"])
+    await both.send(Event.Key(Key.Control, modifiers(false, true, false, false), true))
+    await both.press_and_hold(by.text("Letter b"))
+    t.expect_eq(log(both), "pick a")
+}
+
+#test
+async fun a_target_says_what_is_dragged_and_why_not() {
+    var app = mail([])
+    t.expect_eq(app.find(by.id("why")).label, "idle")
+    await app.drag_over(by.text("Letter a"), by.text("Letter b"))
+    t.expect_eq(app.find(by.id("why")).label, "take letter a")
+    await app.drop_held()
+    // over the list inside it, whose own rows alone it takes
+    await app.drag_over(by.text("Letter a"), by.id("bin"))
+    t.expect_eq(app.find(by.id("why")).label, "drop letter a")
+    await app.drop_held()
+    await app.drag_over(by.text("Letter d"), by.id("bin"))
+    t.expect_eq(app.find(by.id("why")).label, "not letter d")
+    t.expect(app.cursor() == ui.Cursor.NotAllowed)
+    await app.drop_held()
+}
+
+struct Tiles { n: int }
+
+impl Model<int, ()> for Tiles {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return hstack(spacing: 10) {
+            text("     ").frame(width: 40, height: 40).background(.Control).corner_radius(8).draggable("tile", "a").id("a")
+            text("bare").draggable("tile", "c").id("c")
+            rounded(0).foreground(.Rgb(255, 0, 0)).frame(width: 60, height: 60).id("b")
+        }
+    }
+}
+
+#test
+async fun the_lifted_picture_hides_what_is_under_it() {
+    let red = Color.Rgb(255, 0, 0)
+    for (which, ground) in [("a", Color.Control), ("c", Color.Surface)] {
+        var app = ui.test(Tiles { n: 0 }, ()).size(200, 80)
+        await app.drag_over(by.id(which), by.id("b"))
+        let img = app.picture()
+        let c = app.find(by.id("b")).rect.center()
+        // near its upper edge, clear of the text
+        let r = app.find(by.id(which)).rect
+        let y = (c.y - r.height / 2.0 + 2.0) as int
+        t.expect(img.color_at(c.x as int, y) == light().color(ground))
+        // its edge tells it from what is under it
+        t.expect(img.color_at(c.x as int, (c.y - r.height / 2.0).ceil() as int) != light().color(red))
+    }
+}

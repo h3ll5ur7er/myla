@@ -1,0 +1,19 @@
+//~ type error: an actor's fields are reached only through 'self' in its own methods: 'priv' says nothing here
+//~ span: priv n: int
+// An actor's fields are its own methods' already (D89), which is stricter
+// than `priv` (D395, MYLA-1480): the mark is refused as saying nothing.
+actor Counter {
+    priv n: int,
+}
+
+impl Counter {
+    fun add(var self, k: int) -> int {
+        self.n += k
+        return self.n
+    }
+}
+
+async fun main() {
+    let c = Counter { n: 0 }
+    print(await c.add(2))
+}

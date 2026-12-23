@@ -1,9 +1,9 @@
-// std.http: an HTTP/1.1 client and server over std.net (MYLA-347).
+// std.http: an HTTP/1.1 client and server over std.net.
 //
 // - A `Request` and a `Response` are values: a start line's parts, `Headers`
 //   (their names compared without case, kept in order, repeats allowed), a
 //   body and the trailers of a chunked one. A body is a `str` of bytes,
-//   any bytes (D164); `text()` gives it as UTF-8, `bytes()` as `[uint8]`.
+//   any bytes; `text()` gives it as UTF-8, `bytes()` as `[uint8]`.
 // - The client: `fetch(url)` (a GET: the prelude's `get` takes that name),
 //   `post(url, body)`, `send(request(method,
 //   url).with_header(…).with_body(…).with_timeout(ms))`, and a `Client`
@@ -17,8 +17,8 @@
 //   an async handler, and stops after a number of requests or when its task
 //   is cancelled. A pool of `workers` tasks serves the requests, with
 //   keep-alive: a connection between its requests waits on the reactor,
-//   holding no task (MYLA-468).
-// - The router (D202, MYLA-613): `router(base)` with routes by method and
+//   holding no task.
+// - The router: `router(base)` with routes by method and
 //   path pattern (`/users/{id:int}`), sub-routers, static files and
 //   middleware, itself a handler (`r.handler()`); `json` and `json_body`
 //   make handlers of typed endpoints.
@@ -28,10 +28,10 @@
 //
 // HTTP's line end is CRLF: it is always written, and a bare LF is accepted
 // when reading. Everything goes through std.net and std.rt's socket
-// primitives (a server's parked connections, MYLA-468), nothing through
-// the platform. The parsing is one incremental `Parser`, which the functions
-// that read a whole message (`parse_request`, `parse_response`) and the
-// connections (sync and async) share.
+// primitives (a server's parked connections), nothing through the platform.
+// The parsing is one incremental `Parser`, which the functions that read a
+// whole message (`parse_request`, `parse_response`) and the connections
+// (sync and async) share.
 
 import std.net as net
 from std.net import TcpStream, TcpListener, SocketAddr, IpAddr
@@ -53,13 +53,12 @@ import std.num as num_m
 
 // --- errors --------------------------------------------------------------------------
 
-// Why a request or response couldn't be sent, read or served (D168: the
-// variants carry different data, so it is a bare enum).
+// Why a request or response couldn't be sent, read or served.
 pub enum HttpError {
     // A URL that doesn't parse, or has no host: the text
     InvalidUrl(str),
-    // What isn't supported: `https`, another scheme, a transfer coding
-    // other than chunked, an HTTP version other than 1.x, sockets (wasm32)
+    // What isn't possible: `https`, another scheme or HTTP version, or no
+    // network (WebAssembly)
     Unsupported(str),
     // The connection failed: its cause
     Io(IoError),
@@ -657,8 +656,8 @@ fun joined(a: Headers, b: Headers) -> Headers {
     return h
 }
 
-// The standard reason phrase of `status` (RFC 9110), "" for one it doesn't
-// name.
+// The usual words for a status, such as `Not Found` for 404; "" for one
+// without.
 #test(200)["OK"]
 #test(404)["Not Found"]
 #test(431)["Request Header Fields Too Large"]
@@ -720,13 +719,9 @@ const MAX_HEAD: int = 65536
 const CLIENT_MAX_BODY: int = 1073741824
 const SERVER_MAX_BODY: int = 16777216
 
-// An HTTP request. The client sends one (`url` the absolute URL); the
-// server's handler is given one (`url` the request target as it came,
-// `/path?query`, and `peer` the client's address). The fields after
-// `trailers` are the client's: how long the whole exchange may take
-// (milliseconds, negative: no limit), how many redirects it follows (0:
-// none, the 3xx response is given back), whether it asks for and decodes
-// gzip and deflate bodies, and the response's limits.
+// A request. A client makes one with `request(method, url)`; a handler of a
+// server gets one, with `url` as it was sent (`/path?query`) and the client's
+// address in `peer`.
 pub struct Request {
     method: str,
     url: str,
@@ -743,9 +738,8 @@ pub struct Request {
     params: [(str, str)],
 }
 
-// A request with the method `method` (`GET`, `POST`, …, as written) for
-// `url`: no headers but those `send` adds, no body, no time limit, up to
-// five redirects followed, compressed bodies asked for and decoded.
+// A request for `url` with the method `GET`, `POST` or another. It follows up
+// to 5 redirects and has no time limit; change that with its `with_` methods.
 pub fun request(method: str, url: str) -> Request {
     return Request {
         method: method,
@@ -802,11 +796,9 @@ impl Request {
         return r
     }
 
-    // The request accepting a response head of at most `header_bytes` bytes
-    // and a body of at most `body_bytes` (as received, before decoding; a
-    // body is a `str`, so 2,147,483,647 bytes at most whatever the limit:
-    // a longer one is `BodyTooLarge`). A negative limit is a runtime error
-    // (D184).
+    // Limits the size of the answer: the headers, and the body as it is
+    // received. A larger one is `HeadersTooLarge` or `BodyTooLarge`. A
+    // negative limit stops the program.
     #test(request("GET", "/"), -1, 5)[panic("with_limits: header_bytes -1 is negative")]
     #test(request("GET", "/"), 5, -2)[panic("with_limits: body_bytes -2 is negative")]
     #track_caller
@@ -876,8 +868,8 @@ impl Request {
         return bytes_m.from_str(self.body)
     }
 
-    // The path parameter `name` a router matched (`{id}` in
-    // `/users/{id}`, D202), decoded.
+    // The path parameter `name` a router matched (`{id}` in `/users/{id}`),
+    // decoded.
     fun param(self, name: str) -> Option<str> {
         for kv in self.params {
             if kv.0 == name { return Some(kv.1) }
@@ -905,11 +897,8 @@ impl Request {
     }
 }
 
-// An HTTP response: the status, its reason phrase, the version, headers,
-// the body and the trailers of a chunked one. The client sets `url` to the
-// URL it came from, after the redirects. A body sent from a file
-// (`static_files`, D260) is `file`, its path, with `body` empty: the server
-// sends the file as it reads it, and `text()` and `bytes()` read it.
+// An answer. `url` is where it came from after the redirects. If `file` isn't
+// empty, the body is the content of that file; `text()` and `bytes()` read it.
 #derive(Eq)
 pub struct Response {
     status: int,
@@ -1469,17 +1458,14 @@ fun parse_whole(p: Parser, text: str) -> Result<Parser, HttpError> {
     return Ok(q)
 }
 
-// The request in `text`: its request line, headers and body (by its
-// `Content-Length`, or chunked with trailers). A bare LF ends a line as
-// CRLF does; what follows the request is ignored.
+// Reads a request from text: the first line, the headers and the body.
 pub fun parse_request(text: str) -> Result<Request, HttpError> {
     let p = parse_whole(parser(true, "", MAX_HEAD, CLIENT_MAX_BODY), text)?
     return Ok(p.to_request())
 }
 
-// The response in `text` to a request with the method `method` (a response
-// to `HEAD` has no body): its status line, headers and body (by its
-// `Content-Length`, chunked with trailers, or up to the end of `text`).
+// Reads the response to a request with this method from text. The response to
+// a `HEAD` has no body.
 pub fun parse_response(text: str, method: str = "GET") -> Result<Response, HttpError> {
     let p = parse_whole(parser(false, method, MAX_HEAD, CLIENT_MAX_BODY), text)?
     return Ok(p.to_response())
@@ -1671,14 +1657,8 @@ fun request_text(r: Request, t: Target, keep: bool) -> Result<(str, str), HttpEr
     return Ok((sb.build(), r.body))
 }
 
-// The request `r` as a `Client` sends it: the request line with the URL's
-// target, a `Host` header from the URL unless `r` has one, `Accept-Encoding:
-// gzip, deflate` if `r` decompresses and has none, `Content-Length` when
-// there is a body (or the method is `POST`, `PUT` or `PATCH`) and it isn't
-// chunked (one of `r`'s own replaced), then the body. Two `Host` fields
-// are `BadHeader`. `send` adds `Connection: close`. A URL that starts with
-// `/` (or is `*`) is sent as the target as it is, with an empty `Host`
-// unless `r` has one.
+// The text of a request as a client sends it, with `Host`, `Accept-Encoding`
+// and `Content-Length` added where they are missing.
 pub fun format_request(r: Request) -> Result<str, HttpError> {
     let t = if r.url.starts_with("/") || r.url == "*" {
         Target { host: "", port: 80, path: r.url, host_header: "" }
@@ -1747,11 +1727,8 @@ fun response_parts(r: Response, head_only: bool, close: bool, keep_10: bool, chu
     return Ok((sb.build(), r.body))
 }
 
-// The response `r` as the server sends it to an HTTP/1.1 client: the status
-// line (`r.reason`, or the status's standard phrase), `r`'s headers but
-// their framing, `Content-Length` (none for 1xx, 204 and 304), or
-// `Transfer-Encoding: chunked` and the trailers when `r` has trailers;
-// then the body.
+// The text of a response as a server sends it, with `Content-Length` added. A
+// response with trailers is sent in chunks.
 pub fun format_response(r: Response) -> Result<str, HttpError> {
     let p = response_parts(read_in(r), false, false, false, true)?
     return Ok(p.0 + p.1)
@@ -2092,10 +2069,10 @@ async fun dial_async(t: Target) -> Result<TcpStream, HttpError> {
 // one to the same host and port while the server allows (keep-alive).
 // `close` closes it.
 pub struct Client {
-    conn: Option<Wire>,
-    host: str,
-    port: int,
-    keep_alive: bool,
+    priv conn: Option<Wire>,
+    priv host: str,
+    priv port: int,
+    priv keep_alive: bool,
 }
 
 // A client that keeps its connections open between requests.
@@ -2181,10 +2158,9 @@ fun resolve(base: str, loc: str) -> str {
 }
 
 impl Client {
-    // The response to `r`, redirects followed (as many as `r` allows), its
-    // body decoded if `r` decompresses. The connection is kept for the
-    // next request when the server allows; one kept from before that the
-    // server closed meanwhile is opened again, once.
+    // Sends the request and gives the response, after following redirects and
+    // unpacking a compressed body. The connection is kept for the next
+    // request.
     fun send(var self, r: Request) -> Result<Response, HttpError> {
         let deadline = deadline_of(r.timeout_ms)
         var req = r
@@ -2237,7 +2213,7 @@ impl Client {
     }
 
     // `send`'s redirects, the task waiting.
-    async fun follow_async(var self, r: Request) -> Result<Response, HttpError> {
+    priv async fun follow_async(var self, r: Request) -> Result<Response, HttpError> {
         var req = r
         var hops = 0
         while true {
@@ -2297,7 +2273,7 @@ impl Client {
     // The kept connection for a request to `t` that may (`again`) or may
     // not be sent twice: for one that may not, a connection the server
     // closed meanwhile is seen before the request goes, and closed.
-    fun reusable(var self, t: Target, again: bool) -> Option<Wire> {
+    priv fun reusable(var self, t: Target, again: bool) -> Option<Wire> {
         return match self.kept(t) {
             Some(c) => {
                 var w = c
@@ -2314,7 +2290,7 @@ impl Client {
 
     // The kept connection if it goes to `t` (closed if it goes elsewhere),
     // and whether there was one.
-    fun kept(var self, t: Target) -> Option<Wire> {
+    priv fun kept(var self, t: Target) -> Option<Wire> {
         let w = self.conn
         self.conn = None
         match w {
@@ -2332,7 +2308,7 @@ impl Client {
 
     // What follows a response read with `p` for `r`: the connection kept
     // or closed, the response made and decoded.
-    fun finish(var self, w: Wire, p: Parser, r: Request, t: Target) -> Result<Response, HttpError> {
+    priv fun finish(var self, w: Wire, p: Parser, r: Request, t: Target) -> Result<Response, HttpError> {
         var resp = p.to_response()
         var c = w
         let reusable = !p.until_close && !p.close_after && resp.status != 101 && !r.headers.has_token("Connection", "close")
@@ -2357,7 +2333,7 @@ impl Client {
     // server closed under the request is tried again on a new one only for
     // an idempotent method (RFC 9112, section 9.3.1): the server may have
     // acted on the request before it closed.
-    fun exchange(var self, r: Request, t: Target, deadline: int64) -> Result<Response, HttpError> {
+    priv fun exchange(var self, r: Request, t: Target, deadline: int64) -> Result<Response, HttpError> {
         let text = request_text(r, t, self.keep_alive)?
         let again = idempotent(r.method)
         var reused = false
@@ -2385,7 +2361,7 @@ impl Client {
     }
 
     // `exchange`, the task waiting.
-    async fun exchange_async(var self, r: Request, t: Target) -> Result<Response, HttpError> {
+    priv async fun exchange_async(var self, r: Request, t: Target) -> Result<Response, HttpError> {
         let text = request_text(r, t, self.keep_alive)?
         let again = idempotent(r.method)
         var reused = false
@@ -2524,7 +2500,7 @@ pub fun get(url: str) -> Result<Response, HttpError> {
     return send(request("GET", url))
 }
 
-// `GET url`: `get` by its older name (MYLA-347, MYLA-393).
+// `GET url`: `get` by its older name.
 pub fun fetch(url: str) -> Result<Response, HttpError> {
     return send(request("GET", url))
 }
@@ -2551,36 +2527,20 @@ pub async fun post_async(url: str, body: str) -> Result<Response, HttpError> {
 
 // --- the server ----------------------------------------------------------------------
 
-// How a server serves: how many requests at once (`workers`, each a task),
-// how many connections it keeps open between their requests at most
-// (`max_connections`, negative: no limit; past it, the one that has waited
-// longest since it last got on is closed for a new one), how many requests
-// before it stops
-// (negative: no limit), the limits of a request's head and body, and its
-// time limits, in milliseconds, each negative for none (MYLA-422):
-// - `keep_alive_ms`: how long after it was accepted a connection takes
-//   new requests. Past it a wait for the next request ends and a response
-//   says `Connection: close`; a request being read and a response being
-//   written go on.
-// - `idle_ms`: how long a connection waits for a request to begin, its
-//   first and each next one; then it is closed without an answer.
-// - `read_ms`: how long the head of a request may take from its first
-//   byte, and its body from the head's end, with that time again after
-//   each 16 KiB of it; then it is answered 408 and closed.
-// - `write_ms`: how long a response may take to send each 64 KiB of it;
-//   then the connection is closed (a client that doesn't read can't hold
-//   a worker).
-// A connection waiting for its next request (its first too) is parked on
-// the reactor with no task and holds no worker (MYLA-468), and so is one
-// whose request has begun and waits for more of it, its parser kept
-// (MYLA-549), the bodies so kept within `workers` times `max_body_bytes`
-// (past it 503, MYLA-794), and so is one whose response its socket didn't
-// take at once, until it takes more (MYLA-833), the bytes so kept within
-// `workers` times `max_body_bytes` too (past it the worker sends the
-// response itself, within `write_ms`, but for the last worker that
-// doesn't, which parks it within twice that, MYLA-927); a
-// keeper task closes those whose time runs out (a request begun answered
-// 408). The handler's own time isn't limited.
+// How a server behaves. All times are in milliseconds, and a negative number
+// means "no limit".
+//
+// - `workers`: how many requests are handled at the same time
+// - `max_connections`: how many connections stay open; past it, the one idle
+//   for longest is closed
+// - `max_requests`: how many answers before the server returns
+// - `max_header_bytes`, `max_body_bytes`: how large a request may be
+// - `keep_alive_ms`: how long one connection may send new requests
+// - `idle_ms`: how long a connection may be silent before a request
+// - `read_ms`: how long the headers may take, and each 16 KiB of the body
+// - `write_ms`: how long the client may take to receive each 64 KiB
+//
+// The time your handler takes isn't limited.
 pub struct ServerOptions {
     workers: int,
     max_connections: int,
@@ -2593,10 +2553,8 @@ pub struct ServerOptions {
     write_ms: int,
 }
 
-// The defaults: 64 workers, 1,024 connections kept, no request limit, a
-// head of 64 KiB, a body of 16 MiB, new requests for 60 s, 5 s to begin
-// one, 20 s to read one (a body at 800 bytes a second at least), 30 s to
-// send each 64 KiB.
+// The default options: 64 workers, 1024 connections, requests up to 16 MiB,
+// and time limits that suit a public server.
 pub fun server_options() -> ServerOptions {
     return ServerOptions {
         workers: 64,
@@ -4158,13 +4116,9 @@ fun worker_count(o: ServerOptions) -> int {
     return if o.workers < 1 { 1 } else { o.workers }
 }
 
-// Requests on the listener `l` answered by `handler`, as `o` says: up to
-// `o.workers` connections at once, each served by a task, with keep-alive.
-// It stops when `o.max_requests` requests were answered (the connections
-// still open then are closed), when its task is cancelled (`task.cancel`,
-// `task.timeout`), or when accepting fails. The number of requests
-// answered. A request that can't be read is answered with 400, 413, 431,
-// 501 or 505 and its connection closed; the listener stays open.
+// Answers requests that arrive at `l` with the async `handler`, as the options
+// say. Returns the number of answers after `max_requests`, or when its task is
+// cancelled. Requests that aren't valid HTTP are answered without the handler.
 pub async fun serve_with(l: TcpListener, o: ServerOptions, handler: async (Request) -> Response) -> Result<int, HttpError> {
     let tally = Tally { limit: o.max_requests, taken: 0, served: 0, workers: worker_count(o), ended: 0 }
     if o.max_requests < 0 {
@@ -4243,9 +4197,9 @@ pub struct Route {
 // A router: its base path, its routes by method and pattern in the order
 // they were added, and the middleware around it, the first added outermost.
 pub struct Router {
-    base: str,
-    routes: [str: Route],
-    wraps: [((Request) -> Response) -> (Request) -> Response],
+    priv base: str,
+    priv routes: [str: Route],
+    priv wraps: [((Request) -> Response) -> (Request) -> Response],
 }
 
 // A router of the routes under `base` ("" or "/" for the root, "/api"),
@@ -4260,9 +4214,9 @@ pub fun router(base: str) -> Router {
 }
 
 impl Router {
-    // `handler` for the requests of `method` matching `path` (below the
-    // router's base); one for the same method and pattern is replaced. A
-    // malformed pattern is a runtime error (`pattern_problem`).
+    // Adds `handler` for requests with this method (`"*"` for any) and a path
+    // that fits the pattern. The same method and pattern again replaces it. A
+    // wrong pattern stops the program.
     #test(router(""), "GET", "/files/{p:path}/meta", (req: Request) => response(200, ""))[panic("http: the route pattern '/files/{p:path}/meta': {p:path} isn't the last segment, and a path parameter takes the rest of the path")]
     #track_caller
     fun route(var self, method: str, path: str, handler: (Request) -> Response) {
@@ -4272,7 +4226,7 @@ impl Router {
     // `route`, `reserved` letting a parameter's name start with `%` (the
     // router's own: `static_files`' `{%file:path}`).
     #track_caller
-    fun add_route(var self, method: str, path: str, handler: (Request) -> Response, reserved: bool) {
+    priv fun add_route(var self, method: str, path: str, handler: (Request) -> Response, reserved: bool) {
         let problem = pattern_problem(path, reserved)
         if problem != "" {
             panic(f"http: the route pattern '{path}': {problem}")
@@ -4311,16 +4265,10 @@ impl Router {
         self.routes["* " + sub.base + "/"] = Route { method: "*", path: sub.base, handler: sub.handler(), mount: true }
     }
 
-    // The regular files below the directory `dir` at `prefix` (`/assets`
-    // serves `dir/app.css` as `/assets/app.css`), for GET, each sent from
-    // the file as it is read (D260, MYLA-795). A symbolic link below `dir`
-    // is followed when where it leads stays under `dir` (MYLA-841). Anything
-    // else is 404: a path that leaves `dir`, a link that leads out of it, a
-    // directory, a FIFO or a device, a file that can't be read, a dot file's
-    // (`.env`, `.git/`) unless `dot_files`, a link's too, and on Windows a
-    // device's name (`nul`, `con.txt`), a name ending in a dot or a space,
-    // one with `:` and the like, or a short name's (`~1`);
-    // `served_segments` has the rules.
+    // Serves the files in the folder `dir` at `prefix`: with `/assets`,
+    // `dir/app.css` is `/assets/app.css`. Nothing outside the folder is
+    // served, and hidden files such as `.env` only with `dot_files`.
+    // Everything else is a 404.
     #track_caller
     fun static_files(var self, prefix: str, dir: str, dot_files: bool = false) {
         let d = dir

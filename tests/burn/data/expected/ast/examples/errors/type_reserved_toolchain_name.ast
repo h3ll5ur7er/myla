@@ -1,0 +1,4 @@
+(struct "Meter" [(field "count" (tref "int" []))] [] [] false)
+(fun "__myla_repr_0" [(param "m" (tref "Meter" []))] (tref "str" []) (block [(return (call (name "format") [(str "{}") (getfield (name "m") "count")]))]) [] [] nil false)
+(impl (tref "Meter" []) [(fun "__myla_eq_0" [(param "other" (tref "Meter" []))] (tref "bool" []) (block [(return (binary "==" (getfield (name "self") "count") (getfield (name "other") "count")))]) [] [] "self" false)] [] nil [])
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "__myla_repr_0") [(structlit "Meter" [(finit "count" (int 1 nil false))])])]))]) [] [] nil false)

@@ -1,0 +1,5 @@
+type error: an actor's fields are reached only through 'self' in its own methods: 'priv' says nothing here
+  --> examples/errors/type_priv_on_actor_field.my:6:5
+  |
+6 |     priv n: int,
+  |     ^^^^^^^^^^^

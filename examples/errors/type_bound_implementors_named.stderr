@@ -1,0 +1,6 @@
+type error: type 'int32' does not satisfy the bound 'L: Labelled' required by 'text': 'Labelled' is implemented for 'str' and 'Message'
+  --> examples/errors/type_bound_implementors_named.my:27:15
+   |
+27 |     print(text(count))
+   |           ^^^^^^^^^^^
+help: write it as text, in an f-string: f"{count}"

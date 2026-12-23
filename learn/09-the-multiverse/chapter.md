@@ -1,12 +1,14 @@
-title: The Multiverse
+title: The Multiverse: The Standard Library
 emoji: 🌀
-tagline: A bonus chapter. Strings, sorting and format specs, one universe at a time.
+tagline: Sorting, searching, formatting, sets and iterators, one universe at a time.
 
-The portal is open, and every exercise lands you somewhere else: a Witcher's notice board, a castle with moving staircases, a Stargate, a city run by one operating system. The constant across universes is the standard library.
+Much of what you need has been written already. In this chapter you find it and use it; the standard library is the same in every universe.
 
-- Strings have methods for nearly everything: `s.trim()`, `s.to_lower()`, `s.split(",")`, `s.replace(a, b)`, `s.starts_with(p)`, and `for c in s` visits the characters.
-- Lists sort themselves: `xs.sorted()` gives a new, sorted list, `xs.sort()` sorts a `var` in place, `xs.reversed()` turns one around, and slices like `xs[:3]` and `xs[^1]` pick parts.
-- A hole in an f-string takes a format spec after a colon: `{n:03}` pads with zeros, `{x:.2}` rounds, `{n:x}` is hexadecimal, `{s:>8}` aligns right.
-- `char`s know what they are: `c.is_alpha()`, `c.is_digit()`, `c.to_lower()`.
+- Text: `s.trim()`, `s.to_lower()`, `s.split(",")`, `s.words()`, `s.replace(a, b)`, `s.repeat(n)`.
+- Lists: `xs.sorted()`, `xs.reversed()`, the part `xs[:3]`, the last element `xs[^1]`.
+- Neat output: `{n:03}` fills with zeros, `{x:.2}` rounds, `{n:x}` is hexadecimal, `{s:>8}` stands on the right.
+- Characters: `c.is_alpha()`, `c.is_digit()`, `c.to_lower()`.
+- `import std.set as set` brings a module in, which you then use as `set.new<str>()`.
+- `std.iter` works through values one at a time, with steps joined by `|>`.
 
-See [[Language/Standard-library/Str]], [[Language/Standard-library/List]] and [[Language/Collections-and-strings]]. Engage.
+Read along: [[Tutorial/Standard-library-tour]], [[Tutorial/Iterators]]. All of it: [[Language/Standard-library]], [[Language/Collections-and-strings#format-specs]]. Engage.

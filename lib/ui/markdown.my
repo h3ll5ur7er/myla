@@ -1,8 +1,7 @@
-// Markdown (MYLA-1306, docs/Architecture/UI.md): the subset this
-// repository's tasks and wiki use, parsed by a pure function into a small
-// document tree, and a view built from the tree as rows of measured
-// heights that scroll (ui/richtext.my), so a long page builds only the
-// rows that show.
+// Markdown (docs/Architecture/UI.md): the subset this repository's tasks and
+// wiki use, parsed by a pure function into a small document tree, and a view
+// built from the tree as rows of measured heights that scroll
+// (ui/richtext.my), so a long page builds only the rows that show.
 //
 // The subset: front matter (shown as a code block), ATX headings,
 // paragraphs, emphasis, strong, strikethrough, code spans, fenced code
@@ -35,11 +34,9 @@ pub enum Inline {
     Wiki(str)
 }
 
-// A block: a heading (its level), a paragraph, a code block (its info
-// string and lines), a quote, a list (ordered, its first number, its
-// items), a rule, a table (its columns' alignment, -1 left, 0 centre, 1
-// right; its rows, the header first), raw HTML (its lines), a table of
-// contents.
+// A block of a Markdown page: a heading, a paragraph, code, a quote, a list, a
+// rule, a table (alignment -1 left, 0 centre, 1 right; the first row is the
+// header), HTML as it is, or a table of contents.
 #derive(Eq)
 pub enum Block {
     Heading(int, [Inline])
@@ -737,7 +734,7 @@ fun spans_of(xs: [Inline], bold: bool, italic: bool, strike: bool, size: Option<
             Strike(ys) => { out.extend(spans_of(ys, bold, italic, true, size)) }
             // the window's font on its background: on the digits' grid, wide letters
             // (m, w) would overlap in prose in a proportional face; the
-            // carried Fira Code is monospaced, and its ligatures are code's
+            // carried Myla Mono is monospaced, and its ligatures are code's
             Code(t) => { out.push(styled(span(t), bold, italic, strike, size).code().background(Color.Control)) }
             Link(u, ys) => {
                 for s in spans_of(ys, bold, italic, strike, size) {
@@ -888,7 +885,7 @@ impl Page {
     fun block(self, b: Block, row: int, n: int) -> View {
         match b {
             Heading(level, xs) => {
-                let v = self.para(spans_of(xs, true, false, false, Some(heading_font(level))), row, n)
+                let v = self.para(spans_of(xs, true, false, false, Some(heading_font(level))), row, n).accessibility_heading(level)
                 if level <= 2 {
                     return vstack(spacing: 4, alignment: .Leading) {
                         v
@@ -1048,9 +1045,8 @@ fun estimate(r: Row, w: float) -> float {
     }
 }
 
-// A Markdown page, scrolling, of which only the rows that show are built:
-// links (and `[[wiki links]]`, their target as written) fire `on_link`
-// with their target, a task box `on_tick` with its line's number (from 1).
+// A Markdown page that scrolls. A click on a link does `on_link(target)`, on a
+// task box `on_tick(line)`, with the line's number from 1.
 pub fun markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick) -> View {
     let blocks = parse_markdown(source)
     var headings: [(int, str)] = []

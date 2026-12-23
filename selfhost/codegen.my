@@ -82,6 +82,7 @@ pub struct CodeGen {
     decls: [Decl],
     bcodes: [str: int32],            // each builtin's code, the checker's (`builtins.my`, D346)
     const_strs: [str: str],          // a str const's folded value (MYLA-84)
+    const_bools: [str: bool],        // a bool const's, which an `if` on it is decided by (`Lower.known`, MYLA-1731)
     resolved: [int32: Type],
     structs: [StructInfo],
     enums: [EnumInfo],
@@ -140,6 +141,10 @@ pub struct CodeGen {
     // be emitted, and the names of those queued; drained with the functions
     type_jobs: [Want],
     type_jobs_seen: [str: bool],
+    // the `eq` of the `#derive(Eq)` types (`P.eq`) not emitted yet, each its
+    // type's place in `decls`, and those asked for (`request_plain`, MYLA-1731)
+    derived_eqs: [str: int32],
+    eq_jobs: [int32],
     drop_emitted: [str],
     // the release routines that defer past a depth (MYLA-389), by kind:
     // `__drop_routines`, which `__drop_drain` calls through
@@ -358,7 +363,8 @@ pub fun windows_dlls() -> [(str, [str])] {
                         "UpdateWindow", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "SetWindowTextW", "GetKeyState",
                         "MapVirtualKeyW", "SetCapture", "ReleaseCapture", "SetCursor", "GetCursorPos", "SetCursorPos",
                         "WindowFromPoint", "OpenClipboard", "CloseClipboard", "EmptyClipboard", "SetClipboardData",
-                        "GetClipboardData"]),
+                        "GetClipboardData", "ClientToScreen", "ScreenToClient", "GetClientRect", "IsZoomed",
+                        "GetSystemMetrics", "TrackMouseEvent", "GetCapture", "SystemParametersInfoW"]),
         ("gdi32.dll", ["GetStockObject", "SetDIBitsToDevice", "CreateCompatibleDC", "CreateCompatibleBitmap", "SelectObject",
                        "BitBlt", "GetDIBits", "DeleteObject", "DeleteDC", "GetDeviceCaps"]),
         ("dwmapi.dll", ["DwmSetWindowAttribute"]),
@@ -373,6 +379,8 @@ pub fun windows_dlls() -> [(str, [str])] {
 #test("CreateWindowExW")["user32.dll"]
 #test("SetDIBitsToDevice")["gdi32.dll"]
 #test("OpenClipboard")["user32.dll"]
+#test("ClientToScreen")["user32.dll"]
+#test("TrackMouseEvent")["user32.dll"]
 #test("DwmSetWindowAttribute")["dwmapi.dll"]
 #test("GlobalAlloc")["kernel32.dll"]
 #test("CreateEventW")["kernel32.dll"]
@@ -392,9 +400,11 @@ pub fun new_codegen(c: Checker) -> CodeGen {
     var passed_on: [str: [int32]] = [:]
     for p in c.passed_on { passed_on[p.func] = with_int(int_list(passed_on.get(p.func)), p.index) }
     var const_strs: [str: str] = [:]
+    var const_bools: [str: bool] = [:]
     for n in c.const_values.keys() {
         match c.const_values[n] {
             CV.CVStr(t) => { const_strs[n] = t },
+            CV.CVBool(b) => { const_bools[n] = b },
             _ => {},
         }
     }
@@ -435,6 +445,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         decls: c.decls,
         bcodes: c.bcodes,
         const_strs: const_strs,
+        const_bools: const_bools,
         resolved: c.resolved,
         structs: c.structs,
         enums: c.enums,
@@ -449,7 +460,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         lam_jobs: [], lam_seen: [:], chains: [:], cur_chain: [], partial_jobs: [], fnval_set: [],
         uses_float: false,
         epilogue: "", cold_traps: [], cold_keys: [:], cold_from: 0, ret_type: None,
-        need_drop: [], type_jobs: [], type_jobs_seen: [:], drop_emitted: [], drop_kinds: [], need_clone: [], clone_emitted: [],
+        need_drop: [], type_jobs: [], type_jobs_seen: [:], derived_eqs: [:], eq_jobs: [], drop_emitted: [], drop_kinds: [], need_clone: [], clone_emitted: [],
         need_walk: [], need_deep: [], deep_inline: [], deep_clone: [], need_deepc: [], deepc_clone: [], walk_retain: [], walk_emitted: [], helper_seen: [:],
         need_sb: false,
         line_spans: [], prelude_id: 0,
@@ -2260,6 +2271,13 @@ impl CodeGen {
         return ("std$rt$alloc", "std$rt$free")
     }
 
+    // Whether a value crossing between tasks is copied deeply (D92), so that
+    // types and environments have routines that do: with tasks, but not on
+    // wasm32, whose one worker shares nothing between threads (D133;
+    // `Inst.Deep` in ownership.my). There they were a tenth of a lib/ui
+    // program, which nothing called (MYLA-1733).
+    fun copies_deeply(self) -> bool { return self.frames && !self.wasm }
+
     // The runtime routines std.rt has that the code generator calls by name
     // (MYLA-162): a list's growth, and with tasks the executor's; each the
     // name the rest of the runtime calls and the function standing for it.
@@ -2271,7 +2289,10 @@ impl CodeGen {
         // unqualified when std.platform is the entry, `platform_fn`)
         var out = [("__exit_program", "std$rt$exit_program"), ("__on_raw_signal", self.platform_fn("raw_signal")), ("__panic_report", "std$rt$panic_report"), ("__list_grow", "std$rt$list_grow"), ("__sb_append_bytes", "std$rt$sb_append_bytes"), ("__map_new", "std$rt$map_new"), ("__map_lookup", "std$rt$map_lookup"), ("__equal_bytes", "std$rt$equal_bytes"), ("__func_retain", "std$rt$func_retain"), ("__func_drop", "std$rt$func_drop")]
         if self.frames {
-            for p in [("__sched_init", "std$rt$sched_init"), ("__workers_count", "std$rt$workers_count"), ("__task_cancel", "std$rt$task_cancel"), ("__task_cancelled", "std$rt$task_cancelled"), ("__failed_wait", "std$rt$failed_wait"), ("__wait_stopped", "std$rt$wait_stopped"), ("__exec_push", "std$rt$exec_push"), ("__exec_yield_push", "std$rt$exec_yield_push"), ("__exec_find", "std$rt$exec_find"), ("__exec_peek", "std$rt$exec_peek"), ("__wake_waiters", "std$rt$wake_waiters"), ("__actor_leave", "std$rt$actor_leave"), ("__task_wait", "std$rt$task_wait"), ("__actor_enter_rt", "std$rt$actor_enter"), ("__exec_loop", "std$rt$exec_run"), ("__deep_str", "std$rt$deep_str"), ("__dclone_str", "std$rt$dclone_str"), ("__dclone_cell", "std$rt$dclone_cell"), ("__deep_env", "std$rt$deep_env"), ("__dclone_env", "std$rt$dclone_env"), ("__panic_report_tasks", "std$rt$panic_report_tasks"), ("myla___sleep", "std$rt$sleep_frame"), ("__cancel_after", "std$rt$cancel_after"), ("__task_end", "std$rt$task_end"), ("myla___wait_fd", "std$rt$wait_fd"), ("myla___wait_fd2", "std$rt$wait_fd2"), ("myla___wait_sock", "std$rt$wait_sock")] { out.push(p) }
+            for p in [("__sched_init", "std$rt$sched_init"), ("__workers_count", "std$rt$workers_count"), ("__task_cancel", "std$rt$task_cancel"), ("__task_cancelled", "std$rt$task_cancelled"), ("__failed_wait", "std$rt$failed_wait"), ("__wait_stopped", "std$rt$wait_stopped"), ("__exec_push", "std$rt$exec_push"), ("__exec_yield_push", "std$rt$exec_yield_push"), ("__exec_find", "std$rt$exec_find"), ("__exec_peek", "std$rt$exec_peek"), ("__wake_waiters", "std$rt$wake_waiters"), ("__actor_leave", "std$rt$actor_leave"), ("__task_wait", "std$rt$task_wait"), ("__actor_enter_rt", "std$rt$actor_enter"), ("__exec_loop", "std$rt$exec_run"), ("__panic_report_tasks", "std$rt$panic_report_tasks"), ("myla___sleep", "std$rt$sleep_frame"), ("__cancel_after", "std$rt$cancel_after"), ("__task_end", "std$rt$task_end"), ("myla___wait_fd", "std$rt$wait_fd"), ("myla___wait_fd2", "std$rt$wait_fd2"), ("myla___wait_sock", "std$rt$wait_sock")] { out.push(p) }
+        }
+        if self.copies_deeply() {
+            for p in [("__deep_str", "std$rt$deep_str"), ("__dclone_str", "std$rt$dclone_str"), ("__dclone_cell", "std$rt$dclone_cell"), ("__deep_env", "std$rt$deep_env"), ("__dclone_env", "std$rt$dclone_env")] { out.push(p) }
         }
         return out
     }
@@ -2291,6 +2312,7 @@ impl CodeGen {
         // `take_ir`); generic ones stamped out per instance (D13).
         self.find_kept_params()
         self.find_tag_enums()
+        self.find_derived_eqs()
         let m = self.request_fn(en, [])
         let names = self.rt_alloc_names()
         let a = self.request_fn(names.0, [])
@@ -2302,7 +2324,7 @@ impl CodeGen {
         let ps = self.request_fn("std$rt$print_str", [])
         var draining = true
         while draining {
-            while self.fn_worklist.len() > 0 || self.lam_jobs.len() > 0 || self.type_jobs.len() > 0 {
+            while self.fn_worklist.len() > 0 || self.lam_jobs.len() > 0 || self.type_jobs.len() > 0 || self.eq_jobs.len() > 0 {
                 if self.fn_worklist.len() > 0 {
                     let job = self.fn_worklist.pop()
                     self.subst = job.subst
@@ -2313,6 +2335,8 @@ impl CodeGen {
                     // a routine that may call functions, which join the
                     // worklist (MYLA-313)
                     self.emit_type_job(self.type_jobs.pop())
+                } else if self.eq_jobs.len() > 0 {
+                    self.emit_derived_eq(self.eq_jobs.pop())
                 } else {
                     let lj = self.lam_jobs.pop()
                     if self.lam_seen.contains(lj.lifted) { continue }
@@ -2347,6 +2371,7 @@ impl CodeGen {
         // a window's routines, in a Windows program that registers a window
         // class (std.platform's `window_open`, MYLA-1106) and no other
         if self.windows && self.imports.contains("RegisterClassExW") { self.emit_windows_window() }
+        if self.windows && self.imports.contains("QueueUserWorkItem") { self.emit_windows_com() }
         // wasm32's dispatcher of the imports, the window's among them in a
         // program that opens one (MYLA-1145)
         if self.wasm { self.emit_syscall_wasm() }
@@ -2526,14 +2551,14 @@ impl CodeGen {
         }
         for line in self.strdata { out.push(line) }
         // each environment's routines, which its first word points at:
-        // its drop function, its clone and its deep copy (with tasks, D92;
-        // else 0), on every target (`env_record_of`, MYLA-263); one shared
+        // its drop function, its clone and its deep copy (`copies_deeply`,
+        // D92; else 0), on every target (`env_record_of`, MYLA-263); one shared
         // by the environments owning nothing
         out.push("\t.balign 8")
         // (std.rt's functions by their own names: wasm has no aliases)
         out.push("__env_plain_routines:")
         out.push(format("\t.quad myla_{}", self.rt_alloc_names().1))
-        if self.frames {
+        if self.copies_deeply() {
             out.push("\t.quad myla_std$rt$dclone_cell")
             out.push("\t.quad myla_std$rt$deep_str")
         } else {
@@ -2548,7 +2573,7 @@ impl CodeGen {
         for l in self.env_records {
             out.push(format("myla_{}_env_routines:", l))
             out.push(format("\t.quad myla_{}_env_drop", l))
-            if self.frames {
+            if self.copies_deeply() {
                 out.push(format("\t.quad myla_{}_env_clone", l))
                 out.push(format("\t.quad myla_{}_env_deep", l))
             } else {
@@ -2887,7 +2912,7 @@ impl CodeGen {
                 let nb = self.norm.block(b)
                 self.resolved = self.norm.resolved
                 self.norm.resolved = [:]
-                return FunData { line: fd.line, col: fd.col, sp: fd.sp, name: fd.name, params: fd.params, ret_type: fd.ret_type, body: Some(nb), attributes: fd.attributes, type_params: fd.type_params, receiver: fd.receiver, is_pub: fd.is_pub, is_async: fd.is_async }
+                return FunData { line: fd.line, col: fd.col, sp: fd.sp, name: fd.name, params: fd.params, ret_type: fd.ret_type, body: Some(nb), attributes: fd.attributes, type_params: fd.type_params, receiver: fd.receiver, is_pub: fd.is_pub, is_priv: fd.is_priv, is_async: fd.is_async }
             },
             None => {},
         }
@@ -2919,7 +2944,16 @@ impl CodeGen {
             self.resolved = [:]
             match job.body {
                 ExprOrBlock.EB_Block(b) => { job.body = ExprOrBlock.EB_Block(self.norm.block(b)) },
-                ExprOrBlock.EB_Expr(ex) => { job.body = ExprOrBlock.EB_Block(self.norm.returning(ex, false)) },
+                ExprOrBlock.EB_Expr(ex) => {
+                    let nb = match tfunc_ret(job.ftype) {
+                        Some(t) => self.norm.returning(ex, false),
+                        None => {
+                            let run = self.norm.running(ex)
+                            self.norm.block(run)
+                        },
+                    }
+                    job.body = ExprOrBlock.EB_Block(nb)
+                },
             }
             self.resolved = self.norm.resolved
             self.norm.resolved = [:]
@@ -3131,8 +3165,17 @@ impl CodeGen {
     }
 
     // Queue the non-generic function `name` (a generic instance is named by
-    // its mangled name, and queued from `IrFunc.instances`).
+    // its mangled name, and queued from `IrFunc.instances`), or the routine a
+    // derived `eq` is.
     fun request_plain(var self, name: str) {
+        match self.derived_eqs.get(name) {
+            Some(i) => {
+                self.derived_eqs.remove(name)
+                self.eq_jobs.push(i)
+                return
+            },
+            None => {},
+        }
         if self.has_func(name) && self.sig_of(name).type_params.len() == 0 { let m = self.request_fn(name, []) }
         // an async function's `__new` (D90): the function itself, whose
         // frame function emits it
@@ -3761,7 +3804,7 @@ impl CodeGen {
         // built as IR with std.rt's allocator (MYLA-162); with tasks, the
         // env's deep copy and clone too, which `__deep_env` and
         // `__dclone_env` find in its record (D92, MYLA-263)
-        if self.frames {
+        if self.copies_deeply() {
             self.emit_env_routine(env_deep_ir(self, lifted, owned, false))
             self.emit_env_routine(env_deep_ir(self, lifted, owned, true))
             // their captures' routines, kinds of `__drop_drain`'s (M15)
@@ -4016,28 +4059,30 @@ impl CodeGen {
 
     // -- end of the float runtime
 
-    // `{T}.eq(self, other) -> bool` for each `#derive(Eq)` type, built as IR
-    // (`derived_eq_ir`, MYLA-162): structural equality, field by field or tag
-    // and payload, through each component's own `eq` (written or derived).
-    fun emit_derived_eq(var self) {
+    // `{T}.eq(self, other) -> bool` for the `#derive(Eq)` type declared at
+    // `decls[i]`, built as IR (`derived_eq_ir`, MYLA-162): structural
+    // equality, field by field or tag and payload, through each component's
+    // own `eq` (written or derived). Emitted once something emitted compares
+    // two such values (MYLA-1731).
+    fun emit_derived_eq(var self, i: int32) {
+        let d = self.decls[i]
+        let is_enum = match d.kind { DeclKind.EnumDecl(_, _, _, _, _) => true, _ => false }
+        let r = derived_eq_ir(self, decl_type_name(d), is_enum)
+        self.emit_routine(r.f, d.id, d.line, d.col)
+        self.request_wants(r.wants)
+    }
+
+    // The types whose `eq` `emit_derived_eq` writes, by its name.
+    fun find_derived_eqs(var self) {
+        var i = 0
         for d in self.decls {
-            match d.kind {
-                DeclKind.StructDecl(name, fields, attrs, tps, isp, act) => {
-                    if tps.len() == 0 && attrs_have_derive_eq(attrs) {
-                        let r = derived_eq_ir(self, name, false)
-                        self.emit_routine(r.f, d.id, d.line, d.col)
-                        self.request_wants(r.wants)
-                    }
-                },
-                DeclKind.EnumDecl(name, variants, attrs, tps, isp) => {
-                    if tps.len() == 0 && attrs_have_derive_eq(attrs) {
-                        let r = derived_eq_ir(self, name, true)
-                        self.emit_routine(r.f, d.id, d.line, d.col)
-                        self.request_wants(r.wants)
-                    }
-                },
-                _ => {},
+            let derives = match d.kind {
+                DeclKind.StructDecl(name, fields, attrs, tps, isp, act) => tps.len() == 0 && attrs_have_derive_eq(attrs),
+                DeclKind.EnumDecl(name, variants, attrs, tps, isp) => tps.len() == 0 && attrs_have_derive_eq(attrs),
+                _ => false,
             }
+            if derives { self.derived_eqs[decl_type_name(d) + ".eq"] = i }
+            i += 1
         }
     }
 
@@ -4867,6 +4912,15 @@ pub fun tfunc_params(t: Type) -> [Type] {
 pub fun tfunc_ret(t: Type) -> Option<Type> {
     match unasync(t) { Type.TFunc(p, r) => { return r }, _ => {} }
     return None
+}
+
+// The name of the struct or enum `d` declares, "" for another declaration.
+fun decl_type_name(d: Decl) -> str {
+    return match d.kind {
+        DeclKind.StructDecl(name, _, _, _, _, _) => name,
+        DeclKind.EnumDecl(name, _, _, _, _) => name,
+        _ => "",
+    }
 }
 
 #test([])[false]

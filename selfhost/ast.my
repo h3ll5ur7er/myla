@@ -142,7 +142,7 @@ pub fun is_unread_body(b: Block) -> bool {
 
 // `fd` with the marker of an unread body in place of its body, at its
 // body's place: the argument of cases that compile one.
-#test(fun_of("fun f() { }"))[FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 12 }, name: "f", params: [], ret_type: None, body: Some(Block { line: 1, col: 9, sp: SrcSpan { sline: 1, scol: 9, eline: 1, ecol: 9 }, stmts: [] }), attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false }]
+#test(fun_of("fun f() { }"))[FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 12 }, name: "f", params: [], ret_type: None, body: Some(Block { line: 1, col: 9, sp: SrcSpan { sline: 1, scol: 9, eline: 1, ecol: 9 }, stmts: [] }), attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false }]
 pub fun unread_fun(fd: FunData) -> FunData {
     var g = fd
     match fd.body {
@@ -176,7 +176,9 @@ pub enum StmtKind {
 // `bound_args`: each bound's type arguments, `I: Iterator<T>` (D171), [] for
 // a trait without them
 pub struct TypeParam { line: int32, col: int32, sp: SrcSpan, name: str, bounds: [str], bound_args: [[TypeExpr]] }
-pub struct Field { line: int32, col: int32, sp: SrcSpan, name: str, ty: TypeExpr }
+// `is_priv`: reached only from the modules of its package (D395,
+// MYLA-1480); its position is the `priv`'s then
+pub struct Field { line: int32, col: int32, sp: SrcSpan, name: str, ty: TypeExpr, is_priv: bool }
 pub struct Variant { line: int32, col: int32, sp: SrcSpan, name: str, payload: [TypeExpr] }
 pub struct ImportPath { line: int32, col: int32, sp: SrcSpan, dots: int32, segments: [str] }
 pub struct ImportItem { line: int32, col: int32, sp: SrcSpan, name: str, alias: Option<str> }
@@ -196,6 +198,7 @@ pub struct FunData {
     type_params: [TypeParam],
     receiver: Option<str>,
     is_pub: bool,
+    is_priv: bool,     // a method reached only from its package's modules (D395, MYLA-1480)
     is_async: bool,    // D89
 }
 
@@ -482,9 +485,12 @@ fun dump_typaram(tp: TypeParam) -> str {
     return format("(tp {} {})", sstr(tp.name), wrap_list(bs))
 }
 
-#test(Field { line: 1, col: 1, sp: no_span(), name: "xs", ty: type_expr_of("[int]") })["(field \"xs\" (ltype (tref \"int\" [])))"]
+// A `priv` field (D395) as `(priv-field …)`, so that the dump of a field
+// without the mark is what it was before.
+#test(Field { line: 1, col: 1, sp: no_span(), name: "xs", ty: type_expr_of("[int]"), is_priv: false })["(field \"xs\" (ltype (tref \"int\" [])))"]
+#test(Field { line: 1, col: 1, sp: no_span(), name: "n", ty: type_expr_of("int"), is_priv: true })["(priv-field \"n\" (tref \"int\" []))"]
 fun dump_field(f: Field) -> str {
-    return format("(field {} {})", sstr(f.name), dump_type(f.ty))
+    return format("({} {} {})", choose(f.is_priv, "priv-field", "field"), sstr(f.name), dump_type(f.ty))
 }
 
 #test(Variant { line: 1, col: 1, sp: no_span(), name: "Empty", payload: [] })["(variant \"Empty\" [])"]
@@ -517,13 +523,17 @@ fun dump_importitem(it: ImportItem) -> str {
     return format("(iitem {} {})", sstr(it.name), opt_sstr(it.alias))
 }
 
+#test(FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("self"), is_pub: false, is_priv: true, is_async: false })["(priv-fun \"m\" [] nil nil [] [] \"self\" false)"]
 #test(fun_of("fun g() { print(1) }"))["(fun \"g\" [] nil (block [(exprstmt (call (name \"print\") [(int 1 nil false)]))]) [] [] nil false)"]
 fun dump_fun(f: FunData) -> str {
     let body = match f.body {
         Some(b) => dump_block(b),
         None => "nil",
     }
-    return format("({} {} {} {} {} {} {} {} {})", choose(f.is_async, "async-fun", "fun"), sstr(f.name), join_map(f.params, dump_param), opt_type(f.ret_type), body, join_map(f.attributes, dump_attr), join_map(f.type_params, dump_typaram), opt_sstr(f.receiver), bstr(f.is_pub))
+    // a `priv` method (D395) as `priv-fun`, `priv-async-fun`: the dump of
+    // one without the mark is what it was before
+    let kw = choose(f.is_async, "async-fun", "fun")
+    return format("({} {} {} {} {} {} {} {} {})", choose(f.is_priv, "priv-" + kw, kw), sstr(f.name), join_map(f.params, dump_param), opt_type(f.ret_type), body, join_map(f.attributes, dump_attr), join_map(f.type_params, dump_typaram), opt_sstr(f.receiver), bstr(f.is_pub))
 }
 
 #test(decl_of("pub struct P { x: int }"))["(struct \"P\" [(field \"x\" (tref \"int\" []))] [] [] true)"]

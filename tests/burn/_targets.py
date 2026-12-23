@@ -26,6 +26,13 @@ SUITES = [
     # every platform module the same interface, in Myla's terms (MYLA-701)
     "tests.burn.test_platform_interface",
     "tests.burn.test_net",
+    # std.dbus against a private dbus-daemon (MYLA-1584): Linux's, and
+    # `Unsupported` on wasm32 and Windows (DbusUnsupported)
+    "tests.burn.test_dbus",
+    # lib/ui's AT-SPI2 bridge on a private bus (MYLA-1587): Linux's; a
+    # program for wasm32 or Windows builds none and says nothing
+    # (NoBridgeElsewhere)
+    "tests.burn.test_atspi",
     "tests.burn.test_term",
     "tests.burn.test_http",
     # a deadline's end and a cancel beside many timers (MYLA-456)
@@ -60,6 +67,9 @@ SUITES = [
     # the target (MYLA-424)
     "tests.burn.test_toml",
     "tests.burn.test_images",
+    # lib/nn: its gradients and trainings, and the same weights to the last bit
+    # as the interpreter's (MYLA-1914)
+    "tests.burn.test_nn",
     # the review's generators: deep copies between tasks, reads beside a
     # mutation, writes into containers, generic code per width, the
     # library at extreme arguments, the parsers built --checked (MYLA-555)
@@ -78,6 +88,7 @@ SUITES = [
     # schedule they had without it (the timing tests among them, test_http's
     # and test_stdio's, run beside the same neighbours)
     "tests.burn.test_router",
+    "tests.burn.test_ui_automation",
 ]
 
 # A test that reads the x86-64 code ends there, skipped, on another target,
@@ -100,6 +111,9 @@ _PAGE = "std.window in a page is wasm32's: the suite builds for wasm32 itself (s
 
 _BOTH = {
     **{t: _X86_CODE for t in _X86_TESTS},
+    "test_nn.Interpreted": "the interpreter's runs are the host's",
+    "test_nn.Documented": "it reads a page",
+    "test_nn.NotCarried": "it runs the host's interpreter",
     "test_std_modules.StdModuleCases.test_interpreted": "the interpreter's runs are the host's",
     "test_float_print.FloatPrint.test_random_floats_print_in_few_instructions":
         "it counts the host's instructions (an emulator's aren't the program's)",
@@ -236,6 +250,7 @@ WINE_ONLY = {
     # on Windows itself the interpreter is Windows' (MYLA-780: every module's
     # cases pass interpreted by a Windows-built myla.exe under Wine)
     "test_std_modules.StdModuleCases.test_interpreted",
+    "test_nn.Interpreted", "test_nn.Documented", "test_nn.NotCarried",
 }
 
 

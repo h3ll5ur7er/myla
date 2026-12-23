@@ -1,28 +1,73 @@
 # std.quaternion
 
-Rotations of 3D space as `float64` quaternions (D201, [[MYLA-587]]); `std.quaternion32` is the same module in `float32`. `Quat` has the fields `x`, `y`, `z` (the vector part) and `w`, and is made by `from_axis_angle(axis, angle)`, `from_rotation_x/y/z(angle)`, `from_euler_xyz(x, y, z)` (x first, then y, then z), `quat(x, y, z, w)` and `Quat.identity()` ([[Language/Standard-library/Algebra]]). `a * b` rotates by `b` first, as matrices do ([[Language/Standard-library/Matrix]]), and `q * v` rotates the `Vec3` `v`.
+A quaternion describes a rotation in space. Use one to turn 3D objects, to combine turns, and to move smoothly from one direction to another. You needn't know the mathematics behind it.
 
 ```myla
-import std.float as float
 from std.vector import vec3
-from std.quaternion import Quat, from_axis_angle
+from std.quaternion import from_axis_angle
 
 fun main() {
-    let q = from_axis_angle(vec3(0.0, 0.0, 1.0), float.PI / 2.0)
-    let v = q * vec3(1.0, 0.0, 0.0)
-    print(f"{v.x.round()} {v.y.round()} {v.z}")
-    let half = Quat.identity().slerp(q, 0.5)
-    let w = half * vec3(1.0, 0.0, 0.0)
-    print((w.x - (float.PI / 4.0).cos()).abs() < 1e-12)
-    let (axis, angle) = q.to_axis_angle()
-    print(f"{axis.z} {(angle - float.PI / 2.0).abs() < 1e-12}")
+    let turn = from_axis_angle(vec3(0.0, 0.0, 1.0), 90.0.to_radians())
+    print(f"{turn * vec3(1.0, 0.0, 0.0):.1}")
 }
 // output:
-// 0 1 0
-// true
-// 1 true
+// (0.0, 1.0, 0.0)
 ```
 
-Methods: `dot`, `length`, `length_squared`, `normalized`, `conjugate`, `inverse`, `slerp(end, t)` (the shorter arc, at a constant angular speed), `to_mat3`, `to_mat4`, `to_axis_angle`, `to_f32`; operators `*` (by a quaternion, a `Vec3`, a scalar), `s * q`, `+`, `-`, `-q`. The rotation methods expect a unit quaternion, which every constructor but `quat` gives. `length` and `normalized` scale a quaternion whose squares would over- or underflow first, and a quaternion prints as `(x, y, z, w)`, a spec applied to each component.
+`std.quaternion` calculates in `float64`, `std.quaternion32` has the same names in `float32`.
 
-A quaternion is the JSON array `[x, y, z, w]`, as glTF writes a node's `"rotation"` (D206, [[Language/Standard-library/Matrix#json]]); a decoded one isn't normalized.
+[TOC]
+
+## Make one
+
+Angles are in radians: `90.0.to_radians()`.
+
+| Function | Gives |
+| --- | --- |
+| `from_axis_angle(axis: Vec3, angle) -> Quat` | a turn around an axis of length 1 |
+| `from_rotation_x(angle)`, `from_rotation_y(angle)`, `from_rotation_z(angle)` | a turn around one of the three axes |
+| `from_euler_xyz(x, y, z) -> Quat` | three turns, around x, then y, then z |
+| `Quat.identity()` | no turn |
+| `quat(x, y, z, w) -> Quat` | from its four numbers, which are also the fields |
+
+## Use it
+
+| Operation or method | Does |
+| --- | --- |
+| `q * v` | turns the vector `v` |
+| `a * b` | one turn that does `b` first, then `a` |
+| `inverse()`, `conjugate()` | the turn back |
+| `slerp(end: Quat, t) -> Quat` | a turn on the way to `end`: `t` 0 is here, 1 is there |
+| `to_axis_angle() -> (Vec3, float64)` | the axis and the angle |
+| `to_mat3() -> Mat3`, `to_mat4() -> Mat4` | the same turn as a [[Language/Standard-library/Matrix]] |
+| `normalized()`, `length()`, `length_squared()`, `dot(o)` | with length 1; its length; the square of it; the dot product |
+| `to_f32()` | for `std.quaternion32` (there it is `to_f64()`) |
+| `a + b`, `a - b`, `-a`, `q * 2.0`, `2.0 * q` | number by number; rarely needed |
+
+Halfway between two directions:
+
+```myla
+from std.vector import vec3
+from std.quaternion import Quat, from_rotation_z
+
+fun main() {
+    let start = Quat.identity()
+    let end = from_rotation_z(90.0.to_radians())
+    let (axis, angle) = start.slerp(end, 0.5).to_axis_angle()
+    print(f"{angle.to_degrees():.1} degrees around {axis:.0}")
+}
+// output:
+// 45.0 degrees around (0, 0, 1)
+```
+
+A quaternion prints as `(x, y, z, w)`. In JSON it is a list of four numbers.
+
+## Pitfalls
+
+- **Angles are in radians.**
+- **`quat(…)`** doesn't check that its length is 1, and neither does reading one from JSON. Call `normalized()`.
+- **The order matters**: `a * b` and `b * a` are different turns.
+
+## See also
+
+[[Language/Standard-library/Matrix]], [[Language/Standard-library/Vector]].

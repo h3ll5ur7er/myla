@@ -10,9 +10,14 @@ import std.process as process
 import ui
 from std.window import Event
 from ui import TestApp, Model, by, dark
+from ui.mylamono import myla_mono
+from app.model import Msg
+import msg
 from app.headless import test_font
-from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app, cards
+from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app, cards, column_shown, sidebar_shown, pane_shown, tree_shown
+from views.host import Still
 import views.sidebar as sidebar
+import views.editor as editor
 from views.board_previews import sample_bar, sample_search, sample_palette, sample_asking, refusing_column
 
 fun wanted() -> bool {
@@ -26,22 +31,18 @@ fun pinned(name: str) -> str {
     return path.join(base, name + ".png")
 }
 
-// `t` with the test font, at `w` by `h` points and scale 2, after a
-// first frame and a resize to the same size: a list builds two rows in its first
-// frame whatever its height (MYLA-1322), the next rebuild the rest.
+// `t` with the test font, at `w` by `h` points and scale 2.
 async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) -> TestApp<S, M, ()> {
     var t = start
     t.face = test_font()
     t = t.size(w, h).scale(2.0)
-    let first = t.picture()
-    await t.send(Event.Resize(w * 2, h * 2, 2.0))
     return t
 }
 
 #test
 async fun a_short_column() {
     if wanted() {
-        var t = await sized(ui.test(sample_column(3), ()), 260, 360)
+        var t = await sized(ui.test(Still { view: column_shown(sample_column(3)) }, ()), 260, 360)
         t.expect_picture(pinned("column"))
     }
 }
@@ -49,7 +50,7 @@ async fun a_short_column() {
 #test
 async fun the_sidebar() {
     if wanted() {
-        var t = await sized(ui.test(sample_sidebar(), ()), 210, 520)
+        var t = await sized(ui.test(Still { view: sidebar_shown(sample_sidebar()) }, ()), 210, 520)
         t.expect_picture(pinned("sidebar"))
     }
 }
@@ -57,9 +58,9 @@ async fun the_sidebar() {
 #test
 async fun the_task_pane_light_and_dark() {
     if wanted() {
-        var t = await sized(ui.test(sample_pane(), ()), 380, 560)
+        var t = await sized(ui.test(Still { view: pane_shown(sample_pane()) }, ()), 380, 560)
         t.expect_picture(pinned("task_pane"))
-        var d = await sized(ui.test(sample_pane(), ()).theme(dark()), 380, 560)
+        var d = await sized(ui.test(Still { view: pane_shown(sample_pane()) }, ()).theme(dark()), 380, 560)
         d.expect_picture(pinned("task_pane_dark"))
     }
 }
@@ -67,7 +68,7 @@ async fun the_task_pane_light_and_dark() {
 #test
 async fun the_wiki_tree() {
     if wanted() {
-        var t = await sized(ui.test(sample_tree(), ()), 240, 200)
+        var t = await sized(ui.test(Still { view: tree_shown(sample_tree()) }, ()), 240, 200)
         t.expect_picture(pinned("wiki_tree"))
     }
 }
@@ -100,31 +101,30 @@ async fun the_smallest_window() {
     }
 }
 
+// ---- in Swiss German (MYLA-1640): the same views, a picture a locale ---------
+
+#test
+async fun the_window_and_the_task_pane_in_swiss_german() {
+    if wanted() {
+        var t = await sized(ui.test(sample_app("tasks/Editor/DEMO-7.md", false), ()).locale("de-CH"), 1280, 800)
+        t.expect_picture(pinned("window.de-CH"))
+        var p = await sized(ui.test(Still { view: pane_shown(sample_pane()) }, ()).locale("de-CH"), 380, 560)
+        p.expect_picture(pinned("task_pane.de-CH"))
+        var s = await sized(ui.test(Still { view: sidebar_shown(sample_sidebar()) }, ()).locale("de-CH"), 210, 520)
+        s.expect_picture(pinned("sidebar.de-CH"))
+    }
+}
+
 // ---- wave 2's board (MYLA-1308 to MYLA-1310) --------------------------------
-
-// A view as a model with no messages, for the driver.
-struct Still {
-    view: ui.View,
-}
-
-impl Model<int, ()> for Still {
-    fun update(var self, msg: int, cx: ui.Context<int, ()>) -> [ui.Job] {
-        return []
-    }
-
-    fun body(self, cx: ui.Context<int, ()>) -> ui.View {
-        return self.view
-    }
-}
 
 #test
 async fun the_filter_bar_and_the_search() {
     if wanted() {
-        var b = await sized(ui.test(sample_bar(), ()), 900, 90)
+        var b = await sized(ui.test(Still { view: sample_bar() }, ()), 900, 90)
         b.expect_picture(pinned("filter_bar"))
-        var s = await sized(ui.test(sample_search(), ()), 600, 320)
+        var s = await sized(ui.test(Still { view: sample_search() }, ()), 600, 320)
         s.expect_picture(pinned("search"))
-        var d = await sized(ui.test(sample_search(), ()).theme(dark()), 600, 320)
+        var d = await sized(ui.test(Still { view: sample_search() }, ()).theme(dark()), 600, 320)
         d.expect_picture(pinned("search_dark"))
     }
 }
@@ -149,14 +149,12 @@ async fun the_palette_and_the_alert_over_the_board() {
 
 // ---- in the font the tools carry (MYLA-1420) --------------------------------
 // The pictures above use the test font, which every layout was tuned with;
-// a window draws with Fira Code, wider and with taller lines, so its main
+// a window draws with Myla Mono, wider and with taller lines, so its main
 // states and a card in each state are pinned in it too (`carried_*.png`).
 
 // `start` in the carried font, as `sized` makes it in the test font.
 async fun carried<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) -> TestApp<S, M, ()> {
     var t = start.typeface(ui.carried()).size(w, h).scale(2.0)
-    let first = t.picture()
-    await t.send(Event.Resize(w * 2, h * 2, 2.0))
     return t
 }
 
@@ -183,9 +181,44 @@ async fun cards_in_the_carried_font_light_and_dark() {
 #test
 async fun a_task_and_the_search_in_the_carried_font() {
     if wanted() {
-        var p = await carried(ui.test(sample_pane(), ()), 380, 560)
+        var p = await carried(ui.test(Still { view: pane_shown(sample_pane()) }, ()), 380, 560)
         p.expect_picture(pinned("carried_task_pane"))
-        var s = await carried(ui.test(sample_search(), ()), 600, 320)
+        var s = await carried(ui.test(Still { view: sample_search() }, ()), 600, 320)
         s.expect_picture(pinned("carried_search"))
+    }
+}
+
+// ---- in French, Italian and Vietnamese (MYLA-1832) ---------------------------
+// Drawn with Myla Mono, which has every letter of the three (the test font
+// has none of Vietnamese's own).
+
+#test
+async fun the_window_in_french_italian_and_vietnamese() {
+    if wanted() {
+        for tag in ["fr-CH", "it-CH", "vi"] {
+            var t = ui.test(sample_app("tasks/Board/DEMO-5.md", false), ()).locale(tag).typeface(myla_mono()).size(1280, 800).scale(2.0)
+            t.expect_picture(pinned(f"window.{tag}"))
+        }
+    }
+}
+
+// A dialog with fields, and the alert whose buttons don't fit on a row in
+// French.
+#test
+async fun two_dialogs_in_french_italian_and_vietnamese() {
+    if wanted() {
+        for tag in ["fr-CH", "it-CH", "vi"] {
+            var t = ui.test(sample_app("", false), ()).locale(tag).typeface(myla_mono()).size(640, 420).scale(2.0)
+            t.rt.apply(Msg.NewTask)
+            await t.press(by.id("new-create"))
+            t.expect_picture(pinned(f"new_task.{tag}"))
+        }
+        // three buttons that a point or two keep from a row in Vietnamese
+        for tag in ["fr-CH", "vi"] {
+            var a = ui.test(sample_app("tasks/Board/DEMO-5.md", false), ()).locale(tag).typeface(myla_mono()).size(640, 420).scale(2.0)
+            a.rt.apply(Msg.Editor(editor.Msg.Edit("# Changed")))
+            await a.press(by.message(msg.wiki()))
+            a.expect_picture(pinned(f"unsaved.{tag}"))
+        }
     }
 }

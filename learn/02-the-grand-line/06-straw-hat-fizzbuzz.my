@@ -24,5 +24,7 @@
 // `StrawHat` for multiples of both.
 //
 // Write `main` from scratch so it prints the fifteen lines. Gum-Gum... Pistol!
+//
+// Look it up: [[Tutorial/Loops]], [[Tutorial/Decisions]].
 fun main() {
 }

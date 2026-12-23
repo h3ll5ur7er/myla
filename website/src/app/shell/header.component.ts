@@ -59,6 +59,7 @@ export class HeaderComponent {
   readonly menu = signal(false);
   readonly links = [
     { path: '/quickstart', label: 'Quickstart' },
+    { path: '/tutorial', label: 'Tutorial' },
     { path: '/docs', label: 'Docs' },
     { path: '/reference', label: 'Reference' },
     { path: '/learn', label: 'Learn' },

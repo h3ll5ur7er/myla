@@ -1,0 +1,22 @@
+//~ type error: 'draft' is the view's state: it changes only in an action block
+//~ help: write 'action { draft = … }'
+// A lambda holds copies of what it captures (D93); only an action block
+// writes the view's state when it fires (D421).
+from ui.controls import text_field
+from ui.binding import Binding
+from ui.view import Action, no_action
+
+view field() {
+    state draft = ""
+
+    body {
+        text_field("Draft", Binding { value: draft, set: (s: str) => {
+            draft = s
+            return no_action()
+        } })
+    }
+}
+
+fun main() {
+    let v = field()
+}

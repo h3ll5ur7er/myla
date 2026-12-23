@@ -1,9 +1,9 @@
-// The app loop (MYLA-1184, docs/Architecture/UI.md, D354): a model with
-// messages. One UI task owns the model; one inbox (a `task.Channel`) takes
-// the messages of actions, senders and jobs; the window's events are read
-// by the same task. `update` never waits: work that takes time is a job it
-// returns, run as a task of the run's group. A rebuild and a frame happen
-// only when something changed, and only the damaged rectangles are painted.
+// The app loop (docs/Architecture/UI.md): a model with messages. One UI task
+// owns the model; one inbox (a `task.Channel`) takes the messages of
+// actions, senders and jobs; the window's events are read by the same task.
+// `update` never waits: work that takes time is a job it returns, run as a
+// task of the run's group. A rebuild and a frame happen only when something
+// changed, and only the damaged rectangles are painted.
 
 import std.task as task
 import std.font as font
@@ -11,18 +11,37 @@ import std.fs as fs
 import std.image as image
 import std.window as window
 from std.task import Group, TaskId
-from std.window import Window, Event, Waker, FrameColors
+from std.window import Window, Event, Waker, FrameColors, TextInput
 from std.image import Image8
 from .theme import Theme, Color, light
-from .view import View, Action, Env, env_for, empty
+from .view import action_of, View, Action, Env, Live, Announcement, env_for, empty
 from .fonts import Typeface, typeface, carried
 from .element import Element, matcher, no_element
 from .layout import Node, Engine, engine, NEVER
 from .overlay import overlay_world
 from .paint import Painter, painter_for
-from .events import Interaction, interaction
+from .events import Interaction, interaction, semantics_of
 from .binding import Binding
+from .local import merged, is_local_tag
+from std.json import Json
+from std.platform import SOCKETS
 from .scroll import Blit, scroll_damage, scroll_world
+import .features as features
+import .automation as automation
+import .record as record
+from .access import AccessHub, AccessPort, no_hub, bridges_off
+from .mirror import with_mirror
+import .atspi as atspi
+import .uia as uia
+from .titlebar import TitleBar, BarPlan, system_bar, bar_plan, framed_body
+import .ibus as ibus
+from .lang import Lang, Label, Labelled, lang_of
+from .view import env_inside
+import std.i18n as i18n
+from .motion import Animation, Motion, MotionSetting, motion, motion_reduced, FRAME_NS
+from .view import Mod, fired
+from .paint import damage
+from std.i18n import Message, Catalog, Locale
 
 // What reaches the UI task: a message, or the end of a job (internal).
 pub enum Input<M> {
@@ -30,19 +49,25 @@ pub enum Input<M> {
     Done(int)
 }
 
-// Work `update` asks for: an async closure run as a task of its own. A job
-// with a key cancels the running job of that key first (the latest wins).
+// Background work that `update` asks for. A job with a key first stops the
+// running one with the same key. Made by `cx.perform`, `job` and `keyed_job`.
 pub struct Job {
     key: str,
     run: async () -> (),
+    priv say: str,
+    priv live: Live,
+    // no work: the change it came with is animated (`cx.animate`)
+    priv animation: Option<Animation>,
+    // no work: the window closes (`cx.close_window`)
+    priv close: bool,
 }
 
 pub fun job(f: async () -> ()) -> Job {
-    return Job { key: "", run: f }
+    return Job { key: "", run: f, say: "", live: Live.Off, animation: None, close: false }
 }
 
 pub fun keyed_job(key: str, f: async () -> ()) -> Job {
-    return Job { key: key, run: f }
+    return Job { key: key, run: f, say: "", live: Live.Off, animation: None, close: false }
 }
 
 // A way back to the UI task for a job, a task or an actor: `await
@@ -51,17 +76,16 @@ pub struct Sender<T> {
     post: async (T) -> (),
 }
 
-// What `update` and `body` are given: the way to make actions, senders,
-// bindings and jobs that post to the inbox, and the program's dependencies
-// (`deps`). `inbox`, `waker` (the window's, which every post wakes:
-// MYLA-1190) and `relay` are internal. A component's context, made by
-// `map`, posts through `relay` (its messages wrapped in the parent's),
-// and its `inbox` is one nobody reads.
+// What `update` and `body` get: it makes actions, bindings and jobs that send
+// messages, and holds what the program was given as `deps`. The other fields
+// are internal.
 pub struct Context<M, D> {
     inbox: task.Channel<Input<M>>,
     deps: D,
-    waker: Option<Waker>,
-    relay: Option<async (M) -> ()>,
+    priv waker: Option<Waker>,
+    priv relay: Option<async (M) -> ()>,
+    // the window's language as the last frame had it (MYLA-1635)
+    priv lang: Lang,
 }
 
 // The UI task's window woken after a post to its inbox, so that its loop
@@ -90,9 +114,9 @@ impl<M, D> Context<M, D> {
     // An action that posts `m`.
     fun send(self, m: M) -> Action {
         let post = self.poster()
-        return Action { fire: async () => {
+        return action_of(async () => {
             await post(m)
-        } }
+        })
     }
 
     // A sender that posts the message `f` makes of what it is given.
@@ -106,30 +130,69 @@ impl<M, D> Context<M, D> {
     // The value `value` and, for a new one, the action posting `to(new)`.
     fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {
         let post = self.poster()
-        return Binding { value: value, set: (x: T) => Action { fire: async () => {
+        return Binding { value: value, set: (x: T) => action_of(async () => {
             await post(to(x))
-        } } }
+        }) }
+    }
+
+    // Lets a screen reader say something that isn't shown, such as "Saved".
+    // Return it from `update`. For text on the screen that changes, use
+    // `.live()`.
+    fun announce<L: Labelled>(self, text: L, how: Live = Live.Polite) -> Job {
+        return Job { key: "", run: async () => {}, say: self.lang.text_of(text), live: if how == Live.Off { Live.Polite } else { how }, animation: None, close: false }
+    }
+
+    // Animates what the message changes in the window. Return it from
+    // `update`, for a change that no button's action asked for, such as a
+    // job's result.
+    fun animate(self, a: Animation = Animation.Default) -> Job {
+        return Job { key: "", run: async () => {}, say: "", live: Live.Off, animation: Some(a), close: false }
+    }
+
+    // Closes the window. Return it from `update`, for a Quit command, or once
+    // the model has dealt with what `.on_window_close` asked. Jobs still
+    // running are stopped: to save first, close when the save has reported.
+    fun close_window(self) -> Job {
+        return Job { key: "", run: async () => {}, say: "", live: Live.Off, animation: None, close: true }
+    }
+
+    // The text of a label or message in the window's language now, for a file
+    // name or the clipboard.
+    fun text<L: Labelled>(self, l: L) -> str {
+        return self.lang.text_of(l)
+    }
+
+    // The window's language: its tags, the locale that formats numbers and
+    // dates (`cx.lang().locale()`), the catalog of a domain
+    // (`cx.lang().catalog(d)`, a value a job can take along).
+    fun lang(self) -> Lang {
+        return self.lang
+    }
+
+    // The locale whose data formats numbers and dates in the window's
+    // language (std.i18n's `number`, `date`, … take it).
+    fun locale(self) -> Locale {
+        return self.lang.locale()
     }
 
     // A job that runs `f` and posts the message `to` makes of its result.
-    fun perform<T>(self, f: async () -> T, to: (T) -> M) -> Job {
+    // With a `key`, it first stops the running one with the same key.
+    fun perform<T>(self, f: async () -> T, to: (T) -> M, key: str = "") -> Job {
         let post = self.poster()
-        return job(async () => {
+        return keyed_job(key, async () => {
             let v = await f()
             await post(to(v))
         })
     }
 
-    // The context of a component whose messages are `C`s: what it posts
-    // reaches this context wrapped, `wrap(c)` (a variant, `Msg.Sidebar`,
-    // or a lambda, `(c) => Msg.Column(i, c)`), and its jobs are this
-    // context's jobs. The dependencies are the same.
+    // A context for a part of the program with its own messages: `wrap` turns
+    // them into yours, as `Msg.Sidebar` or `(c) => Msg.Column(i, c)`.
     fun map<C>(self, wrap: (C) -> M) -> Context<C, D> {
         let post = self.poster()
         let unread: task.Channel<Input<C>> = task.unbounded()
         return Context { inbox: unread, deps: self.deps, waker: self.waker, relay: Some(async (c: C) => {
             await post(wrap(c))
-        }) }
+        }), lang: self.lang }
     }
 }
 
@@ -143,7 +206,7 @@ pub fun context_for_tests<M>() -> Context<M, ()> {
 // `#test` cases of a model that has dependencies.
 pub fun context_with<M, D>(deps: D) -> Context<M, D> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
-    return Context { inbox: inbox, deps: deps, waker: None, relay: None }
+    return Context { inbox: inbox, deps: deps, waker: None, relay: None, lang: lang_of([]) }
 }
 
 // A program's model: `update` applies a message (and may ask for jobs),
@@ -153,11 +216,10 @@ pub trait Model<M, D> {
     fun body(self, cx: Context<M, D>) -> View
 }
 
-// How a run starts: the window's title and size in points, the theme, and
-// the font: faces given (`face`, with a bold one or not), a file to read
-// (`font_path`), a family of the system's fonts (`family`, "" its sans
-// serif), else the font the tools carry (Fira Code, `ui.fonts`), so a
-// program looks the same on every machine (MYLA-1283).
+// How a window starts: its title, its size in points, its theme and its
+// font. Make them with `options()` and change what you need with the methods
+// below. Without a font named, the program draws with Myla Mono, which comes
+// with the library, so it looks the same on every computer.
 pub struct Options {
     title: str,
     width: int,
@@ -165,22 +227,82 @@ pub struct Options {
     theme: Theme,
     face: Option<font.Font>,
     bold_face: Option<font.Font>,
+    faces: Option<Typeface>,
     font_path: str,
     family: Option<str>,
-    // the system's frame left as it is (`system_frame()`), not tinted with
-    // the theme (MYLA-1432)
+    // Leaves the window's frame in the system's colours instead of the
+    // theme's.
     system_frame: bool,
+    // accessibility bridges the loop starts (`bridge`, MYLA-1583), and
+    // whether each listens from the first frame
+    priv bridges: [(async (AccessPort) -> (), bool)],
+    // the locales the window speaks, most wanted first (None: the
+    // system's, `i18n.system_locales()`), and catalogs by domain
+    // (MYLA-1635)
+    priv locales: Option<[str]>,
+    priv catalogs: [(str, ([str]) -> Catalog)],
+    // the title when it is a message (`title` is then "")
+    priv said_title: Option<Message>,
+    // who draws the title bar (`title_bar`)
+    priv bar: BarPlan,
+    // whether animations run
+    priv motion: MotionSetting,
 }
 
 pub fun options() -> Options {
-    return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, font_path: "",
-                     family: None, system_frame: false }
+    return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, faces: None, font_path: "",
+                     family: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None, bar: system_bar(), motion: MotionSetting.System }
 }
 
 impl Options {
-    fun title(self, t: str) -> Options {
+    // Whether animations run: `.Full` always, `.Reduced` never. Without it
+    // they run unless the person asked the system for less motion.
+    fun motion(self, m: MotionSetting) -> Options {
         var o = self
-        o.title = t
+        o.motion = m
+        return o
+    }
+
+    // The window's title: a `str` or a message (made text in the window's
+    // language, and again after a language switch).
+    fun title<L: Labelled>(self, t: L) -> Options {
+        var o = self
+        match t.label() {
+            Plain(s) => {
+                o.title = s
+                o.said_title = None
+            }
+            Said(m) => {
+                o.title = ""
+                o.said_title = Some(m)
+            }
+        }
+        return o
+    }
+
+    // The window's title as it opens: a message's made text in the
+    // language the run starts in.
+    fun title_text(self) -> str {
+        return match self.said_title {
+            Some(m) => lang_from(self).text(m)
+            None => self.title
+        }
+    }
+
+    // The language to start in, such as `"de-CH"`; without it, the system's.
+    // `"qps"` shows a test language.
+    fun locale(self, tag: str) -> Options {
+        var o = self
+        o.locales = Some(if tag.len() > 0 { [tag] } else { [] })
+        return o
+    }
+
+    // The catalogs of the messages of `domain` (a generated module's
+    // `catalog_for`), for every view and for `cx.text`; a view's
+    // `.messages(domain, f)` does it for what is inside.
+    fun messages(self, domain: str, make: ([str]) -> Catalog) -> Options {
+        var o = self
+        o.catalogs.push((domain, make))
         return o
     }
 
@@ -203,6 +325,15 @@ impl Options {
         var o = self
         o.face = Some(f)
         o.bold_face = bold
+        o.faces = None
+        return o
+    }
+
+    // The faces `tf` for text: a family's regular, bold and italic ones,
+    // and the features code takes (`ui.typeface(…)`).
+    fun typeface(self, tf: Typeface) -> Options {
+        var o = self
+        o.faces = Some(tf)
         return o
     }
 
@@ -214,17 +345,35 @@ impl Options {
         return o
     }
 
-    // The system's family `name` ("" for its sans serif, std.font's
-    // `default_families`), with its bold face if it has one.
-    // The window's frame (its title bar and border) left in the system's
-    // colours: by default it takes the theme's, dark with a dark theme,
-    // where the platform allows (MYLA-1432).
+    // Leaves the window's frame in the system's colours instead of the
+    // theme's.
     fun system_frame(self, yes: bool = true) -> Options {
         var o = self
         o.system_frame = yes
         return o
     }
 
+    // Who draws the window's title bar: the system, the library in the look
+    // of your program (`.Drawn`), or your own views with a `title_bar` among
+    // them (`.Own`). Where a system insists on its own, there is no second
+    // one.
+    fun title_bar(self, t: TitleBar) -> Options {
+        var o = self
+        o.bar = bar_plan(t)
+        return o
+    }
+
+    // Runs an accessibility service of your own beside the window. `f` gets
+    // the port to it; with `listening`, it is sent every change from the
+    // start.
+    fun bridge(self, f: async (AccessPort) -> (), listening: bool = false) -> Options {
+        var o = self
+        o.bridges.push((f, listening))
+        return o
+    }
+
+    // An installed font by its name; `""` for the system's usual one. If it
+    // isn't there, the library's font stays.
     fun font_family(self, name: str) -> Options {
         var o = self
         o.family = Some(name)
@@ -236,6 +385,9 @@ impl Options {
 // family named, else (and when a file or family isn't found) the carried
 // font.
 pub fun typeface_of(o: Options) -> Typeface {
+    if let Some(tf) = o.faces {
+        return tf
+    }
     if o.face.is_some() {
         return typeface(o.face, o.bold_face)
     }
@@ -257,8 +409,9 @@ pub fun face_of(o: Options) -> Option<font.Font> {
     return typeface_of(o).regular
 }
 
-// The faces of the file `path`: its first face, and a face of weight 600
-// or more of the same family when it is a collection that has one.
+// The faces of the file `path`: its first face, and, when it is a
+// collection that has them, faces of the same family of weight 600 or more
+// and italic ones.
 pub fun file_typeface(path: str) -> Option<Typeface> {
     let Ok(bytes) = fs.read_bytes(path) else {
         return None
@@ -267,19 +420,28 @@ pub fun file_typeface(path: str) -> Option<Typeface> {
         return None
     }
     var bold: Option<font.Font> = None
+    var italic: Option<font.Font> = None
+    var bold_italic: Option<font.Font> = None
     for i in 1..font.face_count(bytes) {
         if let Ok(f) = font.parse(bytes, i) {
-            if bold.is_none() && f.family == regular.family && f.weight >= 600 && !f.italic {
-                bold = Some(f)
+            if f.family != regular.family {
+                continue
+            }
+            if f.weight >= 600 && f.italic {
+                bold_italic = Some(bold_italic.unwrap_or(f))
+            } else if f.weight >= 600 {
+                bold = Some(bold.unwrap_or(f))
+            } else if f.italic {
+                italic = Some(italic.unwrap_or(f))
             }
         }
     }
-    return Some(typeface(Some(regular), bold))
+    return Some(typeface(Some(regular), bold, italic, bold_italic))
 }
 
 // The faces of the system's family `name` ("" its sans serif): its face
-// nearest weight 400, upright, and its face nearest 700 when that is 600
-// or more.
+// nearest weight 400, upright, its face nearest 700 when that is 600 or
+// more, and the italic ones where it has them.
 fun family_typeface(name: str) -> Option<Typeface> {
     let faces = font.scan(font.system_dirs())
     let Some(info) = font.find_in(faces, name, 400, false) else {
@@ -288,13 +450,18 @@ fun family_typeface(name: str) -> Option<Typeface> {
     let Some(regular) = parse_face(info.path, info.index) else {
         return None
     }
-    var bold: Option<font.Font> = None
-    if let Some(b) = font.find_in(faces, info.family, 700, false) {
-        if b.weight >= 600 {
-            bold = parse_face(b.path, b.index)
-        }
+    let bold = family_face(faces, info.family, true, false)
+    let italic = family_face(faces, info.family, false, true)
+    let bold_italic = family_face(faces, info.family, true, true)
+    return Some(typeface(Some(regular), bold, italic, bold_italic))
+}
+
+// The family's face of a style, None when the nearest isn't one.
+fun family_face(faces: [font.FaceInfo], family: str, bold: bool, italic: bool) -> Option<font.Font> {
+    let Some(i) = font.find_in(faces, family, if bold { 700 } else { 400 }, italic) else {
+        return None
     }
-    return Some(typeface(Some(regular), bold))
+    return if (i.weight >= 600) == bold && i.italic == italic { parse_face(i.path, i.index) } else { None }
 }
 
 fun parse_face(path: str, index: int) -> Option<font.Font> {
@@ -304,40 +471,80 @@ fun parse_face(path: str, index: int) -> Option<font.Font> {
     return font.parse(bytes, index).ok()
 }
 
+// The most times a frame is laid out until its lists show all they can.
+const PASSES: int = 6
+
 // A run's state (internal; the test driver works it step by step): the
 // model, the last body, the element tree, the nodes shown, the interaction,
 // the canvas, the jobs.
 pub struct Runtime<S, M, D> {
     model: S,
     cx: Context<M, D>,
-    env: Env,
-    body: View,
-    have_body: bool,
+    priv env: Env,
+    priv body: View,
+    priv have_body: bool,
     element: Element,
-    next_eid: int,
+    priv next_eid: int,
     engine: Engine,
     nodes: [Node],
+    // what is painted: `nodes`, or where they are on their way there
+    // (ui/motion.my); what `.animation` and `.transition` said at `nodes`;
+    // whether the painted ones were on their way; whether a frame is due
+    // for them alone
+    priv shown: [Node],
+    priv tells: [(int, Mod)],
+    priv motion: Motion,
+    priv moving: bool,
+    priv step: bool,
     ui: Interaction,
-    painter: Painter,
-    width: int,
-    height: int,
+    priv painter: Painter,
+    priv width: int,
+    priv height: int,
     model_dirty: bool,
     look_dirty: bool,
     full: bool,
     damage: [image.Rect],
-    pending: [Job],
-    running: [int: bool],
-    keyed: [str: (int, TaskId)],
-    next_job: int,
-    rebuilds: int,
-    frames: int,
-    clock: int64,
+    priv pending: [Job],
+    priv running: [int: bool],
+    priv keyed: [str: (int, TaskId)],
+    priv next_job: int,
+    priv rebuilds: int,
+    // how many times `body` was asked
+    bodies: int,
+    priv frames: int,
+    priv clock: int64,
+    // when the clock changes the picture next, and when the tree
     wake: int64,
+    priv tree_wake: int64,
     blits: [Blit],
     // the window's title as a function of the model (`run_titled`)
-    title: Option<(S) -> str>,
+    priv title: Option<(S) -> str>,
     // the window's frame in the theme's colours (MYLA-1432)
-    tint: bool,
+    priv tint: bool,
+    // what is said to assistive technology (MYLA-1581), kept only while
+    // something hears it (`hearing`: the test driver, a bridge): the
+    // announcements, and the live regions' texts of the last frame
+    priv hearing: bool,
+    priv said: [Announcement],
+    priv lives: [int: (Live, str)],
+    // the bridges (MYLA-1583): their ports, what was sent them; the
+    // bridges to start with the loop (`Options.bridge`); whether what is
+    // said is kept after it is sent (the test driver's log)
+    priv hub: AccessHub,
+    priv bridges: [(async (AccessPort) -> (), bool)],
+    priv keep_said: bool,
+    // the catalogs made so far (MYLA-1635), by `catalog_key`
+    priv cats: [str: Catalog],
+    // the window's title when it is a message (`Options.title`)
+    priv said_title: Option<Message>,
+    // the title bar the library puts above the body, in a window without
+    // the system's frame (`ui.frame`, ui/titlebar.my)
+    priv bar: Option<() -> View>,
+    // the theme the root view sets, which the window's ground follows
+    // (MYLA-1244), as the last rebuild found it
+    ground: Theme,
+    // the model asked for the window to be closed (`cx.close_window`)
+    priv closing: bool,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -350,21 +557,43 @@ pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Opt
 pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: Typeface, width: int, height: int, scale: float) -> Runtime<S, M, D> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
     let e = env_for(theme, scale, tf)
-    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None, relay: None }, env: e, body: empty(),
-                     have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
+    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None, relay: None, lang: e.lang }, env: e, body: empty(),
+                     have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], shown: [], tells: [], motion: motion(), moving: false,
+                     step: false, ui: interaction(),
                      painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false }
+                     next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, tree_wake: NEVER, blits: [], title: None, tint: false,
+                     hearing: false, said: [], lives: [:], hub: no_hub(), bridges: [], keep_said: false, cats: [:], said_title: None, bar: None, ground: theme, closing: false }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // Whether a frame is wanted: something changed, or damage waits.
-    fun dirty(self) -> bool {
-        return self.model_dirty || self.look_dirty || self.full || self.damage.len() > 0 || self.blits.len() > 0
+    priv fun dirty(self) -> bool {
+        return self.model_dirty || self.look_dirty || self.step || self.full || self.damage.len() > 0 || self.blits.len() > 0
+    }
+
+    // The action `a` fired: what it changes is animated if it asks for it.
+    priv async fun fire(var self, a: Action) {
+        if let Some(how) = await fired(a) {
+            self.motion.ask(how)
+        }
+    }
+
+    // The nodes as they are painted now: `nodes`, or where they are on their
+    // way there.
+    fun painted(self) -> [Node] {
+        return self.shown
+    }
+
+    // Whether animations are left out: each change shows its end at once.
+    fun reduce_motion(var self, yes: bool) {
+        self.motion.reduced = yes
+        self.env.reduce_motion = yes
+        self.look_dirty = true
     }
 
     // Whether the tree is behind the model or the looks.
-    fun stale(self) -> bool {
+    priv fun stale(self) -> bool {
         return self.model_dirty || self.look_dirty || !self.have_body
     }
 
@@ -373,13 +602,27 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         var model = self.model
         let jobs = model.update(m, self.cx)
         self.model = model
-        self.pending.extend(jobs)
+        for j in jobs {
+            if j.close {
+                self.closing = true
+            } else if let Some(a) = j.animation {
+                self.motion.ask(a)
+            } else if j.say.len() > 0 {
+                if self.hearing {
+                    self.said.push(Announcement { text: j.say, live: j.live, eid: 0 })
+                }
+            } else {
+                self.pending.push(j)
+            }
+        }
         self.model_dirty = true
     }
 
-    // What the inbox holds now, taken: the number of messages applied.
+    // What the inbox holds now, taken: the number of messages applied. A
+    // focus the program moved since is told to `.on_focus_change` first.
     async fun drain(var self) -> int {
         var n = 0
+        await self.tell_focus()
         while true {
             match await self.cx.inbox.try_recv() {
                 Ok(i) => {
@@ -397,8 +640,33 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         return n
     }
 
+    // `.on_focus_change`'s views told where the focus is now, once the tree
+    // is up to date.
+    priv async fun tell_focus(var self) {
+        if self.stale() {
+            return
+        }
+        for a in self.ui.focus_news(self.nodes) {
+            await self.fire(a)
+        }
+    }
+
+    // The window's close button pressed: whether the window closes. A view's
+    // `.on_window_close` is asked first.
+    async fun close_pressed(var self) -> bool {
+        if self.stale() {
+            self.rebuild()
+        }
+        let Some(a) = self.ui.close_asks(self.nodes) else {
+            self.closing = true
+            return true
+        }
+        await self.fire(a)
+        return false
+    }
+
     // One input taken (a wait's result).
-    fun take(var self, i: Input<M>) {
+    priv fun take(var self, i: Input<M>) {
         match i {
             Message(m) => { self.apply(m) }
             Done(id) => { self.running.remove(id) }
@@ -406,7 +674,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     }
 
     // The jobs asked for, started in the group `g`.
-    async fun start_jobs(var self, g: Group<()>) {
+    priv async fun start_jobs(var self, g: Group<()>) {
         let jobs = self.pending
         self.pending = []
         for j in jobs {
@@ -445,7 +713,15 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                 self.full = true
                 self.look_dirty = true
             }
+            State(st) => {
+                self.ui.frame.state = st
+                self.look_dirty = true
+            }
             _ => {
+                if let Focus(on) = e {
+                    self.look_dirty = self.look_dirty || on != self.ui.frame.active
+                    self.ui.frame.active = on
+                }
                 // input goes to the tree as it now is
                 if self.stale() {
                     self.rebuild()
@@ -453,15 +729,106 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                 var ui = self.ui
                 ui.changed = false
                 ui.now = self.clock
-                let actions = ui.handle(self.nodes, e, self.env.scale)
+                var actions = ui.handle(self.nodes, e, self.env.scale)
+                actions.extend(ui.focus_news(self.nodes))
                 self.ui = ui
+                if !self.dirty() {
+                    // an action before that changed nothing asked for it
+                    self.motion.asked = None
+                }
                 if ui.changed {
                     self.look_dirty = true
                 }
                 for a in actions {
-                    await a.fire()
+                    await self.fire(a)
                 }
                 await self.run_edits()
+                await self.run_slots()
+            }
+        }
+    }
+
+    // Whether an input method's composition is shown.
+    fun composing(self) -> bool {
+        return self.ui.composition().is_some()
+    }
+
+    // Where text is typed in the window now, in its pixels, for the input
+    // method: None while what is focused takes no text.
+    fun text_place(var self) -> Option<TextInput> {
+        if self.stale() {
+            self.rebuild()
+        }
+        let (r, secure, many) = self.ui.text_place(self.nodes)?
+        let k = self.env.scale
+        return Some(TextInput { x: (r.x * k).round() as int, y: (r.y * k).round() as int, width: (r.width * k).ceil() as int,
+                                height: (r.height * k).ceil() as int, secure: secure, multiline: many })
+    }
+
+    // The window's input method brought up to date with the frame painted: a
+    // composition whose element lost the focus (or its text) to the program
+    // ended, the caret's place told, and the input method made to forget
+    // what the tree composes no more (docs/Architecture/UI/Input-methods.md).
+    priv async fun tell_input(var self, win: Window) -> Window {
+        var w = win
+        if self.ui.composes_astray(self.nodes) {
+            var ui = self.ui
+            let acts = ui.end_composition(self.nodes, self.env.scale)
+            self.ui = ui
+            self.look_dirty = true
+            for a in acts {
+                await a.fire()
+            }
+        }
+        if !self.stale() {
+            w.set_text_input(self.text_place())
+        }
+        return self.forget_composed(w)
+    }
+
+    // The window's input method made to forget what the tree composes no
+    // more: a click or a key ended it here. Not in a secret text, which
+    // shows no composition but takes a dead key's letter.
+    priv fun forget_composed(self, win: Window) -> Window {
+        var w = win
+        let secret = match w.text_input() {
+            Some(i) => i.secure
+            None => false
+        }
+        if w.composing() && !self.composing() && !secret {
+            w.cancel_composition()
+        }
+        return w
+    }
+
+    // The slots' writes the actions just fired asked for (MYLA-1474,
+    // D391): each value stored by its element, and the last views matched
+    // again at the next frame (the look is dirty, not the model). A write
+    // to a slot the last match didn't expand (its element gone) is
+    // dropped. A second write to a slot composes with the first (D416
+    // proposed): each was worked out from the value the views were built
+    // with, so what it changed from that value is taken (`merged`).
+    priv async fun run_slots(var self) {
+        let Some(ch) = self.ui.slot_queue else {
+            return
+        }
+        // the values the views were built with, of the slots written
+        var built: [int: Json] = [:]
+        while true {
+            match await ch.try_recv() {
+                Ok((eid, j)) => {
+                    if self.ui.locals.contains(eid) {
+                        let now = self.ui.slots.get(eid).unwrap_or(self.ui.locals[eid])
+                        if let Some(base) = built.get(eid) {
+                            self.ui.slots[eid] = merged(base, now, j)
+                        } else {
+                            built[eid] = now
+                            self.ui.slots[eid] = j
+                        }
+                        self.look_dirty = true
+                    }
+                }
+                Err(_) => { return }
             }
         }
     }
@@ -469,7 +836,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // The editing commands the actions just fired asked for (a context
     // menu's Copy, a program's `edit_commands`), done on the focused text
     // view (MYLA-1215).
-    async fun run_edits(var self) {
+    priv async fun run_edits(var self) {
         let Some(ch) = self.ui.scroll.text.edits else {
             return
         }
@@ -481,7 +848,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                     self.ui = ui
                     self.look_dirty = true
                     for a in acts {
-                        await a.fire()
+                        await self.fire(a)
                     }
                 }
                 Err(_) => { return }
@@ -494,7 +861,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // the window keeps its events meanwhile, D383) and given to the view
     // that asked. A window without a clipboard leaves copy and paste off,
     // quietly: their commands show disabled.
-    async fun clip_with(var self, win: Window) {
+    priv async fun clip_with(var self, win: Window) {
         if self.ui.copy_out.is_none() && self.ui.paste_into <= 0 {
             return
         }
@@ -517,8 +884,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                     self.ui = ui
                     self.look_dirty = true
                     for a in acts {
-                        await a.fire()
+                        await self.fire(a)
                     }
+                    await self.run_slots()
                 }
                 Err(e) => {
                     self.ui.paste_into = 0
@@ -528,7 +896,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         }
     }
 
-    fun clipboard_failed(var self, e: window.WindowError) {
+    priv fun clipboard_failed(var self, e: window.WindowError) {
         if let Unsupported(_) = e {
             self.ui.scroll.text.clip = false
             self.look_dirty = true
@@ -541,25 +909,51 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         if self.model_dirty || !self.have_body {
             self.body = self.model.body(self.cx)
             self.have_body = true
+            self.bodies += 1
         }
         self.env.now = self.clock
+        // the catalogs made so far, for `with_env`'s `text_of` (MYLA-1635)
+        self.env.lang = self.env.lang.with_made(self.cats)
         // what the text views' menus and a program's editing commands can do
         self.env.edit = self.ui.refresh_edits(self.nodes)
         let k = self.env.scale
-        // twice when a list's rows didn't cover what it shows (ui/list.my)
+        self.ui.frame.width = (self.width as float) / k
+        self.ui.frame.height = (self.height as float) / k
+        self.env.window = self.ui.frame.info(self.env.edit)
+        let shown = if self.ui.frame.own { framed_body(self.body, self.bar, self.ui.frame.bare() && self.ui.frame.edges && !self.ui.frame.state.maximized) } else { self.body }
+        // again while a list's rows don't cover what it shows (ui/list.my):
+        // once for a jump or a resize, more where measured rows are much
+        // lower than estimated
         var passes = 0
-        while passes < 2 {
+        while passes < PASSES {
             var m = matcher(self.next_eid, self.ui.marks)
             m.scroll = self.ui.scroll
             m.overlay = self.ui.overlay // lane O
-            let (rv, el) = m.resolve(self.body, self.env, self.element)
+            m.slots = self.ui.slots
+            m.slot_queue = self.ui.slot_queue
+            m.cats = self.cats
+            self.cats = [:]
+            let (rv, el) = m.resolve(shown, self.env, self.element)
+            self.cats = m.cats
+            // the layout says numbers in a language too: from the same catalogs
+            self.env.lang = self.env.lang.with_made(self.cats)
+            m.cats = [:]
             self.next_eid = m.next
             self.element = el
+            let ground = self.root_theme(rv)
+            if ground != self.ground {
+                self.ground = ground
+                self.full = true
+            }
+            m.scroll = scroll_world()
+            m.overlay = overlay_world()
+            m.slots = [:]
+            self.ui.locals = m.locals
+            // what gone elements kept goes with them (D392)
+            self.ui.forget(m.gone)
             // the engine and the worlds it changes taken out while it lays
             // out, so that each has one owner: shared, the first change of
             // each map would copy it (MYLA-1379)
-            m.scroll = scroll_world()
-            m.overlay = overlay_world()
             var g = self.engine
             self.engine = engine()
             g.focused = self.ui.marks.focused
@@ -575,31 +969,91 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.ui.fields = g.fields
             self.ui.scroll = g.scroll
             self.ui.take_overlay(g.overlay) // lane O
-            self.wake = m.wake.min(g.wake)
-            passes = if g.scroll.again { passes + 1 } else { 2 }
+            self.tree_wake = m.wake.min(g.wake)
+            passes = if g.scroll.again { passes + 1 } else { PASSES }
         }
-        let old = self.nodes
+        // `cx.text` speaks the language of the window's root view
+        self.cx.lang = env_inside(self.body, self.env).lang.with_made(self.cats)
+        self.motion.turn(self.nodes, self.tells, self.engine.nodes, self.engine.tells, self.clock, k)
         self.nodes = self.engine.nodes
-        if self.full {
-            self.damage = [image.rect(0, 0, self.width, self.height)]
-            self.blits = []
-        } else {
-            // a scroll view that only scrolled moves its pixels first
-            let (bl, dm) = scroll_damage(old, self.nodes, k, self.width, self.height, self.damage)
-            self.blits.extend(bl)
-            self.damage.extend(dm)
+        self.tells = self.engine.tells
+        if self.hearing && (self.engine.lives.len() > 0 || self.lives.len() > 0) {
+            self.hear_lives()
         }
+        self.show()
         self.model_dirty = false
         self.look_dirty = false
         self.rebuilds += 1
+    }
+
+    // The theme of the root view `rv` (the window's as matched) inside its own
+    // modifiers: the body's, past the title bar the library puts around it
+    // and the slots of a view with state.
+    priv fun root_theme(self, rv: View) -> Theme {
+        var at = rv
+        var e = env_inside(at, self.env)
+        if self.ui.frame.own {
+            // as `framed_body` made it
+            at = at.children()[0]
+            if self.bar.is_some() {
+                at = at.children()[1]
+            }
+            e = env_inside(at, e)
+        }
+        while is_local_tag(at.tag()) && at.children().len() == 1 {
+            at = at.children()[0]
+            e = env_inside(at, e)
+        }
+        return e.theme
+    }
+
+    // What is painted at the clock's time for the nodes laid out, and its
+    // damage added.
+    priv fun show(var self) {
+        let k = self.env.scale
+        let old = self.shown
+        self.shown = self.motion.present(self.nodes, self.clock, k)
+        let moving = self.motion.busy()
+        if self.full {
+            self.damage = [image.rect(0, 0, self.width, self.height)]
+            self.blits = []
+        } else if moving || self.moving {
+            self.damage.extend(damage(old, self.shown, k, self.width, self.height))
+        } else {
+            // a scroll view that only scrolled moves its pixels first
+            let (bl, dm) = scroll_damage(old, self.shown, k, self.width, self.height, self.damage)
+            self.blits.extend(bl)
+            self.damage.extend(dm)
+        }
+        self.moving = moving
+        self.step = false
+        self.wake = if moving { self.tree_wake.min(self.clock + FRAME_NS) } else { self.tree_wake }
+    }
+
+    // The live regions' texts compared with the last frame's: each that
+    // changed announced (one that appeared isn't: it was never said).
+    priv fun hear_lives(var self) {
+        var now: [int: (Live, str)] = [:]
+        for (eid, how, text) in self.engine.lives {
+            now[eid] = (how, text)
+            if let Some((_, was)) = self.lives.get(eid) {
+                if was != text && text.len() > 0 {
+                    self.said.push(Announcement { text: text, live: how, eid: eid })
+                }
+            }
+        }
+        self.lives = now
     }
 
     // The frame clock at `now` ns: what is drawn by it (a caret's blink, an
     // animation) changes when its time comes.
     fun tick(var self, now: int64) {
         self.clock = now
-        if now >= self.wake {
+        if now >= self.tree_wake {
             self.look_dirty = true
+        }
+        if self.moving {
+            self.step = true
         }
     }
 
@@ -608,6 +1062,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     fun frame(var self) -> (Image8, [image.Rect]) {
         if self.stale() || (self.full && self.damage.len() == 0) {
             self.rebuild()
+        } else if self.step {
+            // an animation's next frame: nothing laid out again
+            self.show()
         }
         var rs: [image.Rect] = []
         for b in self.blits {
@@ -618,11 +1075,12 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         let painted = self.damage
         self.damage = []
         rs.extend(painted)
-        let bg = self.env.theme.color(Color.Window)
+        let bg = self.ground.color(Color.Window)
         // painted in place: a copy of the painter would share the canvas, and
         // the first change would copy all its pixels
+        self.painter.share(self.ui.scroll.text.decoded)
         for r in painted {
-            self.painter.paint_region(self.nodes, bg, r)
+            self.painter.paint_region(self.shown, bg, r)
         }
         if self.full {
             self.full = false
@@ -632,17 +1090,97 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     }
 }
 
-// The model run in the window `win` until the window closes or, for a
-// headless window, its events are used up and no job runs: the model and
-// the window as they end. `first` are messages applied before the first
-// frame.
+// The language a run of the options `o` starts in: the locales asked for
+// (the system's when none), lib/ui's catalogs and those given.
+pub fun lang_from(o: Options) -> Lang {
+    var l = lang_of(o.locales.unwrap_or(i18n.system_locales()))
+    for (d, make) in o.catalogs {
+        l = l.with_messages(d, make)
+    }
+    return l
+}
+
+impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
+    // The run's window is `w`, whose title bar is made by `plan` where the
+    // system draws none.
+    fun frame_of(var self, w: Window, plan: BarPlan) {
+        let st = w.state()
+        self.ui.frame.own = !st.framed
+        self.ui.frame.edges = !(uia.ON_WINDOWS && !w.is_headless())
+        self.ui.frame.state = st
+        self.ui.frame.title = w.title()
+        self.bar = if w.lacks_frame() { plan.else_make } else { plan.make }
+        self.look_dirty = true
+    }
+
+    // The window `win` asked for what the title bar, the edges and the
+    // program's actions want of it; the window again.
+    fun ask_window(var self, win: Window) -> Window {
+        var w = win
+        for r in self.ui.frame.asked {
+            w.request(r)
+        }
+        self.ui.frame.asked = []
+        return w
+    }
+
+    // The window's title changed.
+    priv fun titled(var self, t: str) {
+        self.ui.frame.title = t
+        self.look_dirty = true
+    }
+
+    // The run speaks the language `o` asks for; a title that is a message is
+    // made text again when it changes.
+    fun speak(var self, o: Options) {
+        let l = lang_from(o)
+        self.env.lang = l
+        self.cx.lang = l
+        self.said_title = o.said_title
+        self.look_dirty = true
+    }
+
+    // The language the views of the run start in (the test driver's
+    // `.locale(tag)`): the tags asked for, and a domain's catalogs.
+    fun set_lang(var self, l: Lang) {
+        self.env.lang = l
+        self.cx.lang = l
+        self.look_dirty = true
+    }
+
+    // The language the run's views start in.
+    fun lang(self) -> Lang {
+        return self.env.lang
+    }
+
+    // The tag of the locale the window's root speaks (negotiated: `de-CH`
+    // for `de_CH.UTF-8`), its main catalog made once and kept.
+    fun lang_tag(var self) -> str {
+        let l = self.cx.lang
+        let key = l.main_key()
+        if let Some(c) = self.cats.get(key) {
+            return c.tag
+        }
+        let c = l.main_catalog()
+        self.cats[key] = c
+        return c.tag
+    }
+}
+
+// Runs the model in a window you have opened, until it is closed; a headless
+// one until its events are used up. Gives the model and the window as they are
+// at the end.
 pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window) {
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime_with(model, deps, o.theme, typeface_of(o), w0, h0, win.scale())
+    rt.speak(o)
+    rt.reduce_motion(motion_reduced(o.motion, win))
     // every post wakes the window's wait (MYLA-1190)
     var w = win
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame
+    rt.frame_of(w, o.bar)
+    rt.bridges = o.bridges
     for m in first {
         rt.apply(m)
     }
@@ -650,10 +1188,7 @@ pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first:
     return done
 }
 
-// The frame colours of a window showing the theme `t` (MYLA-1432): dark
-// for a dark theme (its window's colour darker than its text's), the title
-// bar in its surface's colour, its title in its text's, the border its
-// border's.
+// The colours a window's frame gets for this theme.
 pub fun frame_colors_of(t: Theme) -> FrameColors {
     let bg = t.color(Color.Window)
     let fg = t.color(Color.Text)
@@ -661,16 +1196,63 @@ pub fun frame_colors_of(t: Theme) -> FrameColors {
     return FrameColors { dark: lum(bg) < lum(fg), caption: Some(t.color(Color.Surface)), text: Some(fg), border: Some(t.color(Color.Border)) }
 }
 
+// The task of the bridge `f` with its port.
+fun bridge_task(f: async (AccessPort) -> (), port: AccessPort) -> async () -> () {
+    return async () => await f(port)
+}
+
 // The UI task's loop in the group `g`.
 async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g: Group<()>) -> (S, Window) {
     var rt = start
     var w = win
+    // the automation server, when MYLA_UI_AUTOMATION asks for it (MYLA-1282)
+    var auto = await automation.start(w.waker(), g)
+    // the window's events written to a file, when MYLA_UI_RECORD names one
+    var rec = automation.recorder_from_env()
+    // the session written as requests by query, when MYLA_UI_RECORD_REQUESTS
+    // names a file (MYLA-1556)
+    var scribe = record.scribe_from_env()
+    // the accessibility bridges, each a task with its port (MYLA-1583); a
+    // page's mirror among them (MYLA-1588)
+    if !bridges_off() {
+        for b in with_mirror(rt.bridges, w) {
+            let port = rt.bridge(Some(w.waker()))
+            if b.1 {
+                rt.listen_from_start()
+            }
+            let started = await g.spawn(bridge_task(b.0, port))
+        }
+        if atspi.ON_LINUX && features.ATSPI && atspi.atspi_wanted(w.is_headless()) {
+            // Linux's accessibility bridge, AT-SPI2 (MYLA-1585, D453)
+            let port = rt.bridge(Some(w.waker()))
+            let started = await g.spawn(bridge_task(atspi.atspi_bridge, port))
+        }
+        if uia.ON_WINDOWS && features.UIA && !w.is_headless() {
+            // Windows' accessibility bridge, UI Automation (MYLA-1591)
+            let port = rt.bridge(Some(w.waker()))
+            let started = await g.spawn(bridge_task(uia.uia_bridge(w.id()), port))
+        }
+    }
+    if ibus.ON_LINUX && ibus.ibus_wanted(w.shown_by()) {
+        // Linux's input methods (MYLA-1873); a Wayland compositor speaks to
+        // them itself
+        let (method, client) = ibus.ibus_method(w.waker())
+        w.set_input_method(method)
+        let started = await g.spawn(client)
+    }
+    // the rebuild the window's input method was last told of
+    var input_at = -1
+    // whether the window has the keyboard's focus, for the bridges
+    var active = true
+    // the timer that wakes the window for the clock, and when
+    var alarm: Option<TaskId> = None
+    var alarm_at = NEVER
     await rt.start_jobs(g)
     while true {
         if rt.tint {
             // the frame in the theme's colours, at the start and when it
             // changes
-            let f = frame_colors_of(rt.env.theme)
+            let f = frame_colors_of(rt.ground)
             if f != w.frame_colors() {
                 w.set_frame_colors(f.dark, caption: f.caption, text: f.text, border: f.border)
             }
@@ -678,26 +1260,46 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
         // the wait ends at a window event, a frame due or a post to the
         // inbox (each wakes the window: `Event.Wake`)
         if rt.wake < NEVER && !w.is_headless() {
-            // what the clock draws (a caret, a progress bar) needs frames
-            w.request_frame()
+            // what the clock draws: a frame now while it changes with every
+            // one (an animation, a busy bar), else a timer wakes the window
+            // when it is due (a caret's blink, a tooltip: MYLA-1281)
+            let left = rt.wake - w.now()
+            if left <= FRAME_NS {
+                w.request_frame()
+            } else if alarm_at != rt.wake {
+                if let Some(t) = alarm {
+                    let gone = await g.cancel(t)
+                }
+                let bell = w.waker()
+                alarm_at = rt.wake
+                alarm = Some(await g.spawn(async () => {
+                    await task.sleep((left / 1000000) as int)
+                    bell.wake()
+                }))
+            }
         }
+        // a headless window served waits for its client (taken before the
+        // look, so that a wake after it ends the wait)
+        let bell = auto.bell(w)
         let next = await w.next_event()
         match next {
             None => {
-                if rt.running.len() == 0 || !w.is_headless() {
-                    break
-                }
-                // a headless window's events are used up: wait for the jobs
-                if let Some(i) = await rt.cx.inbox.recv() {
-                    rt.take(i)
+                if let Some(l) = bell {
+                    // a request, a post or a job's end wakes it
+                    let woke = await l.wait()
+                } else {
+                    if rt.running.len() == 0 || !w.is_headless() {
+                        break
+                    }
+                    // a headless window's events are used up: wait for the jobs
+                    if let Some(i) = await rt.cx.inbox.recv() {
+                        rt.take(i)
+                    }
                 }
             }
             Some(e) => {
                 match e {
-                    Close => {
-                        w.close()
-                        break
-                    }
+                    Close => { let going = await rt.close_pressed() }
                     Wake => {}
                     Frame(t) => {
                         rt.tick(t)
@@ -706,14 +1308,35 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                             if rs.len() > 0 {
                                 let shown = w.present(img, rs)
                             }
+                            if rt.ui.frame.own && (uia.ON_WINDOWS || w.is_headless()) {
+                                // the title bar's place, which Windows moves
+                                // the window by
+                                w.set_parts(rt.ui.window_parts(rt.nodes, rt.env.scale))
+                            }
+                        }
+                        if rt.hub_on() {
+                            // the tree after the frame, to the bridges
+                            await rt.publish(w.title(), w.origin(), active)
                         }
                     }
                     _ => {
+                        if let Focus(on) = e {
+                            active = on
+                        }
                         // input at the frame clock's time: a double click
                         // is counted on it (MYLA-1216)
+                        rec.take(e)
+                        if scribe.on() {
+                            // the tree the event meets
+                            if rt.stale() {
+                                rt.rebuild()
+                            }
+                            scribe.take(e, semantics_of(rt.nodes, rt.ui), rt.nodes, rt.env.scale, w.now())
+                        }
                         rt.tick(w.now())
                         await rt.event(e)
                         await rt.clip_with(w)
+                        w = rt.forget_composed(w)
                         // the pointer's shape, given when it changes
                         if rt.ui.cursor != w.cursor() {
                             w.set_cursor(rt.ui.cursor)
@@ -723,17 +1346,68 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             }
         }
         let n = await rt.drain()
+        if rt.closing {
+            w.close()
+            break
+        }
         await rt.start_jobs(g)
+        if rt.bridged() {
+            // the bridges' requests, after the inbox, as the automation
+            // server's (one comparison while there is no bridge)
+            await rt.serve_access()
+            await rt.clip_with(w)
+            let m = await rt.drain()
+            if rt.closing {
+                w.close()
+                break
+            }
+            await rt.start_jobs(g)
+            if rt.hub_on() && !rt.dirty() {
+                // a bridge that just listens, or asked for a whole
+                // snapshot, gets one though no frame is due
+                await rt.publish(w.title(), w.origin(), active)
+            }
+        }
+        if SOCKETS && features.AUTOMATION && auto.serving() {
+            // the client's requests, after the inbox: each answered once the
+            // frame that followed it is painted
+            let st = await automation.serve<S, M, D>(auto, rt, w, g)
+            auto = st.server
+            rt = st.rt
+            w = st.win
+            if !st.going || rt.closing {
+                w.close()
+                break
+            }
+        }
+        // what the title bar and the program's actions ask of the window
+        w = rt.ask_window(w)
         if let Some(title) = rt.title {
             let t = title(rt.model)
             if t != w.title() {
                 w.set_title(t)
+                rt.titled(t)
             }
+        } else if let Some(m) = rt.said_title {
+            // a title that is a message follows a language switch
+            let t = rt.cx.lang.text(m)
+            if t != w.title() {
+                w.set_title(t)
+                rt.titled(t)
+            }
+        }
+        if rt.rebuilds != input_at && !rt.stale() {
+            // a tree laid out anew (by a frame or a client's request)
+            input_at = rt.rebuilds
+            w = await rt.tell_input(w)
         }
         if rt.dirty() {
             w.request_frame()
         }
     }
+    auto.stop()
+    rec.stop()
+    scribe.stop()
     await g.cancel_all()
     return (rt.model, w)
 }
@@ -741,7 +1415,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
 // The model run in a window of its own (the system's; headless with
 // `MYLA_WINDOW=headless`), titled and sized by `o`: the model as it ends.
 pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError> {
-    let w = window.open(o.title, o.width, o.height)?
+    let w = window.open(o.title_text(), o.width, o.height, framed: !o.bar.own)?
     let (end, _) = await run_on(model, deps, o, first, w)
     return Ok(end)
 }
@@ -751,11 +1425,16 @@ pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, firs
 pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window, title: (S) -> str) -> (S, Window) {
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime_with(model, deps, o.theme, typeface_of(o), w0, h0, win.scale())
+    rt.speak(o)
+    rt.reduce_motion(motion_reduced(o.motion, win))
+    rt.said_title = None
     rt.title = Some(title)
     var w = win
     w.set_title(title(rt.model))
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame
+    rt.frame_of(w, o.bar)
+    rt.bridges = o.bridges
     for m in first {
         rt.apply(m)
     }

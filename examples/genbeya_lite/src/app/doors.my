@@ -7,7 +7,8 @@
 // model.
 
 import std.path as path
-from ui import Context, Job
+from ui import Context, Job, Label
+import msg
 from core.filter import Filter, no_filter
 from core.task import with_status
 from app.model import App, Msg
@@ -18,8 +19,6 @@ from app.commands import Do, Facts
 from app.moves import Moved, plan, summary
 from app.watch import Looked, watch
 import views.sidebar as sidebar
-import views.filter_bar as filter_bar
-import views.task_pane as task_pane
 
 // What `app/model.my` imports to load this file.
 pub const DOORS: int = 1
@@ -63,7 +62,7 @@ impl App {
                 } else {
                     self.open = ""
                     self.board.select("")
-                    let jobs = self.pane.update(task_pane.Msg.Close, cx.map(Msg.Pane))
+                    self.pane.close()
                 }
             }
             Wiki(page) => {
@@ -95,20 +94,6 @@ impl App {
         return self.show(to, cx)
     }
 
-    // A change asked for in the filter bar.
-    fun filtered(var self, m: filter_bar.Msg) {
-        let f = self.filter
-        self.filter = match m {
-            Text(t) => Filter { epic: f.epic, labels: f.labels, type: f.type, priority: f.priority, text: t }
-            Label(l) => f.toggled(l)
-            Type(t) => Filter { epic: f.epic, labels: f.labels, type: t, priority: f.priority, text: f.text }
-            Priority(p) => Filter { epic: f.epic, labels: f.labels, type: f.type, priority: p, text: f.text }
-            Remove(id) => f.without(id)
-            Clear => no_filter()
-        }
-        self.refresh()
-    }
-
     // A search's hit opened: a task on the board, a page in the wiki.
     fun open_hit(var self, row: str, cx: Context<Msg, ()>) -> [Job] {
         if let Some(key) = row.strip_prefix("task:") {
@@ -126,7 +111,7 @@ impl App {
                        dark: self.sidebar.dark, can_back: self.history.back.len() > 0,
                        can_forward: self.history.ahead.len() > 0, filtered: !self.filter.is_empty(),
                        can_undo: self.undo.len() > 0, editing: self.editing().path.len() > 0,
-                       mode: self.editing().mode, unsaved: self.unsaved() }
+                       mode: self.editing().mode, unsaved: self.unsaved(), lang: self.lang }
     }
 
     // A command run.
@@ -139,11 +124,16 @@ impl App {
             Back => { return self.travel(true, cx) }
             Forward => { return self.travel(false, cx) }
             Dark => { self.sidebar.dark = !self.sidebar.dark }
+            Speak(tag) => { self.speak(tag) }
             Reload => { return self.update(Msg.Load, cx) }
             Close => { return self.go(Place.Board(""), cx) }
             ClearFilter => {
                 self.filter = no_filter()
                 self.refresh()
+            }
+            FocusFilter => {
+                self.filter_focus = true
+                return self.go(self.place_of(sidebar.Section.Board), cx)
             }
             Open(key) => { return self.go(Place.Board(key), cx) }
             Move(key, to) => { return self.move_keys([key], to, cx) }
@@ -164,7 +154,7 @@ impl App {
             self.ask = p
             self.asking = true
         }
-        self.notice = summary(p.moving.len(), p.staying, to)
+        self.notice = summary(p.moving.len(), p.staying, to, (m) => cx.text(m))
         return jobs
     }
 
@@ -197,7 +187,7 @@ impl App {
                 jobs.extend(self.write_status(i, m.was, cx))
             }
         }
-        self.notice = if self.undo.len() == 1 { "Move undone" } else { f"{self.undo.len()} moves undone" }
+        self.notice = Label.Said(msg.moves_undone(self.undo.len()))
         self.undo = []
         return jobs
     }
@@ -207,12 +197,12 @@ impl App {
         let t = self.tasks[i]
         let text = match with_status(t.text, to) {
             Ok(s) => s
-            Err(e) => {
-                self.notice = e
+            Err(_) => {
+                self.notice = Label.Said(msg.no_front_matter())
                 return []
             }
         }
-        self.notice = ""
+        self.notice = Label.Plain("")
         self.replace_text(i, text)
         return [save_file(self.root, t.path, t.text, text, cx.sender(Msg.Saved))]
     }
@@ -244,7 +234,7 @@ impl App {
             }
         }
         if l.gone.len() > 0 {
-            self.notice = f"No longer readable: {l.gone.join(", ")}"
+            self.notice = Label.Said(msg.unreadable(l.gone.join(", ")))
         }
         var jobs = self.watching(cx)
         if l.loaded.len() > 0 || l.gone.len() > 0 {

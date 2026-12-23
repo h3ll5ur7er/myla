@@ -1,49 +1,131 @@
 # Types
 
-Every expression has a type known before the program runs. Types are resolved by the checker in [[selfhost/checker.my]] (the enum `Type` at the top of the file).
+Every value has a type, and every type is known before the program runs. The type says what a value can be and what you can do with it.
 
 [TOC]
 
-## Scalars
+## Numbers
 
-| Type | Values | Notes |
-| --- | --- | --- |
-| `int8` `int16` `int32` `int64` | two's-complement signed | Overflow is an error where it is checked, else it wraps at the width (D175) |
-| `uint8` `uint16` `uint32` `uint64` | unsigned | Overflow is an error where it is checked, else it wraps modulo 2^width (D175); printed without sign |
-| `int` | alias of `int32` | The default for integer literals |
-| `float32` `float64` | IEEE-754 | `float` is an alias of `float64`, the default for float literals (D102) |
-| `char` | a Unicode scalar (0…0x10FFFF, no surrogates) | Compares with `<`; `c - d` is an `int32`, `c + n` and `c - n` with an `int32` are a `char` ([[Language/Expressions-and-operators#typing-rules]]) |
-| `bool` | `true`, `false` | Conditions must be `bool`; there is no truthiness |
-| `str` | immutable UTF-8 bytes | `len` counts bytes; `s[i]` is a `uint8`; `for c in s` visits the characters; `<` orders byte-wise |
-| `StringBuilder` | a growable byte buffer | Value semantics, copy-on-write |
+| Type | Values |
+| --- | --- |
+| `int` | whole numbers from -2,147,483,648 to 2,147,483,647; the same type as `int32` |
+| `int8` `int16` `int32` `int64` | whole numbers with a sign, of 8 to 64 bits |
+| `uint8` `uint16` `uint32` `uint64` | whole numbers from 0 up |
+| `float` | numbers with a fraction, about 15 digits; the same type as `float64` |
+| `float32` `float64` | 32-bit and 64-bit floating point |
 
-There is no implicit conversion: `int32 + int64` is a type error, and so is `float32 + float64`. Literals are flexible (they adopt the type the context expects), and `x as T` converts explicitly ([[Language/Expressions-and-operators]]).
-
-A function without `-> T` returns the unit value `()` (D140, see the unit type below): there is no separate `void`.
-
-## Aliases
+Use `int` and `float` unless you have a reason: `int64` for large counts and money in cents, `uint8` for bytes, `float32` for graphics.
 
 ```myla
-typealias Byte = uint8
-typealias Grid = [[Byte]]
-
 fun main() {
-    let g: Grid = [[1, 2], [3]]
-    print(g.len())
+    let count = 3                    // int
+    let price = 2.5                  // float
+    let views: int64 = 8_000_000_000
+    let byte: uint8 = 255
+    print(count as float * price)
+    print(views + byte as int64)
 }
 // output:
-// 2
+// 7.5
+// 8000000255
 ```
 
-An alias is another name for the same type, not a new type (D5). Aliases may be declared in any order; cycles are an error.
+- **Two different number types never mix.** Convert one with `as`: `count as float` ([[Language/Expressions-and-operators#casts]]).
+- **A literal adapts, a variable doesn't.** `views + 1` works; with `let one = 1`, `views + one` doesn't, because `one` is an `int`.
+- **Too big or too small** is the runtime error `integer overflow` under `myla run`, `myla interp`, `myla test` and `myla build --checked`. A plain `myla build` leaves the check out and wraps around ([[Language/Expressions-and-operators#overflow]]).
+
+## Bool
+
+`true` and `false`, type `bool`. A condition must be a `bool`: a number, a string or a list is never "true".
+
+## Text
+
+| Type | Values |
+| --- | --- |
+| `str` | text; can't be changed in place |
+| `char` | one character, such as `'a'` or `'é'` |
+| `StringBuilder` | text under construction, to append to |
+
+`s.len()` counts bytes, not characters: `"é"` has length 2. [[Language/Collections-and-strings#strings]] explains how to work with text.
+
+## Lists and maps
+
+- `[T]` is a list of `T`: `[int]`, `[str]`, `[[float]]`.
+- `[K: V]` is a map from keys to values: `[str: int]`. The key can be a number, `char`, `bool`, `str`, a tuple or list of such, or a type of your own with `#derive(Eq, Hash)`.
+
+See [[Language/Collections-and-strings]]. More collections (sets, queues, heaps, sorted maps) are in the [[Language/Standard-library]].
 
 ## Tuples
 
-`(int, str)` with literals `(1, "a")`. A 1-tuple is written `(int,)` / `(1,)` (D35). Elements are read with `t.0`, `t.1` (a constant index) or destructured with `let (a, b) = t`. Tuples of `Eq` elements compare with `==` and `!=`, element by element, and those of `Eq` and `Hash` elements are map keys (D163); they have no ordering (`<`).
+A few values in one, without naming them:
+
+```myla
+fun min_max(a: int, b: int) -> (int, int) {
+    if a < b { return a, b }
+    return b, a
+}
+
+fun main() {
+    let pair = min_max(9, 4)
+    print(pair.0)
+    let (low, high) = pair
+    print(f"{low} to {high}")
+}
+// output:
+// 4
+// 4 to 9
+```
+
+- `t.0`, `t.1` read an element; `let (a, b) = t` takes the tuple apart, `_` skips an element.
+- A tuple with one element is written `(1,)`, its type `(int,)`.
+- An element can't be assigned (`t.0 = 5` is an error): build a new tuple.
+- Tuples can be compared with `==` when their elements can.
+
+For more than two or three values, a struct with named fields reads better.
+
+## Structs and enums
+
+Your own types: `struct Point { x: int, y: int }` for values with fields, `enum Shape { Circle(float), Dot }` for values that are one of several kinds. See [[Language/Structs-enums-and-match]].
+
+## Option and Result
+
+| Type | Values | Means |
+| --- | --- | --- |
+| `Option<T>` | `Some(value)`, `None` | a value that may be missing |
+| `Result<T, E>` | `Ok(value)`, `Err(error)` | a value, or why there is none |
+
+They take the place of `null` and of exceptions.
+
+```myla
+fun half(n: int) -> Option<int> {
+    if n % 2 == 0 { return Some(n / 2) }
+    return None
+}
+
+fun main() {
+    match half(10) {
+        Some(h) => print(h)
+        None => print("odd")
+    }
+    print(half(7).unwrap_or(0))
+    print(half(4) == Some(2))
+}
+// output:
+// 5
+// 0
+// true
+```
+
+- A bare `None`, `Ok(x)` or `Err(e)` needs to know the missing part of its type: from an annotation (`let x: Option<int> = None`), the function's result type, or the other side of `==`.
+- Their methods (`map`, `unwrap_or`, `expect`, …) are on [[Language/Standard-library/Option]]; the `?` operator on [[Language/Expressions-and-operators#the-question-mark-operator]].
+
+## Function types
+
+`(int, str) -> bool` is a function that takes an `int` and a `str` and gives a `bool`; `() -> int` takes nothing; `(str) -> ()` gives nothing; `async () -> int` is an async one. See [[Language/Functions-and-closures#function-values]].
 
 ## The unit type
 
-`()` is a type with one value, also written `()` (D138, [[MYLA-278]]): what a function gives back when it succeeds or fails with nothing to give.
+`()` is the type with a single value, also written `()`. It is what a function without `->` returns, and it fills a place where nothing needs to be said, as in "worked, or an error":
 
 ```myla
 from std.fs import write_to_file, IoError
@@ -56,70 +138,60 @@ fun save(path: str, text: str) -> Result<(), IoError> {
 fun main() {
     match save("notes.txt", "hi") {
         Ok(()) => print("saved")
-        Err(e) => print("not saved")
+        Err(e) => print(f"not saved: {e}")
     }
 }
 // output:
 // saved
 ```
 
-- It works wherever a type does: `Option<()>`, `[()]`, a map `[str: ()]` used as a set, a field, a payload (`Done(())`), a type argument.
-- `()` is also its pattern (`Ok(())`, `let ((), n) = pair`), and the only one it needs: a `match` on it is exhaustive with one arm.
-- `==` is always `true` and `!=` always `false` (both sides still run), and a struct or enum with a `()` member can `#derive(Eq)`. There is no ordering, and `print` and f-strings don't take it.
-- It takes no memory: a list of units holds only its length, and a `Result<(), E>` is as large as its `Err`.
-- It is the 0-tuple: `type_name` writes it `()`, as the empty element list of a tuple.
-- A function without a result type returns `()` (D140): `fun f()` and `fun f() -> ()` are the same, `return` and `return ()` too, and a call of it is the value `()` (`let u = log("hi")`, `Ok(log("hi"))`). Its type is written `(str) -> ()`.
+## Aliases
 
-## Structs and enums
+`typealias` gives a type a second name. It is the same type, not a new one:
 
-User-defined named types: `struct Point { x: int, y: int }` and `enum Shape { Circle(float64), Rect(float64, float64) }`, optionally generic (`struct Box<T> { value: T }`). See [[Language/Structs-enums-and-match]].
+```myla
+typealias Grid = [[int]]
 
-## Lists and maps
-
-- `[T]`: a list of `T`.
-- `[K: V]`: a hash map. The key type is any type that is `Eq` and `Hash`: an integer type, `char`, `bool`, `str`, a tuple or list of such, or a struct or enum deriving or implementing both, a recursive one too (D163, D194; D37 had the primitives only).
-
-Both are reference-counted, copy-on-write values: a copy is cheap, and writing through one copy never changes another. See [[Language/Collections-and-strings]].
-
-## Function types
-
-`(int, str) -> bool`, `() -> int`. A function value is any top-level non-generic `fun`, a lambda, or a partial application; closures and plain functions share the type ([[Language/Functions-and-closures]]). A function type in source needs a result type; for a function without one it is `()`: `(str) -> ()` (D140).
-
-## Option and Result
-
-Every program has this prelude (`prelude_src` in [[selfhost/checker.my]]):
-
-```
-#derive(Eq, Hash)
-enum Option<T> { Some(T), None }
-#derive(Eq, Hash)
-enum Result<T, E> { Ok(T), Err(E) }
-trait Format { fun format(self, spec: str) -> str }
-struct Hasher { state: uint64 }
-trait Hash { fun hash(self, h: Hasher) -> Hasher }
-trait Iterator<T> { fun next(var self) -> Option<T> }
+fun main() {
+    let g: Grid = [[1, 2], [3]]
+    print(g.len())
+}
+// output:
+// 2
 ```
 
-(`Format`: [[Language/Collections-and-strings]]; `Hasher` and `Hash`: D163, [[Language/Methods-and-traits#hash]]; `Iterator`, which `for` loops over: D171, [[Language/Methods-and-traits#iterators]]. A map's `m.get(k) -> Option<V>` is a method of [[Language/Standard-library/Map]]; the prelude's free `get(m, k)` went with [[MYLA-393]].)
-
-`Some`, `None`, `Ok` and `Err` may be used without the enum name. A bare `None` (or `Ok`/`Err`/`Some` whose type arguments can't be inferred) needs the expected type from an annotation, parameter or return type, or the other side of `==` (`opt == None`, `None == opt`). The `?` operator propagates `None`/`Err` ([[Language/Expressions-and-operators]]).
-
-Both derive `Eq` ([[MYLA-379]]): `==` and `!=` compare an `Option<T>` when `T` is `Eq`, a `Result<T, E>` when `T` and `E` are, the variant and then its payload, so `m.get(k) == Some(3)`, `r == Err(ParseIntError.Empty)` and a struct with an `Option` field that derives `Eq` work. An `Option` of a map, or of a struct without `Eq`, has none: `operator '==' is not defined for 'Option<Pos>': 'Pos' isn't Eq (it needs 'impl Eq for Pos' or '#derive(Eq)')`. Both derive `Hash` too (D182): an `Option<T>` is a map key when `T` is `Eq` and `Hash`, a `Result<T, E>` when `T` and `E` are, so `[Option<int>: str]`, a key `(str, Option<int>)` and a struct with an `Option` field that derives `Eq` and `Hash` work; `Option<float64>` isn't one.
+An alias takes no type parameters. For a new, separate type, use a struct.
 
 ## Type parameters and Self
 
-Inside a generic declaration, a type parameter `T` stands for any type; only operations valid for every type are allowed on it, unless a bound such as `T: Add` permits more ([[Language/Generics]]). `Self` exists only in `trait` signatures and means the implementing type ([[Language/Methods-and-traits]]).
+In a generic declaration, a name such as `T` stands for any type ([[Language/Generics]]). `Self`, inside a `trait`, stands for the type that implements it ([[Language/Methods-and-traits]]).
 
 ## Equality and printing by type
 
-| Type | `==` | `<` | `print`/`format` | map key |
+What works with which type:
+
+| Type | `==` | `<` | `print` and `{ }` | map key |
 | --- | --- | --- | --- | --- |
-| integers, floats | yes | yes | yes | integers only |
-| `char` | yes | yes | yes (as the glyph) | yes |
-| `bool` | yes | no | `true`/`false` | yes |
-| `str` | yes (bytes) | yes (bytes, MYLA-318) | yes | yes |
-| struct, enum | with `Eq` (`impl Eq` or `#derive(Eq)`; a generic one's when its arguments meet the impl's bounds, MYLA-379) | with `Ord` | no | with `Eq` and `Hash` (D163) |
-| `Option`, `Result` | when the payloads are `Eq` (MYLA-379) | no | no | when the payloads are `Eq` and `Hash` (D182) |
-| `()` | yes (always equal) | no | no | yes |
-| tuple, list | when the elements are `Eq` (D163) | no | no | when the elements are `Eq` and `Hash` |
+| integers, floats | yes | yes | yes | yes |
+| `char`, `str` | yes | yes | yes | yes |
+| `bool` | yes | no | yes | yes |
+| struct, enum | with `#derive(Eq)` | with `impl Ord` | with `impl Format` | with `#derive(Eq, Hash)` |
+| `Option`, `Result` | when their content has `==` | no | no | when their content can be a key |
+| tuple, list | when their elements have `==` | no | no | when their elements can be keys |
+| `()` | yes | no | no | yes |
 | map, function, `StringBuilder` | no | no | no | no |
+
+- Strings are ordered byte by byte, so `"Z" < "a"`.
+- A NaN float is unequal to everything, itself included, and can't be a key (`cannot hash NaN`).
+
+## Pitfalls
+
+- **`1.5 * 2`** is an error, unlike in most languages: `type mismatch: 'float64' vs 'int32' (no implicit conversion between numeric types)`. Write `1.5 * 2.0`.
+- **`let n = 5000000000`**: `integer literal 5000000000 does not fit in 'int32'`. Give it a type: `let n: int64 = 5000000000`.
+- **`"12" as int`**: `as` doesn't parse text. Use `num.parse_int("12")` from [[Language/Standard-library/Num]].
+- **`print(xs)` of a list**, tuple, map or `Option`: `print() cannot print a value of type '[int32]'`. Print the elements, or build a string.
+- **`null`, `nil`, `undefined`** don't exist: use `Option<T>`.
+
+## See also
+
+[[Language/Expressions-and-operators]], [[Language/Collections-and-strings]], [[Language/Glossary]], the lesson [[Tutorial/Data-types]].

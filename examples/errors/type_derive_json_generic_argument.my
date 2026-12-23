@@ -1,5 +1,5 @@
 //~ type error: type 'Page<Pos>' does not satisfy the bound 'T: ToJson' required by 'encode': 'Pos' isn't ToJson
-//~ help: '#derive(Json)' on 'Pos' gives it 'ToJson' and 'FromJson' (D172)
+//~ help: '#derive(Json)' on 'Pos' gives it 'ToJson' and 'FromJson'
 // A generic type's derived `Json` is bounded by `T: ToJson` and `T:
 // FromJson` (MYLA-379): a `Page<Pos>` has no JSON form while `Pos` hasn't.
 import std.json as json

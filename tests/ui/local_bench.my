@@ -1,0 +1,104 @@
+// A view's own state written through a slot against the same change as a
+// message (MYLA-1474): a window of 400 by 300 points at scale 2 holding a
+// disclosure above 200 rows of text, the disclosure opened and closed by a
+// click. As a message the model changes, so `body` is asked again, the
+// views matched, laid out and the damage painted; as a slot the last views
+// are matched again without `body`. Natively:
+//
+//     build/myla build tests/ui/local_bench.my --stdlib lib -o /tmp/lb && /tmp/lb
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+from std.window import Event, Button
+from ui import Model, Context, Job, View, Binding, vstack, text, button, local
+from ui.app import Runtime, runtime
+from ui.theme import light
+
+struct Shelf {
+    open: bool,
+    slot: bool,
+}
+
+impl Model<bool, ()> for Shelf {
+    fun update(var self, msg: bool, cx: Context<bool, ()>) -> [Job] {
+        self.open = msg
+        return []
+    }
+
+    fun body(self, cx: Context<bool, ()>) -> View {
+        var rows: [View] = []
+        for i in 0..200 {
+            rows.push(text(f"Row {i} of the shelf, with some words"))
+        }
+        let open = cx.bind(self.open, (b) => b)
+        return vstack(alignment: .Leading) {
+            if self.slot {
+                local("open", false) { (o) => details(o) }
+            } else {
+                details(open)
+            }
+            vstack(spacing: 2, alignment: .Leading, children: rows)
+        }
+        .frame(width: 400, height: 300, alignment: .TopLeading)
+    }
+}
+
+fun details(open: Binding<bool>) -> View {
+    return vstack(alignment: .Leading) {
+        button(if open.value { "Less" } else { "More" }, open.set(!open.value))
+        if open.value {
+            text("The details, shown")
+        }
+    }
+}
+
+fun median(xs: [int64]) -> int64 {
+    let s = xs.sorted()
+    return s[s.len() / 2]
+}
+
+fun us(ns: int64) -> str {
+    return f"{(ns as float) / 1000.0:.0} µs"
+}
+
+// The medians of 40 clicks on the button: the click with its rebuild and
+// frame, and the rebuild alone; how many bodies were asked.
+async fun clicks(slot: bool, f: font.Font) -> (int64, int64, int) {
+    var rt: Runtime<Shelf, bool, ()> = runtime(Shelf { open: false, slot: slot }, (), light(), Some(f), 800, 600, 2.0)
+    let first = rt.frame().1.len()
+    var x = 0.0
+    var y = 0.0
+    for n in rt.nodes {
+        if n.label == "More" {
+            x = (n.rect.x + n.rect.width / 2.0) * 2.0
+            y = (n.rect.y + n.rect.height / 2.0) * 2.0
+        }
+    }
+    let bodies = rt.bodies
+    var whole: [int64] = []
+    var rebuilds: [int64] = []
+    for i in 0..40 {
+        let t0 = time.now_ns()
+        await rt.event(Event.PointerMove(x, y))
+        await rt.event(Event.PointerButton(Button.Left, true, x, y))
+        await rt.event(Event.PointerButton(Button.Left, false, x, y))
+        let n = await rt.drain()
+        let t1 = time.now_ns()
+        rt.rebuild()
+        let t2 = time.now_ns()
+        let shown = rt.frame().1.len()
+        whole.push(time.now_ns() - t0)
+        rebuilds.push(t2 - t1)
+    }
+    return (median(whole), median(rebuilds), rt.bodies - bodies)
+}
+
+async fun main() {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    let (mw, mr, mb) = await clicks(false, f)
+    let (sw, sr, sb) = await clicks(true, f)
+    print(f"as a message: a click {us(mw)}, its rebuild {us(mr)}, {mb} bodies for 40 clicks")
+    print(f"as a slot:    a click {us(sw)}, its rebuild {us(sr)}, {sb} bodies for 40 clicks")
+}

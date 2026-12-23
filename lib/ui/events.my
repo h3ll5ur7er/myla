@@ -1,66 +1,81 @@
-// Events (MYLA-1183, docs/Architecture/UI.md): the window's events go to
-// the element tree. Hit testing finds the topmost node that takes input;
-// a press marks it pressed and captures the pointer, the release over it
-// fires it; moving marks the hovered element; Tab moves the focus; keys and
-// typed text go to the focused element. And the semantic tree: what each
-// element is to a test or an assistive tool.
+// Events (docs/Architecture/UI.md): the window's events go to the element
+// tree. Hit testing finds the topmost node that takes input; a press marks
+// it pressed and captures the pointer, the release over it fires it; moving
+// marks the hovered element; Tab moves the focus; keys and typed text go to
+// the focused element. And the semantic tree: what each element is to a test
+// or an assistive tool.
 
-from std.window import Event, Key, Button, Modifiers, Cursor
+from std.window import Event, Key, Button, Modifiers, Cursor, WindowRequest, Composition
 from .geometry import Rect, num
-from .view import Action, Role, Axis
+from .view import action_of, no_action, Action, Role, Axis, AccessState, AccessAction, ValueRange, Live, Access, state_bit, action_bit, access_states, access_actions, no_access
 from .layout import Node, Handler, FieldState
 from .view import Env
 from .element import Marks, no_marks
-from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG
-from .scroll import ScrollWorld, scroll_world
+from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG, FOCUS_TAG, HOOK_TAG
+from .scroll import ScrollWorld, scroll_world, MENU_SCROLL_TAG
 import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
 from .textfield import dots, printable
 from .textarea import bounded
+from std.json import Json
+from .local import SlotQueue, is_local_tag, is_view_tag
+from std.i18n import Message
+from .titlebar import FrameWorld, frame_world, edge_cursor, is_window_button, MOVES_TAG, WINDOW_BUTTON_TAG, MAXIMIZE_TAG
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state. `clicks` counts the
-// presses of a double or triple click (MYLA-1216): 1, 2, 3, then 1 again,
-// the last one's time and place in `click_at`, `click_x`, `click_y`;
-// `by`, `by_lo` and `by_hi` are what a text field's drag extends by (1 a
-// cluster, 2 a word, 3 all) and the word a double click selected.
+// presses of a double or triple click: 1, 2, 3, then 1 again, the last one's
+// time and place in `click_at`, `click_x`, `click_y`; `by`, `by_lo` and
+// `by_hi` are what a text field's drag extends by (1 a cluster, 2 a word, 3
+// all) and the word a double click selected.
 pub struct Interaction {
     marks: Marks,
-    capture: int,
+    priv capture: int,
     fields: [int: FieldState],
-    changed: bool,
-    now: int64,
-    shift: bool,
+    priv changed: bool,
+    priv now: int64,
+    priv shift: bool,
     scroll: ScrollWorld,
     overlay: OverlayWorld,
-    clicks: int,
-    click_at: int64,
-    click_x: float,
-    click_y: float,
-    by: int,
-    by_lo: int,
-    by_hi: int,
+    priv clicks: int,
+    priv click_at: int64,
+    priv click_x: float,
+    priv click_y: float,
+    priv by: int,
+    priv by_lo: int,
+    priv by_hi: int,
     // what the last event asks of the clipboard, which the runtime does
     // through its window (MYLA-1215): a text to copy, the element a paste
     // goes to (0: none)
-    copy_out: Option<str>,
-    paste_into: int,
+    priv copy_out: Option<str>,
+    priv paste_into: int,
     // the pointer's shape now (MYLA-1219), which the runtime gives the
     // window when it changes
-    cursor: Cursor,
+    priv cursor: Cursor,
+    // the views' own state: the slots' values by element, the queue their
+    // writes come through (the runtime's), and the slots the last match
+    // expanded, with their first values
+    slots: [int: Json],
+    priv slot_queue: SlotQueue,
+    priv locals: [int: Json],
+    // the window's own frame, where the program draws it (ui/titlebar.my)
+    frame: FrameWorld,
+    // the field or the editor an input method composes in (0: none)
+    priv composer: int,
 }
 
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
                          clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
-                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow }.with_edits()
+                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:], frame: frame_world(), composer: 0 }.with_edits()
 }
 
-// The editing commands a text view takes (MYLA-1215), for a program's
-// menu or palette (`edit_commands`) and the framework's context menu.
-// `CopyText(t)` puts `t` itself on the clipboard (`copy_action`).
+// The editing commands a text view takes, for a program's menu or palette
+// (`edit_commands`) and the framework's context menu. `CopyText(t)` puts `t`
+// itself on the clipboard (`copy_action`). `AskWindow(r)`, of `e.window`'s
+// actions, comes the same way: it asks the window, not a text.
 #derive(Eq)
-pub enum EditCommand { Cut, Copy, Paste, SelectAll, CopyText(str) }
+pub enum EditCommand { Cut, Copy, Paste, SelectAll, CopyText(str), AskWindow(WindowRequest) }
 
 // A command's bit in an `EditPort`'s `can`.
 #test(EditCommand.Paste)[4]
@@ -71,11 +86,12 @@ pub fun edit_bit(c: EditCommand) -> int {
         Paste => 4
         SelectAll => 8
         CopyText(_) => 16
+        AskWindow(_) => 0
     }
 }
 
-// The action that puts `text` on the clipboard (MYLA-1215: a menu's "Copy
-// id"), through the runtime of the environment `e` (`with_env`).
+// The action that puts `text` on the clipboard, through the runtime of the
+// environment `e` (`with_env`).
 pub fun copy_action(e: Env, text: str) -> Action {
     return edit_action(e.edit, EditCommand.CopyText(text))
 }
@@ -96,11 +112,11 @@ pub fun no_edit_port() -> EditPort {
 // The action that asks for the command `c` on the focused text view.
 pub fun edit_action(port: EditPort, c: EditCommand) -> Action {
     let Some(ch) = port.requests else {
-        return Action { fire: async () => {} }
+        return no_action()
     }
-    return Action { fire: async () => {
+    return action_of(async () => {
         let r = await ch.send(c)
-    } }
+    })
 }
 
 // A copied text for a field of one line: its line breaks and tabs spaces,
@@ -136,11 +152,84 @@ pub fun many_lines(s: str) -> str {
 }
 
 impl Interaction {
-    // With the queue that editing commands come through.
-    fun with_edits(self) -> Interaction {
+    // Every map kept by element without the elements `gone`, which the last
+    // match found no view for: a gone element's state goes with it. Removed
+    // in place (no copy of a world taken here: a map shared would be copied
+    // whole by its first change); the tables the layout writes again each
+    // frame (`placed`, `grips`, the sources and targets, the triggers) need
+    // nothing. The elements the maps kept by element have an entry for, once
+    // a map: the state kept across frames and the tables the layout writes
+    // each frame.
+    fun kept_elements(self) -> [int] {
+        let s = self.scroll
+        let t = s.text
+        return self.fields.keys().concat(s.states.keys()).concat(s.lists.keys()).concat(s.picks.keys())
+            .concat(s.heights.keys()).concat(t.areas.keys()).concat(t.docs.keys()).concat(t.link_owner.keys())
+            .concat(t.placed.keys()).concat(t.doubles.keys()).concat(t.sels.keys()).concat(t.texts.keys())
+            .concat(t.can.keys()).concat(t.cursors.keys()).concat(s.panes.splits.keys()).concat(s.panes.grips.keys())
+            .concat(s.panes.trees.keys()).concat(s.panes.expanded.keys()).concat(s.dnd.sources.keys())
+            .concat(s.dnd.targets.keys()).concat(self.overlay.open.keys()).concat(self.overlay.triggers.keys())
+            .concat(self.slots.keys())
+    }
+
+    priv fun forget(var self, gone: [int]) {
+        for k in gone {
+            if self.fields.contains(k) {
+                self.fields.remove(k)
+            }
+            if self.scroll.states.contains(k) {
+                self.scroll.states.remove(k)
+            }
+            if self.scroll.lists.contains(k) {
+                self.scroll.lists.remove(k)
+            }
+            if self.scroll.picks.contains(k) {
+                self.scroll.picks.remove(k)
+            }
+            if self.scroll.heights.contains(k) {
+                self.scroll.heights.remove(k)
+            }
+            if self.scroll.text.areas.contains(k) {
+                self.scroll.text.areas.remove(k)
+            }
+            if self.scroll.text.docs.contains(k) {
+                self.scroll.text.docs.remove(k)
+            }
+            if self.scroll.text.link_owner.contains(k) {
+                self.scroll.text.link_owner.remove(k)
+            }
+            if self.scroll.text.sels.contains(k) {
+                self.scroll.text.sels.remove(k)
+            }
+            if self.scroll.text.texts.contains(k) {
+                self.scroll.text.texts.remove(k)
+            }
+            if self.scroll.text.can.contains(k) {
+                self.scroll.text.can.remove(k)
+            }
+            if self.scroll.panes.splits.contains(k) {
+                self.scroll.panes.splits.remove(k)
+            }
+            if self.scroll.panes.expanded.contains(k) {
+                self.scroll.panes.expanded.remove(k)
+            }
+            if self.overlay.open.contains(k) {
+                self.overlay.open.remove(k)
+            }
+            if self.slots.contains(k) {
+                self.slots.remove(k)
+            }
+        }
+    }
+
+    // With the queues that editing commands and the slots' writes come
+    // through.
+    priv fun with_edits(self) -> Interaction {
         var out = self
         let ch: task.Channel<EditCommand> = task.unbounded()
         out.scroll.text.edits = Some(ch)
+        let writes: task.Channel<(int, Json)> = task.unbounded()
+        out.slot_queue = Some(writes)
         return out
     }
 
@@ -148,7 +237,7 @@ impl Interaction {
     // field (a secure one neither cuts nor copies), an editor (a read-only
     // one only copies), a page or paragraph of rich text (it only copies);
     // the clipboard's commands only where the platform has a clipboard.
-    fun edit_can(self, nodes: [Node], eid: int) -> int {
+    priv fun edit_can(self, nodes: [Node], eid: int) -> int {
         let clip = self.scroll.text.clip
         var can = 0
         if let Some(st) = self.fields.get(eid) {
@@ -170,7 +259,7 @@ impl Interaction {
 
     // What each text view's context menu can do, by element (fields, and
     // editors by their whole's element), and the port of the focused one.
-    fun refresh_edits(var self, nodes: [Node]) -> EditPort {
+    priv fun refresh_edits(var self, nodes: [Node]) -> EditPort {
         var can: [int: int] = [:]
         for (eid, _) in self.fields.items() {
             can[eid] = self.edit_can(nodes, eid)
@@ -188,7 +277,7 @@ impl Interaction {
 
     // The element the editing commands act on: the focused field or
     // editor, else the rich text selected last.
-    fun edit_target(self, nodes: [Node]) -> int {
+    priv fun edit_target(self, nodes: [Node]) -> int {
         let i = find(nodes, self.marks.focused)
         if i >= 0 && !nodes[i].disabled {
             let eid = nodes[i].eid
@@ -210,9 +299,13 @@ impl Interaction {
     // The editing command `c` on the focused text view: a copy and a cut
     // leave their text for the runtime to put on the clipboard (the cut
     // text removed), a paste asks it for the clipboard's text (`paste`).
-    fun edit(var self, nodes: [Node], c: EditCommand) -> [Action] {
+    priv fun edit(var self, nodes: [Node], c: EditCommand) -> [Action] {
         if let CopyText(t) = c {
             self.copy_out = Some(t)
+            return []
+        }
+        if let AskWindow(r) = c {
+            self.frame.asked.push(r)
             return []
         }
         let eid = self.edit_target(nodes)
@@ -247,7 +340,7 @@ impl Interaction {
                     all.caret = st.text.len()
                     self.put_field(n, all)
                 }
-                CopyText(_) => []
+                _ => []
             }
         }
         let w = self.area_of(eid)
@@ -263,7 +356,7 @@ impl Interaction {
                 }
                 Paste => { self.paste_into = eid }
                 SelectAll => { st.select_everything(self.now) }
-                CopyText(_) => {}
+                _ => {}
             }
             self.put_area(w, st)
             return acts
@@ -282,7 +375,7 @@ impl Interaction {
     // The clipboard's text `t` pasted where `paste_into` asked: into a
     // field as one line, into an editor with its lines (one step of the
     // history), replacing the selection.
-    fun paste(var self, nodes: [Node], t: str) -> [Action] {
+    priv fun paste(var self, nodes: [Node], t: str) -> [Action] {
         let eid = self.paste_into
         self.paste_into = 0
         if eid <= 0 || t.len() == 0 {
@@ -312,7 +405,7 @@ impl Interaction {
 
     // The editing command a key is, for a text view: ctrl+x or shift+Delete
     // cut, ctrl+c or ctrl+Insert copy, ctrl+v or shift+Insert paste.
-    fun edit_key(self, key: Key, m: Modifiers) -> Option<EditCommand> {
+    priv fun edit_key(self, key: Key, m: Modifiers) -> Option<EditCommand> {
         if m.alt || m.meta {
             return None
         }
@@ -357,7 +450,25 @@ pub fun click_count(last: int, then: int64, lx: float, ly: float, now: int64, x:
     return last + 1
 }
 
-fun takes_input(n: Node) -> bool {
+// Whether the event `e` ends a composition: a key pressed that the input
+// method left to the window (not a modifier alone), a button pressed, the
+// window's focus lost.
+#test(Event.Key(Key.Left, Modifiers { shift: false, ctrl: false, alt: false, meta: false }, true))[true]
+#test(Event.Key(Key.Shift, Modifiers { shift: true, ctrl: false, alt: false, meta: false }, true))[false]
+#test(Event.Key(Key.Left, Modifiers { shift: false, ctrl: false, alt: false, meta: false }, false))[false]
+#test(Event.Focus(false))[true]
+#test(Event.Text("a"))[false]
+pub fun interrupts(e: Event) -> bool {
+    return match e {
+        Key(Shift, _, _) | Key(Control, _, _) | Key(Alt, _, _) | Key(Meta, _, _) | Key(CapsLock, _, _) => false
+        Key(_, _, down) => down
+        PointerButton(_, down, _, _) => down
+        Focus(on) => !on
+        _ => false
+    }
+}
+
+pub fun takes_input(n: Node) -> bool {
     return match n.handler {
         Inert => false
         _ => true
@@ -392,15 +503,21 @@ pub fun find(nodes: [Node], eid: int) -> int {
     return -1
 }
 
-// The elements that take focus, in the order they are drawn.
+// The elements that take focus, in the order they are drawn; a window's
+// own buttons last, so that Tab starts with what the window is for.
 pub fun focus_order(nodes: [Node]) -> [int] {
     var out: [int] = []
-    for n in nodes {
-        if n.focusable {
-            out.push(n.eid)
+    var last: [int] = []
+    for i in 0..nodes.len() {
+        if nodes[i].focusable {
+            if is_window_button(nodes, i) {
+                last.push(nodes[i].eid)
+            } else {
+                out.push(nodes[i].eid)
+            }
         }
     }
-    return out
+    return out.concat(last)
 }
 
 // The next element to focus after `current` (`back`: before it), wrapping.
@@ -437,7 +554,7 @@ pub fun slider_value(r: Rect, x: float, lo: float, hi: float) -> float {
 }
 
 impl Interaction {
-    fun mark(var self, pressed: int, hovered: int, focused: int) {
+    priv fun mark(var self, pressed: int, hovered: int, focused: int) {
         let m = Marks { pressed: pressed, hovered: hovered, focused: focused }
         if m != self.marks {
             self.marks = m
@@ -451,6 +568,15 @@ impl Interaction {
     // counted first (a double or triple click); a second one inside an
     // `.on_double_click` view adds its action after what the press does.
     fun handle(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+        if let Compose(c) = e {
+            self.compose(nodes, c)
+            return []
+        }
+        if self.composer > 0 && interrupts(e) {
+            let kept = self.end_composition(nodes, k)
+            return kept.concat(self.handle(nodes, e, k))
+        }
+        let was = self.marks.focused
         var double: [Action] = []
         match e {
             PointerButton(Left, true, px, py) => {
@@ -460,10 +586,12 @@ impl Interaction {
                 self.click_at = self.now
                 self.click_x = x
                 self.click_y = y
+                self.scroll.by_press = true
                 if self.clicks == 2 {
                     double = self.double_click_at(nodes, x, y)
                 }
             }
+            PointerButton(Left, false, _, _) => { self.scroll.by_press = false }
             PointerButton(Right, true, px, py) => { self.focus_for_menu(nodes, px / k, py / k) }
             // typing between two presses makes them two clicks
             Key(_, _, true) | Text(_) => { self.clicks = 0 }
@@ -471,6 +599,8 @@ impl Interaction {
         }
         let acts = self.dispatch(nodes, e, k)
         match e {
+            // (typed where it was composed)
+            Text(_) => { self.composer = 0 }
             PointerMove(px, py) => { self.cursor = self.cursor_at(nodes, px / k, py / k) }
             PointerButton(_, _, px, py) => {
                 if px >= 0.0 {
@@ -481,7 +611,246 @@ impl Interaction {
             Focus(false) => { self.cursor = Cursor.Arrow }
             _ => {}
         }
-        return if double.len() > 0 { acts.concat(double) } else { acts }
+        let all = if double.len() > 0 { acts.concat(double) } else { acts }
+        return if self.marks.focused != was { all.concat(self.focus_moved(nodes, was)) } else { all }
+    }
+
+    // `c` composed in the focused field or editor (docs/Architecture/UI/
+    // Input-methods.md); nothing in a secure field, in a text that can't be
+    // edited or outside one. An empty text ends the composition.
+    priv fun compose(var self, nodes: [Node], c: Composition) {
+        let i = find(nodes, self.marks.focused)
+        let to = if i >= 0 && c.text.len() > 0 && self.composes_in(nodes[i]) { nodes[i].eid } else { 0 }
+        if self.composer > 0 && self.composer != to {
+            self.drop_composition(nodes)
+        }
+        self.clicks = 0
+        self.composer = to
+        if to == 0 {
+            return
+        }
+        let w = self.area_of(to)
+        if w < 0 {
+            self.field_compose(nodes[i], Some(c))
+            return
+        }
+        var st = self.scroll.text.areas[w]
+        st.compose(c, self.now)
+        self.put_area(w, st)
+    }
+
+    // Whether the node `n` takes a composition: a field that isn't secure,
+    // an editor that isn't read-only.
+    priv fun composes_in(self, n: Node) -> bool {
+        if n.disabled {
+            return false
+        }
+        let w = self.area_of(n.eid)
+        if w >= 0 {
+            return self.scroll.text.areas[w].editable
+        }
+        return match n.handler {
+            Edit(_, _) => n.states & state_bit(AccessState.Secure) == 0
+            _ => false
+        }
+    }
+
+    // The composition under way, None once its element is gone or the
+    // program changed its text.
+    priv fun composition(self) -> Option<Composition> {
+        if self.composer <= 0 {
+            return None
+        }
+        if let Some(st) = self.fields.get(self.composer) {
+            return st.pre
+        }
+        let w = self.area_of(self.composer)
+        if w >= 0 {
+            if let Some(p) = self.scroll.text.areas[w].pre {
+                return Some(p.c)
+            }
+        }
+        return None
+    }
+
+    // The composition dropped: the text and the selection as they were.
+    priv fun drop_composition(var self, nodes: [Node]) {
+        let eid = self.composer
+        self.composer = 0
+        let i = find(nodes, eid)
+        if i >= 0 && self.fields.contains(eid) {
+            self.field_compose(nodes[i], None)
+            return
+        }
+        let w = self.area_of(eid)
+        if w >= 0 {
+            var st = self.scroll.text.areas[w]
+            st.uncompose()
+            self.put_area(w, st)
+        }
+    }
+
+    // The composition ended by something else (a key the input method left,
+    // a press, the focus going): typed as it stands, or dropped, as the
+    // input method said.
+    priv fun end_composition(var self, nodes: [Node], k: float) -> [Action] {
+        let c = self.composition()
+        let eid = self.composer
+        self.drop_composition(nodes)
+        let Some(kept) = c else {
+            return []
+        }
+        if !kept.keep {
+            return []
+        }
+        if eid == self.marks.focused {
+            return self.handle(nodes, Event.Text(kept.text), k)
+        }
+        // the focus was moved by the program: into the text it was in
+        let i = find(nodes, eid)
+        if i < 0 || !self.composes_in(nodes[i]) {
+            return []
+        }
+        if self.fields.contains(eid) {
+            return self.field_text(nodes[i], kept.text)
+        }
+        return self.area_text(self.area_of(eid), kept.text)
+    }
+
+    // Whether the composition is no longer where the focus is, or can't be
+    // there, after a rebuild: the runtime ends it then.
+    priv fun composes_astray(self, nodes: [Node]) -> bool {
+        if self.composer <= 0 {
+            return false
+        }
+        let i = find(nodes, self.composer)
+        return self.composer != self.marks.focused || self.composition().is_none() || i < 0 || !self.composes_in(nodes[i])
+    }
+
+    // Where text is typed now, in points: the box a list of candidates
+    // stands at, whether the text is secret, whether it has many lines. None
+    // when what is focused takes no text.
+    priv fun text_place(self, nodes: [Node]) -> Option<(Rect, bool, bool)> {
+        let i = find(nodes, self.marks.focused)
+        if i < 0 || nodes[i].disabled {
+            return None
+        }
+        let n = nodes[i]
+        let w = self.area_of(n.eid)
+        if w >= 0 {
+            let st = self.scroll.text.areas[w]
+            return if st.editable { Some((st.spot(), false, true)) } else { None }
+        }
+        return match n.handler {
+            Edit(_, _) => match self.fields.get(n.eid) {
+                Some(st) => Some((st.spot, (n.states & state_bit(AccessState.Secure) != 0), false))
+                None => None
+            }
+            _ => None
+        }
+    }
+
+    // The writes of `.focused(b)`'s bindings the focus moving from the
+    // element `was` to the one focused now asks for (MYLA-1478): false to
+    // the binding of the view it left, true to the one it entered, each
+    // only where the binding doesn't say so already.
+    priv fun focus_moved(self, nodes: [Node], was: int) -> [Action] {
+        var out: [Action] = []
+        if let Some((on, _, lose)) = self.bind_around(nodes, was) {
+            if on {
+                out.push(lose)
+            }
+        }
+        if let Some((on, gain, _)) = self.bind_around(nodes, self.marks.focused) {
+            if !on {
+                out.push(gain)
+            }
+        }
+        return out
+    }
+
+    // The `.focused` view around the element `eid` (the nearest), as the
+    // last layout left it.
+    priv fun bind_around(self, nodes: [Node], eid: int) -> Option<(bool, Action, Action)> {
+        if eid <= 0 {
+            return None
+        }
+        var i = find(nodes, eid)
+        while i >= 0 {
+            if nodes[i].tag == FOCUS_TAG {
+                return self.overlay.binds.get(nodes[i].eid)
+            }
+            i = nodes[i].parent
+        }
+        return None
+    }
+
+    // The action of the nearest `.on_submit` around the node `i`, for Enter in
+    // a field there.
+    priv fun submit_around(self, nodes: [Node], at: int) -> Option<Action> {
+        var i = at
+        while i >= 0 {
+            if nodes[i].tag == HOOK_TAG {
+                if let Some(Submit(a)) = self.overlay.hooks.get(nodes[i].eid) {
+                    return Some(a)
+                }
+            }
+            i = nodes[i].parent
+        }
+        return None
+    }
+
+    // What `.on_focus_change` asks for since it was last told: false for the
+    // views the focus is no longer in, then true for those it came into, the
+    // outer ones first. A view that is gone isn't told.
+    priv fun focus_news(var self, nodes: [Node]) -> [Action] {
+        if self.overlay.hooks.len() == 0 && self.overlay.focus_in.len() == 0 {
+            return []
+        }
+        var now: [int] = []
+        var i = find(nodes, self.marks.focused)
+        while i >= 0 {
+            if nodes[i].tag == HOOK_TAG {
+                now.push(nodes[i].eid)
+            }
+            i = nodes[i].parent
+        }
+        let was = self.overlay.focus_in
+        if now == was {
+            return []
+        }
+        self.overlay.focus_in = now
+        var out: [Action] = []
+        for w in was {
+            if !now.contains(w) {
+                if let Some(FocusMoved(f)) = self.overlay.hooks.get(w) {
+                    out.push(f(false))
+                }
+            }
+        }
+        for w in now.reversed() {
+            if !was.contains(w) {
+                if let Some(FocusMoved(f)) = self.overlay.hooks.get(w) {
+                    out.push(f(true))
+                }
+            }
+        }
+        return out
+    }
+
+    // What the window's close button does instead of closing it: the action
+    // of the last enabled `.on_window_close` drawn.
+    priv fun close_asks(self, nodes: [Node]) -> Option<Action> {
+        var i = nodes.len()
+        while i > 0 {
+            i -= 1
+            if nodes[i].tag == HOOK_TAG {
+                if let Some(Closing(Some(a))) = self.overlay.hooks.get(nodes[i].eid) {
+                    return Some(a)
+                }
+            }
+        }
+        return None
     }
 
     // The pointer's shape at `(x, y)` points: while a drag is under way the
@@ -490,7 +859,12 @@ impl Interaction {
     // view's own; over a disabled control the arrow; a text field, an
     // editor and text that can be selected the I-beam; a link the hand;
     // anything else (buttons too, as desktop toolkits do) the arrow.
-    fun cursor_at(self, nodes: [Node], x: float, y: float) -> Cursor {
+    priv fun cursor_at(self, nodes: [Node], x: float, y: float) -> Cursor {
+        if self.capture == 0 && !self.scroll.dnd.active && self.scroll.panes.held == 0 {
+            if let Some(e) = self.frame.edge(x, y) {
+                return edge_cursor(e)
+            }
+        }
         let d = self.scroll.dnd
         if d.active && !d.keyboard {
             return if d.over > 0 && !d.accepted { Cursor.NotAllowed } else { Cursor.Move }
@@ -539,7 +913,7 @@ impl Interaction {
         return Cursor.Arrow
     }
 
-    fun scrolls(self, n: Node) -> bool {
+    priv fun scrolls(self, n: Node) -> bool {
         return match n.handler {
             Scroller(_) => true
             _ => false
@@ -549,7 +923,7 @@ impl Interaction {
     // A secondary press at `(x, y)` points on a field or an editor gives it
     // the focus (the caret stays), so that its context menu's commands act
     // on it; on a page of rich text, the page takes it.
-    fun focus_for_menu(var self, nodes: [Node], x: float, y: float) {
+    priv fun focus_for_menu(var self, nodes: [Node], x: float, y: float) {
         if self.overlay.layers.len() > 0 {
             return
         }
@@ -571,7 +945,7 @@ impl Interaction {
     // The action of the innermost `.on_double_click` view under `(x, y)`
     // points that what the pointer hits is inside of (or around), none
     // while a layer (a menu, a dialog) is open.
-    fun double_click_at(self, nodes: [Node], x: float, y: float) -> [Action] {
+    priv fun double_click_at(self, nodes: [Node], x: float, y: float) -> [Action] {
         if self.overlay.layers.len() > 0 {
             return []
         }
@@ -594,11 +968,15 @@ impl Interaction {
     }
 
     // The event `e` taken by the first part of the framework that wants it.
-    fun dispatch(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+    priv fun dispatch(var self, nodes: [Node], e: Event, k: float) -> [Action] {
         // a drag under way first: it holds the pointer and the keys (Escape
         // ends it, not a popover under it; no shortcut fires), and so does a
         // divider held; a press on a draggable, a divider or a disclosure
         // mark inside the top layer is theirs; then the layers; then the rest
+        if self.frame.bare() {
+            // the window's title bar and edges before all of it
+            if let Some(done) = self.frame_event(nodes, e, k) { return done }
+        }
         if let Some(done) = self.drag_held(nodes, e, k) { return done }
         if let Some(done) = self.pane_held(nodes, e, k) { return done }
         if let Some(done) = self.overlay_event(nodes, e, k) { return done }
@@ -689,10 +1067,14 @@ impl Interaction {
         }
     }
 
-    fun key(var self, nodes: [Node], key: Key, mods: Modifiers) -> [Action] {
+    priv fun key(var self, nodes: [Node], key: Key, mods: Modifiers) -> [Action] {
         let m = self.marks
         if key == Key.Tab {
-            self.mark(m.pressed, m.hovered, next_focus(focus_order(nodes), m.focused, mods.shift))
+            self.scroll.by_press = false
+            let to = next_focus(focus_order(nodes), m.focused, mods.shift)
+            if !self.seeks_row(nodes, find(nodes, m.focused), to, mods.shift) {
+                self.mark(m.pressed, m.hovered, to)
+            }
             return []
         }
         let i = find(nodes, m.focused)
@@ -745,11 +1127,27 @@ impl Interaction {
 
 // ---- the semantic tree ---------------------------------------------------
 
-// An element as a test or an assistive tool sees it. `selection` is a
-// text's selection, its anchor and its caret as byte offsets in its value
-// (a field's, an editor's text; (-1, -1) for an element without one, and
-// for rich text, whose positions are in its document), `selected` the text
-// selected, its first 1,000 bytes (MYLA-1221).
+// An element as a test or an assistive tool sees it. `selection` is a text's
+// selection, its anchor and its caret as byte offsets in its value (a
+// field's, an editor's text; (-1, -1) for an element without one, and for
+// rich text, whose positions are in its document), `selected` the text
+// selected, its first 1,000 bytes.
+//
+// For assistive technology: `eid` is the element's number, the same across
+// frames while the element lives, and `parent` its parent's (0: the window,
+// the tree's root); its states are `has(s)` and `states()`, what can be done
+// to it without a pointer `can(a)` and `actions()`; `range` a slider's, a
+// stepper's or a progress bar's numbers, `level` a heading's level (a tree's
+// row's depth from 1; 0: none), `index` and `count` a row's place in its
+// list (from 1; 0: none), `hint` its description, `live` how a change of its
+// text is announced, `chars` its selection as `selection` is, in characters
+// (code points) rather than bytes, as AT-SPI counts.
+//
+// `payload` is the text a drag source carries (`.draggable(kind, text)`, ""
+// for any other element): the program's data, an id often, for a test to
+// find it by (`by.payload`). It is no name, and no bridge says it. `lang` is
+// the tag of the locale it and what is inside it speak where that isn't the
+// one around it.
 #derive(Eq)
 pub struct Semantic {
     role: Role,
@@ -765,6 +1163,74 @@ pub struct Semantic {
     hovered: bool,
     selection: (int, int),
     selected: str,
+    eid: int,
+    parent: int,
+    range: Option<ValueRange>,
+    level: int,
+    index: int,
+    count: int,
+    hint: str,
+    live: Live,
+    chars: (int, int),
+    // the message its label came from, None for a plain text: what
+    // `by.message` finds, in any language
+    message: Option<Message>,
+    payload: str,
+    lang: str,
+    // what an input method is composing in it, which is no part of `value`
+    // yet; "" for nothing
+    composing: str,
+    // its states and actions as bits (`state_bit`, `action_bit`)
+    priv bits: int,
+    priv acts: int,
+    // its node's index in the frame's display list (internal: the test
+    // driver finds what is around an element through it)
+    priv node: int,
+}
+
+impl Semantic {
+    // Whether the element is in the state `s`.
+    fun has(self, s: AccessState) -> bool {
+        return self.bits & state_bit(s) != 0
+    }
+
+    // The element's states, in `AccessState`'s order.
+    fun states(self) -> [AccessState] {
+        var out: [AccessState] = []
+        for s in access_states() {
+            if self.bits & state_bit(s) != 0 {
+                out.push(s)
+            }
+        }
+        return out
+    }
+
+    // Whether assistive technology can do `a` to the element.
+    fun can(self, a: AccessAction) -> bool {
+        return self.acts & action_bit(a) != 0
+    }
+
+    // What can be done to the element, in `AccessAction`'s order.
+    fun actions(self) -> [AccessAction] {
+        var out: [AccessAction] = []
+        for a in access_actions() {
+            if self.acts & action_bit(a) != 0 {
+                out.push(a)
+            }
+        }
+        return out
+    }
+}
+
+// What a text view's node has selected (`semantics_with`'s question): the
+// anchor and caret in bytes, the text selected, and the anchor and caret in
+// characters; and what the node carries as a drag source.
+pub struct Picked {
+    bytes: (int, int),
+    text: str,
+    chars: (int, int),
+    payload: str,
+    composing: str,
 }
 
 // The semantic tree of a frame's nodes, in order: hidden nodes left out,
@@ -773,47 +1239,174 @@ pub fun semantics(nodes: [Node], marks: Marks) -> [Semantic] {
     return semantics_with(nodes, marks, no_selection)
 }
 
-fun no_selection(n: Node) -> ((int, int), str) {
-    return ((-1, -1), "")
+fun no_selection(n: Node) -> Picked {
+    return Picked { bytes: (-1, -1), text: "", chars: (-1, -1), payload: "", composing: "" }
+}
+
+// The element of the slot `name` (`local`) around the node `at` (its own
+// view's, the nearest enclosing it), else the first inside it; 0 for none.
+pub fun slot_around(ns: [Node], at: int, name: str) -> int {
+    let tag = "local:" + name
+    var i = at
+    while i >= 0 {
+        if ns[i].tag == tag {
+            return ns[i].eid
+        }
+        i = ns[i].parent
+    }
+    for j in at..ns[at].end + 1 {
+        if ns[j].tag == tag {
+            return ns[j].eid
+        }
+    }
+    return 0
+}
+
+// The element of the slot of the view `view`'s state ("" for any view's)
+// around the node `at` (the nearest enclosing it), else the first inside it,
+// as `slot_around` finds a slot by name; 0 for none.
+pub fun view_slot_around(ns: [Node], at: int, view: str) -> int {
+    var i = at
+    while i >= 0 {
+        if is_view_tag(ns[i].tag, view) {
+            return ns[i].eid
+        }
+        i = ns[i].parent
+    }
+    for j in at..ns[at].end + 1 {
+        if is_view_tag(ns[j].tag, view) {
+            return ns[j].eid
+        }
+    }
+    return 0
 }
 
 // The semantic tree with each element's selection (`sel`, by its node).
-pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), str)) -> [Semantic] {
+pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [Semantic] {
     var out: [Semantic] = []
     var carried: [int: str] = [:]
     var skip_until = -1
     var depth_of: [int: int] = [:]
+    // by node: the element number its children have as their parent's
+    // (a wrapper's is its parent's), and whether it is inside something
+    // that scrolls
+    var owner: [int: int] = [:]
+    var scrolled: [int: bool] = [:]
+    // by node, where there is one: the language of what is inside it, and
+    // the one the nearest element kept around that says
+    var tongues: [int: str] = [:]
+    var told: [int: str] = [:]
+    let none = no_access()
     for i in 0..nodes.len() {
         let n = nodes[i]
         if i <= skip_until {
             continue
         }
-        if n.hidden {
+        let a = n.access.unwrap_or(none)
+        if n.hidden || a.hidden {
             skip_until = n.end
             continue
         }
         // depth among the nodes kept
         let d = if n.parent >= 0 { depth_of.get_or(n.parent, -1) + 1 } else { 0 }
-        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == EDIT_MENU_TAG {
-            // `.on_double_click`'s wrapper and a text's own menu aren't
-            // elements of their own here: an id set on them is their
-            // first child's (the view they wrap)
+        let up = if n.parent >= 0 { owner.get_or(n.parent, 0) } else { 0 }
+        let inside = n.parent >= 0 && (scrolled.get_or(n.parent, false) || scrolls_kids(nodes[n.parent]))
+        scrolled[i] = inside
+        let around = if n.parent >= 0 && told.len() > 0 { told.get_or(n.parent, "") } else { "" }
+        var tongue = a.lang
+        if tongue.len() == 0 && n.parent >= 0 && tongues.len() > 0 {
+            tongue = tongues.get_or(n.parent, "")
+        }
+        if tongue.len() > 0 {
+            tongues[i] = tongue
+        }
+        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == HOOK_TAG || n.tag == MENU_SCROLL_TAG || n.tag == EDIT_MENU_TAG || n.tag == MOVES_TAG || n.tag == WINDOW_BUTTON_TAG || n.tag == MAXIMIZE_TAG || is_local_tag(n.tag) {
+            // `.on_double_click`'s wrapper, a text's own menu and a slot
+            // (`local`) aren't elements of their own here: an id set on
+            // them is their first child's (the view they wrap)
             depth_of[i] = d - 1
+            owner[i] = up
             if n.id.len() > 0 {
                 carried[i + 1] = n.id
+            }
+            if around.len() > 0 {
+                told[i] = around
             }
             continue
         }
         depth_of[i] = d
-        let (range, picked) = sel(n)
+        owner[i] = n.eid
+        if tongue.len() > 0 {
+            told[i] = tongue
+        }
+        let lang = if tongue != around { tongue } else { "" }
+        let p = sel(n)
         let id = if n.id.len() > 0 { n.id } else { carried.get_or(i, "") }
+        let focused = marks.focused == n.eid && n.eid > 0
+        let pressed = marks.pressed == n.eid && n.eid > 0
+        let hovered = marks.hovered == n.eid && n.eid > 0
+        var bits = n.states
+        if n.disabled { bits = bits | state_bit(AccessState.Disabled) }
+        if focused { bits = bits | state_bit(AccessState.Focused) }
+        if pressed { bits = bits | state_bit(AccessState.Pressed) }
+        if hovered { bits = bits | state_bit(AccessState.Hovered) }
+        if n.focusable { bits = bits | state_bit(AccessState.Focusable) }
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: id, rect: n.rect, depth: d,
-                            disabled: n.disabled, focused: marks.focused == n.eid && n.eid > 0,
-                            pressed: marks.pressed == n.eid && n.eid > 0, hovered: marks.hovered == n.eid && n.eid > 0,
-                            selection: range, selected: picked })
+                            disabled: n.disabled, focused: focused, pressed: pressed, hovered: hovered,
+                            selection: p.bytes, selected: p.text, eid: n.eid, parent: up, range: a.range, level: a.level,
+                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars, message: a.message, payload: p.payload, lang: lang, composing: p.composing,
+                            bits: bits, acts: actions_of(n, bits, inside), node: i })
         if hides_inside(n.role) {
             skip_until = n.end
         }
+    }
+    return out
+}
+
+// Whether what is inside the node `n` scrolls with it: a scroll view's, a
+// list's, an editor's content.
+fun scrolls_kids(n: Node) -> bool {
+    return match n.handler {
+        Scroller(_) => true
+        _ => false
+    }
+}
+
+// What assistive technology can do to the node `n` in the states `bits`
+// (`inside`: within something that scrolls), as `action_bit`s: from its
+// handler, its role and its states, as the runtime does them
+// (ui/access.my).
+fun actions_of(n: Node, bits: int, inside: bool) -> int {
+    var out = if inside { action_bit(AccessAction.ScrollIntoView) } else { 0 }
+    if n.disabled {
+        return out
+    }
+    let expandable = bits & state_bit(AccessState.Expandable) != 0
+    let expanded = bits & state_bit(AccessState.Expanded) != 0
+    match n.handler {
+        Tap(_) => {
+            out = out | action_bit(AccessAction.Press)
+            if expandable && n.role == Role.Button {
+                // a menu's button
+                out = out | action_bit(AccessAction.ShowMenu)
+            }
+        }
+        Switch(_, _) => { out = out | action_bit(AccessAction.Toggle) }
+        Slide(_, _, _, _) => { out = out | action_bit(AccessAction.Increment) | action_bit(AccessAction.Decrement) | action_bit(AccessAction.SetValue) }
+        Edit(_, _) => { out = out | action_bit(AccessAction.SetText) }
+        Keys(_) => {
+            if n.role == Role.Stepper || n.role == Role.Picker || n.role == Role.TabList {
+                out = out | action_bit(AccessAction.Increment) | action_bit(AccessAction.Decrement)
+            }
+        }
+        Row(_) => { out = out | action_bit(AccessAction.Select) }
+        _ => {}
+    }
+    if expandable && n.role != Role.Button {
+        out = out | action_bit(if expanded { AccessAction.Collapse } else { AccessAction.Expand })
+    }
+    if n.focusable {
+        out = out | action_bit(AccessAction.Focus)
     }
     return out
 }
@@ -825,20 +1418,43 @@ pub fun semantics_of(nodes: [Node], ui: Interaction) -> [Semantic] {
     return semantics_with(nodes, ui.marks, (n: Node) => ui.selection_of(n))
 }
 
+// How many characters (code points) the start of `s` up to the byte
+// offset `at` holds (as AT-SPI counts).
+#test("añb", 3)[2]
+#test("ab", 9)[2]
+pub fun chars_before(s: str, at: int) -> int {
+    var n = 0
+    for c in s[:at.clamp(0, s.len())] {
+        n += 1
+    }
+    return n
+}
+
 impl Interaction {
     // The selection of the element of the node `n`, as `Semantic` holds it.
-    fun selection_of(self, n: Node) -> ((int, int), str) {
+    priv fun selection_of(self, n: Node) -> Picked {
         if let Some(st) = self.fields.get(n.eid) {
             let lo = st.anchor.min(st.caret).clamp(0, st.text.len())
             let hi = st.anchor.max(st.caret).clamp(0, st.text.len())
             let picked = st.text[lo:hi]
-            return ((st.anchor, st.caret), if st.dot > 0.0 { dots(picked) } else { bounded([picked]) })
+            if st.dot > 0.0 {
+                // a secure field's characters are its dots, a cluster each
+                let a = dots(st.text[:st.anchor.clamp(0, st.text.len())]).chars().len()
+                let c = dots(st.text[:st.caret.clamp(0, st.text.len())]).chars().len()
+                return Picked { bytes: (st.anchor, st.caret), text: dots(picked), chars: (a, c), payload: "", composing: "" }
+            }
+            return Picked { bytes: (st.anchor, st.caret), text: bounded([picked]), chars: (chars_before(st.text, st.anchor), chars_before(st.text, st.caret)), payload: "",
+                            composing: match st.pre { Some(c) => c.text, None => "" } }
         }
         let w = self.area_of(n.eid)
         if w >= 0 {
-            return self.scroll.text.areas[w].selection_info()
+            let now = self.scroll.text.areas[w]
+            let area = now.settled()
+            let (bytes, picked) = area.selection_info()
+            return Picked { bytes: bytes, text: picked, chars: area.char_selection(), payload: "",
+                            composing: match now.pre { Some(p) => p.c.text, None => "" } }
         }
-        return ((-1, -1), self.scroll.text.selected_text(n.eid, true))
+        return Picked { bytes: (-1, -1), text: self.scroll.text.selected_text(n.eid, true), chars: (-1, -1), payload: self.scroll.dnd.payload_of(n.eid), composing: "" }
     }
 }
 
@@ -860,6 +1476,15 @@ pub fun describe(s: Semantic) -> str {
         line = line + " #" + s.id
     }
     var states: [str] = []
+    // the states that were words in the value before MYLA-1580, then the
+    // interaction's
+    if s.has(AccessState.Checked) { states.push("checked") }
+    if s.has(AccessState.Mixed) { states.push("mixed") }
+    if s.has(AccessState.Selected) { states.push("selected") }
+    if s.has(AccessState.Expandable) { states.push(if s.has(AccessState.Expanded) { "expanded" } else { "collapsed" }) }
+    if s.has(AccessState.Busy) { states.push("busy") }
+    if s.has(AccessState.Draggable) { states.push("draggable") }
+    if s.has(AccessState.Dragging) { states.push("dragging") }
     if s.disabled { states.push("disabled") }
     if s.focused { states.push("focused") }
     if s.pressed { states.push("pressed") }
@@ -868,6 +1493,12 @@ pub fun describe(s: Semantic) -> str {
     }
     if s.selected.len() > 0 {
         line = line + " selected " + quoted(s.selected)
+    }
+    if s.composing.len() > 0 {
+        line = line + " composing " + quoted(s.composing)
+    }
+    if s.payload.len() > 0 {
+        line = line + " carries " + quoted(s.payload)
     }
     return line
 }

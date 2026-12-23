@@ -1,7 +1,7 @@
-// std.window_x11 — the X11 core protocol, in Myla (MYLA-986): what
-// std.window's Linux backend says to an X server and how it reads the
-// answers. No primitive: the connection is std.net's Unix-domain socket
-// (MYLA-984), or TCP for a remote display.
+// std.window_x11 — the X11 core protocol, in Myla: what std.window's Linux
+// backend says to an X server and how it reads the answers. No primitive:
+// the connection is std.net's Unix-domain socket, or TCP for a remote
+// display.
 //
 // - `parse_display` reads `DISPLAY` (`:0`, `:1.0`, `unix:0`, `host:0`);
 //   `parse_xauthority` and `pick_cookie` find its MIT-MAGIC-COOKIE-1.
@@ -16,7 +16,7 @@
 //   number here is little-endian; the image's pixels follow the server's
 //   image byte order.
 //
-// - The selections (MYLA-1042): `Conn.own` takes `CLIPBOARD` or `PRIMARY`
+// - The selections: `Conn.own` takes `CLIPBOARD` or `PRIMARY`
 //   with a text, `Conn.serve` answers other clients' `SelectionRequest`s
 //   for it (TARGETS, UTF8_STRING, STRING, TEXT, text/plain; INCR for a
 //   text past the largest request) and forgets it on `SelectionClear`;
@@ -27,10 +27,12 @@
 //   `Conn.set_cursor`), the frame's theme variant (`_GTK_THEME_VARIANT`,
 //   MYLA-1432).
 //
-// Not here (their own tasks): the shared-memory extension (MYLA-1041),
-// input methods (MYLA-1044), Xcursor's themes.
+// - What a key symbol types, dead keys and the compose key: std.window_keys.
+//
+// Not here (their own tasks): the shared-memory extension, Xcursor's themes.
 
 from .net import UnixStream, TcpStream
+from .window_keys import symbol_char, small_letter
 import .net as net
 from .ioerror import IoError
 import .fs as fs
@@ -81,14 +83,14 @@ fun u16_at(b: [uint8], at: int) -> int {
 
 // The little-endian signed 16-bit number at `at`.
 #test([254u8, 255u8], 0)[-2]
-fun i16_at(b: [uint8], at: int) -> int {
+pub fun i16_at(b: [uint8], at: int) -> int {
     let v = u16_at(b, at)
     return if v >= 32768 { v - 65536 } else { v }
 }
 
 // The little-endian 32-bit number at `at`.
 #test([1u8, 0u8, 0u8, 128u8], 0)[2147483649i64]
-fun u32_at(b: [uint8], at: int) -> int64 {
+pub fun u32_at(b: [uint8], at: int) -> int64 {
     return (b[at] as int64) | ((b[at + 1] as int64) << 8) | ((b[at + 2] as int64) << 16) | ((b[at + 3] as int64) << 24)
 }
 
@@ -138,13 +140,13 @@ impl Out {
 }
 
 // A request's start: its opcode, the byte after it, and room for its length.
-fun request(opcode: int, data: int) -> Out {
+pub fun request(opcode: int, data: int) -> Out {
     return Out { b: [opcode as uint8, data as uint8, 0u8, 0u8] }
 }
 
 // The bytes as hex, for the cases.
 #test([0u8, 171u8, 16u8])["00ab10"]
-fun hex(b: [uint8]) -> str {
+pub fun hex(b: [uint8]) -> str {
     let digits = "0123456789abcdef"
     var sb = StringBuilder()
     for x in b {
@@ -372,25 +374,25 @@ pub fun setup_request(name: str, data: [uint8]) -> [uint8] {
 // What the server's setup reply says that this module uses.
 #derive(Eq)
 pub struct Setup {
-    id_base: int64,
-    id_mask: int64,
+    priv id_base: int64,
+    priv id_mask: int64,
     // the largest request, in four-byte units
-    max_request: int64,
+    priv max_request: int64,
     // whether images are least significant byte first (LSBFirst)
-    image_lsb: bool,
-    min_keycode: int,
-    max_keycode: int,
-    root: int64,
-    root_visual: int64,
-    root_depth: int,
-    root_width: int,
-    root_height: int,
-    white: int64,
+    priv image_lsb: bool,
+    priv min_keycode: int,
+    priv max_keycode: int,
+    priv root: int64,
+    priv root_visual: int64,
+    priv root_depth: int,
+    priv root_width: int,
+    priv root_height: int,
+    priv white: int64,
     // the root visual's masks and a pixel's bits at its depth
-    red_mask: int64,
-    green_mask: int64,
-    blue_mask: int64,
-    bits_per_pixel: int,
+    priv red_mask: int64,
+    priv green_mask: int64,
+    priv blue_mask: int64,
+    priv bits_per_pixel: int,
 }
 
 // The setup reply `b` (its 8-byte header included) read: the first
@@ -459,9 +461,9 @@ pub fun parse_setup(b: [uint8]) -> Result<Setup, XError> {
 
 // --- requests ------------------------------------------------------------------
 
-// The events a window of std.window selects: key press and release,
-// button press and release, pointer motion, exposure, structure (its size)
-// focus and property changes (INCR's pieces of a selection, MYLA-1042).
+// The events a window of std.window selects: key press and release, button
+// press and release, pointer motion, exposure, structure (its size) focus
+// and property changes (INCR's pieces of a selection).
 pub const EVENT_MASK: int64 = 6455375
 
 // CreateWindow (1): `wid` a child of `parent`, `w` by `h` at (0, 0), its
@@ -532,7 +534,7 @@ pub fun change_property(wid: int64, property: int64, type_atom: int64, format: i
 }
 
 // A list of 32-bit items as a property's data.
-fun words(xs: [int64]) -> [uint8] {
+pub fun words(xs: [int64]) -> [uint8] {
     var o = Out { b: [] }
     for x in xs {
         o.u32(x)
@@ -758,6 +760,22 @@ pub fun selection_notify(time: int64, requestor: int64, selection: int64, target
     return o.b
 }
 
+// TranslateCoordinates (40): the point (`x`, `y`) of the window `src` in
+// the coordinates of the window `dst` (MYLA-1590).
+#test(1i64, 2i64, 0, -1)["2800040001000000020000000000ffff"]
+fun translate_hex(src: int64, dst: int64, x: int, y: int) -> str {
+    return hex(translate_coordinates(src, dst, x, y))
+}
+
+pub fun translate_coordinates(src: int64, dst: int64, x: int, y: int) -> [uint8] {
+    var o = request(40, 0)
+    o.u32(src)
+    o.u32(dst)
+    o.u16(x as int64)
+    o.u16(y as int64)
+    return o.done()
+}
+
 // GetInputFocus (43): a request with a reply and no effect, for a round trip.
 pub fun get_input_focus() -> [uint8] {
     var o = request(43, 0)
@@ -900,8 +918,12 @@ pub enum XEvent {
     Focus(bool)
     // a rectangle to paint again, and how many Expose events follow
     Expose(int, int, int, int, int)
-    // the window's size
-    Configure(int, int)
+    // the window's size, its corner's place (in its parent's coordinates; in
+    // the root's in one a window manager sent) and whether it was sent
+    // (SendEvent)
+    Configure(int, int, int, int, bool)
+    // the window was given another parent (a window manager's frame)
+    Reparent
     // a client message: its type atom and first 32-bit word
     Message(int64, int64)
     // the keyboard's mapping changed
@@ -933,7 +955,8 @@ pub fun decode_event(p: [uint8]) -> XEvent {
         9 => XEvent.Focus(true)
         10 => XEvent.Focus(false)
         12 => XEvent.Expose(u16_at(p, 8), u16_at(p, 10), u16_at(p, 12), u16_at(p, 14), u16_at(p, 16))
-        22 => XEvent.Configure(u16_at(p, 20), u16_at(p, 22))
+        21 => XEvent.Reparent
+        22 => XEvent.Configure(u16_at(p, 20), u16_at(p, 22), i16_at(p, 16), i16_at(p, 18), (p[0] & 128u8) != 0u8)
         33 => XEvent.Message(u32_at(p, 8), u32_at(p, 12))
         34 => XEvent.MappingChanged
         28 => XEvent.PropertyNotify(u32_at(p, 4), u32_at(p, 8), p[16] as int)
@@ -962,7 +985,9 @@ fun packet_of(kind: int, fields: [(int, int)]) -> [uint8] {
 #test(2, 38, 1)["key 38 1 true"]
 #test(131, 24, 4)["key 24 4 false"]
 #test(4, 1, 0)["button 1 true 5 -2"]
-#test(22, 0, 0)["configure 300 200"]
+#test(22, 0, 0)["configure 300 200 at 0 0 false"]
+#test(150, 0, 0)["configure 300 200 at 0 0 true"] // sent by a window manager
+#test(21, 0, 0)["reparent"]
 #test(12, 0, 0)["expose 1 2 3 4 0"]
 #test(77, 0, 0)["other 77"]
 fun decoded(kind: int, detail: int, state: int) -> str {
@@ -974,33 +999,12 @@ fun decoded(kind: int, detail: int, state: int) -> str {
     return match decode_event(p) {
         Key(code, st, down) => f"key {code} {st} {down}"
         MouseButton(b, down, x, y, st) => f"button {b} {down} {x} {y}"
-        Configure(w, h) => f"configure {w} {h}"
+        Configure(w, h, x, y, sent) => f"configure {w} {h} at {x} {y} {sent}"
+        Reparent => "reparent"
         Expose(x, y, w, h, n) => f"expose {x} {y} {w} {h} {n}"
         Other(k) => f"other {k}"
         _ => "another"
     }
-}
-
-// --- key symbols ---------------------------------------------------------------
-
-// The character a key symbol types, if any: Latin-1's (0x20 to 0x7e, 0xa0
-// to 0xff) as themselves, and the Unicode range (0x1000000 + the scalar).
-#test(97i64)[Some('a')]
-#test(233i64)[Some('é')]
-#test(16785580i64)[Some('€')]
-#test(65293i64)[None]
-pub fun keysym_char(sym: int64) -> Option<char> {
-    if (sym >= 32 && sym <= 126) || (sym >= 160 && sym <= 255) {
-        return Some((sym as int32) as char)
-    }
-    if sym >= 16777216 + 256 && sym <= 16777216 + 1114111 {
-        let u = (sym - 16777216) as int32
-        if u >= 55296 && u <= 57343 {
-            return None
-        }
-        return Some(u as char)
-    }
-    return None
 }
 
 // --- the connection ------------------------------------------------------------
@@ -1065,13 +1069,13 @@ async fun stream_wait(s: Stream) -> Result<[uint8], IoError> {
     }
 }
 
-// One read on the connection's stream `s`, then `n` notified (`notify_one`): a
-// window's wait for its socket as a task of its own, so that the window's
-// task can wait on its waker's notifier for both (MYLA-1190). The read's
-// result goes back to `Conn.took_read`, also when the task was cancelled
-// after it read: no byte is dropped. A read the cancel ended notifies no
-// one (its permit would end the window's next wait at once, whose cancel
-// would leave another: a busy loop).
+// One read on the connection's stream `s`, then `n` notified (`notify_one`):
+// a window's wait for its socket as a task of its own, so that the window's
+// task can wait on its waker's notifier for both. The read's result goes
+// back to `Conn.took_read`, also when the task was cancelled after it read:
+// no byte is dropped. A read the cancel ended notifies no one (its permit
+// would end the window's next wait at once, whose cancel would leave
+// another: a busy loop).
 pub async fun read_then_notify(s: Stream, n: task.Notifier) -> Result<[uint8], IoError> {
     let r = await stream_wait(s)
     if r != Err(IoError.Cancelled) {
@@ -1108,73 +1112,72 @@ fun stream_close(s: Stream) {
 
 // A connection to an X server and the one window std.window made on it.
 pub struct Conn {
-    stream: Stream,
-    setup: Setup,
+    priv stream: Stream,
+    priv setup: Setup,
     // bytes read and not yet cut into packets
-    buf: [uint8],
+    priv buf: [uint8],
     // where the next packet starts in `buf`
-    pos: int,
+    priv pos: int,
     // events read while a reply was awaited, in order
-    held: [[uint8]],
+    priv held: [[uint8]],
     // the sequence number of the last request sent
-    seq: int,
-    next_id: int64,
+    priv seq: int,
+    priv next_id: int64,
     // the largest request in four-byte units, and whether BIG-REQUESTS is on
-    max_units: int64,
-    big: bool,
+    priv max_units: int64,
+    priv big: bool,
     // the key symbols of each key code from the setup's least, `per` a code
-    keysyms: [int64],
-    per: int,
+    priv keysyms: [int64],
+    priv per: int,
     // the window, its graphics context and the atoms it uses
-    window: int64,
-    gc: int64,
-    wm_delete: int64,
-    wm_protocols: int64,
-    net_wm_name: int64,
-    utf8_string: int64,
-    // the selections (MYLA-1042): their atoms once interned, the texts
-    // this client owns, the transfers by INCR under way
-    atoms: Option<SelectionAtoms>,
-    clipboard: Option<[uint8]>,
-    primary: Option<[uint8]>,
-    sending: [Sending],
+    priv window: int64,
+    priv gc: int64,
+    priv wm_delete: int64,
+    priv wm_protocols: int64,
+    priv net_wm_name: int64,
+    priv utf8_string: int64,
+    // the selections: their atoms once interned, the texts this client owns,
+    // the transfers by INCR under way
+    priv atoms: Option<SelectionAtoms>,
+    priv clipboard: Option<[uint8]>,
+    priv primary: Option<[uint8]>,
+    priv sending: [Sending],
     // the cursor font (0 until opened) and the cursors made of it, by glyph
-    // (MYLA-1043)
-    cursor_font: int64,
-    cursors: [int: int64],
+    priv cursor_font: int64,
+    priv cursors: [int: int64],
     // errors the server reported for requests nobody waited for
-    errors: int,
+    priv errors: int,
 }
 
-// The atoms of the selections' conversation (MYLA-1042), interned at the
-// first use; PRIMARY (1), ATOM (4), STRING (31) are predefined.
+// The atoms of the selections' conversation, interned at the first use;
+// PRIMARY (1), ATOM (4), STRING (31) are predefined.
 pub struct SelectionAtoms {
-    clipboard: int64,
-    targets: int64,
-    incr: int64,
-    text: int64,
-    plain_utf8: int64,
-    plain: int64,
+    priv clipboard: int64,
+    priv targets: int64,
+    priv incr: int64,
+    priv text: int64,
+    priv plain_utf8: int64,
+    priv plain: int64,
     // the property of this window a selection is converted into
-    landing: int64,
+    priv landing: int64,
 }
 
-// A selection sent by INCR (MYLA-1042): to `requestor`'s `property`, as
-// `kind`, the bytes `data` from `at` on, a piece each time the requestor
-// deletes the property, the empty piece last.
+// A selection sent by INCR: to `requestor`'s `property`, as `kind`, the
+// bytes `data` from `at` on, a piece each time the requestor deletes the
+// property, the empty piece last.
 pub struct Sending {
-    requestor: int64,
-    property: int64,
-    kind: int64,
-    data: [uint8],
-    at: int,
+    priv requestor: int64,
+    priv property: int64,
+    priv kind: int64,
+    priv data: [uint8],
+    priv at: int,
 }
 
 // A property read whole: its type, its format and its bytes.
 pub struct Fetched {
-    kind: int64,
-    format: int,
-    data: [uint8],
+    priv kind: int64,
+    priv format: int,
+    priv data: [uint8],
 }
 
 // The stream to the display `d`: its Unix socket (the file, then the
@@ -1222,7 +1225,7 @@ pub fun connect(display: str) -> Result<Conn, XError> {
 
 impl Conn {
     // The setup sent and read, then BIG-REQUESTS and the keyboard's mapping.
-    fun handshake(var self, name: str, data: [uint8]) -> Result<(), XError> {
+    priv fun handshake(var self, name: str, data: [uint8]) -> Result<(), XError> {
         self.write(setup_request(name, data))?
         self.fill(8)?
         let extra = u16_at(self.buf, 6) * 4
@@ -1246,7 +1249,7 @@ impl Conn {
     }
 
     // The keyboard's mapping read again (at the start, and when it changed).
-    fun load_keymap(var self) -> Result<(), XError> {
+    priv fun load_keymap(var self) -> Result<(), XError> {
         let first = self.setup.min_keycode
         let count = self.setup.max_keycode - first + 1
         let k = self.reply(get_keyboard_mapping(first, count))?
@@ -1263,28 +1266,52 @@ impl Conn {
 
     // The key symbol of the key code `code` in the column `col` (0
     // unshifted, 1 shifted; a column with none takes the first), 0 for none.
-    fun keysym(self, code: int, col: int) -> int64 {
-        if self.per == 0 || code < self.setup.min_keycode {
-            return 0
-        }
+    priv fun keysym(self, code: int, col: int) -> int64 {
+        let s = self.column(code, col)
+        return if s != 0 { s } else { self.column(code, 0) }
+    }
+
+    // The key symbol in the column `col` alone.
+    priv fun column(self, code: int, col: int) -> int64 {
         let base = (code - self.setup.min_keycode) * self.per
-        if base + self.per > self.keysyms.len() {
+        if self.per == 0 || col >= self.per || code < self.setup.min_keycode || base + self.per > self.keysyms.len() {
             return 0
         }
-        var c = col
-        if c >= self.per || self.keysyms[base + c] == 0 {
-            c = 0
+        return self.keysyms[base + col]
+    }
+
+    // The key symbol of the key code `code` with the modifiers `state`, as
+    // XKB lays its levels out for the core protocol: two columns a group
+    // (shift the second), the third and fourth level (AltGr, Mod5) four
+    // further on; caps lock shifts a letter, number lock (Mod2) the number
+    // pad. 0 for a level the key doesn't have.
+    priv fun symbol(self, code: int, state: int) -> int64 {
+        let group = if ((state >> 13) & 3) == 1 && self.column(code, 2) != 0 { 2 } else { 0 }
+        let third = (state & 128) != 0
+        let base = if third { 4 + group } else { group }
+        let plain = self.column(code, base)
+        var shifted = (state & 1) != 0
+        let other = self.column(code, base + 1)
+        if (state & 2) != 0 {
+            if let Some(c) = symbol_char(plain) {
+                if small_letter(c) {
+                    shifted = !shifted
+                }
+            }
         }
-        return self.keysyms[base + c]
+        if (state & 16) != 0 && other >= 65408 && other <= 65469 {
+            shifted = !shifted
+        }
+        return if shifted && other != 0 { other } else { plain }
     }
 
     // A new resource id.
-    fun new_id(var self) -> int64 {
+    priv fun new_id(var self) -> int64 {
         self.next_id += 1
         return self.setup.id_base | (self.next_id & self.setup.id_mask)
     }
 
-    fun write(var self, b: [uint8]) -> Result<(), XError> {
+    priv fun write(var self, b: [uint8]) -> Result<(), XError> {
         match stream_write(self.stream, b) {
             Ok(_) => { return Ok(()) }
             Err(e) => { return Err(XError.Io(e)) }
@@ -1299,7 +1326,7 @@ impl Conn {
     }
 
     // Bytes read, blocking, until `buf` holds `n` past `pos`.
-    fun fill(var self, n: int) -> Result<(), XError> {
+    priv fun fill(var self, n: int) -> Result<(), XError> {
         while self.buf.len() - self.pos < n {
             match stream_read(self.stream) {
                 Ok(b) => {
@@ -1328,7 +1355,7 @@ impl Conn {
 
     // The next whole packet in `buf`, if there is one: 32 bytes, more for
     // a reply (1) or a generic event (35).
-    fun packet(var self) -> Option<[uint8]> {
+    priv fun packet(var self) -> Option<[uint8]> {
         let n = self.wanted()
         if self.buf.len() - self.pos < n {
             return None
@@ -1339,10 +1366,8 @@ impl Conn {
     }
 
     // How many bytes past `pos` the next whole packet takes: 32, or a
-    // reply's or a generic event's length once its head is there. (Asking
-    // for 32 more than there are would wait for the next packet, which may
-    // never come: a reply's tail of 8 bytes, MYLA-1042.)
-    fun wanted(self) -> int {
+    // reply's or a generic event's length once its head is there.
+    priv fun wanted(self) -> int {
         if self.buf.len() - self.pos < 32 {
             return 32
         }
@@ -1355,7 +1380,7 @@ impl Conn {
 
     // The request sent and its reply awaited, blocking; the events read
     // meanwhile kept for later. An error for it is `Protocol`.
-    fun reply(var self, req: [uint8]) -> Result<[uint8], XError> {
+    priv fun reply(var self, req: [uint8]) -> Result<[uint8], XError> {
         let seq = self.send(req)?
         while true {
             while let Some(p) = self.packet() {
@@ -1380,7 +1405,7 @@ impl Conn {
 
     // The next event read, if one is: those held first. Replies and
     // errors nobody waits for are dropped.
-    fun next_packet(var self) -> Option<[uint8]> {
+    priv fun next_packet(var self) -> Option<[uint8]> {
         if self.held.len() > 0 {
             let p = self.held[0]
             self.held = self.held[1:]
@@ -1411,7 +1436,7 @@ impl Conn {
 
     // The bytes a read of `read_then_notify` gave, kept; its error as
     // `wait`'s (a cancelled read, which took nothing, is no error).
-    fun took_read(var self, r: Result<[uint8], IoError>) -> Result<(), XError> {
+    priv fun took_read(var self, r: Result<[uint8], IoError>) -> Result<(), XError> {
         match r {
             Ok(b) => {
                 self.took(b)
@@ -1439,18 +1464,21 @@ impl Conn {
     }
 
     // The atom of `name`.
-    fun atom(var self, name: str) -> Result<int64, XError> {
+    priv fun atom(var self, name: str) -> Result<int64, XError> {
         let r = self.reply(intern_atom(name))?
         return Ok(u32_at(r, 8))
     }
 
     // The window made and mapped, titled `title`, `w` by `h`: its close
-    // button sends WM_DELETE_WINDOW.
-    fun make_window(var self, title: str, w: int, h: int) -> Result<(), XError> {
+    // button sends WM_DELETE_WINDOW. Not `framed`: without the window
+    // manager's frame, where it agrees (std.window_x11_wm).
+    priv fun make_window(var self, title: str, w: int, h: int, framed: bool = true) -> Result<(), XError> {
         self.window = self.new_id()
         self.gc = self.new_id()
         let wid = self.window
-        let s = self.send(create_window(wid, self.setup.root, w, h, self.setup.white, EVENT_MASK))?
+        // a window without a frame also hears the pointer leave it (LeaveWindow)
+        let events = if framed { EVENT_MASK } else { EVENT_MASK | 32 }
+        let s = self.send(create_window(wid, self.setup.root, w, h, self.setup.white, events))?
         let g = self.send(create_gc(self.gc, wid))?
         self.wm_protocols = self.atom("WM_PROTOCOLS")?
         self.wm_delete = self.atom("WM_DELETE_WINDOW")?
@@ -1458,7 +1486,18 @@ impl Conn {
         self.utf8_string = self.atom("UTF8_STRING")?
         let p = self.send(change_property(wid, self.wm_protocols, 4, 32, words([self.wm_delete])))?
         self.set_title(title)?
+        if !framed {
+            self.no_decorations()?
+        }
         let m = self.send(map_window(wid))?
+        return Ok(())
+    }
+
+    // No frame around this window, asked before it is mapped:
+    // `_MOTIF_WM_HINTS` with its decorations field used and 0.
+    priv fun no_decorations(var self) -> Result<(), XError> {
+        let a = self.atom("_MOTIF_WM_HINTS")?
+        let s = self.send(change_property(self.window, a, a, 32, words([2, 0, 0, 0, 0])))?
         return Ok(())
     }
 
@@ -1480,7 +1519,7 @@ impl Conn {
     // The RGBA samples `rgba` (rows of `stride` pixels) shown in the
     // rectangle (`x`, `y`, `w`, `h`) of the window: PutImage, split by rows
     // to fit the largest request.
-    fun put(var self, rgba: [uint8], stride: int, x: int, y: int, w: int, h: int) -> Result<(), XError> {
+    priv fun put(var self, rgba: [uint8], stride: int, x: int, y: int, w: int, h: int) -> Result<(), XError> {
         if w <= 0 || h <= 0 {
             return Ok(())
         }
@@ -1512,6 +1551,13 @@ impl Conn {
         return Ok(bgrx_to_rgba(r[32:32 + w * h * 4], w, h, self.setup.image_lsb))
     }
 
+    // The window's top-left corner on the screen (the root window's
+    // coordinates): TranslateCoordinates, a round trip.
+    fun origin(var self) -> Result<(int, int), XError> {
+        let r = self.reply(translate_coordinates(self.window, self.setup.root, 0, 0))?
+        return Ok((i16_at(r, 12), i16_at(r, 14)))
+    }
+
     // The display's scale from the resource manager's `Xft.dpi` (96 is 1),
     // else 1.
     fun scale(var self) -> float {
@@ -1526,8 +1572,8 @@ impl Conn {
         return scale_of_resources(bytes_m.to_str(r[32:32 + n]))
     }
 
-    // The selections' atoms, interned at the first call (MYLA-1042).
-    fun selection_atoms(var self) -> Result<SelectionAtoms, XError> {
+    // The selections' atoms, interned at the first call.
+    priv fun selection_atoms(var self) -> Result<SelectionAtoms, XError> {
         if let Some(a) = self.atoms {
             return Ok(a)
         }
@@ -1539,7 +1585,7 @@ impl Conn {
     }
 
     // The text this client owns of the selection, if it does.
-    fun owned(self, primary: bool) -> Option<[uint8]> {
+    priv fun owned(self, primary: bool) -> Option<[uint8]> {
         return if primary { self.primary } else { self.clipboard }
     }
 
@@ -1565,16 +1611,16 @@ impl Conn {
     // The largest piece of a property sent at once: past it a selection
     // goes by INCR (the core protocol's largest request, less its head;
     // BIG-REQUESTS' size isn't one every requestor reads whole).
-    fun piece(self) -> int {
+    priv fun piece(self) -> int {
         let n = (self.setup.max_request as int) * 4 - 64
         return if n < 4096 { 4096 } else { n }
     }
 
-    // The selections' events answered (MYLA-1042): a client's
-    // SelectionRequest for a selection this one owns, a requestor's deletion
-    // of the property an INCR transfer waits for, the loss of a selection.
-    // Whether the event was one of them.
-    fun serve(var self, e: XEvent) -> bool {
+    // The selections' events answered: a client's SelectionRequest for a
+    // selection this one owns, a requestor's deletion of the property an
+    // INCR transfer waits for, the loss of a selection. Whether the event
+    // was one of them.
+    priv fun serve(var self, e: XEvent) -> bool {
         match e {
             SelectionClear(sel) => {
                 if sel == 1 {
@@ -1625,7 +1671,7 @@ impl Conn {
     // The property `property` (or `target`, for a requestor of the old
     // ICCCM) of `requestor` set to the selection as `target`: whether it
     // was (a selection not owned, a target not known: no).
-    fun answer(var self, requestor: int64, sel: int64, target: int64, property: int64) -> bool {
+    priv fun answer(var self, requestor: int64, sel: int64, target: int64, property: int64) -> bool {
         let Some(a) = self.atoms else {
             return false
         }
@@ -1707,7 +1753,7 @@ impl Conn {
     }
 
     // The frame's theme variant: `_GTK_THEME_VARIANT` "dark" or "light",
-    // which some window managers read (MYLA-1432).
+    // which some window managers read.
     fun set_theme_variant(var self, dark: bool) -> Result<(), XError> {
         let a = self.atom("_GTK_THEME_VARIANT")?
         let s = self.send(change_property(self.window, a, self.utf8_string, 8,

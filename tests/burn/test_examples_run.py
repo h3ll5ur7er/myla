@@ -6,9 +6,11 @@ self-hosted interpreter (`myla interp`, `myla run` before MYLA-1180) runs them; 
 (it was checked with the Python interpreter until MYLA-219).
 """
 import os
+import subprocess
 import unittest
 
 from tests.burn._native import selfhost_run
+from tests.burn._tools import STDLIB_ROOT, selfhost_tool
 
 EXAMPLES_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, "examples")
@@ -338,13 +340,115 @@ EXPECTED = {
         "'→' from face 0, glyph 0; 63.67 px wide\n"
     ),
     "calls.my": "12pt bold red\n9pt gray\n12pt black\n[note!]\ntyped q\none / two / three / four\n",
+    "nn_xor.my": ("0  dense(4): [2] -> [4], 12 parameters\n1  tanh: [4] -> [4], 0 parameters\n"
+                  "2  dense(1): [4] -> [1], 5 parameters\n17 parameters\n"
+                  "epoch 20: loss 0.2389\nepoch 40: loss 0.0258\nepoch 60: loss 0.0098\nepoch 80: loss 0.0064\n"
+                  "0 xor 0 = 0, should be 0\n0 xor 1 = 1, should be 1\n1 xor 0 = 1, should be 1\n1 xor 1 = 0, should be 0\n"),
     "ui_counter.my": "count 2, 1 pictures\n",
     "ui_todo.my": "3 items, 2 left, 1 pictures\n",
     "ui_converter.my": "100 °C = 212 °F, 1 pictures\n",
+    "ui_animation.my": "the ball moved: true, 3 left\n",
     "ui_settings.my": "Ada: dark, notifications on, sounds on at 40 %, text 15 pt, 1 pictures\n",
     "ui_timer.my": "1 s, 0:00.0 left, running false\n",
+    "ui_title_bar.my": "maximize\nmove\ntrue\n",
     "ui_notes.my": "Welcome, Ideas, Groceries; 3 saved in 1 write, 0 unsaved\n",
 }
+
+# A project example (its own folder with a myla.toml), run with these
+# arguments by `myla interp` in its folder -> expected stdout. The i18n example
+# (MYLA-1634) in each of its locales and the pseudo-locale.
+_I18N_EN_GB = ("English (en-GB)\nCancel | Colour scheme\n"
+               "No files deleted; One file deleted; 2 files deleted; 1,234 files deleted\n"
+               "Alex invited you to her party; Sam invited you to their party\n"
+               "Files report of 25 December 2026 at 21:30: 1,234.6 MB, 3rd place\n"
+               "1,234,567.891 | 26% | -CHF\u00a01,234.50\n"
+               "Friday, 25 December 2026 | 25/12/2026 | 21:30\n"
+               "Alex, Sam and Kim | 3 days ago | tomorrow\n")
+_I18N_FR = ("Français (fr)\n"
+            "Annuler | Jeu de couleurs\n"
+            "Aucun fichier supprimé; Un fichier supprimé; 2 fichiers supprimés; 1\u202f234 fichiers supprimés\n"
+            "Alex t’a invité à sa fête; Sam t’a invité à sa fête\n"
+            "Rapport des fichiers du 25 décembre 2026 à 21:30\u00a0: 1\u202f234,6 Mo, 3e place\n"
+            "1\u202f234\u202f567,891 | 26\u00a0% | -1\u202f234,50\u00a0CHF\n"
+            "vendredi 25 décembre 2026 | 25/12/2026 | 21:30\n"
+            "Alex, Sam et Kim | il y a 3 jours | demain\n")
+PROJECT_RUNS = {
+    ("i18n_cli", "--locale", "en-GB"): _I18N_EN_GB,
+    ("i18n_cli", "--locale", "en-US"): (
+        "American English (en-US)\nCancel | Color scheme\n"
+        "No files deleted; One file deleted; 2 files deleted; 1,234 files deleted\n"
+        "Alex invited you to her party; Sam invited you to their party\n"
+        "Files report of December 25, 2026 at 9:30\u202fPM: 1,234.6 MB, 3rd place\n"
+        "1,234,567.891 | 26% | -CHF\u00a01,234.50\n"
+        "Friday, December 25, 2026 | 12/25/26 | 9:30\u202fPM\n"
+        "Alex, Sam, and Kim | 3 days ago | tomorrow\n"),
+    ("i18n_cli", "--locale", "de-CH"): (
+        "Deutsch (de-CH)\nAbbrechen | Farbschema\n"
+        "Keine Dateien gelöscht; Eine Datei gelöscht; 2 Dateien gelöscht; 1'234 Dateien gelöscht\n"
+        "Alex hat dich zu ihrer Party eingeladen; Sam hat dich zur Party eingeladen\n"
+        "Bericht der Dateien vom 25. Dezember 2026 um 21:30: 1'234.6 MB, 3. Platz\n"
+        "1'234'567.891 | 26% | CHF-1'234.50\n"
+        "Freitag, 25. Dezember 2026 | 25.12.26 | 21:30\n"
+        "Alex, Sam und Kim | vor 3 Tagen | morgen\n"),
+    ("i18n_cli", "--locale", "qps"): (
+        "[Éñĝĺíšĥ (qps)···]\n[Çáñçéĺ···] | [Çöĺöüř šçĥémé·····]\n"
+        "[Ñö fíĺéš ďéĺéťéď······]; [Öñé fíĺé ďéĺéťéď······]; [2 fíĺéš ďéĺéťéď·····]; [1,234 fíĺéš ďéĺéťéď·····]\n"
+        "[Alex íñvíťéď ýöü ťö ĥéř pářťý········]; [Sam íñvíťéď ýöü ťö ťĥéíř pářťý·········]\n"
+        "[Fíĺéš řépöřť öf 25 December 2026 at 21:30: 1,234.6 MB, 3řď pĺáçé·········]\n"
+        "1,234,567.891 | 26% | -CHF\u00a01,234.50\n"
+        "Friday, 25 December 2026 | 25/12/2026 | 21:30\n"
+        "Alex, Sam and Kim | 3 days ago | tomorrow\n"),
+    ("i18n_cli", "--locale", "fr"): _I18N_FR,
+    ("i18n_cli", "--locale", "fr-CH"): (
+        "Français de Suisse (fr-CH)\n"
+        "Annuler | Jeu de couleurs\n"
+        "Aucun fichier supprimé; Un fichier supprimé; 2 fichiers supprimés; 1'234 fichiers supprimés\n"
+        "Alex t’a invité à sa fête; Sam t’a invité à sa fête\n"
+        "Rapport des fichiers du 25 décembre 2026 à 21:30\u00a0: 1'234,6 Mo, 3e place\n"
+        "1'234'567,891 | 26% | -1'234.50\u00a0CHF\n"
+        "vendredi, 25 décembre 2026 | 25.12.26 | 21:30\n"
+        "Alex, Sam et Kim | il y a 3 jours | demain\n"),
+    ("i18n_cli", "--locale", "it"): (
+        "Italiano (it)\n"
+        "Annulla | Combinazione di colori\n"
+        "Nessun file eliminato; Un file eliminato; 2 file eliminati; 1234 file eliminati\n"
+        "Alex ti ha invitato alla sua festa; Sam ti ha invitato alla sua festa\n"
+        "Rapporto dei file del 25 dicembre 2026 alle ore 21:30: 1234,6 MB, 3º posto\n"
+        "1.234.567,891 | 26% | -1234,50\u00a0CHF\n"
+        "venerdì 25 dicembre 2026 | 25/12/26 | 21:30\n"
+        "Alex, Sam e Kim | 3 giorni fa | domani\n"),
+    ("i18n_cli", "--locale", "it-CH"): (
+        "Italiano della Svizzera (it-CH)\n"
+        "Annulla | Combinazione di colori\n"
+        "Nessun file eliminato; Un file eliminato; 2 file eliminati; 1234 file eliminati\n"
+        "Alex ti ha invitato alla sua festa; Sam ti ha invitato alla sua festa\n"
+        "Rapporto dei file del 25 dicembre 2026 alle ore 21:30: 1234.6 MB, 3º posto\n"
+        "1'234'567.891 | 26% | CHF-1234.50\n"
+        "venerdì, 25 dicembre 2026 | 25.12.26 | 21:30\n"
+        "Alex, Sam e Kim | 3 giorni fa | domani\n"),
+    ("i18n_cli", "--locale", "vi"): (
+        "Tiếng Việt (vi)\n"
+        "Hủy | Bảng phối màu\n"
+        "Không có tệp nào bị xóa; Đã xóa 1 tệp; Đã xóa 2 tệp; Đã xóa 1.234 tệp\n"
+        "Alex đã mời bạn đến bữa tiệc của mình; Sam đã mời bạn đến bữa tiệc của mình\n"
+        "Báo cáo tệp lúc 21:30 25 tháng 12, 2026: 1.234,6 MB, hạng 3\n"
+        "1.234.567,891 | 26% | -1.234,50\u00a0CHF\n"
+        "Thứ Sáu, 25 tháng 12, 2026 | 25/12/26 | 21:30\n"
+        "Alex, Sam và Kim | 3 ngày trước | Ngày mai\n"),
+    # a region without a catalog of its own takes its language's; a language
+    # none ships, the reference
+    ("i18n_cli", "--locale", "fr-BE"): _I18N_FR,
+    ("i18n_cli", "--locale", "pl"): _I18N_EN_GB,
+}
+
+
+def run_project(name: str, args: list[str], env: dict | None = None) -> str:
+    """What `myla interp args` prints in the project folder `name`."""
+    proc = subprocess.run([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, *args],
+                          capture_output=True, text=True, cwd=os.path.join(EXAMPLES_DIR, name), env=env)
+    assert (proc.stderr, proc.returncode) == ("", 0), f"myla interp in {name} failed ({proc.returncode}):\n{proc.stderr}"
+    return proc.stdout
+
 
 def run_file(path: str) -> str:
     """What `myla interp path` prints; it must succeed without diagnostics."""
@@ -379,6 +483,30 @@ def _make(name: str, expected: str):
 
 for _name, _expected in EXPECTED.items():
     setattr(TestExamplesRun, f"test_{_name.replace('.', '_')}", _make(_name, _expected))
+
+
+class TestProjectExamplesRun(unittest.TestCase):
+    """The project examples' pinned runs (PROJECT_RUNS)."""
+
+    def test_system_locale(self):
+        # without --locale the program takes the system's: LANG, and
+        # MYLA_LOCALE over it
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("LC_", "LANG", "MYLA_LOCALE"))}
+        env["LANG"] = "de_CH.UTF-8"
+        self.assertEqual(run_project("i18n_cli", [], env), PROJECT_RUNS[("i18n_cli", "--locale", "de-CH")])
+        env["MYLA_LOCALE"] = "en-US"
+        self.assertEqual(run_project("i18n_cli", [], env), PROJECT_RUNS[("i18n_cli", "--locale", "en-US")])
+
+
+def _make_project(key: tuple, expected: str):
+    def test(self):
+        self.assertEqual(run_project(key[0], list(key[1:])), expected)
+    return test
+
+
+for _key, _expected in PROJECT_RUNS.items():
+    setattr(TestProjectExamplesRun, "test_" + "_".join(_key).replace("-", "_").replace(".", "_"),
+            _make_project(_key, _expected))
 
 
 if __name__ == "__main__":

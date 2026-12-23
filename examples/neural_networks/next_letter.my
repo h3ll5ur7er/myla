@@ -1,0 +1,63 @@
+// A recurrent network that learns a rhyme letter by letter: from ten letters
+// it says which comes next. Then it writes by itself, each letter it says
+// becoming part of the next question:
+//
+//     myla run examples/neural_networks/next_letter.my
+
+import nn as nn
+
+const WINDOW: int = 10
+
+const RHYME: str = "twinkle twinkle little star, how i wonder what you are. up above the world so high, like a diamond in the sky. "
+
+// The letters `text` uses, each once.
+#test("abba c")[[' ', 'a', 'b', 'c']]
+fun letters_of(text: str) -> [char] {
+    var seen: [char] = []
+    for c in text {
+        if !seen.contains(c) { seen.push(c) }
+    }
+    return seen.sorted()
+}
+
+// A row of 0s for each letter of `text`, with a 1 at the letter's place among
+// `letters`: how text goes into a network.
+#test("ba", ['a', 'b'])[[0.0, 1.0, 1.0, 0.0]]
+fun one_hot(text: str, letters: [char]) -> [nn.Real] {
+    var out: [nn.Real] = []
+    for c in text {
+        for l in letters { out.push(if l == c { 1.0 } else { 0.0 }) }
+    }
+    return out
+}
+
+fun main() {
+    let text = RHYME
+    let letters = letters_of(text)
+    var windows: [[nn.Real]] = []
+    var next: [int] = []
+    for i in 0..text.len() - WINDOW {
+        windows.push(one_hot(text[i:i + WINDOW], letters))
+        next.push(letters.index_of(text[i + WINDOW] as char).unwrap_or(0))
+    }
+    let data = nn.classified(windows, next)
+
+    var net = nn.sequential([WINDOW, letters.len()], [
+        nn.gru(32),
+        nn.dense(letters.len()),
+    ], 1)
+    print(net.summary())
+    let how = nn.training(60, 10, nn.adam(0.01).with_clip(1.0), nn.Loss.CrossEntropy)
+    net.fit(data, how.watched((e) => {
+        if e.number % 20 == 0 { print(e.line()) }
+        return true
+    }))
+
+    var written = text[:WINDOW]
+    while written.len() < text.len() {
+        let letter = net.classify(one_hot(written[written.len() - WINDOW:], letters))
+        written = written + f"{letters[letter]}"
+    }
+    print(written)
+    print(if written == text { "all of it right" } else { "not quite" })
+}

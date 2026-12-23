@@ -1,8 +1,8 @@
-// The theme: tokens a view names by role (MYLA-1182, docs/Architecture/UI.md,
+// The theme: tokens a view names by role (docs/Architecture/UI.md,
 // docs/Project/GUI-plan/Styling.md). A view never holds a colour or a size
 // of its own unless it asks for one: it says `.Accent` or `.Title`, and the
-// theme in its environment gives the value. Light and dark are two themes;
-// a theme is data, read from TOML with `theme_from_toml`.
+// theme in its environment gives the value. Light and dark are two themes; a
+// theme is data, read from TOML with `theme_from_toml`.
 
 import std.image as image
 import std.toml as toml
@@ -122,14 +122,21 @@ fun control_sizes() -> ControlSizes {
     return ControlSizes { padding_h: 12, padding_v: 6, min_height: 28, field_width: 160 }
 }
 
+// The two themes' colours meet WCAG AA (4.5:1) for every pair lib/ui's own
+// styles draw text with (D462, MYLA-1715; tests/ui/contrast_test.my): the
+// accent and the danger colour on the window, the surface, the control
+// colour (a bordered button hovered) and the border (pressed), the
+// secondary text on the first three, the success colour on the first two.
+// Several are at 4.50 to 4.55: a token changed here goes through that test.
+
 // Myla's light theme, the default.
 pub fun light() -> Theme {
     return Theme {
         name: "light",
         colors: Colors {
-            window: "#f5f5f7", surface: "#ffffff", control: "#e5e5ea", text: "#1c1c1e", secondary_text: "#6e6e73",
-            accent: "#0a64d8", on_accent: "#ffffff", border: "#c7c7cc", separator: "#d1d1d6",
-            danger: "#d70015", success: "#248a3d", shadow: "#00000040",
+            window: "#f5f5f7", surface: "#ffffff", control: "#e5e5ea", text: "#1c1c1e", secondary_text: "#66666b",
+            accent: "#004fb3", on_accent: "#ffffff", border: "#c7c7cc", separator: "#d1d1d6",
+            danger: "#ac000e", success: "#188236", shadow: "#00000040",
         },
         text: text_styles(), spacing: spacing(), radius: radii(), control: control_sizes(),
     }
@@ -140,9 +147,9 @@ pub fun dark() -> Theme {
     return Theme {
         name: "dark",
         colors: Colors {
-            window: "#1c1c1e", surface: "#2c2c2e", control: "#3a3a3c", text: "#f2f2f7", secondary_text: "#a1a1a6",
-            accent: "#409cff", on_accent: "#000000", border: "#48484a", separator: "#38383a",
-            danger: "#ff6961", success: "#30d158", shadow: "#00000080",
+            window: "#1c1c1e", surface: "#2c2c2e", control: "#3a3a3c", text: "#f2f2f7", secondary_text: "#a3a3a8",
+            accent: "#71b3ff", on_accent: "#000000", border: "#434345", separator: "#38383a",
+            danger: "#ff9087", success: "#30d158", shadow: "#00000080",
         },
         text: text_styles(), spacing: spacing(), radius: radii(), control: control_sizes(),
     }
@@ -180,7 +187,7 @@ fun channel(v: int) -> uint8 {
 
 impl Theme {
     // The colour a role has in this theme.
-    #test(light(), Color.Accent)[image.rgb(10u8, 100u8, 216u8)]
+    #test(light(), Color.Accent)[image.rgb(0u8, 79u8, 179u8)]
     #test(light(), Color.Rgb(1, 2, 300))[image.rgb(1u8, 2u8, 255u8)]
     #test(dark(), Color.Clear)[image.rgba(0u8, 0u8, 0u8, 0u8)]
     fun color(self, c: Color) -> image.Color {

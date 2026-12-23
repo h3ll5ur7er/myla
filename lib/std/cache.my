@@ -1,15 +1,15 @@
-// std.cache: an LRU cache and memoising (MYLA-404).
+// std.cache: an LRU cache and memoising.
 //
 // `Lru<K, V>` keeps at most `capacity` entries and forgets the least
 // recently used one to make room. Myla has no references, so the recency
-// list is a doubly linked list of indices: an entry lives in a slot (its key,
-// its value, the slots before and after it in the list), a map takes a key to
-// its slot, and the list runs from `head` (the most recently used) to `tail`
-// (the least). `get`, `put`, `remove` and `contains` are a map operation and
-// a few index writes: constant time on average (MYLA-310). A removed entry's
-// slot goes to a free list for the next `put`, so the slots never outnumber
-// the capacity, and a slot keeps its old key and value until it is written
-// again (a generic `V` has nothing else to fill it with).
+// list is a doubly linked list of indices: an entry lives in a slot (its
+// key, its value, the slots before and after it in the list), a map takes a
+// key to its slot, and the list runs from `head` (the most recently used) to
+// `tail` (the least). `get`, `put`, `remove` and `contains` are a map
+// operation and a few index writes: constant time on average. A removed
+// entry's slot goes to a free list for the next `put`, so the slots never
+// outnumber the capacity, and a slot keeps its old key and value until it is
+// written again (a generic `V` has nothing else to fill it with).
 //
 // `Memo<K, V>` computes a missing value with a closure and keeps it in a
 // map. A closure can't reach the memo it is in (a capture is a copy, and a
@@ -19,27 +19,26 @@
 // `get` keeps the keys it is computing on a stack of its own, so a recursion
 // a million deep needs no call stack.
 //
-// A constructor needs an expected type, which fixes `K` and `V` (MYLA-315):
-// `var c: Lru<str, int> = cache.new(100)`, a field, a parameter or a return
-// type.
+// A constructor needs an expected type, which fixes `K` and `V`: `var c:
+// Lru<str, int> = cache.new(100)`, a field, a parameter or a return type.
 
 import .map as map_m // `m.get(k)`
 
 pub struct Lru<K, V> {
-    cap: int,
+    priv cap: int,
     // The slot of each key
-    index: [K: int],
+    priv index: [K: int],
     // The slots: a key, its value, and the slots before (towards `head`) and
     // after it in the recency list, -1 at the ends
-    slot_keys: [K],
-    slot_vals: [V],
-    prev: [int],
-    next: [int],
+    priv slot_keys: [K],
+    priv slot_vals: [V],
+    priv prev: [int],
+    priv next: [int],
     // The most and the least recently used slot, -1 when empty
-    head: int,
-    tail: int,
+    priv head: int,
+    priv tail: int,
     // Slots that `remove` emptied
-    free: [int],
+    priv free: [int],
 }
 
 // An empty cache that holds at most `capacity` entries (none for a
@@ -90,10 +89,9 @@ impl<K: Eq + Hash, V> Lru<K, V> {
         }
     }
 
-    // Sets the value of `k` to `v` and makes it the most recently used. When
-    // `k` is new and the cache full, the least recently used entry makes
-    // room: that entry, else None. A cache of no capacity keeps nothing and
-    // gives `(k, v)` back.
+    // Stores `v` under `k`, which then counts as used last. Gives the entry
+    // that had to go to make room, or `None`. A cache for no entries gives
+    // `(k, v)` back.
     fun put(var self, k: K, v: V) -> Option<(K, V)> {
         match self.index.get(k) {
             Some(i) => {
@@ -184,16 +182,14 @@ impl<K: Eq + Hash, V> Lru<K, V> {
         return out
     }
 
-    // An iterator over the entries, the most recently used first (D171):
-    // `for (k, v) in c.iter()`, or a pipeline of `std.iter`, without the
-    // list `items()` makes. Visiting isn't using: the order stays. It holds
-    // the cache as it is now (MYLA-553).
+    // The entries for a `for` loop, the one used last first: `for (k, v) in
+    // c.iter()`. Looking at them doesn't count as a use.
     fun iter(self) -> LruIter<K, V> {
         return LruIter { c: self, at: self.head }
     }
 
     // The cache's own step: takes the slot `i` out of the recency list.
-    fun unlink(var self, i: int) {
+    priv fun unlink(var self, i: int) {
         let p = self.prev[i]
         let n = self.next[i]
         if p >= 0 { self.next[p] = n } else { self.head = n }
@@ -203,7 +199,7 @@ impl<K: Eq + Hash, V> Lru<K, V> {
     }
 
     // The cache's own step: puts the slot `i` (not in the list) at its head.
-    fun link_front(var self, i: int) {
+    priv fun link_front(var self, i: int) {
         self.prev[i] = -1
         self.next[i] = self.head
         if self.head >= 0 { self.prev[self.head] = i } else { self.tail = i }
@@ -214,8 +210,8 @@ impl<K: Eq + Hash, V> Lru<K, V> {
 // What `Lru.iter` gives: the cache and the slot of the next entry, -1 past
 // the last. A copy keeps its own position.
 pub struct LruIter<K, V> {
-    c: Lru<K, V>,
-    at: int,
+    priv c: Lru<K, V>,
+    priv at: int,
 }
 
 impl<K, V> Iterator<(K, V)> for LruIter<K, V> {
@@ -234,8 +230,8 @@ impl<K, V> Iterator<(K, V)> for LruIter<K, V> {
 pub struct Memo<K, V> {
     // The value of `k` given the values known so far: `Ok(v)`, or `Err(j)`,
     // a key whose value it needs first
-    step: (K, [K: V]) -> Result<V, K>,
-    known: [K: V],
+    priv step: (K, [K: V]) -> Result<V, K>,
+    priv known: [K: V],
 }
 
 // A memo of `f`: `get(k)` is `f(k)`, computed once.
@@ -243,10 +239,9 @@ pub fun new_memo<K: Eq + Hash, V>(f: (K) -> V) -> Memo<K, V> {
     return Memo { step: (k: K, known: [K: V]) => Ok(f(k)), known: [:] }
 }
 
-// A memo of a recursive function, given as a step: `step(k, known)` is
-// `Ok(v)`, the value of `k`, when the values it needs are in `known`, else
-// `Err(j)`, a key whose value it needs first (which `get` computes, then
-// asks again).
+// A memo for a function that calls itself. `step(k, known)` returns `Ok(v)`
+// when the results it needs are in `known`, else `Err(j)` with an argument
+// that must be computed first.
 pub fun recursive<K: Eq + Hash, V>(step: (K, [K: V]) -> Result<V, K>) -> Memo<K, V> {
     return Memo { step: step, known: [:] }
 }

@@ -1,0 +1,60 @@
+// A preview of `view` declarations (D419, D423), which
+// tests/burn/test_preview.py drives through `myla preview`: `#preview` on a
+// view without parameters, and a model's preview that starts a view's
+// state field in a state with `Preview.set_state`.
+
+import ui
+from ui import by, View, Model, Context, Job, Preview, vstack, text, button, preview
+
+// A counter that keeps its own count and its last step.
+view counter(step: int = 1) {
+    state count = 0
+    state steps = 0
+
+    body {
+        button(f"pressed {count} in {steps}") {
+            count += step
+            steps += 1
+        }
+        .id("count")
+    }
+}
+
+#preview("Counter", width: 200, height: 80)
+view counting() {
+    body {
+        counter(step: 2)
+            .padding(8)
+            .fill(alignment: .TopLeading)
+    }
+}
+
+struct Page {
+    title: str,
+}
+
+impl Model<(), ()> for Page {
+    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<(), ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text(self.title).id("title")
+            counter()
+        }
+        .padding(8)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+#preview("Started", width: 200, height: 120)
+fun started() -> Preview {
+    return preview(Page { title: "A page" }, ())
+        .set_state(by.id("count"), "count", 5)
+        .set_state(by.id("count"), "counter.steps", 3)
+}
+
+fun main() {
+    print("views")
+}

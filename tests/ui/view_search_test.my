@@ -1,0 +1,201 @@
+// View-declaration-compared's third view, compiled (MYLA-1529, D419 to
+// D426): Genbeya Lite's search (`views/search.my`), its picked hit a `view`
+// of its own (`hits_view`, the page's (b)), beside a stand-in for its hits.
+// The selection is the picked hit while it is among the hits, else the best;
+// the arrows move it from the field too; a new query starts it again (the
+// caller keys the view by the query).
+
+import std.test as t
+import ui
+from std.window import Key
+from ui import by, View, Action, Binding, Model, Context, Job, INFINITY, vstack, hstack, text, spacer, text_field, list
+
+// ---- a stand-in for core.search and the search's helpers ----------------------
+
+struct Hit {
+    kind: str,
+    key: str,
+    label: str,
+    title: str,
+}
+
+struct Results {
+    query: str,
+    hits: [Hit],
+    done: bool,
+}
+
+#test(Hit { kind: "task", key: "tasks/X-1.md", label: "X-1", title: "" })["task:tasks/X-1.md"]
+fun row_key(h: Hit) -> str {
+    return f"{h.kind}:{h.key}"
+}
+
+// The row key of the hit selected: the one picked (`picked`, "" for
+// none) while it is among the hits, else the best.
+#test([], "")[""]
+fun selected_of(hits: [Hit], picked: str) -> str {
+    if picked.len() > 0 && hits.any((h) => row_key(h) == picked) {
+        return picked
+    }
+    return if hits.len() > 0 { row_key(hits[0]) } else { "" }
+}
+
+// The row key `by` rows from `at`, within the hits.
+#test([], "", 1)[""]
+fun stepped(hits: [Hit], at: str, by: int) -> str {
+    if hits.len() == 0 {
+        return at
+    }
+    let i = hits.position((h) => row_key(h) == at).unwrap_or(-1)
+    return row_key(hits[(i + by).max(0).min(hits.len() - 1)])
+}
+
+#test(1, "page")["1 page"]
+#test(0, "task")["0 tasks"]
+fun counted(n: int, word: str) -> str {
+    return if n == 1 { f"1 {word}" } else { f"{n} {word}s" }
+}
+
+fun hit_height(e: ui.Env) -> int {
+    return 6 + e.text_height(.Callout) + 6 + 13
+}
+
+fun hit_row(h: Hit, selected: bool, open: ui.Action) -> View {
+    return hstack(spacing: 6) {
+        text(if selected { "> " + h.label } else { h.label })
+            .font(.Caption)
+        text(h.title)
+            .font(.Callout)
+            .line_limit(1)
+        spacer()
+    }
+    .padding(h: 8, v: 6)
+    .frame(max_width: INFINITY, alignment: .Leading)
+    .on_tap(open)
+    .id(f"hit-{row_key(h)}")
+}
+
+// ---- the views (the page's (b)) ------------------------------------------------
+
+// The search `r`: `query(q)` searches again for what the field says,
+// `open(row)` opens a hit by its row key.
+pub fun search_view(r: Results, query: (str) -> Action, open: (str) -> Action) -> View {
+    let tasks = r.hits.count((h) => h.kind == "task")
+    let pages = r.hits.len() - tasks
+    let found = f"{counted(tasks, "task")}, {counted(pages, "page")}"
+    let status = if r.query.trim().len() == 0 { "Type to search the tasks and the wiki" } else if r.done { found } else { f"Searching… {found} so far" }
+    return vstack(spacing: 8, alignment: .Leading) {
+        text_field("Search tasks and pages", Binding { value: r.query, set: query })
+            .id("search-field")
+        text(status)
+            .font(.Caption)
+            .foreground(.SecondaryText)
+            .id("search-status")
+        // the arrows move the selection from the field too, Enter opens
+        // it: a shortcut is the window's
+        hits_view(r.hits, open)
+            .key(r.query)
+    }
+    .padding(12)
+}
+
+// The hits as a list; the selection is the hit picked while it is among
+// them, else the best (`selected_of`).
+view hits_view(hits: [Hit], open: (str) -> Action) {
+    // the row key picked, "" for none
+    state picked = ""
+
+    body {
+        let sel = selected_of(hits, picked)
+        ui.with_env((e) => list(hits, row_key) { (h) => hit_row(h, row_key(h) == sel, open(row_key(h))) }
+            .row_height(hit_height(e))
+            // not `$picked`: the list shows `sel`, which falls back to the best
+            .selection(Binding { value: sel, set: (k: str) => action { picked = k } })
+            .id("search-hits"))
+            .shortcut("down") { picked = stepped(hits, sel, 1) }
+            .shortcut("up") { picked = stepped(hits, sel, -1) }
+            .shortcut("enter", open(sel))
+    }
+}
+
+// ---- the search hosted --------------------------------------------------------
+
+enum SMsg {
+    Query(str)
+    Open(str)
+}
+
+struct Searching {
+    results: Results,
+    opened: [str],
+}
+
+// Every hit whose title holds the query, at once.
+fun search(q: str) -> Results {
+    let all = [
+        Hit { kind: "task", key: "tasks/A-1.md", label: "A-1", title: "Plan the release" },
+        Hit { kind: "task", key: "tasks/A-2.md", label: "A-2", title: "Plan the party" },
+        Hit { kind: "page", key: "Plans", label: "Plans", title: "Plans for the year" },
+        Hit { kind: "task", key: "tasks/A-3.md", label: "A-3", title: "Fix the build" },
+    ]
+    let hits = if q.len() == 0 { [] } else { all.filter((h) => h.title.contains(q)) }
+    return Results { query: q, hits: hits, done: true }
+}
+
+impl Model<SMsg, ()> for Searching {
+    fun update(var self, msg: SMsg, cx: Context<SMsg, ()>) -> [Job] {
+        match msg {
+            Query(q) => { self.results = search(q) }
+            Open(k) => { self.opened.push(k) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<SMsg, ()>) -> View {
+        return search_view(self.results, (q) => cx.send(SMsg.Query(q)), (k) => cx.send(SMsg.Open(k)))
+    }
+}
+
+fun searching() -> ui.TestApp<Searching, SMsg, ()> {
+    return ui.test(Searching { results: search(""), opened: [] }, ()).size(400, 360)
+}
+
+#test
+async fun the_best_hit_is_selected_until_another_is_picked() {
+    var a = searching()
+    await a.type_into(by.id("search-field"), "Plan")
+    t.expect_eq(a.find(by.id("search-status")).label, "2 tasks, 1 page")
+    t.expect(a.exists(by.text("> A-1")))
+    // nothing picked yet: the state is "", the selection the best hit
+    t.expect(a.state<str>(by.id("search-hits"), "picked") == Some(""))
+    // Tab to the hits (the field keeps the arrows), the arrows move the
+    // selection, Enter opens it
+    await a.key(Key.Tab)
+    await a.key(Key.Down)
+    await a.key(Key.Down)
+    t.expect(a.exists(by.text("> Plans")))
+    t.expect(a.state<str>(by.id("search-hits"), "hits_view.picked") == Some("page:Plans"))
+    await a.key(Key.Up)
+    await a.key(Key.Enter)
+    t.expect(a.model().opened == ["task:tasks/A-2.md"])
+}
+
+#test
+async fun a_click_opens_a_hit() {
+    var a = searching()
+    await a.type_into(by.id("search-field"), "Plan")
+    await a.press(by.text("Plans for the year"))
+    t.expect(a.model().opened == ["page:Plans"])
+}
+
+#test
+async fun a_new_query_starts_the_picked_hit_again() {
+    var a = searching()
+    await a.type_into(by.id("search-field"), "Plan")
+    await a.key(Key.Tab)
+    await a.key(Key.Down)
+    t.expect(a.exists(by.text("> A-2")))
+    await a.type_into(by.id("search-field"), " the")
+    t.expect(a.state<str>(by.id("search-hits"), "picked") == Some(""))
+    t.expect(a.exists(by.text("> A-1")))
+}

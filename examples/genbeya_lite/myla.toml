@@ -2,3 +2,11 @@
 name = "genbeya_lite"
 version = "0.1.0"
 description = "A desktop client for a Genbeya task board and wiki: lib/ui at the size of a real program"
+
+# The message catalogs (MYLA-1640): `myla i18n gen` writes src/msg.my from
+# locales/*.ftl, `myla i18n check` and `myla test` check them.
+[i18n]
+reference = "en-GB"
+locales = "locales"
+module = "src/msg.my"
+domain = "genbeya_lite"

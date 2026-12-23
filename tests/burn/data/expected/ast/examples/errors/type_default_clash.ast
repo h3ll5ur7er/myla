@@ -1,0 +1,2 @@
+(fun "start" [(param "steps" (tref "int" [])) (param "first" (tref "N" []))] (tref "N" []) (block [(return (name "first"))]) [] [(tp "N" [])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "start") [(int 3 nil false)] [(tref "int64" [])])]))]) [] [] nil false)

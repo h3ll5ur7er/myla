@@ -1,0 +1,269 @@
+// Genbeya Lite in Swiss German (MYLA-1640), French, Italian and Vietnamese
+// (MYLA-1832): the app's words are messages
+// of locales/*.ftl (src/msg.my), lib/ui's its own; the tests run in the
+// reference locale (en-GB) unless they say otherwise. In de-CH: the
+// sidebar, the status line, a task's fields, the context menu, the
+// palette and an alert; a switch through the commands at run time, which
+// the window's title and a notice kept in the model follow; elements found
+// by message in either language.
+
+import std.window as window
+from std.window import Key, Event, modifiers
+from std.test import expect_eq
+import ui
+from ui import by, TestApp, Typeface, findings_text
+from ui.mylamono import myla_mono
+from app.model import App, Msg, window_title
+from app.commands import Do
+from app.headless import driver
+from .fixture import fixture_root, fixture_copy
+import views.editor as editor
+import views.wiki_page as wiki_page
+import msg
+
+fun app(root: str, tag: str) -> TestApp<App, Msg, ()> {
+    return driver(root, "", 1920, 900, 1.0).expect("driver").locale(tag)
+}
+
+#test
+async fun the_board_in_swiss_german() {
+    var t = app(fixture_root(), "de-CH")
+    expect_eq(t.find(by.id("status")).label, "12 Aufgaben, 5 Seiten, 15 Befunde")
+    expect_eq(t.find(by.message(msg.search())).label, "Suche")
+    expect_eq(t.find(by.message(msg.all_epics())).label, "Alle Epics 12")
+    expect_eq(t.find(by.id("filter-count")).label, "11 Aufgaben")
+    expect_eq(t.find(by.id("filter-text")).label, "Nach ID oder Titel filtern")
+    assert(t.exists(by.text("Wählen Sie eine Karte, um ihre Aufgabe hier zu sehen.")))
+    expect_eq(t.lang_tag(), "de-CH")
+    // a task's fields; the data (states, types) stay the board's words
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    expect_eq(t.find(by.id("close")).label, "Schliessen")
+    expect_eq(t.find(by.id("status-menu")).label, "Status")
+    expect_eq(t.find(by.message(msg.add_label())).label, "Label hinzufügen")
+    expect_eq(t.find(by.id("new-task")).label, "Neue Aufgabe")
+}
+
+#test
+async fun menus_the_palette_and_an_alert_in_swiss_german() {
+    var t = app(fixture_root(), "de-CH")
+    await t.secondary_press(by.id("card-tasks/Board/DEMO-4.md"))
+    expect_eq(t.find(by.within(by.role(ui.Role.Menu), by.message(msg.open()))).label, "Öffnen")
+    assert(t.exists(by.label("DEMO-4 kopieren")))
+    await t.key(Key.Escape)
+    await t.key(Key.Char('k'), modifiers(false, true, false, false))
+    expect_eq(t.find(by.id("palette-query")).label, "Befehl eingeben")
+    assert(t.exists(by.label("Zum Board")))
+    await t.type_into(by.id("palette-query"), "sprache")
+    assert(t.exists(by.label("Sprache: English (UK)")))
+}
+
+#test
+async fun a_switch_at_run_time_takes_effect_at_once() {
+    let root = fixture_copy()
+    var t = app(root, "")
+    let file = "tasks/Board/DEMO-4.md"
+    // a notice kept in the model as a message
+    await t.secondary_press(by.id(f"card-{file}"))
+    await t.hover(by.label("Move to"))
+    await t.key(Key.Right)
+    await t.press(by.within(by.role(ui.Role.Menu), by.label("backlog")))
+    await t.settle()
+    await t.key(Key.Char('z'), modifiers(false, true, false, false))
+    await t.settle()
+    expect_eq(t.find(by.id("notice")).label, "Move undone")
+    assert(t.find(by.id("status")).label.starts_with("12 tasks, 5 pages, "))
+    // the command, as the palette and the Commands menu run it
+    t.rt.apply(Msg.Do(Do.Speak("de-CH")))
+    expect_eq(t.find(by.id("notice")).label, "Verschiebung rückgängig gemacht")
+    assert(t.find(by.id("status")).label.starts_with("12 Aufgaben, 5 Seiten, "))
+    expect_eq(t.find(by.message(msg.board())).label, "Board")
+    expect_eq(window_title(t.model()), "Demo — Board")
+    expect_eq(t.lang_tag(), "de-CH")
+    // and back: the same elements, found by message in either language
+    t.rt.apply(Msg.Do(Do.Speak("en-GB")))
+    expect_eq(t.find(by.id("notice")).label, "Move undone")
+    expect_eq(t.find(by.message(msg.reload())).label, "Reload")
+}
+
+// The same steps by message in any locale: the reference's run in the
+// other tests, these in two others (each a case: a case is a load).
+async fun by_message_in(tag: str) {
+    var t = app(fixture_root(), tag)
+    await t.press(by.message(msg.wiki()))
+    await t.settle()
+    assert(t.exists(by.message(msg.new_page())), tag)
+    await t.press(by.message(msg.board()))
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    await t.press(by.message(msg.close()))
+    expect_eq(t.model().open, "")
+}
+
+#test
+async fun by_message_in_swiss_german() {
+    await by_message_in("de-CH")
+}
+
+#test
+async fun by_message_in_the_pseudo_locale() {
+    await by_message_in("qps")
+}
+
+// The rules' reasons, the check's findings, a link that leads nowhere and a
+// write that failed are messages too (MYLA-1703).
+#test
+async fun reasons_findings_and_notices_in_swiss_german() {
+    var t = app(fixture_root(), "de-CH")
+    let file = "tasks/Board/DEMO-4.md"
+    await t.press(by.id(f"card-{file}"))
+    await t.press(by.id("status-menu"))
+    await t.press(by.within(by.role(ui.Role.Menu), by.label("review")))
+    expect_eq(t.find(by.id("refused")).label, "review verlangt eine Überschrift «## Evidence»: Was belegt die Arbeit?")
+    t.rt.apply(Msg.Do(Do.Move(file, "review")))
+    expect_eq(t.find(by.id("notice")).label, "DEMO-4 bleibt in todo: review verlangt eine Überschrift «## Evidence»: Was belegt die Arbeit?")
+    await t.press(by.id("card-tasks/Board/DEMO-5.md"))
+    assert(t.exists(by.within(by.id("findings"), by.label("tasks/Board/DEMO-5.md: Warnung: erledigt mit 1 offenen Punkt"))))
+    t.rt.apply(Msg.Editor(editor.Msg.Link("Nowhere")))
+    expect_eq(t.find(by.id("notice")).label, "[[Nowhere]] verweist auf keine Aufgabe, Seite oder Datei")
+    // and a filter's chips, a hit's kind
+    t.rt.apply(Msg.Epic(Some("Board")))
+    assert(t.exists(by.label("Epic: Board ×")))
+    await t.press(by.message(msg.search()))
+    await t.type_into(by.id("search-field"), "workflow")
+    await t.settle()
+    assert(t.exists(by.within(by.id("search-hits"), by.label("Aufgabe"))))
+}
+
+// The board in each further language, by what stands in it.
+async fun the_board_in(tag: str, status: str, count: str, reads: [str]) {
+    var t = app(fixture_root(), tag)
+    expect_eq(t.lang_tag(), tag)
+    expect_eq(t.find(by.id("status")).label, status)
+    expect_eq(t.find(by.id("filter-count")).label, count)
+    await t.press(by.id("card-tasks/Board/DEMO-5.md"))
+    let shown = t.nodes().map<str>((n) => n.label)
+    for r in reads {
+        assert(shown.contains(r), f"{tag}: '{r}' isn't shown")
+    }
+}
+
+#test
+async fun the_board_in_french_italian_and_vietnamese() {
+    await the_board_in("fr-CH", "12 tâches, 5 pages, 15 anomalies", "11 tâches",
+                       ["Tableau", "Recherche", "Fermer", "Statut", "Ajouter une étiquette",
+                        "tasks/Board/DEMO-5.md\u{a0}: avertissement\u{a0}: terminée avec 1 point non coché"])
+    await the_board_in("it-CH", "12 attività, 5 pagine, 15 segnalazioni", "11 attività",
+                       ["Bacheca", "Ricerca", "Chiudi", "Stato", "Aggiungi un’etichetta",
+                        "tasks/Board/DEMO-5.md: avviso: conclusa con 1 voce non spuntata"])
+    await the_board_in("vi", "12 công việc, 5 trang, 15 vấn đề", "11 công việc",
+                       ["Bảng", "Tìm kiếm", "Đóng", "Trạng thái", "Thêm nhãn",
+                        "tasks/Board/DEMO-5.md: cảnh báo: đã xong nhưng còn 1 mục chưa đánh dấu"])
+}
+
+// French and Italian outside Switzerland have the same words but for a key's
+// name, and their own numbers.
+#test
+fun france_and_switzerland_share_their_words() {
+    let fr = msg.catalog("fr")
+    let ch = msg.catalog("fr-CH")
+    expect_eq(fr.text(msg.escape()) + " " + ch.text(msg.escape()), "Échap Esc")
+    expect_eq(fr.text(msg.task_count(1234)) + ", " + ch.text(msg.task_count(1234)), "1\u{202f}234 tâches, 1'234 tâches")
+    expect_eq(fr.text(msg.task_count(1)) + ", " + fr.text(msg.task_count(1000000)), "1 tâche, 1\u{202f}000\u{202f}000 de tâches")
+    expect_eq(ch.text(msg.show_file_as("both")), "Afficher le fichier\u{a0}: Les deux")
+}
+
+// What the language audit finds on each of the window's surfaces in `tag`,
+// drawn in `face` (None: the test font): the board with a filter, a task
+// open, each of its editor's modes and its unsaved changes, the conflict's
+// banner, the findings, the alerts, the dialogs, the palette, the search
+// and the wiki.
+async fun audited(tag: str, face: Option<Typeface>) -> str {
+    var out: [str] = []
+    let start = () => {
+        let a = app(fixture_root(), tag)
+        return if let Some(f) = face { a.typeface(f) } else { a }
+    }
+    let look = (x: TestApp<App, Msg, ()>, what: str) => {
+        var a = x
+        // the brackets that tell a message are the pseudo-locale's
+        let fs = a.language_audit().filter((f) => tag == "qps" || f.rule != "plain-text")
+        return if fs.len() > 0 { [f"{tag}, {what}: {findings_text(fs)}"] } else { [] }
+    }
+    let task = "tasks/Board/DEMO-4.md"
+    var t = start()
+    out.extend(look(t, "the board"))
+    t.rt.apply(Msg.Epic(Some("Board")))
+    await t.type_into(by.id("filter-text"), "a")
+    out.extend(look(t, "the filter"))
+    t.rt.apply(Msg.Do(Do.ClearFilter))
+    await t.press(by.id(f"card-{task}"))
+    out.extend(look(t, "a task"))
+    t.rt.apply(Msg.Do(Do.Findings))
+    out.extend(look(t, "the findings"))
+    t.rt.apply(Msg.Do(Do.Findings))
+    t.rt.apply(Msg.Do(Do.Move(task, "review")))
+    out.extend(look(t, "a refusal"))
+    for m in [editor.Mode.Source, editor.Mode.Both] {
+        t.rt.apply(Msg.Do(Do.ShowAs(m)))
+        out.extend(look(t, "the source"))
+    }
+    t.rt.apply(Msg.Editor(editor.Msg.Edit("---\nid: DEMO-3\n---\n")))
+    out.extend(look(t, "unsaved changes"))
+    t.rt.apply(Msg.Editor(editor.Msg.OnDisk(Ok("theirs"))))
+    out.extend(look(t, "a conflict"))
+    await t.press(by.id("compare"))
+    out.extend(look(t, "the texts compared"))
+    t.rt.apply(Msg.Do(Do.Close))
+    out.extend(look(t, "the question about unsaved changes"))
+
+    var d = start()
+    await d.press(by.id(f"card-{task}"))
+    d.rt.apply(Msg.Do(Do.Move("tasks/Board/DEMO-4.md", "done")))
+    out.extend(look(d, "a refused move"))
+    d.rt.apply(Msg.NewTask)
+    out.extend(look(d, "the new task's dialog"))
+    await d.press(by.id("new-create"))
+    out.extend(look(d, "a title missing"))
+    d.rt.apply(Msg.FileDialog(false))
+    d.rt.apply(Msg.Page(wiki_page.Msg.New))
+    out.extend(look(d, "the new page's dialog"))
+    d.rt.apply(Msg.FileDialog(false))
+    await d.press(by.message(msg.wiki()))
+    await d.settle()
+    out.extend(look(d, "the wiki"))
+    await d.press(by.message(msg.search()))
+    out.extend(look(d, "the search"))
+    await d.type_into(by.id("search-field"), "workflow")
+    await d.settle()
+    out.extend(look(d, "the hits"))
+    return out.join("\n")
+}
+
+#test
+async fun the_language_audit_of_the_pseudo_locale() {
+    expect_eq(await audited("qps", None), "")
+}
+
+#test
+async fun the_language_audit_of_swiss_german() {
+    // in the test font and in the one the program draws with
+    expect_eq(await audited("de-CH", None), "")
+    expect_eq(await audited("de-CH", Some(ui.carried())), "")
+}
+
+#test
+async fun the_language_audit_of_french() {
+    expect_eq(await audited("fr-CH", None), "")
+    expect_eq(await audited("fr-CH", Some(myla_mono())), "")
+}
+
+#test
+async fun the_language_audit_of_italian() {
+    expect_eq(await audited("it-CH", None), "")
+    expect_eq(await audited("it-CH", Some(myla_mono())), "")
+}
+
+// (The test font has no Vietnamese letters.)
+#test
+async fun the_language_audit_of_vietnamese() {
+    expect_eq(await audited("vi", Some(myla_mono())), "")
+}

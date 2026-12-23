@@ -1,11 +1,11 @@
-// std.window_windows — a window of Windows' own, `user32` and `gdi32`
-// (MYLA-1106): what std.window's Windows backend asks of std.platform and
-// how it reads Windows' messages.
+// std.window_windows — a window of Windows' own, `user32` and `gdi32`: what
+// std.window's Windows backend asks of std.platform and how it reads
+// Windows' messages.
 //
 // - The window belongs to a thread of the runtime's that made it and runs
 //   its message loop; its window procedure, a routine of the runtime's too,
 //   puts the messages std.window wants in a ring as records `[message]
-//   [wParam][lParam][extra]` and sets an event (D343, proposed;
+//   [wParam][lParam][extra]` and sets an event (proposed;
 //   std.platform's `window_*` functions, selfhost/runtime_x86.my's
 //   `emit_windows_window`).
 // - `Win.open` makes one, `Win.take` gives the records waiting, decoded by
@@ -18,10 +18,13 @@
 //
 // - The clipboard as CF_UNICODETEXT (`Win.set_clipboard`, `Win.clipboard`,
 //   MYLA-1140), the cursor WM_SETCURSOR shows (`Win.set_cursor`,
-//   MYLA-1141), the frame's DWM attributes (`Win.frame`, MYLA-1432).
+//   MYLA-1141), the frame's DWM attributes (`Win.frame`).
 //
-// Not here (their own tasks): input methods, drag and drop (MYLA-1142,
-// MYLA-1143).
+// - An input method's composition, once the program says where text is typed
+//   (`Win.text_input`, MYLA-1874): a head record and one a UTF-16 unit,
+//   which a `Composer` puts together.
+//
+// Not here (its own task): drag and drop.
 
 from .image import Image, Image8, Rect, Layout, Color
 import .image as image
@@ -38,6 +41,8 @@ pub const WM_CLOSE: int64 = 16
 pub const WM_KEYDOWN: int64 = 256
 pub const WM_KEYUP: int64 = 257
 pub const WM_CHAR: int64 = 258
+pub const WM_IME_ENDCOMPOSITION: int64 = 270
+pub const WM_IME_COMPOSITION: int64 = 271
 pub const WM_SYSKEYDOWN: int64 = 260
 pub const WM_SYSKEYUP: int64 = 261
 pub const WM_MOUSEMOVE: int64 = 512
@@ -51,6 +56,17 @@ pub const WM_MOUSEWHEEL: int64 = 522
 pub const WM_XBUTTONDOWN: int64 = 523
 pub const WM_XBUTTONUP: int64 = 524
 pub const WM_MOUSEHWHEEL: int64 = 526
+
+// A key the input method took (its text comes as a composition).
+pub const VK_PROCESSKEY: int = 229
+
+// What the head of a composition's records says (imm.h's GCS_RESULTSTR and
+// GCS_COMPSTR), and a unit's: the units of the clause being converted
+// (ATTR_TARGET_CONVERTED, ATTR_TARGET_NOTCONVERTED).
+pub const COMPOSED_RESULT: int64 = 2048
+pub const COMPOSED_NOW: int64 = 8
+const TARGET_CONVERTED: int = 1
+const TARGET_NOT_CONVERTED: int = 3
 
 // The bits of a record's modifiers (its `extra`'s low word), as the window
 // procedure sets them from `GetKeyState` on the window's thread.
@@ -99,6 +115,31 @@ pub fun colorref(c: Option<Color>) -> int64 {
     }
 }
 
+// What WM_NCHITTEST answers for a part of a window without the system's
+// frame (winuser.h).
+pub const HTCLIENT: int64 = 1
+pub const HTCAPTION: int64 = 2
+pub const HTMAXBUTTON: int64 = 9
+
+// The system menu's commands (WM_SYSCOMMAND). A move's low bits are
+// HTCAPTION and a size's the edge when the pointer does it.
+pub const SC_SIZE: int64 = 61440
+pub const SC_MOVE: int64 = 61456
+pub const SC_MINIMIZE: int64 = 61472
+pub const SC_MAXIMIZE: int64 = 61488
+pub const SC_RESTORE: int64 = 61728
+
+// The low bits of SC_SIZE for std.window's edge number (clockwise from the
+// top left): WMSZ_TOPLEFT, TOP, TOPRIGHT, RIGHT, BOTTOMRIGHT, BOTTOM,
+// BOTTOMLEFT, LEFT.
+#test(0)[4i64]
+#test(3)[2i64]
+#test(5)[6i64]
+pub fun size_command(edge: int) -> int64 {
+    let codes = [4i64, 3i64, 5i64, 2i64, 8i64, 6i64, 7i64, 1i64]
+    return codes[edge & 7]
+}
+
 // A wheel's notch (WHEEL_DELTA).
 const NOTCH: float = 120.0
 
@@ -107,6 +148,9 @@ const NOTCH: float = 120.0
 pub enum WinEvent {
     // the client area's new size in pixels
     Size(int, int)
+    // maximised, or no longer (every WM_SIZE of a window that isn't
+    // minimised says so: `Win.take` gives it before the size)
+    Zoomed(bool)
     Focus(bool)
     // the close button, alt+F4 or the system menu's Close
     Close
@@ -124,6 +168,13 @@ pub enum WinEvent {
     Button(int, bool, int, int)
     // a wheel, in notches: x to the right, y down
     Wheel(float, float)
+    // an input method: whether what follows was typed in the end (true) or
+    // is being composed, how many `Unit`s follow, the caret after so many
+    Composition(bool, int, int)
+    // a UTF-16 unit of it, its attribute
+    Unit(int, int)
+    // the composition is over
+    ComposedAll
     // a message std.window doesn't read
     Other(int)
 }
@@ -162,6 +213,10 @@ fun signed16(v: int64) -> int {
 #test(522i64, 7864320i64, 0i64, 0i64)[WinEvent.Wheel(0.0, -1.0)]           // +120: away from the user, up
 #test(522i64, 4279238656i64, 0i64, 0i64)[WinEvent.Wheel(0.0, 2.0)]         // -240
 #test(526i64, 3932160i64, 0i64, 0i64)[WinEvent.Wheel(0.5, 0.0)]            // +60 to the right
+#test(271i64, 2048i64, 2i64, 0i64)[WinEvent.Composition(true, 2, 0)]
+#test(271i64, 8i64, 12884901892i64, 0i64)[WinEvent.Composition(false, 4, 3)]      // 3 << 32 | 4
+#test(271i64, 1i64, 73427i64, 0i64)[WinEvent.Unit(7891, 1)]                       // 1 << 16 | 0x1ED3
+#test(270i64, 0i64, 0i64, 0i64)[WinEvent.ComposedAll]
 #test(15i64, 0i64, 0i64, 0i64)[WinEvent.Other(15)]
 pub fun decode(msg: int64, wparam: int64, lparam: int64, extra: int64) -> WinEvent {
     let mods = (extra & 65535) as int
@@ -188,6 +243,15 @@ pub fun decode(msg: int64, wparam: int64, lparam: int64, extra: int64) -> WinEve
     }
     if msg == WM_CHAR {
         return WinEvent.Char((wparam & 65535) as int)
+    }
+    if msg == WM_IME_COMPOSITION {
+        if wparam == 1 {
+            return WinEvent.Unit((lparam & 65535) as int, ((lparam >> 16) & 255) as int)
+        }
+        return WinEvent.Composition(wparam == COMPOSED_RESULT, (lparam & 65535) as int, ((lparam >> 32) & 65535) as int)
+    }
+    if msg == WM_IME_ENDCOMPOSITION {
+        return WinEvent.ComposedAll
     }
     if msg == WM_MOUSEMOVE {
         return WinEvent.Move(x, y)
@@ -251,6 +315,64 @@ pub fun units_text(high: int, unit: int) -> (int, Option<str>) {
     return (0, Some(f"{(cp as char)}"))
 }
 
+// The records of a composition put together: whether it is a result, how
+// many units are still to come, the caret after how many of all, the text so
+// far, its units taken and the high surrogate waiting, the caret and the
+// clause being converted in bytes of the text.
+pub struct Composer {
+    priv result: bool,
+    priv left: int,
+    priv caret: int,
+    priv taken: int,
+    priv high: int,
+    priv text: str,
+    priv at: int,
+    priv target: (int, int),
+}
+
+pub fun composer(result: bool, units: int, caret: int) -> Composer {
+    return Composer { result: result, left: units, caret: caret, taken: 0, high: 0, text: "", at: 0, target: (0, 0) }
+}
+
+impl Composer {
+    // The unit `unit` with the attribute `attr` taken.
+    fun take(var self, unit: int, attr: int) {
+        if self.taken < self.caret {
+            self.at = self.text.len()
+        }
+        let (high, t) = units_text(self.high, unit)
+        self.high = high
+        let before = self.text.len()
+        self.text = self.text + t.unwrap_or("")
+        if attr == TARGET_CONVERTED || attr == TARGET_NOT_CONVERTED {
+            self.target = (if self.target.1 == 0 { before } else { self.target.0 }, self.text.len())
+        }
+        self.taken += 1
+        if self.taken <= self.caret {
+            self.at = self.text.len()
+        }
+        self.left -= 1
+    }
+
+    fun done(self) -> bool {
+        return self.left <= 0
+    }
+}
+
+// What the units and attributes `us` make, the caret after `caret`: the
+// text, the caret and the clause in bytes.
+#test(3, [(116, 0), (105, 0), (234, 0)])[("tiê", 4, (0, 0))]
+#test(1, [(12395, 1), (12411, 1), (12435, 2)])[("にほん", 3, (0, 6))]
+#test(2, [(55357, 0), (56832, 0), (97, 0)])[("😀a", 4, (0, 0))]
+#test(0, [(97, 2), (98, 3)])[("ab", 0, (1, 2))]
+fun composed_units(caret: int, us: [(int, int)]) -> (str, int, (int, int)) {
+    var c = composer(false, us.len(), caret)
+    for (u, a) in us {
+        c.take(u, a)
+    }
+    return (c.text, c.at, c.target)
+}
+
 // The picture `img` (RGBA) as Windows' BGRX words, the rectangle `r` of it:
 // std.image's `to_bgra`, opaque, as the window is.
 #test(Image { width: 2, height: 1, layout: Layout.Rgba, data: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 255u8] }, Rect { x: 1, y: 0, w: 1, h: 1 })[[7u8, 6u8, 5u8, 255u8]]
@@ -277,12 +399,12 @@ pub fun rgba_of_bgrx(data: [uint8]) -> [uint8] {
 // A window of Windows' own: its record in std.platform (0 once closed) and
 // what its task waits for.
 pub struct Win {
-    rec: int64,
-    fd: int64,
+    priv rec: int64,
+    priv fd: int64,
 }
 
-// Why std.platform's window failed, as a cause (D209): std.window turns it
-// into a `WindowError`.
+// Why std.platform's window failed, as a cause: std.window turns it into a
+// `WindowError`.
 pub fun cause_error(cause: int64) -> IoError {
     return ioerror.from_cause(cause as int32)
 }
@@ -290,12 +412,19 @@ pub fun cause_error(cause: int64) -> IoError {
 // A window titled `title` with a client area of `width` by `height` pixels,
 // shown: its `Win`, or the cause std.platform gave (UNSUPPORTED on a target
 // without Windows' windows).
-pub fun open(title: str, width: int, height: int) -> Result<Win, int64> {
-    let r = os.window_open(title, width as int64, height as int64)
+// Not `framed`: without the system's title bar (std.platform's
+// `window_open_bare`).
+pub fun open(title: str, width: int, height: int, framed: bool = true) -> Result<Win, int64> {
+    let r = if framed { os.window_open(title, width as int64, height as int64) } else { os.window_open_bare(title, width as int64, height as int64) }
     if r < 0 {
         return Err(-r)
     }
     return Ok(Win { rec: r, fd: os.window_fd(r) })
+}
+
+// Whether the person lets windows animate what is in them.
+pub fun animates() -> bool {
+    return os.window_animates() != 0
 }
 
 impl Win {
@@ -308,6 +437,9 @@ impl Win {
         let words = os.window_take(self.rec)
         var i = 0
         while i + 3 < words.len() {
+            if words[i] == WM_SIZE && (words[i + 1] == 0 || words[i + 1] == 2) {
+                out.push(WinEvent.Zoomed(words[i + 1] == 2))        // SIZE_RESTORED, SIZE_MAXIMIZED
+            }
             out.push(decode(words[i], words[i + 1], words[i + 2], words[i + 3]))
             i += 4
         }
@@ -375,6 +507,16 @@ impl Win {
         return if dpi > 0 { (dpi as float) / 96.0 } else { 1.0 }
     }
 
+    // The client area's top-left corner on the screen, in pixels; None
+    // when the system can't say (the window is gone).
+    fun origin(self) -> Option<(int, int)> {
+        if self.rec == 0 {
+            return None
+        }
+        let (r, x, y) = os.window_origin(self.rec)
+        return if r == 0 { Some((x as int, y as int)) } else { None }
+    }
+
     // The window destroyed, its thread ended and its record freed; the
     // event the task waited for closed (through std.rt, which forgets its
     // watch).
@@ -394,6 +536,16 @@ impl Win {
             return -os.BAD_HANDLE
         }
         return os.window_set_cursor(self.rec, id)
+    }
+
+    // Where text is typed, and what about it (`window_text_input`'s bits):
+    // the input method composes there, and what it composes comes as
+    // records from now on.
+    fun text_input(self, how: int, x: int, y: int, width: int, height: int) -> int64 {
+        if self.rec == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_text_input(self.rec, how as int64, x as int64, y as int64, width as int64, height as int64)
     }
 
     // `text` on the clipboard, this window its owner: 0, minus WOULD_BLOCK
@@ -421,6 +573,35 @@ impl Win {
             return -os.BAD_HANDLE
         }
         return os.window_frame(self.rec, attr, value)
+    }
+
+    // The command `sc` of the system's menu, as if chosen there.
+    fun command(self, sc: int64) {
+        if self.rec != 0 {
+            os.window_command(self.rec, sc)
+        }
+    }
+
+    // The system's menu for the window, at (`x`, `y`) on the screen.
+    fun menu(self, x: int, y: int) {
+        if self.rec != 0 {
+            os.window_menu(self.rec, x as int64, y as int64)
+        }
+    }
+
+    // What WM_NCHITTEST answers for the rectangles `parts` of a window
+    // without the system's frame, the last that has the point.
+    fun set_parts(self, parts: [(int64, Rect)]) {
+        if self.rec == 0 {
+            return
+        }
+        var xs: [int64] = []
+        for (code, r) in parts {
+            for v in [code, r.x as int64, r.y as int64, (r.x + r.w) as int64, (r.y + r.h) as int64] {
+                xs.push(v)
+            }
+        }
+        os.window_set_parts(self.rec, xs)
     }
 
     // The system's id of the window (its HWND).

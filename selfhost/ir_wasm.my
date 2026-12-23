@@ -138,6 +138,60 @@ pub fun wasm_locals(f: IrFunc) -> ([int32], int32) {
     return (loc, count)
 }
 
+// The local `line` names when it is `<op> N`, else "" (`wasm_forward`).
+#test("\tlocal.get 12", "\tlocal.get ")["12"]
+#test("\tlocal.tee 12", "\tlocal.get ")[""]
+fun wasm_local_of(line: str, op: str) -> str {
+    if !line.starts_with(op) { return "" }
+    return line[op.len():]
+}
+
+// `lines` (a function's assembly) with a value left on wasm's stack where a
+// local was set to it and read right after: `local.tee`, or nothing when
+// that is the local's only read (MYLA-1735). Every temporary has a local, so
+// most instructions' operands were the previous one's result, set and got
+// back. Conversions that then undo one another go too: an address made 64
+// bits wide and narrowed again, a float's bits read as a float and back.
+#test(["\ti64.load 0", "\tlocal.set 4", "\tlocal.get 4", "\tdrop"])[["\ti64.load 0", "\tdrop"]]
+#test(["\tlocal.set 4", "\tlocal.get 4", "\tlocal.get 4", "\ti64.add"])[["\tlocal.tee 4", "\tlocal.get 4", "\ti64.add"]]
+#test(["\tlocal.set 4", "\tend_block", "\tlocal.get 4"])[["\tlocal.set 4", "\tend_block", "\tlocal.get 4"]]
+#test(["\tlocal.set 4", "\tlocal.get 41"])[["\tlocal.set 4", "\tlocal.get 41"]]
+#test(["\ti32.add", "\ti64.extend_i32_u", "\tlocal.set 4", "\tlocal.get 4", "\ti32.wrap_i64", "\ti64.load 0"])[["\ti32.add", "\ti64.load 0"]]
+fun wasm_forward(lines: [str]) -> [str] {
+    var gets: [str: int32] = [:]
+    for line in lines {
+        let l = wasm_local_of(line, "\tlocal.get ")
+        if l != "" { gets[l] = gets.get_or(l, 0) + 1 }
+    }
+    var out: [str] = []
+    var i = 0
+    while i < lines.len() {
+        let line = lines[i]
+        i += 1
+        let l = wasm_local_of(line, "\tlocal.set ")
+        if l != "" && i < lines.len() && wasm_local_of(lines[i], "\tlocal.get ") == l {
+            i += 1
+            if gets[l] > 1 { out.push("\tlocal.tee " + l) }
+            continue
+        }
+        if out.len() > 0 && wasm_undoes(out[out.len() - 1], line) {
+            let gone = out.pop()
+            continue
+        }
+        out.push(line)
+    }
+    return out
+}
+
+// Whether the conversion `b` gives back what the conversion `a` before it took.
+#test("\ti64.extend_i32_u", "\ti32.wrap_i64")[true]
+#test("\ti32.wrap_i64", "\ti64.extend_i32_u")[false] // the high half is lost
+fun wasm_undoes(a: str, b: str) -> bool {
+    if a == "\ti64.extend_i32_u" { return b == "\ti32.wrap_i64" }
+    if a == "\tf64.reinterpret_i64" { return b == "\ti64.reinterpret_f64" }
+    return a == "\ti64.reinterpret_f64" && b == "\tf64.reinterpret_i64"
+}
+
 impl CodeGen {
     // `f` as `myla_<mangled>` for wasm32.
     fun emit_wasm(var self, f: IrFunc, decl_id: int32, line: int32, col: int32, mangled: str) {
@@ -201,6 +255,7 @@ impl CodeGen {
         self.wasm_define(name, nparams)
         self.emit("")
         self.emit(format("{}:", name))
+        let body_at = self.text.len()
         self.emit(format(".functype {} {}", name, wasm_sig(nparams)))
         var locals = StringBuilder()
         locals.append(".local ")
@@ -340,6 +395,9 @@ impl CodeGen {
         self.emit("end_loop")
         self.emit("unreachable")
         self.emit("end_function")
+        var body: [str] = []
+        while self.text.len() > body_at { body.push(self.text.pop()) }
+        for line in wasm_forward(body.reversed()) { self.text.push(line) }
         if f.frame { self.emit_frame_new_ir(f, mangled) }
     }
 

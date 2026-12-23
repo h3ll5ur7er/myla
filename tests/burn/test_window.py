@@ -12,7 +12,9 @@
   back with GetImage, equal to the headless window's; then keys, buttons,
   the wheel, motion, focus and the close button sent to it by a tiny X
   client in Python (SendEvent) and printed by the program; the scale from
-  `Xft.dpi`; a display over TCP; a display that isn't there.
+  `Xft.dpi`; a display over TCP; a display that isn't there; the window's
+  place on the screen (MYLA-1590) after the server moved it and after a
+  window manager's synthetic ConfigureNotify, headless too.
 
 std.window's own `#test` cases cover the text form of events, the key
 conversions and the pixel conversion."""
@@ -459,6 +461,37 @@ class Headless(unittest.TestCase):
         self.assertEqual(out, ("no display: DISPLAY is not set\n", "", 0))
 
 
+# A headless window's place on its imagined screen (MYLA-1590): (0, 0),
+# then where `set_origin` puts it; a client point on the screen; none once
+# closed.
+ORIGIN_HEADLESS = """import std.window as window
+
+fun show(o: Option<(int, int)>) -> str {
+    return match o {
+        Some((x, y)) => f"({x}, {y})"
+        None => "none"
+    }
+}
+
+fun main() {
+    var w = window.headless(40, 30, 2.0)
+    print(show(w.origin()))
+    w.set_origin(100, -20)
+    print(show(w.origin()))
+    print(show(w.to_screen(5, 6)))
+    w.close()
+    print(show(w.origin()))
+}
+"""
+ORIGIN_HEADLESS_OUT = "(0, 0)\n(100, -20)\n(105, -14)\nnone\n"
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Origin(unittest.TestCase):
+    def test_a_headless_windows_place_on_the_screen(self):
+        self.assertEqual(run_both(ORIGIN_HEADLESS, {}), (ORIGIN_HEADLESS_OUT, "", 0))
+
+
 # --- X11 under Xvfb (MYLA-986) ----------------------------------------------------
 
 # A window opened on the display, a picture presented, read back with
@@ -768,6 +801,71 @@ class _X:
         self.reply()
 
 
+# The window's place on the screen under X11 (MYLA-1590), printed at each
+# focus event the test sends after moving it: the server's move (a real
+# ConfigureNotify, so asked again by TranslateCoordinates), then a window
+# manager's synthetic ConfigureNotify (taken as it is).
+ORIGIN_X11 = """import std.window as window
+from std.window import Event
+
+fun show(o: Option<(int, int)>) -> str {
+    return match o {
+        Some((x, y)) => f"({x}, {y})"
+        None => "none"
+    }
+}
+
+#main
+async fun main() {
+    var w = match window.open("origin", 64, 32) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    print(f"ready {w.id()} {show(w.origin())}")
+    while let Some(e) = await w.next_event() {
+        match e {
+            Focus(_) => print(f"{e} {show(w.origin())} {show(w.to_screen(1, 2))}")
+            Close => {
+                w.close()
+                print(show(w.origin()))
+            }
+            _ => {}
+        }
+    }
+}
+"""
+
+
+# Dead keys, the compose key and AltGr (MYLA-1872): every key, text and
+# composition event printed.
+KEYS_X11 = """import std.window as window
+from std.window import Event
+
+#main
+async fun main() {
+    var w = match window.open("keys", 64, 32) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    print(f"ready {w.id()}")
+    while let Some(e) = await w.next_event() {
+        match e {
+            Key(_, _, true) | Text(_) | Compose(_) => print(f"{e}")
+            Focus(_) => w.cancel_composition()
+            Close => w.close()
+            _ => {}
+        }
+    }
+}
+"""
+
+
 def xvfb_display():
     """A free display number."""
     for n in range(91, 140):
@@ -835,6 +933,61 @@ class X11(unittest.TestCase):
             proc.kill()
         return first + ready + rest, err, proc.returncode, wid
 
+    def test_dead_keys_compose_sequences_and_altgr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            built = os.path.join(tmp, "keys")
+            native_build(Program(write_program(tmp, KEYS_X11)), built)
+            argv, exe = run_argv(built, "keys", [])
+            own = os.path.join(tmp, "Compose")
+            with open(own, "w", encoding="utf-8") as fh:
+                fh.write('include "%L"\n<Multi_key> <e> <a> : "one of my own"\n')
+            x = _X(self.display)
+            # keys of their own (codes no layout of Xvfb's uses for letters):
+            # dead circumflex and acute, the compose key, `a` with an `æ`
+            # and an `Æ` behind AltGr, `ф`
+            first, per = 200, 6
+            rows = [[0xFE52, 0xFE52, 0, 0, 0, 0], [0xFE51, 0xFE51, 0, 0, 0, 0], [0xFF20, 0xFF20, 0, 0, 0, 0],
+                    [0x61, 0x41, 0x61, 0x41, 0xE6, 0xC6], [0x6C6, 0x6E6, 0, 0, 0, 0], [0x65, 0x45, 0, 0, 0, 0]]
+            x.request(x.struct.pack("<BBHBBxx", 100, len(rows), 0, first, per)
+                      + b"".join(x.struct.pack(f"<{per}I", *r) for r in rows))
+            x.sync()
+            circ, acute, multi, a, ef, e = range(first, first + len(rows))
+            env = dict(os.environ, DISPLAY=f":{self.display}", XAUTHORITY="/nonexistent", XCOMPOSEFILE=own, LANG="de_CH.UTF-8")
+            env.pop("MYLA_WINDOW", None)
+            proc = subprocess.Popen(argv, executable=exe, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+            try:
+                wid = int(proc.stdout.readline().split()[1])
+                for code, state in [(circ, 0), (acute, 0), (a, 0), (acute, 0), (a, 1), (a, 128), (a, 129), (ef, 0), (ef, 2),
+                                    (multi, 0), (e, 0), (a, 0), (multi, 0), (e, 1), (x.keycode(0x3D), 0),
+                                    (acute, 0), (a, 4), (a, 0)]:
+                    x.send(wid, 1, x.input_event(2, code, wid, 1, 1, state))
+                # given up by the program
+                x.send(wid, 1, x.input_event(2, acute, wid, 1, 1, 0))
+                x.send(wid, 2097152, x.struct.pack("<BBHIB23x", 9, 0, 0, wid, 0))
+                x.sync()
+                time.sleep(0.3)
+                x.send(wid, 1, x.input_event(2, a, wid, 1, 1, 0))
+                protocols, delete = x.atom("WM_PROTOCOLS"), x.atom("WM_DELETE_WINDOW")
+                x.send(wid, 0, x.struct.pack("<BBHII5I", 33, 32, 0, wid, protocols, delete, 0, 0, 0, 0))
+                x.sync()
+                x.s.close()
+                out, err = proc.stdout.read(), proc.stderr.read()
+                proc.wait(60)
+            finally:
+                proc.kill()
+        self.assertEqual(err, "")
+        table = os.path.exists("/usr/share/X11/locale/en_US.UTF-8/Compose")
+        euro = ["text €"] if table else ["compose 0 0 0 keep ", "key = down", "text ="]
+        self.assertEqual(out.splitlines(), [
+            "compose 1 0 0 drop ^", "compose 3 0 0 drop ^´", "text ấ",
+            "compose 2 0 0 drop ´", "text Á",
+            "key a down", "text æ", "key shift+a down", "text Æ",
+            "key ф down", "text ф", "key ф down", "text Ф",
+            "compose 2 0 0 drop ·", "compose 1 0 0 drop e", "text one of my own",
+            "compose 2 0 0 drop ·", "compose 1 0 0 drop E", *euro,
+            "compose 2 0 0 drop ´", "compose 0 0 0 keep ", "key ctrl+a down", "key a down", "text a",
+            "compose 2 0 0 drop ´", "key a down", "text a"])
+
     def test_a_window_its_picture_read_back_and_its_events(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_program(tmp, X11_PROGRAM)
@@ -876,6 +1029,49 @@ class X11(unittest.TestCase):
                                       capture_output=True, text=True, timeout=300, env=env)
                 self.assertEqual((proc.stdout.splitlines()[:2], proc.stderr, proc.returncode),
                                  (want.splitlines()[:2], "", 0))
+
+    def test_the_windows_place_on_the_screen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, ORIGIN_X11)
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(path), binary)
+            runs = {"interpreted": ([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
+                    "built": run_argv(binary, binary)}
+            for name, (argv, exe) in runs.items():
+                with self.subTest(runner=name):
+                    proc = subprocess.Popen(argv, executable=exe, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                            text=True, env=self.x_env())
+                    try:
+                        ready = proc.stdout.readline()
+                        if not ready.startswith("ready "):
+                            proc.kill()
+                            self.fail(ready + proc.stdout.read() + proc.stderr.read())
+                        wid = int(ready.split()[1])
+                        x = _X(self.display)
+                        # ConfigureWindow (12): x and y
+                        x.request(x.struct.pack("<BxHIHxxii", 12, 0, wid, 3, 40, 30))
+                        x.sync()
+                        x.send(wid, 2097152, x.struct.pack("<BBHIB23x", 9, 0, 0, wid, 0))       # FocusIn
+                        x.sync()
+                        time.sleep(0.2)
+                        # a window manager's ConfigureNotify: the root's coordinates
+                        x.send(wid, 131072, x.struct.pack("<BxHIIIhhHHHBx4x", 22, 0, wid, wid, 0, 300, 200, 64,
+                                                          32, 0, 0))
+                        x.send(wid, 2097152, x.struct.pack("<BBHIB23x", 10, 0, 0, wid, 0))      # FocusOut
+                        protocols, delete = x.atom("WM_PROTOCOLS"), x.atom("WM_DELETE_WINDOW")
+                        x.send(wid, 0, x.struct.pack("<BBHII5I", 33, 32, 0, wid, protocols, delete, 0, 0, 0, 0))
+                        x.sync()
+                        x.s.close()
+                        rest = proc.stdout.read()
+                        err = proc.stderr.read()
+                        proc.wait(60)
+                    finally:
+                        proc.kill()
+                        proc.stdout.close()
+                        proc.stderr.close()
+                    self.assertEqual((ready + rest, err, proc.returncode),
+                                     (f"ready {wid} (0, 0)\nfocus in (40, 30) (41, 32)\n"
+                                      "focus out (300, 200) (301, 202)\nnone\n", "", 0))
 
     def test_the_scale_from_xft_dpi(self):
         x = _X(self.display)

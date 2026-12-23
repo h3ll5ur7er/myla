@@ -1,96 +1,86 @@
 # Lexical structure
 
-How source text becomes tokens. The lexer is [[selfhost/lexer.my]]; token kinds and keywords are in [[selfhost/tokens.my]].
+How the text of a program is read: where a statement ends, what a name may look like, how numbers, characters and strings are written.
 
 [TOC]
 
 ## Source files
 
-A program is one or more UTF-8 files with the extension `.my`. A file is a sequence of top-level declarations: `struct`, `enum`, `fun`, `impl`, `trait`, `typealias`, `const` and imports. Statements at the top level are a parse error.
+A program is one or more text files (UTF-8) with the ending `.my`. A file contains declarations only: `fun`, `struct`, `enum`, `impl`, `trait`, `actor`, `const`, `typealias`, `view` and imports, in any order. Statements such as `print(1)` or `let x = 1` belong inside a function.
 
-## Whitespace, newlines, semicolons and comments
-
-- Spaces, tabs and carriage returns separate tokens.
-- A **newline ends a statement or declaration**. Runs of blank lines count as one, and leading and trailing newlines are dropped.
-- A **`;`** may stand for that newline (D61): between the statements of a block, between top-level declarations, between the methods of an `impl` or a trait, and after a bare `return`. A run of `;` and newlines is one separator, so a trailing `;` is harmless. Line breaks stay the normal style; `;` is for short code that reads better on one line. Anywhere else, including between call arguments, list elements, struct fields and match arms, `;` is a syntax error.
+## Comments
 
 ```myla
-const W: int = 3; const H: int = 4
-
-trait Shape { fun area(self) -> int; fun name(self) -> str }
-
-fun abs(x: int) -> int { if x < 0 { return -x }; return x }
-
+// a comment to the end of the line
 fun main() {
-    let a = abs(W - H); print(a)
+    /* a comment
+       over several lines */
+    print(1)  // after code
 }
 // output:
 // 1
 ```
 
-- A statement goes on across a line break (D104 (3), [[MYLA-224]]):
-  - inside `( )` and `[ ]`: call arguments, parameters, parenthesised expressions, tuples, indexes, list and map literals (but a `{ }` block inside them has statements again, so a lambda's body or a `match` inside an argument list works as everywhere else);
-  - after a binary operator that ends the line (`+`, `&&`, `|>`, …), except `>`, which also closes a generic type (`let x: Option<int>` ends its line), and `as`, whose type goes on its line (`x as` at a line's end is an error: expected a type);
-  - inside struct literals, struct and enum bodies, `impl`/`trait` bodies and between match arms, as before;
-  - after a line that ends with `=`, `=>`, `->` or a `,` outside brackets, none of which can end a statement (D315, [[MYLA-589]]): `let x =⏎ long()`, `(x) =>⏎ body`, `.Red =>⏎ 1`, `fun f() ->⏎ int`, `return a,⏎ b`, `from m import a,⏎ b`;
-  - before a line that starts with `.` and a name or a tuple's index (a method chain: `xs⏎ .map(f)⏎ .len()`), or with a binary operator that can't begin an expression: `+ * / % && || == != < <= << > >= >> & | ^ |>` or `as` (D315, [[MYLA-589]]). Blank lines and comments may stand between the two lines.
-- A line that starts with `.Name` and goes on as a match arm does (`.Red => 1`, `.Rect(w, h) => …`, `.A | .B => …`, `.Some(x) if x > 0 => …`) is the next arm's pattern, not a continuation: the name, maybe a payload in parentheses, then `=>`, or a `|` or `if` with a `=>` later on that line.
-- A line that starts with `-`, `!`, `(`, `[`, `..` or a compound assignment (`+=`) still starts a new statement: `- 2` is an expression of its own, so **`let x = 1⏎ - 2` leaves `x == 1`**; put a `-` at the end of the line. The checker warns of such a line (`warning: a line that starts with '-' is a statement of its own: …`, [[MYLA-994]]): a statement that is a unary `-` alone, right after a line that ends in a value, indented deeper than it. A line after `{` or `;` starts a statement whatever it starts with. A line inside brackets that starts with a word only a statement or declaration starts (`let`, `return`, `fun`, `while`, `for`, …) ends the bracket that was never closed, so a missing `)` gives one error and the parser goes on; so does a line held open by any of the rules above, and after a trailing `,` also a line that starts with `async` or an attribute (`from m import a,⏎ async fun main()`).
+`/* … */` comments don't nest: the first `*/` ends the comment.
+
+## Statements and lines
+
+A new line ends a statement. A `;` does the same, so short statements can share a line; one at the end of a line is harmless.
 
 ```myla
-enum Size {
-    Small,
-    Large,
-}
+const WIDTH: int = 3; const HEIGHT: int = 4
 
 fun main() {
-    let total = add(
-        1,
-        2
-    )
-    let ok = total > 2
-        && total < 10
-    let scaled = total
-        * 10
-        + 1
-    let words = ["a", "bb", "ccc"]
-        .filter((w: str) => w.len() > 1)
-        // a comment between the lines
-        .len()
-    let size =
-        if words > 1 { Size.Large } else { Size.Small }
-    let name = match size {
-        .Small => "small"
-        .Large =>
-            "large"
-    }
-    print(scaled)
-    print(ok)
-    print(name)
-}
-
-fun add(
-    a: int,
-    b: int
-) ->
-    int {
-    return a + b
+    let area = WIDTH * HEIGHT; print(area)
 }
 // output:
-// 31
-// true
-// large
+// 12
 ```
 
-- A trailing comma may follow the last element of every comma-separated list (D104 (4), [[MYLA-225]]): call and attribute arguments, the parameters of functions, methods and lambdas, list, map and tuple literals, struct fields and literals, enum variants and their payloads, generic arguments and parameters, tuple and function types, patterns and import lists. A one-element tuple needs its comma: `(1,)` is a tuple, `(1)` the number in parentheses, and `()` the unit value ([[Language/Types]], D138).
-- `else` may sit on the line after the closing `}` of its `if`.
-- `// …` comments run to the end of the line; `/* … */` comments may span lines and do **not** nest (the first `*/` ends them). An unterminated block comment is a lex error.
+`;` is only allowed where a line break would end something: between statements, declarations and methods. Between arguments, list elements, fields and match arms, write commas.
 
-## Identifiers and keywords
+### Long statements
 
-An identifier follows Unicode's identifier syntax: it starts with `_` or an XID_Start character (a letter of any script, or a letter number such as `Ⅻ`) and continues with XID_Continue characters (those, digits of any script, combining marks such as the accent in a decomposed `é`, `_` and a few others such as `·`): `größe`, `π`, `日本`. Identifiers aren't normalized, so a precomposed and a decomposed `é` make different names. Keywords and number literals stay ASCII (`١` is no digit of a literal). The lexer uses a generated table (`selfhost/unicode.my`, written by `scripts/gen_unicode_tables.py`, D72). They are case-sensitive. By convention types are `PascalCase` and everything else `snake_case`.
+A statement goes on over the next line
 
-Reserved keywords:
+- inside `( )` and `[ ]`;
+- after a line that ends with an operator, `=`, `=>`, `->` or `,`;
+- before a line that starts with `.name` or with an operator **other than `-`**.
+
+```myla
+fun main() {
+    let words = ["a", "bb", "ccc"]
+        .filter((w: str) => w.len() > 1)
+        .len()
+    let ok = words > 1
+        && words < 10
+    let sum = 10 +
+        20
+    print(f"{words} {ok} {sum}")
+}
+// output:
+// 2 true 30
+```
+
+A line that starts with `-`, `!`, `(` or `[` is a statement of its own. To subtract over two lines, leave the `-` at the end of the first line.
+
+### Trailing commas
+
+The last element of any comma-separated list may be followed by a comma: arguments, parameters, list elements, fields, imports. A tuple with one element needs it: `(1,)` is a tuple, `(1)` is the number 1.
+
+### Braces
+
+The `{` of a function, an `if` or a loop stands on the same line as its head. `else` may follow the `}` or start the next line.
+
+## Names
+
+A name starts with a letter or `_` and goes on with letters, digits and `_`. Letters of any script work: `größe`, `π`, `日本`. Upper and lower case are different. By convention, types are written `PascalCase` and everything else `snake_case`.
+
+Names that start with `__myla_` are reserved for the tools.
+
+## Keywords
+
+These words can't be used as names:
 
 ```
 let var fun return become actor async await struct enum impl trait self match typealias as pub
@@ -98,78 +88,82 @@ import from const break continue if else while for in true false
 bool str int8 int16 int32 int64 uint8 uint16 uint32 uint64
 ```
 
-`defer` is a *soft* keyword: an identifier the parser takes as the keyword only before a statement's block (D135), so `let defer = 1` is still a name.
+`defer`, `priv`, `view`, `state`, `body`, `key` and `action` are keywords only in the place where they have a meaning; elsewhere they are ordinary names.
 
-The list is the grammar description's `@keywords` ([[grammar/myla.ebnf]]), which the lexer's lists in [[selfhost/tokens.my]] follow, checked both ways by the grammar tool and `test_grammar` ([[MYLA-583]], D337). A new hard keyword is added there on purpose, with what it costs: every program that uses the word as a name stops parsing, so the repository's own uses are renamed first; a word that can't take that cost is soft (`@soft`, `soft_keywords()`). The steps are in `tests/burn/test_grammar.py`'s docstring.
-
-These are **not** keywords but built-in names, resolved by the checker: `int`, `float`, `float32`, `float64`, `char`, `StringBuilder`, `Self`, `Option`, `Result`, `Some`, `None`, `Ok`, `Err` and the built-in functions ([[Language/Standard-library]]). A bare `_` is the wildcard in patterns and bindings, and the hole of a partial application.
+`int`, `float`, `float32`, `float64`, `char`, `StringBuilder`, `Option`, `Result`, `Some`, `None`, `Ok` and `Err` are names that every program has. `_` alone means "anything" in a pattern, and an open argument in a call ([[Language/Expressions-and-operators#pipelines-composition-partial-application]]).
 
 ## Integer literals
 
 ```myla
 fun main() {
-    let a = 42            // int (= int32)
-    let b = 255u8         // suffix: i8 i16 i32 i64 u8 u16 u32 u64
-    let c = 0xFF_FF       // hex, with _ separators
-    let d = 0b1010_0101u8 // binary, suffixed
-    let e = 0o755         // octal
-    let f = 1_000_000i64
-    print(a + c)
-    print(b)
-    print(d)
-    print(e)
-    print(f)
+    print(1_000_000)    // _ between digits makes long numbers readable
+    print(0xFF)         // hexadecimal
+    print(0b1010)       // binary
+    print(0o755)        // octal
+    print(255u8)        // with its type: i8 i16 i32 i64 u8 u16 u32 u64
 }
 // output:
-// 65577
-// 255
-// 165
-// 493
 // 1000000
+// 255
+// 10
+// 493
+// 255
 ```
 
-- `_` may only stand between two digits.
-- There are no negative literals: `-5` is unary minus applied to `5`, but a negated literal is checked as the value it denotes: `-128i8` and `let a: int8 = -128` work, `128i8` and `let b: uint8 = -1` are type errors, and so is `let c: uint8 = -'a'` (a char literal where an integer is expected is its code, so `-'a'` is -97; [[MYLA-417]], [[MYLA-544]]).
-- An unsuffixed literal takes the integer type its context expects (an annotation, a parameter, the other operand on either side, `5000000000 + big` and `-1 + big` as `big + 5000000000` with `big: int64`, a range's other bound, another arm of an `if` or a `match`), defaulting to `int`. It must fit that type, or it is a type error ([[MYLA-544]]). One that doesn't fit `int` waits for that type, in either arm: `if c { big } else { 5000000000 }` and `match c { true => -5000000000, false => big }` are `int64`s ([[MYLA-609]]). A literal *pattern* is checked as the value it denotes, so `128` or `-1` can't match an `int8` or `uint8` ([[MYLA-7]]).
-- A literal directly followed by letters that aren't a suffix (`5x`) is a lex error.
+- Without a suffix, a literal takes the type its place expects (`let n: int64 = 5`, `big + 1`), else it is an `int`.
+- The number must fit the type: `let b: uint8 = 300` is an error.
+- `-5` is the literal `5` with a minus sign; `-128i8` works, `128i8` doesn't.
 
 ## Float literals
 
-A decimal number with a fraction (`1.5`), an exponent (`2e10`, `1.5e-3`) or a float suffix (`2f32`, `0.1f64`) is a float. Hex, binary and octal literals are always integers. `2..10` stays a range and `t.0` a tuple index, because a fraction needs a digit after the dot; a number right after a `.` is always a tuple index, with no fraction or exponent, so `v.0.0` is two of them ([[MYLA-545]]).
-
-An unsuffixed float literal takes the float type its context expects, defaulting to `float64` (the `float` alias, D102; it was `float32` until November 2026, D19).
+A number with a fraction (`1.5`), an exponent (`2e10`, `1.5e-3`) or a suffix (`2f32`, `0.1f64`) is a float. Both sides of the point need a digit: write `1.0`, not `1.`. Without a suffix it takes the float type its place expects, else it is a `float` (`float64`).
 
 ## Character literals
 
-`'a'`, `'é'`, `'😀'`, and the escapes (the same in strings): `\n`, `\t`, `\r`, `\0`, `\\`, `\'`, `\"` and `\u{1F600}` (1–6 hex digits, not a surrogate, at most `10FFFF`), as in `'\n'` or `'\u{e9}'`. Any other escape is a lex error. The value is the Unicode scalar.
+One character between single quotes: `'a'`, `'é'`, `'😀'`. Its type is `char`. A character of the ASCII range also fits where an integer is expected, so `s[i] == 'a'` compares a byte with 97.
 
-A character literal has type `char`, except that an **ASCII** literal also fits an integer type when one is expected, so byte comparisons read naturally: `s[i] == 'a'` compares a `uint8` with 97 (D42).
+### Escapes
+
+The same in characters and strings:
+
+| Escape | Means |
+| --- | --- |
+| `\n` `\t` `\r` | new line, tab, carriage return |
+| `\\` `\"` `\'` | the character itself |
+| `\0` | the character with code 0 |
+| `\u{1F600}` | the character with this Unicode number, 1 to 6 hexadecimal digits |
 
 ## String literals
 
-`"…"` with the escapes characters take (D72): `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'` and `\u{…}`, so `"\r\n"` is a protocol's line ending and `"\u{20AC}"` is `€` (stored as its UTF-8 bytes). A `\u{…}` naming a surrogate or a value above `10FFFF` is a lex error, as in a character. A string can't span lines.
+Text between double quotes, on one line: `"Hello"`, `"line one\nline two"`. Its type is `str`.
 
 ## Interpolated strings
 
-`f"…"` strings embed expressions in `{ }`; `{{` and `}}` are literal braces:
+`f"…"` puts values into text. Each `{ }` holds an expression; `{{` and `}}` are plain braces.
 
 ```myla
 fun main() {
-    let name = "Myla"
+    let name = "Ada"
     let n = 3
-    print(f"{name} has {n * 2} {"braces"}: {{}}")
+    print(f"{name} has {n * 2} points {{final}}")
+    print(f"{3.14159:.2}")
 }
 // output:
-// Myla has 6 braces: {}
+// Ada has 6 points {final}
+// 3.14
 ```
 
-The lexer rewrites an f-string into a call `format("… {} …", expr, …)`: each hole is cut out by counting braces (skipping nested string and char literals) and lexed again as an expression. So holes accept any expression, and the checker treats the result exactly like `format` ([[Language/Collections-and-strings]]). F-strings are single-line, an empty hole `{}` is an error, and a hole may carry a format spec after a colon, `{x:>8.3}` (D139, [[Language/Collections-and-strings]]). Their text takes the escapes of strings; an escaped brace such as `\u{7B}` is text, not a hole.
+After a `:` comes how the value is formatted ([[Language/Collections-and-strings#format-specs]]).
 
-## Operators and punctuation
+## Pitfalls
 
-```
-+ - * / % & | ^ ~ ! = == != < <= > >= && || |> -> => ..
-( ) { } [ ] , : . # ?
-```
+- **A line that starts with `-` doesn't continue the line before.** `let x = a` followed by a line `- 2` leaves `x` at `a`. The checker warns: `a line that starts with '-' is a statement of its own`. End the first line with `-`.
+- **Text in single quotes**, as in Python or JavaScript: `'abc'` gives `char literal must contain exactly one character`. Use double quotes.
+- **A string over two lines** gives `unterminated string literal`. Write `\n`, or join several strings with `+`.
+- **`fn`, `func`, `def`, `function`**: `expected a declaration (…), found 'fn'`. The keyword is `fun`.
+- **`str` as a variable name**: `expected variable name, found 'str'`. It is a keyword; `bool` and `int32` are too.
+- **`255_u8`**: `_` goes only between digits. Write `255u8`.
 
-`<<` and `>>` are not tokens. The parser reads two `<` or two `>` tokens that touch (no space between them) as a shift, so that nested generics such as `Option<List<int>>` close normally (D44). Consequently `a > > b` is not a shift. `>=` is one token, but where it would close type arguments (`let x: Option<int>= None`) the parser splits it into `>` and `=` ([[MYLA-15]]).
+## See also
+
+[[Language/Types]], [[Language/Statements]], [[Language/Grammar]] for the exact rules, the lesson [[Tutorial/Running-a-program]].

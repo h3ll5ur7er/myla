@@ -1,0 +1,13 @@
+//~ type error: method 'grow' of 'shapes.Circle' is private to package 'shapes'
+//~ package: shapes=packages/shapes
+//~ span: c.grow(2)
+//~ note: 'grow' is declared 'priv' at
+// A `priv` method is a helper of its package (D395, MYLA-1480): a program
+// calls the public ones (`grown`).
+from shapes import circle
+
+fun main() {
+    var c = circle("unit", 1)
+    c.grow(2)
+    print(c.area())
+}

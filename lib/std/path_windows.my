@@ -1,8 +1,7 @@
-// std.path on Windows' paths (MYLA-704, D215): std.path's functions, with
-// the same names and types, for x86-64 Windows, whose `std/path.my` the
-// loader makes this file (`for_target`), as Python's `os.path` is `ntpath`
-// there; a program on any target may import it as `std.path_windows` to
-// read Windows' paths.
+// std.path on Windows' paths: std.path's functions, with the same names and
+// types, for x86-64 Windows, whose `std/path.my` the loader makes this file
+// (`for_target`), as Python's `os.path` is `ntpath` there; a program on any
+// target may import it as `std.path_windows` to read Windows' paths.
 //
 // Every function works on the text of a path alone: none of them looks at
 // the file system. `\` separates components as `/` does, and a run of them

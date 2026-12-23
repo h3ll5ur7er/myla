@@ -1,7 +1,7 @@
 // The board check: the rules of `scripts/check_tasks.py` in Myla, over
 // values (the settings, each task file's path and text, the wiki's page
-// names, whether a file exists), with the script's messages word for word
-// so the two can be compared (tests/burn/test_genbeya_lite.py does, on
+// names, whether a file exists), its findings messages (MYLA-1703) whose
+// words in the reference locale are the script's, so the two can be compared (tests/burn/test_genbeya_lite.py does, on
 // this repository). Errors: a file without front matter or without id,
 // title or status; an id that isn't the board's or doesn't match its file,
 // or that two files share; a status, type or priority the board doesn't
@@ -9,6 +9,8 @@
 // boxes, `review` or `done` without `## Evidence`, evidence under another
 // heading, a reference to a file that has gone.
 
+import msg
+from std.i18n import Message
 from core.settings import Settings, number_of
 from core.frontmatter import Front, front_of, get, lines_of
 from core.task import is_fence, box_of, is_evidence
@@ -19,13 +21,13 @@ pub const PRIORITIES: str = "urgent,high,medium,low"
 
 // One finding: the file (relative to the root, "" for one about several
 // files), its line (0 for the file as a whole), whether it is an error,
-// and the line the script prints.
+// and what is wrong: the line the script prints, in the window's language.
 #derive(Eq)
 pub struct Finding {
     file: str,
     line: int,
     error: bool,
-    text: str,
+    said: Message,
 }
 
 // A check's findings in the script's order (its errors, then its
@@ -77,29 +79,29 @@ pub fun check_board(s: Settings, files: [Source], index: Index) -> Report {
         let f = front_of(src.text)
         fronts.push(f)
         let Some(front) = f else {
-            errors.push(err(src.path, 0, "no front matter"))
+            errors.push(err(src.path, 0, msg.check_no_front_matter(src.path)))
             continue
         }
         for key in ["id", "title", "status"] {
             if get(front, key).unwrap_or("").len() == 0 {
-                errors.push(err(src.path, 0, f"no {key}"))
+                errors.push(err(src.path, 0, msg.check_no_field(src.path, key)))
             }
         }
         let id = get(front, "id").unwrap_or("")
         let status = get(front, "status").unwrap_or("")
         if id.len() > 0 {
             if number_of(s, id) < 0 {
-                errors.push(err(src.path, 0, f"id '{id}' is not {s.prefix}-<number>"))
+                errors.push(err(src.path, 0, msg.check_bad_id(src.path, id, s.prefix)))
             }
             if id + ".md" != base_name(src.path) {
-                errors.push(err(src.path, 0, f"id '{id}' does not match the file name"))
+                errors.push(err(src.path, 0, msg.check_file_name(src.path, id)))
             }
             var ps = paths_of.get_or(id, [])
             ps.push(src.path)
             paths_of[id] = ps
         }
         if status.len() > 0 && !s.statuses.contains(status) {
-            errors.push(err(src.path, 0, f"status '{status}' is not one of {s.statuses.join(", ")}"))
+            errors.push(err(src.path, 0, msg.check_bad_value(src.path, "status", status, s.statuses.join(", "))))
         }
         if id.len() > 0 && status.len() > 0 {
             status_of[id] = status
@@ -107,7 +109,7 @@ pub fun check_board(s: Settings, files: [Source], index: Index) -> Report {
         for (key, allowed) in [("type", s.types), ("priority", PRIORITIES.split(","))] {
             let value = get(front, key).unwrap_or("")
             if value.len() > 0 && !allowed.contains(value) {
-                errors.push(err(src.path, 0, f"{key} '{value}' is not one of {allowed.join(", ")}"))
+                errors.push(err(src.path, 0, msg.check_bad_value(src.path, key, value, allowed.join(", "))))
             }
         }
     }
@@ -128,12 +130,12 @@ pub fun check_board(s: Settings, files: [Source], index: Index) -> Report {
     return Report { findings: errors.concat(warnings), status_of: status_of, ids: paths_of.keys() }
 }
 
-fun err(file: str, line: int, msg: str) -> Finding {
-    return Finding { file: file, line: line, error: true, text: f"{where(file, line)}: error: {msg}" }
+fun err(file: str, line: int, said: Message) -> Finding {
+    return Finding { file: file, line: line, error: true, said: said }
 }
 
-fun warn(file: str, line: int, msg: str) -> Finding {
-    return Finding { file: file, line: line, error: false, text: f"{where(file, line)}: warning: {msg}" }
+fun warn(file: str, line: int, said: Message) -> Finding {
+    return Finding { file: file, line: line, error: false, said: said }
 }
 
 // `file` or `file:line`, as the script prefixes its findings.
@@ -155,7 +157,7 @@ fun shared_ids(s: Settings, paths_of: [str: [str]]) -> [Finding] {
     var out: [Finding] = []
     for (_, id) in shared {
         let ps = paths_of[id].sorted().join(", ")
-        out.push(Finding { file: "", line: 0, error: true, text: f"error: {id} is the id of more than one file: {ps}" })
+        out.push(Finding { file: "", line: 0, error: true, said: msg.check_shared_id(id, ps) })
     }
     return out
 }
@@ -173,6 +175,7 @@ fun check_body(src: Source, front: Front, ix: Index) -> ([Finding], [Finding]) {
     for i in front.end + 1..lines.len() {
         let line = lines[i]
         let number = i + 1
+        let place = where(src.path, number)
         if is_fence(line) {
             in_code = !in_code
             continue
@@ -189,7 +192,7 @@ fun check_body(src: Source, front: Front, ix: Index) -> ([Finding], [Finding]) {
             if word == "Evidence" {
                 evidence = true
             } else if status == "review" || status == "done" {
-                warnings.push(warn(src.path, number, f"'## {word}' holds evidence: the heading is '## Evidence'"))
+                warnings.push(warn(src.path, number, msg.check_evidence_heading(place, word)))
             }
         }
         for l in links_on(line, i) {
@@ -197,18 +200,17 @@ fun check_body(src: Source, front: Front, ix: Index) -> ([Finding], [Finding]) {
                 continue
             }
             match dangling(l.target, ix.prefix) {
-                NoTask => errors.push(err(src.path, number, f"[[{l.target}]] names no task"))
-                NoFile => warnings.push(warn(src.path, number, f"[[{l.target}]] names a file that doesn't exist (any more)"))
-                Nothing => errors.push(err(src.path, number, f"[[{l.target}]] names no task, page or file"))
+                NoTask => errors.push(err(src.path, number, msg.check_no_task(place, l.target)))
+                NoFile => warnings.push(warn(src.path, number, msg.check_no_such_file(place, l.target)))
+                Nothing => errors.push(err(src.path, number, msg.check_nothing(place, l.target)))
             }
         }
     }
     if status == "done" && unticked > 0 {
-        let s = if unticked > 1 { "s" } else { "" }
-        warnings.push(warn(src.path, 0, f"done with {unticked} unticked item{s}"))
+        warnings.push(warn(src.path, 0, msg.check_unticked(src.path, unticked)))
     }
     if (status == "review" || status == "done") && !evidence {
-        warnings.push(warn(src.path, 0, f"{status} without an '## Evidence' heading"))
+        warnings.push(warn(src.path, 0, msg.check_no_evidence(src.path, status)))
     }
     return (errors, warnings)
 }
@@ -286,7 +288,8 @@ fun the_script_s_rules_are_reported_in_its_words() {
     ]
     let ix = Index { prefix: "X", ids: [:], names: page_names([page_of("Home.md")]), exists: (p) => false }
     let r = check_board(s, files, ix)
-    let got = r.findings.map<str>((f) => f.text)
+    let en = msg.catalog("en-GB")
+    let got = r.findings.map<str>((f) => en.text(f.said))
     let want = [
         "tasks/X-1.md: error: type 'idea' is not one of bug, feature",
         "tasks/E/X-1.md: error: no title",

@@ -69,7 +69,7 @@ async fun a_refusing_target_changes_nothing() {
     let tree = app.tree()
     t.expect(tree.contains("drop = \"refuses\" #done"))
     t.expect(tree.contains("drop = \"accepts\" #doing"))
-    t.expect(tree.contains("draggable \"t1\" = \"dragging\""))
+    t.expect(tree.contains("draggable [dragging] carries \"t1\""))
     await app.drop_held()
     t.expect_eq(status(app, "t1"), "todo")
     t.expect_eq(app.model().moves, 0)
@@ -97,10 +97,10 @@ async fun escape_and_a_release_over_nothing_cancel() {
 #test
 async fun the_source_and_the_targets_show_their_state() {
     var app = board_app()
-    t.expect(app.tree().contains("draggable \"t1\" = \"draggable\""))
+    t.expect(app.tree().contains("draggable [draggable] carries \"t1\""))
     await app.drag_over(by.id("t2"), by.id("doing"))
     let tree = app.tree()
-    t.expect(tree.contains("draggable \"t2\" = \"dragging\""))
+    t.expect(tree.contains("draggable [dragging] carries \"t2\""))
     t.expect(tree.contains("drop = \"accepts\" #todo"))
     // the picture that follows the pointer isn't in the tree
     t.expect_eq(app.count(by.text("Fix bug")), 1)
@@ -124,7 +124,7 @@ async fun the_keys_pick_up_move_and_drop() {
     var app = board_app()
     // the cards take the focus: Tab to the first card
     await app.key(.Tab)
-    t.expect(app.find(by.label("t1")).focused)
+    t.expect(app.find(by.payload("t1")).focused)
     await app.key(.Char(' '))
     t.expect(app.tree().contains("dragging"))
     t.expect(app.tree().contains("drop = \"accepts\" #todo"))

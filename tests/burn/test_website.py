@@ -12,7 +12,8 @@
 - The landing page's samples (website/src/app/pages/home/samples) print their
   `// output:` trailers.
 - tools/doc (MYLA-632) documents every module of the standard library.
-- docs/Language/UI-library.md names every public item of lib/ui (MYLA-1188).
+- docs/Language/UI-library.md names every public item of lib/ui (MYLA-1188),
+  the internal ones docs/Architecture/UI-library-internals.md (MYLA-1782).
 
 The website's own tests (its content pipeline, the gamification, the editor's
 Myla mode) run with `npm test` in website/, in CI's website job."""
@@ -23,6 +24,7 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.burn._native import shown
 from tests.burn._tools import STDLIB_ROOT, myla_tool, selfhost_tool
 
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -187,7 +189,7 @@ class Course(unittest.TestCase):
                 self.assertTrue(sol, f"{name}'s solution doesn't solve it:\n{out}")
 
     def test_deleting_the_cases_for_a_trivial_one_does_not_pass(self) -> None:
-        ex = os.path.join(LEARN, "01-dont-panic", "03-let-or-var.my")
+        ex = os.path.join(LEARN, "01-dont-panic", "05-let-or-var.my")
         cheat = "#test(0)[0]\nfun triangle(n: int) -> int {\n    return 0\n}\n"
         with tempfile.NamedTemporaryFile("w", suffix=".my", delete=False, encoding="utf-8") as fh:
             fh.write(cheat)
@@ -249,6 +251,35 @@ class Reference(unittest.TestCase):
         split = next(m for i in api["std.str"]["items"] if i["kind"] == "impl" for m in i["members"] if m["name"] == "split")
         self.assertTrue(split["doc"] and split["tests"], split)
 
+    def test_tools_doc_names_a_module_by_its_package(self) -> None:
+        # D400, MYLA-1503: a package is named by its myla.toml, else its
+        # folder (a package's src/: the folder above), the UI library `ui`;
+        # where the folder's name is none and no manifest sets one, an error
+        # says to set it
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {"geo-lib/myla.toml": '[package]\nname = "geo"\nversion = "1.0.0"\n',
+                     "geo-lib/src/geo.my": "pub fun one() -> int {\n    return 1\n}\n",
+                     "geo-lib/src/shapes.my": "pub struct Square { side: int }\n",
+                     "plain/util.my": "pub fun two() -> int {\n    return 2\n}\n",
+                     "my-app/x.my": "pub fun three() -> int {\n    return 3\n}\n"}
+            for rel, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+                with open(os.path.join(tmp, rel), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            out = os.path.join(tmp, "api.json")
+            doc = myla_tool("tools/doc/main.my", "doc")
+            named = [os.path.join(_REPO, "lib", "ui", "app.my"), os.path.join(_REPO, "lib", "std", "json.my"),
+                     *(os.path.join(tmp, f) for f in ("geo-lib/src/geo.my", "geo-lib/src/shapes.my", "plain/util.my"))]
+            p = subprocess.run([doc, "-o", out, *named], capture_output=True, text=True, timeout=300)
+            self.assertEqual((p.stderr, p.returncode), ("", 0))
+            with open(out, encoding="utf-8") as fh:
+                self.assertEqual([m["name"] for m in json.load(fh)], ["ui.app", "std.json", "geo", "geo.shapes", "plain.util"])
+            bad = os.path.join(tmp, "my-app", "x.my")
+            p = subprocess.run([doc, "-o", out, bad], capture_output=True, text=True, timeout=300)
+            self.assertEqual((p.stderr, p.returncode), (
+                f"{bad}: the package in '{shown(os.path.join(tmp, 'my-app'))}' has no name: its folder's name 'my-app' is not a"
+                " valid package name; set one in its myla.toml ([package] name = \"my_app\")\n", 1))
+
     def test_the_ui_library_s_page_names_every_public_item(self) -> None:
         # docs/Language/UI-library.md (MYLA-1188) is written by hand from
         # lib/ui; tools/doc lists what is `pub` there (and each impl's
@@ -262,8 +293,12 @@ class Reference(unittest.TestCase):
             self.assertEqual((p.stderr, p.returncode), ("", 0))
             with open(out, encoding="utf-8") as fh:
                 api = json.load(fh)
-        with open(os.path.join(_REPO, "docs", "Language", "UI-library.md"), encoding="utf-8") as fh:
-            page = fh.read()
+        # what a program uses is on the reference page, what the library's own
+        # modules share on the internal one (MYLA-1782)
+        page = ""
+        for name in ("Language/UI-library.md", "Architecture/UI-library-internals.md"):
+            with open(os.path.join(_REPO, "docs", *name.split("/")), encoding="utf-8") as fh:
+                page += re.sub(r"(?ms)^```.*?^```$", "", fh.read()) + "\n"
         code = " ".join(re.findall(r"`([^`]+)`", page))
         names = set()
         for m in api:
@@ -274,7 +309,7 @@ class Reference(unittest.TestCase):
                     names.add(i["name"])
         self.assertGreater(len(names), 150)
         missing = sorted(n for n in names if not re.search(r"(?<!\w)" + re.escape(n) + r"(?![\w])", code))
-        self.assertEqual(missing, [], "public items of lib/ui missing from docs/Language/UI-library.md")
+        self.assertEqual(missing, [], "public items of lib/ui missing from docs/Language/UI-library.md (or, internal, docs/Architecture/UI-library-internals.md)")
 
 
 if __name__ == "__main__":

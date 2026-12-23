@@ -629,7 +629,9 @@ impl Writer {
         self.attributes(f.attributes)
         self.type_params(f.type_params)
         self.opt_text(f.receiver)
-        self.flag(f.is_pub)
+        // 2 for a `priv` method (D395), which is never `pub`: the cache of a
+        // module without one is what it was before
+        if f.is_priv { self.unsigned(2) } else { self.flag(f.is_pub) }
         self.flag(f.is_async)
     }
 
@@ -643,13 +645,19 @@ impl Writer {
         self.place(d.line, d.col, d.sp)
         match d.kind {
             DeclKind.StructDecl(name, fields, attrs, tps, is_pub, is_actor) => {
-                self.unsigned(0)
+                // a struct with a `priv` field (D395) is tagged 8, each
+                // field's mark after its type: the cache of one without is
+                // what it was before
+                var marked = false
+                for f in fields { if f.is_priv { marked = true } }
+                if marked { self.unsigned(8) } else { self.unsigned(0) }
                 self.text(name)
                 self.unsigned(fields.len() as int64)
                 for f in fields {
                     self.place(f.line, f.col, f.sp)
                     self.text(f.name)
                     self.ty(f.ty)
+                    if marked { self.flag(f.is_priv) }
                 }
                 self.attributes(attrs)
                 self.type_params(tps)
@@ -1521,8 +1529,8 @@ impl Reader {
         let attrs = self.attributes()
         let tps = self.type_params()
         let receiver = self.opt_text()
-        let is_pub = self.flag()
-        return FunData { line: line, col: col, sp: sp, name: name, params: params, ret_type: ret, body: body, attributes: attrs, type_params: tps, receiver: receiver, is_pub: is_pub, is_async: self.flag() }
+        let vis = self.unsigned()      // 1 `pub`, 2 `priv` (D395)
+        return FunData { line: line, col: col, sp: sp, name: name, params: params, ret_type: ret, body: body, attributes: attrs, type_params: tps, receiver: receiver, is_pub: vis == 1, is_priv: vis == 2, is_async: self.flag() }
     }
 
     #test(written("funs", "fun f() { }"))[[fun_of("fun f() { }"), fun_of("fun f() { }")]]
@@ -1551,10 +1559,13 @@ impl Reader {
     }
 
     #test(written("decl_kind", "actor A { n: int }"))[decl_of("actor A { n: int }").kind]
+    #test(written("decl_kind", "struct P { priv n: int, m: str }"))[decl_of("struct P { priv n: int, m: str }").kind] // a `priv` field (D395)
+    #test(written("decl_kind", "impl P {\n    priv async fun f(self) { }\n    fun g(self) { }\n}"))[decl_of("impl P {\n    priv async fun f(self) { }\n    fun g(self) { }\n}").kind] // a `priv` method
     #test(written("decl_kind", "const C: str = \"x\""))[decl_of("const C: str = \"x\"").kind]
     fun decl_kind(var self) -> DeclKind {
         let tag = self.count()
-        if tag == 0 {
+        if tag == 0 || tag == 8 {
+            // 8: with each field's `priv` mark (D395)
             let name = self.text()
             let n = self.count()
             var fields: [Field] = []
@@ -1564,7 +1575,10 @@ impl Reader {
                 let col = self.signed()
                 let sp = self.span(line, col)
                 let fname = self.text()
-                fields.push(Field { line: line, col: col, sp: sp, name: fname, ty: self.ty() })
+                let ft = self.ty()
+                var marked = false
+                if tag == 8 { marked = self.flag() }
+                fields.push(Field { line: line, col: col, sp: sp, name: fname, ty: ft, is_priv: marked })
                 i += 1
             }
             let attrs = self.attributes()

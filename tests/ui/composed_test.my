@@ -1,0 +1,75 @@
+// Text in decomposed form (MYLA-1764): a letter and its combining marks are
+// drawn as the character they are, where the face has it. In the carried
+// font, which has the letters of Vietnamese, Greek and Cyrillic and no
+// combining mark, "Việt" typed as `e`, U+0323, U+0302 draws what "Việt"
+// does, in text and on the editor's grid, and a caret stops at letters.
+
+import std.font as font
+import std.image as image
+import std.test as test
+import ui
+from ui import Model, Context, Job, View, Typeface, text, vstack, text_editor
+from ui.fonts import carried
+from ui.textarea import cell_layout
+
+const WORDS: str = "Tiếng Việt: những miền đất, Ơn Ứng ưỡn ỷ; Ελλάδα ΐ; ёлка й; Škoda ñ"
+const APART: str = "Tie\u{302}\u{301}ng Vie\u{323}\u{302}t: như\u{303}ng mie\u{302}\u{300}n đa\u{302}\u{301}t, O\u{31B}n U\u{31B}\u{301}ng u\u{31B}o\u{31B}\u{303}n y\u{309}; Ελλα\u{301}δα ι\u{308}\u{301}; е\u{308}лка и\u{306}; S\u{30C}koda n\u{303}"
+
+// The glyphs and where they are, without the offsets of their characters.
+fun placed(l: font.TextLayout) -> [(int, float32, float32)] {
+    return l.glyphs.map((g) => (g.glyph, g.x, g.y))
+}
+
+#test
+fun decomposed_text_is_laid_out_as_composed() {
+    let f = carried().regular.expect("a face")
+    for w in [0.0f32, 160.0f32] {
+        let o = font.layout_options().with_max_width(w)
+        let a = font.layout(f, WORDS, 20.0f32, o)
+        let b = font.layout(f, APART, 20.0f32, o)
+        test.expect_eq(b.glyphs.len(), a.glyphs.len())
+        assert(placed(a) == placed(b) && a.lines == b.lines && a.width == b.width)
+        // no glyph is the missing one's, and a caret stops at each letter
+        assert(b.glyphs.all((g) => g.glyph != 0))
+        assert(a.stops.map((s) => (s.x, s.line)) == b.stops.map((s) => (s.x, s.line)))
+    }
+}
+
+#test
+fun a_caret_goes_over_a_letter_and_its_marks_at_once() {
+    let f = carried().regular.expect("a face")
+    let l = font.layout(f, "xe\u{323}\u{302}y", 20.0f32)
+    assert(l.stops.map((s) => s.offset) == [0, 1, 6, 7])
+    assert(l.glyphs.map((g) => g.offset) == [0, 1, 6])
+}
+
+#test
+fun marks_in_another_order_or_after_a_composed_letter() {
+    let f = carried().regular.expect("a face")
+    let want = placed(font.layout(f, "ệ ậ ợ", 20.0f32))
+    for s in ["e\u{302}\u{323} a\u{302}\u{323} o\u{323}\u{31B}", "ê\u{323} â\u{323} ơ\u{323}", "ẹ\u{302} ạ\u{302} ọ\u{31B}"] {
+        assert(placed(font.layout(f, s, 20.0f32)) == want, s)
+    }
+}
+
+#test
+fun healing_sees_the_composed_letters() {
+    // `m` widens beside a narrow letter, an accented one too
+    let f = carried().regular.expect("a face")
+    assert(font.glyphs_of(f, "mi\u{300}m") == [font.glyphs_of(f, "mìm")[0], font.glyphs_of(f, "mìm")[1], -1, font.glyphs_of(f, "mìm")[2]])
+}
+
+#test
+fun a_grid_of_cells_draws_one_glyph_a_letter() {
+    let f = carried().regular
+    let a = cell_layout(f, WORDS, 20.0f32, 12.0f32, 20, 24.0f32, 18.0f32, 6.0f32)
+    let b = cell_layout(f, APART, 20.0f32, 12.0f32, 20, 24.0f32, 18.0f32, 6.0f32)
+    assert(placed(a) == placed(b))
+}
+
+#test
+fun a_mark_no_letter_takes_stays_a_character() {
+    let f = carried().regular.expect("a face")
+    let l = font.layout(f, "x\u{302}", 20.0f32)
+    assert(l.glyphs.len() == 2 && l.glyphs[1].glyph == 0)
+}

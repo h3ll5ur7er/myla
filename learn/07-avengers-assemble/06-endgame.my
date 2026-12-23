@@ -13,6 +13,8 @@
 //
 // And recruit Doctor Strange: implement `Avenger` for `Sorcerer`, whose power
 // is its `spells` times 7. (He saw 14,000,605 futures. In one, you pass.)
+//
+// Look it up: [[Tutorial/Generics-and-traits]], [[Language/Generics]].
 trait Avenger {
     fun name(self) -> str
     fun power(self) -> int

@@ -1,0 +1,130 @@
+// Names for what has no text, and announcements (MYLA-1581, D451):
+// `.accessibility_label`, `.accessibility_hint`, `.accessibility_hidden`,
+// a text field's name and its placeholder, `.live` and `cx.announce`.
+// Trees and numbers, on both runners.
+
+import std.test as t
+import std.image as image
+from std.image import Layout
+import ui
+from ui import by, Model, Context, Job, View, Role, Live, AccessState, vstack, hstack, text, button, button_view, image as image_view, circle, text_field, toggle
+
+enum Msg { Add, Clear, Save, Name(str), Flip(bool) }
+
+struct Cart {
+    n: int,
+    name: str,
+    on: bool,
+}
+
+impl Model<Msg, ()> for Cart {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Add => { self.n += 1 }
+            Clear => { self.n = 0 }
+            Save => { return [cx.announce("Saved"), cx.announce("Disk almost full", how: .Assertive)] }
+            Name(s) => { self.name = s }
+            Flip(b) => { self.on = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let logo = image.new<uint8>(16, 16, Layout.Rgba, 200u8)
+        return vstack(spacing: 6, alignment: .Leading) {
+            image_view(logo).accessibility_label("Shop logo").id("logo")
+            image_view(logo).id("bare")
+            hstack {
+                // the dot says what the text says: decoration
+                circle().frame(width: 8, height: 8).accessibility_hidden().id("dot")
+                text(f"{self.n} in the cart").live().id("count")
+            }
+            button_view(circle().frame(width: 12, height: 12), cx.send(.Add))
+                .accessibility_label("Add one")
+                .accessibility_hint("Puts another in the cart")
+                .id("add")
+            button("Empty", cx.send(.Clear)).id("clear")
+            button("Save", cx.send(.Save)).id("save")
+            text_field("e.g. Ada", cx.bind(self.name, Msg.Name)).accessibility_label("Name").id("name")
+            text_field("Search", cx.bind(self.name, Msg.Name)).id("search")
+            toggle("Gift wrap", cx.bind(self.on, Msg.Flip)).id("gift")
+        }
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun cart() -> ui.TestApp<Cart, Msg, ()> {
+    return ui.test(Cart { n: 0, name: "", on: false }, ()).size(320, 360)
+}
+
+#test
+async fun a_label_names_what_has_no_text() {
+    var a = cart()
+    t.expect_eq(a.find(by.id("logo")).label, "Shop logo")
+    t.expect_eq(a.find(by.id("bare")).label, "")
+    // a button made of an icon, found by its name
+    let add = a.find(by.label("Add one"))
+    t.expect(add.role == Role.Button)
+    t.expect_eq(add.hint, "Puts another in the cart")
+    await a.press(by.label("Add one"))
+    t.expect_eq(a.model().n, 1)
+    t.expect(a.tree().contains("image \"Shop logo\" #logo"))
+}
+
+#test
+async fun a_fields_label_wins_and_its_placeholder_describes_it() {
+    var a = cart()
+    let named = a.find(by.id("name"))
+    t.expect_eq(named.label, "Name")
+    t.expect_eq(named.hint, "e.g. Ada")
+    // without a label the placeholder is the name, as before
+    let plain = a.find(by.id("search"))
+    t.expect_eq(plain.label, "Search")
+    t.expect_eq(plain.hint, "")
+    await a.type_into(by.label("Name"), "Ada")
+    t.expect_eq(a.model().name, "Ada")
+}
+
+#test
+async fun hidden_decoration_is_drawn_but_not_in_the_tree() {
+    var a = cart()
+    t.expect(!a.exists(by.id("dot")))
+    t.expect(!a.tree().contains("shape"))
+    a.fresh()
+    var drawn = false
+    for n in a.rt.nodes {
+        if n.id == "dot" && n.pre.len() > 0 {
+            drawn = true
+        }
+    }
+    t.expect(drawn)
+}
+
+#test
+async fun a_live_region_is_announced_when_its_text_changes() {
+    var a = cart()
+    let count = a.find(by.id("count"))
+    t.expect(count.live == Live.Polite)
+    // its first showing isn't a change
+    t.expect_eq(a.announcements().len(), 0)
+    await a.press(by.id("add"))
+    await a.press(by.id("add"))
+    let said = a.announcements()
+    t.expect_eq(said.len(), 2)
+    t.expect_eq(f"{said[1]}", "polite \"2 in the cart\"")
+    t.expect_eq(said[1].eid, count.eid)
+    // a press that changes nothing in it says nothing
+    await a.press(by.id("gift"))
+    t.expect_eq(a.announcements().len(), 2)
+}
+
+#test
+async fun what_isnt_on_screen_is_announced() {
+    var a = cart()
+    await a.press(by.id("save"))
+    let said = a.announcements()
+    t.expect_eq(said.len(), 2)
+    t.expect_eq(f"{said[0]}", "polite \"Saved\"")
+    t.expect_eq(f"{said[1]}", "assertive \"Disk almost full\"")
+    t.expect_eq(said[0].eid, 0)
+}

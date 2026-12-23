@@ -1,0 +1,1 @@
+err 8 30 8:30-8:31 parse: a struct literal names its type alone, 'Modifiers { shift: … }': import the name ('from … import Modifiers') instead of writing 'window.Modifiers'

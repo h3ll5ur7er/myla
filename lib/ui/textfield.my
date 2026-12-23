@@ -1,32 +1,32 @@
-// The text field (MYLA-1186, docs/Architecture/UI.md): one line of text
-// with a caret that blinks on the frame clock, a selection made with the
-// pointer (a click places the caret, a drag selects, shift and a click
-// extend) or with the keys (arrows, Home and End, with shift to select and
-// ctrl to go by word; ctrl+a selects all), editing by grapheme cluster
-// (Backspace, Delete) or by word (with ctrl), typed text replacing the
-// selection, scrolling sideways to keep the caret in view, a placeholder,
-// and a secure variant showing a dot for each character. Positions come
-// from std.font's layout: its caret stops (grapheme clusters, MYLA-1050),
-// `caret`, `offset_at` and `selection_rects` (MYLA-976).
+// The text field (docs/Architecture/UI.md): one line of text with a caret
+// that blinks on the frame clock, a selection made with the pointer (a click
+// places the caret, a drag selects, shift and a click extend) or with the
+// keys (arrows, Home and End, with shift to select and ctrl to go by word;
+// ctrl+a selects all), editing by grapheme cluster (Backspace, Delete) or by
+// word (with ctrl), typed text replacing the selection, scrolling sideways
+// to keep the caret in view, a placeholder, and a secure variant showing a
+// dot for each character. Positions come from std.font's layout: its caret
+// stops (grapheme clusters), `caret`, `offset_at` and `selection_rects`.
 //
 // Its state is kept by element (`FieldState`, in ui/layout.my): the core's
 // events call `Interaction.field_*` here, its layout `Engine.place_field`
 // and `Engine.editor_ops`.
 //
-// A double click selects a word (`word_at`), a triple click all, and a
-// drag after a double click extends by words (MYLA-1216).
+// A double click selects a word (`word_at`), a triple click all, and a drag
+// after a double click extends by words.
 //
-// Not yet: the clipboard (std.window has none, MYLA-1215), input methods
-// (MYLA-1044, MYLA-1142).
+// What an input method composes (`Event.Compose`) is drawn in place of the
+// selection, underlined, and is no part of the text until it is typed
+// (docs/Architecture/UI/Input-methods.md).
 
 import std.draw as draw
 import std.font as font
 import std.image as image
 import std.unicode as unicode
-from std.window import Key, Modifiers
+from std.window import Key, Modifiers, Composition, composition
 from .geometry import Rect, rect
 from .theme import Color
-from .view import View, Kind, Env, Action, Role, view_of
+from .view import View, Kind, Env, Action, Role, view_of, AccessState
 from .layout import Engine, Node, Handler, FieldState, Op, Outline, TextRun, bitmap_scale
 from .events import Interaction
 from .controls import Ctl, Part, part
@@ -39,7 +39,24 @@ const NEVER: int64 = 9223372036854775807
 // A field's state for the text `t`, with the caret at its end.
 pub fun new_field_state(t: str) -> FieldState {
     return FieldState { text: t, caret: t.len(), value: t, anchor: t.len(), scroll: 0.0, since: 0i64, origin: 0.0,
-                        layout: None, scale: 1.0, dot: 0.0, bitmap: 0 }
+                        layout: None, scale: 1.0, dot: 0.0, bitmap: 0, pre: None, spot: rect(0.0, 0.0, 0.0, 0.0) }
+}
+
+impl FieldState {
+    // The field as it is drawn: with what is being composed in place of the
+    // selection, and the caret in it.
+    priv fun shown(self) -> FieldState {
+        let Some(c) = self.pre else {
+            return self
+        }
+        let lo = self.anchor.min(self.caret).clamp(0, self.text.len())
+        let hi = self.anchor.max(self.caret).clamp(0, self.text.len())
+        var out = self
+        out.text = self.text[:lo] + c.text + self.text[hi:]
+        out.caret = lo + c.caret
+        out.anchor = out.caret
+        return out
+    }
 }
 
 // The editable text of the field `field` (an element number), for its
@@ -137,11 +154,8 @@ fun class_at(t: str, at: int) -> int {
     return if c == ' ' || c == '\t' { 0 } else { 2 }
 }
 
-// The word a double click at `at` selects, as its start and end: the run
-// of word clusters (letters, digits, `_`) around it, or of spaces, or of
-// other characters; at the text's end, the run before it. std.unicode has
-// no word boundaries yet (UAX #29's, MYLA-1453), so a word is what ctrl
-// and an arrow move over.
+// What a double click at this position selects: the word around it, as its
+// start and end.
 #test("one two, three", 5)[(4, 7)]
 #test("one two, three", 7)[(7, 8)] // the comma
 #test("one two, three", 3)[(3, 4)] // the space after one
@@ -258,7 +272,7 @@ pub fun offset_at(st: FieldState, x: float) -> int {
 
 impl Interaction {
     // The state of the field `n`.
-    fun field_state(self, n: Node) -> FieldState {
+    priv fun field_state(self, n: Node) -> FieldState {
         if let Some(st) = self.fields.get(n.eid) {
             return st
         }
@@ -270,7 +284,7 @@ impl Interaction {
 
     // The field `n` given the state `st` (the caret shown at once): the
     // action its binding gives for a changed text.
-    fun put_field(var self, n: Node, given: FieldState) -> [Action] {
+    priv fun put_field(var self, n: Node, given: FieldState) -> [Action] {
         let old = self.field_state(n)
         var st = given
         st.since = self.now
@@ -286,7 +300,7 @@ impl Interaction {
     }
 
     // The field's text from `a` to `b` replaced by `s`, the caret after it.
-    fun field_replace(var self, n: Node, a: int, b: int, s: str) -> [Action] {
+    priv fun field_replace(var self, n: Node, a: int, b: int, s: str) -> [Action] {
         var st = self.field_state(n)
         let t = st.text
         let lo = a.min(b).clamp(0, t.len())
@@ -298,7 +312,7 @@ impl Interaction {
     }
 
     // The caret moved to `to`; with `extend` the selection's other end kept.
-    fun field_move(var self, n: Node, to: int, extend: bool) -> [Action] {
+    priv fun field_move(var self, n: Node, to: int, extend: bool) -> [Action] {
         var st = self.field_state(n)
         st.caret = to.clamp(0, st.text.len())
         if !extend {
@@ -310,7 +324,7 @@ impl Interaction {
     // A press at `x` points on the field `n`: the caret there (with shift
     // held, the selection extended to it); the second of a double click
     // selects the word there (a secure field: all), the third all.
-    fun field_press(var self, n: Node, x: float) -> [Action] {
+    priv fun field_press(var self, n: Node, x: float) -> [Action] {
         var st = self.field_state(n)
         let at = offset_at(st, x)
         self.by = 1
@@ -335,7 +349,7 @@ impl Interaction {
     // The pointer moved to `x` while pressed on the field: the selection
     // drawn out to it, by words after a double click (none after a triple
     // click: all is selected).
-    fun field_drag(var self, n: Node, x: float) -> [Action] {
+    priv fun field_drag(var self, n: Node, x: float) -> [Action] {
         var st = self.field_state(n)
         let to = offset_at(st, x)
         if self.by == 3 {
@@ -357,17 +371,29 @@ impl Interaction {
     }
 
     // Text typed into the field: it replaces the selection.
-    fun field_text(var self, n: Node, s: str) -> [Action] {
+    priv fun field_text(var self, n: Node, s: str) -> [Action] {
         let typed = printable(s)
+        var st = self.field_state(n)
+        if st.pre.is_some() {
+            st.pre = None
+            let same = self.put_field(n, st)
+        }
         if typed.len() == 0 {
             return []
         }
-        let st = self.field_state(n)
         return self.field_replace(n, st.anchor, st.caret, typed)
     }
 
+    // `c` composed in the field `n` in place of what was before (none for an
+    // empty text).
+    priv fun field_compose(var self, n: Node, c: Option<Composition>) {
+        var st = self.field_state(n)
+        st.pre = c
+        let same = self.put_field(n, st)
+    }
+
     // A key pressed while the field `n` has the focus.
-    fun field_key(var self, n: Node, key: Key, m: Modifiers) -> [Action] {
+    priv fun field_key(var self, n: Node, key: Key, m: Modifiers) -> [Action] {
         let st = self.field_state(n)
         let t = st.text
         let c = st.caret.clamp(0, t.len())
@@ -426,10 +452,32 @@ impl Interaction {
 
 // ---- layout (the core's layout calls these) ----------------------------
 
+// The lines under what is composed: the bytes each is under, and how thick
+// it is, in points.
+#test(composition("abcd"))[[(0, 4, 1.0)]]
+#test(composition("abcd", target: (1, 3)))[[(0, 1, 1.0), (1, 3, 2.0), (3, 4, 1.0)]]
+#test(composition("ab", target: (0, 2)))[[(0, 2, 2.0)]]
+pub fun underlines(c: Composition) -> [(int, int, float)] {
+    let (a, b) = c.target
+    let n = c.text.len()
+    if a >= b {
+        return [(0, n, 1.0)]
+    }
+    return [(0, a, 1.0), (a, b, 2.0), (b, n, 1.0)].filter((u) => u.0 < u.1)
+}
+
+// The byte of what is composed that a list of candidates stands at: where
+// the part being converted starts, else the start.
+#test(composition("abcd", target: (1, 3)))[1]
+#test(composition("abcd"))[0]
+pub fun spot_in(c: Composition) -> int {
+    return if c.target.0 < c.target.1 { c.target.0 } else { 0 }
+}
+
 impl Engine {
     // The field `eid` placed in `r`: its state brought up to the program's
     // value `given`, its look placed.
-    fun place_field(var self, eid: int, placeholder: str, given: str, f: (str) -> Action, secure: bool, look: [View],
+    priv fun place_field(var self, eid: int, placeholder: str, given: str, f: (str) -> Action, secure: bool, look: [View],
                     e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
         var st = self.fields.get(eid).unwrap_or(new_field_state(given))
         if st.value != given {
@@ -448,16 +496,19 @@ impl Engine {
             self.place(kid, e, r, index, depth, clip)
         }
         return part(Role.TextField, placeholder, if secure { dots(st.text) } else { st.text }, Handler.Edit(st.text, f), true)
+            .with_state(AccessState.Editable, true)
+            .with_state(AccessState.Secure, secure)
     }
 
     // The drawing of the field `field`'s text in `r`: the selection, the
     // text (or the placeholder, or a secure field's dots), the caret while
     // the field has the focus and the blink shows it. Scrolls the text to
     // keep the caret in view, and keeps where it was drawn for the events.
-    fun editor_ops(var self, field: int, placeholder: str, secure: bool, r: Rect, e: Env) -> [Op] {
+    priv fun editor_ops(var self, field: int, placeholder: str, secure: bool, r: Rect, e: Env) -> [Op] {
         let t = e.theme
         let k = e.scale
-        var st = self.fields.get(field).unwrap_or(new_field_state(""))
+        let kept = self.fields.get(field).unwrap_or(new_field_state(""))
+        var st = kept.shown()
         let px = t.size_of(e.font) as float
         let line = self.text_size("Mg", e, None)
         let ty = (((r.y + ((r.height - line.height) / 2.0).max(0.0)) * k).round()) / k
@@ -526,6 +577,28 @@ impl Engine {
             }
         } else {
             ops.push(Op.Text(TextRun { text: st.text, px: px, rect: rect(x0, ty, width, line.height), color: ink, wrap: 1000000000.0, lines: 1 }))
+            if let Some(c) = kept.pre {
+                // what is composed underlined, the part being converted more
+                let lo = kept.anchor.min(kept.caret)
+                for (a, b, thick) in underlines(c) {
+                    let x = caret_x(st, lo + a)
+                    let y = match st.layout {
+                        Some(l) => (l.text_lines[0].baseline as float) / k + 2.0
+                        None => line.height - thick
+                    }
+                    ops.push(Op.Fill(Outline { rect: rect(x0 + x, ty + y, caret_x(st, lo + b) - x, thick), radius: 0.0, oval: false }, ink))
+                }
+            }
+        }
+        // where a list of candidates stands: at the start of what is composed
+        // (its place kept while the text grows), else at the caret
+        if focused {
+            let at = match kept.pre {
+                Some(c) => kept.anchor.min(kept.caret) + spot_in(c)
+                None => st.caret
+            }
+            let x = (x0 + caret_x(st, at)).clamp(r.x, r.x + r.width.max(0.0))
+            st.spot = rect(x, ty, 1.0, line.height)
         }
         // the caret, blinking from the last edit
         if focused && st.anchor == st.caret {
@@ -545,6 +618,10 @@ impl Engine {
             }
         }
         ops.push(Op.PopClip)
+        // (the text and the selection kept: what is composed is drawn only)
+        st.text = kept.text
+        st.caret = kept.caret
+        st.anchor = kept.anchor
         self.fields[field] = st
         return ops
     }

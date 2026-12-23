@@ -1,0 +1,105 @@
+// The two matrix products of nn.kernels against the plain definition, for
+// every size around their groups of four, and the patches of a convolution
+// against looking each pixel up. (MYLA-1911)
+
+import std.random as random
+import std.test as t
+from nn.tensor import Tensor, Real, zeros, real_bits
+from nn.kernels import Window, rows_of, columns_of
+
+fun random_tensor(seed: uint64, size: int) -> Tensor {
+    var rng = random.seeded(seed)
+    var x = zeros([size])
+    // a third of it 0, which the products skip
+    for i in 0..size { x.data[i] = if rng.below(3) == 0 { 0.0 } else { (rng.float() - 0.5) as Real } }
+    return x
+}
+
+fun same(a: Tensor, b: Tensor, what: str) {
+    let eps: Real = if real_bits() == 64 { 0.000000000001 } else { 0.00001 }
+    for i in 0..a.data.len() {
+        if (a.data[i] - b.data[i]).abs() > eps { t.fail(f"{what}, number {i}: {a.data[i]}, by the definition {b.data[i]}") }
+    }
+}
+
+#test
+fun products() {
+    for n in 1..4 {
+        for inner in 1..7 {
+            for m in 1..7 {
+                let a = random_tensor(1, n * inner + 2)
+                let b = random_tensor(2, inner * m + 3)
+                let start = random_tensor(3, n * m + 1)
+                // self += A B, B Aᵀ and Aᵀ B from an offset, on what was there
+                var plain = start
+                var turned = zeros([n * inner + 2])
+                for i in 0..n {
+                    for p in 0..inner { turned.data[2 + p * n + i] = a.data[2 + i * inner + p] }
+                    for j in 0..m {
+                        for p in 0..inner { plain.data[1 + i * m + j] += a.data[2 + i * inner + p] * b.data[3 + p * m + j] }
+                    }
+                }
+                var c = start
+                c.add_product(1, a, rows_of(inner, 2), b, 3, n, inner, m)
+                same(c, plain, f"{n} x {inner} by {inner} x {m}")
+                c = start
+                c.add_product(1, turned, columns_of(n, 2), b, 3, n, inner, m)
+                same(c, plain, f"{n} x {inner} from its transpose by {inner} x {m}")
+                var flipped = zeros([inner * m + 3])
+                for p in 0..inner {
+                    for j in 0..m { flipped.data[3 + j * inner + p] = b.data[3 + p * m + j] }
+                }
+                c = start
+                c.add_product_transposed(1, a, 2, flipped, 3, n, inner, m)
+                same(c, plain, f"{n} x {inner} by the transpose of {m} x {inner}")
+            }
+        }
+    }
+}
+
+fun pixel(a: Tensor, start: int, c: int, y: int, x: int) -> Real {
+    if y < 0 || y >= 5 || x < 0 || x >= 4 { return 0.0 }
+    return a.data[start + (c * 5 + y) * 4 + x]
+}
+
+#test
+fun patches() {
+    let image = random_tensor(4, 50)
+    for size in 1..4 {
+        for stride in 1..4 {
+            for padding in 0..3 {
+                let w = Window { size: size, stride: stride, padding: padding }
+                let down = w.places(5)
+                let across = w.places(4)
+                let n = 2 * size * size * down * across
+                var got = random_tensor(5, n)
+                got.gather_patches(image, 7, 2, 5, 4, w)
+                var want = zeros([n])
+                var at = 0
+                for c in 0..2 {
+                    for ky in 0..size {
+                        for kx in 0..size {
+                            for oy in 0..down {
+                                for ox in 0..across {
+                                    want.data[at] = pixel(image, 7, c, oy * stride + ky - padding, ox * stride + kx - padding)
+                                    at += 1
+                                }
+                            }
+                        }
+                    }
+                }
+                same(got, want, f"size {size}, stride {stride}, padding {padding}")
+                // scattering is the transpose of gathering:
+                // <gather(image), q> = <image, scatter(q)>
+                let q = random_tensor(6, n)
+                var back = zeros([50])
+                back.scatter_patches(7, q, 2, 5, 4, w)
+                var left: Real = 0.0
+                for i in 0..n { left += got.data[i] * q.data[i] }
+                var right: Real = 0.0
+                for i in 7..47 { right += image.data[i] * back.data[i] }
+                if (left - right).abs() > 0.00001 { t.fail(f"size {size}, stride {stride}, padding {padding}: {left} gathered, {right} scattered") }
+            }
+        }
+    }
+}

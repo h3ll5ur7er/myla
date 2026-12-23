@@ -1,0 +1,95 @@
+// A menu longer than the window (MYLA-1376) stays inside it and scrolls:
+// the wheel over it, the arrows and a typed letter bringing the item they
+// reach into view. A menu that fits is as it was. On both runners.
+
+import std.test as t
+from std.window import Event
+import ui
+from ui import by, Key, Role, Model, Context, Job, View, vstack, text, menu_button, item, picker, menu_picker
+
+struct Pick { chosen: str, choices: [str] }
+
+impl Model<str, ()> for Pick {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.chosen = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return vstack {
+            menu_button("Labels") {
+                for c in self.choices { item(c, cx.send(c)) }
+            }
+            picker("Which", cx.bind(self.chosen, (s) => s), self.choices, (s) => s).picker_style(menu_picker).id("which")
+        }
+        .frame(width: 300, height: 200, alignment: .TopLeading)
+    }
+}
+
+fun app_of(n: int) -> ui.TestApp<Pick, str, ()> {
+    var cs: [str] = []
+    for i in 0..n { cs.push(f"{['a', 'b', 'c', 'd', 'e'][i / 20 % 5]}{i}") }
+    return ui.test(Pick { chosen: "", choices: cs }, ()).size(300, 200)
+}
+
+// Whether the item is shown, all of it, inside the menu.
+fun shown(a: ui.TestApp<Pick, str, ()>, label: str) -> bool {
+    var app = a
+    let m = app.find(by.role(Role.Menu)).rect
+    let r = app.find(by.within(by.role(Role.Menu), by.label(label))).rect
+    return r.y >= m.y && r.max_y() <= m.max_y()
+}
+
+#test
+async fun it_stays_in_the_window_and_the_wheel_scrolls_it() {
+    var app = app_of(100)
+    await app.press(by.label("Labels"))
+    let m = app.find(by.role(Role.Menu)).rect
+    t.expect(m.y >= 0.0 && m.max_y() <= 200.0)
+    t.expect(shown(app, "a0") && !shown(app, "a10"))
+    await app.send(Event.PointerMove(m.center().x, m.center().y))
+    await app.send(Event.Scroll(0.0, 5.0))
+    t.expect(!shown(app, "a0") && shown(app, "a10"))
+    await app.press(by.within(by.role(Role.Menu), by.label("a10")))
+    t.expect_eq(app.model().chosen, "a10")
+    t.expect(!app.exists(by.role(Role.Menu)))
+}
+
+#test
+async fun the_keys_bring_an_item_into_view() {
+    var app = app_of(100)
+    await app.press(by.label("Labels"))
+    for _ in 0..12 { await app.key(Key.Down) }
+    t.expect(app.find(by.within(by.role(Role.Menu), by.label("a11"))).focused)
+    t.expect(shown(app, "a11"))
+    await app.key(Key.End)
+    t.expect(shown(app, "e99"))
+    // round to the first
+    await app.key(Key.Down)
+    t.expect(shown(app, "a0"))
+    await app.send(Event.Text("d"))
+    t.expect(shown(app, "d60"))
+    await app.key(Key.Enter)
+    t.expect_eq(app.model().chosen, "d60")
+}
+
+#test
+async fun a_picker_s_menu_too() {
+    var app = app_of(60)
+    await app.press(by.id("which"))
+    await app.key(Key.End)
+    t.expect(shown(app, "c59"))
+}
+
+#test
+async fun the_tree_shows_no_part_for_it() {
+    var app = app_of(3)
+    await app.press(by.label("Labels"))
+    let short = app.tree()
+    t.expect(!short.contains("scroll"))
+    var long = app_of(100)
+    await long.press(by.label("Labels"))
+    t.expect(!long.tree().contains("scroll"))
+    // every item is there for a screen reader
+    t.expect_eq(long.count(by.within(by.role(Role.Menu), by.role(Role.MenuItem))), 100)
+}

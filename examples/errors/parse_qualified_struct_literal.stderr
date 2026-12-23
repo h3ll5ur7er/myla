@@ -1,0 +1,5 @@
+parse error: a struct literal names its type alone, 'Modifiers { shift: … }': import the name ('from … import Modifiers') instead of writing 'window.Modifiers'
+  --> examples/errors/parse_qualified_struct_literal.my:8:30
+  |
+8 |     let m = window.Modifiers { shift: true, ctrl: false, alt: false, meta: false }
+  |                              ^

@@ -1,0 +1,1 @@
+err 5 5 5:5-5:9 parse: a trait's methods are its API: they can't be 'priv'

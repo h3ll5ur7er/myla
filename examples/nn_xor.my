@@ -1,0 +1,36 @@
+// The smallest network worth having: "one or the other, but not both". No
+// line separates the two answers, so a layer in between is needed.
+//
+//     myla run examples/nn_xor.my
+//
+// Larger ones are in neural_networks/. (MYLA-1915)
+
+import nn as nn
+
+// The four questions and their answers.
+#test()[[([0.0, 0.0], 0.0), ([0.0, 1.0], 1.0), ([1.0, 0.0], 1.0), ([1.0, 1.0], 0.0)]]
+fun table() -> [([nn.Real], nn.Real)] {
+    return [([0.0, 0.0], 0.0), ([0.0, 1.0], 1.0), ([1.0, 0.0], 1.0), ([1.0, 1.0], 0.0)]
+}
+
+fun main() {
+    let data = nn.samples(table().map((row) => row.0), table().map((row) => [row.1]))
+    var net = nn.sequential([2], [
+        nn.dense(4),
+        nn.tanh(),
+        nn.dense(1),
+    ], 1)
+    print(net.summary())
+
+    let how = nn.training(80, 4, nn.adam(0.1), nn.Loss.BinaryCrossEntropy)
+    net.fit(data, how.watched((e) => {
+        if e.number % 20 == 0 { print(e.line()) }
+        return true
+    }))
+
+    for (question, answer) in table() {
+        // the network's answer is a score: above 0 for yes
+        let says = if net.predict(question)[0] > 0.0 { 1 } else { 0 }
+        print(f"{question[0]} xor {question[1]} = {says}, should be {answer}")
+    }
+}

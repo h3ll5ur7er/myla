@@ -1,0 +1,5 @@
+parse error: 'priv' marks a field or a method; a top-level declaration is private to its file unless it is 'pub'
+  --> examples/errors/parse_priv_misplaced.my:5:1
+  |
+5 | priv fun helper() -> int {
+  | ^^^^

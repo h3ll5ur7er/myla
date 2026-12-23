@@ -11,7 +11,7 @@ from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData,
 from .tokens import SrcSpan, no_span
 from .diag import write_report
 from .checker import tracks_caller
-from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_READ_LINK
+from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
 from .checker import Fills, fd_expr
 from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
@@ -23,8 +23,10 @@ from std.num import f64_literal_bits, f32_round_bits, float_from_bits, pow2, for
 from std.io import write, eprint, errno_text
 from std.process import exit
 import std.process as process_m  // `args`: the program `myla` was started as (MYLA-727)
+import std.platform as platform_m // `locale_names`: the interpreter's own for a program's (MYLA-1638)
 from std.fs import read_to_string, list_dir, make_dir_all, remove_dir_all, temp_root
 from std.test import timed_out  // a case's verdict past its time limit (D259), as natively
+import std.compress as compress_m  // `inflate`, run natively for a program (MYLA-1786)
 import std.path_style as style // `WINDOWS`: the separator of the machine the interpreter runs on
 from .parser import fused_compound
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
@@ -540,8 +542,11 @@ fun fill_holes(slots: [Value], holes: [bool], argv: [Value]) -> [Value] {
 // imported type, which the loader names by the type's module
 // (`geo$Point.sum`, `[util$geo$P].w`), by the type alone (`Point.sum`,
 // `[P].w`, MYLA-1165); an operator method's own `$` stays (`V.mul$float64`,
-// D200).
+// D200). A function of the entry the loader qualified after all, as a
+// module importing the entry back names it past a local of its name
+// (`a$start`, MYLA-1554), by its own name.
 #test("area")["area"]
+#test("a$start")["start"]
 #test("Point.eq")["Point.eq"]
 #test("geo$Point.sum")["Point.sum"]
 #test("util$strings$Point.eq")["Point.eq"]
@@ -556,7 +561,15 @@ pub fun case_shown_name(name: str) -> str {
         if name[i] == '.' { dot = i }
         i += 1
     }
-    if dot < 0 { return name }
+    if dot < 0 {
+        var last = -1
+        i = 0
+        while i < name.len() {
+            if name[i] == '$' { last = i }
+            i += 1
+        }
+        return name[last + 1:]
+    }
     var sb = StringBuilder()
     var word = 0      // where the name being read starts
     i = 0
@@ -5726,15 +5739,7 @@ impl Interp {
         }
         if c == B_WRITE_BYTES {
             let fd = as_int(self.eval(args[0])) as int32
-            let s = match self.eval(args[1]) {
-                Value.VBytes(b) => b,
-                Value.VList(xs) => {
-                    var sb = StringBuilder(xs.len())
-                    for x in xs { sb.append_byte(as_int(x) as uint8) }
-                    sb.build()
-                },
-                _ => "",
-            }
+            let s = packed_bytes(self.eval(args[1]))
             if self.stop() { return Value.VUnit }
             if fd == 1 && self.testing {
                 self.captured.push(s)
@@ -5869,18 +5874,7 @@ impl Interp {
         }
         // a string's bytes as a list and back (MYLA-369)
         if c == B_STR_TO_BYTES { return Value.VBytes(as_str(self.eval(args[0]))) }
-        if c == B_BYTES_TO_STR {
-            match self.eval(args[0]) {
-                Value.VBytes(s) => { return Value.VStr(s) },
-                Value.VList(xs) => {
-                    var sb = StringBuilder(xs.len())
-                    for x in xs { sb.append_byte(as_int(x) as uint8) }
-                    return Value.VStr(sb.build())
-                }
-                _ => {}
-            }
-            return Value.VStr("")
-        }
+        if c == B_BYTES_TO_STR { return Value.VStr(packed_bytes(self.eval(args[0]))) }
         if c == B_PATH_STAT {
             let path = as_str(self.eval(args[0]))
             let follow = as_bool(self.eval(args[1]))
@@ -5889,6 +5883,17 @@ impl Interp {
             return Value.VList(out)
         }
         if c == B_READ_LINK { return Value.VStr(__read_link(as_str(self.eval(args[0])))) }
+        // std.platform's `uid`: the interpreter's own, as its system call
+        // would give it (minus UNSUPPORTED, 9, where there is none)
+        if c == B_SHARED_MEMORY { return Value.VInt(-9i64) }      // UNSUPPORTED: a program goes its other way
+        if c == B_UID { return Value.VInt(process_m.uid().unwrap_or(-9i64)) }
+        // std.platform's `locale_names`: Windows' reads raw memory, which
+        // interpreted code can't; the interpreter's own are the same system's
+        if c == B_LOCALE_NAMES {
+            var out: [Value] = []
+            for name in platform_m.locale_names() { out.push(Value.VStr(name)) }
+            return Value.VList(out)
+        }
         if c == B_SPAWN_PIPED {
             let prog = as_str(self.eval(args[0]))
             var argv: [str] = []
@@ -6078,6 +6083,13 @@ impl Interp {
             // std.list's `filled` built here at once, not by `n` interpreted
             // pushes (MYLA-949); the list is the same
             if nm == "std$list$filled" && argv.len() == 2 && !self.stop() { return filled_value(argv[0], argv[1]) }
+            // std.compress's `inflate` run natively, as the same function
+            // compiled into the interpreter (MYLA-1786): 10 µs a byte of
+            // output interpreted, 2 s for a font lib/ui carries. What it
+            // refuses is interpreted, for the error and its place.
+            if nm == "std$compress$inflate" && argv.len() == 2 && !self.stop() {
+                if let Some(v) = inflated_value(argv[0], argv[1]) { return v }
+            }
             self.bind_next(fi, e.id, None)
             self.note_caller(fi, e)
             return self.call_func(fi, argv)
@@ -8030,6 +8042,38 @@ fun join_parts(parts: [str]) -> str {
 #test(3, 3, 0, 0)[true]
 fun in_list_range(len: int64, dst: int64, src: int64, n: int64) -> bool {
     return n >= 0 && src >= 0 && dst >= 0 && src <= len - n && dst <= len - n
+}
+
+// The bytes of a `[uint8]` value as a string's.
+#test(Value.VList([Value.VInt(104), Value.VInt(105)]))["hi"]
+#test(Value.VBytes("hi"))["hi"]
+#test(Value.VUnit)[""]
+fun packed_bytes(v: Value) -> str {
+    return match v {
+        Value.VBytes(s) => s,
+        Value.VList(xs) => {
+            var sb = StringBuilder(xs.len())
+            for x in xs { sb.append_byte(as_int(x) as uint8) }
+            sb.build()
+        },
+        _ => "",
+    }
+}
+
+// The value std.compress's `inflate(b, max_output)` returns, None where it
+// fails (MYLA-1786).
+#test(Value.VList([Value.VInt(75), Value.VInt(4)]), Value.VInt(100))[None] // cut short
+#test(Value.VList([Value.VInt(75), Value.VInt(4), Value.VInt(2), Value.VInt(0)]), Value.VInt(100))[Some(Value.VEnum("Result", "Ok", [Value.VBytes("aaaa")]))]
+#test(Value.VList([Value.VInt(75), Value.VInt(4), Value.VInt(2), Value.VInt(0)]), Value.VInt(3))[None] // too large
+#test(Value.VList([Value.VInt(75), Value.VInt(4), Value.VInt(2), Value.VInt(0)]), Value.VInt(-1))[None] // a runtime error
+#allow(primitive)
+fun inflated_value(b: Value, max_output: Value) -> Option<Value> {
+    let most = as_int(max_output)
+    if most < 0 { return None }
+    return match compress_m.inflate(__str_to_bytes(packed_bytes(b)), most as int32) {
+        Ok(out) => Some(Value.VEnum("Result", "Ok", [bytes_to_value(out)])),
+        Err(e) => None,
+    }
 }
 
 // The list std.list's `filled(n, v)` returns: `n` copies of `v`, none when

@@ -1,0 +1,6 @@
+type error: an action block changes only its view's state, and 'title' isn't a state field of the view: the block holds a copy of it
+  --> examples/errors/type_view_action_assigns_parameter.my:13:13
+   |
+13 |             title = "new"
+   |             ^^^^^
+help: to keep 'title' between events, make it a 'state' of the view; a change for the program goes through an action, 'cx.send(…)'

@@ -1,0 +1,3 @@
+(import (ipath 0 ["ui" "view"]) nil "view" false)
+(fun "counter" [(param "clicks" (tref "int" []))] (tref "view.View" []) (block [(return (call (getfield (name "view") "text") [(name "clicks")]))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "v" nil (call (name "counter") [(int 3 nil false)]))]) [] [] nil false)

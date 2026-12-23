@@ -1,13 +1,18 @@
 // The dialog that makes a new task or page: a small form (a task's title,
-// type, priority and epic; a page's title), Create and Cancel. The app
-// gives it the board's types and epics and acts on what it asks for in
-// `out`: the core makes the file's name and text (the next free id, the
-// front matter), the store writes it, never over another.
+// type, priority and epic; a page's title), Create and Cancel. A function
+// (D394, MYLA-1479) of what the app keeps of the dialog (`Dialog`: open
+// or not, the board's types and epics, why the last Create failed) and of
+// two requests: `create(form)`, which the app checks (`asked`) and carries
+// out (the core makes the file's name and text, the store writes it,
+// never over another), and `cancel`. The form is the dialog's own, a
+// view's state (MYLA-1540): blank each time it opens.
 
 import ui
-from ui import Model, Context, Job, View, vstack, hstack, text, spacer, button, picker, menu_picker, text_field
+import msg
+from std.i18n import Message
+from ui import Label, View, Action, Binding, vstack, hstack, text, spacer, button, picker, menu_picker, text_field
 from core.edit import NewTask
-from views.fields import PRIORITIES, shown_value, written_value
+from views.fields import PRIORITIES, shown_value, written_value, value_title, names_width
 
 #derive(Eq)
 pub enum Kind {
@@ -22,123 +27,101 @@ pub enum Out {
     MakePage(str)
 }
 
-pub struct State {
+pub struct Dialog {
     // open while Some
     kind: Option<Kind>,
-    form: NewTask,
     types: [str],
     epics: [str],
-    // why the last Create didn't make the file
-    error: str,
-    out: [Out],
+    // why the last Create didn't make the file (the app says it too when
+    // the store couldn't)
+    error: Label,
 }
 
-pub fun closed_form(types: [str], epics: [str]) -> State {
-    return State { kind: None, form: blank(), types: types, epics: epics, error: "", out: [] }
+pub fun closed_form(types: [str], epics: [str]) -> Dialog {
+    return Dialog { kind: None, types: types, epics: epics, error: Label.Plain("") }
 }
 
-fun blank() -> NewTask {
+pub fun blank() -> NewTask {
     return NewTask { title: "", type: "", priority: "", epic: "" }
 }
 
-#derive(Eq)
-pub enum Msg {
-    Open(Kind)
-    Shown(bool)
-    Title(str)
-    Type(str)
-    Priority(str)
-    Epic(str)
-    Create
-}
+impl Dialog {
+    // The dialog opened for a `k`.
+    fun open(var self, k: Kind) {
+        self.kind = Some(k)
+        self.error = Label.Plain("")
+    }
 
-impl State {
-    fun take_out(var self) -> [Out] {
-        let o = self.out
-        self.out = []
-        return o
+    // What the form `form` asks for, None when it is refused (a title is
+    // needed) or the dialog is closed.
+    fun asked(var self, form: NewTask) -> Option<Out> {
+        if form.title.trim().len() == 0 {
+            self.error = Label.Said(msg.title_needed())
+            return None
+        }
+        return match self.kind {
+            Some(Task) => Some(Out.MakeTask(form))
+            Some(Page) => Some(Out.MakePage(form.title))
+            None => None
+        }
     }
 
     // The file asked for couldn't be made: the dialog stays, saying why.
-    fun failed(var self, why: str) {
-        self.error = why
+    fun failed(var self, why: Message) {
+        self.error = Label.Said(why)
     }
 
     // The file was made: the dialog closes.
     fun made(var self) {
         self.kind = None
-        self.form = blank()
-        self.error = ""
+        self.error = Label.Plain("")
     }
 }
 
-impl Model<Msg, ()> for State {
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        match msg {
-            Open(k) => {
-                self.kind = Some(k)
-                self.form = blank()
-                self.error = ""
-            }
-            Shown(on) => {
-                if !on {
-                    self.kind = None
-                }
-            }
-            Title(s) => { self.form.title = s }
-            Type(s) => { self.form.type = written_value(s) }
-            Priority(s) => { self.form.priority = written_value(s) }
-            Epic(s) => { self.form.epic = if s == "(no epic)" { "" } else { s } }
-            Create => {
-                if self.form.title.trim().len() == 0 {
-                    self.error = "A title is needed"
-                    return []
-                }
-                match self.kind {
-                    Some(Task) => { self.out.push(Out.MakeTask(self.form)) }
-                    Some(Page) => { self.out.push(Out.MakePage(self.form.title)) }
-                    None => {}
-                }
-            }
-        }
-        return []
-    }
+// The dialog's content: the app presents it (`.dialog`) while `kind` is
+// Some, so its form starts blank each time.
+pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
+    // the form: a task's title, type, priority and epic, a page's title
+    state form = blank()
 
-    // The dialog's content: the app presents it (`.dialog`) while `kind`
-    // is Some.
-    fun body(self, cx: Context<Msg, ()>) -> View {
-        let task = self.kind == Some(Kind.Task)
-        let f = self.form
-        return vstack(spacing: 10, alignment: .Leading) {
-            text(if task { "New task" } else { "New page" })
+    body {
+        let task = d.kind == Some(Kind.Task)
+        vstack(spacing: 10, alignment: .Leading) {
+            text(if task { msg.new_task() } else { msg.new_page() })
                 .font(.Headline)
-            text_field("Title", cx.bind(f.title, Msg.Title))
+            text_field(msg.title(), $form.title)
                 .id("new-title")
-                .shortcut("enter", cx.send(.Create))
+                .shortcut("enter", create(form))
                 .frame(width: 360)
             if task {
-                row("Type", picker("", cx.bind(shown_value(f.type), Msg.Type), ["none"].concat(self.types), (s) => s)
+                row(msg.type(), picker("", Binding { value: shown_value(form.type), set: (x: str) => action { form.type = written_value(x) } }, ["none"].concat(d.types), value_title)
                     .picker_style(menu_picker)
+                    // its name is the text beside it, which a screen reader doesn't join to it
+                    .accessibility_label(msg.type())
                     .id("new-type"))
-                row("Priority", picker("", cx.bind(shown_value(f.priority), Msg.Priority), ["none"].concat(PRIORITIES.split(",")), (s) => s)
+                row(msg.priority(), picker("", Binding { value: shown_value(form.priority), set: (p: str) => action { form.priority = written_value(p) } }, ["none"].concat(PRIORITIES.split(",")), value_title)
                     .picker_style(menu_picker)
+                    // its name is the text beside it, which a screen reader doesn't join to it
+                    .accessibility_label(msg.priority())
                     .id("new-priority"))
-                row("Epic", picker("", cx.bind(if f.epic.len() > 0 { f.epic } else { "(no epic)" }, Msg.Epic), ["(no epic)"].concat(self.epics), (s) => s)
+                row(msg.epic(), picker("", Binding { value: if form.epic.len() > 0 { form.epic } else { "(no epic)" }, set: (e: str) => action { form.epic = if e == "(no epic)" { "" } else { e } } }, ["(no epic)"].concat(d.epics), (s) => if s == "(no epic)" { ui.Label.Said(msg.no_epic()) } else { ui.Label.Plain(s) })
                     .picker_style(menu_picker)
+                    // its name is the text beside it, which a screen reader doesn't join to it
+                    .accessibility_label(msg.epic())
                     .id("new-epic"))
             }
-            if self.error.len() > 0 {
-                text(self.error)
+            if d.error != Label.Plain("") {
+                text(d.error)
                     .font(.Caption)
                     .foreground(.Danger)
                     .id("new-error")
             }
             hstack(spacing: 8) {
                 spacer()
-                button("Cancel", cx.send(.Shown(false)))
+                button(msg.cancel(), cancel)
                     .button_style(ui.bordered)
                     .id("new-cancel")
-                button("Create", cx.send(.Create))
+                button(msg.create(), create(form))
                     .button_style(ui.prominent)
                     .id("new-create")
             }
@@ -148,12 +131,12 @@ impl Model<Msg, ()> for State {
     }
 }
 
-fun row(name: str, value: View) -> View {
+fun row(name: Message, value: View) -> View {
     return hstack(spacing: 8) {
-        text(name)
+        ui.with_env((e) => text(name)
             .font(.Caption)
             .foreground(.SecondaryText)
-            .frame(width: 64, alignment: .Leading)
+            .frame(width: names_width(e, [msg.type(), msg.priority(), msg.epic()]), alignment: .Leading))
         value
         spacer()
     }

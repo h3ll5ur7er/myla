@@ -49,7 +49,7 @@ export class QuickstartPage {
   readonly copied = signal<number | null>(null);
   readonly nav = [
     { title: 'Start', links: [{ label: 'Quickstart', route: '/quickstart' }, { label: 'Download', route: '/download' }, { label: 'Playground', route: '/playground' }] },
-    { title: 'Then', links: [{ label: 'The course', route: '/learn' }, { label: 'The language', route: '/docs' }, { label: 'The standard library', route: '/reference' }] },
+    { title: 'Then', links: [{ label: 'The tutorial', route: '/tutorial' }, { label: 'The course', route: '/learn' }, { label: 'The language', route: '/docs' }, { label: 'The standard library', route: '/reference' }] },
   ];
   readonly steps = [
     { title: 'Clone the repository', cmd: 'git clone https://github.com/h3ll5ur7er/myla && cd myla', note: 'Needs git, and GNU as and ld (binutils).' },

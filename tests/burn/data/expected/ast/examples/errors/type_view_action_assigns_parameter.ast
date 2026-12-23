@@ -1,0 +1,8 @@
+(import (ipath 0 ["ui" "view"]) [(iitem "button" nil)] nil false)
+(fun "renamer" [(param "title" (tref "str" []))] (tref "%vw.View" []) (block [(return (call (getfield (name "%vl") "local") [(str "view:renamer") (structlit "renamer$State" [(finit "edits" (int 0 nil false))]) (lambda [(param "%s" nil)] nil (call (name "renamer$body") [(name "title") (name "%s")]))]))]) [(attr "%view" [(str "view") (str "renamer")] nil)] [] nil false)
+(import (ipath 0 ["ui" "view"]) nil "%vw" false)
+(import (ipath 0 ["ui" "binding"]) nil "%vb" false)
+(import (ipath 0 ["ui" "local"]) nil "%vl" false)
+(struct "renamer$State" [(field "edits" (tref "%state" []))] [(attr "derive" [(name "Json")] nil) (attr "%view" [(str "state") (str "renamer")] nil)] [] false)
+(fun "renamer$body" [(param "%_title" (tref "str" [])) (param "%s" (tref "%vb.Binding" [(tref "renamer$State" [])]))] (tref "%vw.View" []) (block [(vardecl "let" "title" nil (name "%_title")) (vardecl "let" "edits" nil (getfield (getfield (name "%s") "value") "edits")) (return (call (name "button") [(str "Rename") (binary "%block" (hole) (lambda [] nil (block [(assign (name "edits") (binary "+" (name "edits") (int 1 nil false))) (assign (name "title") (str "new"))])))]))]) [(attr "%view" [(str "body") (str "renamer")] nil)] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "v" nil (call (name "renamer") [(str "x")]))]) [] [] nil false)

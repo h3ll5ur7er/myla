@@ -1,0 +1,15 @@
+//~ type error: method 'format' of 'impl Format for Money' is the trait's: it can't be 'priv'
+//~ span: priv fun format(self, spec: str) -> str {
+// A trait impl's methods are the trait's API, public wherever the impl is
+// (D395, MYLA-1480).
+struct Money { cents: int }
+
+impl Format for Money {
+    priv fun format(self, spec: str) -> str {
+        return f"{self.cents / 100}.{self.cents % 100:02}"
+    }
+}
+
+fun main() {
+    print(Money { cents: 1250 })
+}

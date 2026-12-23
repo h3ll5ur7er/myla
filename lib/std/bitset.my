@@ -1,5 +1,4 @@
-// std.bitset: sets of small non-negative integers, a bit each (MYLA-342,
-// D164).
+// std.bitset: sets of small non-negative integers, a bit each.
 //
 // A `BitSet` keeps the integer `i` as bit `i % 64` of the word `i / 64`, so
 // a set of integers below n takes n / 8 bytes, and the set operations work
@@ -19,12 +18,12 @@ import std.int as int_m     // `leading_zeros`, `trailing_zeros`
 
 #derive(Eq, Hash)
 pub struct BitSet {
-    words: [uint64],
+    priv words: [uint64],
     // The integers it holds without growing: 0 to bits - 1. For a growable
     // set, 64 times the words
-    bits: int,
+    priv bits: int,
     // Whether inserting past `bits` is a failure rather than growth
-    fixed: bool,
+    priv fixed: bool,
 }
 
 // An empty growable set.
@@ -148,10 +147,8 @@ impl BitSet {
         return true
     }
 
-    // The integers it holds without growing, 0 to `capacity()` - 1: the
-    // size of a fixed set; for a growable one, a multiple of 64 above its
-    // greatest integer, but at most int's maximum (a set that holds
-    // 2147483647 holds it too).
+    // How many numbers fit before the set must grow: it can hold 0 to
+    // `capacity()` - 1. For a fixed set, its size.
     #test(fixed(10))[10]
     #test(of([10]))[64]
     #test(of([10, 64]))[128]
@@ -212,9 +209,9 @@ impl BitSet {
         unreachable()
     }
 
-    // An iterator over the integers in the set, ascending (D171): `for i in
+    // An iterator over the integers in the set, ascending: `for i in
     // b.iter()`, or a pipeline of `std.iter`, without the list `items()`
-    // makes. It holds the set as it is now (MYLA-553).
+    // makes. It holds the set as it is now.
     fun iter(self) -> BitSetIter {
         return BitSetIter { words: self.words, k: -1, w: 0u64 }
     }
@@ -334,7 +331,7 @@ impl BitSet {
     // step, as are `trim` and `reserve`.
     #test(fixed(500).union(of([3, 200])))[4]
     #test(fixed(500))[0]
-    fun used(self) -> int {
+    priv fun used(self) -> int {
         var n = self.words.len()
         while n > 0 && self.words[n - 1] == 0 {
             n -= 1
@@ -346,13 +343,13 @@ impl BitSet {
     // fixed set; for a growable one, if `i`'s word is past its words (it
     // isn't for 2147483647 in a set of the most words, whose `bits` is
     // int's maximum, one short).
-    fun past(self, i: int) -> bool {
+    priv fun past(self, i: int) -> bool {
         return self.fixed || i >> 6 >= self.words.len()
     }
 
     // Drops the zero words at the end of a growable set, which keeps it in
     // its one form.
-    fun trim(var self) {
+    priv fun trim(var self) {
         if self.fixed {
             return
         }
@@ -364,7 +361,7 @@ impl BitSet {
 
     // Makes room for `i`, which a fixed set must already have.
     #track_caller
-    fun reserve(var self, i: int) {
+    priv fun reserve(var self, i: int) {
         if i < 0 {
             panic(f"bit set element {i} is negative")
         }
@@ -384,9 +381,9 @@ impl BitSet {
 // What `BitSet.iter` gives: the set's words, the word it is in and that
 // word's bits not visited yet. A copy keeps its own position.
 pub struct BitSetIter {
-    words: [uint64],
-    k: int,
-    w: uint64,
+    priv words: [uint64],
+    priv k: int,
+    priv w: uint64,
 }
 
 impl Iterator<int> for BitSetIter {

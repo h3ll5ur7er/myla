@@ -1,0 +1,46 @@
+// The parts of lib/ui a program can be built without. Each is in unless the
+// project says otherwise, in its `myla.toml`:
+//
+//     [features]
+//     ui.automation = false
+//
+// or for one build, `myla build --feature ui.automation=false`. What is left
+// out is not in the program, so nothing turns it on when it runs.
+
+// The automation server: with `MYLA_UI_AUTOMATION` set, tests and tools
+// drive the program and look at it. A test that starts the program with
+// `ui.remote` needs it.
+pub const AUTOMATION: bool = true
+
+// Linux's accessibility bridge (AT-SPI): screen readers and other assistive
+// tools read the program and use it. Without it people who depend on them
+// can't use the program.
+pub const ATSPI: bool = true
+
+// Windows' accessibility bridge (UI Automation), as `ATSPI` is Linux's:
+// Narrator and NVDA read the program through it.
+pub const UIA: bool = true
+
+// lib/ui's own words (Cut, Copy, OK, …), numbers and dates in German as
+// written in Switzerland. Without it they are in English there, unless the
+// program brings its own.
+pub const LOCALE_DE_CH: bool = true
+
+// The same in English as written in the United States; without it, as
+// written in Britain.
+pub const LOCALE_EN_US: bool = true
+
+// The same in French; French as written in Switzerland takes most of its words from it.
+pub const LOCALE_FR: bool = true
+
+// The same in French as written in Switzerland.
+pub const LOCALE_FR_CH: bool = true
+
+// The same in Italian; Italian as written in Switzerland takes most of its words from it.
+pub const LOCALE_IT: bool = true
+
+// The same in Italian as written in Switzerland.
+pub const LOCALE_IT_CH: bool = true
+
+// The same in Vietnamese.
+pub const LOCALE_VI: bool = true

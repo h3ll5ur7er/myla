@@ -1,0 +1,13 @@
+error: reference/en-GB.ftl:2: 'files-deleted' can't be a Myla function's name; write files_deleted
+error: reference/en-GB.ftl:5: 'match' is a Myla keyword; rename the message
+error: reference/en-GB.ftl:9: the message 'title' twice; the first is at line 8
+error: reference/en-GB.ftl:15: 'flag': $n (bool) is no type of a message's argument; write int, int64, float, str or DateTime
+error: reference/en-GB.ftl:15: 'flag': the comment declares $m, which the message doesn't use; remove the line or use it
+error: reference/en-GB.ftl:18: 'mixed' uses $x as a number and as a date; declare its type in a '# Variables:' comment
+error: reference/en-GB.ftl:24: 'a' references 'nowhere', which isn't in reference/en-GB.ftl
+error: reference/en-GB.ftl:24: 'a' references itself through other messages; break the cycle
+error: reference/en-GB.ftl:25: 'b' references itself through other messages; break the cycle
+error: reference/en-GB.ftl:26: 'branded' references the term '-brand', which isn't in reference/en-GB.ftl
+error: reference/en-GB.ftl:29: the term '-app' uses $who; a term sees no arguments: move the text into the message
+error: reference/en-GB.ftl:33: 'search.label' would make the function search_label, which the message 'search_label' makes too; rename one
+12 errors, 0 warnings

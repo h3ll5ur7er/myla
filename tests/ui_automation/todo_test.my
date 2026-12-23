@@ -1,0 +1,240 @@
+// End to end (MYLA-1552): examples/ui_todo.my built and run in a process of
+// its own, headless, driven through its automation server (MYLA-1550) with
+// `ui.launch` (MYLA-1551), as a user drives it: elements found in its
+// semantic tree, pressed, typed into, dragged. `tests/burn/test_ui_automation.py`
+// builds the program (`todo_launch.my` says how it is named), then runs
+// these cases interpreted and natively.
+
+from std.test import expect, expect_eq, fail
+from std.window import Key
+from ui import by, Role, Semantic, findings_text
+from ui.test import test as driver
+from ...examples.ui_todo import todo
+from .todo_launch import started, started_with
+from ui.record import test_source
+import std.fs as fs
+import std.path as path
+import std.test as test
+
+// The labels of the elements `ns`, in order, joined.
+fun labels(ns: [Semantic]) -> str {
+    var out: [str] = []
+    for n in ns {
+        out.push(n.label)
+    }
+    return out.join(", ")
+}
+
+// The tree the server gives is the in-process driver's, line for line, at
+// the window's size.
+#test
+async fun the_tree_is_the_in_process_drivers() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    let (w, h) = app.size()
+    expect_eq(f"{w}x{h}", "400x300")
+    var local = driver(todo(), ()).size(w, h)
+    expect_eq(await app.tree(), local.tree())
+    expect_eq(await app.close(), 0)
+}
+
+// The accessibility audit done by the program is the in-process driver's
+// (MYLA-1582): nothing found in the to-do list.
+#test
+async fun the_audit_is_the_in_process_drivers() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    var local = driver(todo(), ()).size(400, 300)
+    let here = findings_text(local.audit())
+    expect_eq(findings_text(await app.audit()), here)
+    expect_eq(here, "")
+    expect_eq(await app.close(), 0)
+}
+
+// An item added through the field and the button, ticked, and the done ones
+// cleared, each step seen in the tree; the window closed ends the program.
+#test
+async fun adding_ticking_and_clearing() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    expect(await app.exists(by.text("1 left")))
+    await app.type_into(by.id("draft"), "Tea")
+    await app.press(by.label("Add"))
+    let found = await app.wait_for(by.label("Tea"))
+    expect(found[0].role == Role.Toggle)
+    expect(await app.exists(by.text("2 left")))
+    expect_eq((await app.find(by.id("draft"))).value, "")
+    await app.press(by.label("Tea"))
+    expect(await app.exists(by.text("1 left")))
+    await app.press(by.label("Clear done"))
+    await app.wait_gone(by.label("Tea"))
+    expect_eq(labels(await app.find_all(by.role(Role.Toggle))), "Write the UI guide")
+    expect(await app.settle())
+    // closed as a user closes it: the program goes on after its run
+    expect_eq(await app.close(), 0)
+    expect_eq(app.stdout(), "ended with 1 items\n")
+}
+
+// The keyboard alone: Tab to the field, the text typed, Tab to Add, Enter.
+#test
+async fun the_keyboard_adds_an_item() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    await app.key(Key.Tab)
+    expect((await app.find(by.id("draft"))).focused)
+    await app.type_text("Milk")
+    await app.key(Key.Tab)
+    await app.key(Key.Enter)
+    expect_eq(labels(await app.find_all(by.role(Role.Toggle))), "Buy pears, Write the UI guide, Milk")
+    expect_eq(await app.close(), 0)
+}
+
+// A row dragged onto the first takes its place, through the pointer's
+// events the server makes as `TestApp.drag` makes them.
+#test
+async fun dragging_a_row_reorders() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    await app.drag(by.label("Write the UI guide"), by.label("Buy pears"))
+    expect_eq(labels(await app.find_all(by.role(Role.Toggle))), "Write the UI guide, Buy pears")
+    expect_eq(await app.count(by.role(Role.Toggle)), 2)
+    expect_eq(await app.count(by.label("Nothing like this")), 0)
+    expect_eq(await app.close(), 0)
+}
+
+// A person's session (the window's events in pixels, at 400 by 300) recorded
+// as requests by query (MYLA_UI_RECORD_REQUESTS, MYLA-1556): the field
+// typed into, Add, a row dragged onto another, Tab, a double click, a
+// row's Remove, a secondary press, a wheel, Clear done. The recording is
+// `todo_session.jsonl`, and it replays in a window of another size, where
+// the elements are elsewhere.
+#test
+async fun a_session_recorded_by_query_replays_at_another_size() {
+    let dir = test.temp_dir()
+    let script = path.join(dir, "script.txt")
+    let recorded = path.join(dir, "recorded.jsonl")
+    let events = [
+        // the field pressed and typed into, Add
+        "move 167 74", "button left down 167 74", "button left up 167 74", "text Tea",
+        "move 351 74", "button left down 351 74", "button left up 351 74",
+        // the second row dragged onto the first
+        "move 150 182", "button left down 150 182", "move 156 182", "move 152 170", "move 151 150", "move 150 135",
+        "button left up 150 135", "key tab down", "key tab up",
+        // a double click on Buy pears (ticked twice), Tea's Remove, a
+        // secondary press on Add, a wheel's notch over the count
+        "move 150 182", "button left down 150 182", "button left up 150 182", "button left down 150 182",
+        "button left up 150 182", "move 337 228", "button left down 337 228", "button left up 337 228",
+        "move 351 74", "button right down 351 74", "button right up 351 74", "move 33 229", "scroll 0 1",
+        // Clear done
+        "move 328 228", "button left down 328 228", "button left up 328 228",
+    ]
+    let w = fs.write_to_file(script, events.join("\n") + "\n")
+    var first = await started_with([("MYLA_WINDOW_EVENTS", script), ("MYLA_UI_RECORD_REQUESTS", recorded)])
+    defer {
+        first.kill()
+    }
+    await first.wait_gone(by.label("Buy pears"))
+    expect_eq(labels(await first.find_all(by.role(Role.Toggle))), "Write the UI guide")
+    expect_eq(await first.close(), 0)
+    let lines = fs.read_to_string(recorded).unwrap_or("")
+    expect_eq(lines, fs.read_to_string("tests/ui_automation/todo_session.jsonl").unwrap_or(""))
+    // the replay, in a wider and lower window: Add is 120 points further
+    // right, and the list moves up as it grows past the window's height
+    var again = await started()
+    defer {
+        again.kill()
+    }
+    await again.resize(520, 260)
+    expect_eq((await again.find(by.label("Add"))).rect.x, 443.0)
+    expect_eq(await again.replay(recorded), 18)
+    expect_eq(labels(await again.find_all(by.role(Role.Toggle))), "Write the UI guide")
+    expect_eq(await again.close(), 0)
+}
+
+// An input method's composition over the protocol (MYLA-1871): shown, not
+// typed; typed over what it was; kept by the click that ends it. A session of
+// them recorded by query keeps what was typed, not how.
+#test
+async fun an_input_method_composes() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    await app.press(by.id("draft"))
+    await app.compose("tie")
+    await app.compose("tiê", caret: 2)
+    let s = await app.find(by.id("draft"))
+    expect_eq(s.composing, "tiê")
+    expect_eq(s.value, "")
+    await app.commit("tiến")
+    expect_eq((await app.find(by.id("draft"))).value, "tiến")
+    await app.compose("g")
+    await app.press(by.label("Add"))
+    expect(await app.exists(by.label("tiếng")))
+    expect_eq(await app.close(), 0)
+
+    let dir = test.temp_dir()
+    let script = path.join(dir, "script.txt")
+    let recorded = path.join(dir, "recorded.jsonl")
+    let events = ["move 167 74", "button left down 167 74", "button left up 167 74", "compose 1 0 0 keep v",
+                  "compose 4 0 0 keep việ", "text việt", "compose 1 0 0 keep n", "move 351 74", "button left down 351 74",
+                  "button left up 351 74"]
+    let w = fs.write_to_file(script, events.join("\n") + "\n")
+    var second = await started_with([("MYLA_WINDOW_EVENTS", script), ("MYLA_UI_RECORD_REQUESTS", recorded)])
+    defer {
+        second.kill()
+    }
+    let there = await second.wait_for(by.label("việtn"))
+    expect_eq(await second.close(), 0)
+    let said = fs.read_to_string(recorded).unwrap_or("")
+    expect(said.contains("{\"type_into\":{\"by\":\"id\",\"text\":\"draft\"},\"text\":\"việtn\"}\n"), said)
+    expect(!said.contains("compose"), said)
+}
+
+// The recording printed as a test (`test_source`) is
+// `todo_recorded_test.my`, which the suite runs too.
+#test
+fun the_recording_prints_as_the_recorded_test() {
+    let rec = fs.read_to_string("tests/ui_automation/todo_session.jsonl").unwrap_or("")
+    let printed = test_source(rec, "the_recorded_session_replays", "started()", ["from .todo_launch import started"])
+    expect(printed == Ok(fs.read_to_string("tests/ui_automation/todo_recorded_test.my").unwrap_or("")))
+}
+
+// A run recorded (MYLA_UI_RECORD, MYLA-1553) and replayed: the window's
+// events of a session written to a file, which a headless window replays
+// (MYLA_WINDOW_EVENTS) in a second run, where the test looks at the end.
+#test
+async fun a_recorded_run_replays() {
+    let dir = test.temp_dir()
+    let script = path.join(dir, "script.txt")
+    let recorded = path.join(dir, "recorded.txt")
+    // the person's session: Tab to the field, the text, Tab to Add, Enter
+    let w = fs.write_to_file(script, "key tab down\nkey tab up\ntext Tea\nkey tab down\nkey tab up\nkey enter down\nkey enter up\n")
+    var first = await started_with([("MYLA_WINDOW_EVENTS", script), ("MYLA_UI_RECORD", recorded)])
+    defer {
+        first.kill()
+    }
+    let tea = await first.wait_for(by.label("Tea"))
+    expect_eq(await first.close(), 0)
+    let lines = fs.read_to_string(recorded).unwrap_or("")
+    expect(lines.starts_with("resize 400 300 1"), lines)
+    expect(lines.contains("text Tea\n"), lines)
+    // the replay: the same end
+    var again = await started_with([("MYLA_WINDOW_EVENTS", recorded)])
+    defer {
+        again.kill()
+    }
+    let replayed = await again.wait_for(by.label("Tea"))
+    expect_eq(labels(await again.find_all(by.role(Role.Toggle))), "Buy pears, Write the UI guide, Tea")
+    expect_eq(await again.close(), 0)
+}

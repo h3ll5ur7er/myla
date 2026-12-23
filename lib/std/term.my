@@ -1,5 +1,5 @@
 // std.term — the terminal: whether a stream is one, its size, raw mode,
-// styles and colours, escape sequences, keys and a line editor (MYLA-350).
+// styles and colours, escape sequences, keys and a line editor.
 //
 // - `is_tty(stream)` says whether a standard stream is a terminal, `size()`
 //   gives the terminal's columns and rows.
@@ -99,7 +99,7 @@ fun error_of(e: int) -> TermError {
     return TermError.Other(code_number(e))
 }
 
-// Whether the stream `s` is a terminal (never on wasm32).
+// Whether this stream is a terminal, and not a file or another program.
 pub fun is_tty(s: Stream) -> bool {
     return __term_is_tty(fd_of(s)) == 1
 }
@@ -140,9 +140,8 @@ pub fun enable_ansi(s: Stream) -> bool {
     return __term_vt(fd_of(s)) == 0
 }
 
-// Whether the stream `s` should get colours and styles: it is a terminal
-// that interprets escape sequences (`enable_ansi`), `TERM` isn't `dumb` and
-// `NO_COLOR` is unset or empty (no-color.org).
+// Whether to write colours to this stream: it is a terminal, and the user
+// hasn't switched them off with `NO_COLOR` or `TERM=dumb`.
 pub fun colors(s: Stream) -> bool {
     return color_wanted(__getenv("TERM"), __getenv("NO_COLOR")) && is_tty(s) && enable_ansi(s)
 }
@@ -160,25 +159,19 @@ fun color_wanted(term: str, no_color: str) -> bool {
 // The terminal in raw mode, with the mode it had before: `restore` puts
 // that back.
 pub struct RawMode {
-    fd: int,
-    saved: str,
+    priv fd: int,
+    priv saved: str,
 }
 
-// The terminal on the standard input in raw mode: each key comes as it is
-// typed, not echoed, Ctrl-C and Ctrl-Z as keys rather than signals, special
-// keys as escape sequences (`key_reader`, `parse_key`); output is unchanged.
-// `NotATerminal` when the input isn't one, `Unsupported` on wasm32.
+// Switches the terminal to single keys: each comes at once, nothing is shown,
+// and Ctrl+C is only a key. Call `restore()` on the result. `NotATerminal` if
+// the input isn't one.
 pub fun raw_mode() -> Result<RawMode, TermError> {
     return keys_mode(true)
 }
 
-// The terminal on the standard input a key at a time, as raw mode has it,
-// but echoed, with Ctrl-C and Ctrl-Z still signals and the line ends as they
-// were: what a program keeps while it is busy, so that what is typed
-// meanwhile waits whole for it (the terminal's own line editing holds 4,095
-// bytes of a line and drops the rest, MYLA-548); a read of the input gets
-// the keys as typed, without that editing. `restore` puts the mode back; it
-// ends with the program, signals included, as raw mode does (D187, D192).
+// Switches the terminal to single keys that are shown as they are typed;
+// Ctrl+C still ends the program. Call `restore()` on the result.
 pub fun cbreak_mode() -> Result<RawMode, TermError> {
     return keys_mode(false)
 }
@@ -237,9 +230,9 @@ pub enum Color {
 // its methods, which each give a new `Style`.
 #derive(Eq)
 pub struct Style {
-    fore: Color,
-    back: Color,
-    attrs: int,
+    priv fore: Color,
+    priv back: Color,
+    priv attrs: int,
 }
 
 const BOLD: int = 1
@@ -592,13 +585,8 @@ pub enum Key {
     Unknown(str),
 }
 
-// The first key in the bytes `s` and how many bytes it takes, or `None`
-// when `s` is the start of one cut short (an escape sequence, a character's
-// UTF-8). Control bytes are `Ctrl` of their letter (1 is `Ctrl('a')`, 3
-// `Ctrl('c')`), CR and LF `Enter`, DEL and BS `Backspace`; `ESC [` and `ESC
-// O` sequences are the arrows, `Home`, `End`, `Insert`, `Delete`, `PageUp`,
-// `PageDown` and `F(1)` to `F(12)`, their modifiers left out; ESC and a
-// character is `Alt` of it.
+// The first key in a text of terminal codes, and how many bytes it takes.
+// `None` if the code isn't complete.
 #test("a")[Some((Key.Char('a'), 1))]
 #test("\r")[Some((Key.Enter, 1))]
 #test("\u{3}")[Some((Key.Ctrl('c'), 1))]
@@ -784,8 +772,8 @@ fun cut_key(s: str) -> (Key, int) {
 
 // Keys read from the standard input (a terminal in raw mode, `raw_mode`).
 pub struct KeyReader {
-    fd: int,
-    buf: str,
+    priv fd: int,
+    priv buf: str,
 }
 
 // The keys typed on the standard input.
@@ -841,14 +829,13 @@ impl KeyReader {
 
 // --- editing a line ------------------------------------------------------------------
 
-// A line being edited: its characters, the cursor (before `chars[cursor]`),
-// and where in the history it is (`hist` the history's length for the new
-// line, whose text waits in `draft` meanwhile).
+// A line being edited, without input or output: give it keys with `apply` and
+// show it with `render`.
 pub struct LineEdit {
-    chars: [char],
+    priv chars: [char],
     cursor: int,
-    hist: int,
-    draft: [char],
+    priv hist: int,
+    priv draft: [char],
 }
 
 // What a key did to the line.
@@ -873,13 +860,9 @@ impl LineEdit {
         return text_of(self.chars)
     }
 
-    // The key `k` applied with the history `history` (oldest first): typing
-    // inserts at the cursor; Enter accepts; Ctrl-D ends the input on an
-    // empty line and deletes otherwise; Ctrl-C cancels. Moves: Left, Right,
-    // Home, End and Ctrl-B, F, A, E; Alt-B and Alt-F a word. Deleting:
-    // Backspace, Delete, Ctrl-K to the end, Ctrl-U to the start, Ctrl-W the
-    // word before the cursor. Up and Down (Ctrl-P, Ctrl-N) go through the
-    // history; Tab inserts four spaces.
+    // Applies a key. Arrow keys, Home and End move; Backspace, Delete, Ctrl+K,
+    // Ctrl+U and Ctrl+W delete; Up and Down go through `history`, whose oldest
+    // line is first; Tab inserts four spaces.
     fun apply(var self, k: Key, history: [str]) -> EditStep {
         match k {
             Char(c) => { self.insert([c]) }
@@ -903,7 +886,7 @@ impl LineEdit {
         return EditStep.Editing
     }
 
-    fun control(var self, c: char, history: [str]) -> EditStep {
+    priv fun control(var self, c: char, history: [str]) -> EditStep {
         if c == 'c' { return EditStep.Cancel }
         if c == 'd' {
             if self.chars.len() == 0 { return EditStep.EndOfInput }
@@ -929,7 +912,7 @@ impl LineEdit {
         return EditStep.Editing
     }
 
-    fun insert(var self, cs: [char]) {
+    priv fun insert(var self, cs: [char]) {
         if self.cursor == self.chars.len() {
             // typed at the end, as a paste is: no copy of the line (M22)
             for c in cs {
@@ -941,20 +924,20 @@ impl LineEdit {
         self.cursor += cs.len()
     }
 
-    fun delete_back(var self) {
+    priv fun delete_back(var self) {
         if self.cursor > 0 {
             self.chars.remove_at(self.cursor - 1)
             self.cursor -= 1
         }
     }
 
-    fun delete_here(var self) {
+    priv fun delete_here(var self) {
         if self.cursor < self.chars.len() {
             self.chars.remove_at(self.cursor)
         }
     }
 
-    fun move_to(var self, at: int) {
+    priv fun move_to(var self, at: int) {
         if at >= 0 && at <= self.chars.len() {
             self.cursor = at
         }
@@ -962,7 +945,7 @@ impl LineEdit {
 
     // The line become the history's entry `at` (its length: the new line
     // again), the cursor at its end.
-    fun go_history(var self, at: int, history: [str]) {
+    priv fun go_history(var self, at: int, history: [str]) {
         if at < 0 || at > history.len() || at == self.hist {
             return
         }
@@ -978,10 +961,8 @@ impl LineEdit {
         self.cursor = self.chars.len()
     }
 
-    // What redraws the line after `prompt` on a terminal `cols` columns
-    // wide, from the start of its row: the prompt, as much of the text as
-    // fits with the cursor in view (it scrolls sideways), the rest of the
-    // row cleared, the cursor in its place.
+    // The codes that show the line after `prompt` in a window `cols` wide. A
+    // line that is too long scrolls sideways.
     #test(LineEdit { chars: ['a', 'b'], cursor: 1, hist: 0, draft: [] }, "> ", 80)["\r> ab\u{1b}[K\r\u{1b}[3C"]
     #test(LineEdit { chars: [], cursor: 0, hist: 0, draft: [] }, "", 80)["\r\u{1b}[K\r"]
     #test(LineEdit { chars: ['a', 'b', 'c', 'd', 'e', 'f'], cursor: 6, hist: 0, draft: [] }, "> ", 6)["\r> def\u{1b}[K\r\u{1b}[5C"]
@@ -1091,9 +1072,9 @@ fun editing_a_line() {
 // Lines read with editing and history from a terminal: the keys from the
 // standard input in raw mode, the line drawn on `out`.
 pub struct Editor {
-    out: Stream,
-    history: [str],
-    keys: KeyReader,
+    priv out: Stream,
+    priv history: [str],
+    priv keys: KeyReader,
 }
 
 // An editor drawing on the stream `out` (the standard error for a prompt
@@ -1133,10 +1114,9 @@ impl Editor {
         }
     }
 
-    // A line read after `prompt`, edited as `LineEdit.apply` says, the
-    // terminal raw while it is; `None` for Ctrl-D on an empty line or the
-    // input's end, `Interrupted` for Ctrl-C. The line isn't added to the
-    // history (`add_history` does).
+    // Lets the user edit a line and gives it. `None` for Ctrl+D on an empty
+    // line or at the end of the input, `Interrupted` for Ctrl+C. Call
+    // `add_history` to make it available with Up.
     fun read_line(var self, prompt: str) -> Result<Option<str>, TermError> {
         let raw = raw_mode()?
         defer {
@@ -1178,7 +1158,7 @@ impl Editor {
     }
 
     // The width to draw in: the output's terminal's, else 80.
-    fun columns(self) -> int {
+    priv fun columns(self) -> int {
         return match size_of(self.out) {
             Some(cr) => cr.0
             None => 80

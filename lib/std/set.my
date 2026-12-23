@@ -1,21 +1,20 @@
-// std.set: a set of values in insertion order (MYLA-330, D164).
+// std.set: a set of values in insertion order.
 //
 // `Set<T>` is a map from its elements to `()`, so it has the map's order,
-// the order in which the elements were first inserted (D105), and its
-// average constant time for `insert`, `remove` and `contains` (MYLA-310). An
-// element is what a map key can be: a type that is `Eq` and `Hash` (D163,
-// MYLA-313), an integer, `char`, `bool`, `str`, a tuple or list of such, a
-// struct or enum with `#derive(Eq, Hash)`; so `T: Eq + Hash`.
+// the order in which the elements were first inserted, and its average
+// constant time for `insert`, `remove` and `contains`. An element is what a
+// map key can be: a type that is `Eq` and `Hash`, an integer, `char`,
+// `bool`, `str`, a tuple or list of such, a struct or enum with `#derive(Eq,
+// Hash)`; so `T: Eq + Hash`.
 //
-// A constructor needs an expected type, which fixes `T` (MYLA-315):
-// `var s: Set<str> = set.new()`, a field, a parameter or a return type.
-// `for x in s.iter()` visits the elements (D171); `==` is the same elements
-// in any order.
+// A constructor needs an expected type, which fixes `T`: `var s: Set<str> =
+// set.new()`, a field, a parameter or a return type. `for x in s.iter()`
+// visits the elements; `==` is the same elements in any order.
 
 import std.list as list_m // `iter` of the elements, and its `ListIter`
 
 pub struct Set<T> {
-    m: [T: ()],
+    priv m: [T: ()],
 }
 
 // An empty set.
@@ -23,9 +22,9 @@ pub fun new<T: Eq + Hash>() -> Set<T> {
     return Set { m: [:] }
 }
 
-// The set of the elements of `xs`, in the order they first occur there.
-// A NaN element is the runtime error `cannot hash NaN` at the call, as for
-// `insert`, `remove` and `contains` (MYLA-850).
+// The set of the elements of `xs`, in the order they first occur there. A
+// NaN element is the runtime error `cannot hash NaN` at the call, as for
+// `insert`, `remove` and `contains`.
 #track_caller
 pub fun of<T: Eq + Hash>(xs: [T]) -> Set<T> {
     var m: [T: ()] = [:]
@@ -72,9 +71,9 @@ impl<T: Eq + Hash> Set<T> {
         return self.m.keys()
     }
 
-    // An iterator over the elements, in insertion order (D171): `for x in
-    // s.iter()`, or a pipeline of `std.iter`. It holds the elements `items()`
-    // gives, as `std.map`'s `iter` holds its pairs.
+    // An iterator over the elements, in insertion order: `for x in
+    // s.iter()`, or a pipeline of `std.iter`. It holds the elements
+    // `items()` gives, as `std.map`'s `iter` holds its pairs.
     fun iter(self) -> list_m.ListIter<T> {
         return self.m.keys().iter()
     }

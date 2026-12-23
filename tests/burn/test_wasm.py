@@ -68,7 +68,7 @@ def build_wasm(src: str, out: str, stdlib: str = STDLIB_ROOT) -> None:
         subprocess.run([native_compiler(), src, stdlib, "--target", "wasm32-wasi"], stdout=fh, check=True, cwd=_REPO)
     subprocess.run(["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext",
                     "-c", "-o", out + ".o", out + ".s"], check=True)
-    subprocess.run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "-o", out, out + ".o"], check=True)
+    subprocess.run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", out, out + ".o"], check=True)
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -123,7 +123,9 @@ class WasmParity(unittest.TestCase):
     def test_one_worker_makes_no_deep_copies(self):
         # D133: with one worker nothing is shared between threads, so values
         # crossing between tasks (arguments, captures, results) keep their
-        # counts: the program's own functions call no deep-copy routine
+        # counts: the program's own functions call no deep-copy routine, and
+        # no type or environment has one (MYLA-1733: a tenth of a lib/ui
+        # program's module once, reached only from the environments' records)
         source = ("struct Job {\n    xs: [int],\n    tags: [str: int],\n}\n\n"
                   "async fun work(j: Job) -> int {\n    return j.xs.len() + j.tags.len()\n}\n\n"
                   "async fun names(n: int) -> [str] {\n    return [\"a\", f\"{n}\"]\n}\n\n"
@@ -140,11 +142,9 @@ class WasmParity(unittest.TestCase):
         bodies = re.findall(r"^(myla_(?:main|work|names)[A-Za-z0-9_]*):\n(.*?)\n\tend_function", asm, re.M | re.S)
         self.assertGreater(len(bodies), 3)
         for name, body in bodies:
-            # (an environment's record routines, and their members' halves, MYLA-415)
-            if name.endswith(("_env_deep", "_env_clone", "_env_drop", "_env_deep_m", "_env_clone_m")):
-                continue
             with self.subTest(function=name):
                 self.assertEqual(re.findall(r"call \S*(?:deep|dclone)\S*", body), [])
+        self.assertEqual(re.findall(r"^\S*(?:deep|dclone|env_clone)\S*:", asm, re.M), [])
 
     def test_examples(self):
         for path in sorted(glob.glob(os.path.join(_REPO, "examples", "*.my"))):

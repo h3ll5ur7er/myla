@@ -1,0 +1,2 @@
+(import (ipath 0 ["shapes"]) [(iitem "circle" nil)] nil false)
+(fun "main" [] nil (block [(vardecl "var" "c" nil (call (name "circle") [(str "unit") (int 1 nil false)])) (exprstmt (call (getfield (name "c") "grow") [(int 2 nil false)])) (exprstmt (call (name "print") [(call (getfield (name "c") "area") [])]))]) [] [] nil false)

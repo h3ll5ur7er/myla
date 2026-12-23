@@ -1,0 +1,164 @@
+// The language audit (MYLA-1641, D488): in the pseudo-locale `qps` a
+// window's every message is longer and bracketed; the audit reports a
+// label that is no message, text cut by its line limit or wider than its
+// box, an element clipped by an ancestor and one outside the window, and
+// in any locale a control's label on more lines than in the reference, and
+// passes over what `.verbatim()` marks. Findings on both runners.
+
+import std.test as t
+import std.i18n as i18n
+from std.i18n import Message, Catalog, Source
+import std.locale_en_gb as en_gb
+import std.locale_de_ch as de_ch
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button, toggle, spacer, findings_text
+
+const EN: str = "title = Settings\nsave = Save\nnote = A sentence that is long enough to need two lines here\nwifi = Wi-Fi\nreload = Reload\n"
+const DE: str = "title = Einstellungen\nsave = Speichern\nnote = Ein Satz, der auch hier lang genug für zwei Zeilen ist\nwifi = WLAN\nreload = Neu laden\n"
+
+fun m(key: str) -> Message {
+    return Message { domain: "faults", key: key, args: [] }
+}
+
+fun catalog_for(tags: [str]) -> Catalog {
+    return i18n.catalog_of("faults", tags, [Source { tag: "en-GB", text: EN, locale: en_gb.locale }, Source { tag: "de-CH", text: DE, locale: de_ch.locale }], "en-GB")
+}
+
+struct Faults {
+    good: bool,
+}
+
+impl Model<int, ()> for Faults {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        if self.good {
+            return vstack(spacing: 6, alignment: .Leading) {
+                text(m("title"))
+                text("Ada Lovelace").verbatim().id("user")
+                toggle(m("wifi"), ui.constant(true))
+            }
+            .padding(8)
+            .messages("faults", catalog_for)
+        }
+        return vstack(spacing: 6, alignment: .Leading) {
+            text(m("title"))
+            // a string in the code: no catalog reaches it
+            button("Delete", cx.send(1)).id("hard")
+            // cut at one line once it is longer
+            text(m("note")).line_limit(1).frame(width: 200).id("cut")
+            // a word taller than its box once it wraps, clipped
+            text(m("save")).frame(width: 30, height: 14).clipped().id("narrow")
+            // a button's own label cut
+            ui.button_view(text(m("note")).line_limit(1).frame(width: 100), cx.send(3)).id("short")
+            // pushed out of the window
+            hstack(spacing: 6) {
+                spacer(min: 250)
+                button(m("save"), cx.send(2)).id("out")
+            }
+            .frame(width: 300)
+        }
+        .padding(8)
+        .frame(width: 300, alignment: .TopLeading)
+        .messages("faults", catalog_for)
+    }
+}
+
+fun rules(fs: [ui.Finding]) -> str {
+    var out: [str] = []
+    for f in fs {
+        out.push(f"{f.rule} {f.query}")
+    }
+    return out.join("; ")
+}
+
+#test
+async fun each_fault_in_the_pseudo_locale() {
+    var a = ui.test(Faults { good: false }, ()).locale("qps")
+    let fs = a.language_audit()
+    let r = rules(fs)
+    t.expect(r.contains("plain-text by.id(\"hard\")"), r)
+    t.expect(r.contains("truncated by.id(\"cut\")"), r)
+    t.expect(r.contains("truncated by.id(\"narrow\")") || r.contains("clipped by.id(\"narrow\")"), r)
+    t.expect(r.contains("truncated by.id(\"short\")"), r)
+    t.expect(r.contains("outside by.id(\"out\")"), r)
+    // the bracketed messages aren't text in the code
+    t.expect(!r.contains("plain-text by.message_key"), r)
+}
+
+#test
+async fun a_window_of_messages_and_verbatim_text_passes() {
+    var a = ui.test(Faults { good: true }, ()).locale("qps")
+    let fs = a.language_audit()
+    t.expect_eq(findings_text(fs), "")
+}
+
+struct Squeezed {
+    n: int,
+}
+
+// A button too narrow for its label in German, one wide enough, a
+// paragraph that wraps in both, a button of two lines in both.
+impl Model<int, ()> for Squeezed {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        self.n += msg
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return vstack(spacing: 6, alignment: .Leading) {
+            button(m("reload"), cx.send(1)).id("narrow").frame(width: 90)
+            button(m("reload"), cx.send(1)).id("wide")
+            text(m("note")).frame(width: 150).id("text")
+            button(m("note"), cx.send(1)).id("two").frame(width: 200)
+        }
+        .padding(8)
+        .messages("faults", catalog_for)
+    }
+}
+
+// A button's label that takes more lines than in the reference
+// (MYLA-1707), in a shipped locale and in the pseudo-locale.
+#test
+async fun a_label_that_wraps_where_the_references_doesnt() {
+    var a = ui.test(Squeezed { n: 0 }, ()).locale("de-CH")
+    let fs = a.language_audit()
+    t.expect_eq(findings_text(fs.filter((f) => f.rule == "wrapped")), f"wrapped by.id(\"narrow\") at {a.find(by.id("narrow")).rect}: \"Neu laden\" takes 2 lines, \"Reload\" 1 in en-GB")
+    // the window it looked at is as it was, in its language
+    t.expect_eq(a.find(by.id("wide")).label, "Neu laden")
+    t.expect_eq(a.lang_tag(), "de-CH")
+    // nothing to compare in the reference itself
+    var e = ui.test(Squeezed { n: 0 }, ())
+    t.expect_eq(findings_text(e.language_audit().filter((f) => f.rule == "wrapped")), "")
+}
+
+struct Row {
+    label: ui.Label,
+}
+
+impl Model<int, ()> for Row {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return hstack(spacing: 8) {
+            text(self.label).layout_priority(1).id("words")
+            ui.progress(0.5).frame(max_width: ui.INFINITY)
+        }
+        .frame(width: 240)
+        .messages("faults", catalog_for)
+    }
+}
+
+// A message keeps the priority its view was given: it was lost where the
+// message was made text, and the bar beside it took half the row.
+#test
+async fun a_messages_view_keeps_its_layout_priority() {
+    var plain = ui.test(Row { label: ui.Label.Plain("A sentence that is long") }, ())
+    var said = ui.test(Row { label: ui.Label.Said(m("note")) }, ())
+    t.expect(plain.find(by.id("words")).rect.width > 130.0)
+    t.expect(said.find(by.id("words")).rect.width > 130.0, f"{said.find(by.id("words")).rect}")
+}

@@ -1,4 +1,4 @@
-// std.btree: a sorted map and a sorted set (MYLA-343, D164).
+// std.btree: a sorted map and a sorted set.
 //
 // `SortedMap<K, V>` maps keys of an ordered type (`K: Ord`) to values and
 // keeps them in key order; `SortedSet<T>` is a map to `()`. Both are B+
@@ -20,9 +20,8 @@
 // minimum before it enters it, from a sibling or by merging the two. So the
 // leaf it ends at has room, or a key to spare, and nothing travels back up.
 //
-// A constructor needs an expected type, which fixes `K` and `V` (MYLA-315):
-// `var m: SortedMap<str, int> = btree.new()`, a field, a parameter or a
-// return type.
+// A constructor needs an expected type, which fixes `K` and `V`: `var m:
+// SortedMap<str, int> = btree.new()`, a field, a parameter or a return type.
 
 import std.list as list_m // `insert`, `remove_at`, `extend` of a node's lists
 import std.option as option_m // `is_none` and `map` in the tests
@@ -632,7 +631,7 @@ impl<K: Ord, V> Tree<K, V> {
 
 // A map that keeps its keys in order.
 pub struct SortedMap<K, V> {
-    t: Tree<K, V>,
+    priv t: Tree<K, V>,
 }
 
 // An empty sorted map.
@@ -722,9 +721,9 @@ impl<K: Ord, V> SortedMap<K, V> {
         return self.t.items()
     }
 
-    // An iterator over the keys with their values, in order (D171): `for kv
-    // in m.iter()`, or a pipeline of `std.iter`. It walks the leaves as it
-    // goes and holds the map as it is now.
+    // An iterator over the keys with their values, in order: `for kv in
+    // m.iter()`, or a pipeline of `std.iter`. It walks the leaves as it goes
+    // and holds the map as it is now.
     fun iter(self) -> SortedMapIter<K, V> {
         return SortedMapIter { w: walk_of(self.t) }
     }
@@ -781,7 +780,7 @@ impl<K: Ord, V> Walk<K, V> {
 
 // A sorted map's entries one at a time, in key order.
 pub struct SortedMapIter<K, V> {
-    w: Walk<K, V>,
+    priv w: Walk<K, V>,
 }
 
 impl<K: Ord, V> Iterator<(K, V)> for SortedMapIter<K, V> {
@@ -792,7 +791,7 @@ impl<K: Ord, V> Iterator<(K, V)> for SortedMapIter<K, V> {
 
 // A sorted set's elements one at a time, in order.
 pub struct SortedSetIter<T> {
-    w: Walk<T, ()>,
+    priv w: Walk<T, ()>,
 }
 
 impl<T: Ord> Iterator<T> for SortedSetIter<T> {
@@ -805,7 +804,7 @@ impl<T: Ord> Iterator<T> for SortedSetIter<T> {
 
 // A set that keeps its elements in order.
 pub struct SortedSet<T> {
-    t: Tree<T, ()>,
+    priv t: Tree<T, ()>,
 }
 
 // An empty sorted set.
@@ -902,8 +901,7 @@ impl<T: Ord> SortedSet<T> {
         return self.t.keys()
     }
 
-    // An iterator over the elements, in order (D171), as `SortedMap`'s
-    // `iter`.
+    // An iterator over the elements, in order, as `SortedMap`'s `iter`.
     fun iter(self) -> SortedSetIter<T> {
         return SortedSetIter { w: walk_of(self.t) }
     }
@@ -926,8 +924,7 @@ impl<T: Ord> SortedSet<T> {
         return e
     }
 
-    // The elements of either set, in order. A merge of the two, in
-    // O(n + m).
+    // The values that are in one set or the other, in order.
     fun union(self, other: SortedSet<T>) -> SortedSet<T> {
         let a = self.t.keys()
         let b = other.t.keys()
@@ -956,7 +953,7 @@ impl<T: Ord> SortedSet<T> {
         return set_of_sorted(out)
     }
 
-    // The elements of both sets, in order, in O(n + m).
+    // The values that are in both sets, in order.
     fun intersection(self, other: SortedSet<T>) -> SortedSet<T> {
         let a = self.t.keys()
         let b = other.t.keys()
@@ -977,7 +974,7 @@ impl<T: Ord> SortedSet<T> {
         return set_of_sorted(out)
     }
 
-    // The elements of this set that `other` hasn't, in order, in O(n + m).
+    // The values of this set that `other` doesn't have, in order.
     fun difference(self, other: SortedSet<T>) -> SortedSet<T> {
         let a = self.t.keys()
         let b = other.t.keys()

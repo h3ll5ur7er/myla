@@ -1,0 +1,1 @@
+err 11 33 11:33-11:34 parse: '$' binds a plain path of state fields ('$form.title'), not a call, an index or a tuple's field: write the 'Binding' by hand, with 'action { … }' in its 'set'

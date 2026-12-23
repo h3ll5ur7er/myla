@@ -59,7 +59,7 @@ note: in 'hop' with T = Big: a value of a type parameter takes the words of its 
 
 with `fun hop<T>(x: T) -> int { become count(5, x, x) }` called once with an `int` and once with a struct of seven `int64` fields. No function with type parameters of its own in `lib/std/`, `selfhost/`, `tools/` or `examples/` contains a `become` (a scan of the sources), so this is a corner.
 
-**2. A polymorphic recursion through a trait's method** ([[Language/Generics#how-generics-run]], [[MYLA-415]]): which impl a call reaches depends on the type, so the checker can't see the growth; `myla build` refuses the call once the type arguments are 65 types deep or past 4,096 parts, and the interpreter runs it. Undecidable in general; documented.
+**2. A polymorphic recursion through a trait's method** ([[Architecture/Reference-notes/Notes-on-the-language#how-generics-run]], [[MYLA-415]]): which impl a call reaches depends on the type, so the checker can't see the growth; `myla build` refuses the call once the type arguments are 65 types deep or past 4,096 parts, and the interpreter runs it. Undecidable in general; documented.
 
 **3. A `Format` bound met by an impl on a list.** `impl Format for [int]` is accepted, but a list still can't be printed ([[Language/Methods-and-traits]], the builtins' table): a `T: Format` instantiated with `[int]` passes the call's bound check and then fails in the runners, differently in each:
 

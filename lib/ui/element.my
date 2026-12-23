@@ -1,11 +1,10 @@
-// The element tree (MYLA-1183, docs/Architecture/UI.md, D353): what
-// survives a rebuild. Each frame's views are matched with the last frame's
-// elements, by key among siblings or else by position among the unkeyed
-// siblings of the same kind; a matched view takes the element's number
-// (`eid`), which keys everything an element keeps (its box, pressed,
-// hovered, focused, a field's text). Matching also resolves the tree:
-// groups join their container, `with_env` views are made, and a control
-// gets its look from its state.
+// The element tree (docs/Architecture/UI.md): what survives a rebuild. Each
+// frame's views are matched with the last frame's elements, by key among
+// siblings or else by position among the unkeyed siblings of the same kind;
+// a matched view takes the element's number (`eid`), which keys everything
+// an element keeps (its box, pressed, hovered, focused, a field's text).
+// Matching also resolves the tree: groups join their container, `with_env`
+// views are made, and a control gets its look from its state.
 
 import std.hash as hash
 from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, text, rectangle, group, for_each, with_env, button, no_action, env
@@ -13,6 +12,10 @@ from .theme import light, Color
 from .richtext import Span
 from .scroll import ScrollWorld, scroll_world
 from .overlay import OverlayWorld, overlay_world
+from std.json import Json
+from .local import SlotQueue, local_child
+from .lang import Lang, catalog_key, digits_in, unknown_domain
+from std.i18n import Message, Catalog
 
 // An element: its number, its kind's name, its key, its children.
 #derive(Eq)
@@ -26,7 +29,7 @@ pub struct Element {
 // The states a control's look depends on, by element.
 #derive(Eq)
 pub struct Marks {
-    pressed: int,
+    priv pressed: int,
     hovered: int,
     focused: int,
 }
@@ -39,17 +42,29 @@ pub fun no_element() -> Element {
     return Element { eid: 0, tag: "", key: "", kids: [] }
 }
 
-// Matches views with the last tree and numbers new elements (internal).
+// Matches views with the last tree and numbers new elements (internal);
+// `gone` collects the last tree's elements that no view matched. The slots'
+// values by element (`slots`, lent by the runtime), where their writes go,
+// and the slots it expanded with their first values (`locals`).
 pub struct Matcher {
-    next: int,
-    marks: Marks,
-    wake: int64,
-    scroll: ScrollWorld,
-    overlay: OverlayWorld,
+    priv next: int,
+    priv gone: [int],
+    priv marks: Marks,
+    priv wake: int64,
+    priv scroll: ScrollWorld,
+    priv overlay: OverlayWorld,
+    priv slots: [int: Json],
+    priv slot_queue: SlotQueue,
+    priv locals: [int: Json],
+    // the catalogs made so far, by `catalog_key` (lent by the runtime:
+    // a catalog is made once, when a message of its domain is first shown
+    // in its locale, MYLA-1635)
+    priv cats: [str: Catalog],
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
-    return Matcher { next: next, marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world() }
+    return Matcher { next: next, gone: [], marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world(),
+                     slots: [:], slot_queue: None, locals: [:], cats: [:] }
 }
 
 // The children of a container with groups joined into it: a group's
@@ -115,6 +130,17 @@ fun mod_fp(h: Hasher, m: Mod) -> Hasher {
         SetTheme(t) => h.add_u64(16u64).add(t)
         Environment(k, x) => h.add_u64(17u64).add_str(k).add_str(x)
         Style(_) => h.add_u64(18u64)
+        AccessHeading(n) => h.add_u64(19u64).add_i32(n)
+        AccessLabel(x) => h.add_u64(20u64).add_str(x)
+        AccessHint(x) => h.add_u64(21u64).add_str(x)
+        AccessHidden => h.add_u64(22u64)
+        SetLive(l) => h.add_u64(23u64).add(l)
+        Message(m) => h.add_u64(24u64).add(m)
+        Locale(tags) => h.add_u64(25u64).add_str(tags.join(","))
+        Messages(d, _) => h.add_u64(26u64).add_str(d)
+        Baseline(n) => h.add_u64(27u64).add_i32(n)
+        // no size changes with these
+        Animation(_, _) | Transition(_, _) => h
     }
 }
 
@@ -128,7 +154,12 @@ fun layout_fp(v: View) -> uint64 {
     var h = hash.new().add_str(v.tag())
     match v.kind {
         Text(s) => { h = h.add_str(s) }
-        Image(img) => { h = h.add_i32(img.width).add_i32(img.height) }
+        Image(img, fit) => {
+            h = h.add_i32(img.width).add_i32(img.height)
+            if let Some(f) = fit {
+                h = h.add(f)
+            }
+        }
         Shape(sh) => { h = h.add(sh) }
         Spacer(n) => { h = h.add_i32(n) }
         Stack(sp, _) => { h = h.add_i32(sp.spacing).add(sp.h).add(sp.v) }
@@ -183,48 +214,127 @@ fun is_group(v: View) -> bool {
 // `k` with no children: a leaf's look needs none.
 fun needs_env(k: Kind) -> bool {
     return match k {
-        Empty | Text(_) | Image(_) | Shape(_) | Spacer(_) | Divider => false
+        Empty | Text(_) | Image(_, _) | Shape(_) | Spacer(_) | Divider => false
         _ => true
     }
 }
 
-// `v` with its `with_env` made (the reader's modifiers outside the
-// result's), and a group alone turned into a vertical stack.
-fun made(v: View, e: Env) -> View {
-    match v.kind {
-        Reader(f) => {
-            var r = made(f(env_inside(v, e)), e)
-            for m in v.mods {
-                r.mods.push(m)
-            }
-            if r.key.len() == 0 {
-                r.key = v.key
-            }
-            if r.id.len() == 0 {
-                r.id = v.id
-            }
-            if r.tap.is_none() {
-                r.tap = v.tap
-            }
-            return r
-        }
-        Group(kids) => {
-            var s = vstack(children: kids)
-            s.mods = v.mods
-            s.key = v.key
-            s.id = v.id
-            s.tap = v.tap
-            return s
-        }
-        _ => { return v }
+// `r`, made of the reader or message `v`, with `v`'s modifiers outside its
+// own and `v`'s key, id, tap and priority where it has none.
+fun outside(made: View, v: View) -> View {
+    var r = made
+    for m in v.mods {
+        r.mods.push(m)
+    }
+    if r.key.len() == 0 {
+        r.key = v.key
+    }
+    if r.id.len() == 0 {
+        r.id = v.id
+    }
+    if r.tap.is_none() {
+        r.tap = v.tap
+    }
+    if r.priority == 0 {
+        r.priority = v.priority
+    }
+    return r
+}
+
+// Whether `v` or a view inside it is a message's (`Said`), still to be
+// made text.
+fun has_said(v: View) -> bool {
+    return match v.kind {
+        Said(_, _) => true
+        _ => v.children().any(has_said)
     }
 }
 
 impl Matcher {
+    // `v` with its `with_env` made (the reader's modifiers outside the
+    // result's), a message's view made of its text (the message noted on
+    // it, outermost), and a group alone turned into a vertical stack.
+    priv fun made(var self, v: View, e: Env) -> View {
+        match v.kind {
+            Reader(f) => {
+                var r = self.made(f(env_inside(v, e)), e)
+                return outside(r, v)
+            }
+            Said(m, build) => {
+                var r = self.made(build(self.said_text(m, env_inside(v, e).lang)), e)
+                r = outside(r, v)
+                r.mods.push(Mod.Message(m))
+                return r
+            }
+            Group(kids) => {
+                var s = vstack(children: kids)
+                s.mods = v.mods
+                s.key = v.key
+                s.id = v.id
+                s.tap = v.tap
+                s.priority = v.priority
+                return s
+            }
+            _ => { return v }
+        }
+    }
+
+    // The text of the message `m` in the language `l`: by its domain's
+    // catalog for `l`'s tags, made the first time and kept.
+    priv fun said_text(var self, m: Message, l: Lang) -> str {
+        let key = catalog_key(m.domain, l.tags)
+        if let Some(c) = self.cats.get(key) {
+            return c.text(m)
+        }
+        if let Some(c) = l.made_catalog(m.domain) {
+            self.cats[key] = c
+            return c.text(m)
+        }
+        if let Some(make) = l.maker(m.domain) {
+            let c = make(l.tags)
+            self.cats[key] = c
+            return c.text(m)
+        }
+        return unknown_domain(m)
+    }
+
+    // A number of lib/ui's own (`digits`) as the language `l` writes it: what
+    // a stepper draws (MYLA-1719). The catalog that says the locale is kept
+    // as a message's is.
+    priv fun number_text(var self, digits: str, l: Lang) -> str {
+        if l.unasked() {
+            return digits
+        }
+        let key = l.main_key()
+        let c = match self.cats.get(key) {
+            Some(k) => k
+            None => l.main_catalog()
+        }
+        self.cats[key] = c
+        return digits_in(digits, c.locale())
+    }
+
+    // `v` with every message's view inside it made (a button's label,
+    // which the semantic tree reads before its look is matched).
+    priv fun said_made(var self, v: View, e: Env) -> View {
+        if !has_said(v) {
+            return v
+        }
+        if let Said(_, _) = v.kind {
+            return self.made(v, e)
+        }
+        let inside = env_inside(v, e)
+        var kids: [View] = []
+        for k in v.children() {
+            kids.push(self.said_made(k, inside))
+        }
+        return v.with_children(kids)
+    }
+
     // The view `v`, placed where the environment is `e`, matched with the
     // element `old` (`eid` 0: none): the view resolved, with its element.
-    fun resolve(var self, given: View, e: Env, old: Element) -> (View, Element) {
-        var v = made(given, e)
+    priv fun resolve(var self, given: View, e: Env, old: Element) -> (View, Element) {
+        var v = self.made(given, e)
         let tag = v.tag()
         var eid = 0
         if old.eid > 0 && old.tag == tag {
@@ -232,16 +342,23 @@ impl Matcher {
         } else {
             self.next += 1
             eid = self.next
+            self.drop(old)
         }
         v.eid = eid
         if !needs_env(v.kind) {
+            if eid == old.eid {
+                self.drop_all(old.kids)
+            }
             v.fp = layout_fp(v)
             return (v, Element { eid: eid, tag: tag, key: v.key, kids: [] })
         }
         let inside = env_inside(v, e)
         // a control's look, from its state
         match v.kind {
-            Button(label, a, _) => {
+            Button(given_label, a, look) => {
+                // a message in the label made text now: the tree reads it
+                let label = self.said_made(given_label, inside)
+                v.kind = Kind.Button(label, a, look)
                 let st = ButtonState { label: label, pressed: self.marks.pressed == eid, hovered: self.marks.hovered == eid,
                                        focused: self.marks.focused == eid, enabled: !inside.disabled }
                 let f = inside.button_style
@@ -254,10 +371,18 @@ impl Matcher {
             Layer(spec, _) => { v = self.layer_view(v, spec, eid, inside) }
             Dnd(_, _) => { v = self.dnd_look(v, eid, inside) }
             Pane(_, _) => { v = self.pane_look(v, eid, inside) }
+            Local(spec, _) => {
+                // the slot's value read back now that its element is known
+                self.locals[eid] = spec.first
+                v = v.with_children([self.made(local_child(spec, eid, self.slots.get(eid), self.slot_queue), inside)])
+            }
             _ => {}
         }
         let kids = flatten(v.children())
         if kids.len() == 0 {
+            if eid == old.eid {
+                self.drop_all(old.kids)
+            }
             if v.children().len() > 0 {
                 v = v.with_children([])
             }
@@ -278,6 +403,13 @@ impl Matcher {
                 p += 1
                 out_views.push(rv)
                 out_elems.push(re)
+            }
+            // the keyed old children, and the unkeyed ones past the last
+            // matched, are gone
+            for i in 0..olds.len() {
+                if olds[i].key.len() > 0 || i >= p {
+                    self.drop(olds[i])
+                }
             }
             v = v.with_children(out_views)
             v.fp = layout_fp(v)
@@ -322,9 +454,28 @@ impl Matcher {
             out_views.push(rv)
             out_elems.push(re)
         }
+        for o in olds {
+            if !used.contains(o.eid) {
+                self.drop(o)
+            }
+        }
         v = v.with_children(out_views)
         v.fp = layout_fp(v)
         return (v, Element { eid: eid, tag: tag, key: v.key, kids: out_elems })
+    }
+
+    // The old element `o` and everything in it gone (none for `eid` 0).
+    priv fun drop(var self, o: Element) {
+        if o.eid > 0 {
+            self.gone.push(o.eid)
+            self.drop_all(o.kids)
+        }
+    }
+
+    priv fun drop_all(var self, os: [Element]) {
+        for o in os {
+            self.drop(o)
+        }
     }
 }
 
@@ -421,4 +572,26 @@ fun ring(v: View) -> Option<Color> {
         }
     }
     return found
+}
+
+#test
+fun the_elements_no_view_matched_are_gone() {
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (_, first) = m.resolve(rows(["a", "b", "c"], true), e, no_element())
+    assert(m.gone.len() == 0)
+    // a keyed row removed: it alone
+    let (_, second) = m.resolve(rows(["a", "c"], true), e, first)
+    assert(m.gone == [first.kids[1].eid])
+    // unkeyed rows replaced by fewer of another kind: both old ones
+    m.gone = []
+    let (_, third) = m.resolve(vstack { text("x"); text("y") }, e, no_element())
+    let (_, fourth) = m.resolve(vstack { rectangle() }, e, third)
+    assert(m.gone.sorted() == [third.kids[0].eid, third.kids[1].eid])
+    assert(fourth.eid == third.eid)
+    // a container of another kind: it and everything in it
+    m.gone = []
+    let (_, fifth) = m.resolve(hstack { text("z") }, e, fourth)
+    assert(m.gone.sorted() == [fourth.eid, fourth.kids[0].eid])
+    assert(fifth.eid != fourth.eid)
 }

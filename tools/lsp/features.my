@@ -5,7 +5,7 @@
 
 from ...selfhost.lexer import lex
 from ...selfhost.tokens import Token, TokenKind, keywords, soft_keywords
-from .symbols import Symbol, SymKind, Range
+from .symbols import Symbol, SymKind, Range, is_priv_detail, without_priv
 from .text import lines_of, to_lsp, code_points, utf16_units, is_word, Pos
 
 // A range in a file.
@@ -71,6 +71,7 @@ pub fun index_identifiers(lines: [str], toks: [Token]) -> [str: [Range]] {
 // A declaration as hover shows it.
 #test("get", SymKind.Function, "fun get() -> int")["fun get() -> int"]
 #test("x", SymKind.Field, "int")["x: int"]
+#test("n", SymKind.Field, "priv int")["priv n: int"] // a `priv` field (D395)
 #test("B", SymKind.EnumMember, "(int)")["B(int)"]
 pub fun render(name: str, kind: SymKind, detail: str) -> str {
     return match kind {
@@ -81,7 +82,7 @@ pub fun render(name: str, kind: SymKind, detail: str) -> str {
         SymKind.Interface => detail,
         SymKind.Impl => detail,
         SymKind.EnumMember => name + detail,
-        SymKind.Field => name + ": " + detail,
+        SymKind.Field => if is_priv_detail(detail) { "priv " + name + ": " + without_priv(detail) } else { name + ": " + detail },
         SymKind.Constant => "const " + name + ": " + detail,
         SymKind.TypeAlias => "typealias " + name + " = " + detail,
     }

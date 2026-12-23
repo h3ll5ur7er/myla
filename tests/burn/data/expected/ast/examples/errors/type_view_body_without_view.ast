@@ -1,0 +1,5 @@
+(fun "blank" [(param "title" (tref "str" []))] (tref "%vw.View" []) (block [(vardecl "let" "%_title" nil (name "title")) (vardecl "let" "n" nil (call (getfield (name "title") "len") []))]) [(attr "%view" [(str "view") (str "blank")] nil)] [] nil false)
+(import (ipath 0 ["ui" "view"]) nil "%vw" false)
+(import (ipath 0 ["ui" "binding"]) nil "%vb" false)
+(import (ipath 0 ["ui" "local"]) nil "%vl" false)
+(fun "main" [] nil (block [(vardecl "let" "v" nil (call (name "blank") [(str "x")]))]) [] [] nil false)

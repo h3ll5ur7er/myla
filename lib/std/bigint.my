@@ -1,4 +1,4 @@
-// std.bigint — arbitrary-precision integers (MYLA-345).
+// std.bigint — arbitrary-precision integers.
 //
 // A `BigInt` is a sign and a magnitude: a list of 32-bit limbs, least
 // significant first, with no high zero limbs, so zero is the empty list and
@@ -54,8 +54,8 @@ const MAX_BITS: int = 2147483616     // MAX_LIMBS * 32
 // An integer of any size: its sign and its magnitude (see the top).
 #derive(Eq, Hash)
 pub struct BigInt {
-    negative: bool,
-    mag: [uint32],
+    priv negative: bool,
+    priv mag: [uint32],
 }
 
 // --- magnitudes -------------------------------------------------------------
@@ -1010,8 +1010,7 @@ impl BigInt {
     }
 
     // The integer to the power `exp`, by squaring from the exponent's top
-    // bit; 0^0 is 1. A power of more than MAX_BITS bits is a runtime error
-    // (D184).
+    // bit; 0^0 is 1. A power of more than MAX_BITS bits is a runtime error.
     #test(BigInt { negative: false, mag: [2u32] }, 4294967295u32)[panic("bigint.pow: an exponent of 4294967295 makes more than 2147483616 bits")]
     #test(BigInt { negative: true, mag: [1u32] }, 4294967295u32)[BigInt { negative: true, mag: [1u32] }]
     #test(BigInt { negative: true, mag: [2u32] }, 33u32)[BigInt { negative: true, mag: [0u32, 2u32] }]
@@ -1049,8 +1048,8 @@ impl BigInt {
         return (make(self.negative != other.negative, qr.0), make(self.negative, qr.1))
     }
 
-    // The quotient rounded down and the remainder with the sign of `other`,
-    // as Python's `//` and `%` give them.
+    // The quotient rounded down, and in `mod_floor` its remainder, which has
+    // the sign of `other`.
     #test(BigInt { negative: true, mag: [7u32] }, BigInt { negative: false, mag: [2u32] })[BigInt { negative: true, mag: [4u32] }]
     #test(BigInt { negative: true, mag: [6u32] }, BigInt { negative: false, mag: [2u32] })[BigInt { negative: true, mag: [3u32] }]
     fun div_floor(self, other: BigInt) -> BigInt {
@@ -1093,7 +1092,7 @@ impl BigInt {
     }
 
     // self * 2^n; a negative `n` is a runtime error, and so is one that
-    // makes more than MAX_BITS bits (D184).
+    // makes more than MAX_BITS bits.
     #test(BigInt { negative: true, mag: [3u32] }, 32)[BigInt { negative: true, mag: [0u32, 3u32] }]
     #test(BigInt { negative: false, mag: [5u32] }, 2147483646)[panic("bigint.shl: a shift of 2147483646 makes more than 2147483616 bits")] // the review's C13
     #test(BigInt { negative: false, mag: empty() }, 2147483647)[zero()]
@@ -1108,8 +1107,8 @@ impl BigInt {
         return make(self.negative, mag_shl(self.mag, n))
     }
 
-    // self / 2^n rounded down, as Python's `>>`: -1 stays -1. A negative
-    // `n` is a runtime error.
+    // The number divided by 2^n and rounded down, so -1 stays -1. A negative
+    // `n` stops the program.
     #test(BigInt { negative: false, mag: [0u32, 3u32] }, 33)[BigInt { negative: false, mag: [1u32] }]
     #test(BigInt { negative: true, mag: [5u32] }, 1)[BigInt { negative: true, mag: [3u32] }]
     #test(BigInt { negative: true, mag: [1u32] }, 100)[BigInt { negative: true, mag: [1u32] }]
@@ -1163,7 +1162,7 @@ impl BigInt {
     }
 
     // the low 64 bits of the magnitude
-    fun mag_u64(self) -> uint64 {
+    priv fun mag_u64(self) -> uint64 {
         var u: uint64 = 0
         if self.mag.len() > 0 {
             u = self.mag[0] as uint64
@@ -1268,11 +1267,9 @@ fun fill_to(text: str, sp: fmt.Spec) -> str {
     return sb.build()
 }
 
-// In decimal, or in hex, binary or octal with the kinds `x`, `X`, `b` and
-// `o` (`#` adds the prefix 0x, 0b or 0o); `+` writes the sign of a number
-// that isn't negative, `0` zeros after the sign up to the width; fill,
-// alignment (right by default) and width as for an integer. A precision is a
-// runtime error, as is a spec that isn't one.
+// The number as text: in decimal, or with `x`, `X`, `b` and `o` in
+// hexadecimal, binary or octal (`#` adds `0x`, `0b` or `0o`). Fill, alignment,
+// width, `+` and `0` work as for an `int`. Another format stops the program.
 impl Format for BigInt {
     #test(BigInt { negative: true, mag: [0u32, 1u32] }, "")["-4294967296"]
     #test(BigInt { negative: false, mag: [255u32] }, "#x")["0xff"]

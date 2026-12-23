@@ -1,0 +1,91 @@
+// The window tests/burn/test_window_uia.py reads and operates through UI
+// Automation (MYLA-1591): one of each kind of element the bridge has a
+// pattern for. Each message is printed, so that the test sees what an
+// action did.
+
+import ui
+import std.io as io
+from ui import Model, Context, Job, View, vstack, hstack, text, button, text_field, secure_field, toggle, slider, picker, progress, list, menu_button, item, options, run_with
+
+enum Msg { Name(str), Secret(str), Wrap(bool), Level(float), Size(str), Pick(str), Save, Rename }
+
+struct Form {
+    name: str,
+    secret: str,
+    wrap: bool,
+    level: float,
+    size: str,
+    picked: str,
+    saved: int,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => {
+                self.name = s
+                io.println(f"name {s}")
+            }
+            Secret(s) => { self.secret = s }
+            Wrap(b) => {
+                self.wrap = b
+                io.println(f"wrap {b}")
+            }
+            Level(x) => {
+                self.level = x
+                io.println(f"level {x}")
+            }
+            Size(s) => {
+                self.size = s
+                io.println(f"size {s}")
+            }
+            Pick(s) => {
+                self.picked = s
+                io.println(f"pick {s}")
+            }
+            Save => {
+                self.saved += 1
+                io.println(f"saved {self.saved}")
+                return [cx.announce("Saved")]
+            }
+            Rename => { io.println("rename") }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text("Form").font(.Title).accessibility_heading(1)
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            secure_field("Password", cx.bind(self.secret, Msg.Secret)).id("secret")
+            toggle("Wrap", cx.bind(self.wrap, Msg.Wrap)).id("wrap")
+            slider(cx.bind(self.level, Msg.Level), min: 0.0, max: 10.0).id("level").accessibility_label("Level").accessibility_hint("How loud")
+            picker("Size", cx.bind(self.size, Msg.Size), ["S", "M", "L"]) { (s) => s }
+            progress(0.25, label: "Upload")
+            hstack(spacing: 8) {
+                button("Save", cx.send(.Save)).id("save")
+                button("Never", cx.send(.Save)).id("never").disabled(true)
+                menu_button("More") { item("Rename", cx.send(.Rename)) }.id("more")
+            }
+            text(f"{self.saved} saved").live().id("saved")
+            text("Grüezi").locale("de-CH").id("greeting")
+            list(["a", "b", "c", "d", "e", "f"], (s) => s) { (s) => text(f"Row {s}") }
+                .row_height(20)
+                .selection(cx.bind(self.picked, Msg.Pick))
+                .id("rows")
+                .frame(height: 70)
+        }
+        .padding(12)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+#main
+async fun main() {
+    let form = Form { name: "Ada", secret: "abc", wrap: false, level: 2.0, size: "M", picked: "", saved: 0 }
+    let first: [Msg] = []
+    match await run_with(form, (), options().title("Form").size(360, 480), first) {
+        Ok(end) => io.println(f"ended: {end.saved}")
+        Err(e) => io.println(f"no window: {e}")
+    }
+}

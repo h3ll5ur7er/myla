@@ -1,9 +1,8 @@
-// std.bmp: Windows bitmaps (MYLA-960). Reads 1, 4 and 8 bits a pixel with a
-// palette, 16, 24 and 32 bits, bottom-up and top-down, uncompressed
-// (BI_RGB), RLE8, RLE4 and BI_BITFIELDS (with an alpha mask, or
-// BI_ALPHABITFIELDS), in the core (OS/2 1.x), BITMAPINFOHEADER, V2, V3, V4
-// and V5 headers. Writes 24 bits, or 32 with an alpha mask (a V4 header)
-// when the image has alpha.
+// std.bmp: Windows bitmaps. Reads 1, 4 and 8 bits a pixel with a palette,
+// 16, 24 and 32 bits, bottom-up and top-down, uncompressed (BI_RGB), RLE8,
+// RLE4 and BI_BITFIELDS (with an alpha mask, or BI_ALPHABITFIELDS), in the
+// core (OS/2 1.x), BITMAPINFOHEADER, V2, V3, V4 and V5 headers. Writes 24
+// bits, or 32 with an alpha mask (a V4 header) when the image has alpha.
 //
 // A palette image decodes to Rgb; 16 and 32 bits to Rgba where an alpha mask
 // is given, else Rgb. A channel of fewer than 8 bits is scaled as Pillow
@@ -399,9 +398,8 @@ fun rle(b: [uint8], h: Header) -> Result<Image8, ImageError> {
 
 // -- writing --------------------------------------------------------------------
 
-// `img` as a BMP file, bottom-up: 24 bits (BI_RGB, a BITMAPINFOHEADER) for
-// a layout without alpha, gray repeated; 32 bits (BI_BITFIELDS with an
-// alpha mask, a BITMAPV4HEADER, sRGB) for one with alpha.
+// `img` as the bytes of a BMP file, with 24 bits a pixel, or 32 for a picture
+// with transparency. Gray is written as RGB.
 #test(image.from_data<uint8>(1, 1, Layout.Rgb, [1u8, 2u8, 3u8]).expect(""))[[66u8, 77u8, 58u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 54u8, 0u8, 0u8, 0u8, 40u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 24u8, 0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 19u8, 11u8, 0u8, 0u8, 19u8, 11u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u8, 2u8, 1u8, 0u8]]
 pub fun encode(img: Image8) -> [uint8] {
     let alpha = img.layout.has_alpha()

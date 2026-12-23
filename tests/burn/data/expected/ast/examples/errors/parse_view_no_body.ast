@@ -1,0 +1,1 @@
+err 4 6 4:6-4:11 parse: the view 'empty' has no 'body': write 'body { … }' with the view it shows

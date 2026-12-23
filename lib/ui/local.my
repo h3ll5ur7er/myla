@@ -1,0 +1,261 @@
+// A view's own state (docs/Architecture/UI.md): `local(name, initial) { (b)
+// => view }` is a slot its element keeps, as it keeps a scroll offset. The
+// value is stored erased, as std.json's `Json`, by element
+// (`Interaction.slots`), and read back typed when the matcher expands the
+// view once its element is known (as `with_env`'s views are made); a value
+// that doesn't decode is the initial one. A write is a request: the
+// binding's action posts the element and the new value to the runtime, which
+// stores it after the event's actions and matches the last views again,
+// without `update` or `body`.
+
+import std.task as task
+from std.json import Json, ToJson, FromJson
+from .view import View, Kind, Action, view_of, no_action, action_of, action_of_parts
+from .binding import Binding
+
+// A slot's view before it is matched (internal): its name, its first value
+// erased, and what makes its one child from the value stored and the way
+// to write a new one.
+pub struct LocalSpec {
+    priv name: str,
+    priv first: Json,
+    priv make: (Json, (Json) -> Action) -> View,
+}
+
+// Where a slot's writes go (internal): the runtime's queue of them (None
+// for a layout without a runtime: the writes do nothing).
+pub typealias SlotQueue = Option<task.Channel<(int, Json)>>
+
+// The kind's name: a slot named otherwise is another kind of element.
+pub fun local_tag(s: LocalSpec) -> str {
+    return "local:" + s.name
+}
+
+// Whether the tag `tag` is the slot of a `view` declaration's state, of the
+// view `view`, or of any view for "".
+#test("local:view:hits", "hits")[true]
+#test("local:view:hits#q", "hits")[true]
+#test("local:view:hits", "")[true]
+#test("local:view:hits_view", "hits")[false]
+#test("local:open", "")[false]
+pub fun is_view_tag(tag: str, view: str) -> bool {
+    let head = "local:view:"
+    if !tag.starts_with(head) {
+        return false
+    }
+    if view == "" {
+        return true
+    }
+    let rest = tag[head.len():]
+    return rest == view || rest.starts_with(view + "#")
+}
+
+// A view's state field as a test or a preview names it: `"field"`, or
+// `"view_name.field"` where the view must be named; the view's name ("" for
+// the nearest view's) and the field.
+#test("picked")[("", "picked")]
+#test("hits_view.picked")[("hits_view", "picked")]
+pub fun state_path(path: str) -> (str, str) {
+    var i = 0
+    while i < path.len() {
+        if path[i] == '.' {
+            return (path[:i], path[i + 1:])
+        }
+        i += 1
+    }
+    return ("", path)
+}
+
+// The field `k` of the object `j` (a view's state), None when it has none.
+#test(Json.Object([("a", Json.Int(1i64))]), "a")[Some(Json.Int(1i64))]
+#test(Json.Object([("a", Json.Int(1i64))]), "b")[None]
+#test(Json.Null, "a")[None]
+pub fun json_field(j: Json, k: str) -> Option<Json> {
+    return match j {
+        Object(fs) => field(fs, k)
+        _ => None
+    }
+}
+
+// The object `j` with its field `k` set to `v` (the field added when it
+// has none; `j` itself when it is no object).
+#test(Json.Object([("a", Json.Int(1i64)), ("b", Json.Null)]), "a", Json.Bool(true))[Json.Object([("a", Json.Bool(true)), ("b", Json.Null)])]
+#test(Json.Object([]), "a", Json.Null)[Json.Object([("a", Json.Null)])]
+pub fun json_with(j: Json, k: str, v: Json) -> Json {
+    let Object(fs) = j else {
+        return j
+    }
+    var out: [(str, Json)] = []
+    var found = false
+    for (n, x) in fs {
+        if n == k {
+            out.push((n, v))
+            found = true
+        } else {
+            out.push((n, x))
+        }
+    }
+    if !found {
+        out.push((k, v))
+    }
+    return Json.Object(out)
+}
+
+// Whether the tag `tag` is a slot's (the semantic tree passes over it).
+#test("local:open")[true]
+#test("vstack")[false]
+pub fun is_local_tag(tag: str) -> bool {
+    return tag.starts_with("local:")
+}
+
+// A view with one value of its own: `build` gets a binding to it. The value is
+// `initial` at first, and again after the view has been gone.
+pub fun local<T: ToJson + FromJson>(name: str, initial: T, build: (Binding<T>) -> View) -> View {
+    let first = initial.to_json()
+    return view_of(Kind.Local(LocalSpec { name: name, first: first, make: (j: Json, write: (Json) -> Action) => {
+        let value = match T.from_json(j) {
+            Ok(x) => x
+            Err(_) => initial
+        }
+        return build(Binding { value: value, set: (x: T) => write(x.to_json()) })
+    } }, []))
+}
+
+// What an action block of a `view` that assigns its state lowers to: the
+// view's state `now`, which the block made from the value the view was built
+// with (`b.value`), written as one write when it differs, then the block's
+// `Action` statements in order. A later write in the same event composes
+// with it.
+pub fun view_fire<T: ToJson>(b: Binding<T>, now: T, acts: [Action]) -> Action {
+    let changed = !same(now.to_json(), b.value.to_json())
+    let write = b.set(now)
+    return action_of_parts(() => if changed { [write].concat(acts) } else { acts })
+}
+
+// What `$f` and `$form.title` lower to: a binding to a part of the view's
+// state `b`, whose value is `value` and whose writes put a new one into the
+// state as `put` does.
+pub fun view_bind<S, U>(b: Binding<S>, value: U, put: (S, U) -> S) -> Binding<U> {
+    let old = b.value
+    let set = b.set
+    return Binding { value: value, set: (u: U) => set(put(old, u)) }
+}
+
+// The action that writes `j` into the slot of the element `eid` through
+// the queue `q`.
+pub fun slot_write(q: SlotQueue, eid: int, j: Json) -> Action {
+    let Some(ch) = q else {
+        return no_action()
+    }
+    return action_of(async () => {
+        let r = await ch.send((eid, j))
+    })
+}
+
+// The child of the slot `s` of the element `eid`, from the value `stored`
+// (None: none yet, the first value), its writes posted to `q`.
+pub fun local_child(s: LocalSpec, eid: int, stored: Option<Json>, q: SlotQueue) -> View {
+    let make = s.make
+    return make(stored.unwrap_or(s.first), (j: Json) => slot_write(q, eid, j))
+}
+
+// Two writes to one slot in one event composed: `w` was worked out from
+// `base`, the value the view was built with, and `cur` is the slot's value
+// after the event's earlier writes. What `w` changed from `base` is taken,
+// the rest kept from `cur`: an object field by field (a field absent, an
+// `Option`'s `None`, is a value too), anything else whole. So an alert's
+// button that writes one field and its dismissal that writes another both
+// take; a field both changed is the later's.
+#test(Json.Int(0i64), Json.Int(1i64), Json.Int(0i64))[Json.Int(1i64)]
+#test(Json.Int(0i64), Json.Int(1i64), Json.Int(2i64))[Json.Int(2i64)]
+#test(Json.Object([("a", Json.Int(0i64)), ("b", Json.Bool(false))]), Json.Object([("a", Json.Int(1i64)), ("b", Json.Bool(false))]), Json.Object([("a", Json.Int(0i64)), ("b", Json.Bool(true))]))[Json.Object([("a", Json.Int(1i64)), ("b", Json.Bool(true))])]
+#test(Json.Object([("a", Json.Int(0i64))]), Json.Object([("a", Json.Int(0i64)), ("n", Json.Str("x"))]), Json.Object([("a", Json.Int(2i64))]))[Json.Object([("a", Json.Int(2i64)), ("n", Json.Str("x"))])]
+#test(Json.Object([("n", Json.Str("x"))]), Json.Object([("n", Json.Str("x")), ("a", Json.Int(1i64))]), Json.Object([]))[Json.Object([("a", Json.Int(1i64))])]
+pub fun merged(base: Json, cur: Json, w: Json) -> Json {
+    if same(w, base) {
+        return cur
+    }
+    if same(cur, base) {
+        return w
+    }
+    let Object(bs) = base else {
+        return w
+    }
+    let Object(cs) = cur else {
+        return w
+    }
+    let Object(ws) = w else {
+        return w
+    }
+    var out: [(str, Json)] = []
+    for (k, v) in ws {
+        match (field(bs, k), field(cs, k)) {
+            (Some(b), Some(c)) => { out.push((k, merged(b, c, v))) }
+            _ => { out.push((k, v)) }
+        }
+    }
+    // the fields `w` hasn't: `cur`'s, unless `w` took away one `base` had
+    for (k, c) in cs {
+        if field(ws, k).is_none() && field(bs, k).is_none() {
+            out.push((k, c))
+        }
+    }
+    return Json.Object(out)
+}
+
+// Whether two values are the same (`Json` isn't `Eq`): an object's fields
+// in any order.
+#test(Json.Object([("a", Json.Int(1i64)), ("b", Json.Null)]), Json.Object([("b", Json.Null), ("a", Json.Int(1i64))]))[true]
+#test(Json.Array([Json.Str("a")]), Json.Array([Json.Str("b")]))[false]
+#test(Json.Int(1i64), Json.Float(1.0))[false]
+pub fun same(a: Json, b: Json) -> bool {
+    return match (a, b) {
+        (Null, Null) => true
+        (Bool(x), Bool(y)) => x == y
+        (Int(x), Int(y)) => x == y
+        (Float(x), Float(y)) => x == y
+        (Str(x), Str(y)) => x == y
+        (Array(xs), Array(ys)) => same_items(xs, ys)
+        (Object(xs), Object(ys)) => same_fields(xs, ys)
+        _ => false
+    }
+}
+
+fun same_items(xs: [Json], ys: [Json]) -> bool {
+    if xs.len() != ys.len() {
+        return false
+    }
+    for i in 0..xs.len() {
+        if !same(xs[i], ys[i]) {
+            return false
+        }
+    }
+    return true
+}
+
+fun same_fields(xs: [(str, Json)], ys: [(str, Json)]) -> bool {
+    if xs.len() != ys.len() {
+        return false
+    }
+    for (k, v) in xs {
+        match field(ys, k) {
+            Some(u) => {
+                if !same(v, u) {
+                    return false
+                }
+            }
+            None => { return false }
+        }
+    }
+    return true
+}
+
+// The field `k` of an object's fields.
+fun field(fs: [(str, Json)], k: str) -> Option<Json> {
+    for (n, v) in fs {
+        if n == k {
+            return Some(v)
+        }
+    }
+    return None
+}

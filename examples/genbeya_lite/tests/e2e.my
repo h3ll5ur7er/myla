@@ -1,0 +1,184 @@
+// What the end-to-end tests share (MYLA-1552, MYLA-1555): the built
+// program (`test.program()`) started on a copy of the fixture, its window
+// headless, driven with `ui.launch` through lib/ui's automation server;
+// the files of the copy read and written as another program would, and
+// waits for what the app shows or writes.
+
+import std.fs as fs
+import std.path as path
+import std.task as task
+import std.test as test
+from std.test import expect, expect_eq, fail
+import ui
+from ui import by, RemoteApp, Semantic
+from ui.by import Query
+
+// The app on `root`, its window 1920 by 900 points, the board loaded (the
+// status line has the figures). At the window's default 1280 by 800 the
+// board's third column is mostly scrolled out of view behind the task
+// pane, and a drag to its centre is refused (`TestApp.drag`'s aim).
+pub async fun started(root: str) -> RemoteApp {
+    var app = match await ui.launch(test.program(), [root]) {
+        Ok(a) => a
+        Err(why) => {
+            fail(f"Genbeya Lite doesn't start: {why}")
+            unreachable()
+        }
+    }
+    await app.resize(1920, 900)
+    return await until_one(app, by.id("status"), (n) => n.label.contains("findings"), "the board loaded")
+}
+
+// The app closed as its user closes it: it ended with 0, and said no
+// runtime error.
+pub async fun closed(app: RemoteApp) {
+    var a = app
+    expect_eq(await a.close(), 0)
+    let said = a.stderr()
+    expect(!said.contains("runtime error"), said)
+}
+
+// The query of the card of the task file `rel`.
+pub fun card(rel: str) -> Query {
+    return by.id(f"card-{rel}")
+}
+
+// `app` once an element `q` matches holds `holds`, at most ten seconds
+// (the tree asked for again meanwhile); a failure naming `why` with the
+// tree after that.
+pub async fun until_one(app: RemoteApp, q: Query, holds: (Semantic) -> bool, why: str) -> RemoteApp {
+    var a = app
+    var waited = 0
+    while true {
+        for n in await a.find_all(q) {
+            if holds(n) {
+                return a
+            }
+        }
+        if waited >= 10000 {
+            let t = await a.tree()
+            a.kill()
+            fail(f"waited 10 s for {why}, in:\n{t}")
+        }
+        await task.sleep(20)
+        waited += 20
+    }
+    unreachable()
+}
+
+// Once `holds()` (a file on disk as the app's job wrote it), at most ten
+// seconds; a failure naming `why` after that.
+pub async fun until(holds: () -> bool, why: str) {
+    var waited = 0
+    while !holds() {
+        if waited >= 10000 {
+            fail(f"waited 10 s for {why}")
+        }
+        await task.sleep(20)
+        waited += 20
+    }
+}
+
+// The text of the file `rel` of `root` ("" when it can't be read).
+pub fun read(root: str, rel: str) -> str {
+    return fs.read_to_string(path.join(root, rel)).unwrap_or("")
+}
+
+// The file `rel` of `root` written as another program saves: a new file
+// renamed over the old one.
+pub fun write(root: str, rel: str, text: str) {
+    let p = path.join(root, rel)
+    let w = fs.write_to_file(p + ".tmp", text)
+    let r = fs.rename(p + ".tmp", p)
+    expect(w == Ok(()) && r == Ok(()), f"{rel} not written")
+}
+
+// Every file under `root` by its path from there, `/` between folders,
+// with its text.
+pub fun files_of(root: str) -> [str: str] {
+    return add_files(root, "", [:])
+}
+
+fun add_files(root: str, rel: str, acc: [str: str]) -> [str: str] {
+    var out = acc
+    let dir = if rel.len() == 0 { root } else { path.join(root, rel) }
+    for name in fs.list_dir(dir).unwrap_or([]) {
+        let r = if rel.len() == 0 { name } else { f"{rel}/{name}" }
+        if fs.is_dir(path.join(root, r)) {
+            out = add_files(root, r, out)
+        } else {
+            out[r] = read(root, r)
+        }
+    }
+    return out
+}
+
+// How the files `after` differ from `before` (`files_of`'s): the paths
+// that came, went or changed, "" for none.
+#test(["a": "1", "b": "2"], ["b": "2", "a": "1"])[""]
+#test(["a": "1", "b": "2"], ["a": "1", "b": "3", "c": "4"])["b changed, c came"]
+#test(["a": "1"], [:])["a went"]
+pub fun file_changes(before: [str: str], after: [str: str]) -> str {
+    var out: [str] = []
+    for p in before.keys().sorted() {
+        match after.get(p) {
+            Some(t) => {
+                if t != before[p] {
+                    out.push(f"{p} changed")
+                }
+            }
+            None => out.push(f"{p} went")
+        }
+    }
+    for p in after.keys().sorted() {
+        if !before.contains(p) {
+            out.push(f"{p} came")
+        }
+    }
+    return out.join(", ")
+}
+
+// The value of the front matter's field `key` in `text`, as written
+// (quotes taken off); "" when there is none.
+#test("---\r\nid: DEMO-4\r\nstatus: todo\r\n---\r\nbody", "status")["todo"]
+#test("---\ntitle: \"A, b\"\n---\n", "title")["A, b"]
+#test("no front matter", "status")[""]
+pub fun front_field(text: str, key: str) -> str {
+    let lines = text.split("\n")
+    if lines.len() == 0 || lines[0].trim() != "---" {
+        return ""
+    }
+    for line in lines[1:] {
+        let l = line.trim()
+        if l == "---" {
+            return ""
+        }
+        if let Some(v) = l.strip_prefix(key + ":") {
+            let t = v.trim()
+            if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+                return t[1:t.len() - 1]
+            }
+            return t
+        }
+    }
+    return ""
+}
+
+// The numbers of the lines that differ between `a` and `b`, which have as
+// many; [-1] when they don't.
+#test("a\nb\nc", "a\nB\nc")[[1]]
+#test("a", "a\nb")[[-1]]
+pub fun changed_lines(a: str, b: str) -> [int] {
+    let x = a.split("\n")
+    let y = b.split("\n")
+    if x.len() != y.len() {
+        return [-1]
+    }
+    var out: [int] = []
+    for i in 0..x.len() {
+        if x[i] != y[i] {
+            out.push(i)
+        }
+    }
+    return out
+}

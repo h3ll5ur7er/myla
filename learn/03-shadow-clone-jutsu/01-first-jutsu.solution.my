@@ -1,0 +1,8 @@
+fun square(n: int) -> int {
+    return n * n
+}
+
+fun main() {
+    print(square(7))
+    print(square(12))
+}

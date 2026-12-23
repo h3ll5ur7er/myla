@@ -1,4 +1,4 @@
-// std.deque: a double-ended queue, which is the queue too (MYLA-330, D164).
+// std.deque: a double-ended queue, which is the queue too.
 //
 // `Deque<T>` is a ring buffer: a list of slots whose length is a power of
 // two, the slot of the front element, and the number of elements. Pushing
@@ -12,18 +12,18 @@
 // around). A slot keeps its value until it's written again: what a deque
 // holds on to is bounded by its slots, as a list's is by its capacity.
 //
-// A constructor needs an expected type, which fixes `T` (MYLA-315):
-// `var q: Deque<int> = deque.new()`, a field, a parameter or a return type.
+// A constructor needs an expected type, which fixes `T`: `var q: Deque<int>
+// = deque.new()`, a field, a parameter or a return type.
 
 pub struct Deque<T> {
     // The slots: none, or a power of two of them
-    buf: [T],
+    priv buf: [T],
     // The slot of the front element
-    head: int,
+    priv head: int,
     // The number of elements
-    n: int,
+    priv n: int,
     // The number of slots the first growth makes, from `with_capacity`
-    want: int,
+    priv want: int,
 }
 
 // An empty deque.
@@ -37,7 +37,7 @@ const MOST: int = 1073741824
 
 // An empty deque whose first push makes room for `n` elements, so that it
 // doesn't grow again before it holds more. A negative `n` or one past 2^30
-// is a runtime error (D184).
+// is a runtime error.
 #track_caller
 pub fun with_capacity<T>(n: int) -> Deque<T> {
     if n < 0 {
@@ -159,8 +159,8 @@ impl<T> Deque<T> {
         self.buf[(self.head + i) & (self.buf.len() - 1)] = v
     }
 
-    // An iterator over the elements, front to back (D171): `for x in d.iter()`,
-    // or a pipeline of `std.iter`. It holds the deque as it is now.
+    // An iterator over the elements, front to back: `for x in d.iter()`, or
+    // a pipeline of `std.iter`. It holds the deque as it is now.
     fun iter(self) -> DequeIter<T> {
         return DequeIter { d: self, at: 0 }
     }
@@ -179,7 +179,7 @@ impl<T> Deque<T> {
     // slot is taken. The first growth makes 4 slots, or the power of two
     // that `with_capacity` asked for. A doubling appends a copy of the slots,
     // so the elements that wrapped around the end follow the others again.
-    fun grow(var self, v: T) {
+    priv fun grow(var self, v: T) {
         let cap = self.buf.len()
         if cap == 0 {
             let slots = slots_for(self.want)
@@ -201,8 +201,8 @@ impl<T> Deque<T> {
 // called on and the index of the next element. A copy keeps its own
 // position.
 pub struct DequeIter<T> {
-    d: Deque<T>,
-    at: int,
+    priv d: Deque<T>,
+    priv at: int,
 }
 
 impl<T> Iterator<T> for DequeIter<T> {

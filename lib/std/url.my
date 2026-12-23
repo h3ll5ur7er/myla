@@ -1,4 +1,4 @@
-// std.url: percent-encoding, query strings and URLs (MYLA-329, D164).
+// std.url: percent-encoding, query strings and URLs.
 //
 // After RFC 3986: the unreserved bytes (letters, digits, `-`, `.`, `_`,
 // `~`) never need encoding, every other byte may be written `%XX`. A query
@@ -24,7 +24,7 @@ pub enum UrlError {
 }
 
 impl UrlError {
-    // The reason in words, with its position (D168).
+    // The reason in words, with its position.
     #test(UrlError.BadPercent(2))["'%' without two hex digits at byte 2"]
     #test(UrlError.BadChar(10))["a byte not allowed there at byte 10"]
     #test(UrlError.BadScheme(0))["a bad scheme at byte 0"]
@@ -49,11 +49,9 @@ impl Format for UrlError {
     }
 }
 
-// A URI reference's parts (RFC 3986, section 3), percent-encoded as written.
-// `host` is `None` without an authority (`mailto:a@b.c`) and `Some("")` for
-// an empty one (`file:///etc`); an IPv6 host is without its brackets.
-// `user_info`, `query` and `fragment` are `None` without their `@`, `?` or
-// `#`; `scheme` is "" for a relative reference.
+// The parts of an address, still encoded as they were written. `host` is
+// `None` for addresses without one, such as `mailto:ada@example.com`; an IPv6
+// host is without its brackets.
 #derive(Eq, Hash)
 pub struct Url {
     scheme: str,
@@ -148,9 +146,8 @@ pub fun query_decode(s: str) -> Result<[(str, str)], UrlError> {
     return Ok(out)
 }
 
-// The parts of the URI reference `s` (RFC 3986's `URI-reference`), checked
-// against the RFC's grammar but not changed: nothing is decoded or put in
-// lower case. An empty port (`http://h:/`) is `None`.
+// The parts of an address. Nothing is decoded or changed. A partial address
+// such as `../page?x` works too, with an empty `scheme`.
 #test("ftp://ftp.is.co.za/rfc/rfc1808.txt")[Ok(Url { scheme: "ftp", user_info: None, host: Some("ftp.is.co.za"), port: None, path: "/rfc/rfc1808.txt", query: None, fragment: None })] // RFC 3986, 1.1.2
 #test("http://www.ietf.org/rfc/rfc2396.txt")[Ok(Url { scheme: "http", user_info: None, host: Some("www.ietf.org"), port: None, path: "/rfc/rfc2396.txt", query: None, fragment: None })] // RFC 3986, 1.1.2
 #test("ldap://[2001:db8::7]/c=GB?objectClass?one")[Ok(Url { scheme: "ldap", user_info: None, host: Some("2001:db8::7"), port: None, path: "/c=GB", query: Some("objectClass?one"), fragment: None })] // RFC 3986, 1.1.2
@@ -322,11 +319,7 @@ impl Url {
 
 // --- reference resolution (RFC 3986, section 5.2) --------------------------------
 
-// The text of the URI reference `reference` resolved against the URL
-// `base` (RFC 3986, section 5.2, strict): what a link or a redirect's
-// `Location` in a document from `base` points to. The dot segments `.` and
-// `..` of the result's path are removed. An error is `parse`'s, of `base`
-// or of `reference` (its position in that text).
+// Where the link `reference` on the page `base` leads.
 #test("http://a/b/c/d;p?q", "g")[Ok("http://a/b/c/g")]
 #test("http://a/b/c/d;p?q", "../../g")[Ok("http://a/g")]
 #test("http://a/b/c/d;p?q", "//g")[Ok("http://g")]
@@ -341,9 +334,7 @@ pub fun resolve(base: str, reference: str) -> Result<str, UrlError> {
 }
 
 impl Url {
-    // The reference `r` resolved against this URL as its base (RFC 3986,
-    // section 5.2.2, strict: a reference with a scheme is absolute even
-    // when the scheme is the base's).
+    // Where the link `r` leads on the page at this address.
     #test(Url { scheme: "http", user_info: None, host: Some("a"), port: Some(8080), path: "/b/c", query: Some("q"), fragment: None }, Url { scheme: "", user_info: None, host: None, port: None, path: "", query: None, fragment: Some("f") })[Url { scheme: "http", user_info: None, host: Some("a"), port: Some(8080), path: "/b/c", query: Some("q"), fragment: Some("f") }]
     fun resolve(self, r: Url) -> Url {
         var t = r

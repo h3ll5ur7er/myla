@@ -1,8 +1,8 @@
-// std.algebra: the traits of a type's distinguished values (D201, MYLA-587).
+// std.algebra: the traits of a type's distinguished values.
 //
 // `Zero` is the additive identity, `One` the multiplicative one of a number
-// (and a vector of ones), `Identity` what `*` leaves unchanged for a matrix or
-// a rotation. They are functions without `self` (D172), called on a type:
+// (and a vector of ones), `Identity` what `*` leaves unchanged for a matrix
+// or a rotation. They are functions without `self`, called on a type:
 // `int.zero()`, `Vec3.zero()`, `Mat4.identity()`, or `T.zero()` in generic
 // code bounded by the trait. Every number type implements `Zero` and `One`
 // here; std.vector, std.matrix and std.quaternion implement them for theirs.

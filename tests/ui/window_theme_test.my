@@ -1,0 +1,83 @@
+// The window's background is that of the theme the root view sets
+// (MYLA-1244): a program that switches between light and dark says
+// `.theme(t)` on its root, and what the root leaves of the window follows,
+// the title bar the library draws and the audit's contrast with it. On both
+// runners.
+
+import std.test as t
+import std.image as image
+import ui
+from ui import by, light, dark, Color, Theme, TitleBar, Model, Context, Job, View, vstack, text, button, toggle, local
+
+struct Lamp { dark: bool, own: bool }
+
+enum Msg { Dark(bool) }
+
+// The theme a view keeps for itself.
+view lamp_view() {
+    state night = false
+
+    body {
+        vstack {
+            toggle("Night", $night)
+        }
+        .theme(if night { dark() } else { light() })
+    }
+}
+
+impl Model<Msg, ()> for Lamp {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg { Dark(on) => { self.dark = on } }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        if self.own {
+            return lamp_view()
+        }
+        return vstack { toggle("Dark", cx.bind(self.dark, Msg.Dark)) }
+            .theme(if self.dark { dark() } else { light() })
+    }
+}
+
+fun lamp(on: bool, own: bool) -> ui.TestApp<Lamp, Msg, ()> {
+    return ui.test(Lamp { dark: on, own: own }, ()).size(100, 60)
+}
+
+fun ground(a: ui.TestApp<Lamp, Msg, ()>) -> image.Color {
+    var app = a
+    return app.picture().color_at(1, 58)
+}
+
+#test
+async fun the_corner_the_root_leaves_follows_its_theme() {
+    var app = lamp(false, false)
+    t.expect(ground(app) == light().color(Color.Window))
+    await app.press(by.label("Dark"))
+    t.expect(ground(app) == dark().color(Color.Window))
+    await app.press(by.label("Dark"))
+    t.expect(ground(app) == light().color(Color.Window))
+}
+
+#test
+async fun a_theme_a_view_keeps_counts_as_well() {
+    var app = lamp(false, true)
+    t.expect(ground(app) == light().color(Color.Window))
+    await app.press(by.label("Night"))
+    t.expect(ground(app) == dark().color(Color.Window))
+}
+
+#test
+async fun the_window_drawn_whole_is_the_theme_s() {
+    var app = lamp(true, false).title_bar(TitleBar.Drawn, title: "Lamp").size(160, 100)
+    let img = app.picture()
+    // the title bar on the dark surface, the body on the dark window colour
+    t.expect(img.color_at(3, 20) == dark().color(Color.Surface))
+    t.expect(img.color_at(3, 96) == dark().color(Color.Window))
+}
+
+#test
+fun the_audit_reads_text_on_that_ground() {
+    var app = lamp(true, false)
+    t.expect_eq(ui.findings_text(app.audit()), "")
+}

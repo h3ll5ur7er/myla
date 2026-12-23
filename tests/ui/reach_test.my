@@ -1,0 +1,165 @@
+// Everything within reach of the keyboard (MYLA-1228): Tab goes on into a
+// list's rows that aren't built yet, both ways, and the keys a focused
+// control has no use for scroll the view around it. On both runners.
+
+import std.test as t
+import ui
+from ui import by, Key, modifiers, Model, Context, Job, View, vstack, hstack, text, button, text_field, slider, list, scroll_view, with_env, local, constant
+
+struct Rows { count: int, every: int, measured: bool, pressed: str }
+
+impl Model<str, ()> for Rows {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.pressed = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var ids: [int] = []
+        for i in 0..self.count { ids.push(i) }
+        let every = self.every
+        let rows = list(ids, (i) => i) { (i) =>
+            hstack {
+                // a view made where it stands, which takes no focus
+                with_env((e) => text(f"Row {i}"))
+                if every > 0 && i % every == 0 {
+                    local("n", 0) { (n) => button(f"B{i}", cx.send(f"{i}")) }
+                }
+            }
+        }
+        return vstack(spacing: 0) {
+            button("Before", cx.send("before"))
+            (if self.measured { rows.row_height(estimated: 36) } else { rows.row_height(36) })
+                .frame(width: 200, height: 150)
+                .id("list")
+            button("After", cx.send("after"))
+        }
+    }
+}
+
+fun app_of(count: int, every: int, measured: bool = false) -> ui.TestApp<Rows, str, ()> {
+    return ui.test(Rows { count: count, every: every, measured: measured, pressed: "" }, ()).size(220, 240)
+}
+
+fun focused(a: ui.TestApp<Rows, str, ()>) -> str {
+    var app = a
+    for s in app.nodes() {
+        if s.focused { return if s.label.len() > 0 { s.label } else { s.tag } }
+    }
+    return "-"
+}
+
+#test
+async fun tab_goes_through_every_row_of_a_list() {
+    for measured in [false, true] {
+        var app = app_of(12, 1, measured: measured)
+        await app.key(Key.Tab)
+        await app.key(Key.Tab)
+        t.expect_eq(focused(app), "list")
+        for i in 0..12 {
+            await app.key(Key.Tab)
+            t.expect_eq(focused(app), f"B{i}")
+            // in view, not only built
+            let s = app.find(by.label(f"B{i}"))
+            let l = app.find(by.id("list"))
+            t.expect(s.rect.y >= l.rect.y && s.rect.max_y() <= l.rect.max_y())
+        }
+        await app.key(Key.Tab)
+        t.expect_eq(focused(app), "After")
+    }
+}
+
+#test
+async fun rows_without_a_control_are_passed_over() {
+    var app = app_of(1000, 40)
+    await app.press(by.label("B0"))
+    await app.key(Key.Tab)
+    t.expect_eq(focused(app), "B40")
+    await app.key(Key.Tab)
+    t.expect_eq(focused(app), "B80")
+    await app.key(Key.Enter)
+    t.expect_eq(app.model().pressed, "80")
+    // and back
+    let back = modifiers(true, false, false, false)
+    await app.key(Key.Tab, back)
+    t.expect_eq(focused(app), "B40")
+    await app.key(Key.Tab, back)
+    t.expect_eq(focused(app), "B0")
+    await app.key(Key.Tab, back)
+    t.expect_eq(focused(app), "list")
+}
+
+#test
+async fun a_list_of_text_is_left_at_once() {
+    var app = app_of(1000, 0)
+    await app.press(by.label("Before"))
+    await app.key(Key.Tab)
+    t.expect_eq(focused(app), "list")
+    await app.key(Key.Tab)
+    t.expect_eq(focused(app), "After")
+    t.expect_eq(app.find(by.id("list")).value, "0,0")
+}
+
+#test
+async fun a_press_on_a_row_half_shown_doesn_t_move_it() {
+    var app = app_of(100, 1)
+    await app.scroll(by.id("list"), 0.0, 0.25)
+    let was = app.find(by.id("list")).value
+    let b = app.find(by.label("B4")).rect
+    // its upper part, the only one in view
+    await app.pointer_drag(b.x + 5.0, b.y + 6.0, b.x + 5.0, b.y + 6.0)
+    t.expect_eq(app.model().pressed, "4")
+    t.expect_eq(app.find(by.id("list")).value, was)
+}
+
+struct Page { n: float }
+
+impl Model<float, ()> for Page {
+    fun update(var self, msg: float, cx: Context<float, ()>) -> [Job] {
+        self.n = msg
+        return []
+    }
+
+    fun body(self, cx: Context<float, ()>) -> View {
+        return scroll_view {
+            button("One", cx.send(1.0))
+            slider(cx.bind(self.n, (x) => x)).accessibility_label("Slide").id("slide")
+            text_field("Field", constant("ab")).id("field")
+            for i in 0..40 { text(f"line {i}") }
+        }
+        .id("page")
+        .frame(width: 200, height: 150)
+    }
+}
+
+#test
+async fun keys_a_control_has_no_use_for_scroll_the_view_around_it() {
+    var app = ui.test(Page { n: 0.5 }, ()).size(220, 200)
+    let at = (a: ui.TestApp<Page, float, ()>) => {
+        var x = a
+        return x.find(by.id("page")).value
+    }
+    await app.press(by.label("One"))
+    await app.key(Key.Down)
+    t.expect_eq(at(app), "0,40")
+    await app.key(Key.PageDown)
+    t.expect_eq(at(app), "0,150")
+    await app.key(Key.Home)
+    t.expect_eq(at(app), "0,0")
+    // Space is the button's
+    await app.key(Key.Char(' '))
+    t.expect_eq(at(app), "0,0")
+    t.expect_eq(app.model().n, 1.0)
+    // the arrows are a slider's; a field leaves the pages
+    await app.press(by.id("slide"))
+    await app.key(Key.Down)
+    t.expect_eq(at(app), "0,0")
+    await app.press(by.id("field"))
+    await app.key(Key.Down)
+    t.expect_eq(at(app), "0,0")
+    await app.key(Key.PageDown)
+    t.expect_eq(at(app), "0,110")
+    // with ctrl it is no scrolling key
+    await app.key(Key.PageUp, modifiers(false, true, false, false))
+    t.expect_eq(at(app), "0,110")
+}

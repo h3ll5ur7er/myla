@@ -1,0 +1,130 @@
+// Animated changes: a list whose rows move to their new places, a part of
+// the window that opens and closes, a ball sent across by a curve you
+// choose. Run with `show` it opens a real window; without, it runs under the
+// test driver, sends the ball across and prints where it is on the way.
+//
+//     build/myla run examples/ui_animation.my --stdlib lib [show]
+
+import std.process as process
+import ui
+from ui import by, Model, Context, Job, View, Animation, with_animation, vstack, hstack, text, button, toggle, picker, circle, for_each, spacer, options, run_with
+
+#derive(Eq)
+enum Msg { Sort, Drop(str), Fill }
+
+struct Shop {
+    items: [str],
+}
+
+#test()[["Pears", "Apples", "Quinces", "Figs"]]
+fun stock() -> [str] {
+    return ["Pears", "Apples", "Quinces", "Figs"]
+}
+
+#test("Spring")[Animation.Spring(0.5, 0.4)]
+#test("Out")[Animation.EaseOut(0.4)]
+fun curve_of(name: str) -> Animation {
+    return match name {
+        "In" => Animation.EaseIn(0.4)
+        "Out" => Animation.EaseOut(0.4)
+        _ => Animation.Spring(0.5, 0.4)
+    }
+}
+
+// A ball that goes from one side to the other by the curve picked.
+view ball() {
+    state away = false
+    state curve = "Spring"
+
+    body {
+        vstack(spacing: 8, alignment: .Leading) {
+            hstack {
+                button("Send") { with_animation(curve_of(curve)) { away = !away } }
+                picker("", $curve, choices: ["In", "Out", "Spring"]) { (c) => c }
+            }
+            circle()
+                .foreground(if away { .Accent } else { .Danger })
+                .frame(width: 24, height: 24)
+                .id("ball")
+                .frame(width: 300, alignment: if away { .Trailing } else { .Leading })
+        }
+    }
+}
+
+// A part that opens under its switch.
+view details(title: str, more: str) {
+    state open = false
+
+    body {
+        vstack(spacing: 6, alignment: .Leading) {
+            toggle(title, $open.animation())
+            if open {
+                text(more)
+                    .foreground(.SecondaryText)
+                    .transition(.Offset(0, -10))
+            }
+        }
+        .padding(12)
+        .frame(width: 300, alignment: .Leading)
+        .background(.Surface)
+        // what still goes when the card closes is cut at its edge
+        .corner_radius(10)
+    }
+}
+
+impl Model<Msg, ()> for Shop {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Sort => { self.items = self.items.sorted() }
+            Drop(s) => { self.items = self.items.filter((x) => x != s) }
+            Fill => { self.items = stock() }
+        }
+        // whatever changed the list, its rows move
+        return [cx.animate(.EaseOut(0.25))]
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 12, alignment: .Leading) {
+            ball()
+            details("Delivery", "Within three days.")
+            hstack {
+                button("Sort", cx.send(.Sort))
+                button("Fill up", cx.send(.Fill))
+            }
+            for_each(self.items, (s) => s) { (s) =>
+                hstack {
+                    text(s)
+                    spacer()
+                    button("Sold", cx.send(.Drop(s))).button_style(ui.plain)
+                }
+                .padding(h: 12, v: 4)
+                .frame(width: 300)
+                .background(.Surface)
+                .corner_radius(8)
+                .id(s)
+            }
+        }
+        .padding(16)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+#main
+async fun main() {
+    let shop = Shop { items: stock() }
+    if process.args().contains("show") {
+        match await run_with(shop, (), options().title("Animation").size(340, 420), []) {
+            Ok(end) => { print(f"{end.items.len()} left") }
+            Err(e) => { print(f"no window: {e}") }
+        }
+        return
+    }
+    var app = ui.test(shop, ()).size(340, 420).motion(.Full)
+    await app.press(by.label("Send"))
+    app.advance(0)
+    let whole = app.picture()
+    app.advance(200)
+    let changed = app.picture() != whole
+    await app.press(by.within(by.id("Figs"), by.label("Sold")))
+    print(f"the ball moved: {changed}, {app.model().items.len()} left")
+}

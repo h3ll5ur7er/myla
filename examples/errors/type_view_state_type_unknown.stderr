@@ -1,0 +1,6 @@
+type error: the first value of the state 'items' of the view 'list_view' doesn't say its type
+  --> examples/errors/type_view_state_type_unknown.my:8:19
+  |
+8 |     state items = []
+  |                   ^^
+help: write the type: 'state items: T = …' (an empty list: 'state items: [str] = []')

@@ -594,7 +594,7 @@ def _diagnostic_oracle(entry: str, modules: list[str]) -> str | None:
 PLAIN_ENUM_EQ = (
     "#derive(Eq)\nenum K { " + ", ".join(f"V{i}" for i in range(40)) + " }\n"
     "#derive(Eq)\nenum P { A(int), B }\n"
-    "fun main() {\n    print(K.V3 == K.V39)\n    print(P.A(1) == P.B)\n}\n"
+    "fun main() {\n    print(K.V3.eq(K.V39))\n    print(P.A(1) == P.B)\n}\n"
 )
 
 
@@ -1022,6 +1022,93 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertNotIn("myla_unused:", asm)
         for name in ("called", "as_value", "partly", "main"):
             self.assertIn(f"myla_{name}:", asm)
+
+    def test_a_condition_on_constants_keeps_its_side_alone(self) -> None:
+        # MYLA-1731: what only another target's side of an `if` calls isn't
+        # in the program, nor what follows a side taken that leaves the block
+        source = (
+            "from std.platform import TARGET\n"
+            "const ON: bool = true\n"
+            "const NAMED: bool = TARGET == \"x86_64-linux\" || TARGET != \"x86_64-linux\"\n"
+            "fun gone1(n: int) -> int { return n + 1 }\n"
+            "fun gone2(n: int) -> int { return n + 2 }\n"
+            "fun gone3(n: int) -> int { return n + 3 }\n"
+            "fun gone4(n: int) -> int { return n + 4 }\n"
+            "fun gone5(n: int) -> int { return n + 5 }\n"
+            "fun gone6() -> bool { return false }\n"
+            "fun gone7(n: int) -> int { return n + 7 }\n"
+            "fun gone8(n: int) -> int { return n + 8 }\n"
+            "fun kept1(n: int) -> int { return n + 10 }\n"
+            "fun kept2() -> bool { print(\"asked\"); return true }\n"
+            "fun early(n: int) -> int {\n"
+            "    if TARGET != \"a machine\" {\n"
+            "        if !NAMED { return gone8(n) } else { return kept1(n) }\n"
+            "    }\n"
+            "    let f = (k: int) => gone1(k)\n"
+            "    return gone2(n) + f(n)\n"
+            "}\n"
+            "fun shadowed(ON: bool) -> int {\n"
+            "    if ON { return 1 }\n"
+            "    return 2\n"
+            "}\n"
+            "fun main() {\n"
+            "    print(early(1))\n"
+            "    let v = if NAMED { 5 } else { gone3(5) }\n"
+            "    if TARGET == \"a machine\" { print(gone4(v)) } else if !ON { print(gone5(v)) } else { print(v) }\n"
+            "    let either = ON || gone6()\n"
+            "    if kept2() && ON && either { print(\"both\") }\n"
+            "    if kept2() || ON { print(\"or\") }\n"
+            "    for i in 0..3 {\n"
+            "        if ON {\n"
+            "            if i == 1 { continue }\n"
+            "            print(i)\n"
+            "        }\n"
+            "        if ON { continue }\n"
+            "        print(gone7(i))\n"
+            "    }\n"
+            "    while ON { break }\n"
+            "    print(shadowed(false) + shadowed(true))\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(source)
+            asm = self._emit_asm(path, flags=("--no-inline",))
+            self.assertEqual(self._build_and_run(asm), ("11\n5\nasked\nboth\nasked\nor\n0\n2\n3\n", 0))
+        for k in range(1, 9):
+            self.assertNotIn(f"myla_gone{k}:", asm)
+        for name in ("kept1", "kept2", "shadowed"):
+            self.assertIn(f"myla_{name}:", asm)
+
+    def test_a_derived_eq_is_emitted_once_it_is_called(self) -> None:
+        # MYLA-1731: directly, through another's, a list's or a generic
+        # function's; every derived one was in the program before
+        source = (
+            "#derive(Eq)\nstruct Unused { a: int, b: str }\n"
+            "#derive(Eq)\nenum Inner { A, B(str) }\n"
+            "#derive(Eq)\nstruct Outer { x: int, i: Inner }\n"
+            "#derive(Eq)\nstruct Held { x: int }\n"
+            "#derive(Eq)\nstruct Passed { x: int }\n"
+            "#derive(Eq, Hash)\nstruct Key { x: int, s: str }\n"
+            "fun same<T: Eq>(a: T, b: T) -> bool { return a == b }\n"
+            "fun main() {\n"
+            "    let u = Unused { a: 1, b: \"x\" }\n"
+            "    print(u.a)\n"
+            "    print(Outer { x: 1, i: Inner.B(\"q\") } == Outer { x: 1, i: Inner.B(\"q\") })\n"
+            "    print([Held { x: 1 }] == [Held { x: 2 }])\n"
+            "    print(same(Passed { x: 3 }, Passed { x: 3 }))\n"
+            "    let m: [Key: int] = [Key { x: 1, s: \"k\" }: 7]\n"
+            "    print(m[Key { x: 1, s: \"k\" }])\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(source)
+            asm = self._emit_asm(path)
+            self.assertEqual(self._build_and_run(asm), ("1\ntrue\nfalse\ntrue\n7\n", 0))
+        self.assertNotIn("myla_Unused.eq:", asm)
+        for name in ("Outer", "Inner", "Held", "Passed"):
+            self.assertIn(f"myla_{name}.eq:", asm)
 
     def _x86_only(self) -> None:
         """Ends the test, skipped, on another target than x86-64 (MYLA-268):

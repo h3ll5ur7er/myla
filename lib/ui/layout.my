@@ -1,18 +1,20 @@
-// Layout (MYLA-1182, docs/Architecture/UI.md, D352): SwiftUI's protocol.
-// A parent proposes a size, the child answers with the size it takes, the
-// parent places it. Placing also writes the display list: a flat list of
-// nodes in painting order, each with its box and the operations drawn
-// before and after its children.
+// Layout (docs/Architecture/UI.md): SwiftUI's protocol. A parent proposes a
+// size, the child answers with the size it takes, the parent places it.
+// Placing also writes the display list: a flat list of nodes in painting
+// order, each with its box and the operations drawn before and after its
+// children.
 
 import std.draw as draw
 import std.font as font
 import std.hash as hash
 import std.image as image
 from std.image import Image8
-from std.window import Key, Modifiers
+from std.window import Key, Modifiers, Composition
 from .geometry import Size, Point, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
 from .theme import Color, Font
-from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with
+from .lang import Lang, digits_in
+from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access, ImageFit, said_message, VERBATIM, on_tint
+from std.i18n import Message, Catalog
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
 from .scroll import ScrollWorld, ScrollInfo, scroll_world
 from .list import RowInfo
@@ -23,20 +25,20 @@ from .overlay import OverlayWorld, overlay_world
 #derive(Eq)
 pub struct Outline {
     rect: Rect,
-    radius: float,
-    oval: bool,
+    priv radius: float,
+    priv oval: bool,
 }
 
 // Text to draw: its size in points, its box, its colour, the width it
 // wraps at and the lines it may take (0: any).
 #derive(Eq)
 pub struct TextRun {
-    text: str,
-    px: float,
-    rect: Rect,
-    color: image.Color,
-    wrap: float,
-    lines: int,
+    priv text: str,
+    priv px: float,
+    priv rect: Rect,
+    priv color: image.Color,
+    priv wrap: float,
+    priv lines: int,
 }
 
 // A drawing operation, in points (the display list). Plain data: two
@@ -68,9 +70,12 @@ pub enum Handler {
     Row(RowInfo)
 }
 
-// A placed element: its box, the clip it is seen through, its drawing,
-// what it is to the semantic tree and what it does with input. `end` is
-// the index of its last descendant in the list.
+// A placed element: its box, the clip it is seen through, its drawing, what
+// it is to the semantic tree and what it does with input. `end` is the index
+// of its last descendant in the list. `states` are the states the layout
+// knows (`state_bit`s: checked, selected, expanded, editable, …; focus,
+// hover and the press are the interaction's), `access` what else it is to
+// assistive technology, None for nothing.
 pub struct Node {
     eid: int,
     parent: int,
@@ -89,6 +94,8 @@ pub struct Node {
     disabled: bool,
     hidden: bool,
     focusable: bool,
+    states: int,
+    access: Option<Access>,
 }
 
 // A text field's editing state, kept by element: the text typed, the caret
@@ -97,17 +104,23 @@ pub struct Node {
 // clock's ns), and where the text was last drawn (ui/textfield.my).
 #derive(Eq)
 pub struct FieldState {
-    text: str,
+    priv text: str,
     caret: int,
-    value: str,
+    priv value: str,
     anchor: int,
     scroll: float,
-    since: int64,
+    priv since: int64,
     origin: float,
-    layout: Option<font.TextLayout>,
-    scale: float,
-    dot: float,
-    bitmap: int,
+    priv layout: Option<font.TextLayout>,
+    priv scale: float,
+    priv dot: float,
+    priv bitmap: int,
+    // what an input method is composing in it (MYLA-1870), shown in place of
+    // the selection: `text`, `caret` and `anchor` stay the program's
+    priv pre: Option<Composition>,
+    // where it starts, or the part being converted does (else the caret), in
+    // the window's points, as last drawn with the focus
+    priv spot: Rect,
 }
 
 // A size answered: to whom (a view's fingerprint, or its element's
@@ -127,20 +140,32 @@ struct Answer {
 }
 
 // The layout engine (internal): the sizes answered (`memo`, kept across
-// frames by the views' fingerprints: MYLA-1379), text sizes kept across
-// frames, the nodes written. `keep` keeps answers across frames (tests
-// compare pictures without it); `frame` counts layouts.
+// frames by the views' fingerprints), text sizes kept across frames, the
+// nodes written. `keep` keeps answers across frames (tests compare pictures
+// without it); `frame` counts layouts.
 pub struct Engine {
-    memo: [uint64: Answer],
+    priv memo: [uint64: Answer],
     keep: bool,
-    frame: int,
-    texts: [(str, float, Option<float>, int, float): Size],
-    nodes: [Node],
-    focused: int,
-    fields: [int: FieldState],
-    wake: int64,
-    scroll: ScrollWorld,
-    overlay: OverlayWorld,
+    priv frame: int,
+    priv texts: [(str, float, Option<float>, int, float): Size],
+    priv nodes: [Node],
+    priv focused: int,
+    priv fields: [int: FieldState],
+    priv wake: int64,
+    priv scroll: ScrollWorld,
+    priv overlay: OverlayWorld,
+    // the live regions laid out (`.live`, MYLA-1581): each element, how
+    // its changes are announced and its text, for the runtime to compare
+    // with the last frame's
+    priv lives: [(int, Live, str)],
+    // what `.animation` and `.transition` say, each with its node's place in
+    // the list, for the runtime's animations (ui/motion.my)
+    priv tells: [(int, Mod)],
+    // the languages of parts of the window (MYLA-1718): the tags asked for
+    // outside the root view, and the catalogs that say their locale and that no
+    // message needed yet, by key (each parsed once, not every frame)
+    priv tags: [str],
+    priv tongues: [str: Catalog],
 }
 
 // No time: nothing drawn changes with the clock.
@@ -148,7 +173,39 @@ pub const NEVER: int64 = 9223372036854775807
 
 pub fun engine() -> Engine {
     return Engine { memo: [:], keep: true, frame: 0, texts: [:], nodes: [], focused: 0, fields: [:], wake: NEVER, scroll: scroll_world(),
-                    overlay: overlay_world() }
+                    overlay: overlay_world(), lives: [], tells: [], tags: [], tongues: [:] }
+}
+
+// The text of a live region placed as the nodes `start` to `end`: its own
+// label and value (`label`, `value`: its node isn't written yet), then
+// the labels and values of what is inside it that the tree shows, joined
+// by spaces.
+fun live_text(nodes: [Node], start: int, end: int, label: str, value: str) -> str {
+    var parts: [str] = []
+    for t in [label, value] {
+        if t.len() > 0 && !parts.contains(t) {
+            parts.push(t)
+        }
+    }
+    var skip = -1
+    for j in start + 1..end + 1 {
+        let n = nodes[j]
+        if j <= skip {
+            continue
+        }
+        if n.hidden {
+            skip = n.end
+            continue
+        }
+        if n.label.len() > 0 {
+            parts.push(n.label)
+        }
+        // a scroll view's or a list's value is its offset, not text
+        if n.value.len() > 0 && n.value != n.label && n.role != Role.ScrollView && n.role != Role.List {
+            parts.push(n.value)
+        }
+    }
+    return parts.join(" ")
 }
 
 // A proposal's width (`wide`) or height as bits: a number's, or a NaN's
@@ -167,11 +224,25 @@ const KEPT_FRAMES: int = 2
 // the theme, the scale, the faces, the font and the line limit.
 fun env_fp(e: Env) -> uint64 {
     var h = hash.new().add(e.theme).add_u64(e.scale.to_bits()).add(e.font).add_i32(e.line_limit)
+    if e.lang.tags.len() > 0 {
+        // the locale (MYLA-1635); none, the reference's, keeps the number
+        // it had before there were locales
+        h = h.add_str(e.lang.tags.join(","))
+    }
     if let Some(f) = e.face {
         h = face_fp(h, f)
     }
     if let Some(b) = e.faces.bold {
         h = face_fp(h.add_i32(1), b)
+    }
+    if let Some(i) = e.faces.italic {
+        h = face_fp(h.add_i32(2), i)
+    }
+    if let Some(b) = e.faces.bold_italic {
+        h = face_fp(h.add_i32(3), b)
+    }
+    for p in e.faces.packed {
+        h = h.add_i32(p.index).add_i32(p.length)
     }
     return h.finish()
 }
@@ -256,6 +327,31 @@ fun along(a: Axis, main: Option<float>, cross: Option<float>) -> Proposal {
     return if a == Axis.Vertical { Proposal { width: cross, height: main } } else { Proposal { width: main, height: cross } }
 }
 
+// The picture's size in its proportions within `w` by `h`, or (`cover`) around
+// it.
+fun image_fitted(img: Image8, w: float, h: float, cover: bool) -> Size {
+    let iw = (img.width as float).max(1.0)
+    let ih = (img.height as float).max(1.0)
+    let k = if cover { (w / iw).max(h / ih) } else { (w / iw).min(h / ih) }
+    return size(iw * k, ih * k)
+}
+
+// What a picture answers to the proposal `p`: its own size, or, resizable,
+// what it is offered (in its proportions where one length is left open or it
+// is to be seen whole).
+fun image_size(img: Image8, fit: Option<ImageFit>, p: Proposal) -> Size {
+    let own = size(img.width as float, img.height as float)
+    let Some(f) = fit else {
+        return own
+    }
+    return match (p.width, p.height) {
+        (None, None) => own
+        (Some(w), None) => image_fitted(img, w, BIG, false)
+        (None, Some(h)) => image_fitted(img, BIG, h, false)
+        (Some(w), Some(h)) => if f == ImageFit.Fit { image_fitted(img, w, h, false) } else { size(w.min(BIG), h.min(BIG)) }
+    }
+}
+
 fun outline(r: Rect, radius: float) -> Outline {
     return Outline { rect: r, radius: radius.min(r.width / 2.0).min(r.height / 2.0).max(0.0), oval: false }
 }
@@ -274,7 +370,7 @@ impl Engine {
 
     // The size of the text `s` in the environment `e`, wrapped at `w`
     // points (None: not wrapped), on the device's pixel grid.
-    fun text_size(var self, s: str, e: Env, w: Option<float>) -> Size {
+    priv fun text_size(var self, s: str, e: Env, w: Option<float>) -> Size {
         let px = e.theme.size_of(e.font) as float
         let k = e.scale
         let key = (s, px, w, e.line_limit, k)
@@ -308,7 +404,7 @@ impl Engine {
     }
 
     // The size `v` answers to `p`, placed where the environment is `e`.
-    fun size_of(var self, v: View, e: Env, p: Proposal) -> Size {
+    priv fun size_of(var self, v: View, e: Env, p: Proposal) -> Size {
         return self.measure(v, v.mods.len(), e, p)
     }
 
@@ -316,7 +412,7 @@ impl Engine {
     // frame per element and proposal, and across frames per fingerprint:
     // a view's (what its size can depend on within it, the matcher's) and
     // its environment's (MYLA-1379). A view with neither isn't kept.
-    fun measure(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
+    priv fun measure(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
         let by_fp = self.keep && v.fp != 0u64
         if !by_fp && v.eid <= 0 {
             return self.size_at(v, n, e, p)
@@ -335,7 +431,7 @@ impl Engine {
     // The memo's key for an answer to `id` in `ev` with `n` modifiers for
     // `p`, and the answer if it is known: from any frame for a
     // fingerprint (`lasting`), else from this one.
-    fun recall(var self, id: uint64, ev: uint64, n: int, p: Proposal, lasting: bool) -> (uint64, Option<Answer>) {
+    priv fun recall(var self, id: uint64, ev: uint64, n: int, p: Proposal, lasting: bool) -> (uint64, Option<Answer>) {
         let w = p_bits(p, true)
         let h = p_bits(p, false)
         let key = hash.new().add_u64(id).add_u64(ev).add_i32(n).add_u64(w).add_u64(h).finish()
@@ -353,7 +449,7 @@ impl Engine {
     }
 
     // The size of `v` with only its first `n` modifiers.
-    fun size_at(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
+    priv fun size_at(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
         if n == 0 {
             return self.kind_size(v, e, p)
         }
@@ -378,12 +474,12 @@ impl Engine {
         }
     }
 
-    fun kind_size(var self, v: View, e: Env, p: Proposal) -> Size {
+    priv fun kind_size(var self, v: View, e: Env, p: Proposal) -> Size {
         let t = e.theme
         match v.kind {
             Empty => { return size(0.0, 0.0) }
             Text(s) => { return self.text_size(s, e, p.width) }
-            Image(img) => { return size(img.width as float, img.height as float) }
+            Image(img, fit) => { return image_size(img, fit, p) }
             Shape(_) => { return size(offer(p.width, 10.0), offer(p.height, 10.0)) }
             Spacer(least) => {
                 let lo = least as float
@@ -406,6 +502,17 @@ impl Engine {
                     main += main_of(s, spec.axis)
                     cross = cross.max(cross_of(s, spec.axis))
                 }
+                if spec.axis == Axis.Horizontal && spec.v == VAlign.FirstBaseline {
+                    // what is above the line, and what is below it
+                    let lines = self.baselines(kids, sizes, e)
+                    var above = 0.0
+                    var below = 0.0
+                    for i in 0..kids.len() {
+                        above = above.max(lines[i])
+                        below = below.max(sizes[i].height - lines[i])
+                    }
+                    cross = above + below
+                }
                 if sizes.len() > 1 {
                     main += (spec.spacing as float) * ((sizes.len() - 1) as float)
                 }
@@ -425,7 +532,7 @@ impl Engine {
                 return self.kind_size(View { kind: Kind.Stack(StackSpec { axis: Axis.Vertical, spacing: 8, h: HAlign.Center, v: VAlign.Center }, kids),
                                              mods: [], key: "", id: "", tap: None, priority: 0, eid: 0, fp: 0u64 }, e, p)
             }
-            Reader(_) => { return size(0.0, 0.0) }
+            Reader(_) | Said(_, _) => { return size(0.0, 0.0) }
             Button(_, _, look) => { return self.look_size(look, e, p) }
             Toggle(_, _, _, look) => { return self.look_size(look, e, p) }
             Field(_, _, _, _, look) => { return self.look_size(look, e, p) }
@@ -438,10 +545,117 @@ impl Engine {
             Layer(spec, kids) => { return self.layer_size(spec, kids, e, p) }
             Dnd(_, kids) => { return self.dnd_size(kids, e, p) }
             Pane(pk, kids) => { return self.pane_size(pk, kids, e, p) }
+            Local(_, kids) => { return self.look_size(kids, e, p) }
         }
     }
 
-    fun look_size(var self, look: [View], e: Env, p: Proposal) -> Size {
+    // Where the first line of text of each of a row's children `kids` stands,
+    // from its top; a child without one: its lower edge.
+    priv fun baselines(var self, kids: [View], sizes: [Size], e0: Env) -> [float] {
+        var e = e0
+        e.axis = Axis.Horizontal
+        var out: [float] = []
+        for i in 0..kids.len() {
+            out.push(self.baseline_of(kids[i], kids[i].mods.len(), e, sizes[i]).unwrap_or(sizes[i].height))
+        }
+        return out
+    }
+
+    // The first baseline of `v`, with its first `n` modifiers, in a box of the
+    // size `s`: what `.baseline(at:)` says, else its text's or that of the
+    // first of its parts that has one. None: it has none.
+    priv fun baseline_of(var self, v: View, n: int, e: Env, s: Size) -> Option<float> {
+        if n > 0 {
+            let m = v.mods[n - 1]
+            return match m {
+                Baseline(at) => Some(at as float)
+                Padding(i) => self.baseline_of(v, n - 1, e, size(s.width - i.horizontal(), s.height - i.vertical())).map((y) => y + i.top)
+                Frame(f) => {
+                    // the child in the frame, as `place` puts it
+                    let cw = if f.width >= 0 { Some(f.width as float) } else { clamp_offer(Some(s.width), f.min_width, f.max_width) }
+                    let ch = if f.height >= 0 { Some(f.height as float) } else { clamp_offer(Some(s.height), f.min_height, f.max_height) }
+                    let child = self.measure(v, n - 1, e, Proposal { width: cw, height: ch })
+                    let (_, fy) = fractions(f.alignment)
+                    let down = aligned(s.height, child.height, fy)
+                    self.baseline_of(v, n - 1, e, child).map((y) => y + down)
+                }
+                Offset(_, dy) => self.baseline_of(v, n - 1, e, s).map((y) => y + (dy as float))
+                Background(_) | Border(_, _) | CornerRadius(_) | Shadow(_, _, _, _) | Opacity(_) | Clipped => self.baseline_of(v, n - 1, e, s)
+                _ => self.baseline_of(v, n - 1, env_with(e, m), s)
+            }
+        }
+        match v.kind {
+            Text(_) => { return Some(self.text_baseline(e)) }
+            Control(Editor(_, _, _), _) => {
+                // one line, in the middle of the field
+                let line = self.text_size("Mg", e, None)
+                return Some(((s.height - line.height) / 2.0).max(0.0) + self.text_baseline(e))
+            }
+            Stack(spec, kids) => {
+                let sizes = self.stack_sizes(v.fp, spec, kids, e, Proposal { width: Some(s.width), height: Some(s.height) })
+                if spec.axis == Axis.Horizontal {
+                    if spec.v == VAlign.FirstBaseline {
+                        let lines = self.baselines(kids, sizes, e)
+                        return if lines.len() > 0 { Some(lines.fold(0.0, (a, b) => a.max(b))) } else { None }
+                    }
+                    var inside = e
+                    inside.axis = Axis.Horizontal
+                    for i in 0..kids.len() {
+                        if let Some(y) = self.baseline_of(kids[i], kids[i].mods.len(), inside, sizes[i]) {
+                            return Some(aligned(s.height, sizes[i].height, v_fraction(spec.v)) + y)
+                        }
+                    }
+                    return None
+                }
+                var inside = e
+                inside.axis = Axis.Vertical
+                var top = 0.0
+                for i in 0..kids.len() {
+                    if let Some(y) = self.baseline_of(kids[i], kids[i].mods.len(), inside, sizes[i]) {
+                        return Some(top + y)
+                    }
+                    top += sizes[i].height + (spec.spacing as float)
+                }
+                return None
+            }
+            ZStack(al, kids) => {
+                let (_, fy) = fractions(al)
+                for kid in kids {
+                    let ks = self.size_of(kid, e, Proposal { width: Some(s.width), height: Some(s.height) })
+                    if let Some(y) = self.baseline_of(kid, kid.mods.len(), e, ks) {
+                        return Some(aligned(s.height, ks.height, fy) + y)
+                    }
+                }
+                return None
+            }
+            Rich(Para(sp), _) => {
+                let pl = self.para_layout(sp.spans, e, Some(s.width))
+                return if pl.lines.len() > 0 { Some(pl.lines[0].baseline) } else { None }
+            }
+            Scroll(_, _) | List(_, _) | TextArea(_, _) | Shape(_) | Image(_, _) => { return None }
+            _ => {
+                // a control's look, a wrapper's view: in its box
+                let kids = v.children()
+                return if kids.len() > 0 { self.baseline_of(kids[0], kids[0].mods.len(), e, s) } else { None }
+            }
+        }
+    }
+
+    // Where the first line of a text in `e` stands, from its top, on the
+    // device's pixels.
+    priv fun text_baseline(self, e: Env) -> float {
+        let px = e.theme.size_of(e.font) as float
+        let k = e.scale
+        let Some(f) = e.face else {
+            // the bitmap font stands on its box
+            return (draw.text_size("M", bitmap_scale(px, k)).1 as float) / k
+        }
+        let opts = font.layout_options().with_line_height((e.theme.text.line_height as float32) / 100.0f32)
+        let l = font.layout(f, "M", (px * k) as float32, opts)
+        return ((l.text_lines[0].baseline as float) + 0.5).floor() / k
+    }
+
+    priv fun look_size(var self, look: [View], e: Env, p: Proposal) -> Size {
         if look.len() == 0 {
             return size(0.0, 0.0)
         }
@@ -449,8 +663,11 @@ impl Engine {
     }
 
     // The sizes a stack gives its children for the proposal `p`: space
-    // along the axis offered in order of priority, then of flexibility.
-    fun stack_sizes(var self, fp: uint64, spec: StackSpec, kids: [View], e0: Env, p: Proposal) -> [Size] {
+    // along the axis offered in order of priority, then of flexibility, an
+    // equal share each; a child whose share is less than it would like gets
+    // all it would like where the others fit too, so a label doesn't wrap in
+    // a row that has room for it.
+    priv fun stack_sizes(var self, fp: uint64, spec: StackSpec, kids: [View], e0: Env, p: Proposal) -> [Size] {
         // kept by the stack's fingerprint (MYLA-1379): placing asks again
         if self.keep && fp != 0u64 {
             let (key, known) = self.recall(fp, e0.fp, -1, p, true)
@@ -484,11 +701,13 @@ impl Engine {
             })
         }
         var lows: [float] = []
+        var highs: [float] = []
         var flex: [float] = []
         for k in kids {
             let lo = main_of(self.size_of(k, e, along(a, Some(0.0), cross)), a)
             let hi = main_of(self.size_of(k, e, along(a, Some(BIG), cross)), a)
             lows.push(lo)
+            highs.push(hi)
             flex.push(hi - lo)
             sizes.push(size(0.0, 0.0))
         }
@@ -515,15 +734,21 @@ impl Engine {
             let i = order[j]
             var same = 0
             var reserve = 0.0
+            var liked = 0.0
             for q in j..n {
                 let o = order[q]
                 if prio[o] == prio[i] {
                     same += 1
+                    liked += highs[o]
                 } else {
                     reserve += lows[o]
                 }
             }
-            let share = ((remaining - reserve).max(0.0)) / (same as float)
+            let room = (remaining - reserve).max(0.0)
+            var share = room / (same as float)
+            if liked <= room + 0.01 {
+                share = share.max(highs[i])
+            }
             let s = self.size_of(kids[i], e, along(a, Some(share), cross))
             sizes[i] = s
             remaining -= main_of(s, a)
@@ -536,19 +761,33 @@ impl Engine {
 
     // `v` placed in `r`, under the node `parent`, seen through `clip`:
     // its node and its descendants' written.
-    fun place(var self, v: View, e: Env, given: Rect, parent: int, depth: int, clip: Rect) {
+    priv fun place(var self, v: View, e: Env, given: Rect, parent: int, depth: int, clip: Rect) {
         let k = e.scale
         let r = given.snapped(k)
         let index = self.nodes.len()
         self.nodes.push(Node { eid: v.eid, parent: parent, depth: depth, end: index, tag: v.tag(), rect: r, clip: clip,
                                pre: [], post: [], role: Role.Group, label: "", value: "", id: v.id, handler: Handler.Inert,
-                               disabled: false, hidden: false, focusable: false })
+                               disabled: false, hidden: false, focusable: false, states: 0, access: None })
         var pre: [Op] = []
         var post: [Op] = []
         var cur = r
         var env = e
         var radius = 0.0
         var inner_clip = clip
+        // what the view is to assistive technology: a heading's level
+        // (`.accessibility_heading`), its name, its description, left out
+        // of the tree, its changes announced (MYLA-1581); the outermost
+        // modifier wins
+        var heading = 0
+        var name = ""
+        var hint = ""
+        var ax_hidden = false
+        var live = Live.Off
+        // the message its label came from (MYLA-1636)
+        var said: Option<Message> = None
+        // a language of its own (`.locale`); the window's own elements, a
+        // layer's among them, are compared with the window's
+        var tongue = parent < 0
         var level = v.mods.len()
         while level > 0 {
             let m = v.mods[level - 1]
@@ -563,7 +802,12 @@ impl Engine {
                 }
                 Background(c) => {
                     if !env.hidden {
-                        pre.push(Op.Fill(outline(cur, radius), env.theme.color(c)))
+                        let fill = env.theme.color(c)
+                        pre.push(Op.Fill(outline(cur, radius), fill))
+                        if fill.a == 255u8 {
+                            // a ground of its own hides a selection's tint
+                            env.tinted = false
+                        }
                     }
                 }
                 Border(c, w) => {
@@ -597,6 +841,37 @@ impl Engine {
                     inner_clip = inner_clip.intersect(cur)
                 }
                 Offset(dx, dy) => { cur = cur.moved(dx as float, dy as float) }
+                AccessHeading(n) => {
+                    if heading == 0 {
+                        heading = n
+                    }
+                }
+                AccessLabel(x) => {
+                    if name.len() == 0 {
+                        name = x
+                    }
+                }
+                AccessHint(x) => {
+                    if hint.len() == 0 {
+                        hint = x
+                    }
+                }
+                AccessHidden => { ax_hidden = true }
+                SetLive(l) => {
+                    if live == Live.Off {
+                        live = l
+                    }
+                }
+                Message(msg) => {
+                    if said.is_none() {
+                        said = Some(msg)
+                    }
+                }
+                Locale(_) => {
+                    env = env_with(env, m)
+                    tongue = true
+                }
+                Animation(_, _) | Transition(_, _) => { self.tells.push((index, m)) }
                 _ => { env = env_with(env, m) }
             }
             level -= 1
@@ -611,19 +886,30 @@ impl Engine {
         var value = ""
         var handler = Handler.Inert
         var focusable = false
+        // the states the layout knows and a value's range (MYLA-1580)
+        var states = 0
+        var range: Option<ValueRange> = None
         match v.kind {
             Text(s) => {
                 role = Role.Text
                 label = s
                 if !env.hidden {
                     let px = th.size_of(env.font) as float
-                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: th.color(fg_role), wrap: cur.width, lines: env.line_limit }))
+                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: th.color(on_tint(fg_role, env)), wrap: cur.width, lines: env.line_limit }))
                 }
             }
-            Image(img) => {
+            Image(img, fit) => {
                 role = Role.Image
                 if !env.hidden {
-                    pre.push(Op.Picture(img, cur))
+                    if fit == Some(ImageFit.Fill) {
+                        // as large as covers the box, about its centre
+                        let s = image_fitted(img, cur.width, cur.height, true)
+                        pre.push(Op.PushClip(outline(cur, 0.0)))
+                        pre.push(Op.Picture(img, rect(cur.x + (cur.width - s.width) / 2.0, cur.y + (cur.height - s.height) / 2.0, s.width, s.height)))
+                        pre.push(Op.PopClip)
+                    } else {
+                        pre.push(Op.Picture(img, cur))
+                    }
                 }
             }
             Shape(sh) => {
@@ -652,6 +938,12 @@ impl Engine {
                 var ce = env
                 ce.axis = spec.axis
                 var pos = if spec.axis == Axis.Vertical { cur.y } else { cur.x }
+                var lines: [float] = []
+                var line = 0.0
+                if spec.axis == Axis.Horizontal && spec.v == VAlign.FirstBaseline {
+                    lines = self.baselines(kids, sizes, env)
+                    for b in lines { line = line.max(b) }
+                }
                 for i in 0..kids.len() {
                     let s = sizes[i]
                     var cr = cur
@@ -659,7 +951,8 @@ impl Engine {
                         cr = rect(cur.x + aligned(cur.width, s.width, h_fraction(spec.h)), pos, s.width, s.height)
                         pos += s.height + (spec.spacing as float)
                     } else {
-                        cr = rect(pos, cur.y + aligned(cur.height, s.height, v_fraction(spec.v)), s.width, s.height)
+                        let down = if lines.len() > 0 { line - lines[i] } else { aligned(cur.height, s.height, v_fraction(spec.v)) }
+                        cr = rect(pos, cur.y + down, s.width, s.height)
                         pos += s.width + (spec.spacing as float)
                     }
                     // each edge rounded from where it falls, so neighbours share edges
@@ -676,6 +969,9 @@ impl Engine {
             Button(l, a, look) => {
                 role = Role.Button
                 label = l.text_content()
+                if said.is_none() {
+                    said = said_message(l)
+                }
                 handler = Handler.Tap(a)
                 focusable = true
                 for kid in look {
@@ -685,7 +981,10 @@ impl Engine {
             Toggle(l, on, f, look) => {
                 role = Role.Toggle
                 label = l
-                value = if on { "on" } else { "off" }
+                // on is a state, not a word in the value (MYLA-1580)
+                if on {
+                    states = state_bit(AccessState.Checked)
+                }
                 handler = Handler.Switch(on, f)
                 focusable = true
                 for kid in look {
@@ -699,15 +998,23 @@ impl Engine {
                 value = pc.value
                 handler = pc.handler
                 focusable = pc.focusable
+                states = pc.states
+                range = pc.range
                 pre.extend(pc.ops)
             }
-            Scroll(spec, kids) => { let o = self.place_scroll(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
+            Scroll(spec, kids) => { let o = self.place_scroll(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = !spec.menu }
             List(spec, kids) => { let o = self.place_list(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
-            TextArea(a, kids) => { let o = self.place_area(v, a, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable }
+            TextArea(a, kids) => { let o = self.place_area(v, a, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable; states = o.states }
             Rich(rp, kids) => { let o = self.place_rich(v, rp, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable }
-            Layer(spec, kids) => { let o = self.place_layer_view(v, spec, kids, env, cur, index, depth, inner_clip); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable; pre.extend(o.ops) }
-            Dnd(d, kids) => { let pc = self.place_dnd(v, d, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; pre.extend(pc.ops) }
-            Pane(pk, kids) => { let pc = self.place_pane(v, pk, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; pre.extend(pc.ops) }
+            Layer(spec, kids) => { let o = self.place_layer_view(v, spec, kids, env, cur, index, depth, inner_clip); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable; states = o.states; range = o.range; pre.extend(o.ops) }
+            Dnd(d, kids) => { let pc = self.place_dnd(v, d, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; states = pc.states; range = pc.range; pre.extend(pc.ops) }
+            Pane(pk, kids) => { let pc = self.place_pane(v, pk, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; states = pc.states; range = pc.range; pre.extend(pc.ops) }
+            Local(_, kids) => {
+                // a slot's child takes its box, as a wrapper's does
+                for kid in kids {
+                    self.place(kid, env, cur, index, depth + 1, inner_clip)
+                }
+            }
             _ => {}
         }
         if let Some(t) = v.tap {
@@ -715,9 +1022,37 @@ impl Engine {
         }
         post = post.reversed()
         let end = self.nodes.len() - 1
+        if name.len() > 0 {
+            // a field's placeholder describes it once a name names it
+            if role == Role.TextField && hint.len() == 0 {
+                hint = label
+            }
+            label = name
+        }
+        var access: Option<Access> = None
+        // text not translated on purpose (`.verbatim()`, MYLA-1641)
+        let verbatim = env.values.len() > 0 && env.values.get(VERBATIM) == Some("on")
+        let lang = if tongue && env.lang.tags != (if parent < 0 { self.tags } else { e.lang.tags }) { self.tongue_of(env.lang).tag } else { "" }
+        if lang.len() > 0 || range.is_some() || heading > 0 || hint.len() > 0 || ax_hidden || live != Live.Off || said.is_some() || verbatim {
+            var a = no_access()
+            a.range = range
+            a.level = heading
+            a.hint = hint
+            a.hidden = ax_hidden
+            a.live = live
+            a.message = said
+            a.verbatim = verbatim
+            a.lang = lang
+            access = Some(a)
+        }
+        if live != Live.Off && !env.hidden && !ax_hidden {
+            // its text, for the runtime to announce when it changes
+            self.lives.push((v.eid, live, live_text(self.nodes, index, end, label, value)))
+        }
         self.nodes[index] = Node { eid: v.eid, parent: parent, depth: depth, end: end, tag: v.tag(), rect: r, clip: clip,
                                    pre: pre, post: post, role: role, label: label, value: value, id: v.id, handler: handler,
-                                   disabled: env.disabled, hidden: env.hidden, focusable: focusable && !env.disabled && !env.hidden }
+                                   disabled: env.disabled, hidden: env.hidden, focusable: focusable && !env.disabled && !env.hidden,
+                                   states: states, access: access }
     }
 }
 
@@ -730,9 +1065,30 @@ pub fun lay_out(eng: Engine, v: View, w: float, h: float, e: Env) -> Engine {
 }
 
 impl Engine {
+    // The catalog that says which locale `l` speaks (its negotiated tag, how
+    // it writes numbers): one made for a message, else made once and kept.
+    priv fun tongue_of(var self, l: Lang) -> Catalog {
+        let key = l.main_key()
+        if let Some(c) = l.made.get(key) {
+            return c
+        }
+        if let Some(c) = self.tongues.get(key) {
+            return c
+        }
+        let c = l.main_catalog()
+        self.tongues[key] = c
+        return c
+    }
+
+    // A number of lib/ui's own as the environment's language writes it: a
+    // control's value to assistive technology (MYLA-1719).
+    priv fun number_text(var self, digits: str, e: Env) -> str {
+        return if e.lang.unasked() { digits } else { digits_in(digits, self.tongue_of(e.lang).locale()) }
+    }
+
     // `lay_out` in place: the runtime's engine is its own, so the memo
     // and the worlds it holds aren't copied on their first change.
-    fun lay_out_root(var self, v: View, w: float, h: float, e: Env) {
+    priv fun lay_out_root(var self, v: View, w: float, h: float, e: Env) {
         self.frame += 1
         if !self.keep {
             self.memo = [:]
@@ -747,6 +1103,9 @@ impl Engine {
             self.memo = fresh
         }
         self.nodes = []
+        self.lives = []
+        self.tells = []
+        self.tags = e.lang.tags
         self.wake = NEVER
         var re = e
         re.fp = env_fp(e)

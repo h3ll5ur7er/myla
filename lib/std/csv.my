@@ -1,4 +1,4 @@
-// std.csv: comma-separated values after RFC 4180 (MYLA-332, D164).
+// std.csv: comma-separated values after RFC 4180.
 //
 // A record is a line of fields split by the delimiter (`,` unless given). A
 // field that starts with `"` is quoted: it ends at the next lone `"`, a `""`
@@ -48,7 +48,7 @@ pub struct CsvError {
 }
 
 impl CsvError {
-    // The reason in words, without the position (D168).
+    // The reason in words, without the position.
     #test(CsvError { kind: CsvErrorKind.BareQuote, line: 2, col: 5 })["'\"' in an unquoted field"]
     #test(CsvError { kind: CsvErrorKind.UnclosedQuote, line: 1, col: 1 })["a quoted field without its closing '\"'"]
     #test(CsvError { kind: CsvErrorKind.AfterQuote, line: 1, col: 4 })["a delimiter or a line end expected after '\"'"]
@@ -112,9 +112,8 @@ pub fun parse_with(text: str, delim: char) -> Result<[[str]], CsvError> {
     return Ok(rows)
 }
 
-// The records after the first, each a map from the first record's names to
-// its fields, in the header's order. Every record must have as many fields as
-// the header, and the header no name twice.
+// The rows as maps, with the first row as the names. Every row must have as
+// many fields as the first, and no name may come twice.
 #test("a,b\n1,2\n3,4")[Ok([["a": "1", "b": "2"], ["a": "3", "b": "4"]])]
 #test("only,header\n")[Ok([])]
 #test("")[Ok([])]
@@ -346,26 +345,23 @@ impl Reader {
 // a record needs more, back to this once it is read.
 const CHUNK: int = 65536
 
-// The records of a stream (`std.io`'s `Read`), read one at a time: what
-// `parse_with` gives, the same records and the same errors, without the text
-// in memory. It holds the record it reads and a chunk of the stream. An
-// `Iterator` of `Result<[str], CsvError>`: `Ok` for each record, one `Err`
-// if the text is broken or the stream fails, then nothing.
+// Reads rows one at a time from a file or another stream. Use it in a `for`
+// loop, or call `read_record()`.
 pub struct CsvStreamReader<R> {
-    src: [R],            // the stream, as `std.io`'s `Buffered` keeps it
-    rd: Reader,          // the bytes read and not yet used, from rd.i on
-    eof: bool,           // the stream has ended
-    done: bool,          // the end, or an error, given
-    first: int,          // the first read's size
-    chunk: int,          // the next read's size
-    io: Option<IoError>,
+    priv src: [R],            // the stream, as `std.io`'s `Buffered` keeps it
+    priv rd: Reader,          // the bytes read and not yet used, from rd.i on
+    priv eof: bool,           // the stream has ended
+    priv done: bool,          // the end, or an error, given
+    priv first: int,          // the first read's size
+    priv chunk: int,          // the next read's size
+    priv io: Option<IoError>,
     // a record that reaches the end of rd's bytes waits for more: the bytes
     // read since are gathered in `more`, and `scan` says, from them alone,
-    // whether the record has ended in them (M17)
-    waiting: bool,
-    more: StringBuilder,
-    scan: int,
-    tries: int64,        // how many times a record was read (for the tests)
+    // whether the record has ended in them
+    priv waiting: bool,
+    priv more: StringBuilder,
+    priv scan: int,
+    priv tries: int64,        // how many times a record was read (for the tests)
 }
 
 // A reader of the records the stream `r` holds.
@@ -433,12 +429,8 @@ fun scan_record(st: int, s: str, a: int, b: int, d: uint8) -> int {
 }
 
 impl<R: Read> CsvStreamReader<R> {
-    // The next record; None at the end of the stream. A record is read once
-    // its line end, or the end of the stream, is in. One that reaches the
-    // end of the bytes read so far waits: the reads after it are scanned,
-    // each byte once, and kept aside until the record ends in them, and then
-    // it is read again, once. So a record costs time linear in its length
-    // however few bytes each read gives (M17).
+    // The next row, or `None` at the end. A row is given as soon as its line
+    // is complete.
     fun read_record(var self) -> Result<Option<[str]>, CsvError> {
         while !self.done {
             if self.waiting {
@@ -481,7 +473,7 @@ impl<R: Read> CsvStreamReader<R> {
     }
 
     // The bytes a waiting record gathered, after the reader's.
-    fun take_more(var self) {
+    priv fun take_more(var self) {
         self.rd.refill(self.more.build())
         self.more = StringBuilder()
         self.waiting = false
@@ -493,7 +485,7 @@ impl<R: Read> CsvStreamReader<R> {
     }
 
     // The next chunk of the stream after the bytes not yet used.
-    fun fill(var self) -> Result<(), CsvError> {
+    priv fun fill(var self) -> Result<(), CsvError> {
         var r = self.src.pop()
         let got = r.read(self.chunk)
         self.src.push(r)
@@ -540,9 +532,8 @@ impl<R: Read> Iterator<Result<[str], CsvError>> for CsvStreamReader<R> {
 
 // --- Writing ------------------------------------------------------------------
 
-// The records as CSV text, each ended by CRLF. A field is quoted only when it
-// must be: when it holds a `,`, a `"` or a line end, or when it is the only
-// field of its record and empty (a blank line would be no record).
+// The rows as CSV text, each line ending in `\r\n`. A field is put in quotes
+// only where it needs them.
 #test([["a", "b"], ["1", "2"]])["a,b\r\n1,2\r\n"]
 #test([["x, y", "say \"hi\"", "two\nlines"]])["\"x, y\",\"say \"\"hi\"\"\",\"two\nlines\"\r\n"]
 #test([[""], ["", ""]])["\"\"\r\n,\r\n"]

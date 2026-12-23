@@ -13,6 +13,7 @@ from ui import TestApp
 from app.model import App, Msg
 from app.headless import test_font
 import views.editor as editor
+from core.edit import NewTask
 from views.edit_previews import app_editing, app_dirty, app_conflict, app_asking, app_new_task
 
 fun wanted() -> bool {
@@ -24,16 +25,13 @@ fun pinned(name: str) -> str {
     return path.join(base, name + ".png")
 }
 
-// The app `a` at 1280 by 800 points and scale 2, after a first frame and
-// a resize (a list builds two rows in its first frame, MYLA-1322).
+// The app `a` at 1280 by 800 points and scale 2.
 async fun window(a: App, dark: bool) -> TestApp<App, Msg, ()> {
     var x = a
     x.sidebar.dark = dark
     var t = ui.test(x, ())
     t.face = test_font()
     t = t.size(1280, 800).scale(2.0)
-    let first = t.picture()
-    await t.send(Event.Resize(2560, 1600, 2.0))
     return t
 }
 
@@ -59,6 +57,8 @@ async fun source_beside_rendering_unsaved() {
 async fun the_banner_of_a_file_changed_on_disk() {
     if wanted() {
         var t = await window(app_conflict(), false)
+        // the comparison open: the banner's own state (D423)
+        t.set_state(ui.by.id("conflict"), "comparing", true)
         t.expect_picture(pinned("edit_conflict"))
     }
 }
@@ -75,6 +75,9 @@ async fun the_question_before_leaving() {
 async fun the_new_task_dialog() {
     if wanted() {
         var t = await window(app_new_task(), true)
+        // half filled in: the form is the dialog's own state (D423)
+        t.set_state(ui.by.id("new-title"), "form", NewTask { title: "Fold the wiki's tree", type: "", priority: "high", epic: "Editor" })
         t.expect_picture(pinned("edit_new_task_dark"))
+
     }
 }

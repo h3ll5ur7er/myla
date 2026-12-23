@@ -7,7 +7,7 @@
 import std.test as t
 from std.window import Key, Event, Button, modifiers
 import ui
-from ui import by, Model, Context, Job, View, Role, vstack, hstack, text, button, picker, menu_button, item, separator, submenu, menu_picker
+from ui import by, Model, Context, Job, View, Role, AccessState, vstack, hstack, text, button, picker, menu_button, item, separator, submenu, menu_picker
 
 #derive(Eq)
 enum Msg { Did(str), Size(str) }
@@ -232,7 +232,7 @@ async fun a_menu_picker_shows_the_choice_and_opens_a_menu() {
     var app = ui.test(doc(), ())
     t.expect_eq(app.find(by.id("size")).value, "Medium")
     await app.press(by.text("Medium"))
-    t.expect_eq(app.find(by.within(by.role(Role.Menu), by.label("Medium"))).value, "checked")
+    t.expect(app.find(by.within(by.role(Role.Menu), by.label("Medium"))).has(AccessState.Checked))
     await app.press(by.label("Large"))
     t.expect_eq(app.model().size, "Large")
     t.expect(!app.exists(by.role(Role.Menu)))

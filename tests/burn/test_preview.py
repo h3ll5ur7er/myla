@@ -279,7 +279,7 @@ class ServingTests(unittest.TestCase):
             self.assertLessEqual(f["y"] + f["h"], toggle["y"] + toggle["h"] + 8)
             self.assertLess(len(f["png"]), 8000)
         self.assert_picture(canvas, "form-wifi")
-        self.assertTrue(self.tree_node(s, "wifi")["value"] in ("on", "true"), self.tree_node(s, "wifi"))
+        self.assertIn("checked", self.tree_node(s, "wifi")["states"], self.tree_node(s, "wifi"))
 
     def test_typing_into_a_text_field(self) -> None:
         s = self.start("the_form")
@@ -408,6 +408,152 @@ class ServingTests(unittest.TestCase):
         time.sleep(3)
         used = cpu() - before
         self.assertLess(used, 0.3, f"an idle preview used {used:.2f} s of CPU in 3 s")
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class SlotTests(unittest.TestCase):
+    """Views with state of their own in a preview (MYLA-1475, D398): each
+    slot starts at its initial value and keeps what the session's events
+    write; another session starts again."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.mkdtemp(prefix="myla-preview-slots-")
+        cls.env = dict(os.environ, XDG_CACHE_HOME=os.path.join(cls.tmp, "cache"))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def start(self, only: str) -> Session:
+        s = Session(self.env, f"{DATA}/slots.my", "--only", only, "--font", FONT)
+        self.addCleanup(s.close)
+        self.assertEqual(s.expect("hello")["showing"], only)
+        s.expect("frame")
+        return s
+
+    def tree(self, s: Session) -> dict:
+        s.send({"tree": True})
+        return {n["id"]: n for n in s.expect("tree")["nodes"] if n["id"]}
+
+    def press(self, s: Session, node: dict) -> list[dict]:
+        x, y = node["x"] + node["w"] / 2, node["y"] + node["h"] / 2
+        s.send({"pointer": "move", "x": x, "y": y})
+        s.send({"pointer": "down", "x": x, "y": y, "button": "left"})
+        s.send({"pointer": "up", "x": x, "y": y, "button": "left"})
+        return s.frames_until_quiet()
+
+    def test_slots_start_at_their_initial_values_and_keep_what_events_write(self) -> None:
+        s = self.start("closed")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["toggle"]["label"], "> Details")
+        self.assertNotIn("details", nodes)
+        self.assertEqual(nodes["count"]["label"], "pressed 0")
+        self.assertTrue(self.press(s, nodes["toggle"]), "no frame after the press")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["toggle"]["label"], "v Details")
+        self.assertIn("details", nodes)
+        self.press(s, nodes["count"])
+        self.press(s, self.tree(s)["count"])
+        nodes = self.tree(s)
+        self.assertEqual(nodes["count"]["label"], "pressed 2")
+        # the disclosure's slot untouched by the counter's
+        self.assertEqual(nodes["toggle"]["label"], "v Details")
+        s.send({"quit": True})
+        self.assertIsNone(s.next(20))
+        self.assertEqual(s.close(), 0)
+        # another session: every slot at its initial value again
+        again = self.tree(self.start("closed"))
+        self.assertEqual((again["toggle"]["label"], again["count"]["label"]), ("> Details", "pressed 0"))
+
+    def test_a_preview_of_another_state_passes_its_initial_value(self) -> None:
+        s = self.start("opened")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["toggle"]["label"], "v Details")
+        self.assertIn("details", nodes)
+        self.press(s, nodes["toggle"])
+        self.assertNotIn("details", self.tree(s))
+
+    def test_a_model_s_preview_starts_its_slots_in_a_state(self) -> None:
+        """`Preview.set_local` (MYLA-1501): a slot found by a query starts
+        with the value given, from the first frame on, and the events go on
+        from there."""
+        s = self.start("started")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["title"]["label"], "A page")
+        self.assertEqual(nodes["toggle"]["label"], "v Details")
+        self.assertIn("details", nodes)
+        self.assertEqual(nodes["count"]["label"], "pressed 5")
+        self.press(s, nodes["count"])
+        self.assertEqual(self.tree(s)["count"]["label"], "pressed 6")
+
+    def test_a_slot_the_preview_cannot_find_is_said_and_passed_over(self) -> None:
+        s = self.start("missing")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["toggle"]["label"], "> Details")
+        self.assertEqual(nodes["count"]["label"], "pressed 2")
+        s.send({"quit": True})
+        self.assertIsNone(s.next(20))
+        err = s.proc.stderr.read()
+        self.assertEqual(s.close(), 0)
+        self.assertIn("no slot 'open' around or inside what by.id(\"nowhere\") matches", err)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class ViewTests(unittest.TestCase):
+    """`view` declarations in a preview (D419, D423): `#preview` on a view,
+    listed as the view it is; a model's preview starts a view's state field
+    with `Preview.set_state`."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.mkdtemp(prefix="myla-preview-views-")
+        cls.env = dict(os.environ, XDG_CACHE_HOME=os.path.join(cls.tmp, "cache"))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def start(self, only: str) -> Session:
+        s = Session(self.env, f"{DATA}/views.my", "--only", only, "--font", FONT)
+        self.addCleanup(s.close)
+        self.assertEqual(s.expect("hello")["showing"], only)
+        s.expect("frame")
+        return s
+
+    def tree(self, s: Session) -> dict:
+        s.send({"tree": True})
+        return {n["id"]: n for n in s.expect("tree")["nodes"] if n["id"]}
+
+    def press(self, s: Session, node: dict) -> list[dict]:
+        x, y = node["x"] + node["w"] / 2, node["y"] + node["h"] / 2
+        s.send({"pointer": "move", "x": x, "y": y})
+        s.send({"pointer": "down", "x": x, "y": y, "button": "left"})
+        s.send({"pointer": "up", "x": x, "y": y, "button": "left"})
+        return s.frames_until_quiet()
+
+    def test_a_view_is_listed_as_a_preview(self) -> None:
+        proc = subprocess.run([_myla(), "preview", "--stdlib", STDLIB_ROOT, "--list", f"{DATA}/views.my"], cwd=_REPO,
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout)
+        self.assertEqual([(p["name"], p["title"], p["line"], p["kind"]) for p in got],
+                         [("counting", "Counter", 23, "view"), ("started", "Started", 51, "model")])
+
+    def test_a_view_s_preview_keeps_its_state(self) -> None:
+        s = self.start("counting")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["count"]["label"], "pressed 0 in 0")
+        self.press(s, nodes["count"])
+        self.assertEqual(self.tree(s)["count"]["label"], "pressed 2 in 1")
+
+    def test_a_model_s_preview_starts_a_view_s_state_field(self) -> None:
+        s = self.start("started")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["title"]["label"], "A page")
+        self.assertEqual(nodes["count"]["label"], "pressed 5 in 3")
+        self.press(s, nodes["count"])
+        self.assertEqual(self.tree(s)["count"]["label"], "pressed 6 in 4")
 
 
 def _alive(pid: int) -> bool:

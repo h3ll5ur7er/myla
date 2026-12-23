@@ -1,4 +1,4 @@
-// std.xml: a non-validating XML 1.0 parser and writer (MYLA-348, D164).
+// std.xml: a non-validating XML 1.0 parser and writer.
 //
 // The parser checks that a document is well-formed: elements nest and close,
 // attributes are unique, names and characters are those XML allows, and
@@ -13,9 +13,9 @@
 // or CR becomes a space (3.3.3).
 //
 // The text is UTF-8 (a byte order mark is skipped); a declaration may also
-// name US-ASCII or ISO-8859-1, which is converted. Strings are bytes (D164),
-// but the parser checks that the text is well-formed UTF-8 and holds only
-// XML's characters.
+// name US-ASCII or ISO-8859-1, which is converted. Strings are bytes, but
+// the parser checks that the text is well-formed UTF-8 and holds only XML's
+// characters.
 //
 // The pull reader (`reader`, `stream_reader`) gives one `Event` at a time;
 // `parse` and `parse_document` build a tree of `Element`s from its events.
@@ -127,9 +127,8 @@ impl Format for XmlError {
 
 // --- The tree -----------------------------------------------------------------
 
-// A piece of an element's content. Text holds the characters with the
-// references replaced; CDATA sections and the text around them are one
-// `Text`, and no two `Text`s follow each other.
+// A piece of an element's content: an element, text, a comment, or an
+// instruction with its target and data.
 #derive(Eq)
 pub enum Node {
     Element(Element),
@@ -156,9 +155,7 @@ pub struct Declaration {
     standalone: str,
 }
 
-// A whole document: the declaration, the DOCTYPE's text (what stands between
-// `<!DOCTYPE` and its `>`, trimmed), the comments and processing instructions
-// before and after the root element, and the root.
+// A whole document: the root element and what stands before and after it.
 pub struct Document {
     declaration: Option<Declaration>,
     doctype: Option<str>,
@@ -425,13 +422,8 @@ impl Builder {
 
 // --- The pull reader --------------------------------------------------------------
 
-// What the reader finds next. `Start` holds the name and the attributes in
-// order (values with their references replaced), and an empty element
-// `<a/>` gives a `Start` and an `End`. `Text` is character data with its
-// references replaced; whitespace outside the root element gives no event.
-// `Doctype` holds what stands between `<!DOCTYPE` and its `>`, trimmed.
-// After the root element has ended and only comments, processing
-// instructions and whitespace follow, `Eof`; it comes again if asked for.
+// What a reader finds next. `<a/>` gives a `Start` and an `End`. After the
+// end, `Eof` comes again and again.
 pub enum Event {
     Declaration(Declaration),
     Doctype(str),
@@ -471,24 +463,22 @@ const IN_ROOT: int = 3    // inside the root element
 const AFTER: int = 4      // after the root element
 const DONE: int = 5       // `Eof` given (or, as an iterator, an error)
 
-// A pull reader over a text in memory: `read_event` gives the next event.
-// It is a value: keep it in a `var`. It is an `Iterator` of
-// `Result<Event, XmlError>` too, which ends before `Eof` and after an error.
+// Reads a text piece by piece. Use it in a `for` loop, or call `read_event()`.
 pub struct XmlReader {
-    s: str,
-    i: int,
+    priv s: str,
+    priv i: int,
     // `s` holds the rest of the document; false while a stream reader feeds
     // it, and then an error may only mean that more bytes are needed
-    whole: bool,
+    priv whole: bool,
     // the position of `s[0]`, and whether the byte before it was a CR
-    base_line: int,
-    base_col: int,
-    base_cr: bool,
-    state: int,
-    stack: [str],
-    pending_end: bool,  // the last `Start` was an empty element's
-    seen_doctype: bool,
-    latin1: bool,       // the declaration named ISO-8859-1
+    priv base_line: int,
+    priv base_col: int,
+    priv base_cr: bool,
+    priv state: int,
+    priv stack: [str],
+    priv pending_end: bool,  // the last `Start` was an empty element's
+    priv seen_doctype: bool,
+    priv latin1: bool,       // the declaration named ISO-8859-1
 }
 
 // A pull reader at the start of `text`.
@@ -551,7 +541,7 @@ impl XmlReader {
     }
 
     // The byte order mark, and UTF-16, which isn't read.
-    fun begin(var self) -> Result<(), XmlError> {
+    priv fun begin(var self) -> Result<(), XmlError> {
         let s = self.s
         let i = self.i
         if starts_at(s, i, "\u{FEFF}") {
@@ -568,7 +558,7 @@ impl XmlReader {
     }
 
     // The markup at `at` (a `<`).
-    fun markup(var self, at: int) -> Result<Event, XmlError> {
+    priv fun markup(var self, at: int) -> Result<Event, XmlError> {
         let s = self.s
         if at + 1 >= s.len() {
             return Err(self.error(XmlErrorKind.UnexpectedEnd, at + 1))
@@ -607,7 +597,7 @@ impl XmlReader {
     }
 
     // A start tag at `at`.
-    fun start_tag(var self, at: int) -> Result<Event, XmlError> {
+    priv fun start_tag(var self, at: int) -> Result<Event, XmlError> {
         if self.state == AFTER {
             return Err(self.error(XmlErrorKind.MultipleRoots, at))
         }
@@ -695,7 +685,7 @@ impl XmlReader {
 
     // The value of the attribute whose quote is at `at`, and the offset
     // after its closing quote.
-    fun attr_value(self, at: int) -> Result<(str, int), XmlError> {
+    priv fun attr_value(self, at: int) -> Result<(str, int), XmlError> {
         let s = self.s
         let n = s.len()
         let q = s[at]
@@ -756,7 +746,7 @@ impl XmlReader {
     }
 
     // An end tag at `at`.
-    fun end_tag(var self, at: int) -> Result<Event, XmlError> {
+    priv fun end_tag(var self, at: int) -> Result<Event, XmlError> {
         if self.state != IN_ROOT {
             return Err(self.error(XmlErrorKind.MismatchedTag, at))
         }
@@ -783,7 +773,7 @@ impl XmlReader {
     }
 
     // The `End` of the open element.
-    fun close(var self) -> Event {
+    priv fun close(var self) -> Event {
         let name = self.stack.pop()
         if self.stack.len() == 0 {
             self.state = AFTER
@@ -791,10 +781,7 @@ impl XmlReader {
         return Event.End(name)
     }
 
-    // Text from `start` up to the next markup. While a stream feeds the
-    // reader, the text up to the end of the bytes so far (but for a
-    // reference, a `]` or `]]`, a CR and a character cut there, which need
-    // what follows).
+    // A step of `read_event`.
     fun text(var self, start: int) -> Result<Event, XmlError> {
         let s = self.s
         let n = s.len()
@@ -890,7 +877,7 @@ impl XmlReader {
 
     // What the reference at `at` (its `&`) stands for, and the offset after
     // its `;`.
-    fun reference(self, at: int) -> Result<(str, int), XmlError> {
+    priv fun reference(self, at: int) -> Result<(str, int), XmlError> {
         let s = self.s
         let n = s.len()
         var i = at + 1
@@ -936,7 +923,7 @@ impl XmlReader {
     }
 
     // A comment at `at`: its text and the offset after its `-->`.
-    fun scan_comment(self, at: int) -> Result<(str, int), XmlError> {
+    priv fun scan_comment(self, at: int) -> Result<(str, int), XmlError> {
         let s = self.s
         let n = s.len()
         var i = at + 4
@@ -995,7 +982,7 @@ impl XmlReader {
     // The length of the character at `i`, a control character or one past
     // ASCII, or 0 for a CR (which the caller turns into LF); an error if XML
     // doesn't allow it.
-    fun special_char(self, i: int) -> Result<int, XmlError> {
+    priv fun special_char(self, i: int) -> Result<int, XmlError> {
         let c = self.s[i]
         if c == '\r' {
             return Ok(0)
@@ -1015,7 +1002,7 @@ impl XmlReader {
 
     // The characters from `start` up to `term`, with line ends made LF, and
     // the offset after `term`.
-    fun scan_until(self, start: int, term: str) -> Result<(str, int), XmlError> {
+    priv fun scan_until(self, start: int, term: str) -> Result<(str, int), XmlError> {
         let s = self.s
         let n = s.len()
         let t0 = term[0]
@@ -1063,14 +1050,14 @@ impl XmlReader {
     }
 
     // A CDATA section at `at`.
-    fun cdata(var self, at: int) -> Result<Event, XmlError> {
+    priv fun cdata(var self, at: int) -> Result<Event, XmlError> {
         let r = self.scan_until(at + 9, "]]>")?
         self.i = r.1
         return Ok(Event.CData(r.0))
     }
 
     // A processing instruction, or the XML declaration, at `at`.
-    fun pi(var self, at: int) -> Result<Event, XmlError> {
+    priv fun pi(var self, at: int) -> Result<Event, XmlError> {
         let r = self.scan_pi(at)?
         if r.2 < 0 {
             return self.declaration(at, -r.2)
@@ -1082,7 +1069,7 @@ impl XmlReader {
     // A processing instruction at `at`: its target, its data and the offset
     // after its `?>`; for the XML declaration, where it may stand, the
     // offset after `<?xml`, negated.
-    fun scan_pi(self, at: int) -> Result<(str, str, int), XmlError> {
+    priv fun scan_pi(self, at: int) -> Result<(str, str, int), XmlError> {
         let s = self.s
         let n = s.len()
         let ts = at + 2
@@ -1115,7 +1102,7 @@ impl XmlReader {
     }
 
     // The XML declaration whose `<?xml` is at `at`, from `after` on.
-    fun declaration(var self, at: int, after: int) -> Result<Event, XmlError> {
+    priv fun declaration(var self, at: int, after: int) -> Result<Event, XmlError> {
         let s = self.s
         let n = s.len()
         var i = after
@@ -1245,7 +1232,7 @@ impl XmlReader {
 
     // A quoted literal after whitespace from `at` on (a public id's
     // characters if `pubid`); the offset after its closing quote.
-    fun literal(self, at: int, pubid: bool) -> Result<int, XmlError> {
+    priv fun literal(self, at: int, pubid: bool) -> Result<int, XmlError> {
         let s = self.s
         let n = s.len()
         var i = skip_space(s, at)
@@ -1276,7 +1263,7 @@ impl XmlReader {
     // An internal subset from `at` on, skipped: its declarations, comments,
     // processing instructions and parameter-entity references. The offset
     // after its `]`.
-    fun subset(self, at: int) -> Result<int, XmlError> {
+    priv fun subset(self, at: int) -> Result<int, XmlError> {
         let s = self.s
         let n = s.len()
         var i = at
@@ -1337,7 +1324,7 @@ impl XmlReader {
 
     // The error for a missing name at `at`: the end, a character XML
     // doesn't allow, or another one.
-    fun name_error(self, at: int) -> XmlError {
+    priv fun name_error(self, at: int) -> XmlError {
         let s = self.s
         if at >= s.len() {
             return self.error(XmlErrorKind.UnexpectedEnd, at)
@@ -1351,7 +1338,7 @@ impl XmlReader {
     // An error at byte offset `at`: its line and column counted from the
     // start, as an error is rare. While a stream feeds the reader, a
     // position isn't needed yet.
-    fun error(self, kind: XmlErrorKind, at: int) -> XmlError {
+    priv fun error(self, kind: XmlErrorKind, at: int) -> XmlError {
         if !self.whole {
             return XmlError { kind: kind, line: 0, col: 0 }
         }
@@ -1422,20 +1409,15 @@ fun advance(s: str, end: int, p: Pos) -> Pos {
 
 const CHUNK: int = 65536
 
-// A pull reader over a stream (`Read`), read in chunks of 64 KiB and more:
-// `read_event` as `XmlReader` has it, and an `Iterator` of the same. A text
-// may come as several `Text` events, split where a chunk ended. An error is
-// given once the stream has ended (its position is where it is, but the rest
-// of the stream is read first); a failure of the stream is an `Io` error,
-// and `io_error()` gives its cause. What was read before it is kept, so
-// `read_event` may be called again (after a read that would block, say).
+// Reads a document piece by piece from a file or another stream, so it needn't
+// fit into memory. A long text may come as several `Text` events.
 pub struct XmlStreamReader<R> {
-    src: [R],           // the stream, as `std.io`'s `Buffered` keeps it
-    lex: XmlReader,
-    chunk: int,         // the next read's size: doubled while an event needs more
-    io: Option<IoError>,
-    scan: int,          // `scan_event`'s state after the bytes of `lex.s`
-    work: int,          // the bytes the fills gathered, each lexed again: a measure for tests
+    priv src: [R],           // the stream, as `std.io`'s `Buffered` keeps it
+    priv lex: XmlReader,
+    priv chunk: int,         // the next read's size: doubled while an event needs more
+    priv io: Option<IoError>,
+    priv scan: int,          // `scan_event`'s state after the bytes of `lex.s`
+    priv work: int,          // the bytes the fills gathered, each lexed again: a measure for tests
 }
 
 // A pull reader of the document the stream `r` holds.
@@ -1480,9 +1462,9 @@ impl<R: Read> XmlStreamReader<R> {
     // fails, and is read again once the bytes after it may end it, so an
     // event whole in the bytes read is given before the next read, which may
     // block, and a long event is read a logarithmic number of times, not
-    // once a read (MYLA-460). The bytes read before a read that fails are
-    // kept, so the next `read_event` goes on where it failed (MYLA-857).
-    fun fill(var self) -> Result<(), XmlError> {
+    // once a read. The bytes read before a read that fails are kept, so the
+    // next `read_event` goes on where it failed.
+    priv fun fill(var self) -> Result<(), XmlError> {
         let lex = self.lex
         let p = advance(lex.s, lex.i, Pos { line: lex.base_line, col: lex.base_col, cr: lex.base_cr })
         var sb = StringBuilder()
@@ -2059,11 +2041,7 @@ fun enc_name_ok(v: str) -> bool {
 
 // --- Writing ------------------------------------------------------------------
 
-// The element as XML text, without a declaration: attributes in double
-// quotes, an element without content as `<a/>`, text and attribute values
-// escaped as `escape_text` and `escape_attr` escape them. Names, comments and
-// processing instructions are written as they are: a comment holding `--`
-// or a name that isn't one gives text that doesn't parse.
+// The element as text on one line, with `<`, `&` and quotes escaped.
 #test(Element { name: "a", attrs: [("x", "1 < 2 & \"3\"")], children: [Node.Text("a<b&c>"), Node.Element(Element { name: "b", attrs: [], children: [] }), Node.Comment(" c "), Node.Pi("p", "d"), Node.Pi("q", "")] })["<a x=\"1 &lt; 2 &amp; &quot;3&quot;\">a&lt;b&amp;c&gt;<b/><!-- c --><?p d?><?q?></a>"]
 pub fun to_string(e: Element) -> str {
     var w = new_writer()
@@ -2071,11 +2049,8 @@ pub fun to_string(e: Element) -> str {
     return w.sb.build()
 }
 
-// The element as text with each child element on a line of its own,
-// indented by `indent` more spaces a level (with 0 or less, not indented).
-// An element that holds text other than whitespace is written as `to_string`
-// writes it, so that its text stays as it is; the whitespace-only text
-// between child elements is dropped.
+// The element as text with each child on its own line, `indent` spaces deeper.
+// Elements that contain text stay on one line.
 #test(Element { name: "a", attrs: [], children: [Node.Text("\n "), Node.Element(Element { name: "b", attrs: [("k", "v")], children: [Node.Text("x "), Node.Element(Element { name: "i", attrs: [], children: [Node.Text("y")] })] }), Node.Comment("c"), Node.Element(Element { name: "c", attrs: [], children: [Node.Element(Element { name: "d", attrs: [], children: [] })] }), Node.Element(Element { name: "e", attrs: [], children: [Node.Text("  ")] })] }, 2)["<a>\n  <b k=\"v\">x <i>y</i></b>\n  <!--c-->\n  <c>\n    <d/>\n  </c>\n  <e/>\n</a>"]
 #test(Element { name: "a", attrs: [], children: [Node.Element(Element { name: "b", attrs: [], children: [] })] }, 0)["<a>\n<b/>\n</a>"]
 pub fun pretty(e: Element, indent: int = 2) -> str {

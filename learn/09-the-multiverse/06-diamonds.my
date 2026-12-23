@@ -12,6 +12,8 @@
 //
 // `safe_diamonds` counts every diamond, the doomed ones too. Count only the
 // safe ones. (Never dig straight down.)
+//
+// Look it up: [[Tutorial/Loops]], [[Tutorial/Lists]].
 #test(["SDS", "SLS", "DSD"])[2]
 #test(["DDD"])[3]
 #test(["LDL", "SSS"])[0]

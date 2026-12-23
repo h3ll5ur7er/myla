@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "days" nil (list [(str "Mon") (str "Tue") (str "Wed")])) (exprstmt (call (name "print") [(index (name "days") (unary "-" (int 1 nil false)))]))]) [] [] nil false)

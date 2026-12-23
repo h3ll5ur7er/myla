@@ -1,0 +1,5 @@
+parse error: '$' binds a plain path of state fields ('$form.title'), not a call, an index or a tuple's field: write the 'Binding' by hand, with 'action { … }' in its 'set'
+  --> examples/errors/parse_view_dollar_index.my:11:33
+   |
+11 |         text_field("First", $all[0])
+   |                                 ^

@@ -1,0 +1,137 @@
+// End to end through lib/ui's automation server (MYLA-1555): editing
+// (MYLA-1307) in the built program on a copy of the fixture, driven with
+// `ui.launch` as `automation_test.my` drives it: the source edited and
+// saved, leaving with unsaved changes (Save, Discard, Cancel), a status
+// refused or allowed, and a file changed on disk under unsaved edits.
+
+from std.test import expect, expect_eq, fail
+from std.window import Key, modifiers
+import ui
+from ui import by, Role, RemoteApp
+from .fixture import fixture_copy
+from .e2e import started, closed, card, until_one, until, read, write, files_of, file_changes, front_field, changed_lines
+
+// `app` with the task in `rel` opened, its source shown (ctrl+e), `text`
+// typed at its end: unsaved.
+async fun open_and_type(app: RemoteApp, rel: str, text: str) -> RemoteApp {
+    var a = app
+    let ctrl = modifiers(false, true, false, false)
+    await a.press(card(rel))
+    let title = await a.wait_for(by.id("title"))
+    await a.key(Key.Char('e'), ctrl)
+    let source = await a.wait_for(by.role(Role.TextArea))
+    await a.press(by.role(Role.TextArea))
+    await a.key(Key.End, ctrl)
+    await a.type_text(text)
+    let dirty = await a.wait_for(by.id("dirty"))
+    return a
+}
+
+// The button `label` of the question about unsaved changes, once it is
+// asked, pressed.
+async fun answer(app: RemoteApp, label: str) -> RemoteApp {
+    var a = app
+    let asked = await a.wait_for(by.label("Unsaved changes"))
+    await a.press(by.within(by.role(Role.Dialog), by.label(label)))
+    return a
+}
+
+#test
+async fun the_source_edited_and_saved_is_the_file() {
+    let root = fixture_copy()
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-4.md"
+    let before = read(root, rel)
+    app = await open_and_type(app, rel, "Typed in the source.")
+    expect_eq(read(root, rel), before)
+    await app.key(Key.Char('s'), modifiers(false, true, false, false))
+    await until(() => read(root, rel) == before + "Typed in the source.", "the file saved")
+    await app.wait_gone(by.id("dirty"))
+    await closed(app)
+}
+
+#test
+async fun leaving_with_unsaved_changes_save_writes_then_goes() {
+    let root = fixture_copy()
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-4.md"
+    app = await open_and_type(app, rel, "Saved on leaving.")
+    await app.press(card("tasks/Board/DEMO-2.md"))
+    app = await answer(app, "Save")
+    await until(() => read(root, rel).ends_with("Saved on leaving."), "the file saved")
+    app = await until_one(app, by.id("title"), (n) => n.label == "Show the workflow's columns side by side", "the other task")
+    await closed(app)
+}
+
+#test
+async fun leaving_with_unsaved_changes_discard_and_cancel() {
+    let root = fixture_copy()
+    let before = files_of(root)
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-4.md"
+    app = await open_and_type(app, rel, "Dropped.")
+    await app.press(by.id("close"))
+    app = await answer(app, "Cancel")
+    await app.wait_gone(by.label("Unsaved changes"))
+    expect(await app.exists(by.id("dirty")))
+    await app.press(by.label("Wiki"))
+    app = await answer(app, "Discard")
+    let wiki = await app.wait_for(by.id("page-path"))
+    expect_eq(file_changes(before, files_of(root)), "")
+    await closed(app)
+}
+
+// A status the workflow refuses (review without evidence) writes nothing;
+// one it allows writes its line, and no other.
+#test
+async fun a_status_refused_writes_nothing_and_one_allowed_its_line() {
+    let root = fixture_copy()
+    let before = files_of(root)
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-4.md"
+    await app.press(card(rel))
+    let menu = await app.wait_for(by.id("status-menu"))
+    await app.press(by.id("status-menu"))
+    let item = await app.wait_for(by.within(by.role(Role.Menu), by.label("review")))
+    await app.press(by.within(by.role(Role.Menu), by.label("review")))
+    app = await until_one(app, by.id("refused"), (n) => n.label.contains("Evidence"), "the refusal")
+    expect_eq(file_changes(before, files_of(root)), "")
+    await app.press(by.id("status-menu"))
+    let other = await app.wait_for(by.within(by.role(Role.Menu), by.label("in-progress")))
+    await app.press(by.within(by.role(Role.Menu), by.label("in-progress")))
+    await until(() => front_field(read(root, rel), "status") == "in-progress", "status: in-progress on disk")
+    expect(changed_lines(before[rel], read(root, rel)) == [4])
+    await closed(app)
+}
+
+// Another program writes the file under unsaved edits: the banner asks
+// whose text, "mine" keeps the edits, and the save writes them over theirs.
+#test
+async fun a_file_changed_on_disk_under_unsaved_edits_asks_whose_text() {
+    let root = fixture_copy()
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-4.md"
+    let before = read(root, rel)
+    app = await open_and_type(app, rel, "Mine.")
+    write(root, rel, before + "Theirs.\n")
+    let banner = await app.wait_for(by.id("conflict"))
+    await app.press(by.id("mine"))
+    await app.key(Key.Char('s'), modifiers(false, true, false, false))
+    await until(() => read(root, rel) == before + "Mine.", "mine written over theirs")
+    await closed(app)
+}

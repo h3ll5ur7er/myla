@@ -1,4 +1,4 @@
-// std.unionfind: disjoint sets of the integers 0 to n - 1 (MYLA-342, D164).
+// std.unionfind: disjoint sets of the integers 0 to n - 1.
 //
 // `UnionFind` is a forest: each element points at its parent, a root at
 // itself, and a root stands for its set. `find` follows the parents to the
@@ -13,13 +13,13 @@
 
 pub struct UnionFind {
     // The parent of each element; a root is its own parent
-    parent: [int],
+    priv parent: [int],
     // An upper bound of the height of each root's tree
-    rank: [uint8],
+    priv rank: [uint8],
     // The number of elements of each root's set
-    size: [int],
+    priv size: [int],
     // The number of sets
-    nsets: int,
+    priv nsets: int,
 }
 
 // `n` elements, each in a set of its own.
@@ -136,7 +136,7 @@ impl UnionFind {
         return self.size[r]
     }
 
-    // A failure of the method `name` if `x` isn't an element (D184).
+    // A failure of the method `name` if `x` isn't an element.
     #track_caller
     fun check(self, name: str, x: int) {
         if x < 0 || x >= self.parent.len() {

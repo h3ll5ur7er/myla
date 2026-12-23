@@ -1,0 +1,13 @@
+//~ type error: parameter 'other' can't have a default: its type 'T' is the impl's type parameter, which the value the method is called on fixes
+// The value a method is called on fixes its impl's type parameters.
+struct Slot<T> { value: T }
+
+impl<T> Slot<T> {
+    fun or(self, other: T = 0) -> T {
+        return other
+    }
+}
+
+fun main() {
+    print(Slot { value: "a" }.or())
+}

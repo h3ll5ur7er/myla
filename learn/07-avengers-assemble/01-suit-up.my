@@ -7,6 +7,8 @@
 // trait; `IronMan` doesn't, so `shout(IronMan { mark: 85 })` doesn't
 // compile. Implement `Hero` for `IronMan`, whose catchphrase is
 // `"I am Iron Man."`.
+//
+// Look it up: [[Tutorial/Generics-and-traits]].
 trait Hero {
     fun catchphrase(self) -> str
 }

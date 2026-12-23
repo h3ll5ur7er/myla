@@ -1,0 +1,17 @@
+//~ type error: the first value of the state 'items' of the view 'list_view' doesn't say its type
+//~ help: write the type: 'state items: T = …'
+// A state's type is its first value's (D419); an empty list says none, so
+// it is written: `state items: [str] = []`.
+from ui.view import text
+
+view list_view() {
+    state items = []
+
+    body {
+        text(f"{items.len()}")
+    }
+}
+
+fun main() {
+    let v = list_view()
+}

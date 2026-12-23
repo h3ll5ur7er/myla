@@ -1,0 +1,12 @@
+//~ type error: the body of the view 'blank' must end with the view it shows
+// A view's body ends with the view it shows (D419).
+
+view blank(title: str) {
+    body {
+        let n = title.len()
+    }
+}
+
+fun main() {
+    let v = blank("x")
+}

@@ -1,4 +1,4 @@
-// std.ini: INI files, read and written (MYLA-332, D164).
+// std.ini: INI files, read and written.
 //
 // INI has no standard; this module reads the common dialect, close to
 // Python's `configparser` without its interpolation and continuation lines.
@@ -29,7 +29,7 @@ pub struct IniError {
 }
 
 impl IniError {
-    // What is wrong, without the line (D168).
+    // What is wrong, without the line.
     #test(IniError { kind: IniErrorKind.BadSection, line: 1 })["a section header without its closing ']' or its name"]
     #test(IniError { kind: IniErrorKind.NoSeparator, line: 3 })["a line without '=' or ':'"]
     #test(IniError { kind: IniErrorKind.EmptyKey, line: 2 })["a value without a key"]
@@ -54,7 +54,7 @@ impl Format for IniError {
 // The sections of an INI file, each a map from its keys to their values, in
 // the order they came. The section "" holds the keys before the first header.
 pub struct Ini {
-    entries: [str: [str: str]],
+    priv entries: [str: [str: str]],
 }
 
 // An INI document without sections or keys.
@@ -197,11 +197,8 @@ impl Ini {
     }
 }
 
-// `doc` as INI text: the keys of "" first, then each section after a blank
-// line, every key as `key = value`. `parse` reads it back as it was unless a
-// name or a value holds a line end, has spaces at an end, a key holds `=` or
-// `:` or starts with `[`, `;` or `#`, or a value starts a line that isn't a
-// key.
+// The document as text. A name or a value with a line break, or a key with a
+// `=`, gives text that is read differently.
 #test(Ini { entries: ["": ["a": "1"], "s": ["b": "two words"], "t": [:]] })["a = 1\n\n[s]\nb = two words\n\n[t]\n"]
 #test(Ini { entries: ["": [:], "s": ["k": ""]] })["[s]\nk = \n"]
 #test(new())[""]

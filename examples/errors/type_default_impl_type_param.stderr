@@ -1,0 +1,5 @@
+type error: parameter 'other' can't have a default: its type 'T' is the impl's type parameter, which the value the method is called on fixes
+  --> examples/errors/type_default_impl_type_param.my:6:29
+  |
+6 |     fun or(self, other: T = 0) -> T {
+  |                             ^

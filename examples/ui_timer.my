@@ -14,9 +14,8 @@ import std.task as task
 import std.time as time
 import std.window as window
 import ui
-from ui import Model, Context, Job, View, Color, vstack, hstack, text, button, progress, keyed_job
+from ui import Model, Context, Job, View, Color, vstack, hstack, text, button, progress, context_with
 from ui import options, run_on, run_with
-from ui.app import context_with
 
 // The time as the timer sees it: what it is now and a way to wait, in
 // milliseconds. The program runs on the system's; a test on a fake one.
@@ -85,12 +84,10 @@ fun clock_text(ms: int64) -> str {
 // Keyed, so a Start while a tick waits replaces it instead of adding one.
 pub fun tick(cx: Context<Msg, Clock>) -> Job {
     let clock = cx.deps
-    let back = cx.sender(Msg.Tick)
-    return keyed_job("tick", async () => {
+    return cx.perform(async () => {
         await clock.sleep(100)
-        let now = await clock.now()
-        await back.post(now)
-    })
+        return await clock.now()
+    }, Msg.Tick, key: "tick")
 }
 
 impl Model<Msg, Clock> for Timer {
@@ -207,13 +204,37 @@ async fun pausing_keeps_the_time_left() {
     assert(app.find(ui.by.label("+")).disabled == false)
 }
 
+// A minute's countdown ticks 600 times: a test looks in after a few.
+#test
+async fun the_bar_and_the_time_follow_the_ticks() {
+    let clock = fake_clock(FakeTime { ms: 0 })
+    var app = ui.test(timer(60), clock).size(320, 240)
+    await app.press(ui.by.label("Start"))
+    // the first tick says when it began, each later one takes 100 ms off
+    await app.settle_for(11)
+    assert(app.exists(ui.by.text("0:59.0")))
+    // or a tick of the test's own
+    app.post(Msg.Tick(31100))
+    assert(app.exists(ui.by.text("0:29.0")))
+}
+
+// The window passes the accessibility audit (MYLA-1582): every control
+// named, text at its contrast, targets big enough, Tab in reading order.
+#test
+async fun passes_the_accessibility_audit() {
+    for th in [ui.light(), ui.dark()] {
+        var app = ui.test(timer(2), fake_clock(FakeTime { ms: 0 })).size(320, 240).theme(th)
+        let found = ui.findings_text(app.audit())
+        assert(found == "", found)
+    }
+}
+
 #main
 async fun main() {
     let args = process.args()
-    let first: [Msg] = []
     let o = options().title("Timer").size(320, 240).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
     if args.len() > 1 && args[1] == "show" {
-        match await run_with(timer(10), system_clock(), o, first) {
+        match await run_with(timer(10), system_clock(), o, []) {
             Ok(t) => print(f"ended at {clock_text(t.left_ms)}")
             Err(e) => print(f"no window: {e}")
         }
@@ -226,6 +247,6 @@ async fun main() {
             w.inject(e)
         }
     }
-    let (end, done) = await run_on(timer(3), system_clock(), o, first, w)
+    let (end, done) = await run_on(timer(3), system_clock(), o, [], w)
     print(f"{end.seconds} s, {clock_text(end.left_ms)} left, running {end.running}")
 }

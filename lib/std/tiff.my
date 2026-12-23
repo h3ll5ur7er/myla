@@ -1,4 +1,4 @@
-// std.tiff: baseline TIFF files, read and written (MYLA-965, D313).
+// std.tiff: baseline TIFF files, read and written.
 //
 // A TIFF file is a header (the byte order, "II" or "MM", and 42) and a chain
 // of image file directories (IFDs), one a page. An IFD is a list of tags,
@@ -1175,10 +1175,8 @@ fun as_stored(p: Page) -> bool {
 
 // --- Decoding ----------------------------------------------------------------------
 
-// Page `page` (0 the first) of the TIFF file `b` with 8-bit samples:
-// fewer bits scaled up, 16 rounded down, floats from 0..1 rounded and
-// clamped; a palette's colours (the high byte of each of its 16-bit values,
-// as Pillow), WhiteIsZero inverted. Gray, gray and alpha, RGB or RGBA.
+// The picture on a page (0 is the first), with 8 bits for each value. A page
+// of more than `max_pixels` pixels is `TooLarge`.
 pub fun decode(b: [uint8], page: int = 0, max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {
     let raw = load_raw(b, page, max_pixels)?
     let p = raw.p
@@ -1200,10 +1198,7 @@ pub fun decode_f32(b: [uint8], page: int = 0, max_pixels: int64 = image.MAX_PIXE
     return Ok(finish<float32>(load_raw(b, page, max_pixels)?))
 }
 
-// Every page of `b`, in order: its size, the layout `decode` gives, the
-// bits of a sample as stored (32 for floats). A loop in the chain of IFDs
-// ends it, and so do IFDs that overlap (`ifds_fit`); a page this module
-// can't decode is an error.
+// Size, layout and bits of every page. An error if a page can't be read.
 pub fun pages(b: [uint8]) -> Result<[ImageInfo], ImageError> {
     let (s, first) = open(b)?
     if first == 0 {
@@ -1260,9 +1255,8 @@ pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {
         frames: count, format: "tiff" })
 }
 
-// Every tag of page `page` of `b`, by number, its values as stored. A tag
-// of a field type TIFF 6 doesn't define, or whose values lie past the end
-// of the file, is left out; of a tag given twice, the first.
+// All tags of a page by their number: 270 is the description, 306 the date,
+// 282 the resolution.
 pub fun tags(b: [uint8], page: int = 0) -> Result<[int: TagValue], ImageError> {
     let (s, first) = open(b)?
     let ifd = nth_ifd(s, first, page)?

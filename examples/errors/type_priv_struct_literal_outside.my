@@ -1,0 +1,13 @@
+//~ type error: cannot build 'shapes.Circle' with a struct literal here: its field 'r' is private to package 'shapes'
+//~ package: shapes=packages/shapes
+//~ span: Circle { name: "big", r: 100 }
+//~ note: 'r' is declared 'priv' at
+//~ help: build it with a function of package 'shapes'
+// A type with a `priv` field is built only inside its package (D395,
+// MYLA-1480): outside it, through a function the package gives.
+from shapes import Circle
+
+fun main() {
+    let c = Circle { name: "big", r: 100 }
+    print(c.area())
+}

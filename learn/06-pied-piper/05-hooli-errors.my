@@ -13,6 +13,9 @@
 // - otherwise: `Ok(size)`
 //
 // Write `check_upload`. (`#derive(Eq)` on the enum lets tests compare errors.)
+//
+// Look it up: [[Tutorial/Missing-values-and-errors]],
+// [[Tutorial/Enums-and-match]].
 #derive(Eq)
 enum UploadError {
     Empty,

@@ -1,0 +1,1 @@
+err 7 5 7:5-7:8 parse: expected 'state', 'fun', 'key' or 'body' in the view 'card', found 'let'

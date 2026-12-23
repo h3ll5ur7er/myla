@@ -1,18 +1,17 @@
-// Previews (MYLA-1263, the proposed D364; docs/Architecture/UI.md,
-// "Previews and the host"): a `#preview` function returns a `View` or a
-// `Preview`, which `myla preview` shows in a window its host owns.
+// Previews: a `#preview` function returns a `View` or a `Preview`, which
+// `myla preview` shows in a window its host owns.
 //
 // A `Preview` is a model with its dependencies erased: `preview(model,
-// deps)` keeps an async closure that, given a host's `Session`, runs the
-// app loop of that model (the loop's own, `serve_model`, generic in the
-// model's types) on a headless window, so that the host, which knows no
-// model's type, isn't generic. The closure captures the model and the
-// dependencies by value, and the loop owns them from its start, as
-// `run_on` owns its model. The host can't feed a window it handed over
-// (a window is a value: the loop's copy is its own), so the session
-// carries a channel of commands and a notifier instead: the host posts a
-// command and notifies; the loop, and the jobs' posts to the inbox, wake
-// on that one notifier (the window's waker is made of it, MYLA-1190).
+// deps)` keeps an async closure that, given a host's `Session`, runs the app
+// loop of that model (the loop's own, `serve_model`, generic in the model's
+// types) on a headless window, so that the host, which knows no model's
+// type, isn't generic. The closure captures the model and the dependencies
+// by value, and the loop owns them from its start, as `run_on` owns its
+// model. The host can't feed a window it handed over (a window is a value:
+// the loop's copy is its own), so the session carries a channel of commands
+// and a notifier instead: the host posts a command and notifies; the loop,
+// and the jobs' posts to the inbox, wake on that one notifier (the window's
+// waker is made of it).
 
 import std.task as task
 import std.font as font
@@ -28,7 +27,13 @@ from .app import Model, Context, Job, Runtime, runtime_with
 from .fonts import Typeface
 from .paint import painter_for
 from .layout import NEVER
-from .events import Semantic, semantics
+from .motion import MotionSetting, motion_reduced
+from .events import Semantic, semantics, semantics_of, slot_around, view_slot_around
+from .local import state_path, json_with
+from .titlebar import TitleBar, BarPlan, bar_plan, system_bar
+from .by import Query, matches
+from std.json import Json, ToJson
+import std.io as io
 
 // What a host asks of a running preview.
 pub enum Command {
@@ -38,6 +43,9 @@ pub enum Command {
     Resize(int, int, float)
     // another theme: taken unless the preview set its own
     Retheme(Theme)
+    // another locale (`"de-CH"`, `"qps"`; `""` the reference): taken unless
+    // the preview set its own
+    Relocale(str)
     // the semantic tree, shown at once
     Tree
     // the whole picture again, in the next frame (a panel shown again)
@@ -53,14 +61,10 @@ pub enum Shown {
     Frame(Image8, image.Rect, float)
     // the semantic tree, in points
     Tree([Semantic])
-    // the pointer's shape changed (std.window's `Cursor`, MYLA-1219)
+    // the pointer's shape changed (std.window's `Cursor`)
     Pointer(Cursor)
 }
 
-// What a host gives a preview it runs: the commands it posts (then it
-// notifies `bell`), the faces, the theme, the size in points and the scale
-// to start with, whether the theme is the preview's own (a `Retheme` is
-// ignored then), and where the preview's frames and trees go.
 pub struct Session {
     commands: task.Channel<Command>,
     bell: Notifier,
@@ -71,30 +75,46 @@ pub struct Session {
     height: int,
     scale: float,
     show: async (Shown) -> (),
+    locale: str,
+    own_locale: bool,
 }
 
-// A preview: a model and its dependencies, erased (`run`), and what it
-// asks for itself: a theme, a size in points and a scale (0: the host's).
+// A slot a preview starts in a state (`Preview.set_local`): the query that
+// finds the element, the slot's name, the value erased.
+pub struct SlotStart {
+    priv query: Query,
+    priv name: str,
+    priv value: Json,
+    // a field of a view's state (`Preview.set_state`, D423): `name` is the
+    // view's ("" for the nearest one), `value` the field's; "" for a slot
+    priv field: str,
+}
+
+// What a `#preview` shows: a program or a view, and the theme, size and scale
+// it wants (0: as the editor likes).
 pub struct Preview {
     theme: Option<Theme>,
+    // the locale it is shown in, whatever the host's
+    locale: Option<str>,
     width: int,
     height: int,
     scale: float,
-    run: async (Session) -> (),
+    priv slots: [SlotStart],
+    run: async (Session, [SlotStart]) -> (),
 }
 
 // The preview of `model` with `deps`: the whole app loop runs in it, and
 // its controls work.
-pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview {
+pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D, title_bar: TitleBar = TitleBar.System) -> Preview {
     let first: [M] = []
-    return preview_with(model, deps, first)
+    return preview_with(model, deps, first, title_bar: title_bar)
 }
 
 // `preview`, the messages `first` applied before the first frame (a job a
 // model starts at once: a ticking clock).
-pub fun preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview {
-    return Preview { theme: None, width: 0, height: 0, scale: 0.0, run: async (s: Session) => {
-        await serve_model<S, M, D>(model, deps, first, s)
+pub fun preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], title_bar: TitleBar = TitleBar.System) -> Preview {
+    return Preview { theme: None, locale: None, width: 0, height: 0, scale: 0.0, slots: [], run: async (s: Session, slots: [SlotStart]) => {
+        await serve_slots<S, M, D>(model, deps, first, slots, s, bar: bar_plan(title_bar))
     } }
 }
 
@@ -132,6 +152,14 @@ impl Preview {
         return p
     }
 
+    // The locale it is shown in (`"de-CH"`, `"qps"` the pseudo-locale),
+    // whatever the host's: a preview per locale.
+    fun locale(self, tag: str) -> Preview {
+        var p = self
+        p.locale = Some(tag)
+        return p
+    }
+
     // The size it asks for, in points (a `#preview`'s `width:` and
     // `height:` come first).
     fun size(self, w: int, h: int) -> Preview {
@@ -147,12 +175,29 @@ impl Preview {
         p.scale = k
         return p
     }
+
+    // The preview with a `local` value set. `q` finds an element inside or
+    // around the view that has it.
+    fun set_local<T: ToJson>(self, q: Query, name: str, value: T) -> Preview {
+        var p = self
+        p.slots.push(SlotStart { query: q, name: name, value: value.to_json(), field: "" })
+        return p
+    }
+
+    // The preview with a field of a view's state set, such as an open dialog:
+    // `set_state(by.label("More"), "open", true)`.
+    fun set_state<T: ToJson>(self, q: Query, path: str, value: T) -> Preview {
+        let (view, f) = state_path(path)
+        var p = self
+        p.slots.push(SlotStart { query: q, name: view, value: value.to_json(), field: f })
+        return p
+    }
 }
 
 // `n` points in pixels at `scale`, as `ui.test` counts them.
 #test(240, 2.0)[480]
 #test(1, 1.5)[1]
-fun pixels(n: int, scale: float) -> int {
+pub fun pixels(n: int, scale: float) -> int {
     return ((n as float) * scale) as int
 }
 
@@ -179,7 +224,7 @@ fun union(rs: [image.Rect]) -> image.Rect {
 // The event `e`, its positions in points, in pixels at `k`.
 #test(Event.PointerMove(10.0, 2.5), 2.0)[Event.PointerMove(20.0, 5.0)]
 #test(Event.Text("a"), 2.0)[Event.Text("a")]
-fun scaled(e: Event, k: float) -> Event {
+pub fun scaled(e: Event, k: float) -> Event {
     return match e {
         PointerMove(x, y) => Event.PointerMove(x * k, y * k)
         PointerButton(b, down, x, y) => Event.PointerButton(b, down, x * k, y * k)
@@ -206,20 +251,59 @@ fun sleep_ms(now: int64, wake: int64) -> int {
 // The model run for the host of the session `s` until it says `Quit`:
 // `first` applied before the first frame.
 pub async fun serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s: Session) {
+    await serve_slots<S, M, D>(model, deps, first, [], s)
+}
+
+// `serve_model`, the slots `slots` started after the messages `first`.
+pub async fun serve_slots<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], slots: [SlotStart], s: Session, bar: BarPlan = system_bar()) {
     let px = pixels(s.width, s.scale)
     let py = pixels(s.height, s.scale)
-    var w = window.headless(px, py, s.scale)
+    var w = window.headless(px, py, s.scale, framed: !bar.own)
     // the frame clock is real time from the start (a caret blinks, a
     // progress bar moves)
     let t0 = time.now_ns()
     w.set_clock(() => time.now_ns() - t0)
     var rt: Runtime<S, M, D> = runtime_with(model, deps, s.theme, s.faces, px, py, s.scale)
+    if s.locale.len() > 0 {
+        rt.set_lang(rt.lang().with_tags([s.locale]))
+    }
+    // a person looks at it
+    rt.reduce_motion(motion_reduced(MotionSetting.Full, w))
     // the window's first event, its size, is the runtime's already
     let sized = await w.next_event()
+    rt.frame_of(w, bar)
     // every post to the inbox wakes the loop as the host's commands do
     rt.cx.waker = Some(Waker { n: s.bell })
     for m in first {
         rt.apply(m)
+    }
+    // the slots started, in their order, each in the tree the ones before
+    // it left
+    for st in slots {
+        if rt.stale() {
+            rt.rebuild()
+        }
+        let ss = semantics_of(rt.nodes, rt.ui)
+        let found = matches(st.query, ss)
+        let field = st.field != ""
+        var eid = 0
+        if found.len() == 1 {
+            eid = if field { view_slot_around(rt.nodes, ss[found[0]].node, st.name) } else { slot_around(rt.nodes, ss[found[0]].node, st.name) }
+        }
+        if eid == 0 {
+            let what = if field { f"view's state for '{st.field}'" } else { f"slot '{st.name}'" }
+            io.eprintln(f"myla preview: no {what} around or inside what {st.query} matches ({found.len()} elements)")
+        } else if field {
+            let j = match rt.ui.slots.get(eid) {
+                Some(x) => x
+                None => rt.ui.locals[eid]
+            }
+            rt.ui.slots[eid] = json_with(j, st.field, st.value)
+            rt.look_dirty = true
+        } else {
+            rt.ui.slots[eid] = st.value
+            rt.look_dirty = true
+        }
     }
     let done = await task.group(async (g: Group<()>) => {
         await preview_loop<S, M, D>(rt, w, s, g)
@@ -256,6 +340,12 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                                 rt.painter = painter_for(rt.width, rt.height, rt.env.scale, rt.env.faces, t.color(Color.Window))
                                 rt.full = true
                                 rt.look_dirty = true
+                            }
+                        }
+                        Relocale(tag) => {
+                            if !s.own_locale {
+                                rt.set_lang(rt.lang().with_tags(if tag.len() > 0 { [tag] } else { [] }))
+                                rt.full = true
                             }
                         }
                         Tree => {
@@ -295,6 +385,14 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
         }
         let n = await rt.drain()
         await rt.start_jobs(g)
+        // the title bar's requests and what the window says to them (a
+        // preview has nothing to close: the button does nothing)
+        w = rt.ask_window(w)
+        while let Some(e) = await w.next_event() {
+            if let State(_) = e {
+                await rt.event(e)
+            }
+        }
         rt.tick(w.now())
         if rt.dirty() {
             let (img, rs) = rt.frame()

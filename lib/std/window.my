@@ -1,10 +1,8 @@
-// std.window — windows, their events and a surface to show pixels on
-// (D314, MYLA-985).
+// std.window — windows, their events and a surface to show pixels on.
 //
-// - `open(title, width, height)` gives the system's window (X11 on Linux,
-//   MYLA-986; user32 on Windows, MYLA-1106; a page's canvas on wasm32,
-//   std.window_page, MYLA-1145), or a headless one when
-//   `MYLA_WINDOW=headless`;
+// - `open(title, width, height)` gives the system's window (Wayland or X11
+//   on Linux, user32 on Windows, a page's canvas on wasm32), or a headless
+//   one when `MYLA_WINDOW=headless`;
 //   `headless(width, height, scale)` always gives one in memory, on every
 //   target and under the interpreter.
 // - A `Window` is a struct the program owns (`var w`): `await
@@ -15,14 +13,15 @@
 //   its events from the program (`inject`) and runs a virtual frame clock
 //   (`now`, `advance`); `set_clock` injects a clock on any backend.
 // - `w.waker()` gives a `Waker`, a handle any task may keep: its `wake()`
-//   makes the window's waiting or next `next_event` give `Event.Wake`
-//   (MYLA-1190), so a task can wait for "a window event or a message".
+//   makes the window's waiting or next `next_event` give `Event.Wake`,
+//   so a task can wait for "a window event or a message".
 // - Events have a text form, one a line (`key ctrl+q down`, `text hi`,
 //   `button left down 3 4`), which their `Format` writes and
 //   `parse_events` reads: `MYLA_WINDOW_EVENTS` names a file of them for a
 //   headless `open`.
 //
 // No primitive: the headless backend is Myla, X11 is std.net's Unix socket,
+// Wayland std.window_wayland's messages over one,
 // Windows' windows are std.platform's (`window_*`, std.window_windows).
 
 from .image import Image8, Rect, Layout, Color
@@ -31,12 +30,17 @@ import .image as image
 import .term as term
 import .fs as fs
 import .num as num
+import .int as int_m // clamp, max
 import .str as str_m // find, split, trim, starts_with, ends_with
 import .option as option_m // unwrap_or
 from .platform import TARGET
 import .platform as os
 from .window_x11 import Conn, XError
+from .window_keys import symbol_char, Composer, Pressed, composer
 import .window_x11 as x11
+from .window_x11_wm import Wm, Box
+import .window_x11_wm as x11_wm
+import .window_wayland as wayland
 from .window_windows import Win, WinEvent
 import .window_windows as win32
 from .window_page import Page, PageEvent
@@ -60,8 +64,12 @@ pub enum Event {
     // a key pressed (true) or released (false), by its meaning in the
     // keyboard's layout
     Key(Key, Modifiers, bool)
-    // the characters a key press typed, after the layout
+    // the characters a key press typed, after the layout, or an input
+    // method's finished text, which takes the place of what it was composing
     Text(str)
+    // the text an input method is composing now, in place of the last one;
+    // an empty one ends it
+    Compose(Composition)
     // the pointer, in pixels from the top left
     PointerMove(float, float)
     // a button pressed (true) or released, where the pointer is
@@ -71,9 +79,84 @@ pub enum Event {
     Scroll(float, float)
     // the keyboard's focus gained (true) or lost
     Focus(bool)
-    // the window's `Waker` was woken (MYLA-1190): one or more `wake()`s
-    // since the last `Wake`
+    // the window was maximised or put back, or its frame turned out to be
+    // the system's after all
+    State(WindowState)
+    // the window's `Waker` was woken: one or more `wake()`s since the last
+    // `Wake`
     Wake
+}
+
+// Text being composed by an input method, not yet typed: shown underlined
+// where the typed text will stand. `caret` is the place of the caret in
+// `text`, `target` the part being converted (its start and end, (0, 0) for
+// none), both in bytes. `keep` says what to do when something else ends the
+// composition, such as a click: type the text, or drop it.
+#derive(Eq)
+pub struct Composition {
+    text: str,
+    caret: int,
+    target: (int, int),
+    keep: bool,
+}
+
+// The text `text` being composed, with the caret at its end, or `caret`
+// bytes in.
+pub fun composition(text: str, caret: int = -1, target: (int, int) = (0, 0), keep: bool = true) -> Composition {
+    let at = (c: int) => {
+        var i = c.clamp(0, text.len())
+        while i > 0 && i < text.len() && (text[i] & 192u8) == 128u8 {
+            i -= 1
+        }
+        return i
+    }
+    let end = if caret < 0 { text.len() } else { at(caret) }
+    return Composition { text: text, caret: end, target: (at(target.0), at(target.1.max(target.0))), keep: keep }
+}
+
+// Where text is being typed in a window: the box of the caret, in pixels
+// from the top left, for the input method's list of candidates to stand
+// beside.
+#derive(Eq)
+pub struct TextInput {
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    // a password: nothing is composed in it
+    secure: bool,
+    multiline: bool,
+}
+
+// A key as an X server sends it, for an input method: its symbol at the
+// level the modifiers choose, its code, the state of the modifiers and the
+// buttons.
+#derive(Eq)
+pub struct RawKey {
+    symbol: int64,
+    code: int,
+    state: int,
+    pressed: bool,
+}
+
+// What an input method beside a window is told: where text is typed (`None`:
+// nowhere now), with the caret's box on the screen; whether the window has
+// the keyboard's focus; that the composition is to be dropped.
+#derive(Eq)
+pub enum InputNotice {
+    Input(Option<TextInput>)
+    Focused(bool)
+    Reset
+}
+
+// An input method's client beside an X11 window (lib/ui's is ui/ibus.my):
+// `key` says whether the input method takes a key press or release, which
+// then is no event; `events` brings what it composes and types; `tell` tells
+// it what changed. Whoever puts events in must wake the window.
+pub struct InputMethod {
+    key: async (RawKey) -> bool,
+    events: task.Channel<Event>,
+    tell: async (InputNotice) -> (),
 }
 
 // A key, by its meaning: a character's key is that character, lower-case
@@ -102,7 +185,8 @@ pub enum Key {
     Alt
     Meta
     CapsLock
-    // the system's code for a key with no name here (an X11 key symbol)
+    // the system's code for a key with no name here (an X11 key symbol; on
+    // Wayland minus the key's number where the symbol has no name either)
     Unknown(int)
 }
 
@@ -126,6 +210,83 @@ pub enum Button {
     Other(int)
 }
 
+// How a window stands on the screen, for a program that draws the window's
+// title bar itself.
+#derive(Eq, Hash)
+pub struct WindowState {
+    // it fills the screen
+    maximized: bool,
+    // something else draws its frame: the system, because you asked for it
+    // or because it insists, or the browser around a web page
+    framed: bool,
+    // whether `WindowRequest.Minimize` and `.Maximize` do anything here
+    can_minimize: bool,
+    can_maximize: bool,
+}
+
+// An edge or a corner of a window.
+#derive(Eq, Hash)
+pub enum WindowEdge { TopLeft, Top, TopRight, Right, BottomRight, Bottom, BottomLeft, Left }
+
+// What a title bar asks of the system, given to `Window.request`.
+#derive(Eq, Hash)
+pub enum WindowRequest {
+    // the pointer, whose left button is down, moves the window until the
+    // button is let go
+    Move
+    // the same, but it drags an edge
+    Resize(WindowEdge)
+    Minimize
+    Maximize
+    // back from maximised to the size before
+    Restore
+    // a `Close` event, as the system's close button gives one
+    Close
+    // the system's menu for the window, at a point of it in pixels
+    Menu(int, int)
+}
+
+impl Format for WindowEdge {
+    fun format(self, spec: str) -> str {
+        return match self {
+            TopLeft => "top-left"
+            Top => "top"
+            TopRight => "top-right"
+            Right => "right"
+            BottomRight => "bottom-right"
+            Bottom => "bottom"
+            BottomLeft => "bottom-left"
+            Left => "left"
+        }
+    }
+}
+
+impl Format for WindowRequest {
+    fun format(self, spec: str) -> str {
+        return match self {
+            Move => "move"
+            Resize(edge) => f"resize {edge}"
+            Minimize => "minimize"
+            Maximize => "maximize"
+            Restore => "restore"
+            Close => "close"
+            Menu(x, y) => f"menu {x} {y}"
+        }
+    }
+}
+
+// What a part of a window without the system's frame is to the system, for
+// `Window.set_parts`.
+#derive(Eq, Hash)
+pub enum WindowPart {
+    // the program's own: clicks come as events
+    Content
+    // moves the window, a double click maximises it
+    Caption
+    // the button that maximises: Windows 11 offers its layouts over it
+    MaximizeButton
+}
+
 // Modifiers, in their order: shift, control, alt, meta (the logo key).
 pub fun modifiers(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
     return Modifiers { shift: shift, ctrl: ctrl, alt: alt, meta: meta }
@@ -138,10 +299,10 @@ pub fun no_modifiers() -> Modifiers {
 
 // --- errors ----------------------------------------------------------------------
 
-// Why a window failed (D168).
+// Why a window failed.
 #derive(Eq)
 pub enum WindowError {
-    // no windows on this target (D132), or not yet
+    // no windows on this target, or not yet
     Unsupported(str)
     // no display to open a window on: what was missing
     NoDisplay(str)
@@ -309,13 +470,42 @@ impl Format for Event {
             Frame(t) => f"frame {t}"
             Key(k, m, pressed) => f"key {modifiers_prefix(m)}{key_name(k)} {down_up(pressed)}"
             Text(s) => f"text {s}"
+            Compose(c) => f"compose {c.caret} {c.target.0} {c.target.1} {if c.keep { "keep" } else { "drop" }} {c.text}"
             PointerMove(x, y) => f"move {x} {y}"
             PointerButton(b, pressed, x, y) => f"button {button_name(b)} {down_up(pressed)} {x} {y}"
             Scroll(dx, dy) => f"scroll {dx} {dy}"
             Focus(on) => if on { "focus in" } else { "focus out" }
+            State(st) => state_line(st)
             Wake => "wake"
         }
     }
+}
+
+// A window's state in the text form: `state`, then what is so.
+fun state_line(s: WindowState) -> str {
+    var line = "state"
+    for (on, word) in [(s.maximized, "maximized"), (s.framed, "framed"), (s.can_minimize, "can-minimize"),
+                       (s.can_maximize, "can-maximize")] {
+        if on {
+            line = line + " " + word
+        }
+    }
+    return line
+}
+
+// The state of a text form's words, or the first that is none.
+fun parse_state(words: [str]) -> Result<WindowState, str> {
+    var s = WindowState { maximized: false, framed: false, can_minimize: false, can_maximize: false }
+    for w in words {
+        match w {
+            "maximized" => { s.maximized = true }
+            "framed" => { s.framed = true }
+            "can-minimize" => { s.can_minimize = true }
+            "can-maximize" => { s.can_maximize = true }
+            _ => { return Err(f"unknown state '{w}'") }
+        }
+    }
+    return Ok(s)
 }
 
 // The key and modifiers of a text form's `ctrl+shift+a` (a `+` key is
@@ -375,6 +565,14 @@ fun parse_whole(s: str) -> Option<int> {
 #test("move 1 2 3")["error: 'move' takes 2 values"]
 #test("key hyper+a down")["error: bad key 'hyper+a'"]
 #test("frame x")["error: bad number 'x'"]
+#test("state maximized can-maximize")["state maximized can-maximize"]
+#test("state")["state"]
+#test("state huge")["error: unknown state 'huge'"]
+#test("compose 4 0 0 keep tiê n")["compose 4 0 0 keep tiê n"]
+#test("compose 1 0 3 drop に")["compose 0 0 3 drop に"] // the caret at a character's start
+#test("compose 0 0 0 keep ")["compose 0 0 0 keep "]
+#test("compose 0 0 0 keep")["compose 0 0 0 keep "]
+#test("compose 0 keep x")["error: 'compose' takes 4 values and a text"]
 fun event_round_trip(line: str) -> str {
     return match parse_event(line) {
         Ok(e) => f"{e}"
@@ -390,10 +588,19 @@ pub fun parse_event(line: str) -> Result<Event, str> {
     if word == "text" {
         return Ok(Event.Text(rest))
     }
+    if word == "compose" {
+        return parse_compose(rest)
+    }
     var args: [str] = []
     for a in rest.split(" ") {
         if a.len() > 0 {
             args.push(a)
+        }
+    }
+    if word == "state" {
+        return match parse_state(args) {
+            Ok(s) => Ok(Event.State(s))
+            Err(why) => Err(why)
         }
     }
     let want = match word {
@@ -460,6 +667,32 @@ pub fun parse_event(line: str) -> Result<Event, str> {
             _ => Err(f"focus is in or out, not '{args[0]}'")
         }
     }
+}
+
+// The rest of a `compose` line: the caret, the target's start and end, `keep`
+// or `drop`, then the text, spaces and all.
+fun parse_compose(rest: str) -> Result<Event, str> {
+    let bad = "'compose' takes 4 values and a text"
+    var nums: [int] = []
+    var s = rest
+    for i in 0..3 {
+        let at = s.find(" ").unwrap_or(-1)
+        if at < 0 {
+            return Err(bad)
+        }
+        match parse_whole(s[0:at]) {
+            Some(n) => { nums.push(n) }
+            None => { return Err(bad) }
+        }
+        s = s[at + 1:]
+    }
+    let at = s.find(" ").unwrap_or(s.len())
+    let how = s[0:at]
+    if how != "keep" && how != "drop" {
+        return Err(bad)
+    }
+    let text = if at < s.len() { s[at + 1:] } else { "" }
+    return Ok(Event.Compose(composition(text, nums[0].max(0), (nums[1], nums[2]), how == "keep")))
 }
 
 // The events of a text, one a line; empty lines and lines starting with
@@ -554,8 +787,8 @@ pub fun term_key(k: Key, m: Modifiers) -> Option<term.Key> {
 pub const FRAME_NS: int64 = 16666667
 
 // How long `clipboard()` waits for the program that owns the clipboard to
-// answer, in milliseconds (MYLA-1042): a program that is busy or gone can't
-// hang the window for longer.
+// answer, in milliseconds: a program that is busy or gone can't hang the
+// window for longer.
 pub const CLIPBOARD_WAIT_MS: int = 2000
 
 // How often, and how far apart, a Windows window tries to open the
@@ -563,6 +796,15 @@ pub const CLIPBOARD_WAIT_MS: int = 2000
 // half a second.
 const CLIPBOARD_TRIES: int = 50
 const CLIPBOARD_RETRY_MS: int = 10
+
+// Which windows `open` makes on this target. A method asks before it does
+// what only one system's window needs: the compiler decides such an `if`
+// (MYLA-1731), so a program holds its own system's code alone (X11's is
+// 75 KB, and 145 KB as wasm, MYLA-1732). Linux has two, X11's and
+// Wayland's, of which the desktop decides.
+const ON_LINUX: bool = TARGET == "x86_64-linux" || TARGET == "aarch64-linux"
+const ON_WINDOWS: bool = TARGET == "x86_64-windows"
+const ON_PAGE: bool = TARGET == "wasm32-wasi"
 
 // A Windows clipboard call's result (0, or minus a cause): a clipboard still
 // held open by another program after the tries is `Protocol`.
@@ -607,6 +849,9 @@ struct Headless {
     // the clipboard and the selection (MYLA-1042): its own, or another
     // headless window's after `share_clipboard`
     board: Board,
+    // where it is on its imagined screen (MYLA-1590): (0, 0) until
+    // `set_origin` moves it
+    origin: (int, int),
 }
 
 // An X11 window (MYLA-986): the connection, the events decoded and not
@@ -621,6 +866,78 @@ struct X11Window {
     scale: float,
     next_frame: int64,
     presented: int,
+    // its top-left corner on the screen, as the window manager last said
+    // (a synthetic ConfigureNotify) or a TranslateCoordinates found;
+    // None when a move or a new parent made it unknown (MYLA-1590)
+    origin: Option<(int, int)>,
+    // the window's part of the window manager's work, for a window without
+    // a frame (MYLA-1430); None for one with the system's
+    bare: Option<Bare>,
+    // the dead key's or compose key's sequence under way (MYLA-1872)
+    keys: Composer,
+    // a key press kept until the events before it are given: what they do
+    // may move the text it is for
+    late: Option<[uint8]>,
+}
+
+// A Wayland window (MYLA-1942): the connection, the events decoded and not
+// yet given, the sequence of keys under way. Its frames are the
+// compositor's: after a picture is shown (`waiting`, since `shown_at`) the
+// next is due when the compositor says so.
+struct WaylandWindow {
+    conn: wayland.Conn,
+    pending: [Event],
+    presented: int,
+    keys: Composer,
+    state: WindowState,
+    // where the pointer is
+    at: (float, float),
+    waiting: bool,
+    shown_at: int64,
+    next_frame: int64,
+}
+
+// How long a frame waits for the compositor, which says nothing while
+// nobody sees the window: then five a second are enough.
+const UNSEEN_FRAME_NS: int64 = 200000000
+
+// How often a text on its way into another program's pipe is written on,
+// and one coming out of one read, in milliseconds.
+const PIPE_MS: int = 4
+
+// A window without a frame on X11: what the window manager takes, where
+// the pointer last was on the screen, the move or resize the program does
+// itself where nobody else does (its edge, where the pointer and the window
+// were when it began), and the box to go back to from a size it gave
+// itself.
+struct Bare {
+    wm: Wm,
+    at: (int, int),
+    drag: Option<(int, (int, int), Box)>,
+    before: Option<Box>,
+    // how the window stood when it was last looked at
+    state: WindowState,
+}
+
+// The height from which what a window manager puts above a window is a
+// title bar and not a border, in pixels.
+const TITLE_BAR_MIN: int = 9
+
+// std.window_x11_wm's number of an edge (EWMH's directions).
+#test(WindowEdge.TopLeft)[0]
+#test(WindowEdge.Bottom)[5]
+#test(WindowEdge.Left)[7]
+fun edge_number(e: WindowEdge) -> int {
+    return match e {
+        TopLeft => 0
+        Top => 1
+        TopRight => 2
+        Right => 3
+        BottomRight => 4
+        Bottom => 5
+        BottomLeft => 6
+        Left => 7
+    }
 }
 
 // A window of Windows' own (MYLA-1106): std.platform's window, the
@@ -640,6 +957,15 @@ struct Win32Window {
     high: int,
     // the selection: Windows has none, so it is the window's own (MYLA-1140)
     primary: str,
+    // how it stands, as its last WM_SIZE said
+    state: WindowState,
+    // an input method's records being put together (MYLA-1874)
+    composing: Option<win32.Composer>,
+    // what was composed last, and that text once the program ended it: an
+    // input method that types it all the same (Wine's, with IBus) doesn't
+    // type it twice
+    shown_text: str,
+    dropped: str,
 }
 
 // A window in a web page (MYLA-1145): the host's canvas, the events decoded
@@ -658,6 +984,9 @@ struct PageWindow {
     due: bool,
     // the selection: a page has none, so it is the window's own
     primary: str,
+    // a composition whose characters are still coming: how many are left,
+    // the caret after how many, the text so far
+    composing: Option<(int, int, str)>,
 }
 
 // A window's wakes (MYLA-1190): the notifier its wakers notify (all), and
@@ -668,10 +997,9 @@ struct Wakes {
     seen: task.Listener,
 }
 
-// A handle that ends a window's wait (MYLA-1190): `wake()` from any task or
-// actor makes the window's waiting or next `next_event` give `Event.Wake`.
-// Copies reach the same window; wakes before the window looks coalesce
-// into one `Wake`, and none is lost.
+// Ends a window's waiting from another task: after `wake()`, the window's
+// `next_event` gives `Event.Wake`. Copies reach the same window. Several calls
+// may give one event, but none is lost.
 pub struct Waker {
     n: task.Notifier,
 }
@@ -687,9 +1015,9 @@ impl Waker {
 
 // --- the clipboard, the pointer's shape, the frame's colours ---------------------
 
-// The pointer's shape over a window (MYLA-1043, MYLA-1141): what a control
-// under it asks for. X11 draws them from its cursor font, Windows from its
-// system cursors; a headless window keeps the last one.
+// The pointer's shape over a window: what a control under it asks for. X11
+// draws them from its cursor font, Windows from its system cursors; a
+// headless window keeps the last one.
 #derive(Eq, Hash)
 pub enum Cursor {
     // the usual arrow
@@ -716,9 +1044,8 @@ pub enum Cursor {
     Crosshair
 }
 
-// The colours of the system's frame around a window (MYLA-1432): a dark
-// frame, and the title bar's, its text's and the border's colours where
-// the platform takes them (`None`: the system's own). Alpha is ignored.
+// The colours of a window's frame: whether it is dark, and those of the title
+// bar, its text and the border (`None`: the system's).
 #derive(Eq)
 pub struct FrameColors {
     dark: bool,
@@ -758,6 +1085,7 @@ impl Board {
 enum Backend {
     InMemory(Headless)
     X11(X11Window)
+    Wayland(WaylandWindow)
     Win32(Win32Window)
     Web(PageWindow)
 }
@@ -765,19 +1093,51 @@ enum Backend {
 // A window: made by `open` or `headless`, owned by the program. A copy
 // keeps its own size, events and picture: keep one.
 pub struct Window {
-    backend: Backend,
-    width: int,
-    height: int,
-    scale: float,
-    title: str,
-    frame_wanted: bool,
-    clock: Clock,
-    closed: bool,
-    wakes: Option<Wakes>,
-    // the pointer's shape asked for, and the frame's colours (MYLA-1043,
-    // MYLA-1432)
-    cursor: Cursor,
-    colors: FrameColors,
+    priv backend: Backend,
+    priv width: int,
+    priv height: int,
+    priv scale: float,
+    priv title: str,
+    priv frame_wanted: bool,
+    priv clock: Clock,
+    priv closed: bool,
+    priv wakes: Option<Wakes>,
+    // the pointer's shape asked for, and the frame's colours
+    priv cursor: Cursor,
+    priv colors: FrameColors,
+    // how it stands, and for tests what was asked of a headless one and the
+    // parts given last (MYLA-1430)
+    priv state: WindowState,
+    // the system was asked for its frame and draws none
+    priv lacks: bool,
+    priv asked: [WindowRequest],
+    priv parts: [(WindowPart, Rect)],
+    priv typing: Typing,
+}
+
+// The state of a window as it opens.
+fun first_state(framed: bool) -> WindowState {
+    return WindowState { maximized: false, framed: framed, can_minimize: true, can_maximize: true }
+}
+
+// What a window knows of the text typed in it: where (`None`: nowhere),
+// whether the program ever said (until then the system's own way with an
+// input method is left alone), whether a composition is under way, and on
+// X11 the input method's client, what it was last told, and a reset it
+// still has to hear of.
+struct Typing {
+    input: Option<TextInput>,
+    said: bool,
+    composing: bool,
+    method: Option<InputMethod>,
+    told: Option<TextInput>,
+    focused: bool,
+    told_focus: bool,
+    reset: bool,
+}
+
+fun no_typing() -> Typing {
+    return Typing { input: None, said: false, composing: false, method: None, told: None, focused: false, told_focus: false, reset: false }
 }
 
 // A picture of `w` by `h` RGBA pixels, white.
@@ -785,38 +1145,36 @@ fun blank_picture(w: int, h: int) -> Image8 {
     return image.new<uint8>(w, h, Layout.Rgba, 255u8)
 }
 
-// A window in memory of `width` by `height` pixels at the display scale
-// `scale`, on every target: its first event is `Resize(width, height,
-// scale)`; then the events `inject` gives it, and a `Frame` when one is
-// asked for and no event waits. Its picture starts white. A size below 1
-// is a runtime error.
-pub fun headless(width: int, height: int, scale: float) -> Window {
+// A window in memory, for tests. Its first event is `Resize`, then come the
+// events you `inject`. It starts white.
+pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> Window {
     if width < 1 || height < 1 {
         panic(f"headless: a window of {width}x{height}")
     }
     let h = Headless { queue: [Event.Resize(width, height, scale)], picture: blank_picture(width, height), presented: 0,
-                       board: Board { clipboard: "", selection: "" } }
+                       board: Board { clipboard: "", selection: "" }, origin: (0, 0) }
     return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
                     frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None, cursor: Cursor.Arrow,
-                    colors: no_frame_colors() }
+                    colors: no_frame_colors(), state: first_state(framed), lacks: false, asked: [], parts: [], typing: no_typing() }
 }
 
-// A window titled `title`, of `width` by `height` pixels: the system's
-// (X11 on Linux, from `DISPLAY`; user32 on Windows; on wasm32 the host's
-// canvas, of `width` by `height` CSS pixels at the page's scale), or a headless one
-// when the environment says `MYLA_WINDOW=headless` (at the scale
-// `MYLA_WINDOW_SCALE`, 1 by default, with the events of the file
-// `MYLA_WINDOW_EVENTS`, if set, in `parse_events`' form). `NoDisplay` when there is no display,
-// `Unsupported` on a target without windows.
-pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError> {
+// Opens a window, `width` by `height` pixels large (on Wayland and in a web
+// page times the screen's scale). `NoDisplay` without a screen, `Unsupported`
+// where there are no windows. With `MYLA_WINDOW=headless` in the environment,
+// a window in memory; on Linux `MYLA_WINDOW=x11` and `MYLA_WINDOW=wayland`
+// choose the one or the other.
+//
+// With `framed: false` the system draws no title bar and no border: the
+// program draws them, and asks for what they do with `request`.
+pub fun open(title: str, width: int, height: int, framed: bool = true) -> Result<Window, WindowError> {
     if width < 1 || height < 1 || width > 32767 || height > 32767 {
         return Err(WindowError.Mismatch(f"a window of {width}x{height}"))
     }
     if env_var("MYLA_WINDOW") == "headless" {
-        return open_headless(title, width, height)
+        return open_headless(title, width, height, framed)
     }
     if TARGET == "x86_64-windows" {
-        return open_win32(title, width, height)
+        return open_win32(title, width, height, framed)
     }
     if TARGET == "wasm32-wasi" {
         return open_page(title, width, height)
@@ -825,6 +1183,13 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
         return Err(WindowError.Unsupported(f"windows on {TARGET}"))
     }
     let display = env_var("DISPLAY")
+    let wanted = env_var("MYLA_WINDOW")
+    if wanted == "wayland" || (wanted != "x11" && env_var("WAYLAND_DISPLAY").len() > 0) {
+        let r = open_wayland(title, width, height, framed)
+        if r.is_ok() || wanted == "wayland" || display.len() == 0 {
+            return r
+        }
+    }
     if display.len() == 0 {
         return Err(WindowError.NoDisplay("DISPLAY is not set"))
     }
@@ -832,7 +1197,7 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
         Ok(c) => c
         Err(e) => { return Err(window_error(e)) }
     }
-    match conn.make_window(title, width, height) {
+    match conn.make_window(title, width, height, framed) {
         Ok(()) => {}
         Err(e) => {
             conn.close()
@@ -840,17 +1205,47 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
         }
     }
     let scale = conn.scale()
+    var state = first_state(framed)
+    var bare: Option<Bare> = None
+    if !framed {
+        match conn.window_manager() {
+            Ok(wm) => {
+                state.can_minimize = wm.minimizes
+                state.can_maximize = wm.maximizes
+                bare = Some(Bare { wm: wm, at: (0, 0), drag: None, before: None, state: state })
+            }
+            Err(e) => {
+                conn.close()
+                return Err(window_error(e))
+            }
+        }
+    }
     let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
-                         width: width, height: height, scale: scale, next_frame: 0, presented: 0 }
+                         width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None, bare: bare, keys: composer(), late: None }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors() })
+                       colors: no_frame_colors(), state: state, lacks: false, asked: [], parts: [], typing: no_typing() })
+}
+
+// A window on the Wayland compositor (std.window_wayland).
+fun open_wayland(title: str, width: int, height: int, framed: bool) -> Result<Window, WindowError> {
+    let conn = match wayland.open(title, width, height, framed) {
+        Ok(c) => c
+        Err(e) => { return Err(window_error(e)) }
+    }
+    let (w, h, scale) = conn.pixels()
+    let state = WindowState { maximized: conn.maximized, framed: conn.framed, can_minimize: conn.can_minimize, can_maximize: conn.can_maximize }
+    let ww = WaylandWindow { conn: conn, pending: [Event.Resize(w, h, scale)], presented: 0, keys: composer(), state: state, at: (0.0, 0.0),
+                             waiting: false, shown_at: 0, next_frame: 0 }
+    return Ok(Window { backend: Backend.Wayland(ww), width: w, height: h, scale: scale, title: title,
+                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
+                       colors: no_frame_colors(), state: state, lacks: framed && !state.framed, asked: [], parts: [], typing: no_typing() })
 }
 
 // A window of Windows' own (std.window_windows over std.platform):
 // `Unsupported` where std.platform has none.
-fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowError> {
-    let w = match win32.open(title, width, height) {
+fun open_win32(title: str, width: int, height: int, framed: bool) -> Result<Window, WindowError> {
+    let w = match win32.open(title, width, height, framed) {
         Ok(w) => w
         Err(cause) => {
             let e = win32.cause_error(cause)
@@ -863,10 +1258,10 @@ fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowErro
     let scale = w.scale()
     let ww = Win32Window { win: w, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
                            width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0,
-                           primary: "" }
+                           primary: "", state: first_state(framed), composing: None, shown_text: "", dropped: "" }
     return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors() })
+                       colors: no_frame_colors(), state: first_state(framed), lacks: false, asked: [], parts: [], typing: no_typing() })
 }
 
 // A window in a web page (std.window_page over std.platform's imports of
@@ -886,7 +1281,7 @@ fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError
     }
     // no size yet, so that the host's first is the first event
     var pw = PageWindow { page: p, pending: [], shown: blank_picture(1, 1), width: 0, height: 0, scale: 1.0,
-                          presented: 0, asked: false, due: false, primary: "" }
+                          presented: 0, asked: false, due: false, primary: "", composing: None }
     let framed = pw.absorb(p.take())
     if pw.width == 0 {
         pw.width = width
@@ -896,7 +1291,7 @@ fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError
     pw.shown = blank_picture(pw.width, pw.height)
     return Ok(Window { backend: Backend.Web(pw), width: pw.width, height: pw.height, scale: pw.scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors() })
+                       colors: no_frame_colors(), state: WindowState { maximized: false, framed: true, can_minimize: false, can_maximize: false }, lacks: false, asked: [], parts: [], typing: no_typing() })
 }
 
 // std.window_x11's error as a window's.
@@ -920,7 +1315,7 @@ fun env_var(name: str) -> str {
 }
 
 // `open`'s headless window, from the environment.
-fun open_headless(title: str, width: int, height: int) -> Result<Window, WindowError> {
+fun open_headless(title: str, width: int, height: int, framed: bool) -> Result<Window, WindowError> {
     var scale = 1.0
     let s = env_var("MYLA_WINDOW_SCALE")
     if s.len() > 0 {
@@ -929,7 +1324,7 @@ fun open_headless(title: str, width: int, height: int) -> Result<Window, WindowE
             None => { return Err(WindowError.NoDisplay(f"MYLA_WINDOW_SCALE is '{s}'")) }
         }
     }
-    var w = headless(width, height, scale)
+    var w = headless(width, height, scale, framed)
     w.title = title
     let path = env_var("MYLA_WINDOW_EVENTS")
     if path.len() > 0 {
@@ -970,6 +1365,61 @@ async fun win32_ready(w: Win, n: task.Notifier) {
     if !task.cancelled() {
         n.notify_one()
     }
+}
+
+// The Wayland window's socket, readable, then `n` notified: `win32_ready`'s
+// counterpart. What came is left there.
+async fun wayland_ready(fd: int, n: task.Notifier) {
+    await __wait_readable(fd)
+    if !task.cancelled() {
+        n.notify_one()
+    }
+}
+
+// The Wayland window `given`'s selection read, and the window again: its own
+// text if it has it, else what the program that offers it writes into a
+// pipe, as long as it writes on; "" when nobody offers a text.
+async fun wayland_selection(given: WaylandWindow, primary: bool) -> (WaylandWindow, Result<str, WindowError>) {
+    var st = given
+    if let Some(d) = st.conn.own_text(primary) {
+        return (st, Ok(wayland.selection_text(d, false)))
+    }
+    if !st.conn.poll() {
+        return (st, Err(WindowError.Closed))
+    }
+    let Some((pipe, latin1)) = st.conn.ask_text(primary) else {
+        return (st, Ok(""))
+    }
+    var got: [uint8] = []
+    var heard = __clock_ns()
+    var r: Result<str, WindowError> = Err(WindowError.Closed)
+    while !task.cancelled() {
+        if let Some(piece) = wayland.read_pipe(pipe) {
+            if piece.len() == 0 {
+                r = Ok(wayland.selection_text(got, latin1))
+                break
+            }
+            got.extend(piece)
+            heard = __clock_ns()
+        } else if __clock_ns() - heard > (CLIPBOARD_WAIT_MS as int64) * 1000000 {
+            r = Err(WindowError.Protocol(f"the selection's owner didn't answer in {CLIPBOARD_WAIT_MS} ms"))
+            break
+        } else {
+            await task.sleep(PIPE_MS)
+        }
+    }
+    wayland.close_pipe(pipe)
+    return (st, r)
+}
+
+fun wayland_picture(c: wayland.Conn) -> Image8 {
+    if let Some((data, w, h)) = c.picture() {
+        if let Ok(img) = image.from_data<uint8>(w, h, Layout.Rgba, data) {
+            return img
+        }
+    }
+    let (w, h, _) = c.pixels()
+    return blank_picture(w, h)
 }
 
 // The number of a cursor's shape, in `Cursor`'s order (std.window_x11's
@@ -1103,7 +1553,7 @@ async fun x11_selection(xw: X11Window, primary: bool) -> (X11Window, Result<str,
 #test(65515i64)[Key.Meta]
 #test(269025042i64)[Key.Unknown(269025042)]
 pub fun key_of_keysym(sym: int64) -> Key {
-    if let Some(c) = x11.keysym_char(sym) {
+    if let Some(c) = symbol_char(sym) {
         if c >= 'A' && c <= 'Z' {
             return Key.Char(c + 32)
         }
@@ -1158,25 +1608,68 @@ fun modifiers_of_state(state: int) -> Modifiers {
     return modifiers((state & 1) != 0, (state & 4) != 0, (state & 8) != 0, (state & 64) != 0)
 }
 
-// The text a key press types: the key symbol of its column (shifted when
-// shift, or caps lock on a letter, says so) as a character; none with
-// control, alt or the logo key held.
-fun typed(conn: Conn, code: int, state: int) -> Option<str> {
-    if (state & (4 | 8 | 64)) != 0 {
-        return None
+// Whether the event `e` is a modifier's key.
+fun modifier_key(e: Event) -> bool {
+    return match e {
+        Key(Shift, _, _) | Key(Control, _, _) | Key(Alt, _, _) | Key(Meta, _, _) | Key(CapsLock, _, _) => true
+        _ => false
     }
-    let base = x11.keysym_char(conn.keysym(code, 0))
-    var shifted = (state & 1) != 0
-    if (state & 2) != 0 {
-        if let Some(c) = base {
-            if c >= 'a' && c <= 'z' {
-                shifted = !shifted
-            }
+}
+
+// A key press or release: its `Key` (`name` is the symbol that names it),
+// then the text it types, if any (none with control, alt or the logo key
+// held); `sym` is its symbol at the modifiers `state`. A key of a dead key's
+// or the compose key's sequence, which `given` follows, is no `Key`, only
+// what the sequence shows and types.
+fun key_events(given: Composer, name: int64, sym: int64, state: int, pressed: bool) -> (Composer, [Event]) {
+    var keys = given
+    let k = Event.Key(key_of_keysym(name), modifiers_of_state(state), pressed)
+    if !pressed {
+        return (keys, [k])
+    }
+    var out: [Event] = []
+    let held = (state & (4 | 8 | 64)) != 0
+    let was = keys.active()
+    let p = if held { Pressed.Plain } else { keys.press(sym) }
+    let shown = (s: str) => if s.len() > 0 { Event.Text(s) } else { Event.Compose(composition("")) }
+    match p {
+        Plain => {}
+        Pending(s) => { return (keys, [Event.Compose(composition(s, keep: false))]) }
+        Typed(s) => { return (keys, [shown(s)]) }
+        Then(s) => { out.push(shown(s)) }
+    }
+    if held && was && !modifier_key(k) {
+        // a shortcut in the middle of a sequence gives it up
+        keys.reset()
+        out.push(Event.Compose(composition("")))
+    }
+    out.push(k)
+    if !held {
+        if let Some(c) = symbol_char(sym) {
+            out.push(Event.Text(f"{c}"))
         }
     }
-    let col = if shifted { 1 } else { 0 }
-    let c = x11.keysym_char(conn.keysym(code, col))?
-    return Some(f"{c}")
+    return (keys, out)
+}
+
+// The event `e` after those of `pending`: in the place of the last one where
+// only the newer counts (the pointer's motion, a size).
+fun with_event(pending: [Event], e: Event) -> [Event] {
+    var out = pending
+    let n = out.len()
+    if n > 0 {
+        let merged = match (out[n - 1], e) {
+            (Event.PointerMove(_, _), Event.PointerMove(_, _)) => true
+            (Event.Resize(_, _, _), Event.Resize(_, _, _)) => true
+            _ => false
+        }
+        if merged {
+            out[n - 1] = e
+            return out
+        }
+    }
+    out.push(e)
+    return out
 }
 
 // A wheel's button as a scroll: up, down, left, right.
@@ -1207,10 +1700,8 @@ fun button_of_number(b: int) -> Button {
 
 // --- Windows' messages as std.window's events (MYLA-1106) --------------------------
 
-// The key of a virtual-key code `vk`, given the character `ch` its key makes
-// unshifted (MapVirtualKeyW's, 0 for none): the named keys by their codes,
-// the number pad's digits and operators, else that character (lower case
-// for a letter), else `Unknown(vk)`.
+// The key for a Windows key code and the character it types without shift;
+// `Unknown(vk)` for another.
 #test(65, 65)[Key.Char('a')]
 #test(65, 0)[Key.Char('a')]
 #test(49, 49)[Key.Char('1')]
@@ -1345,6 +1836,16 @@ pub fun key_of_page(code: int) -> Key {
 }
 
 impl PageWindow {
+    // The composition's event once its last character came.
+    priv fun composed(var self) {
+        if let Some((n, caret, t)) = self.composing {
+            if n <= 0 {
+                self.composing = None
+                self.pending.push(Event.Compose(composition(t, byte_after(t, caret))))
+            }
+        }
+    }
+
     // The canvas's records `es` turned into `pending`'s events (a pointer's
     // motion coalesced with the one before it, text typed in a row joined):
     // whether an animation frame came.
@@ -1407,11 +1908,38 @@ impl PageWindow {
                 }
                 Wheel(dx, dy) => { self.pending.push(Event.Scroll(dx, dy)) }
                 Frame => { framed = true }
+                Compose(n, caret) => {
+                    self.composing = Some((n, caret, ""))
+                    self.composed()
+                }
+                Composed(cp) => {
+                    if let Some((n, caret, t)) = self.composing {
+                        self.composing = Some((n - 1, caret, t + page_m.char_text(cp).unwrap_or(" ")))
+                        self.composed()
+                    }
+                }
                 Other(_) => {}
             }
         }
         return framed
     }
+}
+
+// The byte after the first `n` characters of `s`.
+#test("tiê", 3)[4]
+#test("tiê", 9)[4]
+#test("tiê", 0)[0]
+fun byte_after(s: str, n: int) -> int {
+    var at = 0
+    var i = 0
+    while i < n && at < s.len() {
+        at += 1
+        while at < s.len() && (s[at] & 192u8) == 128u8 {
+            at += 1
+        }
+        i += 1
+    }
+    return at
 }
 
 // The page's window `p` waited for, then `n` notified: `win32_ready`'s
@@ -1424,6 +1952,41 @@ async fun page_ready(p: Page, n: task.Notifier) {
 }
 
 impl Win32Window {
+    // What `Window.request` asks, as the commands of the system's menu.
+    fun ask(var self, r: WindowRequest) {
+        match r {
+            Move => self.win.command(win32.SC_MOVE + win32.HTCAPTION)
+            Resize(edge) => self.win.command(win32.SC_SIZE + win32.size_command(edge_number(edge)))
+            Minimize => self.win.command(win32.SC_MINIMIZE)
+            Maximize => self.win.command(win32.SC_MAXIMIZE)
+            Restore => self.win.command(win32.SC_RESTORE)
+            Close => { self.pending.push(Event.Close) }
+            Menu(x, y) => {
+                if let Some((ox, oy)) = self.win.origin() {
+                    self.win.menu(ox + x, oy + y)
+                }
+            }
+        }
+    }
+
+    // The event of an input method's records once the last came.
+    priv fun composed(var self) {
+        if let Some(c) = self.composing {
+            if c.done() {
+                self.composing = None
+                if !c.result {
+                    self.shown_text = c.text
+                    if c.text.len() > 0 {
+                        self.dropped = ""
+                    }
+                    self.pending.push(Event.Compose(composition(c.text, c.at, c.target)))
+                } else if c.text.len() > 0 && c.text != self.dropped {
+                    self.pending.push(Event.Text(c.text))
+                }
+            }
+        }
+    }
+
     // The messages recorded since the last take turned into `pending`'s
     // events (a pointer's motion coalesced with the one before it): whether
     // the window is gone.
@@ -1438,10 +2001,35 @@ impl Win32Window {
                         self.pending.push(Event.Resize(w, h, self.scale))
                     }
                 }
+                Zoomed(on) => {
+                    if on != self.state.maximized {
+                        self.state.maximized = on
+                        self.pending.push(Event.State(self.state))
+                    }
+                }
                 Focus(on) => { self.pending.push(Event.Focus(on)) }
                 Close => { self.pending.push(Event.Close) }
                 Destroyed => { gone = true }
+                Composition(result, n, caret) => {
+                    self.composing = Some(win32.composer(result, n, caret))
+                    self.composed()
+                }
+                Unit(unit, attr) => {
+                    if let Some(c) = self.composing {
+                        var more = c
+                        more.take(unit, attr)
+                        self.composing = Some(more)
+                        self.composed()
+                    }
+                }
+                ComposedAll => { self.pending.push(Event.Compose(composition(""))) }
                 Key(vk, pressed, mods, ch) => {
+                    if pressed {
+                        self.dropped = ""
+                    }
+                    if vk == win32.VK_PROCESSKEY {
+                        continue                         // the input method took it
+                    }
                     self.pending.push(Event.Key(key_of_vk(vk, ch), modifiers_of_bits(mods), pressed))
                 }
                 Char(unit) => {
@@ -1479,25 +2067,222 @@ impl Win32Window {
     }
 }
 
+impl WaylandWindow {
+    // What the compositor said since the last time, as `pending`'s events.
+    fun absorb(var self) {
+        let said: [wayland.WlEvent] = self.conn.take()
+        for m in said {
+            match m {
+                Size(w, h, k) => { self.pending = with_event(self.pending, Event.Resize(w, h, k)) }
+                State(maximized, framed, can_minimize, can_maximize) => {
+                    let s = WindowState { maximized: maximized, framed: framed, can_minimize: can_minimize, can_maximize: can_maximize }
+                    if s != self.state {
+                        self.state = s
+                        self.pending.push(Event.State(s))
+                    }
+                }
+                Close => { self.pending.push(Event.Close) }
+                Focus(on) => { self.pending.push(Event.Focus(on)) }
+                Key(name, sym, mods, pressed) => {
+                    let (keys, es) = key_events(self.keys, name, sym, mods, pressed)
+                    self.keys = keys
+                    self.pending.extend(es)
+                }
+                Move(x, y) => {
+                    self.at = (x, y)
+                    self.pending = with_event(self.pending, Event.PointerMove(x, y))
+                }
+                Leave => { self.pending.push(Event.PointerMove(-1.0, -1.0)) }
+                Button(b, pressed) => { self.pending.push(Event.PointerButton(button_of_number(b), pressed, self.at.0, self.at.1)) }
+                Scroll(dx, dy) => { self.pending.push(Event.Scroll(dx, dy)) }
+                Frame => {
+                    self.waiting = false
+                    self.next_frame = 0
+                }
+                Composed(text, start, end) => {
+                    let target = if start >= 0 && start < end { (start, end) } else { (0, 0) }
+                    self.pending.push(Event.Compose(composition(text, end, target)))
+                }
+                Typed(text) => { self.pending.push(Event.Text(text)) }
+            }
+        }
+    }
+
+    // What `Window.request` asks.
+    fun ask(var self, r: WindowRequest) {
+        match r {
+            Move => self.conn.drag(0)
+            Resize(edge) => self.conn.drag(wayland.toplevel_edge(edge_number(edge)))
+            Minimize => self.conn.minimize()
+            Maximize => self.conn.maximize(true)
+            Restore => self.conn.maximize(false)
+            Close => { self.pending.push(Event.Close) }
+            Menu(x, y) => self.conn.menu(x, y)
+        }
+    }
+
+    // When the frame asked for is due.
+    fun frame_due(self) -> int64 {
+        return if self.waiting { self.shown_at + UNSEEN_FRAME_NS } else { self.next_frame }
+    }
+}
+
 impl X11Window {
+    // Whether the event in the packet `p` is one about a window without a
+    // frame: the pointer while the program moves or resizes the window
+    // itself; the pointer gone, which ends a hover (the title bar is at the
+    // edge; a held button keeps the pointer, a window manager's grab isn't
+    // its leaving); the focus a window manager borrows while it moves the
+    // window; its word on the window.
+    fun bare_event(var self, p: [uint8]) -> bool {
+        let Some(known) = self.bare else {
+            return false
+        }
+        var b = known
+        let kind = (p[0] & 127u8) as int
+        if kind == 28 {
+            if x11.u32_at(p, 4) != self.conn.window || (x11.u32_at(p, 8) != b.wm.state && x11.u32_at(p, 8) != b.wm.extents) {
+                return false
+            }
+            if b.wm.ewmh {
+                let framed = self.conn.frame_height(b.wm) >= TITLE_BAR_MIN
+                self.stands(self.conn.is_maximized(b.wm), framed)
+            }
+            return true
+        }
+        if kind == 21 && !b.wm.ewmh {
+            // ReparentNotify: an old window manager's frame, and how far
+            // below its top the window is
+            self.stands(b.state.maximized, x11.i16_at(p, 18) >= TITLE_BAR_MIN)
+            return false
+        }
+        if kind == 9 || kind == 10 {
+            return self.borrowed_focus(p)
+        }
+        if kind != 4 && kind != 5 && kind != 6 && kind != 8 {
+            return false
+        }
+        b.at = (x11.i16_at(p, 20), x11.i16_at(p, 22))
+        if let Some((dir, (x, y), start)) = b.drag {
+            if kind == 6 {
+                self.conn.configure(x11_wm.dragged(start, dir, b.at.0 - x, b.at.1 - y))
+            } else if kind == 5 && p[1] == 1u8 {
+                b.drag = None
+            }
+            self.bare = Some(b)
+            return true
+        }
+        self.bare = Some(b)
+        if kind == 8 && p[30] == 0u8 && (x11.u32_at(p, 28) & 7936) == 0 {
+            self.pending.push(Event.PointerMove(-1.0, -1.0))
+        }
+        return kind == 8
+    }
+
+    // Whether the packet `p` is the keyboard's focus lent to a window manager
+    // while it moves a window without a frame, or given back: no change to
+    // the program, nor to an input method in the middle of a word.
+    fun borrowed_focus(self, p: [uint8]) -> bool {
+        let kind = (p[0] & 127u8) as int
+        return self.bare.is_some() && (kind == 9 || kind == 10) && (p[8] == 1u8 || p[8] == 2u8)      // NotifyGrab, NotifyUngrab
+    }
+
+    // The window's state as it is now: a `State` event if that is news.
+    fun stands(var self, maximized: bool, framed: bool) {
+        let Some(known) = self.bare else {
+            return
+        }
+        var b = known
+        if maximized != b.state.maximized || framed != b.state.framed {
+            b.state.maximized = maximized
+            b.state.framed = framed
+            self.bare = Some(b)
+            self.pending.push(Event.State(b.state))
+        }
+    }
+
+    // What `Window.request` asks, asked of the window manager, or done here
+    // where there is none that does it.
+    fun ask(var self, r: WindowRequest) {
+        if self.bare.is_none() {
+            // a window with the system's frame, at its first request
+            let Ok(wm) = self.conn.window_manager() else {
+                return
+            }
+            var state = first_state(true)
+            state.maximized = self.conn.is_maximized(wm)
+            self.bare = Some(Bare { wm: wm, at: (0, 0), drag: None, before: None, state: state })
+        }
+        let Some(known) = self.bare else {
+            return
+        }
+        var b = known
+        match r {
+            Move => { self.drag(b, x11_wm.MOVE) }
+            Resize(edge) => { self.drag(b, edge_number(edge)) }
+            Minimize => { self.conn.ask_minimized(b.wm) }
+            Maximize => {
+                if !self.conn.ask_maximized(b.wm, true) && b.before.is_none() {
+                    if let Ok((ox, oy)) = self.conn.origin() {
+                        b.before = Some(Box { x: ox, y: oy, w: self.width, h: self.height })
+                        self.bare = Some(b)
+                        self.conn.configure(self.conn.screen())
+                        self.stands(true, b.state.framed)
+                    }
+                }
+            }
+            Restore => {
+                if let Some(box) = b.before {
+                    b.before = None
+                    self.bare = Some(b)
+                    self.conn.configure(box)
+                    self.stands(false, b.state.framed)
+                } else {
+                    let asked = self.conn.ask_maximized(b.wm, false)
+                }
+            }
+            Close => { self.pending.push(Event.Close) }
+            Menu(mx, my) => {
+                if let Ok((ox, oy)) = self.conn.origin() {
+                    self.conn.ask_menu(b.wm, ox + mx, oy + my)
+                }
+            }
+        }
+    }
+
+    priv fun key(var self, code: int, state: int, pressed: bool) {
+        let (keys, es) = key_events(self.keys, self.conn.keysym(code, 0), self.conn.symbol(code, state), state, pressed)
+        self.keys = keys
+        self.pending.extend(es)
+    }
+
+    // The pointer drags the window's edge `dir`, or all of it.
+    fun drag(var self, known: Bare, dir: int) {
+        var b = known
+        if self.conn.ask_move(b.wm, b.at.0, b.at.1, dir) || b.before.is_some() {
+            return
+        }
+        if let Ok((ox, oy)) = self.conn.origin() {
+            b.drag = Some((dir, b.at, Box { x: ox, y: oy, w: self.width, h: self.height }))
+            self.bare = Some(b)
+        }
+    }
+
     // The event in the packet `p` taken: its events added to `pending`
     // (a pointer's motion coalesced with the one before it), an Expose
     // answered from the picture shown, a selection's request answered
     // (MYLA-1042).
     fun absorb(var self, p: [uint8]) {
+        if self.bare_event(p) {
+            return
+        }
         let ev = x11.decode_event(p)
         if self.conn.serve(ev) {
             return
         }
         match ev {
             Key(code, state, pressed) => {
-                let k = key_of_keysym(self.conn.keysym(code, 0))
-                self.pending.push(Event.Key(k, modifiers_of_state(state), pressed))
-                if pressed {
-                    if let Some(t) = typed(self.conn, code, state) {
-                        self.pending.push(Event.Text(t))
-                    }
-                }
+                self.key(code, state, pressed)
             }
             MouseButton(b, pressed, x, y, state) => {
                 match scroll_of_button(b) {
@@ -1532,13 +2317,18 @@ impl X11Window {
                     let r = self.conn.put(self.shown.data, self.shown.width, cut.x, cut.y, cut.w, cut.h)
                 }
             }
-            Configure(w, h) => {
+            Configure(w, h, x, y, sent) => {
                 if (w != self.width || h != self.height) && w > 0 && h > 0 {
                     self.width = w
                     self.height = h
                     self.pending.push(Event.Resize(w, h, self.scale))
                 }
+                // a window manager's (ICCCM 4.1.5) is in the root's
+                // coordinates; the server's own is in the parent's, which
+                // is a frame's under a window manager: asked again
+                self.origin = if sent { Some((x, y)) } else { None }
             }
+            Reparent => { self.origin = None }
             Message(kind, data) => {
                 if kind == self.conn.wm_protocols && data == self.conn.wm_delete {
                     self.pending.push(Event.Close)
@@ -1553,9 +2343,8 @@ impl X11Window {
 }
 
 impl Window {
-    // The window's waker (MYLA-1190), made at the first call: a handle any
-    // task may keep, whose `wake()` makes this window's waiting or next
-    // `next_event` give `Event.Wake`. Every call gives the same one.
+    // A handle with which other tasks can end this window's waiting. Every
+    // call gives the same one.
     fun waker(var self) -> Waker {
         match self.wakes {
             Some(k) => { return Waker { n: k.n } }
@@ -1567,11 +2356,11 @@ impl Window {
         }
     }
 
-    // Whether a wake came since the window last gave `Wake` (MYLA-1190):
-    // then the window looks afresh from now on. Wakes that come between the
-    // look and the new listener are in this one `Wake` (they happened
-    // before it is given, so their messages are there to be read).
-    fun woken(var self) -> bool {
+    // Whether a wake came since the window last gave `Wake`: then the window
+    // looks afresh from now on. Wakes that come between the look and the new
+    // listener are in this one `Wake` (they happened before it is given, so
+    // their messages are there to be read).
+    priv fun woken(var self) -> bool {
         match self.wakes {
             Some(k) => {
                 if k.seen.notified() {
@@ -1587,20 +2376,15 @@ impl Window {
     // The waker's notifier and a listener of it taken now, before the
     // window looks for its events: a wake after this ends the wait that
     // follows at once (the lost wake-up). `None` without a waker.
-    fun bell(self) -> Option<Wakes> {
+    priv fun bell(self) -> Option<Wakes> {
         return match self.wakes {
             Some(k) => Some(Wakes { n: k.n, seen: k.n.listen() })
             None => None
         }
     }
 
-    // The next event, the task waiting for it: `None` once the window is
-    // closed. A headless window gives its injected events in order, then
-    // a frame if one was asked for, then a `Wake` if its waker was woken;
-    // `None` when none is left (it never waits). An X11 or a Windows
-    // window's task waits on its socket or event, the other tasks running,
-    // until an event, a frame due or a wake; `None` too when the server
-    // went away.
+    // Waits for the next event while other tasks go on. `None` once the window
+    // is closed; for a headless window, when no event is left.
     async fun next_event(var self) -> Option<Event> {
         if self.closed {
             return None
@@ -1624,14 +2408,22 @@ impl Window {
                 return None
             }
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 let e = await self.next_x11(xw)
                 return e
             }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                let e = await self.next_wayland(ww)
+                return e
+            }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 let e = await self.next_win32(ww)
                 return e
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 let e = await self.next_page(pw)
                 return e
             }
@@ -1644,7 +2436,7 @@ impl Window {
     // one), then a wake; else the task waits for records (the canvas's
     // descriptor, through the poller: on a page the host's `poll_oneoff`
     // suspends the program until the page has an event for it).
-    async fun next_page(var self, pw: PageWindow) -> Option<Event> {
+    priv async fun next_page(var self, pw: PageWindow) -> Option<Event> {
         var st = pw
         while true {
             let bell = self.bell()
@@ -1695,7 +2487,7 @@ impl Window {
     // it returns: the records taken, then a frame when one is due; else the
     // task waits for records (std.platform's event, through the poller), or
     // sleeps until the frame asked for is due.
-    async fun next_win32(var self, ww: Win32Window) -> Option<Event> {
+    priv async fun next_win32(var self, ww: Win32Window) -> Option<Event> {
         var st = ww
         while true {
             let bell = self.bell()
@@ -1756,14 +2548,125 @@ impl Window {
         unreachable()
     }
 
+    // `next_event` of the Wayland window `ww`, the window's backend again
+    // when it returns: what the compositor said, a key held down, then a
+    // frame when one is due; else the task waits for the socket, a wake or
+    // the next of those times.
+    priv async fun next_wayland(var self, ww: WaylandWindow) -> Option<Event> {
+        var st = ww
+        while true {
+            let given = self.bell()
+            let there = st.conn.poll()
+            st.conn.repeat_now(__clock_ns())
+            st.conn.send_on()
+            st.absorb()
+            if st.pending.len() > 0 {
+                let e = st.pending[0]
+                st.pending = st.pending[1:]
+                self.backend = Backend.Wayland(st)
+                self.took(e)
+                return Some(e)
+            }
+            if !there || task.cancelled() {
+                st.conn.close()
+                self.backend = Backend.Wayland(st)
+                self.closed = true
+                return None
+            }
+            if self.frame_wanted {
+                let now = self.now()
+                if now >= st.frame_due() {
+                    st.next_frame = now + FRAME_NS
+                    self.backend = Backend.Wayland(st)
+                    self.frame_wanted = false
+                    return Some(Event.Frame(now))
+                }
+            }
+            if self.woken() {
+                self.backend = Backend.Wayland(st)
+                return Some(Event.Wake)
+            }
+            var ms = -1
+            if self.frame_wanted {
+                ms = frame_wait_ms(st.frame_due(), self.now())
+            }
+            if let Some(due) = st.conn.repeat_due() {
+                let left = frame_wait_ms(due, __clock_ns())
+                ms = if ms < 0 { left } else { ms.min(left) }
+            }
+            if st.conn.is_sending() {
+                ms = PIPE_MS
+            }
+            // without a waker a notifier of this wait's own
+            let b = match given {
+                Some(b) => b
+                None => {
+                    let n = task.notifier()
+                    Wakes { n: n, seen: n.listen() }
+                }
+            }
+            async let ready = wayland_ready(st.conn.descriptor(), b.n)
+            let rang = if ms < 0 { await b.seen.wait() } else { await b.seen.wait_timeout(ms) }
+            task.cancel(ready)
+            await ready
+            if given.is_none() {
+                b.n.close()
+            }
+        }
+        unreachable()
+    }
+
+    // The packets that came for the X11 window `st` taken, its keys asked of
+    // the input method `m` first, and what `m` composed and typed given: the
+    // window again.
+    priv async fun through_method(var self, m: InputMethod, xw: X11Window) -> X11Window {
+        var st = xw
+        while true {
+            while let Ok(e) = await m.events.try_recv() {
+                st.pending.push(e)
+            }
+            let next = if st.late.is_some() { st.late } else { st.conn.next_packet() }
+            st.late = None
+            let Some(p) = next else {
+                return st
+            }
+            let e = x11.decode_event(p)
+            if let Key(_, _, _) = e {
+                if st.pending.len() > 0 {
+                    st.late = Some(p)
+                    return st
+                }
+                if await self.method_takes(m, st.conn, p) {
+                    continue
+                }
+                // (typed before the key the input method leaves)
+                while let Ok(e) = await m.events.try_recv() {
+                    st.pending.push(e)
+                }
+            }
+            if let Focus(on) = e {
+                if !st.borrowed_focus(p) {
+                    self.typing.focused = on
+                }
+            }
+            st.absorb(p)
+        }
+        unreachable()
+    }
+
     // `next_event` of the X11 window `xw`, the window's backend again when
     // it returns.
-    async fun next_x11(var self, xw: X11Window) -> Option<Event> {
+    priv async fun next_x11(var self, xw: X11Window) -> Option<Event> {
         var st = xw
         while true {
             let bell = self.bell()
-            while let Some(p) = st.conn.next_packet() {
-                st.absorb(p)
+            if let Some(m) = self.typing.method {
+                st = await self.tell_method(m, st)
+                st = await self.through_method(m, st)
+            } else {
+                while let Some(p) = st.conn.next_packet() {
+                    st.absorb(p)
+                }
             }
             if st.pending.len() > 0 {
                 let e = st.pending[0]
@@ -1839,7 +2742,7 @@ impl Window {
     }
 
     // The window's state after giving the event `e`.
-    fun took(var self, e: Event) {
+    priv fun took(var self, e: Event) {
         match e {
             Resize(w, h, s) => {
                 self.width = w
@@ -1852,11 +2755,12 @@ impl Window {
                         st.picture.paste(hl.picture, 0, 0)
                         self.backend = Backend.InMemory(st)
                     }
-                    X11(_) => {}
-                    Win32(_) => {}
-                    Web(_) => {}
+                    _ => {}
                 }
             }
+            State(st) => { self.state = st }
+            Compose(c) => { self.typing.composing = c.text.len() > 0 }
+            Text(_) => { self.typing.composing = false }
             _ => {}
         }
     }
@@ -1872,10 +2776,9 @@ impl Window {
         return Event.Frame(t)
     }
 
-    // The RGBA picture `img` (std.draw's canvas's `image`; another layout
-    // is converted) shown in the window: the rectangles `damage` of it, or
-    // all of it for `[]`. `Mismatch` for a picture whose size isn't the
-    // window's, `Closed` after `close`.
+    // Shows a picture. `damage` are the parts that changed, `[]` means
+    // everything. `Mismatch` if the picture doesn't have the window's size,
+    // `Closed` after `close`.
     fun present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
@@ -1905,6 +2808,7 @@ impl Window {
                 self.backend = Backend.InMemory(st)
             }
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 var st = xw
                 if st.shown.width != self.width || st.shown.height != self.height {
                     var p = blank_picture(self.width, self.height)
@@ -1925,7 +2829,21 @@ impl Window {
                     return Err(window_error(e))
                 }
             }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                var st = ww
+                let r = st.conn.present(src.data, src.width, src.height, rects)
+                st.presented += 1
+                // (none is, for a picture of a size that is over)
+                st.waiting = st.conn.frame_out
+                st.shown_at = self.now()
+                self.backend = Backend.Wayland(st)
+                if let Err(e) = r {
+                    return Err(window_error(e))
+                }
+            }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 var st = ww
                 if st.shown.width != self.width || st.shown.height != self.height {
                     var p = blank_picture(self.width, self.height)
@@ -1947,6 +2865,7 @@ impl Window {
                 }
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 var st = pw
                 if st.shown.width != self.width || st.shown.height != self.height {
                     var p = blank_picture(self.width, self.height)
@@ -1981,47 +2900,45 @@ impl Window {
         self.title = title
         match self.backend {
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 var st = xw
                 let r = st.conn.set_title(title)
                 self.backend = Backend.X11(st)
             }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                var st = ww
+                st.conn.set_title(title)
+                st.conn.flush()
+                self.backend = Backend.Wayland(st)
+            }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 let r = ww.win.set_title(title)
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 let r = pw.page.set_title(title)
             }
             InMemory(_) => {}
         }
     }
 
-    // `text` put on the system's clipboard (X11's `CLIPBOARD`), for this
-    // and other programs to paste, until another program puts something
-    // there (MYLA-1042, MYLA-1140; D383, proposed). Async because it may
-    // have to wait: on Windows for another program that holds the clipboard
-    // open, on a headless window for the clipboard it shares. `Closed`
-    // after `close`.
+    // Puts text on the system's clipboard. `Closed` after `close`.
     async fun set_clipboard(var self, text: str) -> Result<(), WindowError> {
         let r = await self.put_text(false, text)
         return r
     }
 
-    // The text on the system's clipboard, whoever put it there: `""` when
-    // there is none or it holds no text. The task waits for the program
-    // that owns it to answer (on X11 a conversation through the server),
-    // at most `CLIPBOARD_WAIT_MS`: the events that come meanwhile are kept
-    // for `next_event`, in order, and the window goes on answering for its
-    // own clipboard (D383). A program that doesn't answer in time is
-    // `Protocol`.
+    // The text on the clipboard, `""` if there is none. It waits for the
+    // program that owns it, at most `CLIPBOARD_WAIT_MS`; then `Protocol`.
     async fun clipboard(var self) -> Result<str, WindowError> {
         let r = await self.get_text(false)
         return r
     }
 
-    // The selection a middle click pastes (X11's `PRIMARY`): `set_clipboard`
-    // and `clipboard` of the other one. Where the system has none (Windows,
-    // headless) it is the program's own, shared by its windows as the
-    // clipboard is.
+    // Sets what a middle click pastes on Linux. Elsewhere only this program
+    // sees it.
     async fun set_selection(var self, text: str) -> Result<(), WindowError> {
         let r = await self.put_text(true, text)
         return r
@@ -2032,11 +2949,7 @@ impl Window {
         return r
     }
 
-    // The clipboard and selection of the headless window `other` shared by
-    // this one, which must be headless too (else nothing changes): what
-    // one puts there the other reads, as two windows of a program on a
-    // display would. A headless window's clipboard is its own (and its
-    // copies') until then: Myla has no global variables (D28).
+    // Gives two headless windows one clipboard. Without it, each has its own.
     fun share_clipboard(var self, other: Window) {
         match (self.backend, other.backend) {
             (InMemory(h), InMemory(o)) => {
@@ -2048,7 +2961,7 @@ impl Window {
         }
     }
 
-    async fun put_text(var self, primary: bool, text: str) -> Result<(), WindowError> {
+    priv async fun put_text(var self, primary: bool, text: str) -> Result<(), WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
         }
@@ -2058,6 +2971,7 @@ impl Window {
                 return Ok(())
             }
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 var st = xw
                 let r = st.conn.own(primary, bytes_m.from_str(text))
                 self.backend = Backend.X11(st)
@@ -2066,7 +2980,15 @@ impl Window {
                     Err(e) => Err(window_error(e))
                 }
             }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                var st = ww
+                st.conn.set_text(primary, bytes_m.from_str(text))
+                self.backend = Backend.Wayland(st)
+                return Ok(())
+            }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 if primary {
                     var st = ww
                     st.primary = text
@@ -2084,6 +3006,7 @@ impl Window {
                 return clipboard_result(r)
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 if primary {
                     var st = pw
                     st.primary = text
@@ -2095,7 +3018,7 @@ impl Window {
         }
     }
 
-    async fun get_text(var self, primary: bool) -> Result<str, WindowError> {
+    priv async fun get_text(var self, primary: bool) -> Result<str, WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
         }
@@ -2105,11 +3028,19 @@ impl Window {
                 return Ok(t)
             }
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 let (st, r) = await x11_selection(xw, primary)
                 self.backend = Backend.X11(st)
                 return r
             }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                let (st, r) = await wayland_selection(ww, primary)
+                self.backend = Backend.Wayland(st)
+                return r
+            }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 if primary {
                     return Ok(ww.primary)
                 }
@@ -2130,6 +3061,7 @@ impl Window {
                 }
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 if primary {
                     return Ok(pw.primary)
                 }
@@ -2142,10 +3074,9 @@ impl Window {
         }
     }
 
-    // The pointer's shape while it is over the window (MYLA-1043,
-    // MYLA-1141; D384, proposed): from now on, until the next call. A
-    // shape the system can't show is shown as the nearest it has; nothing
-    // fails.
+    // The pointer's shape while it is over the window: from now on, until
+    // the next call. A shape the system can't show is shown as the nearest
+    // it has; nothing fails.
     fun set_cursor(var self, c: Cursor) {
         self.cursor = c
         if self.closed {
@@ -2153,14 +3084,23 @@ impl Window {
         }
         match self.backend {
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 var st = xw
                 let r = st.conn.set_cursor(x11.cursor_glyph(cursor_number(c)))
                 self.backend = Backend.X11(st)
             }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                var st = ww
+                st.conn.set_cursor(cursor_number(c))
+                self.backend = Backend.Wayland(st)
+            }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 let r = ww.win.set_cursor(win32.cursor_id(cursor_number(c)))
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 let r = pw.page.set_cursor(cursor_number(c))
             }
             InMemory(_) => {}
@@ -2172,12 +3112,144 @@ impl Window {
         return self.cursor
     }
 
-    // The system's frame around the window in a theme's colours, where the
-    // platform takes them (MYLA-1432; D384, proposed): `dark` for a dark
-    // title bar, and on Windows 11 the title bar's, its text's and the
-    // border's colours (`None`: the system's). A hint: a platform or a
-    // window manager that doesn't take it leaves the frame as it was, and
-    // nothing fails. `frame_colors()` gives what was asked.
+    // Where text is typed now: the box of the caret, or `None` while no text
+    // can be typed. Call it whenever that changes. From the first call on,
+    // what an input method composes comes as `Event.Compose` and is the
+    // program's to show; it composes only while there is a place to type,
+    // and not in a secret one.
+    fun set_text_input(var self, input: Option<TextInput>) {
+        if self.closed || (self.typing.said && self.typing.input == input) {
+            return
+        }
+        self.typing.said = true
+        self.typing.input = input
+        // (X11's input method is told as the window next waits)
+        let (how, i) = match input {
+            Some(i) => (1 + (if i.secure { 2 } else { 0 }) + (if i.multiline { 4 } else { 0 }), i)
+            None => (0, TextInput { x: 0, y: 0, width: 0, height: 0, secure: false, multiline: false })
+        }
+        match self.backend {
+            Web(pw) => {
+                if !ON_PAGE { unreachable() }
+                let r = pw.page.text_input(how, i.x, i.y, i.width, i.height)
+            }
+            Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
+                let r = ww.win.text_input(how, i.x, i.y, i.width, i.height)
+            }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                var st = ww
+                st.conn.set_place(if how == 0 || i.secure { None } else { Some(wayland.text_place(i.x, i.y, i.width, i.height, i.multiline)) })
+                self.backend = Backend.Wayland(st)
+            }
+            _ => {}
+        }
+    }
+
+    // The place `set_text_input` was last given.
+    fun text_input(self) -> Option<TextInput> {
+        return self.typing.input
+    }
+
+    // Whether an input method is composing: the last `Compose` had a text
+    // and no `Text` came after it.
+    fun composing(self) -> bool {
+        return self.typing.composing
+    }
+
+    // Ends the composition under way without typing it: the input method
+    // forgets it. For a program that typed or dropped the text itself.
+    fun cancel_composition(var self) {
+        self.typing.composing = false
+        if self.closed {
+            return
+        }
+        match self.backend {
+            X11(xw) => {
+                if !ON_LINUX { unreachable() }
+                var st = xw
+                st.keys.reset()
+                self.typing.reset = self.typing.method.is_some()
+                self.backend = Backend.X11(st)
+            }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                var st = ww
+                st.keys.reset()
+                st.conn.cancel_text()
+                self.backend = Backend.Wayland(st)
+            }
+            Web(pw) => {
+                if !ON_PAGE { unreachable() }
+                let r = pw.page.text_input(8, 0, 0, 0, 0)
+            }
+            Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
+                var st = ww
+                let r = st.win.text_input(8, 0, 0, 0, 0)
+                st.dropped = st.shown_text
+                self.backend = Backend.Win32(st)
+            }
+            _ => {}
+        }
+    }
+
+    // Puts an input method's client between the keyboard and an X11 window's
+    // events (lib/ui does, for its windows). Elsewhere the system's own is
+    // there already, and this does nothing.
+    fun set_input_method(var self, m: InputMethod) {
+        self.typing.method = Some(m)
+        self.typing.told = None
+        self.typing.told_focus = false
+    }
+
+    // The input method of the X11 window `xw` told what changed since it
+    // last heard; the window again.
+    priv async fun tell_method(var self, m: InputMethod, xw: X11Window) -> X11Window {
+        var st = xw
+        if self.typing.reset {
+            self.typing.reset = false
+            await m.tell(InputNotice.Reset)
+        }
+        // where text is typed, on the screen
+        var place = self.typing.input
+        if let Some(i) = place {
+            if st.origin.is_none() {
+                st.origin = st.conn.origin().ok()
+            }
+            let (x, y) = st.origin.unwrap_or((0, 0))
+            place = Some(TextInput { x: i.x + x, y: i.y + y, width: i.width, height: i.height, secure: i.secure, multiline: i.multiline })
+        }
+        if place != self.typing.told {
+            self.typing.told = place
+            await m.tell(InputNotice.Input(place))
+        }
+        if self.typing.focused != self.typing.told_focus {
+            self.typing.told_focus = self.typing.focused
+            await m.tell(InputNotice.Focused(self.typing.focused))
+        }
+        return st
+    }
+
+    // Whether the input method of the X11 window `xw` takes the packet `p`,
+    // a key pressed or released while text is typed that isn't secret; what
+    // it composed and typed meanwhile is put before the events to come.
+    priv async fun method_takes(self, m: InputMethod, conn: Conn, p: [uint8]) -> bool {
+        let Some(i) = self.typing.input else {
+            return false
+        }
+        if i.secure {
+            return false
+        }
+        return match x11.decode_event(p) {
+            Key(code, state, pressed) => await m.key(RawKey { symbol: conn.symbol(code, state), code: code, state: state, pressed: pressed })
+            _ => false
+        }
+    }
+
+    // Colours the window's frame where the system allows it; elsewhere nothing
+    // happens. `None` keeps the system's colour.
     fun set_frame_colors(var self, dark: bool, caption: Option<Color> = None, text: Option<Color> = None,
                          border: Option<Color> = None) {
         self.colors = FrameColors { dark: dark, caption: caption, text: text, border: border }
@@ -2186,11 +3258,13 @@ impl Window {
         }
         match self.backend {
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 var st = xw
                 let r = st.conn.set_theme_variant(dark)
                 self.backend = Backend.X11(st)
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 // each attribute on its own: an older Windows refuses those
                 // it doesn't know, which is no error
                 let on: int64 = if dark { 1 } else { 0 }
@@ -2201,8 +3275,10 @@ impl Window {
                 let t = ww.win.frame(win32.DWMWA_TEXT_COLOR, win32.colorref(text))
                 let b = ww.win.frame(win32.DWMWA_BORDER_COLOR, win32.colorref(border))
             }
-            // a page's canvas has no frame of the system's
+            // a page's canvas has no frame of the system's, and Wayland no
+            // word for the colours of one
             Web(_) => {}
+            Wayland(_) => {}
             InMemory(_) => {}
         }
     }
@@ -2212,12 +3288,117 @@ impl Window {
         return self.colors
     }
 
+    // Asks the system for what a title bar does. It answers in its own time:
+    // a `State` or a `Resize` event says that the window is maximised, a
+    // `Close` event comes from `.Close`. What a system can't do is left
+    // undone (`state()` says so of `.Minimize` and `.Maximize`).
+    //
+    // A headless window keeps what it was asked (`requested`), says that it
+    // is maximised, and keeps its size.
+    fun request(var self, r: WindowRequest) {
+        if self.closed {
+            return
+        }
+        match self.backend {
+            InMemory(h) => {
+                self.asked.push(r)
+                var st = self.state
+                match r {
+                    Maximize => { st.maximized = true }
+                    Restore => { st.maximized = false }
+                    Close => { self.inject(Event.Close) }
+                    _ => {}
+                }
+                if st != self.state {
+                    self.inject(Event.State(st))
+                }
+            }
+            X11(xw) => {
+                if !ON_LINUX { unreachable() }
+                var st = xw
+                st.ask(r)
+                self.backend = Backend.X11(st)
+            }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                var st = ww
+                st.ask(r)
+                self.backend = Backend.Wayland(st)
+            }
+            Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
+                var st = ww
+                st.ask(r)
+                self.backend = Backend.Win32(st)
+            }
+            Web(pw) => {
+                if r == WindowRequest.Close {
+                    var st = pw
+                    st.pending.push(Event.Close)
+                    self.backend = Backend.Web(st)
+                }
+            }
+        }
+    }
+
+    // How the window stands, as the last `State` event said. A window with
+    // the system's frame isn't watched everywhere: ask this of one without.
+    fun state(self) -> WindowState {
+        return self.state
+    }
+
+    // Whether you asked for the system's title bar and the system has none
+    // (GNOME on Wayland): then the window can't be moved or closed unless you
+    // draw one, as lib/ui does.
+    #test(headless(4, 4, 1.0))[false]
+    fun lacks_frame(self) -> bool {
+        return self.lacks
+    }
+
+    // Says which rectangles of the window, in pixels, are its title bar.
+    // Where they overlap the last one counts, and what is in none is the
+    // program's. Windows needs them to move the window and to show its
+    // layouts over the maximise button; there, clicks on a `.Caption` don't
+    // reach the program. Elsewhere they change nothing. Tell it again when
+    // they move.
+    fun set_parts(var self, parts: [(WindowPart, Rect)]) {
+        if parts == self.parts {
+            return
+        }
+        self.parts = parts
+        if !ON_WINDOWS || self.closed {
+            return
+        }
+        if let Win32(ww) = self.backend {
+            var codes: [(int64, Rect)] = []
+            for (part, r) in parts {
+                codes.push((match part {
+                    Content => win32.HTCLIENT
+                    Caption => win32.HTCAPTION
+                    MaximizeButton => win32.HTMAXBUTTON
+                }, r))
+            }
+            ww.win.set_parts(codes)
+        }
+    }
+
+    // What `set_parts` was given last, for tests.
+    fun parts(self) -> [(WindowPart, Rect)] {
+        return self.parts
+    }
+
+    // What a headless window was asked, in order.
+    fun requested(self) -> [WindowRequest] {
+        return self.asked
+    }
+
     // How many errors the display server reported for requests nobody
     // waited for (X11: a cursor it couldn't make, a property it refused),
     // after a round trip; 0 elsewhere. For tests.
     fun protocol_errors(var self) -> int {
         match self.backend {
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 var st = xw
                 let r = st.conn.sync()
                 self.backend = Backend.X11(st)
@@ -2235,16 +3416,25 @@ impl Window {
         self.closed = true
         match self.backend {
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 var st = xw
                 st.conn.close()
                 self.backend = Backend.X11(st)
             }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                var st = ww
+                st.conn.close()
+                self.backend = Backend.Wayland(st)
+            }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 var st = ww
                 st.win.close()
                 self.backend = Backend.Win32(st)
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 var st = pw
                 st.page.close()
                 self.backend = Backend.Web(st)
@@ -2268,20 +3458,95 @@ impl Window {
         return self.title
     }
 
+    // Whether the person asked the system for less motion (Windows' "animation
+    // effects" turned off). A page's host says so with `MYLA_UI_MOTION`, and
+    // X11 has no such setting: false there, and headless.
+    fun reduces_motion(self) -> bool {
+        return match self.backend {
+            Win32(_) => if ON_WINDOWS { !win32.animates() } else { false }
+            _ => false
+        }
+    }
+
     fun is_headless(self) -> bool {
         return match self.backend {
             InMemory(_) => true
-            X11(_) => false
-            Win32(_) => false
-            Web(_) => false
+            _ => false
+        }
+    }
+
+    // What shows the window: `"headless"`, `"x11"`, `"wayland"`, `"windows"` or
+    // `"page"`.
+    #test(headless(4, 4, 1.0))["headless"]
+    fun shown_by(self) -> str {
+        return match self.backend {
+            InMemory(_) => "headless"
+            X11(_) => "x11"
+            Wayland(_) => "wayland"
+            Win32(_) => "windows"
+            Web(_) => "page"
+        }
+    }
+
+    // Where the top left corner of the window's content is on the screen, in
+    // pixels. `None` on Wayland, in a web page and for a closed window.
+    fun origin(var self) -> Option<(int, int)> {
+        if self.closed {
+            return None
+        }
+        match self.backend {
+            InMemory(h) => { return Some(h.origin) }
+            X11(xw) => {
+                if !ON_LINUX { unreachable() }
+                match xw.origin {
+                    Some(o) => { return Some(o) }
+                    None => {}
+                }
+                var st = xw
+                let r = st.conn.origin()
+                match r {
+                    Ok(o) => { st.origin = Some(o) }
+                    Err(_) => {}
+                }
+                self.backend = Backend.X11(st)
+                return match r {
+                    Ok(o) => Some(o)
+                    Err(_) => None
+                }
+            }
+            Win32(ww) => { return ww.win.origin() }
+            Web(_) | Wayland(_) => { return None }
+        }
+    }
+
+    // The point (`x`, `y`) of the client area, in pixels, on the screen:
+    // `origin()` added; `None` where that is.
+    #test(headless(4, 4, 1.0), 3, 2)[Some((3, 2))]
+    fun to_screen(var self, x: int, y: int) -> Option<(int, int)> {
+        return match self.origin() {
+            Some((ox, oy)) => Some((ox + x, oy + y))
+            None => None
+        }
+    }
+
+    // Moves a headless window on an imagined screen. Does nothing for a real
+    // one.
+    fun set_origin(var self, x: int, y: int) {
+        match self.backend {
+            InMemory(h) => {
+                var st = h
+                st.origin = (x, y)
+                self.backend = Backend.InMemory(st)
+            }
+            _ => {}
         }
     }
 
     // The system's id of the window (an X11 window's XID, a Windows
-    // window's HWND); 0 for a headless one.
+    // window's HWND); 0 for a headless one and on Wayland.
     fun id(self) -> int64 {
         return match self.backend {
-            InMemory(_) => 0
+            InMemory(_) | Wayland(_) => 0
             X11(xw) => xw.conn.window
             Win32(ww) => ww.win.id()
             Web(pw) => pw.page.id()
@@ -2289,14 +3554,17 @@ impl Window {
     }
 
     // What the window shows, read back from the system (X11's GetImage,
-    // Windows' BitBlt), RGBA: a headless window's picture.
+    // Windows' BitBlt), RGBA; a headless window's picture, and on Wayland,
+    // which gives none back, the picture shown last.
     fun screenshot(var self) -> Result<Image8, WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
         }
         match self.backend {
             InMemory(h) => { return Ok(h.picture) }
+            Wayland(_) => { return Ok(self.picture()) }
             X11(xw) => {
+                if !ON_LINUX { unreachable() }
                 var st = xw
                 let r = st.conn.grab(0, 0, self.width, self.height)
                 self.backend = Backend.X11(st)
@@ -2309,6 +3577,7 @@ impl Window {
                 }
             }
             Win32(ww) => {
+                if !ON_WINDOWS { unreachable() }
                 return match ww.win.grab(self.width, self.height) {
                     Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
                         Ok(img) => Ok(img)
@@ -2318,6 +3587,7 @@ impl Window {
                 }
             }
             Web(pw) => {
+                if !ON_PAGE { unreachable() }
                 return match pw.page.grab(self.width, self.height) {
                     Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
                         Ok(img) => Ok(img)
@@ -2360,9 +3630,7 @@ impl Window {
                 st.queue.push(e)
                 self.backend = Backend.InMemory(st)
             }
-            X11(_) => {}
-            Win32(_) => {}
-            Web(_) => {}
+            _ => {}
         }
     }
 
@@ -2371,6 +3639,7 @@ impl Window {
         return match self.backend {
             InMemory(h) => h.picture
             X11(xw) => xw.shown
+            Wayland(ww) => if ON_LINUX { wayland_picture(ww.conn) } else { blank_picture(1, 1) }
             Win32(ww) => ww.shown
             Web(pw) => pw.shown
         }
@@ -2381,6 +3650,7 @@ impl Window {
         return match self.backend {
             InMemory(h) => h.presented
             X11(xw) => xw.presented
+            Wayland(ww) => ww.presented
             Win32(ww) => ww.presented
             Web(pw) => pw.presented
         }

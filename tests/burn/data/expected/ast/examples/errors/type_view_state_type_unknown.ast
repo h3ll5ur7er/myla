@@ -1,0 +1,8 @@
+(import (ipath 0 ["ui" "view"]) [(iitem "text" nil)] nil false)
+(fun "list_view" [] (tref "%vw.View" []) (block [(return (call (getfield (name "%vl") "local") [(str "view:list_view") (structlit "list_view$State" [(finit "items" (list []))]) (lambda [(param "%s" nil)] nil (call (name "list_view$body") [(name "%s")]))]))]) [(attr "%view" [(str "view") (str "list_view")] nil)] [] nil false)
+(import (ipath 0 ["ui" "view"]) nil "%vw" false)
+(import (ipath 0 ["ui" "binding"]) nil "%vb" false)
+(import (ipath 0 ["ui" "local"]) nil "%vl" false)
+(struct "list_view$State" [(field "items" (tref "%state" []))] [(attr "derive" [(name "Json")] nil) (attr "%view" [(str "state") (str "list_view")] nil)] [] false)
+(fun "list_view$body" [(param "%s" (tref "%vb.Binding" [(tref "list_view$State" [])]))] (tref "%vw.View" []) (block [(vardecl "let" "items" nil (getfield (getfield (name "%s") "value") "items")) (return (call (name "text") [(call (name "format") [(str "{}") (call (getfield (name "items") "len") [])])]))]) [(attr "%view" [(str "body") (str "list_view")] nil)] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "v" nil (call (name "list_view") []))]) [] [] nil false)

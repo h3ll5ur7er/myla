@@ -88,12 +88,15 @@ type error: unknown function 'nope'
 ## Built since the first design
 
 - [[Architecture/Project-tool]]: `myla` as a project tool like cargo, with a manifest (`myla.toml`), path and Git dependencies and the commands `new`, `build`, `run`, `test`, `check`, `fetch` and `clean` (D73, [[MYLA-64]]).
+- [[Architecture/Neural-networks]]: `lib/nn`, networks trained on the CPU: a tape of operations, the kernels a faster backend would replace, and what those need from the language ([[MYLA-1910]]).
+- [[Architecture/Binary-size]]: what a binary carries and why, `scripts/size_report.py`, and the bounds on a few programs' sizes.
 - [[Architecture/IR]]: the mid-level IR between the checker and the self-hosted backend: three-address code on basic blocks with explicit reference counting and a verifier; every function goes through it since [[MYLA-107]] (D79, D85).
 
 - The runtime in Myla (`std.rt` over `std.platform`, [[MYLA-162]], D117) and backends of Myla's own for Linux on aarch64 ([[MYLA-163]]) and wasm32 on WASI ([[MYLA-158]], D125), with the checker and interpreter in a page: [[Architecture/Native-backend]]. What they taught: [[Project/Reflection-2026-11]].
 
 - x86-64 Windows ([[MYLA-165]], D209 to D216): the x86-64 backend's code as a PE32+ console program that links only system DLLs, through LLVM's assembler and linker, with `lib/std/platform_windows.my` over the Windows API; tested under Wine and on a Windows runner, and bootstrapped on Windows itself from `bootstrap/seed-windows.s` ([[Architecture/Native-backend]], [[Development/Bootstrap]]).
 - [[Architecture/Website]]: the website, with the docs, the standard library's reference, a playground and a course on the wasm32 checker and interpreter (D208, [[MYLA-159]]).
+- Talking to the desktop without libc ([[MYLA-1584]], D453): `std.dbus` speaks D-Bus over std.net's Unix sockets in Myla, the wire format, `AUTH EXTERNAL` with `std.process.uid()` and a connection task that matches replies to async calls by serial, delivers signals to subscriptions and serves exported objects in tasks of their own; the interpreter takes std.platform's `uid` over, as no system call is open to it ([[Architecture/Reference-notes/Notes-on-std-system#how-it-works-2]]). It is the transport of Linux's accessibility bridge (AT-SPI2, [[Project/Proposals/Accessibility]]), beside std.window's place of a window on the screen ([[MYLA-1590]]).
 
 Not built yet: macOS ([[MYLA-164]]), after the work the reflection lists ([[MYLA-62]]).
 

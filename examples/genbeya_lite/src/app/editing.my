@@ -9,7 +9,8 @@
 // `model.my`, which holds the messages and their dispatch.
 
 import std.path as path
-from ui import Context, Job
+from ui import Context, Job, Label
+import msg
 from core.task import parse_task
 from core.store import TaskFile, stamp_of
 from core.wiki import page_of, tree_order
@@ -72,6 +73,7 @@ impl App {
         return match to {
             Go(p) => self.pass(p, cx)
             Travel(back) => self.travel_now(back, cx)
+            Window => [cx.close_window()]
         }
     }
 
@@ -85,12 +87,12 @@ impl App {
         match a {
             Save => {
                 self.after_save = Some(to)
-                var jobs = self.pane.update(task_pane.Msg.Editor(editor.Msg.Save), cx.map(Msg.Pane))
+                var jobs = self.pane.editor.update(editor.Msg.Save, cx.map(Msg.Editor))
                 jobs.extend(self.page.update(wiki_page.Msg.Editor(editor.Msg.Save), cx.map(Msg.Page)))
                 return jobs
             }
             Discard => {
-                let p = self.pane.update(task_pane.Msg.Editor(editor.Msg.Revert), cx.map(Msg.Pane))
+                let p = self.pane.editor.update(editor.Msg.Revert, cx.map(Msg.Editor))
                 let w = self.page.update(wiki_page.Msg.Editor(editor.Msg.Revert), cx.map(Msg.Page))
                 return self.leave(to, cx)
             }
@@ -157,26 +159,23 @@ impl App {
     }
 
     // What the new-file dialog asked for: a task's or a page's file made.
-    fun make_files(var self, cx: Context<Msg, ()>) -> [Job] {
-        var jobs: [Job] = []
-        for o in self.new_file.take_out() {
-            let made = match o {
-                MakeTask(form) => new_task(self.settings, next_of(self.settings, self.tasks.map<str>((t) => t.id)), form)
-                MakePage(title) => new_page(self.settings, title, "").map<(str, str)>((p) => (p.0, p.2))
-            }
-            match made {
-                Ok((rel, text)) => { jobs.push(create_file(self.root, rel, text, cx.sender(Msg.Created))) }
-                Err(e) => { self.new_file.failed(e) }
-            }
+    fun make_file(var self, o: new_file.Out, cx: Context<Msg, ()>) -> [Job] {
+        let made = match o {
+            MakeTask(form) => new_task(self.settings, next_of(self.settings, self.tasks.map<str>((t) => t.id)), form)
+            MakePage(title) => new_page(self.settings, title, "").map<(str, str)>((p) => (p.0, p.2))
         }
-        return jobs
+        match made {
+            Ok((rel, text)) => { return [create_file(self.root, rel, text, cx.sender(Msg.Created))] }
+            Err(e) => { self.new_file.failed(e) }
+        }
+        return []
     }
 
     // A file made: the task or page added and opened (through the guard).
     fun created(var self, c: Created, cx: Context<Msg, ()>) -> [Job] {
         match c.result {
             Err(e) => {
-                self.new_file.failed(f"{c.path}: {e}")
+                self.new_file.failed(msg.not_made(c.path, e.what(), e.detail()))
                 return []
             }
             Ok(stamp) => { self.new_file.made() }
@@ -226,13 +225,16 @@ impl App {
             Revert => editor.Msg.Revert
             ShowAs(mode) => editor.Msg.Show(mode)
             NewTask => { return self.handle(Msg.NewTask, cx) }
-            NewPage => { return self.new_file.update(new_file.Msg.Open(.Page), cx.map(Msg.NewFile)) }
+            NewPage => {
+                self.new_file.open(.Page)
+                return []
+            }
             _ => { return [] }
         }
         var jobs = if self.sidebar.section == sidebar.Section.Wiki {
             self.page.update(wiki_page.Msg.Editor(m), cx.map(Msg.Page))
         } else {
-            self.pane.update(task_pane.Msg.Editor(m), cx.map(Msg.Pane))
+            self.pane.editor.update(m, cx.map(Msg.Editor))
         }
         jobs.extend(self.after_editors(cx))
         return jobs
@@ -261,7 +263,6 @@ impl App {
                 self.pane.editor.theirs = Some(text)
             } else {
                 self.pane.editor.loaded(text)
-                self.pane.sync()
             }
         }
     }
@@ -279,7 +280,7 @@ impl App {
                 if i >= 0 {
                     self.replace_text(i, s.was)
                 }
-                self.notice = f"Not saved: {e}"
+                self.notice = Label.Said(msg.not_saved(e.what(), e.detail()))
             }
         }
         return []

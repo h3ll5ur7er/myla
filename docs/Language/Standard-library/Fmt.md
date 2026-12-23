@@ -1,10 +1,9 @@
 # std.fmt
 
-Format specs (D139, [[Language/Collections-and-strings]]): the code every runner formats a hole's spec with, so the interpreter and every target print the same bytes, and a helper for a type implementing `Format`.
+Helpers for a type's own printed form. You need this module when you implement `Format` and want `{x:>10}` to work on your type. How to format ordinary values is on [[Language/Collections-and-strings#format-specs]].
 
 ```myla
 import std.fmt as fmt
-from std.io import println
 
 struct Money {
     cents: int,
@@ -19,22 +18,28 @@ impl Format for Money {
 
 fun main() {
     let m = Money { cents: 1205 }
-    println(f"[{m}] [{m:>8}] [{m:*^9}]")
-    match fmt.parse_spec("+08.2") {
-        Ok(sp) => println(f"width {sp.width}, precision {sp.prec}, {fmt.spec_need(sp, 0)}")
-        Err(e) => println(e)
-    }
+    print(f"[{m}] [{m:>8}] [{m:*^9}]")
 }
 // output:
 // [12.05] [   12.05] [**12.05**]
-// width 8, precision 2, needs a float
 ```
 
-| Function | Result |
+`spec` is the text after the colon in the hole, `""` when there is none.
+
+| Function | Gives |
 | --- | --- |
-| `pad(text: str, spec: str) -> str` | `text` with the fill, alignment (left by default) and width of `spec`: `pad("x", "^5")` is `"  x  "`. A spec that isn't one is a runtime error. A gap of more than 16 characters, as a number's zeros, is filled in bulk by std.str's `repeat` ([[MYLA-546]]) |
-| `parse_spec(s: str) -> Result<Spec, str>` | The spec's parts (`fill`, `align`, `plus`, `alt`, `zero`, `width`, `prec`, `kind`), or why it isn't one |
-| `spec_error(s: str) -> str` | Why `s` isn't a spec, `""` when it is: what native code checked at `x.format(spec)` before `spec_misfit`, kept for the seeds' code ([[MYLA-565]]) |
-| `spec_misfit(s: str, class: int32, found: str) -> str` | Why `s` isn't a spec for a value of the class (`spec_need`'s) and the type named `found`, `""` when it fits: what native code and the interpreter check at `x.format(spec)` on a primitive `T: Format`, so a spec given at run time that isn't one or doesn't fit is reported at the call with the hole's message, `the format spec 'x' needs an integer, found 'float64'` ([[MYLA-565]], [[MYLA-792]]) |
-| `spec_need(sp: Spec, class: int32) -> str` | What `sp` needs that a value of the class isn't (0 an integer, 1 a float, 2 text: `str`, `char`, `bool`), as the checker's message ends: `"needs a float"` for a precision on an integer; `""` when it fits |
-| `fmt_int(v: int64, bits: int32, signed: bool, spec: str) -> str`, `fmt_float(x: float64, text: str, spec: str) -> str`, `fmt_text(text: str, spec: str) -> str` | A hole's text, as a spec makes it (what the compiler calls) |
+| `pad(text: str, spec: str) -> str` | `text` with the fill, alignment and width of `spec`; on the left unless the spec says otherwise |
+| `parse_spec(s: str) -> Result<Spec, str>` | the parts of a spec: `fill`, `align`, `plus`, `alt`, `zero`, `width`, `prec`, `kind`; or why it isn't one |
+| `fmt_int(v: int64, bits: int32, signed: bool, spec: str) -> str` | a whole number of `bits` bits, formatted by a spec |
+| `fmt_float(x: float64, text: str, spec: str) -> str` | a float, formatted by a spec; `text` is its plain form |
+| `fmt_text(text: str, spec: str) -> str` | a text, formatted by a spec |
+| `spec_error(s: str) -> str`, `spec_need(sp: Spec, class: int32) -> str`, `spec_misfit(s: str, class: int32, found: str) -> str` | why a spec isn't one or doesn't fit (class 0: integer, 1: float, 2: text), `""` when it is fine |
+
+## Pitfalls
+
+- **A spec that isn't valid** stops the program when `pad` reads it. If your type has its own specs (such as `"short"`), look at `spec` before you call `pad`.
+- **A type without `Format`** can't be printed: `print() cannot print a value of type 'Money'`.
+
+## See also
+
+[[Language/Methods-and-traits#printing-your-own-type]], [[Language/Standard-library/Num]] for numbers in other bases.

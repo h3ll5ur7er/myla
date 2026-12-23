@@ -1,0 +1,17 @@
+//~ parse error: a second 'body' in the view 'twice': a view has one
+// A view has one `body` (D419); a part of it is a helper `fun`.
+from ui.view import text
+
+view twice() {
+    body {
+        text("a")
+    }
+
+    body {
+        text("b")
+    }
+}
+
+fun main() {
+    let v = twice()
+}

@@ -1,0 +1,184 @@
+// What a form needs of its fields: Enter in a field does something
+// (`.on_submit`, MYLA-1220), the program hears the focus come and go
+// (`.on_focus_change`), and a field of one line leaves the keys that
+// mean nothing in one line to the shortcuts around it (MYLA-1378). On both
+// runners.
+
+import std.test as t
+from std.window import Event
+import ui
+from ui import by, Key, Model, Context, Job, View, Action, vstack, hstack, text, button, text_field, secure_field, text_editor
+
+enum Msg { Name(str), Secret(str), Notes(str), Sent(str), Near(str, bool), Moved(int), Ask(bool), Jump }
+
+struct Form {
+    name: str,
+    secret: str,
+    notes: str,
+    log: [str],
+    row: int,
+    asking: bool,
+    jump: bool,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Secret(s) => { self.secret = s }
+            Notes(s) => { self.notes = s }
+            Sent(who) => { self.log.push(f"sent {who}") }
+            Near(what, on) => { self.log.push(if on { f"in {what}" } else { f"out {what}" }) }
+            Moved(by) => { self.row += by }
+            Ask(on) => { self.asking = on }
+            Jump => { self.jump = true }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(alignment: .Leading) {
+            vstack {
+                text_field("Name", cx.bind(self.name, Msg.Name))
+                    .on_focus_change((on) => cx.send(Msg.Near("name", on)))
+                    .id("name")
+                secure_field("Password", cx.bind(self.secret, Msg.Secret)).id("secret")
+                text_editor(cx.bind(self.notes, Msg.Notes), placeholder: "Notes").frame(height: 40).id("notes")
+            }
+            .on_submit(cx.send(Msg.Sent("form")))
+            .on_focus_change((on) => cx.send(Msg.Near("form", on)))
+            text_field("Search", cx.bind("", (s) => Msg.Name(s)))
+                .on_submit(cx.send(Msg.Sent("search")))
+                .id("search")
+            text_field("Plain", cx.bind("", (s) => Msg.Name(s)))
+                .focused(cx.bind(self.jump, (on) => Msg.Near("plain", on)))
+                .id("plain")
+            button("Jump", cx.send(Msg.Jump))
+            button("Ask", cx.send(Msg.Ask(true)))
+                .alert("Rename", "", is_presented: cx.bind(self.asking, Msg.Ask))
+        }
+        .shortcut("down", cx.send(Msg.Moved(1)))
+        .shortcut("up", cx.send(Msg.Moved(-1)))
+        .shortcut("pagedown", cx.send(Msg.Moved(10)))
+        .shortcut("enter", cx.send(Msg.Sent("window")))
+    }
+}
+
+fun form() -> ui.TestApp<Form, Msg, ()> {
+    return ui.test(Form { name: "", secret: "", notes: "", log: [], row: 0, asking: false, jump: false }, ()).size(320, 360)
+}
+
+fun log(a: ui.TestApp<Form, Msg, ()>) -> str {
+    return a.model().log.join(", ")
+}
+
+#test
+async fun enter_in_a_field_submits_the_form_around_it() {
+    var app = form()
+    await app.type_into(by.id("name"), "Ada")
+    await app.key(Key.Enter)
+    t.expect_eq(app.model().log[^1], "sent form")
+    t.expect_eq(app.model().name, "Ada")
+    // a secure field's too
+    await app.type_into(by.id("secret"), "x")
+    await app.key(Key.Enter)
+    t.expect_eq(app.model().log.count((s) => s == "sent form"), 2)
+}
+
+#test
+async fun the_nearest_submit_wins_and_a_field_without_one_leaves_enter() {
+    var app = form()
+    await app.press(by.id("search"))
+    await app.key(Key.Enter)
+    t.expect_eq(log(app), "sent search")
+    // a field without one: the window's shortcut, as before
+    await app.press(by.id("plain"))
+    await app.key(Key.Enter)
+    t.expect_eq(app.model().log[^1], "sent window")
+}
+
+#test
+async fun enter_in_an_editor_stays_a_new_line() {
+    var app = form()
+    await app.type_into(by.id("notes"), "a")
+    await app.key(Key.Enter)
+    t.expect_eq(app.model().notes, "a\n")
+    t.expect(!log(app).contains("sent"))
+}
+
+#test
+async fun the_focus_is_heard_coming_and_going() {
+    var app = form()
+    await app.press(by.id("name"))
+    t.expect_eq(log(app), "in form, in name")
+    // from one field of the form to the next: the form keeps it
+    await app.key(Key.Tab)
+    t.expect_eq(log(app), "in form, in name, out name")
+    await app.press(by.id("search"))
+    t.expect_eq(log(app), "in form, in name, out name, out form")
+    // another window in front doesn't move the focus
+    await app.press(by.id("name"))
+    let before = log(app)
+    await app.send(Event.Focus(false))
+    await app.send(Event.Focus(true))
+    t.expect_eq(log(app), before)
+}
+
+#test
+async fun a_move_by_the_program_is_heard_too() {
+    var app = form()
+    await app.press(by.id("name"))
+    // the model gives the focus to another field
+    app.post(Msg.Jump)
+    t.expect(app.find(by.id("plain")).focused)
+    await app.settle()
+    t.expect_eq(log(app), "in form, in name, out name, out form")
+}
+
+#test
+async fun up_and_down_in_a_field_go_to_the_shortcuts_around_it() {
+    var app = form()
+    await app.type_into(by.id("name"), "Ada")
+    await app.key(Key.Down)
+    await app.key(Key.Down)
+    await app.key(Key.Up)
+    await app.key(Key.PageDown)
+    t.expect_eq(app.model().row, 11)
+    // the caret stayed
+    t.expect(app.selection(by.id("name")) == (3, 3))
+    // an editor keeps them
+    await app.press(by.id("notes"))
+    await app.key(Key.Down)
+    t.expect_eq(app.model().row, 11)
+}
+
+view arrows() {
+    state name = "Ada"
+
+    body {
+        text_field("Name", $name).id("name")
+    }
+}
+
+struct Nothing { n: int }
+
+impl Model<int, ()> for Nothing {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        self.n += msg
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return arrows()
+    }
+}
+
+#test
+async fun without_a_shortcut_they_go_to_the_line_s_ends() {
+    var app = ui.test(Nothing { n: 0 }, ())
+    await app.press(by.id("name"))
+    await app.key(Key.Up)
+    t.expect(app.selection(by.id("name")) == (0, 0))
+    await app.key(Key.Down)
+    t.expect(app.selection(by.id("name")) == (3, 3))
+}

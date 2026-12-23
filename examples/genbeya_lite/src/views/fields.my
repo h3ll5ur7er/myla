@@ -4,12 +4,18 @@
 // written, a question asks first in an alert, a refusal says why and
 // changes nothing), the priority and the type as menus, the labels as
 // chips with a remove mark and a field that offers the labels in use.
-// Every change is one edit of the file's text through the core; the
-// component doesn't write it: it asks its parent (`out`, `take_out`),
-// which saves it, and shows the task as saved, not as asked.
+// Every change is one edit of the file's text through the core; the view
+// doesn't write it: it asks with `write(text)`, which the pane's editor
+// saves, and shows the task as saved, not as asked. A view (D419,
+// MYLA-1540) of the task, the board's settings and labels, whether it may
+// change the file, and that request; what only its own actions change
+// (the title's draft, the label typed, the move asked about, the last
+// refusal) is its own state, keyed by the task's file.
 
 import ui
-from ui import Model, Context, Job, View, Color, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle
+import msg
+from std.i18n import Message
+from ui import View, Color, Binding, Action, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle, constant
 from core.settings import Settings
 from core.task import Task, sample, with_status
 from core.workflow import can_move, sample_settings
@@ -31,219 +37,234 @@ pub fun written_value(v: str) -> str {
     return if v == "none" { "" } else { v }
 }
 
-pub struct State {
-    task: Task,
-    settings: Settings,
-    // the labels of the whole board, for completion
-    in_use: [str],
-    // false while the source has unsaved changes or a save runs
-    editable: bool,
-    editing_title: bool,
-    title_draft: str,
-    label_draft: str,
-    // the state a move asks about, and the question
-    asking: str,
-    question: str,
-    // why the last move was refused
-    refused: str,
-    out: [str],
+// A menu's title of the value `v`: "none" in the window's language, any
+// other as it is (a type, a priority: the board's words).
+pub fun value_title(v: str) -> ui.Label {
+    return if v == "none" { ui.Label.Said(msg.none()) } else { ui.Label.Plain(v) }
 }
 
-pub fun fields_of(t: Task, s: Settings, in_use: [str]) -> State {
-    return State { task: t, settings: s, in_use: in_use, editable: true, editing_title: false, title_draft: "", label_draft: "",
-                   asking: "", question: "", refused: "", out: [] }
-}
-
-#derive(Eq)
-pub enum Msg {
-    Status(str)
-    // the alert's answer: yes, or closed
-    Move
-    Asking(bool)
-    Priority(str)
-    Type(str)
-    EditTitle
-    TitleDraft(str)
-    SaveTitle
-    // Enter: the title saved while it is edited, else the label typed added
-    Enter
-    CancelTitle
-    LabelDraft(str)
-    AddLabel(str)
-    RemoveLabel(str)
-}
-
-impl State {
-    // The texts to write, asked since the parent last looked.
-    fun take_out(var self) -> [str] {
-        let o = self.out
-        self.out = []
-        return o
+// Why a change was refused, from what the view keeps of it (a view's state
+// can't hold a message, D426): `why` is "title" (an empty one), "front" (a
+// file without front matter) or a rule's (`core/workflow.my`'s Refusal), on
+// moving the task `id` to the state `to`.
+pub fun refusal_message(why: str, id: str, to: str) -> Message {
+    return match why {
+        "title" => msg.a_task_needs_a_title()
+        "front" => msg.no_front_matter()
+        _ => msg.refusal(why, id, to)
     }
+}
 
-    // The task's text changed by `edit`, asked for; an edit that fails
-    // (a file without front matter) is said, not asked.
-    fun ask(var self, edited: Result<str, str>) {
-        match edited {
-            Ok(t) => {
-                if t != self.task.text {
-                    self.out.push(t)
+// The question the rules ask before `t` moves to `to` ("" for none).
+fun question_of(s: Settings, t: Task, to: str) -> ui.Label {
+    return match can_move(s, t, to) {
+        Ask(m) => ui.Label.Said(m)
+        _ => ui.Label.Plain("")
+    }
+}
+
+// The task `t`'s front matter as controls under the board's settings
+// `s`, the labels `in_use` offered; `write(text)` asks for the file's new
+// text, while `editable`.
+pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write: (str) -> Action) {
+    // whether the title is edited and its draft, the label typed, the
+    // state a move asks about, why the last change was refused (what
+    // `refusal_message` takes) and the state it was to; every change but a
+    // refusal clears the refusal
+    state editing = false
+    state title = ""
+    state label = ""
+    state asking = ""
+    state refused = ""
+    state refused_to = ""
+    // another task's fields start again
+    key t.path
+
+    // The change of the file's text to `edited` asked for, or said when
+    // the edit failed (a file without front matter); nothing while the
+    // fields can't change the file. An action block runs when it fires,
+    // so the edit is worked out then, not in every rebuild: a menu
+    // picker's look makes every choice's action each time it is matched,
+    // and an eager edit worked out the file's text for each state,
+    // priority and type at every keystroke (MYLA-1502).
+    fun ask(edited: Result<str, str>) -> Action {
+        return action {
+            if editable {
+                refused = ""
+                match edited {
+                    Ok(x) => { if x != t.text { write(x) } }
+                    Err(_) => { refused = "front" }
                 }
             }
-            Err(e) => { self.refused = e }
         }
     }
-}
 
-impl Model<Msg, ()> for State {
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        if !self.editable && msg != Msg.Asking(false) {
-            return []
-        }
-        self.refused = ""
-        match msg {
-            Status(to) => {
-                match can_move(self.settings, self.task, to) {
-                    Allowed => { self.ask(with_status(self.task.text, to)) }
-                    Ask(why) => {
-                        self.asking = to
-                        self.question = why
+    // The status `to` picked, under the workflow's rules: written, asked
+    // about in the alert, or refused.
+    fun status(to: str) -> Action {
+        return action {
+            match can_move(s, t, to) {
+                Allowed => { ask(with_status(t.text, to)) }
+                Ask(_) => {
+                    if editable {
+                        refused = ""
+                        asking = to
                     }
-                    Refused(why) => { self.refused = why }
+                }
+                Refused(r) => {
+                    if editable {
+                        refused = r.why
+                        refused_to = to
+                    }
                 }
             }
-            Move => {
-                if self.asking.len() > 0 {
-                    self.ask(with_status(self.task.text, self.asking))
-                }
-            }
-            Asking(on) => {
-                if !on {
-                    self.asking = ""
-                }
-            }
-            Priority(p) => { self.ask(with_field(self.task.text, "priority", written_value(p))) }
-            Type(t) => { self.ask(with_field(self.task.text, "type", written_value(t))) }
-            EditTitle => {
-                self.editing_title = true
-                self.title_draft = self.task.title
-            }
-            TitleDraft(s) => { self.title_draft = s }
-            SaveTitle => {
-                self.editing_title = false
-                let t = self.title_draft.trim()
-                if t.len() == 0 {
-                    self.refused = "a task needs a title"
-                } else {
-                    self.ask(with_field(self.task.text, "title", t))
-                }
-            }
-            CancelTitle => { self.editing_title = false }
-            Enter => { return self.update(if self.editing_title { Msg.SaveTitle } else { Msg.AddLabel(self.label_draft) }, cx) }
-            LabelDraft(s) => { self.label_draft = s }
-            AddLabel(l) => {
-                let name = l.trim()
-                self.label_draft = ""
-                if name.len() > 0 && !self.task.labels.contains(name) {
-                    var ls = self.task.labels
-                    ls.push(name)
-                    self.ask(with_labels(self.task.text, ls))
-                }
-            }
-            RemoveLabel(l) => { self.ask(with_labels(self.task.text, self.task.labels.filter((x) => x != l))) }
         }
-        return []
     }
 
-    fun body(self, cx: Context<Msg, ()>) -> View {
-        let t = self.task
+    // The title's draft saved (the field closed): an empty one refused.
+    fun save_title() -> Action {
+        return action {
+            if editable {
+                editing = false
+                let x = title.trim()
+                if x.len() == 0 {
+                    refused = "title"
+                } else {
+                    ask(with_field(t.text, "title", x))
+                }
+            }
+        }
+    }
+
+    // The label `l` added (the field emptied), unless it is there.
+    fun add_label(l: str) -> Action {
+        return action {
+            if editable {
+                refused = ""
+                label = ""
+                let name = l.trim()
+                if name.len() > 0 && !t.labels.contains(name) {
+                    ask(with_labels(t.text, t.labels.concat([name])))
+                }
+            }
+        }
+    }
+
+    body {
         // a type the board doesn't list (the check reports it) is still shown
-        let listed = ["none"].concat(self.settings.types)
+        let listed = ["none"].concat(s.types)
         let types = if t.type.len() > 0 && !listed.contains(t.type) { listed.concat([t.type]) } else { listed }
-        let statuses = if self.settings.statuses.contains(t.status) { self.settings.statuses } else { self.settings.statuses.concat([t.status]) }
-        return vstack(spacing: 6, alignment: .Leading) {
-            self.title(cx)
-            field("Status", picker("", cx.bind(t.status, Msg.Status), statuses, (s) => s)
+        let statuses = if s.statuses.contains(t.status) { s.statuses } else { s.statuses.concat([t.status]) }
+        vstack(spacing: 6, alignment: .Leading) {
+            title_row()
+            field(msg.status(), picker("", Binding { value: t.status, set: status }, statuses, (x) => x)
                 .picker_style(menu_picker)
+                // its name is the text beside it, which a screen reader doesn't join to it
+                .accessibility_label(msg.status())
                 .id("status-menu")
-                .alert(f"Move {t.id} to {self.asking}?", self.question, is_presented: cx.bind(self.asking.len() > 0, Msg.Asking)) {
-                    alert_button("Cancel", cx.send(.Asking(false)), role: .Cancel)
-                    alert_button("Move", cx.send(.Move), role: .Default)
+                .alert(msg.move_task_question(t.id, asking), if asking.len() > 0 { question_of(s, t, asking) } else { ui.Label.Plain("") }, is_presented: Binding { value: asking.len() > 0, set: (on: bool) => action { if !on { refused = ""; asking = "" } } }) {
+                    alert_button(msg.cancel(), role: .Cancel) {
+                        refused = ""
+                        asking = ""
+                    }
+                    alert_button(msg.move(), role: .Default) {
+                        if asking.len() > 0 { ask(with_status(t.text, asking)) }
+                    }
                 })
-            if self.refused.len() > 0 {
-                text(self.refused)
+            if refused.len() > 0 {
+                text(refusal_message(refused, t.id, refused_to))
                     .font(.Caption)
                     .foreground(.Danger)
                     .id("refused")
             }
-            field("Priority", hstack(spacing: 6) {
+            field(msg.priority(), hstack(spacing: 6) {
                 circle()
                     .foreground(priority_color(t.priority))
                     .frame(width: 8, height: 8)
-                picker("", cx.bind(shown_value(t.priority), Msg.Priority), ["none"].concat(PRIORITIES.split(",")), (s) => s)
+                picker("", Binding { value: shown_value(t.priority), set: (p: str) => ask(with_field(t.text, "priority", written_value(p))) }, ["none"].concat(PRIORITIES.split(",")), value_title)
                     .picker_style(menu_picker)
+                    // its name is the text beside it, which a screen reader doesn't join to it
+                    .accessibility_label(msg.priority())
                     .id("priority-menu")
             })
-            field("Type", picker("", cx.bind(shown_value(t.type), Msg.Type), types, (s) => s)
+            field(msg.type(), picker("", Binding { value: shown_value(t.type), set: (x: str) => ask(with_field(t.text, "type", written_value(x))) }, types, value_title)
                 .picker_style(menu_picker)
+                // its name is the text beside it, which a screen reader doesn't join to it
+                .accessibility_label(msg.type())
                 .id("type-menu"))
-            field("Epic", text(if t.epic.len() > 0 { t.epic } else { "none" }))
-            field("Labels", self.labels(cx))
-            field("File", text(t.path).foreground(.SecondaryText).line_limit(1))
+            field(msg.epic(), text(if t.epic.len() > 0 { ui.Label.Plain(t.epic) } else { ui.Label.Said(msg.none()) }))
+            field(msg.labels(), labels())
+            field(msg.file(), text(t.path).foreground(.SecondaryText).line_limit(1))
         }
-        .disabled(!self.editable)
-        // one Enter for both fields: a shortcut is the window's, the deepest
-        // winning, not the focused field's (an action on Enter: MYLA-1220)
-        .shortcut("enter", cx.send(.Enter))
+        .disabled(!editable)
     }
-}
 
-impl State {
     // The title as text a click edits, or the field it is edited in.
-    fun title(self, cx: Context<Msg, ()>) -> View {
-        if self.editing_title {
-            return text_field("Title", cx.bind(self.title_draft, Msg.TitleDraft))
+    fun title_row() -> View {
+        if editing {
+            // not `$title`: typing clears the refusal too
+            return text_field(msg.title(), Binding { value: title, set: (d: str) => action { title = d; refused = "" } })
                 .font(.Title)
+                .on_submit(save_title())
                 .id("title-field")
-                .shortcut("escape", cx.send(.CancelTitle))
+                // the focus as it opens (MYLA-1365); leaving it with a
+                // click elsewhere keeps the draft, as before
+                .focused(constant(true))
+                .shortcut("escape") {
+                    if editable {
+                        editing = false
+                        refused = ""
+                    }
+                }
         }
-        let t = self.task.title
-        return text(if t.len() > 0 { t } else { "(no title)" })
+        let shown = t.title
+        return text(if shown.len() > 0 { ui.Label.Plain(shown) } else { ui.Label.Said(msg.no_title()) })
             .font(.Title)
-            .on_tap(cx.send(.EditTitle))
+            .on_tap {
+                if editable {
+                    refused = ""
+                    editing = true
+                    title = shown
+                }
+            }
             .id("title")
-            .tooltip("Click to edit the title")
+            .verbatim()
+            .tooltip(msg.edit_title())
     }
 
     // The labels as chips with a remove mark, a field to add one and,
     // while something is typed, the labels in use that match it.
-    fun labels(self, cx: Context<Msg, ()>) -> View {
-        let offered = if self.label_draft.trim().len() > 0 { completions(self.label_draft, self.in_use, self.task.labels, 5) } else { [] }
+    fun labels() -> View {
+        let offered = if label.trim().len() > 0 { completions(label, in_use, t.labels, 5) } else { [] }
         return vstack(spacing: 4, alignment: .Leading) {
             hstack(spacing: 4) {
-                for l in self.task.labels {
+                for l in t.labels {
                     hstack(spacing: 2) {
                         text(l).font(.Caption)
-                        button("×", cx.send(.RemoveLabel(l)))
+                        // "×" says "times": its name says what it does
+                        button("×") { ask(with_labels(t.text, t.labels.filter((x) => x != l))) }
                             .button_style(ui.plain)
                             .font(.Caption)
+                            .accessibility_label(msg.remove_label(l))
                             .id(f"remove-{l}")
-                            .tooltip(f"Remove the label {l}")
+                            .tooltip(msg.remove_label(l))
                     }
                     .padding(h: 6, v: 1)
                     .background(Color.Rgba(128, 128, 128, 40))
                     .corner_radius(4)
                 }
             }
-            text_field("Add a label", cx.bind(self.label_draft, Msg.LabelDraft))
+            // 160 points, or as wide as its placeholder needs
+            ui.with_env((e) => text_field(msg.add_label(), Binding { value: label, set: (d: str) => action { label = d; refused = "" } })
+                .on_submit(add_label(label))
                 .id("label-field")
-                .frame(width: 160)
+                .frame(width: (e.text_width(e.text_of(msg.add_label())) + 2 * e.theme.control.padding_h + 2).max(160)))
             // SEAM (MYLA-1361): a popover takes the focus and the keys from
             // the field, so the completions are listed under it
             if offered.len() > 0 {
                 hstack(spacing: 4) {
                     for c in offered {
-                        button(c, cx.send(.AddLabel(c)))
+                        button(c) { add_label(c) }
                             .font(.Caption)
                             .id(f"offer-{c}")
                     }
@@ -254,20 +275,29 @@ impl State {
     }
 }
 
+// The width of the column of the names `names` in `e`: 64 points, or as wide
+// as the longest is in a longer language, so the values stay in line
+// (MYLA-1641, MYLA-1832).
+pub fun names_width(e: ui.Env, names: [Message]) -> int {
+    return names.fold(64, (w, n) => w.max(e.text_width(e.text_of(n), .Caption)))
+}
+
 // A row of a name and its value.
-fun field(name: str, value: View) -> View {
+fun field(name: Message, value: View) -> View {
     return hstack(spacing: 8, alignment: .Center) {
-        text(name)
+        ui.with_env((e) => text(name)
             .font(.Caption)
             .foreground(.SecondaryText)
-            .frame(width: 64, alignment: .Leading)
+            .frame(width: names_width(e, [msg.status(), msg.priority(), msg.type(), msg.epic(), msg.labels(), msg.file()]), alignment: .Leading))
+        // a field's value is the task's: data
         value
             .font(.Callout)
+            .verbatim()
         spacer()
     }
 }
 
-// The fields of the core's sample task, for the component's own tests.
-pub fun sample_fields() -> State {
-    return fields_of(sample(), sample_settings(), ["docs", "gui", "ui"])
+// The fields of the core's sample task, for the view's own tests.
+pub fun sample_fields(editable: bool, write: (str) -> Action) -> View {
+    return fields_view(sample(), sample_settings(), ["docs", "gui", "ui"], editable, write)
 }

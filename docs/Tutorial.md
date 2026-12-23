@@ -1,22 +1,53 @@
 # Tutorial
 
-A walk through Myla in eleven short chapters, in the order of the examples, and a twelfth on writing a program with a window ([[Getting started#the-examples-in-reading-order]]). Each chapter shows a few whole programs: every one of them runs as shown, in the interpreter (`build/myla interp`) and natively (`build/myla build`, or `build/myla run`, which builds and runs), and prints what its `// output:` lines say (the wiki's code is tested, D114). Copy one into a file and run it; then change it.
+Learn Myla from the beginning, one small step at a time. You need no experience with programming. If you have some, skim the examples and read the "Common mistakes" of each lesson.
 
-Why the language is the way it is: [[Why Myla]]. Everything in full: [[Language]]. The website has an interactive course with exercises of its own (`learn/`).
+Each lesson has a short introduction, a few programs with their output, exercises with solutions, the mistakes people make first, and links to the reference. A lesson uses only what the lessons before it explained, so take them in order.
 
-| Chapter | What it shows | Examples to read beside it |
+First install Myla ([[Getting started]]), or run the examples on the website without installing anything. The website also has an interactive course with more exercises on the same topics.
+
+## The basics
+
+| | Lesson | You learn |
 | --- | --- | --- |
-| [[Tutorial/First-steps]] | A program, `let` and `var`, types, functions | `hello.my`, `variables.my`, `functions.my` |
-| [[Tutorial/Control-flow]] | `if` as a statement and as a value, loops, ranges | `control_flow.my`, `loops.my` |
-| [[Tutorial/Structs-and-methods]] | Structs, methods, `var self`, value semantics | `structs.my`, `methods.my` |
-| [[Tutorial/Enums-and-match]] | Enums with data, `match`, `Option`, `Result` and `?` | `enums.my`, `option-result.my` |
-| [[Tutorial/Collections-and-text]] | Lists, maps, strings, characters, f-strings | `lists.my`, `maps.my`, `strings.my`, `interpolation.my` |
-| [[Tutorial/Functions-as-values]] | Lambdas, closures, `\|>`, partial application | `closures.my`, `pipelines.my` |
-| [[Tutorial/Generics-and-traits]] | Generic functions and types, traits, operators | `generics.my`, `traits.my`, `operators.my` |
-| [[Tutorial/Iterators]] | `Iterator<T>`, `for` over one, `std.iter` | `iterators.my` |
-| [[Tutorial/Modules-tests-and-projects]] | Imports, `#test`, `myla test`, `myla new` | `attributes.my`, `modules/` |
-| [[Tutorial/Files-and-errors]] | Files, processes, errors as values | `readfile/`, `subprocess/` |
-| [[Tutorial/Concurrency]] | `async`, `await`, actors, channels | `concurrency.my` |
-| [[Tutorial/Building-a-user-interface]] | A window with `lib/ui`: a model and its messages, views and modifiers, bindings, jobs, themes, testing with `ui.test` | `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`; a bigger one, the project `genbeya_lite/` |
+| 1 | [[Tutorial/Running-a-program]] | to write a file, run it, and read an error message |
+| 2 | [[Tutorial/Values-and-expressions]] | to calculate, compare, and join text |
+| 3 | [[Tutorial/Variables]] | to give values names with `let` and `var` |
+| 4 | [[Tutorial/Data-types]] | what `int`, `float`, `bool`, `char` and `str` are, and how to convert |
+| 5 | [[Tutorial/Text]] | to examine, change and format text |
+| 6 | [[Tutorial/Decisions]] | `if`, `else`, and `match` on values |
+| 7 | [[Tutorial/Loops]] | to repeat with `for` and `while` |
+| 8 | [[Tutorial/Functions]] | to write your own functions |
 
-[SUBPAGES]
+## Data
+
+| | Lesson | You learn |
+| --- | --- | --- |
+| 9 | [[Tutorial/Lists]] | to keep many values in order |
+| 10 | [[Tutorial/Maps-and-sets]] | to find values by a key, and to remember what you have seen |
+| 11 | [[Tutorial/Structs-and-methods]] | to make your own types |
+| 12 | [[Tutorial/Enums-and-match]] | to describe a choice, and to handle every case |
+| 13 | [[Tutorial/Missing-values-and-errors]] | `Option`, `Result` and `?` |
+
+## Writing less, saying more
+
+| | Lesson | You learn |
+| --- | --- | --- |
+| 14 | [[Tutorial/Generics-and-traits]] | to write code for many types |
+| 15 | [[Tutorial/Functions-as-values]] | lambdas, `map` and `filter`, pipelines |
+| 16 | [[Tutorial/Iterators]] | to process values one after the other |
+
+## Real programs
+
+| | Lesson | You learn |
+| --- | --- | --- |
+| 17 | [[Tutorial/Modules-and-packages]] | to split a program into files, and to use packages |
+| 18 | [[Tutorial/Testing]] | to check your functions with `#test` |
+| 19 | [[Tutorial/Files-and-the-command-line]] | files, arguments, input |
+| 20 | [[Tutorial/Standard-library-tour]] | what comes with Myla |
+| 21 | [[Tutorial/Concurrency]] | to do several things at once |
+| 22 | [[Tutorial/Building-a-user-interface]] | to make a window with buttons |
+| 23 | [[Tutorial/Translating-a-program]] | to make a program speak several languages |
+| 24 | [[Tutorial/Training-a-network]] | to let a program learn from examples |
+
+A word you don't know? See the [[Language/Glossary]]. The full rules are in the [[Language]] reference.

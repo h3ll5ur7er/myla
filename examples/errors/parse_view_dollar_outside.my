@@ -1,0 +1,12 @@
+//~ parse error: '$name' binds a state field of a view, and this code isn't in a view
+// `$f` is a binding to a view's state field (D424), only inside a view.
+from ui.view import View
+from ui.controls import text_field
+
+fun field(name: str) -> View {
+    return text_field("Name", $name)
+}
+
+fun main() {
+    let v = field("x")
+}

@@ -5,6 +5,8 @@
 
 import std.fs as fs
 import std.path as path
+import msg
+from std.i18n import Message
 from core.task import Task
 from core.wiki import Index, Resolved, Page, page_names, resolve
 from core.body import is_external
@@ -17,7 +19,7 @@ pub enum Destination {
     // the page's path below the wiki root
     Page(str)
     // nowhere, and why
-    Stay(str)
+    Stay(Message)
 }
 
 // Where `target` (a reference as written) leads on a board whose task ids
@@ -33,10 +35,10 @@ pub fun destination(prefix: str, tasks: [Task], pages: [Page], exists: (str) -> 
         Task(id) => Destination.Task(tasks.find((t) => t.id == id).map<str>((t) => t.path).unwrap_or(""))
         Page(p, _) => Destination.Page(p)
         // SEAM (MYLA-1362): a file of the repository opens in the editor
-        File(f, _) => Destination.Stay(f"{f} is a file: files open in a later version")
+        File(f, _) => Destination.Stay(msg.link_file(f))
         // SEAM (MYLA-1363): the rendering can't scroll to a heading yet
-        Here(_) => Destination.Stay("a heading of this page: the rendering can't scroll to it yet")
-        Missing => Destination.Stay(f"[[{target}]] names no task, page or file")
+        Here(_) => Destination.Stay(msg.link_heading())
+        Missing => Destination.Stay(msg.link_nothing(target))
     }
 }
 
@@ -44,7 +46,7 @@ pub fun destination(prefix: str, tasks: [Task], pages: [Page], exists: (str) -> 
 // open a browser), anything else as a reference does.
 pub fun link_destination(prefix: str, tasks: [Task], pages: [Page], exists: (str) -> bool, target: str) -> Destination {
     if is_external(target) {
-        return Destination.Stay(f"{target} is outside the repository: the app can't open a browser")
+        return Destination.Stay(msg.link_outside(target))
     }
     return destination(prefix, tasks, pages, exists, target)
 }
@@ -59,12 +61,14 @@ pub enum Leave {
     Go(Place)
     // back (true) or forward
     Travel(bool)
+    // the window's close button
+    Window
 }
 
 // Every way of leaving, for the tests that each is guarded.
 pub fun every_way() -> [Leave] {
     return [Leave.Go(Place.Board("tasks/X-1.md")), Leave.Go(Place.Board("")), Leave.Go(Place.Wiki("Home")),
-            Leave.Go(Place.Search("x")), Leave.Travel(true), Leave.Travel(false)]
+            Leave.Go(Place.Search("x")), Leave.Travel(true), Leave.Travel(false), Leave.Window]
 }
 
 // What the guard decides: go now, or ask about the unsaved changes first.
@@ -99,6 +103,6 @@ fun references_lead_to_tasks_pages_or_nowhere() {
     let no_files = (p: str) => p == "README.md"
     assert(destination("X", tasks, pages, no_files, "X-1") == Destination.Task("tasks/X-1.md"))
     assert(destination("X", tasks, pages, no_files, "keys#tab") == Destination.Page("Guide/Keys"))
-    assert(destination("X", tasks, pages, no_files, "README.md") == Destination.Stay("README.md is a file: files open in a later version"))
-    assert(destination("X", tasks, pages, no_files, "X-2") == Destination.Stay("[[X-2]] names no task, page or file"))
+    assert(destination("X", tasks, pages, no_files, "README.md") == Destination.Stay(msg.link_file("README.md")))
+    assert(destination("X", tasks, pages, no_files, "X-2") == Destination.Stay(msg.link_nothing("X-2")))
 }

@@ -1,17 +1,15 @@
-// The host of `myla preview` (MYLA-1264, the proposed D365; the protocol is
-// docs/Project/Editor-plan.md's, version 1; docs/Architecture/UI.md,
-// "Previews and the host"). The program `myla preview` builds is the file
+// The host of `myla preview`. The program `myla preview` builds is the file
 // with a generated `#main` that calls `serve` with the file's previews.
 //
-// `serve` writes `hello`, then runs the preview shown (`preview.my`'s
-// loop) on a headless window it owns, while a task of its own reads the
-// standard input a line at a time: each line, a JSON object, becomes
-// commands posted to the loop, which wakes on the session's notifier as
-// it does on the inbox's posts (D361). After each frame that painted, a
-// `frame` line goes out: the union of the frame's damage as a PNG, in
-// base64. The input's end or `{"quit": true}` ends the process with 0; a
-// runtime error ends it as any program's does, and `myla preview`, which
-// reads the program's stderr, reports it as an `error` line.
+// `serve` writes `hello`, then runs the preview shown (`preview.my`'s loop)
+// on a headless window it owns, while a task of its own reads the standard
+// input a line at a time: each line, a JSON object, becomes commands posted
+// to the loop, which wakes on the session's notifier as it does on the
+// inbox's posts. After each frame that painted, a `frame` line goes out: the
+// union of the frame's damage as a PNG, in base64. The input's end or
+// `{"quit": true}` ends the process with 0; a runtime error ends it as any
+// program's does, and `myla preview`, which reads the program's stderr,
+// reports it as an `error` line.
 //
 // This is the core of the testing plan's automation server: the commands
 // are the events a user makes, the answers what a user sees.
@@ -27,14 +25,18 @@ import std.fs as fs
 from std.ioerror import IoError
 from std.json import Json
 from std.task import Group, Notifier
-from std.window import Event, Key, Button, Modifiers, Cursor, modifiers, no_modifiers, key_of_name
+from std.window import Event, Key, Button, Modifiers, Cursor, modifiers, no_modifiers, key_of_name, composition
 from std.image import Image8
 import std.image as image
 from .theme import Theme, light, dark
 from .app import file_typeface
 from .fonts import Typeface, carried
 from .events import Semantic
+from .view import AccessState, AccessAction, Live, ValueRange, state_bit, action_bit, state_name, state_of_name, action_name, action_of_name
 from .preview import Preview, Session, Command, Shown
+from .by import role_name, role_of_name
+import .geometry as geometry
+from std.i18n import Message, Arg
 
 // The protocol's version, which `hello` says.
 pub const PROTOCOL: int = 1
@@ -125,8 +127,10 @@ pub async fun serve(listing: str, entries: [Entry]) {
     let bell = task.notifier()
     let s = Session { commands: commands, bell: bell, faces: preview_faces(flag_value(argv, "--font")),
                       theme: p.theme.unwrap_or(light()), own_theme: p.theme.is_some(), width: width, height: height,
-                      scale: scale, show: async (x: Shown) => { show_line(x) } }
+                      scale: scale, show: async (x: Shown) => { show_line(x) },
+                      locale: p.locale.unwrap_or(""), own_locale: p.locale.is_some() }
     let run = p.run
+    let slots = p.slots
     // the lines that came before the first frame count for it (a panel's
     // theme and size, written as it starts the process)
     var input = io.stdin()
@@ -139,7 +143,7 @@ pub async fun serve(listing: str, entries: [Entry]) {
             let reader = await g.spawn(async () => { await read_commands(input, commands, bell) })
         }
         let watcher = await g.spawn(async () => { await watch_parent() })
-        await run(s)
+        await run(s, slots)
         // the reader may wait for input that never comes
         process.exit(0)
     })
@@ -222,6 +226,8 @@ fun parent_id() -> int64 {
 #test("{\"redraw\": true}")[Ok([Command.Redraw])]
 #test("{\"pointer\": \"move\", \"x\": 1, \"y\": 2, \"mods\": \"\"}")[Ok([Command.Input(Event.PointerMove(1.0, 2.0))])]
 #test("{\"text\": \"a\"}")[Ok([Command.Input(Event.Text("a"))])]
+#test("{\"compose\": \"tiê\", \"caret\": 2}")[Ok([Command.Input(Event.Compose(composition("tiê", 2)))])]
+#test("{\"compose\": \"にほん\", \"target\": [0, 6], \"keep\": false}")[Ok([Command.Input(Event.Compose(composition("にほん", target: (0, 6), keep: false)))])]
 #test("{\"pointer\": \"move\", \"x\": 3, \"y\": 4.5}")[Ok([Command.Input(Event.PointerMove(3.0, 4.5))])]
 #test("{\"pointer\": \"down\", \"x\": 3, \"y\": 4, \"button\": \"right\"}")[Ok([Command.Input(Event.PointerMove(3.0, 4.0)), Command.Input(Event.PointerButton(Button.Right, true, 3.0, 4.0))])]
 #test("{\"key\": \"Tab\", \"mods\": \"shift\", \"down\": false}")[Ok([Command.Input(Event.Key(Key.Tab, modifiers(true, false, false, false), false))])]
@@ -270,6 +276,16 @@ pub fun commands_of(line: str) -> Result<[Command], str> {
     if let Some(t) = json.field(j, "text") {
         return Ok([Command.Input(Event.Text(t.as_str().unwrap_or("")))])
     }
+    if let Some(t) = json.field(j, "compose") {
+        // an input method's text, not yet typed (MYLA-1871)
+        let caret = if json.field(j, "caret").is_some() { whole(j, "caret").max(0) } else { -1 }
+        let (a, b) = pair(j, "target")
+        let keep = match json.field(j, "keep") {
+            Some(k) => k.as_bool().unwrap_or(true)
+            None => true
+        }
+        return Ok([Command.Input(Event.Compose(composition(t.as_str().unwrap_or(""), caret, (a.max(0), b.max(0)), keep)))])
+    }
     if let Some(r) = json.field(j, "resize") {
         let w = number(r, "width")?
         let h = number(r, "height")?
@@ -288,6 +304,13 @@ pub fun commands_of(line: str) -> Result<[Command], str> {
             "dark" => Ok([Command.Retheme(dark())])
             _ => Err("a theme is \"light\" or \"dark\"")
         }
+    }
+    if let Some(t) = json.field(j, "locale") {
+        // the locale the panel picked (MYLA-1643): a tag, "" the reference
+        let Some(tag) = t.as_str() else {
+            return Err("a locale is a tag such as \"de-CH\"")
+        }
+        return Ok([Command.Relocale(tag)])
     }
     if json.field(j, "tree").is_some() {
         return Ok([Command.Tree])
@@ -393,8 +416,8 @@ fun show_line(x: Shown) {
     }
 }
 
-// A `cursor`: the pointer's shape over the preview changed (MYLA-1219;
-// optional, protocol 1: a client that doesn't know it passes it over).
+// A `cursor`: the pointer's shape over the preview changed (optional,
+// protocol 1: a client that doesn't know it passes it over).
 #test(Cursor.ResizeHorizontal)["{\"cursor\":\"resize-horizontal\"}"]
 #test(Cursor.Text)["{\"cursor\":\"text\"}"]
 pub fun cursor_line(c: Cursor) -> str {
@@ -429,15 +452,249 @@ pub fun frame_line(img: Image8, r: image.Rect, k: float) -> str {
 
 // A `tree`: each element's role, label, value, id, rectangle in points,
 // depth and states, in order.
-fun tree_line(ns: [Semantic]) -> str {
+pub fun tree_line(ns: [Semantic]) -> str {
+    return json.to_string(json.obj([("tree", nodes_json(ns))]))
+}
+
+// The elements `ns` as a `tree` (and protocol 2's `found`) holds them:
+// `{"nodes": [...]}`.
+pub fun nodes_json(ns: [Semantic]) -> Json {
     var items: [Json] = []
     for s in ns {
-        items.push(json.obj([("role", json.text(s.tag)), ("label", json.text(s.label)), ("value", json.text(s.value)),
-                             ("id", json.text(s.id)), ("x", json.num(s.rect.x)), ("y", json.num(s.rect.y)),
-                             ("w", json.num(s.rect.width)), ("h", json.num(s.rect.height)),
-                             ("depth", Json.Int(s.depth as int64)), ("disabled", Json.Bool(s.disabled)),
-                             ("focused", Json.Bool(s.focused)), ("pressed", Json.Bool(s.pressed)),
-                             ("hovered", Json.Bool(s.hovered))]))
+        items.push(node_json(s))
     }
-    return json.to_string(json.obj([("tree", json.obj([("nodes", json.arr(items))]))]))
+    return json.obj([("nodes", json.arr(items))])
+}
+
+// One element: its role (the tag `tree_text` prints, as protocol 1 has it),
+// label, value, id, rectangle in points, depth and states; protocol 2 adds
+// `kind` (the `Role`'s name, as `by.role` takes it), the selection (anchor
+// and caret, bytes) and the text selected, which a protocol 1 client passes
+// over. For assistive technology (MYLA-1580) protocol 2 adds, compatibly:
+// `eid` and `parent` (element numbers, 0 the window), `states` and
+// `actions` (their names), `chars` (the selection in characters); and,
+// only when an element has them, `range` (`min`, `max`, `step`, `now`),
+// `level`, `index` and `count`, `hint`, `live` (`polite`, `assertive`), and
+// `payload`, what a drag source carries (MYLA-1670), `lang`, its locale's
+// tag where it isn't the one around it (MYLA-1718).
+fun node_json(s: Semantic) -> Json {
+    let (anchor, caret) = s.selection
+    let (ca, cc) = s.chars
+    var states: [Json] = []
+    for st in s.states() {
+        states.push(json.text(state_name(st)))
+    }
+    var acts: [Json] = []
+    for a in s.actions() {
+        acts.push(json.text(action_name(a)))
+    }
+    var members = [("role", json.text(s.tag)), ("label", json.text(s.label)), ("value", json.text(s.value)),
+                   ("id", json.text(s.id)), ("x", json.num(s.rect.x)), ("y", json.num(s.rect.y)),
+                   ("w", json.num(s.rect.width)), ("h", json.num(s.rect.height)),
+                   ("depth", Json.Int(s.depth as int64)), ("disabled", Json.Bool(s.disabled)),
+                   ("focused", Json.Bool(s.focused)), ("pressed", Json.Bool(s.pressed)),
+                   ("hovered", Json.Bool(s.hovered)), ("kind", json.text(role_name(s.role))),
+                   ("selection", json.arr([Json.Int(anchor as int64), Json.Int(caret as int64)])),
+                   ("selected", json.text(s.selected)),
+                   ("eid", Json.Int(s.eid as int64)), ("parent", Json.Int(s.parent as int64)),
+                   ("states", json.arr(states)), ("actions", json.arr(acts)),
+                   ("chars", json.arr([Json.Int(ca as int64), Json.Int(cc as int64)]))]
+    if let Some(r) = s.range {
+        members.push(("range", json.obj([("min", json.num(r.min)), ("max", json.num(r.max)), ("step", json.num(r.step)), ("now", json.num(r.now))])))
+    }
+    if let Some(m) = s.message {
+        members.push(("message", message_json(m)))
+    }
+    if s.composing.len() > 0 {
+        members.push(("composing", json.text(s.composing)))
+    }
+    if s.payload.len() > 0 {
+        members.push(("payload", json.text(s.payload)))
+    }
+    if s.lang.len() > 0 {
+        members.push(("lang", json.text(s.lang)))
+    }
+    if s.level > 0 {
+        members.push(("level", Json.Int(s.level as int64)))
+    }
+    if s.count > 0 {
+        members.push(("index", Json.Int(s.index as int64)))
+        members.push(("count", Json.Int(s.count as int64)))
+    }
+    if s.hint.len() > 0 {
+        members.push(("hint", json.text(s.hint)))
+    }
+    if s.live != Live.Off {
+        members.push(("live", json.text(live_name(s.live))))
+    }
+    return json.obj(members)
+}
+
+// A message as the protocol writes it: `{"domain": "ui", "key": "copy",
+// "args": [["n", {"int": 3}], …]}`, each argument by its type: `int`,
+// `float`, `str` or `time` (Unix seconds).
+pub fun message_json(m: Message) -> Json {
+    var args: [Json] = []
+    for (name, a) in m.args {
+        let v = match a {
+            Int(n) => json.obj([("int", Json.Int(n))])
+            Float(x) => json.obj([("float", json.num(x))])
+            Str(t) => json.obj([("str", json.text(t))])
+            Time(t) => json.obj([("time", Json.Int(t))])
+        }
+        args.push(json.arr([json.text(name), v]))
+    }
+    return json.obj([("domain", json.text(m.domain)), ("key", json.text(m.key)), ("args", json.arr(args))])
+}
+
+// The message `message_json` wrote, or why `j` is none.
+pub fun message_of(j: Json) -> Result<Message, str> {
+    var args: [(str, Arg)] = []
+    if let Some(Array(items)) = json.field(j, "args") {
+        for it in items {
+            let Array(pair) = it else {
+                return Err("an argument that isn't [name, value]")
+            }
+            if pair.len() != 2 {
+                return Err("an argument that isn't [name, value]")
+            }
+            let name = pair[0].as_str().unwrap_or("")
+            let v = pair[1]
+            if let Some(n) = json.field(v, "int") {
+                args.push((name, Arg.Int(n.as_int().unwrap_or(0i64))))
+            } else if let Some(x) = json.field(v, "float") {
+                args.push((name, Arg.Float(x.as_float().unwrap_or(0.0))))
+            } else if let Some(t) = json.field(v, "str") {
+                args.push((name, Arg.Str(t.as_str().unwrap_or(""))))
+            } else if let Some(t) = json.field(v, "time") {
+                args.push((name, Arg.Time(t.as_int().unwrap_or(0i64))))
+            } else {
+                return Err(f"the argument '{name}' has no type")
+            }
+        }
+    }
+    return Ok(Message { domain: text_field(j, "domain"), key: text_field(j, "key"), args: args })
+}
+
+// The name of a way of announcing, as the protocol writes it.
+#test(Live.Polite)["polite"]
+pub fun live_name(l: Live) -> str {
+    return match l {
+        Off => "off"
+        Polite => "polite"
+        Assertive => "assertive"
+    }
+}
+
+// The way of announcing `live_name` names so (Off for any other name).
+#test("assertive")[Live.Assertive]
+#test("loud")[Live.Off]
+pub fun live_of_name(name: str) -> Live {
+    return match name {
+        "polite" => Live.Polite
+        "assertive" => Live.Assertive
+        _ => Live.Off
+    }
+}
+
+// The element `node_json` wrote, as the in-process driver has it (its node
+// in the display list unknown: -1), or why `j` is none.
+pub fun node_of(j: Json) -> Result<Semantic, str> {
+    let kind = text_field(j, "kind")
+    let Some(r) = role_of_name(kind) else {
+        return Err(f"an element of no role '{kind}'")
+    }
+    let sel = pair(j, "selection")
+    let rect = geometry.rect(number(j, "x")?, number(j, "y")?, number(j, "w")?, number(j, "h")?)
+    var bits = 0
+    for (name, on) in [("disabled", flag(j, "disabled")), ("focused", flag(j, "focused")), ("pressed", flag(j, "pressed")), ("hovered", flag(j, "hovered"))] {
+        if on {
+            bits = bits | state_bit(state_of_name(name).unwrap_or(AccessState.Disabled))
+        }
+    }
+    for name in names(j, "states") {
+        if let Some(st) = state_of_name(name) {
+            bits = bits | state_bit(st)
+        }
+    }
+    var acts = 0
+    for name in names(j, "actions") {
+        if let Some(a) = action_of_name(name) {
+            acts = acts | action_bit(a)
+        }
+    }
+    var range: Option<ValueRange> = None
+    if let Some(rj) = json.field(j, "range") {
+        range = Some(ValueRange { min: number(rj, "min")?, max: number(rj, "max")?, step: number(rj, "step")?, now: number(rj, "now")? })
+    }
+    var said: Option<Message> = None
+    if let Some(mj) = json.field(j, "message") {
+        said = Some(message_of(mj)?)
+    }
+    return Ok(Semantic { role: r, tag: text_field(j, "role"), label: text_field(j, "label"), value: text_field(j, "value"),
+                         id: text_field(j, "id"), rect: rect, depth: whole(j, "depth"), disabled: flag(j, "disabled"),
+                         focused: flag(j, "focused"), pressed: flag(j, "pressed"), hovered: flag(j, "hovered"),
+                         selection: sel, selected: text_field(j, "selected"), eid: whole(j, "eid"), parent: whole(j, "parent"),
+                         range: range, level: whole(j, "level"), index: whole(j, "index"), count: whole(j, "count"),
+                         hint: text_field(j, "hint"), live: live_of_name(text_field(j, "live")), chars: pair(j, "chars"),
+                         message: said, payload: text_field(j, "payload"), lang: text_field(j, "lang"), composing: text_field(j, "composing"), bits: bits, acts: acts, node: -1 })
+}
+
+// The whole number `j` has as `name`, 0 for none.
+fun whole(j: Json, name: str) -> int {
+    return match json.field(j, name) {
+        Some(d) => d.as_int().unwrap_or(0i64) as int
+        None => 0
+    }
+}
+
+// The pair of whole numbers `j` has as `name`, (-1, -1) for none.
+fun pair(j: Json, name: str) -> (int, int) {
+    if let Some(Array(xs)) = json.field(j, name) {
+        if xs.len() == 2 {
+            return (xs[0].as_int().unwrap_or(-1i64) as int, xs[1].as_int().unwrap_or(-1i64) as int)
+        }
+    }
+    return (-1, -1)
+}
+
+// The strings of the array `j` has as `name`, none for none.
+fun names(j: Json, name: str) -> [str] {
+    var out: [str] = []
+    if let Some(Array(xs)) = json.field(j, name) {
+        for x in xs {
+            if let Some(t) = x.as_str() {
+                out.push(t)
+            }
+        }
+    }
+    return out
+}
+
+// The elements of a `tree`'s or a `found`'s `{"nodes": [...]}`.
+pub fun nodes_of(j: Json) -> Result<[Semantic], str> {
+    let Some(Array(items)) = json.field(j, "nodes") else {
+        return Err("no \"nodes\"")
+    }
+    var out: [Semantic] = []
+    for it in items {
+        out.push(node_of(it)?)
+    }
+    return Ok(out)
+}
+
+// The string `j` has as `name`, "" for none.
+fun text_field(j: Json, name: str) -> str {
+    return match json.field(j, name) {
+        Some(v) => v.as_str().unwrap_or("")
+        None => ""
+    }
+}
+
+// The flag `j` has as `name`, false for none.
+fun flag(j: Json, name: str) -> bool {
+    return match json.field(j, name) {
+        Some(v) => v.as_bool().unwrap_or(false)
+        None => false
+    }
 }

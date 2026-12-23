@@ -1,4 +1,4 @@
-// std.heap: binary heaps, the priority queues (MYLA-330, D164).
+// std.heap: binary heaps, the priority queues.
 //
 // - `Heap<T>` holds values of an ordered type (`T: Ord`) in a binary heap
 //   over a list: `push` and `pop` take O(log n) time, `peek` O(1), and
@@ -17,14 +17,14 @@
 // that only gives the least; the comparisons are written out in `push` and
 // `sift_down`, as a helper function for them cost 25 %.
 //
-// A constructor needs an expected type, which fixes `T` (MYLA-315):
-// `var h: Heap<int> = heap.new()`, a field, a parameter or a return type.
+// A constructor needs an expected type, which fixes `T`: `var h: Heap<int> =
+// heap.new()`, a field, a parameter or a return type.
 
 pub struct Heap<T> {
     // The heap: each element comes before its children, at 2i + 1 and 2i + 2
-    items: [T],
+    priv items: [T],
     // Whether the greatest comes first
-    max: bool,
+    priv max: bool,
 }
 
 // An empty heap that gives the least value first.
@@ -37,7 +37,7 @@ pub fun max_new<T: Ord>() -> Heap<T> {
     return Heap { items: [], max: true }
 }
 
-// A heap of the elements of `xs` that gives the least first, built in O(n).
+// A heap with the items of `xs` that gives the smallest first.
 pub fun of<T: Ord>(xs: [T]) -> Heap<T> {
     return heapified(xs, false)
 }
@@ -113,16 +113,13 @@ impl<T: Ord> Heap<T> {
         return Some(self.items[0])
     }
 
-    // An iterator over the elements in the order `pop` gives them (D171):
-    // `for x in h.iter()`, or a pipeline of `std.iter`. It pops a copy of
-    // the heap as it is now, O(log n) a step, so `h.iter() |> iter.take(k)`
-    // gives the `k` least without sorting the rest; `h` stays as it is.
+    // The values in the order `pop` gives them, for a `for` loop. The heap
+    // stays as it is.
     fun iter(self) -> HeapIter<T> {
         return HeapIter { h: self }
     }
 
-    // The elements in the order `pop` gives them: ascending, or descending
-    // for a max-heap. Sorts in place, in O(n log n).
+    // All values as a list, in the order `pop` gives them.
     fun into_sorted(self) -> [T] {
         // Heapsort: the first element goes to the end of the heap, which
         // shrinks by one, so the list ends up in the order opposite to pop's.
@@ -142,7 +139,7 @@ impl<T: Ord> Heap<T> {
     // the element at `i` may be out of place: moves the children that come
     // before it up, then puts it in the hole they leave. The heap's own step,
     // which `pop` and `of` take.
-    fun sift_down(var self, i: int, n: int) {
+    priv fun sift_down(var self, i: int, n: int) {
         let x = self.items[i]
         let max = self.max
         // A hole from `half` on has no child: compared so, `2 * hole + 1`
@@ -175,7 +172,7 @@ impl<T: Ord> Heap<T> {
 // A heap's elements one at a time, in `pop`'s order: a copy of the heap
 // that each step pops. A copy of the iterator keeps its own position.
 pub struct HeapIter<T> {
-    h: Heap<T>,
+    priv h: Heap<T>,
 }
 
 impl<T: Ord> Iterator<T> for HeapIter<T> {
@@ -188,9 +185,9 @@ impl<T: Ord> Iterator<T> for HeapIter<T> {
 // priority come out in no set order.
 pub struct KeyedHeap<T> {
     // The priorities, a heap
-    prio: [int64],
+    priv prio: [int64],
     // The value of each priority
-    vals: [T],
+    priv vals: [T],
 }
 
 // An empty keyed heap.

@@ -1,0 +1,11 @@
+//~ parse error: 'priv' marks a field or a method; a top-level declaration is private to its file unless it is 'pub'
+//~ span: priv
+// `priv` (D395, MYLA-1480) goes before a field's name or a method's `fun`;
+// a top-level declaration has `pub` or nothing.
+priv fun helper() -> int {
+    return 1
+}
+
+fun main() {
+    print(helper())
+}

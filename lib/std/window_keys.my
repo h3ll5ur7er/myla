@@ -1,0 +1,715 @@
+// std.window_keys — what the key symbols of X11 type: the characters of the
+// symbols, and the sequences of keys that type one together, dead keys (an
+// accent, then its letter) and those of the compose key.
+//
+// - `symbol_char` gives a symbol's character: Latin-1's and Unicode's by
+//   their number, the older sets (Latin-2 to 4, Cyrillic, Greek, Thai,
+//   Hebrew, Arabic, the number pad's) by their tables.
+// - A `Composer` takes a window's key presses one by one (`press`) and says
+//   what each does: nothing special, a step of a sequence (what to show
+//   meanwhile), or the text the sequence types.
+// - Dead keys are composed by Unicode's rules (std.unicode's `compose`), with
+//   no file: any accent and letter that have a character together, two
+//   accents on one letter too, in either order. An accent with a letter
+//   it doesn't go with types both.
+// - The compose key's sequences are the locale's Compose file's (libX11's
+//   format: `XCOMPOSEFILE`, `~/.XCompose`, else the system's), read at the
+//   first press of the compose key; a user's own file, which may name dead
+//   keys too, at the first press of either.
+// - `symbol_names` gives the symbols by the names those files, and a Wayland
+//   compositor's keymap (std.window_xkb), call them.
+
+import .fs as fs
+import .str as str_m // split, trim, starts_with, find, strip_prefix
+import .option as option_m // unwrap_or
+import .map as map_m // get
+import .num as num
+import .list as list_m
+import .unicode as unicode
+
+// --- characters ------------------------------------------------------------------
+
+// The characters of the symbols 0x1a1 on, 0x2a1 on, … (X11's keysymdef.h),
+// a space where a set has none (or Latin-1's own).
+const LATIN_2: str = "Ą˘Ł ĽŚ  ŠŞŤŹ ŽŻ ą˛ł ľśˇ šşťź˝žżŔ  Ă ĹĆ Č Ę Ě  ĎĐŃŇ  Ő  ŘŮ Ű  Ţ ŕ  ă ĺć č ę ě  ďđńň  ő  řů ű  ţ˙"
+const LATIN_3: str = "Ħ    Ĥ  İ ĞĴ    ħ    ĥ  ı ğĵ        ĊĈ              Ġ  Ĝ    ŬŜ      ċĉ              ġ  ĝ    ŭŝ"
+const LATIN_4: str = " ĸŖ ĨĻ   ĒĢŦ      ŗ ĩļ   ēģŧŊ ŋĀ      Į    Ė  Ī ŅŌĶ     Ų   ŨŪ ā      į    ė  ī ņōķ     ų   ũū"
+const CYRILLIC: str = "ђѓёєѕіїјљњћќґўџ№ЂЃЁЄЅІЇЈЉЊЋЌҐЎЏюабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ"
+const GREEK: str = "ΆΈΉΊΪ ΌΎΫ Ώ  ΅― άέήίϊΐόύϋΰώ     ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣ ΤΥΦΧΨΩ       αβγδεζηθικλμνξοπρσςτυφχψω"
+
+fun in_set(set: str, at: int) -> Option<char> {
+    var i = 0
+    for c in set {
+        if i == at {
+            return if c == ' ' { None } else { Some(c) }
+        }
+        i += 1
+    }
+    return None
+}
+
+// The character the key symbol `sym` types, if any.
+#test(97i64)[Some('a')]
+#test(233i64)[Some('é')]
+#test(16785580i64)[Some('€')]
+#test(8364i64)[Some('€')]           // EuroSign
+#test(483i64)[Some('ă')]            // abreve
+#test(1734i64)[Some('ф')]           // Cyrillic_ef
+#test(2017i64)[Some('α')]           // Greek_alpha
+#test(65463i64)[Some('7')]          // KP_7
+#test(65454i64)[Some('.')]          // KP_Decimal
+#test(65293i64)[None]
+#test(65105i64)[None]               // dead_acute
+pub fun symbol_char(sym: int64) -> Option<char> {
+    if (sym >= 32 && sym <= 126) || (sym >= 160 && sym <= 255) {
+        return Some((sym as int32) as char)
+    }
+    if sym >= 16777216 + 256 && sym <= 16777216 + 1114111 {
+        let u = (sym - 16777216) as int32
+        if u >= 55296 && u <= 57343 {
+            return None
+        }
+        return Some(u as char)
+    }
+    if sym == 65408 {
+        return Some(' ')                                     // KP_Space
+    }
+    if (sym >= 65450 && sym <= 65465) || sym == 65469 {
+        return Some(((sym - 65408) as int32) as char)        // KP_Multiply to KP_9, KP_Equal
+    }
+    if sym == 8364 {
+        return Some('€')
+    }
+    let at = ((sym & 255) as int) - 161
+    if sym < 256 || sym > 5119 || at < 0 {
+        return None
+    }
+    return match (sym >> 8) as int {
+        1 => in_set(LATIN_2, at)
+        2 => in_set(LATIN_3, at)
+        3 => in_set(LATIN_4, at)
+        // Arabic_hamza to Arabic_ghain, Arabic_tatweel to Arabic_sukun
+        5 => if (at >= 32 && at <= 57) || (at >= 63 && at <= 81) { Some((0x621 + at - 32) as char) } else { None }
+        6 => in_set(CYRILLIC, at)
+        7 => in_set(GREEK, at)
+        12 => if at >= 63 && at <= 89 { Some((0x5D0 + at - 63) as char) } else { None }
+        13 => if (at <= 57) || (at >= 62 && at <= 76) || (at >= 79 && at <= 88) { Some((0xE01 + at) as char) } else { None }
+        19 => if at == 27 { Some('Œ') } else if at == 28 { Some('œ') } else if at == 29 { Some('Ÿ') } else { None }
+        _ => None
+    }
+}
+
+// Whether caps lock changes the character `c` to its key's other one: a
+// small letter.
+#test('a')[true]
+#test('é')[true]
+#test('ф')[true]
+#test('ă')[true]
+#test('Ł')[false]
+#test('ł')[true]
+#test('ạ')[true]
+#test('1')[false]
+#test('÷')[false]
+pub fun small_letter(c: char) -> bool {
+    let n = c as int
+    if n >= 0x100 && n < 0x17F {
+        // Latin Extended-A in pairs, the small one second
+        let evens = (n >= 0x139 && n <= 0x148) || n >= 0x179
+        return (n % 2 == 0) == evens
+    }
+    return (n >= 97 && n <= 122) || (n >= 224 && n <= 254 && n != 247) || (n >= 0x3AC && n <= 0x3CE) || (n >= 0x430 && n <= 0x45F)
+        || (n >= 0x1E00 && n < 0x1F00 && n % 2 == 1) || n == 0x1A1 || n == 0x1B0
+}
+
+// --- dead keys -------------------------------------------------------------------
+
+const MULTI_KEY: int64 = 65312
+const DEAD_FIRST: int64 = 65104
+const DEAD_LAST: int64 = 65171
+
+// A dead key's name, the mark it puts on a letter ('\0' for the three that
+// aren't marks) and the accent alone, by its symbol from 0xfe50 on.
+fun dead_keys() -> [(str, char, str)] {
+    return [("grave", '\u{300}', "`"), ("acute", '\u{301}', "´"), ("circumflex", '\u{302}', "^"), ("tilde", '\u{303}', "~"),
+            ("macron", '\u{304}', "¯"), ("breve", '\u{306}', "˘"), ("abovedot", '\u{307}', "˙"), ("diaeresis", '\u{308}', "¨"),
+            ("abovering", '\u{30A}', "°"), ("doubleacute", '\u{30B}', "˝"), ("caron", '\u{30C}', "ˇ"), ("cedilla", '\u{327}', "¸"),
+            ("ogonek", '\u{328}', "˛"), ("iota", '\u{345}', "ͺ"), ("voiced_sound", '\u{3099}', "゛"),
+            ("semivoiced_sound", '\u{309A}', "゜"), ("belowdot", '\u{323}', "."), ("hook", '\u{309}', "?"), ("horn", '\u{31B}', "'"),
+            ("stroke", '\0', "/"), ("psili", '\u{313}', "᾿"), ("dasia", '\u{314}', "῾"), ("doublegrave", '\u{30F}', "``"),
+            ("belowring", '\u{325}', "˳"), ("belowmacron", '\u{331}', "ˍ"), ("belowcircumflex", '\u{32D}', "ꞈ"),
+            ("belowtilde", '\u{330}', "˷"), ("belowbreve", '\u{32E}', "˘"), ("belowdiaeresis", '\u{324}', "¨"),
+            ("invertedbreve", '\u{311}', "˘"), ("belowcomma", '\u{326}', ","), ("currency", '\0', "¤")]
+}
+
+fun dead_key(sym: int64) -> Option<(str, char, str)> {
+    let all = dead_keys()
+    let i = (sym - DEAD_FIRST) as int
+    if sym == 65164 {
+        return Some(("greek", '\0', "µ"))
+    }
+    return if i >= 0 && i < all.len() { Some(all[i]) } else { None }
+}
+
+// The letter `c` with the dead key `dead`'s accent.
+#test(65105i64, 'e')[Some('é')]
+#test(65106i64, 'a')[Some('â')]
+#test(65105i64, 'â')[Some('ấ')]
+#test(65121i64, 'o')[Some('ỏ')]
+#test(65122i64, 'u')[Some('ư')]
+#test(65123i64, 'd')[Some('đ')]
+#test(65135i64, 'e')[Some('€')]
+#test(65105i64, 'q')[None]
+fun accented(dead: int64, c: char) -> Option<char> {
+    let (name, mark, _) = dead_key(dead)?
+    let pairs = match name {
+        "stroke" => "dđDĐlłLŁoøOØhħHĦtŧTŦbƀBɃgǥGǤiɨIƗzƶZƵjɉJɈrɍRɌyɏYɎaⱥAȺcȼCȻeɇEɆ"
+        "currency" => "e€E₠y¥Y¥l£L₤c₵C₡d₫D₫fƒF₣n₦N₦r₹R₨w₩W₩m₥M₥p₧P₧s$S$"
+        "greek" => "aαbβgγdδeεzζhηjθqχiιkκlλmμnνxξoοpπrρsσtτuυfφcχyψwωAΑBΒGΓDΔEΕZΖHΗJΘQΧIΙKΚLΛMΜNΝXΞOΟPΠRΡSΣTΤUΥFΦCΧYΨWΩ"
+        "circumflex" => if c < '0' || (c > '9' && c != '=') { "" } else { "0⁰1¹2²3³4⁴5⁵6⁶7⁷8⁸9⁹=⁼" }
+        "abovedot" => if c == 'i' { "iı" } else { "" }
+        _ => ""
+    }
+    if pairs.len() == 0 {
+        let got = unicode.compose(c, mark)
+        // Greek's circumflex is a character of its own
+        return if got.is_none() && name == "tilde" { unicode.compose(c, '\u{342}') } else { got }
+    }
+    let cs = pairs.chars()
+    var i = 0
+    while i + 1 < cs.len() {
+        if cs[i] == c {
+            return Some(cs[i + 1])
+        }
+        i += 2
+    }
+    return None
+}
+
+// What the dead keys `deads` and then the character `c` type: the letter
+// with every accent, the last one nearest to it, else the first; for a space the last accent
+// alone (the plain character where ASCII has one); else the accents, then
+// the character.
+#test([65105i64], 'e')["é"]
+#test([65106i64, 65105i64], 'a')["ấ"]
+#test([65105i64, 65106i64], 'a')["ấ"]
+#test([65122i64, 65120i64], 'o')["ợ"]
+#test([65107i64, 65124i64], 'α')["ἆ"]
+#test([65108i64, 65111i64], 'u')["ǖ"]
+#test([65106i64], '2')["²"]
+#test([65105i64], ' ')["'"]
+#test([65111i64], ' ')["\""]
+#test([65106i64], ' ')["^"]
+#test([65105i64], 'q')["´q"]
+pub fun dead_text(deads: [int64], c: char) -> str {
+    if c == ' ' {
+        return match deads[^1] {
+            65105 => "'"
+            65111 => "\""
+            _ => spacing(deads[^1])
+        }
+    }
+    for order in [deads.reversed(), deads] {
+        var got: Option<char> = Some(c)
+        for d in order {
+            if let Some(so_far) = got {
+                got = accented(d, so_far)
+            }
+        }
+        if let Some(whole) = got {
+            return f"{whole}"
+        }
+    }
+    return accents(deads) + f"{c}"
+}
+
+fun spacing(dead: int64) -> str {
+    return match dead_key(dead) {
+        Some((_, _, alone)) => alone
+        None => ""
+    }
+}
+
+fun accents(deads: [int64]) -> str {
+    var sb = StringBuilder()
+    for d in deads {
+        sb.append(spacing(d))
+    }
+    return sb.build()
+}
+
+// --- the names of the symbols ------------------------------------------------------
+
+// The names Compose files and keymaps call the symbols by (X11's
+// keysymdef.h without `XK_`): all that stand for a character, but Hangul's
+// letters and braille, and the keys a keyboard has. `=e01` says that the next name is that number's
+// (hexadecimal), and the names after it the next numbers'; `Thai_:` begins
+// the names that start so. A capital letter is left out where the small
+// one's name, written large, is its own, and a letter with accents where
+// its name says them (`ecircumflexacute`).
+//
+// Numbers here are the symbols' own.
+const FUNCTION_NAMES: str = "=fe03 ISO_Level3_Shift ISO_Level3_Latch ISO_Level3_Lock =fe08 ISO_Next_Group =fe0a ISO_Prev_Group =fe11 ISO_Level5_Shift ISO_Level5_Latch ISO_Level5_Lock =fe20 ISO_Left_Tab =ff08 BackSpace Tab Linefeed =ff0d Return =ff13 Pause Scroll_Lock Sys_Req =ff1b Escape =ff20 Multi_key Kanji Muhenkan Henkan_Mode Romaji Hiragana Katakana Hiragana_Katakana =ff2a Zenkaku_Hankaku =ff30 Eisu_toggle Hangul =ff34 Hangul_Hanja =ff50 Home Left Up Right Down Prior Next End =ff61 Print Execute Insert =ff65 Undo Redo Menu Find Cancel Help Break =ff7e Mode_switch Num_Lock =ff80 KP_Space =ff8d KP_Enter =ff95 KP_Home KP_Left KP_Up KP_Right KP_Down KP_Prior KP_Next KP_End KP_Begin KP_Insert KP_Delete =ffaa KP_Multiply KP_Add KP_Separator KP_Subtract KP_Decimal KP_Divide KP_0 KP_1 KP_2 KP_3 KP_4 KP_5 KP_6 KP_7 KP_8 KP_9 =ffbd KP_Equal F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24 =ffe1 Shift_L Shift_R Control_L Control_R Caps_Lock Shift_Lock Meta_L Meta_R Alt_L Alt_R Super_L Super_R Hyper_L Hyper_R =ffff Delete"
+// Numbers here are the characters'.
+const LATIN_NAMES: str = "=20 space exclam quotedbl numbersign dollar percent ampersand apostrophe =27 quoteright parenleft parenright asterisk plus comma minus decimalpoint =2e period slash =3a colon semicolon leftcaret =3c less equal greater =3e rightcaret question at =5b bracketleft backslash bracketright asciicircum underbar =5f underscore grave =60 quoteleft =7b braceleft bar braceright asciitilde =a0 nobreakspace exclamdown cent sterling currency yen brokenbar section diaeresis copyright ordfeminine guillemetleft =ab guillemotleft notsign hyphen registered macron =af overbar degree plusminus twosuperior threesuperior acute mu paragraph periodcentered cedilla onesuperior masculine =ba ordmasculine guillemetright =bb guillemotright onequarter onehalf threequarters questiondown =d7 multiply =df ssharp =e5 aring ae =f0 eth =f7 division ooblique =f8 oslash =fe thorn =111 dstroke =127 hstroke =131 idotless =138 kra =142 lstroke =14b eng =153 oe =167 tslash =16f uring =192 function =1b6 zstroke =259 schwa =275 obarred =292 ezh =2c7 caron =2d8 breve abovedot =2db ogonek =2dd doubleacute =2002 enspace emspace em3space em4space =2007 digitspace punctspace thinspace hairspace =2012 figdash endash emdash =2018 leftsinglequotemark rightsinglequotemark singlelowquotemark =201c leftdoublequotemark rightdoublequotemark doublelowquotemark =2020 dagger doubledagger enfilledcircbullet =2025 doubbaselinedot ellipsis =2030 permille =2032 minutes seconds =2038 caret =203e overline =2070 zerosuperior =2074 foursuperior fivesuperior sixsuperior sevensuperior eightsuperior ninesuperior =2080 zerosubscript onesubscript twosubscript threesubscript foursubscript fivesubscript sixsubscript sevensubscript eightsubscript ninesubscript =20a0 EcuSign ColonSign CruzeiroSign FFrancSign LiraSign MillSign NairaSign PesetaSign RupeeSign WonSign NewSheqelSign DongSign EuroSign =2105 careof =2116 numerosign phonographcopyright =211e prescription =2122 trademark =2153 onethird twothirds onefifth twofifths threefifths fourfifths onesixth fivesixths oneeighth threeeighths fiveeighths seveneighths =2190 leftarrow uparrow rightarrow downarrow =21d2 implies =21d4 ifonlyif =2202 partdifferential =2202 partialderivative =2205 emptyset =2207 nabla elementof notelementof =2218 jot =221a radical =221d variation infinity =2227 logicaland =2227 upcaret downcaret =2228 logicalor intersection =2229 upshoe downshoe =222a union integral =2234 therefore because =223c approximate =2243 similarequal =2247 notapproxeq approxeq =2260 notequal identical notidentical stricteq lessthanequal greaterthanequal =2282 includedin =2282 leftshoe includes =2283 rightshoe =22a2 righttack lefttack downtack uptack =2308 upstile =230a downstile =2315 telephonerecorder =2320 topintegral botintegral =2395 quad =239b topleftparens =239d botleftparens toprightparens =23a0 botrightparens topleftsqbracket =23a3 botleftsqbracket toprightsqbracket =23a6 botrightsqbracket =23a8 leftmiddlecurlybrace =23ac rightmiddlecurlybrace =23b7 leftradical =23ba horizlinescan1 horizlinescan3 horizlinescan7 horizlinescan9 =2409 ht lf vt ff cr =2423 signifblank nl =2500 horizconnector =2500 horizlinescan5 =2502 vertbar =2502 vertconnector =250c topleftradical =250c upleftcorner =2510 uprightcorner =2514 lowleftcorner =2518 lowrightcorner =251c leftt =2524 rightt =252c topt =2534 bott =253c crossinglines =2592 checkerboard =25aa enfilledsqbullet enopensquarebullet filledrectbullet openrectbullet emfilledrect emopenrectangle =25b2 filledtribulletup opentribulletup =25b6 filledrighttribullet rightopentriangle =25bc filledtribulletdown opentribulletdown =25c0 filledlefttribullet leftopentriangle =25c6 soliddiamond =25cb circle =25cb emopencircle =25cf emfilledcircle =25e6 enopencircbullet =2606 openstar =260e telephone =2613 signaturemark =261c leftpointer =261e rightpointer =2640 femalesymbol =2642 malesymbol =2663 club =2665 heart diamond =266d musicalflat =266f musicalsharp =2713 checkmark =2717 ballotcross =271d latincross =2720 maltesecross =309b voicedsound semivoicedsound =30fc prolongedsound =220b containsas =221b cuberoot fourthroot =222c dintegral tintegral =27e8 leftanglebracket rightanglebracket"
+const OTHER_NAMES: str = "Thai_: =e3e maihanakat_maitho =e01 kokai khokhai khokhuat khokhwai khokhon khorakhang ngongu chochan choching chochang soso chochoe yoying dochada topatak thothan thonangmontho thophuthao nonen dodek totao thothung thothahan thothong nonu bobaimai popla phophung fofa phophan fofan phosamphao moma yoyak rorua ru loling lu wowaen sosala sorusi sosua hohip lochula oang honokhuk paiyannoi saraa maihanakat saraaa saraam sarai saraii saraue sarauee sarau sarauu phinthu =e3f baht sarae saraae sarao saraaimaimuan saraaimaimalai lakkhangyao maiyamok maitaikhu maiek maitho maitri maichattawa thanthakhat nikhahit =e50 leksun leknung leksong leksam leksi lekha lekhok lekchet lekpaet lekkao Sinh_: =d82 ng h2 =d85 a aa ae aee i ii u uu ri rii lu luu e ee ai o oo au =d9a ka kha ga gha ng2 nga ca cha ja jha nya jnya nja tta ttha dda ddha nna ndda tha thha dha dhha na =db3 ndha pa pha ba bha ma mba ya ra =dbd la =dc0 va sha ssha sa ha lla fa =dca al =dcf aa2 ae2 aee2 i2 ii2 u2 =dd6 uu2 =dd8 ru2 e2 ee2 ai2 o2 oo2 au2 lu2 =df2 ruu2 luu2 kunddaliya Arabic_: =60c comma =61b semicolon =61f question_mark =621 hamza maddaonalef hamzaonalef hamzaonwaw hamzaunderalef hamzaonyeh alef beh tehmarbuta teh theh jeem hah khah dal thal ra zain seen sheen sad dad tah zah ain ghain =640 tatweel feh qaf kaf lam meem noon ha waw alefmaksura yeh fathatan dammatan kasratan fatha damma kasra shadda sukun madda_above hamza_above hamza_below =660 0 1 2 3 4 5 6 7 8 9 percent =670 superscript_alef =679 tteh =67e peh =686 tcheh =688 ddal =691 rreh =698 jeh =6a4 veh =6a9 keheh =6af gaf =6ba noon_ghunna =6be heh_doachashmee =6c1 heh_goal =6cc farsi_yeh =6d2 yeh_baree =6d4 fullstop kana_: =3001 comma fullstop =300c openingbracket closingbracket =30a1 a A i I u U e E o O KA =30ad KI =30af KU =30b1 KE =30b3 KO =30b5 SA =30b7 SHI =30b9 SU =30bb SE =30bd SO =30bf TA =30c1 CHI =30c3 tsu TSU =30c6 TE =30c8 TO =30ca NA NI NU NE NO HA =30d2 HI =30d5 FU =30d8 HE =30db HO =30de MA MI MU ME MO ya YA yu YU yo YO RA RI RU RE RO =30ef WA =30f2 WO N =30fb conjunctive Cyrillic_: =430 a be ve ghe de ie zhe ze i shorti ka el em en o pe er es te u ef ha tse che sha shcha hardsign yeru softsign e yu ya =451 io =458 je lje nje =45f dzhe =493 ghe_bar =497 zhe_descender =49b ka_descender =49d ka_vertstroke =4a3 en_descender =4af u_straight =4b1 u_straight_bar =4b3 ha_descender =4b7 che_descender =4b9 che_vertstroke =4bb shha =4d9 schwa =4e3 i_macron =4e9 o_bar =4ef u_macron Armenian_: =55a apostrophe accent =55b shesht amanak =55c exclam but =55d separation_mark paruyk =55e question =561 ayb ben gim da yech za e at to zhe ini lyun khe tsa ken ho dza ghat tche men hi nu sha vo cha pe je ra se vev tyun re tso vyun pyur ke o fe ligature_ew =589 full_stop =589 verjaket hyphen =58a yentamna Greek_: =385 accentdieresis =390 iotaaccentdieresis =3ac alphaaccent epsilonaccent etaaccent iotaaccent upsilonaccentdieresis alpha beta gamma delta epsilon zeta eta theta iota kappa lambda =3bb lamda mu nu xi omicron pi rho finalsmallsigma sigma tau upsilon phi chi psi omega iotadieresis upsilondieresis omicronaccent upsilonaccent omegaaccent =2015 horizbar Georgian_: =10d0 an ban gan don en vin zen tan in kan las man nar on par zhar rae san tar un phar khar ghan qar shin chin can jil cil char xan jhan hae he hie we har hoe fi hebrew_: =5d0 aleph bet gimel dalet he waw zain chet tet yod finalkaph kaph lamed finalmem mem finalnun nun samech ayin finalpe pe finalzade zade qoph resh shin taw =2017 doublelowline Farsi_: =6cc yeh =6f0 0 1 2 3 4 5 6 7 8 9 combining_: =300 grave acute =303 tilde =309 hook =323 belowdot Ukrainian_: =454 ie =456 i yi =491 ghe_with_upturn Macedonia_: =453 gje =455 dse =45c kje Serbian_: =452 dje =45b tshe Byelorussian_: =45e shortu Korean_: =20a9 Won"
+
+// The symbols by their names.
+pub struct SymbolNames {
+    priv symbols: [str: int64],
+}
+
+// The symbol of the character `n`: Latin-1's by its number, any other's by
+// Unicode's.
+pub fun symbol_of(n: int64) -> int64 {
+    return if n < 256 { n } else { 16777216 + n }
+}
+
+pub fun symbol_names() -> SymbolNames {
+    var m: [str: int64] = [:]
+    for (list, chars) in [(FUNCTION_NAMES, false), (LATIN_NAMES, true), (OTHER_NAMES, true)] {
+        var prefix = ""
+        var n: int64 = 0
+        for word in list.split(" ") {
+            if word[0] == '=' {
+                n = num.parse_int_radix(word[1:], 16).unwrap_or(0)
+            } else if word.ends_with(":") {
+                prefix = word[:word.len() - 1]
+            } else {
+                m[prefix + word] = if chars { symbol_of(n) } else { n }
+                n += 1
+            }
+        }
+    }
+    return SymbolNames { symbols: m }
+}
+
+impl SymbolNames {
+    // The symbol called `name`, 0 for one this module doesn't know.
+    fun symbol(self, name: str) -> int64 {
+        if let Some(n) = self.symbols.get(name) {
+            return n
+        }
+        if name.len() < 2 || name.chars().len() == 1 {
+            return if name.len() == 0 { 0 } else { symbol_of((name.chars()[0] as int32) as int64) }
+        }
+        if name[0] == 'U' && name.len() >= 5 {
+            if let Ok(n) = num.parse_int_radix(name[1:], 16) {
+                return if n > 0 && n < 1114112 && (n < 55296 || n > 57343) { symbol_of(n) } else { 0 }
+            }
+        }
+        if name.starts_with("0x") {
+            return num.parse_int_radix(name[2:], 16).unwrap_or(0)
+        }
+        if name.starts_with("XF86") {
+            return 0                                         // (a few hundred)
+        }
+        let marks = dead_keys()
+        if let Some(dead) = name.strip_prefix("dead_") {
+            for i in 0..marks.len() {
+                if marks[i].0 == dead {
+                    return DEAD_FIRST + (i as int64)
+                }
+            }
+            return if dead == "greek" { 65164 } else { 0 }
+        }
+        // a capital: the small one's name with the letter, or all that
+        // follows the script's, small (`Eacute`, `Cyrillic_YA`)
+        let at = name.find("_").unwrap_or(-1) + 1
+        for small in [name[:at] + unicode.to_lower(name[at:]), unicode.to_lower(name[:1]) + name[1:]] {
+            if let Some(n) = self.symbols.get(small) {
+                if let Some(c) = symbol_char(n) {
+                    let big = unicode.char_to_upper(c).chars()
+                    if small != name && big.len() == 1 {
+                        return symbol_of((big[0] as int32) as int64)
+                    }
+                }
+            }
+        }
+        // a letter and its accents: `abelowdot`, `ecircumflexacute`
+        var c = name.chars()[0]
+        var left = name[1:]
+        while left.len() > 0 {
+            var found = false
+            for i in 0..marks.len() {
+                if left.starts_with(marks[i].0) {
+                    if let Some(more) = accented(DEAD_FIRST + (i as int64), c) {
+                        c = more
+                        left = left[marks[i].0.len():]
+                        found = true
+                        break
+                    }
+                }
+            }
+            if !found {
+                return 0
+            }
+        }
+        return symbol_of((c as int32) as int64)
+    }
+}
+
+// --- the compose key's sequences ------------------------------------------------------
+
+// A key of a sequence as the table names it: a character's is that
+// character, a dead key's `dead_acute`, the compose key's `Multi_key`.
+fun step_of(sym: int64) -> str {
+    if sym == MULTI_KEY {
+        return "Multi_key"
+    }
+    if let Some((name, _, _)) = dead_key(sym) {
+        return "dead_" + name
+    }
+    return match symbol_char(sym) {
+        Some(c) => f"{c}"
+        None => ""
+    }
+}
+
+// The step a Compose file calls `name`; "" for one this module doesn't know,
+// whose sequences are left out.
+#test("a")["a"]
+#test("apostrophe")["'"]
+#test("asciitilde")["~"]
+#test("colon")[":"]
+#test("Multi_key")["Multi_key"]
+#test("dead_acute")["dead_acute"]
+#test("U1EA1")["ạ"]
+#test("KP_7")["7"]
+#test("KP_Divide")["/"]
+#test("Acircumflex")["Â"]
+#test("ohorn")["ơ"]
+#test("diaeresis")["¨"]
+#test("Greek_alpha")["α"]
+#test("Cyrillic_YA")["Я"]
+#test("kana_KA")["カ"]
+#test("Return")[""]
+#test("abelowdot")["ạ"]
+#test("ecircumflexacute")["ế"]
+#test("Ohorndotbelow")[""]
+#test("Ohornbelowdot")["Ợ"]
+#test("udiaeresiscaron")["ǚ"]
+#test("XF86Copy")[""]
+fun step_named(name: str) -> str {
+    return step_of(symbol_names().symbol(name))
+}
+
+// The table a Compose file makes: by the steps joined with a space, the
+// text a whole sequence types, or "" where one goes on.
+pub struct ComposeTable {
+    priv texts: [str: str],
+    priv names: SymbolNames,
+}
+
+fun compose_table() -> ComposeTable {
+    return ComposeTable { texts: [:], names: symbol_names() }
+}
+
+// The text between the quotes that `s` starts with, its escapes read (`\"`,
+// `\\`, `\n`, octal and `\x` hexadecimal bytes).
+fun quoted_text(s: str) -> str {
+    var sb = StringBuilder()
+    var i = 1
+    while i < s.len() && s[i] != '"' {
+        if s[i] != '\\' || i + 1 >= s.len() {
+            sb.append_byte(s[i])
+            i += 1
+            continue
+        }
+        i += 1
+        let c = s[i]
+        if c >= '0' && c <= '7' {
+            var n = 0
+            var k = 0
+            while k < 3 && i < s.len() && s[i] >= '0' && s[i] <= '7' {
+                n = n * 8 + ((s[i] as int) - 48)
+                i += 1
+                k += 1
+            }
+            sb.append_byte((n & 255) as uint8)
+            continue
+        }
+        sb.append_byte(if c == 'n' { 10u8 } else { c })
+        i += 1
+    }
+    return sb.build()
+}
+
+// The entries of the Compose file `text` put in `t` (a later one wins), its
+// `include`s read with `read`, to `depth` files deep. The lines that don't
+// start with a key (modifiers asked for) are left out.
+fun compose_lines(given: ComposeTable, text: str, depth: int, read: (str) -> str) -> ComposeTable {
+    var t = given
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.starts_with("include") {
+            let at = line.find("\"").unwrap_or(-1)
+            if at > 0 && depth > 0 {
+                t = compose_lines(t, read(quoted_text(line[at:])), depth - 1, read)
+            }
+            continue
+        }
+        if !line.starts_with("<") {
+            continue
+        }
+        // `<a> <b> : "text" name # comment`
+        var i = 0
+        var steps = ""
+        var before: [str] = []
+        var known = true
+        while i < line.len() && line[i] == '<' {
+            let end = line[i:].find(">").unwrap_or(-1)
+            if end < 0 {
+                break
+            }
+            let s = step_of(t.names.symbol(line[i + 1:i + end]))
+            if s.len() == 0 {
+                known = false
+            }
+            if steps.len() > 0 {
+                before.push(steps)
+                steps = steps + " "
+            }
+            steps = steps + s
+            i += end + 1
+            while i < line.len() && (line[i] == ' ' || line[i] == '\t') {
+                i += 1
+            }
+        }
+        let q = line[i:].find("\"").unwrap_or(-1)
+        if !known || i >= line.len() || line[i] != ':' || q < 0 {
+            continue
+        }
+        for b in before {
+            if !t.texts.contains(b) {
+                t.texts[b] = ""
+            }
+        }
+        t.texts[steps] = quoted_text(line[i + q:])
+    }
+    return t
+}
+
+// What the sequence of the steps `seq` (joined with spaces) types by the
+// table of the file `text`: "…" while it goes on, "none" for none.
+#test("<Multi_key> <o> <c> : \"©\" copyright # COPYRIGHT", "Multi_key o c")["©"]
+#test("<Multi_key> <o> <c> : \"©\" copyright", "Multi_key o")["…"]
+#test("<Multi_key> <o> <c> : \"©\" copyright", "Multi_key x")["none"]
+#test("<dead_acute> <q> : \"\\\"q\"", "dead_acute q")["\"q"]
+#test("# <a> <b> : \"x\"\n! Ctrl <a> : \"y\"\n<a> <NoSuchKey> : \"z\"", "a")["none"]
+#test("include \"%L\"", "Multi_key 1")["one"]
+fun looked_up(text: str, seq: str) -> str {
+    let t = compose_lines(compose_table(), text, 2, (name: str) => if name == "%L" { "<Multi_key> <1> : \"one\"" } else { "" })
+    return match t.texts.get(seq) {
+        Some(s) => if s.len() == 0 { "…" } else { s }
+        None => "none"
+    }
+}
+
+fun env_var(name: str) -> str {
+    let v = __getenv(name)
+    if __io_errno() != 0 {
+        return ""
+    }
+    return v
+}
+
+const LOCALES: str = "/usr/share/X11/locale"
+
+// The locale's Compose file, by libX11's index of them (`compose.dir`:
+// `file locale` a line); the UTF-8 one that nearly every locale has when
+// the index names none.
+fun locale_file() -> str {
+    var name = ""
+    for v in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        if name.len() == 0 {
+            name = env_var(v)
+        }
+    }
+    let usual = LOCALES + "/en_US.UTF-8/Compose"
+    if let Ok(index) = fs.read_to_string(LOCALES + "/compose.dir") {
+        let want = name.replace(".utf8", ".UTF-8")
+        for line in index.split("\n") {
+            if want.len() > 0 && line.ends_with(want) && !line.starts_with("#") {
+                let at = line.find("Compose").unwrap_or(-1)
+                // (a file for another encoding isn't UTF-8 text)
+                if at > 0 && line[:at].ends_with("UTF-8/") && line[at + 7:].trim() == want {
+                    return LOCALES + "/" + line[:at] + "Compose"
+                }
+            }
+        }
+    }
+    return usual
+}
+
+// The user's own Compose file: `XCOMPOSEFILE`'s, else `~/.XCompose`; "" for
+// none.
+fun users_file() -> str {
+    let named = env_var("XCOMPOSEFILE")
+    if named.len() > 0 {
+        return named
+    }
+    let home = env_var("HOME")
+    return if home.len() > 0 && fs.exists(home + "/.XCompose") { home + "/.XCompose" } else { "" }
+}
+
+fun read_compose(name: str) -> str {
+    let path = name.replace("%L", locale_file()).replace("%H", env_var("HOME")).replace("%S", LOCALES)
+    return fs.read_to_string(path).unwrap_or("")
+}
+
+// --- a window's key presses --------------------------------------------------------------
+
+// What a key press does.
+#derive(Eq)
+pub enum Pressed {
+    // nothing of a sequence: the key's own text
+    Plain
+    // a step of a sequence: what to show meanwhile
+    Pending(str)
+    // the sequence is over: the text it types ("" for one given up)
+    Typed(str)
+    // the sequence is over, its text typed first, then the key's own
+    Then(str)
+}
+
+// The sequence a window is in, if any.
+pub struct Composer {
+    priv seq: [int64],
+    priv table: Option<ComposeTable>,
+    priv own: bool,
+    priv looked: bool,
+}
+
+pub fun composer() -> Composer {
+    return Composer { seq: [], table: None, own: false, looked: false }
+}
+
+// A modifier's key, which ends no sequence: shift to caps lock, the level
+// shifts, number lock.
+pub fun is_modifier(sym: int64) -> bool {
+    return (sym >= 65505 && sym <= 65518) || (sym >= 65025 && sym <= 65041) || sym == 65406 || sym == 65407 || sym == 0
+}
+
+impl Composer {
+    fun active(self) -> bool {
+        return self.seq.len() > 0
+    }
+
+    fun reset(var self) {
+        self.seq = []
+    }
+
+    // The table read once it is needed: for the compose key the locale's
+    // file or the user's own; for a dead key only the user's own.
+    priv fun ready(var self, multi: bool) {
+        if self.table.is_some() || (self.looked && !multi) {
+            return
+        }
+        self.looked = true
+        let own = users_file()
+        if own.len() == 0 && !multi {
+            return
+        }
+        let text = read_compose(if own.len() > 0 { own } else { "%L" })
+        self.table = Some(compose_lines(compose_table(), text, 4, read_compose))
+    }
+
+    // The key with the symbol `sym` pressed.
+    fun press(var self, sym: int64) -> Pressed {
+        let dead = sym >= DEAD_FIRST && sym <= DEAD_LAST && dead_key(sym).is_some()
+        if is_modifier(sym) || (self.seq.len() == 0 && !dead && sym != MULTI_KEY) {
+            return Pressed.Plain
+        }
+        if self.seq.len() == 0 {
+            self.ready(sym == MULTI_KEY)
+        }
+        if sym == 65307 {
+            self.seq = []                                    // Escape
+            return Pressed.Typed("")
+        }
+        if sym == 65288 {
+            let gone = self.seq.pop()                        // Backspace
+            return if self.seq.len() == 0 { Pressed.Typed("") } else { Pressed.Pending(self.shown()) }
+        }
+        let was = self.seq
+        self.seq.push(sym)
+        if let Some(t) = self.table {
+            let text = t.texts.get(self.steps())
+            if let Some(s) = text {
+                if s.len() == 0 {
+                    return Pressed.Pending(self.shown())
+                }
+                self.seq = []
+                return Pressed.Typed(s)
+            }
+        }
+        if self.seq[0] == MULTI_KEY {
+            // no such sequence: what was pressed is dropped, as libX11 does
+            self.seq = []
+            return if symbol_char(sym).is_some() { Pressed.Typed("") } else { Pressed.Then("") }
+        }
+        if dead {
+            if was.len() > 0 && was[^1] == sym {
+                // twice: the accent itself
+                self.seq = []
+                return Pressed.Typed(accents(was))
+            }
+            return Pressed.Pending(self.shown())
+        }
+        self.seq = []
+        return match symbol_char(sym) {
+            Some(c) => Pressed.Typed(dead_text(was, c))
+            None => Pressed.Then(accents(was))
+        }
+    }
+
+    priv fun steps(self) -> str {
+        var out: [str] = []
+        for s in self.seq {
+            out.push(step_of(s))
+        }
+        return out.join(" ")
+    }
+
+    // The sequence as it is shown: the accents and characters, the compose
+    // key a dot.
+    priv fun shown(self) -> str {
+        var sb = StringBuilder()
+        for s in self.seq {
+            if s == MULTI_KEY {
+                if self.seq.len() == 1 {
+                    sb.append("·")
+                }
+            } else if let Some(c) = symbol_char(s) {
+                sb.append_char(c)
+            } else {
+                sb.append(spacing(s))
+            }
+        }
+        return sb.build()
+    }
+}
+
+// What pressing the keys `syms` one after the other does, for the cases:
+// `~x` pending, `=x` typed, `+x` typed and the key's own, `.` plain.
+#test([65105i64, 101i64])["~´ =é"]
+#test([65106i64, 65505i64, 65105i64, 65i64])["~^ . ~^´ =Ấ"]          // shift between them
+#test([65105i64, 65105i64])["~´ =´"]
+#test([65105i64, 113i64, 97i64])["~´ =´q ."]
+#test([65105i64, 65361i64])["~´ +´"]                                  // Left
+#test([65105i64, 65307i64, 101i64])["~´ = ."]
+#test([65106i64, 65105i64, 65288i64, 97i64])["~^ ~^´ ~^ =â"]
+fun pressed(syms: [int64]) -> str {
+    var c = composer()
+    c.looked = true
+    var out: [str] = []
+    for s in syms {
+        out.push(match c.press(s) {
+            Plain => "."
+            Pending(t) => "~" + t
+            Typed(t) => "=" + t
+            Then(t) => "+" + t
+        })
+    }
+    return out.join(" ")
+}

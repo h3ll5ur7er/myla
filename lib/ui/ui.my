@@ -1,7 +1,7 @@
 // The UI framework's facade (docs/Architecture/UI.md): the public names of
-// lib/ui in one module. A program imports it as `import ui as ui` once
-// `ui` is a library root (MYLA-1181), or relatively until then, and writes
-// `ui.vstack`, `ui.text`, `ui.run`, or imports the names it uses.
+// lib/ui in one module. A program imports it as `import ui as ui` once `ui`
+// is a library root, or relatively until then, and writes `ui.vstack`,
+// `ui.text`, `ui.run`, or imports the names it uses.
 
 pub from .geometry import Size, Point, Rect, Insets, Proposal, HAlign, VAlign, Alignment, INFINITY
 pub from .theme import Color, Font, Theme, light, dark, theme_from_toml, theme_to_toml
@@ -9,18 +9,21 @@ pub from .view import View, Action, Env, ButtonState, Role, no_action, text, ima
 pub from .controls import toggle, checkbox, text_field, secure_field, slider, stepper, picker, progress, progress_indeterminate, label, link, mark, track, focus_ring, faded, bordered, switch_toggle, checkbox_toggle, rounded_field, plain_field, standard_slider, standard_stepper, segmented_picker, bar_progress, underlined_link, ToggleState, TextFieldState, SliderState, StepperState, PickerState, ProgressState, LinkState, MarkShape
 pub from .textfield import caret_x, offset_at, BLINK_NS
 pub from .scroll import scroll_view, ScrollAxes
-pub from .list import list, grid
+pub from .list import list, grid, grid_list
 pub from .overlay import Placement, ButtonRole, AlertButton, alert_button, TOOLTIP_NS
 pub from .menu import item, separator, submenu, menu_button, menu_picker, glyph, GlyphShape
 pub from .shortcuts import Chord, Command, command, menu_from, parse_chord, chord_text, edit_commands
 pub from .palette import fuzzy_score
 pub from .binding import Binding, constant
-pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, run_titled, context_for_tests, frame_colors_of
+pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, run_titled, context_for_tests, context_with, frame_colors_of
 pub from .fonts import Typeface, typeface, carried, CARRIED_FAMILY
 pub from .paint import picture
 pub from .layout import layout_of, boxes
 pub from .events import Semantic, tree_text, EditCommand, copy_action
 pub from .test import TestApp, test, TEST_FONT
+pub from .audit import Finding, findings_text
+pub from .access import Snapshot, Change, Update, AccessPort, AccessRequest
+pub from .remote import RemoteApp, launch
 pub import .by as by
 pub from .preview import Preview, preview, preview_with, preview_view
 pub from .textarea import text_editor, framed_editor, plain_editor, TextEditorState
@@ -28,4 +31,13 @@ pub from .richtext import Span, span, rich_text, measured_rows
 pub from .markdown import markdown, parse_markdown, Block, Inline, Item
 pub from .dnd import DragPayload, DropInfo, DragState, DropState, drag_payload, drag_source, drop_zone, dimmed_while_dragged, ringed_while_over
 pub from .containers import SplitKeep, TabState, TabItem, split, tab, tabs, tree, underlined_tab
-pub from .view import Axis
+pub from .view import ImageFit, Axis, AccessState, AccessAction, Live, ValueRange, Announcement
+pub from .local import local
+pub from .titlebar import TitleBar, WindowButton, WindowInfo, TitleBarState, WindowButtonState, title_bar, window_title, window_buttons, window_button, standard_title_bar, standard_window_button
+pub from .motion import Animation, Transition, Edge, MotionSetting, with_animation
+pub from .lang import Label, Labelled, Lang, lang_of, UI_DOMAIN
+pub from .view import labelled, labelled_all, plain_text
+pub import .messages as messages
+// what a program needs of std.window: the keys and events a test sends, the
+// pointer's shapes, what a window can be asked
+pub from std.window import Key, Modifiers, modifiers, no_modifiers, Event, Cursor, WindowRequest

@@ -1,4 +1,4 @@
-// std.glob: glob patterns and directory walks (MYLA-326, D164).
+// std.glob: glob patterns and directory walks.
 //
 // A pattern is matched a component at a time, the components being what the
 // slashes separate, so a `/` in a path is matched only by a `/` in the
@@ -14,18 +14,17 @@
 // components with a table over (pattern component, path component).
 //
 // A symbolic link is a path like any other, but neither `walk` nor a `**`
-// goes into a link to a directory (MYLA-363), as bash's globstar doesn't: a
-// link back to a directory above it would be gone round until the path
-// held 40 links (Linux's limit), and two such links make about 2^40 paths.
-// `walk_with(dir, true)` follows links, but not into a directory it is
-// already in (one the device and file number of `__path_stat` name); a
-// component of a pattern that isn't `**` (`link/*`, `link/x`) follows a
-// link, as shells do.
+// goes into a link to a directory, as bash's globstar doesn't: a link back
+// to a directory above it would be gone round until the path held 40 links
+// (Linux's limit), and two such links make about 2^40 paths. `walk_with(dir,
+// true)` follows links, but not into a directory it is already in (one the
+// device and file number of `__path_stat` name); a component of a pattern
+// that isn't `**` (`link/*`, `link/x`) follows a link, as shells do.
 //
-// On Windows (D215, std.path) a path's `\` separates components as its `/`
-// does, and an absolute pattern starts at its anchor, a drive's (`C:/`) or
-// a UNC share's (`//srv/share/`), matched whatever the case of its letters;
-// a pattern's own separators are `/`, as its `\` makes a character literal.
+// On Windows (std.path) a path's `\` separates components as its `/` does,
+// and an absolute pattern starts at its anchor, a drive's (`C:/`) or a UNC
+// share's (`//srv/share/`), matched whatever the case of its letters; a
+// pattern's own separators are `/`, as its `\` makes a character literal.
 
 import std.fs as fs
 from std.fs import IoError
@@ -52,14 +51,12 @@ struct Comp {
     toks: [Tok],
 }
 
-// A compiled pattern, to match many paths with: where it starts (`root`,
-// std.path's anchor: `/`, on Windows also a drive or a UNC share; `""` for
-// a relative pattern) and its components after that.
+// A pattern made ready to test many paths with. Made by `compile`.
 pub struct Pattern {
-    absolute: bool,
-    root: str,
-    comps: [Comp],
-    globstars: int,
+    priv absolute: bool,
+    priv root: str,
+    priv comps: [Comp],
+    priv globstars: int,
 }
 
 // The code point of the UTF-8 character at `i` of `s` and its length in
@@ -350,10 +347,8 @@ fun comp_matches(c: Comp, name: str) -> bool {
 }
 
 impl Pattern {
-    // Whether the path matches the pattern: both from the same anchor (both
-    // absolute, or both relative), and the components matching. Empty
-    // components don't count, so `a//b/` is `a/b`; `.` and `..` are names
-    // like any other.
+    // Whether the path fits the pattern. An absolute path fits only an
+    // absolute pattern.
     fun matches(self, p: str) -> bool {
         let root = path.anchor(p)
         if !same_root(self.root, root) {
@@ -465,18 +460,15 @@ fun below(rel: str, name: str) -> str {
     return path.join(rel, name)
 }
 
-// Every path below the directory `dir`, relative to it, in sorted order:
-// a directory comes before what it holds, and the names of a directory are
-// sorted by their bytes (as `fs.list_dir` sorts them). Hidden names are
-// there too. A directory that can't be read is an error; a symbolic link is
-// listed, but not gone into (see the top of the module).
+// The paths of everything below the folder `dir`, relative to it, hidden files
+// too. A folder comes before its content, and names are sorted. Symbolic links
+// are listed but not followed.
 pub fun walk(dir: str) -> Result<[str], IoError> {
     return walk_with(dir, false)
 }
 
-// `walk`, going into symbolic links to directories when `follow_links`,
-// but not into a directory the walk is already in (a link to one above
-// it): such a link is listed, and what is below it isn't.
+// Like `walk`, but with `follow_links` it also goes into folders behind
+// symbolic links, never round in a circle.
 pub fun walk_with(dir: str, follow_links: bool) -> Result<[str], IoError> {
     var out: [str] = []
     // the paths to visit, each with its depth (1 for a name in `dir`)
@@ -551,11 +543,8 @@ pub fun glob(pattern: str) -> Result<[str], IoError> {
     return glob_in(".", pattern)
 }
 
-// The paths that match `pattern`, relative to `dir` (for an absolute
-// pattern, absolute), in the order of `walk`: the paths `p` that exist with
-// `matches(pattern, p)`, but a component without wildcards is looked up,
-// not listed, so it may be `.` or `..`. A directory that isn't there, or
-// isn't one, has no matches; one that can't be read is an error.
+// The existing paths that fit the pattern, relative to `dir`. None if the
+// folder isn't there; an error if it can't be read.
 pub fun glob_in(dir: str, pattern: str) -> Result<[str], IoError> {
     let pat = compile(pattern)
     var g = Globber { dir: dir, pat: pat, out: [] }

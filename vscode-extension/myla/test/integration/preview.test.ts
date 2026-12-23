@@ -178,7 +178,8 @@ test("the session against the real myla preview", { skip, timeout: 240_000 }, as
       );
       const after = await ask();
       const flipped = after.find((x) => x.role === "toggle" && x.label === "Sounds")!;
-      assert.notEqual(flipped.value, toggle.value, "the toggle's value changed");
+      // on is a state, not a word in the value (MYLA-1580)
+      assert.notEqual(flipped.states?.includes("checked"), toggle.states?.includes("checked"), "the toggle's state changed");
     });
 
     await t.test("typing into the name field", async () => {

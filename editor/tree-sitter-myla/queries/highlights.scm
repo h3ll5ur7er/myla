@@ -54,6 +54,7 @@
   "pub"
   "struct"
   "actor"
+  "priv"
   "enum"
   "async"
   "fun"
@@ -61,6 +62,10 @@
   "for"
   "var"
   "trait"
+  "view"
+  "state"
+  "key"
+  "body"
   "typealias"
   "const"
   "import"
@@ -116,6 +121,7 @@
   "%"
   "!"
   "~"
+  "$"
   "=>"
 ] @operator
 

@@ -1,0 +1,2 @@
+(import (ipath 0 ["shapes"]) [(iitem "Circle" nil) (iitem "circle" nil)] nil false)
+(fun "main" [] nil (block [(vardecl "let" "c" nil (call (name "circle") [(str "dot") (int 0 nil false)])) (vardecl "let" "shown" nil (match (name "c") [(arm (pstruct "Circle" [(fpat "name" (pbind "name")) (fpat "r" (plit (int 0 nil false)))]) nil (call (name "format") [(str "{} has no size") (name "name")])) (arm (pstruct "Circle" [(fpat "name" (pbind "name"))]) nil (name "name"))])) (exprstmt (call (name "print") [(name "shown")]))]) [] [] nil false)

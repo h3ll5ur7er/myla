@@ -1,4 +1,4 @@
-// std.fmt: format specs (D139, MYLA-277).
+// std.fmt: format specs.
 //
 // A hole of an f-string or of a constant `format` string may carry a spec,
 // `{x:spec}`, as Rust writes it: `[[fill]align][sign][#][0][width]
@@ -100,7 +100,7 @@ pub fun parse_spec(s: str) -> Result<Spec, str> {
 
 // Why `s` isn't a spec, "" when it is: what native code checks at
 // `x.format(spec)` on a builtin `T: Format`, so that a spec given at run
-// time is reported at the call, as the interpreter does (D183, MYLA-565).
+// time is reported at the call, as the interpreter does.
 #test("q")["invalid format spec 'q'"]
 #test("*>8.2")[""]
 pub fun spec_error(s: str) -> str {
@@ -110,12 +110,12 @@ pub fun spec_error(s: str) -> str {
     }
 }
 
-// Why `s` isn't a spec for a value of class `class` (`spec_need`'s) and
-// type `found`, "" when it is one that fits: what native code checks at
+// Why `s` isn't a spec for a value of class `class` (`spec_need`'s) and type
+// `found`, "" when it is one that fits: what native code checks at
 // `x.format(spec)` on a builtin `T: Format`, and the interpreter too, so
 // that a spec given at run time that doesn't fit is the caller's runtime
-// error, as a hole's is a type error (the 2026-11-17 review's follow-up of
-// MYLA-565; it was ignored). `spec_error` stays for the seeds' code.
+// error, as a hole's is a type error. `spec_error` stays for the seeds'
+// code.
 #test("q", 0, "int32")["invalid format spec 'q'"]
 #test("x", 1, "float64")["the format spec 'x' needs an integer, found 'float64'"]
 #test(".3", 0, "int32")["the format spec '.3' needs a float, found 'int32'"]

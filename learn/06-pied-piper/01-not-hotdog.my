@@ -7,6 +7,9 @@
 // Jian-Yang's app finds the hotdog in a list of foods. `find_hotdog` should
 // give the index of the first `"hotdog"` as `Some(index)`, or `None` when
 // there is none. Not hotdog.
+//
+// Look it up: [[Tutorial/Missing-values-and-errors]],
+// [[Language/Standard-library/List]].
 #test(["pizza", "hotdog", "hotdog"])[Some(1)]
 #test(["salad", "octopus"])[None]
 #test([])[None]

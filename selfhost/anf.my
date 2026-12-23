@@ -231,6 +231,13 @@ impl Norm {
         return self.block(Block { line: e.line, col: e.col, sp: e.sp, stmts: [ret] })
     }
 
+    // The body `e` of a lambda without a result, `{ e }`: a `return e` would
+    // take a value `e` doesn't have (MYLA-1600). Not normalized yet.
+    fun running(var self, e: Expr) -> Block {
+        let st = Stmt { id: self.id(), line: e.line, col: e.col, sp: e.sp, kind: StmtKind.ExprStmt(e) }
+        return Block { line: e.line, col: e.col, sp: e.sp, stmts: [st] }
+    }
+
     fun stmt(var self, s: Stmt) {
         if !stmt_suspends(s) {
             self.out.push(s)
@@ -257,8 +264,7 @@ impl Norm {
                         var lbody = ExprOrBlock.EB_Expr(body)
                         match ret {
                             None => {
-                                let st = Stmt { id: self.id(), line: init.line, col: init.col, sp: init.sp, kind: StmtKind.ExprStmt(body) }
-                                lbody = ExprOrBlock.EB_Block(Block { line: init.line, col: init.col, sp: init.sp, stmts: [st] })
+                                lbody = ExprOrBlock.EB_Block(self.running(body))
                             },
                             Some(t) => {},
                         }

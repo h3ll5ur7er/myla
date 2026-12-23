@@ -11,6 +11,7 @@ from std.window import Modifiers
 from core.frontmatter import lines_of
 from app.model import App, Msg, app_at
 from app.headless import driver, test_font
+from views.editor import news_words
 import views.sidebar as sidebar
 from .fixture import fixture_root, fixture_copy
 
@@ -58,11 +59,11 @@ async fun ticking_a_box_writes_that_line_alone() {
     await t.press(by.id(f"card-{file}"))
     await t.press(by.label("Tick writes the file"))
     // the file is written by a job; the pane shows the saved state
-    assert(t.model().pane.editor.news == "Saving…")
+    assert(news_words(t.model().pane.editor.news) == "Saving…")
     assert(t.exists(by.within(by.id(f"card-{file}"), by.text("1/3"))))
     assert(fs.read_to_string(path.join(root, file)).expect("read") == before)
     await t.settle()
-    assert(t.model().pane.editor.news == "Saved")
+    assert(news_words(t.model().pane.editor.news) == "Saved")
     let after = fs.read_to_string(path.join(root, file)).expect("read")
     let a = lines_of(before)
     let b = lines_of(after)
@@ -89,7 +90,7 @@ async fun a_file_changed_on_disk_is_not_overwritten() {
     await t.press(by.label("Hidden columns left out"))
     await t.settle()
     // nothing was unsaved: their text is loaded, the tick not made
-    assert(t.model().pane.editor.news == "The file changed on disk: reloaded")
+    assert(news_words(t.model().pane.editor.news) == "The file changed on disk: reloaded")
     assert(fs.read_to_string(path.join(root, file)).expect("read") == theirs)
     assert(t.model().pane.task.expect("task").text == theirs)
     assert(t.exists(by.within(by.id(f"card-{file}"), by.text("2/4"))))

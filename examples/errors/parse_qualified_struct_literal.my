@@ -1,0 +1,10 @@
+//~ parse error: a struct literal names its type alone
+// A struct literal names its type alone: `window.Modifiers { … }` isn't
+// one, and since D430 a `{` after `x.name` is a method's trailing block,
+// so the parser says what was meant instead of failing inside the braces.
+import std.window as window
+
+fun main() {
+    let m = window.Modifiers { shift: true, ctrl: false, alt: false, meta: false }
+    print(m.shift)
+}

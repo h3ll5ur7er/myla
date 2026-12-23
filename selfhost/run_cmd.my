@@ -32,7 +32,7 @@ import std.hash as hash
 import std.signal as signal
 import std.path_style as style
 from .loader import LoadOptions
-from .target import Target, host, toolchain
+from .target import Target, Names, host, toolchain
 from .driver import compile_program, link_program, cmd_interp, absolute
 
 // How many programs a cache root keeps: the newest built, the others removed
@@ -131,7 +131,7 @@ pub fun cached_build(file: str, opts: LoadOptions, root: str, variant: str) -> B
     }
     sweep_scratch(entry, scratch)
     let built = join(scratch, "program" + target.exe_suffix)
-    if link_program(c, built, target, false) != 0 {
+    if link_program(c, built, target, Names.Symbols) != 0 {
         let gone = remove_dir_all(scratch)
         return Built.Failed(1)
     }
@@ -203,6 +203,7 @@ fun entry_key(file: str, opts: LoadOptions, target: Target) -> str {
     var sb = StringBuilder()
     sb.append(format("cwd={} file={} stdlib={} root={} target={}", cwd, file, opts.stdlib_root, opts.root, target.name))
     for (name, dir) in opts.packages { sb.append(format(" package={}={}", name, dir)) }
+    for (name, on) in opts.features { sb.append(format(" feature={}={}", name, on)) }
     return one_line(sb.build())
 }
 

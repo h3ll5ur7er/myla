@@ -1,4 +1,4 @@
-// std.list: methods on lists (MYLA-323, D164).
+// std.list: methods on lists.
 //
 // Building, higher-order operations, sorting, searching and combinatorics,
 // as methods of `[T]`. The receiver is a copy, so a method that returns a new
@@ -14,12 +14,12 @@ pub fun filled<T>(n: int, v: T) -> [T] {
     return out
 }
 
-// What native code calls for `filled(n, v)` when `v` holds no heap cell
-// (MYLA-949): `stride` is an element's size in a list (not 0). One cell of
-// the final size, the first element stored by a one-element list, then
-// copied over the rest in runs that double up to about 4 KB (the source
-// stays in the cache), where pushing cost about 60 instructions an element.
-// The interpreter never calls it: it builds `filled`'s list itself.
+// What native code calls for `filled(n, v)` when `v` holds no heap cell:
+// `stride` is an element's size in a list (not 0). One cell of the final
+// size, the first element stored by a one-element list, then copied over the
+// rest in runs that double up to about 4 KB (the source stays in the cache),
+// where pushing cost about 60 instructions an element. The interpreter never
+// calls it: it builds `filled`'s list itself.
 pub fun filled_bytes<T>(n: int, v: T, stride: int64) -> [T] {
     if n <= 0 { return [] }
     let one = [v]
@@ -67,7 +67,7 @@ impl<T> [T] {
 
     // Puts `v` at index `i`, moving the elements from `i` on one place up;
     // `i` may be the length, which appends. A bad index fails at the call
-    // (`#track_caller`, MYLA-628).
+    // (`#track_caller`).
     #track_caller
     fun insert(var self, i: int, v: T) {
         let n = self.len()
@@ -98,7 +98,7 @@ impl<T> [T] {
     // direction (C's `memmove`). Both ranges must lie in the list (a range
     // of none may start at the length); a bad one fails at the call
     // (`#track_caller`). Native code moves elements that hold no heap cell
-    // as one block (`copy_within_bytes`, MYLA-1225).
+    // as one block (`copy_within_bytes`).
     #track_caller
     fun copy_within(var self, dst: int, src: int, n: int) {
         let len = self.len()
@@ -117,12 +117,12 @@ impl<T> [T] {
     }
 
     // What native code calls for `copy_within` when the elements hold no
-    // heap cell (MYLA-1225), `stride` bytes each: the same checks, then
-    // the runtime's block copy. It copies forwards, which is right unless
-    // the destination starts inside the source: then from the end in
-    // pieces no longer than the distance (the pieces don't overlap), or
-    // through a copy of the source when that would take many pieces.
-    // The interpreter never calls it.
+    // heap cell, `stride` bytes each: the same checks, then the runtime's
+    // block copy. It copies forwards, which is right unless the destination
+    // starts inside the source: then from the end in pieces no longer than
+    // the distance (the pieces don't overlap), or through a copy of the
+    // source when that would take many pieces. The interpreter never calls
+    // it.
     #track_caller
     fun copy_within_bytes(var self, dst: int, src: int, n: int, stride: int64) {
         let len = self.len()
@@ -480,8 +480,8 @@ fun merged_by<T>(a: [T], width: int, less: (T, T) -> bool) -> [T] {
 // The elements of a list, first to last. It holds the list (a copy, which
 // costs nothing unless one of them changes) and the next index.
 pub struct ListIter<T> {
-    xs: [T],
-    at: int,
+    priv xs: [T],
+    priv at: int,
 }
 
 impl<T> Iterator<T> for ListIter<T> {

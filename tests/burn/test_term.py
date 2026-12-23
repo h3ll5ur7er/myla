@@ -45,6 +45,7 @@ from ._native import (BUILD_TARGET,
     TEST_TARGET,
     Program,
     build_and_run_full,
+    forging_std,
     linux_only,
     native_build,
     run_argv,
@@ -741,12 +742,12 @@ async fun main() {
 # `__signal_listen(1)`, whose 1 asks to listen, so a value built by hand
 # turned the signals' default off for good
 FORGED_ONE = """import std.task as task
-from std.signal import Signals
+import std.forge as forge
 from std.io import println
 
 #main
 async fun main() {
-    let forged = Signals { handle: 1 }
+    let forged = forge.signals(1)
     forged.close()
     println("ready")
     await task.sleep(60000)
@@ -776,11 +777,11 @@ async fun main() {
 # listener (each close counted one listener less, so `a` stopped listening)
 SIGNAL_HANDLES = """import std.signal as signal
 import std.io as io
-from std.signal import Signals
+import std.forge as forge
 
 #main
 async fun main() {
-    let forged = Signals { handle: 0 }
+    let forged = forge.signals(0)
     print(f"forged try_next: {match forged.try_next() { Some(x) => "a signal", None => "none" }}")
     var r = io.stdin()
     print(f"stdin: {match r.read_line() { Ok(Some(l)) => l, Ok(None) => "<end>", Err(e) => "error" }}")
@@ -885,16 +886,17 @@ class Signals(Case):
                     self.assertEqual(p.finish(), ("", "", -sig))
 
     def test_a_listener_built_by_hand_and_closed_catches_nothing(self):
-        built = Built(FORGED_ONE)
-        try:
-            for how, argv, exe in built.commands():
-                with self.subTest(how):
-                    p = Lines(argv, exe)
-                    self.assertEqual(p.line(), "ready\n")
-                    p.signal(signal.SIGINT)
-                    self.assertEqual(p.finish(timeout=10), ("", "", -signal.SIGINT))
-        finally:
-            built.close()
+        with forging_std(__name__):
+            built = Built(FORGED_ONE)
+            try:
+                for how, argv, exe in built.commands():
+                    with self.subTest(how):
+                        p = Lines(argv, exe)
+                        self.assertEqual(p.line(), "ready\n")
+                        p.signal(signal.SIGINT)
+                        self.assertEqual(p.finish(timeout=10), ("", "", -signal.SIGINT))
+            finally:
+                built.close()
 
     def test_a_sent_sigsegv_ends_the_program(self):
         # a SIGSEGV sent by another process (`kill -SEGV`) isn't a fault the
@@ -913,26 +915,27 @@ class Signals(Case):
                 self.assertEqual((out, err, code), ("", "", -signal.SIGSEGV))
 
     def test_a_listener_is_a_handle(self):
-        built = Built(SIGNAL_HANDLES)
-        try:
-            for how, argv, exe in built.commands():
-                with self.subTest(how):
-                    p = subprocess.Popen(argv, executable=exe, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, text=True)
-                    _RUNNING.append(p)
-                    p.stdin.write("line one\n")
-                    p.stdin.close()
-                    # closed: `communicate` flushes a stdin it still holds,
-                    # which Python before 3.13 refuses on a closed file
-                    p.stdin = None
-                    got = [p.stdout.readline() for _ in range(3)]
-                    self.assertEqual(got, ["forged try_next: none\n", "stdin: line one\n", "ready\n"])
-                    time.sleep(0.2)
-                    p.send_signal(signal.SIGINT)
-                    out, err = p.communicate(timeout=60)
-                    self.assertEqual((out, err, p.returncode), ("a got interrupt\n", "", 0))
-        finally:
-            built.close()
+        with forging_std(__name__):
+            built = Built(SIGNAL_HANDLES)
+            try:
+                for how, argv, exe in built.commands():
+                    with self.subTest(how):
+                        p = subprocess.Popen(argv, executable=exe, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=subprocess.PIPE, text=True)
+                        _RUNNING.append(p)
+                        p.stdin.write("line one\n")
+                        p.stdin.close()
+                        # closed: `communicate` flushes a stdin it still holds,
+                        # which Python before 3.13 refuses on a closed file
+                        p.stdin = None
+                        got = [p.stdout.readline() for _ in range(3)]
+                        self.assertEqual(got, ["forged try_next: none\n", "stdin: line one\n", "ready\n"])
+                        time.sleep(0.2)
+                        p.send_signal(signal.SIGINT)
+                        out, err = p.communicate(timeout=60)
+                        self.assertEqual((out, err, p.returncode), ("a got interrupt\n", "", 0))
+            finally:
+                built.close()
 
     def test_an_ignored_signal_stays_ignored(self):
         # started with SIGINT ignored (`nohup`, a background job): after the

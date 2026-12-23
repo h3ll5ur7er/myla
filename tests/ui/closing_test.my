@@ -1,0 +1,155 @@
+// The window's close button in the model's hands (MYLA-1276): a view's
+// `.on_window_close` is asked instead of the window closing,
+// `cx.close_window()` closes it. And the driver's part (MYLA-1241): `post`, `settle_for`,
+// `is_closed`. On both runners.
+
+import std.test as t
+import std.window as window
+import ui
+from ui import by, Event, Key, Model, Context, Job, View, vstack, text, button, title_bar, options, run_on
+
+enum Msg { Edit, Asked, Save, Leave, Stay }
+
+struct Note {
+    unsaved: bool,
+    asking: bool,
+    saved: int,
+}
+
+impl Model<Msg, ()> for Note {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Edit => { self.unsaved = true }
+            Asked => { self.asking = true }
+            Save => {
+                self.saved += 1
+                self.unsaved = false
+                return [cx.close_window()]
+            }
+            Leave => { return [cx.close_window()] }
+            Stay => { self.asking = false }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let page = vstack {
+            title_bar()
+            button("Edit", cx.send(.Edit))
+            if self.asking {
+                button("Save", cx.send(.Save))
+                button("Leave", cx.send(.Leave))
+                button("Stay", cx.send(.Stay))
+            }
+        }
+        // asked only while there is something to lose
+        return page.on_window_close(cx.send(.Asked), enabled: self.unsaved)
+    }
+}
+
+fun note() -> Note {
+    return Note { unsaved: false, asking: false, saved: 0 }
+}
+
+#test
+async fun the_window_closes_by_itself_when_nobody_asks() {
+    var app = ui.test(note(), ())
+    t.expect(!app.is_closed())
+    await app.send(Event.Close)
+    t.expect(app.is_closed())
+}
+
+#test
+async fun the_model_is_asked_and_closes_when_it_likes() {
+    var app = ui.test(note(), ())
+    await app.press(by.label("Edit"))
+    await app.send(Event.Close)
+    t.expect(!app.is_closed())
+    t.expect(app.exists(by.label("Save")))
+    await app.press(by.label("Stay"))
+    t.expect(!app.is_closed())
+    await app.send(Event.Close)
+    await app.press(by.label("Save"))
+    t.expect(app.is_closed())
+    t.expect_eq(app.model().saved, 1)
+}
+
+#test
+async fun a_title_bar_s_own_button_asks_as_the_system_s_does() {
+    var app = ui.test(note(), ()).title_bar(.Own, title: "Note")
+    await app.press(by.label("Edit"))
+    await app.press(by.label("Close"))
+    t.expect(!app.is_closed())
+    t.expect(app.model().asking)
+    await app.press(by.label("Leave"))
+    t.expect(app.is_closed())
+}
+
+// The same through a run's own loop, in a headless window.
+#test
+async fun a_run_goes_on_until_the_model_closes_it() {
+    let press = Event.Key(Key.Enter, ui.no_modifiers(), true)
+    let tab = Event.Key(Key.Tab, ui.no_modifiers(), true)
+    // unasked, the close button ends it: the Edit after it isn't seen
+    var a = window.headless(320, 240, 1.0)
+    for e in [Event.Close, tab, press] { a.inject(e) }
+    let (x, _) = await run_on(note(), (), options(), [], a)
+    t.expect(!x.unsaved)
+    // edited, then the close button, then Save
+    var b = window.headless(320, 240, 1.0)
+    for e in [tab, press, Event.Close, tab, press, press] { b.inject(e) }
+    let (y, end) = await run_on(note(), (), options(), [], b)
+    // (the second press of Save isn't seen: the window has closed)
+    t.expect_eq(y.saved, 1)
+    var w = end
+    t.expect(await w.next_event() == None)
+}
+
+// ---- a model that keeps ticking ----------------------------------------------
+
+enum Tick { Start, At(int), Stop }
+
+struct Watch { on: bool, at: int }
+
+impl Model<Tick, ()> for Watch {
+    fun update(var self, msg: Tick, cx: Context<Tick, ()>) -> [Job] {
+        match msg {
+            Start => { self.on = true }
+            At(n) => { self.at = n }
+            Stop => { self.on = false }
+        }
+        let next = self.at + 1
+        return if self.on { [cx.perform(async () => next, Tick.At, key: "tick")] } else { [] }
+    }
+
+    fun body(self, cx: Context<Tick, ()>) -> View {
+        return vstack {
+            text(f"at {self.at}")
+            button("Start", cx.send(.Start))
+            button("Stop", cx.send(.Stop))
+        }
+    }
+}
+
+#test
+async fun a_job_that_asks_for_the_next_one_is_settled_for_so_many_messages() {
+    var app = ui.test(Watch { on: false, at: 0 }, ())
+    await app.press(by.label("Start"))
+    await app.settle_for(5)
+    t.expect_eq(app.model().at, 5)
+    t.expect(app.exists(by.text("at 5")))
+    // it goes on from there
+    await app.settle_for(2)
+    t.expect_eq(app.model().at, 7)
+    await app.press(by.label("Stop"))
+    await app.settle()
+    t.expect(app.model().at >= 7)
+}
+
+#test
+async fun a_message_is_posted_without_a_job() {
+    var app = ui.test(Watch { on: false, at: 0 }, ())
+    app.post(Tick.At(40))
+    t.expect_eq(app.model().at, 40)
+    t.expect(app.exists(by.text("at 40")))
+}

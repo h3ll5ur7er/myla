@@ -6,12 +6,214 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D399, …; D390 to D398 (a view's own state, 2026-12-06) are proposed on [[Project/Proposals/View-local-state]] and not yet rows here; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D624](#d624) | 2026-12-23 | A one-line field leaves Up, Down, PgUp and PgDn to shortcuts |  |
+| [D623](#d623) | 2026-12-23 | Driver, context and facade names |  |
+| [D622](#d622) | 2026-12-23 | Typed environment values go through JSON |  |
+| [D621](#d621) | 2026-12-23 | Baselines and picture fits |  |
+| [D620](#d620) | 2026-12-23 | Room asked for: a sideways scroll view and a split's pane |  |
+| [D619](#d619) | 2026-12-23 | A press on a row of a multiple selection picks it alone at the release |  |
+| [D618](#d618) | 2026-12-23 | A drag source that Tab stops at needs a name |  |
+| [D617](#d617) | 2026-12-23 | Text on a selection takes the text's colour |  |
+| [D616](#d616) | 2026-12-23 | `grid_list` beside `grid` |  |
+| [D615](#d615) | 2026-12-23 | The root view's theme is the window's |  |
+| [D614](#d614) | 2026-12-23 | Closing the window is asked by a view |  |
+| [D613](#d613) | 2026-12-23 | Form events are modifiers: `.on_submit` and `.on_focus_change` |  |
+| [D605](#d605) | 2026-12-23 | Input methods on Wayland go through `text-input-v3` only |  |
+| [D604](#d604) | 2026-12-23 | An unseen window gets a frame every 200 ms |  |
+| [D603](#d603) | 2026-12-23 | The compositor's keymap is read in Myla |  |
+| [D602](#d602) | 2026-12-23 | std.window itself draws no title bar |  |
+| [D601](#d601) | 2026-12-23 | Where the compositor draws no title bar, lib/ui draws its own, also for `.System` |  |
+| [D600](#d600) | 2026-12-23 | On Wayland `open`'s size is in points |  |
+| [D599](#d599) | 2026-12-23 | Wayland first, X11 as the fallback; `MYLA_WINDOW` forces either |  |
+| [D598](#d598) | 2026-12-23 | The same seed gives the same weights to the bit on every target and in the interpreter |  |
+| [D597](#d597) | 2026-12-23 | No dataset is committed |  |
+| [D596](#d596) | 2026-12-23 | Weights are saved as safetensors files |  |
+| [D595](#d595) | 2026-12-23 | lib/nn's API: `sequential(input, [layers], seed)` and `fit(data, training(epochs, batch, optimizer, loss))` |  |
+| [D594](#d594) | 2026-12-23 | Layers and optimizers are immutable descriptions; what changes lives in the graph |  |
+| [D593](#d593) | 2026-12-23 | Gradients come from a tape (reverse-mode differentiation) |  |
+| [D592](#d592) | 2026-12-23 | lib/nn computes in float64, behind one `typealias Real` |  |
+| [D591](#d591) | 2026-12-23 | Neural networks are the package `lib/nn`, carried by the tools |  |
+| [D590](#d590) | 2026-12-23 | Where the system keeps its frame, the bar leaves out the title and the buttons |  |
+| [D589](#d589) | 2026-12-23 | Genbeya Lite keeps the system's bar by default |  |
+| [D588](#d588) | 2026-12-23 | One neutral look of the window's buttons on every system |  |
+| [D587](#d587) | 2026-12-23 | `options().title_bar(.System \| .Drawn \| .Own)` |  |
+| [D586](#d586) | 2026-12-23 | The window manager moves and resizes; the program does it itself only where nobody else does |  |
+| [D585](#d585) | 2026-12-23 | One `Event.State(WindowState)` for the window's state |  |
+| [D584](#d584) | 2026-12-23 | A window without the system's frame: `window.open(…, framed: false)` and one `request(WindowRequest)` |  |
+| [D583](#d583) | 2026-12-23 | In the browser the page's own hidden inputs compose, moved to the caret |  |
+| [D582](#d582) | 2026-12-23 | On Windows IMM32, not the Text Services Framework |  |
+| [D581](#d581) | 2026-12-23 | Dead keys follow Unicode's rules without a file |  |
+| [D580](#d580) | 2026-12-23 | Input methods are on by default |  |
+| [D579](#d579) | 2026-12-23 | On Linux lib/ui speaks to IBus over D-Bus first, no XIM |  |
+| [D578](#d578) | 2026-12-23 | A click, a key or lost focus types the composition, unless the engine says to drop it |  |
+| [D577](#d577) | 2026-12-23 | A composition is underlined 1 point in the text's colour, 2 points under the part being converted |  |
+| [D576](#d576) | 2026-12-23 | A composition is not the program's text |  |
+| [D575](#d575) | 2026-12-23 | lib/ui's switch, checkbox, segmented picker, progress bar, tree rows, dialog, sheet, alert and popover animate |  |
+| [D574](#d574) | 2026-12-23 | Headless windows and `ui.test` show the end at once unless asked |  |
+| [D573](#d573) | 2026-12-23 | With less motion every change shows its end at once |  |
+| [D572](#d572) | 2026-12-23 | Views added or removed in an animated change fade unless told otherwise |  |
+| [D571](#d571) | 2026-12-23 | `.Default` is an ease-out of 0.2 s |  |
+| [D570](#d570) | 2026-12-23 | `Animation` is an enum with durations in seconds |  |
+| [D569](#d569) | 2026-12-23 | Five ways to start an animation |  |
+| [D568](#d568) | 2026-12-23 | An animation moves what is painted, not the layout |  |
+| [D567](#d567) | 2026-12-22 | Examples in reader pages don't depend on the font |  |
+| [D566](#d566) | 2026-12-22 | A `pub` item of lib/ui that only tools or tests use is documented on the internals page |  |
+| [D565](#d565) | 2026-12-22 | A reference page gives functions by task, errors by cause, and pitfalls |  |
+| [D564](#d564) | 2026-12-22 | Generated message modules leave out catalog comments |  |
+| [D563](#d563) | 2026-12-22 | A stack gives a child its natural size when its siblings of the same priority fit too |  |
+| [D562](#d562) | 2026-12-22 | An alert whose buttons don't fit in a row stacks them |  |
+| [D561](#d561) | 2026-12-22 | Key names are those printed on the keyboards of the locale |  |
+| [D560](#d560) | 2026-12-22 | Catalogs are named by language; a region's catalog holds only what differs |  |
+| [D557](#d557) | 2026-12-22 | Unnamed groups and scroll views that take nothing are in UIA's raw view only |  |
+| [D556](#d556) | 2026-12-22 | The selected item is reported as focused when its list, tab list or picker has the focus |  |
+| [D555](#d555) | 2026-12-22 | A list or tree row without a label is named by the labels inside it |  |
+| [D554](#d554) | 2026-12-22 | UI Automation providers on Windows, answered by a task |  |
+| [D551](#d551) | 2026-12-22 | An `async let`'s arguments can't change outer variables |  |
+| [D550](#d550) | 2026-12-22 | A default may fix a type parameter only if no other parameter's type names it |  |
+| [D549](#d549) | 2026-12-22 | A package's features are bool constants of its `features` module |  |
+| [D548](#d548) | 2026-12-22 | A frame is laid out up to six times while rows are missing |  |
+| [D547](#d547) | 2026-12-22 | A letter and its marks are drawn as the composed character where the font has it |  |
+| [D546](#d546) | 2026-12-22 | A font module's bold and italic faces are decoded at first use |  |
+| [D545](#d545) | 2026-12-22 | The library holds one font |  |
+| [D544](#d544) | 2026-12-22 | The interpreter may run a pure std function as compiled code |  |
+| [D543](#d543) | 2026-12-22 | A constant negative index is a compile-time error |  |
+| [D542](#d542) | 2026-12-22 | A warning for a pattern name close to a variant's name |  |
+| [D541](#d541) | 2026-12-22 | The tutorial is the one learning path |  |
+| [D540](#d540) | 2026-12-22 | The tools' messages name no decisions, tasks or repository scripts |  |
+| [D539](#d539) | 2026-12-22 | Reader-facing pages follow one style |  |
+| [D538](#d538) | 2026-12-22 | The generator folds a font's line gap into its line |  |
+| [D537](#d537) | 2026-12-22 | Substitutions keep a glyph a character |  |
+| [D536](#d536) | 2026-12-22 | Font modules are stored deflated |  |
+| [D535](#d535) | 2026-12-22 | Texture healing in all text, ligatures in code only |  |
+| [D534](#d534) | 2026-12-22 | Myla Mono's coverage: Latin, Vietnamese, Greek and Cyrillic |  |
+| [D533](#d533) | 2026-12-22 | The subset's name uses no reserved word |  |
+| [D532](#d532) | 2026-12-22 | Monaspace Neon becomes the carried font, as "Myla Mono" |  |
+| [D530](#d530) | 2026-12-22 | A default for a parameter typed by a bare type parameter |  |
+| [D529](#d529) | 2026-12-22 | Tests reach std's handles through a module in their own copy of std |  |
+| [D528](#d528) | 2026-12-22 | std's internals are `priv` |  |
+| [D527](#d527) | 2026-12-22 | `platform.window_origin` returns `(status, x, y)` |  |
+| [D526](#d526) | 2026-12-22 | The entry's `main` is qualified like any member |  |
+| [D525](#d525) | 2026-12-22 | A bound's error names who satisfies it |  |
+| [D522](#d522) | 2026-12-22 | Binary sizes are bounded by a test |  |
+| [D521](#d521) | 2026-12-22 | The carried font compressed |  |
+| [D520](#d520) | 2026-12-22 | Project constants to leave features out |  |
+| [D519](#d519) | 2026-12-22 | A condition on constants is decided at build time |  |
+| [D518](#d518) | 2026-12-22 | Symbol and name tables only on request |  |
+| [D515](#d515) | 2026-12-22 | The language audit's `wrapped` rule |  |
+| [D514](#d514) | 2026-12-22 | lib/ui's own numbers take the locale's signs, no grouping |  |
+| [D513](#d513) | 2026-12-22 | The language reaches the bridges |  |
+| [D512](#d512) | 2026-12-22 | A drag's payload is never a name |  |
+| [D511](#d511) | 2026-12-22 | lib/ui's theme tokens that meet AA |  |
+| [D510](#d510) | 2026-12-10 | `progress` and `text_editor` keep `str` labels for now |  |
+| [D509](#d509) | 2026-12-10 | A generated module's `sources()` is public |  |
+| [D508](#d508) | 2026-12-10 | A picture of a locale is named `name.<tag>.png` |  |
+| [D507](#d507) | 2026-12-10 | The language audit |  |
+| [D506](#d506) | 2026-12-10 | Which locale a run, a test and a launched program have |  |
+| [D505](#d505) | 2026-12-10 | A program's catalogs reach lib/ui through `.messages` |  |
+| [D504](#d504) | 2026-12-10 | A label is anything `Labelled` |  |
+| [D503](#d503) | 2026-12-10 | An announcement is a line in a live region, removed after five seconds |  |
+| [D502](#d502) | 2026-12-10 | The mirror's roles |  |
+| [D501](#d501) | 2026-12-10 | A click on a mirror element is an action, never a pointer event |  |
+| [D500](#d500) | 2026-12-10 | With a mirror, keys and the window's focus come from the mirror |  |
+| [D499](#d499) | 2026-12-10 | The program owns a mirrored field's text and caret |  |
+| [D498](#d498) | 2026-12-10 | One import, `access`, carries both ways |  |
+| [D497](#d497) | 2026-12-10 | lib/ui starts the browser's mirror itself |  |
+| [D496](#d496) | 2026-12-10 | Unnamed layout groups are panels for now |  |
+| [D495](#d495) | 2026-12-10 | The AT-SPI bridge is tested with libatspi, and with a Myla client |  |
+| [D494](#d494) | 2026-12-10 | The window's place and focus travel in `Update` |  |
+| [D493](#d493) | 2026-12-10 | `EditableText` edits are whole-text replacements |  |
+| [D492](#d492) | 2026-12-10 | The bridge answers from the snapshot alone |  |
+| [D491](#d491) | 2026-12-10 | What counts as a client |  |
+| [D490](#d490) | 2026-12-10 | The AT-SPI bridge is on by default on Linux where an accessibility bus is found |  |
+| [D488](#d488) | 2026-12-10 | Pseudo-locales are built in |  |
+| [D487](#d487) | 2026-12-10 | The first version's text scope |  |
+| [D486](#d486) | 2026-12-10 | Right-to-left waits: neither mirroring nor bidirectional text in the first version |  |
+| [D485](#d485) | 2026-12-10 | lib/ui's own strings are the `ui` domain's catalogs |  |
+| [D484](#d484) | 2026-12-10 | Locale data is a CLDR subset generated into std, one module per locale |  |
+| [D483](#d483) | 2026-12-10 | No global locale |  |
+| [D482](#d482) | 2026-12-10 | `myla i18n` checks and generates |  |
+| [D481](#d481) | 2026-12-10 | Catalogs are files in a strict subset of Fluent's syntax |  |
+| [D480](#d480) | 2026-12-10 | Messages are values |  |
+| [D479](#d479) | 2026-12-10 | `myla test` runs the catalog check |  |
+| [D478](#d478) | 2026-12-10 | Limits on a catalog, and what a message may be called |  |
+| [D477](#d477) | 2026-12-10 | The system's locales, in order |  |
+| [D476](#d476) | 2026-12-10 | Locale data is generated from ICU through Node for now |  |
+| [D475](#d475) | 2026-12-10 | A region of the reference's language isn't told its messages are untranslated |  |
+| [D474](#d474) | 2026-12-10 | A fallback in the requested language is formatted as the requested locale |  |
+| [D473](#d473) | 2026-12-10 | A message argument's type where the reference's comments don't say |  |
+| [D472](#d472) | 2026-12-10 | Catalogs are compiled into the generated module as text |  |
+| [D471](#d471) | 2026-12-10 | On X11 a window manager's ConfigureNotify gives the place, anything else is asked |  |
+| [D470](#d470) | 2026-12-10 | `Window.origin()` is an `Option` |  |
+| [D469](#d469) | 2026-12-10 | The interpreter may answer a std.platform function itself |  |
+| [D468](#d468) | 2026-12-10 | A D-Bus subscription holds at most 1024 signals |  |
+| [D467](#d467) | 2026-12-10 | A D-Bus connection runs in a task the program starts |  |
+| [D466](#d466) | 2026-12-10 | `std.dbus` is a module of std |  |
+| [D465](#d465) | 2026-12-10 | `cx.announce` is a job that runs nothing |  |
+| [D464](#d464) | 2026-12-10 | The snapshot's API as built |  |
+| [D463](#d463) | 2026-12-10 | The audit's rules as built |  |
+| [D462](#d462) | 2026-12-10 | lib/ui's themes should meet AA for the token pairs its own styles use |  |
+| [D461](#d461) | 2026-12-10 | The accessibility modifiers and a field's name |  |
+| [D460](#d460) | 2026-12-10 | Actions by name never use a pointer |  |
+| [D459](#d459) | 2026-12-10 | The semantic tree's elements have numbers and parents |  |
+| [D458](#d458) | 2026-12-10 | Each bridge is tested in CI against the platform's tree |  |
+| [D457](#d457) | 2026-12-10 | `app.audit()` reports names, contrast, target sizes and focus order |  |
+| [D456](#d456) | 2026-12-10 | The snapshot is built only while a bridge has a client |  |
+| [D455](#d455) | 2026-12-10 | The browser's bridge is an ARIA mirror over the canvas |  |
+| [D454](#d454) | 2026-12-10 | Windows' bridge implements COM in the runtime, MSAA first |  |
+| [D453](#d453) | 2026-12-10 | Linux's bridge is AT-SPI2 spoken in Myla, over a `std.dbus` module |  |
+| [D452](#d452) | 2026-12-10 | The order of the accessibility work |  |
+| [D451](#d451) | 2026-12-10 | The semantic tree is completed before any bridge |  |
+| [D450](#d450) | 2026-12-10 | Assistive technology is served from an accessibility snapshot |  |
+| [D442](#d442) | 2026-12-09 | A session is recorded as requests by query |  |
+| [D441](#d441) | 2026-12-09 | A driver's drag refuses an element the window doesn't show |  |
+| [D440](#d440) | 2026-12-09 | Genbeya Lite's end-to-end tests drive it through the automation server | D377 |
+| [D439](#d439) | 2026-12-09 | A run's window events can be recorded and replayed |  |
+| [D438](#d438) | 2026-12-09 | The client is `ui.launch`, in lib/ui |  |
+| [D437](#d437) | 2026-12-09 | Remote actions are the in-process driver's own |  |
+| [D436](#d436) | 2026-12-09 | The automation server's limits |  |
+| [D435](#d435) | 2026-12-09 | The automation protocol is the preview's, extended |  |
+| [D434](#d434) | 2026-12-09 | The automation server is turned on by `MYLA_UI_AUTOMATION`, on loopback or a Unix socket only |  |
+| [D433](#d433) | 2026-12-09 | A view's slot is named `view:<name>[#key]` |  |
+| [D432](#d432) | 2026-12-09 | An action block writes its view's state once, and only when it changed |  |
+| [D431](#d431) | 2026-12-09 | The view declaration's words are soft keywords, and `$` is a token |  |
+| [D430](#d430) | 2026-12-09 | A method with only a trailing block drops its `()`, and a trailing block may follow named arguments |  |
+| [D429](#d429) | 2026-12-09 | A state may write its type, and must where the first value doesn't say it |  |
+| [D428](#d428) | 2026-12-09 | A view's `key` is a member line and composes with the caller's `.key` |  |
+| [D427](#d427) | 2026-12-09 | Action blocks work outside a view too |  |
+| [D426](#d426) | 2026-12-09 | A state field's type derives `Json`, and a parameter and a state field can't share a name |  |
+| [D425](#d425) | 2026-12-09 | The guide teaches `view` first |  |
+| [D424](#d424) | 2026-12-09 | `$` binds a field of a struct state |  |
+| [D423](#d423) | 2026-12-09 | Tests and previews reach a view's state by field name |  |
+| [D422](#d422) | 2026-12-09 | A view may key its own state |  |
+| [D421](#d421) | 2026-12-09 | `action { … }` is an expression |  |
+| [D420](#d420) | 2026-12-09 | A `view` may declare helper functions |  |
+| [D419](#d419) | 2026-12-09 | A `view` declaration, as sugar over slots | D397 |
+| [D418](#d418) | 2026-12-08 | lib/ui's shared internals are `priv` |  |
+| [D417](#d417) | 2026-12-08 | `.focused(b)` reacts to changes, both ways |  |
+| [D416](#d416) | 2026-12-08 | Two writes to one slot in one event compose |  |
+| [D415](#d415) | 2026-12-08 | A preview can start a slot in a state |  |
+| [D414](#d414) | 2026-12-08 | `__myla_` is reserved in declarations |  |
+| [D413](#d413) | 2026-12-08 | A package's name is required only where it is used |  |
+| [D412](#d412) | 2026-12-08 | `--package dir` names the package itself |  |
+| [D411](#d411) | 2026-12-07 | An action that computes from the model is built when it fires |  |
+| [D410](#d410) | 2026-12-07 | A function component's request is a variant of its parent's message |  |
+| [D400](#d400) | 2026-12-07 | A file is of the package its path is under |  |
+| [D399](#d399) | 2026-12-07 | The test harness's helpers reach `priv` fields by their reserved names |  |
+| [D398](#d398) | 2026-12-07 | `ui.test` reads slots; previews start them at their initial values |  |
+| [D397](#d397) | 2026-12-07 | No `view` declaration for now | D419 |
+| [D396](#d396) | 2026-12-07 | No `Any`, cell primitive or trait objects for the GUI's state |  |
+| [D395](#d395) | 2026-12-07 | Private fields first, library roots as packages |  |
+| [D394](#d394) | 2026-12-07 | A component without jobs is a function |  |
+| [D393](#d393) | 2026-12-07 | State the program sets goes through a binding, a key resets a view's own |  |
+| [D392](#d392) | 2026-12-07 | The framework forgets the state of elements that are gone |  |
+| [D391](#d391) | 2026-12-07 | A slot's write is a request the runtime carries out |  |
+| [D390](#d390) | 2026-12-07 | A view's own state is a `local` slot kept by its element |  |
 | [D389](#d389) | 2026-12-06 | The window's wasm imports only where a window is opened, its wait through the poller |  |
 | [D388](#d388) | 2026-12-06 | A page's window is sized in CSS pixels |  |
 | [D387](#d387) | 2026-12-06 | Editing commands are requests the runtime carries out |  |
@@ -391,6 +593,1824 @@ Add a row at the top with the next number (D399, …; D390 to D398 (a view's own
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d624"></a>
+### D624: A one-line field leaves Up, Down, PgUp and PgDn to shortcuts
+
+*2026-12-23*
+
+**Decision.** A focused one-line text field doesn't take these keys, so a search's results can be moved from its field ([[MYLA-1378]]).
+
+**Rationale.** Alternative: a field option.
+
+<a id="d623"></a>
+### D623: Driver, context and facade names
+
+*2026-12-23*
+
+**Decision.** `settle_for`, `post`, `is_closed`, `perform(key:)`, `DropState.payload`, and std.window's `Key`, `Event` and `modifiers` exported by the `ui` facade ([[MYLA-1241]], [[MYLA-1242]], [[MYLA-1374]]).
+
+**Rationale.** What a first program and its tests reached for.
+
+<a id="d622"></a>
+### D622: Typed environment values go through JSON
+
+*2026-12-23*
+
+**Decision.** `.environment_value` and `e.value<T>`, as a view's state does.
+
+**Rationale.** One mechanism for values of the program's types.
+
+<a id="d621"></a>
+### D621: Baselines and picture fits
+
+*2026-12-23*
+
+**Decision.** `VAlign.FirstBaseline`, `.baseline(at:)` and `.resizable(.Fit | .Fill | .Stretch)` ([[MYLA-1274]]).
+
+**Rationale.** Alternative: general alignment guides, which nothing has asked for.
+
+<a id="d620"></a>
+### D620: Room asked for: a sideways scroll view and a split's pane
+
+*2026-12-23*
+
+**Decision.** A sideways scroll view is as high as its content, and a pane's own `.frame(min_width:)` is its least size; a downward scroll view still fills its width ([[MYLA-1372]], [[MYLA-1373]]).
+
+**Rationale.** Otherwise a row of chips takes the window's height, and a row of buttons makes a pane wide.
+
+<a id="d619"></a>
+### D619: A press on a row of a multiple selection picks it alone at the release
+
+*2026-12-23*
+
+**Decision.** So a drag can carry the selection; the payload stays one row's and the program moves its model's selection ([[MYLA-1371]]).
+
+**Rationale.** Alternative: a payload with a list of keys.
+
+<a id="d618"></a>
+### D618: A drag source that Tab stops at needs a name
+
+*2026-12-23*
+
+**Decision.** The audit's `name` rule covers a focusable drag source ([[MYLA-1717]]).
+
+**Rationale.** A screen reader's user must hear what would be moved. Alternatives: no rule, or a name taken from its content, which gives duplicates.
+
+<a id="d617"></a>
+### D617: Text on a selection takes the text's colour
+
+*2026-12-23*
+
+**Decision.** Links and secondary text on a selection's tint are drawn in the text's colour ([[MYLA-1716]]).
+
+**Rationale.** No opacity fixes the contrast and stays visible. Alternative: a `selection` theme token.
+
+<a id="d616"></a>
+### D616: `grid_list` beside `grid`
+
+*2026-12-23*
+
+**Decision.** `grid_list(items, key, columns) { cell }` builds only the cells it shows; cells are one size ([[MYLA-1230]]).
+
+**Rationale.** Built on the list. Alternative: turning `grid` into it, which breaks its callers.
+
+<a id="d615"></a>
+### D615: The root view's theme is the window's
+
+*2026-12-23*
+
+**Decision.** The window's ground follows the theme the root view sets ([[MYLA-1244]]).
+
+**Rationale.** A model that chooses the theme needs nothing else. Alternative: a context call that changes the run's theme.
+
+<a id="d614"></a>
+### D614: Closing the window is asked by a view
+
+*2026-12-23*
+
+**Decision.** `.on_window_close(action, enabled:)` and `cx.close_window()`; the title bar's close button arrives as the same event ([[MYLA-1276]]).
+
+**Rationale.** `Options` knows no message type, and `enabled:` keeps the view's identity. Alternative: a message in `Options`.
+
+<a id="d613"></a>
+### D613: Form events are modifiers: `.on_submit` and `.on_focus_change`
+
+*2026-12-23*
+
+**Decision.** `.on_submit(action)` and `.on_focus_change(f)` work on any view and the nearest one wins; another window coming to the front is no focus change ([[MYLA-1220]]).
+
+**Rationale.** They serve one field or a whole form. Alternative: an `on_submit:` parameter on each field.
+
+<a id="d605"></a>
+### D605: Input methods on Wayland go through `text-input-v3` only
+
+*2026-12-23*
+
+**Decision.** lib/ui's IBus client stays X11's; on Wayland the compositor's `text-input-v3` carries composition ([[MYLA-1949]] for compositors without it).
+
+**Rationale.** It is the protocol compositors route input methods through. Alternative: IBus over D-Bus everywhere.
+
+<a id="d604"></a>
+### D604: An unseen window gets a frame every 200 ms
+
+*2026-12-23*
+
+**Decision.** When the compositor sends no frame callbacks (the window is hidden), the loop still gets a frame every 200 ms.
+
+**Rationale.** Programs that wait for a frame go on. Alternative: none until it is seen again.
+
+<a id="d603"></a>
+### D603: The compositor's keymap is read in Myla
+
+*2026-12-23*
+
+**Decision.** `std.window_xkb` reads the xkb text keymap the compositor sends, with a table of symbol names (8 KB); dead keys and compose are shared with X11.
+
+**Rationale.** Every layout works without layout data of ours or libxkbcommon. Alternative: US plus a few layouts.
+
+<a id="d602"></a>
+### D602: std.window itself draws no title bar
+
+*2026-12-23*
+
+**Decision.** `Window.lacks_frame()` tells a program without lib/ui that nobody draws a frame; std.window draws none.
+
+**Rationale.** Drawing controls belongs to lib/ui. Alternative: a minimal bar in std.window.
+
+<a id="d601"></a>
+### D601: Where the compositor draws no title bar, lib/ui draws its own, also for `.System`
+
+*2026-12-23*
+
+**Decision.** When the compositor offers no server-side frame (GNOME), `options().title_bar(.System)` gives lib/ui's drawn bar.
+
+**Rationale.** Otherwise the window can't be moved or closed with the mouse. About 12 KB per Linux program. Alternative: only when the program asks.
+
+<a id="d600"></a>
+### D600: On Wayland `open`'s size is in points
+
+*2026-12-23*
+
+**Decision.** The width and height a program passes to `window.open` are points on Wayland, as in a web page; the picture has the scale's pixels.
+
+**Rationale.** Otherwise a window is half as large on a scale-2 screen. Alternative: pixels, as on X11.
+
+<a id="d599"></a>
+### D599: Wayland first, X11 as the fallback; `MYLA_WINDOW` forces either
+
+*2026-12-23*
+
+**Decision.** std.window opens a Wayland window when `WAYLAND_DISPLAY` is set and the connection works, and an X11 window otherwise; `MYLA_WINDOW=x11` or `wayland` forces one. Under `myla interp` it is X11 ([[MYLA-1940]], [[Architecture/UI/Wayland]]).
+
+**Rationale.** A Wayland window is sharp on screens of different scales and needs no XWayland. Alternative: X11 first until somebody has looked at a real desktop.
+
+<a id="d598"></a>
+### D598: The same seed gives the same weights to the bit on every target and in the interpreter
+
+*2026-12-23*
+
+**Decision.** Tests hold it
+
+**Rationale.** Tests and bug reports reproduce everywhere; a GPU backend would have to loosen it
+
+<a id="d597"></a>
+### D597: No dataset is committed
+
+*2026-12-23*
+
+**Decision.** The examples draw their data; MNIST is read from a path the user gives
+
+**Rationale.** No large or licensed files in the repository
+
+<a id="d596"></a>
+### D596: Weights are saved as safetensors files
+
+*2026-12-23*
+
+**Decision.** Weights are saved as safetensors files
+
+**Rationale.** A documented format that Python's libraries read
+
+<a id="d595"></a>
+### D595: lib/nn's API: `sequential(input, [layers], seed)` and `fit(data, training(epochs, batch, optimizer, loss))`
+
+*2026-12-23*
+
+**Decision.** Losses take raw scores; a wrong shape is a runtime error that names the shapes
+
+**Rationale.** Reads as the description of a network; a builder or `Result`s were the alternatives
+
+<a id="d594"></a>
+### D594: Layers and optimizers are immutable descriptions; what changes lives in the graph
+
+*2026-12-23*
+
+**Decision.** Layers and optimizers are immutable descriptions; what changes lives in the graph
+
+**Rationale.** Suits value semantics and avoids copies of the weights
+
+<a id="d593"></a>
+### D593: Gradients come from a tape (reverse-mode differentiation)
+
+*2026-12-23*
+
+**Decision.** Gradients come from a tape (reverse-mode differentiation)
+
+**Rationale.** Layers hold no backward code, so LSTM and GRU are their forward passes only; a hand-written backward a layer was the alternative
+
+<a id="d592"></a>
+### D592: lib/nn computes in float64, behind one `typealias Real`
+
+*2026-12-23*
+
+**Decision.** lib/nn computes in float64, behind one `typealias Real`
+
+**Rationale.** Faster than float32 today ([[MYLA-1918]]) and sharper gradient checks; the suite passes with float32 too
+
+<a id="d591"></a>
+### D591: Neural networks are the package `lib/nn`, carried by the tools
+
+*2026-12-23*
+
+**Decision.** *As the owner accepted it: the tools carry it, as they carry `lib/ui`.* A program writes `import nn` ([[MYLA-1910]], [[Architecture/Neural-networks]])
+
+**Rationale.** A library that needs a flag is rarely found; it costs about 115 KB (1 %) a tool. Proposed as a package the tools don't carry
+
+<a id="d590"></a>
+### D590: Where the system keeps its frame, the bar leaves out the title and the buttons
+
+*2026-12-23*
+
+**Decision.** Only the program's own views stay; the window's buttons come last in Tab order and work while a dialog is open
+
+**Rationale.** Two title bars would be worse than one; a window must stay closable under a dialog
+
+<a id="d589"></a>
+### D589: Genbeya Lite keeps the system's bar by default
+
+*2026-12-23*
+
+**Decision.** `--title-bar` draws its own, until it was looked at on real desktops ([[MYLA-1890]])
+
+**Rationale.** Nobody has seen it on Windows, WSLg or GNOME yet
+
+<a id="d588"></a>
+### D588: One neutral look of the window's buttons on every system
+
+*2026-12-23*
+
+**Decision.** Minimise, maximise, close at the right; the desktop's order is [[MYLA-1892]]
+
+**Rationale.** lib/ui looks the same everywhere, as its other controls do
+
+<a id="d587"></a>
+### D587: `options().title_bar(.System | .Drawn | .Own)`
+
+*2026-12-23*
+
+**Decision.** `.Drawn` is lib/ui's bar with the title and the window's buttons, `.Own` the program's `title_bar { … }` with `window_title`, `window_buttons` and `.moves_window()` ([[MYLA-1431]])
+
+**Rationale.** A ready bar for most programs and full control for the others
+
+<a id="d586"></a>
+### D586: The window manager moves and resizes; the program does it itself only where nobody else does
+
+*2026-12-23*
+
+**Decision.** The window manager moves and resizes; the program does it itself only where nobody else does
+
+**Rationale.** Snapping and the desktop's rules keep working; without a window manager the window still moves
+
+<a id="d585"></a>
+### D585: One `Event.State(WindowState)` for the window's state
+
+*2026-12-23*
+
+**Decision.** Active, maximised, minimised, framed
+
+**Rationale.** Later fields break no `match`; an event for each change was the alternative
+
+<a id="d584"></a>
+### D584: A window without the system's frame: `window.open(…, framed: false)` and one `request(WindowRequest)`
+
+*2026-12-23*
+
+**Decision.** Move, resize by an edge, minimise, maximise, restore, close and the system's menu are requests the system carries out; headless windows record them ([[MYLA-1430]], [[Architecture/UI/Title-bar]])
+
+**Rationale.** Small and easy to record and test; an options builder and a method for each operation were the alternative
+
+<a id="d583"></a>
+### D583: In the browser the page's own hidden inputs compose, moved to the caret
+
+*2026-12-23*
+
+**Decision.** ([[MYLA-1875]])
+
+**Rationale.** Works with the existing mirror and brings up touch keyboards; EditContext is Chromium only
+
+<a id="d582"></a>
+### D582: On Windows IMM32, not the Text Services Framework
+
+*2026-12-23*
+
+**Decision.** ([[MYLA-1874]])
+
+**Rationale.** A few calls instead of a dozen COM interfaces; TSF would add reconversion
+
+<a id="d581"></a>
+### D581: Dead keys follow Unicode's rules without a file
+
+*2026-12-23*
+
+**Decision.** An accent that doesn't fit types both characters ([[MYLA-1872]])
+
+**Rationale.** Works everywhere, as Windows does; libX11's table, which drops both, was the alternative
+
+<a id="d580"></a>
+### D580: Input methods are on by default
+
+*2026-12-23*
+
+**Decision.** `MYLA_UI_INPUT_METHOD=off` turns off the Linux client
+
+**Rationale.** It should just work
+
+<a id="d579"></a>
+### D579: On Linux lib/ui speaks to IBus over D-Bus first, no XIM
+
+*2026-12-23*
+
+**Decision.** ([[MYLA-1873]])
+
+**Rationale.** Reuses std.dbus and reaches Fcitx 5 through the same protocol
+
+<a id="d578"></a>
+### D578: A click, a key or lost focus types the composition, unless the engine says to drop it
+
+*2026-12-23*
+
+**Decision.** A click, a key or lost focus types the composition, unless the engine says to drop it
+
+**Rationale.** A Vietnamese word stays, half-typed pinyin goes
+
+<a id="d577"></a>
+### D577: A composition is underlined 1 point in the text's colour, 2 points under the part being converted
+
+*2026-12-23*
+
+**Decision.** A composition is underlined 1 point in the text's colour, 2 points under the part being converted
+
+**Rationale.** Readable in every theme; a tinted background was the alternative
+
+<a id="d576"></a>
+### D576: A composition is not the program's text
+
+*2026-12-23*
+
+**Decision.** It covers the selection, which returns if the composition is given up; the program sees only the finished text ([[MYLA-1870]], [[Architecture/UI/Input-methods]])
+
+**Rationale.** One edit and one undo step, nothing lost; deleting the selection at once, as most toolkits do, was the alternative
+
+<a id="d575"></a>
+### D575: lib/ui's switch, checkbox, segmented picker, progress bar, tree rows, dialog, sheet, alert and popover animate
+
+*2026-12-23*
+
+**Decision.** 0.12 to 0.2 s; menus, tooltips, the palette and hover looks stay immediate ([[MYLA-1851]])
+
+**Rationale.** Motion where it explains a change; menus must feel instant
+
+<a id="d574"></a>
+### D574: Headless windows and `ui.test` show the end at once unless asked
+
+*2026-12-23*
+
+**Decision.** `.motion(.Full)` or `MYLA_UI_MOTION=full` animates
+
+**Rationale.** Existing tests of programs stay valid
+
+<a id="d573"></a>
+### D573: With less motion every change shows its end at once
+
+*2026-12-23*
+
+**Decision.** `MYLA_UI_MOTION` decides first, then `options().motion(…)`, then the system (Windows' setting, the browser's `prefers-reduced-motion`) ([[MYLA-1852]])
+
+**Rationale.** The simplest promise to someone who asked for less motion; keeping fades was the alternative
+
+<a id="d572"></a>
+### D572: Views added or removed in an animated change fade unless told otherwise
+
+*2026-12-23*
+
+**Decision.** `.transition` also gives a view without a key an identity
+
+**Rationale.** As in SwiftUI; appearing at once was the alternative
+
+<a id="d571"></a>
+### D571: `.Default` is an ease-out of 0.2 s
+
+*2026-12-23*
+
+**Decision.** `.Default` is an ease-out of 0.2 s
+
+**Rationale.** Feels quick on a desktop; SwiftUI's slower spring was the alternative
+
+<a id="d570"></a>
+### D570: `Animation` is an enum with durations in seconds
+
+*2026-12-23*
+
+**Decision.** `.Linear`, `.EaseIn`, `.EaseOut`, `.EaseInOut`, `.Spring(seconds, bounce)`, `.After(delay, curve)`, `.Default`
+
+**Rationale.** Reads as SwiftUI's; whole milliseconds, as `advance(ms)` takes, were the alternative
+
+<a id="d569"></a>
+### D569: Five ways to start an animation
+
+*2026-12-23*
+
+**Decision.** `with_animation(curve, action)`, `cx.animate()`, `binding.animation()`, `.animation(curve, value: v)` and `.transition(…)`
+
+**Rationale.** They cover actions, jobs, bindings and single views; `with_animation` alone was the alternative
+
+<a id="d568"></a>
+### D568: An animation moves what is painted, not the layout
+
+*2026-12-23*
+
+**Decision.** A change is laid out once; the display list then moves from the old to the new one, element by element, so clicks, tests and screen readers see the end state from the first frame ([[MYLA-1850]], [[Architecture/UI/Animation]])
+
+**Rationale.** Works for every view and a frame is cheap (0.22 ms for a switch); laying out every frame would rewrap text on the way but never arrive in time interpreted
+
+<a id="d567"></a>
+### D567: Examples in reader pages don't depend on the font
+
+*2026-12-22*
+
+**Decision.** One that needs a font uses the carried one and prints no font-dependent sizes
+
+**Rationale.** They run anywhere and survive a change of the carried font
+
+<a id="d566"></a>
+### D566: A `pub` item of lib/ui that only tools or tests use is documented on the internals page
+
+*2026-12-22*
+
+**Decision.** [[Architecture/UI-library-internals]]
+
+**Rationale.** Keeps the reader's page to what a program needs
+
+<a id="d565"></a>
+### D565: A reference page gives functions by task, errors by cause, and pitfalls
+
+*2026-12-22*
+
+**Decision.** Algorithms, format details and corner cases go to [[Architecture/Reference-notes]]
+
+**Rationale.** A reader looks for what to write, not how it works ([[MYLA-1784]])
+
+<a id="d564"></a>
+### D564: Generated message modules leave out catalog comments
+
+*2026-12-22*
+
+**Decision.** Generated message modules leave out the catalogs' comments
+
+**Rationale.** They are for translators, not for the binary (3.3 KB)
+
+<a id="d563"></a>
+### D563: A stack gives a child its natural size when its siblings of the same priority fit too
+
+*2026-12-22*
+
+**Decision.** A stack gives a child its natural size when its siblings of the same priority fit too
+
+**Rationale.** An equal share made labels wrap in rows that had room
+
+<a id="d562"></a>
+### D562: An alert whose buttons don't fit in a row stacks them
+
+*2026-12-22*
+
+**Decision.** The last button on top
+
+**Rationale.** Translations are longer, and a cut-off button is unusable
+
+<a id="d561"></a>
+### D561: Key names are those printed on the keyboards of the locale
+
+*2026-12-22*
+
+**Decision.** `fr` Maj, Suppr, Échap; `it` Maiusc, Canc, Invio; `fr-CH`, `it-CH` and `de-CH` the English names of a Swiss keyboard; `vi` English
+
+**Rationale.** Extends the owner's correction for German
+
+<a id="d560"></a>
+### D560: Catalogs are named by language; a region's catalog holds only what differs
+
+*2026-12-22*
+
+**Decision.** `fr`, `it`, `vi`; `fr-CH` and `it-CH` on top, with Swiss numbers and dates ([[MYLA-1830]])
+
+**Rationale.** One text serves every region
+
+<a id="d557"></a>
+### D557: Unnamed groups and scroll views that take nothing are in UIA's raw view only
+
+*2026-12-22*
+
+**Decision.** Unnamed groups and scroll views that take nothing appear in UI Automation's raw view only
+
+**Rationale.** UIA's usual way to hide layout from a reader
+
+<a id="d556"></a>
+### D556: The selected item is reported as focused when its list, tab list or picker has the focus
+
+*2026-12-22*
+
+**Decision.** The selected item is reported as focused when its list, tab list or picker has the focus
+
+**Rationale.** Clients follow focus
+
+<a id="d555"></a>
+### D555: A list or tree row without a label is named by the labels inside it
+
+*2026-12-22*
+
+**Decision.** A list or tree row without a label is named by the labels inside it
+
+**Rationale.** Screen readers read an item by its Name alone
+
+<a id="d554"></a>
+### D554: UI Automation providers on Windows, answered by a task
+
+*2026-12-22*
+
+**Decision.** A lib/ui window is served to UI Automation rather than MSAA first (replaces D454's order); a COM method called on a system thread is handed to a Myla task and waits at most 2 s. On by default, `MYLA_UI_ACCESSIBILITY=off` turns it off ([[MYLA-1591]], [[Architecture/UI/Windows-accessibility]])
+
+**Rationale.** Narrator and NVDA both read UIA; handing calls to a task removes the assembly cost that favoured MSAA
+
+<a id="d551"></a>
+### D551: An `async let`'s arguments can't change outer variables
+
+*2026-12-22*
+
+**Decision.** `async let a = f(x.next())` is a compile-time error ([[MYLA-1845]])
+
+**Rationale.** The child changed a copy silently; the same rule as for lambdas (D93). Evaluating arguments in the parent would change where the work runs
+
+<a id="d550"></a>
+### D550: A default may fix a type parameter only if no other parameter's type names it
+
+*2026-12-22*
+
+**Decision.** What the call expects doesn't change it ([[MYLA-1701]])
+
+**Rationale.** Otherwise the default and an argument could disagree about the type
+
+<a id="d549"></a>
+### D549: A package's features are bool constants of its `features` module
+
+*2026-12-22*
+
+**Decision.** The root's `myla.toml` sets them under `[features]` (`ui.automation = false`), `--feature ui.automation=false` for one build, and the flag wins; lib/ui offers `ui.automation`, `ui.atspi`, `ui.uia` and one per locale, all in by default ([[MYLA-1739]])
+
+**Rationale.** One mechanism for every package; a constant condition decided at build time leaves the code out (D519). Genbeya Lite without all of them is 465 KB smaller on x86-64
+
+<a id="d548"></a>
+### D548: A frame is laid out up to six times while rows are missing
+
+*2026-12-22*
+
+**Decision.** A frame is laid out up to six times while rows are missing
+
+**Rationale.** A Markdown page with rows much lower than estimated left its last blocks undrawn ([[MYLA-1763]])
+
+<a id="d547"></a>
+### D547: A letter and its marks are drawn as the composed character where the font has it
+
+*2026-12-22*
+
+**Decision.** `unicode.compose(a, b)`; carets stop at letters ([[MYLA-1764]])
+
+**Rationale.** Decomposed Vietnamese showed missing glyphs; full normalization is [[MYLA-1787]]
+
+<a id="d546"></a>
+### D546: A font module's bold and italic faces are decoded at first use
+
+*2026-12-22*
+
+**Decision.** Their fields on `carried()` are `None` until then; `tf.face(i)` and `tf.unpacked()` give them
+
+**Rationale.** Saves about 5 ms natively and 1.3 s interpreted in programs that never draw them
+
+<a id="d545"></a>
+### D545: The library holds one font
+
+*2026-12-22*
+
+**Decision.** Fira Code leaves `lib/ui`; `scripts/gen_ui_font.py` still makes a module of it or of another family
+
+**Rationale.** Every module in `lib/` makes the tools larger for everybody (213 KB for Fira Code)
+
+<a id="d544"></a>
+### D544: The interpreter may run a pure std function as compiled code
+
+*2026-12-22*
+
+**Decision.** For now `std.compress.inflate`: the interpreter calls the function compiled into it; a call that fails is interpreted, so errors keep their text and place ([[MYLA-1786]])
+
+**Rationale.** Inflating the carried font took 2.9 s a face interpreted; `gunzip` and `zlib_decompress` keep the interpreted decoder tested. Extends D469
+
+<a id="d543"></a>
+### D543: A constant negative index is a compile-time error
+
+*2026-12-22*
+
+**Decision.** ([[MYLA-1785]])
+
+**Rationale.** `xs[-1]` always fails at run time; people coming from Python write it
+
+<a id="d542"></a>
+### D542: A warning for a pattern name close to a variant's name
+
+*2026-12-22*
+
+**Decision.** ([[MYLA-1785]])
+
+**Rationale.** A misspelt variant in a pattern is a binding that catches every value, silently
+
+<a id="d541"></a>
+### D541: The tutorial is the one learning path
+
+*2026-12-22*
+
+**Decision.** Its 23 lessons set the order; the course's chapters and the website follow it
+
+**Rationale.** A concept is never used before it is taught, in either place
+
+<a id="d540"></a>
+### D540: The tools' messages name no decisions, tasks or repository scripts
+
+*2026-12-22*
+
+**Decision.** ([[MYLA-1785]])
+
+**Rationale.** A user of the checker sees `(D315)` in a warning and `scripts/to_methods.py` in an error today, which mean nothing outside this repository
+
+<a id="d539"></a>
+### D539: Reader-facing pages follow one style
+
+*2026-12-22*
+
+**Decision.** The language pages, the library's pages and doc comments, the tutorial and the course follow [[Development/Writing-docs]]: what it is, syntax with runnable examples, rules, pitfalls, see also; no decision or task numbers and no history. Internal remarks go to [[Architecture/Reference-notes]]
+
+**Rationale.** The owner found the pages unusable for a learner: they told how the language came to be, not how to use it ([[MYLA-1775]])
+
+<a id="d538"></a>
+### D538: The generator folds a font's line gap into its line
+
+*2026-12-22*
+
+**Decision.** Half above and half below
+
+**Rationale.** lib/ui's rich text ignores a line gap, so single-line and multi-line text agree
+
+<a id="d537"></a>
+### D537: Substitutions keep a glyph a character
+
+*2026-12-22*
+
+**Decision.** Where GSUB would end with a different number of glyphs, each character keeps one of its own
+
+**Rationale.** Carets, clicks and selections stay on characters
+
+<a id="d536"></a>
+### D536: Font modules are stored deflated
+
+*2026-12-22*
+
+**Decision.** A font module holds its faces deflated; they are inflated at first use
+
+**Rationale.** Halves their size in a binary for about 5 ms at a run's start
+
+<a id="d535"></a>
+### D535: Texture healing in all text, ligatures in code only
+
+*2026-12-22*
+
+**Decision.** A typeface names its own healing and ligature features
+
+**Rationale.** Healing only evens out spacing; ligatures change what characters look like, which belongs in code
+
+<a id="d534"></a>
+### D534: Myla Mono's coverage: Latin, Vietnamese, Greek and Cyrillic
+
+*2026-12-22*
+
+**Decision.** Myla Mono covers Latin, Vietnamese, Greek and Cyrillic
+
+**Rationale.** Greek and Cyrillic add about 91 KB over Vietnamese alone ([[MYLA-1761]])
+
+<a id="d533"></a>
+### D533: The subset's name uses no reserved word
+
+*2026-12-22*
+
+**Decision.** The carried subset of Monaspace is named "Myla Mono"
+
+**Rationale.** Monaspace's OFL reserves "Monaspace" and its five family names, which a Modified Version may not use
+
+<a id="d532"></a>
+### D532: Monaspace Neon becomes the carried font, as "Myla Mono"
+
+*2026-12-22*
+
+**Decision.** Four faces (regular, bold, italic, bold italic) replace Fira Code's two as what a program draws with when it names no font; until the owner decides it is the opt-in module `ui.mylamono` ([[MYLA-1762]])
+
+**Rationale.** It covers Vietnamese, Greek and Cyrillic and has real italics ([[MYLA-1760]]); it costs a UI program about 345 KB more than Fira Code
+
+<a id="d530"></a>
+### D530: A default for a parameter typed by a bare type parameter
+
+*2026-12-22*
+
+**Decision.** The default's own type fixes the parameter when the argument is left out ([[MYLA-1701]])
+
+**Rationale.** Today such a parameter can have no default; the task holds three options
+
+<a id="d529"></a>
+### D529: Tests reach std's handles through a module in their own copy of std
+
+*2026-12-22*
+
+**Decision.** A test that needs a handle of std built by hand gets it from a module in its own copy of std
+
+**Rationale.** A test that forges a handle must not be a reason to keep a field public
+
+<a id="d528"></a>
+### D528: std's internals are `priv`
+
+*2026-12-22*
+
+**Decision.** 408 fields and 139 methods; what the repository's users or the documentation read stays public, listed under "What is private" on [[Language/Standard-library]] ([[MYLA-1484]])
+
+**Rationale.** D399's reason, applied to std: a program can't come to depend on a representation
+
+<a id="d527"></a>
+### D527: `platform.window_origin` returns `(status, x, y)`
+
+*2026-12-22*
+
+**Decision.** On Windows it calls `ClientToScreen` ([[MYLA-1615]])
+
+**Rationale.** A packed number would read a negative x, a window past the left edge, as an error
+
+<a id="d526"></a>
+### D526: The entry's `main` is qualified like any member
+
+*2026-12-22*
+
+**Decision.** It is marked `#main` instead of keeping a bare name ([[MYLA-1554]])
+
+**Rationale.** `a.main()` past a local named `main` called the local
+
+<a id="d525"></a>
+### D525: A bound's error names who satisfies it
+
+*2026-12-22*
+
+**Decision.** "type 'T' does not satisfy the bound" lists up to four implementors of the trait (never for the prelude's traits, nor where a better hint exists) and suggests an f-string where a `str` would do ([[MYLA-1700]])
+
+**Rationale.** `text(clicks)` with an `int` said only that `int32` isn't `Labelled`; the reader needs to know what is
+
+<a id="d522"></a>
+### D522: Binary sizes are bounded by a test
+
+*2026-12-22*
+
+**Decision.** `tests/burn/test_binary_size.py` holds eight sizes at the measured size plus 5 %; a feature that needs more raises its bound in its own commit and says what the bytes are for ([[MYLA-1737]])
+
+**Rationale.** Growth was noticed only by chance before ([[MYLA-1705]])
+
+<a id="d521"></a>
+### D521: The carried font compressed
+
+*2026-12-22*
+
+**Decision.** ([[MYLA-1740]]; D536 proposes the same for font modules)
+
+**Rationale.** About 60 KB less for a decompression at each start
+
+<a id="d520"></a>
+### D520: Project constants to leave features out
+
+*2026-12-22*
+
+**Decision.** A project may leave out the automation server (190 KB), the AT-SPI bridge (290 KB) or locales it doesn't ship; all stay in by default ([[MYLA-1739]])
+
+**Rationale.** Touches D434, D490 and D485: their defaults stay, a program that must be small can choose
+
+<a id="d519"></a>
+### D519: A condition on constants is decided at build time
+
+*2026-12-22*
+
+**Decision.** An `if`, `&&`, `||` or `match` guard whose condition is made of constants is decided when the program is built; the side not taken is type-checked but not lowered, so a refusal only the backend would report there is not reported ([[MYLA-1731]])
+
+**Rationale.** Lets a library keep each target's code behind `if TARGET == …` without every program carrying all of it ([[Architecture/Binary-size]])
+
+<a id="d518"></a>
+### D518: Symbol and name tables only on request
+
+*2026-12-22*
+
+**Decision.** A built program carries its symbol table (and wasm's name section) only with `-g` or a new `--symbols` ([[MYLA-1738]])
+
+**Rationale.** 397 KB of `ui_todo` on x86-64, 452 KB on aarch64, 118 KB on wasm; it costs function names in gdb, perf and browser traces, and `benchmarks/run.py` reads them
+
+<a id="d515"></a>
+### D515: The language audit's `wrapped` rule
+
+*2026-12-22*
+
+**Decision.** `language_audit()` reports a single-line control whose label wraps in a locale when it doesn't in the reference locale
+
+**Rationale.** A translation that is longer than its English breaks a layout silently ([[MYLA-1707]]); comparing with the reference locale keeps wraps the design intends out of the report
+
+<a id="d514"></a>
+### D514: lib/ui's own numbers take the locale's signs, no grouping
+
+*2026-12-22*
+
+**Decision.** Stepper, slider and progress values and their announcements use the locale's decimal sign, minus and percent pattern, without thousands separators
+
+**Rationale.** A stepper may hold a year, which grouping would spoil ([[MYLA-1719]]); a program that wants grouping formats its own text with std.i18n
+
+<a id="d513"></a>
+### D513: The language reaches the bridges
+
+*2026-12-22*
+
+**Decision.** `Semantic.lang` is set only where the language changes and names the locale actually shown; AT-SPI answers it in POSIX form (`de_CH`), the browser mirror as `lang`
+
+**Rationale.** A screen reader picks its voice by it ([[MYLA-1718]]); saying it only at changes keeps the tree small
+
+<a id="d512"></a>
+### D512: A drag's payload is never a name
+
+*2026-12-22*
+
+**Decision.** A drag source has no accessible name unless `.accessibility_label` gives one; no name is made from its content. The payload is `Semantic.payload`, found with `by.payload(…)`, in the protocol, the tree text and the recorder's queries
+
+**Rationale.** A payload is the program's data (an id), not words for a person ([[MYLA-1670]], [[MYLA-1687]]); ARIA's `group` takes no name from content either
+
+<a id="d511"></a>
+### D511: lib/ui's theme tokens that meet AA
+
+*2026-12-22*
+
+**Decision.** Carrying out D462: light accent `#004fb3`, danger `#ac000e`, secondary text `#66666b`, success `#188236`; dark accent `#71b3ff`, danger `#ff9087`, secondary text `#a3a3a8`, border `#434345`. Only lightness moved, hues are kept. `tests/ui/contrast_test.my` walks every built-in style at rest, focused, hovered and pressed in both themes and holds 4.5:1 for text. Text on a selection's tint is decided separately ([[MYLA-1716]])
+
+**Rationale.** The audit ([[MYLA-1715]]) measured 3.2 to 4.4 for these pairs; a shift of lightness is the smallest change that passes, and a test that walks the styles keeps a later token change from undoing it
+
+<a id="d510"></a>
+### D510: `progress` and `text_editor` keep `str` labels for now
+
+*2026-12-10*
+
+**Decision.** A generic parameter can't have a default value ([[MYLA-1701]])
+
+**Rationale.** The two views whose label is optional; the language's limit, not a choice
+
+<a id="d509"></a>
+### D509: A generated module's `sources()` is public
+
+*2026-12-10*
+
+**Decision.** So a program can add a locale to a library's domain, checked against the library's reference ([[MYLA-1637]])
+
+**Rationale.** D485: lib/ui ships three locales, a program may need a fourth
+
+<a id="d508"></a>
+### D508: A picture of a locale is named `name.<tag>.png`
+
+*2026-12-10*
+
+**Decision.** ([[MYLA-1643]])
+
+**Rationale.** The reference's pictures keep their names, so none had to change
+
+<a id="d507"></a>
+### D507: The language audit
+
+*2026-12-10*
+
+**Decision.** `app.language_audit()` under the `qps` pseudo-locale reports text that came from no message, truncated and clipped text and elements outside the window; `.verbatim()` marks text that is content, not interface; what a scroll view clips is exempt ([[MYLA-1641]])
+
+**Rationale.** D488: untranslated and squeezed text shows without a translator; a file's name must not be reported
+
+<a id="d506"></a>
+### D506: Which locale a run, a test and a launched program have
+
+*2026-12-10*
+
+**Decision.** A run the system's; `.locale("")` leaves it as it is and no tags mean the reference; a test the reference unless it says otherwise; `ui.launch` starts its program in the reference (`MYLA_LOCALE=C`) unless given one ([[MYLA-1636]])
+
+**Rationale.** D483: a test must not depend on the machine it runs on
+
+<a id="d505"></a>
+### D505: A program's catalogs reach lib/ui through `.messages`
+
+*2026-12-10*
+
+**Decision.** `.messages(domain, catalog_for)` on a view or `Options.messages`; a message of a domain nobody registered shows `{domain:key}` ([[MYLA-1635]])
+
+**Rationale.** D483: no global registry; the generated module's function is all a program passes
+
+<a id="d504"></a>
+### D504: A label is anything `Labelled`
+
+*2026-12-10*
+
+**Decision.** `str`, `i18n.Message` and `Label` are; every place a view takes a label accepts one. A message becomes text when the views are matched, from the environment's language, and the semantic tree keeps its key; a plain string builds the view it built before ([[MYLA-1635]])
+
+**Rationale.** D480 in lib/ui: a view needs no locale and a kept message follows a switch. The cost: a wrong label's error names a bound instead of `str` ([[MYLA-1700]])
+
+<a id="d503"></a>
+### D503: An announcement is a line in a live region, removed after five seconds
+
+*2026-12-10*
+
+**Decision.** ([[MYLA-1588]])
+
+**Rationale.** A live region speaks additions; old lines must not be read again by someone browsing the page
+
+<a id="d502"></a>
+### D502: The mirror's roles
+
+*2026-12-10*
+
+**Decision.** Anything pressable that isn't a button is a button, a picker's segments are radios, a list is a list, a listbox or a tree by its rows, the root a region named by the window's title ([[MYLA-1588]])
+
+**Rationale.** ARIA has fewer roles than lib/ui; these are what Chromium's tree showed as expected
+
+<a id="d501"></a>
+### D501: A click on a mirror element is an action, never a pointer event
+
+*2026-12-10*
+
+**Decision.** The mirror's root has `opacity: 0`, `pointer-events: none` and `overflow: clip`; a click or a focus an element didn't ask for goes to `port.act` as the first fitting action ([[MYLA-1588]])
+
+**Rationale.** D460's rule in the page; the canvas keeps every real pointer event
+
+<a id="d500"></a>
+### D500: With a mirror, keys and the window's focus come from the mirror
+
+*2026-12-10*
+
+**Decision.** DOM focus follows lib/ui's focus, the hidden textarea isn't made, and the window counts as focused while focus is anywhere in the mirror ([[MYLA-1588]])
+
+**Rationale.** A screen reader announces what has DOM focus; a second, hidden focus target would be what it reads
+
+<a id="d499"></a>
+### D499: The program owns a mirrored field's text and caret
+
+*2026-12-10*
+
+**Decision.** A text field is a real `<input>`, an editor a `<textarea>`, each a view of lib/ui's text and selection, set again at every change (not while an input method composes); typed or inserted text goes back as text records, any other change as the whole new text ([[MYLA-1589]])
+
+**Rationale.** Two owners of one caret can't agree; the browser's input methods and dictation still work because the element is real
+
+<a id="d498"></a>
+### D498: One import, `access`, carries both ways
+
+*2026-12-10*
+
+**Decision.** The tree's changes go to the page as JSON by element number; a screen reader's actions come back as text through a queue with a descriptor of its own, which the bridge waits on through the poller. It is the twelfth entry of the compiler's `window_calls` and needs no Stage commit, the seed never compiling for wasm32 ([[MYLA-1588]])
+
+**Rationale.** D389's rule holds (imported only when reached); one call keeps the host's interface small
+
+<a id="d497"></a>
+### D497: lib/ui starts the browser's mirror itself
+
+*2026-12-10*
+
+**Decision.** On any page window whose host answers `myla_window.access`, listening from the first frame (D456); `runWindowProgram(…, {mirror: false})` or `&mirror=0` gives the page as it was ([[MYLA-1588]])
+
+**Rationale.** Accessibility must not depend on the program asking; a host without the import, or a page that opts out, loses nothing
+
+<a id="d496"></a>
+### D496: Unnamed layout groups are panels for now
+
+*2026-12-10*
+
+**Decision.** Whether to fold them out of the tree is decided after a check with Orca ([[MYLA-1671]], [[MYLA-1592]])
+
+**Rationale.** Only a screen reader's user can say whether they are noise
+
+<a id="d495"></a>
+### D495: The AT-SPI bridge is tested with libatspi, and with a Myla client
+
+*2026-12-10*
+
+**Decision.** libatspi through the system Python's bindings against at-spi2-core's registry on a private bus, required in CI's x86-64 job; a std.dbus client and a registry written in Myla, needing only `dbus-daemon`, everywhere else, aarch64 under qemu included ([[MYLA-1587]])
+
+**Rationale.** D458: libatspi is what Orca and Accerciser are built on; a second client that needs nothing installed keeps the other targets covered
+
+<a id="d494"></a>
+### D494: The window's place and focus travel in `Update`
+
+*2026-12-10*
+
+**Decision.** `origin` and `active` beside the snapshot, not in it, and an update is published when either changes ([[MYLA-1585]])
+
+**Rationale.** They change without the tree changing; the snapshot and its diff stay as D464 has them
+
+<a id="d493"></a>
+### D493: `EditableText` edits are whole-text replacements
+
+*2026-12-10*
+
+**Decision.** Set, insert, delete and cut go to the loop as `SetText`; setting the caret or the selection is refused until there is an action for it ([[MYLA-1586]], [[MYLA-1673]])
+
+**Rationale.** The one text action the tree offers today; shared with the browser's mirror ([[MYLA-1685]])
+
+<a id="d492"></a>
+### D492: The bridge answers from the snapshot alone
+
+*2026-12-10*
+
+**Decision.** Pure functions of the latest snapshot inside an actor, one handler for the whole tree, the cache exported empty; an action is answered at once and goes to the loop as a request ([[MYLA-1585]])
+
+**Rationale.** D450: no query waits for the UI task; one handler instead of an object per element keeps registering cheap
+
+<a id="d491"></a>
+### D491: What counts as a client
+
+*2026-12-10*
+
+**Decision.** Any call but the registry's own on `Application`, or a listener registered with the registry; from then on the snapshot is kept for the rest of the run ([[MYLA-1585]])
+
+**Rationale.** D456 made concrete: with a bus and no client nothing is built or sent beyond registering; stopping again when clients leave gains little
+
+<a id="d490"></a>
+### D490: The AT-SPI bridge is on by default on Linux where an accessibility bus is found
+
+*2026-12-10*
+
+**Decision.** Through `AT_SPI_BUS_ADDRESS`, else the session bus's `org.a11y.Bus`; silent without one. A headless window gets it only when `AT_SPI_BUS_ADDRESS` is set, so a test never reaches a desktop's bus; `MYLA_UI_ACCESSIBILITY=off` turns it off ([[MYLA-1585]])
+
+**Rationale.** A person who needs a screen reader must not have to ask each program for it; a test must never talk to the machine's desktop
+
+<a id="d488"></a>
+### D488: Pseudo-locales are built in
+
+*2026-12-10*
+
+**Decision.** `qps` (letters made accented look-alikes within the carried font, about 40 % longer, each message bracketed); the audit runs under them and reports plain text, truncation, clipping and elements outside the window Without `qps-rtl` for now (D486). ([[Project/Proposals/Internationalization]])
+
+**Rationale.** Untranslated, clipped and concatenated text shows without a translator; the probe's own press outside the window went unreported
+
+<a id="d487"></a>
+### D487: The first version's text scope
+
+*2026-12-10*
+
+**Decision.** scripts written left to right without shaping, in the carried font widened by Greek, Cyrillic and the rest of Latin, plus the system's TrueType faces by fallback (CJK); default-ignorables skipped. Bidi, shaping, vertical text, colour emoji, collation and input methods are decided again after it is used ([[Project/Proposals/Internationalization]])
+
+**Rationale.** The probe drew Latin, Greek, Cyrillic and CJK right with fonts alone, Hebrew and Arabic wrong without bidi and shaping
+
+<a id="d486"></a>
+### D486: Right-to-left waits: neither mirroring nor bidirectional text in the first version
+
+*2026-12-10*
+
+**Decision.** *(the owner, 2026-12-10, against the proposal's mirroring first: "both later")* A direction in the environment, mirrored layout and bidirectional text are decided together after the first version is used; nothing in the first version may assume left to right where leading and trailing are already said ([[MYLA-1644]], [[MYLA-1650]], [[MYLA-1651]]) ([[Project/Proposals/Internationalization]])
+
+**Rationale.** The first languages are all written left to right; mirroring without bidirectional text would serve no real language
+
+<a id="d485"></a>
+### D485: lib/ui's own strings are the `ui` domain's catalogs
+
+*2026-12-10*
+
+**Decision.** the first locales below, the chord names included; a program may add a locale lib/ui lacks, checked against lib/ui's reference The owner's first locales, 2026-12-10: English as the reference (`en-GB`, the spelling the repository's texts use, with `en-US` beside it) and `de-CH`; French, Italian and Vietnamese next. ([[Project/Proposals/Internationalization]])
+
+**Rationale.** A library's strings must be translatable without the program passing anything down
+
+<a id="d484"></a>
+### D484: Locale data is a CLDR subset generated into std, one module per locale
+
+*2026-12-10*
+
+**Decision.** (plural rules as data, number symbols and patterns, month and weekday names, date, time, relative-time and list patterns), by a script from CLDR's release, and carried only for the locales a program ships; formatting is Myla's own and the same on every target (no libc locale, ICU or `Intl`) ([[Project/Proposals/Internationalization]])
+
+**Rationale.** About 1 to 2 KB a locale; unreferenced constants aren't in a binary (verified); pictures must match across targets
+
+<a id="d483"></a>
+### D483: No global locale
+
+*2026-12-10*
+
+**Decision.** lib/ui keeps the locale and the catalogs by domain in its environment (`.locale(tag)`, `Options.locale`, the system's by default, part of `Env.fp`); jobs return messages or capture a catalog; programs without a window hold a `Catalog`; tests choose their locale and default to the reference, never the machine's ([[Project/Proposals/Internationalization]])
+
+**Rationale.** Myla has no globals or trait objects; the environment is how a theme already reaches every view
+
+<a id="d482"></a>
+### D482: `myla i18n` checks and generates
+
+*2026-12-10*
+
+**Decision.** every locale against the reference (unknown messages and variables, selects without a default and syntax are errors; untranslated messages and plural keys a locale never chooses are warnings) and the typed module, generated and committed; `myla test` and CI run the check; a `[i18n]` table in `myla.toml`; no build hook, no loader or checker change, no seed stage The owner, 2026-12-10: the module is committed. ([[Project/Proposals/Internationalization]])
+
+**Rationale.** The compiler then checks every use; a committed module is ordinary source the language server understands; nothing in the compiler uses the feature (D207)
+
+<a id="d481"></a>
+### D481: Catalogs are files in a strict subset of Fluent's syntax
+
+*2026-12-10*
+
+**Decision.** `locales/<tag>.ftl`, the reference locale's (English unless `myla.toml` says otherwise) defining the messages; its comments give the arguments' types by Mozilla's `Variables:` convention, else `int` for a variable that selects by number and `str` otherwise; no term parameters, custom functions or isolation marks The owner, 2026-12-10: a format that is widely used. ([[Project/Proposals/Internationalization]])
+
+**Rationale.** Translators edit text in a format their tools read; the subset is closed enough to check; files stay valid Fluent
+
+<a id="d480"></a>
+### D480: Messages are values
+
+*2026-12-10*
+
+**Decision.** A program's translatable texts are `i18n.Message`s (a domain, a key, typed arguments) made by generated functions (`msg.files_deleted(n)`), resolved against a `Catalog` where they are shown: by lib/ui from its environment, by `cx.text(m)` in `update`, by `cat.text(m)` elsewhere The owner, 2026-12-10: it must work in any program, a command-line tool as much as a window; it does, the catalog and its messages are std's, and lib/ui only resolves them for a view. ([[Project/Proposals/Internationalization]])
+
+**Rationale.** A view needs no locale, a switch is one environment change, a kept message follows the language, the semantic tree and tests know a text's message; the probe ran the shape on today's lib/ui
+
+<a id="d479"></a>
+### D479: `myla test` runs the catalog check
+
+*2026-12-10*
+
+**Decision.** As one test case of a project with an `[i18n]` table, a stale generated module included ([[MYLA-1634]])
+
+**Rationale.** D482 asked for it; a forgotten `gen` fails where people look
+
+<a id="d478"></a>
+### D478: Limits on a catalog, and what a message may be called
+
+*2026-12-10*
+
+**Decision.** Placeables nest at most 12 deep and a message resolves at most 200; a cycle prints its name; a message's id is a Myla function's name ([[MYLA-1631]])
+
+**Rationale.** A translation file is input from outside; an id that is a keyword couldn't be called
+
+<a id="d477"></a>
+### D477: The system's locales, in order
+
+*2026-12-10*
+
+**Decision.** `MYLA_LOCALE` alone if set; else `LANGUAGE` (not under `C`), `LC_ALL`, `LC_MESSAGES`, `LANG`, then the system's own (Windows' preferred UI languages); one list for messages and formats ([[MYLA-1638]])
+
+**Rationale.** What gettext's programs do, with one variable to override for a test or a person
+
+<a id="d476"></a>
+### D476: Locale data is generated from ICU through Node for now
+
+*2026-12-10*
+
+**Decision.** `scripts/gen_std_cldr.py` reads Node's `Intl` (ICU 78.3, CLDR 48) and tests compare every format with it; the plural rules are written by hand and checked against `Intl.PluralRules` before anything is written; CLDR's own JSON is [[MYLA-1657]] ([[MYLA-1632]])
+
+**Rationale.** The data's source is on every development machine and in CI; D484's "from CLDR's release" follows when more locales are wanted
+
+<a id="d475"></a>
+### D475: A region of the reference's language isn't told its messages are untranslated
+
+*2026-12-10*
+
+**Decision.** `myla i18n check` warns about untranslated messages only for other languages ([[MYLA-1634]])
+
+**Rationale.** en-US with two messages of its own would otherwise warn about every other one
+
+<a id="d474"></a>
+### D474: A fallback in the requested language is formatted as the requested locale
+
+*2026-12-10*
+
+**Decision.** en-US text taken from en-GB's catalog shows en-US dates and numbers; text from another language keeps its own locale's formats ([[MYLA-1631]])
+
+**Rationale.** A regional catalog then holds only the words that differ; an English sentence with German number formats would read wrong
+
+<a id="d473"></a>
+### D473: A message argument's type where the reference's comments don't say
+
+*2026-12-10*
+
+**Decision.** `int` for a variable that selects, `float` for one only in `NUMBER`, `DateTime` for one only in `DATETIME`, `str` otherwise; Fluent's `Number`, `String` and `Date` are read as these; a time is kept as Unix seconds ([[MYLA-1631]])
+
+**Rationale.** D481's rule completed; `Message` stays `Eq` and `Hash`
+
+<a id="d472"></a>
+### D472: Catalogs are compiled into the generated module as text
+
+*2026-12-10*
+
+**Decision.** The module `myla i18n gen` writes holds each locale's catalog as a constant, parsed when a catalog is made; loading them at run time is [[MYLA-1646]] ([[MYLA-1634]])
+
+**Rationale.** No file embedding or build hook exists; a binary carries its translations and needs no files beside it
+
+<a id="d471"></a>
+### D471: On X11 a window manager's ConfigureNotify gives the place, anything else is asked
+
+*2026-12-10*
+
+**Decision.** `XEvent.Configure` carries the position and whether it was synthetic; after the server's own or a ReparentNotify the next `origin()` asks with TranslateCoordinates ([[MYLA-1590]])
+
+**Rationale.** The server's own event gives coordinates in the parent, which a reparenting window manager makes meaningless
+
+<a id="d470"></a>
+### D470: `Window.origin()` is an `Option`
+
+*2026-12-10*
+
+**Decision.** The client area's place on the screen where the platform says it; a headless window has one, set with `set_origin`; a page has none; Windows' is [[MYLA-1615]] ([[MYLA-1590]])
+
+**Rationale.** Accessibility's bounds are in screen coordinates; a page's canvas has no place a program may know
+
+<a id="d469"></a>
+### D469: The interpreter may answer a std.platform function itself
+
+*2026-12-10*
+
+**Decision.** Where only a system call can answer (`uid`), the interpreter takes the function over by its name, as it does `std.task`'s, instead of a new primitive ([[MYLA-1584]])
+
+**Rationale.** No seed change for one system call; the interpreter can't make system calls
+
+<a id="d468"></a>
+### D468: A D-Bus subscription holds at most 1024 signals
+
+*2026-12-10*
+
+**Decision.** Past that, signals are dropped and counted (`dropped_signals`) ([[MYLA-1584]])
+
+**Rationale.** A reader that falls behind must not stall the connection or grow without bound
+
+<a id="d467"></a>
+### D467: A D-Bus connection runs in a task the program starts
+
+*2026-12-10*
+
+**Decision.** `bus.run()` reads, writes and answers; `bus.close()` ends it; each incoming call is answered in a task of its own, in no promised order ([[MYLA-1584]])
+
+**Rationale.** Structured concurrency as everywhere in std: no hidden task; a slow handler must not hold up the others
+
+<a id="d466"></a>
+### D466: `std.dbus` is a module of std
+
+*2026-12-10*
+
+**Decision.** Connections on Linux only; the wire format, the values and the validators on every target, where `connect` answers `Unsupported` ([[MYLA-1584]])
+
+**Rationale.** D-Bus serves more than accessibility (notifications, portals); code that builds messages should compile everywhere
+
+<a id="d465"></a>
+### D465: `cx.announce` is a job that runs nothing
+
+*2026-12-10*
+
+**Decision.** What it says is taken when `update` returns; a live region speaks when its text changes, not when it appears; announcements are kept only while something hears them ([[MYLA-1581]])
+
+**Rationale.** `update` already answers with jobs; an announcement nobody hears must not pile up
+
+<a id="d464"></a>
+### D464: The snapshot's API as built
+
+*2026-12-10*
+
+**Decision.** A bridge is an async function with an `AccessPort`, given by `Options.bridge`; the loop publishes only while one listens and only when a rebuilt tree differs; the diff is by element number and leaves out bounds, hover and press ([[MYLA-1583]])
+
+**Rationale.** D450 and D456 made concrete; about 0.12 ms a keystroke with a listener at 12 elements, nothing measurable without
+
+<a id="d463"></a>
+### D463: The audit's rules as built
+
+*2026-12-10*
+
+**Decision.** Contrast from the display list's fills at the text's centre, disabled text exempt; targets under 24 × 24 points with WCAG 2.5.8's exceptions; focus order judged within a column and along a line; a finding names its element by the recorder's query ([[MYLA-1582]])
+
+**Rationale.** WCAG 2.2 AA's bar, without reading pixels; a finding a test can assert on and a person can find
+
+<a id="d462"></a>
+### D462: lib/ui's themes should meet AA for the token pairs its own styles use
+
+*2026-12-10*
+
+**Decision.** Accent on control (light 4.37, dark 4.01), accent on border (3.61, 3.22), secondary text on control (4.04, 4.41) and the light green on white (4.40) are below 4.5:1 today; fixing them repaints most pinned pictures ([[MYLA-1582]])
+
+**Rationale.** The audit found them; a library whose defaults fail its own audit teaches the wrong thing
+
+<a id="d461"></a>
+### D461: The accessibility modifiers and a field's name
+
+*2026-12-10*
+
+**Decision.** `.accessibility_label` replaces the element's label (so `by.label` finds it), `.accessibility_hint`, `.accessibility_hidden`, `.live`; a text field's name is its label, else its placeholder, and beside a label the placeholder is the hint; the modifiers aren't inherited and the outermost wins ([[MYLA-1581]])
+
+**Rationale.** One name for tests, automation and assistive technology; a placeholder disappears when a person types, a label doesn't
+
+<a id="d460"></a>
+### D460: Actions by name never use a pointer
+
+*2026-12-10*
+
+**Decision.** `Runtime.perform(eid, action, text)` goes through the element's handler or the keyboard's path; what an element offers is derived from its handler, role and states ([[MYLA-1580]])
+
+**Rationale.** A screen reader's "press" has no point; an element out of view must still be operable
+
+<a id="d459"></a>
+### D459: The semantic tree's elements have numbers and parents
+
+*2026-12-10*
+
+**Decision.** `Semantic` carries `eid`, the same across frames, and `parent` (0: the window, an implicit root that isn't printed); states are states (`has(.Checked)`), and `tree()` prints in its brackets the ones that used to be words in `value` ([[MYLA-1580]])
+
+**Rationale.** A bridge must name an element across frames; a state inside the value can't be mapped to a platform's
+
+<a id="d458"></a>
+### D458: Each bridge is tested in CI against the platform's tree
+
+*2026-12-10*
+
+**Decision.** Each bridge is tested in CI against the platform's tree, not a screen reader: AT-SPI2 by a Myla D-Bus client on a private bus (libatspi through `pyatspi` where installable), MSAA and UIA by the Windows runner's UIA client and Wine, the mirror by Playwright's accessibility tree; the owner checks each bridge once with a real screen reader and the findings go on its task ([[Project/Proposals/Accessibility]])
+
+**Rationale.** No screen reader can be heard in CI; the client libraries screen readers use are the next best witness
+
+<a id="d457"></a>
+### D457: `app.audit()` reports names, contrast, target sizes and focus order
+
+*2026-12-10*
+
+**Decision.** `app.audit()` in the test driver reports unnamed controls and images, text contrast below 4.5:1 (3:1 for large text), targets below 24 × 24 points and focus order against reading order, as findings a test asserts on ([[Project/Proposals/Accessibility]])
+
+**Rationale.** The plan's audit (level 4 of testing); WCAG 2.x AA's thresholds and 2.2's target size are the usual bar; the display list knows the colours, so no pixels are needed
+
+<a id="d456"></a>
+### D456: The snapshot is built only while a bridge has a client
+
+*2026-12-10*
+
+**Decision.** The snapshot is built only while a bridge has a client (an AT-SPI client's first call, a `WM_GETOBJECT`), except the browser's mirror, which is kept from the first frame; `MYLA_UI_ACCESSIBILITY=off` turns every bridge off ([[Project/Proposals/Accessibility]])
+
+**Rationale.** Nothing should cost a program that nobody reads with assistive technology; a screen reader in a browser looks before it calls anything
+
+<a id="d455"></a>
+### D455: The browser's bridge is an ARIA mirror over the canvas
+
+*2026-12-10*
+
+**Decision.** The browser's bridge is a mirror: invisible ARIA elements over the canvas, kept by the page's host from the snapshot through one more `myla_window` import, focus kept on the mirror, a screen reader's actions sent back as records, text fields as real `<input>`s and `<textarea>`s, the canvas `aria-hidden` ([[Project/Proposals/Accessibility]])
+
+**Rationale.** A canvas has no accessibility tree; the browser bridges the DOM to every system's interface; Chromium builds the expected tree from such a mirror (probe); native inputs give text navigation and input methods
+
+<a id="d454"></a>
+### D454: Windows' bridge implements COM in the runtime, MSAA first
+
+*2026-12-10*
+
+**Decision.** Windows' bridge implements COM in the runtime: objects whose methods are routines of `selfhost/runtime_x86.my` that answer from the snapshot kept in the window's record under its lock (as `WM_PAINT` is answered from the picture), actions put in the window's ring as records; MSAA's `IAccessible` first, UI Automation's providers later; no callback FFI for this ([[Project/Proposals/Accessibility]])
+
+**Rationale.** COM calls arrive on the window's thread or the system's, and wait; Myla code can't run there, and a callback FFI would still have to wait for the UI task. Calling COM (for tests) is possible today through `win_call`
+
+<a id="d453"></a>
+### D453: Linux's bridge is AT-SPI2 spoken in Myla, over a `std.dbus` module
+
+*2026-12-10*
+
+**Decision.** Linux's bridge is AT-SPI2 spoken in Myla: a `std.dbus` module (the wire format, `AUTH EXTERNAL`, a connection task) over std.net's Unix sockets, and the bridge a task in the run's group, as the automation server is; no libdbus or libatspi ([[Project/Proposals/Accessibility]])
+
+**Rationale.** No libc (the toolchain's rule); the probe served AT-SPI-shaped calls in 271 lines of plain Myla natively, on aarch64 and interpreted; D-Bus is useful to std beyond accessibility
+
+<a id="d452"></a>
+### D452: The order of the accessibility work
+
+*2026-12-10*
+
+**Decision.** The order: the tree and the audit, then the browser's mirror and AT-SPI2 side by side, then MSAA on Windows; UI Automation providers decided again after the owner's check with screen readers; macOS with its target ([[Project/Proposals/Accessibility]])
+
+**Rationale.** Cheapest reach first (the mirror serves every system through the browser), no language work before runtime work (AT-SPI verified by probe), the smallest Windows step before the largest
+
+<a id="d451"></a>
+### D451: The semantic tree is completed before any bridge
+
+*2026-12-10*
+
+**Decision.** The semantic tree is completed before any bridge: a public element number and parent, states as states (checked, selected, expanded, focusable, editable, multi-line, secure, modal, busy), a value range, heading levels, a row's index and count, the window as the root, actions by name; `.accessibility_label`, `.accessibility_hint`, `.accessibility_hidden`, `.live` and `cx.announce` ([[Project/Proposals/Accessibility]])
+
+**Rationale.** Every platform needs the same additions (the mapping tables); today states are words in `value`, images have no names, and the bridges couldn't name an element across frames
+
+<a id="d450"></a>
+### D450: Assistive technology is served from an accessibility snapshot
+
+*2026-12-10*
+
+**Decision.** lib/ui serves assistive technology from an **accessibility snapshot**: the semantic tree with element numbers, parents and the fields below, published by the UI loop after each frame whose tree changed, with a diff by element number; each platform's bridge answers queries from the latest snapshot and never waits for the UI task; actions come back to the loop as requests, as the automation server's do ([[Project/Proposals/Accessibility]])
+
+**Rationale.** A screen reader's queries are many and synchronous; served by the UI loop each would wait for a frame (the automation server's `tree` 0.3 ms, a `press` 3.8 ms), and on Windows and macOS the system calls on threads where no Myla code can run
+
+<a id="d442"></a>
+### D442: A session is recorded as requests by query
+
+*2026-12-09*
+
+**Decision.** `MYLA_UI_RECORD_REQUESTS=PATH` writes protocol 2 requests: a query by id, else label, else within the nearest element with an id or a label, each checked to match one element; a `wait` before each action; points where no query is unique. `RemoteApp.replay` sends a recording and `ui.record.test_source` prints it as a test ([[MYLA-1556]])
+
+**Rationale.** A recording by query survives a layout change, which one of window events (D439) doesn't; a printed test is the start of one a person finishes
+
+<a id="d441"></a>
+### D441: A driver's drag refuses an element the window doesn't show
+
+*2026-12-09*
+
+**Decision.** In-process and in the server, a drag whose source's or target's centre is out of view fails and says so, with what the window shows of it ([[MYLA-1555]])
+
+**Rationale.** Such a drag sent events that changed nothing and said nothing; a person couldn't do it either
+
+<a id="d440"></a>
+### D440: Genbeya Lite's end-to-end tests drive it through the automation server
+
+*2026-12-09*
+
+**Decision.** *(replaces D377)* They are Myla tests on `ui.launch`; the program's own `--automation` mode and its Python client are retired ([[MYLA-1555]])
+
+**Rationale.** Every lib/ui program serves protocol 2 now, so there is one way to drive a program, and the tests read as `ui.test` ones do
+
+<a id="d439"></a>
+### D439: A run's window events can be recorded and replayed
+
+*2026-12-09*
+
+**Decision.** `MYLA_UI_RECORD=PATH` writes each event the loop takes in std.window's text form, which `MYLA_WINDOW_EVENTS` replays in a headless window; recording by query is [[MYLA-1556]] ([[MYLA-1553]])
+
+**Rationale.** The cheapest record and replay there is, on a form that already existed; it breaks when the layout changes, which recording by query answers
+
+<a id="d438"></a>
+### D438: The client is `ui.launch`, in lib/ui
+
+*2026-12-09*
+
+**Decision.** `ui.launch(program, args, env, window, answer_ms) -> Result<RemoteApp, str>`; `RemoteApp`'s methods mirror `TestApp`'s as async calls, `settle` gives a `bool` because jobs run in real time, `wait_for` and `wait_gone` are added, and a failing call kills the program before failing the test ([[MYLA-1551]])
+
+**Rationale.** std can't import lib/ui, so the client can't live in std.test; an end-to-end test reads like an in-process one
+
+<a id="d437"></a>
+### D437: Remote actions are the in-process driver's own
+
+*2026-12-09*
+
+**Decision.** The loop wraps its runtime and window in a `TestApp` for each request, so input goes to the runtime, not through the window system ([[MYLA-1550]])
+
+**Rationale.** One implementation of press, type and drag, so a remote test and an in-process one can't drift apart
+
+<a id="d436"></a>
+### D436: The automation server's limits
+
+*2026-12-09*
+
+**Decision.** An optional token (`MYLA_UI_AUTOMATION_TOKEN`) the client's `hello` must carry, which `ui.launch` always sets fresh; ten seconds for a hello; one client at a time, whose disconnect ends the run; the model and its messages aren't exposed ([[MYLA-1550]])
+
+**Rationale.** Another local process could otherwise drive the program; a test that dies must not leave its program behind
+
+<a id="d435"></a>
+### D435: The automation protocol is the preview's, extended
+
+*2026-12-09*
+
+**Decision.** Protocol 2 accepts protocol 1's lines unchanged and adds requests on elements by query (`by`'s queries as JSON), `settle`, `wait`, `advance`, `screenshot`, `windows` and `close`; one answer per request, in order, written after the frame that followed; no frames unasked ([[MYLA-1550]], [[Architecture/UI/Automation-protocol]])
+
+**Rationale.** One protocol to learn and to keep; an answer after the frame is what makes a test's next step see the result
+
+<a id="d434"></a>
+### D434: The automation server is turned on by `MYLA_UI_AUTOMATION`, on loopback or a Unix socket only
+
+*2026-12-09*
+
+**Decision.** Its value is a loopback `HOST:PORT` (port 0: the system picks) or `unix:PATH`; anything else is refused and the run goes on unserved. Unset, it costs one lookup per run. The program says where it listens in one line on stderr, `myla-ui-automation: listening on …` or `not served: …` ([[MYLA-1550]])
+
+**Rationale.** A server in every program must be off unless asked for and unreachable from another machine; a line on stderr tells a launcher a port the system picked
+
+<a id="d433"></a>
+### D433: A view's slot is named `view:<name>[#key]`
+
+*2026-12-09*
+
+**Decision.** `app.state(q, "f")` finds the nearest view slot around, else inside, the element; `"v.f"` names the view ([[MYLA-1525]])
+
+**Rationale.** The slot's name is what tests and previews address (D423), so it has to be one a reader can predict
+
+<a id="d432"></a>
+### D432: An action block writes its view's state once, and only when it changed
+
+*2026-12-09*
+
+**Decision.** The block works on a copy of the fields it assigns or calls methods on, and makes one write when the encoded state differs from the built one ([[MYLA-1523]])
+
+**Rationale.** A block that changes nothing costs no frame; one write per block is what D416 composes
+
+<a id="d431"></a>
+### D431: The view declaration's words are soft keywords, and `$` is a token
+
+*2026-12-09*
+
+**Decision.** `view`, `state`, `body`, `key` and `action` stay usable as names (the repository uses them 163, 349, 868, 1543 and 52 times); views are top-level only and their helpers take no attributes ([[MYLA-1522]])
+
+**Rationale.** Reserving them would break existing programs, lib/ui's own `key` and `body` among them
+
+<a id="d430"></a>
+### D430: A method with only a trailing block drops its `()`, and a trailing block may follow named arguments
+
+*2026-12-09*
+
+**Decision.** `x.on_tap { … }` is `x.on_tap({ … })`; in `alert_button("Yes", role: .Default) { … }` the block fills the last parameter no other argument gives ([[MYLA-1523]])
+
+**Rationale.** The forms the comparison page's sketches used; without them a view's actions need a pair of parentheses around every block
+
+<a id="d429"></a>
+### D429: A state may write its type, and must where the first value doesn't say it
+
+*2026-12-09*
+
+**Decision.** `state f: T = v` is allowed and required for `[]`, `None` and the like; first values and keys see the parameters only, not helpers or `$` ([[MYLA-1522]])
+
+**Rationale.** Inference from the first value covers most states; an empty list has no element type to infer
+
+<a id="d428"></a>
+### D428: A view's `key` is a member line and composes with the caller's `.key`
+
+*2026-12-09*
+
+**Decision.** `key <expr>` stands among the view's members, not in its head; its text is part of the slot's name, and a caller's `.key(…)` still applies: the state starts again when either changes ([[MYLA-1524]])
+
+**Rationale.** The head stays a function's head; two ways to key that override each other would surprise
+
+<a id="d427"></a>
+### D427: Action blocks work outside a view too
+
+*2026-12-09*
+
+**Decision.** `action { … }` and a trailing action block may stand in any code; outside a view they have no state to assign and fire their `Action` statements in order ([[MYLA-1523]])
+
+**Rationale.** One form for "do these when fired" everywhere; a slot-style function can use it for its messages
+
+<a id="d426"></a>
+### D426: A state field's type derives `Json`, and a parameter and a state field can't share a name
+
+*2026-12-09*
+
+**Decision.** 
+
+**Rationale.** A view's state is stored as a slot's is (D390); one name for two things in `body` would have no good answer
+
+<a id="d425"></a>
+### D425: The guide teaches `view` first
+
+*2026-12-09*
+
+**Decision.** for anything with state of its own, a plain function for a view without state, and `local` as what a `view` lowers to and for one-off flags
+
+**Rationale.** Readers meet the readable form first; `local` stays for what a declaration is too heavy for
+
+<a id="d424"></a>
+### D424: `$` binds a field of a struct state
+
+*2026-12-09*
+
+**Decision.** `$form.title`, for plain field paths; `$f` binds the field `f`
+
+**Rationale.** A form is one struct handed on whole; a path lowers to `Binding.map`
+
+<a id="d423"></a>
+### D423: Tests and previews reach a view's state by field name
+
+*2026-12-09*
+
+**Decision.** `app.state<T>(q, "picked")` and `set_state`, found as `app.local` finds a slot, `"hits_view.picked"` where the view must be named; `Preview.set_state` likewise
+
+**Rationale.** One lookup rule for slots and views (D398, D415); the route through parameters loses the window around the view
+
+<a id="d422"></a>
+### D422: A view may key its own state
+
+*2026-12-09*
+
+**Decision.** with a `key <expression>` clause over its parameters; the caller's `.key(…)` still works
+
+**Rationale.** The view knows what its state belongs to; a key forgotten at a call site leaks one task's draft into the next
+
+<a id="d421"></a>
+### D421: `action { … }` is an expression
+
+*2026-12-09*
+
+**Decision.** of type `Action`; a trailing block where an action is expected is shorthand for it. Its code runs when it fires: its assignments to state as one write, then its `Action` statements in order
+
+**Rationale.** A helper that returns an action and a hand-written binding's `set` have no trailing position; running at fire time gives D411 without a rule to remember
+
+<a id="d420"></a>
+### D420: A `view` may declare helper functions
+
+*2026-12-09*
+
+**Decision.** `fun`s beside `body` see the view's parameters and state as `body` does; a helper can't have a state field's name
+
+**Rationale.** Real views split their body (`fields.my` has seven helpers that read its state); passing the state into each is what the declaration is to remove
+
+<a id="d419"></a>
+### D419: A `view` declaration, as sugar over slots
+
+*2026-12-09*
+
+**Decision.** *(replaces D397)* Tier 3 is built: `view name(parameters) { state f = initial … body { … } }` lowers to a function around `local` (D390) with a generated struct of its state fields, so both forms stay: `view` for a component with state of its own, `local` for a one-off flag inside a function, a plain function for a view without state. `view` and `state` are soft keywords ([[Project/Proposals/View-declaration-compared]], [[MYLA-1482]])
+
+**Rationale.** The owner finds the declaration easier to read and to remember; on Genbeya Lite's larger views it is also shorter (205 lines against 243, 50 against 75), and since D416 two writes in one event compose, so an action block's assignments behave as they read. It is a front-end feature: the interpreter and the back ends see ordinary code
+
+<a id="d418"></a>
+### D418: lib/ui's shared internals are `priv`
+
+*2026-12-08*
+
+**Decision.** The fields and helper methods of lib/ui's internal types are `priv` (527 fields, 225 methods); what the repository's own tests read stays public and is listed as internal, and new tests prefer reading methods ([[MYLA-1481]])
+
+**Rationale.** It stops accidental use without removing anything a program could do; un-marking what tests reach keeps the change free of test rewrites
+
+<a id="d417"></a>
+### D417: `.focused(b)` reacts to changes, both ways
+
+*2026-12-08*
+
+**Decision.** `View.focused(b: Binding<bool>)` gives the focus when the binding turns true and takes it when it turns false, and writes the binding when the focus moves; a layer's own focus move comes first, and a binding left true while a layer took the focus doesn't take it back ([[MYLA-1478]], [[MYLA-1365]])
+
+**Rationale.** D393's one rule applied to focus: the program sets it through a binding, the view keeps it otherwise; a level-driven binding would fight layers and the user's own moves
+
+<a id="d416"></a>
+### D416: Two writes to one slot in one event compose
+
+*2026-12-08*
+
+**Decision.** The runtime lays a later write's changes from the value the views were built with over the slot's current value, field by field for a struct, whole otherwise; a field both changed takes the later ([[MYLA-1510]])
+
+**Rationale.** An alert's button and then its dismissal each wrote from the built value and the last won; composing in the runtime needs no new API and works through `Binding.map`. Known limit: a later write that sets a field back to the built value leaves an earlier change of it standing
+
+<a id="d415"></a>
+### D415: A preview can start a slot in a state
+
+*2026-12-08*
+
+**Decision.** `Preview.set_local(q, name, value)` starts a slot of a model's preview, found as `TestApp.set_local` finds it, after the preview's first messages and before its first frame; a start that finds no slot is reported and skipped ([[MYLA-1501]])
+
+**Rationale.** D398's route (the view takes the value as a parameter) can't reach a slot inside a model's `body`, so a preview lost the window around the view
+
+<a id="d414"></a>
+### D414: `__myla_` is reserved in declarations
+
+*2026-12-08*
+
+**Decision.** Declaring a function, method, struct, enum, actor, trait, constant or type alias whose name starts with `__myla_` is a type error; import aliases, locals, parameters and fields aren't covered. The rule is lifted only for programs the toolchain generates (the test harness, the preview host), after the source file itself passed it ([[MYLA-1485]], [[MYLA-1506]])
+
+**Rationale.** It closes D399's hole: only generated helpers reach `priv` fields by name. Whether the other kinds of names should be covered is [[MYLA-1506]]
+
+<a id="d413"></a>
+### D413: A package's name is required only where it is used
+
+*2026-12-08*
+
+**Decision.** A folder name that isn't a valid package name is an error (it says to set one in `myla.toml`) only for `--package dir`, the project tool's packages and `tools/doc`. A program needs no name to be checked, built or run, and messages say "the program" where it has none; `[package] name` is optional, and a Git dependency without one takes its key ([[MYLA-1503]])
+
+**Rationale.** `myla run my-app/main.my` must keep working; a name matters where imports, a lock file or module names are built from it
+
+<a id="d412"></a>
+### D412: `--package dir` names the package itself
+
+*2026-12-08*
+
+**Decision.** `--package dir` without a name: a directory with both a `myla.toml` and a `src/` is a package's folder whose modules are in its `src/`; a directory named `src` is named by the folder above it; a flag that contains `=` is always `name=dir`. In `build/myla` only: the stage tools keep `name=dir` ([[MYLA-1503]])
+
+**Rationale.** D400's default written on the command line: the folder says the name, and the form with a name keeps working for everything that uses it
+
+<a id="d411"></a>
+### D411: An action that computes from the model is built when it fires
+
+*2026-12-07*
+
+**Decision.** An action whose value is worked out from the model (an edit over a whole file) is made lazily, when the action fires, not when the view is built ([[MYLA-1476]])
+
+**Rationale.** With the question in a slot the edit is worked out in the view, and a view is rebuilt on every keystroke: Genbeya Lite's fields worked out every remove-label edit in each rebuild until they were made lazy
+
+<a id="d410"></a>
+### D410: A function component's request is a variant of its parent's message
+
+*2026-12-07*
+
+**Decision.** A request from a function component reaches `update` as a variant of the parent's `Msg`, passed to the view as a `(T) -> Action` parameter (several as a struct of them); a component with jobs keeps its `out` ([[MYLA-1479]])
+
+**Rationale.** What D394 means in use: Genbeya Lite's ten function components lost 20 requests matched in a child's messages and 10 of 13 wrappers, for 10 new variants of the app's own
+
+<a id="d400"></a>
+### D400: A file is of the package its path is under
+
+*2026-12-07*
+
+**Decision.** *(as the owner revised it, 2026-12-08)* A file is of the package its path is under, the entry file included: std and ui are the library root's folders, each `--package` its directory (the innermost wins), and the program is every other module. A package's name is its folder's name by default; a `myla.toml` may set it (`[package] name`), and where both are there the file's name is the package's ([[MYLA-1480]], built by [[MYLA-1503]])
+
+**Rationale.** `myla check` or `myla test` of a library's own file must reach that library's `priv` members; files beside `std/` and `ui/` under the library root are a program's. The folder's name needs nothing written, and a configuration file is where a name that differs from the folder's belongs (the owner's combination of the two)
+
+<a id="d399"></a>
+### D399: The test harness's helpers reach `priv` fields by their reserved names
+
+*2026-12-07*
+
+**Decision.** The native test harness's generated helpers (`__myla_eq_*`, `__myla_repr_*`, `__myla_shown_*`) read `priv` fields, and names starting with `__myla_` become the toolchain's ([[MYLA-1480]], [[MYLA-1485]])
+
+**Rationale.** A failing case must report a value whole under `myla test` and `--native` alike; until the names are reserved a program's own function of such a name passes too
+
+<a id="d398"></a>
+### D398: `ui.test` reads slots; previews start them at their initial values
+
+*2026-12-07*
+
+**Decision.** `ui.test` reads a slot as `app.local<T>(q, name)`; a preview starts slots at their initial values, so a view whose state a preview shows takes that value as a parameter ([[Project/Proposals/View-local-state]])
+
+**Rationale.** Tests and previews reach view state through the model today (three asserts, one preview in Genbeya Lite); slots take it out of the model
+
+<a id="d397"></a>
+### D397: No `view` declaration for now
+
+*2026-12-07*
+
+**Decision.** *(replaced by D419, 2026-12-09: the declaration is built, as sugar over slots)* Tier 3 (a `view` declaration) isn't built now; it is decided again from Genbeya Lite's code once it uses slots, and would lower to `local` with `view` and `state` as soft keywords ([[Project/Proposals/View-local-state]]) The owner reconsiders this once slots are in use.
+
+**Rationale.** Over slots it saves the state struct and `.value`, not lines (the title view is 20 lines with slots, 22 as a `view`), at the largest cost of the options; decision 5 already put it after use
+
+<a id="d396"></a>
+### D396: No `Any`, cell primitive or trait objects for the GUI's state
+
+*2026-12-07*
+
+**Decision.** Gap L1 is closed for the GUI without `Any`, a cell primitive or trait objects; trait objects are decided on their own merits ([[Project/Proposals/View-local-state]])
+
+**Rationale.** The `Json` erasure covers small UI state; each of the others costs the checker, the interpreter and every back end, for a GUI that doesn't need it
+
+<a id="d395"></a>
+### D395: Private fields first, library roots as packages
+
+*2026-12-07*
+
+**Decision.** Private fields are built first and independently, as option D of [[Project/Proposals/Private-fields-and-methods]] with one amendment: each library root (std, ui) is a package ([[Project/Proposals/View-local-state]])
+
+**Rationale.** No design of a view's state needs them, but lib/ui's internals do (D350 put ui outside std, which the proposal's packages didn't cover)
+
+<a id="d394"></a>
+### D394: A component without jobs is a function
+
+*2026-12-07*
+
+**Decision.** A component without jobs is a function of its data, its requests as `(T) -> Action` parameters and its own state as slots; a component with jobs stays a model (D368), and D369 and D376 apply to it alone ([[Project/Proposals/View-local-state]])
+
+**Rationale.** Genbeya Lite's larger cost is the plumbing of components that are models only because their own state needed a home: 20 requests, 13 wrappers, 25 writes of data into children
+
+<a id="d393"></a>
+### D393: State the program sets goes through a binding, a key resets a view's own
+
+*2026-12-07*
+
+**Decision.** A view's state goes through a binding where the program must set it, and is kept by the view otherwise; a program resets a view's own state by changing the view's key ([[Project/Proposals/View-local-state]])
+
+**Rationale.** D375's rule for splits and trees generalized, so overlays, selections and focus ([[MYLA-1365]]) follow one rule; a key already decides an element's identity (D353)
+
+<a id="d392"></a>
+### D392: The framework forgets the state of elements that are gone
+
+*2026-12-07*
+
+**Decision.** After each match, every map the framework keeps by element (slots included) keeps only the elements that match made ([[Project/Proposals/View-local-state]])
+
+**Rationale.** Nothing forgets a gone element's state today (element numbers aren't reused, so it is never seen, but it stays); slots in rows would make that grow with scrolling
+
+<a id="d391"></a>
+### D391: A slot's write is a request the runtime carries out
+
+*2026-12-07*
+
+**Decision.** A slot's write is a request the runtime carries out, as D387's editing commands are: posted with the element's number to a channel drained after the event's actions, it re-matches the last views without asking `update` or `body` ([[Project/Proposals/View-local-state]])
+
+**Rationale.** Closures can't change what they capture (D93) and the matcher has no model type; the runtime already drains such a channel for editing commands
+
+<a id="d390"></a>
+### D390: A view's own state is a `local` slot kept by its element
+
+*2026-12-07*
+
+**Decision.** A view's own state is a slot owned by its element: `local(name, initial) { (b: Binding<T>) => view }`, kept by element as D353 keeps focus, its value erased as std.json's `Json` and read back typed (`T: ToJson + FromJson`), a value that doesn't decode being the initial one ([[Project/Proposals/View-local-state]])
+
+**Rationale.** No language feature is missing: `Json` and D172's functions without `self` erase and recover any `#derive(Json)` type on every target, at microseconds a frame (this page's spikes), so decision 4's cell primitive isn't needed
 
 <a id="d389"></a>
 ### D389: The window's wasm imports only where a window is opened, its wait through the poller

@@ -1,4 +1,4 @@
-// std.args: command-line arguments (MYLA-333, D164).
+// std.args: command-line arguments.
 //
 // A `Spec` says what a program's arguments are: flags, options with values,
 // positionals, the rest of the arguments, subcommands. It is built by
@@ -26,11 +26,10 @@
 // Strings are bytes: a short name is one ASCII character. A spec that can't
 // be parsed (a name declared twice, an empty one, an option with a space, a
 // required positional after an optional one, a positional after `many` or a
-// command, `many` twice or with commands, a command that can't be given)
-// is a panic where it is built, a mistake in the program as an undeclared
-// name is. Both point at the program's call, not into this module: the
-// methods that check report their caller's position (`#track_caller`,
-// MYLA-435).
+// command, `many` twice or with commands, a command that can't be given) is
+// a panic where it is built, a mistake in the program as an undeclared name
+// is. Both point at the program's call, not into this module: the methods
+// that check report their caller's position (`#track_caller`).
 
 import std.map as map_m // `m.get(k)`
 import std.str as str_m // `find`, `contains`
@@ -85,24 +84,24 @@ struct CmdSpec {
 pub struct Spec {
     name: str,
     about: str,
-    opts: [OptSpec],
-    pos: [PosSpec],
-    rest: [PosSpec],
-    commands: [CmdSpec],
+    priv opts: [OptSpec],
+    priv pos: [PosSpec],
+    priv rest: [PosSpec],
+    priv commands: [CmdSpec],
 }
 
 // The arguments as `parse` read them, asked by the names of the spec.
 pub struct Args {
     // the flags given, a name for each time
-    flags: [str],
+    priv flags: [str],
     // the values given, in order, with their names
-    values: [(str, str)],
-    defaults: [str: str],
+    priv values: [(str, str)],
+    priv defaults: [str: str],
     // every name the spec declares: true for a flag
-    names: [str: bool],
+    priv names: [str: bool],
     // the command and its arguments, if one was given (a list, as a struct
     // can't hold itself)
-    sub: [(str, Args)],
+    priv sub: [(str, Args)],
 }
 
 // A spec without arguments: `name` is the program's name in the help and
@@ -198,7 +197,7 @@ impl Spec {
     // option's spelling, not declared yet (options, positionals and `many`
     // share the names `Args` is asked by).
     #track_caller
-    fun check_name(self, name: str) {
+    priv fun check_name(self, name: str) {
         if name == "" {
             panic("args: an argument's name must not be empty")
         }
@@ -221,7 +220,7 @@ impl Spec {
     // '\0' or a short name no other option has: one ASCII character that is
     // printed, but not '-' or '=' (as a long name holds no '=').
     #track_caller
-    fun check_option(self, name: str, short: char) {
+    priv fun check_option(self, name: str, short: char) {
         self.check_name(name)
         // typed as one argument (a positional's name is only shown)
         if !printed(name) {

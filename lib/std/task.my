@@ -1,15 +1,15 @@
-// std.task — running a number of child tasks known only at run time (D89,
-// docs/Language/Concurrency.md), notifiers that park a task until another
-// wakes it (MYLA-387), and on them channels, worker pools and the first of
-// several (MYLA-351, further below).
+// std.task — running a number of child tasks known only at run time
+// (docs/Language/Concurrency.md), notifiers that park a task until another
+// wakes it, and on them channels, worker pools and the first of several
+// (further below).
 //
 // `all(fs)` runs each async function value of `fs` as a child task, all of
 // them at once, and gives their results in the order of `fs`, whichever
 // finished first. It is written with `async let` alone: the list is halved
 // until each half holds one function, so the tasks nest about log2(len(fs))
 // deep and every child is awaited before `all` returns. Each child gets only
-// its half: a child's captures are copied (D89), so passing the whole list
-// down would copy it at every level.
+// its half: a child's captures are copied, so passing the whole list down
+// would copy it at every level.
 
 import std.list as list_m // `extend`; `map` and `join` in the tests
 import std.option as option_m // `is_none` in the tests
@@ -46,36 +46,36 @@ async fun run_halves<T>(fs: [async () -> T]) -> [T] {
 }
 
 // `task.cancel(a)`: the child task of the `async let` named `a` (and its own
-// children) is asked to stop (D96). Only a flag: the child sees it with
+// children) is asked to stop. Only a flag: the child sees it with
 // `cancelled()` and finishes as it chooses (giving back what it holds,
 // returning early); nothing stops on its own, and `await a` gives what it
-// returned. Cancelling a task that has ended does nothing. The argument is the
-// name of an `async let`, as for `await`, whatever its task's result (`T`):
-// the compiler takes this call itself, and this body never runs.
+// returned. Cancelling a task that has ended does nothing. The argument is
+// the name of an `async let`, as for `await`, whatever its task's result
+// (`T`): the compiler takes this call itself, and this body never runs.
 pub fun cancel<T>(child: T) {
 }
 
-// Whether the running task, or a task above it, was cancelled (D96): false
-// in the program's first task and outside any task.
+// Whether the running task, or a task above it, was cancelled: false in the
+// program's first task and outside any task.
 pub fun cancelled() -> bool {
     return __task_cancelled()
 }
 
-// `await task.yield()`: a turn for the other tasks, and nothing else (D107,
-// MYLA-228). The running task goes behind the ready ones (D110) and goes on
-// when its turn comes; a task the end of the program stopped stops here (D97),
-// so a loop that would never wait otherwise (a sibling spinning while another
-// fails) gives the others a turn with it.
+// `await task.yield()`: a turn for the other tasks, and nothing else. The
+// running task goes behind the ready ones and goes on when its turn comes; a
+// task the end of the program stopped stops here, so a loop that would never
+// wait otherwise (a sibling spinning while another fails) gives the others a
+// turn with it.
 pub async fun yield() {
     await __yield()
 }
 
 // `await task.sleep(ms)`: the running task asleep for at least `ms`
-// milliseconds (none for `ms <= 0`), the other tasks running meanwhile
-// (D124). Natively the task waits on the executor's timers, which an idle
-// worker polls. Tasks whose time comes at once go on earliest first (for one
-// deadline, in the order they went to sleep); on a busy program a task
-// whose time came while others ran may go on after a later one. With
+// milliseconds (none for `ms <= 0`), the other tasks running meanwhile.
+// Natively the task waits on the executor's timers, which an idle worker
+// polls. Tasks whose time comes at once go on earliest first (for one
+// deadline, in the order they went to sleep); on a busy program a task whose
+// time came while others ran may go on after a later one. With
 // MYLA_TIME=virtual the interpreter's clock moves only when no task is
 // ready, so they go on in deadline order exactly.
 pub async fun sleep(ms: int) {
@@ -83,9 +83,8 @@ pub async fun sleep(ms: int) {
 }
 
 // `await task.timeout(ms, f)`: `f` run as a child task, and `Some` of its
-// result, or `None` when `ms` milliseconds passed first (D124). The child
-// is then cancelled (D96: its sleeps end at once, and it stops where it
-// looks at `cancelled()`), and awaited before this returns either way.
+// result, or `None` when `ms` milliseconds passed first. The child is then
+// cancelled, and awaited before this returns either way.
 pub async fun timeout<T>(ms: int, f: async () -> T) -> Option<T> {
     async let work = f()
     let t = __cancel_after(work, ms)
@@ -132,15 +131,15 @@ pub async fun timeout<T>(ms: int, f: async () -> T) -> Option<T> {
 // wakes them.
 #derive(Eq, Hash)
 pub struct Notifier {
-    id: int64,
+    priv id: int64,
 }
 
 // A notifier as seen from the moment of `Notifier.listen`: its waits end at
 // once if a `notify_all` woke the notifier's waiters since then.
 #derive(Eq, Hash)
 pub struct Listener {
-    id: int64,
-    gen: int64,
+    priv id: int64,
+    priv gen: int64,
 }
 
 // A new notifier, with no permit and no task waiting.
@@ -165,9 +164,9 @@ impl Notifier {
     }
 
     // Closes the notifier: the tasks waiting on it are woken, their waits
-    // giving `false`, and it is freed (D181). A later wait or `listen`,
-    // through any copy, gives `false` at once (D195); a later wake is a
-    // runtime error, and so is a second close.
+    // giving `false`, and it is freed. A later wait or `listen`, through any
+    // copy, gives `false` at once; a later wake is a runtime error, and so
+    // is a second close.
     fun close(self) {
         if !__notifier_close(self.id) {
             closed_notifier()
@@ -176,7 +175,7 @@ impl Notifier {
 
     // `await n.wait()`: the running task parked until another wakes it, the
     // other tasks running meanwhile; at once with a permit. True when it was
-    // woken, false when the task was asked to stop (D96).
+    // woken, false when the task was asked to stop.
     async fun wait(self) -> bool {
         return await wait_on(self.id, -1i64, -1)
     }
@@ -190,7 +189,7 @@ impl Notifier {
 
     // The notifier from now on: a wait on the listener also ends at once
     // when a `notify_all` came after this. On a closed notifier, a listener
-    // whose waits give `false` (D195).
+    // whose waits give `false`.
     fun listen(self) -> Listener {
         let gen = __notify_gen(self.id)
         if gen == -2i64 {
@@ -214,9 +213,8 @@ impl Listener {
     }
 
     // Whether a `notify_all` came since the `listen`, without waiting and
-    // without taking a permit (MYLA-1190): what a wait on the listener
-    // would end at once for, `notify_one`'s permits aside. False on a
-    // closed notifier.
+    // without taking a permit: what a wait on the listener would end at once
+    // for, `notify_one`'s permits aside. False on a closed notifier.
     fun notified(self) -> bool {
         let gen = __notify_gen(self.id)
         return gen >= 0i64 && gen != self.gen
@@ -453,7 +451,7 @@ pub enum ChannelError {
     Empty,
     // the time given passed first (`send_timeout`, `recv_timeout`)
     TimedOut,
-    // the waiting task was asked to stop (D96)
+    // the waiting task was asked to stop
     Cancelled,
 }
 
@@ -775,7 +773,7 @@ impl<T> Queue<T> {
 // A channel: a queue of `T`s between tasks, oldest first. Copying it copies
 // the way to the same queue, so tasks share a channel by passing it on.
 pub struct Channel<T> {
-    q: Queue<T>,
+    priv q: Queue<T>,
 }
 
 // A channel holding at most `cap` values: `send` waits while it is full. A
@@ -946,10 +944,10 @@ impl Tickets {
 }
 
 // `f` of every job of `jobs`, by `n` workers at once (at least 1, at most
-// one a job), each taking the next job when it has finished one: the
-// results in the order of `jobs`. Each worker gets a copy of `jobs` (D89).
-// The pool doesn't look at `cancelled()` itself: when it is cancelled, `f`
-// is, and decides what to return.
+// one a job), each taking the next job when it has finished one: the results
+// in the order of `jobs`. Each worker gets a copy of `jobs`. The pool
+// doesn't look at `cancelled()` itself: when it is cancelled, `f` is, and
+// decides what to return.
 pub async fun pool<J, R>(n: int, jobs: [J], f: async (J) -> R) -> [R] {
     if jobs.len() == 0 {
         return []
@@ -1039,11 +1037,11 @@ async fun serve<J, R>(jobs: Channel<J>, results: Channel<R>, f: async (J) -> R) 
 
 // --- the first of several --------------------------------------------------------
 
-// The index and the result of the function of `fs` that finishes first,
-// all of them run as child tasks at once; `None` when `fs` is empty. The
-// others are then cancelled (D96) and awaited, and their results dropped.
-// Each function sends its index to a channel when it has finished, and
-// `first` waits on it: it goes on as soon as the first one sends.
+// The index and the result of the function of `fs` that finishes first, all
+// of them run as child tasks at once; `None` when `fs` is empty. The others
+// are then cancelled and awaited, and their results dropped. Each function
+// sends its index to a channel when it has finished, and `first` waits on
+// it: it goes on as soon as the first one sends.
 pub async fun first<T>(fs: [async () -> T]) -> Option<(int, T)> {
     if fs.len() == 0 {
         return None
@@ -1119,8 +1117,8 @@ impl Format for TaskId {
 
 // How a group runs: `group_options()`, then `.limit(n)`, `.discard()`.
 pub struct GroupOptions {
-    most: int,
-    keep: bool,
+    priv most: int,
+    priv keep: bool,
 }
 
 // No limit, the results kept for `next`.
@@ -1397,8 +1395,8 @@ impl<T> Crew<T> {
 
 // A task group, while its `group` runs: copies reach the same group.
 pub struct Group<T> {
-    crew: Crew<T>,
-    finished: Notifier,
+    priv crew: Crew<T>,
+    priv finished: Notifier,
 }
 
 // `body` run with a new group; when it returns, the tasks still in the
@@ -1444,9 +1442,9 @@ impl<T> Group<T> {
         return TaskId { n: id }
     }
 
-    // The task `id` asked to stop (D96), or started so when it waits for a
-    // turn: false when it had finished. It still runs to its end, and its
-    // result comes out of `next`.
+    // The task `id` asked to stop, or started so when it waits for a turn:
+    // false when it had finished. It still runs to its end, and its result
+    // comes out of `next`.
     async fun cancel(self, id: TaskId) -> bool {
         return await self.crew.cancel(id.n)
     }

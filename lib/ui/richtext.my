@@ -1,16 +1,16 @@
-// Styled text (MYLA-1306, docs/Architecture/UI.md): runs of text, each with
-// a size, a weight, a slant, a colour, a background, a strike, an underline
-// and an optional link, broken into lines together as one paragraph, and
-// the glyphs' drawing operation the editor (ui/textarea.my) shares.
+// Styled text (docs/Architecture/UI.md): runs of text, each with a size, a
+// weight, a slant, a colour, a background, a strike, an underline and an
+// optional link, broken into lines together as one paragraph, and the
+// glyphs' drawing operation the editor (ui/textarea.my) shares.
 //
 // std.font lays out one font at one size a call, so a paragraph of runs is
 // broken into lines here: by std.unicode's line-break opportunities across
 // the whole paragraph, each run measured with its own font and size, the
 // pieces of a line placed on one baseline (the tallest ascent). A bold run
-// is drawn with the family's bold face (the carried Fira Code has one,
-// MYLA-1331), else twice a fraction of a pixel apart; an italic run's
-// glyph outlines are sheared, as neither Fira Code nor the test font has an
-// italic face ("synthesized", as a browser does without the face).
+// is drawn with the family's bold face (the carried Myla Mono has one), else
+// twice a fraction of a pixel apart; an italic run in its italic face, else,
+// as with the test font, the glyph outlines are sheared ("synthesized", as a
+// browser does without the face).
 
 import std.draw as draw
 import std.font as font
@@ -22,7 +22,7 @@ import std.unicode as unicode
 import std.list as list_m
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Font
-from .view import View, Kind, Env, Role, Action, no_action, view_of, zstack
+from .view import View, Kind, Env, Role, Action, no_action, view_of, zstack, on_tint
 from std.window import Event, Key
 from .layout import Engine, Node, Op, Outline, Handler, bitmap_scale
 from .element import Matcher
@@ -35,25 +35,25 @@ from .fonts import is_monospaced
 
 // Glyphs laid out by std.font, drawn with their layout's top left corner at
 // `(x, y)` points (internal; `Op.Glyphs`). `layout` is at the device's
-// scale `scale`, in the face `face` (0 the regular, 1 the family's bold
-// face); `bold` draws them again that many device pixels to the right (a
+// scale `scale`, in the family's face number `face` (`Typeface.styled`);
+// `bold` draws them again that many device pixels to the right (a
 // bold without its face), `slant` shears them (an italic: x moved by
 // `slant` times the height above the baseline). `text` is what the bitmap
 // font draws when the window has no font; `width` and `height` are the
 // box in points.
 #derive(Eq)
 pub struct GlyphRun {
-    text: str,
+    priv text: str,
     layout: font.TextLayout,
-    x: float,
+    priv x: float,
     y: float,
-    scale: float,
-    color: image.Color,
-    face: int,
-    bold: float,
-    slant: float,
-    width: float,
-    height: float,
+    priv scale: float,
+    priv color: image.Color,
+    priv face: int,
+    priv bold: float,
+    priv slant: float,
+    priv width: float,
+    priv height: float,
 }
 
 pub fun glyph_run(text: str, l: font.TextLayout, x: float, y: float, k: float, c: image.Color) -> GlyphRun {
@@ -87,7 +87,7 @@ impl Painter {
     // A glyph run painted: through the glyph cache, again `bold` pixels on
     // for a bold run, and an italic's outlines sheared and filled one by
     // one (not cached: about 12 µs a glyph).
-    fun paint_glyphs(var self, g: GlyphRun) {
+    priv fun paint_glyphs(var self, g: GlyphRun) {
         let k = self.scale
         let x = (g.x * k) as float32
         let y = (g.y * k) as float32
@@ -96,9 +96,9 @@ impl Painter {
             self.canvas.text_bitmap(g.text, (g.x * k).round() as int, (g.y * k).round() as int, g.color, ((g.layout.px as float) / 10.0).round().max(1.0) as int)
             return
         }
-        let ci = if g.face == 1 && self.cache.len() > 1 { 1 } else { 0 }
-        let f = if ci == 1 { self.bold.unwrap_or(regular) } else { regular }
+        let ci = if g.face < self.cache.len() { g.face } else { 0 }
         if g.slant != 0.0 {
+            let f = self.face_at(g.face).unwrap_or(regular)
             let clip = self.canvas.clip_bounds()
             let s = f.scale(g.layout.px)
             let sh = shear(g.slant as float32)
@@ -120,6 +120,7 @@ impl Painter {
         if self.cache.len() == 0 {
             return
         }
+        self.load_face(ci)
         let ms = self.cache[ci].masks(g.layout, x, y)
         self.canvas.fill_masks(ms, paint)
         if g.bold > 0.0 {
@@ -132,11 +133,10 @@ impl Painter {
 
 // ---- spans -------------------------------------------------------------
 
-// A span of text and its style: a size (a text style of the theme; None:
-// the environment's), bold, italic, monospaced, code (ligatures where the
-// face has them, unless `.ligatures(false)` is above), a colour (None:
-// the environment's, the accent for a link), a background, a strike, an
-// underline, and a link's target ("": none).
+// A piece of text with one look, for `rich_text`: its size, bold, italic,
+// code and so on, its colours, and the target of a link ("" for none). A
+// size or colour of None is that of the text around it. Make one with
+// `span("text")` and its methods.
 #derive(Eq)
 pub struct Span {
     text: str,
@@ -179,7 +179,7 @@ impl Span {
         return s
     }
 
-    // Code: drawn with the face's ligatures (Fira Code's `->`, `!=`, `===`)
+    // Code: drawn with the face's ligatures (Myla Mono's `->`, `!=`, `===`)
     // unless `.ligatures(false)` is above; Markdown's code spans and blocks
     // are.
     fun code(self, yes: bool = true) -> Span {
@@ -232,24 +232,20 @@ impl Span {
 // its page's document (`row`, `para`: a selection's positions, 0 and 0
 // for a paragraph alone) and whether it can be selected.
 pub struct ParaSpec {
-    spans: [Span],
-    on_link: (str) -> Action,
-    hovered: int,
-    row: int,
-    para: int,
-    selectable: bool,
+    priv spans: [Span],
+    priv on_link: (str) -> Action,
+    priv hovered: int,
+    priv row: int,
+    priv para: int,
+    priv selectable: bool,
 }
 
 pub fun ignore_link(target: str) -> Action {
     return no_action()
 }
 
-// Spans broken into lines together as one paragraph, at the width it is
-// offered; a span with a link is a link (role `Link`): a click or Enter
-// fires `on_link` with its target, Tab reaches it.
-// The text can be selected with the pointer (MYLA-1333): a drag, a double
-// click (a word), a triple click (the paragraph), shift and a click;
-// `.selectable(false)` turns it off.
+// A paragraph of pieces with different looks. A click on a link does
+// `on_link(target)`. The user can select and copy the text.
 pub fun rich_text(spans: [Span], on_link: (str) -> Action = ignore_link) -> View {
     return paragraph_at(spans, on_link, 0, 0)
 }
@@ -286,10 +282,10 @@ pub fun rich_tag(r: RichPart) -> str {
 #derive(Eq)
 pub struct Piece {
     span: int,
-    start: int,
-    end: int,
-    x: float,
-    width: float,
+    priv start: int,
+    priv end: int,
+    priv x: float,
+    priv width: float,
 }
 
 // A line: its pieces, its top and baseline from the paragraph's top, its
@@ -297,17 +293,17 @@ pub struct Piece {
 #derive(Eq)
 pub struct ParaLine {
     pieces: [Piece],
-    top: float,
-    baseline: float,
+    priv top: float,
+    priv baseline: float,
     height: float,
-    width: float,
+    priv width: float,
 }
 
 #derive(Eq)
 pub struct ParaLayout {
     lines: [ParaLine],
-    width: float,
-    height: float,
+    priv width: float,
+    priv height: float,
 }
 
 const BIG: float = 1000000000.0
@@ -351,7 +347,7 @@ fun para_key(spans: [Span], e: Env, w: Option<float>) -> str {
     var sb = StringBuilder()
     for sp in spans {
         sb.append(sp.text)
-        sb.append(f"\u{1}{span_px(sp, e)}{if sp.mono { "m" } else { "" }}{if sp.bold { "b" } else { "" }}{if ligatures_on(e, sp.code) { "l" } else { "" }}\u{2}")
+        sb.append(f"\u{1}{span_px(sp, e)}{if sp.mono { "m" } else { "" }}{if sp.bold { "b" } else { "" }}{if sp.italic { "i" } else { "" }}{if ligatures_on(e, sp.code) { "l" } else { "" }}\u{2}")
     }
     let family = match e.face {
         Some(f) => f.family
@@ -453,13 +449,13 @@ impl Breaker {
 
 // What placing a rich text part gives its node (internal).
 pub struct RichPlaced {
-    pre: [Op],
-    post: [Op],
-    role: Role,
-    label: str,
-    value: str,
-    handler: Handler,
-    focusable: bool,
+    priv pre: [Op],
+    priv post: [Op],
+    priv role: Role,
+    priv label: str,
+    priv value: str,
+    priv handler: Handler,
+    priv focusable: bool,
 }
 
 fun plain_part(role: Role) -> RichPlaced {
@@ -471,19 +467,18 @@ fun tint(c: image.Color, a: uint8) -> image.Color {
 }
 
 impl Engine {
-    // A span's text (or a piece of it) laid out, kept: in the bold face
-    // for a bold span when the family has one, with its ligatures for code
-    // (`ligatures_on`).
-    fun run_layout(var self, text: str, px: float, sp: Span, e: Env) -> font.TextLayout {
-        let real = sp.bold && e.faces.bold.is_some()
-        var face = if real { e.faces.bold } else { e.face }
+    // A span's text (or a piece of it) laid out, kept: in the family's
+    // face for its style, with its ligatures for code (`ligatures_on`).
+    priv fun run_layout(var self, text: str, px: float, sp: Span, e: Env) -> font.TextLayout {
+        let style = e.faces.styled(sp.bold, sp.italic)
+        var face = if style.index == 0 { e.face } else { self.scroll.text.face_of(e.faces, style.index) }
         let liga = ligatures_on(e, sp.code)
         if liga {
             if let Some(f) = face {
-                face = Some(self.scroll.text.code_face(f))
+                face = Some(self.scroll.text.code_face(f, e.faces.ligatures))
             }
         }
-        let key = (text, (px * e.scale) as float32, sp.mono, real, liga)
+        let key = (text, (px * e.scale) as float32, sp.mono, style.index, liga)
         if let Some(l) = self.scroll.text.runs.get(key) {
             return l
         }
@@ -521,7 +516,7 @@ impl Engine {
         }
         let full = sb.build()
         let first = if spans.len() > 0 { spans[0] } else { span("") }
-        let probe = self.run_layout("M", span_px(first, e), first.bold(false), e)
+        let probe = self.run_layout("M", span_px(first, e), first.bold(false).italic(false), e)
         var br = Breaker { ls: ls, bases: bases, ends: ends, k: k, lines: [], cur: [], x: 0.0, top: 0.0, asc: asc, desc: desc,
                            asc0: (probe.ascent as float) / k, desc0: (probe.descent as float) / k }
         let most = match w {
@@ -586,14 +581,14 @@ impl Engine {
     // A paragraph (the node `index`, element `eid`) in `r`: its pieces'
     // drawing, its links' nodes, its part of its scope's selection (behind
     // the glyphs); where its text is kept for the events.
-    fun place_para(var self, eid: int, spec: ParaSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
+    priv fun place_para(var self, eid: int, spec: ParaSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
         let pl = self.para_layout(spec.spans, e, Some(r.width))
         let k = e.scale
         let th = e.theme
-        let fg = th.color(match e.foreground {
+        let fg = th.color(on_tint(match e.foreground {
             Some(c) => c
             None => if e.disabled { Color.SecondaryText } else { Color.Text }
-        })
+        }, e))
         var bgs: [Op] = []
         var ops: [Op] = []
         var label = StringBuilder()
@@ -626,17 +621,17 @@ impl Engine {
                         bgs.push(Op.Fill(Outline { rect: rect(x - pad, base - asc - 1.0, p.width + 2.0 * pad, asc + desc + 2.0), radius: 3.0, oval: false }, th.color(bg)))
                     }
                     let col = match sp.color {
-                        Some(c) => th.color(c)
-                        None => if sp.link.len() > 0 { th.color(Color.Accent) } else { fg }
+                        Some(c) => th.color(on_tint(c, e))
+                        None => if sp.link.len() > 0 { th.color(on_tint(Color.Accent, e)) } else { fg }
                     }
                     if piece.trim().len() > 0 {
                         var g = glyph_run(piece, l, x, base - asc, k, col)
-                        if sp.bold && e.faces.bold.is_some() {
-                            g.face = 1
-                        } else if sp.bold {
+                        let style = e.faces.styled(sp.bold, sp.italic)
+                        g.face = style.index
+                        if style.strike {
                             g.bold = (px * k / 22.0).max(0.6)
                         }
-                        if sp.italic {
+                        if style.slant {
                             g.slant = 0.2
                         }
                         ops.push(Op.Glyphs(g))
@@ -664,7 +659,11 @@ impl Engine {
         if let Some(sel) = self.scroll.text.sels.get(scope) {
             let accent = th.color(Color.Accent)
             let col = tint(accent, if self.scroll.text.active == scope { 80u8 } else { 36u8 })
-            bgs.extend(selection_ops(here, sel, col))
+            let marks = selection_ops(here, sel, col)
+            if marks.len() > 0 {
+                ops = inked(ops, marks, [accent, th.color(Color.SecondaryText)], th.color(Color.Text))
+            }
+            bgs.extend(marks)
         }
         bgs.extend(ops)
         ops = bgs
@@ -723,43 +722,39 @@ impl Engine {
 
 // Rows that scroll, built only while they show, each measured when it is
 // built (internal): how many, a row's view by its index, a row's height
-// estimated before it is measured (its index, the width), what the rows
-// are (`key`: a change forgets the heights measured), the space between
-// rows, and the first row built (written by the matcher). A list of rows
-// of one height is `list`; this is the one of measured heights
-// (MYLA-1226 can build on it).
+// estimated before it is measured (its index, the width), what the rows are
+// (`key`: a change forgets the heights measured), the space between rows,
+// and the first row built (written by the matcher). A list of rows of one
+// height is `list`; this is the one of measured heights.
 pub struct RowsSpec {
-    count: int,
-    build: (int) -> View,
-    estimate: (int, float) -> float,
-    key: str,
-    spacing: int,
-    first: int,
+    priv count: int,
+    priv build: (int) -> View,
+    priv estimate: (int, float) -> float,
+    priv key: str,
+    priv spacing: int,
+    priv first: int,
     // the rows' text, for a selection across them (a `markdown` page's;
     // None: each paragraph inside is a selection of its own)
-    doc: Option<DocText>,
+    priv doc: Option<DocText>,
 }
 
 // What rows of measured heights keep by element (internal): the heights
 // measured (-1: not yet), at the width `width`, for the rows `key`.
 pub struct DocState {
-    key: str,
-    width: float,
-    heights: [float],
+    priv key: str,
+    priv width: float,
+    priv heights: [float],
 }
 
-// `count` rows, each `build(i)`, scrolling vertically, of which only those
-// that show (and a few more) are built and laid out; `estimate(i, w)` is a
-// row's height at the width `w` until it has been measured, `key` names
-// the rows (when it changes, the heights measured are forgotten).
+// Rows of any height that scroll; only those in sight are built. `estimate(i,
+// width)` guesses the height of a row not yet shown. Another `key` means other
+// rows.
 pub fun measured_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, spacing: int = 0) -> View {
     return view_of(Kind.Rich(RichPart.Rows(RowsSpec { count: count, build: build, estimate: estimate, key: key, spacing: spacing, first: 0, doc: None }), []))
 }
 
-// Rows of measured heights that are one document (internal: `markdown`'s
-// page): a selection goes across its paragraphs, their positions the rows'
-// and the paragraphs' numbers (`paragraph_at`), its text from `doc`, which
-// knows the rows not built.
+// Like `measured_rows`, for rows whose text can be selected across: `doc`
+// gives the text of every row.
 pub fun document_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, doc: DocText) -> View {
     return view_of(Kind.Rich(RichPart.Rows(RowsSpec { count: count, build: build, estimate: estimate, key: key, spacing: 0, first: 0, doc: Some(doc) }), []))
 }
@@ -818,10 +813,10 @@ impl DocState {
 // the header), the columns' alignment (-1 left, 0 centre, 1 right), and
 // what it is (`key`: its widths are kept by it).
 pub struct TableSpec {
-    key: str,
-    cells: [[[Span]]],
-    aligns: [int],
-    on_link: (str) -> Action,
+    priv key: str,
+    priv cells: [[[Span]]],
+    priv aligns: [int],
+    priv on_link: (str) -> Action,
 }
 
 // A cell's padding across and down, a column's least width, in points.
@@ -876,7 +871,7 @@ pub fun table_row(spec: TableSpec, row: int, doc_row: int = 0, first: int = 0) -
 
 impl Engine {
     // A table's columns' widths within `w` points, kept by the table.
-    fun table_widths(var self, spec: TableSpec, e: Env, w: float) -> [float] {
+    priv fun table_widths(var self, spec: TableSpec, e: Env, w: float) -> [float] {
         let key = f"{spec.key}|{w}|{e.scale}"
         if let Some(known) = self.scroll.text.tables.get(key) {
             return known
@@ -901,7 +896,7 @@ impl Engine {
 
     // ---- the parts' sizes and places ----------------------------------------
 
-    fun rich_size(var self, r: RichPart, kids: [View], e: Env, p: Proposal) -> Size {
+    priv fun rich_size(var self, r: RichPart, kids: [View], e: Env, p: Proposal) -> Size {
         match r {
             Para(spec) => {
                 let pl = self.para_layout(spec.spans, e, p.width)
@@ -940,7 +935,7 @@ impl Engine {
         }
     }
 
-    fun place_rich(var self, v: View, r: RichPart, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
+    priv fun place_rich(var self, v: View, r: RichPart, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
         match r {
             Para(spec) => { return self.place_para(v.eid, spec, kids, e, cur, index, depth, clip) }
             Rows(spec) => { return self.place_rows(v.eid, spec, kids, e, cur, index, depth, clip) }
@@ -978,7 +973,7 @@ impl Engine {
     // measured at its width, the first row shown kept where it was while
     // the rows above it are measured, the rows placed, the content's height
     // the heights measured and the others estimated.
-    fun place_rows(var self, eid: int, spec: RowsSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
+    priv fun place_rows(var self, eid: int, spec: RowsSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
         let k = e.scale
         var st = match self.scroll.text.docs.get(eid) {
             Some(known) => known
@@ -1029,9 +1024,13 @@ impl Engine {
             y += h + gap
         }
         self.scroll.text.scope = outer
-        let (need_a, need_b) = st.shown(spec, ss.y, cur.height)
-        if spec.count > 0 && (need_a + ROWS_MARGIN < spec.first || need_b - ROWS_MARGIN > spec.first + kids.len()) {
-            self.scroll.again = true
+        // the rows built don't cover what is shown: lay out again (the rows
+        // seen, without `shown`'s margin, which stops at the last row)
+        if spec.count > 0 {
+            let seen_b = st.row_at(spec, ss.y + cur.height - 1.0 / k) + 1
+            if st.row_at(spec, ss.y) < spec.first || seen_b > spec.first + kids.len() {
+                self.scroll.again = true
+            }
         }
         self.scroll.states[eid] = ss
         self.scroll.text.docs[eid] = st
@@ -1047,7 +1046,7 @@ impl Matcher {
     // A rich text part (element `eid`): a paragraph gets a node for each
     // piece of its links and learns which link the pointer is over; rows
     // get the rows their viewport shows.
-    fun rich_resolve(self, v: View, r: RichPart, eid: int, e: Env) -> View {
+    priv fun rich_resolve(self, v: View, r: RichPart, eid: int, e: Env) -> View {
         match r {
             Para(spec) => {
                 var kids: [View] = []
@@ -1114,11 +1113,8 @@ impl Matcher {
 pub const SELECTABLE: str = "selectable"
 
 impl View {
-    // Whether the rich text inside can be selected with the pointer (it can
-    // by default; `false` turns it off, as for a label). On a `text` view
-    // itself, `true` makes it a paragraph of one span that can be selected:
-    // plain text is a label by default, as on the platforms (a click on a
-    // card's title or a list row's shouldn't start a selection).
+    // Whether the user can select the text inside. Rich text can be selected
+    // unless you switch it off; a plain `text` only if you switch it on.
     fun selectable(self, yes: bool = true) -> View {
         if yes {
             if let Text(s) = self.kind {
@@ -1131,14 +1127,13 @@ impl View {
     }
 }
 
-// A place in a document of rich text: the row `row` of its page (0 for a
-// paragraph alone), its paragraph `para` (0 for the first) and the byte
-// offset `at` in that paragraph's text (at a grapheme cluster's start).
+// A place in a document of rich text: the row, the paragraph in it, and the
+// position in its text.
 #derive(Eq)
 pub struct TextPos {
-    row: int,
-    para: int,
-    at: int,
+    priv row: int,
+    priv para: int,
+    priv at: int,
 }
 
 impl Format for TextPos {
@@ -1169,45 +1164,43 @@ fun pos_ordered(a: TextPos, b: TextPos) -> (TextPos, TextPos) {
 // selected (`lo` to `hi`).
 #derive(Eq)
 pub struct RichSel {
-    anchor: TextPos,
-    caret: TextPos,
-    by: int,
-    lo: TextPos,
-    hi: TextPos,
+    priv anchor: TextPos,
+    priv caret: TextPos,
+    priv by: int,
+    priv lo: TextPos,
+    priv hi: TextPos,
 }
 
 fun sel_of(a: TextPos, b: TextPos, by: int) -> RichSel {
     return RichSel { anchor: a, caret: b, by: by, lo: a, hi: b }
 }
 
-// A document's text by rows (internal): what a page hands the framework
-// so that a selection knows its text where its rows aren't built. `paras(i)`
-// is row `i`'s paragraphs, in order, each as what separates it from the
-// paragraph before (a line break; a tab between a table's cells) and its
-// text (its spans' texts joined, as `paragraph_at` was given them).
+// The text of a document, row by row, for selecting across rows that aren't
+// shown. `paras(i)` gives a row's paragraphs, each with what separates it from
+// the one before.
 pub struct DocText {
-    count: int,
-    paras: (int) -> [(str, str)],
+    priv count: int,
+    priv paras: (int) -> [(str, str)],
 }
 
 // A piece of a placed paragraph's line: bytes `start` to `end` of the
 // paragraph's text, at `x` window points, `width` wide, laid out as
 // `layout` (at the device's scale; its offsets from `start`).
 pub struct PlacedPiece {
-    start: int,
-    end: int,
-    x: float,
-    width: float,
-    layout: font.TextLayout,
+    priv start: int,
+    priv end: int,
+    priv x: float,
+    priv width: float,
+    priv layout: font.TextLayout,
 }
 
 // A placed line: its top and height (window points), the bytes it holds.
 pub struct PlacedLine {
-    top: float,
-    height: float,
-    start: int,
-    end: int,
-    pieces: [PlacedPiece],
+    priv top: float,
+    priv height: float,
+    priv start: int,
+    priv end: int,
+    priv pieces: [PlacedPiece],
 }
 
 // A paragraph as the last layout placed it (internal): its scope (the
@@ -1215,14 +1208,14 @@ pub struct PlacedLine {
 // the scope's document, its text, its box and lines, the scale, and
 // whether it can be selected.
 pub struct ParaPlaced {
-    scope: int,
-    row: int,
-    para: int,
-    text: str,
-    rect: Rect,
-    lines: [PlacedLine],
-    scale: float,
-    selectable: bool,
+    priv scope: int,
+    priv row: int,
+    priv para: int,
+    priv text: str,
+    priv rect: Rect,
+    priv lines: [PlacedLine],
+    priv scale: float,
+    priv selectable: bool,
 }
 
 // Where the line after the one that ended at `at` starts: after the line
@@ -1249,7 +1242,7 @@ fun char_cut(t: str, at: int) -> int {
 }
 
 impl ParaPlaced {
-    fun pos(self, at: int) -> TextPos {
+    priv fun pos(self, at: int) -> TextPos {
         return TextPos { row: self.row, para: self.para, at: at }
     }
 
@@ -1257,7 +1250,7 @@ impl ParaPlaced {
     // paragraph its start, below it its end, else on the line there the
     // nearer side of the character under it (before a line, its start;
     // after it, its end).
-    fun offset_at(self, x: float, y: float) -> int {
+    priv fun offset_at(self, x: float, y: float) -> int {
         if self.lines.len() == 0 || y < self.rect.y {
             return 0
         }
@@ -1282,7 +1275,7 @@ impl ParaPlaced {
 
     // Where the caret before byte `at` of the line `l` stands, x in window
     // points.
-    fun x_of(self, l: PlacedLine, at: int) -> float {
+    priv fun x_of(self, l: PlacedLine, at: int) -> float {
         for p in l.pieces {
             if at >= p.start && at <= p.end {
                 let (cx, _, _) = p.layout.caret(at - p.start)
@@ -1299,12 +1292,79 @@ impl ParaPlaced {
     // How far `(x, y)` is from the paragraph's box (across counting less
     // than down, so that the paragraph beside a point wins over the one
     // above it).
-    fun distance(self, x: float, y: float) -> float {
+    priv fun distance(self, x: float, y: float) -> float {
         let r = self.rect
         let dx = (r.x - x).max(0.0).max(x - r.max_x())
         let dy = (r.y - y).max(0.0).max(y - r.max_y())
         return dy * 4.0 + dx
     }
+}
+
+// The drawing `ops` of a paragraph's text over its selection's fills `marks`:
+// what is in one of the `faint` colours, too faint on the tint, in `ink` where
+// it is selected (MYLA-1716).
+fun inked(ops: [Op], marks: [Op], faint: [image.Color], ink: image.Color) -> [Op] {
+    var out: [Op] = []
+    for op in ops {
+        let (box, col) = match op {
+            Glyphs(g) => (rect(g.x, g.y, g.width, g.height), g.color)
+            Fill(o, c) => (o.rect, c)
+            _ => (rect(0.0, 0.0, 0.0, 0.0), ink)
+        }
+        var hit: Option<Rect> = None
+        if faint.contains(col) {
+            for m in marks {
+                if let Fill(o, _) = m {
+                    if !o.rect.intersect(box).is_empty() {
+                        hit = Some(o.rect)
+                    }
+                }
+            }
+        }
+        let Some(r) = hit else {
+            out.push(op)
+            continue
+        }
+        let dark = match op {
+            Glyphs(g) => {
+                var h = g
+                h.color = ink
+                Op.Glyphs(h)
+            }
+            Fill(o, _) => Op.Fill(o, ink)
+            other => other
+        }
+        if r.x <= box.x + 0.5 && r.max_x() >= box.max_x() - 0.5 {
+            out.push(dark)
+            continue
+        }
+        // selected in part: each part through a clip of its own
+        let edges = [(box.x - 4.0, r.x, op), (r.x, r.max_x(), dark), (r.max_x(), box.max_x() + 8.0, op)]
+        for (a, b, part) in edges {
+            if b > a {
+                out.push(Op.PushClip(Outline { rect: rect(a, box.y - 4.0, b - a, box.height + 8.0), radius: 0.0, oval: false }))
+                out.push(part)
+                out.push(Op.PopClip)
+            }
+        }
+    }
+    return out
+}
+
+#test
+fun what_is_selected_of_a_link_takes_the_text_s_colour() {
+    let blue = image.rgb(0u8, 0u8, 200u8)
+    let ink = image.rgb(0u8, 0u8, 0u8)
+    let line = (x: float, w: float) => Outline { rect: rect(x, 0.0, w, 10.0), radius: 0.0, oval: false }
+    let mark = (x: float, w: float) => [Op.Fill(line(x, w), image.rgba(0u8, 0u8, 200u8, 80u8))]
+    let link = [Op.Fill(line(10.0, 20.0), blue)]
+    // all of it, none of it, its first half
+    assert(inked(link, mark(0.0, 40.0), [blue], ink) == [Op.Fill(line(10.0, 20.0), ink)])
+    assert(inked(link, mark(30.0, 40.0), [blue], ink) == link)
+    let half = inked(link, mark(0.0, 20.0), [blue], ink)
+    assert(half.len() == 6 && half[1] == Op.Fill(line(10.0, 20.0), ink) && half[4] == link[0])
+    // other colours stay
+    assert(inked(link, mark(0.0, 40.0), [ink], ink) == link)
 }
 
 // What the paragraph `p` draws of the selection `sel` in its scope: a fill
@@ -1391,7 +1451,7 @@ impl TextWorld {
     // The text the selection kept by `scope` holds (`short`: its first
     // 1,000 bytes, as the semantic tree shows it): from the page's document
     // for a page, rows not built included, else the paragraph's own.
-    fun selected_text(self, scope: int, short: bool) -> str {
+    priv fun selected_text(self, scope: int, short: bool) -> str {
         let Some(s) = self.sels.get(scope) else {
             return ""
         }
@@ -1409,7 +1469,7 @@ impl TextWorld {
     }
 
     // All of the scope's document selected.
-    fun select_all(var self, scope: int) {
+    priv fun select_all(var self, scope: int) {
         var end = TextPos { row: 0, para: 0, at: 0 }
         if let Some(d) = self.texts.get(scope) {
             end = doc_end(d)
@@ -1445,7 +1505,7 @@ const SELECT_SLOP: float = 4.0
 impl Interaction {
     // The topmost paragraph that can be selected under `(x, y)` points, as
     // its node's index, or -1.
-    fun para_under(self, nodes: [Node], x: float, y: float) -> int {
+    priv fun para_under(self, nodes: [Node], x: float, y: float) -> int {
         var i = nodes.len()
         while i > 0 {
             i -= 1
@@ -1464,7 +1524,7 @@ impl Interaction {
 
     // The place in the document of `scope` nearest `(x, y)` points, among
     // its paragraphs placed now, and that paragraph's text.
-    fun nearest_in(self, nodes: [Node], scope: int, x: float, y: float) -> Option<(TextPos, str)> {
+    priv fun nearest_in(self, nodes: [Node], scope: int, x: float, y: float) -> Option<(TextPos, str)> {
         var best: Option<ParaPlaced> = None
         var bd = BIG
         for n in nodes {
@@ -1488,7 +1548,7 @@ impl Interaction {
     }
 
     // The selection of another scope gone, `scope`'s set to `s` and active.
-    fun put_sel(var self, scope: int, s: RichSel) {
+    priv fun put_sel(var self, scope: int, s: RichSel) {
         let was = self.scroll.text.active
         if was != 0 && was != scope {
             self.scroll.text.sels.remove(was)
@@ -1502,7 +1562,7 @@ impl Interaction {
     // selection extended to it), a word on a double click, the paragraph on
     // a triple click. A page takes the focus (ctrl+a and its keys); a
     // paragraph alone takes it from where it was.
-    fun select_press(var self, nodes: [Node], p: ParaPlaced, at: TextPos) {
+    priv fun select_press(var self, nodes: [Node], p: ParaPlaced, at: TextPos) {
         let scope = p.scope
         let shift = self.shift || self.scroll.mods.shift
         var s = sel_of(at, at, 1)
@@ -1527,7 +1587,7 @@ impl Interaction {
     // The selection of `scope` drawn out to `to` in a paragraph whose text
     // is `t`: by clusters, or by words or paragraphs from what the double
     // or triple click selected.
-    fun select_to(var self, scope: int, to: TextPos, t: str) {
+    priv fun select_to(var self, scope: int, to: TextPos, t: str) {
         let Some(old) = self.scroll.text.sels.get(scope) else {
             return
         }
@@ -1554,7 +1614,7 @@ impl Interaction {
 
     // The active selection dropped by a press on the node `h` (-1: none)
     // that doesn't keep it.
-    fun drop_selection(var self, nodes: [Node], h: int) {
+    priv fun drop_selection(var self, nodes: [Node], h: int) {
         let scope = self.scroll.text.active
         if scope == 0 || (h >= 0 && keeps_selection(nodes[h].handler)) {
             return
@@ -1570,7 +1630,7 @@ impl Interaction {
     // that follows; a press on a link fires it unless the pointer moves,
     // which selects; ctrl+a in the focused page (or with nothing focused)
     // selects its whole document. None: the event goes on.
-    fun rich_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+    priv fun rich_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
         let none: [Action] = []
         match e {
             PointerButton(Left, true, px, py) => {
@@ -1680,7 +1740,7 @@ impl Interaction {
 
     // The text of rich text selected now: the active selection's (what a
     // copy takes), its whole text.
-    fun rich_selected(self) -> str {
+    priv fun rich_selected(self) -> str {
         return self.scroll.text.selected_text(self.scroll.text.active, false)
     }
 }

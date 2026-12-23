@@ -17,16 +17,16 @@ Checked at `e70eda2` first: no tutorial in the wiki and no "Why Myla" page; the 
 
 The chapter plan, following the examples' reading order of [[Getting started]] (each chapter names the examples to read beside it):
 
-1. [[Tutorial/First-steps]]: a program, `let`/`var`, types and `as`, functions and default parameters
-2. [[Tutorial/Control-flow]]: `if` as a statement and a value, `for` over ranges and lists, `while`, `match` on values
+1. [[Tutorial/Running-a-program]]: a program, `let`/`var`, types and `as`, functions and default parameters
+2. `Tutorial/Control-flow`: `if` as a statement and a value, `for` over ranges and lists, `while`, `match` on values
 3. [[Tutorial/Structs-and-methods]]: structs, `impl`, `var self`, value semantics, `#derive(Eq)`
 4. [[Tutorial/Enums-and-match]]: enums with data, exhaustive `match`, `Option`, `Result` and `?`
-5. [[Tutorial/Collections-and-text]]: lists, slices and `^`, maps, strings and chars, format specs, `StringBuilder`
+5. `Tutorial/Collections-and-text`: lists, slices and `^`, maps, strings and chars, format specs, `StringBuilder`
 6. [[Tutorial/Functions-as-values]]: lambdas, closures, function types, `|>`, partial application, `>>`
 7. [[Tutorial/Generics-and-traits]]: generic functions and types, bounds, traits on own and built-in types, operator traits, `Format`
 8. [[Tutorial/Iterators]]: `Iterator<T>`, `for` over one, `std.iter`
-9. [[Tutorial/Modules-tests-and-projects]]: `#test` cases and test functions, modules, `myla new` and `myla.toml`
-10. [[Tutorial/Files-and-errors]]: `std.fs`, `IoError`, `?` across functions, arguments and exit status
+9. `Tutorial/Modules-tests-and-projects`: `#test` cases and test functions, modules, `myla new` and `myla.toml`
+10. `Tutorial/Files-and-errors`: `std.fs`, `IoError`, `?` across functions, arguments and exit status
 11. [[Tutorial/Concurrency]]: `async`/`await`, `async let`, actors, channels
 
 - The pages: [[Tutorial]] (the index) and its 11 chapters, [[Why Myla]] (the motivation: values, the checker, two runners, few dependencies, self-hosting, concurrency, what Myla is not); [[Getting started]] and [[Home]] link to both.

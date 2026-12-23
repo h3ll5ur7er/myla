@@ -9,6 +9,8 @@
 // a method of `Pirate`, so `p.poster()` doesn't compile.
 //
 // Turn it into a method: put it in an `impl Pirate` block with `self`.
+//
+// Look it up: [[Tutorial/Structs-and-methods]].
 struct Pirate {
     name: str,
     bounty: int64,

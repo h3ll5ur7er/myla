@@ -1,0 +1,131 @@
+// Animated changes as pictures (MYLA-1850): a frame in the middle of one,
+// pinned; and that at each step of one, turned round on the way, what was
+// repainted gives the picture a full repaint gives, and its end the picture
+// a run without motion shows. Natively, from the repository's root
+// (MYLA_PIN_PICTURES=1 writes the picture).
+
+import std.test as t
+import ui
+from ui import by, Model, Context, Job, View, TestApp, MotionSetting, vstack, hstack, text, button, toggle, checkbox, picker, progress, tree, for_each, spacer, with_animation
+
+#derive(Eq)
+enum Msg { Open(bool), Tick(bool), Size(str), More, Asking(bool), Sort, Drop }
+
+struct Card {
+    open: bool,
+    ticked: bool,
+    size: str,
+    done: float,
+    asking: bool,
+    rows: [str],
+}
+
+fun card() -> Card {
+    return Card { open: false, ticked: false, size: "S", done: 0.2, asking: false, rows: ["Pears", "Apples", "Figs"] }
+}
+
+impl Model<Msg, ()> for Card {
+    fun update(var self, m: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match m {
+            Open(b) => {
+                self.open = b
+                return [cx.animate(.EaseInOut(0.2))]
+            }
+            Tick(b) => { self.ticked = b }
+            Size(s) => { self.size = s }
+            More => { self.done += 0.3 }
+            Asking(b) => { self.asking = b }
+            Sort => { self.rows = self.rows.sorted() }
+            Drop => { self.rows = self.rows[1:] }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            vstack(spacing: 6, alignment: .Leading) {
+                toggle("Open", cx.bind(self.open, Msg.Open))
+                if self.open {
+                    text("What is inside the card.").foreground(.SecondaryText).transition(.Offset(0, -10))
+                }
+            }
+            .padding(10)
+            .frame(width: 220, alignment: .Leading)
+            .background(.Surface)
+            .corner_radius(10)
+            .shadow()
+            hstack {
+                checkbox("Tick", cx.bind(self.ticked, Msg.Tick))
+                picker("", cx.bind(self.size, Msg.Size), choices: ["S", "M", "L"]) { (s) => s }
+            }
+            progress(self.done)
+            hstack {
+                button("More", cx.send(.More))
+                button("Ask", cx.send(.Asking(true)))
+                    .sheet(is_presented: cx.bind(self.asking, Msg.Asking)) {
+                        vstack {
+                            text("A sheet").font(.Headline)
+                            button("Close", cx.send(.Asking(false)))
+                        }
+                        .padding(16)
+                    }
+                button("Sort", with_animation(.Spring(0.3, 0.3), cx.send(.Sort)))
+                button("Drop", with_animation(.Default, cx.send(.Drop)))
+            }
+            for_each(self.rows, (r) => r) { (r) => text(r).padding(h: 8, v: 2).background(.Control).corner_radius(4).opacity(0.8) }
+        }
+        .padding(12)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+fun app(k: float) -> TestApp<Card, Msg, ()> {
+    return ui.test(card(), ()).size(330, 300).scale(k)
+}
+
+#test
+async fun a_frame_in_the_middle() {
+    var a = app(2.0).motion(.Full)
+    await a.press(by.label("Tick"))
+    await a.press(by.label("L"))
+    await a.press(by.label("More"))
+    await a.press(by.label("Sort"))
+    await a.press(by.label("Open"))
+    a.advance(0)
+    a.advance(80)
+    a.expect_picture("tests/ui/pictures/motion-middle-2x.png")
+}
+
+#test
+async fun a_sheet_on_its_way() {
+    var a = app(1.0).motion(.Full)
+    await a.press(by.label("Ask"))
+    a.advance(0)
+    a.advance(50)
+    a.expect_picture("tests/ui/pictures/motion-sheet-1x.png")
+}
+
+#test
+async fun each_step_repaints_what_it_changes() {
+    for k in [1.0, 1.5, 2.0] {
+        var a = app(k).motion(.Full)
+        var still = app(k)
+        a.advance(0)
+        for name in ["Tick", "Open", "More", "Sort", "Open", "M", "Drop", "Ask", "Close", "Open", "Drop"] {
+            await a.press(by.label(name))
+            await still.press(by.label(name))
+            // less than any of them takes: the next one meets them on the way
+            for _ in 0..4 {
+                a.advance(17)
+                let shown = a.picture()
+                a.rt.full = true
+                t.expect(a.picture() == shown)
+            }
+        }
+        for _ in 0..40 {
+            a.advance(17)
+        }
+        still.advance(0)
+        t.expect(a.picture() == still.picture())
+    }
+}

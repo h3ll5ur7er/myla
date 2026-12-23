@@ -1,8 +1,8 @@
-// The test driver (MYLA-1185, docs/Architecture/UI.md): a program's views
-// tested without a display. `ui.test(model, deps)` runs the model's tree
-// in memory; a test finds elements through the semantic tree the way a
-// user does (`by.label("+")`) and acts through the events a user makes.
-// Jobs run only in `settle()` (D355), so a test decides when work happens.
+// The test driver (docs/Architecture/UI.md): a program's views tested
+// without a display. `ui.test(model, deps)` runs the model's tree in memory;
+// a test finds elements through the semantic tree the way a user does
+// (`by.label("+")`) and acts through the events a user makes. Jobs run only
+// in `settle()`, so a test decides when work happens.
 
 import std.task as task
 import std.fs as fs
@@ -11,16 +11,25 @@ import std.png as png
 import std.image as image
 import std.process as process
 import std.test as stdtest
+from std.json import Json, ToJson, FromJson
 from std.task import Group
 import std.window as window
-from std.window import Window, Event, Key, Button, Modifiers, Cursor, no_modifiers
+from std.window import Window, Event, Key, Button, Modifiers, Cursor, WindowRequest, WindowPart, no_modifiers, composition
 from std.image import Image8, Layout
 from .theme import Theme, Color, light
 from .app import Model, Runtime, runtime_with
 from .fonts import Typeface, typeface
-from .events import Semantic, semantics_of, tree_text
+from .events import Semantic, semantics_of, tree_text, slot_around, view_slot_around
+from .local import state_path, json_field, json_with
 from .by import Query, matches
 from .shortcuts import conflicts
+from .view import AccessAction, Announcement
+from .motion import MotionSetting
+import .access as access
+from .access import AccessPort
+from .titlebar import TitleBar, BarPlan, bar_plan, system_bar
+from .audit import Finding, audit_of, labels_of, language_audit_of
+from std.i18n import Catalog
 
 // The vendored test font, so pictures don't depend on the machine.
 pub const TEST_FONT: str = "tests/burn/data/images/fonts/MylaTestSans.ttf"
@@ -30,16 +39,21 @@ pub const TEST_FONT: str = "tests/burn/data/images/fonts/MylaTestSans.ttf"
 // and the scale.
 pub struct TestApp<S, M, D> {
     rt: Runtime<S, M, D>,
-    theme: Theme,
+    priv theme: Theme,
     face: Option<font.Font>,
-    bold_face: Option<font.Font>,
-    width: int,
-    height: int,
+    priv faces: Typeface,
+    priv width: int,
+    priv height: int,
     scale: float,
-    clock_ms: int64,
+    priv clock_ms: int64,
     // a headless window for the clipboard (MYLA-1215): the app's own, or
     // shared with another's (`share_clipboard`)
-    win: Window,
+    priv win: Window,
+    // the title bar asked for (`title_bar`)
+    priv bar: BarPlan,
+    // `win` is the run's own (the automation server's driver), whose loop
+    // asks it and takes its events
+    priv served: bool,
 }
 
 // The test font if it is where tests run (the repository's root), else
@@ -57,17 +71,51 @@ pub fun test_face() -> Option<font.Font> {
 // font).
 pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     let face = test_face()
-    return TestApp { rt: runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0), theme: light(), face: face,
-                     bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
+    var rt = runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0)
+    // the driver hears what is announced (MYLA-1581) and keeps it
+    rt.hearing = true
+    rt.keep_said = true
+    rt.reduce_motion(true)
+    return TestApp { rt: rt, theme: light(), face: face,
+                     faces: typeface(face), width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0), bar: system_bar(), served: false }
 }
 
 impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
-    fun remake(self) -> TestApp<S, M, D> {
+    priv fun remake(self) -> TestApp<S, M, D> {
         var t = self
         let px = ((self.width as float) * self.scale) as int
         let py = ((self.height as float) * self.scale) as int
-        t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, typeface(self.face, self.bold_face), px, py, self.scale)
+        // `face` may have been set by itself
+        let tf = self.faces.with_regular(self.face)
+        t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, tf, px, py, self.scale)
+        t.rt.set_lang(self.rt.lang())
+        t.rt.hearing = true
+        t.rt.keep_said = true
+        t.rt.frame_of(self.win, self.bar)
+        t.rt.reduce_motion(self.rt.motion.reduced)
         return t
+    }
+
+    // The window speaks the locale `tag`. A test runs in the reference
+    // locale unless it says so, never in the machine's.
+    fun locale(self, tag: str) -> TestApp<S, M, D> {
+        var t = self
+        t.rt.set_lang(self.rt.lang().with_tags(if tag.len() > 0 { [tag] } else { [] }))
+        return t.remake()
+    }
+
+    // The catalogs of the messages of `domain` (a generated module's
+    // `catalog_for`), as `Options.messages` gives them a run.
+    fun messages(self, domain: str, make: ([str]) -> Catalog) -> TestApp<S, M, D> {
+        var t = self
+        t.rt.set_lang(self.rt.lang().with_messages(domain, make))
+        return t.remake()
+    }
+
+    // The tag of the locale the window speaks (negotiated: `de-CH`).
+    fun lang_tag(var self) -> str {
+        self.fresh()
+        return self.rt.lang_tag()
     }
 
     // Drawn with the faces `tf` (`ui.carried()`: the font the tools carry,
@@ -75,8 +123,55 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     fun typeface(self, tf: Typeface) -> TestApp<S, M, D> {
         var t = self
         t.face = tf.regular
-        t.bold_face = tf.bold
+        t.faces = tf
         return t.remake()
+    }
+
+    // Tests a program that asks for this title bar in its options, in a window
+    // with the title `title`. Without it the system draws the title bar.
+    fun title_bar(self, t: TitleBar, title: str = "") -> TestApp<S, M, D> {
+        var a = self
+        a.bar = bar_plan(t)
+        a.win = window.headless(1, 1, 1.0, framed: !a.bar.own)
+        a.win.set_title(title)
+        return a.remake()
+    }
+
+    // What the window was asked to do so far, by its title bar, its edges and
+    // `e.window.request`: `.Move`, `.Minimize`, …. It becomes maximised when
+    // asked, but keeps its size.
+    fun window_requests(self) -> [WindowRequest] {
+        return self.win.requested()
+    }
+
+    // Which parts of the window are its title bar to the system, in pixels
+    // (Windows is told them); the last at a point counts.
+    fun window_parts(var self) -> [(WindowPart, image.Rect)] {
+        self.fresh()
+        return self.rt.ui.window_parts(self.rt.nodes, self.scale)
+    }
+
+    // The window given what was asked of it, and what it says to that.
+    priv async fun ask_window(var self) {
+        if self.served {
+            return
+        }
+        self.win = self.rt.ask_window(self.win)
+        while let Some(e) = await self.win.next_event() {
+            match e {
+                State(_) => { await self.rt.event(e) }
+                Close => { let going = await self.rt.close_pressed() }
+                _ => {}
+            }
+        }
+    }
+
+    // Whether animations run. A test sees each change's end at once unless it
+    // says `.motion(.Full)`; then `advance` takes it through one.
+    fun motion(self, m: MotionSetting) -> TestApp<S, M, D> {
+        var t = self
+        t.rt.reduce_motion(m != MotionSetting.Full)
+        return t
     }
 
     // The window's size in points.
@@ -144,9 +239,54 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // A window event, as the window would give it; then the messages its
     // actions posted applied (their jobs wait for `settle`).
     async fun send(var self, e: Event) {
-        await self.rt.event(e)
+        if e == Event.Close {
+            let going = await self.rt.close_pressed()
+        } else {
+            await self.rt.event(e)
+        }
         await self.rt.clip_with(self.win)
+        await self.ask_window()
         let n = await self.rt.drain()
+        if self.rt.ui.overlay.hooks.len() > 0 {
+            // a focus the model moved is told, as the loop does after a frame
+            self.fresh()
+            let m = await self.rt.drain()
+        }
+        await self.rt.publish("")
+    }
+
+    // Applies the message `m`, as if a job had sent it.
+    fun post(var self, m: M) {
+        self.rt.apply(m)
+    }
+
+    // Whether the window has closed: by its close button, or by
+    // `cx.close_window()`. The driver goes on all the same.
+    fun is_closed(self) -> bool {
+        return self.rt.closing
+    }
+
+    // A port as an accessibility service gets it, for testing one. What it
+    // asks for is done at `settle()`.
+    fun listen(var self) -> AccessPort {
+        let p = self.rt.bridge(None)
+        self.rt.listen_from_start()
+        return p
+    }
+
+    // Does something to an element as a screen reader does, without the mouse.
+    // `text` is the value for `.SetValue` and `.SetText`. The test fails if
+    // the element doesn't offer it.
+    async fun act(var self, q: Query, a: AccessAction, text: str = "") {
+        let s = self.find(q)
+        let why = await self.rt.perform(s.eid, a, text)
+        if why.len() > 0 {
+            stdtest.fail(f"{q}: {why}")
+        }
+        await self.rt.clip_with(self.win)
+        await self.ask_window()
+        let n = await self.rt.drain()
+        await self.rt.publish("")
     }
 
     // A press and release of the pointer at the centre of the element `q`.
@@ -160,8 +300,8 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         await self.send(Event.PointerButton(Button.Left, false, x, y))
     }
 
-    // Two presses and releases at the centre of the element `q`, at one
-    // time on the frame clock: a double click (MYLA-1216).
+    // Two presses and releases at the centre of the element `q`, at one time
+    // on the frame clock: a double click.
     async fun double_click(var self, q: Query) {
         await self.clicks(q, 2)
     }
@@ -171,7 +311,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         await self.clicks(q, 3)
     }
 
-    async fun clicks(var self, q: Query, n: int) {
+    priv async fun clicks(var self, q: Query, n: int) {
         let s = self.find(q)
         let x = (s.rect.x + s.rect.width / 2.0) * self.scale
         let y = (s.rect.y + s.rect.height / 2.0) * self.scale
@@ -182,9 +322,8 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         }
     }
 
-    // The pointer pressed at `(x0, y0)` points, moved to `(x1, y1)` in
-    // `steps` steps and released there (with `n` presses: `n - 1` clicks
-    // before, a double click's drag for 2); shift held with `shift`.
+    // Drags the mouse from point to point, in points of the window. `n` is the
+    // number of clicks at the start, 2 for a double click.
     async fun pointer_drag(var self, x0: float, y0: float, x1: float, y1: float, steps: int = 4, n: int = 1, shift: bool = false) {
         let k = self.scale
         if shift {
@@ -206,6 +345,77 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         }
     }
 
+    // The `local` value with this name at the element `q`, if there is one of
+    // type `T`.
+    fun local<T: FromJson>(var self, q: Query, name: str) -> Option<T> {
+        let eid = self.slot_of(q, name)
+        if eid == 0 {
+            return None
+        }
+        let j = match self.rt.ui.slots.get(eid) {
+            Some(x) => x
+            None => self.rt.ui.locals[eid]
+        }
+        return T.from_json(j).ok()
+    }
+
+    // Sets the `local` value with this name at the element `q`. The test fails
+    // if there is none.
+    fun set_local<T: ToJson>(var self, q: Query, name: str, v: T) {
+        let eid = self.slot_of(q, name)
+        if eid == 0 {
+            stdtest.fail(f"no slot '{name}' around or inside what {q} matches")
+        }
+        self.rt.ui.slots[eid] = v.to_json()
+        self.rt.look_dirty = true
+    }
+
+    // A field of a view's state at the element `q`: `"open"`, or `"more.open"`
+    // for the view `more`. `None` if there is none of type `T`.
+    fun state<T: FromJson>(var self, q: Query, path: str) -> Option<T> {
+        let (view, f) = state_path(path)
+        let at = self.find(q).node
+        let eid = view_slot_around(self.rt.nodes, at, view)
+        if eid == 0 {
+            return None
+        }
+        let j = match self.rt.ui.slots.get(eid) {
+            Some(x) => x
+            None => self.rt.ui.locals[eid]
+        }
+        let Some(v) = json_field(j, f) else {
+            return None
+        }
+        return T.from_json(v).ok()
+    }
+
+    // Sets a field of a view's state at the element `q`, named as for `state`.
+    // The test fails if there is none.
+    fun set_state<T: ToJson>(var self, q: Query, path: str, v: T) {
+        let (view, f) = state_path(path)
+        let at = self.find(q).node
+        let eid = view_slot_around(self.rt.nodes, at, view)
+        if eid == 0 {
+            stdtest.fail(f"no view's state around or inside what {q} matches for '{path}'")
+        }
+        let j = match self.rt.ui.slots.get(eid) {
+            Some(x) => x
+            None => self.rt.ui.locals[eid]
+        }
+        if json_field(j, f).is_none() {
+            stdtest.fail(f"the view's state around what {q} matches has no field '{f}'")
+        }
+        self.rt.ui.slots[eid] = json_with(j, f, v.to_json())
+        self.rt.look_dirty = true
+    }
+
+    // The element of the slot `name` around (else inside) the one element
+    // `q` matches; 0 for none.
+    priv fun slot_of(var self, q: Query, name: str) -> int {
+        let at = self.find(q).node
+        return slot_around(self.rt.nodes, at, name)
+    }
+
     // The selection of the element `q`: its anchor and caret as byte
     // offsets in its value ((-1, -1): none, and for rich text).
     fun selection(var self, q: Query) -> (int, int) {
@@ -216,6 +426,35 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // `textarea`, a paragraph, a `markdown` page), its first 1,000 bytes.
     fun selected_text(var self, q: Query) -> str {
         return self.find(q).selected
+    }
+
+    // Problems for people who use a screen reader or see badly: missing names,
+    // weak contrast, small targets, an odd order of Tab. An empty list is a
+    // pass.
+    fun audit(var self) -> [Finding] {
+        self.fresh()
+        return audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.rt.ground.color(Color.Window),
+                        self.width as float, self.height as float)
+    }
+
+    // Texts that aren't translated, are cut, or lie outside the window. Run it
+    // in the test language: `.locale("qps")`.
+    fun language_audit(var self) -> [Finding] {
+        self.fresh()
+        // a copy of the run, in the reference's language: its elements keep
+        // their numbers, and this one stays as it is
+        var other = self.rt
+        other.set_lang(other.lang().with_tags([]))
+        other.rebuild()
+        let reference = labels_of(other.nodes, semantics_of(other.nodes, other.ui), self.face)
+        return language_audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.face,
+                                 self.width as float, self.height as float, reference: reference, tag: other.lang_tag())
+    }
+
+    // What a screen reader was told to say so far, in order.
+    fun announcements(var self) -> [Announcement] {
+        self.fresh()
+        return self.rt.said
     }
 
     // The whole text of rich text selected now (what a copy takes).
@@ -255,7 +494,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         await self.send(Event.PointerButton(Button.Left, false, -1.0, -1.0))
     }
 
-    // The pointer's shape now (MYLA-1219): what the window was given.
+    // The pointer's shape now: what the window was given.
     fun cursor(var self) -> Cursor {
         return self.rt.ui.cursor
     }
@@ -296,6 +535,21 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         await self.send(Event.Text(s))
     }
 
+    // What an input method shows while it composes: `text` underlined where
+    // the typed text will stand, with the caret `caret` bytes in (at its end
+    // without it) and the part `target` being converted. It isn't typed yet;
+    // `compose("")` ends it. With `keep` false, a click drops it instead of
+    // typing it.
+    async fun compose(var self, text: str, caret: int = -1, target: (int, int) = (0, 0), keep: bool = true) {
+        await self.send(Event.Compose(composition(text, caret, target, keep)))
+    }
+
+    // The text an input method types in the end, in place of what it was
+    // composing.
+    async fun commit(var self, text: str) {
+        await self.send(Event.Text(text))
+    }
+
     // A key pressed and released.
     async fun key(var self, k: Key, mods: Modifiers = no_modifiers()) {
         await self.send(Event.Key(k, mods, true))
@@ -311,10 +565,31 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // The jobs asked for run, and the messages they post applied, until no
     // job runs and the inbox is empty.
     async fun settle(var self) {
+        if self.rt.bridged() {
+            // a bridge's actions first, as the loop serves them
+            await self.rt.serve_access()
+            let n = await self.rt.drain()
+        }
+        await self.run_jobs(-1)
+    }
+
+    // As `settle`, for a model whose jobs never end, such as a clock that asks
+    // for its next tick at each one: stops once the jobs have sent this many
+    // messages. A job that runs then is stopped; one asked for starts at the
+    // next `settle`.
+    async fun settle_for(var self, messages: int) {
+        await self.run_jobs(messages)
+    }
+
+    // The jobs run until none does, or until they sent `most` messages (-1:
+    // however many).
+    priv async fun run_jobs(var self, most: int) {
         let rt = self.rt
-        var done = await task.group(async (g: Group<()>) => await settle_in<S, M, D>(rt, g))
+        var done = await task.group(async (g: Group<()>) => await settle_in<S, M, D>(rt, g, most))
         done.keyed = [:]
+        done.running = [:]
         self.rt = done
+        await self.rt.publish("")
     }
 
     // The frame clock moved on by `ms`, a frame painted: a caret's blink
@@ -325,16 +600,22 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         let f = self.rt.frame()
     }
 
+    // `advance` and then an update to the bridges listening (the driver's
+    // `advance` isn't async, so a test that listens calls this).
+    async fun advance_and_publish(var self, ms: int) {
+        self.advance(ms)
+        await self.rt.publish("")
+    }
+
     // The window's picture now, RGBA, at the scale.
     fun picture(var self) -> Image8 {
         let (img, _) = self.rt.frame()
         return img
     }
 
-    // The picture compared with the PNG at `path` (from where tests run):
-    // a failure when it differs or is missing, with `<path>.new.png` and
-    // `<path>.diff.png` written; accepted (written to `path`) with
-    // `MYLA_PIN_PICTURES=1`.
+    // Compares the window with the PNG at `path`. If they differ, the test
+    // fails and writes `.new.png` and `.diff.png` beside it. With
+    // `MYLA_PIN_PICTURES=1` the new picture is accepted.
     fun expect_picture(var self, path: str) {
         let img = self.picture()
         let msg = check_picture(img, path)
@@ -344,17 +625,30 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     }
 }
 
-// The jobs of `rt` run in the group `g` until none runs.
-async fun settle_in<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, g: Group<()>) -> Runtime<S, M, D> {
+// The jobs of `rt` run in the group `g` until none runs, or until they sent
+// `most` messages (-1: however many); those still running are stopped then.
+async fun settle_in<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, g: Group<()>, most: int) -> Runtime<S, M, D> {
     var rt = start
+    var left = most
     let n = await rt.drain()
     await rt.start_jobs(g)
-    while rt.running.len() > 0 {
+    while rt.running.len() > 0 && left != 0 {
         if let Some(i) = await rt.cx.inbox.recv() {
+            if let Message(_) = i {
+                left -= 1
+            }
             rt.take(i)
         }
+        if left != 0 {
+            if left < 0 {
+                let m = await rt.drain()
+            }
+            await rt.start_jobs(g)
+        }
+    }
+    await g.cancel_all()
+    if left != 0 {
         let m = await rt.drain()
-        await rt.start_jobs(g)
     }
     return rt
 }

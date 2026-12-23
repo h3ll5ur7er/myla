@@ -1,0 +1,201 @@
+// View-declaration-compared's second view, compiled (MYLA-1529, D419 to
+// D426): Genbeya Lite's new-task form (`views/new_file.my`) as a `view`.
+// The page's (b) kept four state fields because a binding to a field of a
+// struct state wasn't defined then; with `$form.title` (D424) the form is
+// one `state form = blank()`, the `NewTask` that Create sends, and the
+// pickers that convert keep their hand-written bindings. The form starts
+// blank each time the dialog opens; the error under it is the app's.
+
+import std.test as t
+import ui
+from ui import by, Role, View, Action, Binding, Model, Context, Job, vstack, hstack, text, spacer, button, picker, menu_picker, text_field
+
+// ---- a stand-in for core.edit's NewTask and the dialog's own types ------------
+
+#derive(Json, Eq)
+struct NewTask {
+    title: str,
+    type: str,
+    priority: str,
+    epic: str,
+}
+
+#test()[NewTask { title: "", type: "", priority: "", epic: "" }]
+fun blank() -> NewTask {
+    return NewTask { title: "", type: "", priority: "", epic: "" }
+}
+
+#derive(Eq)
+enum Kind {
+    Task
+    Page
+}
+
+// The dialog as the app has it: what is being made, the board's types and
+// epics, the last error making it (a job's answer).
+struct Dialog {
+    kind: Option<Kind>,
+    types: [str],
+    epics: [str],
+    error: str,
+}
+
+const PRIORITIES: str = "urgent,high,medium,low"
+
+#test("")["none"]
+fun shown_value(v: str) -> str {
+    return if v.len() == 0 { "none" } else { v }
+}
+
+#test("none")[""]
+fun written_value(v: str) -> str {
+    return if v == "none" { "" } else { v }
+}
+
+// A row of a name and a control.
+fun row(name: str, control: View) -> View {
+    return hstack(spacing: 8) {
+        text(name)
+            .font(.Caption)
+            .frame(width: 64, alignment: .Leading)
+        control
+        spacer()
+    }
+}
+
+// ---- the view -------------------------------------------------------------------
+
+// The dialog's content: the app presents it (`.dialog`) while `kind` is
+// Some, so its form starts blank each time.
+pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
+    // the form: a task's title, type, priority and epic, a page's title
+    state form = blank()
+
+    body {
+        let task = d.kind == Some(Kind.Task)
+        vstack(spacing: 10, alignment: .Leading) {
+            text(if task { "New task" } else { "New page" })
+                .font(.Headline)
+            text_field("Title", $form.title)
+                .id("new-title")
+                .shortcut("enter", create(form))
+                .frame(width: 360)
+            if task {
+                row("Type", picker("", Binding { value: shown_value(form.type), set: (x: str) => action { form.type = written_value(x) } }, ["none"].concat(d.types), (s) => s)
+                    .picker_style(menu_picker)
+                    .id("new-type"))
+                row("Priority", picker("", Binding { value: shown_value(form.priority), set: (p: str) => action { form.priority = written_value(p) } }, ["none"].concat(PRIORITIES.split(",")), (s) => s)
+                    .picker_style(menu_picker)
+                    .id("new-priority"))
+                row("Epic", picker("", Binding { value: if form.epic.len() > 0 { form.epic } else { "(no epic)" }, set: (e: str) => action { form.epic = if e == "(no epic)" { "" } else { e } } }, ["(no epic)"].concat(d.epics), (s) => s)
+                    .picker_style(menu_picker)
+                    .id("new-epic"))
+            }
+            if d.error.len() > 0 {
+                text(d.error)
+                    .font(.Caption)
+                    .foreground(.Danger)
+                    .id("new-error")
+            }
+            hstack(spacing: 8) {
+                spacer()
+                button("Cancel", cancel)
+                    .button_style(ui.bordered)
+                    .id("new-cancel")
+                button("Create", create(form))
+                    .button_style(ui.prominent)
+                    .id("new-create")
+            }
+        }
+        .padding(16)
+        .frame(width: 400)
+    }
+}
+
+// ---- the dialog hosted, as the app presents it --------------------------------
+
+enum DMsg {
+    Open(Kind)
+    Close
+    Make(NewTask)
+}
+
+struct App {
+    dialog: Dialog,
+    made: [NewTask],
+}
+
+impl Model<DMsg, ()> for App {
+    fun update(var self, msg: DMsg, cx: Context<DMsg, ()>) -> [Job] {
+        match msg {
+            Open(k) => { self.dialog.kind = Some(k) }
+            Close => { self.dialog.kind = None }
+            Make(f) => {
+                if f.title.trim().len() == 0 {
+                    self.dialog.error = "a task needs a title"
+                } else {
+                    self.made.push(f)
+                    self.dialog.kind = None
+                    self.dialog.error = ""
+                }
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<DMsg, ()>) -> View {
+        return vstack {
+            button("New task", cx.send(DMsg.Open(Kind.Task)))
+            text(f"{self.made.len()} made")
+        }
+        // the overlay names its content's root after its kind, which would
+        // be the view's slot (MYLA-1500): a stack around it
+        .dialog(is_presented: cx.bind(self.dialog.kind != None, (on) => if on { DMsg.Open(Kind.Task) } else { DMsg.Close })) {
+            vstack {
+                dialog_view(self.dialog, (f) => cx.send(DMsg.Make(f)), cx.send(DMsg.Close))
+            }
+        }
+    }
+}
+
+fun app() -> ui.TestApp<App, DMsg, ()> {
+    let d = Dialog { kind: None, types: ["bug", "feature"], epics: ["Editor", "Core"], error: "" }
+    return ui.test(App { dialog: d, made: [] }, ()).size(480, 420)
+}
+
+#test
+async fun the_form_is_filled_and_created() {
+    var a = app()
+    await a.press(by.label("New task"))
+    await a.type_into(by.id("new-title"), "Fold the tree")
+    await a.press(by.id("new-priority"))
+    await a.press(by.within(by.role(Role.Menu), by.label("high")))
+    await a.press(by.id("new-epic"))
+    await a.press(by.within(by.role(Role.Menu), by.label("Editor")))
+    t.expect(a.state<NewTask>(by.id("new-title"), "form") == Some(NewTask { title: "Fold the tree", type: "", priority: "high", epic: "Editor" }))
+    await a.press(by.id("new-create"))
+    t.expect(a.model().made == [NewTask { title: "Fold the tree", type: "", priority: "high", epic: "Editor" }])
+    t.expect(!a.exists(by.id("new-title")))
+}
+
+#test
+async fun the_form_starts_blank_each_time_and_an_error_is_the_apps() {
+    var a = app()
+    await a.press(by.label("New task"))
+    await a.type_into(by.id("new-title"), "  ")
+    await a.press(by.id("new-create"))
+    t.expect_eq(a.find(by.id("new-error")).label, "a task needs a title")
+    await a.press(by.id("new-cancel"))
+    await a.press(by.label("New task"))
+    t.expect_eq(a.find(by.id("new-title")).value, "")
+}
+
+#test
+async fun a_test_fills_the_form_in_one_write() {
+    var a = app()
+    await a.press(by.label("New task"))
+    // half filled in, as the app's picture test does (D423)
+    a.set_state(by.id("new-title"), "form", NewTask { title: "Fold the wiki's tree", type: "", priority: "high", epic: "Editor" })
+    t.expect_eq(a.find(by.id("new-title")).value, "Fold the wiki's tree")
+    t.expect_eq(a.find(by.id("new-priority")).value, "high")
+}

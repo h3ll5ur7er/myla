@@ -1,0 +1,13 @@
+error: hostile/en-GB.ftl:2:212: placeables nested deeper than 12; split the message
+error: hostile/de-CH.ftl:1: 'ok' references itself through other messages; break the cycle
+error: hostile/de-CH.ftl:2: 'm1' references itself through other messages; break the cycle
+error: hostile/de-CH.ftl:3: 'm2' references itself through other messages; break the cycle
+warning: hostile/de-CH.ftl: 'm0' isn't translated; 'de-CH' shows the reference's text
+warning: hostile/de-CH.ftl: 'm3' isn't translated; 'de-CH' shows the reference's text
+warning: hostile/de-CH.ftl: 'm4' isn't translated; 'de-CH' shows the reference's text
+warning: hostile/de-CH.ftl: 'm5' isn't translated; 'de-CH' shows the reference's text
+warning: hostile/de-CH.ftl: 'm6' isn't translated; 'de-CH' shows the reference's text
+warning: hostile/de-CH.ftl: 'm7' isn't translated; 'de-CH' shows the reference's text
+warning: hostile/de-CH.ftl: 'm8' isn't translated; 'de-CH' shows the reference's text
+warning: hostile/de-CH.ftl: 'm9' isn't translated; 'de-CH' shows the reference's text
+4 errors, 8 warnings

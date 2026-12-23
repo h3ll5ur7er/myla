@@ -205,6 +205,16 @@ class RenameScenarios(IndexHelpers):
                                          e["range"]["end"]["character"], e["newText"]) for e in edits)
         return out
 
+    def test_renaming_a_view_s_state_field(self):
+        # D419, D424: the state's line, its reads in the body and the
+        # helpers, `$name`
+        from ._lsp_scenarios import VIEW_SOURCE
+        uri = self.open(VIEW_SOURCE, "v.my")
+        self.assertEqual(self.rename(uri, 4, 11, "total"),
+                         {"v.my": [(4, 10, 15, "total"), (8, 24, 29, "total"), (13, 31, 36, "total")]})
+        self.assertEqual(self.rename(uri, 14, 33, "title"),
+                         {"v.my": [(5, 10, 14, "title"), (14, 32, 36, "title")]})
+
     def prepare(self, uri, line, character):
         rid = self.client.send("textDocument/prepareRename", {"textDocument": {"uri": uri},
                                                               "position": {"line": line, "character": character}},

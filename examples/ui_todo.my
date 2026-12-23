@@ -1,4 +1,5 @@
-// A to-do list (MYLA-1184): a text field bound to the model, rows keyed by
+// A to-do list (MYLA-1184): a text field whose draft is the view's own (a
+// `view` with a `state`, D419: only Add hands the model the text), rows keyed by
 // their item's id (each with a toggle and a remove button, dragged to
 // another row's place to reorder them, MYLA-1304), a count, a clear button
 // disabled when there is nothing to clear. Run with `show` it
@@ -13,11 +14,12 @@ import std.png as png
 import std.window as window
 from ui.app import run_on, run_with, options
 from ui.app import Model, Context, Job, context_for_tests
-from ui.view import View, text, vstack, hstack, button, spacer, divider, for_each
+from ui.view import View, Action, text, vstack, hstack, button, spacer, divider, for_each
 from ui.controls import toggle, text_field
 from ui.theme import Font, Color
 from ui.preview import Preview, preview
 from ui.test import test as driver
+import ui
 import ui.by as by
 
 #derive(Eq)
@@ -29,8 +31,8 @@ pub struct Item {
 
 #derive(Eq)
 pub enum Msg {
-    Draft(str)
-    Add
+    // the new item's text (its draft is the field's own)
+    Add(str)
     SetDone(int, bool)
     Remove(int)
     ClearDone
@@ -40,13 +42,12 @@ pub enum Msg {
 #derive(Eq)
 pub struct Todo {
     items: [Item],
-    draft: str,
     next: int,
 }
 
 pub fun todo() -> Todo {
     return Todo { items: [Item { id: 1, title: "Buy pears", done: true }, Item { id: 2, title: "Write the UI guide", done: false }],
-                  draft: "", next: 3 }
+                  next: 3 }
 }
 
 impl Todo {
@@ -59,13 +60,11 @@ impl Todo {
 impl Model<Msg, ()> for Todo {
     fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
         match msg {
-            Draft(s) => { self.draft = s }
-            Add => {
-                let t = self.draft.trim()
+            Add(s) => {
+                let t = s.trim()
                 if t.len() > 0 {
                     self.items.push(Item { id: self.next, title: t, done: false })
                     self.next += 1
-                    self.draft = ""
                 }
             }
             SetDone(id, d) => {
@@ -86,12 +85,7 @@ impl Model<Msg, ()> for Todo {
         return vstack(spacing: 12, alignment: .Leading) {
             text("To do")
                 .font(.Title)
-            hstack {
-                text_field("New item", cx.bind(self.draft, Msg.Draft))
-                    .id("draft")
-                button("Add", cx.send(.Add))
-                    .disabled(self.draft.trim().len() == 0)
-            }
+            new_item((s) => cx.send(Msg.Add(s)))
             divider()
             // each row dragged onto another takes that row's place
             for i in 0..self.items.len() {
@@ -101,6 +95,8 @@ impl Model<Msg, ()> for Todo {
                     button("Remove", cx.send(Msg.Remove(it.id)))
                 }
                 .draggable("todo", f"{it.id}")
+                // Tab stops at the row too (Space picks it up): what it is
+                .accessibility_label(f"Move {it.title}")
                 .drop_target(accepts: (p) => p.kind == "todo", on_drop: (p, at) => cx.send(Msg.Move(p.text, i)))
                 .key(f"{it.id}")
             }
@@ -118,6 +114,29 @@ impl Model<Msg, ()> for Todo {
         }
         .padding(20)
         .frame(max_width: 1000000000, max_height: 1000000000, alignment: .TopLeading)
+    }
+}
+
+// The field for a new item. Its draft is the view's own: Enter in the field
+// and Add hand it to `add` and empty the field. The block runs when one of
+// them fires: `add` is given the draft as it is on its line, so it stands
+// before the line that empties it, and it fires after the block's write
+// (D421).
+view new_item(add: (str) -> Action) {
+    state draft = ""
+
+    body {
+        let enter = action {
+            add(draft)
+            draft = ""
+        }
+        hstack {
+            text_field("New item", $draft)
+                .on_submit(enter)
+                .id("draft")
+            button("Add", enter)
+                .disabled(draft.trim().len() == 0)
+        }
     }
 }
 
@@ -160,9 +179,9 @@ fun reorder_preview() -> Preview {
 fun adding_and_clearing() {
     let cx: Context<Msg, ()> = context_for_tests()
     var t = todo()
-    let a = t.update(Msg.Draft("  Tea "), cx)
-    let b = t.update(Msg.Add, cx)
-    assert(t.items.len() == 3 && t.items[2].title == "Tea" && t.draft == "")
+    let b = t.update(Msg.Add("  Tea "), cx)
+    let e = t.update(Msg.Add("   "), cx)
+    assert(t.items.len() == 3 && t.items[2].title == "Tea")
     let c = t.update(Msg.ClearDone, cx)
     assert(t.items.len() == 2 && t.left() == 2)
 }
@@ -176,13 +195,23 @@ async fun dragging_a_row_reorders() {
     assert(app.model().items[1].title == "Buy pears")
 }
 
+// The window passes the accessibility audit (MYLA-1582): every control
+// named, text at its contrast, targets big enough, Tab in reading order.
+#test
+async fun passes_the_accessibility_audit() {
+    for th in [ui.light(), ui.dark()] {
+        var app = driver(todo(), ()).size(400, 300).theme(th)
+        let found = ui.findings_text(app.audit())
+        assert(found == "", found)
+    }
+}
+
 #main
 async fun main() {
     let args = process.args()
-    let first: [Msg] = []
     let o = options().title("To do").size(400, 300).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
     if args.len() > 1 && args[1] == "show" {
-        match await run_with(todo(), (), o, first) {
+        match await run_with(todo(), (), o, []) {
             Ok(t) => print(f"ended with {t.items.len()} items")
             Err(e) => print(f"no window: {e}")
         }
@@ -190,14 +219,13 @@ async fun main() {
     }
     let scale = if args.len() > 3 { 2.0 } else { 1.0 }
     var w = window.headless((400.0 * scale) as int, (300.0 * scale) as int, scale)
-    // focus the field (Tab), type, press Enter on... the field has no
-    // submit yet: Tab to Add and press it
-    for line in ["key tab down", "text Tea", "key tab down", "key enter down"] {
+    // focus the field (Tab), type, press Enter
+    for line in ["key tab down", "text Tea", "key enter down"] {
         if let Ok(e) = window.parse_event(line) {
             w.inject(e)
         }
     }
-    let (end, done) = await run_on(todo(), (), o, first, w)
+    let (end, done) = await run_on(todo(), (), o, [], w)
     print(f"{end.items.len()} items, {end.left()} left, {done.presented()} pictures")
     if args.len() > 2 && args[1] == "png" {
         let wr = fs.write_bytes(args[2], png.encode(done.picture()))

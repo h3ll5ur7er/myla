@@ -1,8 +1,8 @@
-// std.draw: 2D vector drawing (D313, MYLA-968). Paths of lines and Bézier
-// curves, a rasteriser that gives each pixel the exact area of it a path
-// covers (as FreeType's "smooth" renderer and font-rs compute it), by the
-// non-zero or the even-odd rule, and an RGBA canvas that fills, strokes and
-// composites onto an `Image8`.
+// std.draw: 2D vector drawing. Paths of lines and Bézier curves, a
+// rasteriser that gives each pixel the exact area of it a path covers (as
+// FreeType's "smooth" renderer and font-rs compute it), by the non-zero or
+// the even-odd rule, and an RGBA canvas that fills, strokes and composites
+// onto an `Image8`.
 //
 // Coordinates are float32 pixels, x to the right and y down; the pixel
 // `(x, y)` is the square from `(x, y)` to `(x + 1, y + 1)`, its centre at
@@ -39,18 +39,17 @@ pub enum Seg {
     Close
 }
 
-// An outline: subpaths of lines and quadratic and cubic Bézier curves, each
-// begun by a move. Build one with `path()` and its `var self` methods, or a
-// shape function (`rect`, `circle`, …).
+// A shape made of lines and curves. Start with `path()` and its methods, or
+// use a ready shape such as `rect` or `circle`.
 #derive(Eq)
 pub struct Path {
     segs: [Seg],
     // the current subpath's first point, and the current point
-    start: Vec2,
-    current: Vec2,
+    priv start: Vec2,
+    priv current: Vec2,
     // whether there is a current point: after a move, and after a close
     // (at the subpath's first point, where the next line starts)
-    open: bool,
+    priv open: bool,
 }
 
 // An empty path.
@@ -118,10 +117,9 @@ impl Path {
         self.current = p
     }
 
-    // An arc of the circle around `(cx, cy)` of radius `r`, from the angle
-    // `start` to `end` (radians; `end < start` goes the other way), as
-    // cubic curves. A line joins the current point to the arc's start; with
-    // no current point the arc begins a subpath.
+    // A part of the circle around `(cx, cy)`, from one angle to another
+    // (radians, clockwise; backwards if `end < start`). A line leads from the
+    // pen to its start.
     fun arc(var self, cx: float32, cy: float32, r: float32, start: float32, end: float32) {
         let sweep = end - start
         let p0 = vec2(cx + r * start.cos(), cy + r * start.sin())
@@ -263,7 +261,7 @@ impl Path {
     // The subpaths flattened: curves cut into lines of equal parameter
     // steps, as many as keep the chord within `tolerance` of the curve (the
     // second derivative bounds the error: |B''| h² / 8).
-    fun polys(self, tolerance: float32) -> [Poly] {
+    priv fun polys(self, tolerance: float32) -> [Poly] {
         var tol = tolerance
         if !(tol > 0.001f32) {
             tol = 0.001f32
@@ -831,9 +829,7 @@ fun clamp_to(v: float32, lo: int, hi: int) -> int {
     return v as int
 }
 
-// The coverage of `path` within `clip`, as a mask over the pixels the path
-// reaches there (an empty mask at the clip's corner if none). A mask of
-// more than `image.MAX_PIXELS` pixels is a failure.
+// How much of each pixel the path covers, for the part inside `clip`.
 #test(rect(0.0f32, 0.0f32, 1.0e9f32, 1.0e9f32), Rect { x: 0, y: 0, w: 2147483647, h: 2147483647 }, FillRule.NonZero, 0.25f32)[panic("a mask of 1000000000 by 1000000000 pixels is too large")] // MYLA-1102
 pub fun rasterize_clipped(path: Path, clip: Rect, rule: FillRule = FillRule.NonZero, tolerance: float32 = TOLERANCE) -> Mask {
     let polys = path.polys(tolerance)
@@ -858,10 +854,9 @@ fun mask_of(polys: [Poly], x0: int, y0: int, x1: int, y1: int, rule: FillRule) -
     return Mask { image: r.to_image(rule), x: x0, y: y0 }
 }
 
-// The coverage of `path` as a mask over the pixels it reaches, which may be
-// anywhere (a glyph's mask is cached and drawn at other places). A path
-// whose box is more than `image.MAX_PIXELS` pixels is a failure: give a clip
-// with `rasterize_clipped`.
+// How much of each pixel the path covers, as a mask that fits around it. A
+// path larger than `image.MAX_PIXELS` stops the program; use
+// `rasterize_clipped`.
 #test(rect(2.5f32, 3.0f32, 1.0f32, 1.0f32), FillRule.NonZero, 0.25f32)[Mask { image: Image { width: 2, height: 1, layout: Layout.Gray, data: [128u8, 128u8] }, x: 2, y: 3 }]
 #test(rect(-2.0f32, -1.0f32, 1.0f32, 1.0f32), FillRule.NonZero, 0.25f32)[Mask { image: Image { width: 1, height: 1, layout: Layout.Gray, data: [255u8] }, x: -2, y: -1 }] // negative coordinates
 #test(path(), FillRule.NonZero, 0.25f32)[Mask { image: Image { width: 0, height: 0, layout: Layout.Gray, data: [] }, x: 0, y: 0 }] // nothing
@@ -907,10 +902,8 @@ pub fun stop(offset: float32, color: Color) -> Stop {
     return Stop { offset: offset, color: color }
 }
 
-// A gradient in user space: linear from `start` (offset 0) to `end`
-// (offset 1), or radial around `start` out to `radius`. Before the first
-// stop and after the last, the end colours go on (the "pad" spread);
-// colours are interpolated premultiplied.
+// A change of colour along a line from `start` to `end`, or from `start`
+// outwards to `radius`. Made by `linear_gradient` and `radial_gradient`.
 #derive(Eq)
 pub struct Gradient {
     start: Vec2,
@@ -1160,31 +1153,22 @@ struct CanvasState {
     masked: bool,
 }
 
-// An RGBA image to draw on: `transform` takes user space to the image's
-// pixels (paths, strokes and paints go through it), and `clip` is the
-// rectangle of pixels drawing may change. Pixel art, images and masks are
-// placed in pixels, without the transform, and clipped too. `scratch` is
-// the rasteriser's, kept between fills (all zeros). When `masked`, a clip
-// path's coverage `clip_mask` (over a rectangle that holds `clip`)
-// multiplies every drawing's. Inside a layer `image` is the layer's
-// buffer, whose top left pixel is the canvas's `(ox, oy)`, and `layers`
-// holds the images under it; coordinates stay the canvas's. `cleared` is
-// the last image `clear` made whole, of `cleared_color`: the next clear of
-// the whole image to that colour takes it back (copied once, at the first
-// write after it) instead of writing every pixel.
+// A picture to draw on. `image` is the picture, `transform` the changes of
+// `translate`, `rotate` and `scale`, `clip` the area that can be drawn on,
+// `masked` whether a `clip_path` limits it too. Made by `blank` or `canvas`.
 pub struct Canvas {
     image: Image8,
     transform: Mat3,
     clip: Rect,
-    stack: [CanvasState],
-    scratch: [float64],
-    clip_mask: Mask,
+    priv stack: [CanvasState],
+    priv scratch: [float64],
+    priv clip_mask: Mask,
     masked: bool,
-    ox: int,
-    oy: int,
-    layers: [Layer],
-    cleared: [uint8],
-    cleared_color: Color,
+    priv ox: int,
+    priv oy: int,
+    priv layers: [Layer],
+    priv cleared: [uint8],
+    priv cleared_color: Color,
 }
 
 // A mask of no pixels, at the origin.
@@ -1241,7 +1225,7 @@ impl Canvas {
     }
 
     // The index in `image.data` of the canvas pixel `(x, y)`.
-    fun index(self, x: int, y: int) -> int {
+    priv fun index(self, x: int, y: int) -> int {
         return ((y - self.oy) * self.image.width + x - self.ox) * 4
     }
 
@@ -1294,11 +1278,8 @@ impl Canvas {
         self.clip = intersect(self.clip, r)
     }
 
-    // Narrows the clip to the coverage of `path` (user space) by `rule`,
-    // anti-aliased: what is drawn afterwards is multiplied by it. Clips
-    // intersect (their coverages multiply), and `save`/`restore` keep them.
-    // A path that covers whole pixels only (a rectangle at whole numbers)
-    // leaves a rectangle clip, the fast path.
+    // From now on, draws only inside the path. Several limits combine;
+    // `restore` ends them.
     fun clip_path(var self, path: Path, rule: FillRule = FillRule.NonZero) {
         let p = if self.transform == Mat3.identity() { path } else { path.transformed(self.transform) }
         let bounds = self.clip_bounds()
@@ -1331,7 +1312,7 @@ impl Canvas {
 
     // The clip path's coverage of the pixel `(x, y)` of the clip: 255
     // without one.
-    fun clip_at(self, x: int, y: int) -> int {
+    priv fun clip_at(self, x: int, y: int) -> int {
         if !self.masked {
             return 255
         }
@@ -1393,11 +1374,9 @@ impl Canvas {
         }
     }
 
-    // Moves the pixels of the rectangle `r` (pixels, within the clip's
-    // rectangle) by `(dx, dy)` within it: what lands outside it is dropped,
-    // and the strip it uncovers keeps its pixels for the caller to paint.
-    // Overlapping moves are copied right in every direction. The pixels
-    // are copied as they are (no clip path, no blending).
+    // Moves the pixels in a rectangle by `(dx, dy)`. What leaves the rectangle
+    // is lost; the strip that becomes free keeps its old pixels for you to
+    // draw over.
     fun scroll(var self, r: Rect, dx: int, dy: int) {
         let b = intersect(self.clip_bounds(), r)
         if dx >= b.w || dx <= -b.w || dy >= b.h || dy <= -b.h {
@@ -1434,7 +1413,7 @@ impl Canvas {
     }
 
     // The pixel at `i` set to `color`, alpha included.
-    fun set_at(var self, i: int, color: Color) {
+    priv fun set_at(var self, i: int, color: Color) {
         self.image.data[i] = color.r
         self.image.data[i + 1] = color.g
         self.image.data[i + 2] = color.b
@@ -1443,7 +1422,7 @@ impl Canvas {
 
     // `color` replacing the pixel at `i` by the share `k` (1 to 254 of
     // 255): the premultiplied mix, alpha included, each value rounded once.
-    fun copy_blend(var self, i: int, color: Color, k: int) {
+    priv fun copy_blend(var self, i: int, color: Color, k: int) {
         let ca = (color.a as int) * k
         let da = (self.image.data[i + 3] as int) * (255 - k)
         let oa = ca + da
@@ -1546,11 +1525,11 @@ impl Canvas {
     // the list taken out of the canvas. How text arrives, so the fast path:
     // a call or a write through `self.image` a pixel would cost more than
     // the blend. A pixel's result depends on its coverage and the pixel
-    // only, so work done is reused (MYLA-1218): a row whose coverage and
-    // pixels are the row above's (as they were) is that row's result; a
-    // run of one coverage over pixels all alike is its first pixel's.
-    // Shadows and large shapes are mostly such rows and runs.
-    fun mask_solid(var self, m: Mask, r: Rect, c: Color) {
+    // only, so work done is reused: a row whose coverage and pixels are the
+    // row above's (as they were) is that row's result; a run of one coverage
+    // over pixels all alike is its first pixel's. Shadows and large shapes
+    // are mostly such rows and runs.
+    priv fun mask_solid(var self, m: Mask, r: Rect, c: Color) {
         let ca = c.a as int
         if ca == 0 || r.w <= 0 {
             return
@@ -1856,9 +1835,7 @@ impl Canvas {
         }
     }
 
-    // Draws `src` scaled into the rectangle `dst` (pixels), sampling the
-    // nearest pixel or interpolating between the four nearest (premultiplied,
-    // the edges repeated); each pixel of `dst` samples `src` at its centre.
+    // Draws the picture so that it fills the rectangle `dst`.
     fun draw_image_scaled(var self, src: Image8, dst: Rect, filter: Filter = Filter.Bilinear) {
         let r = intersect(self.clip_bounds(), dst)
         if r.w == 0 || src.width == 0 || src.height == 0 {
@@ -1880,12 +1857,9 @@ impl Canvas {
         }
     }
 
-    // Begins a layer: what is drawn until `end_layer` goes to a transparent
-    // buffer over the clip (and `bounds`, pixels, if given), which
-    // `end_layer` composites onto the canvas with its alpha times `opacity`
-    // (0 to 1), as `draw_image` would. Layers nest; the transform and the
-    // clip carry into the layer, and `end_layer` brings back the ones of
-    // `begin_layer` (it saves them).
+    // Starts a layer: what is drawn until `end_layer` is laid over the picture
+    // as a whole, with this opacity (0 to 1). `bounds` limits it to a
+    // rectangle, which is faster.
     fun begin_layer(var self, opacity: float32 = 1.0, bounds: Option<Rect> = None) {
         self.save()
         var r = self.clip_bounds()
@@ -1899,10 +1873,8 @@ impl Canvas {
         self.oy = r.y
     }
 
-    // Ends the layer of the last `begin_layer` (nothing without one): its
-    // buffer composited onto what is under it, source-over with its opacity
-    // (the clip already applied when it was drawn), and the transform and
-    // the clip of `begin_layer` back.
+    // Ends the layer and lays it over the picture. The transformation and the
+    // clip are those from before `begin_layer`.
     fun end_layer(var self) {
         if self.layers.len() == 0 {
             return
@@ -1971,10 +1943,8 @@ impl Canvas {
         self.image.data = d
     }
 
-    // A shadow of `path` (user space): its coverage moved by `(dx, dy)`
-    // pixels, blurred by a Gaussian of `blur` pixels (its standard
-    // deviation, the kernel 3 of them to each side; none for 0) and filled
-    // with `color` through the clip. Draw it before the shape it is under.
+    // The shadow of a shape, moved by `(dx, dy)` pixels and blurred. Draw the
+    // shape itself afterwards.
     #track_caller
     fun shadow(var self, path: Path, blur: float32, dx: float32, dy: float32, color: Color) {
         let m = self.shadow_within(path, blur, dx, dy, self.clip_bounds())
@@ -1983,12 +1953,8 @@ impl Canvas {
         }
     }
 
-    // The coverage `shadow` fills with its colour: `path` (user space)
-    // moved by `(dx, dy)` pixels and blurred by `blur`, over the canvas's
-    // pixels whatever the clip, placed in pixels. `fill_mask(m,
-    // Paint.Solid(color))` of it draws what `shadow` draws, to the byte,
-    // through any clip: a painter can keep it and draw a shadow again
-    // without blurring it again (MYLA-1218).
+    // The shadow as a mask, to keep and to draw again with `fill_mask` when it
+    // is needed often.
     #track_caller
     fun shadow_mask(self, path: Path, blur: float32, dx: float32, dy: float32) -> Mask {
         return self.shadow_within(path, blur, dx, dy, Rect { x: 0, y: 0, w: self.width(), h: self.height() })
@@ -2248,10 +2214,9 @@ pub enum Cap {
     Square
 }
 
-// A stroke's style: `width` in user space; a miter longer than
-// `miter_limit` times the width becomes a bevel (SVG's rule); `dash`, if
-// not empty, alternates the lengths drawn and left out (a list of odd length
-// counts twice), starting `dash_offset` into it.
+// How a line looks: its width, corners (`join`; pointed ones up to
+// `miter_limit` times the width), ends (`cap`), and dashes (`dash`: lengths of
+// line and gap in turn, starting at `dash_offset`).
 #derive(Eq)
 pub struct Stroke {
     width: float32,
@@ -2614,9 +2579,7 @@ impl Canvas {
 
 // --- pixel art and the bitmap font --------------------------------------------
 
-// The cell of a character of the built-in bitmap font: 6 by 10 pixels, the
-// glyph 5 wide with a column of space after it; capitals and digits on rows
-// 1 to 7, lower case from row 3, descenders on rows 8 and 9.
+// The width of a character in the built-in font, in pixels.
 pub const GLYPH_WIDTH: int = 6
 pub const GLYPH_HEIGHT: int = 10
 
@@ -2757,7 +2720,7 @@ impl Canvas {
     }
 
     // Blends `color` onto the pixels of `r` that are in the clip.
-    fun blend_block(var self, r: Rect, color: Color) {
+    priv fun blend_block(var self, r: Rect, color: Color) {
         let b = intersect(self.clip_bounds(), r)
         for y in b.y..b.y + b.h {
             for x in b.x..b.x + b.w {
@@ -2767,12 +2730,7 @@ impl Canvas {
         }
     }
 
-    // A line of whole pixels from `(x0, y0)` to `(x1, y1)`, both ends
-    // included (Bresenham's), `color` blended onto each. Only the part
-    // within the clip's bounds is walked (MYLA-1061): the walk's pixel
-    // after k steps along the longer axis (of length `a`, the shorter's `b`)
-    // is k and floor((2bk + a) / 2a), so the walk starts at the clip's edge
-    // with that quotient and its remainder, and stops at the other.
+    // A line of whole pixels, without smoothing, both ends included.
     fun line_aliased(var self, x0: int, y0: int, x1: int, y1: int, color: Color) {
         // the distances in int64: ends far apart don't overflow
         let dx = if x1 > x0 { (x1 as int64) - (x0 as int64) } else { (x0 as int64) - (x1 as int64) }
@@ -2811,10 +2769,9 @@ impl Canvas {
         }
     }
 
-    // Writes `s` in the built-in bitmap font with its first cell's top left
-    // corner at `(x, y)`, each font pixel `scale` by `scale` pixels, `color`
-    // blended. A `\n` starts a line below; characters outside ASCII 32 to
-    // 126 are a box.
+    // Writes text in the small built-in font with its top left corner at `(x,
+    // y)`; `scale` 2 is twice as large. `\n` starts a new line. Characters
+    // outside ASCII are boxes.
     fun text_bitmap(var self, s: str, x: int, y: int, color: Color, scale: int = 1) {
         // positions in int64, each block cut to the clip before it becomes
         // a rectangle: a huge scale draws what lands on the canvas

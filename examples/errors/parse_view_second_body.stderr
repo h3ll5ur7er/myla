@@ -1,0 +1,5 @@
+parse error: a second 'body' in the view 'twice': a view has one
+  --> examples/errors/parse_view_second_body.my:10:5
+   |
+10 |     body {
+   |     ^^^^

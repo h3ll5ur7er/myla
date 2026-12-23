@@ -1,8 +1,70 @@
 # Enums and match
 
-Chapter 4 of the [[Tutorial]].
+Lesson 12 of the [[Tutorial]].
 
-## Enums with data
+A traffic light is red, yellow or green, never anything else. An enum describes such a choice: a type with a fixed set of possible values. Together with `match` it makes sure that you handle every one of them.
+
+## A choice
+
+```myla
+enum Light {
+    Red,
+    Yellow,
+    Green,
+}
+
+fun advice(light: Light) -> str {
+    return match light {
+        .Red => "stop"
+        .Yellow => "get ready"
+        .Green => "go"
+    }
+}
+
+fun main() {
+    let now = Light.Yellow
+    print(advice(now))
+    print(advice(Light.Green))
+}
+// output:
+// get ready
+// go
+```
+
+- `enum Light { … }` lists the possible values, called **variants**.
+- `Light.Red` is one of them.
+- In the `match`, `.Red` is short for `Light.Red`: Myla knows that `light` is a `Light`.
+
+You could use strings, `"red"` and so on. But a string can be anything, `"rde"` included. With an enum, a typing mistake is an error before the program starts.
+
+## Nothing forgotten
+
+Leave out a case:
+
+```myla error
+enum Light {
+    Red,
+    Yellow,
+    Green,
+}
+
+fun advice(light: Light) -> str {
+    return match light {
+        .Red => "stop"
+        .Green => "go"
+    }
+}
+```
+
+```text
+type error: non-exhaustive match on 'Light': missing variant(s) Yellow (add them or a '_' arm)
+```
+
+If you add a variant later, Myla shows you every `match` that has to learn about it.
+
+## Variants that carry values
+
+Each variant can bring its own data:
 
 ```myla
 enum Shape {
@@ -11,98 +73,140 @@ enum Shape {
     Dot,
 }
 
-fun area(s: Shape) -> float {
-    return match s {
-        Circle(r) => 3.0 * r * r
-        Rect(w, h) => w * h
-        Dot => 0.0
+fun area(shape: Shape) -> float {
+    return match shape {
+        .Circle(radius) => 3.14 * radius * radius
+        .Rect(width, height) => width * height
+        .Dot => 0.0
     }
 }
 
 fun main() {
-    let shapes = [Shape.Circle(1.0), Shape.Rect(2.0, 3.5), Shape.Dot]
-    var total = 0.0
+    let shapes = [Shape.Circle(1.0), Shape.Rect(2.0, 3.0), Shape.Dot]
     for s in shapes {
-        total += area(s)
+        print(f"{area(s):.2}")
     }
-    print(total)
 }
 // output:
-// 10
+// 3.14
+// 6.00
+// 0.00
 ```
 
-- A variant may carry values. It is built with a dot, `Shape.Circle(1.0)`, and taken apart in a `match` arm, `Circle(r)`.
-- A `match` must cover every variant: add one to the enum and the checker shows each `match` that forgot it.
-- Variants are separated by commas, as fields are.
+`Shape.Circle(1.0)` makes a circle that carries its radius. In the `match`, `.Circle(radius)` takes the radius out and names it. This works because only a circle has one: you can't ask a dot for its radius by accident.
 
-## `Option`: a value or none
+A struct has all its parts at once; an enum value is one variant at a time.
+
+## More about patterns
+
+What stands on the left of `=>` is a **pattern**. It can be more precise:
 
 ```myla
-fun find_even(xs: [int]) -> Option<int> {
-    for x in xs {
-        if x % 2 == 0 { return Some(x) }
+enum Event {
+    Key(char),
+    Click(int, int),
+    Close,
+}
+
+fun react(event: Event) -> str {
+    return match event {
+        .Key('q') | .Close => "bye"
+        .Key(c) if c.is_digit() => f"number {c}"
+        .Key(c) => f"letter {c}"
+        .Click(x, _) => f"clicked at column {x}"
     }
-    return None
 }
 
 fun main() {
-    match find_even([3, 5, 8, 9]) {
-        Some(x) => print(f"found {x}"),
-        None => print("none"),
-    }
-    if let Some(x) = find_even([1, 3]) {
-        print(x)
-    } else {
-        print("no even number")
-    }
-    print(find_even([7]).unwrap_or(-1))
+    print(react(Event.Key('q')))
+    print(react(Event.Key('7')))
+    print(react(Event.Key('x')))
+    print(react(Event.Click(12, 40)))
 }
 // output:
-// found 8
-// no even number
-// -1
+// bye
+// number 7
+// letter x
+// clicked at column 12
 ```
 
-Where another language returns `null`, Myla returns an `Option<T>`: `Some(value)` or `None`, and the type says the caller must look. `if let` handles one case, `unwrap_or` gives a default.
+- A value inside a pattern must be equal: `.Key('q')`.
+- `|` gives alternatives.
+- `if` adds a condition.
+- `_` stands for a part you don't need.
 
-## `Result` and `?`: errors as values
+The first arm that fits wins, so special cases come first.
+
+## A block as a result
+
+When an arm needs several steps, use a block. Its last line is the value:
 
 ```myla
-enum ParseError {
-    Empty,
-    NotADigit(char),
-}
-
-fun digit_sum(s: str) -> Result<int, ParseError> {
-    if s.len() == 0 { return Err(ParseError.Empty) }
-    var sum = 0
-    for c in s {
-        if c < '0' || c > '9' { return Err(ParseError.NotADigit(c)) }
-        sum += c - '0'
-    }
-    return Ok(sum)
-}
-
-fun twice(s: str) -> Result<int, ParseError> {
-    let n = digit_sum(s)?
-    return Ok(2 * n)
-}
-
-fun main() {
-    for s in ["123", "", "4x"] {
-        match twice(s) {
-            Ok(n) => print(n),
-            Err(Empty) => print("empty"),
-            Err(NotADigit(c)) => print(f"not a digit: {c}"),
+fun grade(points: int) -> str {
+    return match points {
+        0 => "nothing yet"
+        _ => {
+            let percent = points * 100 / 40
+            f"{percent} %"
         }
     }
 }
+
+fun main() {
+    print(grade(30))
+}
 // output:
-// 12
-// empty
-// not a digit: x
+// 75 %
 ```
 
-A function that can fail returns a `Result<T, E>`. `?` after a call hands an `Err` straight back to the caller and unwraps an `Ok`; there are no exceptions. A `panic("…")` is for what can't happen: it ends the program.
+## Try it
 
-Next: [[Tutorial/Collections-and-text]].
+Write an enum `Command` with `Go(str)`, `Take(str)` and `Quit`, and a function that describes a command: `you walk north`, `you take the lamp`, `the end`.
+
+<details><summary>Solution</summary>
+
+```myla
+enum Command {
+    Go(str),
+    Take(str),
+    Quit,
+}
+
+fun describe(c: Command) -> str {
+    return match c {
+        .Go(direction) => f"you walk {direction}"
+        .Take(item) => f"you take the {item}"
+        .Quit => "the end"
+    }
+}
+
+fun main() {
+    for c in [Command.Go("north"), Command.Take("lamp"), Command.Quit] {
+        print(describe(c))
+    }
+}
+// output:
+// you walk north
+// you take the lamp
+// the end
+```
+
+</details>
+
+## Common mistakes
+
+- **`Red` instead of `Light.Red`**: `unknown name 'Red'`. Outside a `match`, name the enum.
+- **A pattern without the dot**: `Red => …` works too, but a misspelt `Rde => …` is a new name that fits everything. You get only a warning, `'Rde' is no variant of 'Light' but a new name, which matches every value here`, and none for a name further off. With the dot, `.Rde` is an error.
+- **`_` on your own enums**: it hides the cases you add later. Name them all when you can.
+
+## Summary
+
+- An enum lists all possible values of a type; variants can carry data.
+- `match` picks an arm by pattern and must cover every case.
+- Patterns take the data out: `.Circle(r) => …`.
+
+## Look it up
+
+[[Language/Structs-enums-and-match]].
+
+Next: [[Tutorial/Missing-values-and-errors]].

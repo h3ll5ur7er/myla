@@ -1,13 +1,13 @@
-// std.num — numbers from text (MYLA-79).
+// std.num — numbers from text.
 //
 // `parse_int` and `parse_float` read decimal numbers such as `-42` and
 // `1.5e-3`. A float is the correctly rounded double, computed in integers,
 // so the result is the same in every implementation; the self-hosted
 // compiler converts its float literals with the same code
-// (`f64_literal_bits`, `f32_round_bits`), so it needs no float arithmetic
-// (MYLA-29). Up to 19 significant digits with a 128-bit approximation of
-// the power of ten (Eisel–Lemire), and in big integers only where that
-// can't decide the rounding (MYLA-843).
+// (`f64_literal_bits`, `f32_round_bits`), so it needs no float arithmetic.
+// Up to 19 significant digits with a 128-bit approximation of the power of
+// ten (Eisel–Lemire), and in big integers only where that can't decide the
+// rounding.
 //
 // A big integer is a list of 32-bit limbs held in uint64, least significant
 // first, with no high zero limbs (zero is the empty list).
@@ -1138,14 +1138,14 @@ fun pow10_sig_wide(q: int32, low: bool) -> uint64 {
 }
 
 // The shortest decimal of a float64, `m` times 10 to the `e` without
-// trailing zeros in `m`, of the bits `bits` of a positive finite float
-// (`0` gives `(0, 0)`): of the decimals with the fewest digits that read
-// back as it, the nearest, the even one of two as near, as Python's repr
-// writes it. Giulietti's Schubfach (Java's `Double.toString` since 19, but
-// without its second digit for the least subnormals): the float's interval
-// of reading back, scaled by a power of ten rounded up to 126 bits with
-// sticky rounding, holds at most one decimal of one digit fewer than the
-// scaled float has, and else one or two of its digits (MYLA-911).
+// trailing zeros in `m`, of the bits `bits` of a positive finite float (`0`
+// gives `(0, 0)`): of the decimals with the fewest digits that read back as
+// it, the nearest, the even one of two as near, as Python's repr writes it.
+// Giulietti's Schubfach (Java's `Double.toString` since 19, but without its
+// second digit for the least subnormals): the float's interval of reading
+// back, scaled by a power of ten rounded up to 126 bits with sticky
+// rounding, holds at most one decimal of one digit fewer than the scaled
+// float has, and else one or two of its digits.
 #test(4607182418800017408u64)[(1u64, 0)] // 1
 #test(4591870180066957722u64)[(1u64, -1)] // 0.1
 #test(1u64)[(5u64, -324)] // the least subnormal
@@ -1170,14 +1170,13 @@ pub fun shortest_digits(bits: uint64) -> (uint64, int32) {
     return shortest_of(t | 4503599627370496u64, bq - 1075, t == 0 && bq > 1)
 }
 
-// The shortest decimal of a float32, as `shortest_digits` gives a
-// float64's, of the bits `bits` of a positive finite float32: of the
-// decimals with the fewest digits that read back as it, rounded to a
-// float32 directly, the nearest, the even one of two as near (as Java's
-// `Float.toString`, Ryū's `f2s` and numpy's repr write it). Read as a
-// float64 and then rounded, as a literal is (D155), the same digits read
-// back: the double rounding moves no float32's shortest digits (all 2^31
-// bit patterns checked, MYLA-1080).
+// The shortest decimal of a float32, as `shortest_digits` gives a float64's,
+// of the bits `bits` of a positive finite float32: of the decimals with the
+// fewest digits that read back as it, rounded to a float32 directly, the
+// nearest, the even one of two as near (as Java's `Float.toString`, Ryū's
+// `f2s` and numpy's repr write it). Read as a float64 and then rounded, as a
+// literal is, the same digits read back: the double rounding moves no
+// float32's shortest digits (all 2^31 bit patterns checked).
 #test(1065353216u32)[(1u64, 0)] // 1
 #test(1036831949u32)[(1u64, -1)] // 0.1f32
 #test(1u32)[(1u64, -45)] // the least subnormal, 1.4e-45
@@ -1455,10 +1454,10 @@ fun exact_decimal(v: float64) -> Decimal {
 }
 
 // `x` with exactly `prec` digits after the point (none, and no point, for
-// 0), rounded on its exact binary value to nearest, ties to even (D139):
-// "3.14" for (3.14159, 2), "2.67" for (2.675, 2) since 2.675 is 2.67499… in
-// binary, "0.12" for (0.125, 2). "nan", "inf" and "-inf" as format_float
-// writes them; a negative value that rounds to zero keeps its sign.
+// 0), rounded on its exact binary value to nearest, ties to even: "3.14" for
+// (3.14159, 2), "2.67" for (2.675, 2) since 2.675 is 2.67499… in binary,
+// "0.12" for (0.125, 2). "nan", "inf" and "-inf" as format_float writes
+// them; a negative value that rounds to zero keeps its sign.
 #test(3.14159265, 2)["3.14"]
 #test(2.675, 2)["2.67"]
 #test(0.125, 2)["0.12"]
@@ -1539,7 +1538,7 @@ pub fun format_fixed(x: float64, prec: int32) -> str {
 // The shortest decimal that reads back as `x`, written as Python's repr
 // writes floats: "1.0", "0.1", "1e+16", "1.5e-07", "-0.0", "nan", "inf".
 // Exponents below -4 or from 16 on use scientific notation. The digits are
-// print's (`f"{x}"`, D155), so std.json writes what print does (MYLA-849).
+// print's (`f"{x}"`), so std.json writes what print does.
 #test(1.0)["1.0"]
 #test(0.1)["0.1"]
 #test(-2.5)["-2.5"]
@@ -1596,7 +1595,7 @@ pub enum ParseIntError {
 }
 
 impl ParseIntError {
-    // The reason in words, with the byte of a bad digit (D168).
+    // The reason in words, with the byte of a bad digit.
     #test(ParseIntError.Empty)["no digits"]
     #test(ParseIntError.InvalidDigit(3))["not a digit at byte 3"]
     #test(ParseIntError.Overflow)["out of range"]
@@ -1869,8 +1868,8 @@ pub fun to_radix_u64(n: uint64, radix: int) -> str {
     return radix_digits(n, radix as uint64, 0, false)
 }
 
-// `n` in lower-case hex, with leading zeros up to `width` digits; a
-// negative `width` is a runtime error (D184).
+// `n` in lower-case hex, with leading zeros up to `width` digits; a negative
+// `width` is a runtime error.
 #test(255u64, 0)["ff"]
 #test(255u64, 4)["00ff"]
 #test(255u64, 2)["ff"]

@@ -1,0 +1,24 @@
+//~ type error: cannot declare '__myla_repr_0': names starting with '__myla_' are the toolchain's
+//~ errors: 2
+//~ next: cannot declare '__myla_eq_0': names starting with '__myla_' are the toolchain's
+// Names starting with `__myla_` are the toolchain's (D399, MYLA-1485): the
+// native test harness's helpers have them, and reach every field, `priv`
+// ones of another package's types included (D395). A program's function or
+// method so named would reach them too, so it is refused.
+struct Meter {
+    count: int,
+}
+
+fun __myla_repr_0(m: Meter) -> str {
+    return f"{m.count}"
+}
+
+impl Meter {
+    fun __myla_eq_0(self, other: Meter) -> bool {
+        return self.count == other.count
+    }
+}
+
+fun main() {
+    print(__myla_repr_0(Meter { count: 1 }))
+}

@@ -7,7 +7,8 @@
 import std.test as t
 from std.window import Event, Key, Modifiers, modifiers, no_modifiers
 import ui
-from ui import by, Model, Context, Job, View, Role, vstack, text
+from ui.view import state_bit
+from ui import by, Model, Context, Job, View, Role, AccessState, vstack, text
 from ui.element import Element
 from ui.layout import Node
 from ui.list import list
@@ -393,7 +394,7 @@ async fun keys_move_the_selection_and_keep_it_in_view() {
     t.expect_eq(app.model().selected, "999")
     let rs = rows(app)
     t.expect_eq(rs[^1].rect.max_y(), viewport(app).max_y())
-    t.expect_eq(rs[^1].value, "selected")
+    t.expect(rs[^1].states & state_bit(AccessState.Selected) != 0)
     await app.key(Key.Up)
     t.expect_eq(app.model().selected, "998")
     await app.key(Key.Home)
@@ -411,7 +412,7 @@ async fun a_selection_set_far_away_is_brought_into_view_once_measured() {
     var found = false
     let vp = viewport(app)
     for r in rows(app) {
-        if r.value == "selected" {
+        if r.states & state_bit(AccessState.Selected) != 0 {
             found = true
             // wholly in view
             t.expect(r.rect.y >= vp.y && r.rect.max_y() <= vp.max_y())

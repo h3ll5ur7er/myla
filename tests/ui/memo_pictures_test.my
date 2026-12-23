@@ -3,7 +3,7 @@
 // (MYLA-1379), the display lists and the pictures, painted where the
 // damage says, compared byte for byte after every step.
 
-from .memo_scenes import gallery_scene, every_scene, editor_scene, scroll_scene, list_scene, measured_scene, menu_scene, drag_scene, panes_scene, reader_scene
+from .memo_scenes import gallery_scene, every_scene, editor_scene, scroll_scene, list_scene, measured_scene, menu_scene, drag_scene, panes_scene, reader_scene, slots_scene
 
 #test
 async fun a_card_whose_theme_font_and_line_limit_change() {
@@ -53,4 +53,9 @@ async fun panes_tabs_and_a_tree() {
 #test
 async fun the_environment_read_rich_text_and_markdown() {
     await reader_scene(true)
+}
+
+#test
+async fun views_own_state_in_slots() {
+    await slots_scene(true)
 }

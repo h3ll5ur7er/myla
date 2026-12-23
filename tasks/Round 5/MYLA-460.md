@@ -42,7 +42,7 @@ fun main() {
 }
 ```
 
-- [x] Read a failed event again only once the bytes after it could end it (`std.csv` scans them with a small state machine for the record's end, [[Language/Standard-library/Csv#Reading a stream]]), or once they at least doubled, and gather the reads in between in a builder instead of copying the tail each time
+- [x] Read a failed event again only once the bytes after it could end it (`std.csv` scans them with a small state machine for the record's end, [[Language/Standard-library/Csv#big-files-row-by-row]]), or once they at least doubled, and gather the reads in between in a builder instead of copying the tail each time
 - [x] A case over `io.short_reads` with an event of 250,000 bytes, as `std.csv`'s `stream_holds_a_chunk` has
 
 Taken into [[MYLA-424]] (P10), whose file `lib/std/xml.my` is.

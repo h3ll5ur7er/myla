@@ -1,12 +1,12 @@
-// The command palette (MYLA-1303, docs/Architecture/UI.md, "Shortcuts and
-// commands"): `.command_palette(is_presented: b, commands: list)` on a
-// window's root shows, while the binding is true, a text field over the
-// commands whose titles match what is typed (`fuzzy_score`: the letters
-// in order, best where they are together and start words), each with its
-// shortcut at the right. Up and Down pick a row, Enter fires it, a click
-// fires one, Escape or a press outside closes it; firing closes it. The
-// same commands' shortcuts are active meanwhile and while it is closed:
-// the modifier is `.commands(list)` too.
+// The command palette (docs/Architecture/UI.md, "Shortcuts and commands"):
+// `.command_palette(is_presented: b, commands: list)` on a window's root
+// shows, while the binding is true, a text field over the commands whose
+// titles match what is typed (`fuzzy_score`: the letters in order, best
+// where they are together and start words), each with its shortcut at the
+// right. Up and Down pick a row, Enter fires it, a click fires one, Escape
+// or a press outside closes it; firing closes it. The same commands'
+// shortcuts are active meanwhile and while it is closed: the modifier is
+// `.commands(list)` too.
 //
 // The query and the row picked are the framework's state (the layers'),
 // not the program's: the matcher builds the rows from them each rebuild.
@@ -23,15 +23,17 @@ from .controls import Part, part, text_field
 from .overlay import LayerSpec, LayerKind, Placement, Presented, panel, then
 from .menu import ItemSpec, item
 from .shortcuts import Command, Shortcut, shortcuts_of
+from .lang import plain_of
+import .messages as words
 
 // A palette's settings (internal): whether it is shown, how it is
 // dismissed, its commands, and how many match the query (written by the
 // matcher).
 pub struct PaletteSpec {
-    shown: bool,
-    dismiss: Action,
-    commands: [Command],
-    count: int,
+    priv shown: bool,
+    priv dismiss: Action,
+    priv commands: [Command],
+    priv count: int,
 }
 
 // Rows shown at most; the one picked is always among them.
@@ -51,11 +53,8 @@ fun is_word_start(t: str, i: int) -> bool {
     return p == ' ' || p == '-' || p == '_' || p == '/' || p == '.' || p == ':' || (p >= 'a' && p <= 'z' && t[i] >= 'A' && t[i] <= 'Z')
 }
 
-// How well `query` matches `text`: -1 when its letters aren't in `text` in
-// order (ignoring case), else higher the better: a point a letter, more
-// for letters together and at the start of a word, less the later the
-// first one and the longer the text. An empty query matches everything
-// with 0.
+// How well a text fits what was typed: -1 if its letters don't occur in order,
+// else the higher the better.
 #test("", "Open file")[0]
 #test("of", "Open file")[14]
 #test("xyz", "Open file")[-1]
@@ -116,12 +115,22 @@ fun better_matches_come_first() {
 // The indices of the enabled commands whose titles match `query`, the best
 // first (in the commands' order among equals).
 pub fun filtered(list: [Command], query: str) -> [int] {
+    var titles: [str] = []
+    for c in list {
+        titles.push(plain_of(c.title))
+    }
+    return filtered_by(list, titles, query)
+}
+
+// `filtered` with the commands' titles as the window shows them (a
+// message's made text).
+fun filtered_by(list: [Command], titles: [str], query: str) -> [int] {
     var scored: [(int, int)] = []
     for i in 0..list.len() {
         if !list[i].enabled {
             continue
         }
-        let s = fuzzy_score(query, list[i].title)
+        let s = fuzzy_score(query, titles[i])
         if s >= 0 {
             scored.push((s, i))
         }
@@ -137,9 +146,8 @@ pub fun filtered(list: [Command], query: str) -> [int] {
 // ---- views ------------------------------------------------------------------
 
 impl View {
-    // A command palette over the window while the binding is true: a field
-    // filtering `commands` by their titles, the one picked fired by Enter.
-    // The commands' shortcuts are active all along (as `.commands(list)`).
+    // A field to search and run commands, shown while the binding is true. The
+    // commands' keys work all the time.
     fun command_palette(self, is_presented: Binding<bool>, commands: [Command] = []) -> View {
         let spec = PaletteSpec { shown: is_presented.value, dismiss: is_presented.set(false), commands: commands, count: 0 }
         let keyed = view_of(Kind.Layer(LayerSpec.Keys(shortcuts_of(commands)), [self]))
@@ -150,24 +158,31 @@ impl View {
 impl Matcher {
     // A palette with its content while it is shown: the field holding the
     // query, the rows matching it, the one picked lit.
-    fun palette_view(self, v: View, spec: PaletteSpec) -> View {
+    priv fun palette_view(var self, v: View, spec: PaletteSpec, e: Env) -> View {
         let kids = v.children()
         if !spec.shown || kids.len() == 0 {
             return v.with_children(if kids.len() > 0 { [kids[0]] } else { [] })
         }
         let q = self.overlay.query
-        let found = filtered(spec.commands, q)
+        var titles: [str] = []
+        for c in spec.commands {
+            titles.push(match c.title {
+                Plain(t) => t
+                Said(m) => self.said_text(m, e.lang)
+            })
+        }
+        let found = filtered_by(spec.commands, titles, q)
         let picked = self.overlay.picked.clamp(0, (found.len() - 1).max(0))
         let first = if picked >= ROWS { picked - ROWS + 1 } else { 0 }
         let content = vstack(spacing: 4, alignment: .Leading) {
-            text_field("Type a command", Binding { value: q, set: (s: str) => no_action() })
+            text_field(words.palette_prompt(), Binding { value: q, set: (s: str) => no_action() })
                 .id("palette-query")
             divider()
             for j in first..found.len().min(first + ROWS) {
                 palette_row(spec.commands[found[j]], spec.dismiss, j == picked)
             }
             if found.len() == 0 {
-                text("No matching commands").foreground(.SecondaryText).padding(h: 8, v: 4)
+                text(words.palette_none()).foreground(.SecondaryText).padding(h: 8, v: 4)
             }
         }
         .padding(6)
@@ -183,20 +198,26 @@ impl Matcher {
 // A command's row: its title and shortcut, lit while picked; firing it
 // closes the palette.
 fun palette_row(c: Command, dismiss: Action, lit: bool) -> View {
-    var v = item(c.title, then(c.action, dismiss))
+    let chord = c.chord
+    return item(c.title, then(c.action, dismiss)).through((v: View) => row_marked(v, chord, lit)).key(c.id)
+}
+
+// A palette's item with its shortcut shown, lit while picked.
+fun row_marked(given: View, chord: str, lit: bool) -> View {
+    var v = given
     if let Layer(LayerSpec.Item(it), look) = v.kind {
         var t = it
-        t.chord = c.chord
+        t.chord = chord
         t.lit = lit
         v.kind = Kind.Layer(LayerSpec.Item(t), look)
     }
-    return v.key(c.id)
+    return v
 }
 
 impl Engine {
     // A palette placed: its anchor in the flow, its content kept for the
     // layer.
-    fun place_palette(var self, v: View, spec: PaletteSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+    priv fun place_palette(var self, v: View, spec: PaletteSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
         if kids.len() > 0 {
             self.place(kids[0], e, r, index, depth + 1, clip)
         }
@@ -214,7 +235,7 @@ impl Interaction {
     // What the palette at the top (the layer `top`) makes of `e`: Up and
     // Down pick a row, Enter fires it; what is typed filters the rows.
     // None: as any layer.
-    fun palette_event(var self, nodes: [Node], e: Event, k: float, top: int) -> Option<[Action]> {
+    priv fun palette_event(var self, nodes: [Node], e: Event, k: float, top: int) -> Option<[Action]> {
         let none: [Action] = []
         let l = self.overlay.layers[top]
         var rows: [int] = []

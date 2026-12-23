@@ -1,0 +1,19 @@
+//~ type error: a statement of an action block gives a 'int32': only an 'Action'
+// An action block's statements are code to run and actions to fire
+// (D421); a value of another type has nowhere to go.
+from ui.view import button
+
+view counter() {
+    state count = 0
+
+    body {
+        button("+") {
+            count += 1
+            count * 2
+        }
+    }
+}
+
+fun main() {
+    let v = counter()
+}

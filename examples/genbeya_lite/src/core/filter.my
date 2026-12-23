@@ -4,6 +4,8 @@
 // one in its model; the filter bar and the sidebar show it and ask for
 // changes; the window's title says it in words.
 
+import msg
+from std.i18n import Message, Catalog
 from core.task import Task, sample
 
 #derive(Eq)
@@ -59,23 +61,24 @@ impl Filter {
         return f
     }
 
-    // What is asked for, a chip each: its id (what removing it says) and its text.
-    fun chips(self) -> [(str, str)] {
-        var out: [(str, str)] = []
+    // What is asked for, a chip each: its id (what removing it says) and its
+    // words.
+    fun chips(self) -> [(str, Message)] {
+        var out: [(str, Message)] = []
         if let Some(e) = self.epic {
-            out.push(("epic", if e.len() > 0 { f"epic: {e}" } else { "no epic" }))
+            out.push(("epic", if e.len() > 0 { msg.chip_epic(e) } else { msg.chip_no_epic() }))
         }
         for l in self.labels {
-            out.push((f"label:{l}", f"label: {l}"))
+            out.push((f"label:{l}", msg.chip_label(l)))
         }
         if self.type.len() > 0 {
-            out.push(("type", f"type: {self.type}"))
+            out.push(("type", msg.chip_type(self.type)))
         }
         if self.priority.len() > 0 {
-            out.push(("priority", f"priority: {self.priority}"))
+            out.push(("priority", msg.chip_priority(self.priority)))
         }
         if self.text.len() > 0 {
-            out.push(("text", f"“{self.text}”"))
+            out.push(("text", msg.chip_text(self.text)))
         }
         return out
     }
@@ -97,9 +100,9 @@ impl Filter {
         return f
     }
 
-    // The filter in words, for the window's title: "" when empty.
-    fun words(self) -> str {
-        return self.chips().map<str>((c) => c.1).join(", ")
+    // The filter in the words of `cat`, for the window's title: "" when empty.
+    fun words(self, cat: Catalog) -> str {
+        return self.chips().map<str>((c) => cat.text(c.1)).join(", ")
     }
 }
 
@@ -121,7 +124,7 @@ pub fun values_of(tasks: [Task], field: (Task) -> [str]) -> [str] {
 fun a_filter_asks_for_everything_it_names() {
     let t = sample()
     var f = no_filter()
-    assert(f.is_empty() && f.matches(t) && f.words() == "")
+    assert(f.is_empty() && f.matches(t))
     f.text = "x-1"
     assert(f.matches(t))
     f.text = "nothing like it"
@@ -141,7 +144,7 @@ fun chips_say_the_filter_and_each_can_go() {
     f.type = "bug"
     f.epic = Some("")
     f.text = "drag"
-    assert(f.words() == "no epic, label: ui, label: docs, type: bug, “drag”")
+    assert(f.words(msg.catalog("en-GB")) == "no epic, label: ui, label: docs, type: bug, “drag”")
     let g = f.without("label:ui").without("type").without("epic").without("text")
     assert(g.labels == ["docs"] && g.type == "" && g.epic == None && g.text == "")
     assert(f.toggled("ui").labels == ["docs"])

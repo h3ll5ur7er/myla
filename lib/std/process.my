@@ -1,10 +1,11 @@
-// std.process — process control (D29): the command-line arguments, the
-// environment, termination, and child processes (D73, D129, D147).
+// std.process — process control: the command-line arguments, the
+// environment, termination, and child processes.
 
 from .io import Read, Write, Pollable, buffered
 from .ioerror import IoError, from_cause, code_number, NOT_FOUND, PERMISSION_DENIED, UNSUPPORTED, CANCELLED, INVALID_INPUT, BAD_HANDLE
 import .bytes as bytes_m
 from .platform import TARGET // the cases' statuses on Windows (MYLA-727)
+import .platform as os // `uid`
 
 // The process command-line arguments, captured at startup. `args()[0]` is the
 // program name as invoked; the remainder are its arguments.
@@ -18,7 +19,7 @@ pub fun exit(code: int32) {
 }
 
 // The value of the environment variable `name` the process started with
-// (`""` included), or `None` when there is no such variable (MYLA-243).
+// (`""` included), or `None` when there is no such variable.
 #test("")[None]
 pub fun env(name: str) -> Option<str> {
     let value = __getenv(name)
@@ -26,6 +27,18 @@ pub fun env(name: str) -> Option<str> {
         return None
     }
     return Some(value)
+}
+
+// The process's real user id, as the system numbers users (`getuid` on
+// Linux, which can't fail; D-Bus's `AUTH EXTERNAL` sends it); `None` where
+// users have no number: on Windows (a user is a security identifier there)
+// and on wasm32 (WASI has no users).
+pub fun uid() -> Option<int64> {
+    let u = os.uid()
+    if u < 0 {
+        return None
+    }
+    return Some(u)
 }
 
 // --- Subprocess execution (D29 follow-on) ---------------------------------
@@ -54,15 +67,13 @@ pub struct Output {
     status: ExitStatus,
 }
 
-// Why a process could not be started (D129): the program isn't there, may
-// not be run, or the target has no processes at all (`Unsupported`, wasm32);
-// `Cancelled`: the task waiting for it was asked to stop (D96);
-// `InvalidInput`: what no process can take, such as an environment variable
-// name with `=` in it (D160) or a NUL byte in the program's name, an
-// argument or the directory; `WorkingDir`: the directory `cwd` gave can't
-// be entered, with why (D189, MYLA-716: `NotFound`, `NotADirectory`,
-// `PermissionDenied`, …, on every target); `Other` holds the platform's own
-// code for anything else.
+// Why a process could not be started: the program isn't there, may not be
+// run, or the target has no processes at all (`Unsupported`, wasm32);
+// `Cancelled`: the task waiting for it was asked to stop; `InvalidInput`:
+// what no process can take, such as an environment variable name with `=` in
+// it or a NUL byte in the program's name, an argument or the directory;
+// `WorkingDir`: the directory `cwd` gave can't be entered, with why; `Other`
+// holds the platform's own code for anything else.
 #derive(Eq)
 pub enum SpawnError {
     NotFound,
@@ -316,20 +327,20 @@ async fun collect_async(program: str, argv: [str], opts: [str]) -> Result<Output
 // `args`, `cwd`, `env`, `env_remove`, `env_clear` and `stdin`, then call
 // `output`. A `Command` is a value: each of those gives a new one and leaves
 // the one it was called on as it was, so a command can be the start of
-// several (D147).
+// several.
 pub struct Command {
-    program: str,
+    priv program: str,
     argv: [str],
-    dir: str,             // "": this process's
-    input: str,
-    has_input: bool,      // else this process's stdin
-    env_mode: str,        // "": this process's environment; "keep": with `changes`; "clear": only theirs
-    changes: [str],       // `NAME=value` sets NAME, a bare `NAME` removes it
-    bad_name: bool,       // an `env` or `env_remove` name no variable can have
-    in_mode: Option<Stdio>, // set by `stdin_from`; None: `output` inherits, `spawn` pipes
-    in_fd: int32,         // a first child's output, set by `stdin_from_stdout`; -1: none
-    out_mode: Stdio,      // set by `stdout_from` (MYLA-378); a pipe by default
-    err_mode: Stdio,      // set by `stderr_from`
+    priv dir: str,             // "": this process's
+    priv input: str,
+    priv has_input: bool,      // else this process's stdin
+    priv env_mode: str,        // "": this process's environment; "keep": with `changes`; "clear": only theirs
+    priv changes: [str],       // `NAME=value` sets NAME, a bare `NAME` removes it
+    priv bad_name: bool,       // an `env` or `env_remove` name no variable can have
+    priv in_mode: Option<Stdio>, // set by `stdin_from`; None: `output` inherits, `spawn` pipes
+    priv in_fd: int32,         // a first child's output, set by `stdin_from_stdout`; -1: none
+    priv out_mode: Stdio,      // set by `stdout_from` (MYLA-378); a pipe by default
+    priv err_mode: Stdio,      // set by `stderr_from`
 }
 
 // Whether an environment variable can be called `name`: not empty, without
@@ -381,10 +392,9 @@ impl Command {
         return c
     }
 
-    // The command run with the environment variable `name` set to `value`.
-    // A name no variable can have (empty, or holding `=` or a NUL byte)
-    // makes `output` fail with `SpawnError.InvalidInput` (D160) and run
-    // nothing (MYLA-295).
+    // The command run with the environment variable `name` set to `value`. A
+    // name no variable can have (empty, or holding `=` or a NUL byte) makes
+    // `output` fail with `SpawnError.InvalidInput` and run nothing.
     fun env(self, name: str, value: str) -> Command {
         var c = self
         if !env_name_ok(name) {
@@ -444,10 +454,9 @@ impl Command {
     }
 
     // The command's standard input the output of a child spawned before,
-    // straight from it, as a shell's `a | b` joins them (MYLA-378): `spawn`
-    // hands the stream over to the new child and closes this process's end,
-    // so it can't be read here after (`Other(9)`), nor given to a second
-    // command.
+    // straight from it, as a shell's `a | b` joins them: `spawn` hands the
+    // stream over to the new child and closes this process's end, so it
+    // can't be read here after (`Other(9)`), nor given to a second command.
     fun stdin_from_stdout(self, out: ChildStdout) -> Command {
         var c = self.stdin_from(Stdio.Piped)
         c.in_mode = None
@@ -455,11 +464,9 @@ impl Command {
         return c
     }
 
-    // The command's standard output a pipe this process reads (`Piped`, as
-    // without this), this process's own (`Inherit`) or nothing (`Null`),
-    // MYLA-378. A stream that isn't a pipe can't fill up: a child writing
-    // much to it never waits for this process. `output` takes it too (an
-    // output that isn't a pipe is empty in its `Output`).
+    // A stream that isn't a pipe can't fill up: a child writing much to it
+    // never waits for this process. `output` takes it too (an output that
+    // isn't a pipe is empty in its `Output`).
     fun stdout_from(self, how: Stdio) -> Command {
         var c = self
         c.out_mode = how
@@ -480,7 +487,7 @@ impl Command {
     #test(command("x").stdin("hi").stdout_from(Stdio.Inherit).stderr_from(Stdio.Null))["tin"]
     #test(command("x").stdin_from(Stdio.Null))["npp"]
     #test(command("x").stdin_from_stdout(ChildStdout { fd: 7 }))["dpp"]
-    fun stdio_letters(self) -> str {
+    priv fun stdio_letters(self) -> str {
         var sb = StringBuilder(3)
         if self.in_fd >= 0 {
             sb.append("d")
@@ -497,7 +504,7 @@ impl Command {
 
     // What `spawn` tells `__spawn_piped` besides the arguments: the streams
     // as `stdio_letters`, the text or the descriptor's number after them.
-    fun spawn_opts(self) -> [str] {
+    priv fun spawn_opts(self) -> [str] {
         var arg = ""
         if self.in_fd >= 0 {
             arg = f"{self.in_fd}"
@@ -513,7 +520,7 @@ impl Command {
 
     // What the runtime is told besides the arguments (`std.rt.run_with`),
     // the input as `output` takes it.
-    fun opts(self) -> [str] {
+    priv fun opts(self) -> [str] {
         return match self.in_mode {
             Some(Stdio.Inherit) => self.opts_with(false, "")
             Some(_) => self.opts_with(true, "")
@@ -523,7 +530,7 @@ impl Command {
 
     // The options with this input: `text` when `given`, else this process's
     // standard input.
-    fun opts_with(self, given: bool, text: str) -> [str] {
+    priv fun opts_with(self, given: bool, text: str) -> [str] {
         var flag = ""
         if given {
             flag = "1"
@@ -706,9 +713,8 @@ fun reaped_status() -> ExitStatus {
 // the child has taken what doesn't fit in the pipe; one to a child that
 // closed its input or ended is `BrokenPipe`. In a task, `write_async` waits
 // for room with the task suspended instead, so another task can read the
-// child's output meanwhile (on one worker a blocked write never let it,
-// MYLA-340's deadlock). `Pollable`, for a wait of one's own. `close` ends
-// the child's input.
+// child's output meanwhile. `Pollable`, for a wait of one's own. `close`
+// ends the child's input.
 pub struct ChildStdin {
     fd: int32,           // -1 once closed
 }
@@ -833,12 +839,12 @@ impl ChildStderr {
 // them with `take_stdin`, `take_stdout` and `take_stderr`, which give each
 // once (a copy read from a field would be a second holder of the pipe).
 pub struct Child {
-    pid: int32,
-    exited: int32,                  // a descriptor readable once it ended (a pidfd); -1: none, or reaped
-    stdin: Option<ChildStdin>,
-    stdout: Option<ChildStdout>,
-    stderr: Option<ChildStderr>,
-    status: Option<ExitStatus>,     // once reaped
+    priv pid: int32,
+    priv exited: int32,                  // a descriptor readable once it ended (a pidfd); -1: none, or reaped
+    priv stdin: Option<ChildStdin>,
+    priv stdout: Option<ChildStdout>,
+    priv stderr: Option<ChildStderr>,
+    priv status: Option<ExitStatus>,     // once reaped
 }
 
 // A child from what `__spawn_piped` gave: a stream that isn't a pipe is -1
@@ -911,7 +917,7 @@ impl Child {
     }
 
     // The descriptor that tells the child's end closed.
-    fun forget_exited(var self) {
+    priv fun forget_exited(var self) {
         if self.exited >= 0 {
             __close(self.exited)
             self.exited = -1
@@ -962,7 +968,7 @@ impl Child {
     }
 
     // The input the child still holds closed.
-    fun close_input(var self) {
+    priv fun close_input(var self) {
         if let Some(w) = self.stdin {
             __close(w.fd)
         }
@@ -971,7 +977,7 @@ impl Child {
 
     // The output and error the child still holds read to their end and
     // closed: their bytes when `keep`.
-    fun drain(var self, keep: bool) -> Result<(str, str), IoError> {
+    priv fun drain(var self, keep: bool) -> Result<(str, str), IoError> {
         var ofd = -1
         var efd = -1
         if let Some(r) = self.stdout {
@@ -1024,7 +1030,7 @@ impl Child {
 
     // The child reaped once it ended, blocking until it has: its pidfd
     // waited for, or, without one (a kernel before 5.3), wait4 itself.
-    fun reap(var self) -> Result<ExitStatus, IoError> {
+    priv fun reap(var self) -> Result<ExitStatus, IoError> {
         while true {
             match self.try_wait()? {
                 Some(st) => { return Ok(st) }
@@ -1068,7 +1074,7 @@ impl Child {
 
     // `drain`, the task waiting for either stream. Stopped, it gives the
     // streams back to the child, the bytes read so far dropped.
-    async fun drain_async(var self, keep: bool) -> Result<(str, str), IoError> {
+    priv async fun drain_async(var self, keep: bool) -> Result<(str, str), IoError> {
         var ofd = -1
         var efd = -1
         if let Some(r) = self.stdout {
@@ -1121,7 +1127,7 @@ impl Child {
     }
 
     // `reap`, the task waiting for the child's end.
-    async fun reap_async(var self) -> Result<ExitStatus, IoError> {
+    priv async fun reap_async(var self) -> Result<ExitStatus, IoError> {
         if self.exited >= 0 {
             match self.try_wait()? {
                 Some(st) => { return Ok(st) }
@@ -1173,8 +1179,8 @@ impl Command {
 
 // `first | second`, from `Command.pipe`.
 pub struct Pipeline {
-    first: Command,
-    second: Command,
+    priv first: Command,
+    priv second: Command,
 }
 
 // What a pipeline's two children gave: the first's output is empty in
@@ -1325,7 +1331,7 @@ impl Pipeline {
 impl Command {
     // The command started with its input as `output` takes it (a text,
     // this process's, or nothing for `Null` and `Piped`): never a pipe.
-    fun spawn_for_output(self) -> Result<Child, SpawnError> {
+    priv fun spawn_for_output(self) -> Result<Child, SpawnError> {
         let how = match self.in_mode {
             Some(Stdio.Inherit) => Stdio.Inherit
             Some(_) => Stdio.Null

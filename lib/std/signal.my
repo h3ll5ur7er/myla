@@ -1,5 +1,5 @@
 // std.signal — the interrupt and terminate signals as events a program
-// awaits (MYLA-350).
+// awaits.
 //
 // - Until a program asks, a signal does what it always did: Ctrl-C (an
 //   interrupt) and a request to terminate end the program.
@@ -74,12 +74,10 @@ impl Format for SignalError {
     }
 }
 
-// The interrupt and terminate signals being caught: what `listen` gives.
-// Its handle is the listener's, an entry of the runtime's table (D181): a
-// copy is the same listener, and one closed or built by hand reaches
-// nothing (no signal, no descriptor's byte, no other listener).
+// A listener for Ctrl+C and requests to end, made by `listen`. A copy is the
+// same listener.
 pub struct Signals {
-    handle: int,
+    priv handle: int,
 }
 
 // The interrupt and terminate signals caught from now on, until `close`:
@@ -115,10 +113,8 @@ impl Signals {
         }
     }
 
-    // No longer listening: once nobody listens, the signals end the program
-    // again, and those not taken are dropped. A second close, through any
-    // copy, does nothing (MYLA-548: it stopped another listener's signals),
-    // and so does one of a value built by hand.
+    // Stops listening. When nobody listens any more, the signals end the
+    // program again.
     fun close(self) {
         // (1 is no handle of the runtime's table, whose handles start at
         // 8,388,608, but `__signal_listen`'s argument to begin listening:
