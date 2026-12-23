@@ -586,10 +586,12 @@ impl Interaction {
                 self.click_at = self.now
                 self.click_x = x
                 self.click_y = y
+                self.scroll.by_press = true
                 if self.clicks == 2 {
                     double = self.double_click_at(nodes, x, y)
                 }
             }
+            PointerButton(Left, false, _, _) => { self.scroll.by_press = false }
             PointerButton(Right, true, px, py) => { self.focus_for_menu(nodes, px / k, py / k) }
             // typing between two presses makes them two clicks
             Key(_, _, true) | Text(_) => { self.clicks = 0 }
@@ -1068,7 +1070,11 @@ impl Interaction {
     priv fun key(var self, nodes: [Node], key: Key, mods: Modifiers) -> [Action] {
         let m = self.marks
         if key == Key.Tab {
-            self.mark(m.pressed, m.hovered, next_focus(focus_order(nodes), m.focused, mods.shift))
+            self.scroll.by_press = false
+            let to = next_focus(focus_order(nodes), m.focused, mods.shift)
+            if !self.seeks_row(nodes, find(nodes, m.focused), to, mods.shift) {
+                self.mark(m.pressed, m.hovered, to)
+            }
             return []
         }
         let i = find(nodes, m.focused)

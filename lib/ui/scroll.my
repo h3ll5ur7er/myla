@@ -14,7 +14,9 @@ from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack
 from .layout import Engine, Node, Op, Outline, Handler, TextRun
 from .events import Interaction, find
 from .paint import device, op_bounds, node_bounds, merged, damage, out_of_order
-from .list import ListInfo
+from .list import ListInfo, Seek
+from .shortcuts import takes_own
+from .textarea import area_takes
 from .textarea import TextWorld, text_world
 from .dnd import DragWorld, drag_world
 from .containers import PaneWorld, pane_world
@@ -75,12 +77,16 @@ pub struct ScrollWorld {
     dnd: DragWorld,
     panes: PaneWorld,
     priv heights: [int: RowHeights],
+    // Tab leaving a list whose next row with a control isn't built
+    // (ui/list.my), and whether the pointer moved the focus last
+    priv seek: Option<Seek>,
+    priv by_press: bool,
 }
 
 pub fun scroll_world() -> ScrollWorld {
     return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [],
                          lists: [:], picks: [:], mods: no_modifiers(), again: false, text: text_world(), dnd: drag_world(), panes: pane_world(),
-                         heights: [:] }
+                         heights: [:], seek: None, by_press: false }
 }
 
 // A scroll view's node's handler: its element and offset (internal).
@@ -581,7 +587,7 @@ impl Interaction {
                     return None
                 }
                 let Some(info) = scroller(nodes[i]) else {
-                    return None
+                    return if self.keeps_key(nodes[i], key, mods) { None } else { self.scroll_around(nodes, i, key, mods.shift, k) }
                 }
                 let Some(st) = self.scroll.states.get(info.eid) else {
                     return None
@@ -603,6 +609,46 @@ impl Interaction {
             }
             _ => { return None }
         }
+    }
+}
+
+impl Interaction {
+    // Whether the focused node `n`, which doesn't scroll, has a use for the
+    // key: one of its own, or a chord (never a scroll view's).
+    priv fun keeps_key(self, n: Node, key: Key, m: Modifiers) -> bool {
+        if m.ctrl || m.alt || m.meta || takes_own(n.handler, key, m) {
+            return true
+        }
+        if self.area_of(n.eid) >= 0 {
+            return area_takes(key, m)
+        }
+        return match n.handler {
+            // up and down go to the line's ends
+            Edit(_, _) => key == Key.Up || key == Key.Down
+            _ => false
+        }
+    }
+
+    // The key moves the innermost scroll view around the node `at` that can
+    // still move that way (MYLA-1228). None: no view around it scrolls by it.
+    priv fun scroll_around(var self, nodes: [Node], at: int, key: Key, shift: bool, k: float) -> Option<[Action]> {
+        var took = false
+        var i = nodes[at].parent
+        while i >= 0 {
+            if let Some(info) = scroller(nodes[i]) {
+                if let Some(st) = self.scroll.states.get(info.eid) {
+                    if let Some((dx, dy)) = key_step(st, key, shift) {
+                        took = true
+                        if self.scroll.move_by(info.eid, dx, dy, k) {
+                            self.changed = true
+                            break
+                        }
+                    }
+                }
+            }
+            i = nodes[i].parent
+        }
+        return if took { Some([]) } else { None }
     }
 }
 
