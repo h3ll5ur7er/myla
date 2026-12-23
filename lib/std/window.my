@@ -1107,6 +1107,8 @@ pub struct Window {
     // how it stands, and for tests what was asked of a headless one and the
     // parts given last (MYLA-1430)
     priv state: WindowState,
+    // the system was asked for its frame and draws none
+    priv lacks: bool,
     priv asked: [WindowRequest],
     priv parts: [(WindowPart, Rect)],
     priv typing: Typing,
@@ -1152,7 +1154,7 @@ pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> 
                        board: Board { clipboard: "", selection: "" }, origin: (0, 0) }
     return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
                     frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None, cursor: Cursor.Arrow,
-                    colors: no_frame_colors(), state: first_state(framed), asked: [], parts: [], typing: no_typing() }
+                    colors: no_frame_colors(), state: first_state(framed), lacks: false, asked: [], parts: [], typing: no_typing() }
 }
 
 // Opens a window, `width` by `height` pixels large (on Wayland and in a web
@@ -1221,7 +1223,7 @@ pub fun open(title: str, width: int, height: int, framed: bool = true) -> Result
                          width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None, bare: bare, keys: composer(), late: None }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors(), state: state, asked: [], parts: [], typing: no_typing() })
+                       colors: no_frame_colors(), state: state, lacks: false, asked: [], parts: [], typing: no_typing() })
 }
 
 // A window on the Wayland compositor (std.window_wayland).
@@ -1236,7 +1238,7 @@ fun open_wayland(title: str, width: int, height: int, framed: bool) -> Result<Wi
                              waiting: false, shown_at: 0, next_frame: 0 }
     return Ok(Window { backend: Backend.Wayland(ww), width: w, height: h, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors(), state: state, asked: [], parts: [], typing: no_typing() })
+                       colors: no_frame_colors(), state: state, lacks: framed && !state.framed, asked: [], parts: [], typing: no_typing() })
 }
 
 // A window of Windows' own (std.window_windows over std.platform):
@@ -1258,7 +1260,7 @@ fun open_win32(title: str, width: int, height: int, framed: bool) -> Result<Wind
                            primary: "", state: first_state(framed), composing: None, shown_text: "", dropped: "" }
     return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors(), state: first_state(framed), asked: [], parts: [], typing: no_typing() })
+                       colors: no_frame_colors(), state: first_state(framed), lacks: false, asked: [], parts: [], typing: no_typing() })
 }
 
 // A window in a web page (std.window_page over std.platform's imports of
@@ -1288,7 +1290,7 @@ fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError
     pw.shown = blank_picture(pw.width, pw.height)
     return Ok(Window { backend: Backend.Web(pw), width: pw.width, height: pw.height, scale: pw.scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors(), state: WindowState { maximized: false, framed: true, can_minimize: false, can_maximize: false }, asked: [], parts: [], typing: no_typing() })
+                       colors: no_frame_colors(), state: WindowState { maximized: false, framed: true, can_minimize: false, can_maximize: false }, lacks: false, asked: [], parts: [], typing: no_typing() })
 }
 
 // std.window_x11's error as a window's.
@@ -3340,6 +3342,14 @@ impl Window {
     // the system's frame isn't watched everywhere: ask this of one without.
     fun state(self) -> WindowState {
         return self.state
+    }
+
+    // Whether you asked for the system's title bar and the system has none
+    // (GNOME on Wayland): then the window can't be moved or closed unless you
+    // draw one, as lib/ui does.
+    #test(headless(4, 4, 1.0))[false]
+    fun lacks_frame(self) -> bool {
+        return self.lacks
     }
 
     // Says which rectangles of the window, in pixels, are its title bar.

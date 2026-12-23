@@ -1038,7 +1038,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         self.ui.frame.edges = !(uia.ON_WINDOWS && !w.is_headless())
         self.ui.frame.state = st
         self.ui.frame.title = w.title()
-        self.bar = plan.make
+        self.bar = if w.lacks_frame() { plan.else_make } else { plan.make }
         self.look_dirty = true
     }
 
@@ -1162,8 +1162,9 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             let started = await g.spawn(bridge_task(uia.uia_bridge(w.id()), port))
         }
     }
-    if ibus.ON_LINUX && ibus.ibus_wanted(w.is_headless()) {
-        // Linux's input methods (MYLA-1873)
+    if ibus.ON_LINUX && ibus.ibus_wanted(w.shown_by()) {
+        // Linux's input methods (MYLA-1873); a Wayland compositor speaks to
+        // them itself
         let (method, client) = ibus.ibus_method(w.waker())
         w.set_input_method(method)
         let started = await g.spawn(client)

@@ -615,7 +615,9 @@ impl Keymap {
         }
         let sym = if g.syms.len() > 0 { g.syms[0] } else { 0i64 }
         if is_keypad(sym) {
-            return self.symbol(code, state & (REAL - SHIFT))
+            let now = self.symbol(code, state & (REAL - SHIFT))
+            // KP_Home to KP_Delete are what they are elsewhere
+            return if now == 65439 { 65535 } else if now == 65438 { 65379 } else if now >= 65429 && now <= 65437 { now - 69 } else { now }
         }
         if sym < 127 || sym >= 65024 && sym < 65536 {
             return sym

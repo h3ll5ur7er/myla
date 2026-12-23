@@ -21,11 +21,12 @@ from .layout import Node, Handler
 from .events import Interaction, EditPort, EditCommand, edit_action, no_edit_port, hit, find, takes_input
 from .overlay import LayerKind
 import .messages as words
+from .ibus import ON_LINUX
 
 // Who draws the window's title bar.
 #derive(Eq, Hash)
 pub enum TitleBar {
-    // the system
+    // the system; the library where the system draws none (GNOME on Wayland)
     System
     // the library: the title and the window's buttons, above your views
     Drawn
@@ -230,20 +231,24 @@ pub fun window_button_tag(b: WindowButton) -> str {
 // the system's; `make`, the bar the library puts above the body. Made by
 // `bar_plan` where a program asks for it, so that no other program carries
 // the bar.
+//
+// Where the system may draw none though it is asked to (Wayland), `else_make`
+// is the bar the library puts there then.
 pub struct BarPlan {
     own: bool,
     make: Option<() -> View>,
+    else_make: Option<() -> View>,
 }
 
 pub fun system_bar() -> BarPlan {
-    return BarPlan { own: false, make: None }
+    return BarPlan { own: false, make: None, else_make: if ON_LINUX { Some(() => title_bar()) } else { None } }
 }
 
 pub fun bar_plan(t: TitleBar) -> BarPlan {
     return match t {
         System => system_bar()
-        Drawn => BarPlan { own: true, make: Some(() => title_bar()) }
-        Own => BarPlan { own: true, make: None }
+        Drawn => BarPlan { own: true, make: Some(() => title_bar()), else_make: None }
+        Own => BarPlan { own: true, make: None, else_make: None }
     }
 }
 
