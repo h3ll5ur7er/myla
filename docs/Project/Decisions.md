@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 are reserved for a running lane; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) are proposed; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -20,6 +20,13 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 | [D593](#d593) | 2026-12-23 | Gradients come from a tape (reverse-mode differentiation) |  |
 | [D592](#d592) | 2026-12-23 | lib/nn computes in float64, behind one `typealias Real` |  |
 | [D591](#d591) | 2026-12-23 | Neural networks are the package `lib/nn`, carried by the tools |  |
+| [D590](#d590) | 2026-12-23 | Where the system keeps its frame, the bar leaves out the title and the buttons |  |
+| [D589](#d589) | 2026-12-23 | Genbeya Lite keeps the system's bar by default |  |
+| [D588](#d588) | 2026-12-23 | One neutral look of the window's buttons on every system |  |
+| [D587](#d587) | 2026-12-23 | `options().title_bar(.System \| .Drawn \| .Own)` |  |
+| [D586](#d586) | 2026-12-23 | The window manager moves and resizes; the program does it itself only where nobody else does |  |
+| [D585](#d585) | 2026-12-23 | One `Event.State(WindowState)` for the window's state |  |
+| [D584](#d584) | 2026-12-23 | A window without the system's frame: `window.open(…, framed: false)` and one `request(WindowRequest)` |  |
 | [D583](#d583) | 2026-12-23 | In the browser the page's own hidden inputs compose, moved to the caret |  |
 | [D582](#d582) | 2026-12-23 | On Windows IMM32, not the Text Services Framework |  |
 | [D581](#d581) | 2026-12-23 | Dead keys follow Unicode's rules without a file |  |
@@ -639,6 +646,69 @@ Add a row at the top with the next number (D599, …; D539 to D543 and D565 to D
 **Decision.** *As the owner accepted it: the tools carry it, as they carry `lib/ui`.* A program writes `import nn` ([[MYLA-1910]], [[Architecture/Neural-networks]])
 
 **Rationale.** A library that needs a flag is rarely found; it costs about 115 KB (1 %) a tool. Proposed as a package the tools don't carry
+
+<a id="d590"></a>
+### D590: Where the system keeps its frame, the bar leaves out the title and the buttons
+
+*2026-12-23*
+
+**Decision.** *(proposed)* Only the program's own views stay; the window's buttons come last in Tab order and work while a dialog is open
+
+**Rationale.** Two title bars would be worse than one; a window must stay closable under a dialog
+
+<a id="d589"></a>
+### D589: Genbeya Lite keeps the system's bar by default
+
+*2026-12-23*
+
+**Decision.** *(proposed)* `--title-bar` draws its own, until it was looked at on real desktops ([[MYLA-1890]])
+
+**Rationale.** Nobody has seen it on Windows, WSLg or GNOME yet
+
+<a id="d588"></a>
+### D588: One neutral look of the window's buttons on every system
+
+*2026-12-23*
+
+**Decision.** *(proposed)* Minimise, maximise, close at the right; the desktop's order is [[MYLA-1892]]
+
+**Rationale.** lib/ui looks the same everywhere, as its other controls do
+
+<a id="d587"></a>
+### D587: `options().title_bar(.System | .Drawn | .Own)`
+
+*2026-12-23*
+
+**Decision.** *(proposed)* `.Drawn` is lib/ui's bar with the title and the window's buttons, `.Own` the program's `title_bar { … }` with `window_title`, `window_buttons` and `.moves_window()` ([[MYLA-1431]])
+
+**Rationale.** A ready bar for most programs and full control for the others
+
+<a id="d586"></a>
+### D586: The window manager moves and resizes; the program does it itself only where nobody else does
+
+*2026-12-23*
+
+**Decision.** *(proposed)*
+
+**Rationale.** Snapping and the desktop's rules keep working; without a window manager the window still moves
+
+<a id="d585"></a>
+### D585: One `Event.State(WindowState)` for the window's state
+
+*2026-12-23*
+
+**Decision.** *(proposed)* Active, maximised, minimised, framed
+
+**Rationale.** Later fields break no `match`; an event for each change was the alternative
+
+<a id="d584"></a>
+### D584: A window without the system's frame: `window.open(…, framed: false)` and one `request(WindowRequest)`
+
+*2026-12-23*
+
+**Decision.** *(proposed)* Move, resize by an edge, minimise, maximise, restore, close and the system's menu are requests the system carries out; headless windows record them ([[MYLA-1430]], [[Architecture/UI/Title-bar]])
+
+**Rationale.** Small and easy to record and test; an options builder and a method for each operation were the alternative
 
 <a id="d583"></a>
 ### D583: In the browser the page's own hidden inputs compose, moved to the caret
