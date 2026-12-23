@@ -22,7 +22,7 @@ import std.unicode as unicode
 import std.list as list_m
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Font
-from .view import View, Kind, Env, Role, Action, no_action, view_of, zstack
+from .view import View, Kind, Env, Role, Action, no_action, view_of, zstack, on_tint
 from std.window import Event, Key
 from .layout import Engine, Node, Op, Outline, Handler, bitmap_scale
 from .element import Matcher
@@ -585,10 +585,10 @@ impl Engine {
         let pl = self.para_layout(spec.spans, e, Some(r.width))
         let k = e.scale
         let th = e.theme
-        let fg = th.color(match e.foreground {
+        let fg = th.color(on_tint(match e.foreground {
             Some(c) => c
             None => if e.disabled { Color.SecondaryText } else { Color.Text }
-        })
+        }, e))
         var bgs: [Op] = []
         var ops: [Op] = []
         var label = StringBuilder()
@@ -621,8 +621,8 @@ impl Engine {
                         bgs.push(Op.Fill(Outline { rect: rect(x - pad, base - asc - 1.0, p.width + 2.0 * pad, asc + desc + 2.0), radius: 3.0, oval: false }, th.color(bg)))
                     }
                     let col = match sp.color {
-                        Some(c) => th.color(c)
-                        None => if sp.link.len() > 0 { th.color(Color.Accent) } else { fg }
+                        Some(c) => th.color(on_tint(c, e))
+                        None => if sp.link.len() > 0 { th.color(on_tint(Color.Accent, e)) } else { fg }
                     }
                     if piece.trim().len() > 0 {
                         var g = glyph_run(piece, l, x, base - asc, k, col)
@@ -659,7 +659,11 @@ impl Engine {
         if let Some(sel) = self.scroll.text.sels.get(scope) {
             let accent = th.color(Color.Accent)
             let col = tint(accent, if self.scroll.text.active == scope { 80u8 } else { 36u8 })
-            bgs.extend(selection_ops(here, sel, col))
+            let marks = selection_ops(here, sel, col)
+            if marks.len() > 0 {
+                ops = inked(ops, marks, [accent, th.color(Color.SecondaryText)], th.color(Color.Text))
+            }
+            bgs.extend(marks)
         }
         bgs.extend(ops)
         ops = bgs
@@ -1294,6 +1298,73 @@ impl ParaPlaced {
         let dy = (r.y - y).max(0.0).max(y - r.max_y())
         return dy * 4.0 + dx
     }
+}
+
+// The drawing `ops` of a paragraph's text over its selection's fills `marks`:
+// what is in one of the `faint` colours, too faint on the tint, in `ink` where
+// it is selected (MYLA-1716).
+fun inked(ops: [Op], marks: [Op], faint: [image.Color], ink: image.Color) -> [Op] {
+    var out: [Op] = []
+    for op in ops {
+        let (box, col) = match op {
+            Glyphs(g) => (rect(g.x, g.y, g.width, g.height), g.color)
+            Fill(o, c) => (o.rect, c)
+            _ => (rect(0.0, 0.0, 0.0, 0.0), ink)
+        }
+        var hit: Option<Rect> = None
+        if faint.contains(col) {
+            for m in marks {
+                if let Fill(o, _) = m {
+                    if !o.rect.intersect(box).is_empty() {
+                        hit = Some(o.rect)
+                    }
+                }
+            }
+        }
+        let Some(r) = hit else {
+            out.push(op)
+            continue
+        }
+        let dark = match op {
+            Glyphs(g) => {
+                var h = g
+                h.color = ink
+                Op.Glyphs(h)
+            }
+            Fill(o, _) => Op.Fill(o, ink)
+            other => other
+        }
+        if r.x <= box.x + 0.5 && r.max_x() >= box.max_x() - 0.5 {
+            out.push(dark)
+            continue
+        }
+        // selected in part: each part through a clip of its own
+        let edges = [(box.x - 4.0, r.x, op), (r.x, r.max_x(), dark), (r.max_x(), box.max_x() + 8.0, op)]
+        for (a, b, part) in edges {
+            if b > a {
+                out.push(Op.PushClip(Outline { rect: rect(a, box.y - 4.0, b - a, box.height + 8.0), radius: 0.0, oval: false }))
+                out.push(part)
+                out.push(Op.PopClip)
+            }
+        }
+    }
+    return out
+}
+
+#test
+fun what_is_selected_of_a_link_takes_the_text_s_colour() {
+    let blue = image.rgb(0u8, 0u8, 200u8)
+    let ink = image.rgb(0u8, 0u8, 0u8)
+    let line = (x: float, w: float) => Outline { rect: rect(x, 0.0, w, 10.0), radius: 0.0, oval: false }
+    let mark = (x: float, w: float) => [Op.Fill(line(x, w), image.rgba(0u8, 0u8, 200u8, 80u8))]
+    let link = [Op.Fill(line(10.0, 20.0), blue)]
+    // all of it, none of it, its first half
+    assert(inked(link, mark(0.0, 40.0), [blue], ink) == [Op.Fill(line(10.0, 20.0), ink)])
+    assert(inked(link, mark(30.0, 40.0), [blue], ink) == link)
+    let half = inked(link, mark(0.0, 20.0), [blue], ink)
+    assert(half.len() == 6 && half[1] == Op.Fill(line(10.0, 20.0), ink) && half[4] == link[0])
+    // other colours stay
+    assert(inked(link, mark(0.0, 40.0), [ink], ink) == link)
 }
 
 // What the paragraph `p` draws of the selection `sel` in its scope: a fill

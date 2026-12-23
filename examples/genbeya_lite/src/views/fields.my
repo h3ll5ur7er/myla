@@ -197,12 +197,6 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
             field(msg.file(), text(t.path).foreground(.SecondaryText).line_limit(1))
         }
         .disabled(!editable)
-        // one Enter for both fields: a shortcut is the window's, the deepest
-        // winning, not the focused field's (an action on Enter: MYLA-1220);
-        // the view's state holds both drafts, so it can tell which
-        .shortcut("enter") {
-            if editing { save_title() } else { add_label(label) }
-        }
     }
 
     // The title as text a click edits, or the field it is edited in.
@@ -211,6 +205,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
             // not `$title`: typing clears the refusal too
             return text_field(msg.title(), Binding { value: title, set: (d: str) => action { title = d; refused = "" } })
                 .font(.Title)
+                .on_submit(save_title())
                 .id("title-field")
                 // the focus as it opens (MYLA-1365); leaving it with a
                 // click elsewhere keeps the draft, as before
@@ -261,6 +256,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
             }
             // 160 points, or as wide as its placeholder needs
             ui.with_env((e) => text_field(msg.add_label(), Binding { value: label, set: (d: str) => action { label = d; refused = "" } })
+                .on_submit(add_label(label))
                 .id("label-field")
                 .frame(width: (e.text_width(e.text_of(msg.add_label())) + 2 * e.theme.control.padding_h + 2).max(160)))
             // SEAM (MYLA-1361): a popover takes the focus and the keys from

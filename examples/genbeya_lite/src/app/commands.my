@@ -27,6 +27,7 @@ pub enum Do {
     Reload
     Close
     ClearFilter
+    FocusFilter
     // open the task in that file
     Open(str)
     // move the task in that file to that state
@@ -115,6 +116,7 @@ pub fun commands_of(f: Facts, cx: Context<Do, ()>) -> [Command] {
         command("forward", msg.forward(), cx.send(.Forward)).shortcut("alt+right").enabled(f.can_forward),
         command("dark", if f.dark { msg.use_light() } else { msg.use_dark() }, cx.send(.Dark)).shortcut("ctrl+shift+l"),
         command("reload", msg.reload_board(), cx.send(.Reload)).shortcut("f5"),
+        command("focus-filter", msg.go_filter(), cx.send(.FocusFilter)),
         command("clear-filter", msg.clear_filter(), cx.send(.ClearFilter)).enabled(f.filtered),
         command("findings", msg.show_findings(), cx.send(.Findings)).shortcut("ctrl+shift+f"),
         command("undo", msg.undo_move(), cx.send(.Undo)).shortcut("ctrl+z").enabled(f.can_undo),

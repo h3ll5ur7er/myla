@@ -28,7 +28,7 @@ import std.test as stdtest
 from std.window import Event, Key, Button
 from .geometry import Rect, Size, Proposal, Point, rect, size, num
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, view_of, AccessState
+from .view import View, Kind, Env, Role, Action, view_of, AccessState, text
 from .layout import Engine, Node, Handler
 from .element import Matcher
 from .events import Interaction, hit, find
@@ -74,13 +74,15 @@ pub struct DragState {
 
 // A drop target's state, for its look: a drag under way, over this target,
 // and whether this target takes what is dragged; the index where a row
-// would go (-1: none).
+// would go (-1: none); what is dragged (None: nothing is), so that a target
+// can say why it won't take it.
 #derive(Eq)
 pub struct DropState {
     active: bool,
     over: bool,
     accepts: bool,
     index: int,
+    payload: Option<DragPayload>,
 }
 
 // ---- the kinds this module adds (`Kind.Dnd`; internal) -------------------
@@ -264,8 +266,6 @@ const EDGE: float = 24.0
 const EDGE_SPEED: float = 600.0
 // A frame of 60 a second, ns.
 const FRAME_NS: int64 = 16666667
-// How opaque the picture that follows the pointer is.
-const LIFTED_OPACITY: float = 0.85
 // How far from a target's top left the keys' picture stands.
 const INSET: float = 12.0
 
@@ -312,7 +312,8 @@ impl Matcher {
                     Target(t) => {
                         let f = t.look
                         let over = w.active && w.over == eid
-                        return v.with_children([f(DropState { active: w.active, over: over, accepts: over && w.accepted, index: if over { w.index } else { -1 } })])
+                        return v.with_children([f(DropState { active: w.active, over: over, accepts: over && w.accepted, index: if over { w.index } else { -1 },
+                                                              payload: if w.active { Some(w.payload) } else { None } })])
                     }
                 }
             }
@@ -449,6 +450,21 @@ impl Engine {
 
 // ---- events -----------------------------------------------------------------
 
+// The corner radius of the view's own box, 0 for none: its outermost
+// `.corner_radius`, unless something around it makes the box another.
+#test(text("a").corner_radius(6).frame(width: 9))[6]
+#test(text("a").corner_radius(6).padding(9))[0]
+fun radius_of(v: View) -> int {
+    for m in v.mods.reversed() {
+        match m {
+            CornerRadius(r) => { return r }
+            Padding(_) => { return 0 }
+            _ => {}
+        }
+    }
+    return 0
+}
+
 fun dist(ax: float, ay: float, bx: float, by: float) -> float {
     return ((ax - bx) * (ax - bx) + (ay - by) * (ay - by)).sqrt()
 }
@@ -507,7 +523,9 @@ impl Interaction {
         let f = src.look
         var v = f(DragState { dragging: false, lifted: true, focused: false })
             .frame(width: src.rect.width.round() as int, height: src.rect.height.round() as int, alignment: .TopLeading)
-            .opacity(LIFTED_OPACITY)
+        // opaque, so that what is under it doesn't show through (MYLA-1375),
+        // a line around it to tell it apart
+        v = v.background(.Surface).border(.Border).corner_radius(radius_of(v))
             .theme(src.env.theme)
             .font(src.env.font)
         if let Some(c) = src.env.foreground {
@@ -653,6 +671,7 @@ impl Interaction {
         w.accepted = false
         w.index = -1
         self.scroll.dnd = w
+        self.scroll.picking = None
         self.capture = 0
         let m = self.marks
         self.mark(0, m.hovered, m.focused)
@@ -665,7 +684,8 @@ impl Interaction {
     }
 
     // The target under `(x, y)` points: the innermost that takes the
-    // payload, else the innermost there (refusing); never the source or
+    // payload, else the innermost there (refusing), a view's before a list's
+    // own, which has no look to show it; never the source or
     // one inside it. Its element, whether it takes it, its list.
     priv fun target_at(self, nodes: [Node], x: float, y: float) -> (int, bool, int) {
         let w = self.scroll.dnd
@@ -673,6 +693,7 @@ impl Interaction {
         let send = if si >= 0 { nodes[si].end } else { -1 }
         var first = 0
         var first_list = 0
+        var first_own = false
         let (lo, hi) = self.drag_bounds(nodes.len())
         var i = nodes.len()
         while i > 0 {
@@ -691,9 +712,10 @@ impl Interaction {
             if f(w.payload) {
                 return (n.eid, true, t.list)
             }
-            if first == 0 {
+            if first == 0 || first_own {
                 first = n.eid
                 first_list = t.list
+                first_own = t.list == n.eid
             }
         }
         return (first, false, first_list)

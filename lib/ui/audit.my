@@ -2,7 +2,8 @@
 // test can find wrong with a window before a screen reader's user does, from
 // the semantic tree and the display list, without pixels.
 //
-// - `name`: a control or an image without a name (WCAG 4.1.2, 1.1.1);
+// - `name`: a control or an image without a name, or a view that can be
+//   dragged from the keyboard, which Tab stops at (WCAG 4.1.2, 1.1.1);
 // - `contrast`: text whose colour against what is painted under it is
 //   below 4.5:1, 3:1 for large text (24 points and more) (WCAG 1.4.3);
 // - `target`: something to press smaller than 24 by 24 points, unless a
@@ -156,6 +157,8 @@ fun names(ns: [Semantic]) -> [Finding] {
         let s = ns[i]
         if needs_name(s.role) && s.label.trim().len() == 0 {
             out.push(finding(ns, i, "name", f"a {role_word(s.role)} without a name: give it .accessibility_label (or .accessibility_hidden for decoration)"))
+        } else if s.label.trim().len() == 0 && s.has(AccessState.Draggable) && s.has(AccessState.Focusable) {
+            out.push(finding(ns, i, "name", "something to drag without a name: give it .accessibility_label after .draggable, such as \"Move the task\""))
         }
     }
     return out

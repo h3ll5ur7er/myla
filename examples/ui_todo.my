@@ -95,6 +95,8 @@ impl Model<Msg, ()> for Todo {
                     button("Remove", cx.send(Msg.Remove(it.id)))
                 }
                 .draggable("todo", f"{it.id}")
+                // Tab stops at the row too (Space picks it up): what it is
+                .accessibility_label(f"Move {it.title}")
                 .drop_target(accepts: (p) => p.kind == "todo", on_drop: (p, at) => cx.send(Msg.Move(p.text, i)))
                 .key(f"{it.id}")
             }

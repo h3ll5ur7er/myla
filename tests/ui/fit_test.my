@@ -1,0 +1,70 @@
+// How much room scroll views and split panes ask for: one that scrolls only
+// sideways is as high as its content (MYLA-1372), a pane's own
+// `.frame(min_width:)` is the least it takes, whatever is in it
+// (MYLA-1373). On both runners.
+
+import std.test as t
+import ui
+from ui import by, Key, Model, Context, Job, View, vstack, hstack, text, rectangle, scroll_view, split
+
+struct Still { view: View }
+
+impl Model<int, ()> for Still {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return self.view
+    }
+}
+
+fun box(w: int, h: int) -> View {
+    return rectangle().frame(width: w, height: h)
+}
+
+#test
+fun a_sideways_scroll_view_is_as_high_as_its_content() {
+    let v = vstack(spacing: 0) {
+        scroll_view(axes: .Horizontal) { box(300, 30); box(300, 20) }.id("bar")
+        rectangle().id("rest")
+    }
+    var app = ui.test(Still { view: v }, ()).size(200, 200)
+    t.expect_eq(f"{app.find(by.id("bar")).rect}", "0,0 200x30")
+    t.expect_eq(f"{app.find(by.id("rest")).rect}", "0,30 200x170")
+    // no higher than there is room
+    var low = ui.test(Still { view: scroll_view(axes: .Horizontal) { box(300, 90) }.id("bar") }, ()).size(200, 50)
+    t.expect_eq(f"{low.find(by.id("bar")).rect}", "0,0 200x50")
+    // one that scrolls down fills what it is given
+    var down = ui.test(Still { view: scroll_view { box(30, 30) }.id("bar") }, ()).size(200, 200)
+    t.expect_eq(f"{down.find(by.id("bar")).rect}", "0,0 200x200")
+}
+
+fun panes(right: View) -> ui.TestApp<Still, int, ()> {
+    let v = split(at: 0.5) {
+        text("left").frame(min_width: 40).id("left")
+        right.id("right")
+    }
+    return ui.test(Still { view: v }, ()).size(301, 100)
+}
+
+#test
+async fun a_pane_takes_the_least_it_says() {
+    // a row of controls 250 wide at its narrowest
+    let row = hstack(spacing: 0) { box(120, 20); box(130, 20) }
+    var said = panes(row.frame(min_width: 80, alignment: .Leading))
+    t.expect_eq(said.find(by.id("right")).rect.width, 150.0)
+    // the divider goes as far as both say
+    await said.key(Key.Tab)
+    await said.key(Key.End)
+    t.expect_eq(said.find(by.id("right")).rect.width, 80.0)
+    await said.key(Key.Home)
+    t.expect_eq(said.find(by.id("left")).rect.width, 40.0)
+    // what is around the frame counts; without one, the content decides
+    var padded = panes(row.frame(min_width: 80).padding(10))
+    await padded.key(Key.Tab)
+    await padded.key(Key.End)
+    t.expect_eq(padded.find(by.id("right")).rect.width, 100.0)
+    var free = panes(row)
+    t.expect_eq(free.find(by.id("right")).rect.width, 250.0)
+}

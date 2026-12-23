@@ -62,7 +62,6 @@ impl State {
     // The card `key` selected in its column and in no other ("": none).
     fun select(var self, key: str) {
         for i in 0..self.columns.len() {
-            self.columns[i].open = key
             let here = self.columns[i].cards.any((c) => c.key == key)
             if !here {
                 self.columns[i].selected = []
@@ -74,7 +73,7 @@ impl State {
 
     // The selection `keys` picked in the column `i`.
     fun pick(var self, i: int, keys: [str]) {
-        self.columns[i].pick(keys)
+        self.columns[i].selected = keys
     }
 
     // The keys selected, in every column.
@@ -82,14 +81,9 @@ impl State {
         return self.columns.flat_map<str>((c) => c.selected)
     }
 
-    // What a drag of the card `key` carries: the selection it was in
-    // before the press that started the drag picked it alone, else itself.
+    // What a drag of the card `key` carries: the selection it is in, else
+    // itself.
     fun carried(self, key: str) -> [str] {
-        for c in self.columns {
-            if c.before.len() > 1 && c.before.contains(key) && c.selected == [key] {
-                return c.before
-            }
-        }
         let sel = self.selected()
         return if sel.contains(key) { sel } else { [key] }
     }

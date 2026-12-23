@@ -36,7 +36,8 @@ from std.window import Event, Key, Button, Modifiers, Cursor, Composition
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
 from .fonts import Typeface
-from .view import View, Kind, Env, Action, Role, view_of, no_action, zstack, AccessState, state_bit
+from .view import View, Kind, Env, Action, Role, view_of, no_action, zstack, AccessState, state_bit, labelled
+from .lang import Labelled
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, TextRun, Handler, bitmap_scale
 from .element import Matcher
@@ -286,15 +287,16 @@ pub fun plain_editor(s: TextEditorState) -> View {
 // A field for many lines of text, with undo. Change it with `.wraps(false)`,
 // `.line_numbers()`, `.monospaced()`, `.read_only()` and
 // `.text_editor_style(f)`.
-pub fun text_editor(b: Binding<str>, placeholder: str = "") -> View {
-    let spec = AreaSpec { value: b.value, set: b.set, placeholder: placeholder, wrap: true, numbers: false, mono: false,
-                          read_only: false, indent: true, style: framed_editor }
-    return view_of(Kind.TextArea(Area.Whole(spec), []))
+pub fun text_editor<L: Labelled>(b: Binding<str>, placeholder: L = "") -> View {
+    return labelled(placeholder, (s: str) => view_of(Kind.TextArea(Area.Whole(AreaSpec { value: b.value, set: b.set, placeholder: s, wrap: true, numbers: false, mono: false,
+                                                                                       read_only: false, indent: true, style: framed_editor }), [])))
 }
 
 fun with_area(v: View, f: (AreaSpec) -> AreaSpec) -> View {
     var out = v
     match v.kind {
+        // a message's placeholder: the editor is in the view it makes
+        Said(_, _) => { return v.through((x: View) => with_area(x, f)) }
         TextArea(a, kids) => {
             match a {
                 Whole(s) => { out.kind = Kind.TextArea(Area.Whole(f(s)), kids) }

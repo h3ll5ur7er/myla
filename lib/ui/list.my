@@ -317,6 +317,17 @@ pub fun info_of(spec: ListSpec) -> ListInfo {
                       selected: spec.selected, pick: spec.pick, multiple: spec.multiple }
 }
 
+// The environment of the row `key`: on the selection's tint when it is
+// selected.
+fun row_env(e: Env, spec: ListSpec, key: str) -> Env {
+    if !spec.selected.contains(key) {
+        return e
+    }
+    var out = e
+    out.tinted = true
+    return out
+}
+
 impl Engine {
     priv fun list_size(self, spec: ListSpec, p: Option<float>, q: Option<float>) -> Size {
         let w = match p {
@@ -378,7 +389,7 @@ impl Engine {
             let i = spec.first + j
             let ri = self.nodes.len()
             let shift = if gap >= 0 && i >= gap { h } else { 0.0 }
-            self.place(kids[j], e, rect(cur.x, cur.y + (i as float) * h - st.y + shift, cur.width, h), index, depth + 1, inner)
+            self.place(kids[j], row_env(e, spec, kids[j].key), rect(cur.x, cur.y + (i as float) * h - st.y + shift, cur.width, h), index, depth + 1, inner)
             self.dress_row(ri, kids[j].key, i, eid, spec, mark, line, k)
         }
         st = self.follow_focus(eid, index, spec, st, k)
@@ -677,7 +688,7 @@ impl Engine {
             let ri = self.nodes.len()
             let h = hs.index.height(i)
             let shift = if gap >= 0 && i >= gap { gap_h } else { 0.0 }
-            self.place(kids[j], e, rect(cur.x, cur.y + top - st.y + shift, cur.width, h), index, depth + 1, inner)
+            self.place(kids[j], row_env(e, spec, kids[j].key), rect(cur.x, cur.y + top - st.y + shift, cur.width, h), index, depth + 1, inner)
             self.dress_row(ri, kids[j].key, i, eid, spec, mark, line, k)
             top += h
         }
@@ -854,7 +865,37 @@ impl Interaction {
         let m = self.marks
         self.mark(m.pressed, nodes[i].eid, r.list)
         self.changed = true
-        return Some(self.pick_row(r.list, info, r.index, w.mods.shift, w.mods.ctrl || w.mods.meta))
+        let range = w.mods.shift
+        let toggle = w.mods.ctrl || w.mods.meta
+        self.scroll.picking = None
+        if info.multiple && !range && !toggle && info.selected.len() > 1 && info.selected.contains(info.key_at(r.index)) {
+            // a drag from here takes the whole selection along
+            self.scroll.picking = Some((r.list, r.index))
+            return Some([])
+        }
+        return Some(self.pick_row(r.list, info, r.index, range, toggle))
+    }
+
+    // The button let go at `(x, y)` on the row of a selection it was pressed
+    // on: that row picked alone. None: no such press.
+    priv fun list_release(var self, nodes: [Node], x: float, y: float) -> Option<[Action]> {
+        let Some((eid, row)) = self.scroll.picking else {
+            return None
+        }
+        self.scroll.picking = None
+        let i = hit(nodes, x, y)
+        if i < 0 {
+            return None
+        }
+        if let Row(r) = nodes[i].handler {
+            if r.list == eid && r.index == row {
+                if let Some(info) = self.scroll.lists.get(eid) {
+                    self.changed = true
+                    return Some(self.pick_row(eid, info, row, false, false))
+                }
+            }
+        }
+        return None
     }
 
     // A key on the focused list `eid` with a selection: the arrows, the

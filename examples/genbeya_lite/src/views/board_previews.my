@@ -27,7 +27,7 @@ pub fun sample_bar() -> View {
     f.text = "board"
     f.type = "feature"
     f.epic = Some("Board")
-    return filter_bar.bar_view(constant(f), Offer { labels: ["board", "docs", "ui"], types: ["bug", "feature"], priorities: ["high", "low"], shown: 2, total: 11 })
+    return filter_bar.bar_view(constant(f), Offer { labels: ["board", "docs", "ui"], types: ["bug", "feature"], priorities: ["high", "low"], shown: 2, total: 11 }, constant(false))
 }
 
 fun hit(kind: str, key: str, label: str, title: str, line: int, snippet: str) -> Hit {
@@ -72,7 +72,7 @@ pub fun sample_asking() -> App {
 pub fun refusing_column() -> View {
     var c = sample_column(3)
     c.status = "review"
-    let s = DropState { active: true, over: true, accepts: false, index: -1 }
+    let s = DropState { active: true, over: true, accepts: false, index: -1, payload: Some(ui.drag_payload("task", "tasks/DEMO-2.md")) }
     return column.looked(column_shown(c), s, Some(Refusal { why: "evidence", id: "DEMO-2", to: "review" }))
         .padding(8)
         .fill(alignment: .Top)

@@ -33,6 +33,21 @@ pub struct ScrollSpec {
     priv axes: ScrollAxes,
     priv bars: bool,
     priv target: str,
+    // a menu's items (ui/menu.my): scrolls only when they don't fit, takes no
+    // focus, and is no element of the semantic tree
+    priv menu: bool,
+}
+
+// The tag of a menu's scrolling part, which the semantic tree passes over.
+pub const MENU_SCROLL_TAG: str = "menu_scroll"
+
+pub fun scroll_tag(s: ScrollSpec) -> str {
+    return if s.menu { MENU_SCROLL_TAG } else { "scroll" }
+}
+
+// The items of a menu, `content`, scrolling where they don't fit.
+pub fun menu_scroll(content: View) -> View {
+    return view_of(Kind.Scroll(ScrollSpec { axes: ScrollAxes.Vertical, bars: true, target: "", menu: true }, [content]))
 }
 
 // What a scroll view keeps across frames, by element (internal): its
@@ -81,12 +96,15 @@ pub struct ScrollWorld {
     // (ui/list.my), and whether the pointer moved the focus last
     priv seek: Option<Seek>,
     priv by_press: bool,
+    // the row (its list, its index) of a selection of several a press is on:
+    // picked alone at the release, unless a drag took the selection
+    priv picking: Option<(int, int)>,
 }
 
 pub fun scroll_world() -> ScrollWorld {
     return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [],
                          lists: [:], picks: [:], mods: no_modifiers(), again: false, text: text_world(), dnd: drag_world(), panes: pane_world(),
-                         heights: [:], seek: None, by_press: false }
+                         heights: [:], seek: None, by_press: false, picking: None }
 }
 
 // A scroll view's node's handler: its element and offset (internal).
@@ -139,7 +157,7 @@ pub fun scroll_view(axes: ScrollAxes = ScrollAxes.Vertical, bars: bool = true, s
     } else {
         vstack(spacing: spacing, alignment: HAlign.Leading, children: children)
     }
-    return view_of(Kind.Scroll(ScrollSpec { axes: axes, bars: bars, target: "" }, [content]))
+    return view_of(Kind.Scroll(ScrollSpec { axes: axes, bars: bars, target: "", menu: false }, [content]))
 }
 
 impl View {
@@ -274,13 +292,15 @@ pub fun bar(view: Rect, content: Size, x: float, y: float, vertical: bool) -> Op
 // ---- layout -------------------------------------------------------------
 
 impl Engine {
-    // A scroll view's size for `p`: all it is offered, else its content's.
+    // A scroll view's size for `p`: all it is offered, else its content's;
+    // one that scrolls only sideways is no higher than its content (MYLA-1372).
     priv fun scroll_size(var self, spec: ScrollSpec, kids: [View], e: Env, p: Proposal) -> Size {
         if kids.len() == 0 {
             return size(offer(p.width, 0.0), offer(p.height, 0.0))
         }
         let cs = self.size_of(kids[0], e, content_proposal(spec.axes, p.width, p.height))
-        return size(offer(p.width, cs.width), offer(p.height, cs.height))
+        let h = offer(p.height, cs.height)
+        return size(offer(p.width, cs.width), if spec.axes == ScrollAxes.Horizontal { h.min(cs.height) } else { h })
     }
 
     // The rectangle of the first node from `start` on that `f` picks.
@@ -337,7 +357,10 @@ impl Engine {
             }
         }
         self.scroll.states[eid] = st
-        return Placed { pre: [Op.PushClip(outline(cur, 0.0))], post: self.bars(eid, st, spec.bars, e, inner), role: Role.ScrollView,
+        if spec.menu && st.content.height <= cur.height + 0.5 {
+            return Placed { pre: [], post: [], role: Role.Group, value: "", handler: Handler.Inert }
+        }
+        return Placed { pre: [Op.PushClip(outline(cur, 0.0))], post: self.bars(eid, st, spec.bars, e, inner), role: if spec.menu { Role.Group } else { Role.ScrollView },
                         value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: spec.axes, view: cur }) }
     }
 
@@ -567,13 +590,13 @@ impl Interaction {
                 }
                 return self.list_press(nodes, k)
             }
-            PointerButton(Left, false, _, _) => {
+            PointerButton(Left, false, px, py) => {
                 if self.scroll.drag > 0 {
                     self.scroll.drag = 0
                     self.changed = true
                     return Some(none)
                 }
-                return None
+                return self.list_release(nodes, px / k, py / k)
             }
             Scroll(dx, dy) => {
                 if self.scroll.wheel(nodes, dx * (LINE as float), dy * (LINE as float), k) {

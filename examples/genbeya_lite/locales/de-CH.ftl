@@ -216,6 +216,7 @@ link_outside = { $target } liegt ausserhalb des Repositorys: Die App kann keinen
 
 go_board = Zum Board
 go_wiki = Zum Wiki
+go_filter = Zum Filter
 search_all = Aufgaben und Seiten durchsuchen
 show_commands = Alle Befehle anzeigen
 back = Zurück

@@ -12,7 +12,7 @@ from .layout import Node, Handler, FieldState
 from .view import Env
 from .element import Marks, no_marks
 from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG, FOCUS_TAG, HOOK_TAG
-from .scroll import ScrollWorld, scroll_world
+from .scroll import ScrollWorld, scroll_world, MENU_SCROLL_TAG
 import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
 from .textfield import dots, printable
@@ -1320,7 +1320,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         if tongue.len() > 0 {
             tongues[i] = tongue
         }
-        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == HOOK_TAG || n.tag == EDIT_MENU_TAG || n.tag == MOVES_TAG || n.tag == WINDOW_BUTTON_TAG || n.tag == MAXIMIZE_TAG || is_local_tag(n.tag) {
+        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == HOOK_TAG || n.tag == MENU_SCROLL_TAG || n.tag == EDIT_MENU_TAG || n.tag == MOVES_TAG || n.tag == WINDOW_BUTTON_TAG || n.tag == MAXIMIZE_TAG || is_local_tag(n.tag) {
             // `.on_double_click`'s wrapper, a text's own menu and a slot
             // (`local`) aren't elements of their own here: an id set on
             // them is their first child's (the view they wrap)

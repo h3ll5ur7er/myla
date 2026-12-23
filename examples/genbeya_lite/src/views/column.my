@@ -24,15 +24,8 @@ pub struct State {
     status: str,
     cards: [CardInfo],
     selected: [str],
-    // the selection before the last pick: a press on a card of a
-    // selection picks that card alone, and a drag that starts with it
-    // carries the selection it was in
-    before: [str],
     statuses: [str],
     judge: (str, str) -> Verdict,
-    // the card open on the board (in any column): what a drag carries,
-    // as a drag starts with a press, which opens it
-    open: str,
 }
 
 // What a column asks for: a selection picked (as the list makes it), a
@@ -57,7 +50,7 @@ pub fun anything(key: str, to: str) -> Verdict {
 }
 
 pub fun column_of(status: str, cards: [CardInfo]) -> State {
-    return State { status: status, cards: cards, selected: [], before: [], statuses: [], judge: anything, open: "" }
+    return State { status: status, cards: cards, selected: [], statuses: [], judge: anything }
 }
 
 // The column `c`, its requests `asks`'.
@@ -69,29 +62,24 @@ pub fun column_view(c: State, asks: Asks) -> View {
 pub const ROW_PAD: int = 4
 
 impl State {
-    // Why the card open can't come here, None when it can (or none is).
-    fun refusal(self) -> Option<Refusal> {
-        let key = self.open
-        if key.len() == 0 || self.cards.any((c) => c.key == key) {
+    // Why the card dragged can't come here, None when it can (or none is).
+    fun refusal(self, dragged: Option<DragPayload>) -> Option<Refusal> {
+        let Some(p) = dragged else {
             return None
         }
-        return match self.judge(key, self.status) {
+        if p.kind != "task" || self.cards.any((c) => c.key == p.text) {
+            return None
+        }
+        return match self.judge(p.text, self.status) {
             Refused(why) => Some(why)
             _ => None
         }
-    }
-
-    // A selection picked: the one before kept (what a drag carries).
-    fun pick(var self, keys: [str]) {
-        self.before = self.selected
-        self.selected = keys
     }
 
     fun shown(self, asks: Asks) -> View {
         let sel = self.selected
         let status = self.status
         let judge = self.judge
-        let why = self.refusal()
         // a card is taken unless the rules refuse it here
         let accepts = (p: DragPayload) => p.kind == "task" && !refused(judge(p.text, status))
         let dropped = (p: DragPayload, at: DropInfo) => asks.dropped(p.text)
@@ -127,7 +115,7 @@ impl State {
                     .id(f"column-{self.status}")
             })
         }
-        return drop_zone(accepts, dropped, (s) => looked(content, s, why))
+        return drop_zone(accepts, dropped, (s) => looked(content, s, self.refusal(s.payload)))
             .id(f"drop-{self.status}")
     }
 }
@@ -167,9 +155,7 @@ fun refused(v: Verdict) -> bool {
 }
 
 // The column as a drag shows it: while one is under way, a column that
-// refuses it says why under its header (the pointer may be over its list,
-// the innermost target, so not over the column itself); the one under the
-// pointer ringed, in the accent colour when it takes the card, in red
+// refuses it says why under its header; the one under the pointer ringed, in the accent colour when it takes the card, in red
 // when it refuses.
 pub fun looked(content: View, s: DropState, why: Option<Refusal>) -> View {
     if !s.active {

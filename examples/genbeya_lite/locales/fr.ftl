@@ -235,6 +235,7 @@ link_outside = { $target } est hors du dépôt : l’application ne peut pas ou
 
 go_board = Aller au tableau
 go_wiki = Aller au wiki
+go_filter = Aller au filtre
 search_all = Rechercher dans les tâches et les pages
 show_commands = Afficher toutes les commandes
 back = Précédent

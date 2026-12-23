@@ -14,7 +14,7 @@ from .theme import Theme, Color, Font
 from .controls import Ctl, Styles, default_styles, control_tag, control_text
 from .textfield import dots
 from .events import EditPort, no_edit_port
-from .scroll import ScrollSpec
+from .scroll import ScrollSpec, scroll_tag
 from .list import ListSpec
 from .textarea import Area, area_tag, LIGATURES
 from .richtext import RichPart, rich_tag
@@ -424,6 +424,9 @@ pub struct Env {
     // whether the person asked the system for less motion: animations show
     // their end at once, and a view of yours that moves by itself should rest
     reduce_motion: bool,
+    // on a selection's tint (a selected row): text in a fainter colour takes
+    // the text's own there (`on_tint`, MYLA-1716)
+    priv tinted: bool,
 }
 
 // The kind of a view. A control's `[View]` is its look, which the
@@ -529,7 +532,7 @@ pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
 pub fun env_for(t: Theme, scale: float, tf: Typeface) -> Env {
     return Env { theme: t, scale: scale, face: tf.regular, faces: tf, font: Font.Body, foreground: None, disabled: false,
                  line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
-                 styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64, lang: lang_of([]), window: no_window(), reduce_motion: false }
+                 styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64, lang: lang_of([]), window: no_window(), reduce_motion: false, tinted: false }
 }
 
 // The environment inside `v`, placed where the environment is `e`: its
@@ -547,6 +550,13 @@ pub fun env_inside(v: View, e: Env) -> Env {
         out = env_with(out, v.mods[i])
     }
     return out
+}
+
+// The colour `c` of text placed where the environment is `e`: the accent's and
+// the secondary text's are too faint on a selection's tint (3 to 4.4:1) and
+// give way to the text's.
+pub fun on_tint(c: Color, e: Env) -> Color {
+    return if e.tinted && !e.disabled && (c == Color.Accent || c == Color.SecondaryText) { Color.Text } else { c }
 }
 
 // Whether the modifier `m` sets something for everything inside.
@@ -1109,7 +1119,7 @@ impl View {
             Field(_, _, _, _, _) => "field"
             Slider(_, _, _, _, _) => "slider"
             Control(c, _) => control_tag(c)
-            Scroll(_, _) => "scroll"
+            Scroll(s, _) => scroll_tag(s)
             List(_, _) => "list"
             TextArea(a, _) => area_tag(a)
             Rich(r, _) => rich_tag(r)

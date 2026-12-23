@@ -122,3 +122,31 @@ async fun a_controls_look_and_a_layers_opacity_count() {
     let fs = a.audit()
     t.expect_eq(rules(fs), "contrast by.label(\"Pale\")\ncontrast by.id(\"faded\")")
 }
+
+struct Shelf { named: bool }
+
+impl Model<Msg, ()> for Shelf {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let row = text("Pears").draggable("row", "1")
+        return vstack {
+            if self.named { row.accessibility_label("Move pears").id("row") } else { row.id("row") }
+            // rows of a list are reached through the list
+            ui.list(["a"], (k) => k, (k) => text(k)).reorderable((k, i) => cx.send(.Go)).frame(height: 40)
+        }
+    }
+}
+
+// What Tab stops at to drag needs a name (MYLA-1717).
+#test
+fun something_to_drag_needs_a_name() {
+    var bad = ui.test(Shelf { named: false }, ())
+    t.expect_eq(rules(bad.audit()), "name by.id(\"row\")")
+    var good = ui.test(Shelf { named: true }, ())
+    t.expect_eq(ui.findings_text(good.audit()), "")
+    // and no second thing is called as the text is
+    t.expect_eq(good.count(by.label("Pears")), 1)
+}

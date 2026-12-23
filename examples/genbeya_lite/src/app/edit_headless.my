@@ -27,11 +27,9 @@ pub fun ctrl() -> window.Modifiers {
 }
 
 // The driver on `root` at 1280 by 800 points, scale 2, the task `open`
-// opened, after a first frame and a resize (MYLA-1322).
+// opened.
 pub async fun window_on(root: str, open: str) -> Result<TestApp<App, Msg, ()>, str> {
     var t = driver(root, open, 1280, 800, 2.0)?
-    let first = t.picture()
-    await t.send(Event.Resize(2560, 1600, 2.0))
     return Ok(t)
 }
 
@@ -52,7 +50,6 @@ pub async fun edit_pictures(root: str, open: str, dir: str, test_font: bool) -> 
     var t = (await window_on(root, open))?
     if !test_font {
         t = t.typeface(ui.carried())
-        await t.send(Event.Resize(2560, 1600, 2.0))
     }
     let rendered = path.join(dir, "edit-1-rendered.png")
     write(t, rendered)?

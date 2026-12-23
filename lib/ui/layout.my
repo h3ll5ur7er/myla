@@ -13,7 +13,7 @@ from std.window import Key, Modifiers, Composition
 from .geometry import Size, Point, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
 from .theme import Color, Font
 from .lang import Lang, digits_in
-from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access, said_message, VERBATIM
+from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access, said_message, VERBATIM, on_tint
 from std.i18n import Message, Catalog
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
 from .scroll import ScrollWorld, ScrollInfo, scroll_world
@@ -660,7 +660,12 @@ impl Engine {
                 }
                 Background(c) => {
                     if !env.hidden {
-                        pre.push(Op.Fill(outline(cur, radius), env.theme.color(c)))
+                        let fill = env.theme.color(c)
+                        pre.push(Op.Fill(outline(cur, radius), fill))
+                        if fill.a == 255u8 {
+                            // a ground of its own hides a selection's tint
+                            env.tinted = false
+                        }
                     }
                 }
                 Border(c, w) => {
@@ -748,7 +753,7 @@ impl Engine {
                 label = s
                 if !env.hidden {
                     let px = th.size_of(env.font) as float
-                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: th.color(fg_role), wrap: cur.width, lines: env.line_limit }))
+                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: th.color(on_tint(fg_role, env)), wrap: cur.width, lines: env.line_limit }))
                 }
             }
             Image(img) => {
@@ -840,7 +845,7 @@ impl Engine {
                 range = pc.range
                 pre.extend(pc.ops)
             }
-            Scroll(spec, kids) => { let o = self.place_scroll(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
+            Scroll(spec, kids) => { let o = self.place_scroll(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = !spec.menu }
             List(spec, kids) => { let o = self.place_list(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
             TextArea(a, kids) => { let o = self.place_area(v, a, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable; states = o.states }
             Rich(rp, kids) => { let o = self.place_rich(v, rp, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable }

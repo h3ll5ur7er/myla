@@ -686,6 +686,13 @@ impl Engine {
                 }
             }
         }
+        // a `.focused(b)` the program turned on is asked for more than what
+        // had the focus before a layer that closed (a palette's command that
+        // focuses a field)
+        let bound = self.bound_focus(layers)
+        if bound > 0 || refocus < 0 {
+            refocus = bound
+        }
         for l in layers {
             if !has_layer(old, l.eid) {
                 // a modal layer takes the focus even when nothing in it can
@@ -694,9 +701,6 @@ impl Engine {
                     refocus = f
                 }
             }
-        }
-        if refocus < 0 {
-            refocus = self.bound_focus(layers)
         }
         self.overlay.binds = self.overlay.next_binds
         self.overlay.next_binds = [:]
@@ -1171,9 +1175,11 @@ impl Interaction {
                         if key == Key.Down && (ti != fi || nodes[ti].role == Role.MenuItem) {
                             continue
                         }
-                        if !self.overlay.open.contains(layer) {
-                            self.open_menu(layer, true, point(0.0, 0.0))
+                        if self.overlay.open.contains(layer) {
+                            // opened by the pointer: the key is the menu's
+                            return None
                         }
+                        self.open_menu(layer, true, point(0.0, 0.0))
                         return Some(none)
                     }
                 }
@@ -1194,6 +1200,11 @@ impl Interaction {
             PointerMove(px, py) => {
                 let h = hit(nodes, px / k, py / k)
                 let j = self.layer_with(h, bottom, top)
+                if j >= 0 {
+                    // the wheel is a long menu's
+                    self.scroll.px = px / k
+                    self.scroll.py = py / k
+                }
                 if j >= 0 && nodes[h].focusable && self.capture == 0 {
                     self.mark(m.pressed, nodes[h].eid, nodes[h].eid)
                     // an item opens its submenu, and closes the others

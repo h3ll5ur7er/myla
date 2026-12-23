@@ -15,7 +15,7 @@ from ui import by, Model, Context, Job, View, Theme, TestApp, Finding, AccessAct
 // The pages of looks, one shown at a time: a window with all of them
 // would be slow to walk interpreted.
 #derive(Eq)
-enum Page { Buttons, Toggles, Fields, Values, Panes, Words, Menu, Alert, Palette }
+enum Page { Buttons, Toggles, Fields, Values, Panes, Words, Menu, Alert, Palette, Rows }
 
 #derive(Eq)
 enum Msg { Go, Flag(bool), Name(str), Level(float), Count(int), Pick(str), Sel(str) }
@@ -85,6 +85,20 @@ fun menu(cx: Context<Msg, ()>) -> [View] {
     }.id("menu")]
 }
 
+// A list whose selected row has what is fainter than text in it: a caption, a
+// link, an accent word, a quote; and one with a card of its own colour.
+fun rows(cx: Context<Msg, ()>) -> [View] {
+    return [ui.list(["x", "y"], (s) => s, (s) => vstack(spacing: 2, alignment: .Leading) {
+        text("Title")
+        text("a caption").font(.Caption).foreground(.SecondaryText)
+        text("accented").foreground(.Accent)
+        ui.link("Open", cx.send(.Go)).accessibility_label(f"Open {s}")
+        ui.rich_text([ui.span("a "), ui.span("link").link("l"), ui.span(" and grey").color(.SecondaryText)], (l) => cx.send(.Go))
+        text("on a card").foreground(.SecondaryText).padding(4).background(.Surface)
+    })
+    .row_height(estimated: 100).selection(cx.bind("x", Msg.Sel)).id("rows").frame(height: 150)]
+}
+
 impl Model<Msg, ()> for Looks {
     fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
         return []
@@ -99,6 +113,7 @@ impl Model<Msg, ()> for Looks {
             Panes => panes(cx)
             Words => [ui.markdown(WORDS, on_link: (l) => cx.send(.Go), on_tick: (l) => cx.send(.Go))]
             Menu => menu(cx)
+            Rows => rows(cx)
             Alert => [text("under").alert("Delete it?", "It can't be undone.", ui.constant(true), [
                 ui.alert_button("Delete", cx.send(.Go), ui.ButtonRole.Destructive),
                 ui.alert_button("Keep", cx.send(.Go), ui.ButtonRole.Cancel),
@@ -257,4 +272,25 @@ async fun an_alert_and_its_destructive_button() {
 #test
 async fun the_palette_and_a_tooltip() {
     await passes(Page.Palette)
+}
+
+#test
+async fun selected_rows() {
+    await passes(Page.Rows)
+}
+
+// Text selected on a page: its links and its quotes (MYLA-1716).
+#test
+async fun selected_text() {
+    for th in [light(), dark()] {
+        for card in [false, true] {
+            var a = ui.test(Looks { page: Page.Words, card: card }, ()).size(380, 330).theme(th)
+            // from the first paragraph to the last task
+            let first = a.find(by.text("Some code, a link and code")).rect
+            let last = a.find(by.text("let x = 1")).rect
+            await a.pointer_drag(first.x + 1.0, first.y + 6.0, last.x + 20.0, last.y + 6.0)
+            t.expect(a.rich_selection().contains("quoted, with a link"))
+            t.expect_eq(ui.findings_text(a.audit().filter((f) => f.rule == "contrast")), "")
+        }
+    }
 }

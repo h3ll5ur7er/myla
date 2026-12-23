@@ -90,9 +90,6 @@ async fun column_in(carried: bool) -> TestApp<Still, int, ()> {
         t.face = test_font()
     }
     t = t.size(260, 600).scale(2.0)
-    // a list builds two rows in its first frame (MYLA-1322), the next the rest
-    t.fresh()
-    await t.send(Event.Resize(520, 1200, 2.0))
     return t
 }
 
