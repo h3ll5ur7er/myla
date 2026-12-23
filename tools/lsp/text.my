@@ -6,7 +6,7 @@
 
 from ...selfhost.util import is_ident_continue
 from ...selfhost.stdroot import EMBEDDED_ROOT
-import std.path_style as style   // `WINDOWS`: the machine the server runs on (MYLA-938)
+from ...selfhost.target import WINDOWS   // the machine the server runs on (MYLA-938)
 
 // The lines of `text`, split at "\n", "\r\n" and "\r" (without them).
 #test("a\nb\nc")[["a", "b", "c"]]
@@ -154,7 +154,7 @@ pub fun is_word(c: char) -> bool {
 // "" for another scheme. A Windows server reads a URI as Windows names the
 // file (`uri_path_on`).
 pub fun uri_path(uri: str) -> str {
-    return uri_path_on(uri, style.WINDOWS)
+    return uri_path_on(uri, WINDOWS)
 }
 
 // `uri_path` for Windows (`windows`) or elsewhere. On Windows (MYLA-938) a
@@ -251,7 +251,7 @@ pub const STD_SCHEME: str = "myla-std:"
 // one for a file of the embedded standard library. A Windows server writes
 // a Windows path's (`path_uri_on`).
 pub fun path_uri(path: str) -> str {
-    return path_uri_on(path, style.WINDOWS)
+    return path_uri_on(path, WINDOWS)
 }
 
 // `path_uri` for Windows (`windows`) or elsewhere. On Windows (MYLA-938)

@@ -1,0 +1,2 @@
+// A package's public module, which passes on what others may use.
+pub from .wire import Load, load

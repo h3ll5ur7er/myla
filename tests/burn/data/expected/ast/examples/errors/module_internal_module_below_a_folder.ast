@@ -1,0 +1,2 @@
+(import (ipath 0 ["gears" "parts" "rim"]) nil "rim" false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (getfield (name "rim") "spokes") [])]))]) [] [] nil false)

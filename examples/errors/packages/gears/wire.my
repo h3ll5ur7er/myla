@@ -1,0 +1,7 @@
+// Internal: the package's myla.toml lists it.
+pub struct Load { weight: int }
+
+#test(3)[Load { weight: 3 }]
+pub fun load(weight: int) -> Load {
+    return Load { weight: weight }
+}

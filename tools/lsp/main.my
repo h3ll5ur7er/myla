@@ -13,7 +13,7 @@
 from std.process import args, exit
 from std.fs import read_to_string
 from std.io import eprintln
-from std.rt import heap_huge_pages
+from std.platform import heap_huge_pages
 from ...selfhost.loader import normalize
 from ...selfhost.stdroot import default_stdlib_root
 from .server import new_server

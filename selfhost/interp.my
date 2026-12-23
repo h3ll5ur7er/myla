@@ -11,6 +11,7 @@ from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData,
 from .tokens import SrcSpan, no_span
 from .diag import write_report
 from .checker import tracks_caller
+from .target import WINDOWS // the machine the interpreter runs on
 from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
 from .checker import Fills, fd_expr
@@ -27,7 +28,6 @@ import std.platform as platform_m // `locale_names`: the interpreter's own for a
 from std.fs import read_to_string, list_dir, make_dir_all, remove_dir_all, temp_root
 from std.test import timed_out  // a case's verdict past its time limit (D259), as natively
 import std.compress as compress_m  // `inflate`, run natively for a program (MYLA-1786)
-import std.path_style as style // `WINDOWS`: the separator of the machine the interpreter runs on
 from .parser import fused_compound
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 
@@ -5768,7 +5768,7 @@ impl Interp {
             if self.test_root == "" && self.testing {
                 // under std.fs's temporary root, joined with `\` on
                 // Windows, as std.test's case directories (MYLA-729)
-                let sep = if style.WINDOWS { "\\" } else { "/" }
+                let sep = if WINDOWS { "\\" } else { "/" }
                 let root = format("{}{}myla-test-{}", temp_root(), sep, __clock_ns())
                 match make_dir_all(root) {
                     Ok(()) => { self.test_root = root },
@@ -6496,7 +6496,7 @@ fun bytes_to_value(bytes: [uint8]) -> Value {
 fun kill_tree(pid: int32) {
     var found = [pid]
     var i = 0
-    while i < found.len() && !style.WINDOWS {
+    while i < found.len() && !WINDOWS {
         let p = found[i]
         __kill(p, 19)
         match list_dir(f"/proc/{p}/task") {

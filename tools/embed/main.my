@@ -19,8 +19,10 @@
 //
 // The library root holds two libraries (MYLA-1181, D350): `std/` and the UI
 // framework `ui/` beside it, and the neural networks of `nn/` (MYLA-1910).
-// Every `.my` file of the three is carried, and the gdb script of `debug/`; anything else under the root (a picture a test of
-// `ui` compares with, a page of notes) stays on disk. A module of `ui` is
+// Every `.my` file of the three is carried, with each library's `myla.toml`
+// (its name, and the modules it keeps internal, which the loader reads), and
+// the gdb script of `debug/`; anything else under the root (a picture a test
+// of `ui` compares with, a page of notes) stays on disk. A module of `ui` is
 // read whole, as a program's module is, so it is carried as text, without
 // a parse, and so is one of `nn`.
 
@@ -58,7 +60,7 @@ fun files(root: str, rel: str) -> [str] {
 }
 
 // Whether the tools carry the file `path` of the library root: a module
-// of `std`, `ui` or `nn`, or a file of `debug/` (the gdb script `build -g`
+// of `std`, `ui` or `nn`, its library's manifest, or a file of `debug/` (the gdb script `build -g`
 // puts into a binary).
 #test("std/io.my")[true]
 #test("ui/view.my")[true]
@@ -66,7 +68,10 @@ fun files(root: str, rel: str) -> [str] {
 #test("ui/tests/button.png")[false]
 #test("ui/NOTES.md")[false]
 #test("nn/graph.my")[true]
+#test("std/myla.toml")[true]
+#test("std/a/myla.toml")[false] // a library has one manifest, at its root
 fun carried(path: str) -> bool {
+    if path.ends_with("/myla.toml") { return path.split("/").len() == 2 }
     return path.ends_with(".my") || path.starts_with("debug/")
 }
 

@@ -27,14 +27,14 @@
 
 from std.fs import read_to_string, exists, is_dir, current_dir, list_dir
 from std.process import env
-import std.path_style as style   // `WINDOWS`: the machine the tools run on (MYLA-931)
 from .stdroot import is_embedded, embedded_text, embedded_parse, EMBEDDED_ROOT
 from .embedded_std import embedded_paths
-from .target import Target, host
+from .target import Target, host, WINDOWS
 from .astcache import decode, body_part, cached_body, no_bodies, Cached, Bodies
 from .parser import parse_source_with, parse_source_lazy, parse_body, BodySite, LazyParsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of
 from .diag import Report, reports, type_report, chain
-from .checker import CheckErr, DeclOrigin, LazyBodies, body_key, no_lazy_bodies, unread_key, primitive_type_names
+from .internal import internal_modules, is_internal
+from .checker import package_words, CheckErr, DeclOrigin, LazyBodies, body_key, no_lazy_bodies, unread_key, primitive_type_names
 from .tokens import SrcSpan, no_span, keywords, TokenKind, Diag, Token, Note
 from .lexer import lex_part, lex
 from .ast import Program, Decl, DeclKind, FunData, Param, TypeParam, Field, Variant
@@ -75,15 +75,15 @@ struct Module {
 // names aren't qualified (MYLA-388: `cancel` in std.task is `task.cancel`).
 // The implicit modules' functions' bodies are left unparsed until the
 // checker needs one (`bodies`, MYLA-359).
-pub struct Loaded { decls: [Decl], next_id: int32, spans: [Span], std_impls: [int32: DeclOrigin], bodies: LazyBodies }
+pub struct Loaded { decls: [Decl], next_id: int32, spans: [Span], std_impls: [int32: DeclOrigin], manifests: [str], bodies: LazyBodies }
 
 pub struct Span { first_id: int32, path: str }
 
 // The file of node `id` (a declaration a type error names); the entry file for
 // an unknown one (-1).
-#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], bodies: no_lazy_bodies() }, 99)["m.my"]
-#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], bodies: no_lazy_bodies() }, 100)["io.my"] // a module's first id is its
-#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], bodies: no_lazy_bodies() }, -1)["m.my"] // unknown: the entry file
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], manifests: [], bodies: no_lazy_bodies() }, 99)["m.my"]
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], manifests: [], bodies: no_lazy_bodies() }, 100)["io.my"] // a module's first id is its
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], manifests: [], bodies: no_lazy_bodies() }, -1)["m.my"] // unknown: the entry file
 pub fun file_of(prog: Loaded, id: int32) -> str {
     var path = prog.spans[0].path
     for sp in prog.spans {
@@ -94,7 +94,7 @@ pub fun file_of(prog: Loaded, id: int32) -> str {
 
 // The type errors `errs` (not empty) of the linked program `prog`, each in its
 // declaration's file, as one report (MYLA-65, D80).
-#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "" }, Span { first_id: 100, path: "" }], std_impls: [:], bodies: no_lazy_bodies() }, [CheckErr { line: 0, col: 0, sp: no_span(), msg: "x", decl: 5, notes: [] }, CheckErr { line: 0, col: 0, sp: no_span(), msg: "module error: y", decl: 100, notes: [] }])[Report { kind: "type error", msg: "x", path: "", line: 0, col: 0, sp: no_span(), more: [at("", 0, 0, no_span(), "y")], notes: [] }] // a kind in the message is the report's
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "" }, Span { first_id: 100, path: "" }], std_impls: [:], manifests: [], bodies: no_lazy_bodies() }, [CheckErr { line: 0, col: 0, sp: no_span(), msg: "x", decl: 5, notes: [] }, CheckErr { line: 0, col: 0, sp: no_span(), msg: "module error: y", decl: 100, notes: [] }])[Report { kind: "type error", msg: "x", path: "", line: 0, col: 0, sp: no_span(), more: [at("", 0, 0, no_span(), "y")], notes: [] }] // a kind in the message is the report's
 pub fun type_errors(prog: Loaded, errs: [CheckErr]) -> Report {
     var rs: [Report] = []
     for e in errs {
@@ -366,7 +366,7 @@ fun text_between(lines: [str], toks: [Token], a: int32, b: int32) -> str {
 
 // The warnings `ws` of the linked program `prog` (D95), each in its
 // declaration's file, as reports of their own.
-#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }], std_impls: [:], bodies: no_lazy_bodies() }, [CheckErr { line: 3, col: 1, sp: no_span(), msg: "w", decl: 0, notes: [] }])[[Report { kind: "warning", msg: "w", path: "m.my", line: 3, col: 1, sp: no_span(), more: [], notes: [] }]]
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }], std_impls: [:], manifests: [], bodies: no_lazy_bodies() }, [CheckErr { line: 3, col: 1, sp: no_span(), msg: "w", decl: 0, notes: [] }])[[Report { kind: "warning", msg: "w", path: "m.my", line: 3, col: 1, sp: no_span(), more: [], notes: [] }]]
 pub fun warning_reports(prog: Loaded, ws: [CheckErr]) -> [Report] {
     var rs: [Report] = []
     for w in ws {
@@ -432,23 +432,44 @@ pub fun for_target(opts: LoadOptions, t: Target) -> LoadOptions {
 // The modules besides std.platform a target may have a copy of its own of
 // (`for_target`), by their path under the library root without `.my`:
 // `<path><copies>` for `<path>.my`. A module of `ui` would be listed as
-// `ui/<name>` (D350); none has one.
-#test()[["std/path", "std/path_style", "std/system_error", "std/linux_calls"]]
+// `ui/<name>` (D350); none has one. The platform layer's are listed where a
+// library has them beside std.platform in `std/` and where it has them in
+// the folder `std/platform/` (MYLA-2002).
+#test()[["std/path", "std/path_style", "std/system_error", "std/linux_calls", "std/platform/path_style", "std/platform/linux_calls"]]
 pub fun copied_modules() -> [str] {
-    return ["std/path", "std/path_style", "std/system_error", "std/linux_calls"]
+    return ["std/path", "std/path_style", "std/system_error", "std/linux_calls", "std/platform/path_style", "std/platform/linux_calls"]
 }
 
-// `opts` with the target's platform module `file` read for
-// `std/platform.my` (`for_target`).
+// Where a library may have std.platform and the targets' own platform
+// modules beside it: in a folder of their own, or in `std/`.
+#test()[["/std/platform/", "/std/"]]
+pub fun platform_folders() -> [str] {
+    return ["/std/platform/", "/std/"]
+}
+
+// Which of them the library at `root` has std.platform in.
+#test("/x", ["/x/std/platform/platform.my": ""])["/std/platform/"]
+#test("/x", [:])["/std/"]
+pub fun platform_folder(root: str, overrides: [str: str]) -> str {
+    let first = platform_folders()[0]
+    let path = root + first + "platform.my"
+    if override_text(path, overrides) != None || exists(path) { return first }
+    return platform_folders()[1]
+}
+
+// `opts` with the target's platform module `file` read for std.platform's
+// (`for_target`).
 fun platform_copy(opts: LoadOptions, file: str) -> LoadOptions {
     var o = opts
     var carried = ""
-    match embedded_text(EMBEDDED_ROOT + "/std/" + file) {
+    let own = EMBEDDED_ROOT + platform_folder(EMBEDDED_ROOT, [:])
+    match embedded_text(own + file) {
         Some(t) => { carried = t },
         None => {},
     }
-    o.overrides[EMBEDDED_ROOT + "/std/platform.my"] = carried
-    let path = opts.stdlib_root + "/std/" + file
+    o.overrides[own + "platform.my"] = carried
+    let folder = opts.stdlib_root + platform_folder(opts.stdlib_root, opts.overrides)
+    let path = folder + file
     var text = carried
     match override_text(path, opts.overrides) {
         Some(t) => { text = t },
@@ -459,7 +480,7 @@ fun platform_copy(opts: LoadOptions, file: str) -> LoadOptions {
             }
         },
     }
-    o.overrides[opts.stdlib_root + "/std/platform.my"] = text
+    o.overrides[folder + "platform.my"] = text
     return o
 }
 
@@ -475,7 +496,7 @@ fun platform_copy(opts: LoadOptions, file: str) -> LoadOptions {
 // loaded from (the driver's `own_library`).
 pub fun for_host(entry: str, opts: LoadOptions) -> LoadOptions {
     var o = for_target(opts, host())
-    var rels = ["std/platform"]
+    var rels = ["std/platform", "std/platform/platform"]
     for r in copied_modules() { rels.push(r) }
     for rel in rels {
         let key = opts.stdlib_root + "/" + rel + ".my"
@@ -658,6 +679,7 @@ struct Loader {
     spans: [Span],
     overrides: [str: str],     // path -> text used instead of the file (an editor's unsaved buffers)
     lazy: [str: bool],         // the files whose functions' bodies are left unparsed: the implicit modules' (MYLA-359), besides `lazy_std`'s
+    internals: [str: Internals],    // the packages an import entered from outside, by their directory (`guard`)
 }
 
 // Whether `n` names a built-in type: `int`, `float` and the primitives
@@ -696,7 +718,7 @@ pub fun is_library_name(name: str) -> bool {
 // The package the module at `path` is of (D395, MYLA-1480), whose modules
 // reach each other's `priv` members, with the library root `stdlib_root`
 // and the `--package` directories `packages` (normalized, as the loader
-// keeps them): `std` and `ui` for the library root's folders (in the copy
+// keeps them): `std`, `ui` and `nn` for the library root's folders (in the copy
 // the tools carry too), `pkg:name` for the innermost package directory
 // holding it, "" for the program's own modules. By the file's root, as
 // `Loader.in_std_root` decides, so an entry of the library or of a package
@@ -710,33 +732,115 @@ pub fun is_library_name(name: str) -> bool {
 #test("/p/ui/view.my", "/l", [])[""] // the program's own `ui` folder
 #test("/l/geo.my", "/l", [])[""] // beside the library's folders
 pub fun package_of(path: str, stdlib_root: str, packages: [(str, str)]) -> str {
+    return match package_place(path, stdlib_root, packages) {
+        Some(p) => p.pkg,
+        None => "",
+    }
+}
+
+// Where a module is: its package (`package_of`'s name), the package's
+// directory, and the module's path below it.
+#derive(Eq)
+struct Place { pkg: str, dir: str, rest: [str] }
+
+// The place of the module at `path` (`package_of`'s arguments), None for
+// one of the program's own.
+#test("/l/std/text/scan.my", "/l", [])[Some(Place { pkg: "std", dir: "/l/std", rest: ["text", "scan.my"] })]
+#test("<myla>/nn/nn.my", "/l", [])[Some(Place { pkg: "nn", dir: "<myla>/nn", rest: ["nn.my"] })]
+#test("/d/x/y.my", "/l", [("dep", "/d")])[Some(Place { pkg: "pkg:dep", dir: "/d", rest: ["x", "y.my"] })]
+#test("/p/a.my", "/l", [("dep", "/d")])[None]
+fun package_place(path: str, stdlib_root: str, packages: [(str, str)]) -> Option<Place> {
+    var root = EMBEDDED_ROOT
     var rest: [str] = []
     match rel_under(path, EMBEDDED_ROOT) {
         Some(r) => { rest = r },
         None => {
             if stdlib_root != "" {
                 match rel_under(path, stdlib_root) {
-                    Some(r) => { rest = r },
+                    Some(r) => {
+                        root = stdlib_root
+                        rest = r
+                    },
                     None => {},
                 }
             }
         },
     }
-    if rest.len() > 1 && (rest[0] == "std" || rest[0] == "ui") { return rest[0] }
-    var best = ""
+    // each of the library root's folders is a package (D395)
+    if rest.len() > 1 && (is_library_name(rest[0]) || rest[0] == "nn") { return Some(Place { pkg: rest[0], dir: join_path(root, rest[0]), rest: rest[1:] }) }
+    var best: Option<Place> = None
     var depth = -1
-    for pkg in packages {
-        match rel_under(path, pkg.1) {
+    for (name, dir) in packages {
+        match rel_under(path, dir) {
             Some(r) => {
                 if depth < 0 || (r.len() as int32) < depth {
-                    best = "pkg:" + pkg.0
                     depth = r.len() as int32
+                    best = Some(Place { pkg: "pkg:" + name, dir: dir, rest: r })
                 }
             },
             None => {},
         }
     }
     return best
+}
+
+// The internal modules of a package (selfhost/internal.my): the patterns of
+// its manifest and the manifest's path, "" for a package without one.
+#derive(Eq)
+struct Internals { patterns: [str], manifest: str }
+
+// The internal modules of the package whose modules are in `dir`: its
+// `myla.toml` beside them or, where `dir` is a package's `src/`, above; the
+// text an editor's buffer, the carried library's or the file's. Err: what
+// is wrong with the list, at its place in the manifest.
+#test("/d", ["/d/myla.toml": "[modules]\ninternal = [\"a\"]\n"])[Ok(Internals { patterns: ["a"], manifest: "/d/myla.toml" })]
+#test("/d/src", ["/d/myla.toml": "[modules]\ninternal = [\"a\"]\n"])[Ok(Internals { patterns: ["a"], manifest: "/d/myla.toml" })]
+#test("/d/x", ["/d/myla.toml": "[modules]\ninternal = [\"a\"]\n"])[Ok(Internals { patterns: [], manifest: "" })]
+#test("/d", ["/d/myla.toml": "modules = 1\n"])[Err(Report { kind: "manifest error", msg: "'modules' must be a table", path: "/d/myla.toml", line: 1, col: 11, sp: SrcSpan { sline: 1, scol: 11, eline: 1, ecol: 12 }, more: [], notes: [] })]
+fun internals_in(dir: str, overrides: [str: str]) -> Result<Internals, Report> {
+    var places = [join_path(dir, "myla.toml")]
+    if dir.ends_with("/src") { places.push(join_path(dirname(dir), "myla.toml")) }
+    for path in places {
+        let text = match source_text(path, overrides) {
+            Some(t) => Some(t),
+            None => match read_to_string(path) {
+                Ok(t) => Some(t),
+                Err(e) => None,
+            },
+        }
+        match text {
+            Some(t) => {
+                match internal_modules(t) {
+                    Ok(patterns) => { return Ok(Internals { patterns: patterns, manifest: path }) },
+                    Err(f) => { return Err(Report { kind: "manifest error", msg: f.msg, path: path, line: f.pos.line, col: f.pos.col, sp: SrcSpan { sline: f.pos.line, scol: f.pos.col, eline: f.pos.end_line, ecol: f.pos.end_col }, more: [], notes: [] }) },
+                }
+            },
+            None => {},
+        }
+    }
+    return Ok(Internals { patterns: [], manifest: "" })
+}
+
+// The patterns of the internal modules the file `from_path` may not import
+// from the directory `dir`, and the directory's path below its package
+// (`parts`, "" for the package's own directory): of a package the file is
+// not of, with the library root, the packages and the buffers of `opts`;
+// none for the file's own package, or for a list that isn't right, which
+// the check of the document reports. What the language server's completion
+// leaves out.
+pub fun internals_seen_from(from_path: str, dir: str, opts: LoadOptions) -> ([str], str) {
+    let root = if opts.stdlib_root == "" { "" } else { normalize(opts.stdlib_root) }
+    var packages: [(str, str)] = []
+    for (name, at) in opts.packages { packages.push((name, normalize(at))) }
+    let place = match package_place(join_path(dir, "m.my"), root, packages) {
+        Some(p) => p,
+        None => { return ([], "") },
+    }
+    if package_of(normalize(from_path), root, packages) == place.pkg { return ([], "") }
+    return match internals_in(place.dir, opts.overrides) {
+        Ok(x) => (x.patterns, join(place.rest[:place.rest.len() - 1], ".")),
+        Err(e) => ([], ""),
+    }
 }
 
 // The package `pkg` (`package_of`'s) with the program's named (D400):
@@ -776,6 +880,22 @@ fun own_tag(parts: [str]) -> str {
     let tag = module_tag(parts)
     if parts.len() > 1 && is_library_name(parts[0]) && tag.len() > parts[0].len() { return parts[0] + "$" + tag[parts[0].len():] }
     return tag
+}
+
+// The module id of a library's module for its segments `parts` under the
+// library root: a folder's root module (`std/window/window.my`) has the id
+// the file `std/window.my` would have, so that its declarations keep their
+// names, some of which the compiler knows (`std$platform$window_open`),
+// when a module becomes a folder. A library's own root (`ui/ui.my`) stays
+// `ui$ui`, beside a program's `ui.my`.
+#test(["std", "io.my"])["std$io"]
+#test(["std", "window", "window.my"])["std$window"]
+#test(["std", "window", "com.my"])["std$window$com"]
+#test(["ui", "ui.my"])["ui$ui"]
+fun library_tag(parts: [str]) -> str {
+    let n = parts.len()
+    if n > 2 && strip_ext(parts[n - 1]) == parts[n - 2] { return module_tag(parts[:n - 1]) }
+    return module_tag(parts)
 }
 
 // The full name a module's segments under its root are imported by:
@@ -1033,7 +1153,7 @@ fun join(parts: [str], sep: str) -> str {
 // directory was `.` and its relative imports weren't found); as it is
 // elsewhere. The loader compares and joins paths so: Windows reads `/` too.
 fun slashed(p: str) -> str {
-    if !style.WINDOWS { return p }
+    if !WINDOWS { return p }
     var sb = StringBuilder()
     var i = 0
     while i < p.len() {
@@ -1045,7 +1165,7 @@ fun slashed(p: str) -> str {
 
 // Whether the slashed path `p` starts with a drive (`C:`), on Windows.
 fun has_drive(p: str) -> bool {
-    if !style.WINDOWS || p.len() < 2 || p[1] != ':' { return false }
+    if !WINDOWS || p.len() < 2 || p[1] != ':' { return false }
     return (p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')
 }
 
@@ -1084,7 +1204,7 @@ pub fun normalize(path: str) -> str {
     let joined = join(out, "/")
     if rooted {
         // (a Windows share keeps its two)
-        if style.WINDOWS && p.len() > 1 && p[1] == '/' { return "//" + joined }
+        if WINDOWS && p.len() > 1 && p[1] == '/' { return "//" + joined }
         return "/" + joined
     }
     if drive && out.len() == 1 { return joined + "/" }
@@ -1450,6 +1570,7 @@ fun is_fun(d: Decl) -> bool {
 // segments after its last `std` directory (MYLA-388).
 #test("lib/std/task.my")["std.task"]
 #test("/a/std/lib/std/text/scan.my")["std.text.scan"]
+#test("lib/std/text/text.my")["std.text"]
 fun std_module_name(path: str) -> str {
     let segs = segments(strip_ext(normalize(path)))
     var last = -1
@@ -1459,7 +1580,7 @@ fun std_module_name(path: str) -> str {
         i += 1
     }
     if last < 0 { return "" }
-    return join(segs[last:], ".")
+    return module_name_of(segs[last:])
 }
 
 // The dotted name of the module with id `id` (a standard library's: its
@@ -1516,11 +1637,11 @@ fun tokens_of(src: str) -> [Token] {
     }
 }
 
-#test(["/p/b.my"])[Loader { stdlib_root: "/l", project_root: "/p", packages: [("dep", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: ["/p/b.my": ""], lazy: [:] }]
+#test(["/p/b.my"])[Loader { stdlib_root: "/l", project_root: "/p", packages: [("dep", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: ["/p/b.my": ""], lazy: [:], internals: [:] }]
 fun loader_on(files: [str]) -> Loader {
     var overrides: [str: str] = [:]
     for f in files { overrides[f] = "" }
-    return Loader { stdlib_root: "/l", project_root: "/p", packages: [("dep", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: overrides, lazy: [:] }
+    return Loader { stdlib_root: "/l", project_root: "/p", packages: [("dep", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: overrides, lazy: [:], internals: [:] }
 }
 
 #test("m", ["f"])[Module { id: "m", path: "", imports: [], targets: [], decls: [], exports: ["f": Binding { is_module: false, value: "m$f" }], bindings: [:], sites: [], cps: [], src: "", bytes: [], bodies: no_bodies() }]
@@ -1546,6 +1667,7 @@ impl Loader {
     #test(loader_on([]), "/p/a.my")[""] // the entry
     #test(loader_on([]), "/l/std/io.my")["std$io"]
     #test(loader_on([]), "<myla>/std/text/scan.my")["std$text$scan"]
+    #test(loader_on([]), "/l/std/text/text.my")["std$text"] // a folder's root module, as `std/text.my`
     #test(loader_on([]), "/d/x/y.my")["dep$x$y"] // a package's, as if in the project root
     #test(loader_on([]), "/p/c/c.my")["c$c"]
     #test(loader_on([]), "/q/z.my")["up$q$z"] // above the project root
@@ -1564,12 +1686,12 @@ impl Loader {
     fun path_id(self, path: str) -> str {
         // the standard library the tools carry (the runtime's fallback)
         match rel_under(path, EMBEDDED_ROOT) {
-            Some(rest) => { return module_tag(rest) },
+            Some(rest) => { return library_tag(rest) },
             None => {},
         }
         if self.stdlib_root != "" {
             match rel_under(path, self.stdlib_root) {
-                Some(rest) => { return module_tag(rest) },
+                Some(rest) => { return library_tag(rest) },
                 None => {},
             }
         }
@@ -1835,8 +1957,8 @@ impl Loader {
     // made when the toolchain was built (`astcache.cache_entry`), its node
     // ids from `next_id`; None where the text isn't the one it was made of
     // (a library being edited, or another), which is parsed.
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/std/char.my", "")[None]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/char.my", "")[None]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/std/char.my", "")[None]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/char.my", "")[None]
     fun cached(self, path: str, src: str) -> Option<Cached> {
         if self.stdlib_root == "" { return None }
         let rel = match rel_under(path, self.stdlib_root) {
@@ -1848,8 +1970,8 @@ impl Loader {
 
     // Whether the embedded module `path` with `more` after its text is
     // read from the parse the toolchain carries, as `cached` reads it.
-    #test(Loader { stdlib_root: EMBEDDED_ROOT, project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 40, spans: [], overrides: [:], lazy: [:] }, "<myla>/std/char.my", "")[true]
-    #test(Loader { stdlib_root: EMBEDDED_ROOT, project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 40, spans: [], overrides: [:], lazy: [:] }, "<myla>/std/char.my", "\n")[false]
+    #test(Loader { stdlib_root: EMBEDDED_ROOT, project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 40, spans: [], overrides: [:], lazy: [:], internals: [:] }, "<myla>/std/char.my", "")[true]
+    #test(Loader { stdlib_root: EMBEDDED_ROOT, project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 40, spans: [], overrides: [:], lazy: [:], internals: [:] }, "<myla>/std/char.my", "\n")[false]
     fun reads_carried(self, path: str, more: str) -> bool {
         let src = match embedded_text(path) {
             Some(t) => t + more,
@@ -1866,13 +1988,13 @@ impl Loader {
     // std.rt, whose functions the back ends call by the primitives they
     // replace (MYLA-413). A program's own modules are read whole, its own
     // `std/` directory too (`in_std_root`).
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/std/fs.my")[true]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/std/rt.my")[false]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/b.my")[false]
-    #test(Loader { stdlib_root: "/l", project_root: "/l", packages: [], entry: "/l/std/fs.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/std/fs.my")[false]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std/helper.my")[false]
-    #test(Loader { stdlib_root: "", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std/helper.my")[false]
-    #test(Loader { stdlib_root: EMBEDDED_ROOT, project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "<myla>/std/fs.my")[true]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/std/fs.my")[true]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/std/rt.my")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/b.my")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/l", packages: [], entry: "/l/std/fs.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/std/fs.my")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/std/helper.my")[false]
+    #test(Loader { stdlib_root: "", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/std/helper.my")[false]
+    #test(Loader { stdlib_root: EMBEDDED_ROOT, project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "<myla>/std/fs.my")[true]
     fun lazy_std(self, path: str) -> bool {
         if path == self.entry || !self.in_std_root(path) { return false }
         return self.module_id(path) != "std$rt"
@@ -1883,10 +2005,10 @@ impl Loader {
     // root, as `module_id` names it, not by its id, which a program's own
     // `std/helper.my` shares (`std$helper`) and which is the program's
     // (MYLA-413, D179 (3)).
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/std/fs.my")[true]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/geo.my")[false]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std/fs.my")[false]
-    #test(Loader { stdlib_root: "/l", project_root: "/l/app", packages: [], entry: "/l/app/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/app/std/fs.my")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/std/fs.my")[true]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/geo.my")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/std/fs.my")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/l/app", packages: [], entry: "/l/app/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/app/std/fs.my")[false]
     fun in_std_root(self, path: str) -> bool {
         return self.in_library_dir(path, "std")
     }
@@ -1894,10 +2016,10 @@ impl Loader {
     // Whether `path` is a file of the library folder `name` (`std`, `ui`)
     // under the library root or in the copy the tools carry
     // (`in_std_root`'s rule).
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/app.my", "ui")[true]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "<myla>/ui/app.my", "ui")[true]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/app.my", "std")[false]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/app.my", "ui")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/ui/app.my", "ui")[true]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "<myla>/ui/app.my", "ui")[true]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/ui/app.my", "std")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/ui/app.my", "ui")[false]
     fun in_library_dir(self, path: str, name: str) -> bool {
         var rest: [str] = []
         match rel_under(path, EMBEDDED_ROOT) {
@@ -1927,14 +2049,14 @@ impl Loader {
     // names would make it the library's module and give it std's
     // privileges (MYLA-584); "" for any other module, a program's own `ui`
     // among them (the owner's decision of 2026-12-03).
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std/process.my")["std"]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std.my")["std"]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/view.my")[""]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui.my")[""]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/uix.my")[""]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/sub/std/process.my")[""]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/std/process.my")[""]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/view.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/std/process.my")["std"]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/std.my")["std"]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/ui/view.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/ui.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/uix.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/sub/std/process.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/std/process.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/ui/view.my")[""]
     fun own_library(self, path: str) -> str {
         let id = self.module_id(path)
         var name = id
@@ -1996,12 +2118,12 @@ impl Loader {
     // root (`ui`, `ui.theme`; a package root `ui/ui.my` is `ui`), and whose
     // it is in words ("this program's ui/theme.my"); ("", "") for any other
     // module, the library's own among them.
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/theme.my")[("ui.theme", "this program's ui/theme.my")]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/ui.my")[("ui", "this program's ui/ui.my")]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui.my")[("ui", "this program's ui.my")]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [("ui", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/d/x.my")[("ui.x", "x.my of the package 'ui'")]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/theme.my")[("", "")]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/geo.my")[("", "")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/ui/theme.my")[("ui.theme", "this program's ui/theme.my")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/ui/ui.my")[("ui", "this program's ui/ui.my")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/ui.my")[("ui", "this program's ui.my")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [("ui", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/d/x.my")[("ui.x", "x.my of the package 'ui'")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/l/ui/theme.my")[("", "")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:], internals: [:] }, "/p/geo.my")[("", "")]
     fun own_module_name(self, path: str) -> (str, str) {
         if rel_under(path, EMBEDDED_ROOT) != None || (self.stdlib_root != "" && rel_under(path, self.stdlib_root) != None) { return ("", "") }
         var parts: [str] = []
@@ -2191,6 +2313,7 @@ impl Loader {
                     let target = self.resolve(path, p)?
                     let own = self.own_library(target)
                     if own != "" { return Err(at(path, p.line, p.col, p.sp, format("cannot import '{}': a folder or file named '{}' at the program's root is refused, as '{}' is {} (rename it)", dotted(p), own, own, library_words(own)))) }
+                    self.guard(path, p, target)?
                     targets.push(self.load(target)?)
                 },
                 _ => {},
@@ -2200,6 +2323,35 @@ impl Loader {
         m.targets = targets
         self.modules[idx] = m
         return Ok(idx)
+    }
+
+    // An error where the import `p` of the module `importer` enters another
+    // package by one of its internal modules, the file `target`
+    // (MYLA-2000). What a public module passes on is reached through that
+    // module, so only the import itself is looked at.
+    fun guard(var self, importer: str, p: ImportPath, target: str) -> Result<int32, Report> {
+        let place = match package_place(target, self.stdlib_root, self.packages) {
+            Some(p) => p,
+            None => { return Ok(0) },
+        }
+        if self.package_of(importer) == place.pkg { return Ok(0) }
+        if !self.internals.contains(place.dir) { self.internals[place.dir] = internals_in(place.dir, self.overrides)? }
+        let list = self.internals[place.dir]
+        if !is_internal(list.patterns, module_name_of(place.rest)) { return Ok(0) }
+        var r = at(importer, p.line, p.col, p.sp, format("cannot import '{}': the module is internal to {}", dotted(p), package_words(place.pkg)))
+        r.notes = [Note { label: "note", msg: "its package's myla.toml lists it under [modules] internal", line: 0, col: 0, sp: no_span() }]
+        return Err(r)
+    }
+
+    // The manifests on disk that `guard` read, which a cached program
+    // depends on as on its sources.
+    fun manifests_read(self) -> [str] {
+        var out: [str] = []
+        for dir in self.internals.keys() {
+            let path = self.internals[dir].manifest
+            if path != "" && !is_embedded(path) { out.push(path) }
+        }
+        return out
     }
 
     // Two modules with one id is an error at the import that loaded the
@@ -3385,7 +3537,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
     var normalized: [str: str] = [:]
     for p in opts.overrides.keys() { normalized[normalize(p)] = opts.overrides[p] }
     if opts.features.len() > 0 { normalized = with_features(opts, stdlib, project_root, packages, normalized)? }
-    var ld = Loader { stdlib_root: stdlib, project_root: project_root, packages: packages, entry: e, modules: [], next_id: 0, spans: [], overrides: normalized, lazy: [:] }
+    var ld = Loader { stdlib_root: stdlib, project_root: project_root, packages: packages, entry: e, modules: [], next_id: 0, spans: [], overrides: normalized, lazy: [:], internals: [:] }
     // the standard library's method modules, for a program outside it
     // (D164, MYLA-320), their functions' bodies left unparsed, also where
     // the program imports one (MYLA-359)
@@ -3518,7 +3670,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
     for sp in ld.spans { bodies.files.push((sp.first_id, sp.path)) }
     // and its package, whose modules reach its `priv` members (D395)
     for sp in ld.spans { bodies.packages.push((sp.first_id, program_package(ld.package_of(sp.path), opts.program))) }
-    return Ok(Loaded { decls: decls, next_id: ld.next_id, spans: ld.spans, std_impls: std_impls, bodies: bodies })
+    return Ok(Loaded { decls: decls, next_id: ld.next_id, spans: ld.spans, std_impls: std_impls, manifests: ld.manifests_read(), bodies: bodies })
 }
 
 // Whether every body the loader leaves for later is read at once, before

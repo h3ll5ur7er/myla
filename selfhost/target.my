@@ -15,6 +15,11 @@
 
 from std.platform import TARGET
 
+// Whether the machine the tools run on is Windows, whose paths have drives
+// and `\` between their parts (std.path_style's constant is the library's
+// own).
+pub const WINDOWS: bool = TARGET == "x86_64-windows"
+
 #derive(Eq)
 pub enum Os {
     Linux
