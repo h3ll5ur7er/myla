@@ -2365,6 +2365,14 @@ class HostModules(unittest.TestCase):
         # (`interp`: `run` builds, MYLA-1180, with LLVM's tools, which Wine has none of)
         self.assertEqual(self.myla("interp", "p.my"), ("a\nx86_64-windows\ntrue\n", "", 0))
 
+    def test_interp_asks_the_system_for_its_languages(self):
+        # Windows' `locale_names` reads raw memory, which interpreted code
+        # can't: the interpreter answers with its own (CI's "Bootstrap on
+        # Windows" interprets the UI examples, which ask at their start)
+        with open(os.path.join(self.tmp, "l.my"), "w", encoding="utf-8") as fh:
+            fh.write('import std.i18n as i18n\n\nfun main() {\n    let l = i18n.system_locales()\n    print("asked")\n}\n')
+        self.assertEqual(self.myla("interp", "l.my"), ("asked\n", "", 0))
+
     def test_test_interpreted(self):
         self.assertEqual(self.myla("test", "t.my"), ("PASS  up #1\nPASS  under_temp #1\n\n2/2 passed.\n", "", 0))
 
