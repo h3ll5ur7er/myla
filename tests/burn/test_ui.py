@@ -4,6 +4,12 @@ interpreted and natively, every case passed, run from the repository's
 root (where the vendored test font is). The golden pictures
 (`tests/ui/pictures_test.my`) run natively only: painting is about 3,000
 times slower interpreted (docs/Architecture/UI.md, "Testing").
+
+A machine half as fast as a developer's (CI's aarch64 runner) doesn't get
+through all of it within a suite's limit, so it is four suites, which
+`scripts/test-target.py` runs side by side: `test_ui` and `test_ui_b` the
+two halves of the files interpreted, `test_ui_native` and `test_ui_native_b`
+natively (`Halves` in this module, which they share).
 """
 from __future__ import annotations
 
@@ -12,7 +18,6 @@ import os
 import subprocess
 import unittest
 
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 _REPO = os.path.dirname(STDLIB_ROOT)
@@ -42,29 +47,38 @@ def _test(path: str, *flags: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, timeout=900, cwd=_REPO)
 
 
-class UiCases(unittest.TestCase):
+class Halves:
+    """What the four suites share: `HALF` of the files (every second one,
+    from the first or the second), interpreted or natively."""
+
+    HALF = 0
+
     def _passes_all(self, proc: subprocess.CompletedProcess, path: str) -> None:
         n = _count(path)
         self.assertEqual(proc.returncode, 0, proc.stdout[-4000:] + proc.stderr[-2000:])
         self.assertTrue(proc.stdout.endswith(f"\n{n}/{n} passed.\n"), proc.stdout[-2000:])
 
+    def interpreted(self) -> None:
+        for path in _files()[self.HALF::2]:
+            if os.path.basename(path) in NATIVE_ONLY:
+                continue
+            with self.subTest(file=os.path.relpath(path, _REPO)):
+                self._passes_all(_test(path), path)
+
+    def native(self) -> None:
+        for path in _files()[self.HALF::2]:
+            with self.subTest(file=os.path.relpath(path, _REPO)):
+                self._passes_all(_test(path, "--native"), path)
+
+
+class UiCases(Halves, unittest.TestCase):
     def test_files_are_found(self) -> None:
         names = [os.path.basename(p) for p in _files()]
         for expected in ("layout.my", "events.my", "layout_test.my", "driver_test.my"):
             self.assertIn(expected, names)
 
     def test_interpreted(self) -> None:
-        for path in _files():
-            if os.path.basename(path) in NATIVE_ONLY:
-                continue
-            with self.subTest(file=os.path.relpath(path, _REPO)):
-                self._passes_all(_test(path), path)
-
-    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-    def test_native(self) -> None:
-        for path in _files():
-            with self.subTest(file=os.path.relpath(path, _REPO)):
-                self._passes_all(_test(path, "--native"), path)
+        self.interpreted()
 
 
 if __name__ == "__main__":
