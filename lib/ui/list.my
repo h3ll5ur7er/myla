@@ -50,6 +50,9 @@ pub struct ListSpec {
     priv tree: Option<TreeSpec>,
     // the row Tab goes to (written by the matcher): -1 for none
     priv sought: int,
+    // how many items stand side by side: 1, or a `grid_list`'s (whose rows
+    // are of one height, and don't reorder)
+    priv columns: int,
 }
 
 // What the interaction needs of a list between frames (internal); the
@@ -64,6 +67,7 @@ pub struct ListInfo {
     priv selected: [str],
     priv pick: Option<([str]) -> Action>,
     priv multiple: bool,
+    priv columns: int,
 }
 
 // Tab leaving a list at its last (`back`: first) row built (internal): the
@@ -122,8 +126,20 @@ pub fun list<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> View 
         return -1
     }
     let spec = ListSpec { count: n, row_height: 0, measured: false, target: "", build: (i: int) => row(items[i]), key_at: key_at, find: find,
-                          selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: None, sought: -1 }
+                          selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: None, sought: -1, columns: 1 }
     return view_of(Kind.List(spec, []))
+}
+
+// A grid of `columns` cells side by side, all of one size, built only while
+// they are visible: `list` with more than one item in a row. A cell keeps its
+// identity by its key when it goes to another row, and the arrows move the
+// selection both ways. `.row_height(h)` says how high the cells are.
+pub fun grid_list<T, K: Format>(items: [T], key: (T) -> K, columns: int, cell: (T) -> View) -> View {
+    return with_spec(list(items, key, cell), (s) => {
+        var t = s
+        t.columns = columns.max(1)
+        return t
+    })
 }
 
 fun with_spec(v: View, f: (ListSpec) -> ListSpec) -> View {
@@ -142,7 +158,8 @@ impl View {
     fun row_height(self, h: int = 0, estimated: int = 0) -> View {
         return with_spec(self, (s) => {
             var t = s
-            t.measured = estimated > 0
+            // (cells of a grid are of one size)
+            t.measured = estimated > 0 && s.columns == 1
             t.row_height = if estimated > 0 { estimated } else if h > 0 { h } else { 1 }
             return t
         })
@@ -219,6 +236,14 @@ fun rows_shown(y: float, view: float, h: float, count: int) -> (int, int) {
     return (first.min(last), last)
 }
 
+// How many rows `count` items take, `columns` to a row.
+#test(9, 4)[3]
+#test(8, 4)[2]
+#test(0, 4)[0]
+fun rows_of(count: int, columns: int) -> int {
+    return (count + columns - 1) / columns
+}
+
 // The rows to build for a viewport `view` points high at the offset `y`,
 // the rows' heights in the index `x`, `count` rows now (items may have
 // come or gone since `x` was made): from the first to before the last, a
@@ -237,7 +262,9 @@ impl Matcher {
         var spec = self.tree_spec(given, eid)
         spec.row_height = row_height_in(spec, e)
         let st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
-        var (first, last) = rows_shown(st.y, st.view.height, spec.row_height as float, spec.count)
+        var (first, last) = rows_shown(st.y, st.view.height, spec.row_height as float, rows_of(spec.count, spec.columns))
+        first = first * spec.columns
+        last = (last * spec.columns).min(spec.count)
         if spec.measured && st.view.height > 0.0 {
             if let Some(hs) = self.scroll.heights.get(eid) {
                 let (a, b) = measured_shown(hs.index, st.y, st.view.height, spec.count)
@@ -314,7 +341,7 @@ fun current(info: ListInfo, cursor: int) -> int {
 
 pub fun info_of(spec: ListSpec) -> ListInfo {
     return ListInfo { count: spec.count, height: spec.row_height as float, measured: spec.measured, key_at: spec.key_at, find: spec.find,
-                      selected: spec.selected, pick: spec.pick, multiple: spec.multiple }
+                      selected: spec.selected, pick: spec.pick, multiple: spec.multiple, columns: spec.columns }
 }
 
 // The environment of the row `key`: on the selection's tint when it is
@@ -336,7 +363,7 @@ impl Engine {
         }
         let h = match q {
             Some(x) => x
-            None => (spec.count as float) * (spec.row_height as float)
+            None => (rows_of(spec.count, spec.columns) as float) * (spec.row_height as float)
         }
         return size(w, h)
     }
@@ -351,11 +378,15 @@ impl Engine {
         let k = e.scale
         let eid = v.eid
         let h = spec.row_height as float
+        let cols = spec.columns
+        let rows = rows_of(spec.count, cols)
         let info = info_of(spec)
+        // the row the item `i` is in, from the content's top
+        let top_of = (i: int) => ((i / cols) as float) * h
         var st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
         st.axes = ScrollAxes.Vertical
         st.view = cur
-        st.content = size(cur.width, (spec.count as float) * h)
+        st.content = size(cur.width, (rows as float) * h)
         let (x0, y0) = clamped(st, st.x, st.y, k)
         st.x = x0
         st.y = y0
@@ -364,14 +395,24 @@ impl Engine {
             let (cursor, _) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
             let i = current(info, cursor)
             if i >= 0 {
-                let (_, ny) = revealed(st, rect(cur.x, cur.y + (i as float) * h - st.y, cur.width, h), k)
+                let (_, ny) = revealed(st, rect(cur.x, cur.y + top_of(i) - st.y, cur.width, h), k)
                 st.y = ny
             }
         }
         st.picked = picked
+        if spec.target != st.target {
+            // `.scroll_to`'s row, once
+            st.target = spec.target
+            let find = spec.find
+            let i = if spec.target.len() > 0 { find(spec.target) } else { -1 }
+            if i >= 0 {
+                let (_, ny) = revealed(st, rect(cur.x, cur.y + top_of(i) - st.y, cur.width, h), k)
+                st.y = ny
+            }
+        }
         if spec.sought >= 0 {
             // the row Tab goes to
-            let (_, ny) = revealed(st, rect(cur.x, cur.y + (spec.sought as float) * h - st.y, cur.width, h), k)
+            let (_, ny) = revealed(st, rect(cur.x, cur.y + top_of(spec.sought) - st.y, cur.width, h), k)
             st.y = ny
         }
         // a drag over the list: its edges scroll it, a gap opens (ui/dnd.my)
@@ -389,15 +430,16 @@ impl Engine {
             let i = spec.first + j
             let ri = self.nodes.len()
             let shift = if gap >= 0 && i >= gap { h } else { 0.0 }
-            self.place(kids[j], row_env(e, spec, kids[j].key), rect(cur.x, cur.y + (i as float) * h - st.y + shift, cur.width, h), index, depth + 1, inner)
+            let w = cur.width / (cols as float)
+            self.place(kids[j], row_env(e, spec, kids[j].key), rect(cur.x + ((i % cols) as float) * w, cur.y + top_of(i) - st.y + shift, w, h), index, depth + 1, inner)
             self.dress_row(ri, kids[j].key, i, eid, spec, mark, line, k)
         }
         st = self.follow_focus(eid, index, spec, st, k)
         // the rows built don't cover what is shown (the first layout, a
         // resize, a selection brought into view): lay out again
         // (the rows seen, without the margin: a short list's end is its count)
-        let seen_first = (st.y / h).floor() as int
-        let seen_last = (((st.y + cur.height) / h).ceil() as int).min(spec.count)
+        let seen_first = ((st.y / h).floor() as int) * cols
+        let seen_last = ((((st.y + cur.height) / h).ceil() as int) * cols).min(spec.count)
         if seen_first < spec.first || seen_last > spec.first + kids.len() {
             self.scroll.again = true
         }
@@ -721,7 +763,7 @@ pub fun row_top(w: ScrollWorld, eid: int, info: ListInfo, i: int) -> float {
             return hs.index.top(i.clamp(0, hs.index.n))
         }
     }
-    return (i as float) * info.height
+    return ((i / info.columns) as float) * info.height
 }
 
 // Row `i`'s height in the list `eid` of `info`.
@@ -913,11 +955,16 @@ impl Interaction {
         }
         let (cursor, _) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
         let at = current(info, cursor)
-        let page = ((st.view.height / info.height).floor() as int).max(1)
+        let cols = info.columns
+        let page = ((st.view.height / info.height).floor() as int).max(1) * cols
         let last = info.count - 1
         var to = match key {
-            Up => if at < 0 { 0 } else { (at - 1).max(0) }
-            Down => if at < 0 { 0 } else { (at + 1).min(last) }
+            // (in a grid by rows: from the first row up nowhere, down to the
+            // last item from above a gap in the last row)
+            Up => if at < 0 { 0 } else if at < cols { if cols == 1 { 0 } else { at } } else { at - cols }
+            Down => if at < 0 { 0 } else if at / cols == last / cols { at } else { (at + cols).min(last) }
+            Left => if cols == 1 { -1 } else { (at - 1).max(0) }
+            Right => if cols == 1 { -1 } else if at < 0 { 0 } else { (at + 1).min(last) }
             PageUp => (at - page).max(0)
             PageDown => if at < 0 { page.min(last) } else { (at + page).min(last) }
             Home => 0

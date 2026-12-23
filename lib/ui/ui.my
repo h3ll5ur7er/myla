@@ -9,7 +9,7 @@ pub from .view import View, Action, Env, ButtonState, Role, no_action, text, ima
 pub from .controls import toggle, checkbox, text_field, secure_field, slider, stepper, picker, progress, progress_indeterminate, label, link, mark, track, focus_ring, faded, bordered, switch_toggle, checkbox_toggle, rounded_field, plain_field, standard_slider, standard_stepper, segmented_picker, bar_progress, underlined_link, ToggleState, TextFieldState, SliderState, StepperState, PickerState, ProgressState, LinkState, MarkShape
 pub from .textfield import caret_x, offset_at, BLINK_NS
 pub from .scroll import scroll_view, ScrollAxes
-pub from .list import list, grid
+pub from .list import list, grid, grid_list
 pub from .overlay import Placement, ButtonRole, AlertButton, alert_button, TOOLTIP_NS
 pub from .menu import item, separator, submenu, menu_button, menu_picker, glyph, GlyphShape
 pub from .shortcuts import Chord, Command, command, menu_from, parse_chord, chord_text, edit_commands

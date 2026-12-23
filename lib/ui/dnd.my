@@ -423,7 +423,8 @@ impl Engine {
                 self.scroll.dnd.edge_list = 0
             }
         }
-        if !w.accepted {
+        if !w.accepted || spec.columns > 1 {
+            // (a grid has no place for a row between its own)
             return (st, -1)
         }
         let gap = if w.keyboard { w.index.clamp(0, spec.count) } else { insertion_at(self.scroll, eid, info_of(spec), st, w.py) }
@@ -729,7 +730,7 @@ impl Interaction {
         let Some(info) = self.scroll.lists.get(list) else {
             return -1
         }
-        return insertion_at(self.scroll, list, info, st, y)
+        return if info.columns > 1 { -1 } else { insertion_at(self.scroll, list, info, st, y) }
     }
 
     priv fun drag_move(var self, nodes: [Node], x: float, y: float) {
