@@ -107,7 +107,7 @@ A compositor without the protocol (Weston) has no input method here, but dead ke
 
 Not seen by anybody: a real screen, a laptop with two scales, WSLg, a GNOME or Plasma session. That check is [[MYLA-1950]].
 
-**Size** (2026-12-23): `examples/ui_todo.my` grows by 155 KB for x86-64 Linux (3.02 to 3.17 MB), 277 KB for aarch64 Linux, 11 KB for Windows and 7 KB for wasm32 (the routines that copy and free the types, which are in every target's `Window`); a program over the bare window by 135, 250, 2 and 8 KB. On x86-64: `std.window_wayland` 54 KB, `std.window_xkb` 23, the symbols' names 12, `std.window_cursor` 6, lib/ui's bar 12, the rest std.window's.
+**Size** (2026-12-23): `examples/ui_todo.my` grows by 156 KB for x86-64 Linux (3.02 to 3.17 MB), 279 KB for aarch64 Linux, 11 KB for Windows and 7 KB for wasm32 (the routines that copy and free the types, which are in every target's `Window`); a program over the bare window by 136, 253, 2 and 8 KB. On x86-64: `std.window_wayland` 54 KB, `std.window_xkb` 23, the symbols' names 12, `std.window_cursor` 6, lib/ui's bar 12, the rest std.window's.
 
 ## Not yet
 
