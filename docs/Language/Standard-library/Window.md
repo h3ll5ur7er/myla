@@ -238,6 +238,7 @@ async fun main() {
 | --- | --- |
 | `request(r: WindowRequest)` | asks. The answer comes later, as a `State` or `Resize` event |
 | `state() -> WindowState` | how the window stands: `maximized`; `framed`, when the system draws a frame after all; `can_minimize` and `can_maximize`, whether that works here |
+| `lacks_frame() -> bool` | you asked for the system's title bar, and it has none |
 | `set_parts(parts: [(WindowPart, Rect)])`, `parts()` | tells Windows where your title bar is: rectangles in pixels that are `Caption`, `MaximizeButton` or `Content`, the last one winning. Windows then moves the window itself, and offers its layouts over the maximise button. Other systems ignore it |
 | `requested() -> [WindowRequest]` | what a headless window was asked |
 
@@ -280,10 +281,11 @@ async fun main() {
 
 | Function or method | Does |
 | --- | --- |
-| `screenshot() -> Result<Image8, WindowError>` | what the window really shows, read back from the system |
+| `screenshot() -> Result<Image8, WindowError>` | what the window really shows, read back from the system; on Wayland the picture shown last |
 | `origin() -> Option<(int, int)>`, `to_screen(x: int, y: int) -> Option<(int, int)>` | where its content is on the screen; where a point of it is |
 | `set_clock(now_ns: () -> int64)`, `now() -> int64` | another clock for the `Frame` events; its time |
 | `frame() -> Event` | the next frame event, for a loop of your own |
+| `shown_by() -> str` | what shows the window: `"x11"`, `"wayland"`, `"windows"`, `"page"` or `"headless"` |
 | `id() -> int64`, `protocol_errors() -> int` | the system's number for the window; errors the system reported |
 | `term_key(k: Key, m: Modifiers) -> Option<Key>` | the key as [[Language/Standard-library/Term]] has it, for code that serves windows and terminals |
 | `key_of_keysym(sym)`, `key_of_vk(vk, ch)`, `key_of_page(code)` | the key for a code of X11, Windows, a web page |
@@ -302,7 +304,8 @@ A `WindowError` can be printed; `message()` says it in words.
 
 ## On each system
 
-- **Linux**: the window opens on the display that `DISPLAY` names; on a Wayland desktop this works too. Whether the title bar takes your colours depends on the desktop. A few old window managers keep their title bar when you ask for none; `state().framed` says so.
+- **Linux**: the window opens on the Wayland desktop that `WAYLAND_DISPLAY` names, else on the X11 display that `DISPLAY` names. `MYLA_WINDOW=x11` or `MYLA_WINDOW=wayland` chooses one; `shown_by()` tells which it is. Whether the title bar takes your colours depends on the desktop. A few old window managers keep their title bar when you ask for none; `state().framed` says so.
+- **On Wayland**: the window appears with its first picture. `width` and `height` are points: on a screen of scale 2 the first `Resize` is twice as large. GNOME draws no title bar around any window, so yours can't be moved or closed with the mouse unless you draw one; `lacks_frame()` tells you. (The UI library does it for you.) Nobody learns where a window is on the screen: `origin()` is `None`.
 - **Windows**: on Windows 11 the title bar takes your colours, on Windows 10 only light or dark. Start the program with `myla run`, not `myla interp`.
 - **A web page**: a program built for `wasm32-wasi` draws into the page. The page loads `tools/wasm/window_host.mjs` and calls `runWindowProgram`; `canRunWindows()` tells whether the browser can do it. There is one window for each program, `framed: false` changes nothing, the clipboard needs the browser's permission, and a long computation without `await` freezes the page.
 

@@ -185,7 +185,8 @@ pub enum Key {
     Alt
     Meta
     CapsLock
-    // the system's code for a key with no name here (an X11 key symbol)
+    // the system's code for a key with no name here (an X11 key symbol; on
+    // Wayland minus the key's number where the symbol has no name either)
     Unknown(int)
 }
 
@@ -2832,7 +2833,8 @@ impl Window {
                 var st = ww
                 let r = st.conn.present(src.data, src.width, src.height, rects)
                 st.presented += 1
-                st.waiting = true
+                // (none is, for a picture of a size that is over)
+                st.waiting = st.conn.frame_out
                 st.shown_at = self.now()
                 self.backend = Backend.Wayland(st)
                 if let Err(e) = r {

@@ -50,9 +50,11 @@ SIZES = {
     # fields and editors; the rest since the measurement before is lib/ui's
     # animation (MYLA-1850), and 32 to 75 KB on each target a title bar of the
     # program's own (MYLA-1430, MYLA-1431): what a window without the system's
-    # frame is asked and says, its edges and buttons in the events
-    (TODO, "x86_64-linux"): 3_015_224,
-    (TODO, "aarch64-linux"): 5_045_112,
+    # frame is asked and says, its edges and buttons in the events; on Linux
+    # 155 and 277 KB Wayland (MYLA-1940): the protocol, the keymap's reader and
+    # the symbols' names, the title bar where a compositor draws none
+    (TODO, "x86_64-linux"): 3_171_936,
+    (TODO, "aarch64-linux"): 5_325_728,
     # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
     # std.window_com 6 KB, the runtime's stubs 1 KB, what they use of std
     (TODO, "x86_64-windows"): 2_696_192,

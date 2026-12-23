@@ -51,10 +51,11 @@ jobs:
         with:
           go-version: "1.24"
           cache: false
-      - name: gdb for the debug-information tests (MYLA-156), lldb for their Windows one (MYLA-757); clang, lld and qemu-user for the aarch64 ones (MYLA-163); llvm-dlltool and Wine for the Windows ones (MYLA-702); dbus-daemon, dbus-send and gdbus for std.dbus's (MYLA-1584); at-spi2-core (the registry) and libatspi's Python bindings for the AT-SPI bridge's (MYLA-1587); openbox, twm and xdotool for the windows without a frame (MYLA-1430)
+      - name: gdb for the debug-information tests (MYLA-156), lldb for their Windows one (MYLA-757); clang, lld and qemu-user for the aarch64 ones (MYLA-163); llvm-dlltool and Wine for the Windows ones (MYLA-702); dbus-daemon, dbus-send and gdbus for std.dbus's (MYLA-1584); at-spi2-core (the registry) and libatspi's Python bindings for the AT-SPI bridge's (MYLA-1587); openbox, twm and xdotool for the windows without a frame (MYLA-1430); compositors without a screen for the Wayland windows (MYLA-1947)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq gdb lldb clang lld llvm qemu-user wine64 dbus-daemon dbus-bin libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 openbox twm xdotool x11-utils
+          sudo apt-get install -y -qq --no-install-recommends weston sway labwc mutter grim wl-clipboard libxkbcommon0 xkb-data
           gdb --version | head -1
           lldb --version | head -1
           clang --version | head -1
@@ -105,10 +106,11 @@ jobs:
         with:
           go-version: "1.24"
           cache: false
-      - name: gdb for the debug-information tests (MYLA-156); clang and lld for the wasm32 ones (MYLA-158), llvm-dlltool and lld-link for the Windows builds some read (MYLA-702); dbus-daemon, dbus-send and gdbus for std.dbus's (MYLA-1584); at-spi2-core (the registry) and libatspi's Python bindings for the AT-SPI bridge's (MYLA-1587); openbox, twm and xdotool for the windows without a frame (MYLA-1430)
+      - name: gdb for the debug-information tests (MYLA-156); clang and lld for the wasm32 ones (MYLA-158), llvm-dlltool and lld-link for the Windows builds some read (MYLA-702); dbus-daemon, dbus-send and gdbus for std.dbus's (MYLA-1584); at-spi2-core (the registry) and libatspi's Python bindings for the AT-SPI bridge's (MYLA-1587); openbox, twm and xdotool for the windows without a frame (MYLA-1430); compositors without a screen for the Wayland windows (MYLA-1947)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq gdb clang lld llvm dbus-daemon dbus-bin libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 openbox twm xdotool x11-utils
+          sudo apt-get install -y -qq --no-install-recommends weston sway labwc mutter grim wl-clipboard libxkbcommon0 xkb-data
           gdb --version | head -1
           clang --version | head -1
           ld.lld --version | head -1

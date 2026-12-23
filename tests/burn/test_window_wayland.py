@@ -208,7 +208,7 @@ class AgainstAFake(_Program):
             self.assertTrue(bytes(c.damaged) == picture, f"square {n} told")
         self.assertLessEqual(len(c.buffers), 4)
         c.key(F[5])
-        self.assertEqual(c.told("xdg_toplevel.set_title"), ["Titel"])
+        self.assertEqual(c.told("xdg_toplevel.set_title"), ["Tit" + "ä" * 510])
         self.quit(c, out)
 
     def test_resized_and_maximised(self) -> None:

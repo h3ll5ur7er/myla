@@ -45,6 +45,10 @@ Alt and space now reaches `DefWindowProcW` in every window: it was swallowed wit
 
 The parts are lib/ui's (`Interaction.window_parts`), told after each frame: the handles, what takes input over them, the maximise button, in drawing order, the last at a point counting; under an open menu everything is content, so that a press closes it. The caption's clicks therefore never reach lib/ui on Windows.
 
+## Wayland
+
+`xdg-decoration` instead of the hint, `xdg_toplevel`'s requests instead of the window manager's messages ([[Architecture/UI/Wayland#the-title-bar]]). GNOME draws no frame around any window; `Window.lacks_frame()` says that one was asked for in vain, and then `BarPlan.else_make` is the bar: `.Drawn` where the program said `.System`.
+
 ## A page
 
 A canvas has no frame. `framed: false` changes nothing and `state().framed` is true: the browser's tab has the title and the close button. A `title_bar` with views in it shows them; an empty one is nothing.

@@ -799,8 +799,10 @@ impl Conn {
         self.toplevel = self.new_id(Kind.Toplevel)
         self.call(self.xdg, 1, [self.toplevel])
         self.set_title(title)
-        let program = __args()[0]
-        self.call_text(self.toplevel, 3, [], program[program.rfind("/").unwrap_or(-1) + 1:])
+        // (the desktop finds the program's icon by this name)
+        for program in __args()[:1] {
+            self.call_text(self.toplevel, 3, [], program[program.rfind("/").unwrap_or(-1) + 1:])
+        }
         let (decorations, _) = self.bind("zxdg_decoration_manager_v1", 1, Kind.Other)
         if decorations != 0 {
             self.decoration = self.new_id(Kind.Decoration)
@@ -819,8 +821,12 @@ impl Conn {
     }
 
     fun set_title(var self, title: str) {
-        // (a message is 64 KB at most, and libwayland's buffers 4)
-        self.call_text(self.toplevel, 2, [], if title.len() > 1024 { bytes_m.to_str(bytes_m.from_str(title)[:1024]) } else { title })
+        // (libwayland takes messages of 4 KB at most)
+        var n = title.len().min(1024)
+        while n < title.len() && (title[n] & 192u8) == 128u8 {
+            n -= 1
+        }
+        self.call_text(self.toplevel, 2, [], title[:n])
     }
 
     priv fun toplevel_says(var self, op: int, given: In) {

@@ -95,7 +95,15 @@ async fun main() {
                         }
                         let r = await w.set_clipboard(sb.build())
                     }
-                    5 => w.set_title("Titel")
+                    5 => {
+                        // longer than a message may be
+                        var sb = StringBuilder()
+                        sb.append("Tit")
+                        for i in 0..3000 {
+                            sb.append("ä")
+                        }
+                        w.set_title(sb.build())
+                    }
                     6 => w.request(if w.state().maximized { WindowRequest.Restore } else { WindowRequest.Maximize })
                     7 => w.request(WindowRequest.Minimize)
                     8 => w.request(WindowRequest.Menu(10, 20))
