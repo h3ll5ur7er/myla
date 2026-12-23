@@ -399,6 +399,9 @@ class FakeIbus(_OnXvfb):
                 self.expect("name", ("<abc>", "d"))
                 self.focus(False)
                 self.expect("name", ("<abc>d", ""))
+                # (the field has ended its word before the bus has carried
+                # the program's FocusOut to the fake, which `end` stops)
+                time.sleep(1)
             told = fake.end()
         self.assertEqual([t for t in told if t.startswith("Focus")], ["FocusIn", "FocusOut"])
 

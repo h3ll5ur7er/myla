@@ -127,7 +127,9 @@ class Features(unittest.TestCase):
         self.assertEqual((proc.returncode, proc.stdout), (0, "3 items, 2 left, 1 pictures\n"))
         self.assertIn("not served: this program was built without the automation server", proc.stderr)
         if HOST_TARGET.endswith("-linux"):
-            self.assertLess(os.path.getsize(build("--feature", "ui.atspi=false")), whole - 250_000)
+            # (std.dbus stays: the input method's IBus client speaks it too,
+            # MYLA-1873, so the bridge alone is what goes, 126 KB of 3.2 MB)
+            self.assertLess(os.path.getsize(build("--feature", "ui.atspi=false")), whole - 100_000)
 
 
 if __name__ == "__main__":

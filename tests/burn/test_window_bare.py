@@ -107,6 +107,14 @@ class _Display:
             time.sleep(1)               # the server listens before it is ready
             self.start(manager)
             time.sleep(2)
+            # one that follows EWMH says when it manages the screen, which
+            # takes mutter and kwin longer than that on a busy machine (twm
+            # says nothing)
+            for _ in range(200 if manager[0] != "twm" else 0):
+                told = subprocess.run(["xprop", "-root", "_NET_SUPPORTED"], env=self.env, capture_output=True, text=True, timeout=30).stdout
+                if "_NET_WM_ACTION_MINIMIZE" in told or self.procs[-1].poll() is not None:
+                    break
+                time.sleep(0.1)
             if self.procs[-1].poll() is not None:
                 raise AssertionError(f"{manager[0]} ended at once")
 
