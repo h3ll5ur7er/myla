@@ -40,8 +40,10 @@ struct Group {
 struct KeyDef {
     groups: [Group],
     repeats: bool,
-    // the real modifiers it is among
+    // the real modifiers it is among, and the virtual ones it says it makes
+    // of them (0: its symbols say it)
     mods: int,
+    makes: int,
 }
 
 pub struct Keymap {
@@ -340,7 +342,7 @@ impl Reader {
 
     // The inside of a key's braces.
     fun key(var self) -> KeyDef {
-        var k = KeyDef { groups: [], repeats: true, mods: 0 }
+        var k = KeyDef { groups: [], repeats: true, mods: 0, makes: 0 }
         var kinds: [str] = []
         var kind = ""
         while self.w.word.len() > 0 && self.w.word != "}" {
@@ -382,6 +384,8 @@ impl Reader {
             } else if what == "repeat" {
                 let v = unicode.to_lower(self.w.word)
                 k.repeats = v != "no" && v != "false" && v != "off"
+            } else if what == "virtualMods" || what == "vmods" {
+                k.makes = self.mask()
             }
             self.w.skip(",")
             let more = self.w.take(",")
@@ -425,7 +429,12 @@ impl Reader {
             if k.mods == 0 {
                 continue
             }
-            for g in k.groups {
+            for j in 0..self.map.virtuals.len() {
+                if (k.makes >> (j + 8)) & 1 == 1 {
+                    self.map.virtuals[j] = self.map.virtuals[j] | k.mods
+                }
+            }
+            for g in (if k.makes == 0 { k.groups } else { [] }) {
                 for i in 0..g.syms.len() {
                     for (sym, v, first) in self.meanings {
                         if sym == g.syms[i] && (i == 0 || !first) {

@@ -380,7 +380,7 @@ class Client(Peer):
         sock.connect(path)
         super().__init__(sock, EVENTS, REQUESTS)
         self.names: dict[str, tuple[int, int]] = {}
-        self.next, self.done, self.seen = 2, set(), []
+        self.next, self.done, self.seen, self.screen = 2, set(), [], (800, 600)
         self.registry = self.new("wl_registry")
         self.send(1, "get_registry", self.registry)
         self.sync()
@@ -415,14 +415,16 @@ class Client(Peer):
         raise AssertionError("no answer to a sync")
 
     def devices(self, keymap: str) -> None:
-        seat = self.bind("wl_seat")
+        # (numbers go to the compositor in the order they are taken)
+        self.seat = self.bind("wl_seat")
+        keyboards, pointers = self.bind("zwp_virtual_keyboard_manager_v1"), self.bind("zwlr_virtual_pointer_manager_v1")
         self.keyboard, self.mouse = self.new("zwp_virtual_keyboard_v1"), self.new("zwlr_virtual_pointer_v1")
-        self.send(self.bind("zwp_virtual_keyboard_manager_v1"), "create_virtual_keyboard", seat, self.keyboard)
+        self.send(keyboards, "create_virtual_keyboard", self.seat, self.keyboard)
         with tempfile.TemporaryFile() as fh:
             fh.write(keymap.encode() + b"\0")
             fh.flush()
             self.send(self.keyboard, "keymap", 1, fh.fileno(), len(keymap.encode()) + 1)
-        self.send(self.bind("zwlr_virtual_pointer_manager_v1"), "create_virtual_pointer", seat, self.mouse)
+        self.send(pointers, "create_virtual_pointer", self.seat, self.mouse)
         self.sync()
 
     def key(self, code: int, mods: int = 0, hold: float = 0) -> None:
@@ -437,8 +439,8 @@ class Client(Peer):
             self.send(self.keyboard, "modifiers", 0, 0, 0, 0)
         self.sync()
 
-    def move(self, x: int, y: int, w: int = 800, h: int = 600) -> None:
-        self.send(self.mouse, "motion_absolute", 0, x, y, w, h)
+    def move(self, x: int, y: int) -> None:
+        self.send(self.mouse, "motion_absolute", 0, x, y, *self.screen)
         self.send(self.mouse, "frame")
         self.sync()
 
@@ -472,7 +474,8 @@ class Compositor:
         "sway": ["sway", "-c", "{dir}/sway.conf"],
         "labwc": ["labwc", "-C", "{dir}"],
         "weston": ["weston", "--backend=headless", "--renderer=pixman", "--width=800", "--height=600", "--debug", "--socket=wayland-9"],
-        "mutter": ["dbus-run-session", "--", "mutter", "--wayland", "--headless", "--no-x11", "--virtual-monitor", "800x600"],
+        "mutter": ["dbus-run-session", "--", "sh", "-c", "echo $DBUS_SESSION_BUS_ADDRESS > bus; "
+                   "exec mutter --wayland --headless --no-x11 --virtual-monitor 800x600"],
     }
 
     def __init__(self, name: str, directory: str, config: str = "") -> None:
@@ -529,6 +532,43 @@ class Compositor:
                 os.killpg(self.proc.pid, signal.SIGKILL)
                 self.proc.wait(10)
         self.log.close()
+
+
+class Remote:
+    """Types and points in Mutter, which has no virtual devices of wlroots', by
+    its remote desktop's interface on the session bus. Needs PyGObject."""
+
+    NAME = "org.gnome.Mutter.RemoteDesktop"
+
+    def __init__(self, c: Compositor) -> None:
+        from gi.repository import Gio, GLib
+        self.variant = GLib.Variant
+        with open(os.path.join(c.env["HOME"], "bus"), encoding="utf-8") as fh:
+            flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+            self.bus = Gio.DBusConnection.new_for_address_sync(fh.read().strip(), flags, None, None)
+        self.path = self._call("/org/gnome/Mutter/RemoteDesktop", self.NAME, "CreateSession").unpack()[0]
+        self.do("Start")
+
+    def _call(self, path: str, iface: str, method: str, args: object = None) -> object:
+        return self.bus.call_sync(self.NAME, path, iface, method, args, None, 0, 5000, None)
+
+    def do(self, method: str, sig: str = "", *args: object) -> None:
+        self._call(self.path, f"{self.NAME}.Session", method, self.variant(sig, args) if sig else None)
+
+    def key(self, *codes: int) -> None:
+        for c in codes:
+            self.do("NotifyKeyboardKeycode", "(ub)", c, True)
+        for c in reversed(codes):
+            self.do("NotifyKeyboardKeycode", "(ub)", c, False)
+        time.sleep(0.1)
+
+    def move(self, dx: int, dy: int) -> None:
+        self.do("NotifyPointerMotionRelative", "(dd)", float(dx), float(dy))
+        time.sleep(0.1)
+
+    def click(self, times: int = 1) -> None:
+        for down in (True, False) * times:
+            self.do("NotifyPointerButton", "(ib)", 272, down)
 
 
 # --- keymaps -------------------------------------------------------------------------

@@ -14,7 +14,9 @@ what a window offers.
 - `Keymaps`: std.window_xkb against libxkbcommon, for the layouts people have."""
 from __future__ import annotations
 
+import ctypes
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -24,7 +26,7 @@ import time
 import unittest
 
 from ._native import (BUILD_TARGET, CAN_BUILD_NATIVE, SKIP_REASON, Program, native_build, run_argv, selfhost_run, write_program)
-from ._wayland import GLOBALS, MAXIMIZED, Client, Compositor, Fake, compiled, have, xkbcommon
+from ._wayland import GLOBALS, MAXIMIZED, Client, Compositor, Fake, Remote, compiled, have, xkbcommon
 
 DATA = os.path.join(os.path.dirname(__file__), "data")
 SOURCE = os.path.join(DATA, "wayland_window.my")
@@ -119,12 +121,14 @@ class Output:
 
 
 class _Program(unittest.TestCase):
+    SOURCE = SOURCE
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.dir = tempfile.mkdtemp(prefix="myla_way_")
         cls.addClassCleanup(shutil.rmtree, cls.dir, True)
         cls.binary = os.path.join(cls.dir, "window")
-        native_build(Program(SOURCE), cls.binary)
+        native_build(Program(cls.SOURCE), cls.binary)
 
     def start(self, env: dict[str, str], *args: str) -> Output:
         argv, executable = run_argv(self.binary, "/bin/window", args)
@@ -634,6 +638,370 @@ class AgainstAFake(_Program):
             finally:
                 os.environ.clear()
                 os.environ.update(was)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(ON_LINUX, "Linux's Wayland")
+class LibUi(AgainstAFake):
+    """lib/ui's own title bar around a program that asked for none, where the
+    compositor draws none either (GNOME's)."""
+
+    SOURCE = os.path.join(DATA, os.pardir, os.pardir, os.pardir, "examples", "ui_counter.my")
+
+    def shown(self, **how: object) -> tuple[Fake, Output, int]:
+        c, out = self.open("show", **how)
+        c.until(lambda: not c.pump(0.3) and not c.frame, "the last picture")
+        return c, out, c.size[0]
+
+    def test_a_title_bar_that_works(self) -> None:
+        c, out, w = self.shown(offers=self.without("zxdg_decoration_manager_v1"))
+        c.pointer("enter", c.next_serial(), c.surface(), 100.0, 20.0)
+        c.pointer("button", pressed := c.next_serial(), 0, 272, 1)
+        c.pointer("motion", 0, 120.0, 24.0)
+        self.assertEqual(c.told("xdg_toplevel.move"), [c.find("wl_seat"), pressed])
+        c.pointer("leave", c.next_serial(), c.surface())
+        c.pointer("enter", c.next_serial(), c.surface(), w - 70.0, 20.0)
+        for down in (1, 0):
+            c.pointer("button", c.next_serial(), 0, 272, down)
+        c.told("xdg_toplevel.set_maximized")
+        c.pointer("motion", 0, 1.0, 100.0)
+        c.pointer("button", c.next_serial(), 0, 272, 1)
+        self.assertEqual(c.told("xdg_toplevel.resize")[2], 4)
+        c.pointer("leave", c.next_serial(), c.surface())
+        c.pointer("enter", c.next_serial(), c.surface(), w - 25.0, 20.0)
+        for down in (1, 0):
+            c.pointer("button", c.next_serial(), 0, 272, down)
+        self.assertEqual(out.proc.wait(20), 0)
+
+    def test_none_where_the_compositor_has_one(self) -> None:
+        c, out, w = self.shown()
+        # the closing cross's place is the window's own ground
+        self.assertEqual({c.pixel(x, y) for x in range(w - 35, w - 10) for y in range(10, 30)}, {c.pixel(5, 5)})
+        c.send(c.find("xdg_toplevel"), "close")
+        self.assertEqual(out.proc.wait(20), 0)
+
+
+for _name in [n for n in dir(AgainstAFake) if n.startswith("test_")]:
+    setattr(LibUi, _name, None)         # (its helpers alone)
+
+
+def ppm(data: bytes) -> tuple[int, int, bytes]:
+    """The width, the height and the pixels of a P6 file."""
+    _, w, h, _ = data.split(maxsplit=4)[:4]
+    return int(w), int(h), data[-int(w) * int(h) * 3:]
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(BUILD_TARGET == "x86_64-linux", "this machine's compositors")
+class UnderCompositors(_Program):
+    def under(self, name: str, *args: str, config: str = "") -> tuple[Compositor, Output]:
+        if not have(name):
+            self.skipTest(f"{name} isn't installed")
+        # (short: a socket's path has 107 bytes)
+        directory = tempfile.mkdtemp(prefix="way_", dir="/tmp")
+        self.addCleanup(shutil.rmtree, directory, True)
+        c = Compositor(name, directory, config)
+        self.addCleanup(c.stop)
+        return c, self.start(c.env, *args)
+
+    def says(self, out: Output, *want: str, seconds: float = 10) -> None:
+        end = time.monotonic() + seconds
+        while not out.said(*want):
+            if time.monotonic() > end:
+                self.fail(f"{want} not in {out.lines[out.at:]}; {out.proc.poll()}")
+            time.sleep(0.02)
+
+    def place(self, c: Compositor) -> tuple[int, int, int]:
+        """Where the program's picture is on the screen, and its number: found
+        by the first pixels of its first rows."""
+        if not have("grim"):
+            self.skipTest("grim isn't installed")
+        w, h, data = ppm(subprocess.run(["grim", "-t", "ppm", "-"], env=c.env, capture_output=True, timeout=30).stdout)
+        self.screen = (w, h)
+        for n in range(1, 60):
+            blue = n * 40 & 255
+            row = bytes(v for x in range(20) for v in (x * 3, 0, blue))
+            at = data.find(row)
+            while at >= 0:
+                if at % 3 == 0 and data[at + w * 3:at + w * 3 + 6] == bytes((0, 5, blue, 3, 5, blue)):
+                    return at // 3 % w, at // 3 // w, n
+                at = data.find(row, at + 1)
+        self.fail("the window isn't on the screen")
+
+    def test_shown_by_each(self) -> None:
+        framed = {"sway": True, "labwc": True, "weston": False, "mutter": False}
+        for name, has_bar in framed.items():
+            with self.subTest(compositor=name):
+                c, out = self.under(name)
+                self.says(out, f"ready wayland state {'framed ' if has_bar else ''}can-minimize can-maximize")
+                self.says(out, "resize 200 120 1", "shown 1 200x120 true")
+                if name in ("sway", "labwc"):
+                    time.sleep(0.5)
+                    self.place(c)
+                time.sleep(0.3)
+                self.assertIsNone(out.proc.poll())
+                c.stop()
+                self.assertEqual(out.proc.wait(10), 0)
+                self.assertEqual(out.proc.stderr.read(), "")
+
+    def typist(self, c: Compositor, layout: str = "de") -> Client:
+        lib = xkbcommon()
+        if lib is None:
+            self.skipTest("libxkbcommon isn't installed")
+        me = Client(c.path)
+        self.addCleanup(me.sock.close)
+        me.devices(compiled(lib, layout)[1])
+        return me
+
+    def test_typed_and_pointed_at(self) -> None:
+        for name in ("sway", "labwc"):
+            with self.subTest(compositor=name):
+                c, out = self.under(name, "bare", config="for_window [app_id=\"window\"] floating enable\n")
+                self.says(out, "shown 1 200x120 true")
+                me = self.typist(c)
+                self.says(out, "focus in")
+                me.key(30)
+                me.key(40)                          # ä
+                me.key(16, ALTGR)                   # @
+                me.key(13)                          # a dead acute
+                me.key(18)
+                me.key(18, SHIFT)
+                me.key(46, CTRL)
+                self.says(out, "key a down", "text a", "text ä", "text @", "compose 2 0 0 drop ´", "text é", "text E", "key ctrl+c down")
+                out.take()
+                me.key(30, hold=1.2)
+                self.says(out, "key a up")
+                self.assertGreater(sum(line == "text a" for line in out.lines), 5, "it repeats")
+                # a click, the wheel
+                x, y, _ = self.place(c)
+                me.screen = self.screen
+                me.move(x + 50, y + 60)
+                me.button(True)
+                me.button(False)
+                me.wheel(2)
+                self.says(out, "move 50 60", "button left down 50 60", "button left up 50 60", "scroll 0 2")
+                # moved by its bar, resized by its corner
+                me.drag(x + 60, y + 10, 40, 30)
+                self.assertEqual(self.place(c)[:2], (x + 40, y + 30))
+                x, y = x + 40, y + 30
+                me.drag(x + 195, y + 115, 30, 20)
+                sizes = re.findall(r"resize (\d+) (\d+) 1", "\n".join(out.lines))
+                now = " ".join(sizes[-1])
+                self.assertTrue(all(abs(int(n) - want) <= 1 for n, want in zip(sizes[-1], (230, 140))), sizes)
+                self.assertEqual(self.place(c)[:2], (x, y))
+                if name == "labwc":
+                    me.key(F[6])
+                    self.says(out, "state maximized can-minimize can-maximize")
+                    me.key(F[6])
+                    self.says(out, "state can-minimize can-maximize", f"resize {now} 1")
+                me.key(F[12])
+                self.says(out, "close", "closed")
+                self.assertEqual((out.proc.wait(10), out.proc.stderr.read()), (0, ""))
+                c.stop()
+
+    @unittest.skipUnless(have("wl-copy", "wl-paste"), "wl-clipboard isn't installed")
+    def test_the_clipboard_with_other_programs(self) -> None:
+        c, out = self.under("sway")
+        self.says(out, "shown 1 200x120 true")
+        me = self.typist(c)
+        self.says(out, "focus in")
+        me.key(F[2])
+        self.says(out, "key f2 up")
+        self.assertEqual(c.run("wl-paste", "-n"), "grüße, 世界")
+        self.assertEqual(c.run("wl-paste", "-n", "-p"), "picked")
+        me.key(F[4])
+        self.says(out, "key f4 up")
+        self.assertEqual(c.run("wl-paste", "-n"), "abcdefghij" * 100000)
+        for args, text in ((["wl-copy"], "von außen"), (["wl-copy", "-p"], "gewählt")):
+            proc = subprocess.Popen([*args, "-f", text], env=c.env, stdin=subprocess.DEVNULL)
+            self.addCleanup(proc.wait, 10)
+            self.addCleanup(proc.kill)
+        time.sleep(1)
+        me.key(F[3])
+        self.says(out, "clipboard 'von außen'", "selection 'gewählt'")
+
+    @unittest.skipUnless(have("swaymsg"), "sway isn't installed")
+    def test_the_screens_scale_changes(self) -> None:
+        c, out = self.under("sway", config="for_window [app_id=\"window\"] floating enable\n")
+        self.says(out, "shown 1 200x120 true")
+        for scale, size in (("1.5", "300x180"), ("2", "400x240"), ("1", "200x120")):
+            c.run("swaymsg", "output", "HEADLESS-1", "scale", scale)
+            self.says(out, f"resize {size.replace('x', ' ')} {scale}")
+            time.sleep(0.3)
+            self.assertIn(size, " ".join(line for line in out.lines[out.at:] if line.startswith("shown")))
+            # pixel for pixel, nothing scaled again: the picture's red, three
+            # more from pixel to pixel, somewhere on the screen
+            _, _, data = ppm(subprocess.run(["grim", "-t", "ppm", "-"], env=c.env, capture_output=True, timeout=30).stdout)
+            self.assertRegex(data[::3], re.escape(bytes(range(30, 201, 3))))
+        c.run("swaymsg", "[app_id=window]", "kill")
+        self.says(out, "close", "closed")
+
+    def remote(self, c: Compositor) -> Remote:
+        try:
+            return Remote(c)
+        except ImportError as e:
+            self.skipTest(f"PyGObject isn't there for this Python: {e}")
+
+    def test_under_gnomes_compositor(self) -> None:
+        c, out = self.under("mutter")
+        self.says(out, "shown 1 200x120 true")
+        me = self.remote(c)
+        me.key(42)                          # (the keyboard is there from its first key on)
+        self.says(out, "focus in")
+        me.key(30)
+        self.says(out, "key a down", "text a", "key a up")
+        me.key(F[6])
+        self.says(out, "state maximized can-minimize can-maximize", "resize 800 600 1")
+        me.key(F[6])
+        self.says(out, "state can-minimize can-maximize", "resize 200 120 1")
+        me.key(F[7])
+        self.says(out, "focus out")
+
+    def test_lib_uis_title_bar_under_gnomes_compositor(self) -> None:
+        self.binary = os.path.join(self.dir, "counter")
+        native_build(Program(LibUi.SOURCE), self.binary)
+        events = os.path.join(self.dir, "events")
+        c, out = self.under("mutter", "show")
+        out.proc.kill()
+        c.env["MYLA_UI_RECORD"] = events
+        out = self.start(c.env, "show")
+        time.sleep(1.5)
+
+        def recorded(line: str) -> None:
+            for _ in range(100):
+                with open(events, encoding="utf-8") as fh:
+                    if line in fh.read().splitlines():
+                        return
+                time.sleep(0.05)
+            self.fail(f"{line} didn't come")
+
+        me = self.remote(c)
+        me.key(56, 68)                      # alt and F10: Mutter's own for maximise
+        recorded("resize 800 600 1")
+        me.move(-2000, -2000)
+        me.move(300, 20)
+        me.click(2)                         # on the bar: back again
+        recorded("resize 240 180 1")
+        me.key(56, 68)
+        me.move(475, 0)
+        time.sleep(0.5)
+        me.click()                          # the button that closes
+        self.assertEqual(out.proc.wait(10), 0)
+
+    def test_an_input_method_of_the_compositors(self) -> None:
+        c, out = self.under("sway")
+        self.says(out, "shown 1 200x120 true")
+        me = self.typist(c)
+        methods = me.bind("zwp_input_method_manager_v2")
+        im = me.new("zwp_input_method_v2")
+        me.send(methods, "get_input_method", me.seat, im)
+        me.sync()
+        self.says(out, "focus in")
+        me.key(F[9])
+        self.says(out, "key f9 up")
+        me.sync()
+        for _ in range(100):
+            if ("zwp_input_method_v2", "activate", []) in me.seen:
+                break
+            me.pump(0.05)
+        self.assertIn(("zwp_input_method_v2", "content_type", [0x200, 0]), me.seen)
+        done = sum(m[:2] == ("zwp_input_method_v2", "done") for m in me.seen)
+        me.send(im, "set_preedit_string", "tiê", 4, 4)
+        me.send(im, "commit", done)
+        me.sync()
+        self.says(out, "compose 4 0 0 keep tiê")
+        me.send(im, "commit_string", "tiến")
+        me.send(im, "commit", done)
+        me.sync()
+        self.says(out, "text tiến")
+        me.key(F[12])
+        self.says(out, "closed")
+
+
+KEYMAPS = """import std.window_xkb as xkb
+import std.window_keys as keys
+import std.process as process
+import std.fs as fs
+import std.num as num
+
+// every key's symbol at each of the modifiers, as a character (minus the
+// symbol for one without), and whether it repeats
+fun main() {
+    let args = process.args()
+    for f in args[2:] {
+        let Some(k) = xkb.parse_keymap(fs.read_to_string(f).unwrap_or("")) else {
+            print(f"{f}: no keymap")
+            continue
+        }
+        for code in 8..256 {
+            var sb = StringBuilder()
+            for m in args[1].split(",") {
+                let s = k.symbol(code, num.parse_int(m).unwrap_or(0) as int)
+                let v = match keys.symbol_char(s) {
+                    Some(c) => (c as int32) as int64
+                    None => -s
+                }
+                sb.append(f"{v} ")
+            }
+            print(f"{sb.build()}{k.repeats(code)}")
+        }
+    }
+}
+"""
+# (layout, variant, options)
+LAYOUTS = [("us", "", ""), ("us", "intl", ""), ("us", "dvorak", "compose:ralt"), ("gb", "", ""), ("de", "", ""), ("de", "neo", ""), ("ch", "", ""),
+           ("ch", "fr", ""), ("fr", "", ""), ("fr", "bepo", ""), ("be", "", ""), ("es", "", ""), ("it", "", ""), ("pt", "", ""), ("br", "", ""),
+           ("nl", "", ""), ("dk", "", ""), ("no", "", ""), ("se", "", ""), ("fi", "", ""), ("is", "", ""), ("pl", "", ""), ("cz", "", ""),
+           ("sk", "", ""), ("hu", "", ""), ("ro", "", ""), ("hr", "", ""), ("ee", "", ""), ("lv", "", ""), ("lt", "", ""), ("tr", "", ""),
+           ("gr", "", ""), ("ru", "", ""), ("ua", "", ""), ("bg", "", ""), ("rs", "", ""), ("il", "", ""), ("ara", "", ""), ("ir", "", ""),
+           ("in", "", ""), ("th", "", ""), ("vn", "", ""), ("am", "", ""), ("ge", "", ""), ("jp", "", ""), ("kr", "", ""),
+           ("us,ru", ",", "grp:alt_shift_toggle"), ("de,us", ",", "caps:escape")]
+STATES = [0, SHIFT, LOCK, SHIFT | LOCK, NUM, NUM | SHIFT, ALTGR, ALTGR | SHIFT, CTRL, 32, 32 | SHIFT, 1 << 13, 1 << 13 | SHIFT]
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(ON_LINUX, "Linux's keymaps")
+class Keymaps(unittest.TestCase):
+    def test_against_libxkbcommon(self) -> None:
+        lib = xkbcommon()
+        if lib is None or not compiled(lib, "us")[0]:
+            self.skipTest("libxkbcommon or xkeyboard-config isn't installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            path, binary = write_program(tmp, KEYMAPS), os.path.join(tmp, "keymaps")
+            native_build(Program(path), binary)
+            maps, files = [], []
+            for i, (layout, variant, options) in enumerate(LAYOUTS):
+                km, text = compiled(lib, layout, variant, options)
+                if km:
+                    maps.append(((layout, variant), km))
+                    files.append(os.path.join(tmp, str(i)))
+                    with open(files[-1], "w", encoding="utf-8") as fh:
+                        fh.write(text)
+            self.assertGreater(len(maps), 40)
+            argv, executable = run_argv(binary, "keymaps", (",".join(map(str, STATES)), *files))
+            proc = subprocess.run(argv, executable=executable, capture_output=True, text=True, timeout=300)
+            self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+            lines = iter(proc.stdout.splitlines())
+            wrong = []
+            for layout, km in maps:
+                keymap = ctypes.c_void_p(km)
+                state = ctypes.c_void_p(lib.xkb_state_new(keymap))
+                for code in range(8, 256):
+                    *got, repeats = next(lines).split()
+                    for mods, value in zip(STATES, map(int, got)):
+                        lib.xkb_state_update_mask(state, mods & 255, 0, 0, 0, 0, mods >> 13)
+                        sym = lib.xkb_state_key_get_one_sym(state, code)
+                        want = lib.xkb_keysym_to_utf32(sym)
+                        # a symbol with no character: the same one, or none
+                        # where this module has no name for it
+                        same = value in (want, -sym) if want else value in (0, -sym)
+                        # capitals by caps lock where the layout has no word on
+                        # it: libxkbcommon knows fewer than Unicode
+                        if not same and not (mods & LOCK and chr(max(value, 0)).isalpha()):
+                            wrong.append((layout, code, mods, value, want))
+                    if lib.xkb_keymap_num_layouts_for_key(keymap, code) and (repeats == "true") != bool(lib.xkb_keymap_key_repeats(keymap, code)):
+                        wrong.append((layout, code, "repeats", repeats))
+            self.assertEqual(wrong[:10], [])
 
 
 if __name__ == "__main__":
