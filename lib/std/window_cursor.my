@@ -1,0 +1,171 @@
+// std.window_cursor — the pictures of the pointer from the desktop's cursor
+// theme, for a window that has to show the pointer itself (a Wayland
+// compositor without `cursor-shape-v1`: GNOME before 47, Weston).
+//
+// A theme is a folder `<name>/cursors` of Xcursor files, one a shape, each
+// with its picture at several sizes; `index.theme` names the themes it goes
+// on in. `XCURSOR_THEME`, `XCURSOR_SIZE` and `XCURSOR_PATH` say which, as for
+// every other program.
+
+import .fs as fs
+import .num as num
+import .int as int_m // min, clamp
+import .list as list_m // contains
+import .str as str_m // split, trim, starts_with
+import .option as option_m // unwrap_or
+
+// A picture of the pointer: `width` by `height` pixels in ARGB words with the
+// alpha multiplied in, little-endian, and the pixel that points.
+pub struct CursorPicture {
+    priv width: int,
+    priv height: int,
+    priv x: int,
+    priv y: int,
+    priv data: [uint8],
+}
+
+fun env_var(name: str) -> str {
+    let v = __getenv(name)
+    if __io_errno() != 0 {
+        return ""
+    }
+    return v
+}
+
+// The little-endian 32-bit number at `at`, -1 past the end.
+fun word(b: [uint8], at: int) -> int {
+    if at < 0 || at + 4 > b.len() || b[at + 3] >= 128u8 {
+        return -1
+    }
+    return (b[at] as int) | ((b[at + 1] as int) << 8) | ((b[at + 2] as int) << 16) | ((b[at + 3] as int) << 24)
+}
+
+const PICTURE: int = -196606                                 // 0xfffd0002
+
+// The picture of an Xcursor file whose size is nearest to `size`, the first
+// of them for a cursor that moves; None for a file that is none.
+fun picture_of(b: [uint8], size: int) -> Option<CursorPicture> {
+    if b.len() < 16 || b[0] != 'X' || b[1] != 'c' || b[2] != 'u' || b[3] != 'r' {
+        return None
+    }
+    var best = -1
+    var off = 1000000
+    let n = word(b, 12)
+    let toc = word(b, 4)
+    for i in 0..n.min(4096) {
+        let at = toc + i * 12
+        // (a picture's kind has its high bit set, which `word` doesn't read)
+        if at < 0 || at + 12 > b.len() || b[at] != 2u8 || b[at + 2] != 253u8 || b[at + 3] != 255u8 {
+            continue
+        }
+        let d = (word(b, at + 4) - size).abs()
+        if d < off {
+            off = d
+            best = word(b, at + 8)
+        }
+    }
+    let w = word(b, best + 16)
+    let h = word(b, best + 20)
+    if best < 0 || w < 1 || h < 1 || w > 1024 || h > 1024 || best + 36 + w * h * 4 > b.len() {
+        return None
+    }
+    return Some(CursorPicture { width: w, height: h, x: word(b, best + 24).clamp(0, w - 1), y: word(b, best + 28).clamp(0, h - 1),
+                                data: b[best + 36:best + 36 + w * h * 4] })
+}
+
+// A file with a picture of 1 by 1 at size 24 and one of 2 by 1 at 48, for the
+// cases: the width, the point and the first byte of the picture chosen.
+#test(24)["1 0,0 10"]
+#test(40)["2 1,0 20"]
+#test(0)["1 0,0 10"]
+fun chosen(size: int) -> str {
+    let le = (n: int) => [(n & 255) as uint8, ((n >> 8) & 255) as uint8, ((n >> 16) & 255) as uint8, ((n >> 24) & 255) as uint8]
+    var b: [uint8] = ['X', 'c', 'u', 'r']
+    for n in [16, 65536, 2, PICTURE, 24, 40, PICTURE, 48, 80, 36, PICTURE, 24, 1, 1, 1, 0, 0, 0, 10, 36, PICTURE, 48, 1, 2, 1, 1, 0, 0, 20, 21] {
+        for x in le(n) {
+            b.push(x)
+        }
+    }
+    return match picture_of(b, size) {
+        Some(p) => f"{p.width} {p.x},{p.y} {p.data[0]}"
+        None => "none"
+    }
+}
+
+fun folders() -> [str] {
+    let path = env_var("XCURSOR_PATH")
+    if path.len() > 0 {
+        return path.split(":")
+    }
+    let home = env_var("HOME")
+    let data = env_var("XDG_DATA_HOME")
+    return [if data.len() > 0 { data + "/icons" } else { home + "/.local/share/icons" }, home + "/.icons",
+            "/usr/local/share/icons", "/usr/share/icons", "/usr/share/pixmaps"]
+}
+
+// The themes that the theme `name` in `folder` goes on in.
+fun inherited(folder: str, name: str) -> [str] {
+    let text = fs.read_to_string(folder + "/" + name + "/index.theme").unwrap_or("")
+    for line in text.split("\n") {
+        if line.starts_with("Inherits") {
+            let at = line.find("=").unwrap_or(line.len() - 1)
+            return line[at + 1:].trim().replace(";", ",").split(",")
+        }
+    }
+    return []
+}
+
+// The size of the pointer the desktop asks for, in points.
+pub fun cursor_size() -> int {
+    let n = num.parse_int(env_var("XCURSOR_SIZE")).unwrap_or(0)
+    return if n > 0 && n <= 256 { n as int } else { 24 }
+}
+
+// The picture of the first of the shapes `names` that the theme (or one it
+// goes on in) has, about `size` pixels large.
+pub fun theme_cursor(names: [str], size: int) -> Option<CursorPicture> {
+    let named = env_var("XCURSOR_THEME")
+    var themes = if named.len() > 0 { [named, "default", "Adwaita"] } else { ["default", "Adwaita"] }
+    let places = folders()
+    var i = 0
+    while i < themes.len() && i < 32 {
+        let theme = themes[i].trim()
+        i += 1
+        if theme.len() == 0 {
+            continue
+        }
+        for folder in places {
+            for name in names {
+                if let Ok(b) = fs.read_bytes(folder + "/" + theme + "/cursors/" + name) {
+                    if let Some(p) = picture_of(b, size) {
+                        return Some(p)
+                    }
+                }
+            }
+            for next in inherited(folder, theme) {
+                if !themes.contains(next) {
+                    themes.push(next)
+                }
+            }
+        }
+    }
+    return None
+}
+
+// An arrow for a machine without any theme: `#` black, `.` white.
+const ARROW: str = "#          |##         |#.#        |#..#       |#...#      |#....#     |#.....#    |#......#   |#.......#  |#........# |#.....#####|#..#..#    |#.# #..#   |##  #..#   |#    #..#  |     ##    "
+
+pub fun plain_arrow() -> CursorPicture {
+    let rows = ARROW.split("|")
+    var data: [uint8] = []
+    for r in rows {
+        for i in 0..r.len() {
+            let v: uint8 = if r[i] == '.' { 255u8 } else { 0u8 }
+            data.push(v)
+            data.push(v)
+            data.push(v)
+            data.push(if r[i] == ' ' { 0u8 } else { 255u8 })
+        }
+    }
+    return CursorPicture { width: rows[0].len(), height: rows.len(), x: 0, y: 0, data: data }
+}
