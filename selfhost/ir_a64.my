@@ -211,21 +211,15 @@ pub fun a64_forward(lines: [str]) -> [str] {
 
 // The registers `alloc_regs` hands out here (MYLA-1021), beside those the
 // instruction selection uses for itself (x9 to x16, d0 and d1): x19 to x28
-// survive a call (x28 is a frame function's frame); x0 to x7, the argument
-// words, x8 and x17 don't; d8 to d15 do (the low half of a v register,
-// which is all that is used), the other d registers don't. Which a function reads
-// first of a call's function value or its arguments never matters here
-// (`a64_callee`), and no copy uses one of them.
-#test(true)[27]
-#test(false)[28]
-fun a64_last_saved(frame: bool) -> int32 {
-    return if frame { 27 } else { 28 }
-}
-
+// survive a call (x28 is a frame function's frame), and d8 to d15 (the low
+// half of a v register, which is all that is used); x0 to x7, the argument
+// words, x8, x17 and the other d registers don't. A call's function value
+// may live in an argument's register (`a64_callee`), and no copy uses any
+// of these.
 #test(true)[Registers { names: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x17"], ncallee: 9, copied: [], early: [], words: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"], floats: ["d2", "d3", "d4", "d5", "d6", "d7", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31"], saved_floats: ["d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15"], first: "x0" }]
 fun a64_registers(frame: bool) -> Registers {
     var names: [str] = []
-    for k in 19..a64_last_saved(frame) + 1 { names.push(format("x{}", k)) }
+    for k in 19..(if frame { 28 } else { 29 }) { names.push(format("x{}", k)) }
     let ncallee = names.len() as int32
     var words: [str] = []
     for k in 0..A64_WORDS { words.push(format("x{}", k)) }
@@ -326,8 +320,7 @@ fun is_dreg(r: str) -> bool {
     return r.len() > 0 && r[0] == 'd'
 }
 
-// Whether a frame function or a plain one needs the frame's scratch cell for
-// `inst`.
+// Whether `inst` needs the frame's scratch cell.
 #test(Inst.SbAppendByte(0, 1))[true]
 #test(Inst.Print(Type.TBool, 1))[false]
 fun a64_needs_scratch(inst: Inst) -> bool {

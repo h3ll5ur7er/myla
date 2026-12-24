@@ -2672,8 +2672,9 @@ impl CodeGen {
         }
     }
 
-    // `floats` (%xmm2..%xmm15, aarch64's d registers) for the float values (temporaries, and variables' slots,
-    // value v the slot v - nt from nt on) among `cand` whose interval
+    // `floats` (%xmm2..%xmm15, aarch64's d registers) for the float values
+    // (temporaries, and variables' slots, value v the slot v - nt from nt
+    // on) among `cand` whose interval
     // `first`..`last` no position clobbers (`cpre`), by a linear scan in
     // which a lighter value gives way to a heavier one (MYLA-249). `saved`:
     // `floats` survive a call and are saved by the function (`saved_regs`),
@@ -3060,7 +3061,7 @@ const REG_MIN_USE: int64 = 4
 // emitted earlier closes a loop over the blocks emitted from there to it.
 #test(ir_func_of([], [Type.TBool], [IrBlock { insts: [], term: Term.Jmp(1) }, IrBlock { insts: [], term: Term.Jmp(2) }, IrBlock { insts: [], term: Term.Br(0, 2, 3) }, IrBlock { insts: [], term: Term.Br(0, 1, 4) }, IrBlock { insts: [], term: Term.Ret(-1) }]), [true, true, true, true, true])[[0, 1, 2, 1, 0]] // L2 loops inside L1..L3
 #test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Jmp(1) }]), [true, false])[[0, 0]] // an unreachable block's jump back is no loop
-pub fun loop_depths(f: IrFunc, reach: [bool]) -> [int32] {
+fun loop_depths(f: IrFunc, reach: [bool]) -> [int32] {
     var at: [int32] = []
     var depth: [int32] = []
     for b in f.blocks {
@@ -3280,7 +3281,7 @@ fun clobbers(inst: Inst) -> bool {
 #test(Inst.Intr(-1, Intrinsic.RunFrame, [1]))[2]
 #test(Inst.Intr(1, Intrinsic.CallCode, [2, 3]))[2]
 #test(Inst.Intr(1, Intrinsic.Cas64, [2, 3, 4]))[0]
-pub fun clobber_kind(inst: Inst) -> int32 {
+fun clobber_kind(inst: Inst) -> int32 {
     return match inst {
         Inst.Const(d, t, v) => 0,
         Inst.Str(d, text) => 0,
