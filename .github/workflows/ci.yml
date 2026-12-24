@@ -29,12 +29,90 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  burn:
-    name: Burn tests (native builds, error corpus, self-hosting gates)
+  changes:
+    # what a pull request changes, so that the jobs it can't break don't run
+    # (MYLA-2056): `toolchain` for everything, unless every file is of the
+    # website, the VS Code extension or the texts. A push to master and a
+    # manual run always run everything
+    name: What this change touches
     runs-on: ubuntu-24.04
-    # the burn step takes about 22 minutes; the runner's apt took 18 to 37
-    # minutes to install the tools on 2026-11-18 (PR #81), past 30 in all
-    timeout-minutes: 75
+    timeout-minutes: 5
+    outputs:
+      toolchain: ${{ steps.files.outputs.toolchain }}
+      extension: ${{ steps.files.outputs.extension }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      # (a pull request's checkout is its merge commit: the first parent is
+      # the branch it goes to)
+      - id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          toolchain=false extension=false
+          if [ "$EVENT" != pull_request ]; then
+            toolchain=true extension=true
+          else
+            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
+            cat "$RUNNER_TEMP/files"
+            while IFS= read -r file; do
+              case "$file" in
+                vscode-extension/*) extension=true ;;
+                website/*|docs/*|tasks/*|learn/*) ;;
+                *) toolchain=true extension=true ;;
+              esac
+            done < "$RUNNER_TEMP/files"
+          fi
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+          echo "extension=$extension" >> "$GITHUB_OUTPUT"
+
+  burn-texts:
+    # the suites that read the wiki, the tasks, the course, the website or the
+    # extension, for a change of nothing else; the burn jobs run them otherwise
+    name: The burn suites that read the texts
+    needs: changes
+    if: needs.changes.outputs.toolchain != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: editor/tree-sitter-myla/package-lock.json
+      - name: gdb, clang and lld
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gdb clang lld
+      - uses: actions/cache@v6
+        with:
+          path: build/test-tools
+          key: test-tools-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
+      - name: tree-sitter CLI for the editor-grammar tests (MYLA-77)
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts --prefix editor/tree-sitter-myla
+          cd editor/tree-sitter-myla/node_modules/tree-sitter-cli && node install.js
+      - name: The suites
+        run: >-
+          python3 scripts/test-target.py host test_doc_blocks test_decisions_page test_check_tasks test_website
+          test_genbeya_lite test_grammar test_lsp test_nn test_vscode_debugger test_vscode_preview test_windows_runner
+
+  burn:
+    name: Burn tests (native builds, error corpus, self-hosting gates), ${{ matrix.shard }} of 2
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
+    runs-on: ubuntu-24.04
+    # a shard takes about 13 minutes; the runner's apt took 18 to 37 minutes
+    # to install the tools on 2026-11-18 (PR #81)
+    timeout-minutes: 60
+    # the suites split by the seconds they take (MYLA-2054): each runs in
+    # exactly one shard, tests/burn/test_test_target.py checks
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       # the runner's own python3 (3.12), not actions/setup-python: that sets
@@ -88,18 +166,24 @@ jobs:
         # a target whose tools are missing fails instead of skipping (MYLA-268)
         env:
           MYLA_REQUIRE_TARGETS: "1"
-        run: python3 scripts/test-target.py host
+        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/2
 
   burn-arm64:
     # the burn suites natively on an aarch64 runner (MYLA-926 step 1, D296):
     # tests run on a native runner, an emulator only for local experiments.
-    # Beside the targets job's aarch64-linux suites under qemu until this has
-    # been green a while, then those go. The tests that read x86-64 code key
+    # The tests that read x86-64 code key
     # on the host (tests/burn/_native.py's READS_X86) and are skipped here;
     # no MYLA_REQUIRE_TARGETS, which asks for qemu and Wine
-    name: Burn tests on aarch64 (native, ubuntu-24.04-arm)
+    name: Burn tests on aarch64 (native, ubuntu-24.04-arm), ${{ matrix.shard }} of 4
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
+    # in one job it took 72 of 75 minutes in December 2026; a shard about 17
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -139,7 +223,7 @@ jobs:
       # its failures printed as it ends (a hang fails its suite, named, rather
       # than the job at its limit with nothing said)
       - name: Burn tests
-        run: python3 scripts/test-target.py host
+        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/4
 
   generated:
     # the generated tests (MYLA-555) at full size on every push to master
@@ -171,33 +255,28 @@ jobs:
 
   targets:
     # the parity, runtime-error, error-corpus, I/O and feature suites built
-    # for each other target and run under qemu-aarch64, Node or Wine
-    # (MYLA-702, D213), with the exceptions tests/burn/_targets.py lists
-    # (MYLA-268): on Windows what is still `Unsupported` (D210)
+    # for wasm32 and run under Node, with the exceptions
+    # tests/burn/_targets.py lists (MYLA-268). aarch64 and Windows run every
+    # suite on machines of their own (burn-arm64, burn-windows; D296), not
+    # under qemu and Wine
     name: Burn suites on ${{ matrix.target }}
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
     runs-on: ubuntu-24.04
-    # about 10 minutes of suites; the runner's apt took up to 37 minutes to
-    # install Wine on 2026-11-18 (PR #81: cancelled at 45 eight minutes
-    # into its suites)
-    timeout-minutes: 75
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        target: [aarch64-linux, wasm32-wasi, x86_64-windows]
+        target: [wasm32-wasi]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - name: clang, lld (ld.lld, wasm-ld) and qemu-user; dbus-daemon, dbus-send and gdbus for std.dbus's suite (MYLA-1584); at-spi2-core and libatspi's Python bindings for the AT-SPI bridge's (MYLA-1587); openbox, twm and xdotool for the windows without a frame (MYLA-1430)
+      - name: clang and lld (wasm-ld); dbus-daemon, dbus-send and gdbus for std.dbus's suite (MYLA-1584); at-spi2-core and libatspi's Python bindings for the AT-SPI bridge's (MYLA-1587); openbox, twm and xdotool for the windows without a frame (MYLA-1430)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld qemu-user dbus-daemon dbus-bin libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 openbox twm xdotool x11-utils
-      - name: llvm-dlltool and Wine (Ubuntu's wine64 puts it at /usr/lib/wine/wine64, which scripts/test-target.py finds)
-        if: matrix.target == 'x86_64-windows'
-        run: |
-          sudo apt-get install -y -qq llvm wine64
-          /usr/lib/wine/wine64 --version
+          sudo apt-get install -y -qq clang lld dbus-daemon dbus-bin libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 openbox twm xdotool x11-utils
       - uses: actions/cache@v6
         with:
           path: build/test-tools
@@ -215,6 +294,8 @@ jobs:
     # an endless recursion (D158, MYLA-297); and tools/wasm/window.html,
     # examples with a window run on a canvas through JSPI (MYLA-1146)
     name: The wasm playground page in a browser
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -241,6 +322,8 @@ jobs:
 
   bootstrap:
     name: Bootstrap fixed point
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -286,6 +369,8 @@ jobs:
     # bootstrap` from the aarch64 seed with the machine's own as and ld, then
     # build/myla targets the machine without --target
     name: Bootstrap on aarch64 (just bootstrap)
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -343,11 +428,17 @@ jobs:
     # programs and tools (the toolchain bootstrapped from
     # bootstrap/seed-windows.s with the image's LLVM), through
     # `scripts/test-target.py host`; a test Windows can't run says so
-    # (`linux_only` with its reason). Beside the Wine job until this has
-    # been green a while
-    name: Burn suites on Windows (native, windows-latest)
+    # (`linux_only` with its reason)
+    name: Burn suites on Windows (native, windows-latest), ${{ matrix.shard }} of 3
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
     runs-on: windows-latest
-    timeout-minutes: 120
+    # in one job it took 47 to 56 minutes in December 2026; a shard about 15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     defaults:
       run:
         shell: bash
@@ -383,7 +474,7 @@ jobs:
           path: build/test-tools
           key: test-tools-${{ runner.os }}-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed-windows.s') }}
       - name: Every burn suite, natively
-        run: python scripts/test-target.py host
+        run: python scripts/test-target.py host --shard ${{ matrix.shard }}/3
 
   bootstrap-windows:
     # the bootstrap on Windows itself (MYLA-709, D214), as bootstrap-arm64
@@ -394,6 +485,8 @@ jobs:
     # example built by build/myla.exe against what its interpreter gives.
     # The tools the windows job publishes stay those built on Linux (D233)
     name: Bootstrap on Windows (Git Bash, LLVM)
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -448,6 +541,8 @@ jobs:
     # myla.exe and myla-lsp.exe, and what each must print and exit with
     # (the examples' from the interpreter here), in one artifact (MYLA-708)
     name: Windows programs, built on Linux
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -525,6 +620,8 @@ jobs:
 
   vscode-extension:
     name: VS Code extension (typecheck, lint, tests, .vsix)
+    needs: changes
+    if: needs.changes.outputs.extension == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
