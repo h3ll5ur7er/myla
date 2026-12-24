@@ -1,0 +1,49 @@
+// A matrix product split over four tasks by hand, each with deep copies (D92) of what it
+// is given, against the same product in one: `tasks_product N` for N x N numbers.
+import std.task as task
+import std.time as time
+import std.process as process
+import std.num as num
+import std.list as list
+
+fun rows(a: [float64], b: [float64], n: int, lo: int, hi: int) -> [float64] {
+    var out = list.filled((hi - lo) * n, 0.0)
+    for i in lo..hi { for k in 0..n {
+        let x = a[i * n + k]
+        let r = k * n
+        let to = (i - lo) * n
+        for j in 0..n { out[to + j] += x * b[r + j] }
+    } }
+    return out
+}
+
+async fun part(a: [float64], b: [float64], n: int, lo: int, hi: int) -> [float64] { return rows(a, b, n, lo, hi) }
+
+async fun copied(a: [float64], b: [float64]) -> int { return a.len() + b.len() }
+
+fun ms(t: int64) -> float { return ((time.now_ns() - t) as float) / 1000000.0 }
+
+async fun main() {
+    let args = process.args()
+    let n = num.parse_int(args[1]).unwrap_or(256i64) as int
+    let a = [for i in 0..n * n { (i % 97) as float64 }]
+    for r in 0..5 {
+        let t0 = time.now_ns()
+        let one = rows(a, a, n, 0, n)
+        let serial = ms(t0)
+        let t1 = time.now_ns()
+        async let w = part(a, a, n, 0, n / 4)
+        async let x = part(a, a, n, n / 4, n / 2)
+        async let y = part(a, a, n, n / 2, 3 * n / 4)
+        async let z = part(a, a, n, 3 * n / 4, n)
+        var out = await w
+        out.extend(await x)
+        out.extend(await y)
+        out.extend(await z)
+        let four = ms(t1)
+        let t2 = time.now_ns()
+        async let c = copied(a, a)
+        let m = await c
+        print(f"n {n}: serial {serial:.2} ms, four tasks {four:.2} ms, a task that only gets the two inputs {ms(t2):.2} ms, same {one == out}")
+    }
+}

@@ -298,6 +298,15 @@ Myla's 0.95 at the large size was noise. `benchmarks/fft/sweep.py` times C and M
 
 At 4096 points Myla runs 5.1 times C's instructions (callgrind, the two-list version). In the butterfly, element accesses load the list's pointer from `self` again, compare the index with the length and compute `k * step` anew, and values live in the frame between them; in the struct version `mul`, `add`, `sub` and the conjugate are calls (a third of the instructions).
 
+## Kernels beside C, and what vectors would add (2026-12-24)
+
+`benchmarks/kernels/` holds nine inner loops (a dot product, a matrix product and a 3x3 convolution in both widths of float, a blur and a blend of bytes, a hash) in Myla and in C, and `run.py`, which builds the C with and without vectors and prints nanoseconds and instructions a step. `probes.py` repeats the other measurements of [[Project/Proposals/Hardware-acceleration]], where the results are read: rewritten assembly, C's loops inside a training, a 4K frame and its conversion for the screen, tasks, an OpenGL ES call.
+
+    python3 benchmarks/kernels/run.py [--rounds N] [--json FILE]
+    python3 benchmarks/kernels/probes.py [--rounds N] peephole|nn|frames|present|tasks|std|gl
+
+Myla's scalar code takes 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`.
+
 ## How the first round went
 
 The first round (fib, the sieve, binary trees) checked the method and needed two additions to `run.py`: user and system time and page faults, and names for valgrind's addresses. Instruction counts alone hid both large gaps of the round: the sieve's page faults, and binary trees running C's instruction count in 5.7× C's time. The second turned out to be `rep movsq` copying the three-word `Tree` at every match: a microcoded instruction that starts slowly, and which callgrind counts as one. Copying up to 8 words with moves fixed it ([[MYLA-246]]).

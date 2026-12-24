@@ -1,0 +1,60 @@
+// One piece of std's work by name, repeated: `std_work blur|blurgray|box|resize|png|deflate|inflate|sha256|crc32|regex N`,
+// the time of one and a check. For probes.py and callgrind.
+import std.process as process
+import std.num as num
+import std.time as time
+import std.image as image
+import std.imgproc as imgproc
+from std.imgproc import Filter
+import std.png as png
+import std.compress as compress
+import std.digest as digest
+import std.regex as regex
+import std.checksum as checksum
+import std.random as random
+
+fun photo(w: int, h: int, l: image.Layout, ch: int) -> image.Image8 {
+    var rng = random.seeded(1)
+    var img: image.Image8 = image.new(w, h, l, 0u8)
+    for y in 0..h { for x in 0..w { for c in 0..ch {
+        img.data[(y * w + x) * ch + c] = ((x * 200 / w + y * 55 / h + c * 17 + rng.int_in(0, 16)) & 255) as uint8
+    } } }
+    return img
+}
+
+fun corpus(n: int) -> str {
+    let words = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "2026-12-23", "error:", "ab_17", "value"]
+    var rng = random.seeded(3)
+    var sb = StringBuilder()
+    while sb.len() < n { sb.append(words[rng.int_in(0, words.len())]); sb.append(if rng.int_in(0, 12) == 0 { "\n" } else { " " }) }
+    return sb.build()
+}
+
+fun main() {
+    let args = process.args()
+    let n = num.parse_int(args[2]).unwrap_or(1i64) as int
+    let what = args[1]
+    let img = photo(1024, 1024, image.Layout.Rgb, 3)
+    let gray = photo(1024, 1024, image.Layout.Gray, 1)
+    let txt = corpus(1048576)
+    let raw = txt.bytes()
+    let packed = compress.gzip(raw)
+    let t0 = time.now_ns()
+    var got = 0
+    for i in 0..n {
+        got += match what {
+            "blur" => imgproc.gaussian_blur(img, 2.0f32).data[1000] as int
+            "blurgray" => imgproc.gaussian_blur(gray, 2.0f32).data[1000] as int
+            "box" => imgproc.box_blur(gray, 2).data[1000] as int
+            "resize" => imgproc.resize(img, 400, 400, Filter.Bilinear).data[1000] as int
+            "png" => png.encode(img).len()
+            "deflate" => compress.gzip(raw).len()
+            "inflate" => match compress.gunzip(packed) { Ok(b) => b.len(), Err(_) => 0 }
+            "sha256" => digest.sha256(raw).len()
+            "crc32" => (checksum.crc32(txt) & 255) as int
+            "regex" => match regex.compile("[a-z]+_[0-9]+|[0-9]{4}-[0-9]{2}") { Ok(r) => r.find_all(txt).len(), Err(_) => 0 }
+            _ => 0
+        }
+    }
+    print(f"{what} {got} {((time.now_ns() - t0) as float) / 1000000.0 / (n as float):.2} ms")
+}
