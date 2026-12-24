@@ -208,7 +208,8 @@ pub fun a64_forward(lines: [str]) -> [str] {
 // The registers `alloc_regs` hands out here (MYLA-1021), beside those the
 // instruction selection uses for itself (x9 to x16, d0 and d1): x19 to x28
 // survive a call (x28 is a frame function's frame); x0 to x7, the argument
-// words, x8 and x17 don't, nor do the d registers. Which a function reads
+// words, x8 and x17 don't; d8 to d15 do (the low half of a v register,
+// which is all that is used), the other d registers don't. Which a function reads
 // first of a call's function value or its arguments never matters here
 // (`a64_callee`), and no copy uses one of them.
 #test(true)[27]
@@ -217,7 +218,7 @@ fun a64_last_saved(frame: bool) -> int32 {
     return if frame { 27 } else { 28 }
 }
 
-#test(true)[Registers { names: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x17"], ncallee: 9, copied: [], early: [], words: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"], floats: ["d2", "d3", "d4", "d5", "d6", "d7", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31"] }]
+#test(true)[Registers { names: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x17"], ncallee: 9, copied: [], early: [], words: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"], floats: ["d2", "d3", "d4", "d5", "d6", "d7", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31"], saved_floats: ["d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15"], first: "x0" }]
 fun a64_registers(frame: bool) -> Registers {
     var names: [str] = []
     for k in 19..a64_last_saved(frame) + 1 { names.push(format("x{}", k)) }
@@ -228,8 +229,9 @@ fun a64_registers(frame: bool) -> Registers {
     names.push("x8")
     names.push("x17")
     var floats: [str] = []
-    for k in 2..32 { if k < 8 || k >= 16 { floats.push(format("d{}", k)) } }
-    return Registers { names: names, ncallee: ncallee, copied: [], early: [], words: words, floats: floats }
+    var saved_floats: [str] = []
+    for k in 2..32 { if k < 8 || k >= 16 { floats.push(format("d{}", k)) } else { saved_floats.push(format("d{}", k)) } }
+    return Registers { names: names, ncallee: ncallee, copied: [], early: [], words: words, floats: floats, saved_floats: saved_floats, first: "x0" }
 }
 
 // Whether the 64-bit value `v` takes one instruction to put into a register
@@ -603,13 +605,18 @@ impl CodeGen {
     }
 
     // The saved registers into their cells below x29 (`stp` and `str`) or
-    // back (`ldp` and `ldr`), two at a time.
+    // back (`ldp` and `ldr`), two of a kind at a time.
     fun a64_saves(var self, pair: str, one: str) {
+        let rs = self.saved_regs
         var i = 0
-        while i < self.saved_regs.len() {
-            if i + 1 < self.saved_regs.len() { self.emit(format("{} {}, {}, [x29, #{}]", pair, self.saved_regs[i], self.saved_regs[i + 1], -8 * i - 16)) }
-            else { self.emit(format("{} {}, [x29, #{}]", one, self.saved_regs[i], -8 * i - 8)) }
-            i = i + 2
+        while i < rs.len() {
+            if i + 1 < rs.len() && is_dreg(rs[i]) == is_dreg(rs[i + 1]) {
+                self.emit(format("{} {}, {}, [x29, #{}]", pair, rs[i], rs[i + 1], -8 * i - 16))
+                i = i + 2
+            } else {
+                self.emit(format("{} {}, [x29, #{}]", one, rs[i], -8 * i - 8))
+                i = i + 1
+            }
         }
     }
 
@@ -1579,7 +1586,8 @@ impl CodeGen {
     fun a64_cell_end(var self, fr: A64Frame, d: int32, cell: str, stride: int32) {
         let to = self.a64_out("x10", d)
         let k = a64_log2(stride)
-        if k >= 0 { self.emit(format("add x10, {}, x12, lsl #{}", cell, k)) }
+        if k == 0 { self.emit(format("add x10, {}, x12", cell)) }
+        else if k > 0 { self.emit(format("add x10, {}, x12, lsl #{}", cell, k)) }
         else {
             self.a64_imm("x13", stride as int64)
             self.emit(format("madd x10, x12, x13, {}", cell))
