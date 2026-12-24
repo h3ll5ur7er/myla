@@ -1,0 +1,10 @@
+// A manifest lists the modules other packages can't import, or those they
+// can: with both lists, the second is refused where it stands.
+//~ package: axles=packages/axles
+//~ manifest error: [modules] has 'internal' or 'public', not both
+//~ span: public
+import axles as axles
+
+fun main() {
+    print(axles.axles())
+}

@@ -203,7 +203,7 @@ fun main() {
 }
 ```
 
-Stages are `lex`, `parse`, `module`, `type` and `runtime`. A `module` case goes through the loader with the bundled standard library. A `runtime` case is also built natively, by the self-hosted compiler; it needs a second directive with the first line the native binary prints on stderr, which since D183 is the interpreter's text with its values ([[MYLA-415]], [[MYLA-441]]). The binary must exit with status 1 and print exactly that line and then the interpreter's position, `  --> <file>:<line>:<col>` ([[MYLA-65]]):
+Stages are `lex`, `parse`, `manifest`, `module`, `type` and `runtime`. A `module` case goes through the loader with the bundled standard library. A `manifest` case imports a package of `examples/errors/packages/` whose `myla.toml` isn't right ([[MYLA-2040]]). A `runtime` case is also built natively, by the self-hosted compiler; it needs a second directive with the first line the native binary prints on stderr, which since D183 is the interpreter's text with its values ([[MYLA-415]], [[MYLA-441]]). The binary must exit with status 1 and print exactly that line and then the interpreter's position, `  --> <file>:<line>:<col>` ([[MYLA-65]]):
 
 ```
 //~ runtime error: map key 2 not found

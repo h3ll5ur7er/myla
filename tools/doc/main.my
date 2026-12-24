@@ -9,7 +9,7 @@
 // `<package>` for the package's root module, the package named by its
 // myla.toml or its folder (a package's `src/`: the folder above it), as
 // `--package <dir>` names it; doc.my says what is documented. A module the
-// package keeps internal (`[modules] internal`, MYLA-2000) is left out
+// package keeps internal (`[modules]`, MYLA-2000, MYLA-2040) is left out
 // unless `--internal` is given. The JSON is an
 // array of modules, written to <out.json> or to standard output. A file that
 // can't be read or parsed, or whose package has no name, is reported, and
@@ -19,7 +19,7 @@ from std.process import args, exit
 from std.fs import read_to_string, write_to_file
 from std.io import eprintln
 from std.path import stem, file_name
-from ...selfhost.internal import internal_modules, is_internal
+from ...selfhost.internal import ModuleList, module_list
 from ...selfhost.project import package_name_in, package_folder, absolute_path, parent_dir, find_manifest, relative_path, is_inside
 from .doc import Module, document, to_json
 
@@ -56,23 +56,27 @@ fun module_name(f: str) -> Result<(str, bool), str> {
     }
     // the package's folder: the nearest one with a manifest, else the file's
     var modules = parent_dir(at)
-    var hidden: [str] = []
+    var manifest = ""
     if let Some(m) = find_manifest(modules) {
         let top = parent_dir(m)
         modules = if is_inside(top + "/src", at) { top + "/src" } else { top }
-        let text = match read_to_string(m) {
-            Ok(t) => t,
-            Err(e) => { return Err(f"cannot read {m}: {e}") },
-        }
-        hidden = match internal_modules(text) {
-            Ok(ps) => ps,
-            Err(flaw) => { return Err(f"{m}: {flaw.msg}") },
-        }
+        manifest = m
     }
     let folder = package_folder(modules)
     let name = if file_name(folder).unwrap_or("") == "std" { "std" } else { package_name_in(folder)? }
+    var hidden = ModuleList.Internal([])
+    if manifest != "" {
+        let text = match read_to_string(manifest) {
+            Ok(t) => t,
+            Err(e) => { return Err(f"cannot read {manifest}: {e}") },
+        }
+        hidden = match module_list(text, name) {
+            Ok(list) => list,
+            Err(flaw) => { return Err(f"{manifest}: {flaw.msg}") },
+        }
+    }
     let rel = relative_path(modules, at)
-    return Ok((module_of(name, rel), is_internal(hidden, path_of(rel))))
+    return Ok((module_of(name, rel), hidden.hides(path_of(rel))))
 }
 
 fun main() {

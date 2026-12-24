@@ -1,11 +1,14 @@
-"""Burn test: a package's internal modules, `[modules] internal` in its
-manifest (MYLA-2000).
+"""Burn test: a package's internal modules, `[modules] internal` or, the
+other way round, `[modules] public` in its manifest (MYLA-2000, MYLA-2040).
 
 A package's `myla.toml` lists the modules no other package may import: an
 exact path below the package (`"wire"`, `"parts.gear"`) or everything below
 one (`"parts.*"`, which leaves `parts` itself out). An import of one from
 another package is a module error that names the package; the package's own
-modules import them, and its public modules may re-export from them.
+modules import them, and its public modules may re-export from them. A
+manifest may instead list, in the same patterns, the modules other packages
+can import (`public`): every other one is internal then, but the package's
+root module.
 
 Checked here, through the self-hosted CLI (`build/test-tools`), with a
 package of the test's own and a library root whose `std` and `ui` have a
@@ -24,6 +27,9 @@ module added and lists of the test's own:
   a library root without a manifest has no internal module;
 - every pattern of the repository's own manifests names a module there is;
 - a cached program of `myla run` is built anew when a manifest changes;
+- with a list of public modules all of this holds for the modules that aren't
+  on it (`PublicList`), and a manifest with both lists is an error at the
+  second;
 - the documentation tool leaves internal modules out (the language server's
   completion is in _lsp_scenarios.py, `ProjectScenarios`).
 """
@@ -82,6 +88,19 @@ pub fun carry(n: int) -> int {
     "src/deep/inner/tooth.my": "pub fun one() -> int {\n    return 1\n}\n",
     "src/deep/inner/other.my": "pub fun two() -> int {\n    return 2\n}\n",
 }
+
+PUBLIC = '["parts", "deep.*"]'
+PUBLIC_MANIFEST = f"""\
+[package]
+name = "gears"
+version = "1.0.0"
+
+[modules]
+public = {PUBLIC}
+"""
+
+# What a manifest with both lists is told, at the second's key.
+BOTH = "[modules] has 'internal' or 'public', not both: list the modules other packages can't import, or those they can"
 
 ALLOWED = """\
 import gears as gears
@@ -221,11 +240,17 @@ class Packages(_Tree):
         cases = {
             "not_an_array": ('internal = "wire"\n', "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", 5),
             "not_strings": ("internal = [1]\n", "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", 5),
-            "unknown_key": ('hidden = ["wire"]\n', "unknown key 'hidden' in [modules] (it has internal)", 5),
+            "unknown_key": ('hidden = ["wire"]\n', "unknown key 'hidden' in [modules] (it has internal or public)", 5),
             "a_star_alone": ('internal = ["*"]\n', "'*' in 'modules.internal' is no module path: write \"x\" for one module, \"x.*\" for all below it", 5),
             "a_star_inside": ('internal = ["a.*.b"]\n', "'a.*.b' in 'modules.internal' is no module path", 5),
             "a_file": ('internal = ["parts/tooth.my"]\n', "'parts/tooth.my' in 'modules.internal' is no module path", 5),
             "empty": ('internal = [""]\n', "'' in 'modules.internal' is no module path", 5),
+            "public_not_an_array": ('public = "wire"\n', "'modules.public' must be an array of module paths, as [\"wire\", \"parts.*\"]", 5),
+            "public_not_strings": ("public = [[]]\n", "'modules.public' must be an array of module paths, as [\"wire\", \"parts.*\"]", 5),
+            "public_a_star_alone": ('public = ["*"]\n', "'*' in 'modules.public' is no module path: write \"x\" for one module, \"x.*\" for all below it", 5),
+            "both": ('internal = ["wire"]\npublic = ["parts"]\n', BOTH, "6:1"),
+            "both_the_other_way": ('public = ["parts"]\n\n  internal = ["wire"]\n', BOTH, "7:3"),
+            "both_empty": ("public = []\ninternal = []\n", BOTH, "6:1"),
             "no_table": ("", "", 0),
             "syntax": ("internal = [\n", "", 0),
         }
@@ -242,7 +267,7 @@ class Packages(_Tree):
                     continue
                 self.assertEqual(proc.returncode, 1, proc.stdout)
                 self.assertTrue(proc.stderr.startswith("manifest error: " + message), proc.stderr)
-                self.assertIn(shown(os.path.join(top, "myla.toml")) + f":{line or 6}:", proc.stderr)
+                self.assertIn(shown(os.path.join(top, "myla.toml")) + f":{line or 6}{'' if isinstance(line, str) else ':'}", proc.stderr)
                 # the project tool says the same of the project itself
                 proc = self.run_myla("check", cwd=top)
                 self.assertEqual(proc.returncode, 1, proc.stdout)
@@ -289,6 +314,107 @@ class Packages(_Tree):
         _write(proj, {"src/main.my": "from gears.wire import load\n\nfun main() { }\n"})
         proc = self.run_myla("check", cwd=proj)
         self.assertIn("module error: cannot import 'gears.wire': the module is internal to package 'gears'", proc.stderr)
+
+
+class PublicList(_Tree):
+    """The package with a list of its public modules: `parts` and all below
+    `deep`, and the root module without being named."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        _write(cls.gears, {"myla.toml": PUBLIC_MANIFEST})
+
+    def copy(self, name: str, public: str) -> str:
+        top = os.path.join(self.tmp, name)
+        shutil.copytree(self.gears, top)
+        _write(top, {"myla.toml": PUBLIC_MANIFEST.replace(PUBLIC, public)})
+        return top
+
+    def refused(self, proc: subprocess.CompletedProcess, module: str, words: str = "package 'gears'") -> None:
+        self.assertEqual((proc.stdout, proc.returncode), ("", 1))
+        self.assertTrue(proc.stderr.startswith(
+            f"module error: cannot import '{module}': the module is internal to {words}\n"), proc.stderr)
+        self.assertTrue(proc.stderr.endswith("\nnote: its package's myla.toml doesn't list it under [modules] public\n"), proc.stderr)
+
+    def test_what_is_listed_and_the_root_module(self) -> None:
+        path = self.program("allowed.my", "from gears.deep.inner.tooth import one\n" + ALLOWED)
+        proc = self.with_gears("interp", path)
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (ALLOWED_OUT, "", 0))
+
+    def test_what_is_not_listed_is_refused(self) -> None:
+        for name in ("from", "import_as", "import_path", "pub_from", "below_a_folder_below"):
+            line, module = REFUSED[name]
+            with self.subTest(form=name):
+                path = self.program(name + ".my", line + "\n\nfun main() { }\n")
+                self.refused(self.with_gears("check", path), module)
+
+    def test_every_command_refuses_it(self) -> None:
+        path = self.program("cmd.my", REFUSED["from"][0] + "\n\nfun main() { }\n")
+        for command in (["interp"], ["run"], ["build", "-o", os.path.join(self.app, "x")], ["test"]):
+            with self.subTest(command=command[0]):
+                self.refused(self.with_gears(command[0], path, *command[1:]), "gears.wire")
+
+    def test_the_package_s_own_files(self) -> None:
+        for name in ("wire.my", "gears.my", "parts/tooth.my"):
+            with self.subTest(file=name):
+                proc = self.with_gears("check", os.path.join(self.gears, "src", *name.split("/")))
+                self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("ok\n", "", 0))
+        proc = self.run_myla("test", cwd=self.gears)           # its own build reads the list too
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_an_empty_list_leaves_the_root_module(self) -> None:
+        for name, public in (("empty", "[]"), ("root", '["gears"]')):     # and the root module may be named
+            with self.subTest(public=public):
+                src = os.path.join(self.copy(name, public), "src")
+                root = self.program("root.my", "import gears\n\nfun main() {\n    print(gears.turned(2))\n}\n")
+                proc = self.with_gears("interp", root, package=src)
+                self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("7\n", "", 0))
+                parts = self.program("parts.my", "import gears.parts\n\nfun main() { }\n")
+                self.refused(self.with_gears("check", parts, package=src), "gears.parts")
+
+    def test_a_pattern_that_names_no_module(self) -> None:
+        for i, pattern in enumerate(("part", "part.*", "gears.wire")):
+            with self.subTest(pattern=pattern):
+                proc = self.run_myla("check", cwd=self.copy(f"misspelt{i}", f'["parts", "{pattern}"]'))
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertTrue(proc.stderr.startswith(f"manifest error: '{pattern}' in 'modules.public' names no module of the package\n"), proc.stderr)
+                self.assertIn("myla.toml:6:10", proc.stderr)
+
+    def test_a_project_s_dependency(self) -> None:
+        proj = os.path.join(self.tmp, "proj")
+        _write(proj, {"myla.toml": '[package]\nname = "proj"\nversion = "0.1.0"\n[dependencies]\ngears = { path = "../gears" }\n',
+                      "src/main.my": "import gears\n\nfun main() {\n    print(gears.turned(1))\n}\n"})
+        proc = self.run_myla("interp", cwd=proj)
+        self.assertEqual((proc.stdout, proc.returncode), ("4\n", 0), proc.stderr)
+        _write(proj, {"src/main.my": "from gears.wire import load\n\nfun main() { }\n"})
+        self.refused(self.run_myla("check", cwd=proj), "gears.wire")
+
+    def test_a_cached_program_after_the_list_changed(self) -> None:
+        top = self.copy("cached", '["wire"]')
+        path = self.program("cached.my", "import gears.wire as wire\n\nfun main() {\n    print(wire.load(4).weight)\n}\n")
+        env = {**_env(), "XDG_CACHE_HOME": os.path.join(self.tmp, "cache"), "LOCALAPPDATA": os.path.join(self.tmp, "cache")}
+        argv = ("run", path, "--stdlib", STDLIB_ROOT, "--package", f"gears={top}/src")
+        for _ in range(2):
+            proc = self.run_myla(*argv, env=env)
+            self.assertEqual((proc.stdout, proc.returncode), ("4\n", 0), proc.stderr)
+        _write(top, {"myla.toml": PUBLIC_MANIFEST})
+        self.refused(self.run_myla(*argv, env=env), "gears.wire")
+
+    def test_a_library_s_root_module(self) -> None:
+        lib = os.path.join(self.tmp, "lib")
+        shutil.copytree(os.path.join(STDLIB_ROOT, "std"), os.path.join(lib, "std"))
+        _write(lib, {"nn/myla.toml": '[package]\nname = "nn"\nversion = "1.0.0"\n[modules]\npublic = []\n',
+                     "nn/sums.my": "pub fun s() -> int {\n    return 3\n}\n",
+                     "nn/nn.my": "pub from .sums import s\n"})
+        proc = self.run_myla("interp", self.program("nn_root.my", "import nn\nfun main() {\n    print(nn.s())\n}\n"), "--stdlib", lib)
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("3\n", "", 0))
+        proc = self.run_myla("check", self.program("nn_sums.my", "import nn.sums\nfun main() { }\n"), "--stdlib", lib)
+        self.refused(proc, "nn.sums", "the neural network library")
+
+    def test_the_documentation_tool(self) -> None:
+        self.assertEqual(_documented(self.gears), ["gears", "gears.parts", "gears.deep.inner.other"])
+        self.assertEqual(_documented(self.copy("doc_empty", "[]")), ["gears"])
 
 
 class LibraryRoot(_Tree):
@@ -396,16 +522,21 @@ class Carried(_Tree):
                     "module error: cannot import 'std.rt': the module is internal to the standard library\n"), proc.stderr)
 
 
+def _documented(package: str, *flags: str) -> list[str]:
+    """The modules of the package `gears` in the folder `package` that the
+    documentation tool documents."""
+    files = [os.path.join(package, "src", *f.split("/")) for f in
+             ("gears.my", "wire.my", "parts/parts.my", "parts/tooth.my", "deep/inner/other.my")]
+    proc = subprocess.run([myla_tool("tools/doc/main.my", "doc"), *flags, *files], capture_output=True, text=True, timeout=300)
+    if (proc.stderr, proc.returncode) != ("", 0):
+        raise AssertionError(f"doc exits with {proc.returncode}: {proc.stderr}")
+    return [m["name"] for m in json.loads(proc.stdout)]
+
+
 class DocumentationTool(_Tree):
     def test_the_documentation_tool(self) -> None:
-        doc = myla_tool("tools/doc/main.my", "doc")
-        files = [os.path.join(self.gears, "src", *f.split("/")) for f in
-                 ("gears.my", "wire.my", "parts/parts.my", "parts/tooth.my", "deep/inner/other.my")]
-        proc = subprocess.run([doc, *files], capture_output=True, text=True, timeout=300)
-        self.assertEqual((proc.stderr, proc.returncode), ("", 0))
-        self.assertEqual([m["name"] for m in json.loads(proc.stdout)], ["gears", "gears.parts", "gears.deep.inner.other"])
-        proc = subprocess.run([doc, "--internal", *files], capture_output=True, text=True, timeout=300)
-        self.assertEqual([m["name"] for m in json.loads(proc.stdout)],
+        self.assertEqual(_documented(self.gears), ["gears", "gears.parts", "gears.deep.inner.other"])
+        self.assertEqual(_documented(self.gears, "--internal"),
                          ["gears", "gears.wire", "gears.parts", "gears.parts.tooth", "gears.deep.inner.other"])
 
 

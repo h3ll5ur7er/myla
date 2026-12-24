@@ -1,0 +1,4 @@
+(import (ipath 0 ["cogs"]) [(iitem "load" nil)] nil false)
+(import (ipath 0 ["cogs" "teeth"]) [(iitem "teeth" nil)] nil false)
+(import (ipath 0 ["cogs" "wire"]) [(iitem "load" "wire_load")] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "load") [(call (name "teeth") [])])])) (exprstmt (call (name "print") [(call (name "wire_load") [(int 1 nil false)])]))]) [] [] nil false)

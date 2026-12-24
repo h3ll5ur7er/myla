@@ -35,7 +35,7 @@ import std.path as stdpath         // the machine's paths: Windows' on Windows (
 from .tokens import keywords, SrcSpan
 from .target import WINDOWS      // the machine the tools run on
 from .diag import Report, render
-from .internal import modules_table, without_star
+from .internal import ModuleList, modules_table, without_star
 
 // --- The model ----------------------------------------------------------------
 
@@ -94,9 +94,9 @@ pub struct LockEntry { name: str, git: GitSource }
 // A checked manifest: its package's name ("" where it sets none: the
 // folder's then, D400), version and dependencies, and where its `[package]`
 // table is (for an error about the name it leaves out); the features it sets
-// (`features_table`); the modules it keeps internal (selfhost/internal.my),
-// and where that list is.
-pub struct Manifest { name: str, version: str, deps: [Dependency], at: TomlPos, features: [(str, bool)], internal: [str], internal_at: TomlPos }
+// (`features_table`); its list of internal or of public modules
+// (selfhost/internal.my), and where that is.
+pub struct Manifest { name: str, version: str, deps: [Dependency], at: TomlPos, features: [(str, bool)], modules: ModuleList, modules_at: TomlPos }
 
 // A dependency as a manifest declares it; `pos` is its key (or its header),
 // where errors about it point.
@@ -539,7 +539,7 @@ pub fun find_manifest(start: str) -> Option<str> {
 // --- The manifest ---------------------------------------------------------------
 
 // The manifest in `text` (from the file `path`, for errors), checked.
-#test("[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[dependencies]\n", "/work/myla/build/harvest/proj/geo/myla.toml")[Ok(Manifest { name: "geo", version: "0.1.0", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [], internal: [], internal_at: no_pos() })]
+#test("[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[dependencies]\n", "/work/myla/build/harvest/proj/geo/myla.toml")[Ok(Manifest { name: "geo", version: "0.1.0", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [], modules: ModuleList.Internal([]), modules_at: no_pos() })]
 pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
     let doc = match parse_doc(text) {
         Ok(d) => d
@@ -549,7 +549,7 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
     var has_package = false
     var deps: [(str, Toml)] = []
     var features: [(str, bool)] = []
-    var internal: [str] = []
+    var modules = ModuleList.Internal([])
     for top in table_members(doc.root) {
         let (key, v) = top
         if key == "package" || key == "dependencies" {
@@ -571,8 +571,8 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
         } else if key == "features" {
             features = features_table(doc, path, v)?
         } else if key == "modules" {
-            internal = match modules_table(doc, v) {
-                Ok(ps) => ps
+            modules = match modules_table(doc, v) {
+                Ok(list) => list
                 Err(f) => { return Err(error_at(path, f.pos, f.msg)) }
             }
         } else {
@@ -619,7 +619,7 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
     for d in deps {
         out.push(parse_dependency(doc, path, d.0, d.1)?)
     }
-    return Ok(Manifest { name: name, version: version, deps: out, at: key_at(doc, ["package"]), features: features, internal: internal, internal_at: value_at(doc, ["modules", "internal"]) })
+    return Ok(Manifest { name: name, version: version, deps: out, at: key_at(doc, ["package"]), features: features, modules: modules, modules_at: value_at(doc, ["modules", modules.key()]) })
 }
 
 // --- What a build leaves out: [features] (MYLA-1739, D520) ----------------------
@@ -1125,8 +1125,8 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
     m.name = named(m, path, base_name(root_dir), root_dir)?
     // (a library root's folder holds its modules itself)
     let modules = if is_dir(root_dir + "/src") { root_dir + "/src" } else { root_dir }
-    for p in m.internal {
-        if !names_module(modules, p) { return Err(error_at(path, m.internal_at, format("'{}' in 'modules.internal' names no module of the package", p))) }
+    for p in m.modules.patterns() {
+        if !names_module(modules, p) { return Err(error_at(path, m.modules_at, format("'{}' in 'modules.{}' names no module of the package", p, m.modules.key()))) }
     }
     let root = Package { name: m.name, version: m.version, dir: root_dir, has_program: is_file(root_dir + "/src/main.my"), has_library: is_file(library_of(root_dir, m.name)), source: Source.Root }
     var requests: [str: Request] = [:]
@@ -1211,9 +1211,9 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
     return Ok(Project { manifest: path, root: root, deps: sorted_packages(deps), missing: sorted_git(missing), unlocked: sorted_git(unlocked), features: m.features })
 }
 
-// Whether the pattern `p` of a manifest's internal modules names one in the
+// Whether the pattern `p` of a manifest's `[modules]` names a module in the
 // directory `dir`: a module's file, or for `x.*` a folder. One that is
-// misspelt would hide nothing, without a word.
+// misspelt would hide, or show, nothing, without a word.
 fun names_module(dir: str, p: str) -> bool {
     let at = dir + "/" + without_star(p).replace(".", "/")
     if p.ends_with(".*") { return is_dir(at) }
@@ -1223,9 +1223,9 @@ fun names_module(dir: str, p: str) -> bool {
 // The name of the package with the manifest `m` (at `path`, in the folder
 // `dir`, which gives it the name `folder`): the manifest's, else `folder`
 // (D400); an error at its `[package]` where neither is one.
-#test(Manifest { name: "geo", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [], internal: [], internal_at: no_pos() }, "/w/x/myla.toml", "x", "/w/x")[Ok("geo")]
-#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [], internal: [], internal_at: no_pos() }, "/w/x/myla.toml", "x", "/w/x")[Ok("x")]
-#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [], internal: [], internal_at: no_pos() }, "/w/my-x/myla.toml", "my-x", "/w/my-x")[Err(ProjectError { msg: "the package in '/w/my-x' has no name: its folder's name 'my-x' is not a valid package name; set one in its myla.toml ([package] name = \"my_x\")", path: "/w/my-x/myla.toml", line: 1, col: 1, end_line: 1, end_col: 10 })]
+#test(Manifest { name: "geo", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [], modules: ModuleList.Internal([]), modules_at: no_pos() }, "/w/x/myla.toml", "x", "/w/x")[Ok("geo")]
+#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [], modules: ModuleList.Internal([]), modules_at: no_pos() }, "/w/x/myla.toml", "x", "/w/x")[Ok("x")]
+#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 }, features: [], modules: ModuleList.Internal([]), modules_at: no_pos() }, "/w/my-x/myla.toml", "my-x", "/w/my-x")[Err(ProjectError { msg: "the package in '/w/my-x' has no name: its folder's name 'my-x' is not a valid package name; set one in its myla.toml ([package] name = \"my_x\")", path: "/w/my-x/myla.toml", line: 1, col: 1, end_line: 1, end_col: 10 })]
 fun named(m: Manifest, path: str, folder: str, dir: str) -> Result<str, ProjectError> {
     if m.name != "" { return Ok(m.name) }
     if name_error(folder) != "" { return Err(error_at(path, m.at, unnamed_package(dir))) }
