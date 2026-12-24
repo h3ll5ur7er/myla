@@ -305,7 +305,30 @@ At 4096 points Myla runs 5.1 times C's instructions (callgrind, the two-list ver
     python3 benchmarks/kernels/run.py [--rounds N] [--json FILE]
     python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|gl
 
-Myla's scalar code takes 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`.
+Myla's scalar code took 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`, from before [[MYLA-2033]].
+
+### Better instruction forms on x86-64 (2026-12-24)
+
+[[MYLA-2033]] reads an element with one compare and one addressing mode and keeps floats out of the general registers ([[Architecture/IR#optimisations]]). Both compilers' programs run in turn, the fastest of 12 rounds, on another machine than the run above (before: `3f03f512`); the checksums and the trainings' predictions agree.
+
+| Nanoseconds a step | Before | After | |
+| --- | --: | --: | --: |
+| dot product, `float64` / `float32` | 0.65 / 3.38 | 0.48 / 3.38 | −26 % / 0 |
+| matrix product, `float64` / `float32` | 1.02 / 2.08 | 0.71 / 1.74 | −31 % / −16 % |
+| convolution, `float64` / `float32` | 4.52 / 11.09 | 3.01 / 9.15 | −33 % / −17 % |
+| blur / blend of bytes | 1.58 / 1.39 | 0.98 / 1.03 | −38 % / −26 % |
+| FNV-1a hash | 0.96 | 0.97 | 0 |
+
+| Milliseconds | Before | After | |
+| --- | --: | --: | --: |
+| an epoch of nn, dense / convolutional | 227 / 266 | 151 / 172 | −33 % / −35 % |
+| `gaussian_blur`, RGB / gray, a megapixel | 101 / 30.4 | 91.5 / 25.4 | −9 % / −16 % |
+| box blur / `resize` | 14.3 / 17.6 | 11.5 / 14.1 | −20 % / −20 % |
+| PNG written, a megapixel | 181 | 168 | −7 % |
+| `deflate` / `inflate`, a mebibyte | 43.9 / 3.89 | 40.7 / 3.57 | −7 % / −8 % |
+| SHA-256 / CRC-32 / regex, a mebibyte | 5.50 / 0.89 / 6.39 | 5.16 / 0.78 / 6.06 | −6 % / −12 % / −5 % |
+
+The self-compile runs 4.4 % fewer instructions (callgrind, 13.58 to 12.98 billion, both compiling `3f03f512`), and `build/myla` is 36 kB smaller (12,472,600 to 12,436,088 bytes). `float32` loops wait for their conversions, which stay ([[MYLA-1020]]).
 
 ## A window's frame (2026-12-24)
 
