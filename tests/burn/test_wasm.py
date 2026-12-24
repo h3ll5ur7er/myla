@@ -64,6 +64,19 @@ def under_the_runner(path: str) -> str:
     return os.path.splitdrive(os.path.abspath(path))[1].replace("\\", "/")
 
 
+def run_wasm(wb: str) -> tuple[str, str, int]:
+    """The module `wb` under the runner, as `run` gives it, with a temporary
+    root that is there: the runner gives a program the host's `/`, and on
+    Windows `/tmp` is a directory of the working directory's drive that only
+    another suite's program may have made (seen when the suites ran in
+    shards, MYLA-2054)."""
+    root = os.path.join(_REPO, "build", "wasm-tmp")
+    os.makedirs(root, exist_ok=True)
+    p = subprocess.run(NODE + [wb], input=b"", capture_output=True, timeout=120, cwd=_REPO,
+                       env=dict(os.environ, TMPDIR=under_the_runner(root)))
+    return p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace"), p.returncode
+
+
 def build_wasm(src: str, out: str, stdlib: str = STDLIB_ROOT) -> None:
     with open(out + ".s", "wb") as fh:
         subprocess.run([native_compiler(), src, stdlib, "--target", "wasm32-wasi"], stdout=fh, check=True, cwd=_REPO)
@@ -80,7 +93,7 @@ class WasmParity(unittest.TestCase):
             xb, wb = os.path.join(tmp, "x86" + EXE), os.path.join(tmp, "prog.wasm")
             build_x86(src, xb)
             build_wasm(src, wb)
-            self.assertEqual(run(NODE + [wb]), run([xb]))
+            self.assertEqual(run_wasm(wb), run([xb]))
 
     def test_a_library_without_the_runtime(self):
         # the runtime and the platform module the tools carry, for wasm32
