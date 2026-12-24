@@ -1,0 +1,22 @@
+// A Myla program that reaches the system's OpenGL ES driver: probes.py puts
+// gl_probe.c's function in the place of `gpu_probe` and links the program
+// dynamically. It has a task, so its workers' state must not be where the C
+// library keeps a thread's (probes.py's `gl`).
+fun gpu_probe(r: int, g: int, b: int) -> int64 {
+    // never runs; long enough that no call of it is inlined
+    var s = 0i64
+    for i in 0..r {
+        s += (g * i + b) as int64
+        print(s)
+    }
+    return s
+}
+
+async fun two() -> int { return 2 }
+
+async fun main() {
+    async let t = two()
+    let k = await t
+    let px = gpu_probe(51, 102, 204)
+    print(f"the pixel read back: {px & 255i64} {(px >> 8) & 255i64} {(px >> 16) & 255i64}, a task's answer {k}")
+}

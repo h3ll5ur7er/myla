@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""The other measurements of docs/Project/Proposals/Hardware-acceleration.md.
+
+    python3 benchmarks/kernels/probes.py [--rounds N] peephole|nn|frames|present|tasks|std|gl
+
+Each builds what it needs into a temporary directory from the working tree
+(build/myla and build/stage3 must exist: scripts/bootstrap.sh), changes
+nothing in the repository, runs its variants in turn `--rounds` times and
+prints the fastest of each beside a checksum. x86-64 Linux only.
+
+- peephole  kernels.my as built, and with its assembly rewritten by
+            probes/peephole.py: better instruction forms, then no bounds
+            checks, then float32 in single precision
+- nn        a training (probes/networks.my) as built, and with C's inner
+            loops (probes/nn_kernels.c) in lib/nn's two products
+- frames    a whole frame of the to-do example at two sizes, as built, and
+            with two copies of the canvas in std.draw left out
+- present   a finished 3840 x 2160 picture converted to what X11, Windows and
+            Wayland take
+- tasks     a matrix product split over four tasks (mind the machine's load)
+- std       std's codecs, hashes, blur and regex (probes/std_work.my)
+- gl        a Myla program linked dynamically that has OpenGL ES clear a
+            texture; with a task, its workers' state is moved from %fs to %gs
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE / "probes"))
+from peephole import rewrite  # noqa: E402
+
+LIBS = Path("/usr/lib/x86_64-linux-gnu")
+
+
+def run(*cmd, **env):
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, cwd=ROOT, env={**os.environ, **env})
+    if r.returncode:
+        raise SystemExit(f"{' '.join(map(str, cmd))}: exit {r.returncode}\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
+    return r.stdout
+
+
+def assemble(tmp, name, text, *link):
+    (tmp / f"{name}.s").write_text(text)
+    run("as", "--64", tmp / f"{name}.s", "-o", tmp / f"{name}.o")
+    run("ld", tmp / f"{name}.o", *link, "-o", tmp / name)
+    return tmp / name
+
+
+def edit(text, *changes):
+    for old, new in changes:
+        if old not in text:
+            raise SystemExit(f"the source has changed, no {old!r}")
+        text = text.replace(old, new)
+    return text
+
+
+def instead_of(text, function, symbol):
+    """`function`'s label jumps to `symbol`, which C defines."""
+    label = f"\nmyla_{function}:"
+    return edit(text, (label, f"{label}\n\tjmp {symbol}"))
+
+
+def fastest(rounds, variants, parse):
+    """`variants`: {name: command}; `parse(output)`: [(what, time, answer)]."""
+    best = {}
+    for _ in range(rounds):
+        for name, cmd in variants.items():
+            for what, time, answer in parse(run(*cmd)):
+                if time < best.get((what, name), (float("inf"),))[0]:
+                    best[what, name] = (time, answer)
+    width = max(len(n) for n in variants)
+    for what, name in sorted(best, key=lambda k: (k[0], list(variants).index(k[1]))):
+        time, answer = best[what, name]
+        print(f"{what:<10} {name:<{width}} {time:>10.3f}  {answer}")
+
+
+def peephole(tmp, rounds):
+    text = run("build/stage3", HERE / "kernels.my", "lib")
+    hot = ["dot64", "dot32", "Frame64.product", "Frame32.product", "Frame64.smooth", "Frame32.smooth",
+           "Pixels.blur", "Pixels.blend"]
+    built = {"as built": text, "forms": rewrite(text, hot), "forms, single": rewrite(text, hot, single=True),
+             "forms, single, unchecked": rewrite(text, hot, unchecked=True, single=True)}
+    exes = {name: [assemble(tmp, f"k{i}", t)] for i, (name, t) in enumerate(built.items())}
+    print("nanoseconds a step")
+    fastest(rounds, exes, lambda out: [(n, float(t), a) for n, t, a in map(str.split, out.splitlines())])
+
+
+def nn(tmp, rounds):
+    lib = tmp / "lib"
+    shutil.copytree(ROOT / "lib", lib)
+    # only std reads raw memory
+    algebra = lib / "std/algebra.my"
+    algebra.write_text(algebra.read_text() + "\npub fun address(xs: [float64]) -> int64 { return __list_addr(xs) + 16i64 }\n")
+    kernels = lib / "nn/kernels.my"
+    stub = "    var i: int64 = 0\n    while i < 9i64 { print({0}); i += 1i64 }\n    return i + {1}\n"
+    text = edit(
+        kernels.read_text(),
+        ("from .tensor import", "from std.algebra import address\nfrom .tensor import"),
+        ("\nimpl Tensor {",
+         "\nfun axpy4(d: int64, y: int64, m: int64, k: int64, across: int64) -> int64 {\n"
+         + stub.replace("{0}", "d + y").replace("{1}", "m + k + across")
+         + "}\n\nfun dot4(x: int64, y: int64, n: int64, d: int64) -> int64 {\n"
+         + stub.replace("{0}", "x + y").replace("{1}", "n + d") + "}\n\nimpl Tensor {"),
+        ("""                for j in 0..m {
+                    out[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
+                }
+""", "                calls += axpy4(address(out) + 8i64 * (row as int64), address(ys) + 8i64 * (r0 as int64), m as int64, "
+           "address(xs) + 8i64 * ((src + (p - 4) * at.across) as int64), at.across as int64)\n"),
+        # the list unshared before its address is taken
+        ("        self.data = []\n        for i in 0..n {\n            let row = start + i * m\n",
+         "        self.data = []\n        if out.len() > 0 { out[0] = out[0] }\n        var calls: int64 = 0\n"
+         "        for i in 0..n {\n            let row = start + i * m\n"))
+    first, last = text.index("                var s0: Real = 0.0"), text.index("                j += 4\n")
+    text = (text[:first] + "                calls += dot4(address(xs) + 8i64 * (src as int64), address(ys) + 8i64 * (r0 as int64), "
+            "inner as int64, address(out) + 8i64 * ((row + j) as int64))\n" + text[last:])
+    kernels.write_text(text)
+    source = HERE / "probes/networks.my"
+    asm = run("build/stage3", source, "lib")
+    exes = {"as built": assemble(tmp, "n0", asm),
+            "forms": assemble(tmp, "n1", rewrite(asm, ["nn$tensor$Tensor.add_product", "nn$tensor$Tensor.add_product_transposed"]))}
+    asm = run("build/stage3", source, lib)
+    asm = instead_of(instead_of(asm, "nn$kernels$axpy4", "nn_axpy4"), "nn$kernels$dot4", "nn_dot4")
+    flags = {"C, scalar": ["-O2", "-fno-tree-vectorize"], "C, SSE2": ["-O3", "-DVECTORS"],
+             "C, AVX2": ["-O3", "-DVECTORS", "-mavx2", "-mtune=haswell"],
+             "C, AVX2 and fused": ["-O3", "-DVECTORS", "-mavx2", "-mfma", "-mtune=haswell"]}
+    for i, (name, fs) in enumerate(flags.items()):
+        obj = tmp / f"c{i}.o"
+        run("gcc", "-c", "-fno-stack-protector", *fs, HERE / "probes/nn_kernels.c", "-o", obj)
+        exes[name] = assemble(tmp, f"v{i}", asm, obj)
+    print("milliseconds an epoch, a prediction afterwards")
+    for size in (["dense", "3000"], ["cnn", "300"]):
+        fastest(rounds, {n: [e, *size] for n, e in exes.items()},
+                lambda out: [(w[1], float(w[4]), w[0]) for w in [out.split()]])
+
+
+def frames(tmp, rounds):
+    lib = tmp / "lib"
+    shutil.copytree(ROOT / "lib", lib)
+    draw = lib / "std/draw.my"
+    draw.write_text(edit(
+        draw.read_text(),
+        # no copy of the cleared picture kept: it made the first fill copy the canvas
+        ("let whole = r.w == self.image.width && r.h == self.image.height\n", "let whole = false\n"),
+        # the layer lets go of the picture under it before that is written (MYLA-1391)
+        ("        let l = self.layers.pop()\n", "        var l = self.layers.pop()\n"),
+        ("        self.image = l.parent\n", "        self.image = l.parent\n        l.parent = image.new(1, 1, Layout.Rgba, 0u8)\n")))
+    exes = {}
+    for w, h in ((1920, 1080), (3840, 2160)):
+        # its relative import is of examples/, two folders up
+        (tmp / "tests/ui").mkdir(parents=True, exist_ok=True)
+        if not (tmp / "examples").exists():
+            (tmp / "examples").symlink_to(ROOT / "examples")
+        bench = tmp / f"tests/ui/frame_{w}.my"
+        bench.write_text(edit((ROOT / "tests/ui/frame_bench.my").read_text(), ("800, 600, 2.0", f"{w}, {h}, 2.0")))
+        for name, root in (("as built", ROOT / "lib"), ("without two copies", lib)):
+            exe = tmp / f"f{w}{len(exes)}"
+            run("build/myla", "build", bench, "--root", tmp, "--stdlib", root, "-o", exe)
+            exes[f"{w}x{h} {name}"] = [exe]
+    print("milliseconds a whole frame of the to-do example")
+    fastest(rounds, exes, lambda out: [("frame", int(re.search(r"paint\): (\d+)", out)[1]) / 1000, "")])
+
+
+def present(tmp, rounds):
+    lib = tmp / "lib"
+    shutil.copytree(ROOT / "lib", lib)
+    # Wayland's conversion is private, and only std reads raw memory
+    wayland, algebra = lib / "std/window_wayland.my", lib / "std/algebra.my"
+    wayland.write_text(edit(wayland.read_text(), ("\nfun put_pixels(", "\npub fun put_pixels(")))
+    algebra.write_text(algebra.read_text() + "\npub fun address_of(b: [uint8]) -> int64 { return __list_addr(b) + 16i64 }\n")
+    exe = tmp / "present"
+    run("build/myla", "build", HERE / "probes/present.my", "--stdlib", lib, "-o", exe)
+    print("milliseconds a 3840 x 2160 picture")
+    fastest(rounds, {"": [exe]}, lambda out: [(n, float(t), a) for n, t, a in map(str.split, out.splitlines())])
+
+
+def tasks(tmp, rounds):
+    exe = tmp / "tasks"
+    run("build/myla", "build", HERE / "probes/tasks_product.my", "-o", exe)
+    print(f"load {os.getloadavg()[0]:.1f} on {os.cpu_count()} processors")
+    for n in (128, 256, 512, 1024):
+        for _ in range(rounds):
+            print(run(exe, n), end="")
+
+
+def std(tmp, rounds):
+    exe = tmp / "std"
+    run("build/myla", "build", HERE / "probes/std_work.my", "-o", exe)
+    print("milliseconds for a megapixel (the pictures) or a mebibyte (the rest)")
+    works = ["blur", "blurgray", "box", "resize", "png", "deflate", "inflate", "sha256", "crc32", "regex"]
+    for w in works:
+        fastest(rounds, {"": [exe, w, 5]}, lambda out: [(w, float(out.split()[2]), "")])
+
+
+def gl(tmp, rounds):
+    glue = tmp / "glue.o"
+    run("gcc", "-O2", "-c", "-fPIC", HERE / "probes/gl_probe.c", "-o", glue)
+    asm = instead_of(run("build/stage3", HERE / "probes/gl.my", "lib"), "gpu_probe", "gl_probe")
+    libraries = ["-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", glue, LIBS / "libEGL.so.1", LIBS / "libc.so.6",
+                 "-rpath-link", LIBS]
+    # arch_prctl(ARCH_SET_FS), the main worker's state, becomes ARCH_SET_GS
+    moved = edit(asm, ("%fs", "%gs"), ("movq $4098, %rdi", "movq $4097, %rdi"))
+    for name, text in (("workers' state in %fs", asm), ("in %gs", moved)):
+        exe = assemble(tmp, "gl", text, *libraries)
+        r = subprocess.run([str(exe)], capture_output=True, text=True, env={**os.environ, "MYLA_THREADS": "1"})
+        print(f"{name}: exit {r.returncode}\n{r.stdout}", end="")
+
+
+def main():
+    probes = {f.__name__: f for f in (peephole, nn, frames, present, tasks, std, gl)}
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("probe", choices=probes)
+    args = ap.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        probes[args.probe](Path(tmp), args.rounds)
+
+
+if __name__ == "__main__":
+    main()

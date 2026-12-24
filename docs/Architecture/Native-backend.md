@@ -36,7 +36,7 @@ Each target has Myla's own convention, which its backend chooses and its tests h
 | Type | Representation |
 | --- | --- |
 | integers, `char`, `bool` | One 8-byte slot holding the **canonical 64-bit value**: signed types sign-extended, unsigned zero-extended. After arithmetic `_wrap` re-canonicalises (`shl`/`sar`, `movl`, or `and`) |
-| floats | The IEEE double bit pattern in a general register; arithmetic in `%xmm0`/`%xmm1`; `float32` is rounded with `cvtsd2ss`/`cvtss2sd` after each operation |
+| floats | The IEEE double's 64 bits, in an 8-byte slot, or in an `%xmm` register while no call is crossed ([[MYLA-249]]; arguments and results still in general registers); `float32` is rounded with `cvtsd2ss`/`cvtss2sd` after each operation |
 | `str` | Pointer to `[len:8][bytes…]`, a reference-counted heap cell (D62, [[MYLA-18]]). Literals and the renderers' constants (`true`, `nan`, …) are cells in `.data` with the same header and a count of 2^62 (`STATIC_RC`), which retains and drops change but never bring to zero, so they need no special case |
 | struct | Fields inline, each in its stored size, in declaration order |
 | tuple | Elements inline |

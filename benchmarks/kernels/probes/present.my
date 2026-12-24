@@ -1,0 +1,26 @@
+// The conversions a finished picture goes through on its way to the screen, for a
+// 3840 x 2160 picture: X11's, Windows' and Wayland's, the last into the memory it
+// shares with the compositor (here, a list's; probes.py lends the address).
+import std.image as image
+import std.time as time
+import std.window_x11 as x11
+import std.window_wayland as wayland
+from std.algebra import address_of
+
+fun main() {
+    let w = 3840
+    let h = 2160
+    let img: image.Image8 = image.new(w, h, image.Layout.Rgba, 90u8)
+    let shared: image.Image8 = image.new(w, h, image.Layout.Rgba, 0u8)
+    let whole = image.rect(0, 0, w, h)
+    let ms = (since: int64) => ((time.now_ns() - since) as float) / 1000000.0
+    let t0 = time.now_ns()
+    let a = x11.rgba_to_bgrx(img.data, w, 0, 0, w, h, true)
+    let t1 = time.now_ns()
+    print(f"X11 {ms(t0):.2} {a[8]}")
+    let b = image.to_bgra(img, whole, true)
+    print(f"Windows {ms(t1):.2} {b[8]}")
+    let t2 = time.now_ns()
+    wayland.put_pixels(address_of(img.data), w, address_of(shared.data), w, whole)
+    print(f"Wayland {ms(t2):.2} {shared.data[8]}")
+}
