@@ -59,6 +59,8 @@ SUITES = [
     "tests.burn.test_ir_contract",
     # what a register allocator can get wrong (MYLA-1021)
     "tests.burn.test_registers",
+    # slots of scopes never open at once, which share cells (MYLA-2090)
+    "tests.burn.test_slot_scopes",
     # integer overflow, checked and plain (D175)
     "tests.burn.test_overflow",
     # an element's bounds check, per element and index type (MYLA-2033)

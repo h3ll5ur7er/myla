@@ -82,6 +82,7 @@ WEIGHTS = {
     "test_generated_deep_copies": 17,
     "test_i18n": 16,
     "test_registers": 20,
+    "test_slot_scopes": 15,
     "test_register_args": 16,
     "test_reactor_scaling": 15,
     "test_benchmarks": 13,
