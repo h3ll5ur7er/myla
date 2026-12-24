@@ -1,0 +1,42 @@
+// The networks of examples/neural_networks/mnist.my trained for an epoch on random images
+// of MNIST's shape and ink, so that no file is needed: `networks dense|cnn N`. Prints a
+// checksum of a prediction and the time.
+import nn as nn
+import std.random as random
+import std.num as num
+import std.process as process
+import std.time as time
+
+fun images(n: int, seed: uint64) -> nn.Dataset {
+    var rng = random.seeded(seed)
+    var xs: [[nn.Real]] = []
+    var ys: [int] = []
+    for i in 0..n {
+        var im: [nn.Real] = []
+        for y in 0..28 { for x in 0..28 {
+            // MNIST's ink: about a fifth of the pixels, in the middle
+            let ink = y >= 6 && y < 22 && x >= 7 && x < 21 && rng.float() < 0.65
+            im.push(if ink { rng.float() } else { 0.0 })
+        } }
+        xs.push(im)
+        ys.push(i % 10)
+    }
+    return nn.classified(xs, ys)
+}
+
+fun main() {
+    let args = process.args()
+    let n = num.parse_int(args[2]).unwrap_or(1000i64) as int
+    let data = images(n, 1)
+    var net = if args[1] == "dense" {
+        nn.sequential([1, 28, 28], [nn.flatten(), nn.dense(128, nn.Init.He), nn.relu(), nn.dense(10)], 1)
+    } else {
+        nn.sequential([1, 28, 28], [nn.conv2d(8, 5), nn.relu(), nn.max_pool(2), nn.conv2d(16, 5), nn.relu(), nn.max_pool(2), nn.flatten(), nn.dense(10)], 1)
+    }
+    let t0 = time.now_ns()
+    net.fit(data, nn.training(1, 32, nn.adam(0.001), nn.Loss.CrossEntropy))
+    let p = net.predict(data.inputs.row(0))
+    var s = 0.0
+    for x in p { s += x }
+    print(f"{s:.15} {args[1]} {n} images: {((time.now_ns() - t0) as float) / 1000000.0:.1} ms")
+}

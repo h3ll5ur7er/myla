@@ -1,0 +1,236 @@
+// The inner loops a SIMD unit would take over, written as a user writes them:
+// two dot products, two matrix products, two 3×3 convolutions, a blur and a
+// blend of bytes, and a hash no SIMD unit helps. kernels.c holds the same
+// loops in C, operation for operation, and run.py builds both, checks that
+// they agree and prints their times beside each other.
+//
+//     build/myla build benchmarks/kernels/kernels.my -o /tmp/k && /tmp/k
+//
+// A line is `name nanoseconds-a-step checksum`, the best of the runs; one
+// step is a multiply-add, a pixel or a byte. An argument names one kernel
+// and a second one its repeats (then each runs that often, once, for
+// callgrind).
+import std.list as list
+import std.num as num
+import std.process as process
+import std.time as time
+
+const SIDE: int = 128
+const WIDTH: int = 256
+const N: int = 4096
+const BYTES: int = 262144
+
+// `n` values in [0, 1), multiples of 1/256, of a 32-bit LCG.
+#test(2)[[0.0, 0.234375]]
+fun values64(n: int) -> [float64] {
+    var d: [float64] = []
+    var s: uint32 = 1
+    for i in 0..n {
+        d.push(((s >> 24) as float64) / 256.0)
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223)
+    }
+    return d
+}
+
+#test(2)[[0.0f32, 0.234375f32]]
+fun values32(n: int) -> [float32] {
+    var d: [float32] = []
+    for v in values64(n) { d.push(v as float32) }
+    return d
+}
+
+#test(2)[[0u8, 60u8]]
+fun bytes(n: int) -> [uint8] {
+    var d: [uint8] = []
+    for v in values64(n) { d.push((v * 256.0) as uint8) }
+    return d
+}
+
+#test([1.0, 2.0], [3.0, 4.0])[11.0]
+fun dot64(a: [float64], b: [float64]) -> float64 {
+    var s = 0.0
+    for i in 0..a.len() { s += a[i] * b[i] }
+    return s
+}
+
+#test([1.0f32, 2.0f32], [3.0f32, 4.0f32])[11.0f32]
+fun dot32(a: [float32], b: [float32]) -> float32 {
+    var s: float32 = 0.0
+    for i in 0..a.len() { s += a[i] * b[i] }
+    return s
+}
+
+struct Frame64 { data: [float64] }
+
+struct Frame32 { data: [float32] }
+
+struct Pixels { data: [uint8] }
+
+impl Frame64 {
+    // self = a b, all `n` x `n`, row by row.
+    fun product(var self, a: [float64], b: [float64], n: int) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] = 0.0 }
+        for i in 0..n {
+            for k in 0..n {
+                let x = a[i * n + k]
+                let r = k * n
+                let to = i * n
+                for j in 0..n { out[to + j] += x * b[r + j] }
+            }
+        }
+        self.data = out
+    }
+
+    // self = `a`, rows of `w`, smoothed by 1 2 1 / 2 4 2 / 1 2 1 over 16.
+    fun smooth(var self, a: [float64], w: int) {
+        var out = self.data
+        self.data = []
+        for y in 1..a.len() / w - 1 {
+            for x in 1..w - 1 {
+                let i = y * w + x
+                out[i] = 0.0625 * (a[i - w - 1] + a[i - w + 1] + a[i + w - 1] + a[i + w + 1]) + 0.125 * (a[i - w] + a[i - 1] + a[i + 1] + a[i + w]) + 0.25 * a[i]
+            }
+        }
+        self.data = out
+    }
+}
+
+impl Frame32 {
+    fun product(var self, a: [float32], b: [float32], n: int) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() { out[i] = 0.0f32 }
+        for i in 0..n {
+            for k in 0..n {
+                let x = a[i * n + k]
+                let r = k * n
+                let to = i * n
+                for j in 0..n { out[to + j] += x * b[r + j] }
+            }
+        }
+        self.data = out
+    }
+
+    fun smooth(var self, a: [float32], w: int) {
+        var out = self.data
+        self.data = []
+        for y in 1..a.len() / w - 1 {
+            for x in 1..w - 1 {
+                let i = y * w + x
+                out[i] = 0.0625f32 * (a[i - w - 1] + a[i - w + 1] + a[i + w - 1] + a[i + w + 1]) + 0.125f32 * (a[i - w] + a[i - 1] + a[i + 1] + a[i + w]) + 0.25f32 * a[i]
+            }
+        }
+        self.data = out
+    }
+}
+
+impl Pixels {
+    // One row pass of a blur: 1 2 1 over 4, rounded.
+    fun blur(var self, a: [uint8]) {
+        var out = self.data
+        self.data = []
+        for i in 1..a.len() - 1 {
+            out[i] = (((a[i - 1] as int) + 2 * (a[i] as int) + (a[i + 1] as int) + 2) >> 2) as uint8
+        }
+        self.data = out
+    }
+
+    // `a` over self at `alpha` of 255, the exact rounding std.draw uses.
+    fun blend(var self, a: [uint8], alpha: int) {
+        var out = self.data
+        self.data = []
+        for i in 0..out.len() {
+            let t = (a[i] as int) * alpha + (out[i] as int) * (255 - alpha) + 128
+            out[i] = ((t + (t >> 8)) >> 8) as uint8
+        }
+        self.data = out
+    }
+}
+
+// FNV-1a, 64 bits.
+#test([97u8])[12638187200555641996u64]
+fun fnv(a: [uint8]) -> uint64 {
+    var h: uint64 = 14695981039346656037
+    for b in a { h = (h ^ (b as uint64)).wrapping_mul(1099511628211) }
+    return h
+}
+
+#test([1.5, 2.0])[3.5]
+fun sum64(a: [float64]) -> float64 {
+    var s = 0.0
+    for x in a { s += x }
+    return s
+}
+
+// The best of `runs` runs of `repeats` calls of `f`, a step in nanoseconds.
+fun measure(name: str, only: str, repeats: int, runs: int, steps: int, f: () -> float64) {
+    if only != "" && only != name { return }
+    var best: int64 = 0
+    var got = 0.0
+    for r in 0..runs {
+        let t0 = time.now_ns()
+        for k in 0..repeats { got = f() }
+        let t = time.now_ns() - t0
+        if r == 0 || t < best { best = t }
+    }
+    let per = (best as float) / (repeats as float) / (steps as float)
+    print(f"{name} {per:.4} {got:.6}")
+}
+
+fun main() {
+    let args = process.args()
+    let only = if args.len() > 1 { args[1] } else { "" }
+    let given = if args.len() > 2 { num.parse_int(args[2]).unwrap_or(1i64) as int } else { 0 }
+    let runs = if given > 0 { 1 } else { 15 }
+    let k = (n: int) => if given > 0 { given } else { n }
+    let a64 = values64(N)
+    let b64 = a64[::-1]
+    let a32 = values32(N)
+    let b32 = a32[::-1]
+    measure("dot64", only, k(1000), runs, N, () => dot64(a64, b64))
+    measure("dot32", only, k(1000), runs, N, () => (dot32(a32, b32) as float64))
+    let sq = SIDE * SIDE
+    let m64 = values64(sq)
+    let m32 = values32(sq)
+    let cube = SIDE * SIDE * SIDE
+    measure("matmul64", only, k(4), runs, cube, () => {
+        var c = Frame64 { data: list.filled(SIDE * SIDE, 0.0) }
+        c.product(m64, m64, SIDE)
+        return sum64(c.data)
+    })
+    measure("matmul32", only, k(4), runs, cube, () => {
+        var c = Frame32 { data: list.filled(SIDE * SIDE, 0.0f32) }
+        c.product(m32, m32, SIDE)
+        var s = 0.0
+        for x in c.data { s += x as float64 }
+        return s
+    })
+    let area = WIDTH * WIDTH
+    let i64s = values64(area)
+    let i32s = values32(area)
+    let steps = area
+    measure("conv64", only, k(20), runs, steps, () => {
+        var c = Frame64 { data: list.filled(WIDTH * WIDTH, 0.0) }
+        c.smooth(i64s, WIDTH)
+        return c.data[1000] + c.data[40000]
+    })
+    measure("conv32", only, k(20), runs, steps, () => {
+        var c = Frame32 { data: list.filled(WIDTH * WIDTH, 0.0f32) }
+        c.smooth(i32s, WIDTH)
+        return (c.data[1000] + c.data[40000]) as float64
+    })
+    let px = bytes(BYTES)
+    measure("blur8", only, k(10), runs, BYTES, () => {
+        var p = Pixels { data: list.filled(BYTES, 0u8) }
+        p.blur(px)
+        return (p.data[1000] as float64) + (p.data[200000] as float64)
+    })
+    measure("blend8", only, k(10), runs, BYTES, () => {
+        var p = Pixels { data: list.filled(BYTES, 200u8) }
+        p.blend(px, 77)
+        return (p.data[1000] as float64) + (p.data[200000] as float64)
+    })
+    measure("fnv", only, k(10), runs, BYTES, () => (fnv(px) >> 32) as float64)
+}
