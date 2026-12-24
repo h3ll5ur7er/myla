@@ -16,7 +16,7 @@
 from std.platform import TARGET
 
 // Whether the machine the tools run on is Windows, whose paths have drives
-// and `\` between their parts (std.path_style's constant is the library's
+// and `\` between their parts (std.platform.path_style's constant is the library's
 // own).
 pub const WINDOWS: bool = TARGET == "x86_64-windows"
 
@@ -77,8 +77,8 @@ pub fun names_link(tools: Toolchain, names: Names) -> [str] {
 
 // A target: its name (`x86_64-linux`, the `--target` word), operating
 // system, architecture and object format; the suffix of its programs'
-// files ("" on Linux and WASI, ".exe" on Windows); the file of `std/` that
-// is its `std/platform.my` ("" for Linux's own, on both architectures:
+// files ("" on Linux and WASI, ".exe" on Windows); the file of
+// `std/platform/` that is its `platform.my` ("" for Linux's own, on both architectures:
 // MYLA-758, `for_target`); how the files of `std/` that are its own copies
 // of other modules end (`copies`: "_aarch64.my", so `linux_calls_aarch64.my`
 // is its `linux_calls.my`, D223; "" for none); the tools that build for it

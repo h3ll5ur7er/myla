@@ -382,13 +382,13 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1: std.path: paths as strings (MYLA-326, D164).
 - line 10: `std/path_windows.my` (MYLA-704, D215: the loader's copy for the target, as Python's `os.path` is `ntpath` there), the same functions on Windows' paths: `\` a separator too, a drive or a UNC share before the root.
 
-## lib/std/path_style.my
+## lib/std/platform/path_style.my
 
-- line 1: std.path_style: how the target spells a path (MYLA-704, D215), which std.path, std.fs and std.glob read: Linux's and WASI's here. A target whose paths differ has a copy of its own beside its platform module (`path_style_windows.my` beside `platform_windows.my`), which the loader takes for this one, as it takes `std/platform.my`'s (`for_target`). A module this small, so that knowing the target costs a check nothing: std.platform's constant made checking a program that imports std.path 26.2 M → 40.4 M instructions (2026-11-15, against 194c9dc).
+- line 1: std.platform.path_style: how the target spells a path (MYLA-704, D215), which std.path, std.fs and std.glob read: Linux's and WASI's here. A target whose paths differ has a copy of its own beside its platform module (`path_style_windows.my` beside `platform_windows.my`), which the loader takes for this one, as it takes `std/platform/platform.my`'s (`for_target`). A module this small, so that knowing the target costs a check nothing: std.platform's constant made checking a program that imports std.path 26.2 M → 40.4 M instructions (2026-11-15, against 194c9dc).
 
-## lib/std/path_style_windows.my
+## lib/std/platform/path_style_windows.my
 
-- line 1: std.path_style: how the target spells a path (MYLA-704, D215): Windows', the loader's copy of `std/path_style.my` for x86-64 Windows (`for_target`, as `platform_windows.my` is `std/platform.my`'s there).
+- line 1: std.platform.path_style: how the target spells a path (MYLA-704, D215): Windows', the loader's copy of `std/platform/path_style.my` for x86-64 Windows (`for_target`, as `platform_windows.my` is `std/platform/platform.my`'s there).
 
 ## lib/std/path_windows.my
 
@@ -461,7 +461,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 ## lib/std/system_error.my
 
-- line 1: std.system_error: the words for a system's own error code (MYLA-716), which std.rt and std.io give a failed write (`write failed: no space left on device`): Linux's errnos here, and WASI's, which wasm32's platform module gives as Linux's (MYLA-426). A target whose codes differ has a copy of its own beside its platform module (`system_error_windows.my` beside `platform_windows.my`, Windows' codes), which the loader takes for this one (`for_target`), as it takes std.path_style's. A module this small, as std.rt is in every program and std.io in most.
+- line 1: std.system_error: the words for a system's own error code (MYLA-716), which std.rt and std.io give a failed write (`write failed: no space left on device`): Linux's errnos here, and WASI's, which wasm32's platform module gives as Linux's (MYLA-426). A target whose codes differ has a copy of its own beside its platform module (`system_error_windows.my` beside `platform_windows.my`, Windows' codes), which the loader takes for this one (`for_target`), as it takes std.platform.path_style's. A module this small, as std.rt is in every program and std.io in most.
 - line 10: The code is what an `IoError.Other` holds past the causes (D219): never one of the causes std gives a number of its own (`code_number`).
 
 ## lib/std/system_error_windows.my

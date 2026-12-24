@@ -1,6 +1,6 @@
 """The wasm32-wasi backend (MYLA-158, D125): programs built with `--target
 wasm32-wasi` (selfhost/ir_wasm.my, selfhost/runtime_wasm.my and
-lib/std/platform_wasm.my), assembled by clang, linked by wasm-ld and run
+lib/std/platform/platform_wasm.my), assembled by clang, linked by wasm-ld and run
 under Node through tools/wasm/run.mjs (our WASI shim), give what the same
 programs built for x86-64 give (stdout, stderr and the exit code). The
 x86-64 build is the reference: its own tests hold it to the interpreter.
@@ -276,10 +276,10 @@ class WasmParity(unittest.TestCase):
 @unittest.skipUnless(HAVE_WASM, WASM_SKIP)
 class WasmImports(unittest.TestCase):
     def test_the_import_numbers_agree(self):
-        # lib/std/platform_wasm.my numbers the WASI imports it calls (W_FD_WRITE = 1, ...);
+        # lib/std/platform/platform_wasm.my numbers the WASI imports it calls (W_FD_WRITE = 1, ...);
         # selfhost/runtime_wasm.my's wasi_calls() lists them in that order, and
         # memory.grow follows them: reordering either silently calls the wrong import
-        with open(os.path.join(_REPO, "lib", "std", "platform_wasm.my"), encoding="utf-8") as fh:
+        with open(os.path.join(_REPO, "lib", "std", "platform", "platform_wasm.my"), encoding="utf-8") as fh:
             platform = dict(re.findall(r"^const W_([A-Z_]+): int64 = (\d+)$", fh.read(), flags=re.M))
         with open(os.path.join(_REPO, "selfhost", "runtime_wasm.my"), encoding="utf-8") as fh:
             runtime = fh.read()

@@ -1,7 +1,7 @@
 // std.platform — the platform layer under std.rt: WebAssembly on WASI
 // preview 1 (MYLA-158, D125).
 //
-// The same functions as std/platform.my (Linux on x86-64), over the
+// The same functions as platform.my (Linux on x86-64), over the
 // `wasi_snapshot_preview1` imports. Each call goes through `__syscall(n,
 // args, 0, 0)`: `n` is one of the W_ numbers below, the runtime's
 // dispatcher (selfhost/runtime_wasm.my) calls the import of that number

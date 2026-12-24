@@ -1,5 +1,5 @@
-// std.linux_calls — what Linux's platform layer, std.platform, differs in
-// between the architectures (MYLA-758, D223): the system calls' numbers, the
+// std.platform.linux_calls — what Linux's platform layer,
+// std.platform, differs in between the architectures (MYLA-758, D223): the system calls' numbers, the
 // layouts of two records, two flags and the target's name; x86-64's here.
 // aarch64 has a copy of its own, `linux_calls_aarch64.my`, which the
 // loader takes for this module there (`for_target`), as it takes

@@ -1,10 +1,10 @@
 """Burn test: every platform module offers the same interface, in Myla's
 terms (MYLA-701, D209).
 
-`std.platform` is one module per system (`lib/std/platform.my` for Linux, on
+`std.platform` is one module per system (`lib/std/platform/platform.my` for Linux, on
 x86-64 and aarch64 alike, MYLA-758; `platform_wasm.my`, `platform_windows.my`),
-which the loader takes for `std/platform.my` on its target; Linux's numbers
-are std.linux_calls', a module with a copy per architecture
+which the loader takes for `platform.my` on its target; Linux's numbers
+are std.platform.linux_calls', a module with a copy per architecture
 (`linux_calls_aarch64.my`). std.rt and the library
 above it are written once against it, so each must give the same functions
 with the same types, and the same constants: the cause codes a failure gives
@@ -39,11 +39,11 @@ from ._native import CAN_BUILD_NATIVE, EXE, HOST_TARGET, SKIP_REASON, run_argv, 
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 STD = os.path.join(STDLIB_ROOT, "std")
-MODULES = {"x86_64-linux": "platform.my", "aarch64-linux": "platform.my", "wasm32-wasi": "platform_wasm.my",
-           "x86_64-windows": "platform_windows.my"}
+MODULES = {"x86_64-linux": "platform/platform.my", "aarch64-linux": "platform/platform.my", "wasm32-wasi": "platform/platform_wasm.my",
+           "x86_64-windows": "platform/platform_windows.my"}
 # where a Linux target's module takes what tells the architectures apart
 # (its `TARGET` is the copy's `TARGET_NAME`)
-CALLS = {"x86_64-linux": "linux_calls.my", "aarch64-linux": "linux_calls_aarch64.my"}
+CALLS = {"x86_64-linux": "platform/linux_calls.my", "aarch64-linux": "platform/linux_calls_aarch64.my"}
 # the constants that tell the targets apart
 PER_TARGET = {"TARGET", "RETURNS_MEMORY", "HEAP_COMMIT", "PROCESSES", "SOCKETS"}
 # a target's own entry points, which its back end calls by name
@@ -68,7 +68,7 @@ _CONST = re.compile(r"^pub const ([A-Z_0-9]+): ([a-z0-9]+) = (.+?)(?:\s*//.*)?$"
 
 
 def _read(name: str) -> str:
-    with open(os.path.join(STD, name), encoding="utf-8") as fh:
+    with open(os.path.join(STD, *name.split("/")), encoding="utf-8") as fh:
         return fh.read()
 
 
@@ -197,14 +197,14 @@ def bindings_program() -> str:
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TargetCopies(unittest.TestCase):
     """The modules besides std.platform a target has a copy of its own of
-    (`for_target`, MYLA-704): Windows' std.path, std.path_style and
-    std.system_error (MYLA-716), and aarch64's std.linux_calls (MYLA-758),
+    (`for_target`, MYLA-704): Windows' std.path, std.platform.path_style and
+    std.system_error (MYLA-716), and aarch64's std.platform.linux_calls (MYLA-758),
     which the loader takes for the target's, offer what the others' do."""
 
     def test_each_copy_has_the_same_functions_and_constants(self):
-        for name, copy in (("path.my", "path_windows.my"), ("path_style.my", "path_style_windows.my"),
+        for name, copy in (("path.my", "path_windows.my"), ("platform/path_style.my", "platform/path_style_windows.my"),
                            ("system_error.my", "system_error_windows.my"),
-                           ("linux_calls.my", "linux_calls_aarch64.my")):
+                           ("platform/linux_calls.my", "platform/linux_calls_aarch64.my")):
             with self.subTest(module=name):
                 want_funs, want_consts = interface(name)
                 got_funs, got_consts = interface(copy)
@@ -212,7 +212,7 @@ class TargetCopies(unittest.TestCase):
                 self.assertEqual({c: t for c, (t, _) in got_consts.items()},
                                  {c: t for c, (t, _) in want_consts.items()})
         self.assertGreater(len(interface("path.my")[0]), 10)
-        self.assertEqual(interface("path_style_windows.my")[1]["WINDOWS"], ("bool", "true"))
+        self.assertEqual(interface("platform/path_style_windows.my")[1]["WINDOWS"], ("bool", "true"))
         self.assertEqual(interface("system_error.my")[0], {"error_text": (("int64",), "str")})
 
 

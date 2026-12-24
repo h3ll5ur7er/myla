@@ -9,7 +9,7 @@ labels: [platforms, windows, concurrency]
 Found by CI's `windows` job (run 43830453264, job 133174536402, windows-latest, 2026-11-16): `FAIL net/sockets-and-children (300.5 s): step 3 (./prog.exe 200 50): still running after 300 s; stdout b'', stderr b''`, the poller of [[MYLA-706]] (D236) on 16 workers; the three runs before passed (the case 8.0 s in master's run 43825708390).
 
 - [x] Reproduced under Wine, and the cause found
-- [x] A wait takes every packet queued, not one batch (`poller_drain`, [[lib/std/platform_windows.my]])
+- [x] A wait takes every packet queued, not one batch (`poller_drain`, [[lib/std/platform/platform_windows.my]])
 - [x] A regression test that fails before the fix (`test_windows.PollerBacklog`)
 - [x] What the adversarial reading of the poller found beside it fixed (below)
 - [x] The other causes of the hang filed: [[MYLA-754]], [[MYLA-755]], [[MYLA-756]]
@@ -24,7 +24,7 @@ The cause: an I/O completion port is a queue in arrival order, every arm posts a
 
 ## What changed
 
-- **`poller_drain`** ([[lib/std/platform_windows.my]]): after a wait whose call filled its 64 entries, the wait calls `GetQueuedCompletionStatusEx` again with no time limit and takes those too, until a call takes fewer than 64 (at most `DRAIN`, 64 calls, 4,096 packets, so a wait ends while other workers keep queuing). Each handle is still looked at once a wait however many of its packets came (`poller_take`'s mark), so the backlog's packets for one handle cost one look.
+- **`poller_drain`** ([[lib/std/platform/platform_windows.my]]): after a wait whose call filled its 64 entries, the wait calls `GetQueuedCompletionStatusEx` again with no time limit and takes those too, until a call takes fewer than 64 (at most `DRAIN`, 64 calls, 4,096 packets, so a wait ends while other workers keep queuing). Each handle is still looked at once a wait however many of its packets came (`poller_take`'s mark), so the backlog's packets for one handle cost one look.
 - **Found reading the wait, arm and close paths adversarially:**
   - `ws_closed`: a process's handle closed while its pool wait was registered set `F_CLOSED`, let the net lock go and waited in `UnregisterWaitEx` for the callback; a packet the callback posted then, taken by the waiting worker, freed the watched handle (closed, no packet due), and `ws_closed` then dropped and freed it again (and closed its event's handle value a second time). It now holds the watched handle across the unregister. Reachable when a child run is cancelled (`collect_async`'s kill, reap and close while the poller still waits for the child's end).
   - `ws_watch` found the watched handle, let the lock go and armed it under the lock again: closed meanwhile by another worker (a socket's copies reach the same one, D93), it could be freed. It now arms what the table holds under the lock, and a handle closed meanwhile is ready now, as one that isn't open is.

@@ -9,7 +9,7 @@
 //
 // The imports, module `myla_window` (every number an i32, pointers into the
 // program's memory; each gives WASI's errno, 0 when it went well), in
-// lib/std/platform_wasm.my's order (W_WIN_OPEN = 32 on):
+// lib/std/platform/platform_wasm.my's order (W_WIN_OPEN = 32 on):
 //
 //   open(width, height, out)        the canvas of width x height CSS pixels
 //                                   made; the descriptor the program's

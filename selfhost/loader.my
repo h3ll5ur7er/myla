@@ -402,7 +402,7 @@ pub fun load_options(stdlib_root: str) -> LoadOptions {
 }
 
 // `opts` for the target `t`: wasm32 on WASI takes the standard library's
-// `std/platform_wasm.my` for its `std/platform.my` (MYLA-158), the file the
+// `std/platform/platform_wasm.my` for its `platform.my` (MYLA-158), the file the
 // target's record names (`Target.platform_file`, "" for Linux's own on both
 // architectures, MYLA-700, MYLA-758): the smallest form of choosing a
 // module per target (MYLA-245). The copy the tools carry is chosen too, for
@@ -410,10 +410,10 @@ pub fun load_options(stdlib_root: str) -> LoadOptions {
 // library without the target's file takes theirs. A module may have a copy
 // for a target too, its name ending as the record's `copies` says (D223):
 // x86-64 Windows takes `std/path_windows.my` for `std/path.my` and
-// `std/path_style_windows.my` for `std/path_style.my` (MYLA-704, Windows'
+// `std/platform/path_style_windows.my` for its `path_style.my` (MYLA-704, Windows'
 // paths, D215), and `std/system_error_windows.my` for `std/system_error.my`
 // (MYLA-716, the words for Windows' error codes); aarch64 Linux
-// `std/linux_calls_aarch64.my` for `std/linux_calls.my` (MYLA-758, the
+// `std/platform/linux_calls_aarch64.my` for its `linux_calls.my` (MYLA-758, the
 // system calls' numbers std.platform makes). A module of `ui` may have one
 // the same way (D350), once it is on `copied_modules`' list.
 pub fun for_target(opts: LoadOptions, t: Target) -> LoadOptions {
@@ -432,43 +432,29 @@ pub fun for_target(opts: LoadOptions, t: Target) -> LoadOptions {
 // The modules besides std.platform a target may have a copy of its own of
 // (`for_target`), by their path under the library root without `.my`:
 // `<path><copies>` for `<path>.my`. A module of `ui` would be listed as
-// `ui/<name>` (D350); none has one. The platform layer's are listed where a
-// library has them beside std.platform in `std/` and where it has them in
-// the folder `std/platform/` (MYLA-2002).
-#test()[["std/path", "std/path_style", "std/system_error", "std/linux_calls", "std/platform/path_style", "std/platform/linux_calls"]]
+// `ui/<name>` (D350); none has one.
+#test()[["std/path", "std/system_error", "std/platform/path_style", "std/platform/linux_calls"]]
 pub fun copied_modules() -> [str] {
-    return ["std/path", "std/path_style", "std/system_error", "std/linux_calls", "std/platform/path_style", "std/platform/linux_calls"]
+    return ["std/path", "std/system_error", "std/platform/path_style", "std/platform/linux_calls"]
 }
 
-// Where a library may have std.platform and the targets' own platform
-// modules beside it: in a folder of their own, or in `std/`.
-#test()[["/std/platform/", "/std/"]]
-pub fun platform_folders() -> [str] {
-    return ["/std/platform/", "/std/"]
-}
-
-// Which of them the library at `root` has std.platform in.
-#test("/x", ["/x/std/platform/platform.my": ""])["/std/platform/"]
-#test("/x", [:])["/std/"]
-pub fun platform_folder(root: str, overrides: [str: str]) -> str {
-    let first = platform_folders()[0]
-    let path = root + first + "platform.my"
-    if override_text(path, overrides) != None || exists(path) { return first }
-    return platform_folders()[1]
-}
+// The folder of the platform layer under a library root: std.platform, the
+// targets' own platform modules beside it (`Target.platform_file`), and what
+// they are made of (MYLA-2002).
+pub const PLATFORM_FOLDER: str = "/std/platform/"
 
 // `opts` with the target's platform module `file` read for std.platform's
 // (`for_target`).
 fun platform_copy(opts: LoadOptions, file: str) -> LoadOptions {
     var o = opts
     var carried = ""
-    let own = EMBEDDED_ROOT + platform_folder(EMBEDDED_ROOT, [:])
+    let own = EMBEDDED_ROOT + PLATFORM_FOLDER
     match embedded_text(own + file) {
         Some(t) => { carried = t },
         None => {},
     }
     o.overrides[own + "platform.my"] = carried
-    let folder = opts.stdlib_root + platform_folder(opts.stdlib_root, opts.overrides)
+    let folder = opts.stdlib_root + PLATFORM_FOLDER
     let path = folder + file
     var text = carried
     match override_text(path, opts.overrides) {
@@ -489,14 +475,14 @@ fun platform_copy(opts: LoadOptions, file: str) -> LoadOptions {
 // the language server): the host's own modules, as `for_target` gives a
 // native build its target's, so that a `myla.exe` built for Windows reads
 // Windows' std.path and std.platform (MYLA-723), and a `myla` built for
-// aarch64 Linux aarch64's std.linux_calls (MYLA-758); as they are on x86-64
+// aarch64 Linux aarch64's std.platform.linux_calls (MYLA-758); as they are on x86-64
 // Linux. The modules a copy replaces (std.system_error's too, MYLA-716)
 // are themselves when one is `entry`: `myla test lib/std/path.my` runs
 // path.my's cases on every host. `opts` is rooted where the program is
 // loaded from (the driver's `own_library`).
 pub fun for_host(entry: str, opts: LoadOptions) -> LoadOptions {
     var o = for_target(opts, host())
-    var rels = ["std/platform", "std/platform/platform"]
+    var rels = ["std/platform/platform"]
     for r in copied_modules() { rels.push(r) }
     for rel in rels {
         let key = opts.stdlib_root + "/" + rel + ".my"

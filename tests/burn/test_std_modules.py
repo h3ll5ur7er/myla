@@ -12,7 +12,7 @@ whose cases run in the interpreter only (natively it is the code the harness
 runs on), and the other targets' platform modules, which only their own
 targets can run: on a target, its own platform module runs (`platform_wasm`
 on wasm32, `platform_windows` on Windows; on aarch64 Linux's own `platform`,
-with aarch64's std.linux_calls, MYLA-758), which is its `std.platform`,
+with aarch64's std.platform.linux_calls, MYLA-758), which is its `std.platform`,
 built as that module (MYLA-397). Interpreted,
 every platform module runs (MYLA-418: the 36 cases of the foreign two ran
 nowhere, MYLA-325).
@@ -30,10 +30,10 @@ from ._targets import program_excuse
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 NOT_NATIVE = {"rt"}
-PLATFORMS = {"platform", "platform_wasm", "platform_windows"}   # `platform` is Linux's (D161)
+PLATFORMS = {"platform/platform", "platform/platform_wasm", "platform/platform_windows"}   # `platform` is Linux's (D161)
 # each target's own (on Windows itself too, MYLA-926)
-OWN_PLATFORM = {"x86_64-linux": "platform", "aarch64-linux": "platform", "wasm32-wasi": "platform_wasm",
-                "x86_64-windows": "platform_windows"}
+OWN_PLATFORM = {"x86_64-linux": "platform/platform", "aarch64-linux": "platform/platform", "wasm32-wasi": "platform/platform_wasm",
+                "x86_64-windows": "platform/platform_windows"}
 _RUN_MJS = os.path.join(os.path.dirname(STDLIB_ROOT), "tools", "wasm", "run.mjs")
 
 
@@ -80,12 +80,12 @@ class StdModuleCases(unittest.TestCase):
         for expected in ("json", "num", "fmt", "test", "window/window", "window/x11"):
             self.assertIn(expected, names)
         # each target's own platform module, and only that one (MYLA-397)
-        self.assertIn("platform_wasm", _modules("wasm32-wasi"))
-        self.assertNotIn("platform", _modules("wasm32-wasi"))
-        self.assertIn("platform", _modules("aarch64-linux"))
-        self.assertNotIn("platform_wasm", _modules("aarch64-linux"))
-        self.assertIn("platform_windows", _modules("x86_64-windows"))
-        self.assertNotIn("platform_windows", _modules("x86_64-linux"))
+        self.assertIn("platform/platform_wasm", _modules("wasm32-wasi"))
+        self.assertNotIn("platform/platform", _modules("wasm32-wasi"))
+        self.assertIn("platform/platform", _modules("aarch64-linux"))
+        self.assertNotIn("platform/platform_wasm", _modules("aarch64-linux"))
+        self.assertIn("platform/platform_windows", _modules("x86_64-windows"))
+        self.assertNotIn("platform/platform_windows", _modules("x86_64-linux"))
         if BUILD_TARGET:
             self.assertIn(OWN_PLATFORM[BUILD_TARGET], _modules())
 
@@ -128,7 +128,7 @@ class StdModuleCases(unittest.TestCase):
                 continue
             with self.subTest(module=name):
                 interp, native = _test(name), _test(name, "--native")
-                if ON_WINDOWS and name == "platform":
+                if ON_WINDOWS and name == "platform/platform":
                     # Linux's std.platform: natively on Windows its place is
                     # platform_windows.my's, whose cases run there (S3)
                     self.assertEqual((native.stdout, native.returncode), ("", 1))

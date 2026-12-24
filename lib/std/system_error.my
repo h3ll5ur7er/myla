@@ -1,11 +1,10 @@
 // std.system_error: the words for a system's own error code, which std.rt
 // and std.io give a failed write (`write failed: no space left on device`):
 // Linux's errnos here, and WASI's, which wasm32's platform module gives as
-// Linux's. A target whose codes differ has a copy of its own beside its
-// platform module (`system_error_windows.my` beside `platform_windows.my`,
-// Windows' codes), which the loader takes for this one (`for_target`), as it
-// takes std.path_style's. A module this small, as std.rt is in every program
-// and std.io in most.
+// Linux's. A target whose codes differ has a copy of its own
+// (`system_error_windows.my`, Windows' codes), which the loader takes for
+// this one (`for_target`), as it takes std.platform.path_style's. A module
+// this small, as std.rt is in every program and std.io in most.
 //
 // The code is what an `IoError.Other` holds past the causes: never one of
 // the causes std gives a number of its own (`code_number`).

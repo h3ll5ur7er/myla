@@ -665,7 +665,7 @@ def _framed(tmp: str, *flags: str, env: dict | None = None) -> subprocess.Comple
 
 
 
-# The target whose std.platform is lib/std/platform.my: the host's own
+# The target whose std.platform is lib/std/platform/platform.my: the host's own
 # where that is Linux; on Windows, whose own is platform_windows.my, Linux's
 # (MYLA-943).
 _PLAIN_PLATFORM = "x86_64-linux" if ON_WINDOWS else HOST_TARGET
@@ -926,7 +926,7 @@ class TestNative(unittest.TestCase):
 
     def test_the_hosts_platform_module_for_another_target(self):
         # its place there is the target's own module's (S3's review)
-        proc = _myla(["test", os.path.join("lib", "std", "platform.my"), "--target", "wasm32-wasi"], _REPO)
+        proc = _myla(["test", os.path.join("lib", "std", "platform", "platform.my"), "--target", "wasm32-wasi"], _REPO)
         self.assertEqual(proc.returncode, 1)
         self.assertIn(f"is std.platform for {_PLAIN_PLATFORM}; for wasm32-wasi it is", proc.stderr)
 
@@ -982,8 +982,8 @@ class TestAarch64(unittest.TestCase):
     def test_its_platform_module_however_the_paths_are_written(self):
         # S3 (MYLA-397): the harness is the target's std.platform under any
         # spelling of the file and of the library's root (Linux's one module,
-        # with aarch64's std.linux_calls, MYLA-758)
-        rel = os.path.join("lib", "std", "platform.my")
+        # with aarch64's std.platform.linux_calls, MYLA-758)
+        rel = os.path.join("lib", "std", "platform", "platform.my")
         n = _case_count(os.path.join(_REPO, rel))
         lib = os.path.join(_REPO, "lib")
         for argv, env in ((["./" + rel, "--stdlib", "lib"], None),
@@ -997,8 +997,8 @@ class TestAarch64(unittest.TestCase):
                 self.assertTrue(proc.stdout.endswith(f"\n{n}/{n} passed.\n"), proc.stdout)
         # MYLA-545: a root or a file written with a leading `..`
         up = os.path.join(os.pardir, os.path.basename(_REPO), rel)
-        for argv, cwd in ((["platform.my", "--stdlib", ".."], os.path.join(_REPO, "lib", "std")),
-                          ([os.path.join("std", "platform.my"), "--stdlib", os.path.join(os.pardir, "lib")], lib),
+        for argv, cwd in ((["platform.my", "--stdlib", os.path.join(os.pardir, os.pardir)], os.path.join(_REPO, "lib", "std", "platform")),
+                          ([os.path.join("std", "platform", "platform.my"), "--stdlib", os.path.join(os.pardir, "lib")], lib),
                           ([up, "--stdlib", "lib"], _REPO)):
             with self.subTest(argv=argv, cwd=cwd):
                 proc = _tool(["test", *argv, "--target", "aarch64-linux"], cwd)
@@ -1072,7 +1072,7 @@ fun last() {}
 
     def test_its_platform_module_however_the_paths_are_written(self):
         # S3 (MYLA-397): an internal compiler error under another spelling
-        rel = os.path.join("lib", "std", "platform_wasm.my")
+        rel = os.path.join("lib", "std", "platform", "platform_wasm.my")
         n = _case_count(os.path.join(_REPO, rel))
         lib = os.path.join(_REPO, "lib")
         emu = {"MYLA_EMULATOR": f"node {_RUN_MJS}"}
