@@ -1,7 +1,7 @@
 // std.platform — the platform layer under std.rt: Windows on x86-64
 // (MYLA-702, the Windows port's first step, D210 to D216).
 //
-// The same functions as std/platform.my (Linux on x86-64), over kernel32
+// The same functions as platform.my (Linux on x86-64), over kernel32
 // (D212: no C runtime, no ntdll). A call of kernel32's function `Name` is
 // `__syscall(__rt_get("__imp_Name"), a, b, c)` or `__syscall5(…, d, e)`:
 // the word of its import slot is the function's address, which the

@@ -10,12 +10,12 @@ internal = [
     # the runtime of every built program, and what the targets' platform
     # layers are made of
     "rt",
-    "linux_calls",
-    "linux_calls_aarch64",
-    "platform_wasm",
-    "platform_windows",
-    "path_style",
-    "path_style_windows",
+    "platform.linux_calls",
+    "platform.linux_calls_aarch64",
+    "platform.platform_wasm",
+    "platform.platform_windows",
+    "platform.path_style",
+    "platform.path_style_windows",
     "system_error_windows",
     # the window systems under std.window
     "window.x11",

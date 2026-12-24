@@ -4,7 +4,7 @@
 // `renameat2`, `pipe2`, `dup3`, `ppoll`, `epoll_pwait` and `clone` for a
 // fork, not the older calls x86-64 has beside them. What differs between the
 // architectures, the calls' numbers, two records' layouts and two flags, is
-// std.linux_calls, a module with a copy per architecture
+// std.platform.linux_calls, a module with a copy per architecture
 // (`linux_calls_aarch64.my`, which the loader takes for it there, D223).
 //
 // Everything the runtime written in Myla needs from the operating system
@@ -37,7 +37,7 @@ from .linux_calls import SYS_READLINKAT, SYS_GETUID
 
 // The target this module is the platform layer of, as `--target` names it:
 // the target a program built with it runs on (x86-64 or aarch64 Linux,
-// std.linux_calls'). The toolchain's own build of it is its default target,
+// std.platform.linux_calls'). The toolchain's own build of it is its default target,
 // the host's.
 pub const TARGET: str = TARGET_NAME
 
@@ -294,7 +294,7 @@ pub fun open_file(path: str, flags: int64, mode: int64) -> int64 {
 
 // The portable open flags as Linux's: O_RDONLY, O_WRONLY or O_RDWR, then
 // O_CREAT, O_TRUNC, O_APPEND, O_EXCL, O_NONBLOCK, O_NOFOLLOW (whose number
-// is the architecture's, std.linux_calls'), and O_CLOEXEC always.
+// is the architecture's, std.platform.linux_calls'), and O_CLOEXEC always.
 #test(1)[524288]
 #test(3)[524290]
 #test(2 | 4 | 8)[524865]

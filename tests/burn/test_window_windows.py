@@ -309,7 +309,7 @@ EXPECTED = ["key a down", "text é", "text 😀", "key a up", "button left down 
 def staged() -> bool:
     """Whether std.platform names the runtime's window routines yet: before
     the Stage: commit that lets it (D207) `window_open` is UNSUPPORTED."""
-    with open(os.path.join(STDLIB_ROOT, "std", "platform_windows.my"), encoding="utf-8") as fh:
+    with open(os.path.join(STDLIB_ROOT, "std", "platform", "platform_windows.my"), encoding="utf-8") as fh:
         src = fh.read()
     body = src[src.index("fun window_routines()"):]
     return "return (0, 0)" not in body[:body.index("\n}\n")]

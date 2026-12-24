@@ -76,7 +76,7 @@ myla(["build", "tools/doc/main.my", "-o", doc]);
 // another target). More are public and nothing for a reader: std.platform,
 // whose one name for programs is TARGET, std.slice, the language's own, and
 // what lib/ui's accessibility bridges take from a window.
-const unlisted = new Set(["platform.my", "slice.my", path.join("window", "com.my"), path.join("window", "mirror.my")]);
+const unlisted = new Set([path.join("platform", "platform.my"), "slice.my", path.join("window", "com.my"), path.join("window", "mirror.my")]);
 const modules = fs
   .readdirSync(path.join(REPO_ROOT, "lib", "std"), { recursive: true })
   .filter((f) => f.endsWith(".my") && !unlisted.has(f))

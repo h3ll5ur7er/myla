@@ -13,7 +13,7 @@
 
 from .io import Read, Write, Seek, SeekFrom, Pollable, buffered, buffered_writer, copy
 import .bytes as bytes_m // `from_str`, `to_str`: a `File`'s bytes
-import .path_style as style // `WINDOWS` (D215)
+import .platform.path_style as style // `WINDOWS` (D215)
 
 // `IoError` and its functions are std.ioerror's (MYLA-432), re-exported
 // here, where programs have always imported them.

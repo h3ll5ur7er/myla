@@ -28,7 +28,7 @@ woken and all but one watched again.
   every task ends (on every target: wasm32's poller too).
 - `PollerTakesMany`: one wait of the Linux poller takes every descriptor
   ready, up to 64 (MYLA-531: it took four, so 64 connections ready at once
-  needed 16 waits); a case appended to a copy of `lib/std/platform.my`, run
+  needed 16 waits); a case appended to a copy of `lib/std/platform/platform.my`, run
   natively (it reads raw memory, which the interpreter doesn't). Before: `one
   wait: 4 events`. A server of 64 connections echoing 400 round trips each
   on one worker made 12,785 `epoll_pwait` calls before, 1,627 after.
@@ -707,7 +707,7 @@ class PollerTakesMany(unittest.TestCase):
         from ._tools import STDLIB_ROOT, selfhost_tool
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(os.path.join(STDLIB_ROOT, "std"), os.path.join(tmp, "std"))
-            module = os.path.join(tmp, "std", "platform.my")
+            module = os.path.join(tmp, "std", "platform", "platform.my")
             with open(module, "a", encoding="utf-8") as fh:
                 fh.write(POLLER_TAKES_MANY)
             ran = subprocess.run([selfhost_tool("main"), "test", module, "--native", "--stdlib", tmp,

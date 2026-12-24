@@ -31,7 +31,7 @@ from std.fs import IoError
 import std.path as path
 import std.list as list_m // `sorted_by`, `dedup`, `join`
 import std.time as time  // for the tests' directory names
-import std.path_style as style // `WINDOWS`
+import std.platform.path_style as style // `WINDOWS`
 
 // A piece of a pattern component.
 enum Tok {
