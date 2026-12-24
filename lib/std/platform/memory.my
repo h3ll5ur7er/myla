@@ -1,0 +1,9 @@
+// std.platform.memory — whether there is raw memory, for a module that has a
+// plain way beside the fast one.
+
+// Whether `__load64` and its kin work here. The interpreter, which has no
+// memory of its own to give, answers false in this function's place (its
+// `interp_codes`, as for `uid`).
+pub fun raw() -> bool {
+    return true
+}

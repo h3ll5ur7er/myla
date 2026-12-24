@@ -35,6 +35,7 @@ import ..str as str_m // find, split, trim, starts_with, ends_with
 import ..option as option_m // unwrap_or
 from ..platform import TARGET
 import ..platform as os
+import ..pixels as pixels // `copy_pixels`
 from .x11 import Conn, XError
 pub from .keys import symbol_char // what a key symbol types: for an input method's bridge (lib/ui's)
 from .keys import Composer, Pressed, composer
@@ -845,7 +846,6 @@ enum Clock {
 // A window in memory.
 struct Headless {
     queue: [Event],
-    picture: Image8,
     presented: int,
     // the clipboard and the selection (MYLA-1042): its own, or another
     // headless window's after `share_clipboard`
@@ -856,12 +856,12 @@ struct Headless {
 }
 
 // An X11 window (MYLA-986): the connection, the events decoded and not
-// yet given, the picture shown (for the server's Expose), the size the
-// server last said, when the next frame is due.
+// yet given, the parts the server wants painted again (its Exposes), the
+// size the server last said, when the next frame is due.
 struct X11Window {
     conn: Conn,
     pending: [Event],
-    shown: Image8,
+    exposed: [Rect],
     width: int,
     height: int,
     scale: float,
@@ -942,14 +942,11 @@ fun edge_number(e: WindowEdge) -> int {
 }
 
 // A window of Windows' own (MYLA-1106): std.platform's window, the
-// events decoded and not yet given, the picture shown (what `picture()`
-// gives; the window's thread paints its own copy), the size Windows last
-// said, when the next frame is due, the high surrogate of a character
+// events decoded and not yet given, the size Windows last said, when the next frame is due, the high surrogate of a character
 // typed in two `WM_CHAR`s.
 struct Win32Window {
     win: Win,
     pending: [Event],
-    shown: Image8,
     width: int,
     height: int,
     scale: float,
@@ -970,13 +967,12 @@ struct Win32Window {
 }
 
 // A window in a web page (MYLA-1145): the host's canvas, the events decoded
-// and not yet given, the picture shown, the size the host last said,
+// and not yet given, the size the host last said,
 // whether a frame was asked of the host and not yet come (`asked`) and
 // whether one came for the frame wanted (`due`).
 struct PageWindow {
     page: Page,
     pending: [Event],
-    shown: Image8,
     width: int,
     height: int,
     scale: float,
@@ -1095,6 +1091,11 @@ enum Backend {
 // keeps its own size, events and picture: keep one.
 pub struct Window {
     priv backend: Backend,
+    // the picture shown, a copy of the window's own: beside the backend and
+    // not in it, where taking the backend out to change it would leave two
+    // holders of the picture, and its next pixel would copy it all. (Wayland's
+    // is the memory it shares with the compositor; this one is empty then.)
+    priv shown: Image8,
     priv width: int,
     priv height: int,
     priv scale: float,
@@ -1152,9 +1153,9 @@ pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> 
     if width < 1 || height < 1 {
         panic(f"headless: a window of {width}x{height}")
     }
-    let h = Headless { queue: [Event.Resize(width, height, scale)], picture: blank_picture(width, height), presented: 0,
+    let h = Headless { queue: [Event.Resize(width, height, scale)], presented: 0,
                        board: Board { clipboard: "", selection: "" }, origin: (0, 0) }
-    return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
+    return Window { backend: Backend.InMemory(h), shown: blank_picture(width, height), width: width, height: height, scale: scale, title: "",
                     frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None, cursor: Cursor.Arrow,
                     colors: no_frame_colors(), state: first_state(framed), lacks: false, asked: [], parts: [], typing: no_typing() }
 }
@@ -1221,9 +1222,9 @@ pub fun open(title: str, width: int, height: int, framed: bool = true) -> Result
             }
         }
     }
-    let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
+    let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], exposed: [],
                          width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None, bare: bare, keys: composer(), late: None }
-    return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
+    return Ok(Window { backend: Backend.X11(xw), shown: blank_picture(width, height), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
                        colors: no_frame_colors(), state: state, lacks: false, asked: [], parts: [], typing: no_typing() })
 }
@@ -1238,7 +1239,7 @@ fun open_wayland(title: str, width: int, height: int, framed: bool) -> Result<Wi
     let state = WindowState { maximized: conn.maximized, framed: conn.framed, can_minimize: conn.can_minimize, can_maximize: conn.can_maximize }
     let ww = WaylandWindow { conn: conn, pending: [Event.Resize(w, h, scale)], presented: 0, keys: composer(), state: state, at: (0.0, 0.0),
                              waiting: false, shown_at: 0, next_frame: 0 }
-    return Ok(Window { backend: Backend.Wayland(ww), width: w, height: h, scale: scale, title: title,
+    return Ok(Window { backend: Backend.Wayland(ww), shown: blank_picture(0, 0), width: w, height: h, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
                        colors: no_frame_colors(), state: state, lacks: framed && !state.framed, asked: [], parts: [], typing: no_typing() })
 }
@@ -1257,10 +1258,10 @@ fun open_win32(title: str, width: int, height: int, framed: bool) -> Result<Wind
         }
     }
     let scale = w.scale()
-    let ww = Win32Window { win: w, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
+    let ww = Win32Window { win: w, pending: [Event.Resize(width, height, scale)],
                            width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0,
                            primary: "", state: first_state(framed), composing: None, shown_text: "", dropped: "" }
-    return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
+    return Ok(Window { backend: Backend.Win32(ww), shown: blank_picture(width, height), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
                        colors: no_frame_colors(), state: first_state(framed), lacks: false, asked: [], parts: [], typing: no_typing() })
 }
@@ -1281,7 +1282,7 @@ fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError
         }
     }
     // no size yet, so that the host's first is the first event
-    var pw = PageWindow { page: p, pending: [], shown: blank_picture(1, 1), width: 0, height: 0, scale: 1.0,
+    var pw = PageWindow { page: p, pending: [], width: 0, height: 0, scale: 1.0,
                           presented: 0, asked: false, due: false, primary: "", composing: None }
     let framed = pw.absorb(p.take())
     if pw.width == 0 {
@@ -1289,8 +1290,7 @@ fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError
         pw.height = height
         pw.pending.insert(0, Event.Resize(width, height, 1.0))
     }
-    pw.shown = blank_picture(pw.width, pw.height)
-    return Ok(Window { backend: Backend.Web(pw), width: pw.width, height: pw.height, scale: pw.scale, title: title,
+    return Ok(Window { backend: Backend.Web(pw), shown: blank_picture(pw.width, pw.height), width: pw.width, height: pw.height, scale: pw.scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
                        colors: no_frame_colors(), state: WindowState { maximized: false, framed: true, can_minimize: false, can_maximize: false }, lacks: false, asked: [], parts: [], typing: no_typing() })
 }
@@ -2269,9 +2269,20 @@ impl X11Window {
         }
     }
 
+    // What the server wanted painted again since the last call, from the
+    // picture `shown`.
+    fun repaint(var self, shown: Image8) {
+        for r in self.exposed {
+            let cut = r.intersect(image.rect(0, 0, shown.width, shown.height))
+            // (a connection that failed says so at the next event)
+            let sent = self.conn.put(shown.data, shown.width, cut.x, cut.y, cut.w, cut.h)
+        }
+        self.exposed = []
+    }
+
     // The event in the packet `p` taken: its events added to `pending`
     // (a pointer's motion coalesced with the one before it), an Expose
-    // answered from the picture shown, a selection's request answered
+    // noted (`repaint` answers it), a selection's request answered
     // (MYLA-1042).
     fun absorb(var self, p: [uint8]) {
         if self.bare_event(p) {
@@ -2312,12 +2323,7 @@ impl X11Window {
                 self.pending.push(e)
             }
             Focus(on) => { self.pending.push(Event.Focus(on)) }
-            Expose(x, y, w, h, count) => {
-                let cut = image.rect(x, y, w, h).intersect(image.rect(0, 0, self.shown.width, self.shown.height))
-                if !cut.is_empty() {
-                    let r = self.conn.put(self.shown.data, self.shown.width, cut.x, cut.y, cut.w, cut.h)
-                }
-            }
+            Expose(x, y, w, h, _) => { self.exposed.push(image.rect(x, y, w, h)) }
             Configure(w, h, x, y, sent) => {
                 if (w != self.width || h != self.height) && w > 0 && h > 0 {
                     self.width = w
@@ -2669,6 +2675,7 @@ impl Window {
                     st.absorb(p)
                 }
             }
+            st.repaint(self.shown)
             if st.pending.len() > 0 {
                 let e = st.pending[0]
                 st.pending = st.pending[1:]
@@ -2742,6 +2749,16 @@ impl Window {
         unreachable()
     }
 
+    // The picture shown made the window's size: what fits kept, the rest
+    // white.
+    priv fun refit(var self) {
+        if self.shown.width != self.width || self.shown.height != self.height {
+            var p = blank_picture(self.width, self.height)
+            p.paste(self.shown, 0, 0)
+            self.shown = p
+        }
+    }
+
     // The window's state after giving the event `e`.
     priv fun took(var self, e: Event) {
         match e {
@@ -2749,14 +2766,8 @@ impl Window {
                 self.width = w
                 self.height = h
                 self.scale = s
-                match self.backend {
-                    InMemory(hl) => {
-                        var st = hl
-                        st.picture = blank_picture(w, h)
-                        st.picture.paste(hl.picture, 0, 0)
-                        self.backend = Backend.InMemory(st)
-                    }
-                    _ => {}
+                if let InMemory(_) = self.backend {
+                    self.refit()
                 }
             }
             State(st) => { self.state = st }
@@ -2799,26 +2810,24 @@ impl Window {
                 rects.push(cut)
             }
         }
+        let kept = match self.backend { Wayland(_) => false, _ => true }
+        if kept {
+            self.refit()
+            for cut in rects {
+                self.shown.data.copy_pixels(src.data, self.width, cut.x, cut.y, cut.w, cut.h)
+            }
+        }
         match self.backend {
             InMemory(h) => {
                 var st = h
-                for cut in rects {
-                    st.picture.paste(src.crop(cut), cut.x, cut.y)
-                }
                 st.presented += 1
                 self.backend = Backend.InMemory(st)
             }
             X11(xw) => {
                 if !ON_LINUX { unreachable() }
                 var st = xw
-                if st.shown.width != self.width || st.shown.height != self.height {
-                    var p = blank_picture(self.width, self.height)
-                    p.paste(st.shown, 0, 0)
-                    st.shown = p
-                }
                 var failed: Option<XError> = None
                 for cut in rects {
-                    st.shown.paste(src.crop(cut), cut.x, cut.y)
                     match st.conn.put(src.data, src.width, cut.x, cut.y, cut.w, cut.h) {
                         Ok(()) => {}
                         Err(e) => { failed = Some(e) }
@@ -2846,14 +2855,8 @@ impl Window {
             Win32(ww) => {
                 if !ON_WINDOWS { unreachable() }
                 var st = ww
-                if st.shown.width != self.width || st.shown.height != self.height {
-                    var p = blank_picture(self.width, self.height)
-                    p.paste(st.shown, 0, 0)
-                    st.shown = p
-                }
                 var failed: int64 = 0
                 for cut in rects {
-                    st.shown.paste(src.crop(cut), cut.x, cut.y)
                     let r = st.win.show(src, cut)
                     if r < 0 {
                         failed = -r
@@ -2868,14 +2871,8 @@ impl Window {
             Web(pw) => {
                 if !ON_PAGE { unreachable() }
                 var st = pw
-                if st.shown.width != self.width || st.shown.height != self.height {
-                    var p = blank_picture(self.width, self.height)
-                    p.paste(st.shown, 0, 0)
-                    st.shown = p
-                }
                 var failed: int64 = 0
                 for cut in rects {
-                    st.shown.paste(src.crop(cut), cut.x, cut.y)
                     let r = st.page.show(src, cut)
                     if r < 0 {
                         failed = -r
@@ -3562,7 +3559,7 @@ impl Window {
             return Err(WindowError.Closed)
         }
         match self.backend {
-            InMemory(h) => { return Ok(h.picture) }
+            InMemory(_) => { return Ok(self.shown) }
             Wayland(_) => { return Ok(self.picture()) }
             X11(xw) => {
                 if !ON_LINUX { unreachable() }
@@ -3638,11 +3635,8 @@ impl Window {
     // What the headless window shows: every picture presented, RGBA.
     fun picture(self) -> Image8 {
         return match self.backend {
-            InMemory(h) => h.picture
-            X11(xw) => xw.shown
             Wayland(ww) => if ON_LINUX { wayland_picture(ww.conn) } else { blank_picture(1, 1) }
-            Win32(ww) => ww.shown
-            Web(pw) => pw.shown
+            _ => self.shown
         }
     }
 
