@@ -30,6 +30,8 @@
 // port (MYLA-706). Not for programs (its primitives are the standard
 // library's, D100).
 
+import ..pixels as pixels // `convert`, for `window_show`
+
 // The target this module is the platform layer of, as `--target` names it:
 // the target a program built with it runs on (x86-64 Windows).
 pub const TARGET: str = "x86_64-windows"
@@ -5994,7 +5996,7 @@ fun workers_started() {
 // the record's event, a manual-reset one, which a task waits for through
 // the poller as for a process (a handle of no file type, D236). It paints
 // the window from the record's picture, BGRX words that `window_show`
-// copies in under the lock. `window_close` posts WM_APP + 1, on which the
+// writes under the lock. `window_close` posts WM_APP + 1, on which the
 // procedure destroys the window; the loop ends with it, then the thread.
 //
 // The record (its offsets are `emit_windows_window`'s too): the window
@@ -6279,10 +6281,11 @@ pub fun window_take(w: int64) -> [int64] {
     return out
 }
 
-// The `rw` by `rh` BGRX words at `data` copied into the window `w`'s
-// picture at (`x`, `y`), the picture made `width` by `height` first if it
-// isn't (what fits kept), and invalidated (the whole window for a new
-// size), which the window's thread paints: 0, or minus the cause.
+// The rectangle (`x`, `y`, `rw`, `rh`) of the RGBA picture at `data`,
+// `width` by `height` pixels, written as BGRX words into the window `w`'s
+// picture, that picture made `width` by `height` first if it isn't (what
+// fits kept), and invalidated (the whole window for a new size), which the
+// window's thread paints: 0, or minus the cause.
 pub fun window_show(w: int64, data: int64, x: int64, y: int64, rw: int64, rh: int64, width: int64, height: int64) -> int64 {
     if x < 0 || y < 0 || rw < 0 || rh < 0 || x + rw > width || y + rh > height {
         return -INVALID_INPUT
@@ -6293,12 +6296,8 @@ pub fun window_show(w: int64, data: int64, x: int64, y: int64, rw: int64, rh: in
     if resized {
         window_picture(w, width, height)
     }
-    let p = __load64(w + WB_PIXELS)
-    var row: int64 = 0
-    while row < rh {
-        __copy_bytes(p + ((y + row) * width + x) * 4, data + row * rw * 4, rw * 4)
-        row += 1
-    }
+    let at = (y * width + x) * 4
+    pixels.convert(data + at, width, __load64(w + WB_PIXELS) + at, width, rw, rh, pixels.Order.Bgra)
     let u = __syscall(__rt_get("__imp_ReleaseSRWLockExclusive"), lock, 0, 0)
     let hwnd = __load64(w + WB_HWND)
     var r: int64 = 0

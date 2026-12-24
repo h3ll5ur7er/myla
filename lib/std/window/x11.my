@@ -31,6 +31,7 @@
 //
 // Not here (their own tasks): the shared-memory extension, Xcursor's themes.
 
+from ..pixels import converted, Order
 from ..net import UnixStream, TcpStream
 from .keys import symbol_char, small_letter
 import ..net as net
@@ -563,10 +564,10 @@ pub fun create_gc(gc: int64, drawable: int64) -> [uint8] {
     return o.done()
 }
 
-// PutImage (72), ZPixmap: `w` by `h` pixels of `data` at (`x`, `y`) of
-// `drawable`, at the depth `depth`. With `big` (BIG-REQUESTS on), the
-// length is the extended form: 0, then 32 bits.
-pub fun put_image(drawable: int64, gc: int64, w: int, h: int, x: int, y: int, depth: int, data: [uint8], big: bool) -> [uint8] {
+// PutImage (72), ZPixmap, up to its pixels: `w` by `h` words of 32 bits,
+// which follow it, at (`x`, `y`) of `drawable`, at the depth `depth`. With
+// `big` (BIG-REQUESTS on), the length is the extended form: 0, then 32 bits.
+pub fun put_image(drawable: int64, gc: int64, w: int, h: int, x: int, y: int, depth: int, big: bool) -> [uint8] {
     var o = request(72, 2)
     if big {
         o.u32(0)                // the extended length comes later
@@ -580,26 +581,18 @@ pub fun put_image(drawable: int64, gc: int64, w: int, h: int, x: int, y: int, de
     o.u8(0)                     // left-pad
     o.u8(depth as int64)
     o.u16(0)
-    o.bytes(data)
-    if !big {
-        return o.done()
+    let units = ((o.b.len() / 4) as int64) + (w as int64) * (h as int64)
+    let at = if big { 4 } else { 2 }
+    for i in 0..at {
+        o.b[at + i] = ((units >> (8 * i)) & 255) as uint8
     }
-    o.pad()
-    let units = (o.b.len() / 4) as int64
-    var b = o.b
-    b[2] = 0u8
-    b[3] = 0u8
-    b[4] = (units & 255) as uint8
-    b[5] = ((units >> 8) & 255) as uint8
-    b[6] = ((units >> 16) & 255) as uint8
-    b[7] = ((units >> 24) & 255) as uint8
-    return b
+    return o.b
 }
 
-#test(false)["480207000100000002000000010001000300040000180000aabbccdd"]
-#test(true)["48020000080000000100000002000000010001000300040000180000aabbccdd"]
+#test(false)["480207000100000002000000010001000300040000180000"]
+#test(true)["48020000080000000100000002000000010001000300040000180000"]
 fun put_image_hex(big: bool) -> str {
-    return hex(put_image(1, 2, 1, 1, 3, 4, 24, [170u8, 187u8, 204u8, 221u8], big))
+    return hex(put_image(1, 2, 1, 1, 3, 4, 24, big))
 }
 
 // GetImage (73), ZPixmap, every plane: `w` by `h` pixels of `drawable`
@@ -846,37 +839,21 @@ pub fun cursor_glyph(shape: int) -> int {
 
 // --- pixels ----------------------------------------------------------------------
 
+// How many bytes of a picture are converted and written at a time.
+const PIECE: int = 262144
+
 // The rectangle (`x`, `y`, `w`, `h`) of the RGBA samples `rgba` (rows of
 // `stride` pixels) as X11 ZPixmap words of 32 bits, 0x00RRGGBB, in the
-// server's byte order: B, G, R, 0 for LSBFirst, 0, R, G, B for MSBFirst.
-// This is the private conversion of round 8's lane W; std.image's
-// `to_bgra` (MYLA-982) replaces it.
+// server's byte order: B, G, R, 0 for LSBFirst, 0, R, G, B for MSBFirst,
+// after the bytes `head`.
 #test([1u8, 2u8, 3u8, 255u8, 4u8, 5u8, 6u8, 128u8], 2, 1, 0, 1, 1, true)["06050400"]
 #test([1u8, 2u8, 3u8, 255u8, 4u8, 5u8, 6u8, 128u8], 2, 0, 0, 2, 1, false)["0001020300040506"]
 fun bgrx_hex(rgba: [uint8], stride: int, x: int, y: int, w: int, h: int, lsb: bool) -> str {
     return hex(rgba_to_bgrx(rgba, stride, x, y, w, h, lsb))
 }
 
-pub fun rgba_to_bgrx(rgba: [uint8], stride: int, x: int, y: int, w: int, h: int, lsb: bool) -> [uint8] {
-    var out: [uint8] = []
-    for row in y..y + h {
-        var p = (row * stride + x) * 4
-        for i in 0..w {
-            if lsb {
-                out.push(rgba[p + 2])
-                out.push(rgba[p + 1])
-                out.push(rgba[p])
-                out.push(0u8)
-            } else {
-                out.push(0u8)
-                out.push(rgba[p])
-                out.push(rgba[p + 1])
-                out.push(rgba[p + 2])
-            }
-            p += 4
-        }
-    }
-    return out
+pub fun rgba_to_bgrx(rgba: [uint8], stride: int, x: int, y: int, w: int, h: int, lsb: bool, head: [uint8] = []) -> [uint8] {
+    return converted(head, rgba, stride, x, y, w, h, if lsb { Order.Bgr0 } else { Order.Rgb0 })
 }
 
 // X11 ZPixmap words of 32 bits (`w` by `h`, in the server's byte order) as
@@ -1518,7 +1495,10 @@ impl Conn {
 
     // The RGBA samples `rgba` (rows of `stride` pixels) shown in the
     // rectangle (`x`, `y`, `w`, `h`) of the window: PutImage, split by rows
-    // to fit the largest request.
+    // to fit the largest request. A request is written in pieces of about
+    // `PIECE` bytes, each converted just before: they stay in the cache and
+    // their memory is used again, where a large picture's words at once
+    // would be fresh memory from the system each time.
     priv fun put(var self, rgba: [uint8], stride: int, x: int, y: int, w: int, h: int) -> Result<(), XError> {
         if w <= 0 || h <= 0 {
             return Ok(())
@@ -1531,12 +1511,20 @@ impl Conn {
         if rows < 1 {
             return Err(XError.Unsupported(f"a row of {w} pixels past the server's largest request"))
         }
+        // the rows of a piece
+        let lines = if w * 4 < PIECE { PIECE / (w * 4) } else { 1 }
         var row = y
         while row < y + h {
             let n = if row + rows > y + h { y + h - row } else { rows }
-            let data = rgba_to_bgrx(rgba, stride, x, row, w, n, self.setup.image_lsb)
-            let s = self.send(put_image(self.window, self.gc, w, n, x, row, self.setup.root_depth, data, self.big))?
-            row += n
+            let end = row + n
+            var head = put_image(self.window, self.gc, w, n, x, row, self.setup.root_depth, self.big)
+            while row < end {
+                let k = if row + lines < end { lines } else { end - row }
+                self.write(rgba_to_bgrx(rgba, stride, x, row, w, k, self.setup.image_lsb, head))?
+                head = []
+                row += k
+            }
+            self.seq = (self.seq + 1) & 65535
         }
         return Ok(())
     }

@@ -22,7 +22,7 @@ Person-weeks are for one developer who knows the compiler, as a range; what each
 | --- | --- | --- | --- | --- |
 | **E1** Two canvas copies fewer ([[MYLA-2031]], [[MYLA-1391]]) | days, 50 lines | A 4K frame painted in 2.4 ms, not 23 (measured) | nothing | all |
 | **E2** Pictures converted a word at a time ([[MYLA-2032]]) | days, 100 lines | 4K to X11 98 → about 10 ms, to Windows 52 → about 10 (Wayland's loop measured) | nothing | L A W |
-| **A1** Better instruction forms ([[MYLA-2033]]) | 1 week, 200–400 lines | small loops 1.4 to 1.7 times (measured); nn 0 to 17 %, codecs up to 8 % | nothing | L W |
+| **A1** Better instruction forms ([[MYLA-2033]], built: [[Development/Benchmarks]]) | 1 week, 200–400 lines | small loops 1.4 to 1.7 times (measured); nn 0 to 17 %, codecs up to 8 % | nothing | L W |
 | **A2** `float32` in single precision ([[MYLA-1020]], [[MYLA-1918]]) | 2–3 weeks, 600–1,200 lines | `float32` loops 2 to 7 times (measured with A1) | nothing | all |
 | **A3** Checks and addresses out of loops ([[MYLA-1919]]) | 2–4 weeks, 800–1,500 lines | nn up to 1.7 to 1.9 times (measured with C's loops in place) | A1 helps | all |
 | **A4** Registers on aarch64 ([[MYLA-1021]]) | 2–4 weeks, 800–1,500 lines | every aarch64 program, perhaps 2 to 4 times | nothing | A |
@@ -139,7 +139,7 @@ That separates the three gaps. The threads' column is the product of 1024 x 1024
 - **An index such as `row + j`** adds an addition and a sign extension for each access, and its own check. The 3x3 convolution does this ten times a pixel: 129 instructions, where gcc has 27, and 61 with checks.
 - **With many live values** (nn's `add_product`, the blur's `sep_i`) lists and offsets are in frame cells and are loaded for each access.
 
-What better forms alone would give was tried by rewriting the assembly (`probes.py peephole`), and what better loops would give by putting C's into nn's two products (`probes.py nn`). Both answer as before.
+What better forms alone would give was tried by rewriting the assembly (`probes.py peephole`, whose rules for it went when [[MYLA-2033]] built them into the backend), and what better loops would give by putting C's into nn's two products (`probes.py nn`). Both answer as before.
 
 | Nanoseconds a step | Today | Better forms | and single precision | and no checks |
 | --- | --: | --: | --: | --: |
@@ -278,6 +278,7 @@ Compute on Windows would be `cs_5_0` shaders, which Direct3D 11 hardware of [fea
 
   The controls' gallery, which has a translucent layer and large fills, gained less: 18 ms to 11.
 - **E2. The conversion for the screen** ([[MYLA-2032]]). 3840 x 2160: X11 98 ms, Windows 52, Wayland 8.5; C 9.4 without vectors and 4.3 with AVX2. Vectors would at most halve what a good scalar loop leaves, as memory sets the pace.
+- **Both are done** (2026-12-24): a 4K frame painted in 2.1 ms, the conversions in 7 to 10, and `Window.present` as a whole, which copied the picture twice more, from 177 ms to 20 on X11 and from 116 to 12 on Windows ([[Development/Benchmarks#a-windows-frame-2026-12-24]]). `probes.py frames` now measures the library as it is.
 - **`std.draw`'s translucent spans and images** ([[MYLA-1402]]), 6 to 40 ns a pixel where a blended byte costs C 1 ns.
 - **`std.imgproc`'s resize** takes 20 times Pillow's time. Pictures go through a list of `int32` and back, and the coefficients are read through a struct in the innermost loop. Not taken further here.
 - **Blocks in the matrix product: not now.** A step costs 1.5 ns at 128 x 128 and 1.5 to 1.9 at 1024 x 1024: the arithmetic is still slower than the memory. With `float32` vectors that changes, and B1 should measure again.

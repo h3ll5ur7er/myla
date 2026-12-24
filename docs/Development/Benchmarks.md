@@ -303,9 +303,69 @@ At 4096 points Myla runs 5.1 times C's instructions (callgrind, the two-list ver
 `benchmarks/kernels/` holds nine inner loops (a dot product, a matrix product and a 3x3 convolution in both widths of float, a blur and a blend of bytes, a hash) in Myla and in C, and `run.py`, which builds the C with and without vectors and prints nanoseconds and instructions a step. `probes.py` repeats the other measurements of [[Project/Proposals/Hardware-acceleration]], where the results are read: rewritten assembly, C's loops inside a training, a 4K frame and its conversion for the screen, tasks, an OpenGL ES call.
 
     python3 benchmarks/kernels/run.py [--rounds N] [--json FILE]
-    python3 benchmarks/kernels/probes.py [--rounds N] peephole|nn|frames|present|tasks|std|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|gl
 
-Myla's scalar code takes 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`.
+Myla's scalar code took 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`, from before [[MYLA-2033]].
+
+### Better instruction forms on x86-64 (2026-12-24)
+
+[[MYLA-2033]] reads an element with one compare and one addressing mode and keeps floats out of the general registers ([[Architecture/IR#optimisations]]). Both compilers' programs run in turn, the fastest of 12 rounds, on another machine than the run above (before: `3f03f512`); the checksums and the trainings' predictions agree.
+
+| Nanoseconds a step | Before | After | |
+| --- | --: | --: | --: |
+| dot product, `float64` / `float32` | 0.65 / 3.38 | 0.48 / 3.38 | −26 % / 0 |
+| matrix product, `float64` / `float32` | 1.02 / 2.08 | 0.71 / 1.74 | −31 % / −16 % |
+| convolution, `float64` / `float32` | 4.52 / 11.09 | 3.01 / 9.15 | −33 % / −17 % |
+| blur / blend of bytes | 1.58 / 1.39 | 0.98 / 1.03 | −38 % / −26 % |
+| FNV-1a hash | 0.96 | 0.97 | 0 |
+
+| Milliseconds | Before | After | |
+| --- | --: | --: | --: |
+| an epoch of nn, dense / convolutional | 227 / 266 | 151 / 172 | −33 % / −35 % |
+| `gaussian_blur`, RGB / gray, a megapixel | 101 / 30.4 | 91.5 / 25.4 | −9 % / −16 % |
+| box blur / `resize` | 14.3 / 17.6 | 11.5 / 14.1 | −20 % / −20 % |
+| PNG written, a megapixel | 181 | 168 | −7 % |
+| `deflate` / `inflate`, a mebibyte | 43.9 / 3.89 | 40.7 / 3.57 | −7 % / −8 % |
+| SHA-256 / CRC-32 / regex, a mebibyte | 5.50 / 0.89 / 6.39 | 5.16 / 0.78 / 6.06 | −6 % / −12 % / −5 % |
+
+The self-compile runs 4.4 % fewer instructions (callgrind, 13.58 to 12.98 billion, both compiling `3f03f512`), and `build/myla` is 36 kB smaller (12,472,600 to 12,436,088 bytes). `float32` loops wait for their conversions, which stay ([[MYLA-1020]]).
+
+## A window's frame (2026-12-24)
+
+What a frame costs between the program's picture and the window system, before and after [[MYLA-2031]] and [[MYLA-2032]], in milliseconds, the fastest of 5 rounds of `probes.py`'s `frames`, `present` and `show` (`benchmarks/results/2026-12-24-window-frames.json`; before: `1040a94f`):
+
+| | 1280 x 800 | 3840 x 2160 |
+| --- | --: | --: |
+| The to-do example painted whole | 1.3 → 0.9 | 16.3 → 2.1 |
+| The conversion for X11 | 5.9 → 0.6 | 64 → 17; in the window's pieces 10 |
+| The conversion for Windows (`to_bgra`, a new list) | 4.0 → 0.5 | 41 → 18; into the window's picture, as Wayland's |
+| The conversion for Wayland, into shared memory | 0.8 → 0.6 | 7.9 → 7.4 |
+| `Window.present` of it, X11 (Xvfb) | 21 → 2.1 | 177 → 20 |
+| `Window.present`, Windows (Wine on Xvfb) | 11.6 → 1.4 | 116 → 12 |
+| `Window.present`, Wayland (weston, headless) | 1.0 → 0.9 | 9.3 → 8.9 |
+
+The conversion was the smaller part of `present`: on X11 the request was then built a byte at a time as well, and on X11 and Windows the window's own copy of the picture was cut out and pasted a byte at a time, into a list with two holders, which copied it first. A change of one row in a 4K window paid that copy too (11 ms, now 0.3). Half of what a 4K picture still takes on X11 is the socket ([[MYLA-1041]]).
+
+## aarch64: temporaries in registers (2026-12-24)
+
+[[MYLA-1021]] gave the aarch64 back end x86-64's register allocator. Instructions executed, by `benchmarks/qemu_count.py` under qemu-aarch64 (x86-64's by callgrind); before is `3f03f512`. No aarch64 machine was at hand, so there are no times.
+
+| Program | x86-64 | aarch64 before | aarch64 after | of the frame, before → after |
+| --- | ---: | ---: | ---: | --- |
+| `sieve` 200000 | 10.8 M | 30.4 M | 9.7 M | 48.5 % → 4.1 % |
+| `fannkuch` 8 | 29.1 M | 78.1 M | 24.3 M | 47.9 % → 7.7 % |
+| `n_body` 20000 | 61.7 M | 130.0 M | 39.0 M | 46.6 % → 8.8 % |
+| The compiler on `examples/maps.my` | 407 M | 1,077 M | 322 M | 46.8 % → 7.8 % |
+
+"Of the frame" is the share of loads and stores relative to sp. The compiler compiling itself as an aarch64 program under qemu takes 24 to 31 s, before 59 s, and writes the bytes the x86-64 one writes.
+
+The kernels, instructions a step:
+
+| | dot64 | dot32 | matmul64 | matmul32 | conv64 | conv32 | blur8 | blend8 | fnv |
+| --- | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| x86-64 | 19.0 | 26.0 | 26.4 | 36.5 | 129 | 165 | 45.1 | 37.0 | 10.0 |
+| aarch64 before | 62.1 | 70.1 | 84.3 | 94.3 | 339 | 379 | 119 | 112 | 46.0 |
+| aarch64 after | 13.0 | 19.0 | 21.3 | 28.3 | 97.6 | 128 | 36.4 | 29.4 | 10.0 |
 
 ## How the first round went
 

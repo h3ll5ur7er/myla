@@ -1,0 +1,71 @@
+{
+ "what": "milliseconds; python3 benchmarks/kernels/probes.py --rounds 5 --json FILE frames|present|show",
+ "date": "2026-12-24",
+ "machine": "Intel Xeon, 4 virtual cores, no GPU; Xvfb, weston (headless, pixman) and Wine 9 on Xvfb for `show`",
+ "before 1040a94f": {
+  "frames": {
+   "frame 1280x800": 1.336,
+   "frame 1920x1080": 1.959,
+   "frame 3840x2160": 16.342
+  },
+  "present": {
+   "Wayland 1280x800": 0.81,
+   "Wayland 1280x800-part": 0.87,
+   "Wayland 3840x2160": 7.86,
+   "Wayland 3840x2160-part": 8.05,
+   "Windows 1280x800": 4.03,
+   "Windows 1280x800-part": 3.85,
+   "Windows 3840x2160": 41.16,
+   "Windows 3840x2160-part": 34.71,
+   "X11 1280x800": 5.89,
+   "X11 1280x800-part": 6.35,
+   "X11 3840x2160": 63.84,
+   "X11 3840x2160-part": 66.33,
+   "X11-pieces 1280x800": 5.42,
+   "X11-pieces 1280x800-part": 5.87,
+   "X11-pieces 3840x2160": 47.25,
+   "X11-pieces 3840x2160-part": 36.98
+  },
+  "show": {
+   "present 3840x2160 Wayland, weston": 9.35,
+   "present 1280x800 Wayland, weston": 1.05,
+   "present 3840x2160 X11, Xvfb": 176.73,
+   "present 1280x800 X11, Xvfb": 21.18,
+   "present 3840x2160 Windows, Wine": 116.03,
+   "present 1280x800 Windows, Wine": 11.6
+  }
+ },
+ "after (MYLA-2031, MYLA-2032)": {
+  "frames": {
+   "frame 1280x800": 0.93,
+   "frame 1920x1080": 1.069,
+   "frame 3840x2160": 2.112
+  },
+  "present": {
+   "Wayland 1280x800": 0.61,
+   "Wayland 1280x800-part": 0.59,
+   "Wayland 3840x2160": 7.38,
+   "Wayland 3840x2160-part": 7.94,
+   "Windows 1280x800": 0.48,
+   "Windows 1280x800-part": 0.55,
+   "Windows 3840x2160": 18.0,
+   "Windows 3840x2160-part": 17.86,
+   "X11 1280x800": 0.58,
+   "X11 1280x800-part": 0.51,
+   "X11 3840x2160": 16.8,
+   "X11 3840x2160-part": 18.45,
+   "X11-pieces 1280x800": 0.69,
+   "X11-pieces 1280x800-part": 0.67,
+   "X11-pieces 3840x2160": 10.46,
+   "X11-pieces 3840x2160-part": 11.89
+  },
+  "show": {
+   "present 3840x2160 Wayland, weston": 8.92,
+   "present 1280x800 Wayland, weston": 0.89,
+   "present 3840x2160 X11, Xvfb": 19.59,
+   "present 1280x800 X11, Xvfb": 2.09,
+   "present 3840x2160 Windows, Wine": 12.31,
+   "present 1280x800 Windows, Wine": 1.44
+  }
+ }
+}

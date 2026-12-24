@@ -867,8 +867,13 @@ async fun main() {
 
 
 def xvfb_display():
-    """A free display number."""
-    for n in range(91, 140):
+    """A free display number. A server that was killed leaves its socket and
+    its lock behind, so there are many to try: with 49, a machine that had
+    run the suites often skipped every test that needs a display. Each
+    process begins at a place of its own, as suites that run at once would
+    find the same number free."""
+    for i in range(900):
+        n = 91 + (os.getpid() + i) % 900
         if not os.path.exists(f"/tmp/.X11-unix/X{n}") and not os.path.exists(f"/tmp/.X{n}-lock"):
             return n
     raise unittest.SkipTest("no free display number")

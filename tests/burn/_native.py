@@ -291,6 +291,7 @@ from std.signal import Signals
 from std.task import Notifier
 pub import .window.keys as window_keys
 pub import .window.xkb as window_xkb
+pub import .window.x11 as window_x11
 
 pub fun signals(handle: int) -> Signals {
     return Signals { handle: handle }
