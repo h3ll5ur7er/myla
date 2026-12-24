@@ -10,7 +10,7 @@ from std.ioerror import IoError, io_error_name
 import std.list as list_m // `filled`
 import std.float as fl // `is_nan`
 import std.option as option_m // `expect` in the tests
-from .pixels import converted, Order
+from .pixels import converted, sample_size, Order
 
 // The most pixels a decoder allocates unless told otherwise: 2^28.
 pub const MAX_PIXELS: int64 = 0x10000000
@@ -711,16 +711,7 @@ impl<S: Sample> Image<S> {
         let ch = self.layout.channels()
         let d = self.data
         var out = list_m.filled(k.w * k.h * ch, S.from_unorm8(0u8))
-        let n = k.w * ch
-        var j = 0
-        for y in k.y..k.y + k.h {
-            var i = (y * self.width + k.x) * ch
-            for _ in 0..n {
-                out[j] = d[i]
-                i += 1
-                j += 1
-            }
-        }
+        out.copy_runs(sample_size(out), 0, k.w * ch, d, (k.y * self.width + k.x) * ch, self.width * ch, k.w * ch, k.h)
         return Image { width: k.w, height: k.h, layout: self.layout, data: out }
     }
 
@@ -733,20 +724,8 @@ impl<S: Sample> Image<S> {
             return
         }
         let ch = self.layout.channels()
-        let n = k.w * ch
-        let sd = s.data
-        var d = self.data
-        self.data = []
-        for yy in k.y..k.y + k.h {
-            var i = ((yy - y) * s.width + (k.x - x)) * ch
-            var j = (yy * self.width + k.x) * ch
-            for _ in 0..n {
-                d[j] = sd[i]
-                i += 1
-                j += 1
-            }
-        }
-        self.data = d
+        self.data.copy_runs(sample_size(list_m.filled(16, S.from_unorm8(0u8))), (k.y * self.width + k.x) * ch, self.width * ch,
+                            s.data, ((k.y - y) * s.width + (k.x - x)) * ch, s.width * ch, k.w * ch, k.h)
     }
 
     // Sets every pixel to `v`, one sample a channel. A `v` of another
@@ -777,7 +756,7 @@ impl<S: Sample> Image<S> {
         }
         let ch = self.layout.channels()
         let stride = self.width * ch
-        var p = Pixels { out: list_m.filled(self.data.len(), S.from_unorm8(0u8)) }
+        var p = room_for<S>(self.data.len())
         for y in 0..self.height {
             p.copy(self.data, y * stride, (y + 1) * stride - ch, -ch, self.width, ch)
         }
@@ -792,15 +771,7 @@ impl<S: Sample> Image<S> {
         let stride = self.width * self.layout.channels()
         let d = self.data
         var out = list_m.filled(d.len(), S.from_unorm8(0u8))
-        for y in 0..self.height {
-            var i = y * stride
-            var j = (self.height - 1 - y) * stride
-            for _ in 0..stride {
-                out[j] = d[i]
-                i += 1
-                j += 1
-            }
-        }
+        out.copy_runs(sample_size(out), (self.height - 1) * stride, -stride, d, 0, stride, stride, self.height)
         return Image { width: self.width, height: self.height, layout: self.layout, data: out }
     }
 
@@ -808,7 +779,7 @@ impl<S: Sample> Image<S> {
     fun rotate180(self) -> Image<S> {
         let ch = self.layout.channels()
         let n = self.data.len()
-        var p = Pixels { out: list_m.filled(n, S.from_unorm8(0u8)) }
+        var p = room_for<S>(n)
         p.copy(self.data, 0, n - ch, -ch, self.width * self.height, ch)
         return Image { width: self.width, height: self.height, layout: self.layout, data: p.out }
     }
@@ -884,7 +855,7 @@ fun turned<S: Sample>(img: Image<S>, ry: int, dy: int, cx: int, dx: int) -> Imag
     if img.data.len() == 0 {
         return Image { width: h, height: img.width, layout: img.layout, data: img.data }
     }
-    var p = Pixels { out: list_m.filled(img.data.len(), S.from_unorm8(0u8)) }
+    var p = room_for<S>(img.data.len())
     // a row of the source is a column of the output, whose rows are `h`
     // pixels long
     for y in 0..h {
@@ -896,13 +867,24 @@ fun turned<S: Sample>(img: Image<S>, ry: int, dy: int, cx: int, dx: int) -> Imag
 // The samples being moved by the flips and turns.
 struct Pixels<S> {
     out: [S],
+    // `sample_size` of it
+    size: int64,
+}
+
+// Room for `n` samples to be moved to.
+fun room_for<S: Sample>(n: int) -> Pixels<S> {
+    let out = list_m.filled(n, S.from_unorm8(0u8))
+    return Pixels { size: sample_size(out), out: out }
 }
 
 impl<S: Sample> Pixels<S> {
     // Copies `count` pixels of `ch` samples, from `d` at `i` on, one after
     // the other, to `out` at `j` on, `step` samples apart; unrolled for
-    // each number of channels.
+    // each number of channels, where a pixel isn't copied as a word.
     fun copy(var self, d: [S], i: int, j: int, step: int, count: int, ch: int) {
+        if self.out.copy_words(self.size, j, step, d, i, count, ch) {
+            return
+        }
         var o = self.out
         self.out = []
         var a = i
@@ -1889,4 +1871,72 @@ fun terminal_preview() {
     assert(ansi(below, 1) == f"{e}38;2;9;9;9m▄{e}0m\n")
     let empty: Image8 = new(0, 0, Layout.Rgb, 0u8)
     assert(ansi(empty, 10) == "")
+}
+
+// Crops, pastes, flips and turns of every layout and sample type against the
+// same done a pixel at a time: rectangles inside, clipped at each edge,
+// outside and empty.
+#test
+fun moves_are_a_pixel_at_a_time() {
+    for layout in [Layout.Gray, Layout.GrayAlpha, Layout.Rgb, Layout.Rgba] {
+        moves_of(patterned(7, 5, layout).to_u8())
+        moves_of(patterned(7, 5, layout))
+        moves_of(patterned(7, 5, layout).to_f32())
+    }
+}
+
+// A picture of which no two samples near each other are the same.
+fun patterned(w: int, h: int, layout: Layout) -> Image16 {
+    var data: [uint16] = []
+    for i in 0..w * h * layout.channels() {
+        data.push((i * 7919 % 65536) as uint16)
+    }
+    return from_data<uint16>(w, h, layout, data).expect("an image")
+}
+
+fun moves_of<S: Sample + Eq>(img: Image<S>) {
+    let (w, h, ch) = (img.width, img.height, img.layout.channels())
+    let kept = img
+    for r in [rect(0, 0, w, h), rect(1, 1, 3, 2), rect(2, 0, 1, 5), rect(0, 3, 7, 1), rect(-2, -1, 5, 4), rect(5, 3, 9, 9),
+              rect(-3, 2, 20, 1), rect(7, 0, 2, 2), rect(-4, 0, 4, 4), rect(0, 9, 3, 3), rect(2, 2, 0, 3), rect(2, 2, 3, 0)] {
+        let k = r.intersect(img.bounds())
+        var want: [S] = []
+        for y in k.y..k.y + k.h {
+            for x in k.x..k.x + k.w {
+                for c in 0..ch {
+                    want.push(img[(x, y, c)])
+                }
+            }
+        }
+        let part = img.crop(r)
+        assert(part.width == k.w && part.height == k.h && part.layout == img.layout && part.data == want)
+        // the picture upside down pasted with its corner at the rectangle's
+        let src = img.flip_v()
+        var dst = img
+        dst.paste(src, r.x, r.y)
+        for y in 0..h {
+            for x in 0..w {
+                let (sx, sy) = (x - r.x, y - r.y)
+                let covered = sx >= 0 && sy >= 0 && sx < w && sy < h
+                for c in 0..ch {
+                    assert(dst[(x, y, c)] == (if covered { src[(sx, sy, c)] } else { img[(x, y, c)] }))
+                }
+            }
+        }
+    }
+    let (fh, fv, half, right, left) = (img.flip_h(), img.flip_v(), img.rotate180(), img.rotate90(), img.rotate270())
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..ch {
+                let v = img[(x, y, c)]
+                assert(fh[(w - 1 - x, y, c)] == v && fv[(x, h - 1 - y, c)] == v && half[(w - 1 - x, h - 1 - y, c)] == v)
+                assert(right[(h - 1 - y, x, c)] == v && left[(y, w - 1 - x, c)] == v)
+            }
+        }
+    }
+    // a picture pasted into itself, and the one all came from
+    var own = img
+    own.paste(own, 1, 1)
+    assert(own[(1, 1, 0)] == img[(0, 0, 0)] && own[(w - 1, h - 1, ch - 1)] == img[(w - 2, h - 2, ch - 1)] && own[(0, 0, 0)] == img[(0, 0, 0)])
+    assert(img == kept)
 }

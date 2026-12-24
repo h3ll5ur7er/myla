@@ -1,13 +1,14 @@
-// std.pixels — rectangles of 32-bit pixels moved and converted a machine
-// word at a time, on a picture's way to a window: the words X11, Windows and
-// Wayland show, and a window's own copy of what it shows.
+// std.pixels — pictures' samples moved in blocks and converted a machine word
+// at a time: the words X11, Windows and Wayland show, a window's own copy of
+// what it shows, and std.image's crops, pastes and flips.
 //
-// Internal. A pixel at a time, with each byte checked against its list,
-// costs four to six times as much. The interpreter has no raw memory
-// (`raw`), so the functions on lists have a plain loop for it, to which the
-// cases also hold the words.
+// Internal. A sample at a time, each checked against its list, costs four to
+// ten times as much. The interpreter has no raw memory (`raw`), so the
+// functions on lists have a plain loop for it, to which the cases also hold
+// the fast way.
 
 from .platform.memory import raw
+from .list import filled
 
 // The order of a pixel's four bytes, whose RGBA it is made from.
 #derive(Eq)
@@ -145,25 +146,104 @@ impl [uint8] {
         check(src.len(), stride, x, y, w, h)
         check(self.len(), stride, x, y, w, h)
         let first = (y * stride + x) * 4
-        if !raw() {
-            for row in 0..h {
-                for i in first + row * stride * 4..first + (row * stride + w) * 4 {
-                    self[i] = src[i]
+        self.copy_runs(if raw() { 1 } else { 0 }, first, stride * 4, src, first, stride * 4, w * 4, h)
+    }
+}
+
+// The bytes of a sample in the list `made`, which `filled` has just made: 1, 2
+// or 4, or 0 for samples that can't be copied as bytes, or where there is no
+// raw memory. (A generic function doesn't know its type's size, but
+// `filled` writes as the list's capacity how many of them its cell holds.
+// The quotient is never less than the size, and nothing below 8 bytes holds
+// an address.)
+pub fun sample_size<T>(made: [T]) -> int64 {
+    if made.len() == 0 || !raw() {
+        return 0
+    }
+    let cell = __list_addr(made)
+    let size = (__load64(cell - 16) - 16) / __load64(cell + 8)
+    return if size == 1 || size == 2 || size == 4 { size } else { 0 }
+}
+
+// Whether `rows` runs of `n` elements, the first at `start` and each `step`
+// after the one before, lie in a list of `len`.
+#test(10, 0, 5, 5, 2)[true]
+#test(10, 1, 5, 5, 2)[false]
+#test(10, 5, -5, 5, 2)[true]
+#test(10, 4, -5, 5, 2)[false]
+#test(10, 0, 2147483647, 5, 3)[false]
+fun inside(len: int, start: int, step: int, n: int, rows: int) -> bool {
+    let last = (start as int64) + (step as int64) * ((rows - 1) as int64)
+    let most = (len as int64) - (n as int64)
+    return start >= 0 && last >= 0 && (start as int64) <= most && last <= most
+}
+
+impl<T> [T] {
+    // Copies `rows` runs of `n` elements of `src`, the first at `start`, to
+    // this list from `to` on; each run begins `start_step` and `to_step`
+    // elements after the one before it. `size` is the elements'
+    // `sample_size`: a run is a block, but for 0. Runs that don't lie in
+    // their list fail as a loop does, at the first bad index.
+    #track_caller
+    fun copy_runs(var self, size: int64, to: int, to_step: int, src: [T], start: int, start_step: int, n: int, rows: int) {
+        if n <= 0 || rows <= 0 {
+            return
+        }
+        if size == 0 || !inside(src.len(), start, start_step, n, rows) || !inside(self.len(), to, to_step, n, rows) {
+            for row in 0..rows {
+                var i = start + row * start_step
+                var j = to + row * to_step
+                for _ in 0..n {
+                    self[j] = src[i]
+                    i += 1
+                    j += 1
                 }
             }
             return
         }
         // a write through the list makes it unshared first
-        self[first] = src[first]
-        let start = __list_addr(src) + 16 + (first as int64)
-        let to = __list_addr(self) + 16 + (first as int64)
+        self[to] = src[start]
+        var a = __list_addr(src) + 16 + (start as int64) * size
+        var b = __list_addr(self) + 16 + (to as int64) * size
         // whole rows are one block
-        let line = (stride as int64) * 4
-        let blocks: int64 = if w == stride { 1 } else { h as int64 }
-        let size = if w == stride { line * (h as int64) } else { (w as int64) * 4 }
-        for k in 0..blocks {
-            __copy_bytes(to + k * line, start + k * line, size)
+        let one = n == start_step && n == to_step
+        let bytes = (n as int64) * size * (if one { rows as int64 } else { 1 })
+        for _ in 0..if one { 1 } else { rows } {
+            __copy_bytes(b, a, bytes)
+            a += (start_step as int64) * size
+            b += (to_step as int64) * size
         }
+    }
+
+    // Copies `count` pixels of `ch` elements, one after the other in `src`
+    // from `start` on, to this list from `to` on, `step` elements apart. False,
+    // and nothing done, if a pixel is no machine word or half of one
+    // (`size` is the elements' `sample_size`) or one lies outside its list.
+    fun copy_words(var self, size: int64, to: int, step: int, src: [T], start: int, count: int, ch: int) -> bool {
+        let pixel = size * (ch as int64)
+        if (pixel != 4 && pixel != 8) || count <= 0 || !inside(src.len(), start, ch, ch, count)
+            || !inside(self.len(), to, step, ch, count) {
+            return false
+        }
+        self[to] = src[start]
+        var a = __list_addr(src) + 16 + (start as int64) * size
+        var b = __list_addr(self) + 16 + (to as int64) * size
+        let end = a + (count as int64) * pixel
+        let on = (step as int64) * size
+        if pixel == 4 {
+            while a < end {
+                __store32(b, __load32(a))
+                a += 4
+                b += on
+            }
+        } else {
+            while a < end {
+                __store64(b, __load64(a))
+                a += 8
+                b += on
+            }
+        }
+        return true
     }
 }
 
@@ -198,4 +278,64 @@ fun words_are_the_bytes() {
         }
     }
     assert(rgba == kept)
+}
+
+// Runs forwards, backwards, whole and at a list's ends, and pixels turned
+// round, against plain loops: samples of each size, and elements that aren't
+// copied as bytes.
+#test
+fun runs_are_the_elements() {
+    var ns: [int] = []
+    for i in 0..120 {
+        ns.push(i * 7 % 256)
+    }
+    runs_of(ns.map((x: int) => x as uint8), 0u8, 1)
+    runs_of(ns.map((x: int) => (x * 251) as uint16), 0u16, 2)
+    runs_of(ns.map((x: int) => (x as float32) / 3.0f32), 0.0f32, 4)
+    runs_of(ns.map((x: int) => (x as float) / 3.0), 0.0, 0)
+    runs_of(ns.map((x: int) => f"{x}"), "", 0)
+}
+
+fun runs_of<T: Eq>(xs: [T], none: T, bytes: int64) {
+    let empty = filled(xs.len(), none)
+    let size = sample_size(empty)
+    assert(size == (if raw() { bytes } else { 0 }))
+    for (to, to_step, start, start_step, n, rows) in [(0, 12, 0, 12, 12, 10), (0, 5, 7, 12, 5, 9), (110, -10, 0, 10, 10, 12),
+                                                      (3, 9, 100, -11, 2, 10), (119, 1, 0, 1, 1, 1), (4, 1, 4, 1, 0, 3)] {
+        var got = empty
+        got.copy_runs(size, to, to_step, xs, start, start_step, n, rows)
+        var want = empty
+        for row in 0..rows {
+            for i in 0..n {
+                want[to + row * to_step + i] = xs[start + row * start_step + i]
+            }
+        }
+        assert(got == want)
+    }
+    for ch in 1..5 {
+        for (to, step) in [(0, ch), (120 - ch, -ch), (ch, 2 * ch)] {
+            var got = empty
+            let moved = got.copy_words(size, to, step, xs, ch, 120 / ch / 2 - 1, ch)
+            var want = empty
+            if size * (ch as int64) == 4 || size * (ch as int64) == 8 {
+                for i in 0..(120 / ch / 2 - 1) * ch {
+                    want[to + i / ch * step + i % ch] = xs[ch + i]
+                }
+            }
+            assert(got == want && moved == (want != empty))
+        }
+        var got = empty
+        // one pixel too many, at either end
+        assert(!got.copy_words(size, ch, ch, xs, 0, 120 / ch, ch) && !got.copy_words(size, 0, ch, xs, ch, 120 / ch, ch))
+        assert(got == empty)
+    }
+}
+
+// Runs that leave their list fail at the first index that does.
+#test([1u8, 2u8, 3u8, 4u8], 2, 0)[panic("list index 4 out of bounds (len 4)")]
+#test([1u8, 2u8, 3u8, 4u8], 0, 0)[[1u8, 2u8, 3u8, 4u8]]
+fun runs_outside(xs: [uint8], to: int, start: int) -> [uint8] {
+    var out = filled(4, 0u8)
+    out.copy_runs(sample_size(out), to, 2, xs, start, 2, 2, 2)
+    return out
 }
