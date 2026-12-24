@@ -359,18 +359,18 @@ class PackedLists(unittest.TestCase):
         asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True,
                              check=True).stdout
         # one byte per element: read zero-extended, written as a byte
-        self.assertIn("movzbl 16(%rax,%rcx,1)", _function(asm, "code"))
+        self.assertRegex(_function(asm, "code"), r"movzbl 16\(%r\w+,%r\w+,1\)")
         self.assertRegex(_function(asm, "flip_all"), r"movb %\w+, ")
-        self.assertNotIn("16(%rax,%rcx,8)", _function(asm, "count"))
+        self.assertNotRegex(_function(asm, "count"), r"16\(%r\w+,%r\w+,8\)")
 
     @unittest.skipUnless(READS_X86, X86_REASON)
     def test_lists_of_every_width_print_the_same(self):
         path = self.same("widths", _WIDTHS, WIDTHS_EXPECTED)
         asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True,
                              check=True).stdout
-        self.assertRegex(_function(asm, "sum8"), r"movsbq 16\(%rax,%rcx,1\)")
-        self.assertRegex(_function(asm, "sum16"), r"movzwl 16\(%rax,%rcx,2\)")
-        self.assertRegex(_function(asm, "sum32"), r"movslq 16\(%rax,%rcx,4\)")
+        self.assertRegex(_function(asm, "sum8"), r"movsbq 16\(%r\w+,%r\w+,1\)")
+        self.assertRegex(_function(asm, "sum16"), r"movzwl 16\(%r\w+,%r\w+,2\)")
+        self.assertRegex(_function(asm, "sum32"), r"movslq 16\(%r\w+,%r\w+,4\)")
 
     def test_bool_lists_in_tasks_print_the_same(self):
         self.same("tasks", _TASKS, "25\n24\n")
