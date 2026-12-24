@@ -76,7 +76,13 @@ class GitHub:
         return [r["id"] for r in runs if r["conclusion"] in ("success", "failure")][:n]
 
     def run(self, run: int) -> dict:
-        return json.loads(self.get(f"actions/runs/{run}", f"run-{run}.json"))
+        """A finished run's description (one still running would be kept half
+        done, and has no times to tell)."""
+        info = json.loads(self.get(f"actions/runs/{run}", f"run-{run}.json"))
+        if info["status"] != "completed":
+            os.remove(os.path.join(self.cache, f"run-{run}.json"))
+            sys.exit(f"run {run} is still {info['status']}")
+        return info
 
     def jobs(self, run: int) -> list[dict]:
         jobs = json.loads(self.get(f"actions/runs/{run}/jobs?per_page=100", f"jobs-{run}.json"))["jobs"]
@@ -97,6 +103,12 @@ def parts(job: dict) -> dict[str, float]:
         out[kind] += when(step["completed_at"]) - when(step["started_at"])
     out["total"] = when(job["completed_at"]) - when(job["started_at"])
     return out
+
+
+def machine(job: dict) -> str:
+    """The machine a job ran on, as tests/burn/_weights.py names it."""
+    label = " ".join(job["labels"])
+    return "x86_64-windows" if "windows" in label else "aarch64-linux" if "-arm" in label else "x86_64-linux"
 
 
 def suites(log: str) -> list[tuple[str, float, float]]:
@@ -152,6 +164,7 @@ def show_shards(gh: GitHub, run: int, n: int, instead: dict[str, float]) -> None
         if not rows:
             continue
         secs = {"tests.burn." + name: end - start for name, start, end in rows}
+        script.WEIGHTS = script._weights.on(machine(j))
         now = schedule(sorted(secs), secs, script.QUIET)
         secs.update(instead)
         walls = [schedule(script.longest_first(script.shard(list(secs), k, n)), secs, script.QUIET)
@@ -196,6 +209,7 @@ def main() -> None:
         show_weights(gh, runs)
         return
     for run in runs:
+        gh.run(run)
         if args.shards:
             show_shards(gh, run, args.shards, {"tests.burn." + k: float(v) for k, _, v in
                                                (a.partition("=") for a in args.instead)})

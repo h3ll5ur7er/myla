@@ -148,10 +148,13 @@ QUIET = {"tests.burn.test_http", "tests.burn.test_reactor_scaling"}
 # QUIET suite, alone, takes the time of so many
 SIDE_BY_SIDE = 4
 
+# About how many seconds the suites take (tests/burn/_weights.py), here
+WEIGHTS = _weights.on(_native.HOST_TARGET)
+
 
 def weight(module: str) -> int:
-    """About how many seconds a suite takes (tests/burn/_weights.py)."""
-    return _weights.WEIGHTS.get(module.removeprefix("tests.burn."), _weights.DEFAULT)
+    """About how many seconds a suite takes."""
+    return WEIGHTS.get(module.removeprefix("tests.burn."), _weights.DEFAULT)
 
 
 def load(module: str) -> int:

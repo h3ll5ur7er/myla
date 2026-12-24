@@ -9,7 +9,7 @@ import os
 import unittest
 
 from tests.burn import _targets
-from tests.burn._weights import WEIGHTS
+from tests.burn._weights import ELSEWHERE, WEIGHTS, on
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 _SPEC = importlib.util.spec_from_file_location("test_target_script", os.path.join(_REPO, "scripts", "test-target.py"))
@@ -22,7 +22,10 @@ EVERY = sorted("tests.burn." + os.path.basename(f)[:-3]
 
 class Schedule(unittest.TestCase):
     def test_every_weight_is_a_suites(self):
-        self.assertEqual([n for n in WEIGHTS if "tests.burn." + n not in EVERY], [])
+        for machine in ("aarch64-linux", *ELSEWHERE):
+            self.assertEqual([n for n in on(machine) if "tests.burn." + n not in EVERY], [])
+        # (a suite that both tables name would have two weights to keep)
+        self.assertEqual([n for more in ELSEWHERE.values() for n in more if n in WEIGHTS], [])
 
     def test_the_longest_first(self):
         order = script.longest_first(EVERY)
