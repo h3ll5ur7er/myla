@@ -1,0 +1,64 @@
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -99,8 +99,7 @@
+   burn-arm64:
+     # the burn suites natively on an aarch64 runner (MYLA-926 step 1, D296):
+     # tests run on a native runner, an emulator only for local experiments.
+-    # Beside the targets job's aarch64-linux suites under qemu until this has
+-    # been green a while, then those go. The tests that read x86-64 code key
++    # The tests that read x86-64 code key
+     # on the host (tests/burn/_native.py's READS_X86) and are skipped here;
+     # no MYLA_REQUIRE_TARGETS, which asks for qemu and Wine
+     name: Burn tests on aarch64 (native, ubuntu-24.04-arm), ${{ matrix.shard }} of 4
+@@ -182,33 +181,26 @@
+ 
+   targets:
+     # the parity, runtime-error, error-corpus, I/O and feature suites built
+-    # for each other target and run under qemu-aarch64, Node or Wine
+-    # (MYLA-702, D213), with the exceptions tests/burn/_targets.py lists
+-    # (MYLA-268): on Windows what is still `Unsupported` (D210)
++    # for wasm32 and run under Node, with the exceptions
++    # tests/burn/_targets.py lists (MYLA-268). aarch64 and Windows run every
++    # suite on machines of their own (burn-arm64, burn-windows; D296), not
++    # under qemu and Wine
+     name: Burn suites on ${{ matrix.target }}
+     runs-on: ubuntu-24.04
+-    # about 10 minutes of suites; the runner's apt took up to 37 minutes to
+-    # install Wine on 2026-11-18 (PR #81: cancelled at 45 eight minutes
+-    # into its suites)
+-    timeout-minutes: 75
++    timeout-minutes: 60
+     strategy:
+       fail-fast: false
+       matrix:
+-        target: [aarch64-linux, wasm32-wasi, x86_64-windows]
++        target: [wasm32-wasi]
+     steps:
+       - uses: actions/checkout@v7
+       - uses: actions/setup-node@v7
+         with:
+           node-version: "22"
+-      - name: clang, lld (ld.lld, wasm-ld) and qemu-user; dbus-daemon, dbus-send and gdbus for std.dbus's suite (MYLA-1584); at-spi2-core and libatspi's Python bindings for the AT-SPI bridge's (MYLA-1587); openbox, twm and xdotool for the windows without a frame (MYLA-1430)
++      - name: clang and lld (wasm-ld); dbus-daemon, dbus-send and gdbus for std.dbus's suite (MYLA-1584); at-spi2-core and libatspi's Python bindings for the AT-SPI bridge's (MYLA-1587); openbox, twm and xdotool for the windows without a frame (MYLA-1430)
+         run: |
+           sudo apt-get update -qq
+-          sudo apt-get install -y -qq clang lld qemu-user dbus-daemon dbus-bin libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 openbox twm xdotool x11-utils
+-      - name: llvm-dlltool and Wine (Ubuntu's wine64 puts it at /usr/lib/wine/wine64, which scripts/test-target.py finds)
+-        if: matrix.target == 'x86_64-windows'
+-        run: |
+-          sudo apt-get install -y -qq llvm wine64
+-          /usr/lib/wine/wine64 --version
++          sudo apt-get install -y -qq clang lld dbus-daemon dbus-bin libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 openbox twm xdotool x11-utils
+       - uses: actions/cache@v6
+         with:
+           path: build/test-tools
+@@ -354,8 +346,7 @@
+     # programs and tools (the toolchain bootstrapped from
+     # bootstrap/seed-windows.s with the image's LLVM), through
+     # `scripts/test-target.py host`; a test Windows can't run says so
+-    # (`linux_only` with its reason). Beside the Wine job until this has
+-    # been green a while
++    # (`linux_only` with its reason)
+     name: Burn suites on Windows (native, windows-latest), ${{ matrix.shard }} of 3
+     runs-on: windows-latest
+     # in one job it took 47 to 56 minutes in December 2026; a shard about 15
