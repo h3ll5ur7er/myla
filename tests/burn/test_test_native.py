@@ -2,9 +2,9 @@
 
 `myla test --native` builds a harness program from a file and its cases
 (selfhost/harness.my) and runs it: the report is the interpreter's, line
-for line, on every example and standard library module with cases (but the
-runtime itself, which doesn't build as a program), failing reports and what
-the cases write on stderr included (MYLA-418). What differs natively by
+for line, on every example with cases (and every standard library module with
+them, in test_std_modules), failing reports and what the cases write on
+stderr included (MYLA-418). What differs natively by
 design: a failed case runs no deferred block (its child process ends). An
 expected `[panic]` matches exactly on both (D183); until native runtime
 errors carry the interpreter's texts (MYLA-415), one such as an index error
@@ -672,13 +672,11 @@ _PLAIN_PLATFORM = "x86_64-linux" if ON_WINDOWS else HOST_TARGET
 
 
 def _corpus() -> list[str]:
-    """The files with cases whose native report must be the interpreter's."""
-    files = sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")))
-    files += sorted(glob.glob(os.path.join(_REPO, "lib", "std", "**", "*.my"), recursive=True))
+    """The examples with cases, whose native report must be the interpreter's
+    (the standard library's modules' are compared by test_std_modules, which
+    runs them both ways anyway, MYLA-2052)."""
     out = []
-    for f in files:
-        if f.endswith(os.path.join("std", "rt.my")):
-            continue        # the runtime doesn't build as a program of its own
+    for f in sorted(glob.glob(os.path.join(_REPO, "examples", "*.my"))):
         with open(f, encoding="utf-8") as fh:
             if "#test" in fh.read():
                 out.append(f)
@@ -949,19 +947,13 @@ class TestNative(unittest.TestCase):
             with open(kept[0], encoding="utf-8") as fh:
                 self.assertIn("fun __myla_case_0() -> Option<str>", fh.read())
 
-    def test_the_corpus_agrees(self):
+    def test_the_examples_agree(self):
         files = _corpus()
         self.assertGreater(len(files), 40)
         for f in files:
             with self.subTest(file=os.path.relpath(f, _REPO)):
                 interp = _myla(["test", f], _REPO)
                 native = _myla(["test", f, "--native"], _REPO)
-                if ON_WINDOWS and f == os.path.join(_REPO, "lib", "std", "platform.my"):
-                    # Linux's std.platform: natively on Windows its place is
-                    # platform_windows.my's, whose cases run there (S3)
-                    self.assertEqual((native.stdout, native.returncode), ("", 1))
-                    self.assertIn("is std.platform for x86_64-linux; for x86_64-windows it is", native.stderr)
-                    continue
                 self.assertEqual((native.stdout, native.stderr, native.returncode),
                                  (interp.stdout, interp.stderr, interp.returncode))
 
