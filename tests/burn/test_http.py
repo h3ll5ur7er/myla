@@ -791,7 +791,10 @@ fun handle(r: Request) -> Response {
     return http.response(200, "ok")
 }
 
-async fun answer(r: Request) -> Response {
+async fun answer(r: Request, over: task.Notifier) -> Response {
+    if r.path() == "/stop" {
+        over.notify_one()
+    }
     if r.path() == "/sleep" {
         await task.sleep(700)
     }
@@ -808,8 +811,8 @@ fun time_of(s: str) -> int {
     return if s == "-" { -1 } else { int_of(s) }
 }
 
-// args: how long it runs, then `d` for the default options or the
-// workers, keep_alive_ms, idle_ms, read_ms and write_ms (`-`: none), and
+// args: how long it runs at most (a GET of /stop ends it before, as its
+// time does), then `d` for the default options or the workers, keep_alive_ms, idle_ms, read_ms and write_ms (`-`: none), and
 // maybe max_connections and max_body_bytes
 #main
 async fun main() {
@@ -836,21 +839,42 @@ async fun main() {
             o.max_body_bytes = int_of(a[8])
         }
     }
-    let f = async () => await http.serve_with(l, o, async (r: Request) => await answer(r))
-    match await task.timeout(int_of(a[1]), f) {
-        Some(_) => println("ended")
-        None => println("stopped")
+    let over = task.notifier()
+    let f = async () => {
+        let served = await http.serve_with(l, o, async (r: Request) => await answer(r, over))
+        over.notify_one()
+        return task.cancelled()
     }
+    async let stopped = f()
+    let asked = await over.wait_timeout(int_of(a[1]))
+    task.cancel(stopped)
+    println(if await stopped { "stopped" } else { "ended" })
 }
 """
 
 
-def quick_get(port: int, timeout: float = 3) -> tuple[bytes, float]:
-    """A GET on a connection of its own, closed after: the response and how
+# How long TIME_SERVER runs at most, in ms, should its test not end it: long
+# past what any test needs, on a busy machine too (one of 10 s cut a slow
+# reader's response there)
+AT_MOST = "60000"
+
+
+def ask_to_stop(port: int) -> None:
+    """TIME_SERVER told that its test is done (`/stop`), so that nobody waits
+    for its time to pass (MYLA-2051: 300 of the suite's 350 s were such waits).
+    It is cancelled as its time cancels it; the answer may be cut by that."""
+    try:
+        quick_get(port, timeout=10, path="/stop")
+    except OSError:
+        pass
+
+
+def quick_get(port: int, timeout: float = 3, path: str = "/") -> tuple[bytes, float]:
+    """A GET (of `path`) on a connection of its own, closed after: the response and how
     long it took."""
     t0 = time.monotonic()
     with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
-        s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        s.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
         return recv_all(s), time.monotonic() - t0
 
 
@@ -956,8 +980,8 @@ class TimeLimits(unittest.TestCase):
             native_build(Program(path), os.path.join(tmp, "times"))
         binary = os.path.join(tmp, "times")
         return {
-            "interpreted": ([selfhost_tool("main"), "interp", path, *args, "--stdlib", STDLIB_ROOT], None),
-            "built": run_argv(binary, binary, args),
+            "interpreted": ([selfhost_tool("main"), "interp", path, AT_MOST, *args, "--stdlib", STDLIB_ROOT], None),
+            "built": run_argv(binary, binary, [AT_MOST, *args]),
         }
 
     def serve(self, argv, exe, check, env=None, trace=False):
@@ -968,7 +992,10 @@ class TimeLimits(unittest.TestCase):
         time since the port came) and which isn't its output."""
         if trace:
             env = dict(env or {}, MYLA_HTTP_TRACE="1")
-        proc = subprocess.Popen(argv, executable=exe, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        # (no standard input of this process's: where that is a socket, the
+        # count of the server's sockets had one too many, MYLA-2061)
+        proc = subprocess.Popen(argv, executable=exe, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True,
                                 env=dict(os.environ, **env) if env else None)
         self.server_pid = proc.pid
         self.trace = []
@@ -983,6 +1010,7 @@ class TimeLimits(unittest.TestCase):
                 reader = threading.Thread(target=read_trace, daemon=True)
                 reader.start()
             check(port)
+            ask_to_stop(port)
             if trace:
                 rest = proc.stdout.read()
                 proc.wait(timeout=60)
@@ -1101,7 +1129,7 @@ class TimeLimits(unittest.TestCase):
                 self.assertTrue(recv_response(s).endswith(b"\r\n\r\nok"))
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["12000", "2", "-", "300", "300", "300"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["2", "-", "300", "300", "300"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
 
@@ -1151,7 +1179,7 @@ class TimeLimits(unittest.TestCase):
             big_file = os.path.join(tmp, "big.bin")
             with open(big_file, "wb") as f:
                 f.write(data)
-            for name, (argv, exe) in self.forms(tmp, ["10000", "4", "-", "5000", "5000", "5000"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["4", "-", "5000", "5000", "5000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, lambda port: check(port, big_file))
 
@@ -1186,7 +1214,7 @@ class TimeLimits(unittest.TestCase):
                 s.close()
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["30000", "2", "-", "5000", "5000", "5000", "100",
+            for name, (argv, exe) in self.forms(tmp, ["2", "-", "5000", "5000", "5000", "100",
                                                       "10000000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
@@ -1228,7 +1256,7 @@ class TimeLimits(unittest.TestCase):
             if not ON_WINDOWS:
                 os.mkfifo(os.path.join(d, "fifo"))
             os.symlink("a.txt", os.path.join(d, "link"))
-            for name, (argv, exe) in self.forms(tmp, ["4000", "1", "-", "5000", "5000", "5000"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["1", "-", "5000", "5000", "5000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, lambda port: check(port, d), {"MYLA_THREADS": "1"})
 
@@ -1250,7 +1278,7 @@ class TimeLimits(unittest.TestCase):
             self.assertTrue(second.startswith(b"HTTP/1.1 200 OK\r\n") and second.endswith(b"\r\n\r\nok"), second)
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["4000", "1", "-", "400", "5000", "5000"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["1", "-", "400", "5000", "5000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check, {"MYLA_THREADS": "1"})
 
@@ -1285,7 +1313,7 @@ class TimeLimits(unittest.TestCase):
                 self.assertTrue(1.0 < took < 4, took)
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["8000", "2", "400", "300", "1500", "500"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["2", "400", "300", "1500", "500"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
 
@@ -1332,7 +1360,7 @@ class TimeLimits(unittest.TestCase):
                 attacker.join()
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["20000", "d"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["d"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
 
@@ -1396,7 +1424,7 @@ class TimeLimits(unittest.TestCase):
                 s.close()
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["15000", "2", "-", "3000", "5000", "5000"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["2", "-", "3000", "5000", "5000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check, trace=True)
 
@@ -1449,7 +1477,7 @@ class TimeLimits(unittest.TestCase):
                 s.close()
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["20000", "d"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["d"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
 
@@ -1481,7 +1509,7 @@ class TimeLimits(unittest.TestCase):
             self.assertTrue(1.5 < ended < 4, ended)
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["12000", "2", "-", "5000", "1500", "5000"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["2", "-", "5000", "1500", "5000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
 
@@ -1520,7 +1548,7 @@ class TimeLimits(unittest.TestCase):
             self.assertGreaterEqual(gone, 10)
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["8000", "4", "60000", "5000", "20000", "5000", "32"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["4", "60000", "5000", "20000", "5000", "32"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
 
@@ -1560,7 +1588,7 @@ class TimeLimits(unittest.TestCase):
             self.assertTrue(1 <= kept <= 3, kept)
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["10000", "2", "60000", "5000", "20000", "5000", "1024", "1000000"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["2", "60000", "5000", "20000", "5000", "1024", "1000000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
 
@@ -1601,7 +1629,7 @@ class TimeLimits(unittest.TestCase):
                     s.close()
                 used.append(cpu_seconds(self.server_pid) - before)
 
-            argv, exe = run_argv(binary, binary, ["6000", "2", "60000", "5000", "5000", "5000"])
+            argv, exe = run_argv(binary, binary, [AT_MOST, "2", "60000", "5000", "5000", "5000"])
             self.serve(argv, exe, check, {"MYLA_THREADS": "2"})
             return used[0]
 

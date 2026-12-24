@@ -1,0 +1,166 @@
+# CI time
+
+Where the time of a CI run goes and what to do about it. The owner's question of 23 December 2026; measured on 23 and 24 December, on the runs of `f04fdfd4` (pull request 99), `469c11bc` (master) and others ([[MYLA-2050]]). The workflow is unchanged; what is changed already is said under each step. Part of [[Project/Proposals]].
+
+[TOC]
+
+## The answer
+
+**One job decides the wall clock:** `burn-arm64`, the whole burn suite on one aarch64 runner. It took 71 to 72 minutes in each of the last five finished runs, and it is stopped at 75. Everything else is done after 56 minutes, everything but the three native burn jobs after 22. Waiting for a runner takes seconds, installing packages about a minute, the bootstrap half a minute to a minute. The hour is tests.
+
+**Three causes make it that long:**
+
+- **Everything on one machine.** The suites are 13,000 seconds of work for four cores.
+- **aarch64 code is slow.** The same suites are 5,500 seconds on the x86-64 runner. Our aarch64 back end keeps every value in memory ([[MYLA-1021]]).
+- **Waste.** The last 21 minutes ran one suite at a time: `test_wasm` alone for 14, because suites started in the order of their names, then `test_http` alone for 6.5, of which 5 were spent waiting for test servers to run out of time.
+
+**What to expect** for a pull request that changes the toolchain, in minutes:
+
+| | Wall clock | Runner minutes | |
+| --- | --: | --: | --- |
+| Today | 72 | 229 | measured |
+| After step 1 (done on this branch) | about 53 | about 172 | computed |
+| After step 2, the burn jobs in shards | about 18 | about 189 | computed |
+| After step 3, no qemu and Wine | about 18 | about 167 | computed |
+
+A pull request that changes only texts, the website or the editor extension would take about 7 minutes with step 4 (an estimate); today it takes 72 as well.
+
+"Computed" is the schedule of `scripts/test-target.py` replayed with the times each suite took in CI. The same replay of today's order gives 4,229 s for the aarch64 job, which took 4,230. The new times of the suites that step 1 changed are scaled from local runs, so a real run may be off by a few minutes.
+
+## Where the time goes
+
+Run 51433458152, the green one of pull request 99, seconds for each job:
+
+| Job | Queue | Set-up | Bootstrap | Tests | Ends after, min |
+| --- | --: | --: | --: | --: | --: |
+| `burn-arm64` | 6 | 80 | | 4,230 | **72.0** |
+| `burn-windows` | 3 | 24 | | 3,335 | 56.1 |
+| `burn` (Linux x86-64) | 3 | 68 | | 1,866 | 32.4 |
+| `targets`, Windows under Wine | 3 | 53 | | 1,024 | 18.1 |
+| `targets`, aarch64 under qemu | 3 | 25 | | 1,026 | 17.6 |
+| `bootstrap-arm64` | 6 | 19 | 74 | 652 | 12.5 |
+| `targets`, wasm32 | 3 | 60 | | 391 | 7.6 |
+| `windows` (after `windows-build`) | 3 | 11 | | 143 | 4.2 |
+| `bootstrap-windows` | 3 | 19 | 40 | 163 | 3.8 |
+| `website` | 3 | 37 | 14 | 101 | 2.6 |
+| `windows-build` | 3 | 16 | | 73 | 1.6 |
+| `vscode-extension` | 4 | 49 | 17 | 16 | 1.5 |
+| `wasm-page` | 3 | 26 | | 18 | 0.8 |
+| `bootstrap` | 3 | 4 | 16 | 6 | 0.5 |
+| `board` | 3 | 4 | | 1 | 0.2 |
+
+Other runs, minutes. The Linux job took 54 and 67 minutes before it ran its suites in parallel (`f04fdfd4`).
+
+| Run | Wall clock | Runner minutes | aarch64 | Windows | Linux |
+| --- | --: | --: | --: | --: | --: |
+| 51447907580, master, `469c11bc` | 71.9 | 245 | 71.8 | 48.6 | 37.3 |
+| 51448060372, a dependency of the extension | 72.1 | 234 | 72.0 | 56.4 | 36.1 |
+| 51448098828, a dependency of the website | 72.1 | 227 | 72.0 | 46.9 | 42.5 |
+| 51412147589, `b4ba0c1c` | 75.7 | 268 | 71.1 | 55.8 | 75.3, stopped |
+| 49467139769, 15 December | 54.0 | 190 | 46.0 | 27.5 | 53.9 |
+| 47711218580, 6 December | 67.2 | 215 | 46.4 | 34.7 | 66.8 |
+
+- **The suite grows quickly.** The aarch64 job went from 46 to 72 minutes in two weeks, with 19 new suites, most of them the UI's. In November the whole suite took 5 minutes in one process.
+- **The cache of `build/test-tools` hardly matters.** A run without it builds the tools in the first 45 s on aarch64, 20 s on Windows and 10 s on Linux.
+- **Runners are at hand.** Three runs overlapped on 23 December with 36 jobs at once; the longest wait was 23 s.
+
+### Inside the burn jobs
+
+The longest suites, seconds as each ran beside three others:
+
+| Suite | aarch64 | Windows | Linux | What it is |
+| --- | --: | --: | --: | --- |
+| `test_test_native` | 1,236 | 1,075 | 472 | mostly every module of the standard library tested, interpreted and natively |
+| `test_ui`, `test_ui_b` | 1,862 | 1,037 | 576 | the UI's tests, interpreted |
+| `test_ui_native`, `_b` | 1,152 | 627 | 400 | the same, natively |
+| `test_wasm` | 1,083 | 860 | 431 | three quarters: every example in the interpreter, which runs in a wasm module |
+| `test_std_modules` | 939 | 863 | 324 | every module of the standard library tested, interpreted and natively |
+| `test_genbeya_lite` | 889 | 557 | 308 | the sample program's tests and pictures |
+| `test_lsp` | 595 | 432 | 211 | |
+| `test_doc_blocks` | 592 | 593 | 200 | every example of the documentation |
+| `test_std_cache` | 414 | 308 | 114 | |
+| `test_http` | 398 | 377 | 352 | about 300 s of it waiting |
+| All 167 | 13,062 | 10,207 | 5,462 | 73 to 77 % of what four processes could do |
+
+What the processors do, from samples of a whole local run (x86-64, every 0.25 s; the machine was shared): `myla test` 41 %, the programs built by the tests 13 %, Node 9 %, `myla interp` 8 %, `myla build` 7 %, Python 5 %, qemu 4 %, clang and `as` 6 %.
+
+- **Most of it is the interpreter.** Interpreting the UI's 124 test files takes 694 s of processor time; checking them is only 84 of that, and building and running them natively takes 381. Two files, `memo_test.my` and `contrast_test.my`, are a sixth of the interpreted time.
+- **Five examples with a window are slow to interpret,** because painting is: `ui_settings.my` alone takes 26 s natively interpreted and 75 s inside wasm. `test_wasm`'s page test ran every example that way.
+- **A cache for built test programs is not worth building.** All of `myla build` is 7 %, and only a part of those builds repeat.
+
+## The plan
+
+Ranked by minutes of wall clock for the effort, and in the order to do them.
+
+### 1. No waiting and no repeating (done on this branch)
+
+About 19 minutes off the aarch64 job, 15 off Windows and 9 off Linux, computed. Nothing that is checked changes.
+
+- **`test_http` ends its servers when a test is done** ([[MYLA-2051]]). Each test server ran for a fixed time, 4 to 30 seconds, twice for each test. It now also stops when it is asked to, the same way as when its time runs out. The suite took 376 s before and 109 to 120 after, on the same machine: about 4 minutes less for the Linux, aarch64 and Windows jobs each, and for the qemu and Wine ones.
+- **The standard library's modules are tested once** ([[MYLA-2052]]). `test_test_native` ran each of them interpreted and natively to compare the two reports, and `test_std_modules` ran each of them interpreted and natively to see that they pass. One suite now does both with the same runs: 820 s of processor time before, 486 after.
+- **The longest suites start first** ([[MYLA-2053]]), by a table of their times ([[tests/burn/_weights.py]]). The UI's interpreted suites are three instead of two uneven ones, and `test_wasm`'s page test is a suite of its own.
+- **Each run says where its time went:** a suite's processor time beside its seconds, and the 40 slowest tests at the end.
+
+### 2. The burn jobs in shards ([[MYLA-2054]])
+
+`burn-arm64` as four jobs, `burn-windows` as three, `burn` as two. `scripts/test-target.py host --shard 2/4` is there and tested; the workflow's change is [[docs/Project/Proposals/CI-time-1-shards.patch]].
+
+| | 1 job | 2 | 3 | 4 | 5 |
+| --- | --: | --: | --: | --: | --: |
+| aarch64, the longest shard's tests, s | 3,116 | 1,573 | 1,109 | **967** | 939 |
+| Windows | 2,427 | 1,253 | **1,027** | 892 | 863 |
+| Linux | 1,314 | **705** | 506 | 418 | 334 |
+
+- **Saves** about 35 minutes on top of step 1: 72 to 18 with both.
+- **Costs** about 1.5 minutes of set-up for each further job, and 21 jobs in a run instead of 15.
+- **Risk:** low. Each suite is in exactly one shard, which `tests/burn/test_test_target.py` checks for 1 to 8 shards. Fewer jobs would hit the 75 minutes again soon.
+- **Beyond four** the longest suite is the limit (`test_std_modules`, 939 s on aarch64); splitting it comes first then.
+
+### 3. qemu and Wine leave CI ([[MYLA-2055]])
+
+D296 decided this on 19 November, for when the native jobs had been green for a while. They have run for a month. Saves no wall clock but runner minutes, 36 for each run today and about 22 after step 1, and Wine's own failures. The change is [[docs/Project/Proposals/CI-time-2-no-emulators.patch]].
+
+- **Gives up:** the 50 suites in those two environments. Every one of them also runs natively in `burn-arm64` and `burn-windows`.
+- **Evidence:** since the native Windows job began, the Wine job failed twice: on 28 November by a message of Wine's own about its prefix, and on 2 December together with the native job. The qemu job didn't fail.
+- **Stays:** wasm32 under Node, and Wine in the Linux burn job for `test_windows` and `test_debug_info`.
+
+### 4. Only what a change can break ([[MYLA-2056]])
+
+A first job looks at the changed files. If all of them are in `docs/`, `tasks/`, `learn/`, `website/` or `vscode-extension/`, only the jobs of those run: the board, the website, the extension, and one Linux job with the eleven suites that read them. Any other file runs everything, and so does every push to master. The change is [[docs/Project/Proposals/CI-time-3-changes.patch]].
+
+- **Saves** about 65 minutes for such a pull request even before step 2. Three of the last ten finished runs were dependency updates of this kind, 217 runner minutes each on average.
+- **Gives up:** the documentation's examples are then built on Windows and aarch64 only after the merge, by master's run.
+- **Not needed with it:** a rule in the repository's settings. No check is required for a merge today, so a job that doesn't run can't block one.
+
+### 5. Less work in the slow suites
+
+For later: they buy room for growth, about 2 to 4 minutes of the aarch64 job's 52 each before sharding.
+
+- **One harness for many files** ([[MYLA-2057]]). `myla test --native` on 124 UI files compiles the whole of `lib/ui` 124 times, about 3 s of processor time each, of which running the cases is the small part.
+- **The interpreter's wasm module on one machine only** ([[MYLA-2058]]). `test_wasm_page` runs the same module under Node on Linux, aarch64 and Windows, about 13 and 11 minutes on the last two. If the module built there has the same bytes, running it again tests Node. This gives something up, so it is a decision.
+- **Registers for aarch64** ([[MYLA-1021]]). The bootstrap takes 74 s there and 16 on x86-64. This is the one change that makes the tests on aarch64 as fast as the others, and every program with them. It is weeks of work and already in D642's order.
+- **`bootstrap-arm64` and `bootstrap-windows` build every example again** ([[MYLA-2059]]), 6.2 and 2.5 minutes, one at a time. In parallel they take a third of it. It matters once the burn jobs are below 13 minutes.
+
+### Considered and not recommended
+
+- **A fast tier on each push, Windows and aarch64 only before the merge.** In 6 of the last 11 runs with failing tests the Linux burn job was green, and Windows or aarch64 found the problem. A slow tier would tell us that later, and with shards it isn't needed for the time.
+- **Building the tools once and passing them on.** Saves 10 to 45 s of a job and makes the jobs wait for one another.
+- **Caching the packages.** The installs take 8 to 66 s. In November GitHub's mirror was slow for a day (37 minutes); a cache would help on such a day only.
+- **Larger runners.** They cost money, also for public repositories; the standard ones are free. Shards give the same for nothing.
+- **Cancelling runs that a newer push replaces** is in place already.
+
+## Measuring again
+
+```bash
+python3 scripts/ci_times.py --last 5                          # each job's queue, set-up, bootstrap and tests
+python3 scripts/ci_times.py --suites 51433458152              # the burn jobs' suites
+python3 scripts/ci_times.py --shards 4 --job "aarch64 (native" 51433458152
+python3 scripts/ci_times.py --last 5 --weights --job "aarch64 (native"   # tests/burn/_weights.py
+```
+
+They read GitHub through `gh api` and change nothing. The computed columns above replace the times of the suites that step 1 changed. On aarch64: `test_http` 155 s, `test_test_native` 360, `test_ui`, `_b` and `_c` 639, 499 and 723, `test_wasm` 271, `test_wasm_page` 812 (`--as test_http=155` and so on).
+
+Two things found on the way:
+
+- **The page test was near its limit.** Node had 600 s for all examples and needed an estimated 560 to 600 on aarch64. It has two runs of 600 s now ([[MYLA-2053]]).
+- **Two weak spots of `test_http`** ([[MYLA-2061]]), mended: a server's fixed time could end in the middle of its test on a busy machine, and a count of its sockets included its standard input where that was a socket.

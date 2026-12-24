@@ -1,0 +1,86 @@
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -30,11 +30,17 @@
+ 
+ jobs:
+   burn:
+-    name: Burn tests (native builds, error corpus, self-hosting gates)
+-    runs-on: ubuntu-24.04
+-    # the burn step takes about 22 minutes; the runner's apt took 18 to 37
+-    # minutes to install the tools on 2026-11-18 (PR #81), past 30 in all
+-    timeout-minutes: 75
++    name: Burn tests (native builds, error corpus, self-hosting gates), ${{ matrix.shard }} of 2
++    runs-on: ubuntu-24.04
++    # a shard takes about 13 minutes; the runner's apt took 18 to 37 minutes
++    # to install the tools on 2026-11-18 (PR #81)
++    timeout-minutes: 60
++    # the suites split by the seconds they take (MYLA-2054): each runs in
++    # exactly one shard, tests/burn/test_test_target.py checks
++    strategy:
++      fail-fast: false
++      matrix:
++        shard: [1, 2]
+     steps:
+       - uses: actions/checkout@v7
+       # the runner's own python3 (3.12), not actions/setup-python: that sets
+@@ -88,7 +94,7 @@
+         # a target whose tools are missing fails instead of skipping (MYLA-268)
+         env:
+           MYLA_REQUIRE_TARGETS: "1"
+-        run: python3 scripts/test-target.py host
++        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/2
+ 
+   burn-arm64:
+     # the burn suites natively on an aarch64 runner (MYLA-926 step 1, D296):
+@@ -97,9 +103,14 @@
+     # been green a while, then those go. The tests that read x86-64 code key
+     # on the host (tests/burn/_native.py's READS_X86) and are skipped here;
+     # no MYLA_REQUIRE_TARGETS, which asks for qemu and Wine
+-    name: Burn tests on aarch64 (native, ubuntu-24.04-arm)
++    name: Burn tests on aarch64 (native, ubuntu-24.04-arm), ${{ matrix.shard }} of 4
+     runs-on: ubuntu-24.04-arm
+-    timeout-minutes: 75
++    # in one job it took 72 of 75 minutes in December 2026; a shard about 17
++    timeout-minutes: 45
++    strategy:
++      fail-fast: false
++      matrix:
++        shard: [1, 2, 3, 4]
+     steps:
+       - uses: actions/checkout@v7
+       - uses: actions/setup-node@v7
+@@ -139,7 +150,7 @@
+       # its failures printed as it ends (a hang fails its suite, named, rather
+       # than the job at its limit with nothing said)
+       - name: Burn tests
+-        run: python3 scripts/test-target.py host
++        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/4
+ 
+   generated:
+     # the generated tests (MYLA-555) at full size on every push to master
+@@ -345,9 +356,14 @@
+     # `scripts/test-target.py host`; a test Windows can't run says so
+     # (`linux_only` with its reason). Beside the Wine job until this has
+     # been green a while
+-    name: Burn suites on Windows (native, windows-latest)
++    name: Burn suites on Windows (native, windows-latest), ${{ matrix.shard }} of 3
+     runs-on: windows-latest
+-    timeout-minutes: 120
++    # in one job it took 47 to 56 minutes in December 2026; a shard about 15
++    timeout-minutes: 45
++    strategy:
++      fail-fast: false
++      matrix:
++        shard: [1, 2, 3]
+     defaults:
+       run:
+         shell: bash
+@@ -383,7 +399,7 @@
+           path: build/test-tools
+           key: test-tools-${{ runner.os }}-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed-windows.s') }}
+       - name: Every burn suite, natively
+-        run: python scripts/test-target.py host
++        run: python scripts/test-target.py host --shard ${{ matrix.shard }}/3
+ 
+   bootstrap-windows:
+     # the bootstrap on Windows itself (MYLA-709, D214), as bootstrap-arm64
