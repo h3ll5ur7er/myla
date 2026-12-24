@@ -158,11 +158,13 @@ async fun answer(bus: Bus, e: Engine, m: Message) -> Reply {
             None => { await task.sleep(600000) }
         }
     }
-    let nums = m.body.map((v) => f"{v.as_int().unwrap_or(-1i64)}").join(" ")
-    io.println(f"{m.member} {nums}".trim())
+    // (before anything else waits: a key that follows the reset is asked of
+    // the engine as its own first step, and must find the word gone)
     if m.member == "Reset" {
         await e.reset()
     }
+    let nums = m.body.map((v) => f"{v.as_int().unwrap_or(-1i64)}").join(" ")
+    io.println(f"{m.member} {nums}".trim())
     return Reply.Return([])
 }
 
