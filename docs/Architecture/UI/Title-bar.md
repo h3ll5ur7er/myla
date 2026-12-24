@@ -74,7 +74,7 @@ A canvas has no frame. `framed: false` changes nothing and `state().framed` is t
 | A frame that stays | the state | twm |
 | Windows' hit test, insets, maximise, restore, minimise, double click | | Wine 9, from another process; the caption and the top border dragged by X11's pointer |
 
-Under Wine the test sets its X11 driver's `Decorated` to N: by default Wine lets the X11 window manager put a title bar over any window with `WS_CAPTION`, whatever its `WM_NCCALCSIZE` says. Not seen anywhere yet: Windows 10 and 11 themselves (CI's burn-windows job runs the probe; nobody looks), the snap layouts, the shadow and the corners there, WSLg, `_GTK_SHOW_WINDOW_MENU`'s menu, a screen with another scale.
+Under Wine the test sets its X11 driver's `Decorated` to N: by default Wine lets the X11 window manager put a title bar over any window with `WS_CAPTION`, whatever its `WM_NCCALCSIZE` says. Wine makes room for that bar even without a window manager: its X11 window is a caption's height shorter than the window (a client area of 301 × 97 is an X11 window of 301 × 67, Wine 9.0), so a frameless window's first 30 rows are not on the screen, and `screenshot()`, which reads the window's DC, has them black, while `picture()` is whole ([[MYLA-2074]]). Nothing in the window's messages can tell Wine otherwise; someone who runs a Myla program under Wine sets `Decorated` to N (`wine reg add 'HKCU\Software\Wine\X11 Driver' /v Decorated /d N`, or winecfg's "Allow the window manager to decorate the windows"). Not seen anywhere yet: Windows 10 and 11 themselves (CI's burn-windows job runs the probe; nobody looks), the snap layouts, the shadow and the corners there, WSLg, `_GTK_SHOW_WINDOW_MENU`'s menu, a screen with another scale.
 
 ## Limits
 
