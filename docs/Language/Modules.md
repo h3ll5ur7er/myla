@@ -119,32 +119,54 @@ pub fun new_stack<T>() -> Stack<T> {
 
 ### Internal modules
 
-In a package, `pub` makes a declaration visible to every user of the package, even where only its own modules should use it. So a package can keep whole modules to itself: list them in its `myla.toml`.
+In a package, `pub` makes a declaration visible to every user of the package, even where only its own modules should use it. So a package can keep whole modules to itself. Its `myla.toml` lists either the modules it hides:
 
 ```toml
 [modules]
 internal = ["wire", "parts.*"]
 ```
 
-| Pattern | Hides |
+or the modules it shows:
+
+```toml
+[modules]
+public = ["shapes", "parts"]
+```
+
+| List | Other packages can import |
+| --- | --- |
+| `internal` | every module that isn't listed |
+| `public` | the listed modules, and the package's root module (`geo` of the package `geo`), which needs no entry |
+| none | every module |
+
+A new module is visible with an `internal` list and hidden with a `public` one, until you list it. `public = []` leaves only the root module.
+
+Both lists take the same patterns:
+
+| Pattern | Names |
 | --- | --- |
 | `"wire"` | the module `wire` (`src/wire.my` or `src/wire/wire.my`) |
 | `"parts.gear"` | the module `gear` in the folder `parts` |
 | `"parts.*"` | every module below `parts`, at any depth, but not `parts` itself |
 
-Another package, or a program, that imports one gets an error:
+Another package, or a program, that imports a hidden module gets an error:
 
 ```
 module error: cannot import 'geo.wire': the module is internal to package 'geo'
+```
+
+A manifest with both lists is an error, at the second one:
+
+```
+manifest error: [modules] has 'internal' or 'public', not both: list the modules other packages can't import, or those they can
 ```
 
 - The package's own modules and its tests import them as before.
 - A public module can pass on what others may use: `pub from .wire import Load`. Users then write `from geo import Load`.
 - Paths start below the package, without its name: `"wire"`, not `"geo.wire"`. In the package itself, `myla check` reports a pattern that names no module.
 - Editors don't offer internal modules outside their package.
-- Without a list, every module can be imported.
 
-`priv` hides a member of a type, `internal` a whole module. A library usually has one public module, named as the package, and keeps the rest internal.
+`priv` hides a member of a type, `internal` a whole module. A library usually has one public module, named as the package, and keeps the rest internal: `public = []` says just that.
 
 ## Packages (dependencies)
 

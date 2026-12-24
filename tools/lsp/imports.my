@@ -7,7 +7,7 @@
 
 from std.fs import read_to_string, list_dir, is_dir
 from ...selfhost.loader import LoadOptions, normalize, source_text, internals_seen_from, is_library_name, is_reserved_name
-from ...selfhost.internal import is_internal
+from ...selfhost.internal import ModuleList
 from ...selfhost.parser import parse_source, parse_source_lazy
 from ...selfhost.ast import DeclKind, ImportItem
 from ...selfhost.stdroot import EMBEDDED_ROOT
@@ -324,20 +324,25 @@ pub fun module_candidates(spot: ImportSpot, file: str, opts: LoadOptions) -> [st
     for dir in base_dirs(spot, file, opts) {
         let (hidden, prefix) = internals_seen_from(file, dir, opts)
         for n in children(dir, file) {
-            if hidden.len() == 0 || offered(dir, n, prefix, hidden, opts) { out = add_name(out, n) }
+            if hidden == ModuleList.Internal([]) || offered(dir, n, prefix, hidden, opts) { out = add_name(out, n) }
         }
     }
     return out
 }
 
 // Whether the name `n` in the directory `dir` (at the path `prefix` below
-// its package) leads to a module that isn't one of `hidden`, the package's
-// internal modules (MYLA-2000): its own, `n.my` or `n/n.my`, or one below
-// the folder `n`.
-fun offered(dir: str, n: str, prefix: str, hidden: [str], opts: LoadOptions) -> bool {
+// its package) leads to a module that `hidden`, the package's list, doesn't
+// hide (MYLA-2000): its own, `n.my` or `n/n.my`, or one below the folder
+// `n`.
+fun offered(dir: str, n: str, prefix: str, hidden: ModuleList, opts: LoadOptions) -> bool {
     let name = if prefix == "" { n } else { prefix + "." + n }
     let folder = dir + "/" + n
-    if !is_internal(hidden, name) && (module_text(folder + ".my", opts) != None || module_text(folder + "/" + n + ".my", opts) != None) { return true }
+    if !hidden.hides(name) {
+        // (`parts.parts` in the folder `parts` is `parts` itself, which has to
+        // be visible too)
+        if module_text(folder + ".my", opts) != None && !hidden.hides(module_path(prefix, n, folder + ".my")) { return true }
+        if module_text(folder + "/" + n + ".my", opts) != None { return true }
+    }
     for below in children(folder, "") {
         // (the folder's root module is `n` itself)
         if below != n && offered(folder, below, name, hidden, opts) { return true }
@@ -419,7 +424,7 @@ pub fun module_exports(spot: ImportSpot, file: str, opts: LoadOptions) -> [Symbo
     if !found { return out }
     // (one that is internal to another package gives no names)
     let (hidden, prefix) = internals_seen_from(file, dir_of(path_found), opts)
-    if is_internal(hidden, module_path(prefix, last, path_found)) { return out }
+    if hidden.hides(module_path(prefix, last, path_found)) { return out }
     // its declarations, its bodies skipped where one doesn't parse
     // (`module_outline`)
     let parsed = match parse_source(text, 0) {

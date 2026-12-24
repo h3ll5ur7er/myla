@@ -1,0 +1,7 @@
+[package]
+name = "axles"
+version = "1.0.0"
+
+[modules]
+internal = ["wire"]
+public = ["spokes"]
