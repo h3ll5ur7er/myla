@@ -303,9 +303,25 @@ At 4096 points Myla runs 5.1 times C's instructions (callgrind, the two-list ver
 `benchmarks/kernels/` holds nine inner loops (a dot product, a matrix product and a 3x3 convolution in both widths of float, a blur and a blend of bytes, a hash) in Myla and in C, and `run.py`, which builds the C with and without vectors and prints nanoseconds and instructions a step. `probes.py` repeats the other measurements of [[Project/Proposals/Hardware-acceleration]], where the results are read: rewritten assembly, C's loops inside a training, a 4K frame and its conversion for the screen, tasks, an OpenGL ES call.
 
     python3 benchmarks/kernels/run.py [--rounds N] [--json FILE]
-    python3 benchmarks/kernels/probes.py [--rounds N] peephole|nn|frames|present|tasks|std|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|gl
 
 Myla's scalar code takes 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`.
+
+## A window's frame (2026-12-24)
+
+What a frame costs between the program's picture and the window system, before and after [[MYLA-2031]] and [[MYLA-2032]], in milliseconds, the fastest of 5 rounds of `probes.py`'s `frames`, `present` and `show` (`benchmarks/results/2026-12-24-window-frames.json`; before: `1040a94f`):
+
+| | 1280 x 800 | 3840 x 2160 |
+| --- | --: | --: |
+| The to-do example painted whole | 1.3 → 0.9 | 16.3 → 2.1 |
+| The conversion for X11 | 5.9 → 0.6 | 64 → 17; in the window's pieces 10 |
+| The conversion for Windows (`to_bgra`, a new list) | 4.0 → 0.5 | 41 → 18; into the window's picture, as Wayland's |
+| The conversion for Wayland, into shared memory | 0.8 → 0.6 | 7.9 → 7.4 |
+| `Window.present` of it, X11 (Xvfb) | 21 → 2.1 | 177 → 20 |
+| `Window.present`, Windows (Wine on Xvfb) | 11.6 → 1.4 | 116 → 12 |
+| `Window.present`, Wayland (weston, headless) | 1.0 → 0.9 | 9.3 → 8.9 |
+
+The conversion was the smaller part of `present`: on X11 the request was then built a byte at a time as well, and on X11 and Windows the window's own copy of the picture was cut out and pasted a byte at a time, into a list with two holders, which copied it first. A change of one row in a 4K window paid that copy too (11 ms, now 0.3). Half of what a 4K picture still takes on X11 is the socket ([[MYLA-1041]]).
 
 ## How the first round went
 

@@ -278,6 +278,7 @@ Compute on Windows would be `cs_5_0` shaders, which Direct3D 11 hardware of [fea
 
   The controls' gallery, which has a translucent layer and large fills, gained less: 18 ms to 11.
 - **E2. The conversion for the screen** ([[MYLA-2032]]). 3840 x 2160: X11 98 ms, Windows 52, Wayland 8.5; C 9.4 without vectors and 4.3 with AVX2. Vectors would at most halve what a good scalar loop leaves, as memory sets the pace.
+- **Both are done** (2026-12-24): a 4K frame painted in 2.1 ms, the conversions in 7 to 10, and `Window.present` as a whole, which copied the picture twice more, from 177 ms to 20 on X11 and from 116 to 12 on Windows ([[Development/Benchmarks#a-windows-frame-2026-12-24]]). `probes.py frames` now measures the library as it is.
 - **`std.draw`'s translucent spans and images** ([[MYLA-1402]]), 6 to 40 ns a pixel where a blended byte costs C 1 ns.
 - **`std.imgproc`'s resize** takes 20 times Pillow's time. Pictures go through a list of `int32` and back, and the coefficients are read through a struct in the innermost loop. Not taken further here.
 - **Blocks in the matrix product: not now.** A step costs 1.5 ns at 128 x 128 and 1.5 to 1.9 at 1024 x 1024: the arithmetic is still slower than the memory. With `float32` vectors that changes, and B1 should measure again.

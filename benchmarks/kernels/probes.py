@@ -1,34 +1,41 @@
 #!/usr/bin/env python3
 """The other measurements of docs/Project/Proposals/Hardware-acceleration.md.
 
-    python3 benchmarks/kernels/probes.py [--rounds N] peephole|nn|frames|present|tasks|std|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|gl
 
 Each builds what it needs into a temporary directory from the working tree
 (build/myla and build/stage3 must exist: scripts/bootstrap.sh), changes
 nothing in the repository, runs its variants in turn `--rounds` times and
-prints the fastest of each beside a checksum. x86-64 Linux only.
+prints the fastest of each beside a checksum; `--json FILE` adds them to that
+file, under the probe's name. x86-64 Linux only.
 
 - peephole  kernels.my as built, and with its assembly rewritten by
             probes/peephole.py: better instruction forms, then no bounds
             checks, then float32 in single precision
 - nn        a training (probes/networks.my) as built, and with C's inner
             loops (probes/nn_kernels.c) in lib/nn's two products
-- frames    a whole frame of the to-do example at two sizes, as built, and
-            with two copies of the canvas in std.draw left out
-- present   a finished 3840 x 2160 picture converted to what X11, Windows and
-            Wayland take
+- frames    a whole frame of the to-do example, painted at three sizes
+- present   a finished picture, 3840 x 2160 and 1280 x 800, converted to what
+            X11, Windows and Wayland take, as a list of its own (std.image's
+            `to_bgra`) and in the pieces X11's window writes
+- show      the whole of `Window.present` of such a picture (conversion, the
+            window's own copy, the system calls), on Xvfb, a headless weston
+            and Wine on Xvfb, whichever are installed
 - tasks     a matrix product split over four tasks (mind the machine's load)
 - std       std's codecs, hashes, blur and regex (probes/std_work.my)
 - gl        a Myla program linked dynamically that has OpenGL ES clear a
             texture; with a task, its workers' state is moved from %fs to %gs
 """
 import argparse
+import contextlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -67,6 +74,9 @@ def instead_of(text, function, symbol):
     return edit(text, (label, f"{label}\n\tjmp {symbol}"))
 
 
+TAKEN = {}  # what `fastest` printed, for `--json`
+
+
 def fastest(rounds, variants, parse):
     """`variants`: {name: command}; `parse(output)`: [(what, time, answer)]."""
     best = {}
@@ -78,7 +88,8 @@ def fastest(rounds, variants, parse):
     width = max(len(n) for n in variants)
     for what, name in sorted(best, key=lambda k: (k[0], list(variants).index(k[1]))):
         time, answer = best[what, name]
-        print(f"{what:<10} {name:<{width}} {time:>10.3f}  {answer}")
+        print(f"{what:<24} {name:<{width}} {time:>10.3f}  {answer}")
+        TAKEN[f"{what} {name}".strip()] = time
 
 
 def peephole(tmp, rounds):
@@ -141,28 +152,15 @@ def nn(tmp, rounds):
 
 
 def frames(tmp, rounds):
-    lib = tmp / "lib"
-    shutil.copytree(ROOT / "lib", lib)
-    draw = lib / "std/draw.my"
-    draw.write_text(edit(
-        draw.read_text(),
-        # no copy of the cleared picture kept: it made the first fill copy the canvas
-        ("let whole = r.w == self.image.width && r.h == self.image.height\n", "let whole = false\n"),
-        # the layer lets go of the picture under it before that is written (MYLA-1391)
-        ("        let l = self.layers.pop()\n", "        var l = self.layers.pop()\n"),
-        ("        self.image = l.parent\n", "        self.image = l.parent\n        l.parent = image.new(1, 1, Layout.Rgba, 0u8)\n")))
     exes = {}
-    for w, h in ((1920, 1080), (3840, 2160)):
-        # its relative import is of examples/, two folders up
-        (tmp / "tests/ui").mkdir(parents=True, exist_ok=True)
-        if not (tmp / "examples").exists():
-            (tmp / "examples").symlink_to(ROOT / "examples")
+    # its relative import is of examples/, two folders up
+    (tmp / "tests/ui").mkdir(parents=True)
+    (tmp / "examples").symlink_to(ROOT / "examples")
+    for w, h in ((1280, 800), (1920, 1080), (3840, 2160)):
         bench = tmp / f"tests/ui/frame_{w}.my"
         bench.write_text(edit((ROOT / "tests/ui/frame_bench.my").read_text(), ("800, 600, 2.0", f"{w}, {h}, 2.0")))
-        for name, root in (("as built", ROOT / "lib"), ("without two copies", lib)):
-            exe = tmp / f"f{w}{len(exes)}"
-            run("build/myla", "build", bench, "--root", tmp, "--stdlib", root, "-o", exe)
-            exes[f"{w}x{h} {name}"] = [exe]
+        run("build/myla", "build", bench, "--root", tmp, "--stdlib", ROOT / "lib", "-o", tmp / f"f{w}")
+        exes[f"{w}x{h}"] = [tmp / f"f{w}"]
     print("milliseconds a whole frame of the to-do example")
     fastest(rounds, exes, lambda out: [("frame", int(re.search(r"paint\): (\d+)", out)[1]) / 1000, "")])
 
@@ -178,8 +176,65 @@ def present(tmp, rounds):
     algebra.write_text(algebra.read_text() + "\npub fun address_of(b: [uint8]) -> int64 { return __list_addr(b) + 16i64 }\n")
     exe = tmp / "present"
     run("build/myla", "build", HERE / "probes/present.my", "--stdlib", lib, "-o", exe)
-    print("milliseconds a 3840 x 2160 picture")
-    fastest(rounds, {"": [exe]}, lambda out: [(n, float(t), a) for n, t, a in map(str.split, out.splitlines())])
+    print("milliseconds a picture")
+    fastest(rounds, {"": [exe]}, lines)
+
+
+def lines(out):
+    """`what milliseconds size/answer` a line, as `fastest` takes them."""
+    rows = [line.split() for line in out.splitlines()]
+    return [(f"{what} {answer.split('/')[0]}", float(t), answer.split("/")[1]) for what, t, answer in rows]
+
+
+@contextlib.contextmanager
+def server(cmd, ready):
+    """A display server run until the block ends, once the file `ready` is there."""
+    proc = subprocess.Popen([str(c) for c in cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, env={**os.environ, "XDG_RUNTIME_DIR": str(ready.parent)})
+    try:
+        for _ in range(400):
+            if ready.exists():
+                break
+            time.sleep(0.05)
+        else:
+            raise SystemExit(f"{cmd[0]} didn't start")
+        yield
+    finally:
+        proc.terminate()
+        proc.wait()
+
+
+def show(tmp, rounds):
+    sizes = ((3840, 2160), (1280, 800))
+    os.environ.pop("MYLA_WINDOW", None)
+    exe = tmp / "show"
+    run("build/myla", "build", HERE / "probes/show.my", "--stdlib", ROOT / "lib", "-o", exe)
+    if shutil.which("weston"):
+        tmp.chmod(0o700)
+        with server(["weston", "--backend=headless", "--renderer=pixman", "--width=4000", "--height=2400",
+                     "--socket=probe"], tmp / "probe"):
+            for w, h in sizes:
+                cmd = ["env", f"XDG_RUNTIME_DIR={tmp}", "WAYLAND_DISPLAY=probe", exe, w, h]
+                fastest(rounds, {"Wayland, weston": cmd}, lines)
+    if not shutil.which("Xvfb"):
+        return
+    n = next(n for n in range(90, 200) if not Path(f"/tmp/.X11-unix/X{n}").exists())
+    with server(["Xvfb", f":{n}", "-screen", "0", "4000x2400x24", "-nolisten", "tcp", "-noreset"],
+                Path(f"/tmp/.X11-unix/X{n}")):
+        for w, h in sizes:
+            fastest(rounds, {"X11, Xvfb": ["env", "-u", "WAYLAND_DISPLAY", f"DISPLAY=:{n}", exe, w, h]}, lines)
+        if not shutil.which("wine"):
+            return
+        run("build/myla", "build", HERE / "probes/show.my", "--stdlib", ROOT / "lib", "-o", tmp / "show.exe",
+            "--target", "x86_64-windows")
+        # (Wine aborts with a TMPDIR)
+        wine = ["env", "-u", "TMPDIR", f"DISPLAY=:{n}", f"WINEPREFIX={tmp / 'wine'}", "WINEDEBUG=-all"]
+        run(*wine, "wineboot", "-i")
+        try:
+            for w, h in sizes:
+                fastest(rounds, {"Windows, Wine": [*wine, "wine", tmp / "show.exe", w, h]}, lines)
+        finally:
+            subprocess.run([str(c) for c in [*wine, "wineserver", "-k"]])
 
 
 def tasks(tmp, rounds):
@@ -215,13 +270,17 @@ def gl(tmp, rounds):
 
 
 def main():
-    probes = {f.__name__: f for f in (peephole, nn, frames, present, tasks, std, gl)}
+    probes = {f.__name__: f for f in (peephole, nn, frames, present, show, tasks, std, gl)}
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--json", type=Path, metavar="FILE")
     ap.add_argument("probe", choices=probes)
     args = ap.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         probes[args.probe](Path(tmp), args.rounds)
+    if args.json:
+        kept = json.loads(args.json.read_text()) if args.json.exists() else {}
+        args.json.write_text(json.dumps({**kept, args.probe: TAKEN}, indent=1) + "\n")
 
 
 if __name__ == "__main__":
