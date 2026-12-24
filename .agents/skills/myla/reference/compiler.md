@@ -46,7 +46,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `util.my` | 172 | UTF-8, escaping, char classes, `format_specs`, `written_type_name` |
 | `ast.my` | 693 | AST node structs/enums, `dump_*` canonical S-expressions, `names_in_expr/block`, `bind_elems`, unread-body markers |
 | `parser.my` | 3013 | Recursive descent, error recovery (`recovered`, `sync`, MAX_ERRORS), all syntactic desugarings; `expr_of`/`stmt_of`/`block_of`/`fun_of`/… for `#test` cases; `parse_source*` |
-| `internal.my` | 200 | `[modules]` of a manifest, `internal` or `public`: the list checked, its patterns, `ModuleList.hides` (MYLA-2000, MYLA-2040); `Loader.guard` asks it |
+| `internal.my` | 240 | `[modules]` of a manifest, `internal` or `public`, and `except`: the lists checked, their patterns, `ModuleList.hides` (MYLA-2000, MYLA-2040, MYLA-2041); `Loader.guard` asks it |
 | `loader.my` | 2137 | Module graph, qualification (`Renamer`), exports, implicit modules, per-target platform file (`for_target`), lazy bodies |
 | `astcache.my` | 1605 | Text encoding of a std module's parse (`Writer`/`Reader`, `cache_entry`, `decode`), stored in embedded_std.my (MYLA-412) |
 | `stdroot.my` | 96 | `EMBEDDED_ROOT = "<myla>"`, `default_stdlib_root` (MYLA_STDLIB), embedded file lookup |

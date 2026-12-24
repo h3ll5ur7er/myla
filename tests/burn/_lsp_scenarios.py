@@ -767,6 +767,20 @@ class ProjectScenarios(LspRequestHelpers):
         self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\ninternal = ["parts"]\n')
         self.assertEqual(self.labels(uri, 2, len("import geo.parts.")), ["gear"])
 
+    def test_modules_taken_out_of_a_list_complete_by_except(self):
+        # MYLA-2041: `except` beside `internal` offers what it names, beside
+        # `public` it takes it away
+        self.write_in(self.geo, "src/parts/gear.my", "pub fun g() -> int {\n    return 1\n}\n")
+        self.write_in(self.geo, "src/parts/rim.my", "pub fun r() -> int {\n    return 1\n}\n")
+        head = '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\n'
+        uri = self.open_src("src/main.my", "import geo.\nimport geo.parts.\nfrom geo.parts.gear import \n")
+        for key, modules, names in (("internal", ["gear"], ["g"]), ("public", ["rim"], [])):
+            with self.subTest(list=key):
+                self.write_in(self.geo, "myla.toml", f'{head}{key} = ["parts.*"]\nexcept = ["parts.gear"]\n')
+                self.assertIn("parts", self.labels(uri, 0, len("import geo.")))
+                self.assertEqual(self.labels(uri, 1, len("import geo.parts.")), modules)
+                self.assertEqual(self.labels(uri, 2, len("from geo.parts.gear import ")), names)
+
     def test_an_import_of_a_module_not_listed_as_public_is_an_error(self):
         self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\npublic = []\n')
         uri = self.open_src("src/main.my", APP_MAIN)

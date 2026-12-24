@@ -1,0 +1,10 @@
+// `except` in a manifest's `[modules]` takes modules out of `internal` or
+// `public`, so it can't stand alone.
+//~ package: spools=packages/spools
+//~ manifest error: 'modules.except' needs 'internal' or 'public' beside it
+//~ span: except
+import spools as spools
+
+fun main() {
+    print(spools.spools())
+}

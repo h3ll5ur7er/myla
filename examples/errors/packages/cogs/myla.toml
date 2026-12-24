@@ -3,4 +3,5 @@ name = "cogs"
 version = "1.0.0"
 
 [modules]
-public = ["teeth"]
+public = ["teeth", "parts.*"]
+except = ["parts.raw"]

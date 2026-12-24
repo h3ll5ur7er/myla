@@ -1,0 +1,5 @@
+// A package whose myla.toml has exceptions to no list.
+#test()[3]
+pub fun spools() -> int {
+    return 3
+}

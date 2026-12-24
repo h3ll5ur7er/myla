@@ -7,6 +7,9 @@
 // or, instead, the modules other packages can import (`public = [...]`,
 // MYLA-2040): every other one is internal then, but the package's root
 // module, which is always public. A manifest has one of the lists, or none.
+// Beside the one it has, `except = [...]` takes modules out of it again
+// (MYLA-2041): `internal = ["parts.*"]` with `except = ["parts.gear"]` hides
+// all below `parts` but `parts.gear`.
 //
 // A pattern is a module's path below the package, `"parts.gear"`, or that of
 // a folder and `.*`, every module below it at any depth: `"parts.*"` doesn't
@@ -23,61 +26,80 @@ from std.toml import parse_doc, key_pos, value_pos, Toml, TomlDoc, TomlPos
 #derive(Eq)
 pub struct Flaw { msg: str, pos: TomlPos }
 
-// The list of a manifest: the modules it hides from other packages, or those
-// it shows, hiding the others. A manifest without a list hides none:
-// `Internal([])`.
+// The lists of a manifest: the modules it hides from other packages, or, with
+// `public`, those it shows, hiding the others; and the modules `except` takes
+// out of that list again (MYLA-2041).
 #derive(Eq)
-pub enum ModuleList {
-    Internal([str]),
-    Public([str]),
+pub struct ModuleList { public: bool, patterns: [str], except: [str] }
+
+// The list of a manifest without one: every module is public.
+#test()[ModuleList { public: false, patterns: [], except: [] }]
+pub fun no_list() -> ModuleList {
+    return ModuleList { public: false, patterns: [], except: [] }
 }
 
 impl ModuleList {
     // The list's key in the manifest.
-    #test(ModuleList.Internal([]))["internal"]
-    #test(ModuleList.Public(["a"]))["public"]
+    #test(no_list())["internal"]
+    #test(ModuleList { public: true, patterns: ["a"], except: [] })["public"]
     fun key(self) -> str {
-        return match self {
-            ModuleList.Internal(ps) => "internal",
-            ModuleList.Public(ps) => "public",
-        }
-    }
-
-    #test(ModuleList.Internal(["a"]))[["a"]]
-    #test(ModuleList.Public(["b.*"]))[["b.*"]]
-    fun patterns(self) -> [str] {
-        return match self {
-            ModuleList.Internal(ps) => ps,
-            ModuleList.Public(ps) => ps,
-        }
+        return if self.public { "public" } else { "internal" }
     }
 
     // Whether the module `name` (its path below the package, a folder's root
     // module by the folder's name) is hidden from other packages.
-    #test(ModuleList.Internal(["wire", "parts.*"]), "wire")[true]
-    #test(ModuleList.Internal(["wire", "parts.*"]), "parts")[false]
-    #test(ModuleList.Internal([]), "wire")[false]
-    #test(ModuleList.Public(["parts"]), "wire")[true]
-    #test(ModuleList.Public(["parts"]), "parts")[false]
-    #test(ModuleList.Public(["parts"]), "parts.gear")[true]
-    #test(ModuleList.Public(["parts.*"]), "parts.gear")[false]
-    #test(ModuleList.Public(["parts.*"]), "parts")[true]
-    #test(ModuleList.Public([]), "wire")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "wire")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts")[false]
+    #test(ModuleList { public: false, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.gear")[false]
+    #test(ModuleList { public: false, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.rim")[true]
+    #test(no_list(), "wire")[false]
+    #test(ModuleList { public: true, patterns: ["parts"], except: [] }, "wire")[true]
+    #test(ModuleList { public: true, patterns: ["parts"], except: [] }, "parts")[false]
+    #test(ModuleList { public: true, patterns: ["parts"], except: [] }, "parts.gear")[true]
+    #test(ModuleList { public: true, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.gear")[true]
+    #test(ModuleList { public: true, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.rim")[false]
+    #test(ModuleList { public: true, patterns: [], except: [] }, "wire")[true]
     fun hides(self, name: str) -> bool {
-        return match self {
-            ModuleList.Internal(ps) => is_listed(ps, name),
-            ModuleList.Public(ps) => !is_listed(ps, name),
-        }
+        let listed = is_listed(self.patterns, name) && !is_listed(self.except, name)
+        return listed != self.public
+    }
+
+    // Why the module `name`, which the list hides, is hidden: what the
+    // manifest says of it.
+    #test(ModuleList { public: false, patterns: ["wire"], except: [] }, "wire")["lists it under [modules] internal"]
+    #test(ModuleList { public: true, patterns: ["parts.*"], except: ["parts.gear"] }, "wire")["doesn't list it under [modules] public"]
+    #test(ModuleList { public: true, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.gear")["lists it under [modules] except"]
+    fun reason(self, name: str) -> str {
+        if !self.public { return "lists it under [modules] internal" }
+        if is_listed(self.except, name) { return "lists it under [modules] except" }
+        return "doesn't list it under [modules] public"
+    }
+
+    // Whether one pattern of the list names every module that `p`, a pattern
+    // of `except`, can name: else `p` takes nothing, or not all it says, out
+    // of the list.
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts.gear")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts.gear.*")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts.*")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "wire")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts")[false]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "wire.*")[false]
+    #test(ModuleList { public: false, patterns: ["parts.gear"], except: [] }, "parts.*")[false]
+    fun covers(self, p: str) -> bool {
+        // (a pattern is below `parts.` as a module's name is)
+        return is_listed(self.patterns, p)
     }
 }
 
 // The list in the manifest `text` of the package imported as `pkg`, of which
 // only `[modules]` is looked at. The package's root module, `pkg` itself
-// (`geo/geo.my`), is added to a list of public modules.
-#test("[package]\nname = \"a\"\n", "a")[Ok(ModuleList.Internal([]))]
-#test("[modules]\ninternal = [\"wire\", \"parts.*\"]\n", "a")[Ok(ModuleList.Internal(["wire", "parts.*"]))]
-#test("[modules]\npublic = [\"parts.*\"]\n", "a")[Ok(ModuleList.Public(["parts.*", "a"]))]
-#test("[modules]\npublic = []\n", "a")[Ok(ModuleList.Public(["a"]))]
+// (`geo/geo.my`), is added to a list of public modules, and no `except` takes
+// it out (the package's own build refuses that).
+#test("[package]\nname = \"a\"\n", "a")[Ok(no_list())]
+#test("[modules]\ninternal = [\"wire\", \"parts.*\"]\n", "a")[Ok(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] })]
+#test("[modules]\npublic = [\"parts.*\"]\n", "a")[Ok(ModuleList { public: true, patterns: ["parts.*", "a"], except: [] })]
+#test("[modules]\nexcept = [\"a\", \"parts.x\"]\npublic = [\"parts.*\"]\n", "a")[Ok(ModuleList { public: true, patterns: ["parts.*", "a"], except: ["parts.x"] })]
+#test("[modules]\npublic = []\n", "a")[Ok(ModuleList { public: true, patterns: ["a"], except: [] })]
 #test("[modules]\ninternal = 1\n", "a")[Err(Flaw { msg: "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", pos: TomlPos { line: 2, col: 12, end_line: 2, end_col: 13 } })]
 #test("[modules\n", "a")[Err(Flaw { msg: "expected '.' or ']' in a table header", pos: TomlPos { line: 1, col: 9, end_line: 0, end_col: 0 } })]
 pub fun module_list(text: str, pkg: str) -> Result<ModuleList, Flaw> {
@@ -89,52 +111,67 @@ pub fun module_list(text: str, pkg: str) -> Result<ModuleList, Flaw> {
         Toml.Table(members) => {
             for (key, v) in members {
                 if key == "modules" {
-                    match modules_table(doc, v)? {
-                        ModuleList.Public(ps) => {
-                            var public = ps
-                            public.push(pkg)
-                            return Ok(ModuleList.Public(public))
-                        },
-                        ModuleList.Internal(ps) => { return Ok(ModuleList.Internal(ps)) },
+                    var list = modules_table(doc, v)?
+                    if list.public {
+                        list.patterns.push(pkg)
+                        list.except = list.except.filter((p) => p != pkg)
                     }
+                    return Ok(list)
                 }
             }
         },
         _ => {},
     }
-    return Ok(ModuleList.Internal([]))
+    return Ok(no_list())
 }
 
-// The list of the `[modules]` table `v` of the manifest `doc`, checked.
+// The lists of the `[modules]` table `v` of the manifest `doc`, checked.
 pub fun modules_table(doc: TomlDoc, v: Toml) -> Result<ModuleList, Flaw> {
-    var list = ""
-    var patterns: [str] = []
+    var out = no_list()
+    var list = ""           // the key of the list there is, `except` apart
+    var except_at: Option<TomlPos> = None
     let members = match v {
         Toml.Table(ms) => ms,
         _ => { return Err(Flaw { msg: "'modules' must be a table", pos: found(value_pos(doc, ["modules"])) }) },
     }
     for (key, value) in members {
         let key_at = found(key_pos(doc, ["modules", key]))
-        if key != "internal" && key != "public" { return Err(Flaw { msg: format("unknown key '{}' in [modules] (it has internal or public)", key), pos: key_at }) }
+        if key == "except" {
+            except_at = Some(key_at)
+            out.except = patterns_in(doc, key, value)?
+            continue
+        }
+        if key != "internal" && key != "public" { return Err(Flaw { msg: format("unknown key '{}' in [modules] (it has internal, public and except)", key), pos: key_at }) }
         if list != "" { return Err(Flaw { msg: "[modules] has 'internal' or 'public', not both: list the modules other packages can't import, or those they can", pos: key_at }) }
         list = key
-        let at = found(value_pos(doc, ["modules", key]))
-        let wrong = Flaw { msg: format("'modules.{}' must be an array of module paths, as [\"wire\", \"parts.*\"]", key), pos: at }
-        let items = match value {
-            Toml.Array(xs) => xs,
+        out.public = key == "public"
+        out.patterns = patterns_in(doc, key, value)?
+    }
+    if let Some(at) = except_at {
+        if list == "" { return Err(Flaw { msg: "'modules.except' needs 'internal' or 'public' beside it: it takes modules out of that list", pos: at }) }
+    }
+    return Ok(out)
+}
+
+// The patterns of the array `value`, `key` of the `[modules]` table, checked.
+fun patterns_in(doc: TomlDoc, key: str, value: Toml) -> Result<[str], Flaw> {
+    let at = found(value_pos(doc, ["modules", key]))
+    let wrong = Flaw { msg: format("'modules.{}' must be an array of module paths, as [\"wire\", \"parts.*\"]", key), pos: at }
+    let items = match value {
+        Toml.Array(xs) => xs,
+        _ => { return Err(wrong) },
+    }
+    var patterns: [str] = []
+    for x in items {
+        match x {
+            Toml.Str(s) => {
+                if !is_pattern(s) { return Err(Flaw { msg: format("'{}' in 'modules.{}' is no module path: write \"x\" for one module, \"x.*\" for all below it", s, key), pos: at }) }
+                patterns.push(s)
+            },
             _ => { return Err(wrong) },
         }
-        for x in items {
-            match x {
-                Toml.Str(s) => {
-                    if !is_pattern(s) { return Err(Flaw { msg: format("'{}' in 'modules.{}' is no module path: write \"x\" for one module, \"x.*\" for all below it", s, key), pos: at }) }
-                    patterns.push(s)
-                },
-                _ => { return Err(wrong) },
-            }
-        }
     }
-    return Ok(if list == "public" { ModuleList.Public(patterns) } else { ModuleList.Internal(patterns) })
+    return Ok(patterns)
 }
 
 fun found(pos: Option<TomlPos>) -> TomlPos {
