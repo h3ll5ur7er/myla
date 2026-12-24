@@ -170,8 +170,10 @@ def frames(tmp, rounds):
 def present(tmp, rounds):
     lib = tmp / "lib"
     shutil.copytree(ROOT / "lib", lib)
-    # Wayland's conversion is private, and only std reads raw memory
-    wayland, algebra = lib / "std/window_wayland.my", lib / "std/algebra.my"
+    # Wayland's conversion is private, only std reads raw memory, and only its
+    # own modules import the window systems': one of the copy's passes them on
+    (lib / "std/systems.my").write_text("pub import .window.x11 as x11\npub import .window.wayland as wayland\n")
+    wayland, algebra = lib / "std/window/wayland.my", lib / "std/algebra.my"
     wayland.write_text(edit(wayland.read_text(), ("\nfun put_pixels(", "\npub fun put_pixels(")))
     algebra.write_text(algebra.read_text() + "\npub fun address_of(b: [uint8]) -> int64 { return __list_addr(b) + 16i64 }\n")
     exe = tmp / "present"

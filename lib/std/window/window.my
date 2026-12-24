@@ -21,32 +21,33 @@
 //   headless `open`.
 //
 // No primitive: the headless backend is Myla, X11 is std.net's Unix socket,
-// Wayland std.window_wayland's messages over one,
-// Windows' windows are std.platform's (`window_*`, std.window_windows).
+// Wayland std.window.wayland's messages over one,
+// Windows' windows are std.platform's (`window_*`, std.window.windows).
 
-from .image import Image8, Rect, Layout, Color
-from .ioerror import IoError
-import .image as image
-import .term as term
-import .fs as fs
-import .num as num
-import .int as int_m // clamp, max
-import .str as str_m // find, split, trim, starts_with, ends_with
-import .option as option_m // unwrap_or
-from .platform import TARGET
-import .platform as os
-from .window_x11 import Conn, XError
-from .window_keys import symbol_char, Composer, Pressed, composer
-import .window_x11 as x11
-from .window_x11_wm import Wm, Box
-import .window_x11_wm as x11_wm
-import .window_wayland as wayland
-from .window_windows import Win, WinEvent
-import .window_windows as win32
-from .window_page import Page, PageEvent
-import .window_page as page_m
-import .task as task
-import .bytes as bytes_m // from_str
+from ..image import Image8, Rect, Layout, Color
+from ..ioerror import IoError
+import ..image as image
+import ..term as term
+import ..fs as fs
+import ..num as num
+import ..int as int_m // clamp, max
+import ..str as str_m // find, split, trim, starts_with, ends_with
+import ..option as option_m // unwrap_or
+from ..platform import TARGET
+import ..platform as os
+from .x11 import Conn, XError
+pub from .keys import symbol_char // what a key symbol types: for an input method's bridge (lib/ui's)
+from .keys import Composer, Pressed, composer
+import .x11 as x11
+from .x11_wm import Wm, Box
+import .x11_wm as x11_wm
+import .wayland as wayland
+from .windows import Win, WinEvent
+import .windows as win32
+from .page import Page, PageEvent
+import .page as page_m
+import ..task as task
+import ..bytes as bytes_m // from_str
 
 // --- events ----------------------------------------------------------------------
 
@@ -923,7 +924,7 @@ struct Bare {
 // title bar and not a border, in pixels.
 const TITLE_BAR_MIN: int = 9
 
-// std.window_x11_wm's number of an edge (EWMH's directions).
+// std.window.x11_wm's number of an edge (EWMH's directions).
 #test(WindowEdge.TopLeft)[0]
 #test(WindowEdge.Bottom)[5]
 #test(WindowEdge.Left)[7]
@@ -1227,7 +1228,7 @@ pub fun open(title: str, width: int, height: int, framed: bool = true) -> Result
                        colors: no_frame_colors(), state: state, lacks: false, asked: [], parts: [], typing: no_typing() })
 }
 
-// A window on the Wayland compositor (std.window_wayland).
+// A window on the Wayland compositor (std.window.wayland).
 fun open_wayland(title: str, width: int, height: int, framed: bool) -> Result<Window, WindowError> {
     let conn = match wayland.open(title, width, height, framed) {
         Ok(c) => c
@@ -1242,7 +1243,7 @@ fun open_wayland(title: str, width: int, height: int, framed: bool) -> Result<Wi
                        colors: no_frame_colors(), state: state, lacks: framed && !state.framed, asked: [], parts: [], typing: no_typing() })
 }
 
-// A window of Windows' own (std.window_windows over std.platform):
+// A window of Windows' own (std.window.windows over std.platform):
 // `Unsupported` where std.platform has none.
 fun open_win32(title: str, width: int, height: int, framed: bool) -> Result<Window, WindowError> {
     let w = match win32.open(title, width, height, framed) {
@@ -1264,7 +1265,7 @@ fun open_win32(title: str, width: int, height: int, framed: bool) -> Result<Wind
                        colors: no_frame_colors(), state: first_state(framed), lacks: false, asked: [], parts: [], typing: no_typing() })
 }
 
-// A window in a web page (std.window_page over std.platform's imports of
+// A window in a web page (std.window.page over std.platform's imports of
 // `myla_window`): the canvas the host made, its size and scale its first
 // record's (`width` by `height` CSS pixels times the display's scale).
 // `Unsupported` where the host has no canvas.
@@ -1294,7 +1295,7 @@ fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError
                        colors: no_frame_colors(), state: WindowState { maximized: false, framed: true, can_minimize: false, can_maximize: false }, lacks: false, asked: [], parts: [], typing: no_typing() })
 }
 
-// std.window_x11's error as a window's.
+// std.window.x11's error as a window's.
 fun window_error(e: XError) -> WindowError {
     return match e {
         NoDisplay(s) => WindowError.NoDisplay(s)
@@ -1422,7 +1423,7 @@ fun wayland_picture(c: wayland.Conn) -> Image8 {
     return blank_picture(w, h)
 }
 
-// The number of a cursor's shape, in `Cursor`'s order (std.window_x11's
+// The number of a cursor's shape, in `Cursor`'s order (std.window.x11's
 // `cursor_glyph` reads it).
 #test(Cursor.Arrow)[0]
 #test(Cursor.Crosshair)[11]
@@ -1780,7 +1781,7 @@ pub fun key_of_vk(vk: int, ch: int) -> Key {
     return Key.Unknown(vk)
 }
 
-// The modifiers of a record's bits (std.window_windows' MOD_*).
+// The modifiers of a record's bits (std.window.windows' MOD_*).
 #test(3)["ctrl+shift+"]
 #test(12)["alt+meta+"]
 #test(16)[""]                                   // caps lock alone
@@ -1792,7 +1793,7 @@ fun modifiers_of_bits(bits: int) -> Modifiers {
     return modifiers((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0)
 }
 
-// The button of std.window_windows' number (1 left, 2 middle, 3 right, 4
+// The button of std.window.windows' number (1 left, 2 middle, 3 right, 4
 // back, 5 forward).
 fun button_of_win(b: int) -> Button {
     return match b {
@@ -1805,7 +1806,7 @@ fun button_of_win(b: int) -> Button {
     }
 }
 
-// A page's key code (std.window_page's) as a key: a character's code
+// A page's key code (std.window.page's) as a key: a character's code
 // point, a named key's index in `Key`'s order, a function key's number.
 #test(97)[Key.Char('a')]
 #test(1114112)[Key.Enter]

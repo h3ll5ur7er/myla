@@ -1,4 +1,4 @@
-// std.window_windows — a window of Windows' own, `user32` and `gdi32`: what
+// std.window.windows — a window of Windows' own, `user32` and `gdi32`: what
 // std.window's Windows backend asks of std.platform and how it reads
 // Windows' messages.
 //
@@ -26,11 +26,11 @@
 //
 // Not here (its own task): drag and drop.
 
-from .image import Image, Image8, Rect, Layout, Color
-import .image as image
-import .platform as os
-from .ioerror import IoError
-import .ioerror as ioerror
+from ..image import Image, Image8, Rect, Layout, Color
+import ..image as image
+import ..platform as os
+from ..ioerror import IoError
+import ..ioerror as ioerror
 
 // Windows' messages std.window reads (winuser.h).
 pub const WM_DESTROY: int64 = 2

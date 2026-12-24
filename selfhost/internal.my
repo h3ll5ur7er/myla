@@ -1,0 +1,134 @@
+// internal.my: a package's internal modules (MYLA-2000), those no other
+// package may import. The package's manifest lists them:
+//
+//     [modules]
+//     internal = ["wire", "parts.*"]
+//
+// A pattern is a module's path below the package, `"parts.gear"`, or that of
+// a folder and `.*`, every module below it at any depth: `"parts.*"` leaves
+// the folder's root module `parts` (`parts/parts.my`) itself importable.
+//
+// The project tool checks the list with the rest of the manifest
+// (selfhost/project.my); the loader reads it when an import enters a package
+// from outside (`Loader.guard`), and the language server and the
+// documentation tool ask it which modules to leave out.
+
+from std.toml import parse_doc, key_pos, value_pos, Toml, TomlDoc, TomlPos
+
+// What is wrong with a list, and where in the manifest.
+#derive(Eq)
+pub struct Flaw { msg: str, pos: TomlPos }
+
+// The patterns the manifest `text` lists ([] where it has no list), of which
+// only `[modules]` is looked at.
+#test("[package]\nname = \"a\"\n")[Ok([])]
+#test("[modules]\ninternal = [\"wire\", \"parts.*\"]\n")[Ok(["wire", "parts.*"])]
+#test("[modules]\ninternal = 1\n")[Err(Flaw { msg: "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", pos: TomlPos { line: 2, col: 12, end_line: 2, end_col: 13 } })]
+#test("[modules\n")[Err(Flaw { msg: "expected '.' or ']' in a table header", pos: TomlPos { line: 1, col: 9, end_line: 0, end_col: 0 } })]
+pub fun internal_modules(text: str) -> Result<[str], Flaw> {
+    let doc = match parse_doc(text) {
+        Ok(d) => d,
+        Err(e) => { return Err(Flaw { msg: e.msg, pos: TomlPos { line: e.line, col: e.col, end_line: 0, end_col: 0 } }) },
+    }
+    match doc.root {
+        Toml.Table(members) => {
+            for (key, v) in members {
+                if key == "modules" { return modules_table(doc, v) }
+            }
+        },
+        _ => {},
+    }
+    return Ok([])
+}
+
+// The patterns of the `[modules]` table `v` of the manifest `doc`, checked.
+pub fun modules_table(doc: TomlDoc, v: Toml) -> Result<[str], Flaw> {
+    var out: [str] = []
+    let members = match v {
+        Toml.Table(ms) => ms,
+        _ => { return Err(Flaw { msg: "'modules' must be a table", pos: found(value_pos(doc, ["modules"])) }) },
+    }
+    for (key, value) in members {
+        if key != "internal" { return Err(Flaw { msg: format("unknown key '{}' in [modules] (it has internal)", key), pos: found(key_pos(doc, ["modules", key])) }) }
+        let at = found(value_pos(doc, ["modules", key]))
+        let wrong = Flaw { msg: "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", pos: at }
+        let items = match value {
+            Toml.Array(xs) => xs,
+            _ => { return Err(wrong) },
+        }
+        for x in items {
+            match x {
+                Toml.Str(s) => {
+                    if !is_pattern(s) { return Err(Flaw { msg: format("'{}' in 'modules.internal' is no module path: write \"x\" for one module, \"x.*\" for all below it", s), pos: at }) }
+                    out.push(s)
+                },
+                _ => { return Err(wrong) },
+            }
+        }
+    }
+    return Ok(out)
+}
+
+fun found(pos: Option<TomlPos>) -> TomlPos {
+    return match pos {
+        Some(p) => p,
+        None => TomlPos { line: 0, col: 0, end_line: 0, end_col: 0 },
+    }
+}
+
+// Whether `s` is a pattern: names with dots between them, `*` alone for the
+// last where there is one before it.
+#test("wire")[true]
+#test("a.b_2")[true]
+#test("größe.x")[true]
+#test("a.*")[true]
+#test("*")[false]
+#test("a.*.b")[false]
+#test("a.x*")[false]
+#test("a..b")[false]
+#test("a.")[false]
+#test("")[false]
+#test("a/b.my")[false]
+#test("a b")[false]
+fun is_pattern(s: str) -> bool {
+    let path = without_star(s)
+    if path == "" { return false }
+    for name in path.split(".") {
+        if name == "" { return false }
+        for c in name.bytes() {
+            // (a letter past ASCII is the file's business)
+            let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128u8
+            if !ok { return false }
+        }
+    }
+    return true
+}
+
+// The path of the pattern `s`: what stands before a last `.*`.
+#test("a.b")["a.b"]
+#test("a.b.*")["a.b"]
+#test("*")["*"]
+pub fun without_star(s: str) -> str {
+    if s.ends_with(".*") { return s[:s.len() - 2] }
+    return s
+}
+
+// Whether the module `name` (its path below the package, a folder's root
+// module by the folder's name) is one of `patterns`.
+#test(["wire", "parts.*"], "wire")[true]
+#test(["wire", "parts.*"], "wire.x")[false] // an exact path is one module
+#test(["wire", "parts.*"], "parts")[false]
+#test(["wire", "parts.*"], "parts.gear")[true]
+#test(["wire", "parts.*"], "parts.gear.tooth")[true]
+#test(["wire", "parts.*"], "partsx.gear")[false]
+#test([], "wire")[false]
+pub fun is_internal(patterns: [str], name: str) -> bool {
+    for p in patterns {
+        if p.ends_with(".*") {
+            if name.starts_with(p[:p.len() - 1]) { return true }
+        } else if name == p {
+            return true
+        }
+    }
+    return false
+}

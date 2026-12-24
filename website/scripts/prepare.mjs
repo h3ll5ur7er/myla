@@ -71,25 +71,15 @@ for (const f of ["window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem
 // --- the API reference ------------------------------------------------------------------
 const doc = path.join(BUILD, "doc");
 myla(["build", "tools/doc/main.my", "-o", doc]);
-// Not modules for programs: the runtime, the platform layers, and the
-// copies the loader takes for a module on Windows (`for_target`), which
-// have their twin's API (MYLA-799). std.path_windows stays: a program on any
-// target may import it to read Windows' paths.
-const internal = new Set([
-  "rt",
-  "platform",
-  "linux_calls",
-  "linux_calls_aarch64",
-  "platform_wasm",
-  "platform_windows",
-  "slice",
-  "path_style",
-  "path_style_windows",
-  "system_error_windows",
-]);
+// tools/doc leaves out the modules lib/std/myla.toml keeps internal (the
+// runtime, the platform layers, the copies the loader takes for a module on
+// another target). More are public and nothing for a reader: std.platform,
+// whose one name for programs is TARGET, std.slice, the language's own, and
+// what lib/ui's accessibility bridges take from a window.
+const unlisted = new Set(["platform.my", "slice.my", path.join("window", "com.my"), path.join("window", "mirror.my")]);
 const modules = fs
-  .readdirSync(path.join(REPO_ROOT, "lib", "std"))
-  .filter((f) => f.endsWith(".my") && !internal.has(f.replace(/\.my$/, "")))
+  .readdirSync(path.join(REPO_ROOT, "lib", "std"), { recursive: true })
+  .filter((f) => f.endsWith(".my") && !unlisted.has(f))
   .sort()
   .map((f) => path.join("lib", "std", f));
 const api = path.join(BUILD, "api.json");

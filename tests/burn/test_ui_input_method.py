@@ -503,7 +503,7 @@ class RealIbus(_OnXvfb):
 # What Windows' input method interface (imm32) is told: the caret's place
 # for its list of candidates, no context in a secret text (MYLA-1874).
 PLACES = """import std.window as window
-import std.window_com as com
+import std.window.com as com
 import std.task as task
 from std.window import TextInput
 

@@ -1,4 +1,4 @@
-// std.window_keys — what the key symbols of X11 type: the characters of the
+// std.window.keys — what the key symbols of X11 type: the characters of the
 // symbols, and the sequences of keys that type one together, dead keys (an
 // accent, then its letter) and those of the compose key.
 //
@@ -17,15 +17,15 @@
 //   first press of the compose key; a user's own file, which may name dead
 //   keys too, at the first press of either.
 // - `symbol_names` gives the symbols by the names those files, and a Wayland
-//   compositor's keymap (std.window_xkb), call them.
+//   compositor's keymap (std.window.xkb), call them.
 
-import .fs as fs
-import .str as str_m // split, trim, starts_with, find, strip_prefix
-import .option as option_m // unwrap_or
-import .map as map_m // get
-import .num as num
-import .list as list_m
-import .unicode as unicode
+import ..fs as fs
+import ..str as str_m // split, trim, starts_with, find, strip_prefix
+import ..option as option_m // unwrap_or
+import ..map as map_m // get
+import ..num as num
+import ..list as list_m
+import ..unicode as unicode
 
 // --- characters ------------------------------------------------------------------
 

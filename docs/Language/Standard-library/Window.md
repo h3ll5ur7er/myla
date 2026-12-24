@@ -289,6 +289,7 @@ async fun main() {
 | `id() -> int64`, `protocol_errors() -> int` | the system's number for the window; errors the system reported |
 | `term_key(k: Key, m: Modifiers) -> Option<Key>` | the key as [[Language/Standard-library/Term]] has it, for code that serves windows and terminals |
 | `key_of_keysym(sym)`, `key_of_vk(vk, ch)`, `key_of_page(code)` | the key for a code of X11, Windows, a web page |
+| `symbol_char(sym)` | the character a key symbol of X11 types, if it types one |
 
 ## Errors
 

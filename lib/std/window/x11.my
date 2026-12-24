@@ -1,4 +1,4 @@
-// std.window_x11 — the X11 core protocol, in Myla: what std.window's Linux
+// std.window.x11 — the X11 core protocol, in Myla: what std.window's Linux
 // backend says to an X server and how it reads the answers. No primitive:
 // the connection is std.net's Unix-domain socket, or TCP for a remote
 // display.
@@ -27,22 +27,22 @@
 //   `Conn.set_cursor`), the frame's theme variant (`_GTK_THEME_VARIANT`,
 //   MYLA-1432).
 //
-// - What a key symbol types, dead keys and the compose key: std.window_keys.
+// - What a key symbol types, dead keys and the compose key: std.window.keys.
 //
 // Not here (their own tasks): the shared-memory extension, Xcursor's themes.
 
-from .net import UnixStream, TcpStream
-from .window_keys import symbol_char, small_letter
-import .net as net
-from .ioerror import IoError
-import .fs as fs
-import .bytes as bytes_m // from_str, to_str
-import .str as str_m // find, split, trim, starts_with
-import .option as option_m // unwrap_or
-import .num as num
-import .task as task
-import .list as list_m // remove_at
-import .map as map_m // get_or
+from ..net import UnixStream, TcpStream
+from .keys import symbol_char, small_letter
+import ..net as net
+from ..ioerror import IoError
+import ..fs as fs
+import ..bytes as bytes_m // from_str, to_str
+import ..str as str_m // find, split, trim, starts_with
+import ..option as option_m // unwrap_or
+import ..num as num
+import ..task as task
+import ..list as list_m // remove_at
+import ..map as map_m // get_or
 
 // Why talking to the X server failed: std.window turns it into a
 // `WindowError`.
@@ -1471,7 +1471,7 @@ impl Conn {
 
     // The window made and mapped, titled `title`, `w` by `h`: its close
     // button sends WM_DELETE_WINDOW. Not `framed`: without the window
-    // manager's frame, where it agrees (std.window_x11_wm).
+    // manager's frame, where it agrees (std.window.x11_wm).
     priv fun make_window(var self, title: str, w: int, h: int, framed: bool = true) -> Result<(), XError> {
         self.window = self.new_id()
         self.gc = self.new_id()

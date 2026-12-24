@@ -67,7 +67,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: build/test-tools
-          key: test-tools-${{ hashFiles('lib/std/*.my', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
+          key: test-tools-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
       - name: tree-sitter CLI for the editor-grammar tests (MYLA-77)
         run: |
           npm ci --no-audit --no-fund --ignore-scripts --prefix editor/tree-sitter-myla
@@ -122,7 +122,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: build/test-tools
-          key: test-tools-${{ runner.arch }}-${{ hashFiles('lib/std/*.my', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed-aarch64.s') }}
+          key: test-tools-${{ runner.arch }}-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed-aarch64.s') }}
       - name: tree-sitter CLI for the editor-grammar tests (MYLA-77)
         run: |
           npm ci --no-audit --no-fund --ignore-scripts --prefix editor/tree-sitter-myla
@@ -160,7 +160,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: build/test-tools
-          key: test-tools-${{ hashFiles('lib/std/*.my', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
+          key: test-tools-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
       - name: The generated tests, every case (seed ${{ github.run_number }})
         env:
           MYLA_GENERATED: full
@@ -201,7 +201,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: build/test-tools
-          key: test-tools-${{ hashFiles('lib/std/*.my', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
+          key: test-tools-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
       - name: The suites for ${{ matrix.target }}
         # missing target tools fail the job instead of skipping every suite
         # (MYLA-297)
@@ -233,7 +233,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: build/test-tools
-          key: test-tools-${{ hashFiles('lib/std/*.my', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
+          key: test-tools-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
       - name: The page's test (fails, not skips, without Playwright)
         env:
           MYLA_REQUIRE_BROWSER: "1"
@@ -359,7 +359,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: The checkout's line endings are LF
         run: |
-          if grep -l $'\r' selfhost/*.my lib/std/*.my tests/burn/*.py bootstrap/seed-windows.s; then
+          if grep -l $'\r' selfhost/*.my lib/std/*.my lib/std/*/*.my lib/*/myla.toml tests/burn/*.py bootstrap/seed-windows.s; then
             echo "::error::CRLF line endings in the checkout (core.autocrlf against .gitattributes)"
             exit 1
           fi
@@ -381,7 +381,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: build/test-tools
-          key: test-tools-${{ runner.os }}-${{ hashFiles('lib/std/*.my', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed-windows.s') }}
+          key: test-tools-${{ runner.os }}-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed-windows.s') }}
       - name: Every burn suite, natively
         run: python scripts/test-target.py host
 
@@ -405,7 +405,7 @@ jobs:
       # a CR would change what the compiler reads and writes
       - name: The checkout's line endings are LF
         run: |
-          if grep -l $'\r' selfhost/*.my lib/std/*.my scripts/*.sh bootstrap/seed-windows.s; then
+          if grep -l $'\r' selfhost/*.my lib/std/*.my lib/std/*/*.my lib/*/myla.toml scripts/*.sh bootstrap/seed-windows.s; then
             echo "::error::CRLF line endings in the checkout (core.autocrlf against .gitattributes)"
             exit 1
           fi
@@ -460,7 +460,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: build/test-tools
-          key: test-tools-${{ hashFiles('lib/std/*.my', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
+          key: test-tools-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
       - name: The programs and their cases
         run: python3 scripts/windows-runner.py build build/windows-bundle
       - uses: actions/upload-artifact@v7

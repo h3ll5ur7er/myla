@@ -31,7 +31,7 @@ _THP = _thp_mode()
 # about 12 MB of small cells, with the opt-in when it has an argument; with
 # tasks (`#main async`) its chunks are mapped aligned, else as they come
 _ALLOCATES = """from std.process import args
-from std.rt import heap_huge_pages
+from std.platform import heap_huge_pages
 
 MAIN {
     if args().len() > 1 {

@@ -1,6 +1,6 @@
-// std.window_xkb — the keymap a Wayland compositor sends: the text of an
+// std.window.xkb — the keymap a Wayland compositor sends: the text of an
 // XKB keymap (`xkb_keymap { … }`, as libxkbcommon writes it), and from it the
-// symbol each key gives at the modifiers held. std.window_keys says what the
+// symbol each key gives at the modifiers held. std.window.keys says what the
 // symbols type.
 //
 // The text names everything, so this reads four things of it: the keys'
@@ -11,13 +11,13 @@
 // Not read: includes, which a compositor has resolved; a second symbol at
 // one level.
 
-import .window_keys as keys
-from .window_keys import SymbolNames, symbol_char
-import .num as num
-import .str as str_m // starts_with
-import .option as option_m // unwrap_or
-import .map as map_m // get
-import .unicode as unicode
+import .keys as keys
+from .keys import SymbolNames, symbol_char
+import ..num as num
+import ..str as str_m // starts_with
+import ..option as option_m // unwrap_or
+import ..map as map_m // get
+import ..unicode as unicode
 
 // How a key's level is chosen: the modifiers that count, and for some of
 // their combinations the level and the modifiers it leaves for the

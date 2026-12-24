@@ -10,7 +10,7 @@ How text that isn't one key a character reaches a lib/ui program ([[MYLA-1870]] 
 flowchart LR
     K["keys"] --> S["the system's input method<br/>IBus, Fcitx 5 · IMM32 · the browser"]
     S -->|"Compose, Text"| W["std.window"]
-    K -->|"dead keys, compose key (X11)"| C["std.window_keys"] --> W
+    K -->|"dead keys, compose key (X11)"| C["std.window.keys"] --> W
     W -->|"Event"| R["ui_loop"]
     R --> F["the focused field or editor<br/>draws the composition"]
     R -->|"set_text_input: the caret's box<br/>cancel_composition"| W
@@ -60,7 +60,7 @@ So one client reaches both. It speaks to `org.freedesktop.IBus` at the address I
 - **When it isn't well.** No IBus: nothing is started, and it is looked for again when the window next gets the focus. An answer that takes more than half a second lets the key through; three in a row, and the client says so on stderr and gives up until the focus comes back. One that ends is looked for again after a second.
 - `MYLA_UI_INPUT_METHOD=off` starts none.
 
-**Dead keys and the compose key** need no input method: `std.window_keys`, in std.window itself, so bare windows have them too ([[MYLA-1872]], D581, proposed). A dead key's accent and the letter after it are composed by Unicode's rules (`std.unicode.compose`), several accents in either order, with no file: `´ e` é, `^ ´ a` ấ. An accent with a letter it doesn't go with types both (`´q`), as Windows does; libX11 drops them. The compose key reads the locale's Compose file (`XCOMPOSEFILE`, `~/.XCompose`, else the system's by `compose.dir`) at its first press, 11 ms once (2026-12-23; 24 ms before the names were a table). What is pending shows as a composition that an interruption drops. The levels of AltGr and the second group of a keymap came with it, and the older sets of key symbols (Latin-2 to 4, Cyrillic, Greek, Thai, Hebrew, Arabic, the number pad), which typed nothing before.
+**Dead keys and the compose key** need no input method: `std.window.keys`, in std.window itself, so bare windows have them too ([[MYLA-1872]], D581, proposed). A dead key's accent and the letter after it are composed by Unicode's rules (`std.unicode.compose`), several accents in either order, with no file: `´ e` é, `^ ´ a` ấ. An accent with a letter it doesn't go with types both (`´q`), as Windows does; libX11 drops them. The compose key reads the locale's Compose file (`XCOMPOSEFILE`, `~/.XCompose`, else the system's by `compose.dir`) at its first press, 11 ms once (2026-12-23; 24 ms before the names were a table). What is pending shows as a composition that an interruption drops. The levels of AltGr and the second group of a keymap came with it, and the older sets of key symbols (Latin-2 to 4, Cyrillic, Greek, Thai, Hebrew, Arabic, the number pad), which typed nothing before.
 
 Against libX11's own table (`en_US.UTF-8/Compose`): 1,111 of its 1,536 sequences of dead keys give the same without the file, all of the accented letters of the European languages and Vietnamese among them. The rest are kana, sub- and superscript signs, hooked letters of African languages and an accent on a letter that already has one. Of the compose key's 3,201 sequences, 3,092 are read (2,255 before the names of Greek, Cyrillic, Hebrew and kana keys came with Wayland's keymaps, [[MYLA-1943]]).
 

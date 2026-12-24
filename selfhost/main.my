@@ -34,7 +34,7 @@
 
 from std.process import args, exit
 from std.io import eprintln, println
-from std.rt import heap_huge_pages
+from std.platform import heap_huge_pages
 from std.test import tool_mode
 from .repl import repl
 from .loader import load_options, LoadOptions, parse_package_flag, parse_feature_flag

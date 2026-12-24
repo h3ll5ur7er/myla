@@ -37,7 +37,8 @@ _RUN_MJS = os.path.join(os.path.dirname(STDLIB_ROOT), "tools", "wasm", "run.mjs"
 
 
 def _modules(target: str | None = BUILD_TARGET) -> list[str]:
-    """The names of the modules of `lib/std/` that have `#test` cases, with
+    """The modules of `lib/std/` that have `#test` cases, each by its path
+    there without `.my` (`json`, `window/x11`), with
     the platform module of `target` (by default the one the programs are
     built for, the machine's without MYLA_TEST_TARGET) and no other; with
     `target` None, every platform module."""
@@ -49,11 +50,11 @@ def _case_counts() -> dict[str, int]:
     """Each module of `lib/std/` with cases, and how many: one per `#test`
     attribute, each on a line of its own."""
     counts = {}
-    for path in sorted(glob.glob(os.path.join(STDLIB_ROOT, "std", "*.my"))):
+    for path in sorted(glob.glob(os.path.join(STDLIB_ROOT, "std", "**", "*.my"), recursive=True)):
         with open(path, encoding="utf-8") as fh:
             n = sum(1 for line in fh if line.lstrip().startswith("#test"))
         if n > 0:
-            counts[os.path.basename(path)[:-3]] = n
+            counts[os.path.relpath(path, os.path.join(STDLIB_ROOT, "std"))[:-3].replace(os.sep, "/")] = n
     return counts
 
 
@@ -61,7 +62,7 @@ _COUNTS = _case_counts()
 
 
 def _test(name: str, *flags: str) -> subprocess.CompletedProcess:
-    path = os.path.join(STDLIB_ROOT, "std", name + ".my")
+    path = os.path.join(STDLIB_ROOT, "std", *(name + ".my").split("/"))
     env = dict(os.environ)
     if TEST_TARGET == "wasm32-wasi":
         env["MYLA_EMULATOR"] = f"node {_RUN_MJS}"
@@ -72,7 +73,7 @@ def _test(name: str, *flags: str) -> subprocess.CompletedProcess:
 class StdModuleCases(unittest.TestCase):
     def test_modules_are_found(self) -> None:
         names = _modules()
-        for expected in ("json", "num", "fmt", "test"):
+        for expected in ("json", "num", "fmt", "test", "window/window", "window/x11"):
             self.assertIn(expected, names)
         # each target's own platform module, and only that one (MYLA-397)
         self.assertIn("platform_wasm", _modules("wasm32-wasi"))
@@ -108,7 +109,7 @@ class StdModuleCases(unittest.TestCase):
                 continue
             with self.subTest(module=name):
                 # a module whose cases need what the target lacks yet
-                why = program_excuse("std." + name)
+                why = program_excuse("std." + name.replace("/", "."))
                 if why:
                     self.skipTest(why)
                 self._passes_all(_test(name, *flags), name)

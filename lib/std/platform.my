@@ -100,9 +100,6 @@ pub const SOCKETS: bool = true
 pub const POLLER: bool = true
 // Whether memory unmapped goes back to the system (munmap gives a mapping back).
 pub const RETURNS_MEMORY: bool = true
-// Whether `advise_huge_pages` can back memory with huge pages, 2 MiB each
-// (transparent huge pages).
-pub const HUGE_PAGES: bool = true
 // How much of a chunk of the heap std.rt commits at a time: 0, as mapped
 // memory is usable at once (MYLA-861).
 pub const HEAP_COMMIT: int64 = 0
@@ -2033,6 +2030,27 @@ pub fun advise_huge_pages(p: int64, n: int64) {
     sys(SYS_MADVISE, p, n, 14)  // MADV_HUGEPAGE
 }
 
+const HUGE_PAGE: int64 = 2097152  // 2 MiB, a huge page of x86-64's and aarch64's
+
+// The toolchain's opt-in to huge pages for the heap (MYLA-608): every
+// chunk std.rt maps from now on is advised (`advise_huge_pages`), and so is
+// the rest of this worker's arena from its next 2 MiB boundary, where it
+// goes on (the bytes before it skipped: a 2 MiB part already touched faults
+// 4 KB at a time). A check of a small program touches a few MB of fresh
+// heap, a fault for each 4 KB without this, one for each 2 MiB with it; but
+// each worker that allocates zeroes a whole 2 MiB page at once, which only a
+// program that allocates that much gains from, so it is the toolchain's
+// choice, not every program's.
+pub fun heap_huge_pages() {
+    __store64(__rt_addr("__heap_huge"), 1)
+    let end = __rt_get("__heap_end")
+    let at = (__rt_get("__heap_ptr") + HUGE_PAGE - 1) & -HUGE_PAGE
+    if at < end {
+        advise_huge_pages(at, end - at)
+        __store64(__rt_addr("__heap_ptr"), at)
+    }
+}
+
 // --- time ----------------------------------------------------------------------
 // The clocks are read into, and a sleep's time kept in, `__clock_ts`: with
 // tasks each thread's own (its block), not a cell of the heap, so a worker
@@ -2261,7 +2279,7 @@ pub fun exit(code: int64) {
 // --- windows (MYLA-1106): none here ------------------------------------------------
 // A window of the system's own window layer: Windows' (`user32`, std/
 // platform_windows.my); Linux's windows are X11's, spoken over a socket by
-// std.window_x11, so these are UNSUPPORTED and nothing.
+// std.window.x11, so these are UNSUPPORTED and nothing.
 
 // A window titled `title` with a client area of `width` by `height`
 // pixels, shown: its record, or minus the cause.

@@ -80,9 +80,6 @@ pub const SOCKETS: bool = false
 pub const POLLER: bool = true
 // Whether memory unmapped goes back to the system (the linear memory doesn't shrink).
 pub const RETURNS_MEMORY: bool = false
-// Whether `advise_huge_pages` can back memory with huge pages (the linear
-// memory's pages are the engine's).
-pub const HUGE_PAGES: bool = false
 // How much of a chunk of the heap std.rt commits at a time: 0, as mapped
 // memory is usable at once (MYLA-861).
 pub const HEAP_COMMIT: int64 = 0
@@ -1040,7 +1037,11 @@ pub fun own_job() -> bool {
     return false
 }
 
-// No huge pages to ask for: nothing changes.
+// No huge pages to ask for (the linear memory's are the engine's): nothing
+// changes.
+pub fun heap_huge_pages() {
+}
+
 pub fun advise_huge_pages(p: int64, n: int64) {
 }
 
@@ -1208,7 +1209,7 @@ pub fun poller_forget_socket(p: int64, h: int64) {
 // poller watches: the host's `poll_oneoff` counts it ready while the
 // canvas has events to take, so a task waits for the window as for a
 // file, beside the clock and the other tasks. The records `window_take`
-// gives are std.window_page's, four i32 words `[kind][a][b][c]`; the
+// gives are std.window.page's, four i32 words `[kind][a][b][c]`; the
 // pictures are RGBA, a canvas's `ImageData` (Windows' are BGRX).
 
 const W_WIN_OPEN: int64 = 32
@@ -1252,7 +1253,7 @@ pub fun window_fd(w: int64) -> int64 {
 }
 
 // The records of the window `w` waiting (four words each: the kind and
-// three numbers, std.window_page's), taken.
+// three numbers, std.window.page's), taken.
 pub fun window_take(w: int64) -> [int64] {
     var out: [int64] = []
     let buf = __alloc(16 * WIN_TAKE_CAP)

@@ -1,0 +1,6 @@
+module error: cannot import 'gears.parts.rim': the module is internal to package 'gears'
+  --> examples/errors/module_internal_module_below_a_folder.my:7:8
+  |
+7 | import gears.parts.rim as rim
+  |        ^^^^^^^^^^^^^^^
+note: its package's myla.toml lists it under [modules] internal

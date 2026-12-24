@@ -2265,9 +2265,10 @@ class BootstrapLink(unittest.TestCase):
 
 # MYLA-723: what a program run on the machine the tools run on reads of the
 # standard library's modules that a target has copies of
-HOST_PATHS = ('import std.path as path\nimport std.platform as platform\nimport std.path_style as style\n\n'
+HOST_PATHS = ('import std.path as path\nimport std.platform as platform\nimport std.fs as fs\n\n'
               'fun main() {\n    print(path.parent("a\\\\b").unwrap_or("none"))\n    print(platform.TARGET)\n'
-              '    print(style.WINDOWS)\n}\n')
+              # std.fs reads std.path_style (internal to std): `\\` parts a path's folders
+              '    let made = fs.make_dir_all("d723\\\\e")\n    print(fs.is_dir("d723/e"))\n}\n')
 HOST_TESTS = ('import std.path as path\nimport std.test as test\nfrom std.process import env\n\n'
               '#test("a\\\\b")[Some("a")]\nfun up(p: str) -> Option<str> {\n    return path.parent(p)\n}\n\n'
               # MYLA-729: the interpreter's case root under %TEMP%, joined with `\`

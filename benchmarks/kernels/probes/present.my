@@ -3,8 +3,7 @@
 // shares with the compositor (here, a list's; probes.py lends the address).
 import std.image as image
 import std.time as time
-import std.window_x11 as x11
-import std.window_wayland as wayland
+from std.systems import x11, wayland // the probe's own copy of std has it
 from std.algebra import address_of
 
 fun main() {

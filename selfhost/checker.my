@@ -546,12 +546,14 @@ fun generic_name(n: str, args: [Type]) -> str {
 // the program's by its name, `program_package`, D400).
 #test("std")["the standard library"]
 #test("ui")["the UI library"]
+#test("nn")["the neural network library"]
 #test("pkg:geo")["package 'geo'"]
 #test("prog:genbeya_lite")["package 'genbeya_lite'"]
 #test("")["the program"] // a program without a name
 pub fun package_words(pkg: str) -> str {
     if pkg == "std" { return "the standard library" }
     if pkg == "ui" { return "the UI library" }
+    if pkg == "nn" { return "the neural network library" }
     if pkg.starts_with("pkg:") { return format("package '{}'", pkg[4:]) }
     if pkg.starts_with("prog:") { return format("package '{}'", pkg[5:]) }
     return "the program"

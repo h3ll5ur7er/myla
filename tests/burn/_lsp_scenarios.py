@@ -718,6 +718,37 @@ class ProjectScenarios(LspRequestHelpers):
             {"text": APP_MAIN.replace("print(geo.area(2) + square_area(Square { side: 3 }))", "print(geo.")}]})
         self.assertEqual(self.labels(uri, 3, len("    print(geo.")), ["area"])
 
+    def test_internal_modules_complete_only_inside_their_package(self):
+        # MYLA-2000: what the dependency's `[modules] internal` lists isn't
+        # offered in the project's imports, an import of it is an error, and
+        # its names still have their hover and definition; the dependency's
+        # own files are offered them
+        self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\ninternal = ["shapes", "parts.*"]\n')
+        self.write_in(self.geo, "src/parts/parts.my", "pub fun p() -> int {\n    return 1\n}\n")
+        self.write_in(self.geo, "src/parts/gear.my", "pub fun g() -> int {\n    return 1\n}\n")
+        self.write_in(self.geo, "src/bits/bit.my", "pub fun b() -> int {\n    return 1\n}\n")
+        uri = self.open_src("src/main.my", "import geo.\nfrom geo.shapes import square_area\nfrom geo.shapes import \nimport geo.parts.\nimport std.\n")
+        self.assertEqual(self.labels(uri, 0, len("import geo.")), ["bits", "geo", "parts"])
+        self.assertEqual(self.labels(uri, 2, len("from geo.shapes import ")), [])
+        self.assertEqual(self.labels(uri, 3, len("import geo.parts.")), [])
+        std = self.labels(uri, 4, len("import std."))
+        self.assertIn("str", std)
+        self.assertNotIn("rt", std)
+        self.assertEqual(self.at("textDocument/definition", uri, 1, 26),
+                         {"uri": self.geo_file("shapes.my"), "range": rng(2, 8, 19)})
+        path = self.write_in(self.geo, "src/other.my", "")
+        other = _uri(path)
+        text = "import .\nimport .parts.\n"
+        self.client.send("textDocument/didOpen", {"textDocument": {"uri": other, "languageId": "myla", "version": 1, "text": text}})
+        self.assertEqual(self.labels(other, 1, len("import .parts.")), ["gear", "parts"])
+        self.assertIn("shapes", self.labels(other, 0, len("import .")))
+
+    def test_an_import_of_an_internal_module_is_an_error(self):
+        self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\ninternal = ["shapes"]\n')
+        uri = self.open_src("src/main.my", APP_MAIN)
+        self.assertEqual(self.client.diagnostics(1), {uri: ["cannot import 'geo.shapes': the module is internal to package 'geo'\n"
+                                                             "note: its package's myla.toml lists it under [modules] internal"]})
+
     def test_priv_members_complete_only_inside_their_package(self):
         # D395, MYLA-1480: the dependency's `priv` field and method aren't
         # offered to the program, which can't reach them (its check says so),

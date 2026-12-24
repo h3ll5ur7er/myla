@@ -117,6 +117,35 @@ pub fun new_stack<T>() -> Stack<T> {
 - `#derive` still covers private fields.
 - `priv` doesn't go on top-level declarations (they are private without `pub`), on a trait's methods, or on an actor's fields.
 
+### Internal modules
+
+In a package, `pub` makes a declaration visible to every user of the package, even where only its own modules should use it. So a package can keep whole modules to itself: list them in its `myla.toml`.
+
+```toml
+[modules]
+internal = ["wire", "parts.*"]
+```
+
+| Pattern | Hides |
+| --- | --- |
+| `"wire"` | the module `wire` (`src/wire.my` or `src/wire/wire.my`) |
+| `"parts.gear"` | the module `gear` in the folder `parts` |
+| `"parts.*"` | every module below `parts`, at any depth, but not `parts` itself |
+
+Another package, or a program, that imports one gets an error:
+
+```
+module error: cannot import 'geo.wire': the module is internal to package 'geo'
+```
+
+- The package's own modules and its tests import them as before.
+- A public module can pass on what others may use: `pub from .wire import Load`. Users then write `from geo import Load`.
+- Paths start below the package, without its name: `"wire"`, not `"geo.wire"`. In the package itself, `myla check` reports a pattern that names no module.
+- Editors don't offer internal modules outside their package.
+- Without a list, every module can be imported.
+
+`priv` hides a member of a type, `internal` a whole module. A library usually has one public module, named as the package, and keeps the rest internal.
+
 ## Packages (dependencies)
 
 A package is a folder of modules that several programs can use. A project lists its packages in `myla.toml` ([[Getting started#projects]]):
@@ -185,6 +214,7 @@ A program that says `geo.grids = false` is built without the first `return` and 
 
 - **`import std.math`, then `math.sqrt`**: `unknown name 'math'`. Add `as math`.
 - **`module 'geometry' does not export 'size'`**: `declarations are private unless marked 'pub'`. Mark it.
+- **`cannot import 'std.rt': the module is internal to the standard library`**: it isn't for programs. Look for what you need in [[Language/Standard-library]].
 - **`from m import *`**: `expected an imported name, found '*'`. List the names.
 - **`import geometry` for a file in a subfolder**: the path starts at the main file's folder. For a neighbour of the current file, write `.geometry`.
 - **`args.Spec { … }`**: `unknown function 'args.Spec'`. A literal needs `from std.args import Spec`.

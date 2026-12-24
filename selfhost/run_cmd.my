@@ -27,12 +27,11 @@ from std.fs import exists, is_dir, list_dir, make_dir_all, write_to_file, read_t
 from std.io import eprintln, write
 from std.process import args, env, exit, command, Stdio, ExitStatus
 from std.time import now_ns
-from std.rt import heap_huge_pages
+from std.platform import heap_huge_pages
 import std.hash as hash
 import std.signal as signal
-import std.path_style as style
 from .loader import LoadOptions
-from .target import Target, Names, host, toolchain
+from .target import Target, Names, host, toolchain, WINDOWS
 from .driver import compile_program, link_program, cmd_interp, absolute
 
 // How many programs a cache root keeps: the newest built, the others removed
@@ -151,7 +150,7 @@ pub fun cached_build(file: str, opts: LoadOptions, root: str, variant: str) -> B
 // Windows, else `$XDG_CACHE_HOME/myla/run` or `$HOME/.cache/myla/run`; the
 // temporary directory's `myla-cache/run` without them.
 pub fun user_cache_root() -> str {
-    if style.WINDOWS {
+    if WINDOWS {
         let local = env_or("LOCALAPPDATA")
         if local != "" { return join(join(local, "myla"), "run") }
     } else {
@@ -175,7 +174,7 @@ fun env_or(name: str) -> str {
 // on (`\` on Windows): paths of the run cache, given to the file system,
 // never shown.
 fun join(dir: str, name: str) -> str {
-    return join_on(dir, name, style.WINDOWS)
+    return join_on(dir, name, WINDOWS)
 }
 
 // `dir` and `name` joined, with `\` when `win` (a `dir` that ends in either
@@ -416,9 +415,9 @@ fun missing_tools(target: Target) -> str {
 // with a separator as it is, else in a directory of PATH (with `.exe` on
 // Windows; an empty entry the working directory).
 fun on_path(name: str) -> bool {
-    if name.contains("/") || (style.WINDOWS && name.contains("\\")) { return exists(name) }
+    if name.contains("/") || (WINDOWS && name.contains("\\")) { return exists(name) }
     let path = env_or("PATH")
-    let sep = if style.WINDOWS { 59u8 } else { 58u8 }   // ";", ":"
+    let sep = if WINDOWS { 59u8 } else { 58u8 }   // ";", ":"
     var dirs: [str] = []
     var start = 0
     var i = 0
@@ -432,7 +431,7 @@ fun on_path(name: str) -> bool {
     for d in dirs {
         let dir = if d == "" { "." } else { d }
         if exists(join(dir, name)) && !is_dir(join(dir, name)) { return true }
-        if style.WINDOWS && exists(join(dir, name + ".exe")) { return true }
+        if WINDOWS && exists(join(dir, name + ".exe")) { return true }
     }
     return false
 }

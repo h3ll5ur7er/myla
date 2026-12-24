@@ -92,9 +92,6 @@ pub const SOCKETS: bool = true
 pub const POLLER: bool = true
 // Whether memory unmapped goes back to the system (VirtualFree).
 pub const RETURNS_MEMORY: bool = true
-// Whether `advise_huge_pages` can back memory with huge pages (large pages
-// need a privilege a program rarely holds: none asked for).
-pub const HUGE_PAGES: bool = false
 // How much of a chunk of the heap std.rt commits at a time, as its cells
 // reach it (`reserve_memory`, `commit_memory`): Windows counts committed
 // memory against the system's limit, RAM and page file, and a chunk
@@ -5271,7 +5268,11 @@ pub fun unmap_memory(p: int64, n: int64) {
     }
 }
 
-// No huge pages to ask for: nothing changes.
+// No huge pages to ask for (large ones need a privilege a program rarely
+// holds): nothing changes.
+pub fun heap_huge_pages() {
+}
+
 pub fun advise_huge_pages(p: int64, n: int64) {
 }
 

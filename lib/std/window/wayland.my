@@ -1,4 +1,4 @@
-// std.window_wayland — the Wayland protocol, in Myla: what std.window's
+// std.window.wayland — the Wayland protocol, in Myla: what std.window's
 // second Linux backend says to a compositor and how it reads the answers
 // (docs/Architecture/UI/Wayland.md). No library: the socket, the descriptors
 // beside its bytes and the shared memory are std.platform's.
@@ -20,24 +20,24 @@
 // Not here (their own tasks): touch, drag and drop between programs, more
 // than one seat, `WAYLAND_SOCKET`.
 
-from .io import eprint
-from .window_x11 import XError, text_of, latin1_of
-from .ioerror import IoError, from_cause
-from .image import Rect, rect
-import .image as image
-import .platform as os
-import .str as str_m // rfind, starts_with
-import .option as option_m // unwrap_or
-import .int as int_m // max, min
-import .float as float_m // round
-import .list as list_m // insert, remove_at
-import .map as map_m // get
-import .bytes as bytes_m // from_str, to_str
-import .num as num
-import .window_xkb as xkb
-from .window_xkb import Keymap
-import .window_cursor as cursors
-from .window_cursor import CursorPicture
+from ..io import eprint
+from .x11 import XError, text_of, latin1_of
+from ..ioerror import IoError, from_cause
+from ..image import Rect, rect
+import ..image as image
+import ..platform as os
+import ..str as str_m // rfind, starts_with
+import ..option as option_m // unwrap_or
+import ..int as int_m // max, min
+import ..float as float_m // round
+import ..list as list_m // insert, remove_at
+import ..map as map_m // get
+import ..bytes as bytes_m // from_str, to_str
+import ..num as num
+import .xkb as xkb
+from .xkb import Keymap
+import .cursor as cursors
+from .cursor import CursorPicture
 
 // What happened to the window, in pixels.
 pub enum WlEvent {

@@ -3,7 +3,7 @@
 //
 // A bridge of `ui/access.my` (an `async (AccessPort) -> ()`) that the run's
 // loop starts by itself for a window of Windows' (`ON_WINDOWS`). Every
-// element is a COM object of std.window_com's with a fixed set of
+// element is a COM object of std.window.com's with a fixed set of
 // interfaces; a screen reader's calls arrive as `ComCall`s and are answered
 // by this bridge's task from the latest snapshot, never by the UI task; an
 // action goes back to the loop as `port.act`. The system's first question
@@ -16,8 +16,8 @@
 // What isn't verified against a real screen reader is marked "(unverified)".
 
 import std.task as task
-import std.window_com as com
-from std.window_com import ComServer, ComCall
+import std.window.com as com
+from std.window.com import ComServer, ComCall
 from std.platform import TARGET
 from .access import AccessPort, Snapshot, Update, Change
 from .events import Semantic
@@ -93,7 +93,7 @@ const EV_ELEMENT_SELECTED: int = 20012
 const EV_WINDOW_OPENED: int = 20016
 const EV_LIVE_REGION_CHANGED: int = 20024
 
-// HRESULTs besides std.window_com's.
+// HRESULTs besides std.window.com's.
 const E_NOT_ENABLED: int64 = 2147746304i64               // 0x80040200
 const E_NOT_AVAILABLE: int64 = 2147746305i64             // 0x80040201
 const E_INVALID_OPERATION: int64 = 2148734217i64         // 0x80131509

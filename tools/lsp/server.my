@@ -24,9 +24,9 @@ from ...selfhost.stdroot import EMBEDDED_ROOT
 from ...selfhost.diag import Report, all_reports, caret_range, warning_name
 from ...selfhost.checker import build_checker_lazy, package_words
 from ...selfhost.tokens import SrcSpan
+from ...selfhost.target import WINDOWS
 from .protocol import Channel, Incoming, send, response, error_response, notification, str_field, field_or_null
 from .text import lines_of, to_lsp, word_end, uri_path, path_uri, drive_upper, is_word, Pos
-import std.path_style as style
 from .symbols import Symbol, SymKind, Range, document_symbols, outline, best_match, lsp_kind, start_key, is_member_kind, kind_eq, is_priv_detail
 from .features import Location, identifier_at, identifier_ranges, render, is_member_access, completion_keywords, lexes, completion_attempts
 from .workspace import Workspace, Entry, new_workspace
@@ -83,7 +83,7 @@ struct Good { text: str, symbols: [Symbol] }
 pub fun new_server(stdlib: str) -> Server {
     // a drive spelled as the documents' (MYLA-938): an editor may write `c:\`
     // and without a symbolic link, as the documents' and the roots' (MYLA-1383)
-    var lib = drive_upper(stdlib, style.WINDOWS)
+    var lib = drive_upper(stdlib, WINDOWS)
     if lib != EMBEDDED_ROOT { lib = resolved_path(lib) }
     return Server { ch: Channel { input: stdin() }, stdlib: lib, docs: [:], paths: [:], dirty: [], urgent: false,
                     elsewhere: [:], shut_down: false, ws: new_workspace(), good: [:], resolved: [:], known: [:], stamp: 0,
@@ -1793,13 +1793,13 @@ fun resolved_path(p: str) -> str {
     if p == "" { return "" }
     let n = normalize(p)
     match canonical(n) {
-        Ok(c) => { return normalize(drive_upper(c, style.WINDOWS)) },
+        Ok(c) => { return normalize(drive_upper(c, WINDOWS)) },
         Err(_) => {},
     }
     let dir = dirname_of(n)
     if dir == "" { return n }
     return match canonical(dir) {
-        Ok(c) => normalize(drive_upper(c, style.WINDOWS) + "/" + base_name(n)),
+        Ok(c) => normalize(drive_upper(c, WINDOWS) + "/" + base_name(n)),
         Err(_) => n,
     }
 }
@@ -1822,7 +1822,7 @@ fun workspace_roots(params: Json) -> [str] {
         if p != "" { roots.push(p) }
     }
     let root_path = str_field(params, "rootPath")
-    if roots.len() == 0 && root_path != "" { roots.push(resolved_path(drive_upper(root_path, style.WINDOWS))) }
+    if roots.len() == 0 && root_path != "" { roots.push(resolved_path(drive_upper(root_path, WINDOWS))) }
     return roots
 }
 

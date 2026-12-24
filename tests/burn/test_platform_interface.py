@@ -45,7 +45,7 @@ MODULES = {"x86_64-linux": "platform.my", "aarch64-linux": "platform.my", "wasm3
 # (its `TARGET` is the copy's `TARGET_NAME`)
 CALLS = {"x86_64-linux": "linux_calls.my", "aarch64-linux": "linux_calls_aarch64.my"}
 # the constants that tell the targets apart
-PER_TARGET = {"TARGET", "RETURNS_MEMORY", "HUGE_PAGES", "HEAP_COMMIT", "PROCESSES", "SOCKETS"}
+PER_TARGET = {"TARGET", "RETURNS_MEMORY", "HEAP_COMMIT", "PROCESSES", "SOCKETS"}
 # a target's own entry points, which its back end calls by name
 # (`backend_std_functions`): wasm32's and Windows' starts, which lay out the
 # arguments

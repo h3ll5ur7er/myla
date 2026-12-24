@@ -1,0 +1,13 @@
+// The same for a package: `gears` passes on `Load` and `load` from its
+// internal module `wire`, which only its own modules import.
+//~ package: gears=packages/gears
+//~ module error: cannot import 'gears.wire': the module is internal to package 'gears'
+//~ span: gears.wire
+//~ note: its package's myla.toml lists it under [modules] internal
+from gears import Load
+from gears.wire import load
+
+fun main() {
+    let l: Load = load(3)
+    print(l.weight)
+}

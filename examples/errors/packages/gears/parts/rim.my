@@ -1,0 +1,5 @@
+// Internal with everything else below `parts`.
+#test()[8]
+pub fun spokes() -> int {
+    return 8
+}
