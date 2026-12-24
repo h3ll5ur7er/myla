@@ -87,9 +87,14 @@ class WasmPage(unittest.TestCase):
         for path in sorted(glob.glob(os.path.join(_REPO, "examples", "*.my"))):
             with open(path, encoding="utf-8") as fh:
                 cases.append((os.path.basename(path), fh.read()))
-        # (two processes of Node, each with a time limit of its own)
-        got = (self.page([{"op": "run", "files": t} for _, t in cases])
-               + self.page([{"op": "test", "files": t} for _, t in cases]))
+        # (four processes of Node, each with a time limit of its own: one for
+        # all the runs took past 600 s on CI's Windows machine beside the
+        # other long suites, MYLA-2054)
+        half = len(cases) // 2
+        got = []
+        for op in ("run", "test"):
+            for part in (cases[:half], cases[half:]):
+                got += self.page([{"op": op, "files": t} for _, t in part])
         for i, (name, text) in enumerate(cases):
             with self.subTest(example=name):
                 out, err, code = self.native("interp", text)

@@ -240,7 +240,20 @@ class Reference(unittest.TestCase):
         std = os.path.join(_REPO, "lib", "std")
         modules = sorted(glob.glob(os.path.join(std, "**", "*.my"), recursive=True))
         with open(os.path.join(std, "myla.toml"), "rb") as fh:
-            internal = {"std." + m for m in tomllib.load(fh)["modules"]["internal"]}
+            patterns = tomllib.load(fh)["modules"]["internal"]
+
+        def named(path: str) -> str:
+            parts = os.path.relpath(path, std)[:-3].split(os.sep)
+            if len(parts) > 1 and parts[-1] == parts[-2]:
+                parts.pop()         # a folder's root module
+            return ".".join(parts)
+
+        def hidden(name: str) -> bool:
+            # an exact path, or `x.*` for what is below `x`
+            return any(name.startswith(p[:-1]) if p.endswith(".*") else name == p for p in patterns)
+
+        internal = {"std." + named(m) for m in modules if hidden(named(m))}
+        self.assertGreater(len(internal), len(patterns))
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "api.json")
             p = subprocess.run([myla_tool("tools/doc/main.my", "doc"), "-o", out, *modules], capture_output=True, text=True, timeout=300)
