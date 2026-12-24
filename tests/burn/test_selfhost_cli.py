@@ -325,7 +325,7 @@ fun after() -> int { return 7 }
 def _sources_with_tests() -> list[str]:
     files = (recorded_examples() + glob.glob(os.path.join(_REPO, "selfhost", "*.my"))
              + glob.glob(os.path.join(_REPO, "tools", "*", "*.my"))
-             + glob.glob(os.path.join(_REPO, "lib", "std", "*.my")))
+             + glob.glob(os.path.join(_REPO, "lib", "std", "**", "*.my"), recursive=True))
     out = []
     for f in sorted(files):
         with open(f, encoding="utf-8") as fh:

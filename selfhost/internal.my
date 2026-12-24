@@ -1,0 +1,239 @@
+// internal.my: a package's internal modules (MYLA-2000), those no other
+// package may import. The package's manifest lists them:
+//
+//     [modules]
+//     internal = ["wire", "parts.*"]
+//
+// or, instead, the modules other packages can import (`public = [...]`,
+// MYLA-2040): every other one is internal then, but the package's root
+// module, which is always public. A manifest has one of the lists, or none.
+// Beside the one it has, `except = [...]` takes modules out of it again
+// (MYLA-2041): `internal = ["parts.*"]` with `except = ["parts.gear"]` hides
+// all below `parts` but `parts.gear`.
+//
+// A pattern is a module's path below the package, `"parts.gear"`, or that of
+// a folder and `.*`, every module below it at any depth: `"parts.*"` doesn't
+// name the folder's root module `parts` (`parts/parts.my`) itself.
+//
+// The project tool checks the list with the rest of the manifest
+// (selfhost/project.my); the loader reads it when an import enters a package
+// from outside (`Loader.guard`), and the language server and the
+// documentation tool ask it which modules to leave out.
+
+from std.toml import parse_doc, key_pos, value_pos, Toml, TomlDoc, TomlPos
+
+// What is wrong with a list, and where in the manifest.
+#derive(Eq)
+pub struct Flaw { msg: str, pos: TomlPos }
+
+// The lists of a manifest: the modules it hides from other packages, or, with
+// `public`, those it shows, hiding the others; and the modules `except` takes
+// out of that list again (MYLA-2041).
+#derive(Eq)
+pub struct ModuleList { public: bool, patterns: [str], except: [str] }
+
+// The list of a manifest without one: every module is public.
+#test()[ModuleList { public: false, patterns: [], except: [] }]
+pub fun no_list() -> ModuleList {
+    return ModuleList { public: false, patterns: [], except: [] }
+}
+
+impl ModuleList {
+    // The list's key in the manifest.
+    #test(no_list())["internal"]
+    #test(ModuleList { public: true, patterns: ["a"], except: [] })["public"]
+    fun key(self) -> str {
+        return if self.public { "public" } else { "internal" }
+    }
+
+    // Whether the module `name` (its path below the package, a folder's root
+    // module by the folder's name) is hidden from other packages.
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "wire")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts")[false]
+    #test(ModuleList { public: false, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.gear")[false]
+    #test(ModuleList { public: false, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.rim")[true]
+    #test(no_list(), "wire")[false]
+    #test(ModuleList { public: true, patterns: ["parts"], except: [] }, "wire")[true]
+    #test(ModuleList { public: true, patterns: ["parts"], except: [] }, "parts")[false]
+    #test(ModuleList { public: true, patterns: ["parts"], except: [] }, "parts.gear")[true]
+    #test(ModuleList { public: true, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.gear")[true]
+    #test(ModuleList { public: true, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.rim")[false]
+    #test(ModuleList { public: true, patterns: [], except: [] }, "wire")[true]
+    fun hides(self, name: str) -> bool {
+        let listed = is_listed(self.patterns, name) && !is_listed(self.except, name)
+        return listed != self.public
+    }
+
+    // Why the module `name`, which the list hides, is hidden: what the
+    // manifest says of it.
+    #test(ModuleList { public: false, patterns: ["wire"], except: [] }, "wire")["lists it under [modules] internal"]
+    #test(ModuleList { public: true, patterns: ["parts.*"], except: ["parts.gear"] }, "wire")["doesn't list it under [modules] public"]
+    #test(ModuleList { public: true, patterns: ["parts.*"], except: ["parts.gear"] }, "parts.gear")["lists it under [modules] except"]
+    fun reason(self, name: str) -> str {
+        if !self.public { return "lists it under [modules] internal" }
+        if is_listed(self.except, name) { return "lists it under [modules] except" }
+        return "doesn't list it under [modules] public"
+    }
+
+    // Whether one pattern of the list names every module that `p`, a pattern
+    // of `except`, can name: else `p` takes nothing, or not all it says, out
+    // of the list.
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts.gear")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts.gear.*")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts.*")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "wire")[true]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "parts")[false]
+    #test(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] }, "wire.*")[false]
+    #test(ModuleList { public: false, patterns: ["parts.gear"], except: [] }, "parts.*")[false]
+    fun covers(self, p: str) -> bool {
+        // (a pattern is below `parts.` as a module's name is)
+        return is_listed(self.patterns, p)
+    }
+}
+
+// The list in the manifest `text` of the package imported as `pkg`, of which
+// only `[modules]` is looked at. The package's root module, `pkg` itself
+// (`geo/geo.my`), is added to a list of public modules, and no `except` takes
+// it out (the package's own build refuses that).
+#test("[package]\nname = \"a\"\n", "a")[Ok(no_list())]
+#test("[modules]\ninternal = [\"wire\", \"parts.*\"]\n", "a")[Ok(ModuleList { public: false, patterns: ["wire", "parts.*"], except: [] })]
+#test("[modules]\npublic = [\"parts.*\"]\n", "a")[Ok(ModuleList { public: true, patterns: ["parts.*", "a"], except: [] })]
+#test("[modules]\nexcept = [\"a\", \"parts.x\"]\npublic = [\"parts.*\"]\n", "a")[Ok(ModuleList { public: true, patterns: ["parts.*", "a"], except: ["parts.x"] })]
+#test("[modules]\npublic = []\n", "a")[Ok(ModuleList { public: true, patterns: ["a"], except: [] })]
+#test("[modules]\ninternal = 1\n", "a")[Err(Flaw { msg: "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", pos: TomlPos { line: 2, col: 12, end_line: 2, end_col: 13 } })]
+#test("[modules\n", "a")[Err(Flaw { msg: "expected '.' or ']' in a table header", pos: TomlPos { line: 1, col: 9, end_line: 0, end_col: 0 } })]
+pub fun module_list(text: str, pkg: str) -> Result<ModuleList, Flaw> {
+    let doc = match parse_doc(text) {
+        Ok(d) => d,
+        Err(e) => { return Err(Flaw { msg: e.msg, pos: TomlPos { line: e.line, col: e.col, end_line: 0, end_col: 0 } }) },
+    }
+    match doc.root {
+        Toml.Table(members) => {
+            for (key, v) in members {
+                if key == "modules" {
+                    var list = modules_table(doc, v)?
+                    if list.public {
+                        list.patterns.push(pkg)
+                        list.except = list.except.filter((p) => p != pkg)
+                    }
+                    return Ok(list)
+                }
+            }
+        },
+        _ => {},
+    }
+    return Ok(no_list())
+}
+
+// The lists of the `[modules]` table `v` of the manifest `doc`, checked.
+pub fun modules_table(doc: TomlDoc, v: Toml) -> Result<ModuleList, Flaw> {
+    var out = no_list()
+    var list = ""           // the key of the list there is, `except` apart
+    var except_at: Option<TomlPos> = None
+    let members = match v {
+        Toml.Table(ms) => ms,
+        _ => { return Err(Flaw { msg: "'modules' must be a table", pos: found(value_pos(doc, ["modules"])) }) },
+    }
+    for (key, value) in members {
+        let key_at = found(key_pos(doc, ["modules", key]))
+        if key == "except" {
+            except_at = Some(key_at)
+            out.except = patterns_in(doc, key, value)?
+            continue
+        }
+        if key != "internal" && key != "public" { return Err(Flaw { msg: format("unknown key '{}' in [modules] (it has internal, public and except)", key), pos: key_at }) }
+        if list != "" { return Err(Flaw { msg: "[modules] has 'internal' or 'public', not both: list the modules other packages can't import, or those they can", pos: key_at }) }
+        list = key
+        out.public = key == "public"
+        out.patterns = patterns_in(doc, key, value)?
+    }
+    if let Some(at) = except_at {
+        if list == "" { return Err(Flaw { msg: "'modules.except' needs 'internal' or 'public' beside it: it takes modules out of that list", pos: at }) }
+    }
+    return Ok(out)
+}
+
+// The patterns of the array `value`, `key` of the `[modules]` table, checked.
+fun patterns_in(doc: TomlDoc, key: str, value: Toml) -> Result<[str], Flaw> {
+    let at = found(value_pos(doc, ["modules", key]))
+    let wrong = Flaw { msg: format("'modules.{}' must be an array of module paths, as [\"wire\", \"parts.*\"]", key), pos: at }
+    let items = match value {
+        Toml.Array(xs) => xs,
+        _ => { return Err(wrong) },
+    }
+    var patterns: [str] = []
+    for x in items {
+        match x {
+            Toml.Str(s) => {
+                if !is_pattern(s) { return Err(Flaw { msg: format("'{}' in 'modules.{}' is no module path: write \"x\" for one module, \"x.*\" for all below it", s, key), pos: at }) }
+                patterns.push(s)
+            },
+            _ => { return Err(wrong) },
+        }
+    }
+    return Ok(patterns)
+}
+
+fun found(pos: Option<TomlPos>) -> TomlPos {
+    return match pos {
+        Some(p) => p,
+        None => TomlPos { line: 0, col: 0, end_line: 0, end_col: 0 },
+    }
+}
+
+// Whether `s` is a pattern: names with dots between them, `*` alone for the
+// last where there is one before it.
+#test("wire")[true]
+#test("a.b_2")[true]
+#test("größe.x")[true]
+#test("a.*")[true]
+#test("*")[false]
+#test("a.*.b")[false]
+#test("a.x*")[false]
+#test("a..b")[false]
+#test("a.")[false]
+#test("")[false]
+#test("a/b.my")[false]
+#test("a b")[false]
+fun is_pattern(s: str) -> bool {
+    let path = without_star(s)
+    if path == "" { return false }
+    for name in path.split(".") {
+        if name == "" { return false }
+        for c in name.bytes() {
+            // (a letter past ASCII is the file's business)
+            let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128u8
+            if !ok { return false }
+        }
+    }
+    return true
+}
+
+// The path of the pattern `s`: what stands before a last `.*`.
+#test("a.b")["a.b"]
+#test("a.b.*")["a.b"]
+#test("*")["*"]
+pub fun without_star(s: str) -> str {
+    if s.ends_with(".*") { return s[:s.len() - 2] }
+    return s
+}
+
+// Whether the module `name` (its path below the package, a folder's root
+// module by the folder's name) is one of `patterns`.
+#test(["wire", "parts.*"], "wire")[true]
+#test(["wire", "parts.*"], "wire.x")[false] // an exact path is one module
+#test(["wire", "parts.*"], "parts")[false]
+#test(["wire", "parts.*"], "parts.gear")[true]
+#test(["wire", "parts.*"], "parts.gear.tooth")[true]
+#test(["wire", "parts.*"], "partsx.gear")[false]
+#test([], "wire")[false]
+fun is_listed(patterns: [str], name: str) -> bool {
+    for p in patterns {
+        if p.ends_with(".*") {
+            if name.starts_with(p[:p.len() - 1]) { return true }
+        } else if name == p {
+            return true
+        }
+    }
+    return false
+}

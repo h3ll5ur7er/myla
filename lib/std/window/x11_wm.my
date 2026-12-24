@@ -1,0 +1,229 @@
+// std.window.x11_wm — a window without the system's frame on X11: what it
+// asks of the window manager (EWMH, ICCCM 4.1.4, Motif's hints), and what
+// it does itself where there is none (docs/Architecture/UI/Title-bar.md).
+//
+// - `Conn.no_decorations` (std.window.x11) drops the frame before the
+//   window is mapped; `Conn.frame_height` says whether the window manager
+//   kept one anyway.
+// - `Conn.window_manager` finds out once what the window manager takes
+//   (`_NET_SUPPORTED`), and the atoms the requests need.
+// - `Conn.ask_move`, `ask_maximized`, `ask_minimized` and `ask_menu` send
+//   the requests, client messages to the root window.
+// - `dragged` is the window's box while the program moves or resizes it
+//   itself, for a display without a window manager that does.
+
+import ..int as int_m // max
+import ..list as list_m // contains, concat
+from .x11 import Conn, XError, get_property, send_event, words, hex, request, u32_at
+
+// _NET_WM_MOVERESIZE's directions (EWMH): the eight edges and corners
+// clockwise from the top left, then the move.
+pub const MOVE: int = 8
+
+// What the window manager takes, and the atoms of the requests.
+pub struct Wm {
+    priv state: int64,
+    priv vert: int64,
+    priv horz: int64,
+    priv extents: int64,
+    priv moveresize: int64,
+    priv change_state: int64,
+    priv menu: int64,
+    // it runs, and says so by EWMH; it carries out moves; it shows the
+    // window's menu
+    priv ewmh: bool,
+    priv moves: bool,
+    priv menus: bool,
+    minimizes: bool,
+    maximizes: bool,
+}
+
+// A window's box in its parent's coordinates.
+#derive(Eq)
+pub struct Box {
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+}
+
+// The least size a window resized by the program itself gets, in pixels.
+const LEAST: int = 64
+
+// The box `b` with its edge or corner `dir` (or all of it: `MOVE`) dragged
+// by (`dx`, `dy`): never smaller than `LEAST`, the other edges in place.
+#test(8, 10, -5)[Box { x: 110, y: 95, w: 300, h: 200 }]
+#test(0, 10, 20)[Box { x: 110, y: 120, w: 290, h: 180 }]
+#test(1, 10, 20)[Box { x: 100, y: 120, w: 300, h: 180 }]
+#test(3, 10, 20)[Box { x: 100, y: 100, w: 310, h: 200 }]
+#test(4, 10, 20)[Box { x: 100, y: 100, w: 310, h: 220 }]
+#test(6, 10, 20)[Box { x: 110, y: 100, w: 290, h: 220 }]
+#test(7, 400, 0)[Box { x: 336, y: 100, w: 64, h: 200 }]      // the right edge stays
+#test(5, 0, -400)[Box { x: 100, y: 100, w: 300, h: 64 }]
+fun dragged_case(dir: int, dx: int, dy: int) -> Box {
+    return dragged(Box { x: 100, y: 100, w: 300, h: 200 }, dir, dx, dy)
+}
+
+pub fun dragged(b: Box, dir: int, dx: int, dy: int) -> Box {
+    if dir == MOVE {
+        return Box { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h }
+    }
+    var out = b
+    if dir == 0 || dir == 6 || dir == 7 {
+        out.w = (b.w - dx).max(LEAST)
+        out.x = b.x + b.w - out.w
+    } else if dir == 2 || dir == 3 || dir == 4 {
+        out.w = (b.w + dx).max(LEAST)
+    }
+    if dir <= 2 {
+        out.h = (b.h - dy).max(LEAST)
+        out.y = b.y + b.h - out.h
+    } else if dir >= 4 && dir <= 6 {
+        out.h = (b.h + dy).max(LEAST)
+    }
+    return out
+}
+
+// A ClientMessage (33) of 32-bit items about the window `wid`.
+#test(7i64, 9i64, [1i64, 2i64])["2120000007000000090000000100000002000000000000000000000000000000"]
+fun client_message_hex(wid: int64, kind: int64, items: [int64]) -> str {
+    return hex(client_message(wid, kind, items))
+}
+
+pub fun client_message(wid: int64, kind: int64, items: [int64]) -> [uint8] {
+    var xs = items
+    while xs.len() < 5 {
+        xs.push(0)
+    }
+    return [33u8, 32u8, 0u8, 0u8].concat(words([wid, kind])).concat(words(xs))
+}
+
+// ConfigureWindow (12): the place and size of `wid`.
+#test(1i64, Box { x: -2, y: 3, w: 4, h: 5 })["0c000700010000000f000000feffffff030000000400000005000000"]
+fun configure_hex(wid: int64, b: Box) -> str {
+    return hex(configure_window(wid, b))
+}
+
+pub fun configure_window(wid: int64, b: Box) -> [uint8] {
+    var o = request(12, 0)
+    o.u32(wid)
+    o.u32(15)                   // x, y, width, height
+    for v in [b.x, b.y, b.w, b.h] {
+        o.u32((v as int64) & 4294967295i64)
+    }
+    return o.done()
+}
+
+impl Conn {
+    // The 32-bit items of `property` of `wid`, at most 4,096; none when it
+    // isn't set, isn't of 32-bit items, or the window is gone.
+    priv fun longs(var self, wid: int64, property: int64) -> [int64] {
+        let Ok(r) = self.reply(get_property(wid, property, 4096)) else {
+            return []
+        }
+        var out: [int64] = []
+        if r[1] == 32u8 {
+            for i in 0..u32_at(r, 16) as int {
+                if 36 + i * 4 <= r.len() {
+                    out.push(u32_at(r, 32 + i * 4))
+                }
+            }
+        }
+        return out
+    }
+
+    // The window manager as it is now. One that follows EWMH names a window
+    // of its own on the root, which names itself: a name left behind by one
+    // that ended doesn't count. An older one is known by the root's
+    // children being redirected to it.
+    fun window_manager(var self) -> Result<Wm, XError> {
+        let root = self.setup.root
+        let check = self.atom("_NET_SUPPORTING_WM_CHECK")?
+        let owner = self.longs(root, check)
+        let ewmh = owner.len() == 1 && self.longs(owner[0], check) == owner
+        let supported = self.atom("_NET_SUPPORTED")?
+        let takes = if ewmh { self.longs(root, supported) } else { [] }
+        var ask = request(3, 0)     // GetWindowAttributes: who redirects
+        ask.u32(root)
+        let attributes = self.reply(ask.done())?
+        let managed = ewmh || (attributes.len() >= 36 && (u32_at(attributes, 32) & 1048576) != 0)
+        var wm = Wm { state: self.atom("_NET_WM_STATE")?, vert: self.atom("_NET_WM_STATE_MAXIMIZED_VERT")?,
+                      horz: self.atom("_NET_WM_STATE_MAXIMIZED_HORZ")?, extents: self.atom("_NET_FRAME_EXTENTS")?,
+                      moveresize: self.atom("_NET_WM_MOVERESIZE")?, change_state: self.atom("WM_CHANGE_STATE")?,
+                      menu: self.atom("_GTK_SHOW_WINDOW_MENU")?, ewmh: ewmh, moves: false, menus: false,
+                      minimizes: false, maximizes: false }
+        wm.moves = takes.contains(wm.moveresize)
+        wm.menus = takes.contains(wm.menu)
+        // without EWMH the program makes itself as large as the screen
+        wm.maximizes = !ewmh || takes.contains(wm.vert)
+        // a tiling one that can't maximise doesn't minimise either
+        wm.minimizes = managed && (wm.maximizes || takes.contains(self.atom("_NET_WM_ACTION_MINIMIZE")?))
+        return Ok(wm)
+    }
+
+    // How high the frame above this window is: 0 for none, or none known.
+    priv fun frame_height(var self, wm: Wm) -> int {
+        let e = self.longs(self.window, wm.extents)       // left, right, top, bottom
+        return if e.len() == 4 { e[2] as int } else { 0 }
+    }
+
+    priv fun is_maximized(var self, wm: Wm) -> bool {
+        let s = self.longs(self.window, wm.state)
+        return s.contains(wm.vert) && s.contains(wm.horz)
+    }
+
+    // A message about this window for the window manager.
+    priv fun tell(var self, kind: int64, items: [int64]) -> Result<(), XError> {
+        let m = client_message(self.window, kind, items)
+        let s = self.send(send_event(self.setup.root, 1572864, m))?     // SubstructureNotify | SubstructureRedirect
+        return Ok(())
+    }
+
+    // The pointer let go, so that the window manager can take it: the press
+    // that asks for a move holds it for this window.
+    priv fun let_go(var self) -> Result<(), XError> {
+        var o = request(27, 0)      // UngrabPointer
+        o.u32(0)
+        let s = self.send(o.done())?
+        return Ok(())
+    }
+
+    // The window moved, or resized by its edge `dir`, by the pointer from
+    // (`x`, `y`) on the screen on until button 1 is let go: false when the
+    // window manager doesn't do that.
+    priv fun ask_move(var self, wm: Wm, x: int, y: int, dir: int) -> bool {
+        if !wm.moves {
+            return false
+        }
+        let g = self.let_go()
+        return self.tell(wm.moveresize, [x as int64, y as int64, dir as int64, 1, 1]).is_ok()
+    }
+
+    priv fun ask_maximized(var self, wm: Wm, on: bool) -> bool {
+        if !wm.ewmh {
+            return false
+        }
+        return self.tell(wm.state, [if on { 1 } else { 0 }, wm.vert, wm.horz, 1]).is_ok()
+    }
+
+    priv fun ask_minimized(var self, wm: Wm) {
+        let r = self.tell(wm.change_state, [3])            // IconicState
+    }
+
+    // The window manager's menu for the window, at (`x`, `y`) on the screen.
+    priv fun ask_menu(var self, wm: Wm, x: int, y: int) {
+        if wm.menus {
+            let g = self.let_go()
+            let r = self.tell(wm.menu, [0, x as int64, y as int64])
+        }
+    }
+
+    priv fun configure(var self, b: Box) {
+        let r = self.send(configure_window(self.window, b))
+    }
+
+    // The screen as a window's box.
+    priv fun screen(self) -> Box {
+        return Box { x: 0, y: 0, w: self.setup.root_width, h: self.setup.root_height }
+    }
+}

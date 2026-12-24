@@ -6,10 +6,11 @@ root (where the vendored test font is). The golden pictures
 times slower interpreted (docs/Architecture/UI.md, "Testing").
 
 A machine half as fast as a developer's (CI's aarch64 runner) doesn't get
-through all of it within a suite's limit, so it is four suites, which
-`scripts/test-target.py` runs side by side: `test_ui` and `test_ui_b` the
-two halves of the files interpreted, `test_ui_native` and `test_ui_native_b`
-natively (`Halves` in this module, which they share).
+through all of it within a suite's limit, so it is five suites, which
+`scripts/test-target.py` runs side by side: `test_ui`, `test_ui_b` and
+`test_ui_c` each a third of the files interpreted, `test_ui_native` and
+`test_ui_native_b` each half of them natively (`Part` in this module, which
+they share).
 """
 from __future__ import annotations
 
@@ -47,11 +48,11 @@ def _test(path: str, *flags: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, timeout=900, cwd=_REPO)
 
 
-class Halves:
-    """What the four suites share: `HALF` of the files (every second one,
-    from the first or the second), interpreted or natively."""
+class Part:
+    """What the five suites share: their part of the files (every `OF`th one,
+    from the `PART`th, counted from 0), interpreted or natively."""
 
-    HALF = 0
+    PART, OF = 0, 1
 
     def _passes_all(self, proc: subprocess.CompletedProcess, path: str) -> None:
         n = _count(path)
@@ -59,23 +60,31 @@ class Halves:
         self.assertTrue(proc.stdout.endswith(f"\n{n}/{n} passed.\n"), proc.stdout[-2000:])
 
     def interpreted(self) -> None:
-        for path in _files()[self.HALF::2]:
+        for path in _files()[self.PART::self.OF]:
             if os.path.basename(path) in NATIVE_ONLY:
                 continue
             with self.subTest(file=os.path.relpath(path, _REPO)):
                 self._passes_all(_test(path), path)
 
     def native(self) -> None:
-        for path in _files()[self.HALF::2]:
+        for path in _files()[self.PART::self.OF]:
             with self.subTest(file=os.path.relpath(path, _REPO)):
                 self._passes_all(_test(path, "--native"), path)
 
 
-class UiCases(Halves, unittest.TestCase):
+class UiCases(Part, unittest.TestCase):
+    PART, OF = 0, 3
+
     def test_files_are_found(self) -> None:
         names = [os.path.basename(p) for p in _files()]
         for expected in ("layout.my", "events.my", "layout_test.my", "driver_test.my"):
             self.assertIn(expected, names)
+
+    def test_the_parts_hold_every_file_once(self) -> None:
+        from . import test_ui_b, test_ui_c, test_ui_native, test_ui_native_b
+        for suites in ((UiCases, test_ui_b.UiCases, test_ui_c.UiCases), (test_ui_native.UiCases, test_ui_native_b.UiCases)):
+            held = [path for part in suites for path in _files()[part.PART::part.OF]]
+            self.assertEqual(sorted(held), sorted(_files()))
 
     def test_interpreted(self) -> None:
         self.interpreted()

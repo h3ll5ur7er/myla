@@ -1,0 +1,6 @@
+module error: cannot import 'cogs.parts.raw': the module is internal to package 'cogs'
+  --> examples/errors/module_excepted_from_public.my:8:6
+  |
+8 | from cogs.parts.raw import iron
+  |      ^^^^^^^^^^^^^^
+note: its package's myla.toml lists it under [modules] except

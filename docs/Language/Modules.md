@@ -117,6 +117,77 @@ pub fun new_stack<T>() -> Stack<T> {
 - `#derive` still covers private fields.
 - `priv` doesn't go on top-level declarations (they are private without `pub`), on a trait's methods, or on an actor's fields.
 
+### Internal modules
+
+In a package, `pub` makes a declaration visible to every user of the package, even where only its own modules should use it. So a package can keep whole modules to itself. Its `myla.toml` lists either the modules it hides:
+
+```toml
+[modules]
+internal = ["wire", "parts.*"]
+```
+
+or the modules it shows:
+
+```toml
+[modules]
+public = ["shapes", "parts"]
+```
+
+| List | Other packages can import |
+| --- | --- |
+| `internal` | every module that isn't listed |
+| `public` | the listed modules, and the package's root module (`geo` of the package `geo`), which needs no entry |
+| none | every module |
+
+A new module is visible with an `internal` list and hidden with a `public` one, until you list it. `public = []` leaves only the root module.
+
+Both lists take the same patterns:
+
+| Pattern | Names |
+| --- | --- |
+| `"wire"` | the module `wire` (`src/wire.my` or `src/wire/wire.my`) |
+| `"parts.gear"` | the module `gear` in the folder `parts` |
+| `"parts.*"` | every module below `parts`, at any depth, but not `parts` itself |
+
+`except` takes modules out of the list again. Use it when a pattern with `.*` names a few too many:
+
+```toml
+[modules]
+internal = ["parts.*"]
+except = ["parts.gear"]
+```
+
+Everything below `parts` is hidden, and `parts.gear` can be imported. Beside `public` it works the other way: here everything below `parts` can be imported, but not `parts.raw`:
+
+```toml
+[modules]
+public = ["parts.*"]
+except = ["parts.raw"]
+```
+
+`except` takes the same patterns. It always wins over the list, wherever it stands in the table.
+
+Another package, or a program, that imports a hidden module gets an error:
+
+```
+module error: cannot import 'geo.wire': the module is internal to package 'geo'
+```
+
+A manifest with both lists is an error, at the second one:
+
+```
+manifest error: [modules] has 'internal' or 'public', not both: list the modules other packages can't import, or those they can
+```
+
+- The package's own modules and its tests import them as before.
+- A public module can pass on what others may use: `pub from .wire import Load`. Users then write `from geo import Load`.
+- Paths start below the package, without its name: `"wire"`, not `"geo.wire"`. In the package itself, `myla check` reports a pattern that names no module.
+- The package's `myla check` also reports an `except` pattern that no pattern of the list covers: `except = ["wire"]` beside `internal = ["parts.*"]`. The root module can't be taken out of a `public` list.
+- `except` without `internal` or `public` is an error.
+- Editors don't offer internal modules outside their package.
+
+`priv` hides a member of a type, `internal` a whole module. A library usually has one public module, named as the package, and keeps the rest internal: `public = []` says just that.
+
 ## Packages (dependencies)
 
 A package is a folder of modules that several programs can use. A project lists its packages in `myla.toml` ([[Getting started#projects]]):
@@ -185,6 +256,7 @@ A program that says `geo.grids = false` is built without the first `return` and 
 
 - **`import std.math`, then `math.sqrt`**: `unknown name 'math'`. Add `as math`.
 - **`module 'geometry' does not export 'size'`**: `declarations are private unless marked 'pub'`. Mark it.
+- **`cannot import 'std.rt': the module is internal to the standard library`**: it isn't for programs. Look for what you need in [[Language/Standard-library]].
 - **`from m import *`**: `expected an imported name, found '*'`. List the names.
 - **`import geometry` for a file in a subfolder**: the path starts at the main file's folder. For a neighbour of the current file, write `.geometry`.
 - **`args.Spec { … }`**: `unknown function 'args.Spec'`. A literal needs `from std.args import Spec`.

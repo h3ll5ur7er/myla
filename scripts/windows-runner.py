@@ -641,7 +641,7 @@ def _build(out: str, myla: str, jobs: int, stdlib: str) -> int:
     case("tools/myla-test", [step(["tools/myla.exe", "test", "t.my"], tested["stdout"], tested["stderr"],
                                   tested["code"])], tool_files)
     # MYLA-723: the interpreter reads Windows' std.path, std.platform and
-    # std.path_style; MYLA-729: its case root is under %TEMP%, outside Wine's Z:
+    # std.platform.path_style; MYLA-729: its case root is under %TEMP%, outside Wine's Z:
     case("tools/myla-host-modules", [
         step(["tools/myla.exe", "interp", "paths.my"], "a\nx86_64-windows\ntrue\n"),
         step(["tools/myla.exe", "test", "host.my"], "PASS  up #1\nPASS  under_temp #1\n\n2/2 passed.\n",

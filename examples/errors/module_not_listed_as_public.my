@@ -1,0 +1,15 @@
+// A package's `[modules] public` lists what other packages can import, here
+// `teeth`; the root module `cogs` is public by itself, every other module
+// internal.
+//~ package: cogs=packages/cogs
+//~ module error: cannot import 'cogs.wire': the module is internal to package 'cogs'
+//~ span: cogs.wire
+//~ note: its package's myla.toml doesn't list it under [modules] public
+from cogs import load
+from cogs.teeth import teeth
+from cogs.wire import load as wire_load
+
+fun main() {
+    print(load(teeth()))
+    print(wire_load(1))
+}

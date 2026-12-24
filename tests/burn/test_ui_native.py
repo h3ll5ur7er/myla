@@ -8,8 +8,8 @@ from ._native import CAN_BUILD_NATIVE, SKIP_REASON
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class UiCases(test_ui.Halves, unittest.TestCase):
-    HALF = 0
+class UiCases(test_ui.Part, unittest.TestCase):
+    PART, OF = 0, 2
 
     def test_native(self) -> None:
         self.native()

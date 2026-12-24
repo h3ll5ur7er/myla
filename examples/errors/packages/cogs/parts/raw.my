@@ -1,0 +1,5 @@
+// Internal: `except` in the package's myla.toml takes it out of `parts.*`.
+#test()[4]
+pub fun iron() -> int {
+    return 4
+}

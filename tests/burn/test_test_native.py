@@ -2,9 +2,9 @@
 
 `myla test --native` builds a harness program from a file and its cases
 (selfhost/harness.my) and runs it: the report is the interpreter's, line
-for line, on every example and standard library module with cases (but the
-runtime itself, which doesn't build as a program), failing reports and what
-the cases write on stderr included (MYLA-418). What differs natively by
+for line, on every example with cases (and every standard library module with
+them, in test_std_modules), failing reports and what the cases write on
+stderr included (MYLA-418). What differs natively by
 design: a failed case runs no deferred block (its child process ends). An
 expected `[panic]` matches exactly on both (D183); until native runtime
 errors carry the interpreter's texts (MYLA-415), one such as an index error
@@ -665,20 +665,18 @@ def _framed(tmp: str, *flags: str, env: dict | None = None) -> subprocess.Comple
 
 
 
-# The target whose std.platform is lib/std/platform.my: the host's own
+# The target whose std.platform is lib/std/platform/platform.my: the host's own
 # where that is Linux; on Windows, whose own is platform_windows.my, Linux's
 # (MYLA-943).
 _PLAIN_PLATFORM = "x86_64-linux" if ON_WINDOWS else HOST_TARGET
 
 
 def _corpus() -> list[str]:
-    """The files with cases whose native report must be the interpreter's."""
-    files = sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")))
-    files += sorted(glob.glob(os.path.join(_REPO, "lib", "std", "*.my")))
+    """The examples with cases, whose native report must be the interpreter's
+    (the standard library's modules' are compared by test_std_modules, which
+    runs them both ways anyway, MYLA-2052)."""
     out = []
-    for f in files:
-        if f.endswith(os.path.join("std", "rt.my")):
-            continue        # the runtime doesn't build as a program of its own
+    for f in sorted(glob.glob(os.path.join(_REPO, "examples", "*.my"))):
         with open(f, encoding="utf-8") as fh:
             if "#test" in fh.read():
                 out.append(f)
@@ -928,7 +926,7 @@ class TestNative(unittest.TestCase):
 
     def test_the_hosts_platform_module_for_another_target(self):
         # its place there is the target's own module's (S3's review)
-        proc = _myla(["test", os.path.join("lib", "std", "platform.my"), "--target", "wasm32-wasi"], _REPO)
+        proc = _myla(["test", os.path.join("lib", "std", "platform", "platform.my"), "--target", "wasm32-wasi"], _REPO)
         self.assertEqual(proc.returncode, 1)
         self.assertIn(f"is std.platform for {_PLAIN_PLATFORM}; for wasm32-wasi it is", proc.stderr)
 
@@ -949,19 +947,13 @@ class TestNative(unittest.TestCase):
             with open(kept[0], encoding="utf-8") as fh:
                 self.assertIn("fun __myla_case_0() -> Option<str>", fh.read())
 
-    def test_the_corpus_agrees(self):
+    def test_the_examples_agree(self):
         files = _corpus()
         self.assertGreater(len(files), 40)
         for f in files:
             with self.subTest(file=os.path.relpath(f, _REPO)):
                 interp = _myla(["test", f], _REPO)
                 native = _myla(["test", f, "--native"], _REPO)
-                if ON_WINDOWS and f == os.path.join(_REPO, "lib", "std", "platform.my"):
-                    # Linux's std.platform: natively on Windows its place is
-                    # platform_windows.my's, whose cases run there (S3)
-                    self.assertEqual((native.stdout, native.returncode), ("", 1))
-                    self.assertIn("is std.platform for x86_64-linux; for x86_64-windows it is", native.stderr)
-                    continue
                 self.assertEqual((native.stdout, native.stderr, native.returncode),
                                  (interp.stdout, interp.stderr, interp.returncode))
 
@@ -990,8 +982,8 @@ class TestAarch64(unittest.TestCase):
     def test_its_platform_module_however_the_paths_are_written(self):
         # S3 (MYLA-397): the harness is the target's std.platform under any
         # spelling of the file and of the library's root (Linux's one module,
-        # with aarch64's std.linux_calls, MYLA-758)
-        rel = os.path.join("lib", "std", "platform.my")
+        # with aarch64's std.platform.linux_calls, MYLA-758)
+        rel = os.path.join("lib", "std", "platform", "platform.my")
         n = _case_count(os.path.join(_REPO, rel))
         lib = os.path.join(_REPO, "lib")
         for argv, env in ((["./" + rel, "--stdlib", "lib"], None),
@@ -1005,8 +997,8 @@ class TestAarch64(unittest.TestCase):
                 self.assertTrue(proc.stdout.endswith(f"\n{n}/{n} passed.\n"), proc.stdout)
         # MYLA-545: a root or a file written with a leading `..`
         up = os.path.join(os.pardir, os.path.basename(_REPO), rel)
-        for argv, cwd in ((["platform.my", "--stdlib", ".."], os.path.join(_REPO, "lib", "std")),
-                          ([os.path.join("std", "platform.my"), "--stdlib", os.path.join(os.pardir, "lib")], lib),
+        for argv, cwd in ((["platform.my", "--stdlib", os.path.join(os.pardir, os.pardir)], os.path.join(_REPO, "lib", "std", "platform")),
+                          ([os.path.join("std", "platform", "platform.my"), "--stdlib", os.path.join(os.pardir, "lib")], lib),
                           ([up, "--stdlib", "lib"], _REPO)):
             with self.subTest(argv=argv, cwd=cwd):
                 proc = _tool(["test", *argv, "--target", "aarch64-linux"], cwd)
@@ -1080,7 +1072,7 @@ fun last() {}
 
     def test_its_platform_module_however_the_paths_are_written(self):
         # S3 (MYLA-397): an internal compiler error under another spelling
-        rel = os.path.join("lib", "std", "platform_wasm.my")
+        rel = os.path.join("lib", "std", "platform", "platform_wasm.my")
         n = _case_count(os.path.join(_REPO, rel))
         lib = os.path.join(_REPO, "lib")
         emu = {"MYLA_EMULATOR": f"node {_RUN_MJS}"}

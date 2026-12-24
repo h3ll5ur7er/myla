@@ -158,11 +158,13 @@ async fun answer(bus: Bus, e: Engine, m: Message) -> Reply {
             None => { await task.sleep(600000) }
         }
     }
-    let nums = m.body.map((v) => f"{v.as_int().unwrap_or(-1i64)}").join(" ")
-    io.println(f"{m.member} {nums}".trim())
+    // (before anything else waits: a key that follows the reset is asked of
+    // the engine as its own first step, and must find the word gone)
     if m.member == "Reset" {
         await e.reset()
     }
+    let nums = m.body.map((v) => f"{v.as_int().unwrap_or(-1i64)}").join(" ")
+    io.println(f"{m.member} {nums}".trim())
     return Reply.Return([])
 }
 
@@ -222,7 +224,10 @@ class Fake:
 
     def __init__(self, address: str) -> None:
         argv, exe = run_argv(built("fake_ibus", FAKE), "fake_ibus", [])
-        self.proc = subprocess.Popen(argv, executable=exe, env=dict(os.environ, IBUS_ADDRESS=address),
+        # one worker: the fake answers each call in a task of its own, and on
+        # several a key's task could reach the engine before the task of the
+        # Reset sent just before it ('fg' composed for 'g' on CI)
+        self.proc = subprocess.Popen(argv, executable=exe, env=dict(os.environ, IBUS_ADDRESS=address, MYLA_THREADS="1"),
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         assert self.proc.stdout.readline() == "ready\n"
 
@@ -503,7 +508,7 @@ class RealIbus(_OnXvfb):
 # What Windows' input method interface (imm32) is told: the caret's place
 # for its list of candidates, no context in a secret text (MYLA-1874).
 PLACES = """import std.window as window
-import std.window_com as com
+import std.window.com as com
 import std.task as task
 from std.window import TextInput
 

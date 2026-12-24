@@ -57,6 +57,8 @@ Functions whose names start with `__` belong to the library itself. Don't call t
 
 Many types of the library hide their inside: a set's storage, a socket's handle, a compiled pattern. You can't read or change such a field, and you can't build the value with a literal. Take it from the module's functions, `set.new<int>()`, `net.connect(…)`, `regex.compile(…)`, and use its methods. Otherwise the checker says, for example, `field 'items' of 'heap.Heap' is private to the standard library`.
 
+Some modules are how the library works, such as `std.rt`, the runtime: a program can't import them (`the module is internal to the standard library`, [[Language/Modules#internal-modules]]). Everything in the table below can be imported, but for `std.rt`.
+
 Types that are plain data are open: an `http.Request`, a `time.DateTime`, an `image.Image`, the position in an error.
 
 ## Modules

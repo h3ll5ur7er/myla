@@ -1,7 +1,6 @@
 // std.system_error for x86-64 Windows: the words for Windows' own error
 // codes (winerror.h's, and Winsock's WSAE… codes), which the loader takes
-// for `std/system_error.my` there (`for_target`, beside
-// `platform_windows.my`). A failed write says what Windows' own message for
+// for `std/system_error.my` there (`for_target`). A failed write says what Windows' own message for
 // the code says (`FormatMessage`'s English text, from a small letter and
 // without its full stop), as Linux's says what `strerror` does.
 //

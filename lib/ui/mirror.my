@@ -4,7 +4,7 @@
 // of the semantic tree, in each element's box (tools/wasm/mirror.mjs). This
 // bridge keeps it: lib/ui starts it on a page's window that has a mirror
 // (`with_mirror`), listening from the first frame, and copies each update
-// into the page (`encode`) through std.window_page's `Mirror`, one import of
+// into the page (`encode`) through std.window.mirror, one import of
 // `myla_window` (`access`); what a screen reader does to a mirror element (a
 // press, a toggle, focus, a field's text) comes back as text
 // (`parse_actions`) and goes to the loop as the port's actions, never as a
@@ -30,7 +30,7 @@
 
 import std.task as task
 from std.window import Window
-import std.window_page as page
+import std.window.mirror as page_mirror
 from std.platform import TARGET
 from .view import Role, AccessAction, Live, ValueRange, action_name, access_actions
 from .events import Semantic
@@ -46,7 +46,7 @@ pub fun with_mirror(bs: [(async (AccessPort) -> (), bool)], w: Window) -> [(asyn
     if TARGET != "wasm32-wasi" || w.is_headless() {
         return bs
     }
-    match page.mirror() {
+    match page_mirror.mirror() {
         Ok(m) => {
             var out = bs
             out.push((mirror_bridge(m), true))
@@ -57,13 +57,13 @@ pub fun with_mirror(bs: [(async (AccessPort) -> (), bool)], w: Window) -> [(asyn
 }
 
 // The mirror's bridge.
-fun mirror_bridge(m: page.Mirror) -> async (AccessPort) -> () {
+fun mirror_bridge(m: page_mirror.Mirror) -> async (AccessPort) -> () {
     return async (port: AccessPort) => await keep(m, port)
 }
 
 // Each update copied into the page, while the actions taken there go to
 // the loop, until the run ends.
-async fun keep(m: page.Mirror, port: AccessPort) {
+async fun keep(m: page_mirror.Mirror, port: AccessPort) {
     async let taken = take_actions(m, port)
     var last: Option<Snapshot> = None
     while true {
@@ -78,7 +78,7 @@ async fun keep(m: page.Mirror, port: AccessPort) {
 }
 
 // The page's actions, as they come, sent to the loop.
-async fun take_actions(m: page.Mirror, port: AccessPort) {
+async fun take_actions(m: page_mirror.Mirror, port: AccessPort) {
     while !task.cancelled() {
         await m.wait()
         if task.cancelled() {

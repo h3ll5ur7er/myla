@@ -1,0 +1,5 @@
+manifest error: 'modules.except' needs 'internal' or 'public' beside it: it takes modules out of that list
+  --> examples/errors/packages/spools/myla.toml:6:1
+  |
+6 | except = ["wire"]
+  | ^^^^^^

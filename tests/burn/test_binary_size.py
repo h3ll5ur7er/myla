@@ -46,7 +46,7 @@ SIZES = {
     (I18N, "x86_64-linux"): 295_272,
     (I18N, "wasm32-wasi"): 451_952,
     # 108 and 187 KB of them input methods (MYLA-1870): the client of IBus,
-    # dead keys and the compose key (std.window_keys), the composition in
+    # dead keys and the compose key (std.window.keys), the composition in
     # fields and editors; the rest since the measurement before is lib/ui's
     # animation (MYLA-1850), and 32 to 75 KB on each target a title bar of the
     # program's own (MYLA-1430, MYLA-1431): what a window without the system's
@@ -59,7 +59,7 @@ SIZES = {
     (TODO, "x86_64-linux"): 3_220_912,
     (TODO, "aarch64-linux"): 5_410_448,
     # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
-    # std.window_com 6 KB, the runtime's stubs 1 KB, what they use of std
+    # std.window.com 6 KB, the runtime's stubs 1 KB, what they use of std
     (TODO, "x86_64-windows"): 2_757_120,
     (TODO, "wasm32-wasi"): 3_475_843,
 }

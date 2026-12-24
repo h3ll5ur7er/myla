@@ -12,7 +12,7 @@
 
 from std.process import args, exit
 from std.io import write, eprintln, errno_text
-from std.rt import heap_huge_pages
+from std.platform import heap_huge_pages
 from .checker import build_checker_lazy
 from .codegen import new_codegen
 from .dwarf import read_gdb_script

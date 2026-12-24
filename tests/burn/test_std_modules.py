@@ -1,5 +1,5 @@
 """Every standard library module's own `#test` cases pass, interpreted and
-natively (MYLA-325, D164), and on the target MYLA_TEST_TARGET names
+natively, the two reports the same (MYLA-325, D164), and on the target MYLA_TEST_TARGET names
 (`scripts/test-target.py`): on wasm32 under Node and on Windows under Wine,
 where `myla test` runs the harness again after each case that ends a run
 (MYLA-370); under qemu-aarch64 it is excused (`_targets.py`: a qemu process
@@ -12,32 +12,34 @@ whose cases run in the interpreter only (natively it is the code the harness
 runs on), and the other targets' platform modules, which only their own
 targets can run: on a target, its own platform module runs (`platform_wasm`
 on wasm32, `platform_windows` on Windows; on aarch64 Linux's own `platform`,
-with aarch64's std.linux_calls, MYLA-758), which is its `std.platform`,
+with aarch64's std.platform.linux_calls, MYLA-758), which is its `std.platform`,
 built as that module (MYLA-397). Interpreted,
 every platform module runs (MYLA-418: the 36 cases of the foreign two ran
 nowhere, MYLA-325).
 """
 from __future__ import annotations
 
+import functools
 import glob
 import os
 import subprocess
 import unittest
 
-from ._native import BUILD_TARGET, CAN_BUILD_NATIVE, SKIP_REASON, TEST_TARGET, target_flags
+from ._native import BUILD_TARGET, CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, TEST_TARGET, target_flags
 from ._targets import program_excuse
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 NOT_NATIVE = {"rt"}
-PLATFORMS = {"platform", "platform_wasm", "platform_windows"}   # `platform` is Linux's (D161)
+PLATFORMS = {"platform/platform", "platform/platform_wasm", "platform/platform_windows"}   # `platform` is Linux's (D161)
 # each target's own (on Windows itself too, MYLA-926)
-OWN_PLATFORM = {"x86_64-linux": "platform", "aarch64-linux": "platform", "wasm32-wasi": "platform_wasm",
-                "x86_64-windows": "platform_windows"}
+OWN_PLATFORM = {"x86_64-linux": "platform/platform", "aarch64-linux": "platform/platform", "wasm32-wasi": "platform/platform_wasm",
+                "x86_64-windows": "platform/platform_windows"}
 _RUN_MJS = os.path.join(os.path.dirname(STDLIB_ROOT), "tools", "wasm", "run.mjs")
 
 
 def _modules(target: str | None = BUILD_TARGET) -> list[str]:
-    """The names of the modules of `lib/std/` that have `#test` cases, with
+    """The modules of `lib/std/` that have `#test` cases, each by its path
+    there without `.my` (`json`, `window/x11`), with
     the platform module of `target` (by default the one the programs are
     built for, the machine's without MYLA_TEST_TARGET) and no other; with
     `target` None, every platform module."""
@@ -49,19 +51,22 @@ def _case_counts() -> dict[str, int]:
     """Each module of `lib/std/` with cases, and how many: one per `#test`
     attribute, each on a line of its own."""
     counts = {}
-    for path in sorted(glob.glob(os.path.join(STDLIB_ROOT, "std", "*.my"))):
+    for path in sorted(glob.glob(os.path.join(STDLIB_ROOT, "std", "**", "*.my"), recursive=True)):
         with open(path, encoding="utf-8") as fh:
             n = sum(1 for line in fh if line.lstrip().startswith("#test"))
         if n > 0:
-            counts[os.path.basename(path)[:-3]] = n
+            counts[os.path.relpath(path, os.path.join(STDLIB_ROOT, "std"))[:-3].replace(os.sep, "/")] = n
     return counts
 
 
 _COUNTS = _case_counts()
 
 
+@functools.cache
 def _test(name: str, *flags: str) -> subprocess.CompletedProcess:
-    path = os.path.join(STDLIB_ROOT, "std", name + ".my")
+    """`myla test` of the module `name`, run once for the tests that read its
+    report."""
+    path = os.path.join(STDLIB_ROOT, "std", *(name + ".my").split("/"))
     env = dict(os.environ)
     if TEST_TARGET == "wasm32-wasi":
         env["MYLA_EMULATOR"] = f"node {_RUN_MJS}"
@@ -72,15 +77,15 @@ def _test(name: str, *flags: str) -> subprocess.CompletedProcess:
 class StdModuleCases(unittest.TestCase):
     def test_modules_are_found(self) -> None:
         names = _modules()
-        for expected in ("json", "num", "fmt", "test"):
+        for expected in ("json", "num", "fmt", "test", "window/window", "window/x11"):
             self.assertIn(expected, names)
         # each target's own platform module, and only that one (MYLA-397)
-        self.assertIn("platform_wasm", _modules("wasm32-wasi"))
-        self.assertNotIn("platform", _modules("wasm32-wasi"))
-        self.assertIn("platform", _modules("aarch64-linux"))
-        self.assertNotIn("platform_wasm", _modules("aarch64-linux"))
-        self.assertIn("platform_windows", _modules("x86_64-windows"))
-        self.assertNotIn("platform_windows", _modules("x86_64-linux"))
+        self.assertIn("platform/platform_wasm", _modules("wasm32-wasi"))
+        self.assertNotIn("platform/platform", _modules("wasm32-wasi"))
+        self.assertIn("platform/platform", _modules("aarch64-linux"))
+        self.assertNotIn("platform/platform_wasm", _modules("aarch64-linux"))
+        self.assertIn("platform/platform_windows", _modules("x86_64-windows"))
+        self.assertNotIn("platform/platform_windows", _modules("x86_64-linux"))
         if BUILD_TARGET:
             self.assertIn(OWN_PLATFORM[BUILD_TARGET], _modules())
 
@@ -108,10 +113,29 @@ class StdModuleCases(unittest.TestCase):
                 continue
             with self.subTest(module=name):
                 # a module whose cases need what the target lacks yet
-                why = program_excuse("std." + name)
+                why = program_excuse("std." + name.replace("/", "."))
                 if why:
                     self.skipTest(why)
                 self._passes_all(_test(name, *flags), name)
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    @unittest.skipIf(TEST_TARGET, "the native report is the host's: a target's is held to every case passed")
+    def test_the_native_report_is_the_interpreters(self) -> None:
+        # line for line, every platform module's too (MYLA-307; the examples'
+        # in test_test_native): the runs of the two tests above, read again
+        for name in _modules(None):
+            if name in NOT_NATIVE:
+                continue
+            with self.subTest(module=name):
+                interp, native = _test(name), _test(name, "--native")
+                if ON_WINDOWS and name == "platform/platform":
+                    # Linux's std.platform: natively on Windows its place is
+                    # platform_windows.my's, whose cases run there (S3)
+                    self.assertEqual((native.stdout, native.returncode), ("", 1))
+                    self.assertIn("is std.platform for x86_64-linux; for x86_64-windows it is", native.stderr)
+                    continue
+                self.assertEqual((native.stdout, native.stderr, native.returncode),
+                                 (interp.stdout, interp.stderr, interp.returncode))
 
 
 class RootSpellings(unittest.TestCase):

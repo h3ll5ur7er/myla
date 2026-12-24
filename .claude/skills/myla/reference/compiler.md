@@ -46,6 +46,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `util.my` | 172 | UTF-8, escaping, char classes, `format_specs`, `written_type_name` |
 | `ast.my` | 693 | AST node structs/enums, `dump_*` canonical S-expressions, `names_in_expr/block`, `bind_elems`, unread-body markers |
 | `parser.my` | 3013 | Recursive descent, error recovery (`recovered`, `sync`, MAX_ERRORS), all syntactic desugarings; `expr_of`/`stmt_of`/`block_of`/`fun_of`/… for `#test` cases; `parse_source*` |
+| `internal.my` | 240 | `[modules]` of a manifest, `internal` or `public`, and `except`: the lists checked, their patterns, `ModuleList.hides` (MYLA-2000, MYLA-2040, MYLA-2041); `Loader.guard` asks it |
 | `loader.my` | 2137 | Module graph, qualification (`Renamer`), exports, implicit modules, per-target platform file (`for_target`), lazy bodies |
 | `astcache.my` | 1605 | Text encoding of a std module's parse (`Writer`/`Reader`, `cache_entry`, `decode`), stored in embedded_std.my (MYLA-412) |
 | `stdroot.my` | 96 | `EMBEDDED_ROOT = "<myla>"`, `default_stdlib_root` (MYLA_STDLIB), embedded file lookup |
@@ -69,7 +70,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `ir_wasm.my` | 1499 | `impl CodeGen`: `emit_wasm`, LLVM wasm asm, locals, `br_table` dispatch loop, shadow stack |
 | `runtime_x86.my` | 608 | `emit_runtime_prelude`: `_start`, traps/`__panic`, `__syscall*`, `__copy_bytes`, workers, frame jumps, `__fmod` |
 | `runtime_a64.my` | 500 | `emit_runtime_prelude_a64`: same for aarch64 |
-| `runtime_wasm.my` | 530 | `emit_runtime_prelude_wasm`; the dispatcher `__syscall` (`emit_syscall_wasm`, emitted after the functions): the WASI imports numbered 1 to 21 by `wasi_calls()`, `memory.grow` 22, and module `myla_window`'s imports from 32 (`window_calls()`, D344, MYLA-1145) only when the program reaches std.platform's `window_open` (`wasm_window`); `wasm_module` (imports declared, aliases resolved, types declared, data sized). A new import is a line in one of the lists and a `W_` number in `lib/std/platform_wasm.my`: no seed compiles that module (there is no wasm seed), so no staging |
+| `runtime_wasm.my` | 530 | `emit_runtime_prelude_wasm`; the dispatcher `__syscall` (`emit_syscall_wasm`, emitted after the functions): the WASI imports numbered 1 to 21 by `wasi_calls()`, `memory.grow` 22, and module `myla_window`'s imports from 32 (`window_calls()`, D344, MYLA-1145) only when the program reaches std.platform's `window_open` (`wasm_window`); `wasm_module` (imports declared, aliases resolved, types declared, data sized). A new import is a line in one of the lists and a `W_` number in `lib/std/platform/platform_wasm.my`: no seed compiles that module (there is no wasm seed), so no staging |
 | `dwarf.my` | 248 | LEB128, abbreviation table, `read_gdb_script` (for `-g`, x86-64 only) |
 | `driver.my` | 600 | Command implementations; native test harness runs; assembler/linker invocation |
 | `main.my` | 234 | CLI argument parsing and dispatch |
@@ -82,7 +83,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `gen_main.my` | 140 | Bootstrap compiler entry (above) |
 | `lex_main`, `parse_main`, `check_main`, `interp_main`, `floatlit_main`, `project_main` | 17–191 | Drivers for the differential burn tests |
 
-Not in selfhost but part of the compiler: `lib/std/rt.my` (5464, the runtime in Myla), `lib/std/platform.my` / `platform_wasm.my` / `platform_windows.my` (system-call layer per system, `TARGET` const; Linux's one module on x86-64 and aarch64, the numbers and layouts from `linux_calls.my` / `linux_calls_aarch64.my`, MYLA-758; Windows' calls kernel32 through `__syscall(__rt_get("__imp_Name"), …)`, the import library made of the `__imp_` names the code loads), `lib/std/fmt.my`, `slice.my`, `num.my` (called by name from the lowering), `tools/embed/main.my` (writes embedded_std.my), `tools/grammar/` (EBNF → tree-sitter), `tools/lsp/` (language server: `resolve.my` walks the AST, `features.my` completion keywords).
+Not in selfhost but part of the compiler: `lib/std/rt.my` (5464, the runtime in Myla), `lib/std/platform/platform.my` / `platform_wasm.my` / `platform_windows.my` (system-call layer per system, `TARGET` const; Linux's one module on x86-64 and aarch64, the numbers and layouts from `linux_calls.my` / `linux_calls_aarch64.my`, MYLA-758; Windows' calls kernel32 through `__syscall(__rt_get("__imp_Name"), …)`, the import library made of the `__imp_` names the code loads), `lib/std/fmt.my`, `slice.my`, `num.my` (called by name from the lowering), `tools/embed/main.my` (writes embedded_std.my), `tools/grammar/` (EBNF → tree-sitter), `tools/lsp/` (language server: `resolve.my` walks the AST, `features.my` completion keywords).
 
 Module cycles are allowed: `lower` imports `codegen` and `codegen` imports `lower`; `ir_x86`, `ir_a64`, `ir_wasm`, `runtime_*` add `impl CodeGen` blocks from other modules.
 

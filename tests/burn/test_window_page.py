@@ -1,7 +1,7 @@
 """Burn test: `std.window` in a page, its host a canvas (MYLA-1145, D344).
 
 A wasm32 program that opens a window imports module `myla_window`
-(lib/std/platform_wasm.my's `window_*`, selfhost/runtime_wasm.my's
+(lib/std/platform/platform_wasm.my's `window_*`, selfhost/runtime_wasm.my's
 `window_calls`); one that doesn't imports nothing more than WASI. Under
 Node, tools/wasm/run.mjs serves the imports with tools/wasm/canvas.mjs's
 `FakeCanvas`, which keeps the picture after each present and queues

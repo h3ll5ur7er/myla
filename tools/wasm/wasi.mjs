@@ -10,7 +10,7 @@
 //
 // Descriptor 3 is the directory the program sees as `/`; the program
 // resolves its relative paths against `PWD` itself
-// (lib/std/platform_wasm.my). A descriptor watched by `poll_oneoff` counts
+// (lib/std/platform/platform_wasm.my). A descriptor watched by `poll_oneoff` counts
 // as ready at once (a host can't wait for input without blocking), so a
 // read blocks the program as a blocking one would; but a descriptor a host
 // added with `addWaitable` (a window's canvas, MYLA-1145) is ready when

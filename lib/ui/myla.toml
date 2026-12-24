@@ -1,0 +1,13 @@
+# The UI library's manifest. The modules under `internal` are how the
+# others work: no program can import them.
+[package]
+name = "ui"
+version = "0.1.0"
+description = "Myla's UI library"
+
+[modules]
+internal = [
+    "automation",
+    "heights",
+    "ibus",
+]

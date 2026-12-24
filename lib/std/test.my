@@ -148,7 +148,7 @@ pub fun program() -> str {
 // was left, nobody being there to kill its group).
 
 import std.fs as fs
-import std.path_style as style
+import std.platform.path_style as style
 from std.process import args, exit, command, Command, Child, ChildStdin, ExitStatus, Stdio, SpawnError, env
 from std.io import write, eprint
 from std.platform import TARGET, own_job

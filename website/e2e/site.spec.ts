@@ -226,7 +226,7 @@ test("the reference shows a parameter's default value and no Windows twins", asy
   const names = page.locator('a.mod .name');
   await expect(names.filter({ hasText: /^std\.system_error$/ })).toHaveCount(1);
   await expect(names.filter({ hasText: /^std\.path_windows$/ })).toHaveCount(1);
-  for (const twin of [/^std\.system_error_windows$/, /^std\.path_style$/, /^std\.path_style_windows$/]) await expect(names.filter({ hasText: twin })).toHaveCount(0);
+  for (const twin of [/^std\.system_error_windows$/, /path_style/, /^std\.platform/]) await expect(names.filter({ hasText: twin })).toHaveCount(0);
 });
 
 test('highlighted code without an editor near loads no CodeMirror', async ({ page }) => {

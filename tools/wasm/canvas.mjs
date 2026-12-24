@@ -9,7 +9,7 @@
 //
 // The imports, module `myla_window` (every number an i32, pointers into the
 // program's memory; each gives WASI's errno, 0 when it went well), in
-// lib/std/platform_wasm.my's order (W_WIN_OPEN = 32 on):
+// lib/std/platform/platform_wasm.my's order (W_WIN_OPEN = 32 on):
 //
 //   open(width, height, out)        the canvas of width x height CSS pixels
 //                                   made; the descriptor the program's
@@ -56,7 +56,7 @@
 //                                   place kept. From the first call on a
 //                                   composition is given as it goes on
 //
-// The events' kinds (lib/std/window_page.my decodes them; positions in
+// The events' kinds (lib/std/window/page.my decodes them; positions in
 // pixels times 8): RESIZE (w, h, scale x 1000), KEY (code, mods, pressed:
 // `keyCode`'s code of the DOM's `key`), TEXT (a code point), MOVE (x, y),
 // BUTTON (button | pressed << 8, x, y; 1 left, 2 middle, 3 right, 4 back,

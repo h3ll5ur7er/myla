@@ -2265,9 +2265,10 @@ class BootstrapLink(unittest.TestCase):
 
 # MYLA-723: what a program run on the machine the tools run on reads of the
 # standard library's modules that a target has copies of
-HOST_PATHS = ('import std.path as path\nimport std.platform as platform\nimport std.path_style as style\n\n'
+HOST_PATHS = ('import std.path as path\nimport std.platform as platform\nimport std.fs as fs\n\n'
               'fun main() {\n    print(path.parent("a\\\\b").unwrap_or("none"))\n    print(platform.TARGET)\n'
-              '    print(style.WINDOWS)\n}\n')
+              # std.fs reads std.platform.path_style (internal to std): `\\` parts a path's folders
+              '    let made = fs.make_dir_all("d723\\\\e")\n    print(fs.is_dir("d723/e"))\n}\n')
 HOST_TESTS = ('import std.path as path\nimport std.test as test\nfrom std.process import env\n\n'
               '#test("a\\\\b")[Some("a")]\nfun up(p: str) -> Option<str> {\n    return path.parent(p)\n}\n\n'
               # MYLA-729: the interpreter's case root under %TEMP%, joined with `\`
@@ -2332,7 +2333,7 @@ fun main() {
 class HostModules(unittest.TestCase):
     """MYLA-723: a `myla.exe` built for Windows runs, tests, checks and
     serves a program with Windows' own std.platform, std.path and
-    std.path_style (the loader's `for_host`), as a native build for Windows
+    std.platform.path_style (the loader's `for_host`), as a native build for Windows
     takes them (`for_target`); a module of the library named as the entry is
     itself all the same (`myla test lib/std/path.my` runs path.my's cases).
     MYLA-729: its interpreter's case root is under `%TEMP%`."""
@@ -3290,7 +3291,7 @@ class ControlHandler(unittest.TestCase):
     def test_the_handler_counts_a_ctrl_c(self):
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(os.path.join(STDLIB_ROOT, "std"), os.path.join(tmp, "std"))
-            module = os.path.join(tmp, "std", "platform_windows.my")
+            module = os.path.join(tmp, "std", "platform", "platform_windows.my")
             with open(module, "a", encoding="utf-8") as fh:
                 fh.write(CTRL_COUNTED)
             ran = subprocess.run([selfhost_tool("main"), "test", module, "--target", "x86_64-windows", "--stdlib", tmp,
@@ -3362,7 +3363,7 @@ class PollerBacklog(unittest.TestCase):
     def test_a_wait_takes_the_whole_backlog(self):
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(os.path.join(STDLIB_ROOT, "std"), os.path.join(tmp, "std"))
-            module = os.path.join(tmp, "std", "platform_windows.my")
+            module = os.path.join(tmp, "std", "platform", "platform_windows.my")
             with open(module, "a", encoding="utf-8") as fh:
                 fh.write(POLLER_DRAINS)
             ran = subprocess.run([selfhost_tool("main"), "test", module, "--target", "x86_64-windows", "--stdlib", tmp,

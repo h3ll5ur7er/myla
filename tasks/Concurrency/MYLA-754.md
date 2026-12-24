@@ -20,7 +20,7 @@ So the busy phase of a program with tasks grows with the workers past the CPUs, 
 ## What changed
 
 - **`take_lock`** ([[lib/std/rt.my]]): after 64 spins of `__pause()`, `os.yield_cpu()`, then 64 more. A lock taken at once costs what it did (one exchange).
-- **`yield_cpu`**, a function of each platform module (no primitive: what the seed knows, so nothing is staged): `sched_yield` on Linux ([[lib/std/platform.my]], [[lib/std/platform_aarch64.my]]), `SwitchToThread` on Windows ([[lib/std/platform_windows.my]], as its `net_lock` does), nothing on wasm32, which has one worker ([[lib/std/platform_wasm.my]]: `yield_cpu` added beside `park`, nothing else there changed).
+- **`yield_cpu`**, a function of each platform module (no primitive: what the seed knows, so nothing is staged): `sched_yield` on Linux ([[lib/std/platform/platform.my]], [[lib/std/platform_aarch64.my]]), `SwitchToThread` on Windows ([[lib/std/platform/platform_windows.my]], as its `net_lock` does), nothing on wasm32, which has one worker ([[lib/std/platform/platform_wasm.my]]: `yield_cpu` added beside `park`, nothing else there changed).
 
 ## Proposals (accepted 2026-11-16: D243)
 

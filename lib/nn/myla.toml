@@ -1,0 +1,5 @@
+# The neural network library's manifest.
+[package]
+name = "nn"
+version = "0.1.0"
+description = "Myla's neural network library"

@@ -1,0 +1,5 @@
+// Public: the package's myla.toml lists it.
+#test()[8]
+pub fun teeth() -> int {
+    return 8
+}

@@ -2,7 +2,7 @@
 //
 // What `runtime_x86.my` gives for x86-64, for wasm32 on WASI preview 1:
 // the program's start (`_start`), the dispatcher through which
-// std.platform (lib/std/platform_wasm.my) calls the WASI imports, the
+// std.platform (lib/std/platform/platform_wasm.my) calls the WASI imports, the
 // traps and the panic, the bulk copy (`memory.copy`) and the executor's
 // entry points on one worker; the rest is std.rt's or IR (MYLA-263). Then
 // the module's text put together for clang's wasm

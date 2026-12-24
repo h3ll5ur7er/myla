@@ -6,12 +6,41 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D660, …; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 on the same day after a question; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 on the same day after questions (nn stays a library beside std), D632 to D635 (the list of public modules; 2026-12-24) were accepted by the owner on 2026-12-24, D636 to D639 (`except`, [[MYLA-2041]]; 2026-12-24) were accepted by the owner on 2026-12-24, D648 to D653 (CI's time; 2026-12-24) were accepted by the owner on 2026-12-24, D654 to D659 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D653](#d653) | 2026-12-24 | The target is 20 minutes for a pull request |  |
+| [D652](#d652) | 2026-12-24 | The interpreter's wasm module runs under Node on Linux only |  |
+| [D651](#d651) | 2026-12-24 | A pull request that touches only docs, tasks, learn, website or the extension runs only their jobs |  |
+| [D650](#d650) | 2026-12-24 | The qemu and Wine suites leave CI |  |
+| [D649](#d649) | 2026-12-24 | The burn jobs run in shards balanced by measured times |  |
+| [D648](#d648) | 2026-12-24 | Every test stays on every push |  |
+| [D647](#d647) | 2026-12-24 | On Linux a GPU is reached by dynamic linking |  |
+| [D646](#d646) | 2026-12-24 | The GPU renderer is postponed |  |
+| [D645](#d645) | 2026-12-24 | No vector types yet |  |
+| [D644](#d644) | 2026-12-24 | A page's module may use simd128 without a flag |  |
+| [D643](#d643) | 2026-12-24 | `nn.Real` becomes `float32` |  |
+| [D642](#d642) | 2026-12-24 | Scalar code first |  |
+| [D641](#d641) | 2026-12-24 | 128 bits, no detection |  |
+| [D640](#d640) | 2026-12-24 | The same bits stay the rule |  |
+| [D639](#d639) | 2026-12-24 | `except` can't take the root module out of a `public` list |  |
+| [D638](#d638) | 2026-12-24 | An `except` pattern that names no module is an error in the package's own build |  |
+| [D637](#d637) | 2026-12-24 | One pattern of the list must cover an `except` pattern as a whole |  |
+| [D636](#d636) | 2026-12-24 | `except` beside `internal` or `public` takes modules out of that list again |  |
+| [D635](#d635) | 2026-12-24 | A `public` pattern that names no module is an error in the package's own build |  |
+| [D634](#d634) | 2026-12-24 | Both lists in one manifest is an error |  |
+| [D633](#d633) | 2026-12-24 | Patterns mean the same in both lists |  |
+| [D632](#d632) | 2026-12-24 | The root module is always public under a `public` list |  |
+| [D631](#d631) | 2026-12-24 | A library folder's root module keeps the id of the file it replaces |  |
+| [D630](#d630) | 2026-12-24 | std.window.com and std.window.mirror are public; std.window passes on `symbol_char` |  |
+| [D629](#d629) | 2026-12-24 | nn is a package like std and ui |  |
+| [D628](#d628) | 2026-12-24 | A pattern that names no module is an error in the package's own build |  |
+| [D627](#d627) | 2026-12-24 | Only the import of an internal module is refused |  |
+| [D626](#d626) | 2026-12-24 | The loader reads the internal list itself |  |
+| [D625](#d625) | 2026-12-24 | A package lists its internal modules in its manifest |  |
 | [D624](#d624) | 2026-12-23 | A one-line field leaves Up, Down, PgUp and PgDn to shortcuts |  |
 | [D623](#d623) | 2026-12-23 | Driver, context and facade names |  |
 | [D622](#d622) | 2026-12-23 | Typed environment values go through JSON |  |
@@ -593,6 +622,267 @@ Add a row at the top with the next number (D625, …; D613 to D624 (lib/ui's fol
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d653"></a>
+### D653: The target is 20 minutes for a pull request
+
+*2026-12-24*
+
+**Decision.** When a shard passes 25, a shard is added or its longest suite split. ([[Project/Proposals/CI-time]])
+
+**Rationale.** The aarch64 job went from 46 to 72 minutes in two weeks. Alternative: no target.
+
+<a id="d652"></a>
+### D652: The interpreter's wasm module runs under Node on Linux only
+
+*2026-12-24*
+
+**Decision.** The other machines compare its bytes. ([[Project/Proposals/CI-time]])
+
+**Rationale.** About 13 and 11 minutes of suite time on aarch64 and Windows. This gives something up, and equal bytes there are unproven. Alternative: leave it.
+
+<a id="d651"></a>
+### D651: A pull request that touches only docs, tasks, learn, website or the extension runs only their jobs
+
+*2026-12-24*
+
+**Decision.** Master always runs everything ([[MYLA-2056]]). ([[Project/Proposals/CI-time]])
+
+**Rationale.** Three of the last ten finished runs were dependency updates of this kind. Gives up: the docs' examples reach Windows and aarch64 only after the merge. Alternative: website and extension only, so docs changes keep the full run.
+
+<a id="d650"></a>
+### D650: The qemu and Wine suites leave CI
+
+*2026-12-24*
+
+**Decision.** This completes D296: the native aarch64 and Windows jobs run the same suites ([[MYLA-2055]]). ([[Project/Proposals/CI-time]])
+
+**Rationale.** Since the native Windows job began, the Wine job failed twice: once from Wine's own message, once together with the native job; qemu didn't fail. Alternative: keep them on master only.
+
+<a id="d649"></a>
+### D649: The burn jobs run in shards balanced by measured times
+
+*2026-12-24*
+
+**Decision.** aarch64 in 4, Windows in 3, Linux in 2 (`scripts/test-target.py --shard K/N`, [[MYLA-2054]]). ([[Project/Proposals/CI-time]])
+
+**Rationale.** One aarch64 job decides the wall clock at 72 minutes. Alternatives: 3 aarch64 shards (about 20 minutes), or larger runners, which cost money.
+
+<a id="d648"></a>
+### D648: Every test stays on every push
+
+*2026-12-24*
+
+**Decision.** There is no slow tier that runs only before a merge or on master. ([[Project/Proposals/CI-time]])
+
+**Rationale.** In 6 of the last 11 runs with failing tests, Linux was green and Windows or aarch64 found the problem. Alternative: Windows and aarch64 only before the merge.
+
+<a id="d647"></a>
+### D647: On Linux a GPU is reached by dynamic linking
+
+*2026-12-24*
+
+**Decision.** , as an option of a program that asks for it; static programs stay the default (D2). No loader of our own and no drivers over the kernel's interface. This is a requirement for the C FFI's design round ([[MYLA-166]]), not a reason to start it now. ([[Project/Proposals/Hardware-acceleration]], P8).
+
+**Rationale.** See the proposal page for the measurements.
+
+<a id="d646"></a>
+### D646: The GPU renderer is postponed
+
+*2026-12-24*
+
+**Decision.** A GPU renderer is postponed until there is a need for it (a program whose frames stay too slow after E1, E2 and [[MYLA-1402]], or a 3D canvas) and until what it stands on is in place (D647's dynamic linking on Linux, the workers' state out of `%fs`). The first try is then WebGL2 in the page, and the software renderer stays the reference for tests. The owner's wording of 2026-12-24, in place of the proposal's fixed threshold of 8 ms a frame. ([[Project/Proposals/Hardware-acceleration]], P7).
+
+**Rationale.** See the proposal page for the measurements.
+
+<a id="d645"></a>
+### D645: No vector types yet
+
+*2026-12-24*
+
+**Decision.** `std.simd` is designed when three loops are on record that somebody needed and B1's set doesn't cover. ([[Project/Proposals/Hardware-acceleration]], P6).
+
+**Rationale.** Alternative: design it now, together with the other large changes. The IR's temporaries are a change that is cheaper before macOS adds a fourth back end's worth of code; that is the argument for not waiting too long.
+
+<a id="d644"></a>
+### D644: A page's module may use simd128 without a flag
+
+*2026-12-24*
+
+**Decision.** once B1 is in. ([[Project/Proposals/Hardware-acceleration]], P5).
+
+**Rationale.** Alternative: a flag, for the 3 % of browsers without it.
+
+<a id="d643"></a>
+### D643: `nn.Real` becomes `float32`
+
+*2026-12-24*
+
+**Decision.** when A2 and B1 are in. Half the memory, twice the lanes; saved weights change their type and a seed gives other weights than before. ([[Project/Proposals/Hardware-acceleration]], P4).
+
+**Rationale.** Alternative: stay with `float64`.
+
+<a id="d642"></a>
+### D642: Scalar code first
+
+*2026-12-24*
+
+**Decision.** The order above: E1, E2, A1 with A2, A4, A3, then B1. ([[Project/Proposals/Hardware-acceleration]], P3).
+
+**Rationale.** Alternative: B1 directly after A2, if nn matters most.
+
+<a id="d641"></a>
+### D641: 128 bits, no detection
+
+*2026-12-24*
+
+**Decision.** SSE2, NEON and simd128 are the only vector instructions used. ([[Project/Proposals/Hardware-acceleration]], P2).
+
+**Rationale.** Alternative: AVX2 as well, chosen at the start; 2 to 7 % on nn, more in `float32` (0.17 to 0.11 ns in the matrix product).
+
+<a id="d640"></a>
+### D640: The same bits stay the rule
+
+*2026-12-24*
+
+**Decision.** Whatever runs on the processor gives the same result on every target and in the interpreter, as D598 says: vector loops keep the order of additions, or use one fixed order that is written down and that the scalar body follows too, and nothing is fused. ([[Project/Proposals/Hardware-acceleration]], P1).
+
+**Rationale.** Alternative: a "fast" mode per call. It would make a sum of `float64` up to 3.5 times as fast and end the bit-for-bit tests.
+
+<a id="d639"></a>
+### D639: `except` can't take the root module out of a `public` list
+
+*2026-12-24*
+
+**Decision.** The package's own build refuses it; a program that only uses the package can still import the root.
+
+**Rationale.** D632 promises the root, and hiding it is almost certainly a mistake. Alternative: allow it, for packages meant to be imported only by their submodules; `internal = ["geo"]` still does that.
+
+<a id="d638"></a>
+### D638: An `except` pattern that names no module is an error in the package's own build
+
+*2026-12-24*
+
+**Decision.** As D628 and D635 have it.
+
+**Rationale.** A stale or misspelt exception would leave a module on the wrong side unnoticed. Alternative: a warning.
+
+<a id="d637"></a>
+### D637: One pattern of the list must cover an `except` pattern as a whole
+
+*2026-12-24*
+
+**Decision.** Checked in the package's own build: `except = ["parts.*"]` beside `internal = ["parts.gear"]` is refused.
+
+**Rationale.** The answer depends on the manifest alone, so adding a file never changes it. Alternative: check each module the pattern names, which needs a folder walk and would accept an exception wider than the list.
+
+<a id="d636"></a>
+### D636: `except` beside `internal` or `public` takes modules out of that list again
+
+*2026-12-24*
+
+**Decision.** `except = [...]` uses the same patterns and always wins over the list; without a list it is an error at its key ([[MYLA-2041]]). The owner's idea of 2026-12-24.
+
+**Rationale.** A key of its own explains itself, and D634 stays as it is. Alternatives: `!`-patterns inside the list, or letting `internal` be the exceptions to `public`.
+
+<a id="d635"></a>
+### D635: A `public` pattern that names no module is an error in the package's own build
+
+*2026-12-24*
+
+**Decision.** D628's counterpart.
+
+**Rationale.** A misspelt entry would hide the module it meant to show, noticed only by the package's users. Alternative: a warning.
+
+<a id="d634"></a>
+### D634: Both lists in one manifest is an error
+
+*2026-12-24*
+
+**Decision.** At the second key, even when a list is empty.
+
+**Rationale.** With both, a module named in neither has no clear answer. Alternatives: let one list win, or allow `internal` as exceptions to `public`.
+
+<a id="d633"></a>
+### D633: Patterns mean the same in both lists
+
+*2026-12-24*
+
+**Decision.** `public = ["parts"]` does not show `parts.gear`; `"parts.*"` does, and does not show `parts` itself.
+
+**Rationale.** One rule to learn, and nothing becomes public unnoticed. Alternative: `x` opens everything below it.
+
+<a id="d632"></a>
+### D632: The root module is always public under a `public` list
+
+*2026-12-24*
+
+**Decision.** Naming it is allowed and changes nothing; `public = []` leaves only the root. An `internal` list that names the root still hides it ([[MYLA-2040]]).
+
+**Rationale.** The root is what `import geo` means, and most packages want exactly that one module. Alternatives: require it to be listed (easy to forget, and then nobody can `import geo`), or refuse naming it as redundant.
+
+<a id="d631"></a>
+### D631: A library folder's root module keeps the id of the file it replaces
+
+*2026-12-24*
+
+**Decision.** `std/window/window.my` is `std$window`, as `std/window.my` was.
+
+**Rationale.** The compiler knows names such as `std$platform$…`, and messages stay the same. Alternative: rename them in the compiler.
+
+<a id="d630"></a>
+### D630: std.window.com and std.window.mirror are public; std.window passes on `symbol_char`
+
+*2026-12-24*
+
+**Decision.** lib/ui's accessibility bridges import the two; the other modules of `std/window/` are internal.
+
+**Rationale.** The smallest surface lib/ui can use honestly. Alternative: a special right for lib/ui.
+
+<a id="d629"></a>
+### D629: nn is a package like std and ui
+
+*2026-12-24*
+
+**Decision.** Its `priv` members and its manifest count for lib/nn alone; before, they counted as the program's own.
+
+**Rationale.** Otherwise its `priv` and its manifest mean nothing. Alternative: leave it part of the program.
+
+<a id="d628"></a>
+### D628: A pattern that names no module is an error in the package's own build
+
+*2026-12-24*
+
+**Decision.** For the project being built; a dependency's list isn't checked this way.
+
+**Rationale.** A typo would silently hide nothing. Alternatives: a warning, or nothing.
+
+<a id="d627"></a>
+### D627: Only the import of an internal module is refused
+
+*2026-12-24*
+
+**Decision.** What a public module passes on from an internal one (`pub import`, `pub from`) can be used by everyone.
+
+**Rationale.** That is what a facade is for. Alternative: also check each use of a name.
+
+<a id="d626"></a>
+### D626: The loader reads the internal list itself
+
+*2026-12-24*
+
+**Decision.** An exception to D73 (6): the loader reads a package's manifest when an import enters the package from outside, instead of a driver passing the list in.
+
+**Rationale.** Single-file mode, `--package`, projects and the carried libraries must all obey the list. Alternative: every driver passes it in.
+
+<a id="d625"></a>
+### D625: A package lists its internal modules in its manifest
+
+*2026-12-24*
+
+**Decision.** `myla.toml` at the package root takes `[modules] internal = [...]`: an exact dotted path below the package, or `x.*` for everything below `x` but not `x` itself. One manifest per package; no module outside the package can import a listed one (MYLA-2000). Accepted by the owner on 2026-12-24 with an addition: a manifest may instead carry `[modules] public = [...]`, the list of the modules others can import, everything else being internal; one list or the other, never both ([[MYLA-2040]]).
+
+**Rationale.** `pub` alone opens a module to everyone, and one list is easy to survey. Alternatives: a list of the public modules, a keyword in the file, a naming rule.
 
 <a id="d624"></a>
 ### D624: A one-line field leaves Up, Down, PgUp and PgDn to shortcuts

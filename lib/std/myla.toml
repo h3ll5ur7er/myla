@@ -1,0 +1,26 @@
+# The standard library's manifest. The modules under `internal` are how the
+# others work: no program can import them.
+[package]
+name = "std"
+version = "0.1.0"
+description = "Myla's standard library"
+
+[modules]
+internal = [
+    # the runtime of every built program
+    "rt",
+    # what the targets' platform layers are made of, under std.platform
+    "platform.*",
+    "system_error_windows",
+    # the window systems under std.window (all but `com` and `mirror`, which
+    # lib/ui's accessibility bridges use; `"window.*"` with an `except` once
+    # the seeds know `except`, MYLA-2042)
+    "window.x11",
+    "window.x11_wm",
+    "window.wayland",
+    "window.xkb",
+    "window.keys",
+    "window.cursor",
+    "window.windows",
+    "window.page",
+]

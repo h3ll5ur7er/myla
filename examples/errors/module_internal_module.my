@@ -1,0 +1,10 @@
+// A module that a library's manifest keeps to the library: `[modules]
+// internal` in its myla.toml lists it, so no program imports it.
+//~ module error: cannot import 'std.window.keys': the module is internal to the standard library
+//~ span: std.window.keys
+//~ note: its package's myla.toml lists it under [modules] internal
+import std.window.keys as keys
+
+fun main() {
+    print(keys.symbol_char(65).unwrap_or('?'))
+}

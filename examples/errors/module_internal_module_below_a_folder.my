@@ -1,0 +1,11 @@
+// `"parts.*"` in a package's `[modules] internal` hides every module below
+// the folder `parts`.
+//~ package: gears=packages/gears
+//~ module error: cannot import 'gears.parts.rim': the module is internal to package 'gears'
+//~ span: gears.parts.rim
+//~ note: its package's myla.toml lists it under [modules] internal
+import gears.parts.rim as rim
+
+fun main() {
+    print(rim.spokes())
+}

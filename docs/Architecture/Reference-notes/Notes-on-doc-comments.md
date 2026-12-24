@@ -382,13 +382,13 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1: std.path: paths as strings (MYLA-326, D164).
 - line 10: `std/path_windows.my` (MYLA-704, D215: the loader's copy for the target, as Python's `os.path` is `ntpath` there), the same functions on Windows' paths: `\` a separator too, a drive or a UNC share before the root.
 
-## lib/std/path_style.my
+## lib/std/platform/path_style.my
 
-- line 1: std.path_style: how the target spells a path (MYLA-704, D215), which std.path, std.fs and std.glob read: Linux's and WASI's here. A target whose paths differ has a copy of its own beside its platform module (`path_style_windows.my` beside `platform_windows.my`), which the loader takes for this one, as it takes `std/platform.my`'s (`for_target`). A module this small, so that knowing the target costs a check nothing: std.platform's constant made checking a program that imports std.path 26.2 M → 40.4 M instructions (2026-11-15, against 194c9dc).
+- line 1: std.platform.path_style: how the target spells a path (MYLA-704, D215), which std.path, std.fs and std.glob read: Linux's and WASI's here. A target whose paths differ has a copy of its own beside its platform module (`path_style_windows.my` beside `platform_windows.my`), which the loader takes for this one, as it takes `std/platform/platform.my`'s (`for_target`). A module this small, so that knowing the target costs a check nothing: std.platform's constant made checking a program that imports std.path 26.2 M → 40.4 M instructions (2026-11-15, against 194c9dc).
 
-## lib/std/path_style_windows.my
+## lib/std/platform/path_style_windows.my
 
-- line 1: std.path_style: how the target spells a path (MYLA-704, D215): Windows', the loader's copy of `std/path_style.my` for x86-64 Windows (`for_target`, as `platform_windows.my` is `std/platform.my`'s there).
+- line 1: std.platform.path_style: how the target spells a path (MYLA-704, D215): Windows', the loader's copy of `std/platform/path_style.my` for x86-64 Windows (`for_target`, as `platform_windows.my` is `std/platform/platform.my`'s there).
 
 ## lib/std/path_windows.my
 
@@ -461,7 +461,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 ## lib/std/system_error.my
 
-- line 1: std.system_error: the words for a system's own error code (MYLA-716), which std.rt and std.io give a failed write (`write failed: no space left on device`): Linux's errnos here, and WASI's, which wasm32's platform module gives as Linux's (MYLA-426). A target whose codes differ has a copy of its own beside its platform module (`system_error_windows.my` beside `platform_windows.my`, Windows' codes), which the loader takes for this one (`for_target`), as it takes std.path_style's. A module this small, as std.rt is in every program and std.io in most.
+- line 1: std.system_error: the words for a system's own error code (MYLA-716), which std.rt and std.io give a failed write (`write failed: no space left on device`): Linux's errnos here, and WASI's, which wasm32's platform module gives as Linux's (MYLA-426). A target whose codes differ has a copy of its own beside its platform module (`system_error_windows.my` beside `platform_windows.my`, Windows' codes), which the loader takes for this one (`for_target`), as it takes std.platform.path_style's. A module this small, as std.rt is in every program and std.io in most.
 - line 10: The code is what an `IoError.Other` holds past the causes (D219): never one of the causes std gives a number of its own (`code_number`).
 
 ## lib/std/system_error_windows.my
@@ -569,10 +569,10 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1016: (MYLA-796; `json_nan` tests it, as a NaN equals nothing).
 - line 1101: A NaN component is written `null` and reads back as NaN (MYLA-796).
 
-## lib/std/window.my
+## lib/std/window/window.my
 
 - line 1: std.window — windows, their events and a surface to show pixels on (D314, MYLA-985).
-- line 6: std.window_page, MYLA-1145), or a headless one when
+- line 6: std.window.page, MYLA-1145), or a headless one when
 - line 18: makes the window's waiting or next `next_event` give `Event.Wake` (MYLA-1190), so a task can wait for "a window event or a message".
 - line 74: the window's `Waker` was woken (MYLA-1190): one or more `wake()`s since the last `Wake`
 - line 141: Why a window failed (D168).
@@ -591,22 +591,22 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 2188: platform takes them (MYLA-1432; D384, proposed): `dark` for a dark title bar, and on Windows 11 the title bar's, its text's and the border's colours (`None`: the system's). A hint: a platform or a window manager that doesn't take it leaves the frame as it was, and nothing fails. `frame_colors()` gives what was asked.
 - line 2293: device pixels (MYLA-1590): X11's from the window manager's ConfigureNotify or a TranslateCoordinates round trip, a headless window's where `set_origin` put it ((0, 0) at first). `None` where the system doesn't say: in a page (a browser tells no page where its canvas is on the screen), on Windows until std.platform calls `ClientToScreen` (MYLA-1615), and on a closed window.
 
-## lib/std/window_page.my
+## lib/std/window/page.my
 
-- line 1: std.window_page — a window in a web page: the host's canvas (MYLA-1145, D344): what std.window's page backend asks of std.platform and how it reads the canvas's events.
+- line 1: std.window.page — a window in a web page: the host's canvas (MYLA-1145, D344): what std.window's page backend asks of std.platform and how it reads the canvas's events.
 - line 144: The page's accessibility mirror (MYLA-1588, D455): invisible elements the host keeps over the canvas for assistive technology, from what a program sends it (lib/ui's snapshot of its semantic tree, encoded), and the actions a screen reader did to them, as text, for the program to take. Its descriptor is ready, for the poller, while actions wait.
 
-## lib/std/window_windows.my
+## lib/std/window/windows.my
 
-- line 1: std.window_windows — a window of Windows' own, `user32` and `gdi32` (MYLA-1106): what std.window's Windows backend asks of std.platform and how it reads Windows' messages.
+- line 1: std.window.windows — a window of Windows' own, `user32` and `gdi32` (MYLA-1106): what std.window's Windows backend asks of std.platform and how it reads Windows' messages.
 - line 8: [wParam][lParam][extra]` and sets an event (D343, proposed;
 - line 21: MYLA-1141), the frame's DWM attributes (`Win.frame`, MYLA-1432).
 - line 23: Not here (their own tasks): input methods, drag and drop (MYLA-1142, MYLA-1143).
 - line 284: Why std.platform's window failed, as a cause (D209): std.window turns it into a `WindowError`.
 
-## lib/std/window_x11.my
+## lib/std/window/x11.my
 
-- line 1: std.window_x11 — the X11 core protocol, in Myla (MYLA-986): what std.window's Linux backend says to an X server and how it reads the answers. No primitive: the connection is std.net's Unix-domain socket (MYLA-984), or TCP for a remote display.
+- line 1: std.window.x11 — the X11 core protocol, in Myla (MYLA-986): what std.window's Linux backend says to an X server and how it reads the answers. No primitive: the connection is std.net's Unix-domain socket (MYLA-984), or TCP for a remote display.
 - line 19: - The selections (MYLA-1042): `Conn.own` takes `CLIPBOARD` or `PRIMARY`
 - line 30: Not here (their own tasks): the shared-memory extension (MYLA-1041), input methods (MYLA-1044), Xcursor's themes.
 - line 462: The events a window of std.window selects: key press and release, button press and release, pointer motion, exposure, structure (its size) focus and property changes (INCR's pieces of a selection, MYLA-1042).
@@ -790,7 +790,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 ## lib/ui/mirror.my
 
-- line 1: The browser's accessibility bridge (MYLA-1588, MYLA-1589, D455, D456): in a page a window is a <canvas>, which has no accessibility tree, so the page's host keeps a *mirror* over it, invisible elements with ARIA roles, names and states, one per element of the semantic tree, in each element's box (tools/wasm/mirror.mjs). This bridge keeps it: lib/ui starts it on a page's window that has a mirror (`with_mirror`), listening from the first frame (D456: a screen reader looks before it asks), and copies each update into the page (`encode`) through std.window_page's `Mirror`, one import of `myla_window` (`access`); what a screen reader does to a mirror element (a press, a toggle, focus, a field's text) comes back as text (`parse_actions`) and goes to the loop as the port's actions, never as a pointer's events.
+- line 1: The browser's accessibility bridge (MYLA-1588, MYLA-1589, D455, D456): in a page a window is a <canvas>, which has no accessibility tree, so the page's host keeps a *mirror* over it, invisible elements with ARIA roles, names and states, one per element of the semantic tree, in each element's box (tools/wasm/mirror.mjs). This bridge keeps it: lib/ui starts it on a page's window that has a mirror (`with_mirror`), listening from the first frame (D456: a screen reader looks before it asks), and copies each update into the page (`encode`) through std.window.mirror's `Mirror`, one import of `myla_window` (`access`); what a screen reader does to a mirror element (a press, a toggle, focus, a field's text) comes back as text (`parse_actions`) and goes to the loop as the port's actions, never as a pointer's events.
 
 ## lib/ui/overlay.my
 
