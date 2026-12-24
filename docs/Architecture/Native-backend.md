@@ -9,7 +9,7 @@ Most of this page describes the x86-64 target. It was written for the Python bac
 ## Strategy
 
 - Each function is lowered to the IR ([[selfhost/lower.my]], [[Architecture/IR]]), its ownership instructions expanded into plain loads, counts and calls ([[selfhost/ownership.my]]), and translated by the target's backend: [[selfhost/ir_x86.my]] (instruction selection, register allocation on lifetime intervals, [[MYLA-257]]), [[selfhost/ir_a64.my]] or [[selfhost/ir_wasm.my]]. The per-type routines (drop, clone, walks, deep copies, derived equality, an environment's routines) are IR functions too, so every backend gets them by translation.
-- Every slot (a local, a match binding, a loop counter) has a cell of its own in the frame ([[MYLA-183]] and D112 would share them).
+- Every slot (a local, a match binding, a loop counter) has a cell in the frame, shared with the slots of scopes never open at the same time ([[MYLA-183]], D112; [[Architecture/IR]] has the rule).
 - The runtime is `std.rt` in Myla over `std.platform`, compiled with every program, plus a hand-written file per target ([[selfhost/runtime_x86.my]], [[selfhost/runtime_a64.my]], [[selfhost/runtime_wasm.my]]) for what Myla can't express: the program's start, system-call stubs, threads and their state, signals, the jumps into frames. Portable pieces still written once per target (composition, the function values' adapters, `__str_eq`) are to become IR ([[MYLA-263]]).
 
 (The Python backend was one pass per function with no IR and no register allocation, every expression leaving its result in `%rax`.)
