@@ -480,9 +480,9 @@ class Except(_Tree):
         cases = {
             "no_module": ('internal = ["parts.*"]\nexcept = ["parts.teeth"]', "'parts.teeth' in 'modules.except' names no module of the package"),
             "a_folder_s_root": ('internal = ["parts.*"]\nexcept = ["parts.parts"]', "'parts.parts' in 'modules.except' names no module of the package"),
-            "not_covered": ('internal = ["parts.*"]\nexcept = ["wire"]', "'wire' in 'modules.except' changes nothing: no pattern in 'modules.internal' covers it"),
-            "the_folder_itself": ('public = ["parts.*"]\nexcept = ["parts"]', "'parts' in 'modules.except' changes nothing: no pattern in 'modules.public' covers it"),
-            "wider_than_the_list": ('internal = ["parts.tooth", "parts.more.*"]\nexcept = ["parts.*"]', "'parts.*' in 'modules.except' changes nothing"),
+            "not_covered": ('internal = ["parts.*"]\nexcept = ["wire"]', "'wire' in 'modules.except' takes out what isn't listed: no pattern in 'modules.internal' covers it"),
+            "the_folder_itself": ('public = ["parts.*"]\nexcept = ["parts"]', "'parts' in 'modules.except' takes out what isn't listed: no pattern in 'modules.public' covers it"),
+            "wider_than_the_list": ('internal = ["parts.tooth", "parts.more.*"]\nexcept = ["parts.*"]', "'parts.*' in 'modules.except' takes out what isn't listed: no pattern in 'modules.internal' covers it"),
             "root": ('public = ["parts.*"]\nexcept = ["gears"]', "'gears' in 'modules.except' is the package's root module, which is always public"),
             "root_named": ('public = ["gears"]\nexcept = ["gears"]', "'gears' in 'modules.except' is the package's root module, which is always public"),
         }

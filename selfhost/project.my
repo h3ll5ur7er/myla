@@ -1211,7 +1211,7 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
 
 // An error where a pattern of the manifest `m` (at `path`), whose package's
 // modules are in `dir`, says something else than its author can mean: one
-// that names no module, or one of `except` that takes nothing out of the
+// that names no module, or one of `except` that isn't covered by the
 // list, or the root module out of the public ones.
 fun check_modules(m: Manifest, path: str, dir: str) -> Result<int32, ProjectError> {
     for p in m.modules.patterns {
@@ -1220,7 +1220,7 @@ fun check_modules(m: Manifest, path: str, dir: str) -> Result<int32, ProjectErro
     for p in m.modules.except {
         if !names_module(dir, p) { return Err(error_at(path, m.except_at, format("'{}' in 'modules.except' names no module of the package", p))) }
         if m.modules.public && p == m.name { return Err(error_at(path, m.except_at, format("'{}' in 'modules.except' is the package's root module, which is always public", p))) }
-        if !m.modules.covers(p) { return Err(error_at(path, m.except_at, format("'{}' in 'modules.except' changes nothing: no pattern in 'modules.{}' covers it", p, m.modules.key()))) }
+        if !m.modules.covers(p) { return Err(error_at(path, m.except_at, format("'{}' in 'modules.except' takes out what isn't listed: no pattern in 'modules.{}' covers it", p, m.modules.key()))) }
     }
     return Ok(0)
 }

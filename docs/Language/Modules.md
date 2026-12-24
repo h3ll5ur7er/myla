@@ -182,7 +182,7 @@ manifest error: [modules] has 'internal' or 'public', not both: list the modules
 - The package's own modules and its tests import them as before.
 - A public module can pass on what others may use: `pub from .wire import Load`. Users then write `from geo import Load`.
 - Paths start below the package, without its name: `"wire"`, not `"geo.wire"`. In the package itself, `myla check` reports a pattern that names no module.
-- The package's `myla check` also reports an `except` pattern that changes nothing because no pattern of the list covers it: `except = ["wire"]` beside `internal = ["parts.*"]`. The root module can't be taken out of a `public` list.
+- The package's `myla check` also reports an `except` pattern that no pattern of the list covers: `except = ["wire"]` beside `internal = ["parts.*"]`. The root module can't be taken out of a `public` list.
 - `except` without `internal` or `public` is an error.
 - Editors don't offer internal modules outside their package.
 
