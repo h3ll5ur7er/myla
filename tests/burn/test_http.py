@@ -791,7 +791,10 @@ fun handle(r: Request) -> Response {
     return http.response(200, "ok")
 }
 
-async fun answer(r: Request) -> Response {
+async fun answer(r: Request, over: task.Notifier) -> Response {
+    if r.path() == "/stop" {
+        over.notify_one()
+    }
     if r.path() == "/sleep" {
         await task.sleep(700)
     }
@@ -808,8 +811,8 @@ fun time_of(s: str) -> int {
     return if s == "-" { -1 } else { int_of(s) }
 }
 
-// args: how long it runs, then `d` for the default options or the
-// workers, keep_alive_ms, idle_ms, read_ms and write_ms (`-`: none), and
+// args: how long it runs at most (a GET of /stop ends it before, as its
+// time does), then `d` for the default options or the workers, keep_alive_ms, idle_ms, read_ms and write_ms (`-`: none), and
 // maybe max_connections and max_body_bytes
 #main
 async fun main() {
@@ -836,21 +839,36 @@ async fun main() {
             o.max_body_bytes = int_of(a[8])
         }
     }
-    let f = async () => await http.serve_with(l, o, async (r: Request) => await answer(r))
-    match await task.timeout(int_of(a[1]), f) {
-        Some(_) => println("ended")
-        None => println("stopped")
+    let over = task.notifier()
+    let f = async () => {
+        let served = await http.serve_with(l, o, async (r: Request) => await answer(r, over))
+        over.notify_one()
+        return task.cancelled()
     }
+    async let stopped = f()
+    let asked = await over.wait_timeout(int_of(a[1]))
+    task.cancel(stopped)
+    println(if await stopped { "stopped" } else { "ended" })
 }
 """
 
 
-def quick_get(port: int, timeout: float = 3) -> tuple[bytes, float]:
-    """A GET on a connection of its own, closed after: the response and how
+def ask_to_stop(port: int) -> None:
+    """TIME_SERVER told that its test is done (`/stop`), so that nobody waits
+    for its time to pass (MYLA-2051: 300 of the suite's 350 s were such waits).
+    It is cancelled as its time cancels it; the answer may be cut by that."""
+    try:
+        quick_get(port, timeout=10, path="/stop")
+    except OSError:
+        pass
+
+
+def quick_get(port: int, timeout: float = 3, path: str = "/") -> tuple[bytes, float]:
+    """A GET (of `path`) on a connection of its own, closed after: the response and how
     long it took."""
     t0 = time.monotonic()
     with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
-        s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        s.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
         return recv_all(s), time.monotonic() - t0
 
 
@@ -983,6 +1001,7 @@ class TimeLimits(unittest.TestCase):
                 reader = threading.Thread(target=read_trace, daemon=True)
                 reader.start()
             check(port)
+            ask_to_stop(port)
             if trace:
                 rest = proc.stdout.read()
                 proc.wait(timeout=60)
