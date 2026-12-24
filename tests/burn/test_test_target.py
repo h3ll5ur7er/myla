@@ -1,11 +1,13 @@
 """`scripts/test-target.py`'s schedule (MYLA-2053, MYLA-2054): the longest
 suites first, by the seconds of `_weights.py`, those that bound elapsed time
 last and alone, and `--shard K/N`, whose shards hold every suite once and
-take about as long as each other."""
+take about as long as each other; and that CI's workflow runs every shard,
+and only scripts that are there."""
 import argparse
 import glob
 import importlib.util
 import os
+import re
 import unittest
 
 from tests.burn import _targets
@@ -52,6 +54,50 @@ class Schedule(unittest.TestCase):
         for wrong in ("0/3", "4/3", "3", "a/b", "1/0"):
             with self.subTest(shard=wrong), self.assertRaises(argparse.ArgumentTypeError):
                 script.shard_of(wrong)
+
+
+def jobs() -> dict[str, str]:
+    """The jobs of CI's workflow: each one's lines, by its name (read as
+    text: Python has no YAML of its own)."""
+    with open(os.path.join(_REPO, ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
+        text = fh.read().partition("\njobs:\n")[2]
+    parts = re.split(r"^  ([\w-]+):\n", text, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+class Workflow(unittest.TestCase):
+    def test_each_machine_runs_every_shard(self):
+        for name, machine in (("burn", "x86_64-linux"), ("burn-arm64", "aarch64-linux"), ("burn-windows", "x86_64-windows")):
+            with self.subTest(job=name):
+                job = jobs()[name]
+                shards = [int(k) for k in re.search(r"^        shard: \[([\d, ]+)\]$", job, re.M)[1].split(",")]
+                self.assertEqual(shards, list(range(1, len(shards) + 1)))
+                self.assertEqual(re.findall(r"--shard \$\{\{ matrix\.shard \}\}/(\d+)", job), [str(len(shards))])
+                self.assertIn(f"${{{{ matrix.shard }}}} of {len(shards)}\n", job)
+                # those shards, with that machine's weights: every suite once
+                script.WEIGHTS = on(machine)
+                self.addCleanup(setattr, script, "WEIGHTS", on(script._native.HOST_TARGET))
+                held = [m for k in shards for m in script.shard(EVERY, k, len(shards))]
+                self.assertEqual(sorted(held), EVERY)
+
+    def test_the_scripts_it_runs_are_there(self):
+        used = {m for job in jobs().values() for m in re.findall(r"(?<![\w/])scripts/[\w-]+\.(?:py|sh)", job)}
+        self.assertIn("scripts/play-module.py", used)
+        self.assertEqual([m for m in sorted(used) if not os.path.exists(os.path.join(_REPO, m))], [])
+
+    def test_the_suites_it_names_are_there(self):
+        for name, job in jobs().items():
+            for m in re.findall(r"(?<![\w-])test_[a-z0-9_]+(?![\w-]|\.py)", re.sub(r"#.*", "", job)):
+                with self.subTest(job=name, suite=m):
+                    self.assertIn("tests.burn." + m, EVERY)
+
+    def test_the_machines_modules_are_compared(self):
+        # each burn job keeps the record test_wasm_page writes, and the job
+        # that compares them waits for all three (MYLA-2058)
+        for name in ("burn", "burn-arm64", "burn-windows"):
+            self.assertIn("MYLA_PLAY_RECORD: build/play-module\n", jobs()[name])
+            self.assertIn("path: build/play-module\n", jobs()[name])
+        self.assertIn("needs: [changes, burn, burn-arm64, burn-windows]\n", jobs()["play-module"])
 
 
 if __name__ == "__main__":

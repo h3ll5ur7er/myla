@@ -166,7 +166,16 @@ jobs:
         # a target whose tools are missing fails instead of skipping (MYLA-268)
         env:
           MYLA_REQUIRE_TARGETS: "1"
+          MYLA_PLAY_RECORD: build/play-module
         run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/2
+      # the module test_wasm_page built here, for the play-module job; only the
+      # shard that ran the suite has it
+      - uses: actions/upload-artifact@v7
+        with:
+          name: play-module-linux-${{ matrix.shard }}
+          path: build/play-module
+          if-no-files-found: ignore
+          retention-days: 3
 
   burn-arm64:
     # the burn suites natively on an aarch64 runner (MYLA-926 step 1, D296):
@@ -223,7 +232,17 @@ jobs:
       # its failures printed as it ends (a hang fails its suite, named, rather
       # than the job at its limit with nothing said)
       - name: Burn tests
+        env:
+          MYLA_PLAY_RECORD: build/play-module
         run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/4
+      # the module test_wasm_page built here, for the play-module job; only the
+      # shard that ran the suite has it
+      - uses: actions/upload-artifact@v7
+        with:
+          name: play-module-arm64-${{ matrix.shard }}
+          path: build/play-module
+          if-no-files-found: ignore
+          retention-days: 3
 
   generated:
     # the generated tests (MYLA-555) at full size on every push to master
@@ -396,17 +415,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Every example built for this machine gives what the interpreter gives
-        run: |
-          fail=0
-          for f in examples/*.my; do
-            name=$(basename "$f" .my)
-            [ "$name" = args ] && continue    # argv[0] differs: the binary's path
-            build/myla build "$f" -o "build/ex_$name" || { echo "build failed: $f"; fail=1; continue; }
-            want=$(build/myla interp "$f" < /dev/null 2>&1; echo "exit $?")
-            got=$("build/ex_$name" < /dev/null 2>&1; echo "exit $?")
-            [ "$want" = "$got" ] || { echo "differs: $f"; fail=1; }
-          done
-          exit $fail
+        run: python3 scripts/run-examples.py build/myla
       # the runtime's lock-free protocols on a weakly ordered processor
       # (MYLA-267): each stress program 20 times on 1, 4 and 16 workers
       - name: The concurrency stress programs on this machine's memory order
@@ -474,7 +483,36 @@ jobs:
           path: build/test-tools
           key: test-tools-${{ runner.os }}-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed-windows.s') }}
       - name: Every burn suite, natively
+        env:
+          MYLA_PLAY_RECORD: build/play-module
         run: python scripts/test-target.py host --shard ${{ matrix.shard }}/3
+      # the module test_wasm_page built here, for the play-module job; only the
+      # shard that ran the suite has it
+      - uses: actions/upload-artifact@v7
+        with:
+          name: play-module-windows-${{ matrix.shard }}
+          path: build/play-module
+          if-no-files-found: ignore
+          retention-days: 3
+
+  play-module:
+    # the playground's module interprets every example under Node on x86-64
+    # Linux only (D652, MYLA-2058): aarch64 and Windows run a few examples in
+    # theirs, and here it is held to Linux's: the assembly byte for byte, and
+    # the module too where clang and wasm-ld are the same versions
+    name: One play.wasm on every machine
+    needs: [changes, burn, burn-arm64, burn-windows]
+    if: needs.changes.outputs.toolchain == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: play-module-*
+          path: build/play-module
+      - name: The records of the three machines agree
+        run: python3 scripts/play-module.py build/play-module
 
   bootstrap-windows:
     # the bootstrap on Windows itself (MYLA-709, D214), as bootstrap-arm64
@@ -522,16 +560,9 @@ jobs:
       - name: The Windows seed bootstraps the sources and the embedded library is current (D207)
         run: scripts/check-seed.sh build
       - name: Every example built by build/myla.exe gives what its interpreter gives
-        run: |
-          fail=0
-          for f in examples/*.my; do
-            name=$(basename "$f" .my)
-            build/myla.exe build "$f" -o "build/ex_$name.exe" || { echo "build failed: $f"; fail=1; continue; }
-            want=$(build/myla.exe interp "$f" < /dev/null 2>&1; echo "exit $?")
-            got=$("build/ex_$name.exe" < /dev/null 2>&1; echo "exit $?")
-            [ "$want" = "$got" ] || { echo "differs: $f"; diff <(echo "$want") <(echo "$got") | head -20 || true; fail=1; }
-          done
-          exit $fail
+        run: python scripts/run-examples.py build/myla.exe
+        env:
+          PYTHONUTF8: "1"
 
   windows-build:
     # what the windows job runs, built here for x86_64-windows (D214):
