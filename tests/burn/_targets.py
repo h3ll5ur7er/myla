@@ -59,6 +59,8 @@ SUITES = [
     "tests.burn.test_ir_contract",
     # what a register allocator can get wrong (MYLA-1021)
     "tests.burn.test_registers",
+    # float32 results to the last bit (MYLA-1020)
+    "tests.burn.test_float32",
     # integer overflow, checked and plain (D175)
     "tests.burn.test_overflow",
     # an element's bounds check, per element and index type (MYLA-2033)
