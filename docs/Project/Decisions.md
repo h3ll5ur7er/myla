@@ -6,14 +6,14 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D648, …; D640 to D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) are proposed, D625 to D631 (internal modules, std's folders: lane S1; 2026-12-24) are proposed, D632 to D639 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D648, …; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 is proposed; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 are proposed, D632 to D639 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
 | [D647](#d647) | 2026-12-24 | On Linux a GPU is reached by dynamic linking |  |
-| [D646](#d646) | 2026-12-24 | No GPU renderer yet |  |
+| [D646](#d646) | 2026-12-24 | The GPU renderer is postponed |  |
 | [D645](#d645) | 2026-12-24 | No vector types yet |  |
 | [D644](#d644) | 2026-12-24 | A page's module may use simd128 without a flag |  |
 | [D643](#d643) | 2026-12-24 | `nn.Real` becomes `float32` |  |
@@ -614,16 +614,16 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* , as an option of a program that asks for it; static programs stay the default (D2). No loader of our own and no drivers over the kernel's interface. This is a requirement for the C FFI's design round ([[MYLA-166]]), not a reason to start it now. ([[Project/Proposals/Hardware-acceleration]], P8).
+**Decision.** , as an option of a program that asks for it; static programs stay the default (D2). No loader of our own and no drivers over the kernel's interface. This is a requirement for the C FFI's design round ([[MYLA-166]]), not a reason to start it now. ([[Project/Proposals/Hardware-acceleration]], P8).
 
 **Rationale.** See the proposal page for the measurements.
 
 <a id="d646"></a>
-### D646: No GPU renderer yet
+### D646: The GPU renderer is postponed
 
 *2026-12-24*
 
-**Decision.** *(proposed)* It comes back when a real program, after E1, E2 and [[MYLA-1402]], still needs more than 8 ms for a frame at its window's size. The first try is then WebGL2 in the page, and the software renderer stays the reference for tests. ([[Project/Proposals/Hardware-acceleration]], P7).
+**Decision.** A GPU renderer is postponed until there is a need for it (a program whose frames stay too slow after E1, E2 and [[MYLA-1402]], or a 3D canvas) and until what it stands on is in place (D647's dynamic linking on Linux, the workers' state out of `%fs`). The first try is then WebGL2 in the page, and the software renderer stays the reference for tests. The owner's wording of 2026-12-24, in place of the proposal's fixed threshold of 8 ms a frame. ([[Project/Proposals/Hardware-acceleration]], P7).
 
 **Rationale.** See the proposal page for the measurements.
 
@@ -641,7 +641,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* once B1 is in. ([[Project/Proposals/Hardware-acceleration]], P5).
+**Decision.** once B1 is in. ([[Project/Proposals/Hardware-acceleration]], P5).
 
 **Rationale.** Alternative: a flag, for the 3 % of browsers without it.
 
@@ -650,7 +650,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* when A2 and B1 are in. Half the memory, twice the lanes; saved weights change their type and a seed gives other weights than before. ([[Project/Proposals/Hardware-acceleration]], P4).
+**Decision.** when A2 and B1 are in. Half the memory, twice the lanes; saved weights change their type and a seed gives other weights than before. ([[Project/Proposals/Hardware-acceleration]], P4).
 
 **Rationale.** Alternative: stay with `float64`.
 
@@ -659,7 +659,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* The order above: E1, E2, A1 with A2, A4, A3, then B1. ([[Project/Proposals/Hardware-acceleration]], P3).
+**Decision.** The order above: E1, E2, A1 with A2, A4, A3, then B1. ([[Project/Proposals/Hardware-acceleration]], P3).
 
 **Rationale.** Alternative: B1 directly after A2, if nn matters most.
 
@@ -668,7 +668,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* SSE2, NEON and simd128 are the only vector instructions used. ([[Project/Proposals/Hardware-acceleration]], P2).
+**Decision.** SSE2, NEON and simd128 are the only vector instructions used. ([[Project/Proposals/Hardware-acceleration]], P2).
 
 **Rationale.** Alternative: AVX2 as well, chosen at the start; 2 to 7 % on nn, more in `float32` (0.17 to 0.11 ns in the matrix product).
 
@@ -677,7 +677,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* Whatever runs on the processor gives the same result on every target and in the interpreter, as D598 says: vector loops keep the order of additions, or use one fixed order that is written down and that the scalar body follows too, and nothing is fused. ([[Project/Proposals/Hardware-acceleration]], P1).
+**Decision.** Whatever runs on the processor gives the same result on every target and in the interpreter, as D598 says: vector loops keep the order of additions, or use one fixed order that is written down and that the scalar body follows too, and nothing is fused. ([[Project/Proposals/Hardware-acceleration]], P1).
 
 **Rationale.** Alternative: a "fast" mode per call. It would make a sum of `float64` up to 3.5 times as fast and end the bit-for-bit tests.
 
@@ -686,7 +686,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* `std/window/window.my` is `std$window`, as `std/window.my` was.
+**Decision.** `std/window/window.my` is `std$window`, as `std/window.my` was.
 
 **Rationale.** The compiler knows names such as `std$platform$…`, and messages stay the same. Alternative: rename them in the compiler.
 
@@ -695,7 +695,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* lib/ui's accessibility bridges import the two; the other modules of `std/window/` are internal.
+**Decision.** lib/ui's accessibility bridges import the two; the other modules of `std/window/` are internal.
 
 **Rationale.** The smallest surface lib/ui can use honestly. Alternative: a special right for lib/ui.
 
@@ -722,7 +722,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* What a public module passes on from an internal one (`pub import`, `pub from`) can be used by everyone.
+**Decision.** What a public module passes on from an internal one (`pub import`, `pub from`) can be used by everyone.
 
 **Rationale.** That is what a facade is for. Alternative: also check each use of a name.
 
@@ -731,7 +731,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* An exception to D73 (6): the loader reads a package's manifest when an import enters the package from outside, instead of a driver passing the list in.
+**Decision.** An exception to D73 (6): the loader reads a package's manifest when an import enters the package from outside, instead of a driver passing the list in.
 
 **Rationale.** Single-file mode, `--package`, projects and the carried libraries must all obey the list. Alternative: every driver passes it in.
 
@@ -740,7 +740,7 @@ Add a row at the top with the next number (D648, …; D640 to D647 (hardware acc
 
 *2026-12-24*
 
-**Decision.** *(proposed)* `myla.toml` at the package root takes `[modules] internal = [...]`: an exact dotted path below the package, or `x.*` for everything below `x` but not `x` itself. One manifest per package; no module outside the package can import a listed one (MYLA-2000).
+**Decision.** `myla.toml` at the package root takes `[modules] internal = [...]`: an exact dotted path below the package, or `x.*` for everything below `x` but not `x` itself. One manifest per package; no module outside the package can import a listed one (MYLA-2000). Accepted by the owner on 2026-12-24 with an addition: a manifest may instead carry `[modules] public = [...]`, the list of the modules others can import, everything else being internal; one list or the other, never both ([[MYLA-2040]]).
 
 **Rationale.** `pub` alone opens a module to everyone, and one list is easy to survey. Alternatives: a list of the public modules, a keyword in the file, a naming rule.
 
