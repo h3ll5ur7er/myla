@@ -59,6 +59,8 @@ SUITES = [
     "tests.burn.test_ir_contract",
     # integer overflow, checked and plain (D175)
     "tests.burn.test_overflow",
+    # an element's bounds check, per element and index type (MYLA-2033)
+    "tests.burn.test_element_checks",
     "tests.burn.test_map_remove",
     # every standard library module's cases through the harness (MYLA-370:
     # on wasm32 too, every case run)
