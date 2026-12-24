@@ -22,7 +22,7 @@ Person-weeks are for one developer who knows the compiler, as a range; what each
 | --- | --- | --- | --- | --- |
 | **E1** Two canvas copies fewer ([[MYLA-2031]], [[MYLA-1391]]) | days, 50 lines | A 4K frame painted in 2.4 ms, not 23 (measured) | nothing | all |
 | **E2** Pictures converted a word at a time ([[MYLA-2032]]) | days, 100 lines | 4K to X11 98 → about 10 ms, to Windows 52 → about 10 (Wayland's loop measured) | nothing | L A W |
-| **A1** Better instruction forms ([[MYLA-2033]]) | 1 week, 200–400 lines | small loops 1.4 to 1.7 times (measured); nn 0 to 17 %, codecs up to 8 % | nothing | L W |
+| **A1** Better instruction forms ([[MYLA-2033]], built: [[Development/Benchmarks]]) | 1 week, 200–400 lines | small loops 1.4 to 1.7 times (measured); nn 0 to 17 %, codecs up to 8 % | nothing | L W |
 | **A2** `float32` in single precision ([[MYLA-1020]], [[MYLA-1918]]) | 2–3 weeks, 600–1,200 lines | `float32` loops 2 to 7 times (measured with A1) | nothing | all |
 | **A3** Checks and addresses out of loops ([[MYLA-1919]]) | 2–4 weeks, 800–1,500 lines | nn up to 1.7 to 1.9 times (measured with C's loops in place) | A1 helps | all |
 | **A4** Registers on aarch64 ([[MYLA-1021]]) | 2–4 weeks, 800–1,500 lines | every aarch64 program, perhaps 2 to 4 times | nothing | A |
@@ -139,7 +139,7 @@ That separates the three gaps. The threads' column is the product of 1024 x 1024
 - **An index such as `row + j`** adds an addition and a sign extension for each access, and its own check. The 3x3 convolution does this ten times a pixel: 129 instructions, where gcc has 27, and 61 with checks.
 - **With many live values** (nn's `add_product`, the blur's `sep_i`) lists and offsets are in frame cells and are loaded for each access.
 
-What better forms alone would give was tried by rewriting the assembly (`probes.py peephole`), and what better loops would give by putting C's into nn's two products (`probes.py nn`). Both answer as before.
+What better forms alone would give was tried by rewriting the assembly (`probes.py peephole`, whose rules for it went when [[MYLA-2033]] built them into the backend), and what better loops would give by putting C's into nn's two products (`probes.py nn`). Both answer as before.
 
 | Nanoseconds a step | Today | Better forms | and single precision | and no checks |
 | --- | --: | --: | --: | --: |

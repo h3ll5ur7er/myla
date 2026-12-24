@@ -628,7 +628,7 @@ impl CodeGen {
         return lab
     }
 
-    // Take the runtime-error entry `trap` when `jump` (`jae`, `jz`, ..., or
+    // Take the runtime-error entry `trap` when `jump` (`jz`, `jl`, ..., or
     // `jmp`) would jump, reporting position `line:col` (the interpreter's for
     // the same error). The call leaves a return address for gdb's backtrace.
     fun trap(var self, jump: str, trap: str, line: int32, col: int32) {
