@@ -57,7 +57,7 @@ python3 benchmarks/kernels/run.py                 # the gap to C
 python3 benchmarks/kernels/probes.py --help       # peephole, nn, frames, present, tasks, std, gl
 ```
 
-The profiles were made with `build/myla build --symbols` and `valgrind --tool=callgrind` at two lengths of run, one subtracted from the other, and the addresses named with `nm`.
+The profiles were made with `build/myla build --symbols` and `valgrind --tool=callgrind` at two lengths of run, one subtracted from the other, and the addresses named with `nm`. Measured once by hand, without a script in the repository: Python's and Pillow's times, C's loop from RGBA to BGRX, the gallery's frame (`tests/ui/gallery_bench.my` with 3840 by 2160 in place of 800 by 600), and the libraries and symbols of Mesa's driver (`ldd`, `objdump -T`, `readelf`).
 
 ### Where the time goes
 
