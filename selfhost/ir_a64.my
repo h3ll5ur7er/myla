@@ -16,12 +16,11 @@
 // x29 the frame base, the cells above sp: the outgoing words, then the
 // temporaries, the slots and one scratch cell.
 
-from .checker import Type, subst_type
-from .codegen import CodeGen, codegen_on, is_aggregate, int_signed, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, is_actor_t, tls_offset, TLS_SIZE
-from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
-from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
-from .ir_wasm import wasm_locals
-from .ir_util import int_in, is_char_type, is_float_type, reachable_blocks, wrapped
+from .checker import Type
+from .codegen import CodeGen, codegen_on, int_width_cg, is_tfloat32, list_has_str, tls_offset, TLS_SIZE
+from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, def_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
+from .ir_x86 import Registers, slots_at, cell_positions, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, read_slots, reads_before_writes, swapped_cmp
+from .ir_util import int_in, is_char_type, is_float_type, ordered_moves, reachable_blocks, wrapped
 
 // The argument words that come in registers (x0 to x7).
 const A64_WORDS: int32 = 8
@@ -29,16 +28,34 @@ const A64_WORDS: int32 = 8
 // conditional branch's 1 MiB by more than an instruction's lines can be
 const A64_ISLAND_LINES: int32 = 200000
 
-// Where a function's cells are: the temporaries' and the slots' offsets
-// above sp, the scratch cell's, the frame's size below x29. An async
-// function's frame function (`frame`, D90) has its slots in the heap frame
-// x28 holds (`soff` from there, after the frame's header), x28 itself saved
-// in the cell `save28`, and the blocks its states resume at (`resumes`,
-// state k + 1 the k-th).
+// What a temporary defined once is known to hold (`A64Frame.value`): a
+// constant (an integer, or a float's bits), a slot's address, what the slot
+// holds until its last read, or an async function's heap frame.
+#derive(Eq)
+enum Known {
+    Nothing,
+    Const,
+    Address,
+    Slot,
+    Frame,
+}
+
+// Where a function's cells are: the offsets above sp of the temporaries' (of
+// those with no register, `CodeGen.temp_reg`) and the slots', the scratch
+// cell's. An async function's frame function (`frame`, D90) has its slots in
+// the heap frame x28 holds (`soff` from there, after the frame's header),
+// and the blocks its states resume at (`resumes`, state k + 1 the k-th).
+// `known` and `value`: what each temporary holds, where that is known.
 // `once`: by temporary, whether its one use is the instruction (or the
 // terminator) right after a definition of it, so that a store of it that the
 // next line's load forwards is dead (`a64_forward`, MYLA-929).
-struct A64Frame { toff: [int32], soff: [int32], scratch: int32, size: int32, frame: bool, save28: int32, resumes: [int32], once: [bool] }
+struct A64Frame { toff: [int32], soff: [int32], scratch: int32, frame: bool, resumes: [int32], once: [bool], known: [Known], value: [int64] }
+
+// A frame of the slots at `soff`, for `#test` cases.
+#test([8], true)[A64Frame { toff: [], soff: [8], scratch: 0, frame: true, resumes: [], once: [], known: [], value: [] }]
+fun test_frame(soff: [int32], frame: bool) -> A64Frame {
+    return A64Frame { toff: [], soff: soff, scratch: 0, frame: frame, resumes: [], once: [], known: [], value: [] }
+}
 
 // By temporary of `f`, whether its one use (`uses`) is the instruction, or
 // the terminator, right after a definition of it in a block `reach` marks:
@@ -188,59 +205,213 @@ pub fun a64_forward(lines: [str]) -> [str] {
     return out
 }
 
+// The registers `alloc_regs` hands out here (MYLA-1021), beside those the
+// instruction selection uses for itself (x9 to x16, d0 and d1): x19 to x28
+// survive a call (x28 is a frame function's frame); x0 to x7, the argument
+// words, x8 and x17 don't, nor do the d registers. Which a function reads
+// first of a call's function value or its arguments never matters here
+// (`a64_callee`), and no copy uses one of them.
+#test(true)[27]
+#test(false)[28]
+fun a64_last_saved(frame: bool) -> int32 {
+    return if frame { 27 } else { 28 }
+}
+
+#test(true)[Registers { names: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x17"], ncallee: 9, copied: [], early: [], words: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"], floats: ["d2", "d3", "d4", "d5", "d6", "d7", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31"] }]
+fun a64_registers(frame: bool) -> Registers {
+    var names: [str] = []
+    for k in 19..a64_last_saved(frame) + 1 { names.push(format("x{}", k)) }
+    let ncallee = names.len() as int32
+    var words: [str] = []
+    for k in 0..A64_WORDS { words.push(format("x{}", k)) }
+    for w in words { names.push(w) }
+    names.push("x8")
+    names.push("x17")
+    var floats: [str] = []
+    for k in 2..32 { if k < 8 || k >= 16 { floats.push(format("d{}", k)) } }
+    return Registers { names: names, ncallee: ncallee, copied: [], early: [], words: words, floats: floats }
+}
+
+// Whether the 64-bit value `v` takes one instruction to put into a register
+// (`a64_imm`): 16 bits of it at one place, the others all 0 or all 1.
+#test(65535)[true]
+#test(65536)[true]
+#test(65537)[false]
+#test(-1)[true]
+#test(-65537)[true]
+#test(-65538)[false]
+fun a64_one_mov(v: int64) -> bool {
+    var zeros = 0
+    var ones = 0
+    var k: int64 = 0
+    while k < 4 {
+        let chunk = (v >> (16 * k)) & 65535
+        if chunk == 0 { zeros += 1 }
+        if chunk == 65535 { ones += 1 }
+        k += 1
+    }
+    return zeros >= 3 || ones >= 3
+}
+
+// Whether `v` is an immediate of `and`, `orr` and `eor`, as far as they are
+// looked for: one run of 1 bits, or of 0 bits, somewhere in the 64.
+#test(255)[true]
+#test(65280)[true]
+#test(-256)[true]
+#test(-9223372036854775807 - 1)[true]
+#test(5)[false]
+#test(0)[false]
+#test(-1)[false]
+fun a64_mask(v: int64) -> bool {
+    if v == 0 || v == -1 { return false }
+    // (a run that wraps around is the complement of one that doesn't)
+    let x = (if v & 1 == 1 && v < 0 { ~v } else { v }) as uint64
+    var low = x
+    while low & 1u64 == 0u64 { low = low >> 1u64 }
+    return low & low.wrapping_add(1u64) == 0u64
+}
+
+// `v` as an immediate of `add`, `sub` and `cmp`: 12 bits, or 12 shifted by
+// 12; "" when it is none.
+#test(4095)["#4095"]
+#test(8192)["#2, lsl #12"]
+#test(4097)[""]
+#test(-1)[""]
+fun a64_add_imm(v: int64) -> str {
+    if v >= 0 && v < 4096 { return format("#{}", v) }
+    if v > 0 && v < 16777216 && v & 4095 == 0 { return format("#{}, lsl #12", v >> 12) }
+    return ""
+}
+
+// The float with the bits `bits` as `fmov`'s immediate (n / 16 times a power
+// of two from 1/8 to 16, n from 16 to 31), or "".
+#test(4607182418800017408)["#1.0000000"]
+#test(-4611686018427387904)["#-2.0000000"]
+#test(4593671619917905920)["#0.1250000"]
+#test(4591870180066957722)[""] // 0.1
+#test(0)[""]
+fun a64_fmov_imm(bits: int64) -> str {
+    let e = ((bits >> 52) & 2047) - 1023
+    if e < -3 || e > 4 || bits & 281474976710655 != 0 { return "" }
+    // in 1/128ths
+    let n = (16 + ((bits >> 48) & 15)) << (e + 3)
+    let sign = if bits < 0 { "-" } else { "" }
+    return format("#{}{}.{:07}", sign, n >> 7, (n & 127) * 78125)
+}
+
+// k when `n` is 2^k (k from 0), else -1.
+#test(1)[0]
+#test(24)[-1]
+#test(32)[5]
+fun a64_log2(n: int32) -> int32 {
+    var k = 0
+    while k < 31 {
+        if n == 1 << k { return k }
+        k += 1
+    }
+    return -1
+}
+
+// Whether `r` is a d register.
+#test("d9")[true]
+#test("x9")[false]
+#test("")[false]
+fun is_dreg(r: str) -> bool {
+    return r.len() > 0 && r[0] == 'd'
+}
+
+// Whether a frame function or a plain one needs the frame's scratch cell for
+// `inst`.
+#test(Inst.SbAppendByte(0, 1))[true]
+#test(Inst.Print(Type.TBool, 1))[false]
+fun a64_needs_scratch(inst: Inst) -> bool {
+    return match inst {
+        Inst.SbAppendByte(h, b) => true,
+        Inst.SbBuild(d, c) => true,
+        Inst.Print(t, a) => is_float_type(t),
+        _ => false,
+    }
+}
+
+// `lines` (a function's assembly) without its frame when it needs none: a
+// function that calls nothing keeps its return address in x30, and one whose
+// frame holds nothing never looks at x29. (A trap never comes back.) The
+// caller has seen that there are no cells, saved registers or argument words
+// on the stack.
+#test(["f:", "\tstp x29, x30, [sp, #-16]!", "\tmov x29, sp", "\tadd x0, x0, x1", "\tmov sp, x29", "\tldp x29, x30, [sp], #16", "\tret"])[["f:", "\tadd x0, x0, x1", "\tret"]]
+#test(["\tmov x29, sp", "\tbl g"])[["\tmov x29, sp", "\tbl g"]]
+#test(["\tmov x29, sp", "\tbl __trap_div"])[["\tbl __trap_div"]]
+fun a64_frameless(lines: [str]) -> [str] {
+    for l in lines {
+        if (l.starts_with("\tbl ") && !l.starts_with("\tbl __trap") && l != "\tbl __panic") || l.starts_with("\tblr ") { return lines }
+    }
+    var out: [str] = []
+    for l in lines {
+        if l != "\tstp x29, x30, [sp, #-16]!" && l != "\tmov x29, sp" && l != "\tmov sp, x29" && l != "\tldp x29, x30, [sp], #16" { out.push(l) }
+    }
+    return out
+}
+
 impl CodeGen {
     // `f` as `myla_<mangled>` for aarch64.
     fun emit_a64(var self, f: IrFunc, decl_id: int32, line: int32, col: int32, mangled: str) {
         self.cur_file = self.file_number(decl_id)
         self.cur_path = self.path_of(decl_id)
-        // which checks alone read their condition (`a64_checked`)
-        self.temp_uses = use_counts(f, touches(f))
+        let tc = touches(f)
+        self.temp_uses = use_counts(f, tc)
+        let reach = reachable_blocks(f)
+        // which temporaries are recomputed where they are read, and what
+        // lives in a register (`alloc_regs`, x86-64's too; MYLA-1021)
+        self.clear_regs(f)
+        var fr = self.a64_known(f, def_counts(f, tc))
+        self.alloc_regs(f, reach, tc, a64_registers(f.frame))
+        if f.frame { self.saved_regs.push("x28") }
         // the outgoing words: the most any call passes on the stack
         var out = 0
+        var scratches = false
         for b in f.blocks {
             for inst in b.insts {
                 let n = a64_call_words(inst) - A64_WORDS
                 if n > out { out = n }
+                if a64_needs_scratch(inst) { scratches = true }
             }
         }
-        // a cell per temporary, shared by those of one block that aren't
-        // live at once, as wasm32's locals are (MYLA-826)
-        let (cells, ncells) = wasm_locals(f)
-        var toff: [int32] = []
+        // a cell per temporary without a register, shared by those of one
+        // block that aren't live at once
+        let ncells = self.alloc_temps(f, tc)
         var cur = 8 * out
-        for c in cells { toff.push(cur + 8 * c) }
+        for off in self.temp_off { fr.toff.push(cur - off - 8) }
         cur = cur + 8 * ncells
-        var soff: [int32] = []
         var words = 0
         if f.frame {
             // as x86-64 lays the heap frame out (`__new` fills it)
-            soff = slots_at(f, 0, [])
+            fr.soff = slots_at(f, 0, [])
         } else {
             // the locals of two scopes never open at once share cells, as
-            // on x86-64 (MYLA-183, MYLA-826)
-            let (pos, extent) = cell_positions(f, false, [], true)
-            for p in pos { soff.push(cur + p) }
+            // on x86-64 (MYLA-183, MYLA-826); one in a register has none
+            var inreg: [bool] = []
+            for r in self.slot_reg { inreg.push(r != "") }
+            let (pos, extent) = cell_positions(f, false, inreg, true)
+            for p in pos { fr.soff.push(cur + p) }
             cur = cur + extent
             for s in f.slots {
                 if s.word >= 0 && s.word + (s.size + 7) / 8 > words { words = s.word + (s.size + 7) / 8 }
             }
         }
-        let scratch = cur
-        let save28 = cur + 8
-        cur = cur + 16
-        let size = (cur + 15) / 16 * 16
-        let reach = reachable_blocks(f)
-        var resumes: [int32] = []
+        fr.scratch = cur
+        if scratches { cur = cur + 8 }
+        // the saved registers, right below x29
+        let size = (cur + 8 * self.saved_regs.len() as int32 + 15) / 16 * 16
         if f.frame {
             var bi = 0
             while bi < f.blocks.len() {
                 if reach[bi] {
-                    match f.blocks[bi].term { Term.Suspend(rb) => { if !int_in(resumes, rb) { resumes.push(rb) } }, _ => {} }
+                    match f.blocks[bi].term { Term.Suspend(rb) => { if !int_in(fr.resumes, rb) { fr.resumes.push(rb) } }, _ => {} }
                 }
                 bi = bi + 1
             }
         }
-        let fr = A64Frame { toff: toff, soff: soff, scratch: scratch, size: size, frame: f.frame, save28: save28, resumes: resumes, once: a64_once(f, reach, self.temp_uses) }
+        fr.once = a64_once(f, reach, self.temp_uses)
         let start = self.text.len()
         self.arg_words = 0
         if words > A64_WORDS { self.arg_words = words - A64_WORDS }
@@ -253,45 +424,21 @@ impl CodeGen {
         self.emit("stp x29, x30, [sp, #-16]!")
         self.emit("mov x29, sp")
         self.a64_sp_sub(size)
+        self.a64_saves("stp", "str")
         if f.frame {
             // the frame (its one argument), and the point it resumes at
             // (state 0: the start)
-            self.emit(format("str x28, {}", self.a64_cell(save28)))
             self.emit("mov x28, x0")
-            if resumes.len() > 0 {
+            if fr.resumes.len() > 0 {
                 self.emit("ldr x10, [x28, #16]")
                 var ri = 0
-                while ri < resumes.len() {
+                while ri < fr.resumes.len() {
                     self.emit(format("cmp x10, #{}", ri + 1))
-                    self.emit(format("b.eq {}", labels[resumes[ri]]))
+                    self.emit(format("b.eq {}", labels[fr.resumes[ri]]))
                     ri = ri + 1
                 }
             }
-        }
-        // the parameters into their cells: the words that came in registers,
-        // those that came on the stack, the environment
-        var si = 0
-        while si < f.slots.len() && !f.frame {
-            let s = f.slots[si]
-            if s.word == ENV_WORD {
-                self.emit(format("str x9, {}", self.a64_cell(soff[si])))
-            } else if s.word >= 0 {
-                var k = 0
-                var n = 1
-                if s.inline { n = s.size / 8 }
-                while k < n {
-                    let w = s.word + k
-                    if w < A64_WORDS {
-                        self.emit(format("str x{}, {}", w, self.a64_cell(soff[si] + 8 * k)))
-                    } else {
-                        self.emit(format("ldr x10, {}", self.a64_mem("x29", 16 + 8 * (w - A64_WORDS))))
-                        self.emit(format("str x10, {}", self.a64_cell(soff[si] + 8 * k)))
-                    }
-                    k = k + 1
-                }
-            }
-            si = si + 1
-        }
+        } else { self.a64_params(f, fr) }
         var in_frame: [bool] = []
         var k = 0
         while k < f.order.len() {
@@ -329,9 +476,13 @@ impl CodeGen {
                 }
                 if becomes { stop = insts.len() - 1 }
                 if !becomes && tail >= 0 { stop = tail }
+                // the comparison the branch at the end does itself
+                let fused = if becomes || tail >= 0 { -1 } else { self.a64_fused(insts, term) }
+                if fused >= 0 { stop = fused }
                 var i = 0
                 while i < stop {
-                    let n = self.a64_checked(fr, insts, i, stop)
+                    var n = self.a64_checked(fr, insts, i, stop)
+                    if n == 0 { n = self.a64_elem_access(f, fr, insts, i, stop) }
                     if n > 0 { i = i + n }
                     else {
                         self.a64_inst(f, fr, insts[i])
@@ -339,19 +490,28 @@ impl CodeGen {
                     }
                     self.a64_island()
                 }
+                // the next block with code, which a jump to it falls into
+                var next = -1
+                var nk = k + 1
+                while nk < f.order.len() && next < 0 {
+                    if reach[f.order[nk]] { next = f.order[nk] }
+                    nk = nk + 1
+                }
                 if becomes {
                     if resume_at >= 0 { self.a64_state(fr, resume_at) }
                     self.a64_tail_call(f, fr, insts[insts.len() - 1])
                 } else if tail >= 0 {
                     self.a64_tail_call(f, fr, insts[tail])
+                } else if fused >= 0 {
+                    self.a64_fused_branch(fr, insts[fused], term, labels, next)
                 } else {
-                    self.a64_term(f, fr, term, labels)
+                    self.a64_term(f, fr, term, labels, next)
                 }
             }
             k = k + 1
         }
         self.emit(format("{}:", self.epilogue))
-        self.a64_leave(fr)
+        self.a64_leave()
         self.emit("ret")
         // the out-of-line traps (`a64_cold_trap`)
         for line in self.cold_traps { self.emit(line) }
@@ -367,13 +527,157 @@ impl CodeGen {
             lines.push(body[bi])
             bi -= 1
         }
-        for line in a64_forward(lines) { self.text.push(line) }
+        lines = a64_forward(lines)
+        if size == 0 && self.arg_words == 0 { lines = a64_frameless(lines) }
+        for line in lines { self.text.push(line) }
         if f.frame { self.emit_frame_new_ir(f, mangled) }
     }
 
-    // The frame left: x28 restored in a frame function, sp, x29 and x30.
-    fun a64_leave(var self, fr: A64Frame) {
-        if fr.frame { self.emit(format("ldr x28, {}", self.a64_cell(fr.save28))) }
+    // What each temporary defined once is known to hold (`A64Frame`): a
+    // constant, a slot's address, the frame, or what a slot holds until its
+    // last read. One that costs nothing to have again, one instruction at
+    // most, gets no register or cell of its own (`temp_remat`, and
+    // `temp_src` for a slot's value, as `alloc_regs` reads them).
+    fun a64_known(var self, f: IrFunc, defs: [int32]) -> A64Frame {
+        var fr = A64Frame { toff: [], soff: [], scratch: 0, frame: f.frame, resumes: [], once: [], known: [], value: [] }
+        self.temp_remat = []
+        self.temp_src = []
+        for t in f.temps {
+            fr.known.push(Known.Nothing)
+            fr.value.push(0)
+            self.temp_remat.push("")
+            self.temp_src.push("")
+        }
+        // the slots `alloc_regs` may give a register
+        var scalar: [bool] = []
+        for s in f.slots { scalar.push(s.size == 8 && !s.owns && !f.frame) }
+        for b in f.blocks {
+            for inst in b.insts {
+                match inst {
+                    Inst.Addr(d, s) => { scalar[s] = false },
+                    Inst.Init(s) => { scalar[s] = false },
+                    Inst.Moved(s) => { scalar[s] = false },
+                    _ => {},
+                }
+            }
+        }
+        for b in f.blocks {
+            var i = 0
+            while i < b.insts.len() {
+                match b.insts[i] {
+                    Inst.Const(d, t, v) => {
+                        if defs[d] == 1 {
+                            let x = match t { Type.TInt(w, s) => wrapped(v, w, s), _ => v }
+                            fr.known[d] = Known.Const
+                            fr.value[d] = x
+                            if (is_float_type(t) && (x == 0 || a64_fmov_imm(x) != "")) || (!is_float_type(t) && a64_one_mov(x)) { self.temp_remat[d] = "const" }
+                        }
+                    },
+                    Inst.Addr(d, s) => {
+                        if defs[d] == 1 {
+                            fr.known[d] = Known.Address
+                            fr.value[d] = s as int64
+                            self.temp_remat[d] = "addr"
+                        }
+                    },
+                    Inst.Frame(d) => {
+                        if defs[d] == 1 {
+                            fr.known[d] = Known.Frame
+                            self.temp_remat[d] = "frame"
+                        }
+                    },
+                    Inst.Load(d, s) => {
+                        if defs[d] == 1 && (scalar[s] || self.temp_uses[d] == 1) && reads_before_writes(b.insts, b.term, i, d, self.temp_uses[d]) {
+                            fr.known[d] = Known.Slot
+                            fr.value[d] = s as int64
+                            self.temp_remat[d] = "slot"
+                            self.temp_src[d] = "slot"
+                        }
+                    },
+                    _ => {},
+                }
+                i = i + 1
+            }
+        }
+        return fr
+    }
+
+    // The saved registers into their cells below x29 (`stp` and `str`) or
+    // back (`ldp` and `ldr`), two at a time.
+    fun a64_saves(var self, pair: str, one: str) {
+        var i = 0
+        while i < self.saved_regs.len() {
+            if i + 1 < self.saved_regs.len() { self.emit(format("{} {}, {}, [x29, #{}]", pair, self.saved_regs[i], self.saved_regs[i + 1], -8 * i - 16)) }
+            else { self.emit(format("{} {}, [x29, #{}]", one, self.saved_regs[i], -8 * i - 8)) }
+            i = i + 2
+        }
+    }
+
+    // The parameters into their homes: the words that came in registers and
+    // the environment stored into cells and moved into registers, all at
+    // once, then the words that came on the stack. One nothing reads is left
+    // where it came.
+    fun a64_params(var self, f: IrFunc, fr: A64Frame) {
+        let read = read_slots(f)
+        var dst: [str] = []
+        var src: [str] = []
+        var si = 0
+        while si < f.slots.len() {
+            let s = f.slots[si]
+            let home = self.slot_reg[si]
+            if read[si] && s.word == ENV_WORD {
+                if home != "" {
+                    dst.push(home)
+                    src.push("x9")
+                } else { self.emit(format("str x9, {}", self.a64_cell(fr.soff[si]))) }
+            } else if read[si] && s.word >= 0 {
+                var k = 0
+                let n = if s.inline { s.size / 8 } else { 1 }
+                while k < n {
+                    let w = s.word + k
+                    if w >= A64_WORDS {}
+                    else if home == "" { self.emit(format("str x{}, {}", w, self.a64_cell(fr.soff[si] + 8 * k))) }
+                    else if is_dreg(home) { self.emit(format("fmov {}, x{}", home, w)) }
+                    else {
+                        if list_has_str(dst, home) { panic("internal error: aarch64: two parameters in one register") }
+                        dst.push(home)
+                        src.push(format("x{}", w))
+                    }
+                    k = k + 1
+                }
+            }
+            si = si + 1
+        }
+        self.a64_moves(dst, src)
+        si = 0
+        while si < f.slots.len() {
+            let s = f.slots[si]
+            if read[si] && s.word >= 0 {
+                let home = self.slot_reg[si]
+                var k = 0
+                let n = if s.inline { s.size / 8 } else { 1 }
+                while k < n {
+                    let w = s.word + k
+                    if w >= A64_WORDS {
+                        let r = if home != "" { home } else { "x10" }
+                        self.emit(format("ldr {}, {}", r, self.a64_mem("x29", 16 + 8 * (w - A64_WORDS))))
+                        if home == "" { self.emit(format("str x10, {}", self.a64_cell(fr.soff[si] + 8 * k))) }
+                    }
+                    k = k + 1
+                }
+            }
+            si = si + 1
+        }
+    }
+
+    // The moves between registers `src[i]` to `dst[i]`, as if all at once.
+    fun a64_moves(var self, dst: [str], src: [str]) {
+        for m in ordered_moves(dst, src, "x10") { self.emit(format("mov {}, {}", m.0, m.1)) }
+    }
+
+    // The frame left: the saved registers, sp, x29 and x30 restored.
+    fun a64_leave(var self) {
+        self.a64_saves("ldp", "ldr")
         self.emit("mov sp, x29")
         self.emit("ldp x29, x30, [sp], #16")
     }
@@ -388,8 +692,8 @@ impl CodeGen {
 
     // The memory operand of slot `s`: its cell, or its place in the heap
     // frame.
-    #test(codegen_on("fun main() {}"), A64Frame { toff: [], soff: [16, 24], scratch: 0, size: 32, frame: false, save28: 0, resumes: [], once: [] }, 1)["[sp, #24]"]
-    #test(codegen_on("fun main() {}"), A64Frame { toff: [], soff: [16, 24], scratch: 0, size: 32, frame: true, save28: 0, resumes: [], once: [] }, 0)["[x28, #16]"] // a frame function's heap frame
+    #test(codegen_on("fun main() {}"), test_frame([16, 24], false), 1)["[sp, #24]"]
+    #test(codegen_on("fun main() {}"), test_frame([16, 24], true), 0)["[x28, #16]"] // a frame function's heap frame
     fun a64_slot(var self, fr: A64Frame, s: int32) -> str {
         if fr.frame { return self.a64_mem("x28", fr.soff[s]) }
         return self.a64_cell(fr.soff[s])
@@ -436,42 +740,161 @@ impl CodeGen {
         return "[x16]"
     }
 
-    // The temporary `t` into register `r`, and register `r` into it.
-    fun a64_ld(var self, r: str, fr: A64Frame, t: int32) {
-        self.emit(format("ldr {}, {}", r, self.a64_cell(fr.toff[t])))
+    // -- where temporaries live ----------------------------------------------
+
+    // The register temporary `t` lives in (a slot's, for one read where the
+    // slot is), an x register or a d one; "" when it has none.
+    fun a64_home(self, fr: A64Frame, t: int32) -> str {
+        return match fr.known[t] {
+            Slot => if self.temp_remat[t] != "" { self.slot_reg[fr.value[t] as int32] } else { self.temp_reg[t] },
+            Frame => "x28",
+            _ => self.temp_reg[t],
+        }
     }
 
+    // The temporary `t` in an x register to read: its home, or `r`, loaded.
+    fun a64_in(var self, r: str, fr: A64Frame, t: int32) -> str {
+        let home = self.a64_home(fr, t)
+        if home != "" && !is_dreg(home) { return home }
+        self.a64_ld(r, fr, t)
+        return r
+    }
+
+    // The same as a value to store: the zero register for 0.
+    fun a64_in_z(var self, r: str, fr: A64Frame, t: int32) -> str {
+        if self.a64_const(fr, t) && fr.value[t] == 0 { return "xzr" }
+        return self.a64_in(r, fr, t)
+    }
+
+    // The temporary `t` into the x register `r`.
+    fun a64_ld(var self, r: str, fr: A64Frame, t: int32) {
+        let home = self.a64_home(fr, t)
+        if home != "" {
+            if home != r { self.emit(format("{} {}, {}", if is_dreg(home) { "fmov" } else { "mov" }, r, home)) }
+            return
+        }
+        if self.temp_remat[t] == "" {
+            self.emit(format("ldr {}, {}", r, self.a64_cell(fr.toff[t])))
+            return
+        }
+        match fr.known[t] {
+            Const => { self.a64_imm(r, fr.value[t]) },
+            Slot => { self.emit(format("ldr {}, {}", r, self.a64_slot(fr, fr.value[t] as int32))) },
+            _ => { self.a64_slot_addr(r, fr, fr.value[t] as int32) },
+        }
+    }
+
+    // The float temporary `t` in a d register to read: its home, or `r`
+    // (d0, d1), loaded.
+    fun a64_fin(var self, r: str, fr: A64Frame, t: int32) -> str {
+        let home = self.a64_home(fr, t)
+        if is_dreg(home) { return home }
+        if home != "" { self.emit(format("fmov {}, {}", r, home)) }
+        else if self.temp_remat[t] == "" { self.emit(format("ldr {}, {}", r, self.a64_cell(fr.toff[t]))) }
+        else if fr.known[t] == Known.Slot { self.emit(format("ldr {}, {}", r, self.a64_slot(fr, fr.value[t] as int32))) }
+        else { self.a64_fconst(r, fr.value[t]) }
+        return r
+    }
+
+    // The float with the bits `bits` into the d register `r`.
+    fun a64_fconst(var self, r: str, bits: int64) {
+        let imm = a64_fmov_imm(bits)
+        if bits == 0 { self.emit(format("fmov {}, xzr", r)) }
+        else if imm != "" { self.emit(format("fmov {}, {}", r, imm)) }
+        else {
+            let lab = self.fconst_label(bits)
+            self.emit(format("adrp x16, {}", lab))
+            self.emit(format("ldr {}, [x16, :lo12:{}]", r, lab))
+        }
+    }
+
+    // Where to compute the temporary `d`: its x register, or `r`, which
+    // `a64_st` then stores. An instruction writes there only once it has
+    // read its operands: the last of them may live in the same register.
+    fun a64_out(self, r: str, d: int32) -> str {
+        if d < 0 { return r }
+        let home = self.temp_reg[d]
+        return if home != "" && !is_dreg(home) { home } else { r }
+    }
+
+    // The same for a float result, in a d register.
+    fun a64_fout(self, r: str, d: int32) -> str {
+        return if is_dreg(self.temp_reg[d]) { self.temp_reg[d] } else { r }
+    }
+
+    // The register `r` (an x one) into the temporary `t`: nothing where `r`
+    // is its home or nothing reads it.
     fun a64_st(var self, r: str, fr: A64Frame, t: int32) {
-        if t < 0 { return }
-        if fr.once[t] { self.emit(format("str {}, {}{}", r, self.a64_cell(fr.toff[t]), ONCE_MARK)) }
-        else { self.emit(format("str {}, {}", r, self.a64_cell(fr.toff[t]))) }
+        if t < 0 || self.temp_uses[t] == 0 { return }
+        let home = self.temp_reg[t]
+        if home != "" {
+            if home != r { self.emit(format("{} {}, {}", if is_dreg(home) { "fmov" } else { "mov" }, home, r)) }
+            return
+        }
+        self.emit(format("str {}, {}{}", r, self.a64_cell(fr.toff[t]), if fr.once[t] { ONCE_MARK } else { "" }))
+    }
+
+    // The d register `r` into the temporary `t`.
+    fun a64_fst(var self, r: str, fr: A64Frame, t: int32) {
+        if self.temp_uses[t] == 0 { return }
+        let home = self.temp_reg[t]
+        if home == "" { self.emit(format("str {}, {}", r, self.a64_cell(fr.toff[t]))) }
+        else if home != r { self.emit(format("fmov {}, {}", home, r)) }
+    }
+
+    // Whether `t` is an integer constant, or a float one, `fr.value[t]`.
+    fun a64_const(self, fr: A64Frame, t: int32) -> bool {
+        return fr.known[t] == Known.Const
+    }
+
+    // The address of slot `s` into `r`.
+    fun a64_slot_addr(var self, r: str, fr: A64Frame, s: int32) {
+        let off = fr.soff[s]
+        let base = if fr.frame { "x28" } else { "sp" }
+        if off < 4096 { self.emit(format("add {}, {}, #{}", r, base, off)) }
+        else {
+            self.a64_imm(r, off as int64)
+            self.emit(format("add {}, {}, {}", r, base, r))
+        }
+    }
+
+    // The memory operand for `width` bytes at `off` from the address the
+    // temporary `p` holds (loaded into `r` if it is in no register), a
+    // slot's straight from sp or the heap frame. It may use x16.
+    fun a64_at(var self, r: str, fr: A64Frame, p: int32, off: int32, width: int32) -> str {
+        if fr.known[p] == Known.Address { return self.a64_mem_w(if fr.frame { "x28" } else { "sp" }, fr.soff[fr.value[p] as int32] + off, width) }
+        return self.a64_mem_w(self.a64_in(r, fr, p), off, width)
     }
 
     // The 64-bit value `v` into register `r`.
     fun a64_imm(var self, r: str, v: int64) {
-        if v >= 0 && v < 65536 {
+        if v >= -65536 && v < 65536 {
             self.emit(format("mov {}, #{}", r, v))
             return
         }
-        if v < 0 && v >= -65536 {
-            self.emit(format("mov {}, #{}", r, v))
-            return
-        }
-        var first = true
+        // the 16 bits most of its four parts have, all 0 or all 1, come free
+        var ones = 0
+        var zeros = 0
         var k: int64 = 0
         while k < 4 {
             let chunk = (v >> (16 * k)) & 65535
-            if chunk != 0 || (k == 3 && first) {
-                if first {
-                    self.emit(format("movz {}, #{}, lsl #{}", r, chunk, 16 * k))
-                    first = false
-                } else {
-                    self.emit(format("movk {}, #{}, lsl #{}", r, chunk, 16 * k))
-                }
+            if chunk == 0 { zeros += 1 }
+            if chunk == 65535 { ones += 1 }
+            k = k + 1
+        }
+        let fill: int64 = if ones > zeros { 65535 } else { 0 }
+        var first = true
+        k = 0
+        while k < 4 {
+            let chunk = (v >> (16 * k)) & 65535
+            if chunk != fill {
+                if !first { self.emit(format("movk {}, #{}, lsl #{}", r, chunk, 16 * k)) }
+                else if fill == 0 { self.emit(format("movz {}, #{}, lsl #{}", r, chunk, 16 * k)) }
+                else { self.emit(format("movn {}, #{}, lsl #{}", r, 65535 - chunk, 16 * k)) }
+                first = false
             }
             k = k + 1
         }
-        if first { self.emit(format("mov {}, #0", r)) }
     }
 
     // The address of the symbol `sym` into register `r`.
@@ -511,22 +934,27 @@ impl CodeGen {
         self.a64_adr(r, sym)
     }
 
-    // The value in `r` (a 64-bit register) of type `t`, wrapped to its
-    // width (sign- or zero-extended), as a temporary holds it.
-    fun a64_wrap(var self, r: str, t: Type) {
-        let w = a64_wname(r)
+    // `a` (a 64-bit register) of type `t`, wrapped to its width (sign- or
+    // zero-extended, as a temporary holds it), into `r`.
+    fun a64_wrap(var self, r: str, a: str, t: Type) {
         match t {
             Type.TInt(bits, s) => {
                 if bits == 32 {
-                    if s { self.emit(format("sxtw {}, {}", r, w)) } else { self.emit(format("mov {}, {}", w, w)) }
-                } else if bits == 16 {
-                    if s { self.emit(format("sxth {}, {}", r, w)) } else { self.emit(format("and {}, {}, #65535", r, r)) }
-                } else if bits == 8 {
-                    if s { self.emit(format("sxtb {}, {}", r, w)) } else { self.emit(format("and {}, {}, #255", r, r)) }
+                    if s { self.emit(format("sxtw {}, {}", r, a64_wname(a))) } else { self.emit(format("mov {}, {}", a64_wname(r), a64_wname(a))) }
+                    return
+                }
+                if bits == 16 {
+                    if s { self.emit(format("sxth {}, {}", r, a64_wname(a))) } else { self.emit(format("and {}, {}, #65535", r, a)) }
+                    return
+                }
+                if bits == 8 {
+                    if s { self.emit(format("sxtb {}, {}", r, a64_wname(a))) } else { self.emit(format("and {}, {}, #255", r, a)) }
+                    return
                 }
             },
             _ => {},
         }
+        if r != a { self.emit(format("mov {}, {}", r, a)) }
     }
 
     // A jump to the runtime error `trap` reporting `line:col` (x1 the
@@ -545,10 +973,9 @@ impl CodeGen {
     }
 
     // The label of the call of `__trap_<kind>` reporting `p`, out of line
-    // (MYLA-551, as x86-64's `cold_trap`): a checked build's overflow and
-    // shift checks branch to it, after the function's `ret`, where the code
-    // that doesn't trap falls through. One per kind and position in the
-    // function.
+    // (MYLA-551, as x86-64's `cold_trap`): a check branches to it, after the
+    // function's `ret`, where the code that doesn't trap falls through. One
+    // per kind and position in the function.
     fun a64_cold_trap(var self, kind: str, p: Pos) -> str {
         let key = format("{}:{}:{}", kind, p.line, p.col)
         match self.cold_keys.get(key) {
@@ -556,17 +983,21 @@ impl CodeGen {
             None => {},
         }
         let lab = self.label()
-        if self.cold_traps.len() == 0 { self.cold_from = self.text.len() }
         self.cold_keys[key] = lab
-        self.cold_traps.push(lab + ":")
-        if p.line <= 0 { self.cold_traps.push("mov x1, #0") }
-        else {
-            let pos = self.position_label(p.line, p.col)
-            self.cold_traps.push(format("adrp x1, {}", pos))
-            self.cold_traps.push(format("add x1, x1, :lo12:{}", pos))
-        }
-        self.cold_traps.push("bl __trap_" + kind)
+        let at = self.text.len()
+        self.a64_trap("__trap_" + kind, p.line, p.col)
+        self.a64_out_of_line(lab, at)
         return lab
+    }
+
+    // The lines of `text` from `at` on moved out of line under the label
+    // `lab`, among the traps (`cold_traps`).
+    fun a64_out_of_line(var self, lab: str, at: int32) {
+        var lines: [str] = []
+        while self.text.len() > at { lines.push(self.text.pop()) }
+        if self.cold_traps.len() == 0 { self.cold_from = at }
+        self.cold_traps.push(lab + ":")
+        while lines.len() > 0 { self.cold_traps.push(lines.pop()[1:]) }
     }
 
     // The traps pending (`a64_cold_trap`) as an island in the function's
@@ -586,14 +1017,108 @@ impl CodeGen {
         self.cold_keys = [:]
     }
 
-    // A checked build's check at `insts[i]` with what it checks (D175,
-    // MYLA-551), each `check` a branch to its trap out of line: `ok = fits
-    // op (x, y)`, the `check ok overflow` that alone reads it and `d = x op
-    // y` (the lowering's 64-bit `+`, `-` and `*`) as the operation once,
-    // setting the flags, and a `b.vs` (`b.cs`, `b.cc` unsigned; `b.ne` for
-    // a `*`'s high half); a comparison that only the `check` after it reads
-    // as a `cmp` and a branch when it doesn't hold. How many instructions it
-    // took: 3, 2, or 0 for any other sequence (nothing emitted).
+    // -- several instructions as one -----------------------------------------
+
+    // The flags of `a` against `b`, integers: an immediate where `b` is a
+    // constant that fits one.
+    fun a64_cmp_int(var self, fr: A64Frame, a: int32, b: int32) {
+        let x = self.a64_in("x10", fr, a)
+        if self.a64_const(fr, b) {
+            let v = fr.value[b]
+            if a64_add_imm(v) != "" {
+                self.emit(format("cmp {}, {}", x, a64_add_imm(v)))
+                return
+            }
+            if v > -16777216 && v < 0 && a64_add_imm(-v) != "" {
+                self.emit(format("cmn {}, {}", x, a64_add_imm(-v)))
+                return
+            }
+        }
+        self.emit(format("cmp {}, {}", x, self.a64_in("x11", fr, b)))
+    }
+
+    // The flags of `a op b` on operands of type `t`, and the condition that
+    // holds when it does.
+    fun a64_compare(var self, fr: A64Frame, op: str, t: Type, a: int32, b: int32) -> str {
+        if is_float_type(t) {
+            self.uses_float = true
+            let x = self.a64_fin("d0", fr, a)
+            if self.a64_const(fr, b) && fr.value[b] == 0 { self.emit(format("fcmp {}, #0.0", x)) }
+            else { self.emit(format("fcmp {}, {}", x, self.a64_fin("d1", fr, b))) }
+            return a64_fcond(op)
+        }
+        let signed = match t { Type.TInt(w, s) => s, _ => true }
+        if self.a64_const(fr, a) && !self.a64_const(fr, b) {
+            self.a64_cmp_int(fr, b, a)
+            return a64_icond(swapped_cmp(op), signed)
+        }
+        self.a64_cmp_int(fr, a, b)
+        return a64_icond(op, signed)
+    }
+
+    // The last instruction of a block when the branch `term` after it does
+    // it itself (`a64_fused_branch`): a comparison, a negation or a count
+    // brought down whose result only the branch reads; -1 when it doesn't.
+    fun a64_fused(self, insts: [Inst], term: Term) -> int32 {
+        if insts.len() == 0 { return -1 }
+        let last = insts.len() - 1
+        return match term {
+            Term.Br(c, a, b) => {
+                if self.temp_uses[c] != 1 { return -1 }
+                match insts[last] {
+                    Inst.Cmp(d, op, t, x, y) => if d == c { last } else { -1 },
+                    Inst.Un(d, op, t, x) => if d == c && op == "!" { last } else { -1 },
+                    Inst.Intr(d, op, args) => if d == c && is_rc_dec(op) { last } else { -1 },
+                    _ => -1,
+                }
+            },
+            _ => -1,
+        }
+    }
+
+    // The instruction `inst` and the branch `term` on its result.
+    fun a64_fused_branch(var self, fr: A64Frame, inst: Inst, term: Term, labels: [str], next: int32) {
+        match term {
+            Term.Br(c, a, b) => {
+                match inst {
+                    Inst.Cmp(d, op, t, x, y) => {
+                        let cond = self.a64_compare(fr, op, t, x, y)
+                        self.a64_branch("b." + cond + " ", "b." + a64_inverted(cond) + " ", a, b, labels, next)
+                    },
+                    Inst.Un(d, op, t, x) => {
+                        let r = self.a64_in("x10", fr, x)
+                        self.a64_branch(format("cbz {}, ", r), format("cbnz {}, ", r), a, b, labels, next)
+                    },
+                    Inst.Intr(d, op, args) => {
+                        self.a64_count(fr, op, args[0])
+                        self.a64_branch("cbz x10, ", "cbnz x10, ", a, b, labels, next)
+                    },
+                    _ => { panic("internal error: aarch64: a branch fused with another instruction") },
+                }
+            },
+            _ => { panic("internal error: aarch64: a fused instruction without its branch") },
+        }
+    }
+
+    // A jump to block `a` by `yes` (a conditional branch up to its label)
+    // or to block `b`, which `no` takes, falling into `next`.
+    fun a64_branch(var self, yes: str, no: str, a: int32, b: int32, labels: [str], next: int32) {
+        if a == next {
+            self.emit(no + labels[b])
+            return
+        }
+        self.emit(yes + labels[a])
+        if b != next { self.emit(format("b {}", labels[b])) }
+    }
+
+    // A check at `insts[i]` with what it checks (D175, MYLA-551), each
+    // `check` a branch to its trap out of line: `ok = fits op (x, y)`, the
+    // `check ok overflow` that alone reads it and `d = x op y` (the
+    // lowering's 64-bit `+`, `-` and `*`) as the operation once, setting the
+    // flags, and a `b.vs` (`b.cs`, `b.cc` unsigned; `b.ne` for a `*`'s high
+    // half); a comparison that only the `check` after it reads as a `cmp`
+    // and a branch when it doesn't hold. How many instructions it took: 3,
+    // 2, or 0 for any other sequence (nothing emitted).
     fun a64_checked(var self, fr: A64Frame, insts: [Inst], i: int32, stop: int32) -> int32 {
         if i + 1 >= stop { return 0 }
         var kind = ""
@@ -607,19 +1132,12 @@ impl CodeGen {
             },
             _ => { return 0 },
         }
-        if (kind != "overflow" && kind != "shift") || self.temp_uses[ok] != 1 { return 0 }
+        if self.temp_uses[ok] != 1 { return 0 }
         match insts[i] {
             Inst.Cmp(d, op, t, x, y) => {
                 if d != ok { return 0 }
-                var signed = true
-                match t {
-                    Type.TInt(w, s) => { signed = s },
-                    _ => { return 0 },
-                }
-                self.a64_ld("x10", fr, x)
-                self.a64_ld("x11", fr, y)
-                self.emit("cmp x10, x11")
-                self.emit(format("b.{} {}", a64_inverted(a64_icond(op, signed)), self.a64_cold_trap(kind, pos)))
+                let cond = self.a64_compare(fr, op, t, x, y)
+                self.emit(format("b.{} {}", a64_inverted(cond), self.a64_cold_trap(kind, pos)))
                 return 2
             },
             Inst.Intr(d, fop, args) => {
@@ -636,26 +1154,10 @@ impl CodeGen {
                 match insts[i + 2] {
                     Inst.Bin(r, bop, lt, rt, x, y, p) => {
                         if bop != o || x != args[0] || y != args[1] { return 0 }
-                        self.a64_ld("x10", fr, x)
-                        self.a64_ld("x11", fr, y)
-                        var cond = ""
-                        if o == "*" {
-                            self.emit("mul x12, x10, x11")
-                            if signed {
-                                self.emit("smulh x13, x10, x11")
-                                self.emit("cmp x13, x12, asr #63")
-                            } else {
-                                self.emit("umulh x13, x10, x11")
-                                self.emit("cmp x13, #0")
-                            }
-                            cond = "ne"
-                        } else {
-                            if o == "+" { self.emit("adds x12, x10, x11") } else { self.emit("subs x12, x10, x11") }
-                            // a borrow clears C: an unsigned `-` overflows while C is clear
-                            cond = if signed { "vs" } else if o == "+" { "cs" } else { "cc" }
-                        }
+                        let to = self.a64_out("x12", r)
+                        let cond = a64_inverted(self.a64_fits(fr, o, signed, x, y, to))
                         self.emit(format("b.{} {}", cond, self.a64_cold_trap(kind, pos)))
-                        self.a64_st("x12", fr, r)
+                        self.a64_st(to, fr, r)
                         return 3
                     },
                     _ => { return 0 },
@@ -665,132 +1167,214 @@ impl CodeGen {
         }
     }
 
+    // `to = x op y` (64-bit `+`, `-` or `*`), setting the flags; the
+    // condition that holds when the result fits (MYLA-430): V of `adds` or
+    // `subs` clear when signed, C unsigned (a borrow clears it), or the high
+    // half of the product (`smulh`, `umulh`) the low one's sign.
+    fun a64_fits(var self, fr: A64Frame, op: str, signed: bool, x: int32, y: int32, to: str) -> str {
+        let a = self.a64_in("x10", fr, x)
+        if op == "*" {
+            let b = self.a64_in("x11", fr, y)
+            self.emit(format("{} x13, {}, {}", if signed { "smulh" } else { "umulh" }, a, b))
+            self.emit(format("mul {}, {}, {}", to, a, b))
+            self.emit(if signed { format("cmp x13, {}, asr #63", to) } else { "cmp x13, #0" })
+            return "eq"
+        }
+        var b = ""
+        if self.a64_const(fr, y) { b = a64_add_imm(fr.value[y]) }
+        if b == "" { b = self.a64_in("x11", fr, y) }
+        self.emit(format("{} {}, {}, {}", if op == "+" { "adds" } else { "subs" }, to, a, b))
+        return if signed { "vc" } else if op == "+" { "cc" } else { "cs" }
+    }
+
+    // `elem` at `insts[i]` and the load or store after it that alone reads
+    // the address, the element's place in the memory operand: 2, or 0 for
+    // any other sequence (nothing emitted).
+    fun a64_elem_access(var self, f: IrFunc, fr: A64Frame, insts: [Inst], i: int32, stop: int32) -> int32 {
+        if i + 1 >= stop { return 0 }
+        match insts[i] {
+            Inst.Elem(d, c, x, stride, is_str, checked, p) => {
+                if self.temp_uses[d] != 1 { return 0 }
+                match insts[i + 1] {
+                    Inst.LoadAt(r, q, off, width) => {
+                        if q != d { return 0 }
+                        let (base, at) = self.a64_elem(f, fr, c, x, stride, is_str, checked, p, "x10")
+                        self.a64_load(fr, r, width, f.temps[r], self.a64_mem_w(base, at + off, width))
+                    },
+                    Inst.Load8(r, q) => {
+                        if q != d { return 0 }
+                        let (base, at) = self.a64_elem(f, fr, c, x, stride, is_str, checked, p, "x10")
+                        let to = self.a64_out("x10", r)
+                        self.emit(format("ldrb {}, {}", a64_wname(to), self.a64_mem_w(base, at, 1)))
+                        self.a64_st(to, fr, r)
+                    },
+                    Inst.StoreAt(q, off, v, width) => {
+                        if q != d || v == d { return 0 }
+                        let (base, at) = self.a64_elem(f, fr, c, x, stride, is_str, checked, p, "x10")
+                        let src = self.a64_store_from("x13", fr, width, v, f.temps[v])
+                        self.emit(format("{} {}, {}", a64_store_op(width), src, self.a64_mem_w(base, at + off, width)))
+                    },
+                    _ => { return 0 },
+                }
+                return 2
+            },
+            _ => { return 0 },
+        }
+    }
+
+    // The place of element `i` of the list `c` (of byte `i` of a string), as
+    // a register (`c`'s, or `to`, computed) and an offset from it, `i`
+    // checked against the length first when `checked`. Uses x11 and x12.
+    fun a64_elem(var self, f: IrFunc, fr: A64Frame, c: int32, i: int32, stride: int32, is_str: bool, checked: bool, p: Pos, to: str) -> (str, int32) {
+        let cell = self.a64_in("x10", fr, c)
+        let head = if is_str { 8 } else { 16 }
+        let known = self.a64_const(fr, i) && fr.value[i] >= 0 && fr.value[i] < 4096
+        // (the register `i` is in, unless a constant did)
+        let at = if known { "" } else { self.a64_in("x11", fr, i) }
+        if checked {
+            self.emit(format("ldr x12, [{}]", cell))
+            let bad = self.label()
+            if known { self.emit(format("cmp x12, #{}", fr.value[i])) } else { self.emit(format("cmp {}, x12", at)) }
+            self.emit(format("b.{} {}", if known { "ls" } else { "hs" }, bad))
+            let at0 = self.text.len()
+            // the index and the length reported (D183)
+            let tr = self.want_index_trap(is_str, f.temps[i])
+            if tr == "" { self.a64_trap("__trap_index", p.line, p.col) }
+            else {
+                self.a64_ld("x11", fr, i)
+                self.emit(x11_widened(f.temps[i], "1"))
+                self.emit("mov x2, x12")
+                self.a64_value_trap(tr, p.line, p.col)
+            }
+            self.a64_out_of_line(bad, at0)
+        }
+        if known && fr.value[i] * (stride as int64) < 32000 { return (cell, head + stride * (fr.value[i] as int32)) }
+        let x = if known { self.a64_in("x11", fr, i) } else { at }
+        let k = a64_log2(stride)
+        if k == 0 { self.emit(format("add {}, {}, {}", to, cell, x)) }
+        else if k > 0 { self.emit(format("add {}, {}, {}, lsl #{}", to, cell, x, k)) }
+        else {
+            self.a64_imm("x12", stride as int64)
+            self.emit(format("madd {}, {}, x12, {}", to, x, cell))
+        }
+        return (to, head)
+    }
+
     // -- instructions --------------------------------------------------------
 
     fun a64_inst(var self, f: IrFunc, fr: A64Frame, inst: Inst) {
         match inst {
             Inst.Const(d, t, v) => {
-                var x = v
-                match t {
-                    Type.TInt(w, s) => { x = wrapped(v, w, s) },
-                    _ => {},
+                if self.temp_remat[d] != "" || self.temp_uses[d] == 0 { return }
+                let x = match t { Type.TInt(w, s) => wrapped(v, w, s), _ => v }
+                if is_dreg(self.temp_reg[d]) {
+                    self.a64_fconst(self.temp_reg[d], x)
+                    return
                 }
-                self.a64_imm("x10", x)
-                self.a64_st("x10", fr, d)
+                let to = self.a64_out("x10", d)
+                self.a64_imm(to, x)
+                self.a64_st(to, fr, d)
             },
-            Inst.Str(d, text) => {
-                self.a64_adr("x10", self.string_label(text))
-                self.a64_st("x10", fr, d)
-            },
-            Inst.Label(d, sym) => {
-                self.a64_adr("x10", sym)
-                self.a64_st("x10", fr, d)
-            },
-            Inst.Position(d, p) => {
-                self.a64_adr("x10", self.position_label(p.line, p.col))
-                self.a64_st("x10", fr, d)
-            },
+            Inst.Str(d, text) => { self.a64_symbol(fr, d, self.string_label(text)) },
+            Inst.Label(d, sym) => { self.a64_symbol(fr, d, sym) },
+            Inst.Position(d, p) => { self.a64_symbol(fr, d, self.position_label(p.line, p.col)) },
             Inst.Load(d, s) => {
-                self.emit(format("ldr x10, {}", self.a64_slot(fr, s)))
-                self.a64_st("x10", fr, d)
+                if self.temp_remat[d] != "" || self.temp_uses[d] == 0 { return }
+                let src = self.slot_reg[s]
+                if is_dreg(src) { self.a64_fst(src, fr, d) }
+                else if src != "" { self.a64_st(src, fr, d) }
+                else if is_dreg(self.temp_reg[d]) { self.emit(format("ldr {}, {}", self.temp_reg[d], self.a64_slot(fr, s))) }
+                else {
+                    let to = self.a64_out("x10", d)
+                    self.emit(format("ldr {}, {}", to, self.a64_slot(fr, s)))
+                    self.a64_st(to, fr, d)
+                }
             },
             Inst.Store(s, v) => {
-                self.a64_ld("x10", fr, v)
-                self.emit(format("str x10, {}", self.a64_slot(fr, s)))
+                let to = self.slot_reg[s]
+                if is_dreg(to) {
+                    let src = self.a64_fin(to, fr, v)
+                    if src != to { self.emit(format("fmov {}, {}", to, src)) }
+                } else if to != "" { self.a64_ld(to, fr, v) }
+                else if is_dreg(self.a64_home(fr, v)) { self.emit(format("str {}, {}", self.a64_home(fr, v), self.a64_slot(fr, s))) }
+                else {
+                    let src = self.a64_in_z("x10", fr, v)
+                    self.emit(format("str {}, {}", src, self.a64_slot(fr, s)))
+                }
             },
             Inst.Addr(d, s) => {
-                let off = fr.soff[s]
-                var base = "sp"
-                if fr.frame { base = "x28" }
-                if off < 4096 { self.emit(format("add x10, {}, #{}", base, off)) }
-                else {
-                    self.a64_imm("x10", off as int64)
-                    self.emit(format("add x10, {}, x10", base))
-                }
-                self.a64_st("x10", fr, d)
+                if self.temp_remat[d] != "" { return }
+                let to = self.a64_out("x10", d)
+                self.a64_slot_addr(to, fr, s)
+                self.a64_st(to, fr, d)
             },
             Inst.Offset(d, p, off) => {
-                self.a64_ld("x10", fr, p)
-                if off > 0 && off < 4096 { self.emit(format("add x10, x10, #{}", off)) }
-                else if off < 0 && off > -4096 { self.emit(format("sub x10, x10, #{}", -off)) }
-                else if off != 0 {
-                    self.a64_imm("x11", off as int64)
-                    self.emit("add x10, x10, x11")
+                let to = self.a64_out("x10", d)
+                if fr.known[p] == Known.Address {
+                    let at = fr.soff[fr.value[p] as int32] + off
+                    if at >= 0 && at < 4096 {
+                        self.emit(format("add {}, {}, #{}", to, if fr.frame { "x28" } else { "sp" }, at))
+                        self.a64_st(to, fr, d)
+                        return
+                    }
                 }
-                self.a64_st("x10", fr, d)
+                let a = self.a64_in("x10", fr, p)
+                if off == 0 { if a != to { self.emit(format("mov {}, {}", to, a)) } }
+                else if a64_add_imm(off as int64) != "" { self.emit(format("add {}, {}, {}", to, a, a64_add_imm(off as int64))) }
+                else if a64_add_imm(-(off as int64)) != "" { self.emit(format("sub {}, {}, {}", to, a, a64_add_imm(-(off as int64)))) }
+                else {
+                    self.a64_imm("x11", off as int64)
+                    self.emit(format("add {}, {}, x11", to, a))
+                }
+                self.a64_st(to, fr, d)
             },
-            Inst.LoadAt(d, p, off, width) => {
-                self.a64_ld("x11", fr, p)
-                let t = f.temps[d]
-                let at = self.a64_mem_w("x11", off, width)
-                self.a64_load(width, t, at)
-                self.a64_st("x10", fr, d)
-            },
+            Inst.LoadAt(d, p, off, width) => { self.a64_load(fr, d, width, f.temps[d], self.a64_at("x11", fr, p, off, width)) },
             Inst.StoreAt(p, off, v, width) => {
-                self.a64_ld("x11", fr, p)
-                self.a64_ld("x10", fr, v)
-                let at = self.a64_mem_w("x11", off, width)
-                self.a64_store(width, f.temps[v], at)
+                let src = self.a64_store_from("x10", fr, width, v, f.temps[v])
+                self.emit(format("{} {}, {}", a64_store_op(width), src, self.a64_at("x11", fr, p, off, width)))
             },
             Inst.Mov(d, a) => {
-                self.a64_ld("x10", fr, a)
-                self.a64_st("x10", fr, d)
+                if is_dreg(self.a64_home(fr, a)) { self.a64_fst(self.a64_home(fr, a), fr, d) }
+                else if is_dreg(self.temp_reg[d]) {
+                    let src = self.a64_fin(self.temp_reg[d], fr, a)
+                    self.a64_fst(src, fr, d)
+                } else {
+                    let to = self.a64_out("x10", d)
+                    self.a64_ld(to, fr, a)
+                    self.a64_st(to, fr, d)
+                }
             },
             Inst.Copy(d, src, size) => {
-                self.a64_ld("x11", fr, src)
-                self.a64_ld("x12", fr, d)
-                self.a64_copy(size)
+                let s = self.a64_in("x11", fr, src)
+                let to = self.a64_in("x12", fr, d)
+                self.a64_copy(s, to, size)
             },
             Inst.Bin(d, op, t, rt, a, b, pos) => {
-                self.a64_ld("x10", fr, a)
-                self.a64_ld("x11", fr, b)
-                match t {
-                    Type.TFloat(w) => { self.a64_float_op(op, rt) },
-                    _ => { self.a64_int_op(op, t, rt, pos.line, pos.col) },
-                }
-                self.a64_st("x12", fr, d)
+                if is_float_type(t) { self.a64_float_op(fr, d, op, rt, a, b) }
+                else { self.a64_int_op(fr, d, op, t, rt, a, b, pos) }
             },
             Inst.Cmp(d, op, t, a, b) => {
-                self.a64_ld("x10", fr, a)
-                self.a64_ld("x11", fr, b)
-                match t {
-                    Type.TFloat(w) => {
-                        self.emit("fmov d0, x10")
-                        self.emit("fmov d1, x11")
-                        self.emit("fcmp d0, d1")
-                        self.emit(format("cset x12, {}", a64_fcond(op)))
-                    },
-                    _ => {
-                        var signed = true
-                        match t { Type.TInt(w, s) => { signed = s }, _ => {} }
-                        self.emit("cmp x10, x11")
-                        self.emit(format("cset x12, {}", a64_icond(op, signed)))
-                    },
-                }
-                self.a64_st("x12", fr, d)
+                let cond = self.a64_compare(fr, op, t, a, b)
+                let to = self.a64_out("x12", d)
+                self.emit(format("cset {}, {}", to, cond))
+                self.a64_st(to, fr, d)
             },
             Inst.Un(d, op, t, a) => {
-                self.a64_ld("x10", fr, a)
-                match t {
-                    Type.TFloat(w) => {
-                        self.emit("fmov d0, x10")
-                        self.emit("fneg d0, d0")
-                        self.emit("fmov x12, d0")
-                    },
-                    _ => {
-                        if op == "-" { self.emit("neg x12, x10") }
-                        else if op == "~" { self.emit("mvn x12, x10") }
-                        else { self.emit("eor x12, x10, #1") }
-                        self.a64_wrap("x12", t)
-                    },
+                if is_float_type(t) {
+                    let to = self.a64_fout("d0", d)
+                    self.emit(format("fneg {}, {}", to, self.a64_fin("d0", fr, a)))
+                    self.a64_fst(to, fr, d)
+                    return
                 }
-                self.a64_st("x12", fr, d)
+                let x = self.a64_in("x10", fr, a)
+                let to = self.a64_out("x12", d)
+                if op == "-" { self.emit(format("neg {}, {}", to, x)) }
+                else if op == "~" { self.emit(format("mvn {}, {}", to, x)) }
+                else { self.emit(format("eor {}, {}, #1", to, x)) }
+                self.a64_wrap(to, to, t)
+                self.a64_st(to, fr, d)
             },
-            Inst.Cast(d, src, tgt, a) => {
-                self.a64_ld("x10", fr, a)
-                self.a64_cast(src, tgt)
-                self.a64_st("x10", fr, d)
-            },
+            Inst.Cast(d, src, tgt, a) => { self.a64_cast(fr, d, src, tgt, a) },
             Inst.Call(d, name, args) => {
                 self.a64_words(fr, args)
                 self.emit(format("bl myla_{}", name))
@@ -803,20 +1387,16 @@ impl CodeGen {
                 self.emit(format("bl myla_{}", name))
             },
             Inst.CallInd(d, fv, args) => {
-                self.a64_ld("x15", fr, fv)
+                self.a64_callee(fr, fv)
                 self.a64_words(fr, args)
-                self.emit("ldr x9, [x15, #8]")
-                self.emit("ldr x15, [x15]")
                 self.emit("blr x15")
                 self.a64_st("x0", fr, d)
             },
             Inst.CallIndSret(fv, r, args) => {
                 var ws = [r]
                 for x in args { ws.push(x) }
-                self.a64_ld("x15", fr, fv)
+                self.a64_callee(fr, fv)
                 self.a64_words(fr, ws)
-                self.emit("ldr x9, [x15, #8]")
-                self.emit("ldr x15, [x15]")
                 self.emit("blr x15")
             },
             Inst.Rt(d, name, args) => { self.a64_rt(f, fr, d, name, args) },
@@ -824,15 +1404,8 @@ impl CodeGen {
             Inst.Init(s) => {},
             Inst.Moved(s) => {},
             Inst.Check(v, kind, p) => {
-                self.a64_ld("x10", fr, v)
-                if kind == "overflow" || kind == "shift" {
-                    self.emit("cbz x10, " + self.a64_cold_trap(kind, p))
-                    return
-                }
-                let ok = self.label()
-                self.emit(format("cbnz x10, {}", ok))
-                self.a64_trap("__trap_" + kind, p.line, p.col)
-                self.emit(format("{}:", ok))
+                let r = self.a64_in("x10", fr, v)
+                self.emit(format("cbz {}, {}", r, self.a64_cold_trap(kind, p)))
             },
             Inst.SbAppend(h, v) => {
                 self.a64_ld("x11", fr, v)
@@ -874,8 +1447,8 @@ impl CodeGen {
                 self.emit("bl __sb_append_bytes")
             },
             Inst.SbAppendByte(h, b) => {
-                self.a64_ld("x10", fr, b)
-                self.emit(format("strb w10, {}", self.a64_mem_w("sp", fr.scratch, 1)))
+                let r = self.a64_in("x10", fr, b)
+                self.emit(format("strb {}, {}", a64_wname(r), self.a64_mem_w("sp", fr.scratch, 1)))
                 let off = fr.scratch
                 if off < 4096 { self.emit(format("add x1, sp, #{}", off)) }
                 else {
@@ -887,23 +1460,34 @@ impl CodeGen {
                 self.emit("bl __sb_append_bytes")
             },
             Inst.SbBuild(d, c) => {
-                // a new string: its length, then the builder's bytes
-                self.a64_ld("x10", fr, c)
-                self.emit("ldr x0, [x10]")
+                // a new string: its length, then the builder's bytes; held
+                // in the scratch cell over the copy, as %d's register needn't
+                // survive a call inside the instruction that writes it
+                self.emit(format("ldr x0, [{}]", self.a64_in("x10", fr, c)))
                 self.emit("add x0, x0, #8")
                 self.emit("bl __alloc")
-                self.a64_st("x0", fr, d)
+                self.emit(format("str x0, {}", self.a64_cell(fr.scratch)))
                 self.a64_ld("x11", fr, c)
                 self.emit("ldr x2, [x11]")
                 self.emit("str x2, [x0]")
                 self.emit("add x1, x11, #16")
                 self.emit("add x0, x0, #8")
                 self.emit("bl __copy_bytes")
+                let to = self.a64_out("x10", d)
+                self.emit(format("ldr {}, {}", to, self.a64_cell(fr.scratch)))
+                self.a64_st(to, fr, d)
             },
             Inst.Global(d, sym, w) => {
-                self.a64_rt_var("x11", sym)
-                if w == 4 { self.emit("ldrsw x10, [x11]") } else { self.emit("ldr x10, [x11]") }
-                self.a64_st("x10", fr, d)
+                let to = self.a64_out("x10", d)
+                let op = if w == 4 { "ldrsw" } else { "ldr" }
+                if self.frames && tls_offset(sym) != 0 {
+                    self.emit("mrs x11, tpidr_el0")
+                    self.emit(format("{} {}, {}", op, to, self.a64_mem_w("x11", tls_offset(sym), w)))
+                } else {
+                    self.emit(format("adrp x11, {}", sym))
+                    self.emit(format("{} {}, [x11, :lo12:{}]", op, to, sym))
+                }
+                self.a64_st(to, fr, d)
             },
             Inst.Exit(v) => {
                 // the exit hook, then exit_group (D187)
@@ -911,35 +1495,19 @@ impl CodeGen {
                 if self.frames { self.emit("bl __task_exit") } else { self.emit("bl __exit_program") }
             },
             Inst.Elem(d, c, i, stride, is_str, checked, p) => {
-                self.a64_ld("x10", fr, c)
-                self.a64_ld("x11", fr, i)
-                if checked {
-                    self.emit("ldr x12, [x10]")
-                    let ok = self.label()
-                    self.emit("cmp x11, x12")
-                    self.emit(format("b.lo {}", ok))
-                    // the index and the length reported (D183)
-                    let tr = self.want_index_trap(is_str, f.temps[i])
-                    if tr == "" { self.a64_trap("__trap_index", p.line, p.col) }
-                    else {
-                        self.emit(x11_widened(f.temps[i], "1"))
-                        self.emit("mov x2, x12")
-                        self.a64_value_trap(tr, p.line, p.col)
-                    }
-                    self.emit(format("{}:", ok))
-                }
-                if is_str { self.emit("add x10, x10, #8") } else { self.emit("add x10, x10, #16") }
-                if stride == 1 { self.emit("add x10, x10, x11") }
+                let to = self.a64_out("x10", d)
+                let (base, off) = self.a64_elem(f, fr, c, i, stride, is_str, checked, p, "x10")
+                if off < 4096 { self.emit(format("add {}, {}, #{}", to, base, off)) }
                 else {
-                    self.a64_imm("x12", stride as int64)
-                    self.emit("madd x10, x11, x12, x10")
+                    self.a64_imm("x11", off as int64)
+                    self.emit(format("add {}, {}, x11", to, base))
                 }
-                self.a64_st("x10", fr, d)
+                self.a64_st(to, fr, d)
             },
             Inst.Load8(d, p) => {
-                self.a64_ld("x11", fr, p)
-                self.emit("ldrb w10, [x11]")
-                self.a64_st("x10", fr, d)
+                let to = self.a64_out("x10", d)
+                self.emit(format("ldrb {}, {}", a64_wname(to), self.a64_at("x11", fr, p, 0, 1)))
+                self.a64_st(to, fr, d)
             },
             Inst.Append(d, h, c, stride) => {
                 // grown when full (the new cell stored into the holder), then
@@ -951,30 +1519,20 @@ impl CodeGen {
                 self.emit(format("b.lo {}", have))
                 self.a64_imm("x1", stride as int64)
                 self.emit("bl __list_grow")
-                self.a64_ld("x11", fr, h)
-                self.emit("str x0, [x11]")
-                self.emit(format("{}:", have))
+                self.emit(format("str x0, {}", self.a64_at("x11", fr, h, 0, 8)))
                 self.emit("ldr x12, [x0]")
+                self.emit(format("{}:", have))
                 self.emit("add x13, x12, #1")
                 self.emit("str x13, [x0]")
-                self.a64_imm("x13", stride as int64)
-                self.emit("add x0, x0, #16")
-                self.emit("madd x10, x12, x13, x0")
-                self.a64_st("x10", fr, d)
+                self.a64_cell_end(fr, d, "x0", stride)
             },
             Inst.Pop(d, c, stride, p) => {
-                self.a64_ld("x10", fr, c)
-                self.emit("ldr x12, [x10]")
-                let ok = self.label()
-                self.emit(format("cbnz x12, {}", ok))
-                self.a64_trap("__trap_pop", p.line, p.col)
-                self.emit(format("{}:", ok))
+                let cell = self.a64_in("x10", fr, c)
+                self.emit(format("ldr x12, [{}]", cell))
+                self.emit(format("cbz x12, {}", self.a64_cold_trap("pop", p)))
                 self.emit("sub x12, x12, #1")
-                self.emit("str x12, [x10]")
-                self.a64_imm("x13", stride as int64)
-                self.emit("add x10, x10, #16")
-                self.emit("madd x10, x12, x13, x10")
-                self.a64_st("x10", fr, d)
+                self.emit(format("str x12, [{}]", cell))
+                self.a64_cell_end(fr, d, cell, stride)
             },
             Inst.Print(t, a) => {
                 self.a64_ld("x0", fr, a)
@@ -1000,8 +1558,7 @@ impl CodeGen {
                 }
             },
             Inst.Frame(d) => {
-                self.emit("mov x10, x28")
-                self.a64_st("x10", fr, d)
+                if self.temp_remat[d] == "" { self.a64_st("x28", fr, d) }
             },
             Inst.Loc(p) => {},
             Inst.Bind(name, s) => {},
@@ -1010,52 +1567,94 @@ impl CodeGen {
         }
     }
 
-    // A load of `width` bytes at `at` into x10, extended as a temporary of
-    // type `t` holds it (a `float32` element widened to the double).
-    fun a64_load(var self, width: int32, t: Type, at: str) {
+    // The address of the symbol `sym` into the temporary `d`.
+    fun a64_symbol(var self, fr: A64Frame, d: int32, sym: str) {
+        let to = self.a64_out("x10", d)
+        self.a64_adr(to, sym)
+        self.a64_st(to, fr, d)
+    }
+
+    // The address of element x12 of the list in the register `cell` into
+    // the temporary `d`.
+    fun a64_cell_end(var self, fr: A64Frame, d: int32, cell: str, stride: int32) {
+        let to = self.a64_out("x10", d)
+        let k = a64_log2(stride)
+        if k >= 0 { self.emit(format("add x10, {}, x12, lsl #{}", cell, k)) }
+        else {
+            self.a64_imm("x13", stride as int64)
+            self.emit(format("madd x10, x12, x13, {}", cell))
+        }
+        self.emit(format("add {}, x10, #16", to))
+        self.a64_st(to, fr, d)
+    }
+
+    // A function value's code (x15) and environment (x9), read before the
+    // argument words are put into their registers, which may hold it.
+    fun a64_callee(var self, fr: A64Frame, fv: int32) {
+        let r = self.a64_in("x15", fr, fv)
+        self.emit(format("ldr x9, [{}, #8]", r))
+        self.emit(format("ldr x15, [{}]", r))
+    }
+
+    // A load of `width` bytes at `at` into the temporary `d`, extended as
+    // its type `t` holds it (a `float32` element widened to the double).
+    fun a64_load(var self, fr: A64Frame, d: int32, width: int32, t: Type, at: str) {
         if width == 4 && is_tfloat32(t) {
+            let to = self.a64_fout("d0", d)
             self.emit(format("ldr s0, {}", at))
-            self.emit("fcvt d0, s0")
-            self.emit("fmov x10, d0")
+            self.emit(format("fcvt {}, s0", to))
+            self.a64_fst(to, fr, d)
             return
         }
-        var signed = false
-        match t { Type.TInt(w, s) => { signed = s }, _ => {} }
+        if is_dreg(self.temp_reg[d]) {
+            self.emit(format("ldr {}, {}", self.temp_reg[d], at))
+            return
+        }
+        let to = self.a64_out("x10", d)
+        let signed = match t { Type.TInt(w, s) => s, _ => false }
         if width == 1 {
-            if signed { self.emit(format("ldrsb x10, {}", at)) } else { self.emit(format("ldrb w10, {}", at)) }
+            if signed { self.emit(format("ldrsb {}, {}", to, at)) } else { self.emit(format("ldrb {}, {}", a64_wname(to), at)) }
         } else if width == 2 {
-            if signed { self.emit(format("ldrsh x10, {}", at)) } else { self.emit(format("ldrh w10, {}", at)) }
+            if signed { self.emit(format("ldrsh {}, {}", to, at)) } else { self.emit(format("ldrh {}, {}", a64_wname(to), at)) }
         } else if width == 4 {
-            if signed { self.emit(format("ldrsw x10, {}", at)) } else { self.emit(format("ldr w10, {}", at)) }
+            if signed { self.emit(format("ldrsw {}, {}", to, at)) } else { self.emit(format("ldr {}, {}", a64_wname(to), at)) }
         } else {
-            self.emit(format("ldr x10, {}", at))
+            self.emit(format("ldr {}, {}", to, at))
         }
+        self.a64_st(to, fr, d)
     }
 
-    // The low `width` bytes of x10 (of type `t`) stored at `at`.
-    fun a64_store(var self, width: int32, t: Type, at: str) {
+    // The register a store of `width` bytes (`a64_store_op`) takes the
+    // temporary `v` of type `t` from: its own, or `r` or s0, loaded.
+    fun a64_store_from(var self, r: str, fr: A64Frame, width: int32, v: int32, t: Type) -> str {
         if width == 4 && is_tfloat32(t) {
-            self.emit("fmov d0, x10")
-            self.emit("fcvt s0, d0")
-            self.emit(format("str s0, {}", at))
-            return
+            self.emit(format("fcvt s0, {}", self.a64_fin("d0", fr, v)))
+            return "s0"
         }
-        if width == 1 { self.emit(format("strb w10, {}", at)) }
-        else if width == 2 { self.emit(format("strh w10, {}", at)) }
-        else if width == 4 { self.emit(format("str w10, {}", at)) }
-        else { self.emit(format("str x10, {}", at)) }
+        let home = self.a64_home(fr, v)
+        if is_dreg(home) { return home }
+        let src = self.a64_in_z(r, fr, v)
+        return if width == 8 { src } else { a64_wname(src) }
     }
 
-    // `size` bytes from [x11] to [x12], through x13, x14, q0 and q1: 32 at a
-    // time, in a loop past 256, then 16, 8 and 1. A copy of 64 or less goes
-    // by the words alone, two at a time: what it reads was often stored word
-    // by word just before, which a wider load waits for. (A load and a store
-    // for each word were a third of a lib/ui program, whose structs run to
-    // thousands of bytes, MYLA-1734.)
-    fun a64_copy(var self, size: int32) {
+    // `size` bytes from [`src0`] to [`dst`], through x13, x14, q0 and q1: 32
+    // at a time, in a loop past 256 (which moves its own x11 and x12), then
+    // 16, 8 and 1. A copy of 64 or less goes by the words alone, two at a
+    // time: what it reads was often stored word by word just before, which a
+    // wider load waits for. (A load and a store for each word were a third
+    // of a lib/ui program, whose structs run to thousands of bytes,
+    // MYLA-1734.)
+    fun a64_copy(var self, src0: str, dst: str, size: int32) {
+        var src = src0
+        var to = dst
         var at = 0
         var end = size
         if size > 256 {
+            // (x12 can't be the source: that is x11 or a temporary's own)
+            if src != "x11" { self.emit("mov x11, " + src) }
+            if to != "x12" { self.emit("mov x12, " + to) }
+            src = "x11"
+            to = "x12"
             self.a64_imm("x13", (size / 32) as int64)
             let again = self.label()
             self.emit(format("{}:", again))
@@ -1066,124 +1665,168 @@ impl CodeGen {
             end = size % 32
         } else if size > 64 {
             while at + 32 <= end {
-                self.emit(format("ldp q0, q1, [x11, #{}]", at))
-                self.emit(format("stp q0, q1, [x12, #{}]", at))
+                self.emit(format("ldp q0, q1, [{}, #{}]", src, at))
+                self.emit(format("stp q0, q1, [{}, #{}]", to, at))
                 at += 32
             }
         }
         while at + 16 <= end {
-            self.emit(format("ldp x13, x14, [x11, #{}]", at))
-            self.emit(format("stp x13, x14, [x12, #{}]", at))
+            self.emit(format("ldp x13, x14, [{}, #{}]", src, at))
+            self.emit(format("stp x13, x14, [{}, #{}]", to, at))
             at += 16
         }
         if at + 8 <= end {
-            self.emit(format("ldr x13, {}", self.a64_mem("x11", at)))
-            self.emit(format("str x13, {}", self.a64_mem("x12", at)))
+            self.emit(format("ldr x13, {}", self.a64_mem(src, at)))
+            self.emit(format("str x13, {}", self.a64_mem(to, at)))
             at += 8
         }
         while at < end {
-            self.emit(format("ldrb w13, {}", self.a64_mem_w("x11", at, 1)))
-            self.emit(format("strb w13, {}", self.a64_mem_w("x12", at, 1)))
+            self.emit(format("ldrb w13, {}", self.a64_mem_w(src, at, 1)))
+            self.emit(format("strb w13, {}", self.a64_mem_w(to, at, 1)))
             at += 1
         }
     }
 
-    // x12 = x10 op x11 on integers of type `t`, wrapped to `rt`; a zero
-    // divisor traps at `line:col`.
-    fun a64_int_op(var self, op: str, t: Type, rt: Type, line: int32, col: int32) {
-        var signed = true
-        match t { Type.TInt(w, s) => { signed = s }, _ => {} }
-        if op == "+" { self.emit("add x12, x10, x11") }
-        else if op == "-" { self.emit("sub x12, x10, x11") }
-        else if op == "*" { self.emit("mul x12, x10, x11") }
-        else if op == "&" { self.emit("and x12, x10, x11") }
-        else if op == "|" { self.emit("orr x12, x10, x11") }
-        else if op == "^" { self.emit("eor x12, x10, x11") }
-        else if op == "/" || op == "%" {
-            let ok = self.label()
-            self.emit(format("cbnz x11, {}", ok))
-            if op == "/" { self.a64_trap("__trap_div", line, col) } else { self.a64_trap("__trap_mod", line, col) }
-            self.emit(format("{}:", ok))
+    // %d = %a op %b on integers of type `t`, wrapped to `rt`; a zero divisor
+    // traps at `pos`.
+    fun a64_int_op(var self, fr: A64Frame, d: int32, op: str, t: Type, rt: Type, a0: int32, b0: int32, pos: Pos) {
+        // a constant on the right, where it may be an immediate
+        var a = a0
+        var b = b0
+        let commutes = op == "+" || op == "*" || op == "&" || op == "|" || op == "^"
+        if commutes && self.a64_const(fr, a) && !self.a64_const(fr, b) {
+            a = b0
+            b = a0
+        }
+        let signed = match t { Type.TInt(w, s) => s, _ => true }
+        let bits = match rt { Type.TInt(w, s) => w, _ => 64 }
+        let known = self.a64_const(fr, b)
+        let v = fr.value[b]
+        let x = self.a64_in("x10", fr, a)
+        let to = self.a64_out("x12", d)
+        // a value and'ed, or'ed or shifted right stays extended from its
+        // type's width, as do an unsigned quotient and any remainder
+        var fits = bits == 64
+        if op == "+" || op == "-" {
+            var imm = ""
+            var o = if op == "+" { "add" } else { "sub" }
+            if known {
+                imm = a64_add_imm(v)
+                if imm == "" && v < 0 && v > -16777216 {
+                    imm = a64_add_imm(-v)
+                    if imm != "" { o = if op == "+" { "sub" } else { "add" } }
+                }
+            }
+            if imm == "" { imm = self.a64_in("x11", fr, b) }
+            if bits == 32 && !(match rt { Type.TInt(w, s) => s, _ => true }) {
+                // (writing a w register clears the upper half)
+                if imm[0] == 'x' { imm = a64_wname(imm) }
+                self.emit(format("{} {}, {}, {}", o, a64_wname(to), a64_wname(x), imm))
+                fits = true
+            } else { self.emit(format("{} {}, {}, {}", o, to, x, imm)) }
+        } else if op == "*" {
+            let k = if known && v > 0 && v < 2147483648 { a64_log2(v as int32) } else { -1 }
+            if k >= 0 { self.emit(format("lsl {}, {}, #{}", to, x, k)) }
+            else { self.emit(format("mul {}, {}, {}", to, x, self.a64_in("x11", fr, b))) }
+        } else if op == "&" || op == "|" || op == "^" {
+            let o = if op == "&" { "and" } else if op == "|" { "orr" } else { "eor" }
+            if known && a64_mask(v) { self.emit(format("{} {}, {}, #{}", o, to, x, v)) }
+            else { self.emit(format("{} {}, {}, {}", o, to, x, self.a64_in("x11", fr, b))) }
+            fits = fits || same_type(t, rt)
+        } else if op == "/" || op == "%" {
+            let y = self.a64_in("x11", fr, b)
+            if !known || v == 0 { self.emit(format("cbz {}, {}", y, self.a64_cold_trap(if op == "/" { "div" } else { "mod" }, pos))) }
             // (sdiv gives the minimum for the minimum by -1: it wraps, as the
             // language does, MYLA-5)
-            if signed { self.emit("sdiv x13, x10, x11") } else { self.emit("udiv x13, x10, x11") }
-            if op == "/" { self.emit("mov x12, x13") } else { self.emit("msub x12, x13, x11, x10") }
+            let q = if op == "/" { to } else { "x13" }
+            self.emit(format("{} {}, {}, {}", if signed { "sdiv" } else { "udiv" }, q, x, y))
+            if op == "%" { self.emit(format("msub {}, x13, {}, {}", to, y, x)) }
+            fits = fits || (same_type(t, rt) && (op == "%" || !signed))
         } else if op == "<<" || op == ">>" {
-            self.emit(format("and x11, x11, #{}", int_width_cg(rt) - 1))
-            if op == "<<" { self.emit("lsl x12, x10, x11") }
-            else if signed { self.emit("asr x12, x10, x11") }
-            else { self.emit("lsr x12, x10, x11") }
+            let o = if op == "<<" { "lsl" } else if signed { "asr" } else { "lsr" }
+            let width = int_width_cg(rt)
+            if known { self.emit(format("{} {}, {}, #{}", o, to, x, v & ((width - 1) as int64))) }
+            else {
+                var n = self.a64_in("x11", fr, b)
+                // (the instruction takes the count modulo 64 itself)
+                if width != 64 {
+                    self.emit(format("and x11, {}, #{}", n, width - 1))
+                    n = "x11"
+                }
+                self.emit(format("{} {}, {}, {}", o, to, x, n))
+            }
+            fits = fits || (op == ">>" && same_type(t, rt))
         } else {
             panic(format("internal error: aarch64: the integer operation {}", op))
         }
-        self.a64_wrap("x12", rt)
+        if !fits { self.a64_wrap(to, to, rt) }
+        self.a64_st(to, fr, d)
     }
 
-    // x12 = x10 op x11 on floats (their f64 images), rounded to a float32's
-    // when `rt` is one.
-    fun a64_float_op(var self, op: str, rt: Type) {
+    // %d = %a op %b on floats, rounded to a float32's when `rt` is one.
+    fun a64_float_op(var self, fr: A64Frame, d: int32, op: str, rt: Type, a: int32, b: int32) {
         self.uses_float = true
+        let single = is_tfloat32(rt)
+        let to = self.a64_fout("d0", d)
         if op == "%" {
-            self.emit("mov x0, x10")
-            self.emit("mov x1, x11")
-        }
-        self.emit("fmov d0, x10")
-        self.emit("fmov d1, x11")
-        if op == "+" { self.emit("fadd d0, d0, d1") }
-        else if op == "-" { self.emit("fsub d0, d0, d1") }
-        else if op == "*" { self.emit("fmul d0, d0, d1") }
-        else if op == "/" { self.emit("fdiv d0, d0, d1") }
-        else if op == "%" {
             // std.rt's, exact (aarch64 has no `frem`)
+            self.a64_words(fr, [a, b])
             let fm = self.request_fn("std$rt$fmod", [])
             self.emit("bl myla_std$rt$fmod")
+            if !single {
+                self.a64_st("x0", fr, d)
+                return
+            }
             self.emit("fmov d0, x0")
+        } else {
+            let x = self.a64_fin("d0", fr, a)
+            let y = self.a64_fin("d1", fr, b)
+            let o = if op == "+" { "fadd" } else if op == "-" { "fsub" } else if op == "*" { "fmul" } else if op == "/" { "fdiv" } else { "" }
+            if o == "" { panic(format("internal error: aarch64: the float operation {}", op)) }
+            self.emit(format("{} {}, {}, {}", o, if single { "d0" } else { to }, x, y))
         }
-        else { panic(format("internal error: aarch64: the float operation {}", op)) }
-        if is_tfloat32(rt) {
+        if single {
             self.emit("fcvt s0, d0")
-            self.emit("fcvt d0, s0")
+            self.emit(format("fcvt {}, s0", to))
         }
-        self.emit("fmov x12, d0")
+        self.a64_fst(to, fr, d)
     }
 
-    // The value in x10, of type `src`, `as tgt`, in x10.
-    fun a64_cast(var self, src: Type, tgt: Type) {
-        if is_char_type(tgt) { return }
-        if is_char_type(src) {
-            self.a64_wrap("x10", tgt)
-            return
-        }
+    // %d = %a, of type `src`, `as tgt`.
+    fun a64_cast(var self, fr: A64Frame, d: int32, src: Type, tgt: Type, a: int32) {
         let ft = is_float_type(tgt)
         let fs = is_float_type(src)
         if ft {
             self.uses_float = true
-            if fs {
-                self.emit("fmov d0, x10")
-            } else {
-                var signed = true
-                match src { Type.TInt(w, s) => { signed = s }, _ => {} }
-                if signed { self.emit("scvtf d0, x10") } else { self.emit("ucvtf d0, x10") }
+            let to = self.a64_fout("d0", d)
+            var v = "d0"
+            if fs { v = self.a64_fin("d0", fr, a) }
+            else {
+                let signed = match src { Type.TInt(w, s) => s, _ => true }
+                if !is_tfloat32(tgt) { v = to }
+                self.emit(format("{} {}, {}", if signed { "scvtf" } else { "ucvtf" }, v, self.a64_in("x10", fr, a)))
             }
             if is_tfloat32(tgt) {
-                self.emit("fcvt s0, d0")
-                self.emit("fcvt d0, s0")
+                self.emit(format("fcvt s0, {}", v))
+                self.emit(format("fcvt {}, s0", to))
+                v = to
             }
-            self.emit("fmov x10, d0")
+            self.a64_fst(v, fr, d)
             return
         }
+        let to = self.a64_out("x10", d)
         if fs {
             // toward zero, clamped to the type's range, NaN 0 (D59): what
             // fcvtzs and fcvtzu do; narrower than 32 bits clamped again
             self.uses_float = true
-            self.emit("fmov d0, x10")
+            let x = self.a64_fin("d0", fr, a)
             match tgt {
                 Type.TInt(w, s) => {
-                    if w == 64 {
-                        if s { self.emit("fcvtzs x10, d0") } else { self.emit("fcvtzu x10, d0") }
-                    } else {
-                        if s { self.emit("fcvtzs w10, d0") } else { self.emit("fcvtzu w10, d0") }
-                        if s { self.emit("sxtw x10, w10") }
+                    let o = if s { "fcvtzs" } else { "fcvtzu" }
+                    if w == 64 { self.emit(format("{} {}, {}", o, to, x)) }
+                    else {
+                        self.emit(format("{} {}, {}", o, a64_wname(to), x))
+                        if s { self.emit(format("sxtw {}, {}", to, a64_wname(to))) }
                         if w < 32 {
                             var hi: int64 = (1i64 << (w as int64)) - 1
                             var lo: int64 = 0
@@ -1192,16 +1835,17 @@ impl CodeGen {
                                 lo = -(1i64 << ((w - 1) as int64))
                             }
                             self.a64_imm("x11", hi)
-                            self.emit("cmp x10, x11")
-                            self.emit("csel x10, x11, x10, gt")
+                            self.emit(format("cmp {}, x11", to))
+                            self.emit(format("csel {}, x11, {}, gt", to, to))
                             self.a64_imm("x11", lo)
-                            self.emit("cmp x10, x11")
-                            self.emit("csel x10, x11, x10, lt")
+                            self.emit(format("cmp {}, x11", to))
+                            self.emit(format("csel {}, x11, {}, lt", to, to))
                         }
                     }
                 },
-                _ => {},
+                _ => { panic("internal error: aarch64: a float cast to no number") },
             }
+            self.a64_st(to, fr, d)
             return
         }
         // a register holds a value extended from its type's width, so
@@ -1213,23 +1857,62 @@ impl CodeGen {
             },
             _ => false,
         }
-        if widens { return }
-        self.a64_wrap("x10", tgt)
+        let x = self.a64_in("x10", fr, a)
+        if is_char_type(tgt) || widens { self.a64_st(x, fr, d) }
+        else {
+            self.a64_wrap(to, x, tgt)
+            self.a64_st(to, fr, d)
+        }
     }
 
-    // A call's argument words `ws`: the first eight into x0 to x7, the rest
-    // into the outgoing area at sp.
+    // A call's argument words `ws`: the rest past the first eight into the
+    // outgoing area at sp, then the first eight into x0 to x7, those that
+    // live in registers moved all at once (one may live in another's), the
+    // others loaded after them.
     fun a64_words(var self, fr: A64Frame, ws: [int32]) {
         var i = A64_WORDS
         while i < ws.len() {
-            self.a64_ld("x10", fr, ws[i])
-            self.emit(format("str x10, {}", self.a64_cell(8 * (i - A64_WORDS))))
+            let r = self.a64_in_z("x10", fr, ws[i])
+            self.emit(format("str {}, {}", r, self.a64_cell(8 * (i - A64_WORDS))))
             i = i + 1
         }
-        i = 0
+        self.a64_reg_words(fr, ws)
+    }
+
+    fun a64_reg_words(var self, fr: A64Frame, ws: [int32]) {
+        var dst: [str] = []
+        var src: [str] = []
+        var others: [int32] = []
+        var i = 0
         while i < ws.len() && i < A64_WORDS {
-            self.a64_ld(format("x{}", i), fr, ws[i])
+            let home = self.a64_home(fr, ws[i])
+            if home != "" && !is_dreg(home) {
+                dst.push(format("x{}", i))
+                src.push(home)
+            } else { others.push(i) }
             i = i + 1
+        }
+        self.a64_moves(dst, src)
+        for k in others { self.a64_ld(format("x{}", k), fr, ws[k]) }
+    }
+
+    // A cell's count, at -8, up or down by one; the new one in x10.
+    fun a64_count(var self, fr: A64Frame, op: Intrinsic, c: int32) {
+        let delta = if is_rc_dec(op) { "sub" } else { "add" }
+        let cell = self.a64_in("x11", fr, c)
+        if is_rc_atomic(op) {
+            self.emit(format("sub x11, {}, #8", cell))
+            let again = self.label()
+            self.emit(format("{}:", again))
+            self.emit("ldaxr x10, [x11]")
+            self.emit(format("{} x10, x10, #1", delta))
+            self.emit("stlxr w15, x10, [x11]")
+            self.emit(format("cbnz w15, {}", again))
+            self.emit("dmb ish")
+        } else {
+            self.emit(format("ldur x10, [{}, #-8]", cell))
+            self.emit(format("{} x10, x10, #1", delta))
+            self.emit(format("stur x10, [{}, #-8]", cell))
         }
     }
 
@@ -1238,89 +1921,73 @@ impl CodeGen {
         match op {
             Intrinsic.Sqrt => {
                 self.uses_float = true
-                self.a64_ld("x10", fr, args[0])
-                self.emit("fmov d0, x10")
-                self.emit("fsqrt d0, d0")
-                self.emit("fmov x10, d0")
-                self.a64_st("x10", fr, d)
+                let to = self.a64_fout("d0", d)
+                self.emit(format("fsqrt {}, {}", to, self.a64_fin("d0", fr, args[0])))
+                self.a64_fst(to, fr, d)
             },
             Intrinsic.F64Bits | Intrinsic.F64FromBits => {
-                self.a64_ld("x10", fr, args[0])
-                self.a64_st("x10", fr, d)
+                if is_dreg(self.a64_home(fr, args[0])) { self.a64_fst(self.a64_home(fr, args[0]), fr, d) }
+                else { self.a64_st(self.a64_in("x10", fr, args[0]), fr, d) }
             },
             Intrinsic.F64Round => {
                 // to the nearest, ties to even
                 self.uses_float = true
-                self.a64_ld("x10", fr, args[0])
-                self.emit("fmov d0, x10")
-                self.emit("fcvtns x10, d0")
-                self.a64_st("x10", fr, d)
+                let to = self.a64_out("x10", d)
+                self.emit(format("fcvtns {}, {}", to, self.a64_fin("d0", fr, args[0])))
+                self.a64_st(to, fr, d)
             },
             Intrinsic.RtAddr(sym) => {
-                self.a64_rt_var("x10", sym)
-                self.a64_st("x10", fr, d)
+                let to = self.a64_out("x10", d)
+                self.a64_rt_var(to, sym)
+                self.a64_st(to, fr, d)
             },
             Intrinsic.RtWaddr(sym) => {
                 // worker w's own copy: its block in `__tls_blocks`
-                self.a64_ld("x11", fr, args[0])
+                let w = self.a64_in("x11", fr, args[0])
                 self.a64_adr("x10", "__tls_blocks")
                 self.a64_imm("x12", TLS_SIZE as int64)
-                self.emit("madd x10, x11, x12, x10")
+                self.emit(format("madd x10, {}, x12, x10", w))
                 self.a64_add_offset("x10", tls_offset(sym))
                 self.a64_st("x10", fr, d)
             },
             Intrinsic.Rotl => {
                 // left by n is right by 64 - n
-                self.a64_ld("x10", fr, args[0])
-                self.a64_ld("x11", fr, args[1])
-                self.emit("neg x11, x11")
-                self.emit("ror x10, x10, x11")
-                self.a64_st("x10", fr, d)
-            },
-            // whether a 64-bit `+`, `-` or `*` fits (MYLA-430): the flags
-            // of `adds` or `subs` (V signed, C unsigned), or the high half
-            // of the product against the low one's sign (`smulh`, `umulh`)
-            Intrinsic.Fits(o, signed) => {
-                self.a64_ld("x10", fr, args[0])
-                self.a64_ld("x11", fr, args[1])
-                if o == "*" {
-                    self.emit("mul x12, x10, x11")
-                    if signed {
-                        self.emit("smulh x13, x10, x11")
-                        self.emit("cmp x13, x12, asr #63")
-                    } else {
-                        self.emit("umulh x13, x10, x11")
-                        self.emit("cmp x13, #0")
-                    }
-                    self.emit("cset x12, eq")
-                } else {
-                    if o == "+" { self.emit("adds x12, x10, x11") } else { self.emit("subs x12, x10, x11") }
-                    // a borrow clears C: an unsigned `-` fits while C is set
-                    let cond = if signed { "vc" } else if o == "+" { "cc" } else { "cs" }
-                    self.emit("cset x12, " + cond)
+                let x = self.a64_in("x10", fr, args[0])
+                let to = self.a64_out("x10", d)
+                if self.a64_const(fr, args[1]) { self.emit(format("ror {}, {}, #{}", to, x, -fr.value[args[1]] & 63)) }
+                else {
+                    self.emit(format("neg x11, {}", self.a64_in("x11", fr, args[1])))
+                    self.emit(format("ror {}, {}, x11", to, x))
                 }
-                self.a64_st("x12", fr, d)
+                self.a64_st(to, fr, d)
+            },
+            // whether a 64-bit `+`, `-` or `*` fits (MYLA-430)
+            Intrinsic.Fits(o, signed) => {
+                let cond = self.a64_fits(fr, o, signed, args[0], args[1], "x12")
+                let to = self.a64_out("x12", d)
+                self.emit(format("cset {}, {}", to, cond))
+                self.a64_st(to, fr, d)
             },
             Intrinsic.Bsr64 => {
-                self.a64_ld("x10", fr, args[0])
-                self.emit("clz x10, x10")
+                self.emit(format("clz x10, {}", self.a64_in("x10", fr, args[0])))
+                let to = self.a64_out("x10", d)
                 self.emit("mov x11, #63")
-                self.emit("sub x10, x11, x10")
-                self.a64_st("x10", fr, d)
+                self.emit(format("sub {}, x11, x10", to))
+                self.a64_st(to, fr, d)
             },
             Intrinsic.Cas64 => {
                 // whether the word at the address held `old`, now `new`
-                self.a64_ld("x11", fr, args[0])
-                self.a64_ld("x12", fr, args[1])
-                self.a64_ld("x13", fr, args[2])
+                let at = self.a64_in("x11", fr, args[0])
+                let old = self.a64_in("x12", fr, args[1])
+                let new = self.a64_in("x13", fr, args[2])
                 let again = self.label()
                 let no = self.label()
                 let done = self.label()
                 self.emit(format("{}:", again))
-                self.emit("ldaxr x14, [x11]")
-                self.emit("cmp x14, x12")
+                self.emit(format("ldaxr x14, [{}]", at))
+                self.emit(format("cmp x14, {}", old))
                 self.emit(format("b.ne {}", no))
-                self.emit("stlxr w15, x13, [x11]")
+                self.emit(format("stlxr w15, {}, [{}]", new, at))
                 self.emit(format("cbnz w15, {}", again))
                 // a full barrier, as the exchanges have: what follows isn't
                 // seen before the swap (publish, then look; MYLA-267)
@@ -1335,25 +2002,24 @@ impl CodeGen {
             },
             // acquire and release (MYLA-267): `ldar` and `stlr`
             Intrinsic.LoadAcq64 => {
-                self.a64_ld("x11", fr, args[0])
-                self.emit("ldar x10, [x11]")
-                self.a64_st("x10", fr, d)
+                let to = self.a64_out("x10", d)
+                self.emit(format("ldar {}, [{}]", to, self.a64_in("x11", fr, args[0])))
+                self.a64_st(to, fr, d)
             },
             Intrinsic.StoreRel64 => {
-                self.a64_ld("x11", fr, args[0])
-                self.a64_ld("x12", fr, args[1])
-                self.emit("stlr x12, [x11]")
+                let at = self.a64_in("x11", fr, args[0])
+                self.emit(format("stlr {}, [{}]", self.a64_in_z("x12", fr, args[1]), at))
             },
             Intrinsic.Xchg64 | Intrinsic.FetchAdd64 => {
-                self.a64_ld("x11", fr, args[0])
-                self.a64_ld("x12", fr, args[1])
+                let at = self.a64_in("x11", fr, args[0])
+                let v = self.a64_in("x12", fr, args[1])
                 let again = self.label()
                 self.emit(format("{}:", again))
-                self.emit("ldaxr x10, [x11]")
-                if is_xchg(op) { self.emit("stlxr w15, x12, [x11]") }
+                self.emit(format("ldaxr x10, [{}]", at))
+                if is_xchg(op) { self.emit(format("stlxr w15, {}, [{}]", v, at)) }
                 else {
-                    self.emit("add x13, x10, x12")
-                    self.emit("stlxr w15, x13, [x11]")
+                    self.emit(format("add x13, x10, {}", v))
+                    self.emit(format("stlxr w15, x13, [{}]", at))
                 }
                 self.emit(format("cbnz w15, {}", again))
                 self.emit("dmb ish")
@@ -1363,50 +2029,32 @@ impl CodeGen {
                 self.emit("yield")
             },
             Intrinsic.RcInc | Intrinsic.RcIncAtomic | Intrinsic.RcDec | Intrinsic.RcDecAtomic => {
-                // a cell's count, at -8, up or down by one; down, whether it
-                // reached 0
-                self.a64_ld("x11", fr, args[0])
-                self.emit("sub x11, x11, #8")
-                var delta = "add"
-                if is_rc_dec(op) { delta = "sub" }
-                if is_rc_atomic(op) {
-                    let again = self.label()
-                    self.emit(format("{}:", again))
-                    self.emit("ldaxr x10, [x11]")
-                    self.emit(format("{} x10, x10, #1", delta))
-                    self.emit("stlxr w15, x10, [x11]")
-                    self.emit(format("cbnz w15, {}", again))
-                    self.emit("dmb ish")
-                } else {
-                    self.emit("ldr x10, [x11]")
-                    self.emit(format("{} x10, x10, #1", delta))
-                    self.emit("str x10, [x11]")
-                }
+                self.a64_count(fr, op, args[0])
                 if d >= 0 {
+                    // whether it reached 0
+                    let to = self.a64_out("x10", d)
                     self.emit("cmp x10, #0")
-                    self.emit("cset x10, eq")
-                    self.a64_st("x10", fr, d)
+                    self.emit(format("cset {}, eq", to))
+                    self.a64_st(to, fr, d)
                 }
             },
             Intrinsic.Unique(clone) => {
                 // the holder's cell unique: cloned (and stored back) when shared
-                self.a64_ld("x11", fr, args[0])
-                self.emit("ldr x0, [x11]")
+                self.emit(format("ldr x0, {}", self.a64_at("x11", fr, args[0], 0, 8)))
                 self.emit("ldur x12, [x0, #-8]")
                 let done = self.label()
                 self.emit("cmp x12, #1")
                 self.emit(format("b.ls {}", done))
                 self.emit(format("bl {}", clone))
-                self.a64_ld("x11", fr, args[0])
-                self.emit("str x0, [x11]")
+                self.emit(format("str x0, {}", self.a64_at("x11", fr, args[0], 0, 8)))
                 self.emit(format("{}:", done))
                 self.a64_st("x0", fr, d)
             },
             // a call through a code address with one word (MYLA-263)
             Intrinsic.CallCode => {
+                self.a64_ld("x15", fr, args[0])
                 self.a64_ld("x0", fr, args[1])
-                self.a64_ld("x9", fr, args[0])
-                self.emit("blr x9")
+                self.emit("blr x15")
                 self.a64_st("x0", fr, d)
             },
             Intrinsic.RunFrame => {
@@ -1419,11 +2067,7 @@ impl CodeGen {
 
     // A call of the runtime routine `name` (`rt`), the arguments in x0 to x5.
     fun a64_rt(var self, f: IrFunc, fr: A64Frame, d: int32, name: str, args: [int32]) {
-        var i = 0
-        while i < args.len() {
-            self.a64_ld(format("x{}", i), fr, args[i])
-            i = i + 1
-        }
+        self.a64_words(fr, args)
         if name == "__float_to_str" {
             self.uses_float = true
             self.wants_ftoa = true
@@ -1461,23 +2105,15 @@ impl CodeGen {
         }
         let m = ws.len() - A64_WORDS
         if m > self.arg_words { panic(format("internal error: a tail call with {} argument words on the stack in a function that received {}", m, self.arg_words)) }
+        if fv >= 0 { self.a64_callee(fr, fv) }
         var i = 0
         while i < m {
-            self.a64_ld("x10", fr, ws[A64_WORDS + i])
-            self.emit(format("str x10, {}", self.a64_mem("x29", 16 + 8 * i)))
+            let r = self.a64_in_z("x10", fr, ws[A64_WORDS + i])
+            self.emit(format("str {}, {}", r, self.a64_mem("x29", 16 + 8 * i)))
             i = i + 1
         }
-        if fv >= 0 { self.a64_ld("x15", fr, fv) }
-        i = 0
-        while i < ws.len() && i < A64_WORDS {
-            self.a64_ld(format("x{}", i), fr, ws[i])
-            i = i + 1
-        }
-        if fv >= 0 {
-            self.emit("ldr x9, [x15, #8]")
-            self.emit("ldr x15, [x15]")
-        }
-        self.a64_leave(fr)
+        self.a64_reg_words(fr, ws)
+        self.a64_leave()
         if fv >= 0 { self.emit("br x15") } else { self.emit(format("b {}", target)) }
     }
 
@@ -1488,25 +2124,24 @@ impl CodeGen {
         if self.is_async_fn(n) { self.emit_async_fnval(n) } else { self.emit_fnval_adapter(n) }
     }
 
-
-    fun a64_term(var self, f: IrFunc, fr: A64Frame, t: Term, labels: [str]) {
+    // How a block ends, `next` the block whose code follows (-1: none).
+    fun a64_term(var self, f: IrFunc, fr: A64Frame, t: Term, labels: [str], next: int32) {
         match t {
             Term.Open => {},
-            Term.Jmp(b) => { self.emit(format("b {}", labels[b])) },
+            Term.Jmp(b) => { if b != next { self.emit(format("b {}", labels[b])) } },
             Term.Br(c, a, b) => {
-                self.a64_ld("x10", fr, c)
-                self.emit(format("cbnz x10, {}", labels[a]))
-                self.emit(format("b {}", labels[b]))
+                let r = self.a64_in("x10", fr, c)
+                self.a64_branch(format("cbnz {}, ", r), format("cbz {}, ", r), a, b, labels, next)
             },
             Term.Ret(v) => {
                 if v >= 0 { self.a64_ld("x0", fr, v) }
-                self.emit(format("b {}", self.epilogue))
+                if next >= 0 { self.emit(format("b {}", self.epilogue)) }
             },
             Term.Become => {},
             Term.Suspend(b) => {
                 // back to the executor, resuming at b
                 self.a64_state(fr, b)
-                self.emit(format("b {}", self.epilogue))
+                if next >= 0 { self.emit(format("b {}", self.epilogue)) }
             },
             Term.Trap(kind, p) => { self.a64_trap("__trap_" + kind, p.line, p.col) },
             Term.Panic(m, p) => {
@@ -1515,11 +2150,29 @@ impl CodeGen {
                 self.emit("bl __panic")
             },
             Term.PanicAt(m, p) => {
-                self.a64_ld("x0", fr, m)
-                self.a64_ld("x1", fr, p)
+                self.a64_words(fr, [m, p])
                 self.emit("bl __panic")
             },
         }
+    }
+}
+
+// The store instruction of `width` bytes (a d or s register's too, 8 and 4).
+#test(1)["strb"]
+#test(8)["str"]
+fun a64_store_op(width: int32) -> str {
+    return if width == 1 { "strb" } else if width == 2 { "strh" } else { "str" }
+}
+
+// Whether two types are the same integer type.
+#test(Type.TInt(32, true), Type.TInt(32, true))[true]
+#test(Type.TInt(32, true), Type.TInt(32, false))[false]
+#test(Type.TBool, Type.TBool)[true]
+fun same_type(a: Type, b: Type) -> bool {
+    return match a {
+        Type.TInt(w, s) => match b { Type.TInt(w2, s2) => w == w2 && s == s2, _ => false },
+        Type.TBool => match b { Type.TBool => true, _ => false },
+        _ => false,
     }
 }
 
@@ -1546,12 +2199,14 @@ fun a64_wname(r: str) -> str {
     return sb.build()
 }
 
-// The condition that holds exactly when `cond` (an integer one) doesn't.
+// The condition that holds exactly when `cond` doesn't (after `fcmp` too:
+// the flags' complement, so it holds for a NaN where `cond` doesn't).
 #test("lt")["ge"]
 #test("hi")["ls"]
 #test("eq")["ne"]
+#test("mi")["pl"]
 fun a64_inverted(cond: str) -> str {
-    let pairs = [("eq", "ne"), ("lt", "ge"), ("le", "gt"), ("lo", "hs"), ("ls", "hi")]
+    let pairs = [("eq", "ne"), ("lt", "ge"), ("le", "gt"), ("lo", "hs"), ("ls", "hi"), ("mi", "pl"), ("vs", "vc"), ("cs", "cc")]
     for p in pairs {
         if cond == p.0 { return p.1 }
         if cond == p.1 { return p.0 }

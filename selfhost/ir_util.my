@@ -61,3 +61,56 @@ pub fun is_float_type(t: Type) -> bool {
 pub fun is_char_type(t: Type) -> bool {
     return match t { Type.TChar => true, _ => false }
 }
+
+// The register moves `src[i]` into `dst[i]`, as if all at once, in an order
+// that does so one after the other, as (destination, source): a move whose
+// destination no other move still reads goes first; in a cycle, a
+// destination's value is saved in `spare` and read from there.
+#test(["a", "b"], ["b", "c"], "s")[[("a", "b"), ("b", "c")]]
+#test(["b", "a"], ["a", "c"], "s")[[("b", "a"), ("a", "c")]] // b read a first
+#test(["a", "b"], ["b", "a"], "s")[[("s", "a"), ("a", "b"), ("b", "s")]] // a cycle
+#test(["a", "b"], ["a", "a"], "s")[[("b", "a")]]
+pub fun ordered_moves(dst: [str], src: [str], spare: str) -> [(str, str)] {
+    var out: [(str, str)] = []
+    var source = src
+    var done: [bool] = []
+    var left = 0
+    var i = 0
+    while i < dst.len() {
+        done.push(dst[i] == source[i])
+        if !done[i] { left = left + 1 }
+        i = i + 1
+    }
+    while left > 0 {
+        var moved = false
+        i = 0
+        while i < dst.len() {
+            if !done[i] {
+                var read = false
+                var j = 0
+                while j < dst.len() {
+                    if !done[j] && j != i && source[j] == dst[i] { read = true }
+                    j = j + 1
+                }
+                if !read {
+                    out.push((dst[i], source[i]))
+                    done[i] = true
+                    left = left - 1
+                    moved = true
+                }
+            }
+            i = i + 1
+        }
+        if !moved {
+            i = 0
+            while done[i] { i = i + 1 }
+            out.push((spare, dst[i]))
+            var j = 0
+            while j < dst.len() {
+                if !done[j] && source[j] == dst[i] { source[j] = spare }
+                j = j + 1
+            }
+        }
+    }
+    return out
+}
