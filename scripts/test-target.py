@@ -180,7 +180,7 @@ def shard_of(text: str) -> tuple[int, int]:
 def shard(modules: list[str], k: int, n: int) -> list[str]:
     """The `k`th of `n` parts of the suites (from 1), about as long as each
     other: each suite, the longest first, goes to the part with the least so
-    far, so that every part, and every machine, finds the same split."""
+    far, so that every job of a run finds the same split."""
     parts: list[list[str]] = [[] for _ in range(n)]
     loads = [0] * n
     for m in sorted(modules, key=lambda m: (-load(m), m)):
