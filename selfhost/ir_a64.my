@@ -219,7 +219,10 @@ pub fun a64_forward(lines: [str]) -> [str] {
 #test(true)[Registers { names: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x17"], ncallee: 9, copied: [], early: [], words: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"], floats: ["d2", "d3", "d4", "d5", "d6", "d7", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31"], saved_floats: ["d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15"], first: "x0" }]
 fun a64_registers(frame: bool) -> Registers {
     var names: [str] = []
-    for k in 19..(if frame { 28 } else { 29 }) { names.push(format("x{}", k)) }
+    // (the end first: a seed gives `k` the frame cell of an `if` in it,
+    // MYLA-2090)
+    let end = if frame { 28 } else { 29 }
+    for k in 19..end { names.push(format("x{}", k)) }
     let ncallee = names.len() as int32
     var words: [str] = []
     for k in 0..A64_WORDS { words.push(format("x{}", k)) }
