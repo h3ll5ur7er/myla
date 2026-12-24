@@ -207,7 +207,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 2: rules, locale tags and formatting by a locale's data (D480 to D488, MYLA-1631, MYLA-1633).
 - line 12: - Catalogs are files in a strict subset of Fluent's syntax (D481):
 - line 20: - `qps` is the pseudo-locale (D488): the reference's text with accented
-- line 567: One locale's data, a CLDR subset (D484), as `scripts/gen_std_cldr.py` writes it into `std.locale_<tag>`: the plural rules in CLDR's syntax;
+- line 567: One locale's data, a CLDR subset (D484), as `scripts/gen_std_cldr.py` writes it into `std.locale.<tag>`: the plural rules in CLDR's syntax;
 - line 1214: canonical tags (MYLA-1638): `MYLA_LOCALE` alone when it is set (a tag, or tags separated by `:`); else GNU's `LANGUAGE` list (unless the locale is `C` or `POSIX`), then the first of `LC_ALL`, `LC_MESSAGES` and `LANG`
 - line 1301: A message: a value until a catalog makes it text (D480). `domain` names the catalogs it belongs to (a program's, a library's), `key` the message
 - line 2679: concatenated text shows (D488).

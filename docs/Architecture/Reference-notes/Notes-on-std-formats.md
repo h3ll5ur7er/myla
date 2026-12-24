@@ -338,7 +338,7 @@ From [[Language/Standard-library/I18n]].
 
 **std.i18n**
 
-- Messages as values, catalogs in a strict subset of Fluent's syntax, CLDR's plural rules, locale tags and formatting by a locale's data: what a program needs to speak more than one language, a command-line tool as much as a window ([[Project/Proposals/Internationalization]], D480 to D488; [[MYLA-1631]], [[MYLA-1633]], [[MYLA-1638]]). A program's messages are usually made by the module `myla i18n gen` writes from its catalogs ([[Architecture/Project-tool#message-catalogs-myla-i18n]], the walk-through in [[Tutorial/Translating-a-program]]); this page is the library under it. The data of each locale is a module of its own, `std.locale_en_gb` and its siblings ([[Language/Standard-library/Locale]]), so a program carries only the locales it ships. The module imports `std.num`, `std.time` and `std.process`; a program that doesn't import it pays nothing.
+- Messages as values, catalogs in a strict subset of Fluent's syntax, CLDR's plural rules, locale tags and formatting by a locale's data: what a program needs to speak more than one language, a command-line tool as much as a window ([[Project/Proposals/Internationalization]], D480 to D488; [[MYLA-1631]], [[MYLA-1633]], [[MYLA-1638]]). A program's messages are usually made by the module `myla i18n gen` writes from its catalogs ([[Architecture/Project-tool#message-catalogs-myla-i18n]], the walk-through in [[Tutorial/Translating-a-program]]); this page is the library under it. The data of each locale is a module of its own, `std.locale.en_gb` and its siblings ([[Language/Standard-library/Locale]]), so a program carries only the locales it ships. The module imports `std.num`, `std.time` and `std.process`; a program that doesn't import it pays nothing.
 
 **Messages and catalogs**
 
@@ -374,9 +374,9 @@ Catalogs loaded at run time ([[MYLA-1646]]), time zones ([[MYLA-1639]]), compact
 
 From [[Language/Standard-library/Locale]].
 
-**std.locale_***
+**std.locale.***
 
-- The data of each shipped locale, one module a locale (D484, [[MYLA-1632]]): `std.locale_en_gb` (the owner's reference locale), `std.locale_en_us`, `std.locale_de_ch`, `std.locale_de` (what de-CH's catalogs fall back to), `std.locale_fr`, `std.locale_it` and `std.locale_vi`; `std.locale_fr_ch` and `std.locale_it_ch` ([[MYLA-1830]]), whose amounts showed that a locale may have a decimal sign of its own for money (`currency_decimal`). Each has `locale() -> i18n.Locale`, the data with its plural rules parsed, which [[Language/Standard-library/I18n]]'s formatting functions and a catalog's layers take, and `data() -> i18n.LocaleData`, the record as it is. A program carries the modules it imports and nothing else, and a `myla check` of one that imports none reads none.
+- The data of each shipped locale, one module a locale (D484, [[MYLA-1632]]): `std.locale.en_gb` (the owner's reference locale), `std.locale.en_us`, `std.locale.de_ch`, `std.locale.de` (what de-CH's catalogs fall back to), `std.locale.fr`, `std.locale.it` and `std.locale.vi`; `std.locale.fr_ch` and `std.locale.it_ch` ([[MYLA-1830]]), whose amounts showed that a locale may have a decimal sign of its own for money (`currency_decimal`). Each has `locale() -> i18n.Locale`, the data with its plural rules parsed, which [[Language/Standard-library/I18n]]'s formatting functions and a catalog's layers take, and `data() -> i18n.LocaleData`, the record as it is. A program carries the modules it imports and nothing else, and a `myla check` of one that imports none reads none.
 
 **What a record holds**
 

@@ -27,18 +27,18 @@ from std.fs import read_to_string, write_to_file, list_dir, is_dir, is_file, cur
 from std.io import eprintln, println
 import std.i18n as i18n
 from std.i18n import Entry, Part, Signature, Finding, CatalogError, Param, Locale, Variant
-import std.locale_en_gb as locale_en_gb
-import std.locale_en_us as locale_en_us
-import std.locale_de_ch as locale_de_ch
-import std.locale_de as locale_de
-import std.locale_fr as locale_fr
-import std.locale_fr_ch as locale_fr_ch
-import std.locale_it as locale_it
-import std.locale_it_ch as locale_it_ch
-import std.locale_vi as locale_vi
+import std.locale.en_gb as locale_en_gb
+import std.locale.en_us as locale_en_us
+import std.locale.de_ch as locale_de_ch
+import std.locale.de as locale_de
+import std.locale.fr as locale_fr
+import std.locale.fr_ch as locale_fr_ch
+import std.locale.it as locale_it
+import std.locale.it_ch as locale_it_ch
+import std.locale.vi as locale_vi
 from .project import find_manifest, parent_dir, relative_path, join_path, i18n_config, I18nConfig, render_project_error, package_folder
 
-// The tags whose data std carries (`std.locale_<tag>`, written by
+// The tags whose data std carries (`std.locale.<tag>`, written by
 // scripts/gen_std_cldr.py; test_i18n checks the two lists agree).
 #test()[["en-GB", "en-US", "de-CH", "de", "fr", "fr-CH", "it", "it-CH", "vi"]]
 pub fun data_tags() -> [str] {
@@ -745,8 +745,8 @@ pub fun module_text(s: Setup, cats: [Catalog], sigs: [Signature]) -> str {
     }
     if s.features { sb.append("import .features as features\n") }
     for dt in data {
-        let m = "locale_" + dt.to_lower().replace("-", "_")
-        sb.append(f"import std.{m} as {m}\n")
+        let m = dt.to_lower().replace("-", "_")
+        sb.append(f"import std.locale.{m} as locale_{m}\n")
     }
     sb.append("\n")
     sb.append(f"// The messages' domain.\npub const DOMAIN: str = {literal(s.domain)}\n\n")

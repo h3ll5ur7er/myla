@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "locale_de_ch"]) nil "de_ch" false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(getfield (call (getfield (name "de_ch") "data") []) "group")]))]) [] [] nil false)

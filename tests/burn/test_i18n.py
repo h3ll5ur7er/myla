@@ -101,7 +101,7 @@ class TestLocaleLists(unittest.TestCase):
         self.assertIsNotNone(tool)
         self.assertEqual(json.loads(gen.group(1)), json.loads(tool.group(1)))
         for tag in json.loads(gen.group(1)):
-            module = "locale_" + tag.lower().replace("-", "_") + ".my"
+            module = os.path.join("locale", tag.lower().replace("-", "_") + ".my")
             self.assertTrue(os.path.exists(os.path.join(STDLIB_ROOT, "std", module)), module)
 
 
@@ -168,6 +168,27 @@ class TestExample(unittest.TestCase):
             self.assertIn("error: locales/de-CH.ftl:25: 'extra' is no message of the reference locale (en-GB.ftl)",
                           proc.stderr)
             self.assertIn("FAIL  the catalogs (above)", proc.stdout)
+
+    def test_a_module_written_before_the_locales_moved(self):
+        # MYLA-2003: a generated module that imports std.locale_de_ch is
+        # refused with the new name, stale for the check, and right again
+        # once it is generated
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = os.path.join(tmp, "i18n_cli")
+            shutil.copytree(EXAMPLE, copy, ignore=shutil.ignore_patterns("build"))
+            module = os.path.join(copy, "src", "msg.my")
+            with open(module, encoding="utf-8") as fh:
+                text = fh.read()
+            with open(module, "w", encoding="utf-8") as fh:
+                fh.write(text.replace("import std.locale.", "import std.locale_"))
+            proc = myla("check", "--stdlib", STDLIB_ROOT, cwd=copy)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("cannot import 'std.locale_en_gb': the module is now 'std.locale.en_gb'", proc.stderr)
+            self.assertIn("note: in a module that `myla i18n gen` wrote, run `myla i18n gen` again", proc.stderr)
+            self.assertEqual(myla("i18n", "check", cwd=copy).returncode, 1)
+            self.assertEqual(myla("i18n", "gen", cwd=copy).returncode, 0)
+            proc = myla("check", "--stdlib", STDLIB_ROOT, cwd=copy)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_project_tests_run_the_check(self):
         proc = myla("test", "--stdlib", STDLIB_ROOT, cwd=EXAMPLE)
