@@ -12,14 +12,16 @@ Each suite runs in its own process, as many at once as there are CPUs
 (`-j N` to change), and is stopped after `--limit` seconds (a program hung
 under an emulator then fails its suite, with the test it was in, instead of
 holding the run until CI cancels it with nothing said); each suite's result
-is printed as it ends, failures' logs and the summary at the end. Exits 1 if
-any suite failed."""
+is printed as it ends, with the processor time it used, failures' logs, the
+slowest tests and the summary at the end (scripts/ci_times.py reads them from
+CI's logs, MYLA-2050). Exits 1 if any suite failed."""
 from __future__ import annotations
 
 import argparse
 import atexit
 import concurrent.futures
 import glob
+import json
 import os
 import shutil
 import signal
@@ -32,7 +34,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from tests.burn import _native, _targets  # noqa: E402
+from tests.burn import _native, _targets, _weights  # noqa: E402
 
 
 def _excused(suite: unittest.TestSuite) -> unittest.TestSuite:
@@ -101,17 +103,88 @@ def stop_tree(proc: subprocess.Popen) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
 
 
-def run_one(module: str) -> int:
-    """Run one suite in this process (the target is in MYLA_TEST_TARGET)."""
+class TimedResult(unittest.TextTestResult):
+    """Keeps each test's seconds. What passes between two tests (a class's or
+    module's set-up) is the next test's, under the name `(set-up before) …`."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.times: list[tuple[str, float]] = []
+        self._mark = time.monotonic()
+
+    def _lap(self, name: str) -> None:
+        now = time.monotonic()
+        self.times.append((name, now - self._mark))
+        self._mark = now
+
+    def startTest(self, test):
+        self._lap("(set-up before) " + test.id())
+        super().startTest(test)
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        self._lap(test.id())
+
+
+def run_one(module: str, report_to: str | None = None) -> int:
+    """Run one suite in this process (the target is in MYLA_TEST_TARGET);
+    `report_to`: a file for its tests' seconds and its processor time."""
     suite = _excused(unittest.defaultTestLoader.loadTestsFromName(module))
     # each test named as it starts: a suite stopped at its limit says which
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    result = unittest.TextTestRunner(verbosity=2, resultclass=TimedResult).run(suite)
+    if report_to:
+        t = os.times()    # (Windows has no time of the children: this process's alone)
+        with open(report_to, "w", encoding="utf-8") as fh:
+            json.dump({"cpu": t.user + t.system + t.children_user + t.children_system, "tests": result.times}, fh)
     return 0 if result.wasSuccessful() else 1
 
 
 # Suites whose tests bound elapsed time (a server's time limits, the reactor's
 # scaling): run alone, after the suites that run side by side.
 QUIET = {"tests.burn.test_http", "tests.burn.test_reactor_scaling"}
+
+
+# How many suites run side by side on CI's runners, for a shard's length: a
+# QUIET suite, alone, takes the time of so many
+SIDE_BY_SIDE = 4
+
+
+def weight(module: str) -> int:
+    """About how many seconds a suite takes (tests/burn/_weights.py)."""
+    return _weights.WEIGHTS.get(module.removeprefix("tests.burn."), _weights.DEFAULT)
+
+
+def load(module: str) -> int:
+    """What a suite adds to its shard."""
+    return weight(module) * (SIDE_BY_SIDE if module in QUIET else 1)
+
+
+def longest_first(modules: list[str]) -> list[str]:
+    """The order the suites start in: a long suite started last keeps the
+    whole run waiting for it alone (test_wasm did, for 14 of the 70 minutes
+    of CI's aarch64 job, MYLA-2053)."""
+    return sorted(modules, key=lambda m: (-weight(m), m))
+
+
+def shard_of(text: str) -> tuple[int, int]:
+    """`2/3`: the second of three shards."""
+    k, _, n = text.partition("/")
+    if not (k.isdigit() and n.isdigit() and 1 <= int(k) <= int(n)):
+        raise argparse.ArgumentTypeError(f"{text!r} is no shard K/N (1/3, 2/3 or 3/3 of three)")
+    return int(k), int(n)
+
+
+def shard(modules: list[str], k: int, n: int) -> list[str]:
+    """The `k`th of `n` parts of the suites (from 1), about as long as each
+    other: each suite, the longest first, goes to the part with the least so
+    far, so that every part, and every machine, finds the same split."""
+    parts: list[list[str]] = [[] for _ in range(n)]
+    loads = [0] * n
+    for m in sorted(modules, key=lambda m: (-load(m), m)):
+        at = loads.index(min(loads))
+        parts[at].append(m)
+        loads[at] += load(m)
+    return parts[k - 1]
 
 
 def main() -> int:
@@ -127,7 +200,11 @@ def main() -> int:
     # in CI (2026-11-18, 04d8956); once, on 4c91ba2, it was still running at
     # the job's 75 minutes.
     ap.add_argument("--limit", type=int, default=1500, help="seconds a suite may run (default 1500)")
+    ap.add_argument("--shard", type=shard_of, metavar="K/N",
+                    help="only the Kth of N parts of the suites, about as long as each other (MYLA-2054)")
+    ap.add_argument("--slowest", type=int, default=40, help="how many of the slowest tests to list (default 40)")
     ap.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--report-to", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.target == "host":
         os.environ.pop("MYLA_TEST_TARGET", None)
@@ -135,7 +212,7 @@ def main() -> int:
         os.environ["MYLA_TEST_TARGET"] = args.target
     os.chdir(ROOT)
     if args.one:
-        return run_one(args.modules[0])
+        return run_one(args.modules[0], args.report_to)
     missing = missing_tools(args.target)
     if args.target == "x86_64-windows":
         prepare_wine()
@@ -149,15 +226,24 @@ def main() -> int:
                    for f in glob.glob(os.path.join(ROOT, "tests", "burn", "test_*.py")))
     modules = ([m if m.startswith("tests.") else "tests.burn." + m for m in args.modules]
                or (every if args.target == "host" else _targets.SUITES))
+    if args.shard:
+        modules = shard(modules, *args.shard)
+        print(f"shard {args.shard[0]} of {args.shard[1]}: {len(modules)} suites", flush=True)
+    modules = longest_first(modules)
 
-    def run(module: str) -> tuple[str, int, float, str]:
+    reports = tempfile.TemporaryDirectory(prefix="myla-test-times-")
+    tests: list[tuple[str, float]] = []      # every suite's tests and their seconds
+
+    def run(module: str) -> tuple[str, int, float, float | None, str]:
         start = time.monotonic()
+        report_to = os.path.join(reports.name, module + ".json")
         with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as log:
             # its own process group, so that its programs stop with it (on
             # Windows a new group, its tree ended by taskkill, MYLA-926)
             group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                      else {"start_new_session": True})
-            proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), args.target, module, "--one"],
+            proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), args.target, module, "--one",
+                                     "--report-to", report_to],
                                     stdout=log, stderr=subprocess.STDOUT, **group)
             try:
                 code = proc.wait(timeout=args.limit)
@@ -167,15 +253,23 @@ def main() -> int:
                 proc.wait()
                 code = 1
                 note = f"\nSTOPPED after its {args.limit} s (--limit): the test above it was still running"
+            secs = time.monotonic() - start
             log.seek(0)
-            return module, code, time.monotonic() - start, log.read() + note
+            cpu = None
+            if os.path.exists(report_to):    # (a suite that was stopped or crashed wrote none)
+                with open(report_to, encoding="utf-8") as fh:
+                    times = json.load(fh)
+                cpu = times["cpu"]
+                tests.extend(times["tests"])
+            return module, code, secs, cpu, log.read() + note
 
     failed = []
 
-    def report(result: tuple[str, int, float, str]) -> None:
-        module, code, secs, log = result
+    def report(result: tuple[str, int, float, float | None, str]) -> None:
+        module, code, secs, cpu, log = result
+        spent = "" if cpu is None or os.name == "nt" else f", {cpu:.0f} s CPU"
         tail = log.strip().splitlines()[-1] if log.strip() else ""
-        print(f"{'ok  ' if code == 0 else 'FAIL'} {module} ({secs:.0f} s) {tail}", flush=True)
+        print(f"{'ok  ' if code == 0 else 'FAIL'} {module} ({secs:.0f} s{spent}) {tail}", flush=True)
         if code:
             failed.append((module, log))
 
@@ -193,6 +287,10 @@ def main() -> int:
         report(run(m))
     for module, log in failed:
         print(f"\n===== {module} =====\n{log}")
+    if args.slowest:
+        print(f"\nThe slowest {args.slowest} tests, in seconds as they ran beside the others:")
+        for name, secs in sorted(tests, key=lambda t: -t[1])[:args.slowest]:
+            print(f"slow {secs:7.1f} {name}")
     print(f"\n{args.target}: {len(modules) - len(failed)} of {len(modules)} suites passed")
     return 1 if failed else 0
 
