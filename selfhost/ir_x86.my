@@ -11,9 +11,9 @@
 
 from .ast import FunData
 from .checker import Type
-from .codegen import CodeGen, codegen_on, CgBinding, int_signed, same_int, takes_operand, is_cmp, fold_load, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
+from .codegen import CodeGen, codegen_on, CgBinding, list_has_str, int_signed, same_int, takes_operand, is_cmp, fold_load, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
 from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_dec, is_rc_atomic, is_cas, is_atomic_at, render_func, touches, use_counts, def_counts, inst_uses, term_uses, successors, ends_in_call, Pos, IrBlock, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
-from .ir_util import reachable_blocks, wrapped
+from .ir_util import reachable_blocks, wrapped, ordered_moves
 from .ssa import promote, add_ssa_stats
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 
@@ -138,7 +138,7 @@ impl CodeGen {
         }
         let defs = def_counts(f, tc)
         self.temp_remat = self.remat_texts(f, slots_at(f, 0, []), defs)
-        self.alloc_regs(f, reach, tc)
+        self.alloc_regs(f, reach, tc, x86_registers(f.frame))
         if f.frame { self.saved_regs.push("r15") }
         let cells = self.alloc_temps(f, tc)
         // a slot living in a register all its life has no cell
@@ -380,46 +380,7 @@ impl CodeGen {
     // whose destination no other move still reads goes first; in a cycle,
     // a destination's value is saved in %rax and read from there.
     fun emit_moves(var self, dst: [str], src: [str]) {
-        var source = src
-        var done: [bool] = []
-        var left = 0
-        var i = 0
-        while i < dst.len() {
-            done.push(dst[i] == source[i])
-            if !done[i] { left = left + 1 }
-            i = i + 1
-        }
-        while left > 0 {
-            var moved = false
-            i = 0
-            while i < dst.len() {
-                if !done[i] {
-                    var read = false
-                    var j = 0
-                    while j < dst.len() {
-                        if !done[j] && j != i && source[j] == dst[i] { read = true }
-                        j = j + 1
-                    }
-                    if !read {
-                        self.emit(format("movq {}, {}", source[i], dst[i]))
-                        done[i] = true
-                        left = left - 1
-                        moved = true
-                    }
-                }
-                i = i + 1
-            }
-            if !moved {
-                i = 0
-                while done[i] { i = i + 1 }
-                self.emit(format("movq {}, %rax", dst[i]))
-                var j = 0
-                while j < dst.len() {
-                    if !done[j] && source[j] == dst[i] { source[j] = "%rax" }
-                    j = j + 1
-                }
-            }
-        }
+        for m in ordered_moves(dst, src, "%rax") { self.emit(format("movq {}, {}", m.1, m.0)) }
     }
 
     // A call's argument words `ws` (D119): the first `REG_WORDS` into their
@@ -2393,8 +2354,9 @@ impl CodeGen {
     // blocks by backward dataflow); a linear scan hands out %rbx and
     // %r12-%r15, and when they run out the value with fewer reads and writes
     // (weighted by loop depth) gives way. Not under `-g`, whose variables
-    // live in the frame. `clear_regs` has emptied the tables.
-    fun alloc_regs(var self, f: IrFunc, reach: [bool], tc: Touches) {
+    // live in the frame. `clear_regs` has emptied the tables. The registers
+    // are `rf`'s: named here as x86-64's, aarch64's its own (MYLA-1021).
+    fun alloc_regs(var self, f: IrFunc, reach: [bool], tc: Touches, rf: Registers) {
         if self.debug { return }
         let nt = f.temps.len()
         let nv = nt + f.slots.len()
@@ -2578,7 +2540,8 @@ impl CodeGen {
         // float temporaries whose interval holds no call (nothing clobbers
         // there) live in %xmm2..%xmm15, which need no save (MYLA-249); the
         // rest go through the scan below like any other value
-        self.alloc_xmm(f, nt, cand, first, last, weight, cpre, pos, tv, tat)
+        self.alloc_xmm(f, nt, cand, first, last, weight, cpre, pos, tv, tat, rf.floats, false)
+        if rf.saved_floats.len() > 0 { self.alloc_xmm(f, nt, cand, first, last, weight, cpre, pos, tv, tat, rf.saved_floats, true) }
         i = 0
         while i < nv {
             if (i < nt && self.temp_reg[i] != "") || (i >= nt && self.slot_reg[i - nt] != "") { cand[i] = false }
@@ -2608,16 +2571,17 @@ impl CodeGen {
         // the callee-saved registers, then %rsi, %rdi and %r8-%r11 for a
         // value no call clobbers in its ranges (MYLA-134; for %rsi and %rdi
         // no copy either, MYLA-162), which cost no save
-        var names = ["rbx", "r12", "r13", "r14", "r15", "rsi", "rdi", "r8", "r9", "r10", "r11"]
-        // the callee-saved registers come first; %r15 holds a frame
-        // function's frame (D90)
-        var ncallee = 5
-        if f.frame {
-            names = ["rbx", "r12", "r13", "r14", "rsi", "rdi", "r8", "r9", "r10", "r11"]
-            ncallee = 4
-        }
-        let si = ncallee      // %rsi's place, %rdi's after it
+        let names = rf.names
+        let ncallee = rf.ncallee
         let nr = names.len()
+        // by register, whether a copy clobbers it, and whether it is loaded
+        // with an argument before a call reads its function value
+        var by_copy: [bool] = []
+        var by_arg: [bool] = []
+        for n in names {
+            by_copy.push(list_has_str(rf.copied, n))
+            by_arg.push(list_has_str(rf.early, n))
+        }
         // per register, the values holding it: a list through `hnext` from
         // `hfirst`, those whose last range is over unlinked as they are met
         var hfirst: [int32] = []
@@ -2647,8 +2611,30 @@ impl CodeGen {
                             hint[x] = nt + sl
                         }
                     },
+                    // a conversion is often nothing but a copy
+                    Inst.Cast(d, src, tgt, a) => { if rf.first != "" && cand[d] && cand[a] && hint[d] < 0 { hint[d] = a } },
                     _ => {},
                 }
+            }
+        }
+        // per value, the register it comes in or leaves in, where `rf` has
+        // one for both (`first`, MYLA-1021): a parameter's, a call's result,
+        // what the function returns
+        var near: [str] = []
+        while near.len() < nv { near.push("") }
+        if rf.first != "" {
+            for b in f.blocks {
+                match b.term { Term.Ret(v) => { if v >= 0 { near[v] = rf.first } }, _ => {} }
+                for inst in b.insts {
+                    let d = match inst { Inst.Call(d, n, xs) => d, Inst.CallInd(d, v, xs) => d, Inst.Rt(d, n, xs) => d, _ => -1 }
+                    if d >= 0 { near[d] = rf.first }
+                }
+            }
+            i = 0
+            while i < f.slots.len() {
+                let w = f.slots[i].word
+                if w >= 0 && w < rf.words.len() { near[nt + i] = rf.words[w] }
+                i = i + 1
             }
         }
         var hnext: [int32] = []
@@ -2682,11 +2668,11 @@ impl CodeGen {
                         // its first range not over yet starts before v's end
                         let single = rnext[rhead[v]] < 0
                         let vend = rlast[v]
-                        var want = ""
+                        var want = near[v]
                         var late = read_late[v]
                         if rlast[v] % 2 == 0 && callpos[rlast[v] / 2] {
-                            let k = call_arg_index(callinst[rlast[v] / 2], v, nt, src_slot)
-                            if k == 99 { late = true } else if k >= 0 && k < REG_WORDS { want = arg_reg(k) }
+                            let k = call_arg_index(callinst[rlast[v] / 2], v, nt, src_slot, rf.words.len())
+                            if k == 99 { late = true } else if k >= 0 && k < rf.words.len() { want = rf.words[k] }
                         }
                         // the registers v may take, in the order it prefers them: its
                         // own argument register, then a caller-saved one, then a
@@ -2719,9 +2705,7 @@ impl CodeGen {
                                 if r < 0 { continue }
                                 // %rsi and %rdi only when no copy clobbers v; no
                                 // argument register for a late function value
-                                if r == si || r == si + 1 {
-                                    if !si_ok || late { continue }
-                                } else if late && r >= nr - 4 && r < nr - 2 { continue }
+                                if (by_copy[r] && !si_ok) || (by_arg[r] && late) { continue }
                                 var wsum: int64 = 0
                                 var prev = -1
                                 var h = hfirst[r]
@@ -2792,11 +2776,14 @@ impl CodeGen {
         }
     }
 
-    // %xmm2..%xmm15 for the float values (temporaries, and variables' slots,
-    // value v the slot v - nt from nt on) among `cand` whose interval
+    // `floats` (%xmm2..%xmm15, aarch64's d registers) for the float values
+    // (temporaries, and variables' slots, value v the slot v - nt from nt
+    // on) among `cand` whose interval
     // `first`..`last` no position clobbers (`cpre`), by a linear scan in
-    // which a lighter value gives way to a heavier one (MYLA-249).
-    fun alloc_xmm(var self, f: IrFunc, nt: int32, cand: [bool], first: [int32], last: [int32], weight: [int64], cpre: [int32], pos: int32, tv: [int32], tat: [int32]) {
+    // which a lighter value gives way to a heavier one (MYLA-249). `saved`:
+    // `floats` survive a call and are saved by the function (`saved_regs`),
+    // so any interval will do (MYLA-1021).
+    fun alloc_xmm(var self, f: IrFunc, nt: int32, cand: [bool], first: [int32], last: [int32], weight: [int64], cpre: [int32], pos: int32, tv: [int32], tat: [int32], floats: [str], saved: bool) {
         let nv = nt + f.slots.len()
         var head: [int32] = []
         while head.len() < pos { head.push(-1) }
@@ -2806,13 +2793,15 @@ impl CodeGen {
             link.push(-1)
             let ty = if i < nt { f.temps[i] } else { f.slots[i - nt].ty }
             let float = match ty { Type.TFloat(w) => true, _ => false }
-            if cand[i] && float && first[i] >= 0 && cpre[last[i] + 1] - cpre[first[i]] == 0 {
+            // (a second pass, for the saved ones: what the first left)
+            let homed = if i < nt { self.temp_reg[i] != "" } else { self.slot_reg[i - nt] != "" }
+            if cand[i] && float && first[i] >= 0 && !homed && (saved || cpre[last[i] + 1] - cpre[first[i]] == 0) {
                 link[i] = head[first[i]]
                 head[first[i]] = i
             }
             i = i + 1
         }
-        let nr = 14
+        let nr = floats.len()
         var owner: [int32] = []
         var reg: [int32] = []
         while owner.len() < nr { owner.push(-1) }
@@ -2852,10 +2841,21 @@ impl CodeGen {
             }
             p = p + 1
         }
+        // a register that is saved is worth it only with enough use
+        var used: [int64] = []
+        while used.len() < nr { used.push(if saved { 0 } else { REG_MIN_USE }) }
         i = 0
         while i < nv {
-            if reg[i] >= 0 {
-                let name = format("xmm{}", reg[i] + 2)
+            if reg[i] >= 0 { used[reg[i]] += weight[i] }
+            i = i + 1
+        }
+        if saved {
+            for r in 0..nr { if used[r] >= REG_MIN_USE { self.saved_regs.push(floats[r]) } }
+        }
+        i = 0
+        while i < nv {
+            if reg[i] >= 0 && used[reg[i]] >= REG_MIN_USE {
+                let name = floats[reg[i]]
                 if i < nt { self.temp_reg[i] = name } else { self.slot_reg[i - nt] = name }
             }
             i = i + 1
@@ -3205,6 +3205,30 @@ impl CodeGen {
         }
         self.emit(format("testq {}, {}", r, r))
     }
+}
+
+// What `alloc_regs` hands out (MYLA-1021): the registers' `names`, the
+// `ncallee` callee-saved ones first and among the rest those it prefers
+// last; those a copy between memory blocks uses (`copied`); those loaded
+// with arguments before a call reads its function value (`early`); the
+// registers of a call's argument words (`words`); and the float registers,
+// the caller-saved ones (`floats`) and the callee-saved (`saved_floats`).
+// `first`: the register of both the first argument word and a call's result,
+// "" where they differ.
+pub struct Registers { names: [str], ncallee: int32, copied: [str], early: [str], words: [str], floats: [str], saved_floats: [str], first: str }
+
+// x86-64's: %r15 holds a frame function's frame (D90).
+#test(true)[Registers { names: ["rbx", "r12", "r13", "r14", "rsi", "rdi", "r8", "r9", "r10", "r11"], ncallee: 4, copied: ["rsi", "rdi"], early: ["rsi", "rdi", "r8", "r9"], words: ["rdi", "rsi", "rdx", "rcx", "r8", "r9"], floats: ["xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"], saved_floats: [], first: "" }]
+fun x86_registers(frame: bool) -> Registers {
+    var names = ["rbx", "r12", "r13", "r14"]
+    if !frame { names.push("r15") }
+    let ncallee = names.len() as int32
+    for n in ["rsi", "rdi", "r8", "r9", "r10", "r11"] { names.push(n) }
+    var words: [str] = []
+    for k in 0..REG_WORDS { words.push(arg_reg(k)) }
+    var floats: [str] = []
+    for k in 2..16 { floats.push(format("xmm{}", k)) }
+    return Registers { names: names, ncallee: ncallee, copied: ["rsi", "rdi"], early: ["rsi", "rdi", "r8", "r9"], words: words, floats: floats, saved_floats: [], first: "" }
 }
 
 // The least loop-weighted reads and writes of the values in a callee-saved
@@ -3597,7 +3621,7 @@ fun power_of_two(imm: str) -> int32 {
 #test(">=")["<="]
 #test("==")["=="]
 #test("+")["+"]
-fun swapped_cmp(op: str) -> str {
+pub fun swapped_cmp(op: str) -> str {
     if op == "<" { return ">" }
     if op == ">" { return "<" }
     if op == "<=" { return ">=" }
@@ -3634,7 +3658,7 @@ fun int_const_text(v: int64) -> str {
 #test([Inst.Load(11, 2)], Term.Ret(11), 0, 11, 1)[true]
 #test([Inst.Load(16, 1)], Term.Ret(16), 0, 16, 1)[true]
 #test([Inst.Load(12, 1), Inst.Moved(1)], Term.Ret(12), 0, 12, 1)[false]
-fun reads_before_writes(insts: [Inst], term: Term, at: int32, t: int32, n: int32) -> bool {
+pub fun reads_before_writes(insts: [Inst], term: Term, at: int32, t: int32, n: int32) -> bool {
     var seen = 0
     var j = at + 1
     while j < insts.len() && seen < n {
@@ -3845,7 +3869,7 @@ fun stack_words(c: Inst) -> int32 {
 // Which slots of `f` an instruction reads: loads it or takes its address
 // (a slot's drop is one of those by then, `expand_ownership`).
 #test(ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }, Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }, Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TPtr], [IrBlock { insts: [Inst.Load(0, 0), Inst.Addr(1, 2), Inst.Store(1, 0)], term: Term.Ret(-1) }]))[[true, false, true]] // a store reads nothing
-fun read_slots(f: IrFunc) -> [bool] {
+pub fun read_slots(f: IrFunc) -> [bool] {
     var read: [bool] = []
     for s in f.slots { read.push(false) }
     for b in f.blocks {
@@ -4128,12 +4152,13 @@ fun called_value(inst: Inst) -> int32 {
 
 // The highest argument word in which the call `inst` reads the value `v`
 // (a temporary below `nt`, else the slot v - nt, read through a temporary
-// whose `src_slot` it is), counting the words that go in registers (a word
+// whose `src_slot` it is), counting the `words` that go in registers (a word
 // pushed on the stack counts -1: it is read before any register is loaded);
 // 99 when it reads `v` after its arguments (a function value) or not as one.
-#test(Inst.Call(-1, "f", [3, 4, 5]), 4, 10, [])[1]
-#test(Inst.CallInd(-1, 4, [3]), 4, 10, [])[99]
-fun call_arg_index(inst: Inst, v: int32, nt: int32, src_slot: [int32]) -> int32 {
+#test(Inst.Call(-1, "f", [3, 4, 5]), 4, 10, [], 6)[1]
+#test(Inst.CallInd(-1, 4, [3]), 4, 10, [], 6)[99]
+#test(Inst.Call(-1, "f", [3, 4, 5]), 5, 10, [], 2)[-1] // past the words in registers
+fun call_arg_index(inst: Inst, v: int32, nt: int32, src_slot: [int32], words: int32) -> int32 {
     var ws: [int32] = []
     var late = false
     match inst {
@@ -4156,7 +4181,7 @@ fun call_arg_index(inst: Inst, v: int32, nt: int32, src_slot: [int32]) -> int32 
     var i = 0
     while i < ws.len() {
         if reads_value(ws[i], v, nt, src_slot) {
-            if i < REG_WORDS { if i > k { k = i } } else if k < -1 { k = -1 }
+            if i < words { if i > k { k = i } } else if k < -1 { k = -1 }
         }
         i = i + 1
     }

@@ -81,6 +81,7 @@ WEIGHTS = {
     "test_embedded_std": 18,
     "test_generated_deep_copies": 17,
     "test_i18n": 16,
+    "test_registers": 20,
     "test_register_args": 16,
     "test_reactor_scaling": 15,
     "test_benchmarks": 13,

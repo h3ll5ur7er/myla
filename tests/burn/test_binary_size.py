@@ -57,7 +57,8 @@ SIZES = {
     # MYLA-1378, MYLA-1716): Enter and the focus heard, the close button
     # asked, Tab into rows not built, grids of cells, baselines, long menus
     (TODO, "x86_64-linux"): 3_220_912,
-    (TODO, "aarch64-linux"): 5_410_448,
+    # (5,410,448 before temporaries had registers, MYLA-1021)
+    (TODO, "aarch64-linux"): 3_001_448,
     # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
     # std.window.com 6 KB, the runtime's stubs 1 KB, what they use of std
     (TODO, "x86_64-windows"): 2_757_120,
