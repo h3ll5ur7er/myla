@@ -93,9 +93,21 @@ pub fun converted(head: [uint8], rgba: [uint8], stride: int, x: int, y: int, w: 
     // the cell may hold more than was asked (its size class)
     __store64(cell + 8, __load64(cell - 16) - 16)
     __copy_bytes(cell + 16, __list_addr(head) + 16, n)
-    convert(__list_addr(rgba) + 16 + ((y as int64) * (stride as int64) + (x as int64)) * 4, stride as int64, cell + 16 + n, w as int64,
-            w as int64, h as int64, order)
+    convert_to(cell + 16 + n, rgba, stride, x, y, w, h, order)
     return __list_of(cell)
+}
+
+// The rectangle (`x`, `y`, `w`, `h`) of the RGBA samples `rgba` (rows of
+// `stride` pixels) in `order`, row by row from the address `to` on. Only
+// where there is raw memory (`raw`).
+#track_caller
+pub fun convert_to(to: int64, rgba: [uint8], stride: int, x: int, y: int, w: int, h: int, order: Order) {
+    if w <= 0 || h <= 0 {
+        return
+    }
+    check(rgba.len(), stride, x, y, w, h)
+    convert(__list_addr(rgba) + 16 + ((y as int64) * (stride as int64) + (x as int64)) * 4, stride as int64, to, w as int64,
+            w as int64, h as int64, order)
 }
 
 // `converted` a byte at a time.

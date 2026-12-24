@@ -945,7 +945,8 @@ pub fun sock_shutdown(h: int, how: int) -> int {
 }
 
 // `__sock_option(h, opt, value)`: the option `opt` (1 no delay, 2
-// broadcast, 3 a listener's address reused) set to `value` (0 or 1).
+// broadcast, 3 a listener's address reused) set to `value` (0 or 1): 0, or
+// -1; 4 gives the platform's socket.
 pub fun sock_option(h: int, opt: int, value: int) -> int {
     let s = sock_of(h)
     if s < 0 {
