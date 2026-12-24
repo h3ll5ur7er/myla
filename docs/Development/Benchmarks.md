@@ -323,6 +323,27 @@ What a frame costs between the program's picture and the window system, before a
 
 The conversion was the smaller part of `present`: on X11 the request was then built a byte at a time as well, and on X11 and Windows the window's own copy of the picture was cut out and pasted a byte at a time, into a list with two holders, which copied it first. A change of one row in a 4K window paid that copy too (11 ms, now 0.3). Half of what a 4K picture still takes on X11 is the socket ([[MYLA-1041]]).
 
+## aarch64: temporaries in registers (2026-12-24)
+
+[[MYLA-1021]] gave the aarch64 back end x86-64's register allocator. Instructions executed, by `benchmarks/qemu_count.py` under qemu-aarch64 (x86-64's by callgrind); before is `3f03f512`. No aarch64 machine was at hand, so there are no times.
+
+| Program | x86-64 | aarch64 before | aarch64 after | of the frame, before → after |
+| --- | ---: | ---: | ---: | --- |
+| `sieve` 200000 | 10.8 M | 30.4 M | 9.7 M | 48.5 % → 4.1 % |
+| `fannkuch` 8 | 29.1 M | 78.1 M | 24.3 M | 47.9 % → 7.7 % |
+| `n_body` 20000 | 61.7 M | 130.0 M | 39.0 M | 46.6 % → 8.8 % |
+| The compiler on `examples/maps.my` | 407 M | 1,077 M | 322 M | 46.8 % → 7.8 % |
+
+"Of the frame" is the share of loads and stores relative to sp. The compiler compiling itself as an aarch64 program under qemu takes 24 to 31 s, before 59 s, and writes the bytes the x86-64 one writes.
+
+The kernels, instructions a step:
+
+| | dot64 | dot32 | matmul64 | matmul32 | conv64 | conv32 | blur8 | blend8 | fnv |
+| --- | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| x86-64 | 19.0 | 26.0 | 26.4 | 36.5 | 129 | 165 | 45.1 | 37.0 | 10.0 |
+| aarch64 before | 62.1 | 70.1 | 84.3 | 94.3 | 339 | 379 | 119 | 112 | 46.0 |
+| aarch64 after | 13.0 | 19.0 | 21.3 | 28.3 | 97.6 | 128 | 36.4 | 29.4 | 10.0 |
+
 ## How the first round went
 
 The first round (fib, the sieve, binary trees) checked the method and needed two additions to `run.py`: user and system time and page faults, and names for valgrind's addresses. Instruction counts alone hid both large gaps of the round: the sieve's page faults, and binary trees running C's instruction count in 5.7× C's time. The second turned out to be `rep movsq` copying the three-word `Tree` at every match: a microcoded instruction that starts slowly, and which callgrind counts as one. Copying up to 8 words with moves fixed it ([[MYLA-246]]).

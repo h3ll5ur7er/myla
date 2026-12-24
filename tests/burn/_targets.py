@@ -57,6 +57,8 @@ SUITES = [
     "tests.burn.test_float_keys",
     "tests.burn.test_linalg",
     "tests.burn.test_ir_contract",
+    # what a register allocator can get wrong (MYLA-1021)
+    "tests.burn.test_registers",
     # integer overflow, checked and plain (D175)
     "tests.burn.test_overflow",
     "tests.burn.test_map_remove",

@@ -1,20 +1,20 @@
 // ir_a64.my -- IR → aarch64 assembly (MYLA-163, D117; wiki: Architecture/IR).
 //
-// The second backend, with `ir_x86.my` as its template, on purpose simple in
-// one respect: register allocation. Every temporary and every slot has a
-// cell in the frame (shared by those never live at once, MYLA-826), and
-// each instruction loads its operands into scratch registers (x10 to x15),
-// computes, and stores its result back. D123's
-// allocator (MYLA-257) is to replace this and x86-64's together, so nothing
-// here is worth tuning. What stays is the instruction selection, the calls
-// and frames, and the runtime's entry points.
+// The second backend, with `ir_x86.my` as its template: temporaries and
+// scalar variables live in registers, handed out by that file's allocator
+// (`alloc_regs`, one live interval each, MYLA-1021), those that find none in
+// cells of the frame (shared by those never live at once). An instruction
+// reads its operands where they live (`a64_in`), into x9 to x15 when that
+// is no register, and computes into its result's register (`a64_out`).
 //
 // Myla's own convention on aarch64 (D130; C's only at a C boundary): the
 // argument words in x0 to x7, the rest on the stack (the caller's outgoing
 // area, at its sp); a result in x0; an aggregate result's address as the first word; a
-// function value's environment in x9. Frame: `stp x29, x30` at the top,
-// x29 the frame base, the cells above sp: the outgoing words, then the
-// temporaries, the slots and one scratch cell.
+// function value's environment in x9. x19 to x28 and d8 to d15 survive a
+// call. Frame: `stp x29, x30` at the top, x29 the frame base, right below it
+// the saved registers, the cells above sp: the outgoing words, then the
+// temporaries, the slots and one scratch cell. A function that calls nothing
+// and keeps nothing there has none (`a64_frameless`).
 
 from .checker import Type
 from .codegen import CodeGen, codegen_on, int_width_cg, is_tfloat32, list_has_str, tls_offset, TLS_SIZE
@@ -27,6 +27,10 @@ const A64_WORDS: int32 = 8
 // `a64_island`'s distance, in lines of 4 bytes at most: 800 KB, short of a
 // conditional branch's 1 MiB by more than an instruction's lines can be
 const A64_ISLAND_LINES: int32 = 200000
+// A function of more IR instructions than this may be longer than the 1 MiB
+// that conditional branch reaches: its branches between blocks go by a `b`
+// (`A64Frame.far`). Seventeen instructions for each would just fit.
+const A64_FAR_INSTS: int32 = 15000
 
 // What a temporary defined once is known to hold (`A64Frame.value`): a
 // constant (an integer, or a float's bits), a slot's address, what the slot
@@ -48,13 +52,14 @@ enum Known {
 // `known` and `value`: what each temporary holds, where that is known.
 // `once`: by temporary, whether its one use is the instruction (or the
 // terminator) right after a definition of it, so that a store of it that the
-// next line's load forwards is dead (`a64_forward`, MYLA-929).
-struct A64Frame { toff: [int32], soff: [int32], scratch: int32, frame: bool, resumes: [int32], once: [bool], known: [Known], value: [int64] }
+// next line's load forwards is dead (`a64_forward`, MYLA-929). `far`: whether
+// a block may be out of a conditional branch's reach (`A64_FAR_INSTS`).
+struct A64Frame { toff: [int32], soff: [int32], scratch: int32, frame: bool, far: bool, resumes: [int32], once: [bool], known: [Known], value: [int64] }
 
 // A frame of the slots at `soff`, for `#test` cases.
-#test([8], true)[A64Frame { toff: [], soff: [8], scratch: 0, frame: true, resumes: [], once: [], known: [], value: [] }]
+#test([8], true)[A64Frame { toff: [], soff: [8], scratch: 0, frame: true, far: false, resumes: [], once: [], known: [], value: [] }]
 fun test_frame(soff: [int32], frame: bool) -> A64Frame {
-    return A64Frame { toff: [], soff: soff, scratch: 0, frame: frame, resumes: [], once: [], known: [], value: [] }
+    return A64Frame { toff: [], soff: soff, scratch: 0, frame: frame, far: false, resumes: [], once: [], known: [], value: [] }
 }
 
 // By temporary of `f`, whether its one use (`uses`) is the instruction, or
@@ -138,9 +143,8 @@ fun a64_cell_access(line: str, op: str) -> (str, str, bool) {
 // right after a store into it (only loads of other cells into other
 // registers between) turned into a register move, or dropped when it loads
 // the register stored; the store goes too when it carries `ONCE_MARK`: its
-// temporary's one use is that load (MYLA-929). Every temporary has a frame
-// cell on aarch64, so most instructions' operands were the previous one's
-// result, stored and loaded back.
+// temporary's one use is that load (MYLA-929). It is for the values without
+// a register.
 #test(["\tmov x10, #1", "\tstr x10, [sp, #8]\t// once", "\tldr x0, [sp, #8]", "\tbl f"])[["\tmov x10, #1", "\tmov x0, x10", "\tbl f"]]
 #test(["\tstr x12, [sp, #24]", "\tldr x11, [sp, #16]", "\tldr x12, [sp, #24]", "\tcmp x11, x12"])[["\tstr x12, [sp, #24]", "\tldr x11, [sp, #16]", "\tcmp x11, x12"]]
 #test(["\tstr x12, [sp, #24]\t// once", "\tldr x12, [sp, #16]", "\tldr x10, [sp, #24]"])[["\tstr x12, [sp, #24]", "\tldr x12, [sp, #16]", "\tldr x10, [sp, #24]"]]
@@ -371,6 +375,7 @@ impl CodeGen {
         // the outgoing words: the most any call passes on the stack
         var out = 0
         var scratches = false
+        fr.far = tc.rat.len() > A64_FAR_INSTS
         for b in f.blocks {
             for inst in b.insts {
                 let n = a64_call_words(inst) - A64_WORDS
@@ -436,7 +441,7 @@ impl CodeGen {
                 var ri = 0
                 while ri < fr.resumes.len() {
                     self.emit(format("cmp x10, #{}", ri + 1))
-                    self.emit(format("b.eq {}", labels[fr.resumes[ri]]))
+                    self.a64_branch(fr, "b.eq ", "b.ne ", fr.resumes[ri], -1, labels, -1)
                     ri = ri + 1
                 }
             }
@@ -541,7 +546,7 @@ impl CodeGen {
     // most, gets no register or cell of its own (`temp_remat`, and
     // `temp_src` for a slot's value, as `alloc_regs` reads them).
     fun a64_known(var self, f: IrFunc, defs: [int32]) -> A64Frame {
-        var fr = A64Frame { toff: [], soff: [], scratch: 0, frame: f.frame, resumes: [], once: [], known: [], value: [] }
+        var fr = A64Frame { toff: [], soff: [], scratch: 0, frame: f.frame, far: false, resumes: [], once: [], known: [], value: [] }
         self.temp_remat = []
         self.temp_src = []
         for t in f.temps {
@@ -1090,15 +1095,15 @@ impl CodeGen {
                 match inst {
                     Inst.Cmp(d, op, t, x, y) => {
                         let cond = self.a64_compare(fr, op, t, x, y)
-                        self.a64_branch("b." + cond + " ", "b." + a64_inverted(cond) + " ", a, b, labels, next)
+                        self.a64_branch(fr, "b." + cond + " ", "b." + a64_inverted(cond) + " ", a, b, labels, next)
                     },
                     Inst.Un(d, op, t, x) => {
                         let r = self.a64_in("x10", fr, x)
-                        self.a64_branch(format("cbz {}, ", r), format("cbnz {}, ", r), a, b, labels, next)
+                        self.a64_branch(fr, format("cbz {}, ", r), format("cbnz {}, ", r), a, b, labels, next)
                     },
                     Inst.Intr(d, op, args) => {
                         self.a64_count(fr, op, args[0])
-                        self.a64_branch("cbz x10, ", "cbnz x10, ", a, b, labels, next)
+                        self.a64_branch(fr, "cbz x10, ", "cbnz x10, ", a, b, labels, next)
                     },
                     _ => { panic("internal error: aarch64: a branch fused with another instruction") },
                 }
@@ -1108,8 +1113,17 @@ impl CodeGen {
     }
 
     // A jump to block `a` by `yes` (a conditional branch up to its label)
-    // or to block `b`, which `no` takes, falling into `next`.
-    fun a64_branch(var self, yes: str, no: str, a: int32, b: int32, labels: [str], next: int32) {
+    // or to block `b`, which `no` takes, falling into `next`; `b` -1 is the
+    // code that follows.
+    fun a64_branch(var self, fr: A64Frame, yes: str, no: str, a: int32, b: int32, labels: [str], next: int32) {
+        if fr.far {
+            let over = self.label()
+            self.emit(no + over)
+            self.emit(format("b {}", labels[a]))
+            self.emit(over + ":")
+            if b != next { self.emit(format("b {}", labels[b])) }
+            return
+        }
         if a == next {
             self.emit(no + labels[b])
             return
@@ -2139,7 +2153,7 @@ impl CodeGen {
             Term.Jmp(b) => { if b != next { self.emit(format("b {}", labels[b])) } },
             Term.Br(c, a, b) => {
                 let r = self.a64_in("x10", fr, c)
-                self.a64_branch(format("cbnz {}, ", r), format("cbz {}, ", r), a, b, labels, next)
+                self.a64_branch(fr, format("cbnz {}, ", r), format("cbz {}, ", r), a, b, labels, next)
             },
             Term.Ret(v) => {
                 if v >= 0 { self.a64_ld("x0", fr, v) }

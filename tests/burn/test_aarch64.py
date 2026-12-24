@@ -422,6 +422,14 @@ PROGRAMS["big"] = (
     + "    let xs = [a, c]\n    print(f\"{total(a)} {total(c)} {c.flag} {xs[1].tag} {total(xs[0])}\")\n}\n"
 )
 
+# blocks further apart than a conditional branch reaches (1 MiB, MYLA-1021):
+# over an `if`'s branch, back around a loop, to a loop's end
+PROGRAMS["far_branches"] = (
+    "fun far(n: int, k: int64) -> int64 {\n    var x = k\n    for i in 0..n {\n        if i % 2 == 0 {\n"
+    + "".join(f"            x = (x ^ {j * 40503 + 0x123456789ABCDEF}i64).wrapping_mul({j * 2 + 0x23456789ABCDEF1}i64)\n" for j in range(30000))
+    + "        } else { x = x + 1 }\n    }\n    return x\n}\n\nfun main() {\n    print(far(5, 7))\n    print(far(0, 7))\n}\n"
+)
+
 # structs of every size around what a copy's parts are on aarch64 (32, 16 and
 # 8 bytes, a loop past 256, MYLA-1734), copied into the middle of
 # another: each word arrives, and its neighbours stay
