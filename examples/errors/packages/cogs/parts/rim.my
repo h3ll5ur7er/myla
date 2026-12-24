@@ -1,0 +1,7 @@
+// Public, as `parts.*` in the package's myla.toml says.
+from .raw import iron
+
+#test()[8]
+pub fun rim() -> int {
+    return iron() * 2
+}

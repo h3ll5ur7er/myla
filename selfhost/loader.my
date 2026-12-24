@@ -33,7 +33,7 @@ from .target import Target, host, WINDOWS
 from .astcache import decode, body_part, cached_body, no_bodies, Cached, Bodies
 from .parser import parse_source_with, parse_source_lazy, parse_body, BodySite, LazyParsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of
 from .diag import Report, reports, type_report, chain
-from .internal import ModuleList, module_list
+from .internal import ModuleList, module_list, no_list
 from .checker import package_words, CheckErr, DeclOrigin, LazyBodies, body_key, no_lazy_bodies, unread_key, primitive_type_names
 from .tokens import SrcSpan, no_span, keywords, TokenKind, Diag, Token, Note
 from .lexer import lex_part, lex
@@ -793,10 +793,10 @@ struct Internals { list: ModuleList, manifest: str }
 // modules are in `dir`: its `myla.toml` beside them or, where `dir` is a package's `src/`, above; the
 // text an editor's buffer, the carried library's or the file's. Err: what
 // is wrong with the list, at its place in the manifest.
-#test("pkg:d", "/d", ["/d/myla.toml": "[modules]\ninternal = [\"a\"]\n"])[Ok(Internals { list: ModuleList.Internal(["a"]), manifest: "/d/myla.toml" })]
-#test("pkg:d", "/d/src", ["/d/myla.toml": "[modules]\npublic = [\"a\"]\n"])[Ok(Internals { list: ModuleList.Public(["a", "d"]), manifest: "/d/myla.toml" })]
-#test("nn", "/l/nn", ["/l/nn/myla.toml": "[modules]\npublic = []\n"])[Ok(Internals { list: ModuleList.Public(["nn"]), manifest: "/l/nn/myla.toml" })]
-#test("pkg:d", "/d/x", ["/d/myla.toml": "[modules]\ninternal = [\"a\"]\n"])[Ok(Internals { list: ModuleList.Internal([]), manifest: "" })]
+#test("pkg:d", "/d", ["/d/myla.toml": "[modules]\ninternal = [\"a\"]\n"])[Ok(Internals { list: ModuleList { public: false, patterns: ["a"], except: [] }, manifest: "/d/myla.toml" })]
+#test("pkg:d", "/d/src", ["/d/myla.toml": "[modules]\npublic = [\"a\"]\n"])[Ok(Internals { list: ModuleList { public: true, patterns: ["a", "d"], except: [] }, manifest: "/d/myla.toml" })]
+#test("nn", "/l/nn", ["/l/nn/myla.toml": "[modules]\npublic = []\n"])[Ok(Internals { list: ModuleList { public: true, patterns: ["nn"], except: [] }, manifest: "/l/nn/myla.toml" })]
+#test("pkg:d", "/d/x", ["/d/myla.toml": "[modules]\ninternal = [\"a\"]\n"])[Ok(Internals { list: no_list(), manifest: "" })]
 #test("pkg:d", "/d", ["/d/myla.toml": "modules = 1\n"])[Err(Report { kind: "manifest error", msg: "'modules' must be a table", path: "/d/myla.toml", line: 1, col: 11, sp: SrcSpan { sline: 1, scol: 11, eline: 1, ecol: 12 }, more: [], notes: [] })]
 fun internals_in(pkg: str, dir: str, overrides: [str: str]) -> Result<Internals, Report> {
     var places = [join_path(dir, "myla.toml")]
@@ -819,7 +819,7 @@ fun internals_in(pkg: str, dir: str, overrides: [str: str]) -> Result<Internals,
             None => {},
         }
     }
-    return Ok(Internals { list: ModuleList.Internal([]), manifest: "" })
+    return Ok(Internals { list: no_list(), manifest: "" })
 }
 
 // The list that says which modules the file `from_path` may not import from
@@ -835,12 +835,12 @@ pub fun internals_seen_from(from_path: str, dir: str, opts: LoadOptions) -> (Mod
     for (name, at) in opts.packages { packages.push((name, normalize(at))) }
     let place = match package_place(join_path(dir, "m.my"), root, packages) {
         Some(p) => p,
-        None => { return (ModuleList.Internal([]), "") },
+        None => { return (no_list(), "") },
     }
-    if package_of(normalize(from_path), root, packages) == place.pkg { return (ModuleList.Internal([]), "") }
+    if package_of(normalize(from_path), root, packages) == place.pkg { return (no_list(), "") }
     return match internals_in(place.pkg, place.dir, opts.overrides) {
         Ok(x) => (x.list, join(place.rest[:place.rest.len() - 1], ".")),
-        Err(e) => (ModuleList.Internal([]), ""),
+        Err(e) => (no_list(), ""),
     }
 }
 
@@ -2338,13 +2338,10 @@ impl Loader {
         if self.package_of(importer) == place.pkg { return Ok(0) }
         if !self.internals.contains(place.dir) { self.internals[place.dir] = internals_in(place.pkg, place.dir, self.overrides)? }
         let list = self.internals[place.dir].list
-        if !list.hides(module_name_of(place.rest)) { return Ok(0) }
+        let name = module_name_of(place.rest)
+        if !list.hides(name) { return Ok(0) }
         var r = at(importer, p.line, p.col, p.sp, format("cannot import '{}': the module is internal to {}", dotted(p), package_words(place.pkg)))
-        let why = match list {
-            ModuleList.Internal(ps) => "its package's myla.toml lists it under [modules] internal",
-            ModuleList.Public(ps) => "its package's myla.toml doesn't list it under [modules] public",
-        }
-        r.notes = [Note { label: "note", msg: why, line: 0, col: 0, sp: no_span() }]
+        r.notes = [Note { label: "note", msg: "its package's myla.toml " + list.reason(name), line: 0, col: 0, sp: no_span() }]
         return Err(r)
     }
 

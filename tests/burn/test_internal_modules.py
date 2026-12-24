@@ -1,5 +1,5 @@
 """Burn test: a package's internal modules, `[modules] internal` or, the
-other way round, `[modules] public` in its manifest (MYLA-2000, MYLA-2040).
+other way round, `[modules] public` in its manifest (MYLA-2000, MYLA-2040), and `[modules] except` (MYLA-2041).
 
 A package's `myla.toml` lists the modules no other package may import: an
 exact path below the package (`"wire"`, `"parts.gear"`) or everything below
@@ -8,7 +8,7 @@ another package is a module error that names the package; the package's own
 modules import them, and its public modules may re-export from them. A
 manifest may instead list, in the same patterns, the modules other packages
 can import (`public`): every other one is internal then, but the package's
-root module.
+root module. Beside either list, `except` takes modules out of it again.
 
 Checked here, through the self-hosted CLI (`build/test-tools`), with a
 package of the test's own and a library root whose `std` and `ui` have a
@@ -30,6 +30,10 @@ module added and lists of the test's own:
 - with a list of public modules all of this holds for the modules that aren't
   on it (`PublicList`), and a manifest with both lists is an error at the
   second;
+- `except` beside either list (`Except`): what it names is public after all,
+  or internal; the project tool refuses a pattern of it that the list doesn't
+  cover, that names no module, or that names the root module of a list of
+  public modules;
 - the documentation tool leaves internal modules out (the language server's
   completion is in _lsp_scenarios.py, `ProjectScenarios`).
 """
@@ -101,6 +105,8 @@ public = {PUBLIC}
 
 # What a manifest with both lists is told, at the second's key.
 BOTH = "[modules] has 'internal' or 'public', not both: list the modules other packages can't import, or those they can"
+
+EXCEPT_ALONE = "'modules.except' needs 'internal' or 'public' beside it: it takes modules out of that list"
 
 ALLOWED = """\
 import gears as gears
@@ -240,7 +246,7 @@ class Packages(_Tree):
         cases = {
             "not_an_array": ('internal = "wire"\n', "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", 5),
             "not_strings": ("internal = [1]\n", "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", 5),
-            "unknown_key": ('hidden = ["wire"]\n', "unknown key 'hidden' in [modules] (it has internal or public)", 5),
+            "unknown_key": ('hidden = ["wire"]\n', "unknown key 'hidden' in [modules] (it has internal, public and except)", 5),
             "a_star_alone": ('internal = ["*"]\n', "'*' in 'modules.internal' is no module path: write \"x\" for one module, \"x.*\" for all below it", 5),
             "a_star_inside": ('internal = ["a.*.b"]\n', "'a.*.b' in 'modules.internal' is no module path", 5),
             "a_file": ('internal = ["parts/tooth.my"]\n', "'parts/tooth.my' in 'modules.internal' is no module path", 5),
@@ -251,6 +257,11 @@ class Packages(_Tree):
             "both": ('internal = ["wire"]\npublic = ["parts"]\n', BOTH, "6:1"),
             "both_the_other_way": ('public = ["parts"]\n\n  internal = ["wire"]\n', BOTH, "7:3"),
             "both_empty": ("public = []\ninternal = []\n", BOTH, "6:1"),
+            "except_not_an_array": ('internal = ["parts.*"]\nexcept = "parts.tooth"\n', "'modules.except' must be an array of module paths, as [\"wire\", \"parts.*\"]", 6),
+            "except_a_star_alone": ('except = ["*"]\ninternal = ["parts.*"]\n', "'*' in 'modules.except' is no module path", 5),
+            "except_alone": ('except = ["parts.tooth"]\n', EXCEPT_ALONE, "5:1"),
+            "except_alone_and_empty": ("except = []\n", EXCEPT_ALONE, "5:1"),
+            "both_and_except": ('public = ["parts"]\nexcept = []\ninternal = ["wire"]\n', BOTH, "7:1"),
             "no_table": ("", "", 0),
             "syntax": ("internal = [\n", "", 0),
         }
@@ -277,7 +288,8 @@ class Packages(_Tree):
         # the project tool looks: a misspelt path would hide nothing
         top = os.path.join(self.tmp, "misspelt")
         shutil.copytree(self.gears, top)
-        for pattern in ("wires", "part.*", "wire.*", "gears.wire"):
+        # (the folder's root module is `parts`, not `parts.parts`)
+        for pattern in ("wires", "part.*", "wire.*", "gears.wire", "parts.parts"):
             with self.subTest(pattern=pattern):
                 _write(top, {"myla.toml": f'[package]\nname = "gears"\nversion = "1.0.0"\n[modules]\ninternal = ["wire", "{pattern}"]\n'})
                 proc = self.run_myla("check", cwd=top)
@@ -417,6 +429,88 @@ class PublicList(_Tree):
         self.assertEqual(_documented(self.copy("doc_empty", "[]")), ["gears"])
 
 
+class Except(_Tree):
+    """`except` beside either list."""
+
+    def package(self, name: str, lists: str) -> str:
+        top = os.path.join(self.tmp, name)
+        shutil.copytree(self.gears, top, dirs_exist_ok=True)
+        _write(top, {"myla.toml": f'[package]\nname = "gears"\nversion = "1.0.0"\n[modules]\n{lists}\n'})
+        return top
+
+    def imports(self, top: str, module: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        path = self.program("one.my", f"import {module} as m\n\nfun main() {{ }}\n")
+        return self.run_myla("check" if env is None else "run", path, "--stdlib", STDLIB_ROOT, "--package", f"gears={top}/src", env=env)
+
+    def assert_reached(self, top: str, visible: list[str], hidden: dict[str, str]) -> None:
+        for module in visible:
+            with self.subTest(visible=module):
+                proc = self.imports(top, module)
+                self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("ok\n", "", 0))
+        for module, why in hidden.items():
+            with self.subTest(hidden=module):
+                proc = self.imports(top, module)
+                self.assertEqual((proc.stdout, proc.returncode), ("", 1))
+                self.assertTrue(proc.stderr.startswith(
+                    f"module error: cannot import '{module}': the module is internal to package 'gears'\n"), proc.stderr)
+                self.assertTrue(proc.stderr.endswith(f"\nnote: its package's myla.toml {why}\n"), proc.stderr)
+        proc = self.run_myla("check", cwd=top)                 # the package's own build takes the lists
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("", "", 0))
+        self.assertEqual(_documented(top), [m for m in ("gears", "gears.wire", "gears.parts", "gears.parts.tooth", "gears.deep.inner.other") if m in visible])
+
+    def test_out_of_the_internal_modules(self) -> None:
+        listed = "lists it under [modules] internal"
+        self.assert_reached(self.package("open", 'internal = ["wire", "parts.*", "deep.*"]\nexcept = ["parts.tooth", "deep.inner.*"]'),
+                            ["gears", "gears.parts", "gears.parts.tooth", "gears.deep.inner.other", "gears.deep.inner.tooth"],
+                            {"gears.wire": listed, "gears.parts.more.rim": listed})
+
+    def test_out_of_the_public_modules(self) -> None:
+        self.assert_reached(self.package("closed", 'except = ["parts.more.*", "deep.inner.tooth"]\npublic = ["parts.*", "deep.*"]'),
+                            ["gears", "gears.parts.tooth", "gears.deep.inner.other"],
+                            {"gears.parts.more.rim": "lists it under [modules] except",
+                             "gears.deep.inner.tooth": "lists it under [modules] except",
+                             "gears.parts": "doesn't list it under [modules] public",
+                             "gears.wire": "doesn't list it under [modules] public"})
+
+    def test_an_empty_except(self) -> None:
+        self.assert_reached(self.package("none", 'internal = ["wire"]\nexcept = []'), ["gears", "gears.parts", "gears.parts.tooth", "gears.deep.inner.other"],
+                            {"gears.wire": "lists it under [modules] internal"})
+
+    def test_what_the_package_s_own_build_refuses(self) -> None:
+        cases = {
+            "no_module": ('internal = ["parts.*"]\nexcept = ["parts.teeth"]', "'parts.teeth' in 'modules.except' names no module of the package"),
+            "a_folder_s_root": ('internal = ["parts.*"]\nexcept = ["parts.parts"]', "'parts.parts' in 'modules.except' names no module of the package"),
+            "not_covered": ('internal = ["parts.*"]\nexcept = ["wire"]', "'wire' in 'modules.except' changes nothing: no pattern in 'modules.internal' covers it"),
+            "the_folder_itself": ('public = ["parts.*"]\nexcept = ["parts"]', "'parts' in 'modules.except' changes nothing: no pattern in 'modules.public' covers it"),
+            "wider_than_the_list": ('internal = ["parts.tooth", "parts.more.*"]\nexcept = ["parts.*"]', "'parts.*' in 'modules.except' changes nothing"),
+            "root": ('public = ["parts.*"]\nexcept = ["gears"]', "'gears' in 'modules.except' is the package's root module, which is always public"),
+            "root_named": ('public = ["gears"]\nexcept = ["gears"]', "'gears' in 'modules.except' is the package's root module, which is always public"),
+        }
+        for name, (lists, message) in cases.items():
+            with self.subTest(case=name):
+                proc = self.run_myla("check", cwd=self.package("bad_" + name, lists))
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertTrue(proc.stderr.startswith("manifest error: " + message), proc.stderr)
+                self.assertIn("myla.toml:6:10", proc.stderr)
+
+    def test_the_root_module_of_a_dependency_stays_public(self) -> None:
+        # the package's own build says it is wrong; a program that only uses
+        # the package gets what the list means
+        proc = self.imports(self.package("rooted", 'public = ["gears"]\nexcept = ["gears"]'), "gears")
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("ok\n", "", 0))
+
+    def test_a_cached_program_after_except_changed(self) -> None:
+        cache = os.path.join(self.tmp, "cache")
+        env = {**_env(), "XDG_CACHE_HOME": cache, "LOCALAPPDATA": cache}
+        top = self.package("cached", 'internal = ["parts.*"]\nexcept = ["parts.tooth"]')
+        proc = self.imports(top, "gears.parts.tooth", env)
+        self.assertEqual((proc.stderr, proc.returncode), ("", 0))
+        self.package("cached", 'internal = ["parts.*"]')
+        proc = self.imports(top, "gears.parts.tooth", env)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("cannot import 'gears.parts.tooth'", proc.stderr)
+
+
 class LibraryRoot(_Tree):
     """A library root of the test's own: the repository's `std` with a module
     and a list added, a `ui` and an `nn` of its own."""
@@ -482,12 +576,12 @@ class LibraryRoot(_Tree):
         self.assertEqual((proc.stdout, proc.returncode), ("9\n", 0), proc.stderr)
 
 
-def _patterns(library: str) -> list[str]:
+def _patterns(library: str, key: str = "internal") -> list[str]:
     path = os.path.join(STDLIB_ROOT, library, "myla.toml")
     if not os.path.exists(path):
         return []
     with open(path, "rb") as fh:
-        return tomllib.load(fh).get("modules", {}).get("internal", [])
+        return tomllib.load(fh).get("modules", {}).get(key, [])
 
 
 def _exists(library: str, pattern: str) -> bool:
@@ -507,7 +601,7 @@ class Carried(_Tree):
             self.assertTrue(os.path.exists(path), path)
             with open(path, "rb") as fh:
                 self.assertEqual(tomllib.load(fh)["package"]["name"], library)
-            for pattern in _patterns(library):
+            for pattern in _patterns(library) + _patterns(library, "public") + _patterns(library, "except"):
                 with self.subTest(library=library, pattern=pattern):
                     self.assertTrue(_exists(library, pattern), f"{pattern} names no module of lib/{library}")
         self.assertIn("rt", _patterns("std"))

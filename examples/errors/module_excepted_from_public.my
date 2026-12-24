@@ -1,0 +1,13 @@
+// `except` beside `[modules] public` takes modules out of it again: `parts.*`
+// shows `cogs.parts.rim`, and `parts.raw` stays the package's own.
+//~ package: cogs=packages/cogs
+//~ module error: cannot import 'cogs.parts.raw': the module is internal to package 'cogs'
+//~ span: cogs.parts.raw
+//~ note: its package's myla.toml lists it under [modules] except
+from cogs.parts.rim import rim
+from cogs.parts.raw import iron
+
+fun main() {
+    print(rim())
+    print(iron())
+}
