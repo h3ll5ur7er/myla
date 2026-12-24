@@ -462,7 +462,11 @@ class HugeReads(unittest.TestCase):
             for name, argv, exe in _argvs(tmp, READS_A_HUGE_COUNT):
                 with self.subTest(run=name):
                     mem = os.path.join(tmp, "memory")
-                    env = dict(os.environ, MYLA_WASM_MEMORY_OUT=mem)
+                    # (one malloc arena for an emulator the program runs
+                    # under: qemu's C library reserves 64 MiB for each new
+                    # one when its threads contend, which is counted as the
+                    # program's address space; the program has no C library)
+                    env = dict(os.environ, MYLA_WASM_MEMORY_OUT=mem, MALLOC_ARENA_MAX="1")
                     # (bytes: a text input's newline is CR LF on Windows)
                     p = subprocess.run(argv, executable=exe, input=b"abc\n", capture_output=True,
                                        env=env, timeout=120)
