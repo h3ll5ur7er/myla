@@ -4,9 +4,13 @@
 //     [modules]
 //     internal = ["wire", "parts.*"]
 //
+// or, instead, the modules other packages can import (`public = [...]`,
+// MYLA-2040): every other one is internal then, but the package's root
+// module, which is always public. A manifest has one of the lists, or none.
+//
 // A pattern is a module's path below the package, `"parts.gear"`, or that of
-// a folder and `.*`, every module below it at any depth: `"parts.*"` leaves
-// the folder's root module `parts` (`parts/parts.my`) itself importable.
+// a folder and `.*`, every module below it at any depth: `"parts.*"` doesn't
+// name the folder's root module `parts` (`parts/parts.my`) itself.
 //
 // The project tool checks the list with the rest of the manifest
 // (selfhost/project.my); the loader reads it when an import enters a package
@@ -19,13 +23,64 @@ from std.toml import parse_doc, key_pos, value_pos, Toml, TomlDoc, TomlPos
 #derive(Eq)
 pub struct Flaw { msg: str, pos: TomlPos }
 
-// The patterns the manifest `text` lists ([] where it has no list), of which
-// only `[modules]` is looked at.
-#test("[package]\nname = \"a\"\n")[Ok([])]
-#test("[modules]\ninternal = [\"wire\", \"parts.*\"]\n")[Ok(["wire", "parts.*"])]
-#test("[modules]\ninternal = 1\n")[Err(Flaw { msg: "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", pos: TomlPos { line: 2, col: 12, end_line: 2, end_col: 13 } })]
-#test("[modules\n")[Err(Flaw { msg: "expected '.' or ']' in a table header", pos: TomlPos { line: 1, col: 9, end_line: 0, end_col: 0 } })]
-pub fun internal_modules(text: str) -> Result<[str], Flaw> {
+// The list of a manifest: the modules it hides from other packages, or those
+// it shows, hiding the others. A manifest without a list hides none:
+// `Internal([])`.
+#derive(Eq)
+pub enum ModuleList {
+    Internal([str]),
+    Public([str]),
+}
+
+impl ModuleList {
+    // The list's key in the manifest.
+    #test(ModuleList.Internal([]))["internal"]
+    #test(ModuleList.Public(["a"]))["public"]
+    fun key(self) -> str {
+        return match self {
+            ModuleList.Internal(ps) => "internal",
+            ModuleList.Public(ps) => "public",
+        }
+    }
+
+    #test(ModuleList.Internal(["a"]))[["a"]]
+    #test(ModuleList.Public(["b.*"]))[["b.*"]]
+    fun patterns(self) -> [str] {
+        return match self {
+            ModuleList.Internal(ps) => ps,
+            ModuleList.Public(ps) => ps,
+        }
+    }
+
+    // Whether the module `name` (its path below the package, a folder's root
+    // module by the folder's name) is hidden from other packages.
+    #test(ModuleList.Internal(["wire", "parts.*"]), "wire")[true]
+    #test(ModuleList.Internal(["wire", "parts.*"]), "parts")[false]
+    #test(ModuleList.Internal([]), "wire")[false]
+    #test(ModuleList.Public(["parts"]), "wire")[true]
+    #test(ModuleList.Public(["parts"]), "parts")[false]
+    #test(ModuleList.Public(["parts"]), "parts.gear")[true]
+    #test(ModuleList.Public(["parts.*"]), "parts.gear")[false]
+    #test(ModuleList.Public(["parts.*"]), "parts")[true]
+    #test(ModuleList.Public([]), "wire")[true]
+    fun hides(self, name: str) -> bool {
+        return match self {
+            ModuleList.Internal(ps) => is_listed(ps, name),
+            ModuleList.Public(ps) => !is_listed(ps, name),
+        }
+    }
+}
+
+// The list in the manifest `text` of the package imported as `pkg`, of which
+// only `[modules]` is looked at. The package's root module, `pkg` itself
+// (`geo/geo.my`), is added to a list of public modules.
+#test("[package]\nname = \"a\"\n", "a")[Ok(ModuleList.Internal([]))]
+#test("[modules]\ninternal = [\"wire\", \"parts.*\"]\n", "a")[Ok(ModuleList.Internal(["wire", "parts.*"]))]
+#test("[modules]\npublic = [\"parts.*\"]\n", "a")[Ok(ModuleList.Public(["parts.*", "a"]))]
+#test("[modules]\npublic = []\n", "a")[Ok(ModuleList.Public(["a"]))]
+#test("[modules]\ninternal = 1\n", "a")[Err(Flaw { msg: "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", pos: TomlPos { line: 2, col: 12, end_line: 2, end_col: 13 } })]
+#test("[modules\n", "a")[Err(Flaw { msg: "expected '.' or ']' in a table header", pos: TomlPos { line: 1, col: 9, end_line: 0, end_col: 0 } })]
+pub fun module_list(text: str, pkg: str) -> Result<ModuleList, Flaw> {
     let doc = match parse_doc(text) {
         Ok(d) => d,
         Err(e) => { return Err(Flaw { msg: e.msg, pos: TomlPos { line: e.line, col: e.col, end_line: 0, end_col: 0 } }) },
@@ -33,25 +88,38 @@ pub fun internal_modules(text: str) -> Result<[str], Flaw> {
     match doc.root {
         Toml.Table(members) => {
             for (key, v) in members {
-                if key == "modules" { return modules_table(doc, v) }
+                if key == "modules" {
+                    match modules_table(doc, v)? {
+                        ModuleList.Public(ps) => {
+                            var public = ps
+                            public.push(pkg)
+                            return Ok(ModuleList.Public(public))
+                        },
+                        ModuleList.Internal(ps) => { return Ok(ModuleList.Internal(ps)) },
+                    }
+                }
             }
         },
         _ => {},
     }
-    return Ok([])
+    return Ok(ModuleList.Internal([]))
 }
 
-// The patterns of the `[modules]` table `v` of the manifest `doc`, checked.
-pub fun modules_table(doc: TomlDoc, v: Toml) -> Result<[str], Flaw> {
-    var out: [str] = []
+// The list of the `[modules]` table `v` of the manifest `doc`, checked.
+pub fun modules_table(doc: TomlDoc, v: Toml) -> Result<ModuleList, Flaw> {
+    var list = ""
+    var patterns: [str] = []
     let members = match v {
         Toml.Table(ms) => ms,
         _ => { return Err(Flaw { msg: "'modules' must be a table", pos: found(value_pos(doc, ["modules"])) }) },
     }
     for (key, value) in members {
-        if key != "internal" { return Err(Flaw { msg: format("unknown key '{}' in [modules] (it has internal)", key), pos: found(key_pos(doc, ["modules", key])) }) }
+        let key_at = found(key_pos(doc, ["modules", key]))
+        if key != "internal" && key != "public" { return Err(Flaw { msg: format("unknown key '{}' in [modules] (it has internal or public)", key), pos: key_at }) }
+        if list != "" { return Err(Flaw { msg: "[modules] has 'internal' or 'public', not both: list the modules other packages can't import, or those they can", pos: key_at }) }
+        list = key
         let at = found(value_pos(doc, ["modules", key]))
-        let wrong = Flaw { msg: "'modules.internal' must be an array of module paths, as [\"wire\", \"parts.*\"]", pos: at }
+        let wrong = Flaw { msg: format("'modules.{}' must be an array of module paths, as [\"wire\", \"parts.*\"]", key), pos: at }
         let items = match value {
             Toml.Array(xs) => xs,
             _ => { return Err(wrong) },
@@ -59,14 +127,14 @@ pub fun modules_table(doc: TomlDoc, v: Toml) -> Result<[str], Flaw> {
         for x in items {
             match x {
                 Toml.Str(s) => {
-                    if !is_pattern(s) { return Err(Flaw { msg: format("'{}' in 'modules.internal' is no module path: write \"x\" for one module, \"x.*\" for all below it", s), pos: at }) }
-                    out.push(s)
+                    if !is_pattern(s) { return Err(Flaw { msg: format("'{}' in 'modules.{}' is no module path: write \"x\" for one module, \"x.*\" for all below it", s, key), pos: at }) }
+                    patterns.push(s)
                 },
                 _ => { return Err(wrong) },
             }
         }
     }
-    return Ok(out)
+    return Ok(if list == "public" { ModuleList.Public(patterns) } else { ModuleList.Internal(patterns) })
 }
 
 fun found(pos: Option<TomlPos>) -> TomlPos {
@@ -122,7 +190,7 @@ pub fun without_star(s: str) -> str {
 #test(["wire", "parts.*"], "parts.gear.tooth")[true]
 #test(["wire", "parts.*"], "partsx.gear")[false]
 #test([], "wire")[false]
-pub fun is_internal(patterns: [str], name: str) -> bool {
+fun is_listed(patterns: [str], name: str) -> bool {
     for p in patterns {
         if p.ends_with(".*") {
             if name.starts_with(p[:p.len() - 1]) { return true }

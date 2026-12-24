@@ -10,8 +10,8 @@ line::
 
     //~ type error: cannot assign
 
-The leading ``<lex|parse|module|type|runtime> error`` selects the pipeline stage
-that must fail (lexer / parser / module loader / type-checker / interpreter),
+The leading ``<lex|parse|manifest|module|type|runtime> error`` selects the pipeline stage
+that must fail (lexer / parser / a manifest / module loader / type-checker / interpreter),
 and the trailing text is a substring the diagnostic message must contain. This
 catches two kinds of regression at once: a feature that silently *stops*
 rejecting bad input, and one that starts rejecting it for the *wrong* reason or
@@ -60,6 +60,9 @@ outside its package only, D395) names it, with a directory relative to
 
     //~ package: shapes=packages/shapes
 
+A `manifest error` stands in the `myla.toml` of such a package, where its
+`span` and position are.
+
 The diagnostics are the retired Python toolchain's, recorded
 (`tests/burn/_golden.py`, MYLA-219): the stage that failed, its messages,
 notes and positions, and the text its carets underline. A file without a
@@ -81,7 +84,7 @@ ERRORS_DIR = os.path.abspath(
 )
 _REPO = os.path.dirname(os.path.dirname(ERRORS_DIR))
 
-_DIRECTIVE = re.compile(r"//~\s*(lex|parse|module|type|runtime)\s+error:\s*(.*?)\s*$")
+_DIRECTIVE = re.compile(r"//~\s*(lex|parse|manifest|module|type|runtime)\s+error:\s*(.*?)\s*$")
 _NATIVE = re.compile(r"//~\s*native:\s*(.*?)\s*$")
 _CHECKED = re.compile(r"//~\s*checked\s*$")
 _SPAN = re.compile(r"//~\s*span:\s?(.*?)$")
@@ -174,7 +177,7 @@ def _diagnostic(phase: str, path: str) -> dict | None:
     return None
 
 
-_HEADER = re.compile(r"^(lex|parse|module|type|runtime) error: (.*)$")
+_HEADER = re.compile(r"^(lex|parse|manifest|module|type|runtime) error: (.*)$")
 _NOTE_HEADER = re.compile(r"^(note|help): (.*)$")
 _WHERE = re.compile(r"^\s*--> (.*):(\d+):(\d+)$")
 _GUTTER = re.compile(r"^\s*(\d+) \| (.*)$")

@@ -1,0 +1,2 @@
+// The package's root module, public without being listed.
+pub from .wire import load

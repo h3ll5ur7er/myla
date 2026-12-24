@@ -1,0 +1,5 @@
+// Internal: the package's myla.toml doesn't list it.
+#test(3)[6]
+pub fun load(weight: int) -> int {
+    return weight * 2
+}

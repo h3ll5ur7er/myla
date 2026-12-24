@@ -1,0 +1,6 @@
+[package]
+name = "cogs"
+version = "1.0.0"
+
+[modules]
+public = ["teeth"]
