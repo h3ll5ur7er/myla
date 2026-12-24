@@ -149,6 +149,24 @@ Both lists take the same patterns:
 | `"parts.gear"` | the module `gear` in the folder `parts` |
 | `"parts.*"` | every module below `parts`, at any depth, but not `parts` itself |
 
+`except` takes modules out of the list again. Use it when a pattern with `.*` names a few too many:
+
+```toml
+[modules]
+internal = ["parts.*"]
+except = ["parts.gear"]
+```
+
+Everything below `parts` is hidden, and `parts.gear` can be imported. Beside `public` it works the other way: here everything below `parts` can be imported, but not `parts.raw`:
+
+```toml
+[modules]
+public = ["parts.*"]
+except = ["parts.raw"]
+```
+
+`except` takes the same patterns. It always wins over the list, wherever it stands in the table.
+
 Another package, or a program, that imports a hidden module gets an error:
 
 ```
@@ -164,6 +182,8 @@ manifest error: [modules] has 'internal' or 'public', not both: list the modules
 - The package's own modules and its tests import them as before.
 - A public module can pass on what others may use: `pub from .wire import Load`. Users then write `from geo import Load`.
 - Paths start below the package, without its name: `"wire"`, not `"geo.wire"`. In the package itself, `myla check` reports a pattern that names no module.
+- The package's `myla check` also reports an `except` pattern that changes nothing because no pattern of the list covers it: `except = ["wire"]` beside `internal = ["parts.*"]`. The root module can't be taken out of a `public` list.
+- `except` without `internal` or `public` is an error.
 - Editors don't offer internal modules outside their package.
 
 `priv` hides a member of a type, `internal` a whole module. A library usually has one public module, named as the package, and keeps the rest internal: `public = []` says just that.
