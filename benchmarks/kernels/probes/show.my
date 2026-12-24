@@ -1,0 +1,40 @@
+// What a program waits for `w.present(img, damage)` of a whole window on the
+// display the environment names, the canvas changed before each as a frame
+// does it: the fastest of the presents after the first two, in milliseconds.
+// The arguments: the window's width and height.
+import std.draw as draw
+import std.image as image
+import std.num as num
+import std.process as process
+import std.time as time
+import std.window as window
+
+async fun main() {
+    let args = process.args()
+    let w = num.parse_int(args[1]).expect("a width") as int
+    let h = num.parse_int(args[2]).expect("a height") as int
+    var win = window.open("a probe", w, h, false).expect("a window")
+    var c = draw.blank(w, h, image.rgb(1u8, 2u8, 3u8))
+    var best: int64 = -1
+    var shown = 0
+    for i in 0..12 {
+        win.request_frame()
+        var due = false
+        while !due {
+            due = match (await win.next_event()).expect("an open window") {
+                Frame(_) => true
+                _ => false
+            }
+        }
+        c.set_pixel(0, 0, image.rgb(i as uint8, 0u8, 0u8))
+        let t0 = time.now_ns()
+        win.present(c.image, []).expect("shown")
+        let ns = time.now_ns() - t0
+        shown += 1
+        if i >= 2 && (best < 0 || ns < best) {
+            best = ns
+        }
+    }
+    print(f"present {(best as float) / 1000000.0:.2} {w}x{h}/{shown}")
+    win.close()
+}

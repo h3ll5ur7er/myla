@@ -158,7 +158,7 @@ class UnderWine(unittest.TestCase):
         cls.env |= {"WINEPREFIX": os.path.join(cls.dir, "wine"), "WINEDEBUG": "-all", "DISPLAY": display, "LC_ALL": "C.UTF-8"}
         xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"], **QUIET)
         cls.addClassCleanup(xvfb.wait)
-        cls.addClassCleanup(xvfb.kill)
+        cls.addClassCleanup(xvfb.terminate)
         for _ in range(200):
             if os.path.exists(f"/tmp/.X11-unix/X{display[1:]}"):
                 break

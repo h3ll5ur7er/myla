@@ -1167,8 +1167,6 @@ pub struct Canvas {
     priv ox: int,
     priv oy: int,
     priv layers: [Layer],
-    priv cleared: [uint8],
-    priv cleared_color: Color,
 }
 
 // A mask of no pixels, at the origin.
@@ -1180,8 +1178,7 @@ fun no_mask() -> Mask {
 pub fun canvas(img: Image8) -> Canvas {
     let rgba = img.convert(Layout.Rgba)
     return Canvas { image: rgba, transform: Mat3.identity(), clip: Rect { x: 0, y: 0, w: rgba.width, h: rgba.height },
-        stack: [], scratch: [], clip_mask: no_mask(), masked: false, ox: 0, oy: 0, layers: [],
-        cleared: [], cleared_color: Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 } }
+        stack: [], scratch: [], clip_mask: no_mask(), masked: false, ox: 0, oy: 0, layers: [] }
 }
 
 // A `width` by `height` canvas of `background`.
@@ -1338,15 +1335,12 @@ impl Canvas {
             }
             return
         }
-        let whole = r.w == self.image.width && r.h == self.image.height
-        if whole && self.cleared_color == color && self.cleared.len() == self.image.data.len() {
-            self.image.data = self.cleared
-            return
-        }
         // over the list taken out of the canvas (a write through
         // `self.image` costs more than the write): the first row's first
         // pixel, copied over the row in doubling runs, the row over the
-        // others (block copies natively, MYLA-1225)
+        // others (block copies natively, MYLA-1225). Nothing keeps the
+        // cleared pixels for the next clear: the canvas would share them, and
+        // the first pixel drawn would copy the whole picture (MYLA-2031)
         var d = self.image.data
         self.image.data = []
         if r.w > 0 && r.h > 0 {
@@ -1368,10 +1362,6 @@ impl Canvas {
             }
         }
         self.image.data = d
-        if whole {
-            self.cleared = d
-            self.cleared_color = color
-        }
     }
 
     // Moves the pixels in a rectangle by `(dx, dy)`. What leaves the rectangle
@@ -1879,7 +1869,7 @@ impl Canvas {
         if self.layers.len() == 0 {
             return
         }
-        let l = self.layers.pop()
+        var l = self.layers.pop()
         while self.stack.len() >= l.depth {
             let s = self.stack.pop()
             self.transform = s.transform
@@ -1891,6 +1881,9 @@ impl Canvas {
         let sx = self.ox
         let sy = self.oy
         self.image = l.parent
+        // (`l` lives to the function's end: still holding the picture under
+        // the layer, it would have the first pixel written copy all of it)
+        l.parent = no_mask().image
         self.ox = l.ox
         self.oy = l.oy
         if l.opacity == 0 {
@@ -3598,8 +3591,7 @@ fun scrolling() {
 }
 
 // A clear of the whole canvas after drawing gives the cleared image again,
-// whatever was drawn in between, and another colour or a part of the
-// canvas is cleared pixel by pixel.
+// whatever was drawn in between; another colour, and a part of the canvas.
 #test
 fun clearing_again() {
     let white = image.rgb(255u8, 255u8, 255u8)

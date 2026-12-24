@@ -373,14 +373,6 @@ fun composed_units(caret: int, us: [(int, int)]) -> (str, int, (int, int)) {
     return (c.text, c.at, c.target)
 }
 
-// The picture `img` (RGBA) as Windows' BGRX words, the rectangle `r` of it:
-// std.image's `to_bgra`, opaque, as the window is.
-#test(Image { width: 2, height: 1, layout: Layout.Rgba, data: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 255u8] }, Rect { x: 1, y: 0, w: 1, h: 1 })[[7u8, 6u8, 5u8, 255u8]]
-#test(Image { width: 1, height: 1, layout: Layout.Rgba, data: [10u8, 20u8, 30u8, 0u8] }, Rect { x: 0, y: 0, w: 1, h: 1 })[[30u8, 20u8, 10u8, 255u8]]
-pub fun bgrx(img: Image8, r: Rect) -> [uint8] {
-    return image.to_bgra(img, r, true)
-}
-
 // BGRX words (a screenshot's) as RGBA, opaque.
 #test([30u8, 20u8, 10u8, 0u8, 1u8, 2u8, 3u8, 9u8])[[10u8, 20u8, 30u8, 255u8, 3u8, 2u8, 1u8, 255u8]]
 pub fun rgba_of_bgrx(data: [uint8]) -> [uint8] {
@@ -460,12 +452,11 @@ impl Win {
         if self.rec == 0 {
             return -os.BAD_HANDLE
         }
-        let data = bgrx(img, r)
-        if data.len() == 0 {
+        let c = r.intersect(image.rect(0, 0, img.width, img.height))
+        if c.is_empty() {
             return 0
         }
-        let c = r.intersect(image.rect(0, 0, img.width, img.height))
-        return os.window_show(self.rec, __list_addr(data) + 16, c.x as int64, c.y as int64, c.w as int64, c.h as int64,
+        return os.window_show(self.rec, __list_addr(img.data) + 16, c.x as int64, c.y as int64, c.w as int64, c.h as int64,
                               img.width as int64, img.height as int64)
     }
 

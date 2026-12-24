@@ -1,25 +1,54 @@
-// The conversions a finished picture goes through on its way to the screen, for a
-// 3840 x 2160 picture: X11's, Windows' and Wayland's, the last into the memory it
-// shares with the compositor (here, a list's; probes.py lends the address).
+// The conversions a finished picture goes through on its way to the screen, for
+// a picture of 3840 x 2160 and one of 1280 x 800, whole and all but a frame of
+// one pixel (a part, as damage usually is): X11's, Windows' and Wayland's, the
+// last into the memory it shares with the compositor (here, a list's;
+// probes.py lends the address), as Windows' window writes into the picture it
+// keeps; and X11's in the pieces of 256 KiB in which its window writes a
+// request. The fastest of 8 in turn, in milliseconds.
 import std.image as image
 import std.time as time
 from std.systems import x11, wayland // the probe's own copy of std has it
 from std.algebra import address_of
 
-fun main() {
-    let w = 3840
-    let h = 2160
+fun least(best: float, since: int64) -> float {
+    let t = ((time.now_ns() - since) as float) / 1000000.0
+    return if best < 0.0 || t < best { t } else { best }
+}
+
+fun measure(w: int, h: int, r: image.Rect, name: str) {
     let img: image.Image8 = image.new(w, h, image.Layout.Rgba, 90u8)
     let shared: image.Image8 = image.new(w, h, image.Layout.Rgba, 0u8)
-    let whole = image.rect(0, 0, w, h)
-    let ms = (since: int64) => ((time.now_ns() - since) as float) / 1000000.0
-    let t0 = time.now_ns()
-    let a = x11.rgba_to_bgrx(img.data, w, 0, 0, w, h, true)
-    let t1 = time.now_ns()
-    print(f"X11 {ms(t0):.2} {a[8]}")
-    let b = image.to_bgra(img, whole, true)
-    print(f"Windows {ms(t1):.2} {b[8]}")
-    let t2 = time.now_ns()
-    wayland.put_pixels(address_of(img.data), w, address_of(shared.data), w, whole)
-    print(f"Wayland {ms(t2):.2} {shared.data[8]}")
+    var (a, b, c, d) = (-1.0, -1.0, -1.0, -1.0)
+    let lines = 262144 / (r.w * 4)
+    var sum = 0
+    for _ in 0..8 {
+        let t0 = time.now_ns()
+        let x = x11.rgba_to_bgrx(img.data, w, r.x, r.y, r.w, r.h, true)
+        a = least(a, t0)
+        let t1 = time.now_ns()
+        let y = image.to_bgra(img, r, true)
+        b = least(b, t1)
+        let t2 = time.now_ns()
+        wayland.put_pixels(address_of(img.data), w, address_of(shared.data), w, r)
+        c = least(c, t2)
+        let t3 = time.now_ns()
+        var row = 0
+        while row < r.h {
+            let k = if row + lines < r.h { lines } else { r.h - row }
+            row += x11.rgba_to_bgrx(img.data, w, r.x, r.y + row, r.w, k, true).len() / (r.w * 4)
+        }
+        d = least(d, t3)
+        sum = (x[8] as int) + (y[8] as int) + (shared.data[(w + 1) * 4] as int)
+    }
+    print(f"X11 {a:.2} {name}/{sum}")
+    print(f"X11-pieces {d:.2} {name}/{sum}")
+    print(f"Windows {b:.2} {name}/{sum}")
+    print(f"Wayland {c:.2} {name}/{sum}")
+}
+
+fun main() {
+    for (w, h) in [(3840, 2160), (1280, 800)] {
+        measure(w, h, image.rect(0, 0, w, h), f"{w}x{h}")
+        measure(w, h, image.rect(1, 1, w - 2, h - 2), f"{w}x{h}-part")
+    }
 }

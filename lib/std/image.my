@@ -10,6 +10,7 @@ from std.ioerror import IoError, io_error_name
 import std.list as list_m // `filled`
 import std.float as fl // `is_nan`
 import std.option as option_m // `expect` in the tests
+from .pixels import converted, Order
 
 // The most pixels a decoder allocates unless told otherwise: 2^28.
 pub const MAX_PIXELS: int64 = 0x10000000
@@ -1176,6 +1177,9 @@ pub fun to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8] {
     if img.layout != Layout.Rgba {
         return to_bgra(img.crop(c).convert(Layout.Rgba), Rect { x: 0, y: 0, w: c.w, h: c.h }, opaque)
     }
+    if opaque {
+        return converted([], img.data, img.width, c.x, c.y, c.w, c.h, Order.Bgra)
+    }
     // the whole image is copied at once and converted in place; a part of
     // it is copied pixel by pixel into a list of its size
     let whole = c.w == img.width && c.h == img.height
@@ -1190,7 +1194,7 @@ pub fun to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8] {
             let g = src[s + 1]
             let b = src[s + 2]
             let a = src[s + 3]
-            if opaque || a == 255u8 {
+            if a == 255u8 {
                 out[j] = b
                 out[j + 1] = g
                 out[j + 2] = r

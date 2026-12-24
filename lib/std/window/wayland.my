@@ -26,6 +26,7 @@ from ..ioerror import IoError, from_cause
 from ..image import Rect, rect
 import ..image as image
 import ..platform as os
+import ..pixels as pixels
 import ..str as str_m // rfind, starts_with
 import ..option as option_m // unwrap_or
 import ..int as int_m // max, min
@@ -236,22 +237,9 @@ const MOST_STALE: int = 32
 // whose samples begin at `from`, written as XRGB words into the memory at
 // `to`, `width` pixels wide.
 fun put_pixels(src: int64, stride: int, to: int64, width: int, r: Rect) {
-    for y in r.y..r.y + r.h {
-        var a = src + ((y as int64) * (stride as int64) + (r.x as int64)) * 4
-        var b = to + ((y as int64) * (width as int64) + (r.x as int64)) * 4
-        var left = r.w
-        while left >= 2 {
-            let v = __load64(a)
-            __store64(b, ((v & 1095216660735) << 16) | ((v >> 16) & 1095216660735) | (v & 280375465148160) | -72057589759737856)
-            a += 8
-            b += 8
-            left -= 2
-        }
-        if left > 0 {
-            let v = __load32(a)
-            __store32(b, ((v & 255u32) << 16) | ((v >> 16) & 255u32) | (v & 65280u32) | 4278190080u32)
-        }
-    }
+    let a = src + ((r.y as int64) * (stride as int64) + (r.x as int64)) * 4
+    let b = to + ((r.y as int64) * (width as int64) + (r.x as int64)) * 4
+    pixels.convert(a, stride as int64, b, width as int64, r.w as int64, r.h as int64, pixels.Order.Bgra)
 }
 
 // The rectangle `r` of one buffer's memory copied to another's.

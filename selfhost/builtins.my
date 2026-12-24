@@ -111,6 +111,8 @@ pub const B_SHARED_MEMORY: int32 = 85
 // nor this: its `locale_names`, which reads raw memory on Windows; the
 // interpreter gives its own, the same system's (MYLA-1638)
 pub const B_LOCALE_NAMES: int32 = 86
+// nor std.platform.memory's `raw`, false in the interpreter (MYLA-2032)
+pub const B_RAW: int32 = 87
 
 // Each builtin's name and its code: the one list of the builtins.
 pub fun builtin_codes() -> [str: int32] {
@@ -373,22 +375,24 @@ pub fun is_rt_function_code(c: int32) -> bool {
     return c == B_STAT || c == B_MKDIR || c == B_UNLINK || c == B_RMDIR || c == B_RENAME || c == B_GETCWD || c == B_READ_FILE || c == B_WRITE_FILE || c == B_LIST_DIR || c == B_GETENV || c == B_RUN || c == B_READ || c == B_POLL || c == B_ARGS || c == B_WRITE || c == B_CLOCK_NS || c == B_SLEEP_NS || c == B_DISARM || c == B_SPAWN || c == B_RUN_WITH || c == B_SPAWN_WITH || c == B_REAP || c == B_KILL || c == B_CLOSE || c == B_STR_TO_BYTES || c == B_BYTES_TO_STR || c == B_READ_BYTES || c == B_WRITE_BYTES || c == B_TASKS_WAITING
 }
 
-// The interpreter's codes: the builtins', and std.task's `cancel` and
-// std.platform's `uid` and `shared_memory`, which it takes over.
+// The interpreter's codes: the builtins', and std.task's `cancel`,
+// std.platform's `uid` and others, which it takes over.
 #test()[true]
 fun interp_codes_take_cancel() -> bool {
     return code_of(interp_codes(builtin_codes()), "std$task$cancel") == B_TASK_CANCEL
 }
 
-// `codes` with std.task's `cancel` and std.platform's `uid`,
-// `shared_memory` and `locale_names`, which the interpreter runs itself.
-#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL, "std$platform$uid": B_UID, "std$platform$shared_memory": B_SHARED_MEMORY, "std$platform$locale_names": B_LOCALE_NAMES]]
+// `codes` with std.task's `cancel`, std.platform's `uid`, `shared_memory`
+// and `locale_names`, and std.platform.memory's `raw`, which the interpreter runs
+// itself.
+#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL, "std$platform$uid": B_UID, "std$platform$shared_memory": B_SHARED_MEMORY, "std$platform$locale_names": B_LOCALE_NAMES, "std$platform$memory$raw": B_RAW]]
 pub fun interp_codes(codes: [str: int32]) -> [str: int32] {
     var m = codes
     m["std$task$cancel"] = B_TASK_CANCEL
     m["std$platform$uid"] = B_UID
     m["std$platform$shared_memory"] = B_SHARED_MEMORY
     m["std$platform$locale_names"] = B_LOCALE_NAMES
+    m["std$platform$memory$raw"] = B_RAW
     return m
 }
 
