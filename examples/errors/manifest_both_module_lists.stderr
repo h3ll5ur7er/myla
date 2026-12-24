@@ -1,0 +1,5 @@
+manifest error: [modules] has 'internal' or 'public', not both: list the modules other packages can't import, or those they can
+  --> examples/errors/packages/axles/myla.toml:7:1
+  |
+7 | public = ["spokes"]
+  | ^^^^^^

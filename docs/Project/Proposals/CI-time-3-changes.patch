@@ -1,0 +1,164 @@
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -29,8 +29,80 @@
+   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+ 
+ jobs:
++  changes:
++    # what a pull request changes, so that the jobs it can't break don't run
++    # (MYLA-2056): `toolchain` for everything, unless every file is of the
++    # website, the VS Code extension or the texts. A push to master and a
++    # manual run always run everything
++    name: What this change touches
++    runs-on: ubuntu-24.04
++    timeout-minutes: 5
++    outputs:
++      toolchain: ${{ steps.files.outputs.toolchain }}
++      extension: ${{ steps.files.outputs.extension }}
++    steps:
++      - uses: actions/checkout@v7
++        with:
++          fetch-depth: 2
++      # (a pull request's checkout is its merge commit: the first parent is
++      # the branch it goes to)
++      - id: files
++        env:
++          EVENT: ${{ github.event_name }}
++        run: |
++          toolchain=false extension=false
++          if [ "$EVENT" != pull_request ]; then
++            toolchain=true extension=true
++          else
++            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/files"
++            cat "$RUNNER_TEMP/files"
++            while IFS= read -r file; do
++              case "$file" in
++                vscode-extension/*) extension=true ;;
++                website/*|docs/*|tasks/*|learn/*) ;;
++                *) toolchain=true extension=true ;;
++              esac
++            done < "$RUNNER_TEMP/files"
++          fi
++          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
++          echo "extension=$extension" >> "$GITHUB_OUTPUT"
++
++  burn-texts:
++    # the suites that read the wiki, the tasks, the course, the website or the
++    # extension, for a change of nothing else; the burn jobs run them otherwise
++    name: The burn suites that read the texts
++    needs: changes
++    if: needs.changes.outputs.toolchain != 'true'
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
++    steps:
++      - uses: actions/checkout@v7
++      - uses: actions/setup-node@v7
++        with:
++          node-version: "22"
++          cache: npm
++          cache-dependency-path: editor/tree-sitter-myla/package-lock.json
++      - name: gdb, clang and lld
++        run: |
++          sudo apt-get update -qq
++          sudo apt-get install -y -qq gdb clang lld
++      - uses: actions/cache@v6
++        with:
++          path: build/test-tools
++          key: test-tools-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
++      - name: tree-sitter CLI for the editor-grammar tests (MYLA-77)
++        run: |
++          npm ci --no-audit --no-fund --ignore-scripts --prefix editor/tree-sitter-myla
++          cd editor/tree-sitter-myla/node_modules/tree-sitter-cli && node install.js
++      - name: The suites
++        run: >-
++          python3 scripts/test-target.py host test_doc_blocks test_decisions_page test_check_tasks test_website
++          test_genbeya_lite test_grammar test_lsp test_nn test_vscode_debugger test_vscode_preview test_windows_runner
++
+   burn:
+     name: Burn tests (native builds, error corpus, self-hosting gates), ${{ matrix.shard }} of 2
++    needs: changes
++    if: needs.changes.outputs.toolchain == 'true'
+     runs-on: ubuntu-24.04
+     # a shard takes about 13 minutes; the runner's apt took 18 to 37 minutes
+     # to install the tools on 2026-11-18 (PR #81)
+@@ -103,6 +175,8 @@
+     # on the host (tests/burn/_native.py's READS_X86) and are skipped here;
+     # no MYLA_REQUIRE_TARGETS, which asks for qemu and Wine
+     name: Burn tests on aarch64 (native, ubuntu-24.04-arm), ${{ matrix.shard }} of 4
++    needs: changes
++    if: needs.changes.outputs.toolchain == 'true'
+     runs-on: ubuntu-24.04-arm
+     # in one job it took 72 of 75 minutes in December 2026; a shard about 17
+     timeout-minutes: 45
+@@ -186,6 +260,8 @@
+     # suite on machines of their own (burn-arm64, burn-windows; D296), not
+     # under qemu and Wine
+     name: Burn suites on ${{ matrix.target }}
++    needs: changes
++    if: needs.changes.outputs.toolchain == 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 60
+     strategy:
+@@ -218,6 +294,8 @@
+     # an endless recursion (D158, MYLA-297); and tools/wasm/window.html,
+     # examples with a window run on a canvas through JSPI (MYLA-1146)
+     name: The wasm playground page in a browser
++    needs: changes
++    if: needs.changes.outputs.toolchain == 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 20
+     steps:
+@@ -244,6 +322,8 @@
+ 
+   bootstrap:
+     name: Bootstrap fixed point
++    needs: changes
++    if: needs.changes.outputs.toolchain == 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 30
+     steps:
+@@ -289,6 +369,8 @@
+     # bootstrap` from the aarch64 seed with the machine's own as and ld, then
+     # build/myla targets the machine without --target
+     name: Bootstrap on aarch64 (just bootstrap)
++    needs: changes
++    if: needs.changes.outputs.toolchain == 'true'
+     runs-on: ubuntu-24.04-arm
+     timeout-minutes: 30
+     steps:
+@@ -348,6 +430,8 @@
+     # `scripts/test-target.py host`; a test Windows can't run says so
+     # (`linux_only` with its reason)
+     name: Burn suites on Windows (native, windows-latest), ${{ matrix.shard }} of 3
++    needs: changes
++    if: needs.changes.outputs.toolchain == 'true'
+     runs-on: windows-latest
+     # in one job it took 47 to 56 minutes in December 2026; a shard about 15
+     timeout-minutes: 45
+@@ -401,6 +485,8 @@
+     # example built by build/myla.exe against what its interpreter gives.
+     # The tools the windows job publishes stay those built on Linux (D233)
+     name: Bootstrap on Windows (Git Bash, LLVM)
++    needs: changes
++    if: needs.changes.outputs.toolchain == 'true'
+     runs-on: windows-latest
+     timeout-minutes: 30
+     defaults:
+@@ -455,6 +541,8 @@
+     # myla.exe and myla-lsp.exe, and what each must print and exit with
+     # (the examples' from the interpreter here), in one artifact (MYLA-708)
+     name: Windows programs, built on Linux
++    needs: changes
++    if: needs.changes.outputs.toolchain == 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 30
+     steps:
+@@ -532,6 +620,8 @@
+ 
+   vscode-extension:
+     name: VS Code extension (typecheck, lint, tests, .vsix)
++    needs: changes
++    if: needs.changes.outputs.extension == 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 15
+     defaults:

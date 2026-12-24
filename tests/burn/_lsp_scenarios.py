@@ -743,6 +743,36 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertEqual(self.labels(other, 1, len("import .parts.")), ["gear", "parts"])
         self.assertIn("shapes", self.labels(other, 0, len("import .")))
 
+    def test_a_list_of_public_modules_completes_them_and_the_root(self):
+        # MYLA-2040: `[modules] public`: only what it lists is offered
+        # outside the package, and the root module
+        self.write_in(self.geo, "src/parts/parts.my", "pub fun p() -> int {\n    return 1\n}\n")
+        self.write_in(self.geo, "src/parts/gear.my", "pub fun g() -> int {\n    return 1\n}\n")
+        self.write_in(self.geo, "src/bits/bit.my", "pub fun b() -> int {\n    return 1\n}\n")
+        self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\npublic = ["parts.*"]\n')
+        uri = self.open_src("src/main.my", "import geo.\nfrom geo.shapes import \nimport geo.parts.\nfrom geo import \nfrom geo.parts import \n")
+        self.assertEqual(self.labels(uri, 0, len("import geo.")), ["geo", "parts"])
+        self.assertEqual(self.labels(uri, 1, len("from geo.shapes import ")), [])
+        self.assertEqual(self.labels(uri, 2, len("import geo.parts.")), ["gear"])
+        self.assertIn("area", self.labels(uri, 3, len("from geo import ")))
+        self.assertEqual(self.labels(uri, 4, len("from geo.parts import ")), [])
+        path = self.write_in(self.geo, "src/other.my", "")
+        other = _uri(path)
+        self.client.send("textDocument/didOpen", {"textDocument": {"uri": other, "languageId": "myla", "version": 1, "text": "import .\n"}})
+        self.assertIn("shapes", self.labels(other, 0, len("import .")))
+        self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\npublic = []\n')
+        self.assertEqual(self.labels(uri, 0, len("import geo.")), ["geo"])
+        self.assertEqual(self.labels(uri, 2, len("import geo.parts.")), [])
+        # a folder's root module hidden by name isn't offered from inside the folder
+        self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\ninternal = ["parts"]\n')
+        self.assertEqual(self.labels(uri, 2, len("import geo.parts.")), ["gear"])
+
+    def test_an_import_of_a_module_not_listed_as_public_is_an_error(self):
+        self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\npublic = []\n')
+        uri = self.open_src("src/main.my", APP_MAIN)
+        self.assertEqual(self.client.diagnostics(1), {uri: ["cannot import 'geo.shapes': the module is internal to package 'geo'\n"
+                                                             "note: its package's myla.toml doesn't list it under [modules] public"]})
+
     def test_an_import_of_an_internal_module_is_an_error(self):
         self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\ninternal = ["shapes"]\n')
         uri = self.open_src("src/main.my", APP_MAIN)

@@ -1,5 +1,5 @@
 """Every standard library module's own `#test` cases pass, interpreted and
-natively (MYLA-325, D164), and on the target MYLA_TEST_TARGET names
+natively, the two reports the same (MYLA-325, D164), and on the target MYLA_TEST_TARGET names
 (`scripts/test-target.py`): on wasm32 under Node and on Windows under Wine,
 where `myla test` runs the harness again after each case that ends a run
 (MYLA-370); under qemu-aarch64 it is excused (`_targets.py`: a qemu process
@@ -19,12 +19,13 @@ nowhere, MYLA-325).
 """
 from __future__ import annotations
 
+import functools
 import glob
 import os
 import subprocess
 import unittest
 
-from ._native import BUILD_TARGET, CAN_BUILD_NATIVE, SKIP_REASON, TEST_TARGET, target_flags
+from ._native import BUILD_TARGET, CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, TEST_TARGET, target_flags
 from ._targets import program_excuse
 from ._tools import STDLIB_ROOT, selfhost_tool
 
@@ -61,7 +62,10 @@ def _case_counts() -> dict[str, int]:
 _COUNTS = _case_counts()
 
 
+@functools.cache
 def _test(name: str, *flags: str) -> subprocess.CompletedProcess:
+    """`myla test` of the module `name`, run once for the tests that read its
+    report."""
     path = os.path.join(STDLIB_ROOT, "std", *(name + ".my").split("/"))
     env = dict(os.environ)
     if TEST_TARGET == "wasm32-wasi":
@@ -113,6 +117,25 @@ class StdModuleCases(unittest.TestCase):
                 if why:
                     self.skipTest(why)
                 self._passes_all(_test(name, *flags), name)
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    @unittest.skipIf(TEST_TARGET, "the native report is the host's: a target's is held to every case passed")
+    def test_the_native_report_is_the_interpreters(self) -> None:
+        # line for line, every platform module's too (MYLA-307; the examples'
+        # in test_test_native): the runs of the two tests above, read again
+        for name in _modules(None):
+            if name in NOT_NATIVE:
+                continue
+            with self.subTest(module=name):
+                interp, native = _test(name), _test(name, "--native")
+                if ON_WINDOWS and name == "platform/platform":
+                    # Linux's std.platform: natively on Windows its place is
+                    # platform_windows.my's, whose cases run there (S3)
+                    self.assertEqual((native.stdout, native.returncode), ("", 1))
+                    self.assertIn("is std.platform for x86_64-linux; for x86_64-windows it is", native.stderr)
+                    continue
+                self.assertEqual((native.stdout, native.stderr, native.returncode),
+                                 (interp.stdout, interp.stderr, interp.returncode))
 
 
 class RootSpellings(unittest.TestCase):

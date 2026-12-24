@@ -84,9 +84,7 @@ SUITES = [
     # std.window in a page, on a fake canvas under Node (MYLA-1145): wasm32's
     # alone, excused on the others
     "tests.burn.test_window_page",
-    # std.http's router (D202): last, so the suites before it keep the
-    # schedule they had without it (the timing tests among them, test_http's
-    # and test_stdio's, run beside the same neighbours)
+    # std.http's router (D202)
     "tests.burn.test_router",
     "tests.burn.test_ui_automation",
 ]

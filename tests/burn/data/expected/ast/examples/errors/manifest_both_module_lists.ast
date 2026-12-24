@@ -1,0 +1,2 @@
+(import (ipath 0 ["axles"]) nil "axles" false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (getfield (name "axles") "axles") [])]))]) [] [] nil false)

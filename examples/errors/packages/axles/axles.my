@@ -1,0 +1,5 @@
+// A package whose myla.toml has both lists of modules.
+#test()[2]
+pub fun axles() -> int {
+    return 2
+}
