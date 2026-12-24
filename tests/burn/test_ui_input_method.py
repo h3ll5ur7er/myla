@@ -224,7 +224,10 @@ class Fake:
 
     def __init__(self, address: str) -> None:
         argv, exe = run_argv(built("fake_ibus", FAKE), "fake_ibus", [])
-        self.proc = subprocess.Popen(argv, executable=exe, env=dict(os.environ, IBUS_ADDRESS=address),
+        # one worker: the fake answers each call in a task of its own, and on
+        # several a key's task could reach the engine before the task of the
+        # Reset sent just before it ('fg' composed for 'g' on CI)
+        self.proc = subprocess.Popen(argv, executable=exe, env=dict(os.environ, IBUS_ADDRESS=address, MYLA_THREADS="1"),
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         assert self.proc.stdout.readline() == "ready\n"
 
