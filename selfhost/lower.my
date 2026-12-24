@@ -1096,11 +1096,13 @@ impl Lower {
 
     fun declare_as(var self, name: str, slot: int32, fixed: bool) {
         self.scopes[self.scopes.len() - 1].push(Local { name: name, slot: slot, fixed: fixed })
-        // the scope the local lives in, for the frame layout (MYLA-183): a
-        // slot declared in two scopes keeps a cell of its own (-2)
+        // the scope the local lives in, for the frame layout (MYLA-183): this
+        // one, or the one around it the slot was made in (`scoped_slot`,
+        // MYLA-2090); a slot declared in two scopes keeps a cell of its own
+        // (-2)
         let here = self.scope_ids[self.scope_ids.len() - 1]
         let was = self.f.slots[slot].scope
-        if was == -1 { self.f.slots[slot].scope = here } else if was != here { self.f.slots[slot].scope = -2 }
+        if was == -1 { self.f.slots[slot].scope = here } else if !contains_int(self.scope_ids, was) { self.f.slots[slot].scope = -2 }
     }
 
     // A scope opens: its index in `f.scope_parent`, under the innermost open one.
@@ -2919,6 +2921,10 @@ impl Lower {
 
     // `for v in start..end { body }`: the variable and the end in slots, the
     // end evaluated once, the variable incremented (wrapping) after the body.
+    // Both slots live in a scope of the loop's own, around the body's and
+    // those the start and the end open: the variable holds the start while
+    // the end is evaluated, so it can't share a cell with the end's variables
+    // (MYLA-2090).
     fun for_range(var self, cg: CodeGen, vn: str, start: Option<Expr>, end: Option<Expr>, body: Block, iter: Option<Expr>) {
         match iter {
             Some(it) => {
@@ -2931,8 +2937,9 @@ impl Lower {
             Some(e) => cg.type_of(e.id)
             None => Type.TInt(32, true)
         }
-        let lv = self.new_slot(vn, loop_t, 8, -1, false)
-        let fe = self.new_slot("__end", loop_t, 8, -1, false)
+        self.open_scope()
+        let lv = self.scoped_slot(cg, vn, loop_t, false)
+        let fe = self.scoped_slot(cg, "__end", loop_t, false)
         // what is known of the variable for bounds checks (MYLA-251): it
         // only grows, from a start that isn't negative, and stays below
         // the end, which may be a length that can't change meanwhile
@@ -2987,6 +2994,7 @@ impl Lower {
         self.add(Inst.Store(lv, y))
         self.range_test(lv, fe, loop_t, body_b, done)
         self.start(done)
+        self.close_scope()
     }
 
     // The list or string `e` names, for bounds checks (MYLA-251), when its
