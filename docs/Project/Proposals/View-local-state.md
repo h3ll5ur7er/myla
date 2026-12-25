@@ -96,7 +96,7 @@ Two facts decide the designs:
 The second fact as a program (tested by the wiki's blocks; the spike below is the full mechanism):
 
 ```myla
-from std.json import Json, ToJson, FromJson
+from std.data.json import Json, ToJson, FromJson
 
 // What a view is made of, in miniature: the slot's first value and the
 // view built from the stored value, both erased to std.json's `Json`.

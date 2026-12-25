@@ -816,7 +816,8 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertLessEqual({"image", "data", "collections", "linalg"}, set(std))
         self.assertEqual({"png", "json", "deque", "vector"} & set(std), set())
         self.assertEqual(self.labels(uri, 1, len("import std.image.")),
-                         ["bmp", "gif", "imageio", "imgproc", "jpeg", "png", "pnm", "qoi", "tiff"])
+                         # `image` is the folder's root, by its longer path (MYLA-2171)
+                         ["bmp", "gif", "image", "imageio", "imgproc", "jpeg", "png", "pnm", "qoi", "tiff"])
         self.assertEqual(self.labels(uri, 2, len("import std.data.")), ["csv", "ini", "json", "toml", "xml", "yaml"])
         self.assertIn("Image", self.labels(uri, 3, len("from std.image import ")))
 
