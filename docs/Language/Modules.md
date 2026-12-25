@@ -258,7 +258,7 @@ A program that says `geo.grids = false` is built without the first `return` and 
 - **`import std.math`, then `math.sqrt`**: `unknown name 'math'`. Add `as math`.
 - **`module 'geometry' does not export 'size'`**: `declarations are private unless marked 'pub'`. Mark it.
 - **`cannot import 'std.rt': the module is internal to the standard library`**: it isn't for programs. Look for what you need in [[Language/Standard-library]].
-- **`cannot import 'std.locale_de_ch': the module is now 'std.locale.de_ch'`**: write the name it gives. In a module that `myla i18n gen` wrote, run `myla i18n gen` again.
+- **`cannot import 'std.json': the module is now 'std.data.json'`**: the module has moved. Write the name it gives. When it is a `std.locale_…` in a module that `myla i18n gen` wrote, run `myla i18n gen` again.
 - **`from m import *`**: `expected an imported name, found '*'`. List the names.
 - **`import geometry` for a file in a subfolder**: the path starts at the main file's folder. For a neighbour of the current file, write `.geometry`.
 - **`args.Spec { … }`**: `unknown function 'args.Spec'`. A literal needs `from std.args import Spec`.

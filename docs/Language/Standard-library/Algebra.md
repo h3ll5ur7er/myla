@@ -1,9 +1,9 @@
-# std.algebra
+# std.linalg.algebra
 
 For generic code that needs a zero or a one of a type it doesn't know, such as a sum over any kind of number.
 
 ```myla
-from std.algebra import Zero
+from std.linalg.algebra import Zero
 
 fun total<T: Add + Zero>(xs: [T]) -> T {
     var sum = T.zero()

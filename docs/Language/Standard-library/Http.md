@@ -274,7 +274,7 @@ With `json` and `json_body`, a handler works with your own types. It returns `Ok
 
 ```myla
 import std.http as http
-import std.json as json
+import std.data.json as json
 from std.http import Request, Response
 
 #derive(Json)

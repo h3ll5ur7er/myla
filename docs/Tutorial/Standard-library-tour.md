@@ -83,7 +83,7 @@ A regular expression describes what to look for: `[0-9]+` means "one or more dig
 JSON is a text format that nearly every program can read. `#derive(Json)` lets a struct be written and read:
 
 ```myla
-import std.json as json
+import std.data.json as json
 
 #derive(Json)
 struct Player {
@@ -109,8 +109,8 @@ Combine this with [[Tutorial/Files-and-the-command-line]] and your program remem
 ## More collections
 
 ```myla
-import std.heap as heap
-import std.deque as deque
+import std.collections.heap as heap
+import std.collections.deque as deque
 
 fun main() {
     // a queue: first in, first out

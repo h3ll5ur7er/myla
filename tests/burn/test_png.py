@@ -1,4 +1,4 @@
-"""Burn tests: std.png's encoders (MYLA-961). Its decoders are tested over
+"""Burn tests: std.image.png's encoders (MYLA-961). Its decoders are tested over
 the image corpus by test_images.py (`PngDecoder`, `Png16Decoder`).
 
 A driver (`tests/burn/drivers/png_roundtrip.my`) decodes every PNG of the
@@ -125,7 +125,7 @@ class Encoders(unittest.TestCase):
             pic.save(buf, "PNG", optimize=False, compress_level=6)
             ours += len(written[e["path"]])
             pillow += len(buf.getvalue())
-        print(f"\nstd.png at level 6: {ours} bytes for {len(items)} files, Pillow's {pillow} ({ours / pillow:.3f})")
+        print(f"\nstd.image.png at level 6: {ours} bytes for {len(items)} files, Pillow's {pillow} ({ours / pillow:.3f})")
         self.assertLess(ours, pillow * 1.1)
 
 

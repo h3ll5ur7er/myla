@@ -39,6 +39,25 @@ export const GROUPS = [
   ["Testing and measuring", ["test", "bench"]],
 ];
 
+// A module's name on the site, in its route (`/reference/json`) and in
+// GROUPS: the last part of its path (`std.data.json`), which its wiki page
+// has too and a program imports it as.
+export function slugOf(name) {
+  return name.slice(name.lastIndexOf(".") + 1);
+}
+
+// The modules of tools/doc's list by their names on the site; two of one
+// name would share a page.
+export function bySlug(modules) {
+  const out = new Map();
+  for (const m of modules) {
+    const slug = slugOf(m.name);
+    if (out.has(slug)) throw new Error(`${m.name} and ${out.get(slug).name} would both be /reference/${slug}`);
+    out.set(slug, m);
+  }
+  return out;
+}
+
 function walk(dir) {
   const out = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -107,13 +126,13 @@ function lessonOrder() {
   return [...new Set([...read("Tutorial.md").matchAll(/\[\[Tutorial\/([A-Za-z-]+)\]\]/g)].map((m) => m[1]))];
 }
 
-// The one-line summaries of the modules: Standard-library.md's table.
-function moduleSummaries() {
-  const md = read("Language/Standard-library.md");
+// The one-line summaries of the modules by their names on the site, from the
+// table of Standard-library.md (`md`).
+export function moduleSummaries(md) {
   const out = new Map();
   for (const line of md.split("\n")) {
-    const m = /^\| `std\.([a-z0-9_]+)` \| [^|]*\| (.*) \|\s*$/.exec(line);
-    if (m) out.set(m[1], m[2]);
+    const m = /^\| `(std\.[a-z0-9_.]+)` \| [^|]*\| (.*) \|\s*$/.exec(line);
+    if (m) out.set(slugOf(m[1]), m[2]);
   }
   return out;
 }
@@ -153,7 +172,7 @@ function apiItem(item, pages, ids, source, linesOf) {
 }
 
 export function buildContent(apiPath, outDir) {
-  const api = new Map(JSON.parse(fs.readFileSync(apiPath, "utf8")).map((m) => [m.name.replace(/^std\./, ""), m]));
+  const api = bySlug(JSON.parse(fs.readFileSync(apiPath, "utf8")));
   // the modules with a page: a link to another module's wiki page goes to GitHub
   const pages = { ...pageIndex(), modules: new Set(api.keys()) };
   const search = [];
@@ -206,7 +225,7 @@ export function buildContent(apiPath, outDir) {
   for (const t of gs.toc) search.push({ t: t.text, u: `/quickstart#${t.id}`, k: "Docs", d: "Quickstart" });
 
   // --- the reference -----------------------------------------------------------------
-  const summaries = moduleSummaries();
+  const summaries = moduleSummaries(read("Language/Standard-library.md"));
   const wikiModules = new Map();
   for (const f of fs.readdirSync(path.join(DOCS, "Language/Standard-library"))) {
     if (f.endsWith(".md")) wikiModules.set(f.replace(/\.md$/, "").toLowerCase(), `Language/Standard-library/${f}`);
@@ -226,7 +245,7 @@ export function buildContent(apiPath, outDir) {
     const items = m.items.map((it) => apiItem(it, pages, ids, source, linesOf));
     const route = `/reference/${name}`;
     writeJson(path.join(outDir, "reference", `${name}.json`), {
-      name: `std.${name}`,
+      name: m.name,
       slug: name,
       implicit: IMPLICIT.includes(name),
       summary: summaries.get(name) ? inlineDoc(summaries.get(name), pages) : "",
@@ -240,18 +259,18 @@ export function buildContent(apiPath, outDir) {
       [summaries.get(name) ? inlineDoc(summaries.get(name), pages) : "", wiki?.html ?? "", ...items.flatMap((it) => [it.doc, ...it.members.map((mem) => mem.doc)])],
       ["api", "api-types", "api-functions", "api-constants", "api-impls", ...(wiki?.toc ?? []).map((t) => t.id), ...items.map((it) => it.id)],
     );
-    const summary = summaries.get(name) ?? m.doc.split("\n")[0].replace(/^std\.[a-z0-9_]+:\s*/, "");
+    const summary = summaries.get(name) ?? m.doc.split("\n")[0].replace(/^std\.[a-z0-9_.]+:\s*/, "");
     // what the module offers: its declarations and their members, an impl counting its methods only
     const count = items.reduce((n, it) => n + (it.kind === "impl" ? 0 : 1) + it.members.length, 0);
-    site.reference.push({ name: `std.${name}`, slug: name, route, summary: plainText(inlineDoc(summary, pages), 140), items: count, implicit: IMPLICIT.includes(name) });
-    search.push({ t: `std.${name}`, u: route, k: "Module", d: plainText(inlineDoc(summary, pages), 110) });
+    site.reference.push({ name: m.name, slug: name, route, summary: plainText(inlineDoc(summary, pages), 140), items: count, implicit: IMPLICIT.includes(name) });
+    search.push({ t: m.name, u: route, k: "Module", d: plainText(inlineDoc(summary, pages), 110) });
     for (const it of items) {
       if (it.kind === "impl") {
-        for (const mem of it.members) search.push({ t: `${it.target}.${mem.name}`, u: `${route}#${it.id}`, k: "Method", d: `std.${name} · ${mem.signature}` });
+        for (const mem of it.members) search.push({ t: `${it.target}.${mem.name}`, u: `${route}#${it.id}`, k: "Method", d: `${m.name} · ${mem.signature}` });
       } else {
-        search.push({ t: it.name, u: `${route}#${it.id}`, k: kindLabel(it.kind), d: `std.${name} · ${it.signature}` });
+        search.push({ t: it.name, u: `${route}#${it.id}`, k: kindLabel(it.kind), d: `${m.name} · ${it.signature}` });
         for (const mem of it.members) {
-          if (mem.kind === "method") search.push({ t: `${it.name}.${mem.name}`, u: `${route}#${it.id}`, k: "Method", d: `std.${name} · ${mem.signature}` });
+          if (mem.kind === "method") search.push({ t: `${it.name}.${mem.name}`, u: `${route}#${it.id}`, k: "Method", d: `${m.name} · ${mem.signature}` });
         }
       }
     }

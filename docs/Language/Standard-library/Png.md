@@ -1,11 +1,11 @@
-# std.png
+# std.image.png
 
 Read and write PNG, the usual format for screenshots, drawings and icons. It keeps every pixel exactly and can be transparent.
 
 Most programs use [[Language/Standard-library/Imageio]], which picks the format by the file's name. This module gives you the details: 16-bit pictures, the level of compression, palettes, and information stored beside the pixels.
 
 ```myla
-import std.png as png
+import std.image.png as png
 import std.image as image
 from std.image import Image8, Layout
 
@@ -51,7 +51,7 @@ A `Filter` prepares the rows for the compression: `NoFilter`, `Sub`, `Up`, `Aver
 An icon with few colours:
 
 ```myla
-import std.png as png
+import std.image.png as png
 import std.image as image
 from std.image import Image8, Layout
 

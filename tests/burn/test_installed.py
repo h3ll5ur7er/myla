@@ -21,7 +21,7 @@ from tests.burn._native import CAN_BUILD_NATIVE, EXE, HOST_TARGET, ON_WINDOWS, S
 from tests.burn._tools import STDLIB_ROOT, myla_tool, selfhost_tool
 
 _MAIN = """from std.io import println
-from std.json import parse, to_string
+from std.data.json import parse, to_string
 from std.process import env
 
 // The greeting `main` prints.
@@ -180,7 +180,7 @@ class Installed(unittest.TestCase):
         self.assertIn("fun println", line)
         self.assertIsNone(request("myla/stdSource", {"uri": "myla-std:/std/nope.my"}))
         # completion in imports, from the embedded library
-        for text, character, want in [("from std.\n", 9, {"io", "json", "fs"}),
+        for text, character, want in [("from std.\n", 9, {"io", "data", "fs"}),
                                       ("from std.io import \n", 19, {"println", "stdin"})]:
             client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
                                                    "contentChanges": [{"text": text + "fun main() {}\n"}]})

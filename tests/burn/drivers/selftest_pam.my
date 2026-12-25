@@ -2,7 +2,7 @@
 // one image or several one after the other, through image_driver's
 // protocol. tests/burn/test_images.py runs it over the corpus's expected
 // PAM files and fuzzes it, so the harness is tested before any codec exists.
-// A codec's driver is the `main` alone (std.pnm's reads PAM properly).
+// A codec's driver is the `main` alone (std.image.pnm's reads PAM properly).
 
 import std.image as image
 from std.image import Image8, ImageError

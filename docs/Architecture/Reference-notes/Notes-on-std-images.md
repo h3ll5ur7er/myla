@@ -107,7 +107,7 @@ From [[Language/Standard-library/Image]].
 
 **std.image**
 
-- The image type the codecs, std.imgproc, std.draw and std.font share ([[MYLA-959]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): `Image<S>` of `uint8`, `uint16` or `float32` samples in one of four layouts, colours and rectangles, the one error type of every codec, layout and sample conversions, the exact geometry, quantizing to a palette, and a preview in the terminal. It reads and writes no file format: the codecs do.
+- The image type the codecs, std.image.imgproc, std.draw and std.font share ([[MYLA-959]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): `Image<S>` of `uint8`, `uint16` or `float32` samples in one of four layouts, colours and rectangles, the one error type of every codec, layout and sample conversions, the exact geometry, quantizing to a palette, and a preview in the terminal. It reads and writes no file format: the codecs do.
 
 **Making and reading images**
 
@@ -119,7 +119,7 @@ From [[Language/Standard-library/Image]].
 
 **Errors**
 
-- `ImageError` is the error of every codec, std.imageio and std.imgproc (D168): `Truncated`, `BadSignature`, `Unsupported(str)`, `Corrupt(str)`, `Checksum`, `TooLarge(int64)` (the pixels asked for), `Mismatch(str)` and `Io(IoError)`, with `e.message()` and `f"{e}"`.
+- `ImageError` is the error of every codec, std.image.imageio and std.image.imgproc (D168): `Truncated`, `BadSignature`, `Unsupported(str)`, `Corrupt(str)`, `Checksum`, `TooLarge(int64)` (the pixels asked for), `Mismatch(str)` and `Io(IoError)`, with `e.message()` and `f"{e}"`.
 
 ### Speed
 
@@ -140,29 +140,29 @@ Lists of `float32` are the slow part natively: making one this size alone took 0
 
 From [[Language/Standard-library/Imageio]].
 
-**std.imageio**
+**std.image.imageio**
 
 - Images read and written in every format the standard library knows ([[MYLA-966]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.imageio (MYLA-966)]]): PNG, JPEG, GIF, TIFF, BMP, the Netpbm formats (PBM, PGM, PPM, PAM) and QOI, through [[Language/Standard-library/Png]], [[Language/Standard-library/Jpeg]], [[Language/Standard-library/Gif]], [[Language/Standard-library/Tiff]], [[Language/Standard-library/Bmp]], [[Language/Standard-library/Pnm]] and [[Language/Standard-library/Qoi]]. It is the module most programs import: `load` a file whatever its format, `save` one in the format its name asks for. A file is read by its contents, never by its name; it is written by its name. Images and errors are [[Language/Standard-library/Image]]'s (`Image8`, `Image16`, `ImageInfo`, `ImageError`).
 
 **Writing**
 
-- JPEG: baseline 4:2:0 at `quality`, std.jpeg's `encode` ([[MYLA-963]], the bytes libjpeg writes); a side of 0 or past 65535 is a failure of `encode` and `Unsupported` from `save`
+- JPEG: baseline 4:2:0 at `quality`, std.image.jpeg's `encode` ([[MYLA-963]], the bytes libjpeg writes); a side of 0 or past 65535 is a failure of `encode` and `Unsupported` from `save`
 
 **Cost**
 
-- std.imageio imports all seven codecs, so it costs a program more to check and to build than one codec does. A program that loads an image and prints its size through `imageio.load`, against the same through `png.decode` alone, one that imports the seven codecs itself (and calls each one's `info`), and `print("hi")`, on a shared 4-core x86-64 machine (2026-11-25, the best of seven runs of `build/myla` with the library it embeds):
+- std.image.imageio imports all seven codecs, so it costs a program more to check and to build than one codec does. A program that loads an image and prints its size through `imageio.load`, against the same through `png.decode` alone, one that imports the seven codecs itself (and calls each one's `info`), and `print("hi")`, on a shared 4-core x86-64 machine (2026-11-25, the best of seven runs of `build/myla` with the library it embeds):
 
 ### Tests
 
-The module's `#test` cases (on `sniff`, `format_of`, `info`, `decode`, `decode16`, `encode`, `encode16`, the extension rules) and test functions (every lossless format and layout in memory and through a temporary directory, 16 bits, GIF's colours, a file named for another format, the Netpbm kinds by extension, a JPEG turned by `load`, the errors, JPEG saved once std.jpeg encodes) pass interpreted and natively. `tests/burn/test_imageio.py` runs the image corpus (`tests/burn/data/images/`, MYLA-971) through `decode` against the manifest's pixels natively, `--checked` and the smallest file of each format interpreted, and fuzzes it plain and `--checked`; checks that `decode` and `info` are each codec's on every file, that `sniff` names every readable file's format, that a file under a wrong extension or none loads by its contents, that `load` turns the corpus's EXIF-oriented JPEGs to Pillow's `exif_transpose` pixels (vendored hashes), that every readable file saved and loaded in each format comes back with the same pixels (16-bit files through `save16` and `load16` too), and, with Pillow installed, that Pillow reads what `save` wrote as the same pixels.
+The module's `#test` cases (on `sniff`, `format_of`, `info`, `decode`, `decode16`, `encode`, `encode16`, the extension rules) and test functions (every lossless format and layout in memory and through a temporary directory, 16 bits, GIF's colours, a file named for another format, the Netpbm kinds by extension, a JPEG turned by `load`, the errors, JPEG saved once std.image.jpeg encodes) pass interpreted and natively. `tests/burn/test_imageio.py` runs the image corpus (`tests/burn/data/images/`, MYLA-971) through `decode` against the manifest's pixels natively, `--checked` and the smallest file of each format interpreted, and fuzzes it plain and `--checked`; checks that `decode` and `info` are each codec's on every file, that `sniff` names every readable file's format, that a file under a wrong extension or none loads by its contents, that `load` turns the corpus's EXIF-oriented JPEGs to Pillow's `exif_transpose` pixels (vendored hashes), that every readable file saved and loaded in each format comes back with the same pixels (16-bit files through `save16` and `load16` too), and, with Pillow installed, that Pillow reads what `save` wrote as the same pixels.
 
 ## Imgproc
 
 From [[Language/Standard-library/Imgproc]].
 
-**std.imgproc**
+**std.image.imgproc**
 
-- Image processing over std.image's `Image<S>` ([[Project/Standard-library-roadmap/Images-vision-and-fonts#std.imgproc (MYLA-967, MYLA-970)]]). Tier A ([[MYLA-967]]): colour and point operations, resizing and warps, filters and derivatives, morphology, Canny's edges, corners, template matching, connected components, the distance transform and quality measures. Tier B ([[MYLA-970]]): contours and shapes, Hough transforms, FAST and ORB features and their matching, robust homographies and affine maps (RANSAC), optical flow, and the bilateral filter, fast rectangle morphology, the watershed and CLAHE. The module imports std.image, std.vector32, std.matrix32, std.unionfind, std.random, std.float, std.list, std.option and std.math.
+- Image processing over std.image's `Image<S>` ([[Project/Standard-library-roadmap/Images-vision-and-fonts#std.imgproc (MYLA-967, MYLA-970)]]). Tier A ([[MYLA-967]]): colour and point operations, resizing and warps, filters and derivatives, morphology, Canny's edges, corners, template matching, connected components, the distance transform and quality measures. Tier B ([[MYLA-970]]): contours and shapes, Hough transforms, FAST and ORB features and their matching, robust homographies and affine maps (RANSAC), optical flow, and the bilateral filter, fast rectangle morphology, the watershed and CLAHE. The module imports std.image, std.linalg.vector32, std.linalg.matrix32, std.collections.unionfind, std.random, std.float, std.list, std.option and std.math.
 
 **Conventions**
 
@@ -183,11 +183,11 @@ From [[Language/Standard-library/Imgproc]].
 
 ### How it is tested and how fast it is
 
-`tests/burn/test_imgproc.py` runs 110 cases natively against references independent of the module, vendored once by `python3 -m tests.burn.test_imgproc --vendor` (Pillow and numpy, which the test itself doesn't need): Pillow's `convert`, `ImageOps.invert`, `histogram`, `ImageChops.difference`, `resize` with each filter (gray and RGB, shrinking and enlarging), `BOX`, `MedianFilter`, `MinFilter` and `MaxFilter`, which std.imgproc matches exactly; `colorsys`; `numpy.pad` (each border, exactly) and `numpy.linalg.solve`; and textbook numpy for the rest. All but four cases match exactly: `resize` with `Area` at a fraction and `gaussian_blur` of an `Image8` (gray and RGB) are within 1 (fixed point), and the float `resize` within 10⁻⁷.
+`tests/burn/test_imgproc.py` runs 110 cases natively against references independent of the module, vendored once by `python3 -m tests.burn.test_imgproc --vendor` (Pillow and numpy, which the test itself doesn't need): Pillow's `convert`, `ImageOps.invert`, `histogram`, `ImageChops.difference`, `resize` with each filter (gray and RGB, shrinking and enlarging), `BOX`, `MedianFilter`, `MinFilter` and `MaxFilter`, which std.image.imgproc matches exactly; `colorsys`; `numpy.pad` (each border, exactly) and `numpy.linalg.solve`; and textbook numpy for the rest. All but four cases match exactly: `resize` with `Area` at a fraction and `gaussian_blur` of an `Image8` (gray and RGB) are within 1 (fixed point), and the float `resize` within 10⁻⁷.
 
 Natively at 1024 by 1024 gray (x86-64, `myla build`, 2026-11-25; the best of five), beside Pillow 13 on the same machine:
 
-| Work | std.imgproc | Pillow |
+| Work | std.image.imgproc | Pillow |
 | --- | --- | --- |
 | `gray` of RGB | 3.7 ms | 0.64 ms |
 | `resize` to 640×480: `Nearest`, `Bilinear`, `Bicubic`, `Area`, `Lanczos3` | 0.8, 12.6, 15.3, 10.1, 22.1 ms | 0.08, 2.3, 3.7, 1.5 (`BOX`), 5.4 ms |
@@ -204,11 +204,11 @@ Natively at 1024 by 1024 gray (x86-64, `myla build`, 2026-11-25; the best of fiv
 
 C with SIMD and no bounds checks is 4 to 10 times faster per pixel at the regular kernels; Huang's median and the run-based morphology are faster than Pillow's rank filters.
 
-Tier B's `tests/burn/test_imgproc_b.py` runs 39 cases natively against references vendored once by `python -m tests.burn.test_imgproc_b --vendor` with OpenCV 5.1 (`opencv-python-headless` and numpy, which the test doesn't need), or against ground truth where std.imgproc's method is its own. OpenCV's results are matched exactly by `find_contours` (each mode, the nesting, every point in order), `bounding_rect`, `convex_hull` (up to the start), `hough_lines` (lines, angles and votes), `fast` (keypoints and scores), `erode` and `dilate` with large rectangles, `watershed` and `clahe`; within 10⁻¹² to 10⁻⁶ relative by `contour_area`, `arc_length`, both `moments`, `hu_moments` and `polygon_distance`; `min_area_rect`'s area within 10⁻³, its box OpenCV's or another of the same area holding every point; `bilateral` within 1. Ground truth: `approx_poly` finds the corners of four polygons within 1.5 pixels; `hough_segments` gives only segments within 3 pixels of five drawn lines and covers 80% of each; `hough_circles` finds three discs at subpixel centres within 1 pixel, their radii within 1; `orb` as above; `find_homography` and `find_affine` of 1000 pairs, half of them outliers, find exactly the inliers and a map within 0.01 pixel of the true one (0.25 with noise of ±0.5); `optical_flow` follows a smooth scene's subpixel move (2.3, -1.6) within 0.05 pixel at 54 points (0.1 with a 9 by 9 window).
+Tier B's `tests/burn/test_imgproc_b.py` runs 39 cases natively against references vendored once by `python -m tests.burn.test_imgproc_b --vendor` with OpenCV 5.1 (`opencv-python-headless` and numpy, which the test doesn't need), or against ground truth where std.image.imgproc's method is its own. OpenCV's results are matched exactly by `find_contours` (each mode, the nesting, every point in order), `bounding_rect`, `convex_hull` (up to the start), `hough_lines` (lines, angles and votes), `fast` (keypoints and scores), `erode` and `dilate` with large rectangles, `watershed` and `clahe`; within 10⁻¹² to 10⁻⁶ relative by `contour_area`, `arc_length`, both `moments`, `hu_moments` and `polygon_distance`; `min_area_rect`'s area within 10⁻³, its box OpenCV's or another of the same area holding every point; `bilateral` within 1. Ground truth: `approx_poly` finds the corners of four polygons within 1.5 pixels; `hough_segments` gives only segments within 3 pixels of five drawn lines and covers 80% of each; `hough_circles` finds three discs at subpixel centres within 1 pixel, their radii within 1; `orb` as above; `find_homography` and `find_affine` of 1000 pairs, half of them outliers, find exactly the inliers and a map within 0.01 pixel of the true one (0.25 with noise of ±0.5); `optical_flow` follows a smooth scene's subpixel move (2.3, -1.6) within 0.05 pixel at 54 points (0.1 with a 9 by 9 window).
 
 Natively at 1024 by 1024 gray (x86-64, `myla build`, 2026-11-25, the best of five, with five other jobs on the machine's four cores), beside OpenCV 5.1 on one thread:
 
-| Work | std.imgproc | OpenCV |
+| Work | std.image.imgproc | OpenCV |
 | --- | --- | --- |
 | `find_contours` of a threshold (8,900 borders) | 8.0 ms | 12 ms |
 | `hough_lines` of Canny's edges (1°, 36 lines) | 48 ms | 8.6 ms |
@@ -225,7 +225,7 @@ Natively at 1024 by 1024 gray (x86-64, `myla build`, 2026-11-25, the best of fiv
 
 From [[Language/Standard-library/Png]].
 
-**std.png**
+**std.image.png**
 
 - PNG images read and written ([[MYLA-961]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): every colour type and bit depth, transparency, interlacing and the five filters on the way in, with every chunk's CRC checked; adaptive filtering, zlib at any level and the smallest lossless colour type on the way out. Its images are std.image's ([[Language/Standard-library/Image]]); the compression is std.compress's ([[Language/Standard-library/Compress]]).
 
@@ -243,7 +243,7 @@ The colour type is the smallest that loses nothing: gray if every pixel's red, g
 
 Natively, on the shared 4-core x86-64 machine of 2026-11-25, the 12-megapixel picture of `benchmarks/images_std.my` (a photo-like RGB image):
 
-| Work | std.png | Pillow 13 (libpng, zlib-ng) |
+| Work | std.image.png | Pillow 13 (libpng, zlib-ng) |
 | --- | --- | --- |
 | Decode | 400 ms (inflate 255 ms, chunks and CRC 60 ms, unfiltering about 85 ms) | 196 ms |
 | Encode, level 6, adaptive | 5.2 s (deflate 4.7 s, choosing and applying filters 0.48 s) | 3.1 s |
@@ -259,7 +259,7 @@ APNG (`acTL`, `fcTL`, `fdAT`: the first frame is what `decode` gives), writing m
 
 From [[Language/Standard-library/Jpeg]].
 
-**std.jpeg**
+**std.image.jpeg**
 
 - JPEG decoding ([[MYLA-962]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): baseline, extended sequential and progressive JPEG, Huffman coded, 8 bits a sample, gray, YCbCr, RGB and Adobe's CMYK and YCCK, every sampling factor libjpeg reads, restart intervals, and the metadata beside the pixels (JFIF's density, EXIF and its orientation, the ICC profile). It decodes to the same pixels as libjpeg with its defaults, bit for bit, so to what Pillow gives, on every target. And baseline encoding ([[MYLA-963]], [below](#encoding)): a JFIF file at a quality of 1 to 100 with the chroma at 4:4:4, 4:2:2 or 4:2:0, byte for byte the file libjpeg (Pillow) writes with the same settings. Images are std.image's ([[Language/Standard-library/Image]]).
 
@@ -283,13 +283,13 @@ Four components are CMYK (Adobe's transform 0, or no APP14) or YCCK (transform 2
 
 The scans' bit buffer is std.bytes's `jpeg_reader` ([[Language/Standard-library/Bytes#bits-in-jpeg-files]]), which undoes the 0xFF 0x00 stuffing and stops at markers; the hot loops keep its `acc` and `n` in local variables and give them back only to call `refill()` ([[Language/Standard-library/Bytes#single-bits]]). Loading the bytes by hand in the loop instead measured no faster.
 
-The tables the encoder shares are at the top of `lib/std/jpeg.my`: the zigzag order (`natural_order`), Annex K's quantisation tables and Huffman tables (`luma_quant`, `chroma_quant`, `std_huffman`), IJG's quality scaling (`quality_scale`, `scaled_quant`), and the colour conversion's fixed-point constants.
+The tables the encoder shares are at the top of `lib/std/image/jpeg.my`: the zigzag order (`natural_order`), Annex K's quantisation tables and Huffman tables (`luma_quant`, `chroma_quant`, `std_huffman`), IJG's quality scaling (`quality_scale`, `scaled_quant`), and the colour conversion's fixed-point constants.
 
 ### Speed
 
 Natively (`myla build`, bounds checks on), the fastest of 5 runs, over several runs on the shared 4-core x86-64 machine (other work running, so runs vary by 10 to 15 %), 2026-11-25, beside Pillow 13 (libjpeg-turbo 3.2 with SIMD) on the same files: `benchmarks/images_pillow.py`'s 4000x3000 photo saved by Pillow at quality 85 (`benchmarks/images_std.my` times a JPEG file given as an argument):
 
-| File | std.jpeg | Pillow | Ratio |
+| File | std.image.jpeg | Pillow | Ratio |
 | --- | --- | --- | --- |
 | baseline 4:2:0, 3.3 MB | 400 to 430 ms | 74 ms | 5.5 |
 | baseline 4:4:4, 3.5 MB | 465 to 500 ms | 77 ms | 6.2 |
@@ -299,16 +299,16 @@ Where the time of the baseline 4:2:0 decode goes (phases timed with std.time): t
 
 ### Tests
 
-`lib/std/jpeg.my`'s cases pass interpreted, natively, under qemu-aarch64 and on wasm32 under Node: `#test` cases on the tables, the colour conversion, the range limit, the IDCT, EXIF's orientation in both byte orders, and `apply_orientation` for all 8 values; test functions that decode small files by Pillow (gray, 4:2:0, 4:2:2 with partial MCUs, progressive, restart markers, Adobe CMYK, an image too narrow for the triangle filter) to Pillow's pixels, and broken ones as Pillow does (cut in a scan, a restart interval cut short or lost, sequential and progressive, a component without a scan), read the metadata, refuse the unsupported kinds by name, and decode cuts and changed bytes to an `Err` or an image. `tests/burn/test_images.py`'s `JpegDecoder` runs `tests/burn/drivers/jpeg.my` over the corpus (exact, natively and `--checked`, the smallest files interpreted) and its fuzz cases (every truncation of the smallest files up to 512 bytes and 10,000 seeded mutations, natively plain and `--checked`): `Ok` or `Err`, never a runtime error.
+`lib/std/image/jpeg.my`'s cases pass interpreted, natively, under qemu-aarch64 and on wasm32 under Node: `#test` cases on the tables, the colour conversion, the range limit, the IDCT, EXIF's orientation in both byte orders, and `apply_orientation` for all 8 values; test functions that decode small files by Pillow (gray, 4:2:0, 4:2:2 with partial MCUs, progressive, restart markers, Adobe CMYK, an image too narrow for the triangle filter) to Pillow's pixels, and broken ones as Pillow does (cut in a scan, a restart interval cut short or lost, sequential and progressive, a component without a scan), read the metadata, refuse the unsupported kinds by name, and decode cuts and changed bytes to an `Err` or an image. `tests/burn/test_images.py`'s `JpegDecoder` runs `tests/burn/drivers/jpeg.my` over the corpus (exact, natively and `--checked`, the smallest files interpreted) and its fuzz cases (every truncation of the smallest files up to 512 bytes and 10,000 seeded mutations, natively plain and `--checked`): `Ok` or `Err`, never a runtime error.
 
 ### Encoding
 
 ```myla fragment
-import std.jpeg as jpeg
-from std.jpeg import Subsampling
+import std.image.jpeg as jpeg
+from std.image.jpeg import Subsampling
 import std.image as image
 from std.image import Layout
-import std.imgproc as imgproc
+import std.image.imgproc as imgproc
 
 fun main() {
     // a 24x16 picture: red rising to the right, blue downwards
@@ -368,7 +368,7 @@ The encoder works an MCU row at a time: the row's pixels converted into full-res
 
 Natively (`myla build`, bounds checks on), the fastest of 5 runs on the shared 4-core x86-64 machine, 2026-11-25, beside Pillow 13 (libjpeg-turbo 3.2 with SIMD) on `benchmarks/images_pillow.py`'s 4000x3000 picture, quality 85 (`benchmarks/images_std.my`):
 
-| Subsampling | std.jpeg | Pillow | Ratio | File (both) |
+| Subsampling | std.image.jpeg | Pillow | Ratio | File (both) |
 | --- | --- | --- | --- | --- |
 | 4:2:0 | 300 to 305 ms | 45 ms | 6.7 | 3,278,764 bytes |
 | 4:4:4 | 390 to 430 ms | 59 ms | 7.0 | 3,467,440 bytes |
@@ -377,13 +377,13 @@ Where a 4:2:0 encode's time goes (instructions counted with callgrind): the DCT 
 
 ### Tests of the encoder
 
-`lib/std/jpeg.my`'s cases pass interpreted, natively, under qemu-aarch64 and on wasm32 under Node: `#test` cases on the colour conversion, the reciprocals and the quantisation, the Huffman code assignment and the forward DCT; test functions that encode small images (4:4:4, 4:2:2 and 4:2:0, gray, RGBA, gray + alpha, 1x1, partial MCUs with dummy blocks, qualities 1 and 100) to the bytes Pillow writes for them, every quality from -5 to 101 to a file the decoder reads, and refuse what JPEG can't hold. `tests/burn/test_jpeg_encode.py` runs `tests/burn/drivers/jpeg_encode.my` over 1,053 cases: every 8-bit still image of the corpus with its pixels at quality 75 in each subsampling, its photo-like JPEG images at qualities 50, 75, 90 and 95, a colour and a gray image at every quality from 1 to 100, generated images of 15 odd sizes (1x1 to 40x1) in all four layouts, and the 12-megapixel picture at quality 85 in each subsampling and at 50 to 95 in 4:2:0. Every file is Pillow's byte for byte (the size and the first 16 hex digits of the SHA-256 of Pillow's are vendored in `tests/burn/data/jpeg_encode.json`, so CI needs no Pillow; `--vendor` makes them again), and its PSNR and size are those of Pillow's file (the task asked for within 0.5 dB and 10 %). Some run again built `--checked` and in the interpreter; all of it passes for aarch64 under qemu and for wasm32 under Node too (`scripts/test-target.py`). With Pillow installed, Pillow decodes every file to the samples std.jpeg decodes, its encoder is asked again, and 300 random images of random sizes, layouts, qualities and subsamplings must come out as Pillow writes them.
+`lib/std/image/jpeg.my`'s cases pass interpreted, natively, under qemu-aarch64 and on wasm32 under Node: `#test` cases on the colour conversion, the reciprocals and the quantisation, the Huffman code assignment and the forward DCT; test functions that encode small images (4:4:4, 4:2:2 and 4:2:0, gray, RGBA, gray + alpha, 1x1, partial MCUs with dummy blocks, qualities 1 and 100) to the bytes Pillow writes for them, every quality from -5 to 101 to a file the decoder reads, and refuse what JPEG can't hold. `tests/burn/test_jpeg_encode.py` runs `tests/burn/drivers/jpeg_encode.my` over 1,053 cases: every 8-bit still image of the corpus with its pixels at quality 75 in each subsampling, its photo-like JPEG images at qualities 50, 75, 90 and 95, a colour and a gray image at every quality from 1 to 100, generated images of 15 odd sizes (1x1 to 40x1) in all four layouts, and the 12-megapixel picture at quality 85 in each subsampling and at 50 to 95 in 4:2:0. Every file is Pillow's byte for byte (the size and the first 16 hex digits of the SHA-256 of Pillow's are vendored in `tests/burn/data/jpeg_encode.json`, so CI needs no Pillow; `--vendor` makes them again), and its PSNR and size are those of Pillow's file (the task asked for within 0.5 dB and 10 %). Some run again built `--checked` and in the interpreter; all of it passes for aarch64 under qemu and for wasm32 under Node too (`scripts/test-target.py`). With Pillow installed, Pillow decodes every file to the samples std.image.jpeg decodes, its encoder is asked again, and 300 random images of random sizes, layouts, qualities and subsamplings must come out as Pillow writes them.
 
 ## Gif
 
 From [[Language/Standard-library/Gif]].
 
-**std.gif**
+**std.image.gif**
 
 - GIF images and animations ([[MYLA-964]], D313): GIF87a and GIF89a, global and local palettes, transparency, interlacing, each frame's delay and disposal (the graphic control extension) and the NETSCAPE2.0 loop count, read and written. The pixel data is LZW, from [[Language/Standard-library/Compress#compression-in-pictures]]; the images are [[Language/Standard-library/Image]]'s `Image8`, and the encoder reduces colours with its `quantize`. The plan is [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.gif (MYLA-964)]].
 
@@ -402,7 +402,7 @@ From [[Language/Standard-library/Gif]].
 
 Natively on x86-64, on a machine shared with other work (2026-11-25), against Pillow 13 on the same machine:
 
-| Work | std.gif | Pillow |
+| Work | std.image.gif | Pillow |
 | --- | --- | --- |
 | decode a 1024x1024 frame of 256 colours | 25 ms | 4 ms |
 | encode a 1024x1024 photograph-like image (quantised to 256, dithered) | 550 ms | 600 ms (its quantize alone 540 ms) |
@@ -417,7 +417,7 @@ Most of a decode is allocating its buffers: std.list's `filled` pushes one sampl
 
 From [[Language/Standard-library/Bmp]].
 
-**std.bmp**
+**std.image.bmp**
 
 - Windows bitmaps ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): the format of Windows' clipboard and of the images inside icons. It reads what is in use, from 1-bit palettes to 32 bits with an alpha mask, uncompressed or run-length encoded, and writes 24 bits, or 32 when the image has alpha. Images are [[Language/Standard-library/Image]]'s.
 
@@ -433,7 +433,7 @@ The module's 22 cases pass interpreted, natively and on wasm32 under Node: `#tes
 
 From [[Language/Standard-library/Tiff]].
 
-**std.tiff**
+**std.image.tiff**
 
 - Baseline TIFF files, read and written ([[MYLA-965]], D313, the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): every page of a file, strips and tiles, both planar configurations, the compressions none, PackBits, LZW and Deflate with their predictors, 1 to 16-bit samples and 32-bit floats, bilevel, gray, RGB and palette images with an alpha sample; every tag of a page as stored. The pixels come as a [[Language/Standard-library/Image]] `Image8`, `Image16` or `ImageF`. The compression is [[Language/Standard-library/Compress]]'s.
 
@@ -464,7 +464,7 @@ The module's 73 cases pass interpreted, natively, on aarch64 under qemu and on w
 
 From [[Language/Standard-library/Pnm]].
 
-**std.pnm**
+**std.image.pnm**
 
 - The Netpbm formats ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): PBM (bilevel), PGM (gray) and PPM (RGB), each in its plain (ASCII) and its binary form, and PAM with every tuple type of one to four channels, at any MAXVAL from 1 to 65535. They are the simplest image files there are, a short text header and the samples as they are, so the image tests write their expected pixels in PAM, and any program can read or write them with no library at all. Images are [[Language/Standard-library/Image]]'s.
 
@@ -480,7 +480,7 @@ The module's 45 cases pass interpreted, natively and on wasm32 under Node: `#tes
 
 From [[Language/Standard-library/Qoi]].
 
-**std.qoi**
+**std.image.qoi**
 
 - The Quite OK Image format ([[MYLA-960]], the plan [[Project/Standard-library-roadmap/Images-vision-and-fonts]]): lossless RGB and RGBA in a format whose whole specification ([qoiformat.org](https://qoiformat.org/qoi-specification.pdf), version 1.0) is a page. Its files are larger than PNG's but much quicker to write and read: for output when PNG's size doesn't matter. Images are [[Language/Standard-library/Image]]'s.
 

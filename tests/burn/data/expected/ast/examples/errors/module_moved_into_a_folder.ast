@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "json"]) [(iitem "Json" nil)] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(getfield (name "Json") "Null")]))]) [] [] nil false)

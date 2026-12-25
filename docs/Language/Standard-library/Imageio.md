@@ -1,10 +1,10 @@
-# std.imageio
+# std.image.imageio
 
 Load and save pictures. This is the module to start with: it reads PNG, JPEG, GIF, TIFF, BMP, QOI and the Netpbm formats, whatever the file is called, and saves in the format that the new file's name asks for.
 
 ```myla
 import std.image as image
-import std.imageio as imageio
+import std.image.imageio as imageio
 from std.image import Image8, ImageError, Layout
 
 fun work() -> Result<(), ImageError> {
@@ -65,9 +65,9 @@ For pictures from the network or a database, work with bytes:
 
 ```myla
 import std.image as image
-import std.imageio as imageio
+import std.image.imageio as imageio
 from std.image import Image8, Layout
-from std.imageio import Format
+from std.image.imageio import Format
 
 fun main() {
     let gray: Image8 = image.new(8, 8, Layout.Gray, 100)

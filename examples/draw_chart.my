@@ -7,7 +7,7 @@ import std.draw as draw
 import std.image as image
 from std.draw import Canvas, Paint, Join, Cap
 from std.image import Color
-from std.vector32 import Vec2, vec2
+from std.linalg.vector32 import Vec2, vec2
 
 // The character for a pixel's lightness (0 black to 255 white).
 #test(0)['@']

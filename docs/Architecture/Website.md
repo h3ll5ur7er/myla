@@ -12,7 +12,7 @@ The Myla website (D208, [[MYLA-159]]): an Angular app in `website/`, static, dep
 | The design | `website/src/styles.scss` | Tokens on `:root` (dark first, `[data-theme="light"]` for light), three self-hosted typefaces (Space Grotesk, Inter, JetBrains Mono), the prose of converted pages |
 | The docs | `docs/Language*.md`, `docs/Getting-started.md` | Converted at build time by `website/scripts/content.mjs` (below): the wiki is the single source |
 | The tutorial | `docs/Tutorial.md`, `docs/Tutorial/*.md` | The lessons at `/tutorial`, in the order `Tutorial.md` lists them, converted as the docs are ([[MYLA-1778]]) |
-| The reference | `lib/std/` | `tools/doc` ([[MYLA-632]]) gives each module's public API with its doc comments and `#test` cases, from the self-hosted parser (the language server's outline); each module's page joins it with the module's wiki page |
+| The reference | `lib/std/` | `tools/doc` ([[MYLA-632]]) gives each module's public API with its doc comments and `#test` cases, from the self-hosted parser (the language server's outline); each module's page joins it with the module's wiki page A module's page is `/reference/` and the last part of its path (`std.data.json`: `/reference/json`), its wiki page's name; two modules of one name stop the build ([[MYLA-2170]]). |
 | The course | `learn/` | Chapters of exercises ([[MYLA-634]], `learn/README.md`) |
 | The toolchain | `selfhost/play_main.my`, `tools/wasm/*.mjs` | `play.wasm` ([[MYLA-158]]), the checker and interpreter built for wasm32-wasi, run in a Web Worker |
 | The samples | `website/src/app/pages/home/samples/*.my` | The landing page's programs, imported as text (`angular.json`'s loader for `.my`), each ending with its expected output |

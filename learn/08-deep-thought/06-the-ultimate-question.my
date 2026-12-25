@@ -20,14 +20,14 @@
 //    all of them and gives their results in order.
 // 2. Print each part's result, then the Answer (their sum).
 // 3. Print a JSON report: a struct `Report` with `answer`, `parts` and
-//    `question` (which nobody knows: `"unknown"`), encoded with `std.json`.
+//    `question` (which nobody knows: `"unknown"`), encoded with `std.data.json`.
 //
 // Make the program print exactly the expected output. 42, of course.
 //
 // Look it up: [[Tutorial/Concurrency]], [[Language/Standard-library/Task]],
 // [[Language/Standard-library/Json]].
 import std.task as task
-import std.json as json
+import std.data.json as json
 
 async fun part(n: int) -> int {
     await task.sleep(10 * n)

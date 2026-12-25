@@ -141,7 +141,7 @@ fun after_warnings(ws: [str], e: str) -> str {
 // carry, a module of a copy of the standard library on disk (the
 // repository's `lib/std/x.my`) is loaded with that copy, as `--stdlib`
 // would name it, so that it and what it imports are one copy each (a
-// relative `.json` and an imported module's `std.json` were two); written
+// relative `.json` and an imported module's `std.data.json` were two); written
 // absolute where the root can't be written as the file is (`yaml.my` in
 // `lib/std`).
 #test("main.my", load_options(""))[("main.my", load_options(""))] // no library: as it is

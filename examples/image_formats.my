@@ -1,4 +1,4 @@
-// One picture in every image format through std.imageio (MYLA-966):
+// One picture in every image format through std.image.imageio (MYLA-966):
 // written in memory by `imageio.encode`, read back by `imageio.decode`,
 // which finds the format by the file's first bytes, and compared. Then the
 // formats file names ask for, and what goes wrong with a file that isn't an
@@ -6,8 +6,8 @@
 
 import std.image as image
 from std.image import Image, Image8, Layout, Color
-import std.imageio as imageio
-from std.imageio import Format
+import std.image.imageio as imageio
+from std.image.imageio import Format
 
 // The colour of the pixel (x, y) of the picture: a gradient, a disc and a
 // half-transparent band along the bottom.

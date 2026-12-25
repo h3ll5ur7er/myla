@@ -8,7 +8,7 @@
 import std.image as image
 import std.time as time
 from std.systems import x11, wayland // the probe's own copy of std has it
-from std.algebra import address_of
+from std.linalg.algebra import address_of
 
 fun least(best: float, since: int64) -> float {
     let t = ((time.now_ns() - since) as float) / 1000000.0

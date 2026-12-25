@@ -2,7 +2,7 @@
 //~ help: '#derive(Json)' on 'Pos' gives it 'ToJson' and 'FromJson'
 // A generic type's derived `Json` is bounded by `T: ToJson` and `T:
 // FromJson` (MYLA-379): a `Page<Pos>` has no JSON form while `Pos` hasn't.
-import std.json as json
+import std.data.json as json
 
 #derive(Json)
 struct Page<T> {

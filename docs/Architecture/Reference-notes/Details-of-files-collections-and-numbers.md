@@ -283,11 +283,11 @@ What [[Architecture/Reference-notes]] describes, from the second pass over the s
 - Measures: `dot`, `length` (of a vector whose squares would over- or underflow, the vector scaled by its largest component first: `(1e200, 1e200, 0)` has one), `length_squared`, `distance`, `distance_squared`, `angle_between` (radians), `min_element`, `max_element`
 - New vectors: `normalized` (NaN for a zero vector), `try_normalized` (an `Option`), `lerp(o, t)`, `min`, `max`, `abs`, `reflect(normal)`, `project_onto(o)`
 - By size: `Vec2`: `perp` (a quarter turn left), `perp_dot`, `extend(z)`; `Vec3`: `cross`, `extend(w)`, `truncate`; `Vec4`: `truncate`
-- Other: `to_list()`, `to_f32()` (`to_f64()` in std.vector32); `Vector`: `len`, `sum`, `map(f)`, `dot`, `length`, `normalized`, `distance`
+- Other: `to_list()`, `to_f32()` (`to_f64()` in std.linalg.vector32); `Vector`: `len`, `sum`, `map(f)`, `dot`, `length`, `normalized`, `distance`
 
 ## Matrix
 
-- Matrices for graphics and calculations: move, turn, scale and project points, multiply, invert. `Mat2`, `Mat3` and `Mat4` are square and of fixed size, `Matrix` has any shape. `std.matrix` works in `float64`, `std.matrix32` in `float32`, with the same names.
+- Matrices for graphics and calculations: move, turn, scale and project points, multiply, invert. `Mat2`, `Mat3` and `Mat4` are square and of fixed size, `Matrix` has any shape. `std.linalg.matrix` works in `float64`, `std.linalg.matrix32` in `float32`, with the same names.
 - `mat3(c0, c1, c2)` makes one from its columns, `mat3_from_rows(r0, r1, r2)` from its rows; the same for 2 and 4. `Mat3.identity()` changes nothing, `Mat3.zero()` is all zeros.
 - `m * v` applies the matrix to a vector.
 - Operators: `a * b`, `m * v`, `m * s`, `s * m`, `+`, `-`, `-m`, `m[(r, c)]`, `m[(r, c)] = s`, `m[i]`, `m[i] = col`

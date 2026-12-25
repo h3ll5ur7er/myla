@@ -5,7 +5,7 @@
 // A module's functions and types are named in messages as a program writes
 // them, `iter.sum` and `deque.Deque`, not as the loader qualifies them
 // (`std$iter$sum`, MYLA-383).
-import std.deque as deque
+import std.collections.deque as deque
 import std.iter as iter
 
 fun total(xs: [int]) -> int {

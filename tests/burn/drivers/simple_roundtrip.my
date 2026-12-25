@@ -1,7 +1,7 @@
-// The round trips of std.pnm, std.bmp and std.qoi (MYLA-960), for
+// The round trips of std.image.pnm, std.image.bmp and std.image.qoi (MYLA-960), for
 // tests/burn/test_simple_images.py. Each line of stdin is an input file and
 // an output prefix, apart by a tab, until an empty line or the end. The
-// input is decoded by its extension (.qoi, .bmp, anything else std.pnm), at
+// input is decoded by its extension (.qoi, .bmp, anything else std.image.pnm), at
 // 8 bits and, for PNM, at 16; then every encoder writes it again to
 // `<prefix>.<name>`, the file is decoded again, compared with what that
 // encoder keeps of the image, and that decode is written as PAM to
@@ -13,10 +13,10 @@
 
 import std.image as image
 from std.image import Image, Image8, Image16, ImageError, Layout, Sample
-import std.pnm as pnm
-from std.pnm import Kind
-import std.bmp as bmp
-import std.qoi as qoi
+import std.image.pnm as pnm
+from std.image.pnm import Kind
+import std.image.bmp as bmp
+import std.image.qoi as qoi
 import std.fs as fs
 from std.io import stdin, println, Reader
 

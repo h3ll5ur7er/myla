@@ -1,10 +1,10 @@
-# std.quaternion
+# std.linalg.quaternion
 
 A quaternion describes a rotation in space. Use one to turn 3D objects, to combine turns, and to move smoothly from one direction to another. You needn't know the mathematics behind it.
 
 ```myla
-from std.vector import vec3
-from std.quaternion import from_axis_angle
+from std.linalg.vector import vec3
+from std.linalg.quaternion import from_axis_angle
 
 fun main() {
     let turn = from_axis_angle(vec3(0.0, 0.0, 1.0), 90.0.to_radians())
@@ -14,7 +14,7 @@ fun main() {
 // (0.0, 1.0, 0.0)
 ```
 
-`std.quaternion` calculates in `float64`, `std.quaternion32` has the same names in `float32`.
+`std.linalg.quaternion` calculates in `float64`, `std.linalg.quaternion32` has the same names in `float32`.
 
 [TOC]
 
@@ -41,14 +41,14 @@ Angles are in radians: `90.0.to_radians()`.
 | `to_axis_angle() -> (Vec3, float64)` | the axis and the angle |
 | `to_mat3() -> Mat3`, `to_mat4() -> Mat4` | the same turn as a [[Language/Standard-library/Matrix]] |
 | `normalized()`, `length()`, `length_squared()`, `dot(o)` | with length 1; its length; the square of it; the dot product |
-| `to_f32()` | for `std.quaternion32` (there it is `to_f64()`) |
+| `to_f32()` | for `std.linalg.quaternion32` (there it is `to_f64()`) |
 | `a + b`, `a - b`, `-a`, `q * 2.0`, `2.0 * q` | number by number; rarely needed |
 
 Halfway between two directions:
 
 ```myla
-from std.vector import vec3
-from std.quaternion import Quat, from_rotation_z
+from std.linalg.vector import vec3
+from std.linalg.quaternion import Quat, from_rotation_z
 
 fun main() {
     let start = Quat.identity()

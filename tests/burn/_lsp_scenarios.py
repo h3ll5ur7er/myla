@@ -606,7 +606,7 @@ class LspRequestScenarios(LspRequestHelpers):
         self.assertNotIn("fun", top)                     # no keywords in an import path
         self.assertNotIn("doc", top)                     # nor the document itself
         uri = self.open("from std.\nfun main() {}\n", "doc2.my")
-        self.assertLessEqual({"io", "json", "fs", "process"}, self.labels(uri, 0, 9))
+        self.assertLessEqual({"io", "data", "fs", "process"}, self.labels(uri, 0, 9))
         uri = self.open("import std.\nfun main() {}\n", "doc3.my")
         self.assertIn("io", self.labels(uri, 0, 11))
         uri = self.open("from .\nfun main() {}\n", "doc4.my")
@@ -825,6 +825,21 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertNotIn("locale_fr_ch", std)
         self.assertEqual(self.labels(uri, 1, len("import std.locale.")),
                          ["de", "de_ch", "en_gb", "en_us", "fr", "fr_ch", "it", "it_ch", "vi"])
+
+    def test_modules_of_std_that_moved_into_a_folder(self):
+        # MYLA-2005: the same of the pictures, data formats, collections and
+        # linear algebra; `std.image` is a module and its folder
+        uri = self.open_src("src/main.my", "import std.png as png\n\nfun main() {\n    print(png.decode([]).is_ok())\n}\n")
+        self.assertEqual(self.client.diagnostics(1), {uri: ["cannot import 'std.png': the module is now 'std.image.png'"]})
+        uri = self.open_src("src/other.my", "import std.\nimport std.image.\nimport std.data.\nfrom std.image import \n")
+        std = self.labels(uri, 0, len("import std."))
+        self.assertLessEqual({"image", "data", "collections", "linalg"}, set(std))
+        self.assertEqual({"png", "json", "deque", "vector"} & set(std), set())
+        self.assertEqual(self.labels(uri, 1, len("import std.image.")),
+                         # `image` is the folder's root, by its longer path (MYLA-2171)
+                         ["bmp", "gif", "image", "imageio", "imgproc", "jpeg", "png", "pnm", "qoi", "tiff"])
+        self.assertEqual(self.labels(uri, 2, len("import std.data.")), ["csv", "ini", "json", "toml", "xml", "yaml"])
+        self.assertIn("Image", self.labels(uri, 3, len("from std.image import ")))
 
     def test_priv_members_complete_only_inside_their_package(self):
         # D395, MYLA-1480: the dependency's `priv` field and method aren't

@@ -1,9 +1,9 @@
-"""Burn tests: std.jpeg's encoder (MYLA-963). Its decoder is tested over the
+"""Burn tests: std.image.jpeg's encoder (MYLA-963). Its decoder is tested over the
 image corpus by test_images.py (`JpegDecoder`).
 
 A driver (`tests/burn/drivers/jpeg_encode.my`) encodes an image (a PAM file,
 or benchmarks/images_std.my's picture), writes the file and reads it back
-with std.jpeg's decoder; it answers with the file's SHA-256, the decoded
+with std.image.jpeg's decoder; it answers with the file's SHA-256, the decoded
 samples' and their PSNR against the image. The images:
 
 - every 8-bit still image of the corpus (MYLA-971) with its pixels, at
@@ -158,7 +158,7 @@ def _pillow_image(source: str):
     p = pixels_of(source)
     mode = {"gray": "L", "gray+alpha": "LA", "rgb": "RGB", "rgba": "RGBA"}[p.layout]
     img = Image.frombytes(mode, (p.width, p.height), bytes(p.samples))
-    # JPEG holds no alpha: Pillow refuses LA and RGBA, std.jpeg drops it
+    # JPEG holds no alpha: Pillow refuses LA and RGBA, std.image.jpeg drops it
     return img.getchannel(0) if mode == "LA" else img.convert("RGB") if mode == "RGBA" else img
 
 

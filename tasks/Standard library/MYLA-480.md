@@ -6,7 +6,7 @@ status: done
 priority: low
 labels: [std, list, overflow]
 ---
-Found in [[MYLA-425]]'s D184 sweep, in a file that package doesn't own. `sort`'s merge passes compute `mid + width` and `width *= 2`, and `sort_unstable`'s heapsort fallback `2 * r + 1`, before comparing them with the length, so a list of more than 2^30 elements overflows: a runtime error where overflow is checked, a wrong index in a plain build. [[lib/std/heap.my]] had the same `2 * hole + 1` and was fixed there by comparing the hole with half the length first.
+Found in [[MYLA-425]]'s D184 sweep, in a file that package doesn't own. `sort`'s merge passes compute `mid + width` and `width *= 2`, and `sort_unstable`'s heapsort fallback `2 * r + 1`, before comparing them with the length, so a list of more than 2^30 elements overflows: a runtime error where overflow is checked, a wrong index in a plain build. [[lib/std/collections/heap.my]] had the same `2 * hole + 1` and was fixed there by comparing the hole with half the length first.
 
 Reproduction (natively; 2 min 37 s and about 2 GB):
 
@@ -29,7 +29,7 @@ fun main() {
 
 ## Evidence
 
-The index arithmetic is two helpers of [[lib/std/list.my]], each with `#test` cases at the edge of `int`: `run_end(lo, width, n)` (the end of a run, `lo + width` or `n`, compared as `width >= n - lo` before the sum) and `next_width(width, n)` (`width * 2` or `n`, compared as `width >= n - width`). The run loops of `sort` and `sort_by` and both merge passes (`merged`, `merged_by`) call them; `sort_by_key` sorts through `sort_by`. `sort_unstable`'s heapsort compares `r` with `end / 2`, computed once per sift, before `2 * r + 1`, as [[lib/std/heap.my]] does. It is written inline rather than as a third helper: a method of a built-in type (`impl<T: Ord> [T]`) doesn't inline its module's small functions ([[MYLA-526]]), and through a call the heapsort took 11.7 % more instructions (2,405 M against 2,153 M for a million `int`s).
+The index arithmetic is two helpers of [[lib/std/list.my]], each with `#test` cases at the edge of `int`: `run_end(lo, width, n)` (the end of a run, `lo + width` or `n`, compared as `width >= n - lo` before the sum) and `next_width(width, n)` (`width * 2` or `n`, compared as `width >= n - width`). The run loops of `sort` and `sort_by` and both merge passes (`merged`, `merged_by`) call them; `sort_by_key` sorts through `sort_by`. `sort_unstable`'s heapsort compares `r` with `end / 2`, computed once per sift, before `2 * r + 1`, as [[lib/std/collections/heap.my]] does. It is written inline rather than as a third helper: a method of a built-in type (`impl<T: Ord> [T]`) doesn't inline its module's small functions ([[MYLA-526]]), and through a call the heapsort took 11.7 % more instructions (2,405 M against 2,153 M for a million `int`s).
 
 - **Before.** The helpers written first with the old arithmetic (`lo + width`, then clamped; `width * 2`; `2 * r + 1`): `build/myla test lib/std/list.my --stdlib lib` gave `FAIL  run_end #3: runtime error: integer overflow`, `FAIL  next_width #5: …`, `FAIL  first_child #7: …`, `28/31 passed.`
 - **After.** `24/24 passed.` (14 cases before, 10 new) interpreted, `--native`, `--native --target aarch64-linux` (qemu) and `--native --target wasm32-wasi` (`MYLA_EMULATOR="node tools/wasm/run.mjs"`). A heapsort helper's cases went with the helper.

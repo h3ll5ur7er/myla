@@ -8,7 +8,7 @@ The proposal for [[MYLA-433]]: how a `pub` type keeps fields and helper methods 
 
 Myla's visibility is per declaration: a top-level `fun`, `struct`, `enum`, `trait`, `const` or `typealias` is private to its file unless marked `pub` ([[Language/Modules#visibility]]). Fields and methods have no visibility of their own: "a public struct's fields are readable wherever the struct is, and an `impl` follows its type". Every field of a public type is therefore readable and writable by any program, every helper method callable, and a struct literal can build the type with any field values. No library type can keep an invariant.
 
-`std.cache.Lru` ([[lib/std/cache.my#L28-L45]]) keeps its entries in parallel lists, `slot_keys`, `slot_vals`, `prev`, `next`, with an `index` map into them; `put` and `get` keep them in step. A program could write one of them (since [[MYLA-1484]] it can't: `field 'slot_keys' of 'cache.Lru' is private to the standard library`):
+`std.cache.Lru` ([[lib/std/collections/cache.my#L28-L45]]) keeps its entries in parallel lists, `slot_keys`, `slot_vals`, `prev`, `next`, with an `index` map into them; `put` and `get` keep them in step. A program could write one of them (since [[MYLA-1484]] it can't: `field 'slot_keys' of 'cache.Lru' is private to the standard library`):
 
 ```myla error
 import std.cache as cache
@@ -57,7 +57,7 @@ Measured on 2 December 2026 at `e70eda2`. Declarations were counted from the sou
 | Public types whose fields nothing reaches from another module, never built there | 128 types, 465 fields (`Lru`, `Deque`, `Heap`, `Set`, `Md5`, `Buffered`, `Regex`, …) |
 | Inherent methods whose module's wiki page doesn't name them | 251 (an upper estimate of the helpers: the generated vector and matrix methods are named in tables, not as calls) |
 
-Reached only from another module of std, and not data: `task.Notifier.id` read by std.http (`lot_made` and `worker`, [[lib/std/http.my#L2807-L2811]]), `net.TcpListener.handle` and `net.TcpStream.handle` read by std.http ([[lib/std/http.my#L1911]]), `bytes.ByteReader.data` read by std.bmp ([[lib/std/bmp.my#L84]]), `ByteReader.pos` written by std.pnm and std.qoi, `ByteWriter.out` by std.tiff, `MsbBitReader.acc` and `.n` by std.jpeg, `draw.Path.segs` and `draw.Mask`'s `image`, `x` and `y` read by std.font: 12 fields of 8 types. The other 36 are data (`fmt.Spec`'s, `url.Url`'s, the vectors' components).
+Reached only from another module of std, and not data: `task.Notifier.id` read by std.http (`lot_made` and `worker`, [[lib/std/http.my#L2807-L2811]]), `net.TcpListener.handle` and `net.TcpStream.handle` read by std.http ([[lib/std/http.my#L1911]]), `bytes.ByteReader.data` read by std.bmp ([[lib/std/image/bmp.my#L84]]), `ByteReader.pos` written by std.pnm and std.qoi, `ByteWriter.out` by std.tiff, `MsbBitReader.acc` and `.n` by std.jpeg, `draw.Path.segs` and `draw.Mask`'s `image`, `x` and `y` read by std.font: 12 fields of 8 types. The other 36 are data (`fmt.Spec`'s, `url.Url`'s, the vectors' components).
 
 Across a program's own modules, which today need no `pub` on a member: `selfhost/` and `tools/` reach 620 fields of 140 of their own types, call 79 of their methods and build 91 of their types by literal from another module than the type's (the code generator reads the checker's tables, the language server the AST and the checker's types).
 

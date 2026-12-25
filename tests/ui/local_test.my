@@ -1,11 +1,11 @@
 // A view's own state in slots (MYLA-1474, D390 to D393): `local(name,
 // initial) { (b) => view }` kept by its element, its value erased as
-// std.json's `Json` and read back typed; a write re-matches the last views
+// std.data.json's `Json` and read back typed; a write re-matches the last views
 // without asking `update` or `body`. On both runners (the pictures after a
 // write: memo_pictures_test.my's slot scene).
 
 import std.test as t
-from std.json import Json, ToJson, FromJson
+from std.data.json import Json, ToJson, FromJson
 import ui
 from ui import by, Model, Context, Job, View, Binding, vstack, hstack, text, button, text_field, local, for_each
 from ui.list import list

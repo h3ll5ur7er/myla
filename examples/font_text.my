@@ -8,7 +8,7 @@ import std.font as font
 import std.draw as draw
 import std.image as image
 import std.fs as fs
-import std.png as png
+import std.image.png as png
 import std.process as process
 from std.font import Align
 from std.draw import Canvas, Paint

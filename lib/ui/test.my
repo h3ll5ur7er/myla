@@ -8,11 +8,11 @@ import std.task as task
 import std.fs as fs
 import std.font as font
 import std.path as path_m
-import std.png as png
+import std.image.png as png
 import std.image as image
 import std.process as process
 import std.test as stdtest
-from std.json import Json, ToJson, FromJson
+from std.data.json import Json, ToJson, FromJson
 from std.task import Group
 import std.window as window
 from std.window import Window, Event, Key, Button, Modifiers, Cursor, WindowRequest, WindowPart, no_modifiers, composition

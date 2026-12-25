@@ -131,7 +131,7 @@ On x86-64, best of three runs on 100 MB of random bytes (2026-11-07, `5068dfb`):
 
 From [[Language/Standard-library/Json]].
 
-**std.json**
+**std.data.json**
 
 - JSON values, parsing and writing ([[MYLA-79]]), following Python's `json` module: the burn tests compare them on thousands of random and broken texts.
 - `parse(text: str) -> Result<Json, JsonError>`: One value, with whitespace around it allowed. A number of any length reads in time linear in its length: past 800 significant digits the rest only count as whether one isn't 0, which rounds to the same float64 ([[MYLA-795]]; a number of 64,000 digits took 11 s, now under 1 ms, 2026-11-18 at e659342)
@@ -146,10 +146,10 @@ From [[Language/Standard-library/Json]].
 - `#derive(Json)` on a struct or an enum writes its `impl ToJson` and `impl FromJson` ([[MYLA-385]], D172); `json.encode(v)` and `json.decode<T>(text)` go through them.
 - `trait FromJson { fun from_json(j: Json) -> Result<Self, JsonError> }`: A value read from its JSON form, a function without `self` (D172): `Point.from_json(j)`, or `T.from_json(j)` under `T: FromJson`
 - `decode<T: FromJson>(text: str) -> Result<T, JsonError>`: `parse`, then `T.from_json`. The type comes from explicit type arguments, `json.decode<Point>(text)`, or from where the result goes (`let p: Result<Point, JsonError> = json.decode(text)`, D169). Unlike `parse`, it refuses an integer beyond `int64`, below 2^64 in size, that a float64 doesn't hold exactly: `1:8: 9223372036854775809 can't be read exactly: beyond int64's range a number is a float64` (`OutOfRange`, at its line and column; D184)
-- **Fields and payloads** must be `ToJson` and `FromJson` themselves, or the derive names the one that isn't: `cannot derive Json for struct 'Edge': field 'ends' has type '(int32, int32)', which isn't ToJson and FromJson (a tuple has no JSON form: make it a struct)`. A recursive type works (`struct Tree { kids: [Tree] }`). A type that derives `Json` can't also write either impl. A generic type derives it too ([[MYLA-379]]): `#derive(Json) struct Page<T> { items: [T], next: Option<str> }` gives `impl<T: ToJson> ToJson for Page<T>` and `impl<T: FromJson> FromJson for Page<T>`, so `json.decode<Page<Point>>(text)` works and `json.encode` of a `Page<Pos>` whose `Pos` has no JSON form is `type 'Page<Pos>' does not satisfy the bound 'T: ToJson' required by 'encode': 'Pos' isn't ToJson`. A program that derives it imports `std.json` (`cannot derive Json for 'P': std.json isn't imported (write 'import std.json as json')`).
+- **Fields and payloads** must be `ToJson` and `FromJson` themselves, or the derive names the one that isn't: `cannot derive Json for struct 'Edge': field 'ends' has type '(int32, int32)', which isn't ToJson and FromJson (a tuple has no JSON form: make it a struct)`. A recursive type works (`struct Tree { kids: [Tree] }`). A type that derives `Json` can't also write either impl. A generic type derives it too ([[MYLA-379]]): `#derive(Json) struct Page<T> { items: [T], next: Option<str> }` gives `impl<T: ToJson> ToJson for Page<T>` and `impl<T: FromJson> FromJson for Page<T>`, so `json.decode<Page<Point>>(text)` works and `json.encode` of a `Page<Pos>` whose `Pos` has no JSON form is `type 'Page<Pos>' does not satisfy the bound 'T: ToJson' required by 'encode': 'Pos' isn't ToJson`. A program that derives it imports `std.data.json` (`cannot derive Json for 'P': std.data.json isn't imported (write 'import std.data.json as json')`).
 - `uint64`: a number; above `int64`'s range the nearest float, `1.8446744073709552e+19`: the same, or a whole `Float` below 2^64. Above 2^63 only a value a float64 holds (a multiple of 2048) comes back as itself: `decode` refuses an integer in the text that would lose its low bits, and the largest values, whose float is 2^64, are out of range; but `encode` of `9223372036854775809` writes the float `9.223372036854776e+18`, which reads back as `9223372036854775808` ([[MYLA-424]])
 - `float64`, `float32`: a number; NaN and the infinities `null`: a `Float` or an `Int`; `null` is NaN, so a NaN reads back and an infinity comes back as NaN ([[MYLA-851]], as a vector's component, D291); a finite number beyond `float32`'s range `OutOfRange`. A `float32` is written in its shortest form, `0.1` and not `0.10000000149011612`
-- The impls of the built-in types are trait impls in `std.json` itself, not methods of the implicit modules (D164): only a program that imports `std.json`, directly or through another module, has them, and a program that doesn't pays nothing for them. They add about 5 ms to the check of every program that imports it (a hello world: 65 ms before, 71 ms after with the embedded library).
+- The impls of the built-in types are trait impls in `std.data.json` itself, not methods of the implicit modules (D164): only a program that imports `std.data.json`, directly or through another module, has them, and a program that doesn't pays nothing for them. They add about 5 ms to the check of every program that imports it (a hello world: 65 ms before, 71 ms after with the embedded library).
 
 **YAML and TOML**
 
@@ -159,7 +159,7 @@ From [[Language/Standard-library/Json]].
 
 From [[Language/Standard-library/Toml]].
 
-**std.toml**
+**std.data.toml**
 
 - TOML 1.0 documents, read and written ([[MYLA-89]], [[MYLA-402]], [[MYLA-407]]), and typed values through `#derive(Toml)`: strings (basic, literal and both multi-line kinds), integers in decimal, hexadecimal, octal and binary, floats (with `inf` and `nan`), booleans, offset and local date-times, local dates and times, arrays of any values, inline tables, dotted keys, tables and arrays of tables. Until [[MYLA-407]] it read D73's subset of `myla.toml`; the project tool now gets all of TOML and refuses what a manifest has no use for itself ([[Architecture/Project-tool]]). The burn tests compare it with Python's `tomllib` on thousands of random and broken documents and run the toml-test suite: every valid TOML 1.0 file read and written back, every invalid one refused.
 - `struct TomlError { kind: TomlErrorKind, msg: str, line: int32, col: int32, path: str }`: A text that isn't TOML is a `Syntax` error with its line and column (counting from 1, the column in characters) and no path; a value that doesn't fit its type (`decode`) has its path, `$.servers[2].ip`, and a line and column of 0. `message()` and `{e}` (`2:1: 'a' is defined twice`, `$.port: 70000 is out of range for uint16`), as D168 asks
@@ -168,27 +168,27 @@ From [[Language/Standard-library/Toml]].
 **Reading**
 
 - **Strings** are UTF-8 (the whole text must be: `invalid UTF-8`). Basic strings take the escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX` (a Unicode scalar value); literal strings none. In the multi-line kinds (`"""`, `'''`) a line break right after the opening quotes is left out, a line break is `"\n"` whether the text has `\n` or `\r\n`, one or two quotes may stand before the closing three, and in a basic one a `\` at the end of a line leaves out the white space and line breaks after it. Control characters other than tab are errors, but for line breaks in the multi-line kinds. A one-line string that a line break ends, `\n` or `\r\n` alike, is `unterminated string` ([[MYLA-934]]; a `\r` alone is a control character).
-- **Nesting** is limited to 100 levels of tables and arrays, the document's own table not counted: each table a header or a dotted key goes through, an array of tables (its array and its element), each array and each inline table. A container past them is the syntax error `tables and arrays nested too deeply (more than 100 levels)` at that container, as std.json (200) and std.yaml (100) limit theirs: the parser recurses a level at a time, and the interpreters run it on their own stack. Without the limit 80 KB of nested inline tables took 28 s and 3 GB (2026-11-11, `b4512cf`) and 10^5 `[` overflowed the stack ([[MYLA-424]]); a document reads in time linear in its length.
+- **Nesting** is limited to 100 levels of tables and arrays, the document's own table not counted: each table a header or a dotted key goes through, an array of tables (its array and its element), each array and each inline table. A container past them is the syntax error `tables and arrays nested too deeply (more than 100 levels)` at that container, as std.data.json (200) and std.data.yaml (100) limit theirs: the parser recurses a level at a time, and the interpreters run it on their own stack. Without the limit 80 KB of nested inline tables took 28 s and 3 GB (2026-11-11, `b4512cf`) and 10^5 `[` overflowed the stack ([[MYLA-424]]); a document reads in time linear in its length.
 
 **Typed values**
 
-- `#derive(Toml)` on a struct or an enum writes its `impl ToToml` and `impl FromToml` ([[MYLA-407]]), as `#derive(Json)` writes std.json's (D176, after D172 and [[MYLA-385]]): source the checker writes and checks with the program. `toml.encode(v)` and `toml.decode<T>(text)` go through them.
+- `#derive(Toml)` on a struct or an enum writes its `impl ToToml` and `impl FromToml` ([[MYLA-407]]), as `#derive(Json)` writes std.data.json's (D176, after D172 and [[MYLA-385]]): source the checker writes and checks with the program. `toml.encode(v)` and `toml.decode<T>(text)` go through them.
 - `trait FromToml { fun from_toml(t: Toml) -> Result<Self, TomlError> }`: A value read from its TOML form, a function without `self` (D172): `Point.from_toml(t)`, or `T.from_toml(t)` under `T: FromToml`
 - `decode<T: FromToml>(text: str) -> Result<T, TomlError>`: `parse`, then `T.from_toml`. The type comes from explicit type arguments, `toml.decode<Config>(text)`, or from where the result goes (D169)
-- **Fields and payloads** must be `ToToml` and `FromToml` themselves (`(a tuple has no TOML form: make it a struct)`, `(a map is a table only with 'str' keys)`). A recursive type works; a generic type derives it bounded per parameter, as [[MYLA-379]] does for `Eq`, `Hash` and `Json`: `#derive(Toml) struct Page<T> { items: [T] }` gives `impl<T: ToToml> ToToml for Page<T>` and `impl<T: FromToml> FromToml for Page<T>`. A type that derives `Toml` can't also write either impl; a program that derives it imports `std.toml` (`cannot derive Toml for 'P': std.toml isn't imported (write 'import std.toml as toml')`); `toml.decode<Point>` of a type without the impls names the derive in its help. A type may derive both formats, `#derive(Json, Toml)`.
-- The impls of the built-in types are trait impls in `std.toml` itself, as std.json's are (D164): only a program that imports `std.toml` has them.
+- **Fields and payloads** must be `ToToml` and `FromToml` themselves (`(a tuple has no TOML form: make it a struct)`, `(a map is a table only with 'str' keys)`). A recursive type works; a generic type derives it bounded per parameter, as [[MYLA-379]] does for `Eq`, `Hash` and `Json`: `#derive(Toml) struct Page<T> { items: [T] }` gives `impl<T: ToToml> ToToml for Page<T>` and `impl<T: FromToml> FromToml for Page<T>`. A type that derives `Toml` can't also write either impl; a program that derives it imports `std.data.toml` (`cannot derive Toml for 'P': std.data.toml isn't imported (write 'import std.data.toml as toml')`); `toml.decode<Point>` of a type without the impls names the derive in its help. A type may derive both formats, `#derive(Json, Toml)`.
+- The impls of the built-in types are trait impls in `std.data.toml` itself, as std.data.json's are (D164): only a program that imports `std.data.toml` has them.
 
 ### Tests
 
-[[tests/burn/test_toml.py]] generates TOML 1.0 documents from a seed, every construct above with random spacing, comments and CRLF, and broken ones (a character deleted, inserted or doubled, the text cut short): `parse` must refuse what `tomllib` refuses and read the rest as `tomllib` does, keys in order (3000 documents, 4000 broken ones, natively; 60 interpreted), and what `to_string` writes must read back, with `parse` and `tomllib`, as the original. It also writes 2000 random values (arrays of tables, floats, dates among them) and reads them with `tomllib`. The [toml-test](https://github.com/toml-lang/toml-test) suite's TOML 1.0 files are in [[tests/burn/data/toml_test_1.0.json]] (MIT, its commit named there; `python3 -m tests.burn.test_toml --vendor <checkout>` makes the file again, `MYLA_TOML_TEST=<checkout>` runs a checkout instead): all 208 valid files read as their JSON says and written back, all 509 invalid ones refused (2026-11-09). `lib/std/toml.my`'s `#test` cases cover each construct and error, interpreted, natively and on aarch64.
+[[tests/burn/test_toml.py]] generates TOML 1.0 documents from a seed, every construct above with random spacing, comments and CRLF, and broken ones (a character deleted, inserted or doubled, the text cut short): `parse` must refuse what `tomllib` refuses and read the rest as `tomllib` does, keys in order (3000 documents, 4000 broken ones, natively; 60 interpreted), and what `to_string` writes must read back, with `parse` and `tomllib`, as the original. It also writes 2000 random values (arrays of tables, floats, dates among them) and reads them with `tomllib`. The [toml-test](https://github.com/toml-lang/toml-test) suite's TOML 1.0 files are in [[tests/burn/data/toml_test_1.0.json]] (MIT, its commit named there; `python3 -m tests.burn.test_toml --vendor <checkout>` makes the file again, `MYLA_TOML_TEST=<checkout>` runs a checkout instead): all 208 valid files read as their JSON says and written back, all 509 invalid ones refused (2026-11-09). `lib/std/data/toml.my`'s `#test` cases cover each construct and error, interpreted, natively and on aarch64.
 
 ## Yaml
 
 From [[Language/Standard-library/Yaml]].
 
-**std.yaml**
+**std.data.yaml**
 
-- The safe subset of YAML 1.2 ([[MYLA-349]]): block and flow mappings and sequences, plain and quoted scalars, literal and folded block scalars, comments. What the subset leaves out (anchors, aliases, tags, directives, a second document) is an error that names it, never a silent misreading. Values are a `Yaml` enum shaped like `std.json`'s `Json`, and convert to and from it.
+- The safe subset of YAML 1.2 ([[MYLA-349]]): block and flow mappings and sequences, plain and quoted scalars, literal and folded block scalars, comments. What the subset leaves out (anchors, aliases, tags, directives, a second document) is an error that names it, never a silent misreading. Values are a `Yaml` enum shaped like `std.data.json`'s `Json`, and convert to and from it.
 
 **The core schema**
 
@@ -209,17 +209,17 @@ The module's cases run interpreted, natively, on aarch64 and on wasm32. `tests/b
 - 4,000 of the suite's texts with a character deleted, inserted or doubled, or cut short, are read or refused without a crash, and what is read is written back the same.
 - 6,000 strings made of the pieces of YAML 1.1's numbers, booleans, timestamps and keys are written by `to_string`, as an item and as a key, and PyYAML (a YAML 1.1 reader) reads every one back as the same string (skipped without PyYAML; 56 were misread when only the booleans were quoted).
 
-A float read is converted with `to_json` as any other, and `std.json` writes NaN and the infinities as `null`.
+A float read is converted with `to_json` as any other, and `std.data.json` writes NaN and the infinities as `null`.
 
 ### Speed
 
-Natively, `parse` reads a 10 MB document of 18,217 records (block maps and lists, flow collections, quoted, plain and block scalars, comments) at 23 MB/s, best of five runs; `std.json` parses the same values as JSON at 30 MB/s, and PyYAML's pure-Python `SafeLoader` the YAML at 0.4 MB/s. `to_string` writes it at 11 MB/s, two thirds of that time in `std.num`'s `format_float`.
+Natively, `parse` reads a 10 MB document of 18,217 records (block maps and lists, flow collections, quoted, plain and block scalars, comments) at 23 MB/s, best of five runs; `std.data.json` parses the same values as JSON at 30 MB/s, and PyYAML's pure-Python `SafeLoader` the YAML at 0.4 MB/s. `to_string` writes it at 11 MB/s, two thirds of that time in `std.num`'s `format_float`.
 
 ## Xml
 
 From [[Language/Standard-library/Xml]].
 
-**std.xml**
+**std.data.xml**
 
 - A non-validating XML 1.0 parser, to a tree and as a pull reader, and a writer ([[MYLA-348]]). It checks that a document is well-formed; it reads no DTD and knows no namespaces.
 
@@ -238,7 +238,7 @@ From [[Language/Standard-library/Xml]].
 
 **Errors**
 
-- `XmlError { kind: XmlErrorKind, line: int, col: int }` says what is wrong and where (D168): line and column count from 1, the column in characters, as `std.json`'s and `std.csv`'s errors do; a line ends at LF, CRLF or a lone CR. `e.message()` says it in words, and its `Format` impl writes `line:col: message`, as in the example.
+- `XmlError { kind: XmlErrorKind, line: int, col: int }` says what is wrong and where (D168): line and column count from 1, the column in characters, as `std.data.json`'s and `std.data.csv`'s errors do; a line ends at LF, CRLF or a lone CR. `e.message()` says it in words, and its `Format` impl writes `line:col: message`, as in the example.
 
 ### Tests
 
@@ -262,7 +262,7 @@ Most of the time goes to the values an event is made of (a string per name, text
 
 From [[Language/Standard-library/Ini]].
 
-**std.ini**
+**std.data.ini**
 
 - INI files, read and written ([[MYLA-332]]). The module imports nothing.
 
@@ -278,7 +278,7 @@ From [[Language/Standard-library/Ini]].
 
 From [[Language/Standard-library/Csv]].
 
-**std.csv**
+**std.data.csv**
 
 - Comma-separated values, read and written after RFC 4180 ([[MYLA-332]]). `parse` and its kin read a text in memory, `stream_reader` the records of a stream one at a time ([[#Reading a stream]]). The module imports `std.io`'s `Read` and `std.ioerror`'s `IoError` (which `std.fs` re-exports).
 
@@ -291,7 +291,7 @@ From [[Language/Standard-library/Csv]].
 
 **Errors**
 
-- `CsvError { kind: CsvErrorKind, line: int, col: int }` says what is wrong and where (D168): line and column count from 1, the column in characters, as `std.json`'s errors do. `e.message()` says it in words ([[MYLA-405]]), and its `Format` impl writes `line:col: message`, as in the example.
+- `CsvError { kind: CsvErrorKind, line: int, col: int }` says what is wrong and where (D168): line and column count from 1, the column in characters, as `std.data.json`'s errors do. `e.message()` says it in words ([[MYLA-405]]), and its `Format` impl writes `line:col: message`, as in the example.
 
 ### Speed
 

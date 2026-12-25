@@ -5,6 +5,7 @@ compiler, which must agree (the core parity guarantee, extended to modules).
 The interpreter is the self-hosted one (`myla interp`); the native output is also
 compared with the retired Python interpreter's recorded answer (MYLA-219)."""
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -76,7 +77,7 @@ class TestDerivesAtTheSamePlace(unittest.TestCase):
 
 # A bound names a module's trait as a type names its type (MYLA-398, D170):
 # `T: shapes.Area`, a generic one with its arguments, `P: shapes.Pair<T>`, a
-# trait function's, `T: shapes.Zero`, and std.json's `T: json.ToJson`.
+# trait function's, `T: shapes.Zero`, and std.data.json's `T: json.ToJson`.
 BOUND_SHAPES = (
     "pub trait Area {\n    fun area(self) -> int\n}\n"
     "pub trait Pair<T> {\n    fun first(self) -> T\n}\n"
@@ -87,7 +88,7 @@ BOUND_SHAPES = (
 )
 BOUND_MAIN = (
     "import .shapes as shapes\n"
-    "import std.json as json\n"
+    "import std.data.json as json\n"
     "from .shapes import Sq\n"
     "struct Two {\n    a: str,\n    b: str,\n}\n"
     "impl shapes.Pair<str> for Two {\n    fun first(self) -> str { return self.a }\n}\n"
@@ -189,7 +190,7 @@ class TestImplsAcrossModules(unittest.TestCase):
 
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
     def test_a_type_named_like_a_prelude_trait_implements_it(self):
-        # MYLA-953: `impl Format for Format` (std.imageio's enum) and a bound
+        # MYLA-953: `impl Format for Format` (std.image.imageio's enum) and a bound
         # `T: Format` in that module named the module's enum, not the
         # prelude's trait, once the module was imported: `unknown trait
         # 'kinds.Format'`
@@ -213,7 +214,7 @@ class TestImplsAcrossModules(unittest.TestCase):
         again = IMPLS_MAIN.replace("impl Mul<str, str> for V {\n    fun mul(self, k: str) -> str {\n        return f\"{self.x}{k}\"",
                                    "impl Mul<int> for V {\n    fun mul(self, k: int) -> V {\n        return self")
         self.assertNotEqual(again, IMPLS_MAIN)
-        vec = ("from std.vector32 import Vec3\n\nimpl Mul<float32> for Vec3 {\n    fun mul(self, k: float32) -> Vec3 {\n"
+        vec = ("from std.linalg.vector32 import Vec3\n\nimpl Mul<float32> for Vec3 {\n    fun mul(self, k: float32) -> Vec3 {\n"
                "        return self\n    }\n}\n\nfun main() {\n}\n")
         for main, want in (
             (again, "type error: duplicate impl of trait 'Mul<int32, …>' for type 'geo.V' (one per type of the right "
@@ -232,7 +233,46 @@ class TestImplsAcrossModules(unittest.TestCase):
                 if main is again:
                     self.assertIn("\nnote: the other impl is at main.my:6:1\n", proc.stderr + "\n")
                 else:
-                    self.assertRegex(proc.stderr, r"\nnote: the other impl is std\.vector32's, at \S*std/vector32\.my:\d+:1\n")
+                    self.assertRegex(proc.stderr, r"\nnote: the other impl is std\.linalg\.vector32's, at \S*std/linalg/vector32\.my:\d+:1\n")
+
+
+# The folders modules of the standard library moved into: the locales'
+# (MYLA-2003), whose names lost their `locale_`, and those of MYLA-2005.
+MOVED_FOLDERS = {"locale": "locale_", "image": "", "data": "", "collections": "", "linalg": ""}
+
+
+class TestModulesOfTheLibraryThatMoved(unittest.TestCase):
+    def test_the_old_name_of_each_gives_the_new_one(self):
+        # D714: one path a module, so the old name's import is an error; a
+        # module in one of the folders is in the loader's table of them
+        import subprocess
+        from ._tools import STDLIB_ROOT, selfhost_tool
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder, prefix in MOVED_FOLDERS.items():
+                names = sorted(f[:-3] for f in os.listdir(os.path.join(STDLIB_ROOT, "std", folder)) if f != folder + ".my")
+                self.assertGreater(len(names), 5)
+                for name in names:
+                    with self.subTest(module=name, folder=folder):
+                        for path, want in ((f"std.{prefix}{name}", f"module error: cannot import 'std.{prefix}{name}': the module "
+                                                                   f"is now 'std.{folder}.{name}'\n  --> main.my:1:8\n"),
+                                           (f"std.{folder}.{name}", "")):
+                            write_program(tmp, f"import {path} as m\n\nfun main() {{\n}}\n")
+                            proc = subprocess.run([selfhost_tool("main"), "check", "main.my", "--stdlib", STDLIB_ROOT],
+                                                  capture_output=True, text=True, cwd=tmp)
+                            self.assertEqual(proc.returncode, 1 if want else 0, proc.stderr)
+                            self.assertTrue(proc.stderr.startswith(want) and (want or not proc.stderr), proc.stderr)
+                            self.assertEqual("myla i18n gen" in proc.stderr, bool(want) and folder == "locale", proc.stderr)
+
+    def test_a_library_without_the_folders_keeps_the_plain_error(self):
+        import subprocess
+        from ._tools import STDLIB_ROOT, selfhost_tool
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(os.path.join(STDLIB_ROOT, "std"), os.path.join(tmp, "lib", "std"))
+            os.remove(os.path.join(tmp, "lib", "std", "image", "qoi.my"))
+            write_program(tmp, "import std.qoi as qoi\n\nfun main() {\n}\n")
+            proc = subprocess.run([selfhost_tool("main"), "check", "main.my", "--stdlib", "lib"], capture_output=True, text=True, cwd=tmp)
+            self.assertEqual(proc.returncode, 1)
+            self.assertTrue(proc.stderr.startswith("module error: cannot resolve import 'std.qoi'\n"), proc.stderr)
 
 
 class TestARootStdFolderIsRefused(unittest.TestCase):
@@ -325,7 +365,6 @@ class TestALibraryRootThroughASymlink(unittest.TestCase):
         # through one spelling of its root and `--stdlib` through another (a
         # symbolic link) was a program's module beside the library's, its
         # impls twice: 18 duplicate methods for std.option
-        import shutil
         import subprocess
         from ._tools import STDLIB_ROOT, selfhost_tool
         with tempfile.TemporaryDirectory() as tmp:

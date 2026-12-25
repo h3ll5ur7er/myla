@@ -1,10 +1,10 @@
-# std.matrix
+# std.linalg.matrix
 
 A matrix is a table of numbers that describes a change of points: moving, turning, scaling, projecting onto a screen. You also need them for systems of equations.
 
 ```myla
-from std.vector import vec3
-from std.matrix import translation, scaling
+from std.linalg.vector import vec3
+from std.linalg.matrix import translation, scaling
 
 fun main() {
     // first twice as large, then moved to the right by 10
@@ -15,7 +15,7 @@ fun main() {
 // (12, 4, 6)
 ```
 
-`Mat2`, `Mat3` and `Mat4` have a fixed size and are fast. `Matrix` has any size. `std.matrix` calculates in `float64`; `std.matrix32` has the same names in `float32`, the format of graphics cards.
+`Mat2`, `Mat3` and `Mat4` have a fixed size and are fast. `Matrix` has any size. `std.linalg.matrix` calculates in `float64`; `std.linalg.matrix32` has the same names in `float32`, the format of graphics cards.
 
 [TOC]
 
@@ -45,8 +45,8 @@ To apply it:
 | `m * v` | with a vector of the matrix's size |
 
 ```myla
-from std.vector import vec2
-from std.matrix import rotation2d, translation2d
+from std.linalg.vector import vec2
+from std.linalg.matrix import rotation2d, translation2d
 
 fun main() {
     let turn = rotation2d(90.0.to_radians())
@@ -97,15 +97,15 @@ The second matrix turns around the point (5, 5): move it to the origin, turn, mo
 | `transpose()` | rows and columns swapped |
 | `row(i)`, `col(i)` | a row, a column |
 | `to_list()` | the numbers, column by column, as graphics cards want them |
-| `to_f32()` | for `std.matrix32` (there it is `to_f64()`) |
+| `to_f32()` | for `std.linalg.matrix32` (there it is `to_f64()`) |
 | `trace()`, `is_finite()`, `to_matrix()` | not for `Matrix`: the sum of the diagonal; whether no number is NaN or infinite; as a `Matrix` |
 | `Mat3`: `to_mat4()`, `Mat4`: `upper_left()` | a turn as a `Mat4`; the turning part as a `Mat3` |
 
 Two equations, x + 2y = 5 and 3x + 4y = 11:
 
 ```myla
-from std.vector import vector
-from std.matrix import from_rows
+from std.linalg.vector import vector
+from std.linalg.matrix import from_rows
 
 fun main() {
     let m = from_rows([[1.0, 2.0], [3.0, 4.0]])

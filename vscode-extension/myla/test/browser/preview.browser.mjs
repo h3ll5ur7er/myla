@@ -49,7 +49,7 @@ function loadPlaywright() {
 }
 const playwright = loadPlaywright();
 
-/** RGBA pixels of an 8-bit RGB or RGBA PNG (std.png writes RGB for an opaque picture), any of the five row filters. */
+/** RGBA pixels of an 8-bit RGB or RGBA PNG (std.image.png writes RGB for an opaque picture), any of the five row filters. */
 function decodePng(buf) {
   let at = 8;
   let width = 0;

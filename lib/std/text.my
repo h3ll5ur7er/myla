@@ -28,7 +28,7 @@ pub enum ScanErrorKind {
 }
 
 // An error and where it is: `pos` is the byte offset, line and column count
-// from 1, the column in characters, as for `std.json`'s errors.
+// from 1, the column in characters, as for `std.data.json`'s errors.
 #derive(Eq)
 pub struct ScanError {
     kind: ScanErrorKind,

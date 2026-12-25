@@ -1,4 +1,4 @@
-# std.cache
+# std.collections.cache
 
 Remember results instead of computing or loading them again:
 
@@ -6,8 +6,8 @@ Remember results instead of computing or loading them again:
 - `Memo<K, V>` wraps a function and calls it once for each argument.
 
 ```myla
-import std.cache as cache
-from std.cache import Memo
+import std.collections.cache as cache
+from std.collections.cache import Memo
 
 fun slow_square(n: int) -> int {
     print(f"computing {n}")
@@ -32,8 +32,8 @@ A key is anything that can be a map key.
 ## A limited cache: `Lru`
 
 ```myla
-import std.cache as cache
-from std.cache import Lru
+import std.collections.cache as cache
+from std.collections.cache import Lru
 
 fun main() {
     var pages: Lru<str, str> = cache.new(2)
@@ -78,7 +78,7 @@ Many functions call themselves with smaller arguments and compute the same thing
 The function you give gets the argument and a map of the results known so far. If a result it needs is missing, it returns `Err(argument)`; the memo computes that one and asks again:
 
 ```myla
-import std.cache as cache
+import std.collections.cache as cache
 
 fun main() {
     var fib = cache.recursive<int, int64>() { (n, known) => {

@@ -1,9 +1,11 @@
 IMPORT 6 1 "import" end=6:7
 IDENT 6 8 "std" end=6:11
 DOT 6 11 "." end=6:12
-IDENT 6 12 "toml" end=6:16
-AS 6 17 "as" end=6:19
-IDENT 6 20 "toml" end=6:24
+IDENT 6 12 "data" end=6:16
+DOT 6 16 "." end=6:17
+IDENT 6 17 "toml" end=6:21
+AS 6 22 "as" end=6:24
+IDENT 6 25 "toml" end=6:29
 NEWLINE 7 1 "\\n" end=7:1
 STRUCT 8 1 "struct" end=8:7
 IDENT 8 8 "W" end=8:9

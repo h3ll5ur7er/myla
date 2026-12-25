@@ -9792,8 +9792,8 @@ fun unqualified(name: str) -> str {
 }
 
 // The standard library module that declares the type `name`, as a program
-// imports it (`std$json$Json` is std.json's), "" for another type.
-#test("std$json$JsonErrorKind")["std.json"]
+// imports it (`std$data$json$Json` is std.data.json's), "" for another type.
+#test("std$data$json$JsonErrorKind")["std.data.json"]
 #test("std$net$http$Request")["std.net.http"]
 #test("geo$Point")[""]
 #test("Point")[""]
@@ -9818,8 +9818,8 @@ fun option_of(t: Type) -> Option<Type> {
     }
 }
 
-// A format a derive writes impls for (D172): `Json` (std.json, MYLA-385) or
-// `Toml` (std.toml, MYLA-407). `name` is the derive's, the value enum's and
+// A format a derive writes impls for (D172): `Json` (std.data.json, MYLA-385) or
+// `Toml` (std.data.toml, MYLA-407). `name` is the derive's, the value enum's and
 // the traits' (`ToJson`, `FromJson`), `method` the functions' (`to_json`,
 // `from_json`), `table` the value's variant a struct is (`Object`, `Table`)
 // and `table_word` what it is in words; without `null` (TOML) an `Option`
@@ -9844,14 +9844,14 @@ fun toml_serial() -> Serial {
 // The source of the derived impls of `f` (`impl ToJson` and `impl
 // FromJson`, D172, MYLA-385; `ToToml` and `FromToml`, MYLA-407) of the
 // struct `name` with these fields, against the module's names qualified by
-// `pre` (`std$json$`, or "" in std.json itself): an object (a table) of the
+// `pre` (`std$data$json$`, or "" in std.data.json itself): an object (a table) of the
 // fields named as written, an `Option` field left out when `None` and read
 // as `None` when absent (or `null`); members it has no field for are
 // ignored. Parsed with `parse_qualified`, as the names are the loader's.
-#test(json_serial(), "P", [], "std$json$", [("x", Type.TInt(32, true)), ("tag", Type.TEnum("Option", [Type.TStr]))])["impl std$json$ToJson for P {\n    fun to_json(self) -> std$json$Json {\n        var out: [(str, std$json$Json)] = []\n        out.push((\"x\", self.x.to_json()))\n        if let Some(v) = self.tag {\n            out.push((\"tag\", v.to_json()))\n        }\n        return std$json$Json.Object(out)\n    }\n}\n\nimpl std$json$FromJson for P {\n    fun from_json(j: std$json$Json) -> Result<P, std$json$JsonError> {\n        let fields = std$json$members(j, \"P\")?\n        return Ok(P {\n            x: std$json$member<int32>(fields, \"x\")?,\n            tag: std$json$optional_member<str>(fields, \"tag\")?,\n        })\n    }\n}\n"]
+#test(json_serial(), "P", [], "std$data$json$", [("x", Type.TInt(32, true)), ("tag", Type.TEnum("Option", [Type.TStr]))])["impl std$data$json$ToJson for P {\n    fun to_json(self) -> std$data$json$Json {\n        var out: [(str, std$data$json$Json)] = []\n        out.push((\"x\", self.x.to_json()))\n        if let Some(v) = self.tag {\n            out.push((\"tag\", v.to_json()))\n        }\n        return std$data$json$Json.Object(out)\n    }\n}\n\nimpl std$data$json$FromJson for P {\n    fun from_json(j: std$data$json$Json) -> Result<P, std$data$json$JsonError> {\n        let fields = std$data$json$members(j, \"P\")?\n        return Ok(P {\n            x: std$data$json$member<int32>(fields, \"x\")?,\n            tag: std$data$json$optional_member<str>(fields, \"tag\")?,\n        })\n    }\n}\n"]
 #test(json_serial(), "m$E", [], "", [])["impl ToJson for m$E {\n    fun to_json(self) -> Json {\n        var out: [(str, Json)] = []\n        return Json.Object(out)\n    }\n}\n\nimpl FromJson for m$E {\n    fun from_json(j: Json) -> Result<m$E, JsonError> {\n        let fields = members(j, \"E\")?\n        return Ok(m$E {\n        })\n    }\n}\n"]
 #test(json_serial(), "Box", ["T"], "", [("v", Type.TParam("T"))])["impl<T: ToJson> ToJson for Box<T> {\n    fun to_json(self) -> Json {\n        var out: [(str, Json)] = []\n        out.push((\"v\", self.v.to_json()))\n        return Json.Object(out)\n    }\n}\n\nimpl<T: FromJson> FromJson for Box<T> {\n    fun from_json(j: Json) -> Result<Box<T>, JsonError> {\n        let fields = members(j, \"Box\")?\n        return Ok(Box {\n            v: member<T>(fields, \"v\")?,\n        })\n    }\n}\n"]
-#test(toml_serial(), "P", [], "std$toml$", [("x", Type.TInt(32, true)), ("tag", Type.TEnum("Option", [Type.TStr]))])["impl std$toml$ToToml for P {\n    fun to_toml(self) -> std$toml$Toml {\n        var out: [(str, std$toml$Toml)] = []\n        out.push((\"x\", self.x.to_toml()))\n        if let Some(v) = self.tag {\n            out.push((\"tag\", v.to_toml()))\n        }\n        return std$toml$Toml.Table(out)\n    }\n}\n\nimpl std$toml$FromToml for P {\n    fun from_toml(j: std$toml$Toml) -> Result<P, std$toml$TomlError> {\n        let fields = std$toml$members(j, \"P\")?\n        return Ok(P {\n            x: std$toml$member<int32>(fields, \"x\")?,\n            tag: std$toml$optional_member<str>(fields, \"tag\")?,\n        })\n    }\n}\n"]
+#test(toml_serial(), "P", [], "std$data$toml$", [("x", Type.TInt(32, true)), ("tag", Type.TEnum("Option", [Type.TStr]))])["impl std$data$toml$ToToml for P {\n    fun to_toml(self) -> std$data$toml$Toml {\n        var out: [(str, std$data$toml$Toml)] = []\n        out.push((\"x\", self.x.to_toml()))\n        if let Some(v) = self.tag {\n            out.push((\"tag\", v.to_toml()))\n        }\n        return std$data$toml$Toml.Table(out)\n    }\n}\n\nimpl std$data$toml$FromToml for P {\n    fun from_toml(j: std$data$toml$Toml) -> Result<P, std$data$toml$TomlError> {\n        let fields = std$data$toml$members(j, \"P\")?\n        return Ok(P {\n            x: std$data$toml$member<int32>(fields, \"x\")?,\n            tag: std$data$toml$optional_member<str>(fields, \"tag\")?,\n        })\n    }\n}\n"]
 fun derived_struct_src(f: Serial, name: str, tps: [str], pre: str, fields: [(str, Type)]) -> str {
     let full = with_params(name, tps)
     let to_trait = f"{pre}To{f.name}"
@@ -9883,7 +9883,7 @@ fun derived_struct_src(f: Serial, name: str, tps: [str], pre: str, fields: [(str
 // (each its name and payload), externally tagged: `"Red"` for a variant
 // without payload, `{"Dot": x}` for one with one, `{"Line": [a, b]}` for
 // one with more (`{ Dot = x }`, `{ Line = [a, b] }` in TOML).
-#test(json_serial(), "E", [], "std$json$", [("A", []), ("B", [Type.TStr]), ("C", [Type.TInt(32, true), Type.TList(Type.TBool)])])["impl std$json$ToJson for E {\n    fun to_json(self) -> std$json$Json {\n        return match self {\n            A => std$json$Json.Str(\"A\")\n            B(field0) => std$json$Json.Object([(\"B\", field0.to_json())])\n            C(field0, field1) => std$json$Json.Object([(\"C\", std$json$Json.Array([field0.to_json(), field1.to_json()]))])\n        }\n    }\n}\n\nimpl std$json$FromJson for E {\n    fun from_json(j: std$json$Json) -> Result<E, std$json$JsonError> {\n        let v = std$json$variant_of(j, \"E\")?\n        return match v.0 {\n            \"A\" => std$json$unit_variant(v, \"E\", E.A)\n            \"B\" => Ok(E.B(std$json$payload<str>(v, \"E\", 1, 0)?))\n            \"C\" => Ok(E.C(std$json$payload<int32>(v, \"E\", 2, 0)?, std$json$payload<[bool]>(v, \"E\", 2, 1)?))\n            _ => Err(std$json$unknown_variant(v.0, \"E\", [\"A\", \"B\", \"C\"]))\n        }\n    }\n}\n"]
+#test(json_serial(), "E", [], "std$data$json$", [("A", []), ("B", [Type.TStr]), ("C", [Type.TInt(32, true), Type.TList(Type.TBool)])])["impl std$data$json$ToJson for E {\n    fun to_json(self) -> std$data$json$Json {\n        return match self {\n            A => std$data$json$Json.Str(\"A\")\n            B(field0) => std$data$json$Json.Object([(\"B\", field0.to_json())])\n            C(field0, field1) => std$data$json$Json.Object([(\"C\", std$data$json$Json.Array([field0.to_json(), field1.to_json()]))])\n        }\n    }\n}\n\nimpl std$data$json$FromJson for E {\n    fun from_json(j: std$data$json$Json) -> Result<E, std$data$json$JsonError> {\n        let v = std$data$json$variant_of(j, \"E\")?\n        return match v.0 {\n            \"A\" => std$data$json$unit_variant(v, \"E\", E.A)\n            \"B\" => Ok(E.B(std$data$json$payload<str>(v, \"E\", 1, 0)?))\n            \"C\" => Ok(E.C(std$data$json$payload<int32>(v, \"E\", 2, 0)?, std$data$json$payload<[bool]>(v, \"E\", 2, 1)?))\n            _ => Err(std$data$json$unknown_variant(v.0, \"E\", [\"A\", \"B\", \"C\"]))\n        }\n    }\n}\n"]
 #test(toml_serial(), "E", ["T"], "", [("A", []), ("B", [Type.TParam("T"), Type.TStr])])["impl<T: ToToml> ToToml for E<T> {\n    fun to_toml(self) -> Toml {\n        return match self {\n            A => Toml.Str(\"A\")\n            B(field0, field1) => Toml.Table([(\"B\", Toml.Array([field0.to_toml(), field1.to_toml()]))])\n        }\n    }\n}\n\nimpl<T: FromToml> FromToml for E<T> {\n    fun from_toml(j: Toml) -> Result<E<T>, TomlError> {\n        let v = variant_of(j, \"E\")?\n        return match v.0 {\n            \"A\" => unit_variant(v, \"E\", E.A)\n            \"B\" => Ok(E.B(payload<T>(v, \"E\", 2, 0)?, payload<str>(v, \"E\", 2, 1)?))\n            _ => Err(unknown_variant(v.0, \"E\", [\"A\", \"B\"]))\n        }\n    }\n}\n"]
 fun derived_enum_src(f: Serial, name: str, tps: [str], pre: str, variants: [(str, [Type])]) -> str {
     let shown = unqualified(name)
@@ -10532,19 +10532,19 @@ impl Checker {
         return CheckErr { line: e.line, col: e.col, sp: e.sp, msg: e.msg, decl: self.cur_decl, notes: e.notes }
     }
 
-    // How std.json's names are qualified in the linked program: `std$json$`
-    // when a program imports it, "" when std.json itself is checked, none
+    // How std.data.json's names are qualified in the linked program: `std$data$json$`
+    // when a program imports it, "" when std.data.json itself is checked, none
     // without it.
     #test(checker_on("[int]"))[None]
     fun json_prefix(self) -> Option<str> {
         return self.serial_prefix(json_serial())
     }
 
-    // How the names of `f`'s module (std.json, std.toml) are qualified (see
+    // How the names of `f`'s module (std.data.json, std.data.toml) are qualified (see
     // `json_prefix`).
     #test(checker_on("[int]"), toml_serial())[None]
     fun serial_prefix(self, f: Serial) -> Option<str> {
-        for pre in [f"std${f.method}$", ""] {
+        for pre in [f"std$data${f.method}$", ""] {
             if self.trait_idx(f"{pre}To{f.name}") >= 0 && self.trait_idx(f"{pre}From{f.name}") >= 0 && self.enum_idx(pre + f.name) >= 0 && self.func_idx(pre + "unknown_variant") >= 0 {
                 return Some(pre)
             }
@@ -10552,7 +10552,7 @@ impl Checker {
         return None
     }
 
-    // The help for a struct or enum `t` that isn't std.json's or std.toml's
+    // The help for a struct or enum `t` that isn't std.data.json's or std.data.toml's
     // trait `trnm`: the derive that gives it one. A TCP stream isn't a
     // descriptor `std.io` can wait for (`Pollable`): its lines in a task
     // come from std.net's line reader (MYLA-548).
@@ -10598,7 +10598,7 @@ impl Checker {
     // `#derive(Json)` (D172, MYLA-385) or `#derive(Toml)` (MYLA-407), `f`,
     // of each of `targets`: an `impl ToJson` and an `impl FromJson` written
     // for it as source (`derived_struct_src`, `derived_enum_src`) against
-    // std.json (std.toml), which the program must import, and checked and
+    // std.data.json (std.data.toml), which the program must import, and checked and
     // run as any other. Its fields' types must have both impls (built-in,
     // derived or written).
     fun derive_serial(var self, f: Serial, targets: [Decl]) -> Result<int32, CheckErr> {
@@ -10609,7 +10609,7 @@ impl Checker {
             None => {
                 for decl in targets {
                     self.cur_decl = decl.id
-                    self.record(terr_at(decl.line, decl.col, decl.sp, f"cannot derive {f.name} for '{decl_kind_name(decl)}': std.{f.method} isn't imported (write 'import std.{f.method} as {f.method}')"))?
+                    self.record(terr_at(decl.line, decl.col, decl.sp, f"cannot derive {f.name} for '{decl_kind_name(decl)}': std.data.{f.method} isn't imported (write 'import std.data.{f.method} as {f.method}')"))?
                 }
                 return Ok(0)
             },
@@ -11100,7 +11100,7 @@ impl Checker {
             None => {
                 for d in targets {
                     self.cur_decl = d.id
-                    self.record(terr_at(d.line, d.col, d.sp, "a view keeps its state as lib/ui's slots do, through std.json: 'import ui'"))?
+                    self.record(terr_at(d.line, d.col, d.sp, "a view keeps its state as lib/ui's slots do, through std.data.json: 'import ui'"))?
                 }
                 return Ok(0)
             },
@@ -12908,16 +12908,16 @@ fun derived_error_at(src: str) -> (int32, int32, str, bool) {
 #test("trait Z { fun zero() -> Self }\nimpl Z for int { fun zero() -> int { return 0 } }\nfun f<T: Z>() -> T { return T.zero(1) }")[["function 'T.zero' expects 0 argument(s), got 1"]]
 #test("struct P { x: int }\nimpl P { fun f() -> int { return 1 } }")[["function 'f' in 'impl P' has no 'self': only a trait's functions go without one"]]
 #test("trait S { fun a(self) -> int }\nstruct Q { x: int }\nimpl S for Q { fun a() -> int { return 1 } }")[["'a' in impl of trait 'S' for 'Q' has no receiver but the trait declares 'self'"]]
-// `#derive(Json)` (D172, MYLA-385): without std.json; the field check
-// against std.json's names ("" here, as in std.json itself); generic types
+// `#derive(Json)` (D172, MYLA-385): without std.data.json; the field check
+// against std.data.json's names ("" here, as in std.data.json itself); generic types
 // too (MYLA-379), and a generic type's derived impl is bounded
-#test("#derive(Json)\nstruct P { x: int }")[["cannot derive Json for 'P': std.json isn't imported (write 'import std.json as json')"]]
+#test("#derive(Json)\nstruct P { x: int }")[["cannot derive Json for 'P': std.data.json isn't imported (write 'import std.data.json as json')"]]
 #test("enum Json { Null }\ntrait ToJson { fun to_json(self) -> Json }\ntrait FromJson { fun from_json(j: Json) -> Self }\nfun unknown_variant() {}\n#derive(Json)\nstruct P { x: (int, str) }")[["cannot derive Json for struct 'P': field 'x' has type '(int32, str)', which isn't ToJson and FromJson (a tuple has no JSON form: make it a struct)"]]
 #test("enum Json { Null }\ntrait ToJson { fun to_json(self) -> Json }\ntrait FromJson { fun from_json(j: Json) -> Self }\nfun unknown_variant() {}\nstruct Q { x: int }\n#derive(Json)\nenum E { A, B([str: Q]) }")[["cannot derive Json for enum 'E': payload #0 of variant 'B' has type '[str: Q]', which isn't ToJson and FromJson"]]
-#test("#derive(Json)\nstruct B<T> { v: T }")[["cannot derive Json for 'B': std.json isn't imported (write 'import std.json as json')"]]
-// `#derive(Toml)` (MYLA-407): without std.toml; an `Option` only as a
+#test("#derive(Json)\nstruct B<T> { v: T }")[["cannot derive Json for 'B': std.data.json isn't imported (write 'import std.data.json as json')"]]
+// `#derive(Toml)` (MYLA-407): without std.data.toml; an `Option` only as a
 // struct's field (TOML has no null)
-#test("#derive(Toml)\nstruct P { x: int }")[["cannot derive Toml for 'P': std.toml isn't imported (write 'import std.toml as toml')"]]
+#test("#derive(Toml)\nstruct P { x: int }")[["cannot derive Toml for 'P': std.data.toml isn't imported (write 'import std.data.toml as toml')"]]
 #test("enum Toml { Str(str) }\ntrait ToToml { fun to_toml(self) -> Toml }\ntrait FromToml { fun from_toml(t: Toml) -> Self }\nfun unknown_variant() {}\nenum Option<T> { Some(T), None }\n#derive(Toml)\nstruct P { x: Option<int>, y: [Option<str>] }")[["cannot derive Toml for struct 'P': field 'y' has type '[Option<str>]', which isn't ToToml and FromToml (TOML has no null: an 'Option' can only be a struct's field, left out when 'None')"]]
 #test("enum Toml { Str(str) }\ntrait ToToml { fun to_toml(self) -> Toml }\ntrait FromToml { fun from_toml(t: Toml) -> Self }\nfun unknown_variant() {}\nenum Option<T> { Some(T), None }\n#derive(Toml)\nstruct P { x: Option<(int, int)> }")[["cannot derive Toml for struct 'P': field 'x' has type 'Option<(int32, int32)>', which isn't ToToml and FromToml (a tuple has no TOML form: make it a struct)"]]
 #test("enum Toml { Str(str) }\ntrait ToToml { fun to_toml(self) -> Toml }\ntrait FromToml { fun from_toml(t: Toml) -> Self }\nfun unknown_variant() {}\nenum Option<T> { Some(T), None }\n#derive(Toml)\nenum E { A, B(Option<int>) }")[["cannot derive Toml for enum 'E': payload #0 of variant 'B' has type 'Option<int32>', which isn't ToToml and FromToml (TOML has no null: an 'Option' can only be a struct's field, left out when 'None')"]]
@@ -14111,7 +14111,7 @@ impl Checker {
     }
 
     // The trait `tr` as a message names it: bare (`FromJson`, not
-    // `std$json$FromJson`), unless another trait has that name, when its
+    // `std$data$json$FromJson`), unless another trait has that name, when its
     // module says which (`b.Show`, `unmangled` writes it; L6, MYLA-398).
     #test(checker_on("trait Show { }"), "m$Show")["Show"]
     fun trait_text(self, tr: str) -> str {
@@ -14155,7 +14155,7 @@ impl Checker {
                             match self.trait_args_of(concrete, tr) { Some(h) => { have = h }, None => {} }
                         }
                         if !ok || !type_list_eq(have, want) {
-                            // a module's trait and function as a program writes them (`FromJson`, not `std$json$FromJson`)
+                            // a module's trait and function as a program writes them (`FromJson`, not `std$data$json$FromJson`)
                             var msg = format("type '{}' does not satisfy the bound '{}: {}' required by '{}'", type_name(concrete), b.tp, generic_name(self.trait_text(tr), want), unqualified(sig.decl.name))
                             if ok { msg = format("{}: it implements '{}'", msg, generic_name(self.trait_text(tr), have)) }
                             // its generic impl's bound unmet: the argument that isn't (MYLA-379)
@@ -15663,8 +15663,8 @@ fun starts_with_dunder(name: str) -> bool {
 // as a program writes it, by the module's last segment: `iter.sum`
 // (MYLA-383). No name of a program's own has a `$`.
 #test("function 'std$iter$sum' expects 2 argument(s), got 1")["function 'iter.sum' expects 2 argument(s), got 1"]
-#test("type 'std$deque$Deque<std$deque$Deque<int32>>' has no method 'pop'")["type 'deque.Deque<deque.Deque<int32>>' has no method 'pop'"]
-#test("'std$deque$Deque.push_back', 'geo$area'")["'deque.Deque.push_back', 'geo.area'"]
+#test("type 'std$collections$deque$Deque<std$collections$deque$Deque<int32>>' has no method 'pop'")["type 'deque.Deque<deque.Deque<int32>>' has no method 'pop'"]
+#test("'std$collections$deque$Deque.push_back', 'geo$area'")["'deque.Deque.push_back', 'geo.area'"]
 #test("a 'b' of $5 and x$ and $y")["a 'b' of $5 and x$ and $y"]
 #test("größe$wert")["größe.wert"]
 #test("type 'ui$$view$View'")["type 'view.View'"]

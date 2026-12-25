@@ -1,13 +1,13 @@
-# std.pnm
+# std.image.pnm
 
 Read and write the Netpbm formats. They are the simplest picture formats there are, a few words of text and then the pixels, so any program can write them without a library. Most programs use [[Language/Standard-library/Imageio]].
 
 ```myla
-import std.pnm as pnm
+import std.image.pnm as pnm
 import std.bytes as bytes
 import std.image as image
 from std.image import Image8, Layout
-from std.pnm import Kind
+from std.image.pnm import Kind
 
 fun main() {
     var img: Image8 = image.new(3, 2, Layout.Rgb, 0)
