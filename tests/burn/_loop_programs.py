@@ -162,14 +162,15 @@ class LoopPrograms:
                             f"{p}.small[{x}] = (h & 63) as uint8"]
             return [r.choice(targets)]
         if kind < 0.68:
-            changes = [["out.push(h & 63)"], ["if out.len() > 2 { h = mix(h, out.pop()) }"], ["out = xs"], ["let kept = out", "out[0] = 5", "h = mix(h, kept[0])"],
-                       ["g[1] = g[0]"], ["g[b] = xs"], ["g.push(out)"], ["at += 1", "h = mix(h, xs[at])"], ["h = mix(h, xs[at])", "at += 1"],
+            kept = self.fresh("kept")
+            changes = [["if out.len() < 90 { out.push(h & 63) }"], ["if out.len() > 2 { h = mix(h, out.pop()) }"], ["out = xs"], [f"let {kept} = out", "out[0] = 5", f"h = mix(h, {kept}[0])"],
+                       ["g[1] = g[0]"], ["g[b] = xs"], ["if g.len() < 90 { g.push(out) }"], ["at += 1", "h = mix(h, xs[at])"], ["h = mix(h, xs[at])", "at += 1"],
                        ["h = mix(h, helper(xs, h & 3))"], [f"if h % 7 == 1 {{ at += 1 }}"], ["at += 2", "out[at] = 1"]]
             for p in self.places:
                 x = self.index(counters)
-                changes += [[f"{p}.at += 1"], [f"{p}.at += 1"], [f"{p}.n -= 1"], [f"{p}.data.push(3)"], [f"{p}.data = out", f"{p}.data[0] = 9", "h = mix(h, out[0])"],
+                changes += [[f"{p}.at += 1"], [f"{p}.at += 1"], [f"{p}.n -= 1"], [f"if {p}.data.len() < 90 {{ {p}.data.push(3) }}"], [f"{p}.data = out", f"{p}.data[0] = 9", "h = mix(h, out[0])"],
                             [f"h = mix(h, {p}.count(h & 7))"], [f"out = {p}.data", f"{p}.data[{x}] = 1", "h = mix(h, out[0])"],
-                            [f"let kept = {p}.data", f"{p}.data[{x}] = 5", f"h = mix(h, kept[{x}])"], [f"{p}.rows[0] = {p}.rows[b]"]]
+                            [f"let {kept} = {p}.data", f"{p}.data[{x}] = 5", f"h = mix(h, {kept}[{x}])"], [f"{p}.rows[0] = {p}.rows[b]"]]
             return r.choice(changes)
         if kind < 0.8:
             inner = self.statement(counters, 0, tail)

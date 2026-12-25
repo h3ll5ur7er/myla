@@ -32,7 +32,7 @@
 
 from .checker import Type, subst_type, type_name
 from .codegen import CodeGen, codegen_on
-from .ir import IrFunc, IrBlock, Inst, Term, Pos, Intrinsic, successors, inst_uses, term_uses, plain_scalar, is_arithmetic, ir_func_of  // the last: IR for #test cases (MYLA-184)
+from .ir import IrFunc, IrBlock, Inst, Term, Pos, Intrinsic, successors, inst_uses, term_uses, plain_scalar, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .ir_util import reachable_blocks
 from .ssa import rename_uses, rename_term
 
@@ -185,6 +185,10 @@ struct Loop {
 
 // `f` with a second, unchecked version of each loop whose element checks can
 // be made before it.
+#test(codegen_on("fun f() {}"), indexing_loop([]))[both_versions()]
+#test(codegen_on("fun f() {}"), indexing_loop([Inst.Call(-1, "f", [])]))[indexing_loop([Inst.Call(-1, "f", [])])] // a call may do anything
+#test(codegen_on("fun f() {}"), indexing_loop([Inst.Store(1, 5)]))[indexing_loop([Inst.Store(1, 5)])] // another list each turn
+#test(codegen_on("fun f() {}"), indexing_loop([Inst.Store(2, 4)]))[indexing_loop([Inst.Store(2, 4)])] // the end moves
 pub fun loop_checks(cg: CodeGen, f0: IrFunc) -> IrFunc {
     if f0.frame { return f0 }
     var f = f0
@@ -494,7 +498,7 @@ fun is_cell(t: Type) -> bool {
 // Whether a value of type `t` holds the same members whatever it is: no enum
 // in it, whose payload may be read only behind a test of its tag.
 #test(codegen_on("struct P { a: [int], b: Q }\nstruct Q { c: (int, str) }\nfun f() {}"), Type.TStruct("P", []))[true]
-#test(codegen_on("struct P { a: Option<[int]> }\nfun f() {}"), Type.TStruct("P", []))[false]
+#test(codegen_on("enum E { A([int]) B }\nstruct P { a: (int, E) }\nfun f() {}"), Type.TStruct("P", []))[false]
 #test(codegen_on("fun f() {}"), Type.TList(Type.TEnum("E", [])))[true] // a cell, whatever is in it
 fun fixed_shape(cg: CodeGen, t: Type) -> bool {
     return match t {
@@ -1947,4 +1951,42 @@ fun with_result(inst: Inst, to: [int32]) -> Inst {
         Inst.Append(d, h, c, stride) => Inst.Append(to[d], h, c, stride)
         _ => inst
     }
+}
+
+// `for i in 0..n { print(xs[i]); extra }` for `#test` cases (MYLA-184): slots
+// $0 i, $1 the list, $2 n.
+fun indexing_loop(extra: [Inst]) -> IrFunc {
+    let int = Type.TInt(32, true)
+    let list = Type.TList(int)
+    let pos = Pos { line: 2, col: 5 }
+    var body = [Inst.Load(4, 0), Inst.Load(5, 1), Inst.Elem(6, 5, 4, 4, false, true, pos), Inst.LoadAt(7, 6, 0, 4), Inst.Check(7, "shift", pos)]
+    for x in extra { body.push(x) }
+    for x in [Inst.Const(8, int, 1), Inst.Bin(9, "+", int, int, 4, 8, pos), Inst.Store(0, 9), Inst.Load(10, 0), Inst.Load(11, 2), Inst.Cmp(12, "<", int, 10, 11)] { body.push(x) }
+    return ir_func_of([test_slot(int, 8), test_slot(list, 8), test_slot(int, 8)], [int, int, int, Type.TBool, int, list, Type.TPtr, int, int, int, int, int, Type.TBool], [
+        IrBlock { insts: [Inst.Const(0, int, 0), Inst.Store(0, 0), Inst.Load(1, 0), Inst.Load(2, 2), Inst.Cmp(3, "<", int, 1, 2)], term: Term.Br(3, 1, 2) },
+        IrBlock { insts: body, term: Term.Br(12, 1, 2) },
+        IrBlock { insts: [], term: Term.Ret(-1) },
+    ])
+}
+
+// The same with its second version: L3 compares n with the length, L4 enters
+// the unchecked loop L5.
+fun both_versions() -> IrFunc {
+    let int = Type.TInt(32, true)
+    let list = Type.TList(int)
+    let pos = Pos { line: 2, col: 5 }
+    var f = indexing_loop([])
+    // n, the list, its length, whether it is long enough; the loop's own;
+    // the element's address
+    for t in [int, list, Type.TInt(64, true), Type.TBool, int, list, Type.TPtr, int, int, int, int, int, Type.TBool, list, int, Type.TPtr] { f.temps.push(t) }
+    f.blocks[0].term = Term.Br(3, 3, 2)
+    f.blocks.push(IrBlock { insts: [Inst.Load(13, 2), Inst.Load(14, 1), Inst.LoadAt(15, 14, 0, 8), Inst.Cmp(16, "<=", Type.TInt(64, false), 13, 15)], term: Term.Br(16, 4, 1) })
+    f.blocks.push(IrBlock { insts: [], term: Term.Jmp(5) })
+    f.blocks.push(IrBlock { insts: [
+        Inst.Load(17, 0), Inst.Load(26, 1), Inst.Load(27, 0), Inst.Elem(28, 26, 27, 4, false, false, Pos { line: 0, col: 0 }), Inst.LoadAt(20, 28, 0, 4),
+        Inst.Check(20, "shift", pos), Inst.Const(21, int, 1), Inst.Bin(22, "+", int, int, 17, 21, pos), Inst.Store(0, 22), Inst.Load(23, 0),
+        Inst.Load(24, 2), Inst.Cmp(25, "<", int, 23, 24),
+    ], term: Term.Br(25, 5, 2) })
+    f.order = [0, 3, 4, 5, 1, 2]
+    return f
 }

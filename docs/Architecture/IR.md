@@ -45,7 +45,8 @@ Since D85 the IR is stable: the instruction set, the terminators, the model of s
 | [[selfhost/ir_x86.my]] | `impl CodeGen`: `IrFunc` → assembly, with the frame layout, through the code generator's `emit`, pools and debug information |
 | [[selfhost/inline.my]] | Calls to small leaf functions replaced by copies of their bodies (`inline_calls`), and blocks only one jump reaches joined to it (`merge_blocks`) |
 | [[selfhost/partmoves.my]] | A part of a value (a field, an enum's payload) read for the last time moved instead of copied (`part_moves`, [[MYLA-2070]]) |
-| [[selfhost/hoist.my]] | A loop's copy-on-write checks of a list made once, before it (`hoist_cows`, [[MYLA-251]]) |
+| [[selfhost/hoist.my]] | A loop's copy-on-write checks of a list made once, before it (`hoist_cows`, [[MYLA-251]]; of a list behind `var self` too, [[MYLA-1919]]) |
+| [[selfhost/loopchecks.my]] | A second version of a loop without its element checks, chosen before it (`loop_checks`, [[MYLA-1919]]) |
 | [[selfhost/ranges.my]] | A counter's `+ 1` that can't overflow (`i < x` held for an int32 `x`) retyped int64, so no backend re-extends it (`widen_counters`, [[MYLA-251]]) |
 | [[selfhost/runtime_x86.my]] | `impl CodeGen`: the runtime's x86-64 Linux assembly, the part not in `std.rt` ([[MYLA-162]], D108) |
 | [[selfhost/ir_a64.my]], [[selfhost/runtime_a64.my]] | The aarch64 Linux backend and its runtime ([[MYLA-163]]) |
@@ -53,7 +54,7 @@ Since D85 the IR is stable: the instruction set, the terminators, the model of s
 | [[selfhost/ssa.my]] | Scalar slots promoted to values (D123's prototype, `--ssa`) |
 | [[selfhost/ownership.my]] | `impl CodeGen`: the ownership instructions made plain before the translation (`expand_ownership`, [[MYLA-162]]) |
 
-`impl CodeGen` blocks in other modules (allowed since an `impl` follows its type) give the IR code the code generator's state without a second copy of it. In `generate`, each function job goes through `lower_function`, the moves of last uses (`moves`, `part_moves`), inlining (`inline_small`, not for a frame function, nor under `-g` or `--no-inline`), the copy-on-write checks moved out of loops (`hoist_cows`, not for a frame function nor under `-g`), the counting loops' steps that can't overflow done on 64 bits (`widen_counters`), the verifier and `emit_ir` (`gen_any_function`, `take_ir`), and each lambda job through `lower_lambda` (`gen_any_lambda`). Since [[MYLA-107]] there is no other path: a function the lowering can't take, or the verifier rejects, is an internal error. During the migration such a function fell back to the old one-pass emission, which [[MYLA-107]] deleted.
+`impl CodeGen` blocks in other modules (allowed since an `impl` follows its type) give the IR code the code generator's state without a second copy of it. In `generate`, each function job goes through `lower_function`, the moves of last uses (`moves`, `part_moves`), inlining (`inline_small`, not for a frame function, nor under `-g` or `--no-inline`), the copy-on-write checks moved out of loops (`hoist_cows`, not for a frame function nor under `-g`), the loops' second versions without element checks (`loop_checks`, not there either nor under `--no-inline`), the counting loops' steps that can't overflow done on 64 bits (`widen_counters`), the verifier and `emit_ir` (`gen_any_function`, `take_ir`), and each lambda job through `lower_lambda` (`gen_any_lambda`). Since [[MYLA-107]] there is no other path: a function the lowering can't take, or the verifier rejects, is an internal error. During the migration such a function fell back to the old one-pass emission, which [[MYLA-107]] deleted.
 
 ## The IR
 
@@ -310,6 +311,31 @@ The compiler's binary got 7% smaller and compiles itself about 3–4% faster; th
 
 The compiler compiling itself runs 4.4 % fewer instructions; the kernels are on [[Development/Benchmarks]].
 
+[[MYLA-1919]], element checks before a loop ([[selfhost/loopchecks.my]]), for every target:
+
+- **Two versions.** `for j in 0..m { out[to + j] += x * b[r + j] }` gets a copy without checks and code before the two that chooses: the copy runs when the first and the last turn's indexes are in bounds. Otherwise the loop runs as it was, so a trap keeps its message, its element and everything the loop did before it, and a loop that leaves before the bad element or guards it with an `if` doesn't trap.
+
+```text
+L4:  … br %more, P0, L12                 the loop's own test: at least one turn
+P0:  %0 = cmp >= int64 %to, 0            br %0, P1, L10
+P1:  %1 = cmp <= uint64 %to + %m, len    br %1, P2, L10       the same for r and b
+Pn:  %o = elem %out[%to] 8 unchecked     where out[to + 0] is; %y for b
+F:   … load [elem %o[%j]], load [elem %y[%j]], store …        the new loop
+     br %more, F, L12
+L10: the loop as it was
+```
+
+- **What is known** of an integer in the loop is a multiple of the counter plus values the loop doesn't change plus a constant (`Form`), followed through `+`, `-`, `*`, `<<`, casts and the variables a turn sets. `Expr` says how to compute what doesn't change before the loop: a variable, a member behind a parameter, a length, a row of a list of lists. The rest (an index read from a list, `i % 3`) keeps its check, in both versions.
+- **Wrapping.** An int32 sum wraps, so a form is its value modulo 2^32, and the test computes on 64 bits: a number in `0..len` is below 2^31, so it is the wrapped one too. A narrower index that may have wrapped keeps its check. A 64-bit counter must stay below 2^48 (tested before the loop, unless its end is a length).
+- **Addresses.** The unchecked loop's elements are at a base computed before it plus the counter times the stride, constants in the offset. The index's arithmetic and the variables only it used go (`sweep`). x86-64 reads each element by one operand, aarch64 too where nothing is added (`[x7, x17, lsl #3]`, `a64_indexed`).
+- **Checked builds.** The overflow check of such a sum (D175) goes the same way: its smallest and largest value are tested before the loop, unless an index in bounds implies them. So `myla run` gains as much.
+- **Rows.** `g[y][x] = v` makes the row unique before the unchecked loop, after `y` is known to be an index; what was read from memory before that is read again.
+- **Which loops.** Innermost ones that are entered at one place, count a variable up (by anything they don't change) to an end they don't change, compared with `<` or `<=`, call nothing and have at most 160 instructions, as the code is there twice. Not: `while i < n && xs[i] != 0`, whose test has two parts, a counter that goes down, a loop that writes through an address it can't follow, async functions and `-g`.
+- **A closed scope's variable** may have lost its cell to the loop's own ([[MYLA-183]]), so what the code before the loop knows of one is forgotten where its scope closes. No verifier checks this.
+- **Tests.** `tests/burn/test_loop_checks.py`: hand-written loops, one for each thing that makes a test before the loop differ from one in it, and programs from seeds (`_loop_programs.py`), each interpreted, built and built with `--checked`.
+
+A list behind `var self` is made unique once before a loop as a local one is: `hoist_cows` knows the place `self + 8` as it knows a slot, when nothing in the loop writes that place, keeps the list or uses the struct as a whole. `lib/nn` writes `self.data[i] += k` again.
+
 Altogether the self-compile went from 3.80 s (the old path) to about 1.9 s, the binary from 2.39 to 1.39 MB, and the peak from 128 to 89 MB; with the lookup tables of [[MYLA-119]], the work above and fewer copies in the compiler's own code ([[MYLA-124]]) it takes about 0.8 s (median of alternating runs), its binary is 1.24 MB and its peak 92 MB. Callee-saved registers for the four most-used scalar locals were tried and didn't pay off; the register allocator over temporaries and locals of [[MYLA-121]] does. [[MYLA-122]] leaves out the retain/release pair of a copy of a fixed variable. The linear lookups that took most of the remaining time are gone ([[MYLA-119]]), and so are the biggest copies the compiler's own code made ([[MYLA-124]]).
 
 ### Lowering ownership
@@ -364,4 +390,5 @@ A value that owns no heap memory is *plain*: a scalar, or a struct, tuple or enu
 | [[MYLA-2070]] | Moves of parts: a field, a payload or a place behind `var self` handed over at its last use |
 | [[MYLA-2033]] | x86-64: elements and floats read where they are, bounds checks trap out of line |
 | [[MYLA-1020]] | A `float32` temporary holds a single, on every target; computed by `addss`, `fadd s`, `f32.add` |
+| [[MYLA-1919]] | Element and overflow checks made before a loop, in a second version of it |
 | [[MYLA-109]] | The IR declared stable (D85); an LLVM backend on it is [[MYLA-62]], an IR interpreter waits until bugs call for one |

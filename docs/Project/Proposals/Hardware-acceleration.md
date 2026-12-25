@@ -24,7 +24,7 @@ Person-weeks are for one developer who knows the compiler, as a range; what each
 | **E2** Pictures converted a word at a time ([[MYLA-2032]]) | days, 100 lines | 4K to X11 98 → about 10 ms, to Windows 52 → about 10 (Wayland's loop measured) | nothing | L A W |
 | **A1** Better instruction forms ([[MYLA-2033]], built: [[Development/Benchmarks]]) | 1 week, 200–400 lines | small loops 1.4 to 1.7 times (measured); nn 0 to 17 %, codecs up to 8 % | nothing | L W |
 | **A2** `float32` in single precision ([[MYLA-1020]], built: [[Development/Benchmarks]]) | 2–3 weeks, 600–1,200 lines (it took about 400) | `float32` loops 2 to 7 times (measured with A1; built, 2.7 to 7.3 times) | nothing | all |
-| **A3** Checks and addresses out of loops ([[MYLA-1919]]) | 2–4 weeks, 800–1,500 lines | nn up to 1.7 to 1.9 times (measured with C's loops in place) | A1 helps | all |
+| **A3** Checks and addresses out of loops ([[MYLA-1919]], built: [[Development/Benchmarks]]) | 2–4 weeks, 800–1,500 lines | nn up to 1.7 to 1.9 times (measured with C's loops in place) | A1 helps | all |
 | **A4** Registers on aarch64 ([[MYLA-1021]]) | 2–4 weeks, 800–1,500 lines | every aarch64 program, perhaps 2 to 4 times | nothing | A |
 | **B1** A fixed set of vector loops ([[MYLA-2034]]) | 2–3 weeks, 1,000–1,600 lines | nn 2.0 to 2.3 times (measured); blends and blurs up to 11 times (C's loops) | A2 for `float32` | all |
 | **B2** Vector values in the language ([[MYLA-2035]]) | 8–12 weeks, 3,000–5,000 lines | as B1, for loops of the user's | B1's experience | all |
