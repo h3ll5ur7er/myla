@@ -17,7 +17,8 @@ pub struct Pos { line: int32, col: int32 }
 
 // An instruction. `dst` and the operands are temporaries.
 pub enum Inst {
-    // %dst = const ty bits: an integer, bool or char value, or a float's f64 image
+    // %dst = const ty bits: an integer, bool or char value, or a float's
+    // IEEE 754 bits (a float32's 32)
     Const(int32, Type, int64),
     // %dst = str "text": the address of the static str cell holding the text
     Str(int32, str),

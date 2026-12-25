@@ -129,7 +129,7 @@ $4 = Point {x: 3, y: 4}
 
 ## Pretty-printers
 
-A `-g` binary carries gdb pretty-printers for Myla values (D82): [[lib/debug/myla_gdb.py]], embedded by the compiler as an inline Python script in the binary's `.debug_gdb_scripts` section. They print what the DWARF types alone can't (see Variables below): a `str`, list, builder or map inside a struct, tuple, enum, list or map as its value instead of a pointer to its cell, a map as `{key: value, …}`, a boxed (recursive) enum inside an aggregate as its value, and a `float32` field or element as a float:
+A `-g` binary carries gdb pretty-printers for Myla values (D82): [[lib/debug/myla_gdb.py]], embedded by the compiler as an inline Python script in the binary's `.debug_gdb_scripts` section. They print what the DWARF types alone can't (see Variables below): a `str`, list, builder or map inside a struct, tuple, enum, list or map as its value instead of a pointer to its cell, a map as `{key: value, …}`, and a boxed (recursive) enum inside an aggregate as its value:
 
 ```
 (gdb) info locals
@@ -183,13 +183,12 @@ and with them `m = {"a": 1}`, `words = ["ab", "c"]`, `print *words[1]` gives `"c
 
 | Value | gdb shows |
 | --- | --- |
-| integers, `bool`, `char`, floats | the value: `-8`, `65535`, `true`, `233 'é'` (`'\xe9'` without a UTF-8 locale), `2.5`; a `float32` variable as a float (`0.100000001`) |
+| integers, `bool`, `char`, floats | the value: `-8`, `65535`, `true`, `233 'é'` (`'\xe9'` without a UTF-8 locale), `2.5`; a `float32` with its 9 digits (`0.100000001`), inside a struct, tuple, enum or list too |
 | `str`, `StringBuilder` variable | the text: `"hello"` |
 | list variable | its elements: `[1, -2, 3]`; `print xs[1]` indexes, out-of-range indexes are refused |
 | struct, tuple, enum | `Point {x: 3, y: 1.5}`, `(7, true)`, `Shape::Circle(…)`, `Option<int32>::Some(4)` (gdb writes `::` for Myla's `.`) |
 | function value | its code and environment pointers, with the code's symbol |
 | map variable; a `str`, list, builder or map inside a struct, tuple, enum, list or map; a boxed (recursive) enum inside one | with the pretty-printers the value (`"c"`, `[4, 5]`, `{"k": 4}`, `Tree::Leaf(1)`); without them a pointer: `print *x` shows the cell (`len`, `cap`, the bytes, `items`, or a map's `slots` with their `state`, 1 for occupied), and fields are reached through it: `print self.decls.items[0]`, `print self.decls.len` |
-| a `float32` inside a struct, tuple, enum or list | with the pretty-printers a float (`0.100000001`); without them the double it is kept as (`0.10000000149011612`) |
 
 `set var x = …` changes a variable; a signed integer is described as its whole 8-byte slot, so a negative value is stored sign-extended as the program expects.
 
@@ -276,7 +275,7 @@ Without running it: `gdb prog.exe` (`info line`, `break main.my:7`, `info scope`
 
 ## What doesn't work yet
 
-- **Heap values inside aggregates** are values only with the pretty-printers, which gdb loads only where `auto-load safe-path` allows (above); otherwise they are pointers to their cells (`print *x`), and a `float32` inside one is a double.
+- **Heap values inside aggregates** are values only with the pretty-printers, which gdb loads only where `auto-load safe-path` allows (above); otherwise they are pointers to their cells (`print *x`).
 - **Float results**: `finish` prints nothing for a function returning a float (it is in `%rax`, gdb looks in `%xmm0`); `print/f $rax` right after `finish` shows it.
 - **Calling Myla functions from gdb** (`print myla_add(2, 3)`) isn't supported: Myla's integer arguments travel in System V's registers since D119, but floats travel in general-purpose registers and aggregates by address, so gdb's calls get those wrong ([[MYLA-272]]).
 - **On Windows** the code has no unwind tables (`.pdata`, `.xdata`, [[MYLA-776]]): gdb finds the frames by `%rbp` as on Linux, but Windows' own stack walkers want them for x64 code. A function whose name has a letter outside ASCII doesn't assemble with clang (on Windows, the other Linux target and wasm32, [[MYLA-775]]); `-g`, which inlines nothing, meets that more often.

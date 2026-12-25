@@ -10,9 +10,9 @@ prints the fastest of each beside a checksum; `--json FILE` adds them to that
 file, under the probe's name. x86-64 Linux only.
 
 - peephole  kernels.my as built, and with its assembly rewritten by
-            probes/peephole.py: float32 in single precision, then no
-            bounds checks either (the better instruction forms it tried
-            first are the backend's own since MYLA-2033)
+            probes/peephole.py, without bounds checks (the better
+            instruction forms and the single precision it tried first are
+            the backend's own since MYLA-2033 and MYLA-1020)
 - nn        a training (probes/networks.my) as built, and with C's inner
             loops (probes/nn_kernels.c) in lib/nn's two products
 - frames    a whole frame of the to-do example, painted at three sizes
@@ -97,8 +97,7 @@ def peephole(tmp, rounds):
     text = run("build/stage3", HERE / "kernels.my", "lib")
     hot = ["dot64", "dot32", "Frame64.product", "Frame32.product", "Frame64.smooth", "Frame32.smooth",
            "Pixels.blur", "Pixels.blend"]
-    built = {"as built": text, "single": rewrite(text, hot, single=True),
-             "single, unchecked": rewrite(text, hot, unchecked=True, single=True)}
+    built = {"as built": text, "unchecked": rewrite(text, hot)}
     exes = {name: [assemble(tmp, f"k{i}", t)] for i, (name, t) in enumerate(built.items())}
     print("nanoseconds a step")
     fastest(rounds, exes, lambda out: [(n, float(t), a) for n, t, a in map(str.split, out.splitlines())])

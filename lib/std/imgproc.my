@@ -17,9 +17,8 @@
 // squares with their centres at (x + 0.5, y + 0.5), and gives Pillow's
 // pixels exactly for an `Image8`.
 //
-// Inside, the work is done in int32 or float64: float32 arithmetic is
-// several times slower natively. Borders are handled by padding once, so
-// the inner loops have no tests.
+// Inside, the work is done in int32 or float64. Borders are handled by
+// padding once, so the inner loops have no tests.
 
 import std.image as image
 from std.image import Image, Image8, ImageF, Layout, Color, Rect, Sample, ImageError
