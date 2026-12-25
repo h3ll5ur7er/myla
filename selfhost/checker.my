@@ -124,14 +124,21 @@ pub fun backend_std_functions() -> [str] {
 // and its file, which tell a declaration's file (D257's notes);
 // `packages` the same with its package (`Loader.package_of`), whose
 // modules reach its `priv` members (D395).
+// `public_names`: what a program calls the items of its packages' internal
+// modules that a public one passes on (`Loader.public_names`, MYLA-2140),
+// for the messages: worked out only when there is one.
 // `generated`: the program is the toolchain's own (a test harness, a
 // preview's host, `LoadOptions.generated`), whose names start with `__myla_`
 // (D399, MYLA-1485).
-pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)], packages: [(int32, str)], generated: bool }
+pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)], packages: [(int32, str)], public_names: () -> [str: str], generated: bool }
 
 // No body left unparsed: a program loaded whole.
 pub fun no_lazy_bodies() -> LazyBodies {
-    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [], packages: [], generated: false }
+    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [], packages: [], public_names: no_public_names, generated: false }
+}
+
+fun no_public_names() -> [str: str] {
+    return [:]
 }
 
 #test(7)[Err([CheckErr { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, msg: "internal error: no body 7 to read", decl: -1, notes: [] }])]
@@ -4549,7 +4556,7 @@ impl Checker {
     #test(checker_on(""), 3, 2, 1, no_span())[Note { label: "note", msg: "the other impl is here", line: 2, col: 1, sp: no_span() }] // in the error's file: there
     fun other_impl_note(self, other: int32, line: int32, col: int32, sp: SrcSpan) -> Note {
         match self.std_impls.get(other) {
-            Some(o) => { return note_at(format("the other impl is {}'s, at {}:{}:{}", o.module, o.path, line, col), 0, 0, no_span()) },
+            Some(o) => { return note_at(format("the other impl is {}'s, at {}:{}:{}", self.public_module(o.module), o.path, line, col), 0, 0, no_span()) },
             None => {},
         }
         let f = self.decl_file(other)
@@ -4603,7 +4610,7 @@ impl Checker {
         let e = terr_at(m.line, m.col, m.sp, format("duplicate method '{}' for type '{}'", m.name, key))
         return match self.std_impls.get(first.decl_id) {
             Some(o) => {
-                var module = o.module
+                var module = self.public_module(o.module)
                 if o.implicit { module = module + ", which every program sees," }
                 let place = format("{}:{}:{}", o.path, first.decl.line, first.decl.col)
                 with_notes(e, [note_at(format("'{}' for '{}' is first defined in {} at {}", m.name, key, module, place), 0, 0, no_span())])
@@ -10289,7 +10296,7 @@ impl Checker {
     // (D182) or a standard library module's, whose file the program doesn't
     // change, nor is its position one of the program's files (MYLA-507).
     fun record_beside_impl(var self, decl: Decl, name: str, derive: str, full: str, shown: str) -> Result<int32, CheckErr> {
-        let module = if name == "Option" || name == "Result" { "the prelude" } else { std_module_of(name) }
+        let module = if name == "Option" || name == "Result" { "the prelude" } else { std_module_of(self.public_name(name)) }
         if module != "" {
             for d in self.impl_decls {
                 match impl_target_name(d, full) {
@@ -12253,10 +12260,13 @@ impl Checker {
 
     // The qualified names the loader made that a message may hold (a
     // function, type, trait, alias or const, and each module path before
-    // one), which `unmangled_in` writes as a program does; only when there
-    // is a message.
-    fun known_names(self) -> [str: bool] {
-        var out: [str: bool] = [:]
+    // one), which `unmangled_in` writes as a program does, each with the
+    // name it goes by: itself, or a public module's for what that passes on
+    // from an internal one (MYLA-2140); only when there is a message.
+    fun known_names(self) -> [str: str] {
+        let public_names = self.lazy_bodies.public_names
+        let public = public_names()
+        var out: [str: str] = [:]
         var names: [str] = []
         for k in self.func_map.keys() { names.push(k) }
         for k in self.struct_map.keys() { names.push(k) }
@@ -12267,12 +12277,28 @@ impl Checker {
         for n in names {
             var i = 0
             while i < n.len() {
-                if n[i] == '$' { out[n[:i]] = true }
+                if n[i] == '$' { out[n[:i]] = public.get_or(n[:i], n[:i]) }
                 i += 1
             }
-            out[n] = true
+            out[n] = public.get_or(n, n)
         }
         return out
+    }
+
+    // `name`, a declaration's qualified name, as a program reaches it: by
+    // the public module that passes it on, if its own is internal
+    // (MYLA-2140); for a message.
+    #test(checker_on(""), "std$json$Json")["std$json$Json"]
+    fun public_name(self, name: str) -> str {
+        let public_names = self.lazy_bodies.public_names
+        return public_names().get_or(name, name)
+    }
+
+    // The same for a module of the standard library as a program imports it:
+    // the nearest public module above an internal one.
+    #test(checker_on(""), "std.json")["std.json"]
+    fun public_module(self, dotted: str) -> str {
+        return self.public_name(dotted.replace(".", "$")).replace("$", ".")
     }
 
     // The body of the function `decls[pos]`, unless it was left out.
@@ -15648,13 +15674,16 @@ fun unmangled(msg: str) -> str {
 
 // `unmangled`, a run rewritten only when `all` or `known` has it: the
 // program's own text in a message (a format spec, a string) keeps its `$`
-// (MYLA-383). A list's and a map's method key, `__list` and `__map`, is
-// the type a program writes, `[T]` and `[K: V]` (MYLA-320).
+// (MYLA-383). What `known` gives a run is the name it is written by: the
+// public module's for an item of an internal one (MYLA-2140). A list's and
+// a map's method key, `__list` and `__map`, is the type a program writes,
+// `[T]` and `[K: V]` (MYLA-320).
 #test("invalid format spec 'std$iter$sum'", [:], false)["invalid format spec 'std$iter$sum'"]
-#test("function 'std$iter$sum' and 'a$b'", ["std$iter$sum": true], false)["function 'iter.sum' and 'a$b'"]
+#test("function 'std$iter$sum' and 'a$b'", ["std$iter$sum": "std$iter$sum"], false)["function 'iter.sum' and 'a$b'"]
+#test("type 'std$http$message$Headers.get'", ["std$http$message$Headers": "std$http$Headers"], false)["type 'http.Headers.get'"]
 #test("duplicate method 'map' for type '__list', not '__map' or '__lists'", [:], false)["duplicate method 'map' for type '[T]', not '[K: V]' or '__lists'"]
 #test("method '__list.sorted'", [:], false)["method '[T].sorted'"]
-fun unmangled_in(msg: str, known: [str: bool], all: bool) -> str {
+fun unmangled_in(msg: str, known: [str: str], all: bool) -> str {
     var has = false
     var i0 = 0
     while i0 < msg.len() {
@@ -15681,7 +15710,7 @@ fun unmangled_in(msg: str, known: [str: bool], all: bool) -> str {
             i = j
             continue
         }
-        var segs = run.split("$")
+        var segs = known.get_or(run, run).split("$")
         // a program's own module of `ui` is `ui$$view` beside the library's
         // `ui$view` (the loader's `own_tag`)
         if segs.len() >= 3 && segs[0].len() > 0 && segs[1] == "" { segs.remove_at(1) }
@@ -15695,7 +15724,7 @@ fun unmangled_in(msg: str, known: [str: bool], all: bool) -> str {
 
 // `es` with their messages and their notes' `unmangled_in` the names
 // `known`.
-fun unmangled_all(es: [CheckErr], known: [str: bool]) -> [CheckErr] {
+fun unmangled_all(es: [CheckErr], known: [str: str]) -> [CheckErr] {
     var out: [CheckErr] = []
     for e in es {
         var f = e
