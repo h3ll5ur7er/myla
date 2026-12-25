@@ -395,6 +395,31 @@ class TestTestFunctions(unittest.TestCase):
                                           "FAIL  table: ['x': 1]\nFAIL  packed: [97, 98]\nFAIL  sliced: [98, 99]\n\n"
                                           "0/7 passed.\n")
 
+    def test_a_case_finds_its_file(self):
+        """MYLA-1277: `__test_file()`, the absolute path of the file whose
+        cases run, on both runners and however the file is named; "" in a
+        program that runs no case."""
+        src = ("#test\n#allow(primitive)\nfun where() -> Result<(), str> { return Err(__test_file()) }\n\n"
+               "#allow(primitive)\nfun main() { print(f\"[{__test_file()}]\") }\n")
+        with tempfile.TemporaryDirectory() as made:
+            tmp = os.path.realpath(made)
+            os.mkdir(os.path.join(tmp, "sub"))
+            path = _write(os.path.join(tmp, "sub"), "where.my", src)
+            for named in ("sub/where.my", "./sub/../sub/where.my", path):
+                for native in ([], ["--native"]):
+                    with self.subTest(named=named, native=native):
+                        proc = _myla(["test", named, *native], tmp)
+                        self.assertEqual((proc.stdout.replace("\\\\", "/"), proc.stderr, proc.returncode),
+                                         (f"FAIL  where: {path.replace(os.sep, '/')}\n\n0/1 passed.\n", "", 1))
+            proc = _myla(["interp", path], tmp)
+            self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("[]\n", "", 0))
+            exe = os.path.join(tmp, "where" + EXE)
+            built = _myla(["build", path, "-o", exe], tmp)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            env = {k: v for k, v in os.environ.items() if k != "MYLA_TEST_FILE"}
+            proc = subprocess.run([exe], capture_output=True, text=True, cwd=tmp, env=env)
+            self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("[]\n", "", 0))
+
     def test_temp_dir_needs_a_running_case(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = _write(tmp, "outside.my", "import std.test as test\nfun main() { print(test.temp_dir()) }\n")

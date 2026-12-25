@@ -230,6 +230,7 @@ pub fun cmd_test(file: str, opts: LoadOptions, sel: TestOptions) -> int32 {
     match load_for_host(file, opts) {
         Ok(ch) => {
             var it = new_interp(ch.checker, [file])
+            it.test_file = absolute(file)
             return it.run_tests(sel)
         },
         Err(e) => {
@@ -334,6 +335,8 @@ pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, targ
         let kept = write_to_file(out + ".my", h.source)
         return Err(format("myla: the test harness of {} didn't build: its errors above are at positions past the file's end, in the code added to it (kept at {}.my)", file, out))
     }
+    // the file the cases are in, for `__test_file()` (MYLA-1277)
+    let test_file = absolute(given_file)
     var argv = emulator(target)
     argv.push(out)
     var rest: [str] = []
@@ -343,7 +346,7 @@ pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, targ
         i = i + 1
     }
     if !target.spawns {
-        let r = resumed_tests(h, argv[0], rest, sel.program, dir, sel.timeout)
+        let r = resumed_tests(h, argv[0], rest, sel.program, test_file, dir, sel.timeout)
         let gone = remove_dir_all(dir)
         return r
     }
@@ -353,7 +356,7 @@ pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, targ
     var emu = ""
     if argv.len() > 1 && target.os != Os.Windows { emu = join_words(emulator(target)) }
     // a case's time limit (D259), which the harness's runner keeps
-    let ran = command(argv[0]).args(rest).env("MYLA_TEST_PROGRAM", sel.program).env("MYLA_TEST_EMULATOR", emu).env("MYLA_TEST_TIMEOUT", f"{sel.timeout}").stdin("").output()
+    let ran = command(argv[0]).args(rest).env("MYLA_TEST_PROGRAM", sel.program).env("MYLA_TEST_FILE", test_file).env("MYLA_TEST_EMULATOR", emu).env("MYLA_TEST_TIMEOUT", f"{sel.timeout}").stdin("").output()
     let gone = remove_dir_all(dir)
     let o = match ran {
         Ok(o) => o,
@@ -484,7 +487,7 @@ fun wasi_name(p: str) -> str {
     return q
 }
 
-fun resumed_tests(h: Harness, exe: str, lead: [str], program: str, dir: str, secs: int32) -> Result<TestRun, str> {
+fun resumed_tests(h: Harness, exe: str, lead: [str], program: str, file: str, dir: str, secs: int32) -> Result<TestRun, str> {
     var lines: [str] = []
     var passed = 0
     var k = 0
@@ -497,7 +500,7 @@ fun resumed_tests(h: Harness, exe: str, lead: [str], program: str, dir: str, sec
         argv.push(format("{}", k))
         argv.push(nonce)
         let root = format("{}/run{}", dir, k)
-        let ran = output_within(command(exe).args(argv).env("MYLA_TEST_PROGRAM", program).env("MYLA_TEST_DIR", wasi_name(root)), secs, head + "B:0;")
+        let ran = output_within(command(exe).args(argv).env("MYLA_TEST_PROGRAM", program).env("MYLA_TEST_FILE", wasi_name(file)).env("MYLA_TEST_DIR", wasi_name(root)), secs, head + "B:0;")
         if exists(root) { let gone = remove_dir_all(root) }
         let o = match ran {
             Ok(o) => o,
@@ -696,6 +699,7 @@ pub fun cmd_interp(file: str, opts: LoadOptions, prog_args: [str]) -> int32 {
 pub fun own_tests(file: str, opts: LoadOptions, sel: TestOptions) -> Result<TestRun, str> {
     let ch = load_for_host(file, opts)?
     var it = new_interp(ch.checker, [file])
+    it.test_file = absolute(file)
     return Ok(it.run_test_cases(sel))
 }
 
