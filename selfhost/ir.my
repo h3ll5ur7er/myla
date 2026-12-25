@@ -533,7 +533,7 @@ pub fun is_word_atomic(op: Intrinsic) -> bool {
 #test(Type.TPtr)[true]
 #test(Type.TInt(64, false))[true]
 #test(Type.TInt(32, true))[false]
-fun is_word(t: Type) -> bool {
+pub fun is_word(t: Type) -> bool {
     return match t {
         Type.TPtr => true
         Type.TInt(w, s) => w == 64
@@ -1499,7 +1499,7 @@ fun move_drop(f: IrFunc, insts: [Inst], term: Term, at: int32, s: int32) -> int3
 #test(Type.TInt(32, true))[true]
 #test(Type.TInt(64, false))[false]
 #test(Type.TStr)[false]
-fun plain_scalar(t: Type) -> bool {
+pub fun plain_scalar(t: Type) -> bool {
     return match t {
         Type.TInt(w, signed) => signed || w < 64
         Type.TFloat(w) => true

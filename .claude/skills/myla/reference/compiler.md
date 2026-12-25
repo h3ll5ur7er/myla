@@ -61,6 +61,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `ir.my` | 1556 | IR types (`Inst`, `Term`, `Intrinsic`, `Slot`, `IrFunc`), text form (`render_func`), ownership verifier (`verify`), slots used in their scopes (`verify_scopes`), `moves` (last use moves), use/def helpers |
 | `ir_util.my` | 60 | Backend helpers: `reachable_blocks`, `wrapped`, `int_in`, type tests |
 | `inline.my` | 433 | Small scalar leaf functions of the same module copied into callers (`inlinable`, `inline_calls`, `merge_blocks`) |
+| `partmoves.my` | 949 | A part of a value (field, payload, place behind `var self`) moved at its last use (`part_moves`, MYLA-2070) |
 | `hoist.my` | 397 | A loop's list copy-on-write check made once before it (`hoist_cows`, MYLA-251) |
 | `ranges.my` | 311 | Counter `+ 1` proven not to overflow retyped int64 (`widen_counters`, MYLA-251) |
 | `ssa.my` | 604 | D123 prototype: scalar slots promoted (Braun et al.), back to temps+movs; only with `--ssa` |

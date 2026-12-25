@@ -1,0 +1,949 @@
+// partmoves.my: a part of a variable read for the last time is moved, not
+// copied (MYLA-2070).
+//
+// `moves` (ir.my, MYLA-127) hands over a slot's whole value where the block
+// that takes it drops the slot. This pass follows a part of a value (a
+// field, a tuple's element, an enum's payload, or the whole) through the
+// function's blocks. A `retain` of a copy of the part goes when, on every
+// path from it, the part is dropped before anything reads it:
+//
+//   let l = self.layers.pop()      %a = addr $l, copy [%s], [%a + 0]
+//   self.image = l.parent          retain Image [%s]         <- goes
+//   self.ox = l.ox
+//   }                              drop Layer $l  -> drop what is left of it
+//
+// The drop then releases the rest of the value only (`left_over`), so the
+// part has one holder and a write to it copies nothing. Three things end a
+// part's life: its slot's `drop`, the `drop [%p]` of an assignment to a place
+// holding it (also through a `var self` parameter, whose value must be whole
+// again when the function returns), and the `drop` of the very copy it was
+// taken into, when nothing changed that: then the copy only borrowed it, and
+// gives it back.
+//
+// What is tracked, per temporary, is where it leads (`Root`): the address of
+// a place inside a slot, a word loaded from there, or something reached
+// through such a word. A slot that owns nothing and holds a copy of a part (a
+// borrowing `let`, a match's binding) stands for the part itself. Everything
+// the pass doesn't know reads all of a slot whose address it is given, so an
+// unknown case keeps its `retain`. No instruction is new: a backend and the
+// verifier see drops of members and `moved`.
+
+from .checker import Type, subst_type, type_name
+from .codegen import CodeGen, codegen_on
+from .ir import IrFunc, IrBlock, Inst, Term, Slot, inst_uses, inst_defs, term_uses, successors, is_ptr, is_word, plain_scalar, ir_func_of, test_slot
+
+// Where a temporary leads: `kind` NOWHERE known, ADDR (the address `lo` bytes
+// into the slot `slot`), WORD (the word loaded from there), DEEP (anything
+// got from the slot's bytes `lo` up to `hi`). `phys` and `poff`: the slot
+// whose own memory an address is in and how far; it is another one than
+// `slot` when that holds a borrowed copy (-1: none, -2: one of several). What
+// a parameter passed by its address points at has the parameter's index plus
+// the number of slots.
+struct Root { kind: int32, slot: int32, lo: int32, hi: int32, phys: int32, poff: int32 }
+
+const NOWHERE: int32 = 0
+const ADDR: int32 = 1
+const WORD: int32 = 2
+const DEEP: int32 = 3
+// past any slot's end
+const FAR: int32 = 1073741824
+// how many ways into a join a drop is copied to (`sunk`)
+const MAX_SINK: int32 = 12
+
+#test()[Root { kind: NOWHERE, slot: -1, lo: 0, hi: 0, phys: -1, poff: 0 }]
+fun nowhere() -> Root {
+    return Root { kind: NOWHERE, slot: -1, lo: 0, hi: 0, phys: -1, poff: 0 }
+}
+
+// What is behind `r`, reached through it.
+#test(Root { kind: ADDR, slot: 2, lo: 8, hi: 8, phys: 2, poff: 8 })[Root { kind: DEEP, slot: 2, lo: 0, hi: FAR, phys: -1, poff: 0 }]
+#test(Root { kind: WORD, slot: 2, lo: 8, hi: 16, phys: -1, poff: 0 })[Root { kind: DEEP, slot: 2, lo: 8, hi: 16, phys: -1, poff: 0 }]
+fun behind(r: Root) -> Root {
+    if r.kind == NOWHERE { return nowhere() }
+    if r.kind == ADDR { return Root { kind: DEEP, slot: r.slot, lo: 0, hi: FAR, phys: -1, poff: 0 } }
+    return Root { kind: DEEP, slot: r.slot, lo: r.lo, hi: r.hi, phys: -1, poff: 0 }
+}
+
+// The word `off` bytes past the address `r`, or what is behind it.
+#test(Root { kind: ADDR, slot: 2, lo: 8, hi: 8, phys: 2, poff: 8 }, 16)[Root { kind: WORD, slot: 2, lo: 24, hi: 32, phys: -1, poff: 0 }]
+fun word_at(r: Root, off: int32) -> Root {
+    if r.kind == ADDR { return Root { kind: WORD, slot: r.slot, lo: r.lo + off, hi: r.lo + off + 8, phys: -1, poff: 0 } }
+    return behind(r)
+}
+
+#test(nowhere(), nowhere())[true]
+#test(nowhere(), Root { kind: ADDR, slot: 0, lo: 0, hi: 0, phys: 0, poff: 0 })[false]
+fun same_root(a: Root, b: Root) -> bool {
+    return a.kind == b.kind && a.slot == b.slot && a.lo == b.lo && a.hi == b.hi && a.phys == b.phys && a.poff == b.poff
+}
+
+// A part taken: the `retain` at instruction `at` of block `block`, of the
+// type `ty` at `lo` up to `hi` in `slot`, and the owning slot its copy is in
+// (`into`, -1: elsewhere); `value`: the temporary holding a single word (its
+// one other reader takes it), else -1; `tags`: the enums in the slot whose
+// variant is known there (its place, its number; `tags_at`).
+struct Taken { block: int32, at: int32, ty: Type, slot: int32, lo: int32, hi: int32, into: int32, value: int32, tags: [(int32, int32)] }
+
+// Where a part's life ends: instruction `at` of `block`, which drops the
+// value of type `ty` at `base` in the part's slot, through the address `ptr`
+// (-1: the slot itself), or (`back`) the copy.
+struct End { block: int32, at: int32, ty: Type, base: int32, ptr: int32, back: bool }
+
+// The ends of a part's life, and which of them other paths reach too.
+struct Walk { ends: [End], mixed: int32 }
+
+// A member left over: its type and its place.
+struct Left { ty: Type, off: int32 }
+
+// The analysis of one function: `n` its slots, per temporary its root and
+// how often it is written and read, per slot what a borrowed copy in it
+// stands for (`held`) and how often it is written; `pinned`: the slots with
+// something in more than one of them at a time, left alone; `dropped`: those
+// something in them is dropped before the slot is; the blocks a path reaches
+// and what leads to each.
+struct Parts { n: int32, roots: [Root], defs: [int32], uses: [int32], held: [Root], writes: [int32], pinned: [bool], dropped: [bool], reached: [bool], preds: [[int32]], changed: bool }
+
+// `f` with every `retain` of a part that nothing reads afterwards taken out.
+#test(pair_cg(), pair_func([]))[pair_moved([])] // the pair's drop is its other member's
+#test(pair_cg(), pair_func([Inst.LoadAt(2, 0, 8, 8), Inst.Print(Type.TStr, 2)]))[pair_moved([Inst.LoadAt(2, 0, 8, 8), Inst.Print(Type.TStr, 2)])] // the other member read
+#test(pair_cg(), pair_func([Inst.LoadAt(2, 0, 0, 8), Inst.Print(Type.TStr, 2)]))[pair_func([Inst.LoadAt(2, 0, 0, 8), Inst.Print(Type.TStr, 2)])] // the part read again
+#test(pair_cg(), pair_func([Inst.Call(-1, "f", [0])]))[pair_func([Inst.Call(-1, "f", [0])])] // by a call, perhaps
+pub fun part_moves(cg: CodeGen, f0: IrFunc) -> IrFunc {
+    if !may_move(f0) { return f0 }
+    var f = f0
+    var ps = parts_of(cg, f)
+    var b = 0
+    while b < f.blocks.len() {
+        var i = 0
+        while ps.reached[b] && i < f.blocks[b].insts.len() {
+            if is_retain(f.blocks[b].insts[i]) {
+                if let Some(c) = ps.taken(cg, f, b, i) {
+                    if let Some(next) = ps.move_part(cg, f, c) {
+                        f = next.0
+                        ps = next.1
+                        // what was after the retain is in its place now
+                        i -= 1
+                    }
+                }
+            }
+            i += 1
+        }
+        b += 1
+    }
+    return f
+}
+
+#test(Inst.RetainVal(Type.TStr, 1))[true]
+#test(Inst.DropVal(Type.TStr, 1))[false]
+fun is_retain(inst: Inst) -> bool {
+    return match inst {
+        Inst.RetainVal(t, v) => true
+        Inst.Retain(t, p) => true
+        _ => false
+    }
+}
+
+// Whether `f` has both a `retain` and a `drop` (most small functions don't).
+#test(ir_func_of([], [], [IrBlock { insts: [Inst.RetainVal(Type.TStr, 0)], term: Term.Ret(-1) }]))[false]
+#test(ir_func_of([], [], [IrBlock { insts: [Inst.RetainVal(Type.TStr, 0), Inst.DropAt(Type.TStr, 1)], term: Term.Ret(-1) }]))[true]
+fun may_move(f: IrFunc) -> bool {
+    var retains = false
+    var drops = false
+    for b in f.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.RetainVal(t, v) => { retains = true },
+                Inst.Retain(t, p) => { retains = true },
+                Inst.DropSlot(t, s) => { drops = true },
+                Inst.DropAt(t, p) => { drops = true },
+                _ => {},
+            }
+        }
+        if retains && drops { return true }
+    }
+    return false
+}
+
+// Whether instruction `k` of `insts` is a copy retained right away: it has
+// references of its own, so where it went is no borrower.
+#test([Inst.Copy(1, 2, 8), Inst.Retain(Type.TStr, 1)], 0)[true]
+#test([Inst.Copy(1, 2, 8), Inst.Retain(Type.TStr, 2)], 0)[false]
+fun copy_retained(insts: [Inst], k: int32) -> bool {
+    if k + 1 >= insts.len() { return false }
+    return match insts[k] {
+        Inst.Copy(d, src, size) => match insts[k + 1] {
+            Inst.Retain(t, p) => p == d
+            _ => false
+        }
+        _ => false
+    }
+}
+
+// Whether a call of `name` may return an address into what it is given (a
+// routine of the runtime's: a map's lookup), not a value of its own.
+#test("std$rt$map_put_slot")[true]
+#test("__mput_int")[true]
+#test("__list.first")[false] // a method
+#test("area")[false]
+fun gives_address(name: str) -> bool {
+    if name.starts_with("std$rt$") { return true }
+    return name.starts_with("__") && !name.contains(".")
+}
+
+fun parts_of(cg: CodeGen, f: IrFunc) -> Parts {
+    let n = f.slots.len()
+    var ps = Parts { n: n, roots: [], defs: [], uses: [], held: [], writes: [], pinned: [], dropped: [], reached: [], preds: [], changed: true }
+    for t in f.temps {
+        ps.roots.push(nowhere())
+        ps.defs.push(0)
+        ps.uses.push(0)
+    }
+    for s in f.slots {
+        ps.held.push(nowhere())
+        ps.writes.push(0)
+    }
+    for i in 0..2 * n {
+        ps.pinned.push(false)
+        ps.dropped.push(false)
+    }
+    for b in f.blocks {
+        ps.reached.push(false)
+        ps.preds.push([])
+        for inst in b.insts {
+            for u in inst_uses(inst) { ps.uses[u] += 1 }
+            for d in inst_defs(inst) { ps.defs[d] += 1 }
+        }
+        for u in term_uses(b.term) { ps.uses[u] += 1 }
+    }
+    ps.reached[0] = true
+    var work = [0]
+    while work.len() > 0 {
+        let b = work.pop()
+        for s in successors(f.blocks[b].term) {
+            ps.preds[s].push(b)
+            if !ps.reached[s] {
+                ps.reached[s] = true
+                work.push(s)
+            }
+        }
+    }
+    // how often each slot that owns nothing is written: known only once the
+    // addresses are, so the roots are followed twice over
+    var round = 0
+    while round < 2 {
+        ps.changed = true
+        while ps.changed {
+            ps.changed = false
+            for b in f.order { ps.follow_block(f, b, round == 1) }
+        }
+        if round == 0 {
+            for b in f.blocks {
+                for inst in b.insts {
+                    let s = ps.written_slot(inst)
+                    if s >= 0 && s < n { ps.writes[s] += 1 }
+                }
+            }
+        }
+        round += 1
+    }
+    for b in f.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.DropSlot(t, s) => { ps.dropped[s] = true },
+                Inst.DropAt(t, p) => {
+                    let r = ps.roots[p]
+                    if r.kind == ADDR { ps.dropped[r.slot] = true }
+                },
+                _ => {},
+            }
+        }
+    }
+    return ps
+}
+
+impl Parts {
+    // The slot whose memory `inst` writes, or -1.
+    #test(pair_parts([]), Inst.StoreAt(0, 8, 1, 8))[0]
+    #test(pair_parts([]), Inst.Store(1, 1))[1]
+    #test(pair_parts([]), Inst.Print(Type.TStr, 1))[-1]
+    fun written_slot(self, inst: Inst) -> int32 {
+        return match inst {
+            Inst.Store(s, v) => s
+            Inst.Copy(d, src, size) => self.roots[d].phys
+            Inst.StoreAt(p, off, v, w) => self.roots[p].phys
+            Inst.CallSret(name, r, args) => self.roots[r].phys
+            Inst.CallIndSret(fv, r, args) => self.roots[r].phys
+            _ => -1
+        }
+    }
+
+    fun pin(var self, r: Root) {
+        if r.kind != NOWHERE && !self.pinned[r.slot] {
+            self.pinned[r.slot] = true
+            self.changed = true
+        }
+    }
+
+    // Two things one temporary or slot may lead to: the first where they are
+    // the same, else what covers both, in one slot; two slots are pinned.
+    #test(pair_parts([]), Root { kind: WORD, slot: 0, lo: 0, hi: 8, phys: -1, poff: 0 }, Root { kind: WORD, slot: 0, lo: 8, hi: 16, phys: -1, poff: 0 })[Root { kind: DEEP, slot: 0, lo: 0, hi: 16, phys: -1, poff: 0 }]
+    #test(pair_parts([]), nowhere(), Root { kind: WORD, slot: 0, lo: 8, hi: 16, phys: -1, poff: 0 })[Root { kind: WORD, slot: 0, lo: 8, hi: 16, phys: -1, poff: 0 }]
+    fun joined(var self, a: Root, b: Root) -> Root {
+        if b.kind == NOWHERE || same_root(a, b) { return a }
+        if a.kind == NOWHERE { return b }
+        if a.slot != b.slot {
+            self.pin(a)
+            self.pin(b)
+            return a
+        }
+        let x = behind(a)
+        let y = behind(b)
+        return Root { kind: DEEP, slot: a.slot, lo: if x.lo < y.lo { x.lo } else { y.lo },
+            hi: if x.hi > y.hi { x.hi } else { y.hi }, phys: -1, poff: 0 }
+    }
+
+    // The temporary `d` leads to `r0` (one written in several places only
+    // ever to what is behind it).
+    fun lead(var self, d: int32, r0: Root) {
+        if d < 0 { return }
+        var r = r0
+        if self.defs[d] > 1 && (r.kind != NOWHERE || r.phys != -1) {
+            let unknown = if r.phys != -1 { -2 } else { -1 }
+            r = behind(r)
+            r.phys = unknown
+        }
+        let old = self.roots[d]
+        var next = self.joined(old, r)
+        if next.kind == NOWHERE && r.phys != -1 { next = r }
+        if old.phys == -2 { next.phys = -2 }
+        else if next.phys == -1 && old.phys == r.phys {
+            next.phys = r.phys
+            next.poff = r.poff
+        }
+        if !same_root(old, next) {
+            self.roots[d] = next
+            self.changed = true
+        }
+    }
+
+    // The slot `x`, which owns nothing, holds what `r` leads to.
+    fun hold(var self, x: int32, r: Root) {
+        if r.kind == NOWHERE { return }
+        let next = self.joined(self.held[x], r)
+        if !same_root(self.held[x], next) {
+            self.held[x] = next
+            self.changed = true
+        }
+    }
+
+    // What is written through the address `p` leads to `r` and has no
+    // reference of its own: held by the slot there, if that owns nothing (a
+    // slot or a cell that owns has one).
+    fun put(var self, f: IrFunc, p: Root, r: Root) {
+        if r.kind == NOWHERE { return }
+        if p.phys == -2 { self.pin(r) }
+        else if p.phys >= 0 && p.phys < self.n && !f.slots[p.phys].owns { self.hold(p.phys, r) }
+    }
+
+    // The temporaries of block `b` and what the slots hold, one step on.
+    // `copies`: the slots' writes are counted, so one written once, whole,
+    // stands for what it is a copy of.
+    fun follow_block(var self, f: IrFunc, b: int32, copies: bool) {
+        let insts = f.blocks[b].insts
+        for k in 0..insts.len() {
+            match insts[k] {
+                Inst.Addr(d, x) => { self.lead(d, self.slot_address(f, x)) },
+                Inst.Load(d, x) => {
+                    let sl = f.slots[x]
+                    if sl.owns { if !plain_scalar(f.temps[d]) { self.lead(d, Root { kind: WORD, slot: x, lo: 0, hi: 8, phys: -1, poff: 0 }) } }
+                    else if sl.word >= 0 {
+                        // the caller's value, or a word of its own
+                        if is_ptr(f.temps[d]) && !sl.inline && !f.frame { self.lead(d, Root { kind: ADDR, slot: self.n + x, lo: 0, hi: 0, phys: self.n + x, poff: 0 }) }
+                    } else {
+                        let h = self.held[x]
+                        self.lead(d, if h.kind == ADDR { word_at(h, 0) } else { h })
+                    }
+                },
+                Inst.Store(x, v) => {
+                    let r = self.roots[v]
+                    if !f.slots[x].owns {
+                        if r.phys != -1 { self.hold(x, behind(r)) }
+                        else if copies && self.writes[x] == 1 { self.hold(x, r) } else if copies { self.hold(x, behind(r)) }
+                    }
+                },
+                Inst.StoreAt(p, off, v, w) => {
+                    let r = self.roots[v]
+                    // an address kept in memory may be used at any time
+                    if r.kind == ADDR { self.pin(r) } else { self.put(f, self.roots[p], behind(r)) }
+                },
+                Inst.Copy(d, src, size) => {
+                    let r = self.roots[src]
+                    let to = self.roots[d]
+                    if r.kind != NOWHERE && copies && !copy_retained(insts, k) {
+                        let whole = to.phys >= 0 && to.phys < self.n && to.poff == 0 && f.slots[to.phys].size == size && self.writes[to.phys] == 1
+                        if r.kind == ADDR && whole { self.put(f, to, Root { kind: ADDR, slot: r.slot, lo: r.lo, hi: r.lo, phys: to.phys, poff: 0 }) }
+                        else if r.kind == ADDR { self.put(f, to, Root { kind: DEEP, slot: r.slot, lo: r.lo, hi: r.lo + size, phys: -1, poff: 0 }) }
+                        else { self.put(f, to, behind(r)) }
+                    }
+                },
+                Inst.Offset(d, p, off) => {
+                    var r = self.roots[p]
+                    if r.kind == WORD { r = behind(r) }
+                    if r.kind == ADDR {
+                        r.lo += off
+                        r.hi = r.lo
+                    }
+                    if r.phys >= 0 { r.poff += off }
+                    self.lead(d, r)
+                },
+                Inst.LoadAt(d, p, off, w) => { if !plain_scalar(f.temps[d]) { self.lead(d, word_at(self.roots[p], off)) } },
+                Inst.Mov(d, a) => { self.lead(d, self.roots[a]) },
+                Inst.Cow(d, t, h) => { self.lead(d, word_at(self.roots[h], 0)) },
+                Inst.Append(d, h, c, stride) => {
+                    self.lead(d, behind(word_at(self.roots[h], 0)))
+                    self.lead(d, behind(self.roots[c]))
+                },
+                Inst.Elem(d, c, i, stride, is_str, checked, pos) => { self.lead(d, behind(self.roots[c])) },
+                Inst.Pop(d, c, stride, pos) => { self.lead(d, behind(self.roots[c])) },
+                Inst.Bin(d, op, lt, rt, x, y, pos) => {
+                    self.lead(d, behind(self.roots[x]))
+                    self.lead(d, behind(self.roots[y]))
+                },
+                Inst.Cast(d, from_t, to_t, a) => { self.lead(d, behind(self.roots[a])) },
+                Inst.Call(d, name, args) => { if d >= 0 && (is_ptr(f.temps[d]) || (gives_address(name) && is_word(f.temps[d]))) { for a in args { self.lead(d, behind(self.roots[a])) } } },
+                Inst.CallInd(d, fv, args) => { if d >= 0 && is_ptr(f.temps[d]) { for a in args { self.lead(d, behind(self.roots[a])) } } },
+                Inst.Rt(d, name, args) => { if d >= 0 && is_word(f.temps[d]) { for a in args { self.lead(d, behind(self.roots[a])) } } },
+                Inst.Intr(d, op, args) => { if d >= 0 && is_word(f.temps[d]) { for a in args { self.lead(d, behind(self.roots[a])) } } },
+                _ => {},
+            }
+        }
+    }
+
+    // The address of the slot `x`: a place in it, or, for one that holds a
+    // borrowed copy, the place that stands for.
+    #test(pair_parts([]), pair_func([]), 1)[Root { kind: ADDR, slot: 1, lo: 0, hi: 0, phys: 1, poff: 0 }]
+    fun slot_address(self, f: IrFunc, x: int32) -> Root {
+        if f.slots[x].owns { return Root { kind: ADDR, slot: x, lo: 0, hi: 0, phys: x, poff: 0 } }
+        var r = self.held[x]
+        if r.kind != ADDR { r = behind(r) }
+        r.phys = x
+        r.poff = 0
+        return r
+    }
+
+    // The part the `retain` at instruction `i` of block `b` is of, when it is
+    // one that can move at all.
+    #test(pair_parts([]), pair_cg(), pair_func([]), 0, 2)[Some(Taken { block: 0, at: 2, ty: Type.TStr, slot: 0, lo: 0, hi: 8, into: 1, value: 1, tags: [] })]
+    #test(pair_parts([]), pair_cg(), pair_func([]), 0, 1)[None] // no retain
+    fun taken(self, cg: CodeGen, f: IrFunc, b: int32, i: int32) -> Option<Taken> {
+        let insts = f.blocks[b].insts
+        match insts[i] {
+            Inst.RetainVal(t, v) => {
+                let r = self.roots[v]
+                // the retain and the one who takes the value read it
+                if r.kind != WORD || self.defs[v] != 1 || self.uses[v] != 2 { return None }
+                var into = -1
+                for inst in insts {
+                    match inst {
+                        Inst.Store(x, w) => { if w == v && f.slots[x].owns { into = x } },
+                        _ => {},
+                    }
+                }
+                return self.movable(cg, f, Taken { block: b, at: i, ty: t, slot: r.slot, lo: r.lo, hi: r.hi, into: into, value: v, tags: [] })
+            },
+            Inst.Retain(t, p) => {
+                if i == 0 || !copy_retained(insts, i - 1) { return None }
+                match insts[i - 1] {
+                    Inst.Copy(d, src, size) => {
+                        let r = self.roots[src]
+                        if r.kind != ADDR { return None }
+                        let to = self.roots[d]
+                        let whole = to.phys >= 0 && to.phys < self.n && to.poff == 0 && f.slots[to.phys].owns && f.slots[to.phys].size == size
+                        return self.movable(cg, f, Taken { block: b, at: i, ty: t, slot: r.slot, lo: r.lo, hi: r.lo + size, into: if whole { to.phys } else { -1 }, value: -1, tags: [] })
+                    },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+        return None
+    }
+
+    // `c`, when something drops its slot or a place in it, and the slot has
+    // one member of its type there.
+    #test(pair_parts([]), pair_cg(), pair_func([]), pair_taken())[Some(pair_taken())]
+    #test(pair_parts([]), pair_cg(), pair_func([]), Taken { block: 0, at: 2, ty: Type.TBool, slot: 0, lo: 0, hi: 8, into: 1, value: 1, tags: [] })[None] // no such member
+    fun movable(self, cg: CodeGen, f: IrFunc, c: Taken) -> Option<Taken> {
+        if self.pinned[c.slot] || !self.dropped[c.slot] { return None }
+        let sl = f.slots[if c.slot < self.n { c.slot } else { c.slot - self.n }]
+        if let Some(left) = left_over(cg, sl.ty, 0, c) { return Some(c) }
+        // which variant it is of decides (a slot written once: the one tested)
+        if c.slot >= self.n || self.writes[c.slot] != 1 { return None }
+        var known = c
+        known.tags = self.tags_at(f, c)
+        if known.tags.len() == 0 { return None }
+        return match left_over(cg, sl.ty, 0, known) {
+            Some(left) => Some(known)
+            None => None
+        }
+    }
+
+    // The variants a pattern's tests have found on the way to `c`: in each
+    // block that leads to its block alone, `br` on a tag loaded from the slot
+    // being equal to a constant.
+    #test(pair_parts([]), pair_func([]), pair_taken())[[]] // no test on the way
+    fun tags_at(self, f: IrFunc, c: Taken) -> [(int32, int32)] {
+        var out: [(int32, int32)] = []
+        var b = c.block
+        for steps in 0..f.blocks.len() {
+            if b == 0 || self.preds[b].len() != 1 { return out }
+            let p = self.preds[b][0]
+            match f.blocks[p].term {
+                Term.Br(v, yes, no) => {
+                    if yes == b && no != b {
+                        let at = self.tag_test(f.blocks[p].insts, v, c.slot)
+                        if at.0 >= 0 { out.push(at) }
+                    }
+                },
+                _ => {},
+            }
+            b = p
+        }
+        return out
+    }
+
+    // The place in `slot` of the tag that `v` in the block `insts` says is
+    // equal to a constant, and the constant; (-1, -1) when it says otherwise.
+    #test(pair_parts([]), [], 2, 0)[(-1, -1)]
+    #test(pair_parts([Inst.LoadAt(2, 0, 8, 8), Inst.Const(3, Type.TInt(64, true), 1), Inst.Cmp(4, "==", Type.TInt(64, true), 2, 3)]), [Inst.LoadAt(2, 0, 8, 8), Inst.Const(3, Type.TInt(64, true), 1), Inst.Cmp(4, "==", Type.TInt(64, true), 2, 3)], 4, 0)[(8, 1)]
+    fun tag_test(self, insts: [Inst], v: int32, slot: int32) -> (int32, int32) {
+        if self.defs[v] != 1 { return (-1, -1) }
+        for inst in insts {
+            match inst {
+                Inst.Cmp(d, op, t, a, k) => {
+                    if d == v && op == "==" && self.defs[a] == 1 && self.defs[k] == 1 {
+                        var place = -1
+                        var tag = -1
+                        for x in insts {
+                            match x {
+                                Inst.LoadAt(d2, p, off, w) => { if d2 == a && w == 8 && self.roots[p].kind == ADDR && self.roots[p].slot == slot { place = self.roots[p].lo + off } },
+                                Inst.Const(d2, t2, n) => { if d2 == k { tag = n as int32 } },
+                                _ => {},
+                            }
+                        }
+                        if place >= 0 && tag >= 0 { return (place, tag) }
+                    }
+                },
+                _ => {},
+            }
+        }
+        return (-1, -1)
+    }
+
+    // `f` without the `retain` of `c`, each end of the part's life dropping
+    // what is left, and the analysis with the temporaries that takes; `None`
+    // when a path from the retain reads the part first, or leaves with it
+    // gone from the caller's value. A drop some paths reach with the part
+    // still there is first copied into the blocks that lead to it.
+    #test(pair_parts([Inst.LoadAt(2, 0, 0, 8), Inst.Print(Type.TStr, 2)]), pair_cg(), pair_func([Inst.LoadAt(2, 0, 0, 8), Inst.Print(Type.TStr, 2)]), pair_taken())[None]
+    fun move_part(self, cg: CodeGen, f0: IrFunc, c: Taken) -> Option<(IrFunc, Parts)> {
+        var f = f0
+        let lent = c.into >= 0 && self.unchanged(f0, c)
+        for round in 0..4 {
+            let w = self.walk(cg, f, c, lent)?
+            if w.mixed < 0 { return self.without(cg, f, c, w.ends) }
+            f = self.sunk(f, c, w.ends[w.mixed])?
+        }
+        return None
+    }
+
+    // The ends of `c`'s life on the paths from its retain, and the first one
+    // (`mixed`, -1: none) that other paths reach too; `None` when the part is
+    // used before one. `lent`: the copy's own drop is an end.
+    #test(pair_parts([]), pair_cg(), pair_func([]), pair_taken(), false)[Some(Walk { ends: [End { block: 0, at: 4, ty: Type.TStruct("Pair", []), base: 0, ptr: -1, back: false }], mixed: -1 })]
+    fun walk(self, cg: CodeGen, f: IrFunc, c: Taken, lent: bool) -> Option<Walk> {
+        var ends: [End] = []
+        // the blocks entered with the part gone, and those left so
+        var entered: [int32: bool] = [:]
+        var left: [int32: bool] = [:]
+        var work = [c.block]
+        var i = c.at + 1
+        while work.len() > 0 {
+            let b = work.pop()
+            let insts = f.blocks[b].insts
+            var open = true
+            while open && i < insts.len() {
+                // round a loop: it would be taken twice
+                if b == c.block && i == c.at { return None }
+                if let Some(e) = self.end_at(cg, f, insts[i], c, lent) {
+                    ends.push(End { block: b, at: i, ty: e.ty, base: e.base, ptr: e.ptr, back: e.back })
+                    open = false
+                } else if self.touches_part(cg, insts[i], c) { return None }
+                i += 1
+            }
+            i = 0
+            if open {
+                for u in term_uses(f.blocks[b].term) { if self.uses_part(u, 0, FAR, c) { return None } }
+                match f.blocks[b].term {
+                    Term.Ret(v) => { return None },
+                    Term.Become => { return None },
+                    Term.Open => { return None },
+                    _ => {},
+                }
+                left[b] = true
+                for s in successors(f.blocks[b].term) {
+                    if !entered.contains(s) {
+                        entered[s] = true
+                        work.push(s)
+                    }
+                }
+            }
+        }
+        // the blocks entered on a path without the retain too: those with a
+        // way in that isn't among the ones left, and all they lead to
+        var both: [int32: bool] = [:]
+        var again = true
+        while again {
+            again = false
+            for b in entered {
+                if !both.contains(b) {
+                    var mixed = b == 0
+                    for p in self.preds[b] {
+                        if !left.contains(p) || (p != c.block && both.contains(p)) { mixed = true }
+                    }
+                    if mixed {
+                        both[b] = true
+                        again = true
+                    }
+                }
+            }
+        }
+        for k in 0..ends.len() {
+            let b = ends[k].block
+            if both.contains(b) && !(b == c.block && ends[k].at > c.at) { return Some(Walk { ends: ends, mixed: k }) }
+        }
+        return Some(Walk { ends: ends, mixed: -1 })
+    }
+
+    // How `inst` ends the part's life, if it does (`block` and `at` unset).
+    #test(pair_parts([]), pair_cg(), pair_func([]), Inst.DropSlot(Type.TStr, 1), pair_taken(), true)[Some(End { block: 0, at: 0, ty: Type.TStr, base: 0, ptr: -1, back: true })]
+    #test(pair_parts([]), pair_cg(), pair_func([]), Inst.DropSlot(Type.TStr, 1), pair_taken(), false)[None]
+    #test(pair_parts([]), pair_cg(), pair_func([]), Inst.DropAt(Type.TStr, 0), pair_taken(), false)[Some(End { block: 0, at: 0, ty: Type.TStr, base: 0, ptr: 0, back: false })]
+    fun end_at(self, cg: CodeGen, f: IrFunc, inst: Inst, c: Taken, lent: bool) -> Option<End> {
+        match inst {
+            Inst.DropSlot(t, s) => {
+                if s == c.slot { return Some(End { block: 0, at: 0, ty: t, base: 0, ptr: -1, back: false }) }
+                if lent && s == c.into { return Some(End { block: 0, at: 0, ty: t, base: 0, ptr: -1, back: true }) }
+            },
+            Inst.DropAt(t, p) => {
+                let r = self.roots[p]
+                // of the whole part (not through a borrowed copy, which is
+                // never dropped), one whose rest is known
+                if r.kind == ADDR && r.slot == c.slot && r.phys == c.slot && r.lo <= c.lo && c.hi <= r.lo + cg.stored_size(t) {
+                    if cg.is_boxed(t) && !(c.value >= 0 && type_name(t) == type_name(c.ty)) { return None }
+                    if !cg.is_boxed(t) {
+                        match left_over(cg, t, r.lo, c) {
+                            Some(l) => {},
+                            None => { return None },
+                        }
+                    }
+                    return Some(End { block: 0, at: 0, ty: t, base: r.lo, ptr: p, back: false })
+                }
+            },
+            _ => {},
+        }
+        return None
+    }
+
+    // Whether nothing but its first store and its drops writes the slot
+    // `c.into`, nor could: its address goes only to loads and copies.
+    #test(pair_parts([]), pair_func([]), pair_taken())[true]
+    #test(pair_parts([]), pair_func([Inst.Store(1, 1)]), pair_taken())[false]
+    fun unchanged(self, f: IrFunc, c: Taken) -> bool {
+        var stores = 0
+        for b in f.blocks {
+            for inst in b.insts {
+                match inst {
+                    Inst.Store(s, v) => { if s == c.into { stores += 1 } },
+                    Inst.Copy(d, src, size) => { if self.roots[d].phys == c.into { stores += 1 } },
+                    Inst.Init(s) => { if s == c.into { return false } },
+                    Inst.Offset(d, p, off) => {},
+                    Inst.LoadAt(d, p, off, w) => {},
+                    Inst.Retain(t, p) => {},
+                    _ => { for u in inst_uses(inst) { if self.roots[u].phys == c.into || self.roots[u].phys == -2 { return false } } },
+                }
+            }
+        }
+        return stores == 1
+    }
+
+    // `f` with the instructions of the end `e`'s block up to it made at the
+    // end of each block that leads there instead, where they are all drops
+    // and each of those leads nowhere else.
+    #test(pair_parts([]), pair_func([]), pair_taken(), End { block: 0, at: 4, ty: Type.TStr, base: 0, ptr: -1, back: false })[None] // the block of the retain
+    fun sunk(self, f0: IrFunc, c: Taken, e: End) -> Option<IrFunc> {
+        if e.ptr >= 0 || e.block == c.block || self.preds[e.block].len() > MAX_SINK { return None }
+        let insts = f0.blocks[e.block].insts
+        for i in 0..e.at + 1 {
+            match insts[i] {
+                Inst.DropSlot(t, s) => {},
+                Inst.Moved(s) => {},
+                Inst.Loc(p) => {},
+                _ => { return None },
+            }
+        }
+        var f = f0
+        // the blocks no path reaches too, which `preds` leaves out
+        for b in 0..f.blocks.len() {
+            var leads = false
+            for s in successors(f.blocks[b].term) { if s == e.block { leads = true } }
+            if leads {
+                match f.blocks[b].term {
+                    Term.Jmp(to) => {},
+                    _ => { return None },
+                }
+                if b == e.block { return None }
+                for i in 0..e.at + 1 { f.blocks[b].insts.push(insts[i]) }
+            }
+        }
+        f.blocks[e.block].insts = insts[e.at + 1:]
+        return Some(f)
+    }
+
+    // `f` with the retain of `c` gone and the drop at each of `ends` that of
+    // what is left.
+    fun without(self, cg: CodeGen, f0: IrFunc, c: Taken, ends: [End]) -> Option<(IrFunc, Parts)> {
+        var f = f0
+        var ps = self
+        var blocks = [c.block]
+        for e in ends { if !blocks.contains(e.block) { blocks.push(e.block) } }
+        for b in blocks {
+            let insts = f.blocks[b].insts
+            var out: [Inst] = []
+            for i in 0..insts.len() {
+                var kept = !(b == c.block && i == c.at)
+                for e in ends {
+                    if e.block == b && e.at == i {
+                        kept = false
+                        if e.back { out.push(Inst.Moved(c.into)) }
+                        else {
+                            var left: [Left] = []
+                            // (a box's pointer is all of it)
+                            if e.ptr < 0 || !cg.is_boxed(e.ty) { left = left_over(cg, e.ty, e.base, c)? }
+                            var p = e.ptr
+                            if p < 0 && left.len() > 0 {
+                                p = ps.new_temp(Root { kind: ADDR, slot: c.slot, lo: 0, hi: 0, phys: c.slot, poff: 0 })
+                                f.temps.push(Type.TPtr)
+                                out.push(Inst.Addr(p, c.slot))
+                            }
+                            for l in left {
+                                let at = ps.new_temp(Root { kind: ADDR, slot: c.slot, lo: l.off, hi: l.off, phys: c.slot, poff: l.off })
+                                f.temps.push(Type.TPtr)
+                                out.push(Inst.Offset(at, p, l.off - e.base))
+                                out.push(Inst.DropAt(l.ty, at))
+                            }
+                            if e.ptr < 0 { out.push(Inst.Moved(c.slot)) }
+                        }
+                    }
+                }
+                if kept { out.push(insts[i]) }
+            }
+            f.blocks[b].insts = out
+        }
+        return Some((f, ps))
+    }
+
+    // One more temporary, which leads to `r`: its number.
+    #test(pair_parts([]), nowhere())[5]
+    fun new_temp(var self, r: Root) -> int32 {
+        self.roots.push(r)
+        self.defs.push(1)
+        self.uses.push(1)
+        return self.roots.len() - 1
+    }
+
+    // Whether `inst` reads or writes a byte of the part `c`, or uses
+    // anything got from it.
+    #test(pair_parts([]), pair_cg(), Inst.LoadAt(2, 0, 0, 8), pair_taken())[true]
+    #test(pair_parts([]), pair_cg(), Inst.LoadAt(2, 0, 8, 8), pair_taken())[false]
+    #test(pair_parts([]), pair_cg(), Inst.Offset(2, 0, 0), pair_taken())[false]
+    #test(pair_parts([]), pair_cg(), Inst.Call(-1, "f", [0]), pair_taken())[true]
+    fun touches_part(self, cg: CodeGen, inst: Inst, c: Taken) -> bool {
+        match inst {
+            // slots; loading a borrowed copy reads nothing yet
+            Inst.Load(d, x) => { return x == c.slot },
+            Inst.Store(x, v) => { return x == c.slot || self.uses_part(v, 0, FAR, c) },
+            Inst.Init(x) => { return x == c.slot },
+            Inst.Moved(x) => { return x == c.slot },
+            // addresses, only computed
+            Inst.Offset(d, p, off) => { return false },
+            Inst.Mov(d, a) => { return false },
+            Inst.LoadAt(d, p, off, w) => { return self.uses_part(p, off, w, c) },
+            Inst.StoreAt(p, off, v, w) => { return self.uses_part(p, off, w, c) || self.uses_part(v, 0, FAR, c) },
+            Inst.Copy(d, src, size) => { return self.uses_part(d, 0, size, c) || self.uses_part(src, 0, size, c) },
+            Inst.Retain(t, p) => { return self.uses_part(p, 0, cg.size(t), c) },
+            Inst.DropAt(t, p) => { return self.uses_part(p, 0, cg.stored_size(t), c) },
+            Inst.Deep(t, p) => { return self.uses_part(p, 0, cg.size(t), c) },
+            Inst.CloneDeep(t, p) => { return self.uses_part(p, 0, cg.size(t), c) },
+            Inst.Cow(d, t, h) => { return self.uses_part(h, 0, 8, c) },
+            Inst.Append(d, h, cell, stride) => { return self.uses_part(h, 0, 8, c) || self.uses_part(cell, 0, 8, c) },
+            Inst.SbAppend(h, v) => { return self.uses_part(h, 0, 8, c) || self.uses_part(v, 0, 8, c) },
+            Inst.SbAppendRange(h, v, x, y, pos) => { return self.uses_part(h, 0, 8, c) || self.uses_part(v, 0, 8, c) },
+            Inst.SbAppendByte(h, x) => { return self.uses_part(h, 0, 8, c) },
+            _ => {},
+        }
+        for u in inst_uses(inst) {
+            if self.uses_part(u, -FAR, 2 * (FAR - 1), c) { return true }
+        }
+        return false
+    }
+
+    // Whether what the temporary `t` leads to is in the part: `size` bytes at
+    // `off` past an address, anything else as far as it reaches.
+    #test(pair_parts([]), 0, 0, 8, pair_taken())[true]
+    #test(pair_parts([]), 0, 8, 8, pair_taken())[false]
+    #test(pair_parts([]), 1, 0, 8, pair_taken())[false] // the value taken itself
+    fun uses_part(self, t: int32, off: int32, size: int32, c: Taken) -> bool {
+        let r = self.roots[t]
+        if r.kind == NOWHERE || r.slot != c.slot || t == c.value { return false }
+        if r.kind != ADDR { return r.lo < c.hi && c.lo < r.hi }
+        let start = (r.lo as int64) + (off as int64)
+        return start < (c.hi as int64) && (c.lo as int64) < start + (size as int64)
+    }
+}
+
+// What is left of the value of type `t` at `base` once the part `c` is taken
+// out of it: the members it still owns. `None` when it has no member of the
+// part's type there, or an enum's variants that have one leave different ones.
+#test(pair_cg(), Type.TStruct("Pair", []), 0, pair_taken())[Some([Left { ty: Type.TStr, off: 8 }])]
+#test(pair_cg(), Type.TStr, 0, pair_taken())[Some([])]
+#test(pair_cg(), Type.TBool, 0, pair_taken())[None]
+#test(pair_cg(), Type.TEnum("Either", []), 0, payload_taken([]))[None] // of which variant?
+#test(pair_cg(), Type.TEnum("Either", []), 0, payload_taken([(0, 1)]))[Some([Left { ty: Type.TStr, off: 16 }])]
+fun left_over(cg: CodeGen, t: Type, base: int32, c: Taken) -> Option<[Left]> {
+    if base == c.lo && base + cg.size(t) == c.hi && type_name(t) == type_name(c.ty) { return Some([]) }
+    match t {
+        Type.TStruct(n, a) => {
+            let info = cg.struct_info(n)
+            let sub = cg.type_subst(info.type_params, a)
+            var members: [Type] = []
+            for fl in info.fields { members.push(subst_type(fl.ty, sub)) }
+            return members_left(cg, members, base, c)
+        },
+        Type.TTuple(es) => { return members_left(cg, es, base, c) },
+        Type.TEnum(n, a) => {
+            let info = cg.enum_info(n)
+            let sub = cg.type_subst(info.type_params, a)
+            var found: Option<[Left]> = None
+            var known = -1
+            for tag in c.tags { if tag.0 == base { known = tag.1 } }
+            var number = -1
+            for v in info.variants {
+                number += 1
+                if known >= 0 && number != known { continue }
+                var members: [Type] = []
+                for ft in v.payload { members.push(subst_type(ft, sub)) }
+                if let Some(left) = members_left(cg, members, base + 8, c) {
+                    if let Some(other) = found {
+                        if !same_left(left, other) { return None }
+                    }
+                    found = Some(left)
+                }
+            }
+            return found
+        },
+        _ => {},
+    }
+    return None
+}
+
+// `left_over` of the members `ms`, one after the other from `base` on.
+#test(pair_cg(), [Type.TStr, Type.TBool, Type.TStr], 0, pair_taken())[Some([Left { ty: Type.TStr, off: 16 }])]
+#test(pair_cg(), [Type.TBool, Type.TStr], 0, pair_taken())[None]
+fun members_left(cg: CodeGen, ms: [Type], base: int32, c: Taken) -> Option<[Left]> {
+    var out: [Left] = []
+    var found = false
+    var at = base
+    for m in ms {
+        let size = cg.stored_size(m)
+        if at <= c.lo && c.hi <= at + size && c.lo < at + size {
+            if cg.is_boxed(m) {
+                // the pointer to its box is all there is here
+                if at != c.lo || at + size != c.hi || c.value < 0 || type_name(m) != type_name(c.ty) { return None }
+            } else {
+                let inner = left_over(cg, m, at, c)?
+                for l in inner { out.push(l) }
+            }
+            found = true
+        } else if cg.is_boxed(m) || cg.owns_heap(m) { out.push(Left { ty: m, off: at }) }
+        at += size
+    }
+    return if found { Some(out) } else { None }
+}
+
+#test([Left { ty: Type.TStr, off: 8 }], [Left { ty: Type.TStr, off: 8 }])[true]
+#test([Left { ty: Type.TStr, off: 8 }], [Left { ty: Type.TStr, off: 0 }])[false]
+#test([], [Left { ty: Type.TStr, off: 0 }])[false]
+fun same_left(a: [Left], b: [Left]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].off != b[i].off || type_name(a[i].ty) != type_name(b[i].ty) { return false }
+    }
+    return true
+}
+
+// --- Fixtures for #test cases ----------------------------------------------------
+
+// `let l = Pair { … }`, its first string taken into another slot: $0 is the
+// pair, $1 the string's owner; `extra` runs before the pair is dropped.
+#test([])[ir_func_of([pair_slot(Type.TStruct("Pair", []), 16), pair_slot(Type.TStr, 8)], pair_temps(), [IrBlock { insts: [Inst.Addr(0, 0), Inst.LoadAt(1, 0, 0, 8), Inst.RetainVal(Type.TStr, 1), Inst.Store(1, 1), Inst.DropSlot(Type.TStruct("Pair", []), 0), Inst.DropSlot(Type.TStr, 1)], term: Term.Ret(-1) }])]
+fun pair_func(extra: [Inst]) -> IrFunc {
+    var insts = [Inst.Addr(0, 0), Inst.LoadAt(1, 0, 0, 8), Inst.RetainVal(Type.TStr, 1), Inst.Store(1, 1)]
+    for i in extra { insts.push(i) }
+    insts.push(Inst.DropSlot(Type.TStruct("Pair", []), 0))
+    insts.push(Inst.DropSlot(Type.TStr, 1))
+    return ir_func_of([pair_slot(Type.TStruct("Pair", []), 16), pair_slot(Type.TStr, 8)], pair_temps(), [IrBlock { insts: insts, term: Term.Ret(-1) }])
+}
+
+// `pair_func` once the string is moved: no retain, and of the pair's drop
+// what is left of it.
+#test([])[ir_func_of([pair_slot(Type.TStruct("Pair", []), 16), pair_slot(Type.TStr, 8)], [Type.TPtr, Type.TStr, Type.TStr, Type.TInt(64, true), Type.TBool, Type.TPtr, Type.TPtr], [IrBlock { insts: [Inst.Addr(0, 0), Inst.LoadAt(1, 0, 0, 8), Inst.Store(1, 1), Inst.Addr(5, 0), Inst.Offset(6, 5, 8), Inst.DropAt(Type.TStr, 6), Inst.Moved(0), Inst.DropSlot(Type.TStr, 1)], term: Term.Ret(-1) }])]
+fun pair_moved(extra: [Inst]) -> IrFunc {
+    var insts = [Inst.Addr(0, 0), Inst.LoadAt(1, 0, 0, 8), Inst.Store(1, 1)]
+    for i in extra { insts.push(i) }
+    for i in [Inst.Addr(5, 0), Inst.Offset(6, 5, 8), Inst.DropAt(Type.TStr, 6), Inst.Moved(0), Inst.DropSlot(Type.TStr, 1)] { insts.push(i) }
+    var temps = pair_temps()
+    temps.push(Type.TPtr)
+    temps.push(Type.TPtr)
+    return ir_func_of([pair_slot(Type.TStruct("Pair", []), 16), pair_slot(Type.TStr, 8)], temps, [IrBlock { insts: insts, term: Term.Ret(-1) }])
+}
+
+// A slot that owns what it holds.
+#test(Type.TStr, 8)[Slot { name: "x", ty: Type.TStr, size: 8, word: -1, owns: true, inline: false, scope: -1 }]
+fun pair_slot(t: Type, size: int32) -> Slot {
+    var s = test_slot(t, size)
+    s.owns = true
+    return s
+}
+
+#test()[[Type.TPtr, Type.TStr, Type.TStr, Type.TInt(64, true), Type.TBool]]
+fun pair_temps() -> [Type] { return [Type.TPtr, Type.TStr, Type.TStr, Type.TInt(64, true), Type.TBool] }
+
+fun pair_cg() -> CodeGen { return codegen_on("struct Pair { a: str, b: str }\nenum Either { One(str), Two(str, str) }\nfun f() {}") }
+
+fun pair_parts(extra: [Inst]) -> Parts { return parts_of(pair_cg(), pair_func(extra)) }
+
+// The string `pair_func` takes.
+#test()[Taken { block: 0, at: 2, ty: Type.TStr, slot: 0, lo: 0, hi: 8, into: 1, value: 1, tags: [] }]
+fun pair_taken() -> Taken {
+    return Taken { block: 0, at: 2, ty: Type.TStr, slot: 0, lo: 0, hi: 8, into: 1, value: 1, tags: [] }
+}
+
+// The first string of an `Either`'s payload, its variant known by `tags`.
+fun payload_taken(tags: [(int32, int32)]) -> Taken {
+    var c = pair_taken()
+    c.lo = 8
+    c.hi = 16
+    c.tags = tags
+    return c
+}

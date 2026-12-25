@@ -24,6 +24,7 @@ from .ir import render_func, verify, verify_scopes, moves, IrFunc, Inst
 from .ssa import SsaStats, no_ssa_stats
 from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
 from .hoist import hoist_cows
+from .partmoves import part_moves
 from .ranges import widen_counters
 from .anf import Norm, new_norm
 from .lower import async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
@@ -2985,7 +2986,8 @@ impl CodeGen {
         if misplaced != "" { panic(format("internal error: {}: IR verifier: {}", mangled, misplaced)) }
         // a last use moves (MYLA-127), checked by the verifier with the rest;
         // calls to small leaf functions replaced by their bodies
-        var f = moves(l.f)
+        // (and a part's last use, MYLA-2070)
+        var f = part_moves(self, moves(l.f))
         if !f.frame && self.inlining && !self.debug {
             let n = f.blocks.len()
             f = self.inline_small(f, decl_id, true)
@@ -3125,7 +3127,7 @@ impl CodeGen {
             self.subst = saved
             match lowered {
                 Ok(l) => {
-                    var body = moves(l.f)
+                    var body = part_moves(self, moves(l.f))
                     let method = self.is_method_fn(name)
                     if method {
                         // a method's copy goes into other modules too: its
