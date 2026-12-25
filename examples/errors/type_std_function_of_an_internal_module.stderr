@@ -1,0 +1,5 @@
+type error: function 'window.symbol_char' expects 1 argument(s), got 2
+  --> examples/errors/type_std_function_of_an_internal_module.my:8:29
+  |
+8 |     print(window.symbol_char(65, 66).unwrap_or('?'))
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^

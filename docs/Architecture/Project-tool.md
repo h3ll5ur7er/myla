@@ -124,6 +124,10 @@ A package's **features** ([[MYLA-1739]], D520) are the `pub const NAME: bool = t
 - **A list that isn't right** is a `manifest error` at its place in the manifest, also for a program that only uses the package. The loader looks at `[modules]` alone: other mistakes in a dependency's manifest are the project tool's to report.
 - **`myla run`'s cache** counts the manifests read among the program's sources (`Loaded.manifests`).
 - **The tools.** The language server leaves internal modules out of an import's completion (`internals_seen_from`, `offered` in [[tools/lsp/imports.my]]) and offers none of their names; an import that is there keeps its hover and its definition. `tools/doc` leaves them out of the reference unless `--internal` asks for them.
+- **What a public module passes on** has that module's name for a program ([[MYLA-2140]]):
+  - *In messages.* `Loader.public_names` maps the qualified name of each such item to the public one (`std$http$message$Headers` to `std$http$Headers`, by its name there where the import renames it). Of several public modules that pass it on, the nearest above the internal one counts, else the first loaded. The checker calls it through `LazyBodies.public_names` only when it has a message to write (`known_names`), so a program that checks reads no manifest for it. An item that no loaded public module passes on keeps the part's name (`message.Secret`), and so does everything inside the package itself.
+  - *In the reference.* [[tools/doc/passed_on.my]] lists it after the module's own declarations, with the impls of its type wherever in the package's internal modules they are, and the impls the module's parts have on built-in types. A module passed on whole (`pub import .wire as wire`) isn't listed. An item's `path` is the part's file, which the website links to.
+  - *In an editor*, hover and completion show a declaration's own text, which names no module.
 - **Tests** outside a package that need its inside go through a module in their own copy of it, as D529 has it for std's handles (`std.forge` passes on `std.window.keys` and `std.window.xkb`).
 
 ### TOML

@@ -23,6 +23,8 @@ From [[Language/Standard-library/Regex]].
 
 ### How it matches
 
+The module is a folder ([[MYLA-2004]]): [[lib/std/regex/regex.my]] has everything public and chooses the engine; the parts are internal: `syntax` (the parser and the tree), `program` (the instructions), `dfa`, `pike`, and `cases` (the tests, which no program loads).
+
 A pattern is parsed to a tree and compiled to a Thompson NFA, a program of byte tests, splits, jumps, saves and assertions (`x{2,5}` becomes `xx(x(x(x)?)?)?`, as Go expands it). Three engines run it:
 
 - **The Pike VM** walks the text once with a list of threads in priority order, at most one per instruction, each with the positions of its groups. It finds the groups, and it is the whole search on a text of fewer than 96 bytes.
@@ -56,7 +58,7 @@ The pathological patterns, which a backtracking matcher takes exponential time o
 
 ### Tests
 
-The module's cases (`myla test lib/std/regex.my`, interpreted and `--native`) are:
+The module's cases (`myla test lib/std/regex/cases.my`, interpreted and `--native`) are:
 
 - RE2's `re2-search.txt`, as Go's `regexp/testdata` carries it: its leftmost-first column, 1,660 cases of pattern, text and the spans of every group. Left out are the patterns with `\p`, `\Q` or `\C` (which Go doesn't have) and the cases with text outside ASCII, where Go's characters and these bytes differ.
 - About 160 cases of the rest of the syntax (POSIX classes, flags, lazy and counted repetitions, named groups, anchors), with the results Go's `regexp` gave, and cases on bytes, which Go can't give.

@@ -9,19 +9,19 @@
 // `<package>` for the package's root module, the package named by its
 // myla.toml or its folder (a package's `src/`: the folder above it), as
 // `--package <dir>` names it; doc.my says what is documented. A module the
-// package keeps internal (`[modules]`, MYLA-2000) is left out
-// unless `--internal` is given. The JSON is an
-// array of modules, written to <out.json> or to standard output. A file that
-// can't be read or parsed, or whose package has no name, is reported, and
-// the exit status is 1.
+// package keeps internal (`[modules]`, MYLA-2000) is left out unless
+// `--internal` is given; what a public module passes on from one is listed
+// with the public module's own declarations (passed_on.my, MYLA-2140). The
+// JSON is an array of modules, written to <out.json> or to standard output.
+// A file that can't be read or parsed, or whose package has no name, is
+// reported, and the exit status is 1.
 
 from std.process import args, exit
 from std.fs import read_to_string, write_to_file
 from std.io import eprintln
-from std.path import stem, file_name
-from ...selfhost.internal import module_list, no_list
-from ...selfhost.project import package_name_in, package_folder, absolute_path, parent_dir, find_manifest, relative_path, is_inside
+from ...selfhost.project import absolute_path, relative_path
 from .doc import Module, document, to_json
+from .passed_on import Package, package_at, path_of, with_passed_on
 
 // The module at the path `rel` below the package `pkg`'s modules: a folder's
 // root module is named as the folder, the package's as the package.
@@ -36,47 +36,24 @@ fun module_of(pkg: str, rel: str) -> str {
     return pkg + "." + path
 }
 
-// The path below its package of the module in the file `rel` there.
-#test("window/com.my")["window.com"]
-#test("window/window.my")["window"]
-#test("json.my")["json"]
-fun path_of(rel: str) -> str {
-    var names = (if rel.ends_with(".my") { rel[:rel.len() - 3] } else { rel }).split("/")
-    let n = names.len()
-    if n > 1 && names[n - 1] == names[n - 2] { names = names[:n - 1] }
-    return names.join(".")
-}
-
-// The module in the file `f`: its name (the header says how), and whether
-// its package keeps it internal.
-fun module_name(f: str) -> Result<(str, bool), str> {
+// The module in the file `f`, documented; None for one its package keeps
+// internal, unless `all`.
+fun read_module(f: str, all: bool) -> Result<Option<Module>, str> {
+    let text = match read_to_string(f) {
+        Ok(t) => t,
+        Err(e) => { return Err(f"cannot read {f}: {e}") },
+    }
     let at = match absolute_path(f) {
         Some(p) => p,
-        None => { return Err("cannot find the working directory") },
+        None => { return Err(f"{f}: cannot find the working directory") },
     }
-    // the package's folder: the nearest one with a manifest, else the file's
-    var modules = parent_dir(at)
-    var manifest = ""
-    if let Some(m) = find_manifest(modules) {
-        let top = parent_dir(m)
-        modules = if is_inside(top + "/src", at) { top + "/src" } else { top }
-        manifest = m
+    let package = match package_at(at) {
+        Ok(p) => p,
+        Err(e) => { return Err(f"{f}: {e}") },
     }
-    let folder = package_folder(modules)
-    let name = if file_name(folder).unwrap_or("") == "std" { "std" } else { package_name_in(folder)? }
-    var hidden = no_list()
-    if manifest != "" {
-        let text = match read_to_string(manifest) {
-            Ok(t) => t,
-            Err(e) => { return Err(f"cannot read {manifest}: {e}") },
-        }
-        hidden = match module_list(text, name) {
-            Ok(list) => list,
-            Err(flaw) => { return Err(f"{manifest}: {flaw.msg}") },
-        }
-    }
-    let rel = relative_path(modules, at)
-    return Ok((module_of(name, rel), hidden.hides(path_of(rel))))
+    if package.hides(at) && !all { return Ok(None) }
+    let m = document(module_of(package.name, relative_path(package.modules, at)), f, text)?
+    return Ok(Some(with_passed_on(m, package, at)?))
 }
 
 fun main() {
@@ -103,27 +80,11 @@ fun main() {
     var modules: [Module] = []
     var status = 0
     for f in files {
-        match read_to_string(f) {
-            Ok(text) => {
-                match module_name(f) {
-                    Ok((name, internal)) => {
-                        if internal && !all { continue }
-                        match document(name, f, text) {
-                            Ok(m) => modules.push(m),
-                            Err(e) => {
-                                eprintln(e)
-                                status = 1
-                            },
-                        }
-                    },
-                    Err(e) => {
-                        eprintln(f"{f}: {e}")
-                        status = 1
-                    },
-                }
-            },
+        match read_module(f, all) {
+            Ok(Some(m)) => modules.push(m),
+            Ok(None) => {},
             Err(e) => {
-                eprintln(f"cannot read {f}: {e}")
+                eprintln(e)
                 status = 1
             },
         }

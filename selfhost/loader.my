@@ -1480,6 +1480,30 @@ fun qualify(mid: str, name: str) -> str {
     return mid + "$" + name
 }
 
+// The id of the module whose item has the qualified name `name`
+// (`qualify`), "" for the entry's.
+#test("std$process$SpawnError")["std$process"]
+#test("f")[""]
+fun module_part(name: str) -> str {
+    return match name.rfind("$") { Some(at) => name[:at], None => "" }
+}
+
+// A module of a package: its id, the package's directory and the module's
+// path below it (`module_name_of`), "" for the package's root module.
+struct PackageModule { id: str, dir: str, path: str }
+
+// How near the module `m` lies above the module `below`: the length of its
+// path, 0 for their package's root module, -1 where it isn't above it.
+#test(PackageModule { id: "", dir: "/d", path: "a.b" }, PackageModule { id: "", dir: "/d", path: "a.b.c" })[3]
+#test(PackageModule { id: "", dir: "/d", path: "" }, PackageModule { id: "", dir: "/d", path: "a" })[0]
+#test(PackageModule { id: "", dir: "/d", path: "a" }, PackageModule { id: "", dir: "/d", path: "ab" })[-1]
+#test(PackageModule { id: "", dir: "/d", path: "" }, PackageModule { id: "", dir: "/e", path: "a" })[-1]
+fun nearness(m: PackageModule, below: PackageModule) -> int {
+    if m.dir != below.dir { return -1 }
+    if m.path == "" { return 0 }
+    return if below.path.starts_with(m.path + ".") { m.path.len() } else { -1 }
+}
+
 // The name and `pub` flag of a named top-level declaration (all but `impl`
 // and imports).
 struct NamedDecl { name: str, is_pub: bool }
@@ -2352,6 +2376,57 @@ impl Loader {
         var r = at(importer, p.line, p.col, p.sp, format("cannot import '{}': the module is internal to {}", dotted(p), package_words(place.pkg)))
         r.notes = [Note { label: "note", msg: "its package's myla.toml " + list.reason(name), line: 0, col: 0, sp: no_span() }]
         return Err(r)
+    }
+
+    // What a program calls the items of the internal modules of the packages
+    // it imports (MYLA-2140), by their qualified names: `std$http$Headers`
+    // for `std$http$message$Headers`, which `std.http` passes on. Of several
+    // public modules that pass one on, the nearest above its own, else the
+    // first loaded; an item that none passes on isn't there. Beside them,
+    // each internal module's id with that of the nearest public one above it.
+    // The entry's own package keeps its modules' names: there they are
+    // imported. `exports` are the modules' by their ids. For messages only,
+    // as it reads the packages' manifests.
+    fun public_names(self, exports: [str: [str: Binding]]) -> [str: str] {
+        var out: [str: str] = [:]
+        let own = self.package_of(self.entry)
+        var lists: [str: ModuleList] = [:]
+        var internal: [str: PackageModule] = [:]
+        var public: [PackageModule] = []
+        for sp in self.spans {
+            let Some(place) = package_place(sp.path, self.stdlib_root, self.packages) else { continue }
+            if place.pkg == own { continue }
+            if !lists.contains(place.dir) {
+                lists[place.dir] = match internals_in(place.pkg, place.dir, self.overrides) { Ok(x) => x.list, Err(e) => no_list() }
+            }
+            let path = module_name_of(place.rest)
+            let m = PackageModule { id: self.path_id(sp.path), dir: place.dir, path: if path == place.pkg.replace("pkg:", "") { "" } else { path } }
+            if lists[place.dir].hides(path) { internal[m.id] = m } else { public.push(m) }
+        }
+        for id in internal.keys() {
+            var best = -1
+            for m in public {
+                let near = nearness(m, internal[id])
+                if near > best {
+                    best = near
+                    out[id] = m.id
+                }
+            }
+        }
+        var nearest: [str: int] = [:]       // of the module each item's name is from
+        for m in public {
+            let names = exports.get_or(m.id, [:])
+            for name in names.keys() {
+                let b = names[name]
+                if b.is_module { continue }
+                let Some(at) = internal.get(module_part(b.value)) else { continue }
+                let near = nearness(m, at)
+                if nearest.contains(b.value) && near <= nearest[b.value] { continue }
+                nearest[b.value] = near
+                out[b.value] = qualify(m.id, name)
+            }
+        }
+        return out
     }
 
     // The manifests on disk that `guard` read, which a cached program
@@ -3671,10 +3746,15 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
         // a native build has tasks where an `async let` is in any body
         // loaded, read or not, as when every body was read (D90, MYLA-413)
         let tasks = if opts.runtime { lazy.task_line() } else { 0 }
-        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [], packages: [], generated: false }
+        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [], packages: [], public_names: bodies.public_names, generated: false }
         // the oracle of the lazy load (MYLA-552): every body read now
         if eager_bodies() { decls = read_every_body(decls, bodies) }
     }
+    // the names of internal modules' items for a message, should there be one
+    // (of the loader only what that needs: the modules' declarations go)
+    var names = ld
+    names.modules = []
+    bodies.public_names = () => names.public_names(exports)
     // the toolchain's own program, whose names start with `__myla_` (D399)
     bodies.generated = opts.generated
     // each declaration's file, which the checker's notes name (D257)

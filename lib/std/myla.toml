@@ -14,6 +14,8 @@ internal = [
     "system_error_windows",
     # pixels on their way to a window
     "pixels",
+    # std.regex's engines and its cases
+    "regex.*",
     # the window systems under std.window (all but `com` and `mirror`, which
     # lib/ui's accessibility bridges use; `"window.*"` with an `except` once
     # the seeds know `except`, MYLA-2042)

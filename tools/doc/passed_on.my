@@ -1,0 +1,290 @@
+// passed_on.my: what a public module passes on from its package's internal
+// modules (`pub from .message import Headers`), which have no page of their
+// own: a program knows it as the public module's, so the reference lists it
+// there (MYLA-2140).
+//
+// Listed after the module's own declarations: each one passed on, in the
+// order of the imports, by the name it has in the module, with the impls of
+// its type; then the impls the module's parts (`Package.is_part`) have on
+// its own types and on types of no module of the package (`impl str`). An
+// impl of a trait that no program can name is left out. A module passed on
+// whole (`pub import .wire as wire`) isn't listed.
+
+from std.path import file_name
+from std.fs import read_to_string
+import std.fs as fs
+from ...selfhost.internal import ModuleList, module_list, no_list
+from ...selfhost.project import package_name_in, package_folder, absolute_path, parent_dir, find_manifest, relative_path, is_inside, join_path
+from ...selfhost.parser import parse_source
+from ...selfhost.ast import Decl, DeclKind, ImportPath, ImportItem
+from .doc import Item, Module, document
+
+// The package a file is a module of: its name, the folder its modules are
+// in, and the modules it keeps internal.
+pub struct Package { name: str, modules: str, hidden: ModuleList }
+
+// The package of the file at the absolute path `at`: of the nearest folder
+// above it with a myla.toml, else of its own folder.
+pub fun package_at(at: str) -> Result<Package, str> {
+    var modules = parent_dir(at)
+    var manifest = ""
+    if let Some(m) = find_manifest(modules) {
+        let top = parent_dir(m)
+        modules = if is_inside(top + "/src", at) { top + "/src" } else { top }
+        manifest = m
+    }
+    let folder = package_folder(modules)
+    let name = if file_name(folder).unwrap_or("") == "std" { "std" } else { package_name_in(folder)? }
+    var hidden = no_list()
+    if manifest != "" {
+        let text = match read_to_string(manifest) {
+            Ok(t) => t,
+            Err(e) => { return Err(f"cannot read {manifest}: {e}") },
+        }
+        hidden = match module_list(text, name) {
+            Ok(list) => list,
+            Err(flaw) => { return Err(f"{manifest}: {flaw.msg}") },
+        }
+    }
+    return Ok(Package { name: name, modules: modules, hidden: hidden })
+}
+
+// The path below its package of the module in the file `rel` there.
+#test("window/com.my")["window.com"]
+#test("window/window.my")["window"]
+#test("json.my")["json"]
+pub fun path_of(rel: str) -> str {
+    var names = (if rel.ends_with(".my") { rel[:rel.len() - 3] } else { rel }).split("/")
+    let n = names.len()
+    if n > 1 && names[n - 1] == names[n - 2] { names = names[:n - 1] }
+    return names.join(".")
+}
+
+impl Package {
+    // The path below the package of its module in the file `at`.
+    fun path_of(self, at: str) -> str {
+        return path_of(relative_path(self.modules, at))
+    }
+
+    // Whether the module in `at` is one no other package can import.
+    fun hides(self, at: str) -> bool {
+        return self.hidden.hides(self.path_of(at))
+    }
+
+    // The file that the import `p` of the package's module `from_file`
+    // names, "" for a module of another package.
+    fun imported(self, from_file: str, p: ImportPath) -> str {
+        var names = p.segments
+        var base = self.modules
+        if p.dots > 0 {
+            base = parent_dir(from_file)
+            var k = 1
+            while k < p.dots {
+                base = parent_dir(base)
+                k += 1
+            }
+        } else {
+            if names[0] != self.name { return "" }
+            // the package's name alone is its root module
+            if names.len() > 1 { names = names[1:] }
+        }
+        let file = module_file(join_path(base, names.join("/")))
+        return if file != "" && is_inside(self.modules, file) { file } else { "" }
+    }
+
+    // Whether the internal module in `at` is a part of the module in `top`:
+    // `top` is the nearest public module above it.
+    fun is_part(self, at: str, top: str) -> bool {
+        if !self.hides(at) { return false }
+        var names = self.path_of(at).split(".")
+        while names.len() > 1 {
+            names = names[:names.len() - 1]
+            let file = module_file(join_path(self.modules, names.join("/")))
+            if file != "" && !self.hides(file) { return file == top }
+        }
+        return module_file(join_path(self.modules, self.name)) == top
+    }
+}
+
+// The file of the module at `path` without its `.my`: itself, or the root
+// module of the folder of that name; "" for none.
+fun module_file(path: str) -> str {
+    let name = file_name(path).unwrap_or("")
+    for file in [path + ".my", path + "/" + name + ".my"] {
+        if fs.exists(file) { return file }
+    }
+    return ""
+}
+
+// A declaration: the file that has it ("" for none of the package's) and its
+// name there.
+#derive(Eq, Hash)
+struct Origin { file: str, name: str }
+
+// A name a module binds by an import, and what it names: a declaration (or a
+// name passed on) of the module in `file`, or, with `name` "", that module.
+struct Bound { name: str, to: Origin, is_pub: bool }
+
+// One file of the package: its documented items, the names it declares and
+// those it imports from the package's modules.
+struct Unit { items: [Item], names: [str], bound: [Bound] }
+
+// The files of a package read so far.
+struct Reader { package: Package, units: [str: Unit] }
+
+fun declared_name(d: Decl) -> str {
+    return match d.kind {
+        DeclKind.StructDecl(name, fields, attrs, tps, is_pub, act) => name,
+        DeclKind.FunDecl(fd) => fd.name,
+        DeclKind.EnumDecl(name, variants, attrs, tps, is_pub) => name,
+        DeclKind.TypeAliasDecl(name, target, attrs, is_pub) => name,
+        DeclKind.TraitDecl(name, methods, tps, is_pub, attrs) => name,
+        DeclKind.ConstDecl(name, ty, value, attrs, is_pub) => name,
+        _ => "",
+    }
+}
+
+impl Reader {
+    fun unit(var self, file: str) -> Result<Unit, str> {
+        if let Some(u) = self.units.get(file) { return Ok(u) }
+        let text = match read_to_string(file) {
+            Ok(t) => t,
+            Err(e) => { return Err(f"cannot read {file}: {e}") },
+        }
+        let parsed = match parse_source(text, 0) {
+            Ok(p) => p,
+            Err(d) => { return Err(f"{file}:{d.line}: {d.msg}") },
+        }
+        var u = Unit { items: document("", file, text)?.items, names: [], bound: [] }
+        for d in parsed.program.decls {
+            match d.kind {
+                DeclKind.ImportDecl(p, items, alias, is_pub) => {
+                    let to = self.package.imported(file, p)
+                    if to != "" {
+                        match items {
+                            Some(list) => {
+                                for it in list { u.bound.push(Bound { name: it.alias.unwrap_or(it.name), to: Origin { file: to, name: it.name }, is_pub: is_pub }) }
+                            },
+                            None => { u.bound.push(Bound { name: alias.unwrap_or(p.segments.join(".")), to: Origin { file: to, name: "" }, is_pub: is_pub }) },
+                        }
+                    }
+                },
+                _ => {
+                    let name = declared_name(d)
+                    if name != "" { u.names.push(name) }
+                },
+            }
+        }
+        self.units[file] = u
+        return Ok(u)
+    }
+
+    // Where what `file` calls `name` (`Headers`, `message.Headers`) is
+    // declared; no file for a type of the language or of another package.
+    fun origin(var self, file: str, name: str) -> Result<Origin, str> {
+        var at = Origin { file: file, name: name }
+        var passed: [Origin: bool] = [:]     // (two modules may pass a name to each other)
+        while !passed.contains(at) {
+            passed[at] = true
+            let u = self.unit(at.file)?
+            if u.names.contains(at.name) { return Ok(at) }
+            for b in u.bound {
+                if b.name == at.name && b.to.name != "" {
+                    at = b.to
+                    break
+                }
+                if b.to.name == "" && at.name.starts_with(b.name + ".") {
+                    at = Origin { file: b.to.file, name: at.name[b.name.len() + 1:] }
+                    break
+                }
+            }
+        }
+        return Ok(Origin { file: "", name: name })
+    }
+
+    // The internal modules that are parts of the module in `top`, those it
+    // imports first, then theirs.
+    fun parts(var self, top: str) -> Result<[str], str> {
+        var found: [str] = []
+        var from_file = top
+        var next = 0
+        while true {
+            for b in self.unit(from_file)?.bound {
+                if !found.contains(b.to.file) && self.package.is_part(b.to.file, top) { found.push(b.to.file) }
+            }
+            if next == found.len() { return Ok(found) }
+            from_file = found[next]
+            next += 1
+        }
+        unreachable()
+    }
+}
+
+// `item` of the file `path` as a module that calls it `name` passes it on.
+fun renamed(item: Item, name: str, path: str) -> Item {
+    var out = item
+    out.path = path
+    if name != item.name {
+        // (its signature starts `<keyword> <name>`, `async fun <name>`)
+        let at = (" " + item.signature).find(" " + item.name).unwrap_or(0)
+        out.signature = item.signature[:at] + name + item.signature[at + item.name.len():]
+        out.name = name
+    }
+    return out
+}
+
+// `module`, the public module in the file `at` of `package`, with what it
+// passes on from the package's internal modules.
+pub fun with_passed_on(module: Module, package: Package, at: str) -> Result<Module, str> {
+    var out = module
+    var r = Reader { package: package, units: [:] }
+    // what of the package a program knows by this module's names, and the
+    // declarations passed on among it
+    var known: [Origin: str] = [:]
+    var passed: [Origin] = []
+    let own = r.unit(at)?
+    for i in module.items { if i.kind != "impl" { known[Origin { file: at, name: i.name }] = i.name } }
+    for b in own.bound {
+        if !b.is_pub || b.to.name == "" { continue }
+        let o = r.origin(b.to.file, b.to.name)?
+        if o.file == "" || !package.hides(o.file) || known.contains(o) { continue }
+        known[o] = b.name
+        passed.push(o)
+    }
+    let parts = r.parts(at)?
+    // the impls in the parts, and in the other files of what is passed on
+    var files = parts
+    for o in passed { if !files.contains(o.file) { files.push(o.file) } }
+    var impls: [(Origin, Item)] = []
+    for file in files {
+        for i in r.unit(file)?.items {
+            if i.kind != "impl" { continue }
+            if i.trait_name != "" {
+                let tr = r.origin(file, i.trait_name)?
+                if tr.file != "" && package.hides(tr.file) && !known.contains(tr) { continue }
+            }
+            let target = r.origin(file, i.target)?
+            match known.get(target) {
+                Some(name) => {
+                    var shown = renamed(i, i.name, file)
+                    if name != i.target {
+                        // (its type comes last, with its type arguments)
+                        let cut = i.signature.rfind(i.target).unwrap_or(0)
+                        shown.signature = i.signature[:cut] + name + i.signature[cut + i.target.len():]
+                        shown.target = name
+                    }
+                    impls.push((target, shown))
+                },
+                None => { if target.file == "" && parts.contains(file) { impls.push((target, renamed(i, i.name, file))) } },
+            }
+        }
+    }
+    for o in passed {
+        for i in r.unit(o.file)?.items {
+            if i.kind != "impl" && i.name == o.name { out.items.push(renamed(i, known[o], o.file)) }
+        }
+        for (target, i) in impls { if target == o { out.items.push(i) } }
+    }
+    for (target, i) in impls { if !passed.contains(target) { out.items.push(i) } }
+    return Ok(out)
+}

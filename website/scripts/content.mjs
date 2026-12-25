@@ -118,12 +118,18 @@ function moduleSummaries() {
   return out;
 }
 
+// A path tools/doc gives, from the repository's root: `lib/std/…`.
+const inLibrary = (p) => p.replace(/^.*?(lib\/std\/)/, "$1");
+
 // An API item for the page: its doc as HTML, its examples, an anchor.
-function apiItem(item, pages, ids, lines) {
+// `source` is the module's file, which an item it passes on isn't in.
+function apiItem(item, pages, ids, source, linesOf) {
   let id = slugify(item.kind === "impl" ? `impl ${item.trait_name || ""} ${item.target}` : `${item.kind} ${item.name}`);
   const n = ids.get(id) ?? 0;
   ids.set(id, n + 1);
   if (n) id = `${id}-${n}`;
+  const file = item.path ? inLibrary(item.path) : source;
+  const lines = linesOf(file);
   return {
     id,
     name: item.name,
@@ -132,6 +138,7 @@ function apiItem(item, pages, ids, lines) {
     doc: item.doc ? inlineDoc(item.doc, pages) : "",
     tests: item.tests,
     line: item.line,
+    source: file,
     target: item.target,
     trait: item.trait_name,
     members: item.members.map((m) => ({
@@ -204,14 +211,19 @@ export function buildContent(apiPath, outDir) {
   for (const f of fs.readdirSync(path.join(DOCS, "Language/Standard-library"))) {
     if (f.endsWith(".md")) wikiModules.set(f.replace(/\.md$/, "").toLowerCase(), `Language/Standard-library/${f}`);
   }
+  const texts = new Map();
+  const linesOf = (file) => {
+    if (!texts.has(file)) texts.set(file, fs.readFileSync(path.join(REPO_ROOT, file), "utf8").split("\n"));
+    return texts.get(file);
+  };
   const names = [...new Set([...api.keys()])].sort();
   for (const name of names) {
     const m = api.get(name);
     const wikiFile = wikiModules.get(name);
     const wiki = wikiFile ? convertPage(read(wikiFile), { ...pages, subpages: "" }) : null;
     const ids = new Map();
-    const lines = fs.readFileSync(path.join(REPO_ROOT, m.path.replace(/^.*?(lib\/std\/)/, "$1")), "utf8").split("\n");
-    const items = m.items.map((it) => apiItem(it, pages, ids, lines));
+    const source = inLibrary(m.path);
+    const items = m.items.map((it) => apiItem(it, pages, ids, source, linesOf));
     const route = `/reference/${name}`;
     writeJson(path.join(outDir, "reference", `${name}.json`), {
       name: `std.${name}`,
@@ -221,7 +233,7 @@ export function buildContent(apiPath, outDir) {
       moduleDoc: m.doc,
       wiki: wiki ? { title: wiki.title, html: wiki.html, examples: wiki.examples, toc: wiki.toc, source: `docs/${wikiFile}` } : null,
       items,
-      source: m.path.replace(/^.*?(lib\/std\/)/, "$1"),
+      source,
     });
     link(
       route,

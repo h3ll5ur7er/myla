@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Nothing has moved. Written on 24 December 2026 for the owner to answer line by line: the table is at the end. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` is split and the repairs are done** ([regex as it was split](#regex-as-it-was-split)); `jpeg` is next, once it is `std.image.jpeg`. The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -184,6 +184,31 @@ That is 0.4 million instructions for each module more. With the library read fro
 **In time** the difference is lost in the noise of a machine that other work shares: a check took 11 to 58 ms of processor time and a build 105 to 280 ms, and either library came out ahead in some rows.
 
 **The two for now,** `regex` and `jpeg` with their API in the root, from disk: check 66.2 → 70.1 (+5.8%) and 102.2 → 105.4 (+3.1%), build +0.2% and +0.1%.
+
+## regex as it was split
+
+By hand, on 25 December 2026. The cut is the table's above, but for `DFA_MIN_TEXT`, which went to `dfa` because the cases need it and the root may not show it.
+
+| File | Lines |
+| --- | --: |
+| `regex.my` | 602 |
+| `syntax.my` | 701 |
+| `program.my` | 293 |
+| `dfa.my` | 354 |
+| `pike.my` | 218 |
+| `cases.my` | 2,267 |
+
+All 1,967 cases run as before (1,935 of them in `cases`, the others beside their functions), and the reference has the same items.
+
+| Instructions, millions | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 68.33 | 69.18 | +1.2% |
+| the same, `--stdlib lib` | 69.95 | 72.45 | +3.6% |
+| `myla build` | 510.2 | 511.3 | +0.2% |
+| hello world, check | 22.97 | 22.97 | |
+| Binary, bytes | 77,104 | 76,552 | −552 |
+
+Only a function of the caller's own file is inlined, so a cut can cost time where a program runs. Here it costs next to nothing: compiling patterns, searching with either engine, captures and replacing over 200 kB took at most 0.8% more instructions.
 
 ## Tests that reach lib/ui's inside
 
