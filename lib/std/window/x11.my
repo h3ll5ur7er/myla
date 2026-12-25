@@ -27,15 +27,20 @@
 //   `Conn.set_cursor`), the frame's theme variant (`_GTK_THEME_VARIANT`,
 //   MYLA-1432).
 //
+// - Pictures: PutImage through the socket, or ShmPutImage from memory the
+//   server reads too (MIT-SHM 1.2's AttachFd, MYLA-1041).
+//
 // - What a key symbol types, dead keys and the compose key: std.window.keys.
 //
-// Not here (their own tasks): the shared-memory extension, Xcursor's themes.
+// Not here (its own task): Xcursor's themes.
 
-from ..pixels import converted, Order
+from ..pixels import converted, convert_to, Order
+from ..platform.memory import raw
 from ..net import UnixStream, TcpStream
 from .keys import symbol_char, small_letter
 import ..net as net
-from ..ioerror import IoError
+import ..platform as os
+from ..ioerror import IoError, from_cause
 import ..fs as fs
 import ..bytes as bytes_m // from_str, to_str
 import ..str as str_m // find, split, trim, starts_with
@@ -632,6 +637,63 @@ pub fun big_requests_enable(major: int) -> [uint8] {
     return o.done()
 }
 
+// MIT-SHM's QueryVersion (its opcode `major`, minor 0).
+pub fun shm_query_version(major: int) -> [uint8] {
+    var o = request(major, 0)
+    return o.done()
+}
+
+// MIT-SHM's Detach (2): the server's side of the segment `seg` given back.
+pub fun shm_detach(major: int, seg: int64) -> [uint8] {
+    var o = request(major, 2)
+    o.u32(seg)
+    return o.done()
+}
+
+// MIT-SHM's PutImage (3), ZPixmap: `w` by `h` words of 32 bits from the byte
+// `offset` of the segment `seg` on, at (`x`, `y`) of `drawable`; the server
+// says when it has read them (a ShmCompletion event).
+#test(130, 1i64, 2i64, 5i64)["82030a00010000000200000003000200000000000300020007000800180201000500000040000000"]
+fun shm_put_image_hex(major: int, drawable: int64, gc: int64, seg: int64) -> str {
+    return hex(shm_put_image(major, drawable, gc, 3, 2, 7, 8, 24, seg, 64))
+}
+
+pub fun shm_put_image(major: int, drawable: int64, gc: int64, w: int, h: int, x: int, y: int, depth: int, seg: int64,
+                      offset: int64) -> [uint8] {
+    var o = request(major, 3)
+    o.u32(drawable)
+    o.u32(gc)
+    o.u16(w as int64)           // the image in the segment
+    o.u16(h as int64)
+    o.u16(0)                    // the part of it
+    o.u16(0)
+    o.u16(w as int64)
+    o.u16(h as int64)
+    o.u16((x & 65535) as int64)
+    o.u16((y & 65535) as int64)
+    o.u8(depth as int64)
+    o.u8(2)                     // ZPixmap
+    o.u8(1)                     // send-event
+    o.u8(0)
+    o.u32(seg)
+    o.u32(offset)
+    return o.done()
+}
+
+// MIT-SHM's AttachFd (6): the memory of the descriptor sent beside the
+// request as the segment `seg`, which the server only reads.
+#test(130, 5i64)["820603000500000001000000"]
+fun shm_attach_fd_hex(major: int, seg: int64) -> str {
+    return hex(shm_attach_fd(major, seg))
+}
+
+pub fun shm_attach_fd(major: int, seg: int64) -> [uint8] {
+    var o = request(major, 6)
+    o.u32(seg)
+    o.u8(1)                     // read-only
+    return o.done()
+}
+
 // SendEvent (25): the 32-byte event `event` sent to `wid` for the clients
 // that select `mask` on it.
 pub fun send_event(wid: int64, mask: int64, event: [uint8]) -> [uint8] {
@@ -841,6 +903,10 @@ pub fun cursor_glyph(shape: int) -> int {
 
 // How many bytes of a picture are converted and written at a time.
 const PIECE: int = 262144
+
+// The least bytes of a rectangle that go through shared memory: fewer take
+// the socket some 10 µs more, and a small window needs no segment.
+const SHARED_FROM: int64 = 65536
 
 // The rectangle (`x`, `y`, `w`, `h`) of the RGBA samples `rgba` (rows of
 // `stride` pixels) as X11 ZPixmap words of 32 bits, 0x00RRGGBB, in the
@@ -1074,6 +1140,30 @@ fun stream_write(s: Stream, b: [uint8]) -> Result<int, IoError> {
     }
 }
 
+// The request `b` written with the descriptor `fd` beside it, on a stream to
+// this machine.
+fun stream_write_fd(s: Stream, b: [uint8], fd: int64) -> Result<(), IoError> {
+    let Unix(u) = s else {
+        return Err(IoError.InvalidInput)
+    }
+    let h = __sock_option(u.handle, 4, 0) as int64      // the handle's descriptor
+    if h < 0 {
+        return Err(from_cause(__io_errno()))
+    }
+    var n = os.sock_send_fd(h, __list_addr(b) + 16, b.len() as int64, fd)
+    while n == -os.WOULD_BLOCK || n == -os.INTERRUPTED {
+        let ready = os.sock_poll(h, 2, -1)
+        n = os.sock_send_fd(h, __list_addr(b) + 16, b.len() as int64, fd)
+    }
+    if n < 0 {
+        return Err(from_cause((-n) as int))
+    }
+    if n < b.len() as int64 {
+        let rest = stream_write(s, b[n as int:])?
+    }
+    return Ok(())
+}
+
 fun stream_close(s: Stream) {
     match s {
         Unix(u) => {
@@ -1085,6 +1175,79 @@ fun stream_close(s: Stream) {
             let r = c.close()
         }
     }
+}
+
+// Memory the server reads pictures from (MIT-SHM). The pictures sent lie one
+// after another in it from its start, and it is written from the start again
+// once the server has read the last one.
+struct Shared {
+    // the extension's opcode: 0 before it is asked for, -1 for none
+    opcode: int,
+    // the kind of the event that says a picture was read
+    done: int,
+    // the segment: its id, where it is mapped (0: none is) and its size
+    seg: int64,
+    addr: int64,
+    size: int64,
+    // the bytes of it the server may still read
+    used: int64,
+    // the sequence numbers of the last picture sent, until it was read, and
+    // of the attach, until the server refused it; -1 for none
+    last: int,
+    attach: int,
+}
+
+fun nothing_shared() -> Shared {
+    return Shared { opcode: 0, done: 0, seg: 0, addr: 0, size: 0, used: 0, last: -1, attach: -1 }
+}
+
+impl Shared {
+    // Whether the packet `p` is only about the segment: a picture read, or
+    // the attach refused.
+    fun takes(var self, p: [uint8]) -> bool {
+        if self.opcode <= 0 {
+            return false
+        }
+        let seq = u16_at(p, 2)
+        let failed = p[0] == 0u8
+        if failed && seq == self.attach {
+            self.attach = -1
+            return true
+        }
+        let read = p[0] as int == self.done
+        if (read || failed) && seq == self.last {
+            self.last = -1
+            self.used = 0
+        }
+        return read
+    }
+
+    // The memory given back; the server's side goes with a Detach or with
+    // the connection.
+    fun unmap(var self) {
+        if self.addr != 0 {
+            os.unmap_memory(self.addr, self.size)
+        }
+        self.addr = 0
+        self.size = 0
+        self.used = 0
+        self.last = -1
+    }
+}
+
+// The size of the segment for pictures of `whole` bytes, of which there is
+// one of `size` already: room to grow, whose pages cost nothing until they
+// are written, and a new one once a quarter would do.
+#test(0i64, 1000i64)[4096i64]
+#test(4096i64, 4096i64)[4096i64]
+#test(40960i64, 41000i64)[53248i64]
+#test(409600i64, 102400i64)[409600i64]
+#test(409600i64, 80000i64)[102400i64]
+fun segment_size(size: int64, whole: int64) -> int64 {
+    if whole <= size && whole >= size / 4 {
+        return size
+    }
+    return (whole + whole / 4 + 4095) / 4096 * 4096
 }
 
 // A connection to an X server and the one window std.window made on it.
@@ -1124,6 +1287,8 @@ pub struct Conn {
     priv cursors: [int: int64],
     // errors the server reported for requests nobody waited for
     priv errors: int,
+    // the memory pictures go to the server in
+    priv shared: Shared,
 }
 
 // The atoms of the selections' conversation, interned at the first use;
@@ -1189,7 +1354,8 @@ pub fun connect(display: str) -> Result<Conn, XError> {
                    root_height: 0, white: 0, red_mask: 0, green_mask: 0, blue_mask: 0, bits_per_pixel: 0 },
                    buf: [], pos: 0, held: [], seq: 0, next_id: 0, max_units: 0, big: false, keysyms: [], per: 0,
                    window: 0, gc: 0, wm_delete: 0, wm_protocols: 0, net_wm_name: 0, utf8_string: 0, atoms: None,
-                   clipboard: None, primary: None, sending: [], cursor_font: 0, cursors: [:], errors: 0 }
+                   clipboard: None, primary: None, sending: [], cursor_font: 0, cursors: [:], errors: 0,
+                   shared: nothing_shared() }
     match c.handshake(name, data) {
         Ok(()) => {}
         Err(e) => {
@@ -1330,9 +1496,20 @@ impl Conn {
         }
     }
 
-    // The next whole packet in `buf`, if there is one: 32 bytes, more for
-    // a reply (1) or a generic event (35).
+    // The next whole packet in `buf`, if there is one, but those that only
+    // the shared memory is concerned with.
     priv fun packet(var self) -> Option<[uint8]> {
+        while let Some(p) = self.cut() {
+            if !self.shared.takes(p) {
+                return Some(p)
+            }
+        }
+        return None
+    }
+
+    // The next whole packet: 32 bytes, more for a reply (1) or a generic
+    // event (35).
+    priv fun cut(var self) -> Option<[uint8]> {
         let n = self.wanted()
         if self.buf.len() - self.pos < n {
             return None
@@ -1495,12 +1672,13 @@ impl Conn {
 
     // The RGBA samples `rgba` (rows of `stride` pixels) shown in the
     // rectangle (`x`, `y`, `w`, `h`) of the window: PutImage, split by rows
-    // to fit the largest request. A request is written in pieces of about
+    // to fit the largest request, where no memory is shared with the
+    // server (`put_shared`). A request is written in pieces of about
     // `PIECE` bytes, each converted just before: they stay in the cache and
     // their memory is used again, where a large picture's words at once
     // would be fresh memory from the system each time.
     priv fun put(var self, rgba: [uint8], stride: int, x: int, y: int, w: int, h: int) -> Result<(), XError> {
-        if w <= 0 || h <= 0 {
+        if w <= 0 || h <= 0 || self.put_shared(rgba, stride, x, y, w, h)? {
             return Ok(())
         }
         var head: int64 = 6
@@ -1527,6 +1705,110 @@ impl Conn {
             self.seq = (self.seq + 1) & 65535
         }
         return Ok(())
+    }
+
+    // `put` through shared memory: false if the server and this program
+    // share none, or the rectangle is too small to be worth it.
+    priv fun put_shared(var self, rgba: [uint8], stride: int, x: int, y: int, w: int, h: int) -> Result<bool, XError> {
+        let size = (w as int64) * (h as int64) * 4
+        if size < SHARED_FROM || !self.share(rgba.len() as int64)? {
+            return Ok(false)
+        }
+        if self.shared.used + size > self.shared.size {
+            self.pictures_read()?
+        }
+        let at = self.shared.used
+        convert_to(self.shared.addr + at, rgba, stride, x, y, w, h, if self.setup.image_lsb { Order.Bgr0 } else { Order.Rgb0 })
+        self.shared.last = self.send(shm_put_image(self.shared.opcode, self.window, self.gc, w, h, x, y,
+                                                   self.setup.root_depth, self.shared.seg, at))?
+        self.shared.used = at + size
+        return Ok(true)
+    }
+
+    // Waits until the server has read every picture sent, the events that
+    // come meanwhile kept for later.
+    priv fun pictures_read(var self) -> Result<(), XError> {
+        while true {
+            while let Some(p) = self.packet() {
+                if p[0] == 0u8 {
+                    self.errors += 1
+                } else if p[0] != 1u8 {
+                    self.held.push(p)
+                }
+            }
+            if self.shared.last < 0 {
+                self.shared.used = 0
+                return Ok(())
+            }
+            self.fill(self.wanted())?
+        }
+        unreachable()
+    }
+
+    // Whether there is memory the server reads too, with room for a picture
+    // of `whole` bytes: made at the first use and when the size asks for
+    // another. A server on another machine, one without the extension's
+    // version 1.2 and one that refuses the memory (a proxy between that
+    // passes no descriptors on) isn't asked again.
+    priv fun share(var self, whole: int64) -> Result<bool, XError> {
+        if self.shared.opcode == 0 {
+            self.shared.opcode = -1
+            let local = match self.stream { Unix(_) => raw(), Tcp(_) => false }
+            if local {
+                let q = self.reply(query_extension("MIT-SHM"))?
+                if q[8] == 1u8 {
+                    let v = self.reply(shm_query_version(q[9] as int))?
+                    if u16_at(v, 8) > 1 || (u16_at(v, 8) == 1 && u16_at(v, 10) >= 2) {
+                        self.shared.opcode = q[9] as int
+                        self.shared.done = q[10] as int
+                    }
+                }
+            }
+        }
+        if self.shared.opcode < 0 {
+            return Ok(false)
+        }
+        let size = segment_size(self.shared.size, whole)
+        if size == self.shared.size {
+            return Ok(true)
+        }
+        if self.shared.addr != 0 {
+            // the server does the requests before it first
+            let d = self.send(shm_detach(self.shared.opcode, self.shared.seg))?
+            self.shared.unmap()
+        }
+        if !self.attach(size)? {
+            self.shared.unmap()
+            self.shared.opcode = -1
+            return Ok(false)
+        }
+        return Ok(true)
+    }
+
+    // A segment of `size` bytes made and shown to the server, in a round
+    // trip: false if there is no memory or the server refuses it.
+    priv fun attach(var self, size: int64) -> Result<bool, XError> {
+        let fd = os.shared_memory(size)
+        if fd < 0 {
+            return Ok(false)
+        }
+        defer { let closed = os.close(fd) }
+        let addr = os.map_shared(fd, size, true)
+        if addr < 0 {
+            return Ok(false)
+        }
+        self.shared.addr = addr
+        self.shared.size = size
+        self.shared.seg = self.new_id()
+        if stream_write_fd(self.stream, shm_attach_fd(self.shared.opcode, self.shared.seg), fd).is_err() {
+            return Ok(false)
+        }
+        self.seq = (self.seq + 1) & 65535
+        self.shared.attach = self.seq
+        self.sync()?
+        let taken = self.shared.attach >= 0
+        self.shared.attach = -1
+        return Ok(taken)
     }
 
     // The window's pixels at (`x`, `y`), `w` by `h`, as opaque RGBA samples:
@@ -1766,6 +2048,7 @@ impl Conn {
             let r = self.sync()
         }
         stream_close(self.stream)
+        self.shared.unmap()
     }
 }
 

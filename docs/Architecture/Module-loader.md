@@ -44,7 +44,7 @@ The library root holds two libraries ([[MYLA-1181]], D350 as proposed): `std/` a
 | --- | --- |
 | `std.rt` | the runtime, which the loader adds to a native program itself |
 | `std.platform.linux_calls`, `path_style`, `memory`, and the copies for a target `linux_calls_aarch64`, `path_style_windows`, `platform_wasm`, `platform_windows`; `std.system_error_windows` | the platform layer; a copy is read for the module it replaces (`for_target`) |
-| `std.pixels` | pixels copied and converted a machine word at a time, for std.image's `to_bgra`, std.window and Windows' std.platform ([[MYLA-2032]]) |
+| `std.pixels` | samples moved in blocks and pixels converted a machine word at a time, for std.image (`to_bgra`, crops, pastes, flips), std.window and Windows' std.platform ([[MYLA-2032]], [[MYLA-2071]]) |
 | `std.window.x11`, `x11_wm`, `wayland`, `xkb`, `keys`, `cursor`, `windows`, `page` | the window systems under std.window |
 | `ui.automation`, `ui.heights`, `ui.ibus` | lib/ui's own |
 

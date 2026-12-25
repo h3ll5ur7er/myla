@@ -1498,8 +1498,13 @@ pub fun sock_shutdown(h: int64, how: int64) -> int64 {
 // delay (TCP_NODELAY), 2 broadcast (SO_BROADCAST), 3 a listener's address
 // reused while old connections to it linger (SO_REUSEADDR; Windows allows
 // that anyway and its SO_REUSEADDR means more, so a port there does
-// nothing for it).
+// nothing for it). 4 sets nothing and gives the socket itself, a
+// descriptor: a module of std that has std.net's handle asks for it to
+// send one beside the bytes (`sock_send_fd`). Linux's alone.
 pub fun sock_option(h: int64, opt: int64, value: int64) -> int64 {
+    if opt == 4 {
+        return h
+    }
     var level: int64 = 1          // SOL_SOCKET
     var name: int64 = 0
     if opt == 1 {

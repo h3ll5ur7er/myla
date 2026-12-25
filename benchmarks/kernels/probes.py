@@ -20,7 +20,8 @@ file, under the probe's name. x86-64 Linux only.
             X11, Windows and Wayland take, as a list of its own (std.image's
             `to_bgra`) and in the pieces X11's window writes
 - show      the whole of `Window.present` of such a picture (conversion, the
-            window's own copy, the system calls), on Xvfb, a headless weston
+            window's own copy, the system calls), and on X11 until the
+            server has drawn it, on Xvfb, a headless weston
             and Wine on Xvfb, whichever are installed
 - tasks     a matrix product split over four tasks (mind the machine's load)
 - std       std's codecs, hashes, blur and regex (probes/std_work.my)
