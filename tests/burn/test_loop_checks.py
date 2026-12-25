@@ -101,7 +101,19 @@ fun below(xs: [int]) -> int {
     for i in 0..xs.len() { if i > 0 { s += xs[i - 1] } }
     return s
 }
+fun strides(n: int) -> [bool] {
+    var out = [false, false, false, false]
+    for by in 1..n {
+        var j = by
+        while j < n {
+            out[j] = true
+            j += by
+        }
+    }
+    return out
+}
 fun main() {
+    if strides(4)[1] { print(1) }
     var r = Row { data: [1.0], n: 1, other: [] }
     r.through_self(1.0)
     r.counted(r, 0)
@@ -158,7 +170,8 @@ class Shape(unittest.TestCase):
     def test_which_loops(self) -> None:
         got = self.loops()
         # the unchecked version, then the one that was there
-        for name, checks in (("Row.through_self", 1), ("Row.counted", 2), ("reversed", 2), ("rows", 4), ("own_counter", 1), ("bytes_of", 1)):
+        for name, checks in (("Row.through_self", 1), ("Row.counted", 2), ("reversed", 2), ("rows", 4), ("own_counter", 1), ("bytes_of", 1),
+                             ("strides", 1)):
             with self.subTest(name):
                 self.assertEqual([lp[0] for lp in got[name]], [0, checks])
         self.assertEqual([lp[0] for lp in got["of_elements"]], [1, 2])
@@ -228,6 +241,29 @@ CASES = {
     }
     return s
 }""", "steps([1, 2, 3, 4], a, b)", [(0, 3), (0, 4), (-1, 3), (3, 4), (4, 4), (5, 4)]),
+    # counters that go by more than 1, up to an end or beyond it, or wrap
+    "strides": ("""fun strides(xs: [int], by: int, n: int) -> int {
+    var s = 0
+    var j = 1
+    while j < n {
+        s = s * 3 + xs[j]
+        j += by
+    }
+    return s
+}""", "strides([1, 2, 3, 4, 5, 6, 7, 8, 9], a, b)", [(3, 9), (3, 10), (3, 11), (2, 9), (8, 9), (2147483647, 9), (2147483646, 9), (9, 1), (-2, 9), (-1, 1)]),
+    "fours": ("""fun fours(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    var i = a
+    while i + 4 <= n {
+        s = s * 3 + xs[i] * 1000 + xs[i + 1] * 100 + xs[i + 2] * 10 + xs[i + 3]
+        i += 4
+    }
+    while i <= n {
+        s = s * 5 + xs[i]
+        i += 1
+    }
+    return s
+}""", "fours([1, 2, 3, 4, 5, 6, 7, 8, 9], a, b)", [(0, 8), (0, 9), (1, 8), (0, 12), (0, 13), (-1, 8), (9, 8), (9, 9), (2147483647, 2147483647)]),
     "sometimes": ("""fun sometimes(xs: [int], ys: [int], n: int) -> int {
     var s = 0
     var at = 0
@@ -371,6 +407,32 @@ fun kept(a: int, n: int) -> int {
     }
     return s
 }""", "rows_change(a, b)", [(0, 4), (1, 4), (1, 5), (2, 3), (0, 2)]),
+    "row_kept": ("""fun row_kept(a: int, n: int) -> int {
+    var g = [[1, 2, 3, 4], [5, 6, 7, 8]]
+    var s = 0
+    for i in 0..n {
+        let old = g[a]
+        g[a][i] = s & 7
+        s = s * 3 + old[i] * 2 + g[a][i]
+    }
+    return s
+}""", "row_kept(a, b)", [(0, 4), (1, 3), (1, 5), (2, 1), (2, 0)]),
+    # one counter beside another, which goes by more
+    "beside": ("""fun beside(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    var at = a
+    var i = 0
+    while i < n {
+        s = s * 3 + xs[at]
+        at += 1
+        i += 2
+    }
+    for j in a..n {
+        s = s * 3 + xs[at - 2]
+        at += 2
+    }
+    return s * 100 + at
+}""", "beside([1, 2, 3, 4, 5, 6, 7, 8], a, b)", [(0, 4), (1, 4), (0, 6), (5, 6), (6, 7), (7, 6), (2, 0), (1, 0)]),
     # a loop in a loop, whose ends the outer one changes
     "nested": ("""fun nested(xs: [int], w: int, n: int) -> int {
     var out = xs
@@ -427,22 +489,31 @@ class Same(unittest.TestCase):
             native_build(Program(path), os.path.join(tmp, "plain"))
             native_build(Program(path), os.path.join(tmp, "checked"), checked=True)
 
+            def shown(out: str, err: str, code: int) -> tuple[str, str, int]:
+                return out, "\n".join(err.splitlines()[:2]), code
+
+            def run(binary: str, args: list[str]) -> tuple[str, str, int]:
+                argv, exe = run_argv(binary, args=args)
+                p = subprocess.run(argv, executable=exe, capture_output=True, text=True, timeout=120)
+                return shown(p.stdout, p.stderr, p.returncode)
+
             def runs(args: list[str]) -> list[tuple[str, str, int]]:
-                out = [selfhost_run(path, args)]
-                for binary in ("plain", "checked"):
-                    argv, exe = run_argv(os.path.join(tmp, binary), args=args)
-                    p = subprocess.run(argv, executable=exe, capture_output=True, text=True, timeout=120)
-                    out.append((p.stdout, p.stderr, p.returncode))
-                return [(o, "\n".join(e.splitlines()[:2]), c) for o, e, c in out]
+                return [shown(*selfhost_run(path, args)), run(os.path.join(tmp, "plain"), args), run(os.path.join(tmp, "checked"), args)]
 
             with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
                 got = {}
                 for args, (interp, plain, checked) in zip(argvs, pool.map(runs, argvs)):
                     with self.subTest(args=args):
                         self.assertEqual(checked, interp)
-                        # (a plain build wraps)
                         if "integer overflow" not in interp[1]:
                             self.assertEqual(plain, interp)
+                        elif READS_X86:
+                            # a plain build wraps, as one with `-g` does, whose
+                            # loops keep their checks
+                            debug = os.path.join(tmp, "debug")
+                            if not os.path.exists(debug):
+                                native_build(Program(path), debug, debug=True)
+                            self.assertEqual(plain, run(debug, args))
                     got[tuple(args)] = interp[:2]
                 return got
 

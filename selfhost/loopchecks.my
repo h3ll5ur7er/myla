@@ -18,17 +18,17 @@
 // before, or the access is behind an `if`) runs as it did.
 //
 // What is known of an integer in the loop is a `Form`: a multiple of the
-// turn's number, plus multiples of values the loop doesn't change, plus a
+// loop's counter, plus multiples of values the loop doesn't change, plus a
 // constant. An int32's arithmetic wraps, so a form tells the value modulo
 // 2^32 (`bits`); as an index in bounds is a number below 2^31, the sum
 // computed on 64 bits before the loop is the wrapped one whenever it is in
-// bounds. In the unchecked loop an element's address is then the turn's
-// address on from a base computed before it, and the arithmetic of the
+// bounds. In the unchecked loop an element's address is then a multiple of
+// the counter on from a base computed before it, and the arithmetic of the
 // index, which nothing reads any more, goes.
 //
-// Only innermost loops qualify, that count a variable up by 1 below a value
-// they don't change, call nothing and aren't too long (`MAX_INSTS`), as the
-// code is there twice.
+// Only innermost loops qualify, that count a variable up to a value, by a
+// value, they don't change, call nothing and aren't too long (`MAX_INSTS`),
+// as the code is there twice.
 
 from .checker import Type, subst_type, type_name
 from .codegen import CodeGen, codegen_on
@@ -40,7 +40,7 @@ from .ssa import rename_uses, rename_term
 #derive(Eq)
 struct Atom { e: int32, n: int64 }
 
-// `k` times the number of the turn (from 0), plus the atoms, plus `c`: the
+// `k` times the counter as the turn began, plus the atoms, plus `c`: the
 // value itself (`bits` is EXACT), or what it is modulo 2^bits.
 #derive(Eq)
 struct Form { k: int64, atoms: [Atom], c: int64, bits: int32 }
@@ -137,12 +137,12 @@ struct Loop {
     blocks: [int32],
     inside: [bool],
     // per slot: how many stores in the loop, the last one's place, whether
-    // something else in the loop writes it, and what the counter in it goes
-    // up by (0: it is none)
+    // something else in the loop writes it, and what one that every turn
+    // stores goes up by
     stores: [int32],
     store_at: [(int32, int32)],
     clobbered: [bool],
-    steps: [int64],
+    steps: [Option<Form>],
     // the bytes of the caller's values the loop writes (from, to), and
     // whether it writes an address into an element, takes another reference
     // to a value, and checks for a copy a list held in an element
@@ -150,8 +150,11 @@ struct Loop {
     elem_refs: bool,
     retains: bool,
     elem_cows: bool,
-    // the slot of the counter that ends the loop
+    // the slot of the counter that ends the loop, and by how much it is
+    // compared ahead (`i + 4 <= n`) and with what (`<=`: up to the end itself)
     counter: int32,
+    ahead: int64,
+    closed: bool,
     cuts: [Cut],
     exprs: [Expr],
     types: [Type],
@@ -171,6 +174,7 @@ struct Loop {
     dropped: [int32: bool],
     tested: [Form],
     indexes: [(Form, int32)],
+    fitting: [(Form, Form, int32)],
     // the block being written, and those written before the loop
     cur: int32,
     pre: [int32],
@@ -229,7 +233,9 @@ fun inner_loops(f: IrFunc) -> [(int32, int32)] {
 // `latch`; `None` when it doesn't qualify or no check would go.
 fun unchecked_version(cg: CodeGen, f: IrFunc, head: int32, latch: int32) -> Option<IrFunc> {
     var lp = loop_at(f, head, latch)?
-    if !lp.writes() || !lp.find_counter() { return None }
+    if !lp.writes() { return None }
+    lp.read_entry()
+    if !lp.find_counter() { return None }
     lp.find_sums()
     if lp.sums_checked.len() > 0 {
         // a checked build's: first with its overflow checks made before too
@@ -264,7 +270,7 @@ fun loop_at(f: IrFunc, head: int32, latch: int32) -> Option<Loop> {
     var stores: [int32] = []
     var store_at: [(int32, int32)] = []
     var clobbered: [bool] = []
-    var steps: [int64] = []
+    var steps: [Option<Form>] = []
     for b in f.blocks {
         near.push(false)
         inside.push(false)
@@ -275,7 +281,7 @@ fun loop_at(f: IrFunc, head: int32, latch: int32) -> Option<Loop> {
         stores.push(0)
         store_at.push((-1, -1))
         clobbered.push(false)
-        steps.push(0)
+        steps.push(None)
     }
     for k in lo..hi + 1 { near[f.order[k]] = true }
     // the blocks a turn reaches
@@ -330,7 +336,7 @@ fun loop_at(f: IrFunc, head: int32, latch: int32) -> Option<Loop> {
     return Some(Loop {
         f: f, defs: defs, head: head, latch: latch, entry: entry, blocks: blocks, inside: inside,
         stores: stores, store_at: store_at, clobbered: clobbered, steps: steps, param_writes: [], elem_refs: false, retains: false, elem_cows: false,
-        counter: -1, cuts: [], exprs: [], types: [], vals: vals, held: [:], early: [], addressed: addressed, made: [:], sums: [], bases: [], sums_checked: [:], trusting: false, dropped: [:], tested: [], indexes: [],
+        counter: -1, ahead: 0, closed: false, cuts: [], exprs: [], types: [], vals: vals, held: [:], early: [], addressed: addressed, made: [:], sums: [], bases: [], sums_checked: [:], trusting: false, dropped: [:], tested: [], indexes: [], fitting: [],
         cur: -1, pre: [],
     })
 }
@@ -517,7 +523,6 @@ impl Loop {
 
     // The function with the loop's unchecked version, when there is one.
     fun version(var self, cg: CodeGen) -> Option<IrFunc> {
-        self.read_entry()
         self.evaluate_all(cg)
         let (start, last) = self.range()?
         var accesses: [Access] = []
@@ -541,7 +546,7 @@ impl Loop {
         }
         if proven == 0 || spans.len() > MAX_SPANS { return None }
         if self.trusting {
-            spans = self.with_sums(spans, start)?
+            spans = self.with_sums(spans)?
             if spans.len() > 2 * MAX_SPANS { return None }
         }
         if self.read_behind() { return None }
@@ -550,7 +555,7 @@ impl Loop {
         self.test_range(start, last, entered)
         self.make_unique()
         for s in spans { self.test_span(s, start, last) }
-        self.copy(cg, accesses, start)
+        self.copy(cg, accesses)
         return Some(self.f)
     }
 
@@ -583,15 +588,17 @@ impl Loop {
     // `spans` and the ranges the checked sums must stay in for their checks
     // to go (`dropped`), but those that an index in bounds or the counter
     // implies; `None` when a sum counted on isn't known after all.
-    fun with_sums(var self, spans: [Span], start: Form) -> Option<[Span]> {
+    fun with_sums(var self, spans: [Span]) -> Option<[Span]> {
         var out = spans
         for (v, x) in self.sums_checked.items() {
             let Val.Int(form) = self.vals[x] else { continue }
             if form.bits != EXACT { continue }
             let (w, signed) = int_type(self.f.temps[x])?
             self.dropped[v] = true
-            let rest = self.from_counter(form, start)
-            if form.k == 1 && rest.atoms.len() == 0 && (rest.c == 0 || rest.c == 1) && type_name(self.f.temps[x]) == type_name(self.f.slots[self.counter].ty) { continue }
+            // (the counter and its next value, which `test_range` sees to)
+            let step = self.steps[self.counter].unwrap_or(number(1))
+            let more = plus(form, Form { k: 1, atoms: [], c: 0, bits: EXACT }, -1)
+            if (more == number(0) || more == step) && type_name(self.f.temps[x]) == type_name(self.f.slots[self.counter].ty) { continue }
             var implied = false
             for s in spans {
                 if w == 32 && s.form == without_constant(form) && s.lo <= form.c && form.c <= s.hi { implied = true }
@@ -600,7 +607,7 @@ impl Loop {
         }
         // a counter taken for exact, as its step's check says
         for s in 0..self.steps.len() {
-            if self.steps[s] == 0 || s == self.counter { continue }
+            if self.steps[s] == None || s == self.counter { continue }
             match self.f.blocks[self.store_at[s].0].insts[self.store_at[s].1] {
                 Inst.Store(sl, v) => { if self.is_checked_sum(v) && !self.sum_dropped(v) { return None } },
                 _ => {},
@@ -763,8 +770,8 @@ impl Loop {
     }
 
     // What each slot stored once a turn goes up by, and the slot compared at
-    // the loop's end, `s < x` for the next turn, that goes up by 1; false
-    // when there is none.
+    // the loop's end, `s < x` for the next turn, that goes up; false when
+    // there is none.
     fun find_counter(var self) -> bool {
         for s in 0..self.stores.len() {
             if self.stores[s] != 1 || self.clobbered[s] { continue }
@@ -772,76 +779,90 @@ impl Loop {
             // in every turn
             if at.0 != self.latch && !self.ordered(self.latch, 0, at, true) { continue }
             match self.f.blocks[at.0].insts[at.1] {
-                Inst.Store(sl, v) => { self.steps[s] = self.step_of(v, s) },
+                Inst.Store(sl, v) => { self.steps[s] = self.moved_from(v, s, false) },
                 _ => {},
             }
         }
-        match self.f.blocks[self.latch].term {
-            Term.Br(c, a, b) => {
-                if a != self.head || b == self.head || self.defs[c].n != 1 || self.defs[c].b != self.latch { return false }
-                match self.f.blocks[self.latch].insts[self.defs[c].i] {
-                    Inst.Cmp(d, op, t, x, y) => {
-                        if op != "<" && op != ">" { return false }
-                        let i = if op == "<" { x } else { y }
-                        if self.defs[i].n != 1 || self.defs[i].b != self.latch || int_type(t) == None { return false }
-                        match self.f.blocks[self.latch].insts[self.defs[i].i] {
-                            Inst.Load(e, s) => {
-                                if self.steps[s] != 1 || type_name(self.f.slots[s].ty) != type_name(t) { return false }
-                                if !self.ordered(self.latch, self.defs[i].i, self.store_at[s], true) { return false }
-                                self.counter = s
-                                return true
-                            },
-                            _ => {},
-                        }
-                    },
-                    _ => {},
+        let Term.Br(c, a, b) = self.f.blocks[self.latch].term else { return false }
+        if a != self.head || b == self.head || self.defs[c].n != 1 || self.defs[c].b != self.latch { return false }
+        let Inst.Cmp(d, op, t, x, y) = self.f.blocks[self.latch].insts[self.defs[c].i] else { return false }
+        if op == "==" || op == "!=" || int_type(t) == None { return false }
+        for s in 0..self.steps.len() {
+            if let Some(step) = self.steps[s] {
+                if type_name(self.f.slots[s].ty) != type_name(t) { continue }
+                if let Some(ahead) = self.moved_from(if op == "<" || op == "<=" { x } else { y }, s, true) {
+                    if ahead.atoms.len() > 0 || (step.atoms.len() == 0 && step.c < 1) { return false }
+                    // (one of 64 bits is held to be small, its step too)
+                    if step.atoms.len() > 0 && !self.is_narrow_slot(s) { return false }
+                    self.counter = s
+                    self.ahead = ahead.c
+                    self.closed = op == "<=" || op == ">="
+                    return true
                 }
-            },
-            _ => {},
+            }
         }
         return false
     }
 
-    // `n` where the temporary `v` is the slot `s`'s value plus the constant
-    // `n`, read before the slot is stored; 0 when it isn't.
-    fun step_of(var self, v: int32, s: int32) -> int64 {
-        var t = v
-        var by: int64 = 0
-        while self.defs[t].n == 1 && self.inside[self.defs[t].b] {
-            match self.f.blocks[self.defs[t].b].insts[self.defs[t].i] {
-                Inst.Load(d, sl) => {
-                    if sl != s || !self.ordered(self.defs[t].b, self.defs[t].i, self.store_at[s], false) { return 0 }
-                    return by
-                },
+    fun is_narrow_slot(self, s: int32) -> bool {
+        return match int_type(self.f.slots[s].ty) {
+            Some((w, signed)) => w <= 32
+            None => false
+        }
+    }
+
+    // What the temporary `t` is more than the slot `s`, read after its store
+    // in the same turn (`after`) or before it: a value the loop doesn't
+    // change. `None` when it isn't such a sum.
+    fun moved_from(var self, t: int32, s: int32, after: bool) -> Option<Form> {
+        var at = t
+        var by = number(0)
+        while self.defs[at].n == 1 && self.inside[self.defs[at].b] {
+            let d = self.defs[at]
+            match self.f.blocks[d.b].insts[d.i] {
+                Inst.Load(e, sl) => { return if sl == s && self.ordered(d.b, d.i, self.store_at[s], after) { Some(by) } else { None } },
                 // (a checked build's sum on 64 bits)
-                Inst.Cast(d, from_t, to_t, a) => {
-                    if int_type(from_t) == None || type_name(to_t) != type_name(self.f.slots[s].ty) { return 0 }
-                    t = a
+                Inst.Cast(e, from_t, to_t, a) => {
+                    if int_type(from_t) == None || type_name(to_t) != type_name(self.f.slots[s].ty) { return None }
+                    at = a
                 },
-                Inst.Bin(d, op, lt, rt, a, b, pos) => {
-                    if by != 0 || int_type(lt) == None { return 0 }
-                    match self.constant(b) {
+                Inst.Bin(e, op, lt, rt, a, b, pos) => {
+                    if int_type(lt) == None || (op != "+" && op != "-") { return None }
+                    match self.still(b) {
                         Some(n) => {
-                            if n.abs() > 4096 || (op != "+" && op != "-") { return 0 }
-                            by = if op == "+" { n } else { -n }
-                            t = a
+                            by = plus(by, n, if op == "+" { 1i64 } else { -1i64 })
+                            at = a
                         },
                         None => {
-                            match self.constant(a) {
-                                Some(n) => {
-                                    if n.abs() > 4096 || op != "+" { return 0 }
-                                    by = n
-                                    t = b
-                                },
-                                None => { return 0 },
-                            }
+                            if op == "-" { return None }
+                            by = plus(by, self.still(a)?, 1)
+                            at = b
                         },
                     }
+                    if by.c.abs() > 4096 || by.atoms.len() > 1 { return None }
                 },
-                _ => { return 0 },
+                _ => { return None },
             }
         }
-        return 0
+        return None
+    }
+
+    // The value of the temporary `t`, when it is a constant or read from
+    // what the loop doesn't change.
+    fun still(var self, t: int32) -> Option<Form> {
+        if self.defs[t].n != 1 { return None }
+        if let Some(n) = self.constant(t) { return Some(number(n)) }
+        var val = Val.Unknown
+        if self.inside[self.defs[t].b] {
+            match self.f.blocks[self.defs[t].b].insts[self.defs[t].i] {
+                Inst.Load(d, s) => { if !self.changes(s) { val = self.slot_value(s) } },
+                _ => {},
+            }
+        } else { val = self.val(t) }
+        return match val {
+            Val.Int(f) => if f.bits == EXACT { Some(f) } else { None }
+            _ => None
+        }
     }
 
     // The integer constant that the temporary `t` is.
@@ -1077,16 +1098,22 @@ impl Loop {
         if self.stores[s] > 1 { return Val.Unknown }
         let at = self.store_at[s]
         let after = self.ordered(b, i, at, true)
-        if self.steps[s] != 0 {
-            if !after && !self.ordered(b, i, at, false) { return Val.Unknown }
-            let first = match self.slot_value(s) {
-                Val.Int(f) => f
-                _ => { return Val.Unknown }
+        if s == self.counter {
+            if !after { return if self.ordered(b, i, at, false) { Val.Int(Form { k: 1, atoms: [], c: 0, bits: EXACT }) } else { Val.Unknown } }
+            // (`test_range` sees to it that the step can't wrap)
+            return match self.steps[s] {
+                Some(step) => Val.Int(plus(Form { k: 1, atoms: [], c: 0, bits: EXACT }, step, 1))
+                None => Val.Unknown
             }
-            let by = self.steps[s]
-            let now = Form { k: by, atoms: first.atoms, c: first.c + if after { by } else { 0i64 }, bits: EXACT }
-            // the counter is below its end, so its step can't wrap
-            if s == self.counter { return Val.Int(now) }
+        }
+        if let Some(step) = self.steps[s] {
+            // one beside a counter that goes up by 1
+            if step.atoms.len() > 0 || self.steps[self.counter] != Some(number(1)) { return Val.Unknown }
+            if !after && !self.ordered(b, i, at, false) { return Val.Unknown }
+            let Val.Int(first) = self.slot_value(s) else { return Val.Unknown }
+            let Val.Int(start) = self.slot_value(self.counter) else { return Val.Unknown }
+            var now = plus(plus(first, start, -step.c), Form { k: step.c, atoms: [], c: 0, bits: EXACT }, 1)
+            if after { now.c += step.c }
             if self.trusting {
                 match self.f.blocks[at.0].insts[at.1] {
                     Inst.Store(sl, v) => { if self.is_checked_sum(v) { return Val.Int(now) } },
@@ -1218,31 +1245,21 @@ impl Loop {
 
     // --- What is tested before it -------------------------------------------
 
-    // The counter's first value and its last (the end less 1).
+    // The counter's first value and the most it can be in a turn.
     fun range(var self) -> Option<(Form, Form)> {
-        let start = match self.slot_value(self.counter) {
-            Val.Int(f) => f
-            _ => { return None }
-        }
-        let c = match self.f.blocks[self.latch].term {
-            Term.Br(c, a, b) => c
-            _ => { return None }
-        }
-        let bound = match self.f.blocks[self.latch].insts[self.defs[c].i] {
-            Inst.Cmp(d, op, t, x, y) => if op == "<" { y } else { x }
-            _ => { return None }
-        }
-        let end = match self.val(bound) {
-            Val.Int(f) => f
-            _ => { return None }
-        }
+        let Val.Int(start) = self.slot_value(self.counter) else { return None }
+        let Term.Br(c, a, b) = self.f.blocks[self.latch].term else { return None }
+        let Inst.Cmp(d, op, t, x, y) = self.f.blocks[self.latch].insts[self.defs[c].i] else { return None }
+        let bound = if op == "<" || op == "<=" { y } else { x }
+        let Val.Int(end) = self.val(bound) else { return None }
         if end.k != 0 { return None }
+        let most = -self.ahead - if self.closed { 0i64 } else { 1i64 }
         if end.bits != EXACT {
             let (w, signed) = int_type(self.f.temps[bound])?
             let e = self.expr(Expr.Wrap(end, w, signed), self.f.temps[bound])
-            return Some((start, plus(one(e), number(1), -1)))
+            return Some((start, plus(one(e), number(most), 1)))
         }
-        return Some((start, plus(end, number(1), -1)))
+        return Some((start, plus(end, number(most), 1)))
     }
 
     // The element `inst` reaches, when it can be tested before the loop and
@@ -1260,7 +1277,7 @@ impl Loop {
                 let a = Access { d: d, cell: cell, form: form, stride: stride, is_str: is_str, checked: checked }
                 if !checked {
                     // the lowering proved it: the counter itself
-                    return if form.k == 1 && self.from_counter(form, start).atoms.len() == 0 { Some(a) } else { None }
+                    return if form.k == 1 && form.atoms.len() == 0 { Some(a) } else { None }
                 }
                 let (lo, hi) = self.ends(form, start, last)
                 if lo.atoms.len() == 0 && lo.c < 0 { return None }
@@ -1274,15 +1291,10 @@ impl Loop {
 
     // The smallest and the largest value of `form` in the loop.
     fun ends(self, form: Form, start: Form, last: Form) -> (Form, Form) {
-        let first = Form { k: 0, atoms: form.atoms, c: form.c, bits: EXACT }
-        if form.k == 0 { return (first, first) }
-        let final = plus(first, plus(last, start, -1), form.k)
-        return if form.k > 0 { (first, final) } else { (final, first) }
-    }
-
-    // What `form` is besides `form.k` times the counter.
-    fun from_counter(self, form: Form, start: Form) -> Form {
-        return plus(Form { k: 0, atoms: form.atoms, c: form.c, bits: EXACT }, start, -form.k)
+        let rest = Form { k: 0, atoms: form.atoms, c: form.c, bits: EXACT }
+        let first = plus(rest, start, form.k)
+        let final = plus(rest, last, form.k)
+        return if form.k >= 0 { (first, final) } else { (final, first) }
     }
 
     // The number of the length of the cell `e`.
@@ -1452,17 +1464,26 @@ impl Loop {
     }
 
     // The same for the loop's range: that a counter of 64 bits is so small
-    // that no sum wraps, and that the first turn is one the end allows, which
-    // the test that enters the loop usually says (`entered`).
+    // that no sum wraps, that the counter goes up and its step doesn't wrap,
+    // and that the first turn is one the end allows, which the test that
+    // enters the loop usually says (`entered`).
     fun test_range(var self, start: Form, last: Form, entered: bool) {
-        if let Some((w, signed)) = int_type(self.f.slots[self.counter].ty) {
-            if w == 64 {
-                self.test_not_negative(start)
-                let length = last.atoms.len() == 1 && last.atoms[0].n == 1 && self.is_length(last.atoms[0].e) && last.c <= 0
-                if !length {
-                    let x = self.sum(last)
-                    self.test("<", Type.TInt(64, false), x, self.constant_temp(FAR))
-                }
+        let step = self.steps[self.counter].unwrap_or(number(1))
+        let (w, signed) = int_type(self.f.slots[self.counter].ty).unwrap_or((32, true))
+        if w == 64 {
+            self.test_not_negative(start)
+            let length = last.atoms.len() == 1 && last.atoms[0].n == 1 && self.is_length(last.atoms[0].e) && last.c <= 0
+            if !length {
+                let x = self.sum(last)
+                self.test("<", Type.TInt(64, false), x, self.constant_temp(FAR))
+            }
+        } else {
+            if step.atoms.len() > 0 { self.test_not_negative(step) }
+            // the next value and what is compared; at `i < n`, by 1, they are
+            // at most the end
+            if self.closed || self.ahead != 0 || step != number(1) {
+                self.test_fits(start, plus(last, step, 1), w, signed)
+                if self.ahead != 0 { self.test_fits(plus(start, number(self.ahead), 1), plus(plus(last, step, 1), number(self.ahead), 1), w, signed) }
             }
         }
         if !entered {
@@ -1526,6 +1547,9 @@ impl Loop {
     // Leaves for it unless the values from `low` to `high` are ones of an
     // integer type of `w` bits.
     fun test_fits(var self, low: Form, high: Form, w: int32, signed: bool) {
+        let what = (low, high, w)
+        for t in self.fitting { if t == what { return } }
+        self.fitting.push(what)
         let least = if signed { -(1i64 << ((w - 1) as int64)) } else { 0i64 }
         let most = (1i64 << ((if signed { w - 1 } else { w }) as int64)) - 1
         if !self.fits(low, w, signed) && !(least <= 0 && self.never_negative(low)) {
@@ -1551,31 +1575,20 @@ impl Loop {
     // Whether the block that enters the loop leaves for it only when the
     // counter's first value is at most its last.
     fun is_entered(var self, start: Form, last: Form) -> bool {
-        match self.f.blocks[self.entry].term {
-            Term.Br(c, a, b) => {
-                if a != self.head || b == self.head || self.defs[c].n != 1 || self.defs[c].b != self.entry { return false }
-                match self.f.blocks[self.entry].insts[self.defs[c].i] {
-                    Inst.Cmp(d, op, t, x, y) => {
-                        if type_name(t) != type_name(self.f.slots[self.counter].ty) || (op != "<" && op != ">") { return false }
-                        let first = self.val(if op == "<" { x } else { y })
-                        let end = self.val(if op == "<" { y } else { x })
-                        return first == Val.Int(start) && end == Val.Int(plus(last, number(1), 1))
-                    },
-                    _ => {},
-                }
-            },
-            _ => {},
-        }
-        return false
+        let Term.Br(c, a, b) = self.f.blocks[self.entry].term else { return false }
+        if a != self.head || b == self.head || self.defs[c].n != 1 || self.defs[c].b != self.entry { return false }
+        let Inst.Cmp(d, op, t, x, y) = self.f.blocks[self.entry].insts[self.defs[c].i] else { return false }
+        if self.ahead != 0 || op != (if self.closed { "<=" } else { "<" }) || type_name(t) != type_name(self.f.slots[self.counter].ty) { return false }
+        return self.val(x) == Val.Int(start) && self.val(y) == Val.Int(plus(last, number(if self.closed { 0i64 } else { 1i64 }), 1))
     }
 
     // --- The unchecked loop -------------------------------------------------
 
     // The loop once more, without the checks of `accesses`, before the one
     // that is there.
-    fun copy(var self, cg: CodeGen, accesses: [Access], start: Form) {
+    fun copy(var self, cg: CodeGen, accesses: [Access]) {
         var places: [int32: Place] = [:]
-        for a in accesses { places[a.d] = self.place(cg, a, start) }
+        for a in accesses { places[a.d] = self.place(cg, a) }
         var to: [int32] = []
         for t in self.f.temps { to.push(-1) }
         var ids: [int32: int32] = [:]
@@ -1628,7 +1641,7 @@ impl Loop {
 
     // Where the unchecked loop finds the element of `a`; what that needs is
     // computed at the end of the code before the loop.
-    fun place(var self, cg: CodeGen, a: Access, start: Form) -> Place {
+    fun place(var self, cg: CodeGen, a: Access) -> Place {
         var p = Place { base: -1, slot: -1, off: 0, scale: 0, use: Use.AsIs }
         // what reads the address: loads and stores, or something else too
         var plain = true
@@ -1654,7 +1667,7 @@ impl Loop {
         let scale = a.form.k * (a.stride as int64)
         let addressed = scale == 1 || scale == 2 || scale == 4 || scale == 8
         if !early || scale < 0 || (!addressed && a.form.k > 1) || scale > 1048576 { return p }
-        let rest = self.from_counter(a.form, start)
+        let rest = Form { k: 0, atoms: a.form.atoms, c: a.form.c, bits: EXACT }
         let off = rest.c * (a.stride as int64)
         if off.abs() > MAX_OFF { return p }
         let cell = a.cell

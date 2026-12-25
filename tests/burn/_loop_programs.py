@@ -216,10 +216,13 @@ class LoopPrograms:
         if kind < 0.8:
             return [f"for {i} in {r.choice(['ys', 'xs', 'g[0]'])} {{", *self.body([*counters, i], depth), "}"]
         body = self.body([*counters, i], depth, f"{i} += 1")
-        step = f"    {i} += 1"
+        by = r.choice(["1", "1", "1", "2", "4", "(b & 3) + 1", "stride"])
+        until = r.choice([f"{i} < {end}", f"{i} < {end}", f"{i} < n - {r.randrange(3)}", f"{i} <= {end}", f"{end} > {i}", f"{i} + {by if by.isdigit() else 2} <= {end}"])
+        body = [line.replace(f"{i} += 1;", f"{i} += {by};") for line in body]
         # the step at the end, at the start or between
         k = r.choice([len(body), len(body), 0])
-        return [f"var {i} = {start}", f"while {i} < {r.choice([end, end, end, 'n - ' + str(r.randrange(3))])} {{", *body[:k], step, *body[k:], "}"]
+        first = [f"let stride = (a & 1) + {r.randrange(1, 4)}"] if by == "stride" else []
+        return ["if true {", *("    " + line for line in [*first, f"var {i} = {start}", f"while {until} {{", *body[:k], f"    {i} += {by}", *body[k:], "}"]), "}"]
 
     # -- the program -----------------------------------------------------------
 
