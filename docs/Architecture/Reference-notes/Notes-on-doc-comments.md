@@ -280,7 +280,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 11: closure can't change what it captures (D48, D93), so all the state of an adapter is in its struct. An iterator is a value: a copy keeps its own position. The sources of the built-in types are methods of the implicit modules: `xs.iter()` (`std.list`) and `m.iter()` (`std.map`).
 - line 86: The values `step` gives, starting from `state`: `step(s)` is `Some((value, next state))`, or `None` to end. A closure can't keep state of its own (D48), so the state goes in and comes back out.
 
-## lib/std/image/jpeg.my
+## lib/std/image/jpeg/jpeg.my
 
 - line 1: std.image.jpeg: JPEG decoding (MYLA-962) and baseline encoding (MYLA-963).
 - line 9: It gives what libjpeg gives with its defaults, bit for bit (D313, decision 7): the IDCT is libjpeg's "islow" (jidctint.c, the integer one with 13 bits of fraction), the chroma is upsampled by its "fancy" triangle filters where

@@ -1,0 +1,272 @@
+// std.image.jpeg.cases: std.image.jpeg's tests: what it reads and writes
+// against libjpeg. No module imports it, so no program loads it.
+
+import std.image as image
+from std.image import Image, Image8, ImageInfo, ImageError, Layout
+import std.list as list_m // `filled`
+import std.checksum as checksum_m // the pixel hashes
+import std.encoding as encoding_m // the JPEG files, in hex
+import std.option as option_m // `unwrap_or`
+from ..jpeg import Subsampling, info, decode, decode_with_meta, orientation, apply_orientation, encode
+from .tables import natural_order, luma_quant, chroma_quant, std_huffman
+from .decoder import new_decoder
+
+// The tests' JPEG files, made by Pillow 13 (libjpeg-turbo 3.2), with the
+// CRC-32 of the samples Pillow decodes from them (Adobe CMYK converted to
+// RGB as `cmyk_to_rgb` does): 8x8 gray; 16x16 4:2:0; 13x9 4:2:2 (partial
+// MCUs); the 16x16 one progressive; 16x8 4:4:4 with a restart marker a
+// block; 8x8 Adobe CMYK; 2x1 4:2:0 (too narrow for the triangle filter);
+// 8x8 gray with JFIF at 72x96 dpi, EXIF orientation 6 and an ICC "profile".
+// And broken ones, each decoded by Pillow too: the 16x16 gray one cut in
+// its scan, with EOI put back; 64x8 gray with a restart marker every 2
+// blocks, an interval cut to a third ("short_interval") or left out with its
+// marker ("lost_interval"); 8x8 YCbCr with a scan a component, Cr's left
+// out; and 64x16 gray progressive with a restart every 2 blocks, an
+// interval of its first AC scan cut to a quarter.
+fun test_jpeg(name: str) -> [uint8] {
+    let hex = match name {
+        "gray8" => "ffd8ffe000104a46494600010100000100010000ffdb004300080606070605080707070909080a0c140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27393d38323c2e333432ffc0000b080008000801011100ffc40014000100000000000000000000000000000001ffc40017100003010000000000000000000000000000074481ffda0008010100003f00121361ffd9"
+        "s420" => "ffd8ffe000104a46494600010100000100010000ffdb004300080606070605080707070909080a0c140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27393d38323c2e333432ffdb0043010909090c0b0c180d0d1832211c213232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232ffc00011080010001003012200021101031101ffc4001500010100000000000000000000000000000607ffc4001910000105000000000000000000000000000005062231a1ffc4001501010100000000000000000000000000000103ffc4001a110002020300000000000000000000000000030105062131ffda000c03010002110311003f009ea637aa182f4d6f5430509adea860bd35bf50c2ab7c063f7fcd9fffd9"
+        "s422" => "ffd8ffe000104a46494600010100000100010000ffdb00430006040506050406060506070706080a100a0a09090a140e0f0c1017141818171416161a1d251f1a1b231c1616202c20232627292a29191f2d302d283025282928ffdb0043010707070a080a130a0a13281a161a2828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828ffc00011080009000d03012100021101031101ffc4001500010100000000000000000000000000000607ffc40020100001020505000000000000000000000000050601020723a12431323481ffc40017010003010000000000000000000000000004050607ffc4001d110001020700000000000000000000000000010602052123313261ffda000c03010002110311003f0028dea6fc6ce0a3a5d37d3c2ce012098f46ed172db4a8bdbdb4be1464ceb934b8337686887fffd9"
+        "prog" => "ffd8ffe000104a46494600010100000100010000ffdb004300080606070605080707070909080a0c140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27393d38323c2e333432ffdb0043010909090c0b0c180d0d1832211c213232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232ffc20011080010001003012200021101031101ffc4001500010100000000000000000000000000000506ffc4001501010100000000000000000000000000000102ffda000c030100021003100000019e5d4628ffc400161000030000000000000000000000000000000304ffda00080101000105025ce2e71738b9cfffc400161100030000000000000000000000000000000405ffda0008010301013f019ef9ffc4001511010100000000000000000000000000000200ffda0008010201013f012effc40014100100000000000000000000000000000020ffda0008010100063f021fffc4001510010100000000000000000000000000000061ffda0008010100013f21924924ffda000c030100020003000000106fffc400161100030000000000000000000000000000002131ffda0008010301013f108b3fffc4001511010100000000000000000000000000000001ffda0008010201013f108bffc4001610000300000000000000000000000000000031c1ffda0008010100013f105c899132224fffd9"
+        "restart" => "ffd8ffe000104a46494600010100000100010000ffdb00430006040506050406060506070706080a100a0a09090a140e0f0c1017141818171416161a1d251f1a1b231c1616202c20232627292a29191f2d302d283025282928ffdb0043010707070a080a130a0a13281a161a2828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828ffc00011080008001003011100021101031101ffc4001500010100000000000000000000000000000506ffc4001910000105000000000000000000000000000005072332a1ffc400160101010100000000000000000000000000060304ffc4001c1100020202030000000000000000000000000502310622012151ffdd00040001ffda000c03010002110311003f009b446bab061822dfbb0eaaca6b63ffd07111aeac18460d79f44caf29ad8fffd9"
+        "cmyk" => "ffd8ffee000e41646f626500640000000000ffdb00430006040506050406060506070706080a100a0a09090a140e0f0c1017141818171416161a1d251f1a1b231c1616202c20232627292a29191f2d302d283025282928ffc000140800080008044311004d11005911004b1100ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffda000e0443004d0059004b00003f004fd967fe5d3f0a4ff867affa74ff00c76bce3c37a0614ac8acefc96c1dbc9c7e4303fce315f54d7fffd9"
+        "tiny" => "ffd8ffe000104a46494600010100000100010000ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f171816141812141514ffdb00430103040405040509050509140d0b0d1414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414ffc00011080001000203012200021101031101ffc4001500010100000000000000000000000000000004ffc4001b100100000700000000000000000000000000010305063674b2ffc40014010100000000000000000000000000000008ffc4001f110000030900000000000000000000000000010402030533357173b1b2ffda000c03010002110311003f00a2ddc7e99ab2b88003b2a9ef2e7b02b8f5595e46fa31ffd9"
+        "meta" => "ffd8ffe000104a46494600010101004800600000ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffe200244943435f50524f46494c450001016e6f74207265616c6c7920612070726f66696c65ffdb004300080606070605080707070909080a0c140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27393d38323c2e333432ffc0000b080008000801011100ffc40014000100000000000000000000000000000001ffc400171000030100000000000000000000000000001764a2ffda0008010100003f001212e4ffd9"
+        "cut" => "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080010001001011100ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffda0008010100003f00af34fe524692cdfbcde3ca4917cc5ced077a0181dc1cf218e7fde6b36a6482254ddb0ac8599565dcd31c31ffd9"
+        "short_interval" => "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008004001011100ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffdd00040002ffda0008010100003f00a81164867d97332858834b733b36c7919b6e7819dbc9e47276af6049b723bdb14453e5dd48c2404c413185e9c1dc080e38393d403d057fffd061b6674591423bf1e64b20055898f693bcffd17c7989a56923bf9093e6abb4e8802649dc307a124e48ec383ce2aaf9304c2596658413bf695d8be5e1c027200c90189e98e7248e2bffd25b98dae0db99372da4120733246bb5982e4f0cc413920601393bc8dc4fca4fb458ce96ad6ee8ac163320f28a86cb28206dcb600c120f56c9ea2bffd9"
+        "lost_interval" => "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008004001011100ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffdd00040002ffda0008010100003f00a81164867d97332858834b733b36c7919b6e7819dbc9e47276af6049b723bdb14453e5dd48c2404c413185e9c1dc080e38393d403d057fffd061b6674591423bf1e64b20055898f693bc3027a3750c7a91c9c121b8586d956da195045e63b12e41e98cf24601de30727a1181cb1fffd25b98dae0db99372da4120733246bb5982e4f0cc413920601393bc8dc4fca4fb458ce96ad6ee8ac163320f28a86cb28206dcb600c120f56c9ea2bffd9"
+        "no_cr_scan" => "ffd8ffe000104a46494600010100000100010000ffdb00430024272a262c2e362d3636302c3438282924243333244824423c3042422b4e4e474e2b474034543c443c24245a513f2d36484c42382e603a5b5045546c484b3140ffc00011080008000803011100021100031100ffc4003a0000010501010101010100000000000000000102030405060708090a0b100100020202030000000000000000000001021112210031224151ffda0008010100003f00d218972b5ef7232f1f9d68ca49b42cf74bcfffc400390000010501010101010100000000000000000102030405060708090a0b1001000202030100000000000000000000011121022212314161ffda0008010200003f00cb492140e5b6b43f3d60c6c0ac7a6e5fffd9"
+        "prog_short" => "ffd8ffe000104a46494600010100000100010000ffdb0043000d090a0b0a080d0b0a0b0e0e0d0f13201513121213271c1e17202e2931302e292d2c333a4a3e333646372c2d405741464c4e525352323e5a615a50604a51524fffc2000b080010004001011100ffc40017000003010000000000000000000000000000010203ffdd00040002ffda000801010000000117ffd09cbfffd123ffd267ffd3cabfffd483ffd579ff00ffd6aaffc4001c1001010002030101000000000000000000010211120003210422ffda0008010100010502db126ef3ffd0f2ffd136d6436fffd2ed58bcbcffd31a3a3c1fffd49fd258fd1fffd5d4c6b59fffd6072b04ff00ffc4002310000104020104030100000000000000000100021121123122415171d13281e1f0ffda0008010100063f0287720deda2b13cae2ac2ffd005cec89a395852f680244f885fffd105c2cea1b10a2da1bd5bad2fffd20e3f11e294888b88b5ffd307169fa8433716b1a6847f765fffd4194913d2e550d3afdfeaffd5711da8a97926b2875d4cafffd669e0608d0f683e24883e42ffc40021100002020201040300000000000000000001112131005141618191f071b1d1ffda0008010100013f2132025472ec181d6ba0b63088828d5a7a474f4cff00ffd0bad11133641356964c470007641f53cfffd14d420b201b9113f79b0cba8a676e7eb3ffd21c0ca07201c8f9a3f9908026ea015e7e33ffd310476b82793e456b018584177694781e6f3fffd44e2e00356e553d9dac464c092797e43b167fffd502416714c46e08ae40d019c4050683dd67ffd6256483a1fe35df19822c9268240e3dd67fffda0008010100000010bfffd0ff00ffd1ff00ffd23fffd3ff00ffd4ff00ffd5ff00ffd63fffc4001b10010101010101010100000000000000000111213100415171ffda0008010100013f1058b91740ec7ec5430b483d774003d626f00c38051208f3ffd0a646901138827a06571b7cd18d991db062541de1937fffd196d170169609d129359f4d9bb144297376bb51941cf7ffd2490e60604928c2d1bafc55ecb54b0f4a1452954381b3ffd3e184740e22a45c2245b03cac796561506a5860c5549effd450f3d8e31488a5d28d20becb81e38020c5b0b0315bbeffd50ded2980c81d94e8236553aedc62aa2b4d0b828bfc07ffd65269b295346aadec768b6c31c5c3155bf25a27f60bffd9"
+        _ => ""
+    }
+    return encoding_m.hex_decode(hex).unwrap_or([])
+}
+
+// Whether `b` decodes to a `w` by `h` image of `layout` whose samples'
+// CRC-32 is `crc`.
+fun decodes_to(b: [uint8], w: int, h: int, layout: Layout, crc: uint32) -> bool {
+    return match decode(b, image.MAX_PIXELS) {
+        Ok(img) => img.width == w && img.height == h && img.layout == layout && img.data.len() == w * h * layout.channels() && checksum_m.crc32_bytes(img.data) == crc
+        Err(_) => false
+    }
+}
+
+#test
+fun decodes_as_libjpeg_does() {
+    assert(decodes_to(test_jpeg("gray8"), 8, 8, Layout.Gray, 0xd0e6c7f1u32), "gray")
+    assert(decodes_to(test_jpeg("s420"), 16, 16, Layout.Rgb, 0x18dfb1deu32), "4:2:0")
+    assert(decodes_to(test_jpeg("s422"), 13, 9, Layout.Rgb, 0xa3065995u32), "4:2:2")
+    assert(decodes_to(test_jpeg("prog"), 16, 16, Layout.Rgb, 0x18dfb1deu32), "progressive")
+    assert(decodes_to(test_jpeg("restart"), 16, 8, Layout.Rgb, 0x5b3e792bu32), "restart markers")
+    assert(decodes_to(test_jpeg("cmyk"), 8, 8, Layout.Rgb, 0x679c96a0u32), "Adobe CMYK")
+    assert(decodes_to(test_jpeg("tiny"), 2, 1, Layout.Rgb, 0x0edd6215u32), "2x1")
+    assert(decodes_to(test_jpeg("meta"), 8, 8, Layout.Gray, 0xca7ed650u32), "with metadata")
+}
+
+// As libjpeg does with what its scans lack (jdhuff.c, jdphuff.c,
+// jdmarker.c): once an interval's data has run out, the rest of its MCUs
+// are left as they are (a sequential block gray), until a restart marker;
+// a restart marker out of turn resynchronised as `jpeg_resync_to_restart`
+// does; a component no scan reached gray.
+#test
+fun decodes_what_is_left_as_libjpeg_does() {
+    assert(decodes_to(test_jpeg("cut"), 16, 16, Layout.Gray, 0x7f549828u32), "cut in the scan")
+    assert(decodes_to(test_jpeg("short_interval"), 64, 8, Layout.Gray, 0xfcc78238u32), "an interval cut short")
+    assert(decodes_to(test_jpeg("lost_interval"), 64, 8, Layout.Gray, 0xe7c81b86u32), "an interval left out")
+    assert(decodes_to(test_jpeg("no_cr_scan"), 8, 8, Layout.Rgb, 0x2a954746u32), "no scan of Cr")
+    assert(decodes_to(test_jpeg("prog_short"), 64, 16, Layout.Gray, 0x9a18764au32), "progressive, an interval cut short")
+}
+
+#test
+fun reads_the_metadata() {
+    let b = test_jpeg("meta")
+    match decode_with_meta(b, image.MAX_PIXELS) {
+        Ok((img, m)) => {
+            assert(img.width == 8 && m.jfif && m.density_unit == 1 && m.density_x == 72 && m.density_y == 96)
+            assert(m.orientation == 6 && m.exif.len() == 26 && m.exif[0] == 0x4Du8)
+            assert(m.icc == [0x6Eu8, 0x6Fu8, 0x74u8, 0x20u8, 0x72u8, 0x65u8, 0x61u8, 0x6Cu8, 0x6Cu8, 0x79u8, 0x20u8, 0x61u8, 0x20u8, 0x70u8, 0x72u8, 0x6Fu8, 0x66u8, 0x69u8, 0x6Cu8, 0x65u8])
+            assert(m.adobe_transform == -1 && !m.progressive && m.components == 1)
+        }
+        Err(_) => assert(false, "meta")
+    }
+    assert(orientation(b) == 6)
+    match decode_with_meta(test_jpeg("prog"), image.MAX_PIXELS) {
+        Ok((_, m)) => assert(m.progressive && m.components == 3 && m.orientation == 1 && m.exif.len() == 0 && m.icc.len() == 0)
+        Err(_) => assert(false, "prog")
+    }
+    match decode_with_meta(test_jpeg("cmyk"), image.MAX_PIXELS) {
+        Ok((_, m)) => assert(!m.jfif && m.adobe_transform == 0 && m.components == 4)
+        Err(_) => assert(false, "cmyk")
+    }
+    assert(info(test_jpeg("s422")) == Ok(ImageInfo { width: 13, height: 9, layout: Layout.Rgb, bit_depth: 8, frames: 1, format: "jpeg" }))
+    assert(info(test_jpeg("gray8")) == Ok(ImageInfo { width: 8, height: 8, layout: Layout.Gray, bit_depth: 8, frames: 1, format: "jpeg" }))
+}
+
+#test
+fun refuses_what_it_does_not_read() {
+    var b = test_jpeg("gray8")
+    b[90] = 0xC9u8
+    assert(decode(b, image.MAX_PIXELS) == Err(ImageError.Unsupported("arithmetic coding")))
+    b[90] = 0xC3u8
+    assert(decode(b, image.MAX_PIXELS) == Err(ImageError.Unsupported("lossless JPEG")))
+    b[90] = 0xC5u8
+    assert(decode(b, image.MAX_PIXELS) == Err(ImageError.Unsupported("hierarchical JPEG")))
+    b[90] = 0xC0u8
+    b[93] = 12u8
+    assert(decode(b, image.MAX_PIXELS) == Err(ImageError.Unsupported("12-bit samples")))
+    b[93] = 8u8
+    assert(decode(b, 63i64) == Err(ImageError.TooLarge(64i64)))
+    assert(decode(b, 64i64) != Err(ImageError.TooLarge(64i64)))
+    // no SOI, nothing after it, no scan
+    assert(decode(b[1:], image.MAX_PIXELS) == Err(ImageError.BadSignature))
+    assert(decode(b[:2], image.MAX_PIXELS) == Err(ImageError.Truncated))
+    assert(decode(b[:149], image.MAX_PIXELS) == Err(ImageError.Truncated))
+    // a segment longer than the data
+    assert(decode(b[:100], image.MAX_PIXELS) == Err(ImageError.Truncated))
+}
+
+#test
+fun broken_files_are_errors_or_images() {
+    // cuts, and bytes changed: an Err or an image, never a runtime error
+    let s = test_jpeg("prog")
+    var i = 0
+    while i < s.len() {
+        match decode(s[:i], image.MAX_PIXELS) {
+            Ok(img) => assert(img.data.len() == 16 * 16 * 3)
+            Err(_) => {}
+        }
+        i += 9
+    }
+    var b = test_jpeg("s420")
+    for k in 0..40 {
+        let at = (k * 37 + 11) % b.len()
+        b[at] = b[at] ^ ((k * 53 + 1) as uint8)
+        match decode(b, 4096i64) {
+            Ok(img) => assert(img.data.len() == img.width * img.height * img.layout.channels())
+            Err(_) => {}
+        }
+    }
+}
+
+// A 3x2 Gray image 0 1 2 / 3 4 5 turned by orientation `o`: its width and
+// samples.
+#test(1)[(3, [0u8, 1u8, 2u8, 3u8, 4u8, 5u8])]
+#test(2)[(3, [2u8, 1u8, 0u8, 5u8, 4u8, 3u8])]
+#test(3)[(3, [5u8, 4u8, 3u8, 2u8, 1u8, 0u8])]
+#test(4)[(3, [3u8, 4u8, 5u8, 0u8, 1u8, 2u8])]
+#test(5)[(2, [0u8, 3u8, 1u8, 4u8, 2u8, 5u8])]
+#test(6)[(2, [3u8, 0u8, 4u8, 1u8, 5u8, 2u8])]
+#test(7)[(2, [5u8, 2u8, 4u8, 1u8, 3u8, 0u8])]
+#test(8)[(2, [2u8, 5u8, 1u8, 4u8, 0u8, 3u8])]
+#test(9)[(3, [0u8, 1u8, 2u8, 3u8, 4u8, 5u8])]
+fun oriented(o: int) -> (int, [uint8]) {
+    let img: Image8 = Image { width: 3, height: 2, layout: Layout.Gray, data: [0u8, 1u8, 2u8, 3u8, 4u8, 5u8] }
+    let t = apply_orientation(img, o)
+    return (t.width, t.data)
+}
+
+#test
+fun orientation_of_any_sample_type() {
+    let img: Image<uint16> = Image { width: 2, height: 1, layout: Layout.Gray, data: [7u16, 9u16] }
+    let t = apply_orientation(img, 6)
+    assert(t.width == 1 && t.height == 2 && t.data == [7u16, 9u16])
+    let f: Image<float32> = Image { width: 2, height: 1, layout: Layout.Gray, data: [0.5f32, 1.0f32] }
+    assert(apply_orientation(f, 2).data == [1.0f32, 0.5f32])
+}
+
+#test
+fun the_tables_are_annex_k() {
+    let nat = natural_order()
+    assert(nat.len() == 80 && nat[63] == 63 && nat[79] == 63)
+    var seen = list_m.filled(64, false)
+    for k in 0..64 {
+        seen[nat[k]] = true
+    }
+    for k in 0..64 {
+        assert(seen[k])
+    }
+    assert(luma_quant().len() == 64 && chroma_quant().len() == 64)
+    // each standard table is a complete code that libjpeg accepts
+    var d = new_decoder([], image.MAX_PIXELS, false)
+    for t in [0, 1, 4, 5] {
+        assert(d.hdef[t])
+    }
+    let (counts, symbols) = std_huffman(true, true)
+    assert(d.set_huffman(6, counts, symbols) == Ok(()))
+    assert(d.set_huffman(6, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], []) == Ok(()))
+    assert(d.set_huffman(6, [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 2, 3]) != Ok(()))
+    assert(d.set_huffman(6, [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 2]) == Ok(()))
+    assert(d.set_huffman(6, [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 2, 3]) != Ok(()))
+    // too many short codes, in the last slot: refused before its lookup table
+    // overflows into the next one (found by the fuzz runs)
+    assert(d.set_huffman(7, [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 2, 3]) != Ok(()))
+    assert(d.set_huffman(7, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], []) == Ok(()))
+}
+
+// The encoder's tests' image: `w` by `h` pixels of `layout`, each sample a
+// pattern of its position and channel.
+fun pattern(w: int, h: int, layout: Layout) -> Image8 {
+    let ch = layout.channels()
+    var data: [uint8] = []
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..ch {
+                data.push(((x * 29 + y * 47 + c * 71 + ((x * y) % 13) * 9) % 256) as uint8)
+            }
+        }
+    }
+    return Image { width: w, height: h, layout: layout, data: data }
+}
+
+// Whether `pattern(w, h, layout)` encodes to `n` bytes whose CRC-32 is
+// `crc`, and decodes again to an image of its size.
+fun encodes_to(w: int, h: int, layout: Layout, quality: int, s: Subsampling, n: int, crc: uint32) -> bool {
+    let b = encode(pattern(w, h, layout), quality, s)
+    let gray = !layout.is_color()
+    return decodes_to_size(b, w, h, gray) && b.len() == n && checksum_m.crc32_bytes(b) == crc
+}
+
+fun decodes_to_size(b: [uint8], w: int, h: int, gray: bool) -> bool {
+    return match decode(b, image.MAX_PIXELS) {
+        Ok(img) => img.width == w && img.height == h && img.layout == (if gray { Layout.Gray } else { Layout.Rgb })
+        Err(_) => false
+    }
+}
+
+// Each the bytes Pillow 13 (libjpeg-turbo 3.2) writes for the same pixels
+// (RGBA as RGB, gray + alpha as gray) at the same quality and subsampling,
+// `optimize` off.
+#test
+fun encodes_as_libjpeg_does() {
+    assert(encodes_to(16, 16, Layout.Rgb, 75, Subsampling.S420, 770, 0x5680e196u32), "16x16 4:2:0")
+    assert(encodes_to(13, 9, Layout.Rgb, 90, Subsampling.S422, 835, 0x04bbcda2u32), "13x9 4:2:2")
+    assert(encodes_to(9, 7, Layout.Rgb, 50, Subsampling.S444, 709, 0x5c8dc58cu32), "9x7 4:4:4")
+    assert(encodes_to(11, 10, Layout.Gray, 85, Subsampling.S420, 483, 0x47b2eb33u32), "11x10 gray")
+    assert(encodes_to(1, 1, Layout.Rgb, 85, Subsampling.S420, 634, 0x1cc6a35eu32), "1x1")
+    assert(encodes_to(17, 17, Layout.Rgba, 60, Subsampling.S420, 826, 0xffc0a9a4u32), "17x17 RGBA")
+    assert(encodes_to(5, 3, Layout.GrayAlpha, 95, Subsampling.S444, 390, 0x6eec7218u32), "5x3 gray + alpha")
+    assert(encodes_to(8, 8, Layout.Rgb, 1, Subsampling.S420, 632, 0xfbf5e6deu32), "quality 1")
+    assert(encodes_to(8, 8, Layout.Rgb, 100, Subsampling.S420, 866, 0x121d39a0u32), "quality 100")
+    assert(encodes_to(24, 18, Layout.Rgb, 85, Subsampling.S420, 1060, 0x6630c790u32), "24x18, dummy blocks")
+}
+
+#test
+fun encodes_what_it_can_and_nothing_else() {
+    // the headers as libjpeg writes them
+    let b = encode(pattern(3, 2, Layout.Gray), 50, Subsampling.S420)
+    assert(b[0:20] == [0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8, 0u8, 16u8, 0x4Au8, 0x46u8, 0x49u8, 0x46u8, 0u8, 1u8, 1u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 0u8])
+    assert(b[^2] == 0xFFu8 && b[^1] == 0xD9u8)
+    assert(info(b) == Ok(ImageInfo { width: 3, height: 2, layout: Layout.Gray, bit_depth: 8, frames: 1, format: "jpeg" }))
+    // every quality makes a file the decoder reads, and is clamped to 1..100
+    let img = pattern(5, 4, Layout.Rgb)
+    for q in [-5, 0, 1, 2, 10, 49, 50, 51, 99, 100, 101] {
+        assert(decodes_to_size(encode(img, q, Subsampling.S420), 5, 4, false), f"quality {q}")
+    }
+    assert(encode(img, 0, Subsampling.S420) == encode(img, 1, Subsampling.S420))
+    assert(encode(img, 120, Subsampling.S422) == encode(img, 100, Subsampling.S422))
+    // what JPEG can't hold, or an image whose data doesn't fit its size
+    assert(encode(Image { width: 0, height: 3, layout: Layout.Gray, data: [] }, 85, Subsampling.S420) == [])
+    assert(encode(Image { width: 70000, height: 1, layout: Layout.Gray, data: list_m.filled(70000, 0u8) }, 85, Subsampling.S420) == [])
+    assert(encode(Image { width: 2, height: 2, layout: Layout.Rgb, data: [1u8, 2u8, 3u8] }, 85, Subsampling.S420) == [])
+}

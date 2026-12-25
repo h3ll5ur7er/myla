@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "window"]) nil "window" false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (getfield (call (getfield (name "window") "symbol_char") [(int 65 nil false) (int 66 nil false)]) "unwrap_or") [(int 63 nil true)])]))]) [] [] nil false)
