@@ -2975,12 +2975,7 @@ impl CodeGen {
                 r = "%rax"
             }
             self.emit(format("xorps {}, {}", at, at))
-            if w < 64 && is_tfloat32(tgt) { self.emit(format("cvtsi2ssq {}, {}", r, at)) }
-            else {
-                self.emit(format("cvtsi2sdq {}, {}", r, at))
-                // (64 bits by way of the float64, as the interpreter does)
-                if is_tfloat32(tgt) { self.emit(format("cvtsd2ss {}, {}", at, at)) }
-            }
+            self.emit(format("cvtsi2{}q {}, {}", if is_tfloat32(tgt) { "ss" } else { "sd" }, r, at))
         }
         if home == "" { self.xmm_result(d, temp_base) }
         return true

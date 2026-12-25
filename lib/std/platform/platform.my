@@ -2266,9 +2266,15 @@ pub fun yield_cpu() {
 }
 
 // The worker parked while the 32-bit word at `addr` still holds `seen`
-// (it may also wake for no reason).
-pub fun park(addr: int64, seen: int64) {
-    sys(SYS_FUTEX, addr, FUTEX_WAIT_PRIVATE, seen)
+// (it may also wake for no reason), for `ns` at most unless that is 0.
+pub fun park(addr: int64, seen: int64, ns: int64) {
+    var ts: int64 = 0
+    if ns != 0 {
+        ts = __rt_addr("__clock_ts")
+        __store64(ts, ns / 1000000000)
+        __store64(ts + 8, ns % 1000000000)
+    }
+    sys5(SYS_FUTEX, addr, FUTEX_WAIT_PRIVATE, seen, ts, 0)
 }
 
 // One worker parked on the word at `addr` woken.

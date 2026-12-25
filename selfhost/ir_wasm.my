@@ -1104,19 +1104,14 @@ impl CodeGen {
         let fs = is_float_type(src)
         if ft {
             self.uses_float = true
-            var narrowed = is_tfloat32(tgt)
             if fs {
                 self.wasm_word_float(src)
-                if is_tfloat32(src) && !narrowed { self.emit("f64.promote_f32") }
-                narrowed = narrowed && !is_tfloat32(src)
+                if is_tfloat32(src) && !is_tfloat32(tgt) { self.emit("f64.promote_f32") }
+                if !is_tfloat32(src) && is_tfloat32(tgt) { self.emit("f32.demote_f64") }
             } else {
-                let (iw, signed) = match src { Type.TInt(iw, s) => (iw, s), _ => (64, true) }
-                // (64 bits to a float32 by way of the float64, as the
-                // interpreter does)
-                narrowed = narrowed && iw == 64
-                self.emit(format("{}convert_i64_{}", if narrowed { "f64." } else { wasm_ftype(tgt) }, if signed { "s" } else { "u" }))
+                let signed = match src { Type.TInt(_, s) => s, _ => true }
+                self.emit(format("{}convert_i64_{}", wasm_ftype(tgt), if signed { "s" } else { "u" }))
             }
-            if narrowed { self.emit("f32.demote_f64") }
             self.wasm_float_word(tgt)
             return
         }

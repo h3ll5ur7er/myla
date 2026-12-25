@@ -2879,7 +2879,8 @@ fun write_err_num(n: int64) {
 // `__heap_ptr` and `__heap_end`: a chunk of CHUNK bytes the platform maps
 // when the last one is full (none before the first cell, D106 (B)). A big
 // cell, one that doesn't fit in a chunk, gets a mapping of its own, as big
-// as it needs in whole pages, and gives it back when it is freed (D157);
+// as it needs in whole pages, and gives it back when it is freed (D157), but
+// for one the worker keeps for its next (`kept_or_unmapped`, MYLA-2161);
 // where the platform can't give memory back (wasm32) it goes on
 // `__big_free` instead, for a later big cell it is large enough for (the
 // review of 2026-11-06, R6: a power of two for every size and nothing
@@ -2984,6 +2985,7 @@ fun alloc_mapped(size: int64) -> int64 {
     if size + 16 > CHUNK {
         return alloc_big(size, 16, 0)
     }
+    kept_dropped()
     if os.HEAP_COMMIT != 0 {
         let c = chunk_reserved(16 + size)
         __store64(__rt_addr("__heap_ptr"), c + 16 + size)
@@ -3011,7 +3013,7 @@ pub fun free(p: int64) {
     // (a big cell's size is at least CHUNK - 32, an arena's at most half a
     // chunk)
     if size + 32 > CHUNK {
-        free_big(p, 16)
+        free_big(p)
         return
     }
     var slot = __rt_addr("__free_buckets") + size
@@ -3037,7 +3039,7 @@ pub fun alloc_tasks(n: int64) -> int64 {
     var slot = __rt_addr("__free_buckets") + size
     if size + 32 > CHUNK {
         // a big cell: a mapping of its own (D157)
-        return alloc_big(size, 32, __rt_get("__worker_id"))
+        return alloc_big_tasks(size)
     }
     if size > 4096 {
         let k = __bsr64(size - 1) + 1
@@ -3069,8 +3071,9 @@ pub fun alloc_tasks(n: int64) -> int64 {
 fun alloc_tasks_mapped(size: int64) -> int64 {
     var span = CHUNK
     if size + 32 > CHUNK {
-        return alloc_big(size, 32, __rt_get("__worker_id"))
+        return alloc_big_tasks(size)
     }
+    kept_dropped_tasks()
     if os.HEAP_COMMIT != 0 {
         let c = chunk_reserved(32 + size)
         __store64(c, __rt_get("__worker_id"))
@@ -3095,14 +3098,20 @@ fun alloc_tasks_mapped(size: int64) -> int64 {
 
 // A big cell of at least `size` bytes, `head` bytes after the start of its
 // mapping (16; with tasks 32, the first word the worker's number, as a
-// chunk's, though nothing reads it): a freed one large enough taken back
-// where the platform keeps memory, else a mapping of whole pages, aligned to
-// a chunk with tasks (`worker` its first word). Its size is all the mapping
-// holds after `head`.
+// chunk's, though nothing reads it): the one the worker keeps if it fits, or
+// a freed one large enough where the platform keeps memory, else a mapping of
+// whole pages, aligned to a chunk with tasks (`worker` its first word). Its
+// size is all the mapping holds after `head`.
 fun alloc_big(size0: int64, head: int64, worker: int64) -> int64 {
     let page: int64 = 65536
     let span = (size0 + head + page - 1) & -page
-    if !os.RETURNS_MEMORY {
+    if os.RETURNS_MEMORY {
+        // (with tasks `alloc_big_tasks` has looked: this worker keeps none)
+        let c = kept_taken(__rt_addr("__free_buckets") + KEPT, size0)
+        if c != 0 {
+            return c
+        }
+    } else {
         // (the platforms that keep memory run one worker, D125: no lock)
         var prev = __rt_addr("__big_free")
         var c = __load64(prev)
@@ -3131,6 +3140,17 @@ fun alloc_big(size0: int64, head: int64, worker: int64) -> int64 {
     return m + head
 }
 
+// `alloc_big` with tasks: a cell any worker keeps, if one fits.
+fun alloc_big_tasks(size: int64) -> int64 {
+    if os.RETURNS_MEMORY {
+        let c = kept_taken_tasks(size)
+        if c != 0 {
+            return c
+        }
+    }
+    return alloc_big(size, 32, __rt_get("__worker_id"))
+}
+
 // Whether the cell `p` now holds at least `want` bytes where it is: a big
 // cell that ends where the memory does, on a platform that doesn't give
 // memory back (wasm32, whose memory grows only at its end), the memory
@@ -3153,15 +3173,159 @@ fun grew_in_place(p: int64, want: int64) -> bool {
     return true
 }
 
-// The big cell `p` freed: its mapping given back, or kept for a later one
-// where the platform can't give memory back.
-fun free_big(p: int64, head: int64) {
+// The big cell `p` freed: kept by this worker or its mapping given back, or
+// on the list of them where the platform can't give memory back.
+fun free_big(p: int64) {
     if os.RETURNS_MEMORY {
-        os.unmap_memory(p - head, __load64(p - 16) + head)
+        kept_or_unmapped(p)
         return
     }
     __store64(p, __rt_get("__big_free"))
     __store64(__rt_addr("__big_free"), p)
+}
+
+// The big cell a worker keeps (MYLA-2161). A fresh mapping costs a page fault
+// for each page touched, most of the time of a program that makes a picture
+// of 4K again and again. So a worker keeps one big cell it freed, of at most
+// KEPT_MAX bytes and the larger of two, for the next that needs at least half
+// of it, its own or another worker's (a task goes on on any worker: each of
+// them would keep one of its cells). The kept cell goes back to the system
+//   - when anything else is mapped for the heap, a chunk or a big cell that
+//     fits no kept one, before it is: the heap's peak is higher by the rest
+//     of the chunks at most;
+//   - when nothing took it for KEPT_NS: seen when its worker waits, for a
+//     frame, a timer, a descriptor or in a sleep, which it interrupts for
+//     that (`kept_left`). A worker that never waits nor maps keeps it.
+// Its address, when it was freed and its size are in the heads of the lists
+// for 2^25 to 2^27 bytes, which nothing else reads (2^24's is looked at for
+// a cell that rounds up to a chunk). Only the worker itself puts a cell
+// there; whoever takes it, to use it or to give it back, exchanges the
+// address for 0 first and reads the cell only then.
+const KEPT: int64 = 4304                // from `__free_buckets`: 4104 + 25 * 8
+const KEPT_MAX: int64 = 67174400        // 64 MiB and the page its head is in
+const KEPT_NS: int64 = 1000000000
+
+// The big cell `p` freed: kept, or given back when it is too big or smaller
+// than the one kept already.
+fun kept_or_unmapped(p: int64) {
+    let size = __load64(p - 16)
+    if size > KEPT_MAX {
+        big_unmapped(p)
+        return
+    }
+    let slot = __rt_addr("__free_buckets") + KEPT
+    let old = __xchg64(slot, 0)
+    if old != 0 && __load64(old - 16) >= size {
+        big_unmapped(p)
+        __store_rel64(slot, old)
+        return
+    }
+    if old != 0 {
+        big_unmapped(old)
+    }
+    __store64(slot + 8, os.clock_ns())
+    __store64(slot + 16, size)
+    __store_rel64(slot, p)
+}
+
+// Whether a cell of `size` bytes does for one of `want`: at most twice as big,
+// as it is that big for as long as the program holds it.
+#test(33554432i64, 33554432i64)[true]
+#test(33554432i64, 33554433i64)[false]
+#test(33554432i64, 16777216i64)[true]
+#test(33554432i64, 16777215i64)[false]
+fun kept_fits(size: int64, want: int64) -> bool {
+    return size >= want && size <= want + want
+}
+
+// The cell kept in `slot` taken for one of `want` bytes, or 0 (given back if
+// it doesn't fit).
+fun kept_taken(slot: int64, want: int64) -> int64 {
+    let p = __xchg64(slot, 0)
+    if p == 0 {
+        return 0
+    }
+    if !kept_fits(__load64(p - 16), want) {
+        big_unmapped(p)
+        return 0
+    }
+    __store64(p - 8, 1)
+    return p
+}
+
+// `kept_taken` with tasks: this worker's or, if that doesn't fit, another's;
+// 0 when none does, all given back.
+fun kept_taken_tasks(want: int64) -> int64 {
+    let n = __rt_get("__exec_workers")
+    var w = __rt_get("__worker_id")
+    for _ in 0..n {
+        let slot = __rt_waddr("__free_buckets", w) + KEPT
+        // (its size as last written: the cell itself may be gone)
+        if __load64(slot) != 0 && kept_fits(__load64(slot + 16), want) {
+            let p = kept_taken(slot, want)
+            if p != 0 {
+                return p
+            }
+        }
+        w = (w + 1) % n
+    }
+    kept_dropped_tasks()
+    return 0
+}
+
+// The cell this worker keeps, if there is one, given back.
+fun kept_dropped() {
+    let p = __xchg64(__rt_addr("__free_buckets") + KEPT, 0)
+    if p != 0 {
+        big_unmapped(p)
+    }
+}
+
+// Every worker's.
+fun kept_dropped_tasks() {
+    for w in 0..__rt_get("__exec_workers") {
+        let slot = __rt_waddr("__free_buckets", w) + KEPT
+        if __load64(slot) != 0 {
+            let p = __xchg64(slot, 0)
+            if p != 0 {
+                big_unmapped(p)
+            }
+        }
+    }
+}
+
+// How many ns this worker may wait before it gives its kept cell back, 0
+// when it keeps none (any more: given back when its time is over).
+fun kept_left() -> int64 {
+    let slot = __rt_addr("__free_buckets") + KEPT
+    if __load64(slot) == 0 {
+        return 0
+    }
+    let left = __load64(slot + 8) + KEPT_NS - os.clock_ns()
+    if left > 0 {
+        return left
+    }
+    kept_dropped()
+    return 0
+}
+
+// This thread asleep for `n` ns, its kept cell given back when its time
+// comes.
+fun nap(n: int64) {
+    let left = kept_left()
+    if left == 0 || left >= n {
+        os.sleep_ns(n)
+        return
+    }
+    os.sleep_ns(left)
+    kept_dropped()
+    os.sleep_ns(n - left)
+}
+
+// The mapping of the big cell `p` given back: from the page its head is in.
+fun big_unmapped(p: int64) {
+    let start = p & -4096
+    os.unmap_memory(start, p - start + __load64(p - 16))
 }
 
 // `span` bytes (a multiple of CHUNK) mapped at an address that is a
@@ -3198,7 +3362,7 @@ fun alloc_drained(n: int64) -> int64 {
 // one given back wherever it is freed.
 pub fun free_tasks(p: int64) {
     if __load64(p - 16) + 32 > CHUNK {
-        free_big(p, 32)
+        free_big(p)
         return
     }
     let owner = __load64(p & -CHUNK)
@@ -3939,7 +4103,7 @@ fun exec_idle() {
             // then be missed until the pusher's own worker takes the frame)
             let seen = __load_acq64(__rt_addr("__exec_seq")) & 4294967295
             if exec_peek() == 0 {
-                os.park(__rt_addr("__exec_seq"), seen)
+                os.park(__rt_addr("__exec_seq"), seen, kept_left())
             }
             __fetch_add64(__rt_addr("__exec_sleepers"), -1)
         }
@@ -3991,7 +4155,7 @@ pub fun wall_ns() -> int64 {
 // in a program without tasks, the interpreter's sleeping tasks).
 pub fun sleep_ns(n: int64) {
     if n > 0 {
-        os.sleep_ns(n)
+        nap(n)
     }
 }
 
@@ -4638,8 +4802,9 @@ fun timer_sift(cell: int64, i0: int64, n: int64) {
 }
 
 // The poll of an idle worker (it holds `__exec_polling`): until the nearest
-// deadline, or a push or a new timer wakes it, unless a frame is queued
-// already; then the timers that passed fire.
+// deadline, its kept big cell's too (`kept_left`), or a push or a new timer
+// wakes it, unless a frame is queued already; then the timers that passed
+// fire.
 fun exec_poll() {
     if exec_peek() == 0 {
         var timeout: int64 = -1
@@ -4655,6 +4820,10 @@ fun exec_poll() {
             }
         }
         give_lock(lock)
+        let left = kept_left()
+        if left != 0 && (timeout < 0 || left < timeout * 1000000) {
+            timeout = (left + 999999) / 1000000
+        }
         if timeout != 0 && __rt_get("__exec_poller") <= 0 {
             // no poller (the system gave none): the timers kept by a nap
             // of at most a millisecond at a time, a push seen after it
@@ -5572,7 +5741,7 @@ pub fun park_alone(w: int64) {
         if ms < 0 {
             exec_stuck()
         }
-        os.sleep_ns(ms * 1000000)
+        nap(ms * 1000000)
         st = 3
     }
     __store64(w + 48, st)

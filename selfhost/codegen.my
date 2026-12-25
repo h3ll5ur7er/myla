@@ -3329,10 +3329,12 @@ impl CodeGen {
         if is_tfloat(tgt) {
             // from a uint64: `emit_to_float` converts the other types in the
             // %xmm registers. One with the high bit set can't go through the
-            // signed `cvtsi2sd`: halve with round-to-odd, convert, double.
+            // signed `cvtsi2sd` (a float32's `cvtsi2ss`, rounded once,
+            // MYLA-2110): halve with round-to-odd, convert, double.
             // `cvtsi2sd` writes only the low half of %xmm0: cleared first, so
             // that it needn't wait for %xmm0's last value (MYLA-950)
             self.uses_float = true
+            let width = if is_tfloat32(tgt) { "ss" } else { "sd" }
             self.emit("xorps %xmm0, %xmm0")
             let direct = self.label()
             let done = self.label()
@@ -3342,14 +3344,12 @@ impl CodeGen {
             self.emit("shrq $1, %rcx")
             self.emit("andq $1, %rax")
             self.emit("orq %rax, %rcx")
-            self.emit("cvtsi2sdq %rcx, %xmm0")
-            self.emit("addsd %xmm0, %xmm0")
+            self.emit(format("cvtsi2{}q %rcx, %xmm0", width))
+            self.emit(format("add{} %xmm0, %xmm0", width))
             self.emit(format("jmp {}", done))
             self.emit(format("{}:", direct))
-            self.emit("cvtsi2sdq %rax, %xmm0")
+            self.emit(format("cvtsi2{}q %rax, %xmm0", width))
             self.emit(format("{}:", done))
-            // (a float32 by way of the float64, as the interpreter does)
-            if is_tfloat32(tgt) { self.emit("cvtsd2ss %xmm0, %xmm0") }
             self.emit("movq %xmm0, %rax")
             return
         }

@@ -63,6 +63,8 @@ SUITES = [
     "tests.burn.test_slot_scopes",
     # float32 results to the last bit (MYLA-1020)
     "tests.burn.test_float32",
+    # the big cells the workers keep (MYLA-2161)
+    "tests.burn.test_big_cells",
     # integer overflow, checked and plain (D175)
     "tests.burn.test_overflow",
     # an element's bounds check, per element and index type (MYLA-2033)
