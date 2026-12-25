@@ -1315,7 +1315,9 @@ impl CodeGen {
             let tr = self.want_index_trap(is_str, f.temps[i])
             if tr == "" { self.a64_trap("__trap_index", p.line, p.col) }
             else {
-                self.a64_ld("x11", fr, i)
+                // (where the check read it: a value just computed for it alone
+                // may never have been stored, MYLA-2193)
+                if known { self.a64_ld("x11", fr, i) } else if at != "x11" { self.emit(format("mov x11, {}", at)) }
                 self.emit(x11_widened(f.temps[i], "1"))
                 self.emit("mov x2, x12")
                 self.a64_value_trap(tr, p.line, p.col)
