@@ -607,8 +607,8 @@ class AcceptWakes(unittest.TestCase):
                 lines = p.stdout.split()
                 self.assertEqual((p.stderr, p.returncode, lines[-1:]), ("", 0, ["200"]))
                 woken[waiting] = lines.count("try") - waiting
-        sys.stderr.write(f"\nAcceptWakes: {woken[2000]} tries of woken tasks for 200 connections beside 2,000 accepting, "
-                         f"{woken[200]} beside 200\n")
+        log_figures(f"AcceptWakes: {woken[2000]} tries of woken tasks for 200 connections beside 2,000 accepting, "
+                    f"{woken[200]} beside 200")
         for waiting, n in woken.items():
             # the listener is armed again before the woken task has taken its
             # connection, so another may be woken for nothing: about two a
