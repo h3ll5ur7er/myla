@@ -12,7 +12,7 @@ Until the Python toolchain was retired (D101, [[MYLA-219]]), the Python interpre
 | --- | --- |
 | integers | `VInt(int64)`, in the type's width after every operation: an operation whose result doesn't fit is the runtime error `integer overflow`, a shift's count past the width `shift amount out of range` (D175; `add_overflows`, `sub_overflows` and `mul_overflows` of [[selfhost/checker.my]], with the result already computed; the interpreter's own arithmetic through the wrapping methods, so it can't overflow where it runs interpreted itself); `wrapping_*` wraps |
 | `char` | `VChar(int64)`, the code point |
-| floats | `VFloat(float64)`; `float32` results are rounded to single precision |
+| floats | `VFloat(float64)`; `float32` results are rounded to single precision (a 64-bit integer cast to one is rounded to odd on the way to the `float64`, so to the nearest `float32` once, D691) |
 | `bool`, `str` | `VBool`, `VStr` (a host `str`: bytes) |
 | no value | `VUnit` |
 | struct, tuple, enum | `VStruct(name, field names, values)`, `VTuple(elements)`, `VEnum(enum, variant, payload)` |

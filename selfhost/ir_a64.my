@@ -1855,14 +1855,9 @@ impl CodeGen {
                 }
                 self.emit(format("fcvt {}, {}", a64_fname(to, tgt), a64_fname(v, src)))
             } else {
-                let (w, signed) = match src { Type.TInt(w, s) => (w, s), _ => (64, true) }
+                let signed = match src { Type.TInt(_, s) => s, _ => true }
                 let o = if signed { "scvtf" } else { "ucvtf" }
-                let x = self.a64_in("x10", fr, a)
-                if w == 64 && is_tfloat32(tgt) {
-                    // by way of the float64, as the interpreter does
-                    self.emit(format("{} d0, {}", o, x))
-                    self.emit(format("fcvt {}, d0", a64_fname(to, tgt)))
-                } else { self.emit(format("{} {}, {}", o, a64_fname(to, tgt), x)) }
+                self.emit(format("{} {}, {}", o, a64_fname(to, tgt), self.a64_in("x10", fr, a)))
             }
             self.a64_fst(to, fr, d)
             return

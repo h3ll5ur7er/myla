@@ -133,7 +133,7 @@ fun main() {
 | From, to | What happens |
 | --- | --- |
 | integer to integer | keeps the low bits: a value that doesn't fit changes (`300 as uint8` is 44) |
-| integer to float | the nearest float |
+| integer to float | the nearest value the float type has, halfway cases to the even one (`16777217 as float32` is 16777216) |
 | float to integer | cuts off the fraction; too large or small gives the type's limit, NaN gives 0 |
 | `float64` to `float32` | rounds |
 | integer to `char` | the character with that number; an invalid one is a runtime error |

@@ -6839,9 +6839,11 @@ fun cast_value(v: Value, src: Option<Type>, tgt: Option<Type>) -> Value {
     match t {
         Type.TChar => { return Value.VChar(as_int(v)) },
         Type.TFloat(w) => {
-            var f = as_float(v)
             let from_u64 = match src { Some(Type.TInt(sw, ss)) => sw == 64 && !ss, _ => false }
-            if from_u64 { f = (as_int(v) as uint64) as float64 }
+            let f = match v {
+                Value.VInt(n) => int_to_float(n, !from_u64, w),
+                _ => as_float(v),
+            }
             return Value.VFloat(round_float(f, tgt))
         },
         Type.TInt(w, s) => {
@@ -6851,6 +6853,27 @@ fun cast_value(v: Value, src: Option<Type>, tgt: Option<Type>) -> Value {
         _ => {},
     }
     return v
+}
+
+// The integer `n` (a uint64's bits, if not `signed`) as a float64 which
+// `round_float` rounds to the float of width `w` nearest to `n`. The digits
+// a float64 has no room for would be rounded twice on the way to a float32:
+// they become its last digit, set when any of them is (round to odd), which
+// no float32's middle has (MYLA-2110).
+#test(1152921573326323713, true, 32)[1152921573326325760.0] // just past a middle, 2^60 + 2^36
+#test(1152921573326323713, true, 64)[1152921573326323712.0]
+#test(-1152921573326323713, true, 32)[-1152921573326325760.0]
+#test(-1, false, 64)[18446744073709551616.0]
+#test(-1, false, 32)[18446744073709549568.0]
+fun int_to_float(n: int64, signed: bool, w: int32) -> float64 {
+    let negative = signed && n < 0
+    var m = n as uint64
+    if negative { m = m.wrapping_neg() }
+    if w == 32 && (m >> 53) != 0 && (m & 2047) != 0 {
+        m = (m & ~2047u64) | 2048
+    }
+    let f = m as float64
+    return if negative { -f } else { f }
 }
 
 // `f as` an integer of width `w`: truncate toward zero, clamp to the range,
