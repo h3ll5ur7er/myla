@@ -4,7 +4,7 @@
 //
 //   myla run   <file.my> [options] [args...]          build a program and run it (run_cmd.my)
 //   myla interp <file.my> [options] [args...]         interpret a program
-//   myla test  <file.my> [options]                    run its #test cases
+//   myla test  <file.my>... [options]                 run its #test cases (of several files: test_files.my)
 //   myla build <file.my> [-o <out>] [-g] [options]    compile to a native binary (--symbols: with its functions' names)
 //   myla check <file.my> [--target <t>] [options]     type-check it (prints `ok`), with <t>'s modules
 //   myla preview <file.my> [--list] [--only <name>] [--font <path>]  its #preview functions (preview_cmd.my)
@@ -42,6 +42,7 @@ from .stdroot import default_stdlib_root
 from .diag import render
 from .target import Target, Names, host, parse_target, target_names
 from .driver import cmd_build, cmd_interp, cmd_test, cmd_test_native, load_for_host, load_for_target
+from .test_files import cmd_test_files
 from .run_cmd import cmd_run, user_cache_root
 from .preview_cmd import cmd_preview
 from .interp import TestOptions, all_tests, DEFAULT_TIMEOUT
@@ -57,7 +58,8 @@ fun usage_lines() -> [str] {
         "  run   <file.my> [options] [args...]  build a program (as build --checked does, into a cache) and run it with these",
         "                                       arguments; interpreted where the assembler or linker is missing",
         "  interp <file.my> [options] [args...] interpret a program with these arguments",
-        "  test  <file.my> [--only <text>] [--list] [--native] [--target <t>] [--timeout <s>] [options]  run its #test cases",
+        "  test  <file.my>... [--only <text>] [--list] [--native] [--target <t>] [--timeout <s>] [options]  run its #test cases,",
+        "                                       or several files', each file's under its name",
         "                                       (--only: those whose function's name has the text; --list: name them without",
         "                                       running them; --native: natively, through a harness built for this machine or",
         "                                       --target's; --timeout: a case's time limit in seconds, 0 for none, default " + f"{DEFAULT_TIMEOUT})",
@@ -117,8 +119,8 @@ fun seconds_of(s: str) -> int32 {
 
 // A command's arguments: its file ("" in project mode), the load options,
 // `build`'s output, `-g` and `--symbols` (`names`, D518), `clean`'s `--deps`, `fetch`'s `--update`, `new`'s
-// name, `test`'s selection (D162), and the program's arguments (`run`, `interp`).
-struct CommandLine { file: str, opts: LoadOptions, output: str, names: Names, checked: bool, target: Target, deps: bool, update: bool, name: str, lib: bool, tests: TestOptions, native: bool, font: str, rest: [str] }
+// name, `test`'s selection (D162) and the files after the first (MYLA-2057), and the program's arguments (`run`, `interp`).
+struct CommandLine { file: str, opts: LoadOptions, output: str, names: Names, checked: bool, target: Target, deps: bool, update: bool, name: str, lib: bool, tests: TestOptions, more: [str], native: bool, font: str, rest: [str] }
 
 // A command line that can't be run: the message, and whether the usage
 // follows it (exit status 2; else 1).
@@ -130,11 +132,12 @@ struct CliError { msg: str, usage: bool }
 // `clean`, `--update` for `fetch`, `--only`, `--list`, `--native` and
 // `--timeout` for `test`. The first other argument is the file if
 // it ends in `.my` (else there is none: project mode); then `run` and `interp`
-// pass the rest to the program, `new` takes one name, and other commands reject them.
+// pass the rest to the program, `test` takes more files, `new` takes one name,
+// and other commands reject them.
 #test(["/work/myla/selfhost/main.my", "new", "freshlib", "more"])[Err(CliError { msg: "myla: unknown option 'more'", usage: true })]
 fun parse_command_line(argv: [str]) -> Result<CommandLine, CliError> {
     let cmd = argv[1]
-    var cl = CommandLine { file: "", opts: load_options(default_stdlib_root()), output: "", names: Names.Bare, checked: false, target: host(), deps: false, update: false, name: "", lib: false, tests: all_tests(), native: false, font: "", rest: [] }
+    var cl = CommandLine { file: "", opts: load_options(default_stdlib_root()), output: "", names: Names.Bare, checked: false, target: host(), deps: false, update: false, name: "", lib: false, tests: all_tests(), more: [], native: false, font: "", rest: [] }
     var positional = 0
     var j = 2
     while j < argv.len() {
@@ -223,6 +226,9 @@ fun parse_command_line(argv: [str]) -> Result<CommandLine, CliError> {
             cl.file = a
             positional = 1
             j = j + 1
+        } else if cmd == "test" && cl.file != "" && ends_with(a, ".my") {
+            cl.more.push(a)
+            j = j + 1
         } else if cmd == "run" || cmd == "interp" {
             cl.rest.push(a)
             positional = positional + 1
@@ -268,7 +274,7 @@ fun main() {
     if cmd == "check" || cmd == "build" { heap_huge_pages() }
     // the catalogs' command takes its own arguments (MYLA-1634)
     if cmd == "i18n" { exit(cmd_i18n(argv[2:])) }
-    var cl = CommandLine { file: "", opts: load_options(""), output: "", names: Names.Bare, checked: false, target: host(), deps: false, update: false, name: "", lib: false, tests: all_tests(), native: false, font: "", rest: [] }
+    var cl = CommandLine { file: "", opts: load_options(""), output: "", names: Names.Bare, checked: false, target: host(), deps: false, update: false, name: "", lib: false, tests: all_tests(), more: [], native: false, font: "", rest: [] }
     match parse_command_line(argv) {
         Ok(c) => { cl = c },
         Err(e) => {
@@ -328,6 +334,11 @@ fun main() {
         }
     }
     if cmd == "test" {
+        if cl.more.len() > 0 {
+            var files = [cl.file]
+            for f in cl.more { files.push(f) }
+            exit(cmd_test_files(files, cl.opts, cl.tests, cl.native, cl.target))
+        }
         if cl.native && !cl.tests.list { exit(cmd_test_native(cl.file, cl.opts, cl.tests, cl.target)) }
         exit(cmd_test(cl.file, cl.opts, cl.tests))
     }

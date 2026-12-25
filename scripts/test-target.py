@@ -144,8 +144,7 @@ def run_one(module: str, report_to: str | None = None) -> int:
 QUIET = {"tests.burn.test_http", "tests.burn.test_reactor_scaling"}
 
 
-# How many suites run side by side on CI's runners, for a shard's length: a
-# QUIET suite, alone, takes the time of so many
+# How many suites run side by side on CI's runners, for a shard's length
 SIDE_BY_SIDE = 4
 
 # About how many seconds the suites take (tests/burn/_weights.py), here
@@ -155,11 +154,6 @@ WEIGHTS = _weights.on(_native.HOST_TARGET)
 def weight(module: str) -> int:
     """About how many seconds a suite takes."""
     return WEIGHTS.get(module.removeprefix("tests.burn."), _weights.DEFAULT)
-
-
-def load(module: str) -> int:
-    """What a suite adds to its shard."""
-    return weight(module) * (SIDE_BY_SIDE if module in QUIET else 1)
 
 
 def longest_first(modules: list[str]) -> list[str]:
@@ -177,16 +171,22 @@ def shard_of(text: str) -> tuple[int, int]:
     return int(k), int(n)
 
 
+def length(modules: list[str]) -> float:
+    """About how many seconds a shard of these suites takes: four side by
+    side, which is no less than the longest of them, then the QUIET ones."""
+    beside = [weight(m) for m in modules if m not in QUIET]
+    return max(sum(beside) / SIDE_BY_SIDE, max(beside, default=0)) + sum(weight(m) for m in modules if m in QUIET)
+
+
 def shard(modules: list[str], k: int, n: int) -> list[str]:
     """The `k`th of `n` parts of the suites (from 1), about as long as each
-    other: each suite, the longest first, goes to the part with the least so
-    far, so that every job of a run finds the same split."""
+    other: each suite, the QUIET ones and then the longest first, goes to the
+    part that is the shortest with it, so that every job of a run finds the
+    same split."""
     parts: list[list[str]] = [[] for _ in range(n)]
-    loads = [0] * n
-    for m in sorted(modules, key=lambda m: (-load(m), m)):
-        at = loads.index(min(loads))
-        parts[at].append(m)
-        loads[at] += load(m)
+    for m in sorted(modules, key=lambda m: (m not in QUIET, -weight(m), m)):
+        # (of parts as long, the one with the least work)
+        min(parts, key=lambda p: (length([*p, m]), sum(map(weight, p)))).append(m)
     return parts[k - 1]
 
 
@@ -205,6 +205,8 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=1500, help="seconds a suite may run (default 1500)")
     ap.add_argument("--shard", type=shard_of, metavar="K/N",
                     help="only the Kth of N parts of the suites, about as long as each other (MYLA-2054)")
+    ap.add_argument("--shorter", type=int, metavar="SECONDS",
+                    help="only the suites that take less than this on CI's machine of this kind (scripts/test.sh fast)")
     ap.add_argument("--slowest", type=int, default=40, help="how many of the slowest tests to list (default 40)")
     ap.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--report-to", help=argparse.SUPPRESS)
@@ -229,6 +231,10 @@ def main() -> int:
                    for f in glob.glob(os.path.join(ROOT, "tests", "burn", "test_*.py")))
     modules = ([m if m.startswith("tests.") else "tests.burn." + m for m in args.modules]
                or (every if args.target == "host" else _targets.SUITES))
+    if args.shorter:
+        every_one = len(modules)
+        modules = [m for m in modules if weight(m) < args.shorter]
+        print(f"{len(modules)} of {every_one} suites, those under {args.shorter} s", flush=True)
     if args.shard:
         modules = shard(modules, *args.shard)
         print(f"shard {args.shard[0]} of {args.shard[1]}: {len(modules)} suites", flush=True)

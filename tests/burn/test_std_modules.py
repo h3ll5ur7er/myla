@@ -27,7 +27,7 @@ import unittest
 
 from ._native import BUILD_TARGET, CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, TEST_TARGET, target_flags
 from ._targets import program_excuse
-from ._tools import STDLIB_ROOT, selfhost_tool
+from ._tools import STDLIB_ROOT, report_blocks, selfhost_tool
 
 NOT_NATIVE = {"rt"}
 PLATFORMS = {"platform/platform", "platform/platform_wasm", "platform/platform_windows"}   # `platform` is Linux's (D161)
@@ -62,16 +62,44 @@ def _case_counts() -> dict[str, int]:
 _COUNTS = _case_counts()
 
 
+def _path(name: str) -> str:
+    return os.path.join(STDLIB_ROOT, "std", *(name + ".my").split("/"))
+
+
+def _myla_test(*args: str, timeout: int = 600) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    if TEST_TARGET == "wasm32-wasi":
+        env["MYLA_EMULATOR"] = f"node {_RUN_MJS}"
+    return subprocess.run([selfhost_tool("main"), "test", *args, "--stdlib", STDLIB_ROOT],
+                          capture_output=True, text=True, timeout=timeout, env=env)
+
+
 @functools.cache
 def _test(name: str, *flags: str) -> subprocess.CompletedProcess:
     """`myla test` of the module `name`, run once for the tests that read its
     report."""
-    path = os.path.join(STDLIB_ROOT, "std", *(name + ".my").split("/"))
-    env = dict(os.environ)
-    if TEST_TARGET == "wasm32-wasi":
-        env["MYLA_EMULATOR"] = f"node {_RUN_MJS}"
-    return subprocess.run([selfhost_tool("main"), "test", path, *flags, "--stdlib", STDLIB_ROOT],
-                          capture_output=True, text=True, timeout=600, env=env)
+    return _myla_test(_path(name), *flags)
+
+
+@functools.cache
+def _together(*flags: str) -> tuple[dict[str, str], subprocess.CompletedProcess]:
+    """The modules `_batch` names tested in one run, which builds what they
+    share once (MYLA-2057): each one's report, as its own run prints it
+    (test_harness_set), and the run."""
+    names = _batch()
+    proc = _myla_test(*map(_path, names), *flags, timeout=1400)
+    blocks = report_blocks(proc.stdout)
+    return {name: blocks[_path(name)] for name in names if _path(name) in blocks}, proc
+
+
+def _batch() -> list[str]:
+    """The modules run natively together: all of the target's but the
+    platform ones, each a program of its own, and those excused there."""
+    return [name for name in _modules() if name not in NOT_NATIVE | PLATFORMS and not _excuse(name)]
+
+
+def _excuse(name: str) -> str | None:
+    return program_excuse("std." + name.replace("/", "."))
 
 
 class StdModuleCases(unittest.TestCase):
@@ -113,10 +141,16 @@ class StdModuleCases(unittest.TestCase):
                 continue
             with self.subTest(module=name):
                 # a module whose cases need what the target lacks yet
-                why = program_excuse("std." + name.replace("/", "."))
+                why = _excuse(name)
                 if why:
                     self.skipTest(why)
-                self._passes_all(_test(name, *flags), name)
+                if name in PLATFORMS:
+                    self._passes_all(_test(name, *flags), name)
+                    continue
+                blocks, proc = _together(*flags)
+                n, got = _COUNTS[name], blocks.get(name, "no block in the report\n" + proc.stderr[-2000:])
+                self.assertTrue(got.endswith(f"\n{n}/{n} passed.\n"), got[-2000:])
+        self.assertEqual(_together(*flags)[1].returncode, 0)
 
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
     @unittest.skipIf(TEST_TARGET, "the native report is the host's: a target's is held to every case passed")
@@ -127,7 +161,11 @@ class StdModuleCases(unittest.TestCase):
             if name in NOT_NATIVE:
                 continue
             with self.subTest(module=name):
-                interp, native = _test(name), _test(name, "--native")
+                interp = _test(name)
+                if name not in PLATFORMS:
+                    self.assertEqual((_together("--native")[0].get(name), 0), (interp.stdout, interp.returncode))
+                    continue
+                native = _test(name, "--native")
                 if ON_WINDOWS and name == "platform/platform":
                     # Linux's std.platform: natively on Windows its place is
                     # platform_windows.my's, whose cases run there (S3)
@@ -136,6 +174,9 @@ class StdModuleCases(unittest.TestCase):
                     continue
                 self.assertEqual((native.stdout, native.stderr, native.returncode),
                                  (interp.stdout, interp.stderr, interp.returncode))
+        # what their cases write on stderr, one module after the other
+        native = _together("--native")[1]
+        self.assertEqual((native.stderr, native.returncode), ("".join(_test(name).stderr for name in _batch()), 0))
 
 
 class RootSpellings(unittest.TestCase):

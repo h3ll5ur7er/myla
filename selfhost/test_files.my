@@ -1,0 +1,107 @@
+// test_files.my -- the report of `myla test` on several files, a block for
+// each: the files named on the command line (`myla test a.my b.my`,
+// MYLA-2057), or a project's (project_cmd.my).
+
+from std.io import eprintln
+from .loader import LoadOptions
+from .target import Target
+from .driver import own_tests, test_in_own_job
+from .harness_set import harness_set, HarnessSet
+from .interp import TestOptions, TestRun
+from .diag import write_report   // the report, and why it failed (MYLA-1120)
+from .project import program_name
+
+// What a run of several files counted: the cases passed and all of them,
+// the files that have any, and those that didn't compile.
+#derive(Eq)
+pub struct Counts { passed: int32, total: int32, files: int32, broken: int32 }
+
+// The cases of each of `files` run (or listed), natively for `target` or
+// interpreted, and reported: a line `== <file>`, then what `myla test` of
+// the file alone reports; a file that doesn't compile on stderr. `before`
+// with what was counted; None when the report couldn't be written.
+pub fun report_files(files: [(str, LoadOptions)], sel: TestOptions, native: bool, target: Target, before: Counts) -> Option<Counts> {
+    if !native || sel.list {
+        var c = before
+        for (file, opts) in files { c = reported(c, file, own_tests(file, opts, sel))? }
+        return Some(c)
+    }
+    let set = harness_set(files, sel, target)
+    let c = report_set(set, files, sel, target, before)
+    set.remove()
+    return c
+}
+
+fun report_set(set: HarnessSet, files: [(str, LoadOptions)], sel: TestOptions, target: Target, before: Counts) -> Option<Counts> {
+    var c = before
+    var i = 0
+    while i < files.len() {
+        c = reported(c, files[i].0, set.run(i, sel, target))?
+        i += 1
+    }
+    return Some(c)
+}
+
+// `before` with the run of `file` added, its block written.
+fun reported(before: Counts, file: str, result: Result<TestRun, str>) -> Option<Counts> {
+    var c = before
+    match result {
+        Ok(r) => {
+            if r.total > 0 {
+                if !write_report("== " + file + "\n") { return None }
+                for line in r.report { if !write_report(line) { return None } }
+                c.passed += r.passed
+                c.total += r.total
+                c.files += 1
+            }
+        },
+        Err(msg) => {
+            eprintln(msg)
+            c.broken += 1
+        },
+    }
+    return Some(c)
+}
+
+// The report's last line for `c`, and the exit status.
+pub fun report_end(c: Counts, sel: TestOptions) -> int32 {
+    if c.total == 0 {
+        if sel.only != "" {
+            write_report(format("no #test cases match '{}'.\n", sel.only))
+            return 1
+        }
+        if !write_report("no #test cases found.\n") { return 1 }
+    } else if sel.list {
+        return 0
+    } else {
+        if !write_report(format("\n{}/{} passed in {}.\n", c.passed, c.total, count(c.files, "file"))) { return 1 }
+    }
+    if c.broken > 0 {
+        eprintln(format("myla: {} not compiled", count(c.broken, "file")))
+    }
+    if c.passed == c.total && c.broken == 0 { return 0 }
+    return 1
+}
+
+#test(1, "file")["1 file"]
+#test(2, "file")["2 files"]
+pub fun count(n: int32, noun: str) -> str {
+    if n == 1 { return format("1 {}", noun) }
+    return format("{} {}s", n, noun)
+}
+
+// `myla test <file> <file>… [--native]`: each file's cases, loaded as `opts`
+// says but for the program's name, which is each file's; the exit status.
+pub fun cmd_test_files(names: [str], opts: LoadOptions, sel: TestOptions, native: bool, target: Target) -> int32 {
+    test_in_own_job()
+    var files: [(str, LoadOptions)] = []
+    for name in names {
+        var o = opts
+        o.program = program_name(name, opts.root)
+        files.push((name, o))
+    }
+    return match report_files(files, sel, native, target, Counts { passed: 0, total: 0, files: 0, broken: 0 }) {
+        Some(c) => report_end(c, sel),
+        None => 1,
+    }
+}

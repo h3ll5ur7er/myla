@@ -9,7 +9,7 @@ log (scripts/test-target.py's lines): when each ran, for how long, and how
 much of the job's four processors the schedule used. With `--shards N`, what
 each burn job would take cut into N jobs (scripts/test-target.py's split and
 order) with the seconds its suites took; `--as SUITE=SECONDS` puts another
-time in a suite's place, or a new suite. With `--weights`, the table of
+time in a suite's place, or a new suite. With `--weights`, the tables of
 tests/burn/_weights.py from the median of the runs. `--job TEXT` keeps to the
 jobs with TEXT in their names.
 
@@ -173,19 +173,28 @@ def show_shards(gh: GitHub, run: int, n: int, instead: dict[str, float]) -> None
               f"in {n}: {', '.join(f'{w:.0f}' for w in walls)} s; longest suite {max(secs.values()):.0f} s")
 
 
-def show_weights(gh: GitHub, runs: list[int]) -> None:
-    """The suites of 10 s or more as the entries of tests/burn/_weights.py:
-    the median of the runs, longest first."""
-    seen: dict[str, list[float]] = {}
+def show_weights(gh: GitHub, runs: list[int], least: int = 5) -> None:
+    """The tables of tests/burn/_weights.py, one for each machine of the burn
+    jobs: the median of the runs' seconds for the suites of `least` seconds
+    or more, longest first."""
+    seen: dict[str, dict[str, list[float]]] = {}
     for run in runs:
         for j in gh.jobs(run):
+            # (the suites built for another target aren't the machine's)
+            if j["name"].startswith("Burn suites on wasm32"):
+                continue
             for name, start, end in suites(gh.log(j["id"])):
-                seen.setdefault(name, []).append(end - start)
+                seen.setdefault(machine(j), {}).setdefault(name, []).append(end - start)
     if not seen:
         sys.exit(f"no suites in a job named {gh.job!r} in runs {runs}")
-    for name, secs in sorted(seen.items(), key=lambda kv: -statistics.median(kv[1])):
-        if statistics.median(secs) >= 10:
-            print(f'    "{name}": {statistics.median(secs):.0f},')
+    print("WEIGHTS = {")
+    for on in sorted(seen):
+        print(f'    "{on}": {{')
+        for name, secs in sorted(seen[on].items(), key=lambda kv: (-statistics.median(kv[1]), kv[0])):
+            if statistics.median(secs) >= least:
+                print(f'        "{name}": {statistics.median(secs):.0f},')
+        print("    },")
+    print("}")
 
 
 def main() -> None:
@@ -197,7 +206,7 @@ def main() -> None:
     ap.add_argument("--shards", type=int, metavar="N", help="what the burn jobs would take cut into N each")
     ap.add_argument("--as", dest="instead", action="append", default=[], metavar="SUITE=SECONDS",
                     help="with --shards: another time for a suite")
-    ap.add_argument("--weights", action="store_true", help="the suites' weights (with --job: on one machine)")
+    ap.add_argument("--weights", action="store_true", help="the suites' weights on each machine")
     ap.add_argument("--job", default="", metavar="TEXT", help="only the jobs whose name holds TEXT")
     ap.add_argument("--repo", default="h3ll5ur7er/myla")
     ap.add_argument("--cache", default=os.path.join(tempfile.gettempdir(), "myla-ci-times"),

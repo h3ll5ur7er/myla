@@ -289,6 +289,20 @@ fun write_report(s: str) -> bool {
 // (wasm32), the runs are this process's (`resumed_tests`, MYLA-370). A
 // target the compiler doesn't build for yet is refused first.
 pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, target: Target) -> Result<TestRun, str> {
+    let hf = harnessed(given_file, given, sel, target)?
+    for w in hf.warnings { eprintln(w) }
+    return harnessed_tests(hf, sel, target)
+}
+
+// A file checked, with the harness of its cases (None: no case of it is
+// selected): the file and the options it is loaded with (`own_library`),
+// the file the harness takes the place of (`harness_entry`), and the
+// checker's warnings.
+pub struct Harnessed { file: str, opts: LoadOptions, harness: Option<Harness>, entry: str, warnings: [str] }
+
+// `given_file` checked and its harness for `target` written, not built;
+// Err: the diagnostic, or why its cases can't run natively there.
+pub fun harnessed(given_file: str, given: LoadOptions, sel: TestOptions, target: Target) -> Result<Harnessed, str> {
     let refused = unsupported(target)
     if refused != "" { return Err("myla: " + refused) }
     let (file, opts) = own_library(given_file, given)
@@ -300,12 +314,25 @@ pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, targ
     if opts.stdlib_root != "" && opts.stdlib_root != EMBEDDED_ROOT && absolute(file) == absolute(opts.stdlib_root + "/std/rt.my") {
         return Err(format("myla: {} is std.rt, the runtime of every native program, whose own cases run interpreted only ('myla test {}')", given_file, given_file))
     }
-    let ch = load_and_check(file, opts)?
+    let (ch, warnings) = load_and_check_warned(file, opts)?
     let text = match read_to_string(file) {
         Ok(t) => t,
         Err(e) => { return Err("myla: cannot read " + file) },
     }
-    let h = match harness_source(text, ch.checker, ch.prog.decls, sel.only) {
+    // the target's own platform module is its `std.platform`, which the
+    // harness imports too (through std.test): built as that module, with
+    // the harness in it, it is loaded once (MYLA-397), the harness keyed
+    // where `for_target` reads the module, however the file and the root
+    // are written (S3); so is a target's own copy of another module
+    // (`system_error_windows.my`, which std.rt imports as std.system_error)
+    let entry = harness_entry(file, opts.stdlib_root, target.platform_file, target.copies)
+    return Ok(Harnessed { file: file, opts: opts, harness: harness_source(text, ch.checker, ch.prog.decls, sel.only), entry: entry, warnings: warnings })
+}
+
+// The cases of `hf` run: its harness built alone, and run. The warnings
+// aren't printed: they are the caller's, once.
+pub fun harnessed_tests(hf: Harnessed, sel: TestOptions, target: Target) -> Result<TestRun, str> {
+    let h = match hf.harness {
         Some(h) => h,
         None => { return Ok(TestRun { report: [], passed: 0, total: 0 }) },
     }
@@ -315,25 +342,35 @@ pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, targ
         Err(e) => { return Err("myla: cannot create " + dir) },
     }
     let out = dir + scratch_sep() + "harness" + target.exe_suffix
-    var nopts = opts
+    var nopts = hf.opts
     // the harness's helpers are named `__myla_…`, which the file, checked
     // above, can't declare (D399)
     nopts.generated = true
-    // the target's own platform module is its `std.platform`, which the
-    // harness imports too (through std.test): built as that module, with
-    // the harness in it, it is loaded once (MYLA-397), the harness keyed
-    // where `for_target` reads the module, however the file and the root
-    // are written (S3); so is a target's own copy of another module
-    // (`system_error_windows.my`, which std.rt imports as std.system_error)
-    let entry = harness_entry(file, opts.stdlib_root, target.platform_file, target.copies)
-    if entry != file { nopts.overrides[copy_key(entry, opts.stdlib_root, target.copies)] = h.source }
-    else { nopts.overrides[file] = h.source }
+    if hf.entry != hf.file { nopts.overrides[copy_key(hf.entry, hf.opts.stdlib_root, target.copies)] = h.source }
+    else { nopts.overrides[hf.file] = h.source }
     // built checked: overflow traps under `myla test`, natively too (D175)
-    if cmd_build(entry, out, nopts, Names.Symbols, true, target) != 0 {
+    let built = match compile_program(hf.entry, nopts, false, true, target) {
+        // (the file's warnings are told already)
+        Ok(c) => link_program(c, out, target, Names.Symbols) == 0,
+        Err(e) => {
+            eprintln(e)
+            false
+        },
+    }
+    if !built {
         // the harness kept, for a look at the code added to the file
         let kept = write_to_file(out + ".my", h.source)
-        return Err(format("myla: the test harness of {} didn't build: its errors above are at positions past the file's end, in the code added to it (kept at {}.my)", file, out))
+        return Err(format("myla: the test harness of {} didn't build: its errors above are at positions past the file's end, in the code added to it (kept at {}.my)", hf.file, out))
     }
+    let r = run_harness(h, dir, out, "", sel, target)
+    let gone = remove_dir_all(dir)
+    return r
+}
+
+// The built harness `out` run, its scratch files in the directory `dir`,
+// and its report. `part`: in a program of several files' harnesses, which
+// one runs, `h`'s (MYLA_TEST_PART, harness_set.my); "" for a harness alone.
+pub fun run_harness(h: Harness, dir: str, out: str, part: str, sel: TestOptions, target: Target) -> Result<TestRun, str> {
     var argv = emulator(target)
     argv.push(out)
     var rest: [str] = []
@@ -342,19 +379,14 @@ pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, targ
         rest.push(argv[i])
         i = i + 1
     }
-    if !target.spawns {
-        let r = resumed_tests(h, argv[0], rest, sel.program, dir, sel.timeout)
-        let gone = remove_dir_all(dir)
-        return r
-    }
+    if !target.spawns { return resumed_tests(h, argv[0], rest, part, sel.program, dir, sel.timeout) }
     // the harness's children run under its emulator too (qemu-user doesn't
     // start a child under itself), but not under Wine, which runs a Windows
     // program's children itself (MYLA-705)
     var emu = ""
     if argv.len() > 1 && target.os != Os.Windows { emu = join_words(emulator(target)) }
     // a case's time limit (D259), which the harness's runner keeps
-    let ran = command(argv[0]).args(rest).env("MYLA_TEST_PROGRAM", sel.program).env("MYLA_TEST_EMULATOR", emu).env("MYLA_TEST_TIMEOUT", f"{sel.timeout}").stdin("").output()
-    let gone = remove_dir_all(dir)
+    let ran = command(argv[0]).args(rest).env("MYLA_TEST_PART", part).env("MYLA_TEST_PROGRAM", sel.program).env("MYLA_TEST_EMULATOR", emu).env("MYLA_TEST_TIMEOUT", f"{sel.timeout}").stdin("").output()
     let o = match ran {
         Ok(o) => o,
         Err(e) => { return Err(format("myla: cannot run the test harness with '{}'", argv[0])) },
@@ -484,7 +516,7 @@ fun wasi_name(p: str) -> str {
     return q
 }
 
-fun resumed_tests(h: Harness, exe: str, lead: [str], program: str, dir: str, secs: int32) -> Result<TestRun, str> {
+fun resumed_tests(h: Harness, exe: str, lead: [str], part: str, program: str, dir: str, secs: int32) -> Result<TestRun, str> {
     var lines: [str] = []
     var passed = 0
     var k = 0
@@ -497,7 +529,7 @@ fun resumed_tests(h: Harness, exe: str, lead: [str], program: str, dir: str, sec
         argv.push(format("{}", k))
         argv.push(nonce)
         let root = format("{}/run{}", dir, k)
-        let ran = output_within(command(exe).args(argv).env("MYLA_TEST_PROGRAM", program).env("MYLA_TEST_DIR", wasi_name(root)), secs, head + "B:0;")
+        let ran = output_within(command(exe).args(argv).env("MYLA_TEST_PART", part).env("MYLA_TEST_PROGRAM", program).env("MYLA_TEST_DIR", wasi_name(root)), secs, head + "B:0;")
         if exists(root) { let gone = remove_dir_all(root) }
         let o = match ran {
             Ok(o) => o,
@@ -588,9 +620,9 @@ fun split_words(text: str) -> [str] {
 // counts; when it ended without one (status `code`, its stderr `err`), the
 // case it stopped at failed with the runtime error on stderr, the rest
 // weren't run.
-#test(Harness { source: "", cases: [Case { name: "f #1", kind: Expected.Value, func: "f" }] }, "PASS  f #1\n\n1/1 passed.\n", "", 0)[TestRun { report: ["PASS  f #1\n"], passed: 1, total: 1 }] // up to the blank line before the summary
-#test(Harness { source: "", cases: [Case { name: "f #1", kind: Expected.Value, func: "f" }, Case { name: "f #2", kind: Expected.Value, func: "f" }, Case { name: "g", kind: Expected.Value, func: "g" }] }, "PASS  f #1\n", "runtime error: index out of range\n", 1)[TestRun { report: ["PASS  f #1\n", "FAIL  f #2: runtime error: index out of range\n", "FAIL  g: not run (an earlier failure ended the run)\n"], passed: 1, total: 3 }] // the case it stopped at, with the error
-#test(Harness { source: "", cases: [Case { name: "f #1", kind: Expected.Value, func: "f" }] }, "", "", 139)[TestRun { report: ["FAIL  f #1: the harness ended with status 139\n"], passed: 0, total: 1 }]
+#test(Harness { source: "", cases: [Case { name: "f #1", kind: Expected.Value, func: "f" }], is_async: false }, "PASS  f #1\n\n1/1 passed.\n", "", 0)[TestRun { report: ["PASS  f #1\n"], passed: 1, total: 1 }] // up to the blank line before the summary
+#test(Harness { source: "", cases: [Case { name: "f #1", kind: Expected.Value, func: "f" }, Case { name: "f #2", kind: Expected.Value, func: "f" }, Case { name: "g", kind: Expected.Value, func: "g" }], is_async: false }, "PASS  f #1\n", "runtime error: index out of range\n", 1)[TestRun { report: ["PASS  f #1\n", "FAIL  f #2: runtime error: index out of range\n", "FAIL  g: not run (an earlier failure ended the run)\n"], passed: 1, total: 3 }] // the case it stopped at, with the error
+#test(Harness { source: "", cases: [Case { name: "f #1", kind: Expected.Value, func: "f" }], is_async: false }, "", "", 139)[TestRun { report: ["FAIL  f #1: the harness ended with status 139\n"], passed: 0, total: 1 }]
 pub fun harness_report(h: Harness, stdout: str, err: str, code: int32) -> TestRun {
     var lines: [str] = []
     var passed = 0

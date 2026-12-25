@@ -1,15 +1,17 @@
 """`scripts/test-target.py`'s schedule (MYLA-2053, MYLA-2054): the longest
 suites first, by the seconds of `_weights.py`, those that bound elapsed time
 last and alone, and `--shard K/N`, whose shards hold every suite once and
-take about as long as each other."""
+take about as long as each other; and that CI's workflow runs every shard,
+and only scripts that are there."""
 import argparse
 import glob
 import importlib.util
 import os
+import re
 import unittest
 
 from tests.burn import _targets
-from tests.burn._weights import ELSEWHERE, WEIGHTS, on
+from tests.burn._weights import DEFAULT, WEIGHTS, on
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 _SPEC = importlib.util.spec_from_file_location("test_target_script", os.path.join(_REPO, "scripts", "test-target.py"))
@@ -20,12 +22,35 @@ EVERY = sorted("tests.burn." + os.path.basename(f)[:-3]
                for f in glob.glob(os.path.join(_REPO, "tests", "burn", "test_*.py")))
 
 
+def jobs() -> dict[str, str]:
+    """The jobs of CI's workflow: each one's lines, by its name (read as
+    text: Python has no YAML of its own)."""
+    with open(os.path.join(_REPO, ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
+        text = fh.read().partition("\njobs:\n")[2]
+    parts = re.split(r"^  ([\w-]+):\n", text, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+# CI's burn jobs and their machines
+JOBS = {"burn": "x86_64-linux", "burn-arm64": "aarch64-linux", "burn-windows": "x86_64-windows"}
+
+
+def shards_of(name: str) -> int:
+    """How many shards the workflow cuts the job into."""
+    return len(re.search(r"^        shard: \[([\d, ]+)\]$", jobs()[name], re.M)[1].split(","))
+
+
 class Schedule(unittest.TestCase):
+    def on(self, machine: str) -> None:
+        """The script's weights, for this test, `machine`'s."""
+        self.addCleanup(setattr, script, "WEIGHTS", script.WEIGHTS)
+        script.WEIGHTS = on(machine)
+
     def test_every_weight_is_a_suites(self):
-        for machine in ("aarch64-linux", *ELSEWHERE):
-            self.assertEqual([n for n in on(machine) if "tests.burn." + n not in EVERY], [])
-        # (a suite that both tables name would have two weights to keep)
-        self.assertEqual([n for more in ELSEWHERE.values() for n in more if n in WEIGHTS], [])
+        self.assertEqual(sorted(WEIGHTS), ["aarch64-linux", "x86_64-linux", "x86_64-windows"])
+        for machine, weights in WEIGHTS.items():
+            self.assertEqual([n for n in weights if "tests.burn." + n not in EVERY], [], machine)
+            self.assertGreater(min(weights.values()), DEFAULT, machine)
 
     def test_the_longest_first(self):
         order = script.longest_first(EVERY)
@@ -44,14 +69,63 @@ class Schedule(unittest.TestCase):
         self.assertEqual(script.shard(EVERY, 2, 3), script.shard(EVERY[::-1], 2, 3))
 
     def test_the_shards_are_balanced(self):
-        loads = [sum(map(script.load, script.shard(EVERY, k, 4))) for k in range(1, 5)]
-        self.assertLess(max(loads), 1.1 * min(loads), loads)
+        # as CI cuts each machine's: within a tenth of what no split can
+        # beat, the longest suite or a part of all the work
+        for name, machine in JOBS.items():
+            with self.subTest(machine=machine):
+                self.on(machine)
+                n = shards_of(name)
+                least = max(script.length(EVERY) / n, max(map(script.weight, EVERY)))
+                lengths = [script.length(script.shard(EVERY, k, n)) for k in range(1, n + 1)]
+                self.assertLess(max(lengths), 1.1 * least, lengths)
+
+    def test_a_length(self):
+        self.addCleanup(setattr, script, "WEIGHTS", script.WEIGHTS)
+        script.WEIGHTS = {"test_a": 100, "test_b": 60, "test_c": 60, "test_http": 30}
+        self.assertEqual(script.length(["tests.burn.test_a", "tests.burn.test_b"]), 100)
+        self.assertEqual(script.length(["tests.burn." + n for n in ("test_a", "test_b", "test_c", "test_http")]), 130)
+        self.assertEqual(script.length(["tests.burn.test_b"] * 8), 120)
 
     def test_a_shard_is_written_k_of_n(self):
         self.assertEqual(script.shard_of("2/3"), (2, 3))
         for wrong in ("0/3", "4/3", "3", "a/b", "1/0"):
             with self.subTest(shard=wrong), self.assertRaises(argparse.ArgumentTypeError):
                 script.shard_of(wrong)
+
+
+class Workflow(unittest.TestCase):
+    def test_each_machine_runs_every_shard(self):
+        for name, machine in JOBS.items():
+            with self.subTest(job=name):
+                job = jobs()[name]
+                shards = [int(k) for k in re.search(r"^        shard: \[([\d, ]+)\]$", job, re.M)[1].split(",")]
+                self.assertEqual(shards, list(range(1, len(shards) + 1)))
+                self.assertEqual(re.findall(r"--shard \$\{\{ matrix\.shard \}\}/(\d+)", job), [str(len(shards))])
+                self.assertIn(f"${{{{ matrix.shard }}}} of {len(shards)}\n", job)
+                # those shards, with that machine's weights: every suite once
+                self.addCleanup(setattr, script, "WEIGHTS", script.WEIGHTS)
+                script.WEIGHTS = on(machine)
+                held = [m for k in shards for m in script.shard(EVERY, k, len(shards))]
+                self.assertEqual(sorted(held), EVERY)
+
+    def test_the_scripts_it_runs_are_there(self):
+        used = {m for job in jobs().values() for m in re.findall(r"(?<![\w/])scripts/[\w-]+\.(?:py|sh)", job)}
+        self.assertIn("scripts/play-module.py", used)
+        self.assertEqual([m for m in sorted(used) if not os.path.exists(os.path.join(_REPO, m))], [])
+
+    def test_the_suites_it_names_are_there(self):
+        for name, job in jobs().items():
+            for m in re.findall(r"(?<![\w-])test_[a-z0-9_]+(?![\w-]|\.py)", re.sub(r"#.*", "", job)):
+                with self.subTest(job=name, suite=m):
+                    self.assertIn("tests.burn." + m, EVERY)
+
+    def test_the_machines_modules_are_compared(self):
+        # each burn job keeps the record test_wasm_page writes, and the job
+        # that compares them waits for all three (MYLA-2058)
+        for name in ("burn", "burn-arm64", "burn-windows"):
+            self.assertIn("MYLA_PLAY_RECORD: build/play-module\n", jobs()[name])
+            self.assertIn("path: build/play-module\n", jobs()[name])
+        self.assertIn("needs: [changes, burn, burn-arm64, burn-windows]\n", jobs()["play-module"])
 
 
 if __name__ == "__main__":
