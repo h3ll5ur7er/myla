@@ -793,6 +793,19 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertEqual(self.client.diagnostics(1), {uri: ["cannot import 'geo.shapes': the module is internal to package 'geo'\n"
                                                              "note: its package's myla.toml lists it under [modules] internal"]})
 
+    def test_a_module_of_std_that_moved(self):
+        # MYLA-2003: an import of a locale's data by its old name is an error
+        # that names the new one, and the folder's modules complete
+        uri = self.open_src("src/main.my", "import std.locale_fr_ch as fr_ch\n\nfun main() {\n    print(fr_ch.locale().tag())\n}\n")
+        self.assertEqual(self.client.diagnostics(1), {uri: ["cannot import 'std.locale_fr_ch': the module is now 'std.locale.fr_ch'\n"
+                                                             "note: in a module that `myla i18n gen` wrote, run `myla i18n gen` again"]})
+        uri = self.open_src("src/other.my", "import std.\nimport std.locale.\n")
+        std = self.labels(uri, 0, len("import std."))
+        self.assertIn("locale", std)
+        self.assertNotIn("locale_fr_ch", std)
+        self.assertEqual(self.labels(uri, 1, len("import std.locale.")),
+                         ["de", "de_ch", "en_gb", "en_us", "fr", "fr_ch", "it", "it_ch", "vi"])
+
     def test_priv_members_complete_only_inside_their_package(self):
         # D395, MYLA-1480: the dependency's `priv` field and method aren't
         # offered to the program, which can't reach them (its check says so),

@@ -267,7 +267,7 @@ A literal format spec in `format`/an f-string is checked at compile time (`type 
 | `scripts/build-page.sh [OUT=build/page]` | the wasm playground: `play.wasm` + `tools/wasm/{page.html,myla.mjs,wasi.mjs,mem_fs.mjs}` |
 | `scripts/gen_treesitter.sh` | `editor/tree-sitter-myla` and the VS Code TextMate grammar from `grammar/myla.ebnf` |
 | `scripts/gen_std_int.py [--check]` | generates `lib/std/int.my` (don't edit it by hand) |
-| `scripts/gen_std_cldr.py [--check\|--oracle]` | generates `lib/std/locale_*.my` from CLDR through Node's `Intl` (plural rules typed from memory, checked against `Intl.PluralRules`); `--oracle` writes `tests/burn/data/i18n_oracle.json`, what `tests/burn/test_i18n.py` compares std.i18n's output with |
+| `scripts/gen_std_cldr.py [--check\|--oracle]` | generates `lib/std/locale/*.my` from CLDR through Node's `Intl` (plural rules typed from memory, checked against `Intl.PluralRules`); `--oracle` writes `tests/burn/data/i18n_oracle.json`, what `tests/burn/test_i18n.py` compares std.i18n's output with |
 | `scripts/gen_unicode_tables.py` | `selfhost/unicode.my` identifier tables |
 | `scripts/test_coverage.py [DIR]` | share of value-returning functions with `#test` (target 80 %) |
 | `scripts/to_methods.py FILE…` | rewrites `push(xs, v)`-style calls to methods |

@@ -1,0 +1,6 @@
+module error: cannot import 'std.locale_de_ch': the module is now 'std.locale.de_ch'
+  --> examples/errors/module_moved.my:6:8
+  |
+6 | import std.locale_de_ch as de_ch
+  |        ^^^^^^^^^^^^^^^^
+note: in a module that `myla i18n gen` wrote, run `myla i18n gen` again

@@ -101,7 +101,7 @@ Types that are plain data are open: an `http.Request`, a `time.DateTime`, an `im
 | `std.url` | [[Language/Standard-library/Url]] | Web addresses and their parts |
 | `std.uuid` | [[Language/Standard-library/Uuid]] | Unique identifiers |
 | `std.i18n` | [[Language/Standard-library/I18n]] | Programs in several languages: messages, numbers and dates |
-| `std.locale_de`, `std.locale_de_ch`, `std.locale_en_gb`, `std.locale_en_us`, `std.locale_fr`, `std.locale_fr_ch`, `std.locale_it`, `std.locale_it_ch`, `std.locale_vi` | [[Language/Standard-library/Locale]] | How a language writes numbers and dates |
+| `std.locale.de`, `std.locale.de_ch`, `std.locale.en_gb`, `std.locale.en_us`, `std.locale.fr`, `std.locale.fr_ch`, `std.locale.it`, `std.locale.it_ch`, `std.locale.vi` | [[Language/Standard-library/Locale]] | How a language writes numbers and dates |
 | `std.set` | [[Language/Standard-library/Set]] | Values without duplicates |
 | `std.iter` | [[Language/Standard-library/Iter]] | Work through values one at a time |
 | `std.deque` | [[Language/Standard-library/Deque]] | A queue with two ends |

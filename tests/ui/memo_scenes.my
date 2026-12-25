@@ -10,8 +10,8 @@
 import std.num as num
 import std.i18n as i18n
 from std.i18n import Message, Catalog, Source
-import std.locale_en_gb as en_gb
-import std.locale_de_ch as de_ch
+import std.locale.en_gb as en_gb
+import std.locale.de_ch as de_ch
 from std.window import Event, Key, modifiers
 import ui
 from ui import by, Model, Context, Job, View, Role, Font, vstack, hstack, zstack, text, button, divider, spacer, toggle, text_field, slider, circle, light, dark,

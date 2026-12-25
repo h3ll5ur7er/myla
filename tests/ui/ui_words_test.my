@@ -9,7 +9,7 @@
 import std.test as t
 import std.i18n as i18n
 from std.i18n import Catalog, Source
-import std.locale_it as it
+import std.locale.it as it
 import ui
 from ui import by, Model, Context, Job, View, Role, vstack, text, text_field, button, command
 from std.window import Key

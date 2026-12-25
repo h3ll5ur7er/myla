@@ -1,11 +1,11 @@
-# std.locale_*
+# std.locale.*
 
 How a language and region write numbers, dates, currencies and lists. Import the ones your program needs and hand them to the functions of [[Language/Standard-library/I18n]].
 
 ```myla
 import std.i18n as i18n
-import std.locale_en_gb as en_gb
-import std.locale_it as it
+import std.locale.en_gb as en_gb
+import std.locale.it as it
 
 fun main() {
     for loc in [en_gb.locale(), it.locale()] {
@@ -26,15 +26,15 @@ fun main() {
 
 | Module | Tag | Language |
 | --- | --- | --- |
-| `std.locale_en_gb` | `en-GB` | English, United Kingdom |
-| `std.locale_en_us` | `en-US` | English, United States |
-| `std.locale_de` | `de` | German |
-| `std.locale_de_ch` | `de-CH` | German, Switzerland |
-| `std.locale_fr` | `fr` | French |
-| `std.locale_fr_ch` | `fr-CH` | French, Switzerland |
-| `std.locale_it` | `it` | Italian |
-| `std.locale_it_ch` | `it-CH` | Italian, Switzerland |
-| `std.locale_vi` | `vi` | Vietnamese |
+| `std.locale.en_gb` | `en-GB` | English, United Kingdom |
+| `std.locale.en_us` | `en-US` | English, United States |
+| `std.locale.de` | `de` | German |
+| `std.locale.de_ch` | `de-CH` | German, Switzerland |
+| `std.locale.fr` | `fr` | French |
+| `std.locale.fr_ch` | `fr-CH` | French, Switzerland |
+| `std.locale.it` | `it` | Italian |
+| `std.locale.it_ch` | `it-CH` | Italian, Switzerland |
+| `std.locale.vi` | `vi` | Vietnamese |
 
 Each has two functions:
 
@@ -51,7 +51,7 @@ To change a detail, take the `data()` of a locale, change a field, and make a lo
 
 ```myla
 import std.i18n as i18n
-import std.locale_de as de
+import std.locale.de as de
 
 fun main() {
     var mine = de.data()
