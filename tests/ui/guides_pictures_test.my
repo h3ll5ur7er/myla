@@ -39,5 +39,5 @@ impl Model<int, ()> for Page {
 #test
 fun baselines_and_fits() {
     var app = ui.test(Page { n: 0 }, ()).size(400, 220).scale(2.0)
-    app.expect_picture("tests/ui/pictures/guides-2x.png")
+    app.expect_picture("pictures/guides-2x.png")
 }

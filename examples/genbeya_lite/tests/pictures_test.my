@@ -4,8 +4,6 @@
 // with `GENBEYA_PICTURES=1`, which the burn suite sets for its native run
 // (`myla test --native`); otherwise each returns at once.
 
-import std.fs as fs
-import std.path as path
 import std.process as process
 import ui
 from std.window import Event
@@ -24,11 +22,9 @@ fun wanted() -> bool {
     return process.env("GENBEYA_PICTURES").unwrap_or("") == "1"
 }
 
-// Where the pinned pictures are, from the project's folder or the
-// repository's root.
+// The pinned picture `name`, beside this file.
 fun pinned(name: str) -> str {
-    let base = if fs.is_dir("tests/pictures") { "tests/pictures" } else { "examples/genbeya_lite/tests/pictures" }
-    return path.join(base, name + ".png")
+    return f"pictures/{name}.png"
 }
 
 // `t` with the test font, at `w` by `h` points and scale 2.

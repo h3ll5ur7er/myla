@@ -58,35 +58,35 @@ async fun cells(a: TestApp<Doc, str, ()>) -> TestApp<Doc, str, ()> {
 #test
 async fun a_word_double_clicked_light_1x() {
     var a = await word(page(light(), 1.0, false))
-    a.expect_picture("tests/ui/pictures/select-word-light-1x.png")
+    a.expect_picture("pictures/select-word-light-1x.png")
 }
 
 #test
 async fun a_word_double_clicked_carried_dark_2x() {
     var a = await word(page(dark(), 2.0, true))
-    a.expect_picture("tests/ui/pictures/select-word-carried-dark-2x.png")
+    a.expect_picture("pictures/select-word-carried-dark-2x.png")
 }
 
 #test
 async fun across_paragraphs_into_a_list_light_2x() {
     var a = await across(page(light(), 2.0, false))
-    a.expect_picture("tests/ui/pictures/select-across-light-2x.png")
+    a.expect_picture("pictures/select-across-light-2x.png")
 }
 
 #test
 async fun across_paragraphs_into_a_list_carried_light_1x() {
     var a = await across(page(light(), 1.0, true))
-    a.expect_picture("tests/ui/pictures/select-across-carried-light-1x.png")
+    a.expect_picture("pictures/select-across-carried-light-1x.png")
 }
 
 #test
 async fun a_table_s_cells_dark_1x() {
     var a = await cells(page(dark(), 1.0, false))
-    a.expect_picture("tests/ui/pictures/select-table-dark-1x.png")
+    a.expect_picture("pictures/select-table-dark-1x.png")
 }
 
 #test
 async fun a_table_s_cells_carried_light_2x() {
     var a = await cells(page(light(), 2.0, true))
-    a.expect_picture("tests/ui/pictures/select-table-carried-light-2x.png")
+    a.expect_picture("pictures/select-table-carried-light-2x.png")
 }

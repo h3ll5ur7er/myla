@@ -4,8 +4,6 @@
 // beside its rendering with unsaved changes, the banner of a file changed
 // on disk, the question before leaving, the new-task dialog.
 
-import std.fs as fs
-import std.path as path
 import std.process as process
 import ui
 from std.window import Event
@@ -21,8 +19,7 @@ fun wanted() -> bool {
 }
 
 fun pinned(name: str) -> str {
-    let base = if fs.is_dir("tests/pictures") { "tests/pictures" } else { "examples/genbeya_lite/tests/pictures" }
-    return path.join(base, name + ".png")
+    return f"pictures/{name}.png"
 }
 
 // The app `a` at 1280 by 800 points and scale 2.

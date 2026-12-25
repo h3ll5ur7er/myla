@@ -90,25 +90,25 @@ async fun three_lines_selected(a: TestApp<Doc, Msg, ()>) -> TestApp<Doc, Msg, ()
 #test
 async fun a_caret_in_the_middle_light_1x() {
     var a = await caret_in_the_middle(app(light(), 1.0))
-    a.expect_picture("tests/ui/pictures/editor-caret-light-1x.png")
+    a.expect_picture("pictures/editor-caret-light-1x.png")
 }
 
 #test
 async fun a_caret_in_the_middle_dark_2x() {
     var a = await caret_in_the_middle(app(dark(), 2.0))
-    a.expect_picture("tests/ui/pictures/editor-caret-dark-2x.png")
+    a.expect_picture("pictures/editor-caret-dark-2x.png")
 }
 
 #test
 async fun a_selection_over_lines_light_2x() {
     var a = await three_lines_selected(app(light(), 2.0))
-    a.expect_picture("tests/ui/pictures/editor-selection-light-2x.png")
+    a.expect_picture("pictures/editor-selection-light-2x.png")
 }
 
 #test
 async fun a_selection_over_lines_dark_1x() {
     var a = await three_lines_selected(app(dark(), 1.0))
-    a.expect_picture("tests/ui/pictures/editor-selection-dark-1x.png")
+    a.expect_picture("pictures/editor-selection-dark-1x.png")
 }
 
 // A wheel's notch over a long text moves the pixels drawn and paints the

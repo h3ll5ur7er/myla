@@ -72,7 +72,7 @@ async fun caret_shot(k: float, name: str) {
     var a = fields(k)
     a = await click_at(a, "name", 47.0)
     t.expect_eq(a.rt.ui.fields.get(a.rt.nodes[1].eid).expect("the field").caret, 5)
-    a.expect_picture(f"tests/ui/pictures/{name}.png")
+    a.expect_picture(f"pictures/{name}.png")
 }
 
 #test
@@ -92,7 +92,7 @@ async fun selection_shot(k: float, name: str) {
     for i in 0..5 {
         await a.key(Key.Left, modifiers(true, false, false, false))
     }
-    a.expect_picture(f"tests/ui/pictures/{name}.png")
+    a.expect_picture(f"pictures/{name}.png")
 }
 
 #test
@@ -113,7 +113,7 @@ async fun field_states_2x() {
     await a.type_into(by.id("long"), "The quick brown fox jumps over the lazy dog")
     await a.type_into(by.id("under"), "Plain")
     await a.type_into(by.id("code"), "hunter2")
-    a.expect_picture("tests/ui/pictures/field-states-2x.png")
+    a.expect_picture("pictures/field-states-2x.png")
 }
 
 #test
@@ -122,7 +122,7 @@ async fun field_states_dark_1x() {
     await a.type_into(by.id("long"), "The quick brown fox jumps over the lazy dog")
     await a.key(Key.Home)
     await a.key(Key.End, modifiers(true, false, false, false))
-    a.expect_picture("tests/ui/pictures/field-states-dark-1x.png")
+    a.expect_picture("pictures/field-states-dark-1x.png")
 }
 
 // ---- the gallery of every control ----------------------------------------
@@ -210,7 +210,7 @@ async fun gallery_shot(th: Theme, k: float, name: str) {
     // the stepper focused, to show a focus ring
     await a.press(by.within(by.id("copies"), by.label("Copies")))
     a.advance(300)
-    a.expect_picture(f"tests/ui/pictures/{name}.png")
+    a.expect_picture(f"pictures/{name}.png")
 }
 
 #test

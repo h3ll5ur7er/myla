@@ -136,5 +136,5 @@ async fun a_picture_of_measured_rows_mid_scroll() {
     var app = notes(2000, 2.0)
     await app.scroll(by.id("notes"), 0.0, 2.6)
     await app.press(by.text(note(3)))
-    app.expect_picture("tests/ui/pictures/measured-list-2x.png")
+    app.expect_picture("pictures/measured-list-2x.png")
 }

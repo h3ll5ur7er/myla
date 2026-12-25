@@ -260,7 +260,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass over the s
 - `clipboard_window() -> Window`, `share_clipboard(w: Window)`: The window holding the app's clipboard; the clipboard shared with another's (`b.share_clipboard(a.clipboard_window())`: a copy in one pastes in the other)
 - `set_local<T: ToJson>(q: Query, name: str, v: T)`: That slot set to `v`, as a write through its binding would (the views matched again, no `body`): a test starts a view in a state; a failure without such a slot
 - `set_state<T: ToJson>(q: Query, path: str, v: T)`: That field set to `v`, as an action block's write would; a failure without such a view or field
-- `expect_picture(path: str)`: The picture compared with the PNG at `path`; a failure, with `<path>.new.png` and `<path>.diff.png` written, when it differs or is missing; `MYLA_PIN_PICTURES=1` accepts. Natively (`myla test --native`): painting interpreted takes seconds
+- `expect_picture(path: str)`: The picture compared with the PNG at `path`, from the folder of the test's file; a failure, with `<path>.new.png` and `<path>.diff.png` written, when it differs or is missing; `MYLA_PIN_PICTURES=1` accepts. Natively (`myla test --native`): painting interpreted takes seconds
 - Also `fresh()` (the tree rebuilt if it is behind). `struct TestApp<S, M, D>`'s fields are `priv` but `rt` (the runtime, which a test may look into: `app.rt.bodies`, `app.rt.ui.kept_elements()`), `face` and `scale`.
 - `role(r: Role) -> Query`: Elements of a role
 - `within(outer: Query, inner: Query) -> Query`: What `inner` matches inside an element `outer` matches

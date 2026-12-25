@@ -77,7 +77,7 @@ Kinds: `lex error`, `parse error`, `module error` (`cannot read module 'missing.
 
 Not allowed: cases on generic functions, on methods of generic impls or with type parameters, on actor methods and async methods. Arguments are constant-like expressions (literals, constants, struct and enum literals; no local variables). `#test` never affects `run` or `build`.
 
-`std.test` (`import std.test as test`): `expect(cond, msg = "expectation failed")`, `expect_eq(got, want)` (`expected 3, got 4`; `T: Eq + Format`), `expect_ne(got, other)`, `fail(msg)`, `temp_dir()` and `temp_file()` (fresh, under `$TMPDIR` or `/tmp`, removed when the case ends; outside `myla test` a runtime error), `program()` (the project's built program; elsewhere the runtime error `test.program() needs a project with a program: run 'myla test' in it`). Every failure is a runtime error.
+`std.test` (`import std.test as test`): `expect(cond, msg = "expectation failed")`, `expect_eq(got, want)` (`expected 3, got 4`; `T: Eq + Format`), `expect_ne(got, other)`, `fail(msg)`, `temp_dir()` and `temp_file()` (fresh, under `$TMPDIR` or `/tmp`, removed when the case ends; outside `myla test` a runtime error), `file()` (the absolute path of the file whose cases run; the same outside), `program()` (the project's built program; elsewhere the runtime error `test.program() needs a project with a program: run 'myla test' in it`). Every failure is a runtime error.
 
 ```myla
 import std.test as test

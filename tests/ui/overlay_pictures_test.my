@@ -89,14 +89,14 @@ async fun popover_shot(name: str, k: float) {
     var a = form(theme_named(name), k, false, false)
     let before = a.picture()
     await a.press(by.id("open"))
-    a.expect_picture(f"tests/ui/pictures/overlay-popover-{name}-{k as int}x.png")
+    a.expect_picture(f"pictures/overlay-popover-{name}-{k as int}x.png")
 }
 
 async fun dialog_shot(name: str, k: float) {
     var a = form(theme_named(name), k, false, false)
     let before = a.picture()
     await a.press(by.id("reset"))
-    a.expect_picture(f"tests/ui/pictures/overlay-dialog-{name}-{k as int}x.png")
+    a.expect_picture(f"pictures/overlay-dialog-{name}-{k as int}x.png")
 }
 
 #test
@@ -126,7 +126,7 @@ async fun alert_over_the_dimmed_form() {
         let before = a.picture()
         await a.press(by.id("erase"))
         t.expect(same_as_whole(a))
-        a.expect_picture(f"tests/ui/pictures/overlay-alert-{name}-{k as int}x.png")
+        a.expect_picture(f"pictures/overlay-alert-{name}-{k as int}x.png")
     }
 }
 
@@ -138,7 +138,7 @@ async fun a_tooltip_below_the_pointer() {
         await a.hover(by.id("reset"))
         a.advance(600)
         t.expect(same_as_whole(a))
-        a.expect_picture(f"tests/ui/pictures/overlay-tooltip-{name}-{k as int}x.png")
+        a.expect_picture(f"pictures/overlay-tooltip-{name}-{k as int}x.png")
     }
 }
 
