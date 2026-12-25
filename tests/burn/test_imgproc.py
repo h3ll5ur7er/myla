@@ -1,4 +1,4 @@
-"""Burn tests: `std.imgproc` (MYLA-967) against references independent of it.
+"""Burn tests: `std.image.imgproc` (MYLA-967) against references independent of it.
 
 Each case runs one function of the module through a driver (`DRIVER`, built
 natively once) on images that pure Python makes from a seed (a scene of a
@@ -14,7 +14,7 @@ for gray and RGB, BOX for `Area` at whole factors, MedianFilter,
 MinFilter/MaxFilter for a square element), Python's `colorsys` for HSV,
 `numpy.pad` for `pad`, `numpy.linalg.solve` for the transforms, and
 otherwise a short textbook implementation in numpy or plain Python written
-from the definition (not from std.imgproc's code): convolution, the
+from the definition (not from std.image.imgproc's code): convolution, the
 Gaussian (Pillow's GaussianBlur is an approximation by box blurs, so it
 isn't used), the derivatives, morphology, Canny (OpenCV's rules), Harris,
 Shi-Tomasi, template matching, components, flood fill, the brute-force
@@ -43,11 +43,11 @@ DATA = os.path.join(os.path.dirname(__file__), "data", "imgproc")
 
 DRIVER = r'''import std.image as image
 from std.image import Image, Image8, ImageF, Layout, Color
-import std.imgproc as ip
-from std.imgproc import Border, Filter
-import std.vector32 as v32
-from std.vector32 import Vec2
-import std.matrix32 as m32
+import std.image.imgproc as ip
+from std.image.imgproc import Border, Filter
+import std.linalg.vector32 as v32
+from std.linalg.vector32 import Vec2
+import std.linalg.matrix32 as m32
 import std.fs as fs
 import std.num as num
 import std.process as process
@@ -795,7 +795,7 @@ class ImgprocTest(unittest.TestCase):
 # ---- the references (only for --vendor: they need numpy and Pillow) -------
 #
 # Written from the definitions (OpenCV's and Pillow's documentation, the
-# papers), not from lib/std/imgproc.my. numpy is `np`, bound by `vendor`.
+# papers), not from lib/std/image/imgproc.my. numpy is `np`, bound by `vendor`.
 
 np = None
 PIL = None

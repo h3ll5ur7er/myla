@@ -8,7 +8,7 @@
 import nn as nn
 import std.random as random
 import std.image as image
-import std.png as png
+import std.image.png as png
 import std.fs as fs
 import std.process as process
 

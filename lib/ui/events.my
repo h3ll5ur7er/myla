@@ -17,7 +17,7 @@ import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
 from .textfield import dots, printable
 from .textarea import bounded
-from std.json import Json
+from std.data.json import Json
 from .local import SlotQueue, is_local_tag, is_view_tag
 from std.i18n import Message
 from .titlebar import FrameWorld, frame_world, edge_cursor, is_window_button, MOVES_TAG, WINDOW_BUTTON_TAG, MAXIMIZE_TAG

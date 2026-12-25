@@ -5,7 +5,7 @@
 import std.test as t
 import std.image as image
 from std.image import Layout, Image8
-import std.json as json
+import std.data.json as json
 import ui
 from ui import by, VAlign, ImageFit, Model, Context, Job, View, vstack, hstack, text, button, text_field, rectangle, image as picture_view, constant, no_action, with_env
 

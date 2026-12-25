@@ -71,7 +71,7 @@ SUITES = [
     # every standard library module's cases through the harness (MYLA-370:
     # on wasm32 too, every case run)
     "tests.burn.test_std_modules",
-    # std.toml against tomllib and the toml-test suite, its drivers built for
+    # std.data.toml against tomllib and the toml-test suite, its drivers built for
     # the target (MYLA-424)
     "tests.burn.test_toml",
     "tests.burn.test_images",

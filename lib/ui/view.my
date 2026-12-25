@@ -7,8 +7,8 @@
 import std.draw as draw
 import std.font as font
 import std.hash as hash
-import std.json as json
-from std.json import ToJson, FromJson
+import std.data.json as json
+from std.data.json import ToJson, FromJson
 from .fonts import Typeface, typeface
 from std.image import Image8
 from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY

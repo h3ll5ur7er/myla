@@ -1,9 +1,11 @@
 IMPORT 3 1 "import" end=3:7
 IDENT 3 8 "std" end=3:11
 DOT 3 11 "." end=3:12
-IDENT 3 12 "json" end=3:16
-AS 3 17 "as" end=3:19
-IDENT 3 20 "json" end=3:24
+IDENT 3 12 "data" end=3:16
+DOT 3 16 "." end=3:17
+IDENT 3 17 "json" end=3:21
+AS 3 22 "as" end=3:24
+IDENT 3 25 "json" end=3:29
 NEWLINE 4 1 "\\n" end=4:1
 STRUCT 5 1 "struct" end=5:7
 IDENT 5 8 "User" end=5:12

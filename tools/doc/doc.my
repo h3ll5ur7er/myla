@@ -9,7 +9,7 @@
 // of the module (with their methods, which are public with their type, but
 // for a `priv` one, which is its package's, as a `priv` field is, D395).
 
-import std.json as json
+import std.data.json as json
 from ...selfhost.parser import parse_source
 from ...selfhost.lexer import lex
 from ...selfhost.ast import Decl, DeclKind, TypeExpr, TypeKind
@@ -33,7 +33,7 @@ pub struct Item {
     members: [Item],
 }
 
-// A module: `std.vector`, its file, its header comment and its API.
+// A module: `std.linalg.vector`, its file, its header comment and its API.
 #derive(Json)
 pub struct Module {
     name: str,

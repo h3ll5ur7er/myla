@@ -1,6 +1,6 @@
 // A view's own state (docs/Architecture/UI.md): `local(name, initial) { (b)
 // => view }` is a slot its element keeps, as it keeps a scroll offset. The
-// value is stored erased, as std.json's `Json`, by element
+// value is stored erased, as std.data.json's `Json`, by element
 // (`Interaction.slots`), and read back typed when the matcher expands the
 // view once its element is known (as `with_env`'s views are made); a value
 // that doesn't decode is the initial one. A write is a request: the
@@ -9,7 +9,7 @@
 // without `update` or `body`.
 
 import std.task as task
-from std.json import Json, ToJson, FromJson
+from std.data.json import Json, ToJson, FromJson
 from .view import View, Kind, Action, view_of, no_action, action_of, action_of_parts
 from .binding import Binding
 

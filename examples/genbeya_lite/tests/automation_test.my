@@ -12,9 +12,9 @@ import std.path as path
 import std.task as task
 import std.process as process
 import std.random as random
-import std.json as json
+import std.data.json as json
 import std.num as num
-from std.json import Json
+from std.data.json import Json
 from std.test import expect, expect_eq, fail
 from std.window import Key, modifiers
 import ui

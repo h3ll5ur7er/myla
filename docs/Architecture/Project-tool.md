@@ -20,7 +20,7 @@ flowchart LR
     rest --> out["build/&lt;name&gt;"]
 ```
 
-The project tool is the only part that reads `myla.toml` and `myla.lock`. It works out where every package lives and hands the compiler an entry file and a list of packages; the compilers know nothing about manifests or Git (D73 (6)). Everything is written in Myla, in the self-hosted CLI (`selfhost/main.my` and new modules next to it), on top of `std.fs`, `std.process` and `std.toml` ([[MYLA-89]]).
+The project tool is the only part that reads `myla.toml` and `myla.lock`. It works out where every package lives and hands the compiler an entry file and a list of packages; the compilers know nothing about manifests or Git (D73 (6)). Everything is written in Myla, in the self-hosted CLI (`selfhost/main.my` and new modules next to it), on top of `std.fs`, `std.process` and `std.data.toml` ([[MYLA-89]]).
 
 ## Directory layout
 
@@ -128,11 +128,11 @@ A package's **features** ([[MYLA-1739]], D520) are the `pub const NAME: bool = t
 
 ### TOML
 
-A manifest is a TOML 1.0 document. D73 (1) named the subset it needs, tables, strings, integers, booleans, string arrays and inline tables, and `std.toml` read only that until [[MYLA-407]] (the owner's choice of 2026-11-09): now it reads all of TOML 1.0 ([[Language/Standard-library/Toml]]), and the manifest's own rules above refuse what it has no use for, at the value, as for any other wrong value: `version = 1.5` is `'package.version' must be a string`, `authors = ['a', 2]` `'package.authors' must be an array of strings`, `[[dependencies]]` `'dependencies' must be a table`. What TOML adds that a manifest can use is its spelling: dotted keys (`geo.path = "../geo"` under `[dependencies]`), multi-line and literal strings, and keys and values in any of TOML's forms. Errors carry a message, a line and a column (counting characters, from 1), and the positions of keys and values point at the part of a dotted key that names them.
+A manifest is a TOML 1.0 document. D73 (1) named the subset it needs, tables, strings, integers, booleans, string arrays and inline tables, and `std.data.toml` read only that until [[MYLA-407]] (the owner's choice of 2026-11-09): now it reads all of TOML 1.0 ([[Language/Standard-library/Toml]]), and the manifest's own rules above refuse what it has no use for, at the value, as for any other wrong value: `version = 1.5` is `'package.version' must be a string`, `authors = ['a', 2]` `'package.authors' must be an array of strings`, `[[dependencies]]` `'dependencies' must be a table`. What TOML adds that a manifest can use is its spelling: dotted keys (`geo.path = "../geo"` under `[dependencies]`), multi-line and literal strings, and keys and values in any of TOML's forms. Errors carry a message, a line and a column (counting characters, from 1), and the positions of keys and values point at the part of a dotted key that names them.
 
 ## The lock file: `myla.lock`
 
-`myla fetch` writes `myla.lock` next to the manifest when the build has Git dependencies, its own or its dependencies'. It is TOML, which `std.toml` reads and writes, and it is meant to be committed:
+`myla fetch` writes `myla.lock` next to the manifest when the build has Git dependencies, its own or its dependencies'. It is TOML, which `std.data.toml` reads and writes, and it is meant to be committed:
 
 ```toml
 # Written by `myla fetch`. Commit it; don't edit it.
@@ -168,7 +168,7 @@ Cycles between packages are allowed, as import cycles are. A dependency on the r
 
 ### The project model
 
-[[selfhost/project.my]] implements this ([[MYLA-93]], D77). It depends on `std.fs`, `std.toml`, `diag` and `tokens`, not on the loader or the CLI:
+[[selfhost/project.my]] implements this ([[MYLA-93]], D77). It depends on `std.fs`, `std.data.toml`, `diag` and `tokens`, not on the loader or the CLI:
 
 ```myla fragment
 pub struct Package { name: str, version: str, dir: str, has_program: bool, has_library: bool, source: Source }
@@ -196,7 +196,7 @@ pub fun lock_of(p: Project) -> Lock
 - **Paths.** Every directory is absolute and lexically normalised (no `.`, `..`, `//` or trailing `/`): a relative path is taken from `std.fs.current_dir()` ([[MYLA-98]]). Two requests name the same package directory when the normalised paths are equal; symbolic links are not resolved, as neither loader resolves them. A Git dependency's local URL is a directory too (`canonical_git_url`, [[MYLA-195]]): `../repos/./util/` and `../repos/x/../util` from the same directory are one package and one lock entry, and a lock entry with another spelling of it is current. `find_manifest(start)` checks `start`, its parent and so on up to the root, and gives the manifest's absolute path; `Project.manifest` and the paths in errors are absolute too. The paths follow the machine's rules through `std.path` ([[MYLA-930]]): on Windows `\` separates too, a drive (`C:`) or a share (`//server/share`) is a root, and a path is written with `/` and its drive as given (`C:/w/app/myla.toml`), as the loader and the file commands write one ([[MYLA-931]]); the paths the commands show from the working directory are relative there as here (`src/main.my`, `../src/main.my`).
 - **The result.** `deps` holds every dependency of the build, sorted by name, without the root package; `loader_packages` turns it into `(name, dir + "/src")` pairs for `--package`. `has_program` and `has_library` say whether `src/main.my` and `src/<name>.my` exist, so the commands can say ``'shapes' has no program``.
 - **Git dependencies.** A Git dependency is read from `<root>/.myla/deps/<name>-<commit>/` (the root package's directory, also for the Git dependencies of a Git dependency), with the commit of its current entry in the root's `myla.lock`. `load_project` reads that lock file (`project_lock`: none means no entries) and stops at a dependency without a current entry: ``dependency 'json5' is not locked: run `myla fetch` ``. A locked dependency whose checkout doesn't exist yet is no error: it is in `Project.missing`, with the commit and the directory to clone into, and its own dependencies aren't followed. So `myla build` checks out every package in `missing` and resolves again, until `missing` is empty ([question 1](#settled-questions)). `myla fetch` calls `resolve_project(manifest, lock, true)`, which lists the dependencies without a current entry in `Project.unlocked` instead of failing; it resolves their references, checks them out, and repeats, then writes `render_lock(lock_of(p))`, which keeps exactly the current entries ([[MYLA-95]]).
-- **Positions.** `std.toml`'s `parse_doc` keeps where each key and value is (`key_pos`, `value_pos`). A manifest error points at what is wrong: an unknown key at the key, a bad name or a value of the wrong type at the value, a missing field at the `[package]` header, and an error about a dependency (not locked, two versions, no `myla.toml`, a name mismatch, no library, a path outside its Git checkout) at the dependency's key in the manifest that asks for it. Errors in a dependency's own manifest name that file.
+- **Positions.** `std.data.toml`'s `parse_doc` keeps where each key and value is (`key_pos`, `value_pos`). A manifest error points at what is wrong: an unknown key at the key, a bad name or a value of the wrong type at the value, a missing field at the `[package]` header, and an error about a dependency (not locked, two versions, no `myla.toml`, a name mismatch, no library, a path outside its Git checkout) at the dependency's key in the manifest that asks for it. Errors in a dependency's own manifest name that file.
 
 | Error | Message |
 | --- | --- |
@@ -319,7 +319,7 @@ The follow-up tasks in the epic `Project tool`:
 | Task | Step |
 | --- | --- |
 | [[MYLA-88]] | File-system functions: `list_dir`, `make_dir`, `make_dir_all`, `exists`, `is_dir`, `is_file` (done, in review) |
-| [[MYLA-89]] | `std.toml`: D73's subset, tested against Python's `tomllib` (done, in review); all of TOML 1.0 since [[MYLA-407]] |
+| [[MYLA-89]] | `std.data.toml`: D73's subset, tested against Python's `tomllib` (done, in review); all of TOML 1.0 since [[MYLA-407]] |
 | [[MYLA-92]] | Both loaders: `--package name=dir`, the resolution order, the shadowing error, package module ids, a project root parameter; parity tests between the toolchains (done, in review) |
 | [[MYLA-93]] | The project model in Myla: read and check `myla.toml` and `myla.lock`, resolve path dependencies transitively, the one-version rule, the `--package` list (done, in review: [the project model](#the-project-model)) |
 | [[MYLA-98]] | `std.fs.current_dir` and its primitive `__getcwd`, for finding the manifest and absolute paths (done, in review) |

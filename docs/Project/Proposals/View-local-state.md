@@ -91,7 +91,7 @@ What the numbers say:
 Two facts decide the designs:
 
 1. **`body` runs before matching.** A view doesn't know its element while `body` builds it, so `body` can't look up "my state" by identity. Only the matcher can, as it does for `with_env`.
-2. **A closed universal value erases any type and gives it back.** Closures erase one way only (L1: the next rebuild's typed `body` can't open the last one's erased state). But std.json's `Json` ([[lib/std/json.my#L24-L32]]) is one non-generic type that holds any value whose type has `ToJson` and `FromJson`, and a trait's function without `self` (D172) gets the value back typed inside a generic function: `T.from_json(j)`. Every scalar, `str`, list, `Option`, map with `str` keys and every `#derive(Json)` struct and enum has both. No language feature is missing.
+2. **A closed universal value erases any type and gives it back.** Closures erase one way only (L1: the next rebuild's typed `body` can't open the last one's erased state). But std.json's `Json` ([[lib/std/data/json.my#L24-L32]]) is one non-generic type that holds any value whose type has `ToJson` and `FromJson`, and a trait's function without `self` (D172) gets the value back typed inside a generic function: `T.from_json(j)`. Every scalar, `str`, list, `Option`, map with `str` keys and every `#derive(Json)` struct and enum has both. No language feature is missing.
 
 The second fact as a program (tested by the wiki's blocks; the spike below is the full mechanism):
 

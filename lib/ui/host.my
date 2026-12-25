@@ -15,15 +15,15 @@
 // are the events a user makes, the answers what a user sees.
 
 import std.io as io
-import std.json as json
-import std.png as png
+import std.data.json as json
+import std.image.png as png
 import std.encoding as encoding
 import std.task as task
 import std.process as process
 import std.num as num
 import std.fs as fs
 from std.ioerror import IoError
-from std.json import Json
+from std.data.json import Json
 from std.task import Group, Notifier
 from std.window import Event, Key, Button, Modifiers, Cursor, modifiers, no_modifiers, key_of_name, composition
 from std.image import Image8

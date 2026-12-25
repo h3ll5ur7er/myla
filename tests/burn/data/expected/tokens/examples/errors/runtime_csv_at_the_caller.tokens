@@ -1,9 +1,11 @@
 IMPORT 6 1 "import" end=6:7
 IDENT 6 8 "std" end=6:11
 DOT 6 11 "." end=6:12
-IDENT 6 12 "csv" end=6:15
-AS 6 16 "as" end=6:18
-IDENT 6 19 "csv" end=6:22
+IDENT 6 12 "data" end=6:16
+DOT 6 16 "." end=6:17
+IDENT 6 17 "csv" end=6:20
+AS 6 21 "as" end=6:23
+IDENT 6 24 "csv" end=6:27
 NEWLINE 7 1 "\\n" end=7:1
 FUN 8 1 "fun" end=8:4
 IDENT 8 5 "main" end=8:9

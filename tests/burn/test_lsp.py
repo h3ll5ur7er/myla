@@ -87,10 +87,10 @@ class TestMylaLsp(LspScenarios, unittest.TestCase):
 
     @linux_only("reads the server's resident size in /proc")
     def test_memory_stays_flat(self):
-        # std/json.my matches on Option and Result throughout: checking it
+        # std/data/json.my matches on Option and Result throughout: checking it
         # leaked about 7 kB a time before loops released what they iterate on
         # an early return, and the Python backend reused large cells (MYLA-80)
-        path = os.path.join(_REPO, "lib", "std", "json.my")
+        path = os.path.join(_REPO, "lib", "std", "data", "json.my")
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
         uri = _uri(path)
@@ -1760,7 +1760,7 @@ class TestMylaLspRenameAcidSelfHosted(TestMylaLspRenameAcid):
 
 class TestOwnTests(unittest.TestCase):
     def test_the_server_s_own_tests_pass(self) -> None:
-        # server.my imports every other module of tools/lsp (and std.json, std.num)
+        # server.my imports every other module of tools/lsp (and std.data.json, std.num)
         proc = subprocess.run([selfhost_tool("main"), "test", os.path.join(_REPO, "tools", "lsp", "server.my"),
                                "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

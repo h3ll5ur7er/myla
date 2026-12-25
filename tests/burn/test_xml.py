@@ -1,4 +1,4 @@
-"""Burn tests: `std.xml` (MYLA-348) against Python's expat and the W3C
+"""Burn tests: `std.data.xml` (MYLA-348) against Python's expat and the W3C
 conformance suite.
 
 A Myla driver reads length-framed documents from stdin and writes, for each,
@@ -53,8 +53,8 @@ _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pa
 DRIVER = r'''from std.io import stdin, write, Reader, Read
 from std.fs import IoError
 from std.num import parse_int
-import std.xml as xml
-from std.xml import Event, Element, Node, XmlError
+import std.data.xml as xml
+from std.data.xml import Event, Element, Node, XmlError
 
 struct Input { r: Reader }
 

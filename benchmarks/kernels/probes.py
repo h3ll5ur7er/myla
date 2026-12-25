@@ -108,13 +108,13 @@ def nn(tmp, rounds):
     lib = tmp / "lib"
     shutil.copytree(ROOT / "lib", lib)
     # only std reads raw memory
-    algebra = lib / "std/algebra.my"
+    algebra = lib / "std/linalg/algebra.my"
     algebra.write_text(algebra.read_text() + "\npub fun address(xs: [float64]) -> int64 { return __list_addr(xs) + 16i64 }\n")
     kernels = lib / "nn/kernels.my"
     stub = "    var i: int64 = 0\n    while i < 9i64 { print({0}); i += 1i64 }\n    return i + {1}\n"
     text = edit(
         kernels.read_text(),
-        ("from .tensor import", "from std.algebra import address\nfrom .tensor import"),
+        ("from .tensor import", "from std.linalg.algebra import address\nfrom .tensor import"),
         ("\nimpl Tensor {",
          "\nfun axpy4(d: int64, y: int64, m: int64, k: int64, across: int64) -> int64 {\n"
          + stub.replace("{0}", "d + y").replace("{1}", "m + k + across")
@@ -171,7 +171,7 @@ def present(tmp, rounds):
     # Wayland's conversion is private, only std reads raw memory, and only its
     # own modules import the window systems': one of the copy's passes them on
     (lib / "std/systems.my").write_text("pub import .window.x11 as x11\npub import .window.wayland as wayland\n")
-    wayland, algebra = lib / "std/window/wayland.my", lib / "std/algebra.my"
+    wayland, algebra = lib / "std/window/wayland.my", lib / "std/linalg/algebra.my"
     wayland.write_text(edit(wayland.read_text(), ("\nfun put_pixels(", "\npub fun put_pixels(")))
     algebra.write_text(algebra.read_text() + "\npub fun address_of(b: [uint8]) -> int64 { return __list_addr(b) + 16i64 }\n")
     exe = tmp / "present"

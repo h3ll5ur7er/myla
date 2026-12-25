@@ -4,9 +4,9 @@ import std.process as process
 import std.num as num
 import std.time as time
 import std.image as image
-import std.imgproc as imgproc
-from std.imgproc import Filter
-import std.png as png
+import std.image.imgproc as imgproc
+from std.image.imgproc import Filter
+import std.image.png as png
 import std.compress as compress
 import std.digest as digest
 import std.regex as regex

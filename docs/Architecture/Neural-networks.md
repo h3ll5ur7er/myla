@@ -78,7 +78,7 @@ This ends with a kernel that adds in another order. SIMD with a fixed number of 
 
 ## Weight files
 
-safetensors: the length of the header, a JSON header with each tensor's name, type, shape and offsets, then the numbers. It is simple enough to write in a page, and Python reads it. A format of our own would have saved `std.json` in programs that save weights, and nothing else.
+safetensors: the length of the header, a JSON header with each tensor's name, type, shape and offsets, then the numbers. It is simple enough to write in a page, and Python reads it. A format of our own would have saved `std.data.json` in programs that save weights, and nothing else.
 
 ## Tests
 

@@ -25,7 +25,7 @@ from .doc import Module, document, to_json
 
 // The module at the path `rel` below the package `pkg`'s modules: a folder's
 // root module is named as the folder, the package's as the package.
-#test("std", "json.my")["std.json"]
+#test("std", "data/json.my")["std.data.json"]
 #test("std", "window/window.my")["std.window"]
 #test("std", "window/com.my")["std.window.com"]
 #test("geo", "geo.my")["geo"]

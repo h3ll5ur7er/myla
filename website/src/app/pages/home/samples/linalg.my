@@ -1,7 +1,7 @@
 import std.float as float
-from std.vector import Vec3, vec3
-from std.matrix import rotation_z
-from std.quaternion import from_axis_angle
+from std.linalg.vector import Vec3, vec3
+from std.linalg.matrix import rotation_z
+from std.linalg.quaternion import from_axis_angle
 
 fun main() {
     var pos = Vec3.zero()

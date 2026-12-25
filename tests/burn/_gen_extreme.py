@@ -273,15 +273,15 @@ for s in ['"99999999999-01-01T00:00:00Z"', '"2024-01-01T00:00:00.999999999999999
     ex(f"parse_iso8601({s})", f"dt(time.parse_iso8601({s}))")
 
 # ---------------------------------------------------------------- containers
-add, ex = group("cont", """import std.deque as deque
-from std.deque import Deque
-import std.heap as heap
-import std.btree as btree
-import std.grid as grid
-import std.bitset as bitset
-import std.unionfind as uf
-import std.cache as cache
-import std.graph as graph
+add, ex = group("cont", """import std.collections.deque as deque
+from std.collections.deque import Deque
+import std.collections.heap as heap
+import std.collections.btree as btree
+import std.collections.grid as grid
+import std.collections.bitset as bitset
+import std.collections.unionfind as uf
+import std.collections.cache as cache
+import std.collections.graph as graph
 import std.set as set
 import std.iter as iter
 """, extra=r'''

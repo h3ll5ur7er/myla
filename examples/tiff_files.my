@@ -1,9 +1,9 @@
-// TIFF files with std.tiff (MYLA-965): a 16-bit picture written with each
+// TIFF files with std.image.tiff (MYLA-965): a 16-bit picture written with each
 // compression, its tags listed by name, read back at 16 and at 8 bits, and
 // a file the module doesn't read, with the reason.
 
-import std.tiff as tiff
-from std.tiff import TagValue, Compression
+import std.image.tiff as tiff
+from std.image.tiff import TagValue, Compression
 import std.image as image
 from std.image import Image, Image16, Layout
 
@@ -102,7 +102,7 @@ fun main() {
     if let Ok(small) = tiff.decode(lzw, 0, image.MAX_PIXELS) {
         print(f"8 bits: pixel (48, 0) is {small.color_at(48, 0)}")
     }
-    // Photometric 5 is CMYK, which std.tiff doesn't read
+    // Photometric 5 is CMYK, which std.image.tiff doesn't read
     var cmyk = lzw
     cmyk[find_entry(lzw, 262) + 8] = 5u8
     print(describe(cmyk))

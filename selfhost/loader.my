@@ -622,9 +622,9 @@ pub fun same_dir(a: str, b: str) -> bool {
 // on disk that `path` is a module of (under its `std/`, which holds
 // `rt.my`, or the `ui/` beside it, D350), written as `path` is, relative
 // or absolute; "" for none, or for a root not written in `path` (`yaml.my`
-// in `lib/std`). `myla test lib/std/yaml.my` loads the library from `lib`,
+// in `lib/std`). `myla test lib/std/data/yaml.my` loads the library from `lib`,
 // as `--stdlib lib` would: one copy of each module, where the file's
-// `.json` and the `std.json` of a module it imports were two; and so does
+// `.json` and the `std.data.json` of a module it imports were two; and so does
 // `myla test lib/ui/app.my`, whose `.view` and a module's `ui.view` are one.
 #test("/nowhere/std/x.my")[""]
 #test("/nowhere/ui/x.my")[""]
@@ -770,21 +770,42 @@ fun package_place(path: str, stdlib_root: str, packages: [(str, str)]) -> Option
     return best
 }
 
+// The modules of the standard library that moved into a folder, each folder
+// with its modules: `std.json` is `std.data.json` now (MYLA-2005). The
+// locales' data (MYLA-2003), whose names lost their `locale_`, is
+// `moved_module`'s.
+fun moved_into_folders() -> [(str, [str])] {
+    return [
+        ("image", ["bmp", "gif", "jpeg", "png", "pnm", "qoi", "tiff", "imageio", "imgproc"]),
+        ("data", ["json", "toml", "yaml", "xml", "csv", "ini"]),
+        ("collections", ["btree", "deque", "heap", "bitset", "cache", "graph", "grid", "unionfind"]),
+        ("linalg", ["vector", "vector32", "matrix", "matrix32", "quaternion", "quaternion32", "algebra"]),
+    ]
+}
+
 // The name today of a module of the standard library that `p` imports by its
-// old one, "" for any other (MYLA-2003): a locale's data lies in the folder
-// `std/locale/`. Whether the library in use has it there is the caller's to
-// ask.
+// old one, "" for any other. Whether the library in use has it there is the
+// caller's to ask.
 #test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "locale_de_ch"] })["std.locale.de_ch"]
 #test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "locale_"] })[""]
-#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "i18n"] })[""]
-#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["app", "locale_de"] })[""]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "png"] })["std.image.png"]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "json"] })["std.data.json"]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "unionfind"] })["std.collections.unionfind"]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "vector32"] })["std.linalg.vector32"]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "image"] })[""] // the folder's root, where it was
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "bigint"] })[""]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "data", "json"] })[""]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["app", "json"] })[""]
 #test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 1, segments: ["std", "locale_de"] })[""] // a folder `std` beside the importer
 fun moved_module(p: ImportPath) -> str {
-    let old = "locale_"
     if p.dots != 0 || p.segments.len() != 2 || p.segments[0] != "std" { return "" }
-    let last = p.segments[1]
-    if !starts_with_text(last, old) || last.len() == old.len() { return "" }
-    return "std.locale." + last[old.len():]
+    let name = p.segments[1]
+    let locale = "locale_"
+    if starts_with_text(name, locale) && name.len() > locale.len() { return "std.locale." + name[locale.len():] }
+    for (folder, modules) in moved_into_folders() {
+        if modules.contains(name) { return f"std.{folder}.{name}" }
+    }
+    return ""
 }
 
 // The internal modules of a package (selfhost/internal.my): the list of its
@@ -1269,7 +1290,7 @@ fun climbs(p: str) -> bool {
 // file under its `std` directory, or with the embedded library under a copy
 // of it on disk (in_std_tree). Such an entry file gets no implicit modules
 // (MYLA-320), and may use D152's primitives (`in_stdlib`).
-#test("lib/std/json.my", "lib")[true]
+#test("lib/std/data/json.my", "lib")[true]
 #test("lib/prog.my", "lib")[false]
 #test("lib/ui/app.my", "lib")[false]
 pub fun is_std_module(path: str, root: str) -> bool {
@@ -1282,7 +1303,7 @@ pub fun is_std_module(path: str, root: str) -> bool {
 // on disk (`std_tree_root`): the driver loads such an entry file with
 // its own root, so that its relative imports and the absolute ones of the
 // modules it imports reach one copy of each module (D350).
-#test("lib/std/json.my", "lib")[true]
+#test("lib/std/data/json.my", "lib")[true]
 #test("lib/ui/app.my", "lib")[true]
 #test("lib/prog.my", "lib")[false]
 pub fun is_library_module(path: str, root: str) -> bool {
@@ -1806,7 +1827,9 @@ impl Loader {
         let now = moved_module(p)
         if now != "" && self.library_module(now) != "" {
             var r = at(importer, p.line, p.col, p.sp, format("cannot import '{}': the module is now '{}'", dotted(p), now))
-            r.notes = [Note { label: "note", msg: "in a module that `myla i18n gen` wrote, run `myla i18n gen` again", line: 0, col: 0, sp: no_span() }]
+            if now.starts_with("std.locale.") {
+                r.notes = [Note { label: "note", msg: "in a module that `myla i18n gen` wrote, run `myla i18n gen` again", line: 0, col: 0, sp: no_span() }]
+            }
             return Err(r)
         }
         let library = p.dots == 0 && is_library_name(p.segments[0])
@@ -2844,13 +2867,13 @@ impl Renamer {
 
     // `m.T` in a type (D170): the qualified name of the type `T` that the
     // module bound as `m` exports, as `from m import T` would bind it. `m`
-    // is the longest prefix that names a module (`std.deque.Deque` after
-    // `import std.deque`); a segment after it may be a module the one before
+    // is the longest prefix that names a module (`std.collections.deque.Deque` after
+    // `import std.collections.deque`); a segment after it may be a module the one before
     // re-exports (`shapes.dq.Deque`). With `want_type` false, a trait (the
     // trait of `impl m.Show for P`).
-    #test(Renamer { env: [:], aliases: ["dq": "std$deque"], exports: ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: ["std$deque$Deque": "struct"], hidden: [:] }, "dq.Deque", type_expr_of("dq.Deque"), true)["std$deque$Deque"]
-#test(renamer_on(["dq": "std$deque"], ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]]), "dq.Deque", type_expr_of("dq.Deque"), true)["dq.Deque"] // not known to be a type: an error, the name kept
-    #test(renamer_on(["dq": "std$deque"], ["std$deque": [:]]), "dq.Nope", type_expr_of("dq.Nope"), true)["dq.Nope"] // not exported
+    #test(Renamer { env: [:], aliases: ["dq": "std$collections$deque"], exports: ["std$collections$deque": ["Deque": Binding { is_module: false, value: "std$collections$deque$Deque" }]], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: ["std$collections$deque$Deque": "struct"], hidden: [:] }, "dq.Deque", type_expr_of("dq.Deque"), true)["std$collections$deque$Deque"]
+#test(renamer_on(["dq": "std$collections$deque"], ["std$collections$deque": ["Deque": Binding { is_module: false, value: "std$collections$deque$Deque" }]]), "dq.Deque", type_expr_of("dq.Deque"), true)["dq.Deque"] // not known to be a type: an error, the name kept
+    #test(renamer_on(["dq": "std$collections$deque"], ["std$collections$deque": [:]]), "dq.Nope", type_expr_of("dq.Nope"), true)["dq.Nope"] // not exported
     fun module_type(var self, n: str, t: TypeExpr, want_type: bool) -> str {
         let parts = split_on(n, '.')
         var k = parts.len() - 1

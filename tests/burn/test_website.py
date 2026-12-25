@@ -263,7 +263,7 @@ class Reference(unittest.TestCase):
         self.assertEqual(len(api), len(modules) - len(internal))
         self.assertEqual(internal & set(api), set())
         self.assertLessEqual({"std.window", "std.window.com", "std.window.mirror"}, set(api))
-        vec3 = next(i for i in api["std.vector"]["items"] if i["name"] == "Vec3" and i["kind"] == "struct")
+        vec3 = next(i for i in api["std.linalg.vector"]["items"] if i["name"] == "Vec3" and i["kind"] == "struct")
         self.assertEqual(vec3["signature"], "struct Vec3")
         self.assertEqual([m["name"] for m in vec3["members"]], ["x", "y", "z"])
         split = next(m for i in api["std.str"]["items"] if i["kind"] == "impl" for m in i["members"] if m["name"] == "split")
@@ -286,12 +286,12 @@ class Reference(unittest.TestCase):
                     fh.write(text)
             out = os.path.join(tmp, "api.json")
             doc = myla_tool("tools/doc/main.my", "doc")
-            named = [os.path.join(_REPO, "lib", "ui", "app.my"), os.path.join(_REPO, "lib", "std", "json.my"),
+            named = [os.path.join(_REPO, "lib", "ui", "app.my"), os.path.join(_REPO, "lib", "std", "data", "json.my"),
                      *(os.path.join(tmp, f) for f in ("geo-lib/src/geo.my", "geo-lib/src/shapes.my", "plain/util.my"))]
             p = subprocess.run([doc, "-o", out, *named], capture_output=True, text=True, timeout=300)
             self.assertEqual((p.stderr, p.returncode), ("", 0))
             with open(out, encoding="utf-8") as fh:
-                self.assertEqual([m["name"] for m in json.load(fh)], ["ui.app", "std.json", "geo", "geo.shapes", "plain.util"])
+                self.assertEqual([m["name"] for m in json.load(fh)], ["ui.app", "std.data.json", "geo", "geo.shapes", "plain.util"])
             bad = os.path.join(tmp, "my-app", "x.my")
             p = subprocess.run([doc, "-o", out, bad], capture_output=True, text=True, timeout=300)
             self.assertEqual((p.stderr, p.returncode), (

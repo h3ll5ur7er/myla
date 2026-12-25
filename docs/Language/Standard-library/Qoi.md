@@ -1,9 +1,9 @@
-# std.qoi
+# std.image.qoi
 
 Read and write QOI pictures. QOI keeps every pixel exactly, is much faster than PNG, and makes larger files. Good for temporary pictures and for tools. Most programs use [[Language/Standard-library/Imageio]], which picks the format by the file's name.
 
 ```myla
-import std.qoi as qoi
+import std.image.qoi as qoi
 import std.image as image
 from std.image import Image8, Layout
 

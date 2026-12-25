@@ -274,7 +274,7 @@ PROGRAMS["operator_traits"] = test_operator_traits.PROGRAM
 # floats' methods (D199) and floats as map keys (D198)
 PROGRAMS["float_methods"] = test_float_methods.PROGRAM
 PROGRAMS["float_keys"] = test_float_keys.PROGRAM
-# std.vector, std.matrix, std.quaternion and their float32 twins (D201)
+# std.linalg.vector, std.linalg.matrix, std.linalg.quaternion and their float32 twins (D201)
 PROGRAMS["linalg"] = test_linalg.PROGRAM
 # std.http's router (D202): patterns, mounts, middleware, JSON endpoints
 PROGRAMS["router"] = test_router.PROGRAM

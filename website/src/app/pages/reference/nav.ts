@@ -10,7 +10,7 @@ export function referenceNav(s: SiteIndex | null | undefined): NavGroup[] {
     { title: 'Reference', links: [{ label: 'Overview', route: '/reference' }, { label: 'Builtins', route: '/reference/builtins' }] },
     ...s.groups.map((g) => ({
       title: g.title,
-      links: g.modules.map((n) => ({ label: `std.${n}`, route: `/reference/${n}`, badge: String(byName.get(n)?.items ?? '') })),
+      links: g.modules.map((n) => ({ label: byName.get(n)?.name ?? n, route: `/reference/${n}`, badge: String(byName.get(n)?.items ?? '') })),
     })),
   ];
 }

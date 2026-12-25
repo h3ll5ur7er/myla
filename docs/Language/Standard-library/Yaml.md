@@ -1,4 +1,4 @@
-# std.yaml
+# std.data.yaml
 
 Read and write YAML, the indented format many tools use for their configuration:
 
@@ -11,7 +11,7 @@ hosts:
 ```
 
 ```myla
-import std.yaml as yaml
+import std.data.yaml as yaml
 
 fun main() {
     let text = "name: web\nport: 8080\nhosts:\n  - a.example\n  - b.example\n"
@@ -34,8 +34,8 @@ fun main() {
 A struct with `#derive(Json)` can be read from YAML and written to it, by way of [[Language/Standard-library/Json]]:
 
 ```myla
-import std.yaml as yaml
-import std.json as json
+import std.data.yaml as yaml
+import std.data.json as json
 
 #derive(Json)
 struct Config {
@@ -91,8 +91,8 @@ Text without quotes is a number, `true`, `false` or `null` (also `~`, or nothing
 ## Write
 
 ```myla
-import std.yaml as yaml
-from std.yaml import Yaml
+import std.data.yaml as yaml
+from std.data.yaml import Yaml
 
 fun main() {
     let doc = Yaml.Map([

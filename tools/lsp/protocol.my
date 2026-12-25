@@ -3,7 +3,7 @@
 
 from std.io import Reader, write
 from std.process import exit
-from std.json import Json, parse, to_string, field
+from std.data.json import Json, parse, to_string, field
 from std.num import parse_int
 from .text import part
 

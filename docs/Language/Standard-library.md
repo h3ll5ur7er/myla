@@ -23,6 +23,7 @@ fun main() {
 ```
 
 - `import std.x as x` makes the module available as `x`; `from std.x import f` takes single names ([[Language/Modules#imports]]).
+- Modules of one kind share a folder: pictures (`std.image.png`), data formats (`std.data.json`), collections (`std.collections.deque`), vectors and matrices (`std.linalg.vector`). `std.image` is a module too.
 - The methods of text, numbers, lists, maps, `Option` and `Result` are always there.
 - A function that can fail returns an `Option` or a `Result`. Every error type has `message()` and works in an f-string: `f"{e}"`.
 - Positions in text count bytes.
@@ -90,12 +91,12 @@ Types that are plain data are open: an `http.Request`, a `time.DateTime`, an `im
 | `std.regex` | [[Language/Standard-library/Regex]] | Search and replace by a pattern |
 | `std.unicode` | [[Language/Standard-library/Unicode]] | Text in all scripts: case, width, what a reader sees as one character |
 | `std.num` | [[Language/Standard-library/Num]] | Text to number and number to text, in any base |
-| `std.json` | [[Language/Standard-library/Json]] | JSON, also straight from and to your structs |
-| `std.toml` | [[Language/Standard-library/Toml]] | TOML configuration files |
-| `std.yaml` | [[Language/Standard-library/Yaml]] | YAML files |
-| `std.xml` | [[Language/Standard-library/Xml]] | XML files |
-| `std.csv` | [[Language/Standard-library/Csv]] | Tables as comma-separated text |
-| `std.ini` | [[Language/Standard-library/Ini]] | INI configuration files |
+| `std.data.json` | [[Language/Standard-library/Json]] | JSON, also straight from and to your structs |
+| `std.data.toml` | [[Language/Standard-library/Toml]] | TOML configuration files |
+| `std.data.yaml` | [[Language/Standard-library/Yaml]] | YAML files |
+| `std.data.xml` | [[Language/Standard-library/Xml]] | XML files |
+| `std.data.csv` | [[Language/Standard-library/Csv]] | Tables as comma-separated text |
+| `std.data.ini` | [[Language/Standard-library/Ini]] | INI configuration files |
 | `std.bytes` | [[Language/Standard-library/Bytes]] | Raw bytes: text to bytes, binary formats, single bits |
 | `std.encoding` | [[Language/Standard-library/Encoding]] | Hexadecimal and Base64 |
 | `std.url` | [[Language/Standard-library/Url]] | Web addresses and their parts |
@@ -104,21 +105,21 @@ Types that are plain data are open: an `http.Request`, a `time.DateTime`, an `im
 | `std.locale.de`, `std.locale.de_ch`, `std.locale.en_gb`, `std.locale.en_us`, `std.locale.fr`, `std.locale.fr_ch`, `std.locale.it`, `std.locale.it_ch`, `std.locale.vi` | [[Language/Standard-library/Locale]] | How a language writes numbers and dates |
 | `std.set` | [[Language/Standard-library/Set]] | Values without duplicates |
 | `std.iter` | [[Language/Standard-library/Iter]] | Work through values one at a time |
-| `std.deque` | [[Language/Standard-library/Deque]] | A queue with two ends |
-| `std.heap` | [[Language/Standard-library/Heap]] | Always the smallest (or largest) first |
-| `std.btree` | [[Language/Standard-library/Btree]] | Maps and sets in the order of their keys |
-| `std.bitset` | [[Language/Standard-library/Bitset]] | Sets of small numbers |
-| `std.grid` | [[Language/Standard-library/Grid]] | Two-dimensional grids of cells |
-| `std.graph` | [[Language/Standard-library/Graph]] | Shortest paths and other searches |
-| `std.unionfind` | [[Language/Standard-library/Unionfind]] | Which things are connected? |
-| `std.cache` | [[Language/Standard-library/Cache]] | Remember results, forget the oldest |
+| `std.collections.deque` | [[Language/Standard-library/Deque]] | A queue with two ends |
+| `std.collections.heap` | [[Language/Standard-library/Heap]] | Always the smallest (or largest) first |
+| `std.collections.btree` | [[Language/Standard-library/Btree]] | Maps and sets in the order of their keys |
+| `std.collections.bitset` | [[Language/Standard-library/Bitset]] | Sets of small numbers |
+| `std.collections.grid` | [[Language/Standard-library/Grid]] | Two-dimensional grids of cells |
+| `std.collections.graph` | [[Language/Standard-library/Graph]] | Shortest paths and other searches |
+| `std.collections.unionfind` | [[Language/Standard-library/Unionfind]] | Which things are connected? |
+| `std.collections.cache` | [[Language/Standard-library/Cache]] | Remember results, forget the oldest |
 | `std.math` | [[Language/Standard-library/Math]] | Mathematical functions and constants |
 | `std.bigint` | [[Language/Standard-library/Bigint]] | Whole numbers of any size |
 | `std.random` | [[Language/Standard-library/Random]] | Random numbers, shuffling |
-| `std.vector`, `std.vector32` | [[Language/Standard-library/Vector]] | Vectors for geometry and graphics |
-| `std.matrix`, `std.matrix32` | [[Language/Standard-library/Matrix]] | Matrices and transformations |
-| `std.quaternion`, `std.quaternion32` | [[Language/Standard-library/Quaternion]] | Rotations in space |
-| `std.algebra` | [[Language/Standard-library/Algebra]] | Zero and one of any number type, for generic code |
+| `std.linalg.vector`, `std.linalg.vector32` | [[Language/Standard-library/Vector]] | Vectors for geometry and graphics |
+| `std.linalg.matrix`, `std.linalg.matrix32` | [[Language/Standard-library/Matrix]] | Matrices and transformations |
+| `std.linalg.quaternion`, `std.linalg.quaternion32` | [[Language/Standard-library/Quaternion]] | Rotations in space |
+| `std.linalg.algebra` | [[Language/Standard-library/Algebra]] | Zero and one of any number type, for generic code |
 | `std.task` | [[Language/Standard-library/Task]] | Several tasks at once, time limits, channels |
 | `std.net` | [[Language/Standard-library/Net]] | TCP and UDP connections, looking up names |
 | `std.http` | [[Language/Standard-library/Http]] | Web requests and web servers |
@@ -127,18 +128,18 @@ Types that are plain data are open: an `http.Request`, a `time.DateTime`, an `im
 | `std.archive` | [[Language/Standard-library/Archive]] | tar and zip archives |
 | `std.digest` | [[Language/Standard-library/Digest]] | SHA-256 and other digests |
 | `std.checksum` | [[Language/Standard-library/Checksum]] | CRC-32 and other checksums |
-| `std.imageio` | [[Language/Standard-library/Imageio]] | Load and save pictures of any format |
+| `std.image.imageio` | [[Language/Standard-library/Imageio]] | Load and save pictures of any format |
 | `std.image` | [[Language/Standard-library/Image]] | Pictures in memory: crop, paste, convert |
-| `std.imgproc` | [[Language/Standard-library/Imgproc]] | Resize, blur, find edges and shapes |
+| `std.image.imgproc` | [[Language/Standard-library/Imgproc]] | Resize, blur, find edges and shapes |
 | `std.draw` | [[Language/Standard-library/Draw]] | Draw lines, shapes and text into a picture |
 | `std.font` | [[Language/Standard-library/Font]] | TrueType fonts |
-| `std.png` | [[Language/Standard-library/Png]] | PNG pictures |
-| `std.jpeg` | [[Language/Standard-library/Jpeg]] | JPEG pictures |
-| `std.gif` | [[Language/Standard-library/Gif]] | GIF pictures and animations |
-| `std.bmp` | [[Language/Standard-library/Bmp]] | Windows bitmaps |
-| `std.tiff` | [[Language/Standard-library/Tiff]] | TIFF pictures |
-| `std.pnm` | [[Language/Standard-library/Pnm]] | PBM, PGM and PPM pictures |
-| `std.qoi` | [[Language/Standard-library/Qoi]] | QOI pictures |
+| `std.image.png` | [[Language/Standard-library/Png]] | PNG pictures |
+| `std.image.jpeg` | [[Language/Standard-library/Jpeg]] | JPEG pictures |
+| `std.image.gif` | [[Language/Standard-library/Gif]] | GIF pictures and animations |
+| `std.image.bmp` | [[Language/Standard-library/Bmp]] | Windows bitmaps |
+| `std.image.tiff` | [[Language/Standard-library/Tiff]] | TIFF pictures |
+| `std.image.pnm` | [[Language/Standard-library/Pnm]] | PBM, PGM and PPM pictures |
+| `std.image.qoi` | [[Language/Standard-library/Qoi]] | QOI pictures |
 | `std.window` | [[Language/Standard-library/Window]] | A bare window with its events |
 | `std.test` | [[Language/Standard-library/Test]] | Checks for tests |
 | `std.bench` | [[Language/Standard-library/Bench]] | Measuring speed |

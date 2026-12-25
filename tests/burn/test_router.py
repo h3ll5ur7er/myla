@@ -19,7 +19,7 @@ from tests.burn._native import (BUILD_TARGET, CAN_BUILD_NATIVE, ON_WINDOWS, SKIP
 from tests.burn.test_http import NO_SOCKETS, NO_SOCKETS_WHY
 
 PROGRAM = """import std.http as http
-import std.json as json
+import std.data.json as json
 import std.fs as fs
 from std.http import Request, Response
 

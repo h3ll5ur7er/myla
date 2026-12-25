@@ -343,11 +343,11 @@ The self-compile runs 4.4 % fewer instructions (callgrind, 13.58 to 12.98 billio
 | x86-64 | `float32` before | after | |
 | --- | --: | --: | --: |
 | `benchmarks/float32_std.my`: dot product / convolution, 4 M, ms | 17.3 / 52.3 | 2.56 / 15.5 | −85 % / −70 % |
-| std.matrix32: `Mat4 * Mat4` / `Mat4 * Vec4`, ns | 94 / 28 | 56 / 15 | −41 % / −44 % |
-| std.vector32: `Vector.dot` / `+` of 1,000, µs | 3.34 / 1.68 | 0.65 / 1.29 | −81 % / −23 % |
+| std.linalg.matrix32: `Mat4 * Mat4` / `Mat4 * Vec4`, ns | 94 / 28 | 56 / 15 | −41 % / −44 % |
+| std.linalg.vector32: `Vector.dot` / `+` of 1,000, µs | 3.34 / 1.68 | 0.65 / 1.29 | −81 % / −23 % |
 | nn with `Real` as `float32`, an epoch, dense / convolutional, ms | 631 / 600 | 175 / 177 | −72 % / −70 % |
 
-(nn as it is, in `float64`, took 182 and 222 ms in the same rounds.) std.imgproc works in `int32` and `float64` inside, and executes the same number of instructions as before. std.draw's times changed by less than the machine's noise.
+(nn as it is, in `float64`, took 182 and 222 ms in the same rounds.) std.image.imgproc works in `int32` and `float64` inside, and executes the same number of instructions as before. std.draw's times changed by less than the machine's noise.
 
 | Instructions a step | dot32 | matmul32 | conv32 | dot64 | matmul64 | conv64 |
 | --- | --: | --: | --: | --: | --: | --: |

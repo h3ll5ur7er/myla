@@ -5,8 +5,8 @@
 // tests/burn/test_window_mirror.py's.
 
 import std.test as t
-import std.json as json
-from std.json import Json
+import std.data.json as json
+from std.data.json import Json
 import ui
 from ui import by, Model, Context, Job, View, AccessAction, AccessPort, Update, Snapshot, vstack, text, button, toggle, text_field, secure_field
 from ui.mirror import encode, parse_actions, element_json

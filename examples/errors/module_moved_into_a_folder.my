@@ -1,0 +1,9 @@
+// A module of the standard library that has moved into the folder of its
+// kind: the error names its new place, and the old name isn't a second one.
+//~ module error: cannot import 'std.json': the module is now 'std.data.json'
+//~ span: std.json
+from std.json import Json
+
+fun main() {
+    print(Json.Null)
+}

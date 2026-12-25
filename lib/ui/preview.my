@@ -32,7 +32,7 @@ from .events import Semantic, semantics, semantics_of, slot_around, view_slot_ar
 from .local import state_path, json_with
 from .titlebar import TitleBar, BarPlan, bar_plan, system_bar
 from .by import Query, matches
-from std.json import Json, ToJson
+from std.data.json import Json, ToJson
 import std.io as io
 
 // What a host asks of a running preview.
