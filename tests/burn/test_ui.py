@@ -17,6 +17,7 @@ from __future__ import annotations
 import glob
 import os
 import subprocess
+import tempfile
 import unittest
 
 from ._tools import STDLIB_ROOT, report_blocks, selfhost_tool
@@ -29,6 +30,25 @@ NATIVE_ONLY = {"pictures_test.my", "controls_pictures_test.my", "scroll_pictures
                "paint_native_test.my",
                # four faces decoded and 150 strings shaped in each: 10 s interpreted on x86-64
                "mylamono_test.my"}
+
+
+# a test of a program's own, whose window is one colour, 8 by 8
+BESIDE = """import ui
+from ui import Model, Context, Job, View, spacer
+
+struct Swatch { n: int }
+
+impl Model<(), ()> for Swatch {
+    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] { return [] }
+    fun body(self, cx: Context<(), ()>) -> View { return spacer() }
+}
+
+#test
+async fun swatch() {
+    var app = ui.test(Swatch { n: 0 }, ()).size(8, 8)
+    app.expect_picture("pictures/swatch.png")
+}
+"""
 
 
 def _count(path: str) -> int:
@@ -97,6 +117,34 @@ class UiCases(Part, unittest.TestCase):
 
     def test_interpreted(self) -> None:
         self.interpreted()
+
+    def test_a_picture_is_found_beside_the_test_s_file(self) -> None:
+        """MYLA-1277: `expect_picture`'s path starts at the test file's
+        folder on both runners, wherever `myla test` runs."""
+        with tempfile.TemporaryDirectory() as made:
+            tmp = os.path.realpath(made)
+            os.makedirs(os.path.join(tmp, "tests", "pictures"))
+            path = os.path.join(tmp, "tests", "swatch_test.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(BESIDE)
+
+            def run(cwd: str, *flags: str, **env: str) -> tuple[int, str]:
+                proc = subprocess.run([selfhost_tool("main"), "test", os.path.relpath(path, cwd), *flags, "--stdlib", STDLIB_ROOT],
+                                      capture_output=True, text=True, timeout=300, cwd=cwd, env={**os.environ, **env})
+                return proc.returncode, proc.stdout + proc.stderr
+
+            picture = os.path.join(tmp, "tests", "pictures", "swatch.png")
+            code, said = run(tmp)
+            self.assertEqual(code, 1, said)
+            # (the path with `/` on Windows too, as the program joins it)
+            self.assertIn("no picture at " + picture.replace("\\", "/"), said.replace("\\", "/"))
+            self.assertEqual(run(tmp, MYLA_PIN_PICTURES="1")[0], 0)
+            self.assertTrue(os.path.isfile(picture))
+            for cwd in (tmp, os.path.join(tmp, "tests"), os.path.dirname(tmp)):
+                for flags in ((), ("--native",)):
+                    with self.subTest(cwd=cwd, flags=flags):
+                        code, said = run(cwd, *flags)
+                        self.assertEqual(code, 0, said)
 
 
 if __name__ == "__main__":

@@ -97,6 +97,7 @@ class _Display:
         self.env |= {"DISPLAY": self.name, "XAUTHORITY": "/nonexistent", "HOME": tmp, "XDG_RUNTIME_DIR": tmp, "LC_ALL": "C"}
         add = case.addClassCleanup if isinstance(case, type) else case.addCleanup
         self.procs: list[subprocess.Popen] = []
+        self.managed = bool(manager)
         add(self.stop)
         self.start(["Xvfb", self.name, "-screen", "0", "640x480x24", "-nolisten", "tcp", "-noreset"])
         for _ in range(200):
@@ -177,6 +178,14 @@ class WindowManagers(unittest.TestCase):
         ready = proc.stdout.readline()
         got = re.fullmatch(r"ready (\d+) (state.*)\n", ready)
         self.assertIsNotNone(got, ready)
+        # a window manager that follows ICCCM puts WM_STATE on a window once
+        # it manages it, and places it then: on a busy machine kwin did after
+        # the window's box was read (found at the screen's middle, not where
+        # it was dragged to)
+        for _ in range(100 if d.managed else 0):
+            if "window state" in d.prop(got.group(1), "WM_STATE"):
+                break
+            time.sleep(0.1)
         time.sleep(0.7)
         return proc, got.group(1), got.group(2)
 

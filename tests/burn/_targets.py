@@ -59,6 +59,10 @@ SUITES = [
     "tests.burn.test_ir_contract",
     # what a register allocator can get wrong (MYLA-1021)
     "tests.burn.test_registers",
+    # slots of scopes never open at once, which share cells (MYLA-2090)
+    "tests.burn.test_slot_scopes",
+    # float32 results to the last bit (MYLA-1020)
+    "tests.burn.test_float32",
     # integer overflow, checked and plain (D175)
     "tests.burn.test_overflow",
     # an element's bounds check, per element and index type (MYLA-2033)
@@ -150,7 +154,7 @@ SKIP: dict[str, dict[str, str]] = {
         **{f"test_net.{c}": "WASI has no sockets (NetOnWasm checks they are Unsupported)"
            for c in ["Tcp", "Udp", "Dns", "Errors", "Primitives"]},
         **{f"test_reactor_scaling.{c}": "WASI has no sockets (its Readers run)"
-           for c in ["RoundTrips", "Accepts", "Closed", "Lots", "BusyWorkers"]},
+           for c in ["RoundTrips", "Accepts", "AcceptWakes", "Closed", "Lots", "BusyWorkers"]},
         # MYLA-350: WASI preview 1 has no terminal modes and no signals, which
         # TermOnWasm checks are `Unsupported` (nothing a terminal, no size)
         **{f"test_term.{c}": "WASI has no terminals or signals (TermOnWasm checks they are Unsupported)"

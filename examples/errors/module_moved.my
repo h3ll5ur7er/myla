@@ -1,0 +1,10 @@
+// A module of the standard library that has moved: the error names its new
+// place. Each locale's data is in the folder `std.locale`.
+//~ module error: cannot import 'std.locale_de_ch': the module is now 'std.locale.de_ch'
+//~ span: std.locale_de_ch
+//~ note: in a module that `myla i18n gen` wrote, run `myla i18n gen` again
+import std.locale_de_ch as de_ch
+
+fun main() {
+    print(de_ch.data().group)
+}

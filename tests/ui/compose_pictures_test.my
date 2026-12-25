@@ -52,7 +52,7 @@ async fun compose_field(name: str, th: Theme, k: float) {
     await a.key(Key.Right, modifiers(false, true, false, false))
     await a.key(Key.Right)
     await a.compose("tiế")
-    a.expect_picture(f"tests/ui/pictures/compose-field-{name}.png")
+    a.expect_picture(f"pictures/compose-field-{name}.png")
 }
 
 async fun compose_editor(name: str, th: Theme, k: float) {
@@ -60,7 +60,7 @@ async fun compose_editor(name: str, th: Theme, k: float) {
     await a.press(by.id("notes"))
     await a.key(Key.End, modifiers(false, true, false, false))
     await a.compose(" converted a part at a time", target: (11, 17))
-    a.expect_picture(f"tests/ui/pictures/compose-editor-{name}.png")
+    a.expect_picture(f"pictures/compose-editor-{name}.png")
 }
 
 #test

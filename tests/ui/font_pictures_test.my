@@ -125,7 +125,7 @@ fun check<S: Model<M, ()>, M>(app: TestApp<S, M, ()>, name: str) {
     if dir.len() > 0 {
         let written = fs.write_bytes(f"{dir}/{name}.png", png.encode(a.picture()))
     }
-    a.expect_picture(f"tests/ui/pictures/{name}.png")
+    a.expect_picture(f"pictures/{name}.png")
 }
 
 #test

@@ -247,7 +247,7 @@ impl HarnessSet {
         let h = hf.harness.expect("a file in a set has cases")
         // (its scratch files apart from the other files' and the programs)
         let dir = format("{}{}part{}", self.dir, scratch_sep(), i)
-        let r = run_harness(h, dir, self.programs[m.program], f"{m.part}", sel, target)
+        let r = run_harness(h, hf.file, dir, self.programs[m.program], f"{m.part}", sel, target)
         let gone = remove_dir_all(dir)
         return r
     }

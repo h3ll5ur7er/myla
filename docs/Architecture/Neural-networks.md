@@ -32,7 +32,7 @@ A project's `[dependencies]` can't name it yet: a path dependency's modules are 
 
 A `Tensor` is a shape (`[int]`) and a flat, row-major list of `Real`, and `Real` is one `typealias` in [[lib/nn/tensor.my]], `float64` today.
 
-- **Why float64.** Myla's native code computes float32 in double precision and rounds after every operation (`cvtss2sd` on each load, `cvtsd2ss` and back after each `mulsd` and `addsd`, [[MYLA-1918]]), so float32 is slower: an epoch of the MNIST network below takes 71 s in float64 and 152 s in float32. Finite differences also check a gradient to six digits instead of two.
+- **Why float64.** Native code computed float32 in double precision when this was chosen, at twice the time. Since [[MYLA-1020]] the two take about the same (`benchmarks/kernels/probes/networks.my`, a copy of the module in float32: 175 ms an epoch against 182, convolutional 177 against 222), and [[MYLA-2034]]'s vectors are what would make float32 the better choice. Finite differences also check a gradient to six digits instead of two.
 - **Why an alias, not `Tensor<T>`.** Generics cost nothing at run time, but every type and function here would carry `<T: Real>`, and a program has no use for two widths at once. Changing the line is tested: `tests.burn.test_nn` runs all cases on a copy with `float32`. When SIMD comes, float32 has twice the lanes and becomes the better choice.
 
 ## Gradients: a tape
@@ -121,7 +121,7 @@ A multiply-add of `add_product` is about 18 instructions and 0.76 ns. Two are ar
 
 In the order of what they give:
 
-1. **float32 in single precision** ([[MYLA-1918]]). No change to the language; float32 becomes as fast as float64, with half the memory.
+1. **float32 in single precision**: done ([[MYLA-1020]]). float32 is as fast as float64, with half the memory.
 2. **One bounds check for a run of indices** ([[MYLA-1919]]): `xs[r + j]` for `j` in `0..m` is checked at each step; one check of `r` and `r + m` before the loop would do.
 3. **SIMD values**, such as `f64x2`, `f32x4`, `f32x8`: load and store at an index of a list, `+`, `*`, a value in all lanes, the sum of the lanes, perhaps a fused multiply-add. `Simd<T, N>` with a lane count the target picks would keep one source.
 4. **A view of part of a list** that doesn't copy, to hand a kernel one row. Today it gets the list and an offset.

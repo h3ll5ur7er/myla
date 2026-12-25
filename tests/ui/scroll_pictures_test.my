@@ -60,9 +60,9 @@ async fun moving_pixels_paints_what_a_full_repaint_paints() {
 async fun pictures_of_a_scrolled_view() {
     var app = app_of(rows(30)).scale(2.0)
     await app.scroll(by.id("list"), 0.0, 1.3)
-    app.expect_picture("tests/ui/pictures/scroll-mid-2x.png")
+    app.expect_picture("pictures/scroll-mid-2x.png")
     await app.scroll(by.id("list"), 0.0, 100.0)
-    app.expect_picture("tests/ui/pictures/scroll-end-2x.png")
+    app.expect_picture("pictures/scroll-end-2x.png")
 }
 
 // ---- a list ---------------------------------------------------------------
@@ -126,7 +126,7 @@ async fun a_list_moves_its_pixels_too() {
 async fun pictures_of_a_list() {
     var app = names(5000)
     await app.scroll(by.id("names"), 0.0, 0.5)
-    app.expect_picture("tests/ui/pictures/list-2x.png")
+    app.expect_picture("pictures/list-2x.png")
 }
 
 // ---- a caret blinking in a scroll view --------------------------------------

@@ -93,7 +93,7 @@ async fun a_frame_in_the_middle() {
     await a.press(by.label("Open"))
     a.advance(0)
     a.advance(80)
-    a.expect_picture("tests/ui/pictures/motion-middle-2x.png")
+    a.expect_picture("pictures/motion-middle-2x.png")
 }
 
 #test
@@ -102,7 +102,7 @@ async fun a_sheet_on_its_way() {
     await a.press(by.label("Ask"))
     a.advance(0)
     a.advance(50)
-    a.expect_picture("tests/ui/pictures/motion-sheet-1x.png")
+    a.expect_picture("pictures/motion-sheet-1x.png")
 }
 
 #test

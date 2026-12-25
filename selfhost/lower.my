@@ -27,7 +27,7 @@
 // It keeps the old one-pass path's order of evaluation, scopes, positions and
 // copies, which the Python backend shares, so both backends behave alike.
 
-from std.num import f64_literal_bits, f32_round_bits
+from std.num import f64_literal_bits, float_from_bits
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, FunData, ElseTail, ExprOrBlock, MatchArm, Pattern, PatternKind, FieldInit, MapEntry, BindElem, bind_elems, Param, call_targs, is_unread_body, unread_fun
 from .checker import CheckErr, REG_ARG_WORDS, type_name, Type, is_unit, is_slice_expr, from_end_of, slice_parts, is_hole_part, Subst, FuncSig, opt_subst_type, subst_type, builtin_method, int_op_overflows, int_min
 from .checker import tracks_caller
@@ -1096,11 +1096,13 @@ impl Lower {
 
     fun declare_as(var self, name: str, slot: int32, fixed: bool) {
         self.scopes[self.scopes.len() - 1].push(Local { name: name, slot: slot, fixed: fixed })
-        // the scope the local lives in, for the frame layout (MYLA-183): a
-        // slot declared in two scopes keeps a cell of its own (-2)
+        // the scope the local lives in, for the frame layout (MYLA-183): this
+        // one, or the one around it the slot was made in (`scoped_slot`,
+        // MYLA-2090); a slot declared in two scopes keeps a cell of its own
+        // (-2)
         let here = self.scope_ids[self.scope_ids.len() - 1]
         let was = self.f.slots[slot].scope
-        if was == -1 { self.f.slots[slot].scope = here } else if was != here { self.f.slots[slot].scope = -2 }
+        if was == -1 { self.f.slots[slot].scope = here } else if !contains_int(self.scope_ids, was) { self.f.slots[slot].scope = -2 }
     }
 
     // A scope opens: its index in `f.scope_parent`, under the innermost open one.
@@ -2919,6 +2921,10 @@ impl Lower {
 
     // `for v in start..end { body }`: the variable and the end in slots, the
     // end evaluated once, the variable incremented (wrapping) after the body.
+    // Both slots live in a scope of the loop's own, around the body's and
+    // those the start and the end open: the variable holds the start while
+    // the end is evaluated, so it can't share a cell with the end's variables
+    // (MYLA-2090).
     fun for_range(var self, cg: CodeGen, vn: str, start: Option<Expr>, end: Option<Expr>, body: Block, iter: Option<Expr>) {
         match iter {
             Some(it) => {
@@ -2931,8 +2937,9 @@ impl Lower {
             Some(e) => cg.type_of(e.id)
             None => Type.TInt(32, true)
         }
-        let lv = self.new_slot(vn, loop_t, 8, -1, false)
-        let fe = self.new_slot("__end", loop_t, 8, -1, false)
+        self.open_scope()
+        let lv = self.scoped_slot(cg, vn, loop_t, false)
+        let fe = self.scoped_slot(cg, "__end", loop_t, false)
         // what is known of the variable for bounds checks (MYLA-251): it
         // only grows, from a start that isn't negative, and stays below
         // the end, which may be a length that can't change meanwhile
@@ -2987,6 +2994,7 @@ impl Lower {
         self.add(Inst.Store(lv, y))
         self.range_test(lv, fe, loop_t, body_b, done)
         self.start(done)
+        self.close_scope()
     }
 
     // The list or string `e` names, for bounds checks (MYLA-251), when its
@@ -3385,7 +3393,8 @@ impl Lower {
             ExprKind.FloatLit(lex, suf) => {
                 var bits = f64_literal_bits(lex)
                 match t {
-                    Type.TFloat(w) => { if w == 32 { bits = f32_round_bits(bits) } },
+                    // (a float32's own bits; rounded from the float64, as the interpreter's)
+                    Type.TFloat(w) => { if w == 32 { bits = (float_from_bits(bits) as float32).to_bits() as uint64 } },
                     _ => {},
                 }
                 return self.konst(t, bits as int64)
@@ -4977,12 +4986,10 @@ impl Lower {
     // `nan_key`). A NaN in a list or an enum is std.hash's to find.
     fun nan_key_check(var self, cg: CodeGen, kt: Type, p: int32, off: int32, k: Expr) {
         if is_tfloat_ir(kt) {
-            // as `hash_key_member` reads it: a float32 widened in its word
-            let f64 = Type.TFloat(64)
-            let x = self.temp(f64)
+            let x = self.temp(kt)
             self.add(Inst.LoadAt(x, p, off, 8))
             let nan = self.temp(Type.TBool)
-            self.add(Inst.Cmp(nan, "!=", f64, x, x))
+            self.add(Inst.Cmp(nan, "!=", kt, x, x))
             let bad = self.new_block()
             let ok = self.new_block()
             self.finish(Term.Br(nan, bad, ok))
@@ -5105,11 +5112,7 @@ impl Lower {
             // (a field of a key whose `hash` the program wrote; a float32 as
             // the float64 it is in the interpreter)
             Type.TFloat(w) => {
-                var x = v
-                if w == 32 {
-                    x = self.temp(Type.TFloat(64))
-                    self.add(Inst.Cast(x, t, Type.TFloat(64), v))
-                }
+                let x = self.widened(t, v)
                 // (written as the interpreter's `py_repr` writes it, `3.0`,
                 // `1e+300`, by std.rt where it has the routine)
                 if cg.has_func("std$rt$key_float_text") {
@@ -5538,6 +5541,16 @@ impl Lower {
         return acc[0]
     }
 
+    // The value `v` of type `t`, a float32 widened to the float64 of the same
+    // value, as the runtime's float routines take it (MYLA-1020).
+    fun widened(var self, t: Type, v: int32) -> int32 {
+        let f64 = Type.TFloat(64)
+        if !is_tfloat_ir(t) || type_eq_ir(t, f64) { return v }
+        let x = self.temp(f64)
+        self.add(Inst.Cast(x, t, f64, v))
+        return x
+    }
+
     // One hole's text (D139): a value of a type with its own `format`
     // through it, the spec passed as it is; else the print form, formatted by
     // the spec with std.fmt (as the interpreter does), a new string the
@@ -5561,14 +5574,10 @@ impl Lower {
                 let v = self.expr(cg, arg)
                 var extra = 17
                 if w == 32 { extra = 9 }
+                let v64 = self.widened(t, v)
                 let text = self.temp(Type.TStr)
-                self.rt_call(cg, text, "__float_to_str", [v, self.int_const(extra)])
+                self.rt_call(cg, text, "__float_to_str", [v64, self.int_const(extra)])
                 let owned_text = self.owned_value(cg, text, Type.TStr)
-                var v64 = v
-                if w == 32 {
-                    v64 = self.temp(Type.TFloat(64))
-                    self.add(Inst.Cast(v64, t, Type.TFloat(64), v))
-                }
                 vals = [v64, owned_text]
             },
             _ => { vals = [self.render(cg, arg)] },
@@ -5602,14 +5611,10 @@ impl Lower {
                 let v = self.expr(cg, arg)
                 var extra = 17
                 if w == 32 { extra = 9 }
+                let v64 = self.widened(t, v)
                 let text = self.temp(Type.TStr)
-                self.rt_call(cg, text, "__float_to_str", [v, self.int_const(extra)])
+                self.rt_call(cg, text, "__float_to_str", [v64, self.int_const(extra)])
                 let owned_text = self.owned_value(cg, text, Type.TStr)
-                var v64 = v
-                if w == 32 {
-                    v64 = self.temp(Type.TFloat(64))
-                    self.add(Inst.Cast(v64, t, Type.TFloat(64), v))
-                }
                 vals = [v64, owned_text]
             },
             _ => { vals = [self.render(cg, arg)] },
@@ -5714,7 +5719,7 @@ impl Lower {
             Type.TChar => { helper = "__char_to_str" },
             _ => { return self.unsupported("format of a value that isn't a scalar or a string") },
         }
-        let v = self.expr(cg, arg)
+        let v = self.widened(t, self.expr(cg, arg))
         var rargs = [v]
         if extra >= 0 { rargs.push(self.int_const(extra)) }
         let d = self.temp(Type.TStr)
@@ -5839,10 +5844,11 @@ impl Lower {
             return self.owned_value(cg, d, t)
         }
         // the test runner's environment, natively (D162): the harness of
-        // `myla test --native` sets MYLA_TEST_DIR, MYLA_TEST_PROGRAM and
-        // MYLA_TEST_TOOL (itself, MYLA-727) for the case it runs
-        if nm == "__test_dir" || nm == "__test_program" || nm == "__test_tool" {
-            let var_name = if nm == "__test_dir" { "MYLA_TEST_DIR" } else if nm == "__test_program" { "MYLA_TEST_PROGRAM" } else { "MYLA_TEST_TOOL" }
+        // `myla test --native` sets MYLA_TEST_DIR, MYLA_TEST_PROGRAM,
+        // MYLA_TEST_TOOL (itself, MYLA-727) and MYLA_TEST_FILE (MYLA-1277)
+        // for the case it runs
+        if nm == "__test_dir" || nm == "__test_program" || nm == "__test_tool" || nm == "__test_file" {
+            let var_name = if nm == "__test_dir" { "MYLA_TEST_DIR" } else if nm == "__test_program" { "MYLA_TEST_PROGRAM" } else if nm == "__test_tool" { "MYLA_TEST_TOOL" } else { "MYLA_TEST_FILE" }
             let sv = self.temp(Type.TStr)
             self.add(Inst.Str(sv, var_name))
             let d = self.temp(t)
@@ -6845,14 +6851,9 @@ impl Lower {
         // the one the interpreter calls for a NaN too
         if is_tfloat_ir(ft) {
             let f64 = Type.TFloat(64)
-            let x = self.temp(f64)
-            if width < 8 {
-                let y = self.temp(ft)
-                self.add(Inst.LoadAt(y, p, off, width))
-                self.add(Inst.Cast(x, ft, f64, y))
-            } else {
-                self.add(Inst.LoadAt(x, p, off, 8))
-            }
+            let y = self.temp(ft)
+            self.add(Inst.LoadAt(y, p, off, width))
+            let x = self.widened(ft, y)
             let hasher = Type.TStruct("Hasher", [])
             let hs = self.new_slot("__hasher", hasher, 8, -1, false)
             self.add_store(self.slot_addr(hs), 0, self.int_const(0))
@@ -7279,12 +7280,11 @@ impl Lower {
             self.add(Inst.LoadAt(kb, b, off, 8))
             self.rt_call(cg, eq, "__str_eq", [ka, kb])
         } else if is_tfloat_ir(ft) {
-            let f64 = Type.TFloat(64)
-            let xa = self.temp(f64)
+            let xa = self.temp(ft)
             self.add(Inst.LoadAt(xa, a, off, 8))
-            let xb = self.temp(f64)
+            let xb = self.temp(ft)
             self.add(Inst.LoadAt(xb, b, off, 8))
-            self.add(Inst.Cmp(eq, "==", f64, xa, xb))
+            self.add(Inst.Cmp(eq, "==", ft, xa, xb))
         } else {
             let i64 = Type.TInt(64, true)
             let xa = self.temp(i64)

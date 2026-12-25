@@ -113,6 +113,7 @@ pub const B_SHARED_MEMORY: int32 = 85
 pub const B_LOCALE_NAMES: int32 = 86
 // nor std.platform.memory's `raw`, false in the interpreter (MYLA-2032)
 pub const B_RAW: int32 = 87
+pub const B_TEST_FILE: int32 = 88
 
 // Each builtin's name and its code: the one list of the builtins.
 pub fun builtin_codes() -> [str: int32] {
@@ -144,6 +145,7 @@ pub fun builtin_codes() -> [str: int32] {
     m["__test_dir"] = B_TEST_DIR
     m["__test_program"] = B_TEST_PROGRAM
     m["__test_tool"] = B_TEST_TOOL
+    m["__test_file"] = B_TEST_FILE
     m["__getenv"] = B_GETENV
     m["__sqrt"] = B_SQRT
     m["__f64_bits"] = B_F64_BITS
@@ -410,4 +412,5 @@ fun the_table_is_whole() {
     for c in 1..B_READ_LINK + 1 {
         if c != B_TASK_CANCEL && !seen.contains(c) { panic(f"no builtin has the code {c}") }
     }
+    if !seen.contains(B_TEST_FILE) { panic("no builtin has __test_file's code") }
 }

@@ -9,6 +9,11 @@ bytes a window system is given, and how often the picture is copied.
   between the two: the `PutImage` requests, their headers and pixels, for a
   picture that goes out in several pieces too, and the window repainted
   where it was covered, from the window's own copy.
+- `SharedMemory`: the same pictures by way of memory the X server reads too
+  (MIT-SHM, MYLA-1041), read back with GetImage: odd sizes, parts, the window
+  resized, several windows; and the ways it falls back to `PutImage` (a
+  server without the extension, a proxy that loses the descriptor, a display
+  over TCP), and a server that goes away.
 - `Copies`: page faults of a program that paints and presents pictures over
   16 MiB, whose copies are fresh memory from the kernel each: a frame more
   must not cost a picture's worth of them. Counts, so a loaded machine
@@ -16,6 +21,7 @@ bytes a window system is given, and how often the picture is copied.
 """
 from __future__ import annotations
 
+import array
 import os
 import shutil
 import socket
@@ -136,32 +142,47 @@ def picture(k: int) -> bytes:
 
 class Tap:
     """A socket in an X display's place that passes everything on and keeps
-    what the client sent."""
+    what the client sent, the last one's if several came. Descriptors sent beside it are lost, as in a proxy
+    to another machine, but for one that `passes_fds`."""
 
-    def __init__(self, number: int, server: int) -> None:
+    def __init__(self, number: int, server: int, passes_fds: bool = False) -> None:
         self.path, self.server = f"/tmp/.X11-unix/X{number}", f"/tmp/.X11-unix/X{server}"
-        self.sent = bytearray()
+        self.sent, self.passes_fds, self.fds = bytearray(), passes_fds, 0
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(self.path)
         self.listener.listen(1)
         threading.Thread(target=self.serve, daemon=True).start()
 
     def serve(self) -> None:
-        try:
-            client, _ = self.listener.accept()
-        except OSError:
-            return
-        server = socket.socket(socket.AF_UNIX)
-        server.connect(self.server)
-        threading.Thread(target=self.copy, args=(server, client, None), daemon=True).start()
-        self.copy(client, server, self.sent)
+        while True:
+            try:
+                client, _ = self.listener.accept()
+            except OSError:
+                return
+            server = socket.socket(socket.AF_UNIX)
+            server.connect(self.server)
+            self.sent = bytearray()
+            threading.Thread(target=self.copy, args=(server, client, None), daemon=True).start()
+            self.copy(client, server, self.sent)
 
-    @staticmethod
-    def copy(src: socket.socket, dst: socket.socket, kept: bytearray | None) -> None:
+    def copy(self, src: socket.socket, dst: socket.socket, kept: bytearray | None) -> None:
         try:
-            while data := src.recv(65536):
+            while True:
+                data, beside, _, _ = src.recvmsg(65536, socket.CMSG_SPACE(4 * 8))
+                if not data:
+                    break
+                fds = array.array("i")
+                for level, kind, body in beside:
+                    if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                        fds.frombytes(body[:len(body) // 4 * 4])
+                self.fds += len(fds)
                 if kept is not None:
                     kept += data
+                if fds and self.passes_fds:
+                    n = dst.sendmsg([data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, fds)])
+                    data = data[n:]
+                for fd in fds:
+                    os.close(fd)
                 dst.sendall(data)
         except OSError:
             pass
@@ -177,9 +198,26 @@ class Tap:
         os.unlink(self.path)
 
     def pictures(self) -> list[tuple[tuple[int, int, int, int], int, bytes]]:
-        """The `PutImage` requests so far that are whole: the rectangle, the
-        depth and the pixels. Every request before them is stepped over by
-        its length, so a wrong one shows."""
+        """The `PutImage` requests so far: the rectangle, the depth and the
+        pixels."""
+        out = []
+        for request, head in self.requests():
+            if request[0] == 72:
+                assert request[1] == 2, "ZPixmap"
+                w, h, x, y, pad, depth, _ = struct.unpack_from("<HHhhBBH", request, head - 12)
+                assert pad == 0
+                out.append(((x, y, w, h), depth, request[head:]))
+        return out
+
+    def shared(self) -> list[tuple[int, int, int, int]]:
+        """The rectangles of the `ShmPutImage` requests so far."""
+        return [(x, y, w, h) for r, _ in self.requests() if r[0] >= 128 and r[1] == 3 and len(r) == 40
+                for w, h, x, y in [struct.unpack_from("<HHhh", r, 20)]]
+
+    def requests(self) -> list[tuple[bytes, int]]:
+        """The requests so far that are whole, and for `PutImage` where its
+        pixels begin. Each is stepped over by its length, so a wrong one
+        shows."""
         b = bytes(self.sent)
         names, values = struct.unpack_from("<HH", b, 6)
         at = 12 + (names + 3) // 4 * 4 + (values + 3) // 4 * 4
@@ -191,30 +229,30 @@ class Tap:
             end = at + units * 4
             if end > len(b):
                 break
-            if b[at] == 72:
-                assert b[at + 1] == 2, "ZPixmap"
-                w, h, x, y, pad, depth, _ = struct.unpack_from("<HHhhBBH", b, at + head - 12)
-                assert pad == 0
-                out.append(((x, y, w, h), depth, b[at + head:end]))
+            out.append((b[at:end], head))
             at = end
         return out
+
+
+def start_xvfb(test: unittest.TestCase, *options: str) -> tuple[int, subprocess.Popen]:
+    """An Xvfb with the `options`, ended with the test: its display's number."""
+    number = xvfb_display()
+    server = subprocess.Popen(["Xvfb", f":{number}", "-screen", "0", "640x480x24", "-noreset", *options],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    test.addCleanup(server.wait, 10)
+    test.addCleanup(server.terminate)
+    for _ in range(200):
+        if os.path.exists(f"/tmp/.X11-unix/X{number}"):
+            return number, server
+        time.sleep(0.05)
+    test.skipTest("Xvfb didn't start")
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 @unittest.skipUnless(HAVE_X11, "needs Linux's X11 and Xvfb")
 class OnTheWire(unittest.TestCase):
     def test_put_image_requests(self) -> None:
-        number = xvfb_display()
-        server = subprocess.Popen(["Xvfb", f":{number}", "-screen", "0", "640x480x24", "-nolisten", "tcp", "-noreset"],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(server.wait, 10)
-        self.addCleanup(server.terminate)
-        for _ in range(200):
-            if os.path.exists(f"/tmp/.X11-unix/X{number}"):
-                break
-            time.sleep(0.05)
-        else:
-            self.skipTest("Xvfb didn't start")
+        number, _ = start_xvfb(self, "-nolisten", "tcp")
         with tempfile.TemporaryDirectory() as tmp:
             path, binary = write_program(tmp, WIRE), os.path.join(tmp, "wire")
             native_build(Program(path), binary)
@@ -280,6 +318,161 @@ class OnTheWire(unittest.TestCase):
         self.assertTrue(set(asked) <= {g[0] for g in got}, [g[0] for g in got])
         for g in got:
             self.assertTrue(g == want(g[0], bytes(shown)), f"repainted {g[0]}")
+
+
+# Windows of odd sizes, each shown whole and then parts of other pictures, many
+# at once too, read back and compared; then one that another client resizes,
+# until its connection ends. Says how much memory it shares each time.
+SHOWN = """import std.draw as draw
+import std.fs as fs
+import std.image as image
+import std.window as window
+
+fun picture(w: int, h: int, k: int) -> image.Image8 {
+    var img: image.Image8 = image.new(w, h, image.Layout.Rgba, 255u8)
+    for i in 0..w * h {
+        for c in 0..3 {
+            img.data[i * 4 + c] = ((i * k + i / 7 + c * 90) & 255) as uint8
+        }
+    }
+    return img
+}
+
+// The segments this program has mapped, in KiB.
+fun shared() -> str {
+    var out: [str] = []
+    for line in fs.read_to_string("/proc/self/maps").expect("the maps").split("\\n") {
+        if line.contains("memfd:myla") {
+            let ends = line.split(" ")[0].split("-")
+            out.push(f"{(hex(ends[1]) - hex(ends[0])) / 1024}")
+        }
+    }
+    return "[" + out.join(" ") + "]"
+}
+
+fun hex(s: str) -> int64 {
+    var v: int64 = 0
+    for c in s {
+        v = v * 16 + ((if c >= 'a' { c - 'a' + 10 } else { c - '0' }) as int64)
+    }
+    return v
+}
+
+async fun main() {
+    for (w, h) in [(1, 1), (301, 260), (257, 129), (639, 33), (640, 480)] {
+        var win = window.open("shown", w, h).expect("a window")
+        var want = picture(w, h, 3)
+        win.present(want, []).expect("shown")
+        var same = win.screenshot().expect("a screenshot").data == want.data
+        for k in 5..12 {
+            let next = picture(w, h, k)
+            let parts = [image.rect(-4, -2, 7, 5), image.rect(w - 1, h - 1, 5, 5), image.rect(k, 1, w - k - 2, h - k),
+                         image.rect(0, h / 2, w, h)]
+            win.present(next, parts).expect("shown")
+            for p in parts {
+                let cut = p.intersect(image.rect(0, 0, w, h))
+                if !cut.is_empty() {
+                    want.paste(next.crop(cut), cut.x, cut.y)
+                }
+            }
+            if k % 3 == 0 {
+                same = same && win.screenshot().expect("a screenshot").data == want.data
+            }
+        }
+        same = same && win.screenshot().expect("a screenshot").data == want.data
+        print(f"{w}x{h} {same} {shared()} errors {win.protocol_errors()}")
+        win.close()
+    }
+    print(f"closed {shared()}")
+    var win = window.open("resized", 200, 150).expect("a window")
+    print(f"window {win.id()}")
+    while let Some(e) = await win.next_event() {
+        match e {
+            Resize(w, h, _) => {
+                let img = picture(w, h, 9)
+                win.present(img, []).expect("shown")
+                let same = win.screenshot().expect("a screenshot").data == img.data
+                print(f"{w}x{h} {same} {shared()} errors {win.protocol_errors()}")
+            }
+            _ => {}
+        }
+    }
+    print(f"gone {shared()}")
+}
+"""
+# What it says of each size, but for the memory: a segment is the picture's
+# bytes and a quarter, in whole pages, and stays while it is large enough and
+# not four times too large.
+SIZES = [("1x1", "[]"), ("301x260", "[384]"), ("257x129", "[164]"), ("639x33", "[104]"), ("640x480", "[1500]")]
+RESIZED = [((301, 260), "[384]"), ((310, 270), "[384]"), ((501, 400), "[980]"), ((199, 120), "[120]")]
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(HAVE_X11, "needs Linux's X11 and Xvfb")
+class SharedMemory(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.binary = os.path.join(cls.tmp.name, "shown")
+        native_build(Program(write_program(cls.tmp.name, SHOWN)), cls.binary)
+
+    def shows(self, display: str, number: int, shares: bool, end: subprocess.Popen) -> None:
+        """The program on `display`, which is Xvfb `number` in the end: every
+        picture right, in shared memory or in none. `end` is stopped at
+        last, and the program ends well."""
+        argv, exe = run_argv(self.binary, "shown")
+        env = {k: v for k, v in os.environ.items() if k not in ("MYLA_WINDOW", "WAYLAND_DISPLAY")}
+        env |= {"DISPLAY": display, "XAUTHORITY": "/nonexistent"}
+        proc = subprocess.Popen(argv, executable=exe, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(proc.stderr.close)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+
+        def says(want: str) -> None:
+            self.assertEqual(proc.stdout.readline().rstrip("\n") or proc.stderr.read(), want)
+
+        for size, memory in SIZES:
+            says(f"{size} true {memory if shares else '[]'} errors 0")
+        says("closed []")
+        wid = int(proc.stdout.readline().split()[1])
+        says(f"200x150 true {'[148]' if shares else '[]'} errors 0")
+        x = _X(number)
+        self.addCleanup(x.s.close)
+        for (w, h), memory in RESIZED:
+            x.request(struct.pack("<BBHIHHII", 12, 0, 0, wid, 12, 0, w, h))        # ConfigureWindow
+            says(f"{w}x{h} true {memory if shares else '[]'} errors 0")
+        end.terminate()
+        says("gone []")
+        self.assertEqual((proc.wait(30), proc.stderr.read()), (0, ""))
+
+    def test_a_local_server(self) -> None:
+        number, server = start_xvfb(self, "-nolisten", "tcp")
+        self.shows(f":{number}", number, True, server)
+
+    def test_through_a_tap(self) -> None:
+        # what goes through the memory isn't on the wire, a small part is
+        for passes in (True, False):
+            with self.subTest(passes_fds=passes):
+                number, server = start_xvfb(self, "-nolisten", "tcp")
+                tapped = number + (1000 if passes else 2000)
+                tap = Tap(tapped, number, passes)
+                self.addCleanup(tap.close)
+                self.shows(f":{tapped}", number, passes, server)
+                # the last window's, shown whole each time
+                whole = [(0, 0, w, h) for w, h in [(200, 150)] + [r[0] for r in RESIZED]]
+                shared, sent = tap.shared(), [p[0] for p in tap.pictures()]
+                self.assertEqual([w for w in whole if w in shared], whole if passes else [])
+                self.assertEqual([w for w in whole if w in sent], [] if passes else whole)
+
+    def test_a_server_without_the_extension(self) -> None:
+        number, server = start_xvfb(self, "-nolisten", "tcp", "-extension", "MIT-SHM")
+        self.shows(f":{number}", number, False, server)
+
+    def test_a_display_over_tcp(self) -> None:
+        number, server = start_xvfb(self, "-listen", "tcp", "-ac")
+        self.shows(f"127.0.0.1:{number}", number, False, server)
 
 
 # Paints a 2560 by 2048 picture and shows it in a headless window, as often

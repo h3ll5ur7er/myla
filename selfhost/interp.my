@@ -12,7 +12,7 @@ from .tokens import SrcSpan, no_span
 from .diag import write_report
 from .checker import tracks_caller
 from .target import WINDOWS // the machine the interpreter runs on
-from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES, B_RAW
+from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_TEST_FILE, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES, B_RAW
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
 from .checker import Fills, fd_expr
 from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
@@ -196,8 +196,10 @@ struct ILot { nid: int64, parked: [IParked], ready: [int32], open: bool }
 struct IParked { h: int32, deadline: int64, events: int32 }
 
 // How often the sockets parked on lots are looked at (`wake_parked`): a
-// look's share of the time at most 1/LOOK_SHARE, the time between two
-// looks from LOOK_GAP_MIN to LOOK_GAP_MAX nanoseconds (MYLA-546).
+// look's share of the time at most 1/LOOK_SHARE, the time from a look's end
+// to the next from LOOK_GAP_MIN to LOOK_GAP_MAX nanoseconds (MYLA-546; a
+// look longer than LOOK_GAP_MAX / LOOK_SHARE, 1.6 ms, has a larger share:
+// t of every t + LOOK_GAP_MAX).
 const LOOK_SHARE: int64 = 32
 const LOOK_GAP_MIN: int64 = 1000000
 const LOOK_GAP_MAX: int64 = 50000000
@@ -383,6 +385,9 @@ pub struct Interp {
     print_errno: int32,
     test_root: str,
     test_program: str,
+    // the file whose cases run, its absolute path (`__test_file`,
+    // MYLA-1277), "" for a program
+    test_file: str,
     // the checked program: the report's names of methods on built-in types
     // and its values by their types (a uint64 unsigned, MYLA-357, MYLA-361)
     checker: Checker,
@@ -713,7 +718,7 @@ pub fun new_interp(c: Checker, argv: [str]) -> Interp {
         on_failure: (r: RtError) => false, fail_reported: false,
         depth: 0,
         sleepers: [], deadlines: [], fired: [], fd_waits: [], fds_seen: 0, fds_gap: LOOK_GAP_MIN, notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], parked_waits: [], lots: [], sock_tags: [:], parked_socks: 0, lots_seen: 0, lots_gap: LOOK_GAP_MIN, fi_find_from: -1, fi_extend: -1, bcodes: interp_codes(c.bcodes), sleep_seq: 0, virtual_time: false, vclock: 0,
-        testing: false, test_timeout: 0, case_deadline: 0, timed_out: false, case_ticks: 0, case_children: [], run_stderr: None, defer_errs: [], captured: [], captured_io: false, print_errno: -1, test_root: "", test_program: "", checker: c,
+        testing: false, test_timeout: 0, case_deadline: 0, timed_out: false, case_ticks: 0, case_children: [], run_stderr: None, defer_errs: [], captured: [], captured_io: false, print_errno: -1, test_root: "", test_program: "", test_file: "", checker: c,
         static_calls: c.static_calls, op_sites: c.op_sites, op_sets: c.op_sets, op_impls: c.op_impls, impl_selfs: c.static_selfs, call_types: c.call_types,
         tparams: [], envs: [], env_memo: [:], type_env_memo: [:], env_next: -1, env_fi: -1, env_tail: -1, env_tail_fi: -1,
         writes: 0, fused: -1, fused_val: Value.VUnit, leaf_wanted: false, leaf: Value.VUnit,
@@ -2201,16 +2206,29 @@ impl Interp {
             // (the real clock: the virtual one stands still while tasks run)
             now = __clock_ns()
             if now - self.fds_seen < self.fds_gap && now >= self.fds_seen { return woke }
-            self.fds_seen = now
         }
-        // a look that finds none ready copies nothing
+        // a look that finds none ready copies nothing; waits for the same
+        // thing one after another (tasks accepting on one listener, reading
+        // one input) take one poll
         var hits: [int32] = []
         var k = 0
+        var last = FdWait { fd: -1, fd2: -1, task: -1, events: 0 }
+        var over = false
         for w in self.fd_waits {
-            if fd_wait_over(w) { hits.push(k) }
+            if k == 0 || w.fd != last.fd || w.fd2 != last.fd2 || w.events != last.events {
+                over = fd_wait_over(w)
+                last = w
+            }
+            if over { hits.push(k) }
             k = k + 1
         }
-        if busy { self.fds_gap = look_gap(__clock_ns() - now) }
+        if busy {
+            // the gap runs from the look's end: from its start, a look longer
+            // than LOOK_GAP_MAX (400 polls of 0.13 ms on a loaded Windows
+            // machine) was followed by the next at every turn (MYLA-2210)
+            self.fds_seen = __clock_ns()
+            self.fds_gap = look_gap(self.fds_seen - now)
+        }
         if hits.len() == 0 { return woke }
         var rest: [FdWait] = []
         var hi = 0
@@ -2240,7 +2258,6 @@ impl Interp {
         // (the real clock: the virtual one stands still while tasks run)
         let now = __clock_ns()
         if now - self.lots_seen < self.lots_gap && now >= self.lots_seen { return false }
-        self.lots_seen = now
         var woke = false
         var li = 0
         while li < self.lots.len() {
@@ -2277,7 +2294,9 @@ impl Interp {
             }
             li = li + 1
         }
-        self.lots_gap = look_gap(__clock_ns() - now)
+        // (from the look's end, as `wake_readers`)
+        self.lots_seen = __clock_ns()
+        self.lots_gap = look_gap(self.lots_seen - now)
         return woke
     }
 
@@ -5778,6 +5797,7 @@ impl Interp {
             return Value.VStr(self.test_root)
         }
         if c == B_TEST_PROGRAM { return Value.VStr(self.test_program) }
+        if c == B_TEST_FILE { return Value.VStr(self.test_file) }
         if c == B_TEST_TOOL { return Value.VStr(program_path(process_m.args()[0], __getcwd())) }
         if c == B_GETENV { return Value.VStr(__getenv(as_str(self.eval(args[0])))) }
         if c == B_SQRT { return Value.VFloat(__sqrt(as_float(self.eval(args[0])))) }

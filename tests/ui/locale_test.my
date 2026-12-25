@@ -9,9 +9,9 @@
 import std.test as t
 import std.i18n as i18n
 from std.i18n import Message, Arg, Catalog, Source
-import std.locale_en_gb as en_gb
-import std.locale_de_ch as de_ch
-import std.locale_fr as fr
+import std.locale.en_gb as en_gb
+import std.locale.de_ch as de_ch
+import std.locale.fr as fr
 from std.window import Key
 import ui
 from ui.record import query_for

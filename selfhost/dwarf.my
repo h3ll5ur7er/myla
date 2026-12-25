@@ -40,8 +40,6 @@ pub const OP_PUSH_OBJECT_ADDRESS: int32 = 0x97
 pub const OP_LIT0: int32 = 0x30
 pub const OP_MINUS: int32 = 0x1c
 pub const OP_REG6: int32 = 0x56
-pub const OP_GNU_DEREF_TYPE: int32 = 0xf6
-pub const OP_GNU_CONVERT: int32 = 0xf7
 
 // DW_ATE base type encodings.
 pub const ATE_BOOLEAN: int32 = 0x02

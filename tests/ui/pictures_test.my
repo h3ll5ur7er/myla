@@ -68,7 +68,7 @@ fun gallery() -> Gallery {
 
 fun shot(th: Theme, k: float, name: str) {
     var app = ui.test(gallery(), ()).size(312, 250).scale(k).theme(th)
-    app.expect_picture(f"tests/ui/pictures/{name}.png")
+    app.expect_picture(f"pictures/{name}.png")
 }
 
 #test
@@ -97,7 +97,7 @@ async fun focused_and_typed_2x() {
     await app.type_into(by.label("Your name"), "Ada")
     await app.press(by.label("Press"))
     await app.key(ui_tab())
-    app.expect_picture("tests/ui/pictures/gallery-typed-2x.png")
+    app.expect_picture("pictures/gallery-typed-2x.png")
 }
 
 fun ui_tab() -> std_window.Key {

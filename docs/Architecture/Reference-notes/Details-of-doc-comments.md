@@ -472,7 +472,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 
 ## ui.test
 
-- `TestApp.expect_picture`: The picture compared with the PNG at `path` (from where tests run): a failure when it differs or is missing, with `<path>.new.png` and `<path>.diff.png` written; accepted (written to `path`) with `MYLA_PIN_PICTURES=1`.
+- `TestApp.expect_picture`: The picture compared with the PNG at `path` (from the folder of the test's file): a failure when it differs or is missing, with `<path>.new.png` and `<path>.diff.png` written; accepted (written to `path`) with `MYLA_PIN_PICTURES=1`.
 - `TestApp.announcements`: What was said to assistive technology so far, in order: `cx.announce`'s texts, and each live region's (`.live`) text that changed from one frame to the next (the tree rebuilt first, so a change just made is heard).
 - `TestApp.pointer_drag`: The pointer pressed at `(x0, y0)` points, moved to `(x1, y1)` in `steps` steps and released there (with `n` presses: `n - 1` clicks before, a double click's drag for 2); shift held with `shift`.
 

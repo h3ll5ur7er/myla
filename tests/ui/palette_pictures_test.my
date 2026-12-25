@@ -65,7 +65,7 @@ async fun a_query_and_a_row_picked() {
         await a.send(Event.Text("sa"))
         await a.key(.Down)
         t.expect(same_as_whole(a))
-        a.expect_picture(f"tests/ui/pictures/palette-{name}-{k as int}x.png")
+        a.expect_picture(f"pictures/palette-{name}-{k as int}x.png")
         await a.key(.Escape)
         t.expect(same_as_whole(a))
     }

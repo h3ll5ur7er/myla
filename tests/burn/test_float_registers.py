@@ -165,17 +165,17 @@ class FloatRegisters(unittest.TestCase):
         ran = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
 
-    def test_a_float32_element_loads_into_a_whole_register(self):
-        # MYLA-950: a `float32` element is loaded by `movss` (which writes all
-        # of %xmm0) and widened in place; a `cvtss2sd` from memory merges
-        # into %xmm0's last value, and in a loop that made each iteration wait
-        # for the previous one's sum (a dot product 2.5 times as slow)
+    def test_float32_elements_are_computed_as_singles(self):
+        # MYLA-1020: a `float32` element is loaded by `movss` or read by the
+        # instruction itself, and computed with `mulss` and `addss`: nothing
+        # is converted to double and back, which made each iteration wait 13
+        # cycles for the previous one's sum
         path = self.write("dot.my", _DOT32)
         asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True,
                              check=True).stdout
-        body = _function(asm, "dot")
-        self.assertNotRegex(body, r"cvtss2sd [^%]", body)
-        self.assertGreaterEqual(len(re.findall(r"movss 16\(", body)), 2, body)
+        body = _function(asm, "dot").split("\tret\n")[0]
+        self.assertNotIn("cvt", body)
+        self.assertRegex(body, r"movss 16\([^)]*,4\), (%xmm\d+)\n[^:]*mulss 16\([^)]*,4\), \1\n\taddss \1, %xmm\d+\n")
         myla = selfhost_tool("main")
         exe = os.path.join(self.tmp.name, "dot")
         subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], check=True)

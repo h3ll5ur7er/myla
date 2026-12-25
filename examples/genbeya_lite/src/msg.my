@@ -5,14 +5,14 @@
 
 import std.i18n as i18n
 from std.i18n import Message, Arg, Catalog, Source
-import std.locale_en_gb as locale_en_gb
-import std.locale_de_ch as locale_de_ch
-import std.locale_en_us as locale_en_us
-import std.locale_fr as locale_fr
-import std.locale_fr_ch as locale_fr_ch
-import std.locale_it as locale_it
-import std.locale_it_ch as locale_it_ch
-import std.locale_vi as locale_vi
+import std.locale.en_gb as locale_en_gb
+import std.locale.de_ch as locale_de_ch
+import std.locale.en_us as locale_en_us
+import std.locale.fr as locale_fr
+import std.locale.fr_ch as locale_fr_ch
+import std.locale.it as locale_it
+import std.locale.it_ch as locale_it_ch
+import std.locale.vi as locale_vi
 
 // The messages' domain.
 pub const DOMAIN: str = "genbeya_lite"

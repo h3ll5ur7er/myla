@@ -230,6 +230,7 @@ pub fun cmd_test(file: str, opts: LoadOptions, sel: TestOptions) -> int32 {
     match load_for_host(file, opts) {
         Ok(ch) => {
             var it = new_interp(ch.checker, [file])
+            it.test_file = absolute(file)
             return it.run_tests(sel)
         },
         Err(e) => {
@@ -362,7 +363,7 @@ pub fun harnessed_tests(hf: Harnessed, sel: TestOptions, target: Target) -> Resu
         let kept = write_to_file(out + ".my", h.source)
         return Err(format("myla: the test harness of {} didn't build: its errors above are at positions past the file's end, in the code added to it (kept at {}.my)", hf.file, out))
     }
-    let r = run_harness(h, dir, out, "", sel, target)
+    let r = run_harness(h, hf.file, dir, out, "", sel, target)
     let gone = remove_dir_all(dir)
     return r
 }
@@ -370,7 +371,9 @@ pub fun harnessed_tests(hf: Harnessed, sel: TestOptions, target: Target) -> Resu
 // The built harness `out` run, its scratch files in the directory `dir`,
 // and its report. `part`: in a program of several files' harnesses, which
 // one runs, `h`'s (MYLA_TEST_PART, harness_set.my); "" for a harness alone.
-pub fun run_harness(h: Harness, dir: str, out: str, part: str, sel: TestOptions, target: Target) -> Result<TestRun, str> {
+// `file`: the file the cases are in, for `__test_file()` (MYLA-1277).
+pub fun run_harness(h: Harness, file: str, dir: str, out: str, part: str, sel: TestOptions, target: Target) -> Result<TestRun, str> {
+    let test_file = absolute(file)
     var argv = emulator(target)
     argv.push(out)
     var rest: [str] = []
@@ -379,14 +382,14 @@ pub fun run_harness(h: Harness, dir: str, out: str, part: str, sel: TestOptions,
         rest.push(argv[i])
         i = i + 1
     }
-    if !target.spawns { return resumed_tests(h, argv[0], rest, part, sel.program, dir, sel.timeout) }
+    if !target.spawns { return resumed_tests(h, argv[0], rest, part, sel.program, test_file, dir, sel.timeout) }
     // the harness's children run under its emulator too (qemu-user doesn't
     // start a child under itself), but not under Wine, which runs a Windows
     // program's children itself (MYLA-705)
     var emu = ""
     if argv.len() > 1 && target.os != Os.Windows { emu = join_words(emulator(target)) }
     // a case's time limit (D259), which the harness's runner keeps
-    let ran = command(argv[0]).args(rest).env("MYLA_TEST_PART", part).env("MYLA_TEST_PROGRAM", sel.program).env("MYLA_TEST_EMULATOR", emu).env("MYLA_TEST_TIMEOUT", f"{sel.timeout}").stdin("").output()
+    let ran = command(argv[0]).args(rest).env("MYLA_TEST_PART", part).env("MYLA_TEST_PROGRAM", sel.program).env("MYLA_TEST_FILE", test_file).env("MYLA_TEST_EMULATOR", emu).env("MYLA_TEST_TIMEOUT", f"{sel.timeout}").stdin("").output()
     let o = match ran {
         Ok(o) => o,
         Err(e) => { return Err(format("myla: cannot run the test harness with '{}'", argv[0])) },
@@ -516,7 +519,7 @@ fun wasi_name(p: str) -> str {
     return q
 }
 
-fun resumed_tests(h: Harness, exe: str, lead: [str], part: str, program: str, dir: str, secs: int32) -> Result<TestRun, str> {
+fun resumed_tests(h: Harness, exe: str, lead: [str], part: str, program: str, file: str, dir: str, secs: int32) -> Result<TestRun, str> {
     var lines: [str] = []
     var passed = 0
     var k = 0
@@ -529,7 +532,7 @@ fun resumed_tests(h: Harness, exe: str, lead: [str], part: str, program: str, di
         argv.push(format("{}", k))
         argv.push(nonce)
         let root = format("{}/run{}", dir, k)
-        let ran = output_within(command(exe).args(argv).env("MYLA_TEST_PART", part).env("MYLA_TEST_PROGRAM", program).env("MYLA_TEST_DIR", wasi_name(root)), secs, head + "B:0;")
+        let ran = output_within(command(exe).args(argv).env("MYLA_TEST_PART", part).env("MYLA_TEST_PROGRAM", program).env("MYLA_TEST_FILE", wasi_name(file)).env("MYLA_TEST_DIR", wasi_name(root)), secs, head + "B:0;")
         if exists(root) { let gone = remove_dir_all(root) }
         let o = match ran {
             Ok(o) => o,
@@ -728,6 +731,7 @@ pub fun cmd_interp(file: str, opts: LoadOptions, prog_args: [str]) -> int32 {
 pub fun own_tests(file: str, opts: LoadOptions, sel: TestOptions) -> Result<TestRun, str> {
     let ch = load_for_host(file, opts)?
     var it = new_interp(ch.checker, [file])
+    it.test_file = absolute(file)
     return Ok(it.run_test_cases(sel))
 }
 

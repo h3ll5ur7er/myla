@@ -12,7 +12,7 @@
 //   messages, terms, attributes, comments, selects on plural categories and
 //   exact numbers, `NUMBER` and `DATETIME`; `parse` reads one and gives every
 //   error with its line, what is wrong and how to fix it.
-// - A `Locale` is the data of one locale (CLDR's, from the `std.locale_*`
+// - A `Locale` is the data of one locale (CLDR's, from the `std.locale.*`
 //   modules that `scripts/gen_std_cldr.py` writes) with its plural rules
 //   parsed once: `i18n.number(x, loc)`, `date`, `time`, `list`, `relative`,
 //   `currency`, `percent` format by it, the same bytes on every target.
@@ -555,7 +555,7 @@ pub struct Currency {
 }
 
 // How one language and region writes numbers, dates, amounts and lists: what
-// the `std.locale_*` modules' `data()` gives. Change a field and pass it to
+// the `std.locale.*` modules' `data()` gives. Change a field and pass it to
 // `locale_of` for a locale of your own. In the patterns `#` is the number,
 // `{0}` and `{1}` are the parts put together; months start with January, days
 // with Monday, and the date and time patterns are full, long, medium and
@@ -3364,7 +3364,7 @@ fun check_selects(ps: [Part], key: str, line: int, loc: Locale, cats: [Plural], 
 
 // --- Test data ------------------------------------------------------------------------
 
-// English data for the module's own cases (the `std.locale_*` modules
+// English data for the module's own cases (the `std.locale.*` modules
 // import this one, so its cases can't import them).
 fun test_data() -> LocaleData {
     return LocaleData { tag: "en-US", plural: "one: i = 1 and v = 0", ordinal: "one: n % 10 = 1 and n % 100 != 11; two: n % 10 = 2 and n % 100 != 12; few: n % 10 = 3 and n % 100 != 13", decimal: ".", currency_decimal: ".", group: ",", minus: "-", min_grouping: 1, percent: "#%", currencies: [Currency { code: "EUR", positive: "€#", negative: "-€#", digits: 2 }, Currency { code: "JPY", positive: "¥#", negative: "-¥#", digits: 0 }], months_wide: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], months_abbr: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], days_wide: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], date_patterns: ["EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"], time_patterns: ["h:mm:ss a zzzz", "h:mm:ss a z", "h:mm:ss a", "h:mm a"], datetime_patterns: ["{1} 'at' {0}", "{1} 'at' {0}", "{1}, {0}", "{1}, {0}"], am: "AM", pm: "PM", utc_short: "UTC", utc_long: "Coordinated Universal Time", list_and: ["{0}, {1}", "{0}, {1}", "{0}, and {1}", "{0} and {1}"], list_or: ["{0}, {1}", "{0}, {1}", "{0}, or {1}", "{0} or {1}"], relative: [("day:-1", "yesterday"), ("day:1", "tomorrow"), ("day:past:one", "{0} day ago"), ("day:past:other", "{0} days ago"), ("day:future:one", "in {0} day"), ("day:future:other", "in {0} days")] }

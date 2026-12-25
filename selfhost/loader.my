@@ -770,6 +770,23 @@ fun package_place(path: str, stdlib_root: str, packages: [(str, str)]) -> Option
     return best
 }
 
+// The name today of a module of the standard library that `p` imports by its
+// old one, "" for any other (MYLA-2003): a locale's data lies in the folder
+// `std/locale/`. Whether the library in use has it there is the caller's to
+// ask.
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "locale_de_ch"] })["std.locale.de_ch"]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "locale_"] })[""]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "i18n"] })[""]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["app", "locale_de"] })[""]
+#test(ImportPath { line: 1, col: 6, sp: no_span(), dots: 1, segments: ["std", "locale_de"] })[""] // a folder `std` beside the importer
+fun moved_module(p: ImportPath) -> str {
+    let old = "locale_"
+    if p.dots != 0 || p.segments.len() != 2 || p.segments[0] != "std" { return "" }
+    let last = p.segments[1]
+    if !starts_with_text(last, old) || last.len() == old.len() { return "" }
+    return "std.locale." + last[old.len():]
+}
+
 // The internal modules of a package (selfhost/internal.my): the list of its
 // manifest and the manifest's path, "" for a package without one.
 #derive(Eq)
@@ -1785,6 +1802,12 @@ impl Loader {
                 Some(file) => { return Ok(file) },
                 None => {},
             }
+        }
+        let now = moved_module(p)
+        if now != "" && self.library_module(now) != "" {
+            var r = at(importer, p.line, p.col, p.sp, format("cannot import '{}': the module is now '{}'", dotted(p), now))
+            r.notes = [Note { label: "note", msg: "in a module that `myla i18n gen` wrote, run `myla i18n gen` again", line: 0, col: 0, sp: no_span() }]
+            return Err(r)
         }
         let library = p.dots == 0 && is_library_name(p.segments[0])
         if library && self.stdlib_root == "" {

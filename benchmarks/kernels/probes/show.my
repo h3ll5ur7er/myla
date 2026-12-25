@@ -1,6 +1,8 @@
 // What a program waits for `w.present(img, damage)` of a whole window on the
 // display the environment names, the canvas changed before each as a frame
 // does it: the fastest of the presents after the first two, in milliseconds.
+// An X11 server draws after `present` returned: also the time until it has
+// (a round trip more).
 // The arguments: the window's width and height.
 import std.draw as draw
 import std.image as image
@@ -16,6 +18,7 @@ async fun main() {
     var win = window.open("a probe", w, h, false).expect("a window")
     var c = draw.blank(w, h, image.rgb(1u8, 2u8, 3u8))
     var best: int64 = -1
+    var drawn: int64 = -1
     var shown = 0
     for i in 0..12 {
         win.request_frame()
@@ -30,11 +33,21 @@ async fun main() {
         let t0 = time.now_ns()
         win.present(c.image, []).expect("shown")
         let ns = time.now_ns() - t0
+        if win.shown_by() == "x11" {
+            let errors = win.protocol_errors()
+            let all = time.now_ns() - t0
+            if i >= 2 && (drawn < 0 || all < drawn) {
+                drawn = all
+            }
+        }
         shown += 1
         if i >= 2 && (best < 0 || ns < best) {
             best = ns
         }
     }
     print(f"present {(best as float) / 1000000.0:.2} {w}x{h}/{shown}")
+    if drawn >= 0 {
+        print(f"drawn {(drawn as float) / 1000000.0:.2} {w}x{h}/{shown}")
+    }
     win.close()
 }

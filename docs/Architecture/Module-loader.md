@@ -44,7 +44,7 @@ The library root holds two libraries ([[MYLA-1181]], D350 as proposed): `std/` a
 | --- | --- |
 | `std.rt` | the runtime, which the loader adds to a native program itself |
 | `std.platform.linux_calls`, `path_style`, `memory`, and the copies for a target `linux_calls_aarch64`, `path_style_windows`, `platform_wasm`, `platform_windows`; `std.system_error_windows` | the platform layer; a copy is read for the module it replaces (`for_target`) |
-| `std.pixels` | pixels copied and converted a machine word at a time, for std.image's `to_bgra`, std.window and Windows' std.platform ([[MYLA-2032]]) |
+| `std.pixels` | samples moved in blocks and pixels converted a machine word at a time, for std.image (`to_bgra`, crops, pastes, flips), std.window and Windows' std.platform ([[MYLA-2032]], [[MYLA-2071]]) |
 | `std.window.x11`, `x11_wm`, `wayland`, `xkb`, `keys`, `cursor`, `windows`, `page` | the window systems under std.window |
 | `ui.automation`, `ui.heights`, `ui.ibus` | lib/ui's own |
 
@@ -55,8 +55,10 @@ These look internal and are public:
 | `std.platform` | programs, for `TARGET` ([[Language/Targets]]); lib/ui; the toolchain, which takes `heap_huge_pages` and `own_job` from it |
 | `std.window.com`, `std.window.mirror` | lib/ui's accessibility bridges on Windows and in a page: another package than std |
 | `std.system_error`, `std.path_windows`, `std.slice`, `std.fmt`, `std.hash` | they are in the reference for programs |
-| `std.locale_*` | programs, whose `myla i18n gen` writes the imports ([[MYLA-2003]]) |
+| `std.locale.*` | programs, whose `myla i18n gen` writes the imports ([[MYLA-2003]]) |
 | `ui.atspi`, `ui.uia`, `ui.mirror`, `ui.host`, `ui.paint`, … | `tests/ui` ([[MYLA-2006]]) |
+
+A module of std that moved keeps no second path: `moved_module` knows the old name, and `resolve` refuses it with the new one where the library in use has it there (`cannot import 'std.locale_de_ch': the module is now 'std.locale.de_ch'`), with a note about `myla i18n gen`, whose modules import most of them ([[MYLA-2003]]). `std.locale` itself is a folder without a root module: what all locales share (`Locale`, `LocaleData`) is std.i18n's, and a module that passed on all nine would load them all.
 
 A library's module may be a folder's root: `std/window/window.my` is `std.window`, and its id is `std$window`, as when it was `std/window.my` (`library_tag`), so the names in messages, in stack traces and in the compiler's tables (`std$platform$…`) don't change when a module becomes a folder. Its neighbours import it relatively (`from .keys import …`) and std's other modules with one more dot (`import ..fs as fs`).
 

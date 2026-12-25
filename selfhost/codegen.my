@@ -12,7 +12,6 @@
 
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData, Param, ExprOrBlock, ElseTail, TypeExpr, MatchArm, Pattern, PatternKind, FieldPat, FieldInit, MapEntry, Attribute, BindElem, bind_elems, names_in_expr, names_in_block
 from .tokens import no_span
-from std.num import f64_literal_bits, f32_round_bits
 from std.fs import current_dir
 from .loader import Span
 from .checker import CheckErr, Checker, Type, is_builtin_value, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
@@ -20,10 +19,11 @@ from .checker import tracks_caller
 from .builtins import code_of, is_mutating_method, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
-from .ir import render_func, verify, moves, IrFunc, Inst
+from .ir import render_func, verify, verify_scopes, moves, IrFunc, Inst
 from .ssa import SsaStats, no_ssa_stats
 from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
 from .hoist import hoist_cows
+from .partmoves import part_moves
 from .ranges import widen_counters
 from .anf import Norm, new_norm
 from .lower import async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
@@ -34,7 +34,7 @@ import .ir_a64 as ir_a64
 import .runtime_a64 as runtime_a64
 import .ir_wasm as ir_wasm
 import .runtime_wasm as runtime_wasm
-from .dwarf import uleb, sleb, bytes_line, exprloc, str_pieces, dw_string, dw_ref, abbrev_section, gdb_scripts_section, debug_section, section_offset, pc_range, AB_CU, AB_BASE, AB_SUBPROGRAM, AB_TYPED_SUBPROGRAM, AB_PARAM, AB_VAR, AB_BLOCK, AB_PTR, AB_VOIDPTR, AB_STRUCT, AB_MEMBER, AB_ARRAY, AB_SUBRANGE, AB_VARIANT_PART, AB_VARIANT, AB_TAG, OP_FBREG, OP_BREG15, OP_DEREF, OP_PLUS_UCONST, OP_STACK_VALUE, OP_PUSH_OBJECT_ADDRESS, OP_LIT0, OP_MINUS, OP_REG6, OP_GNU_DEREF_TYPE, OP_GNU_CONVERT, ATE_BOOLEAN, ATE_FLOAT, ATE_SIGNED, ATE_UNSIGNED, ATE_UTF, LANG_RUST
+from .dwarf import uleb, sleb, bytes_line, exprloc, str_pieces, dw_string, dw_ref, abbrev_section, gdb_scripts_section, debug_section, section_offset, pc_range, AB_CU, AB_BASE, AB_SUBPROGRAM, AB_TYPED_SUBPROGRAM, AB_PARAM, AB_VAR, AB_BLOCK, AB_PTR, AB_VOIDPTR, AB_STRUCT, AB_MEMBER, AB_ARRAY, AB_SUBRANGE, AB_VARIANT_PART, AB_VARIANT, AB_TAG, OP_FBREG, OP_BREG15, OP_DEREF, OP_PLUS_UCONST, OP_PUSH_OBJECT_ADDRESS, OP_LIT0, OP_MINUS, OP_REG6, ATE_BOOLEAN, ATE_FLOAT, ATE_SIGNED, ATE_UNSIGNED, ATE_UTF, LANG_RUST
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 from .target import Target, Arch, Os
 
@@ -771,13 +771,8 @@ impl CodeGen {
                 loc = exprloc(addr)
             },
             Type.TFloat(w) => {
-                if w == 32 {
-                    ty = self.dbg_base(b.ty, 4)
-                    loc = self.dbg_convert(addr, ty)
-                } else {
-                    ty = self.dbg_base(b.ty, 8)
-                    loc = exprloc(addr)
-                }
+                ty = self.dbg_base(b.ty, w / 8)
+                loc = exprloc(addr)
             },
             Type.TEnum(n, a) => {
                 ty = self.dbg_aggregate(b.ty)  // a variable holds even a boxed enum inline
@@ -794,23 +789,6 @@ impl CodeGen {
         self.dbg_line(dw_string(b.name))
         self.dbg_line(dw_ref(ty))
         for l in loc { self.dbg_line(l) }
-    }
-
-    // The location of a float32 variable: the double it is kept as, converted
-    // to the type `f32`.
-    #test(codegen_on("[int]"), [145, 104], ".Ldty0")[["\t.uleb128 .Ldx2 - .Ldx1", ".Ldx1:", "\t.byte 145, 104", "\t.byte 246, 8", "\t.uleb128 .Ldty0 - .Ldebug_info0", "\t.byte 247", "\t.uleb128 .Ldty0 - .Ldebug_info0", "\t.byte 159", ".Ldx2:"]]
-    fun dbg_convert(var self, addr: [int32], f32: str) -> [str] {
-        let f64 = self.dbg_base(Type.TFloat(64), 8)
-        let start = self.dbg_label("x")
-        let end = self.dbg_label("x")
-        var out = [format("\t.uleb128 {} - {}", end, start), format("{}:", start), bytes_line(addr)]
-        out.push(format("\t.byte {}, 8", OP_GNU_DEREF_TYPE))
-        out.push(format("\t.uleb128 {} - .Ldebug_info0", f64))
-        out.push(format("\t.byte {}", OP_GNU_CONVERT))
-        out.push(format("\t.uleb128 {} - .Ldebug_info0", f32))
-        out.push(format("\t.byte {}", OP_STACK_VALUE))
-        out.push(format("{}:", end))
-        return out
     }
 
     // The label of the type DIE `key` names, registered the first time.
@@ -889,7 +867,7 @@ impl CodeGen {
             },
             Type.TBool => { return self.dbg_base(t, 1) },
             Type.TChar => { return self.dbg_base(t, 4) },
-            Type.TFloat(w) => { return self.dbg_base(t, 8) },   // a float32 is kept as a double
+            Type.TFloat(w) => { return self.dbg_base(t, w / 8) },
             // an address of the IR's own (D121), shown as its number
             Type.TPtr => { return self.dbg_base(Type.TInt(64, false), 8) },
             Type.TStr => {},
@@ -2980,9 +2958,13 @@ impl CodeGen {
             for r in l.refused { self.refused.push(r) }
             return l.f
         }
+        // no slot used where another scope's may have its cell (MYLA-2090)
+        let misplaced = verify_scopes(l.f)
+        if misplaced != "" { panic(format("internal error: {}: IR verifier: {}", mangled, misplaced)) }
         // a last use moves (MYLA-127), checked by the verifier with the rest;
         // calls to small leaf functions replaced by their bodies
-        var f = moves(l.f)
+        // (and a part's last use, MYLA-2070)
+        var f = part_moves(self, moves(l.f))
         if !f.frame && self.inlining && !self.debug {
             let n = f.blocks.len()
             f = self.inline_small(f, decl_id, true)
@@ -3122,7 +3104,7 @@ impl CodeGen {
             self.subst = saved
             match lowered {
                 Ok(l) => {
-                    var body = moves(l.f)
+                    var body = part_moves(self, moves(l.f))
                     let method = self.is_method_fn(name)
                     if method {
                         // a method's copy goes into other modules too: its
@@ -3208,8 +3190,12 @@ impl CodeGen {
     fun emit_unary(var self, op: str, t: Type) {
         if op == "-" && is_tfloat(t) {
             self.uses_float = true
-            self.emit("movabsq $-9223372036854775808, %rcx")   // the sign bit
-            self.emit("xorq %rcx, %rax")
+            // the sign bit
+            if is_tfloat32(t) { self.emit("xorl $-2147483648, %eax") }
+            else {
+                self.emit("movabsq $-9223372036854775808, %rcx")
+                self.emit("xorq %rcx, %rax")
+            }
         } else if op == "-" {
             self.emit("negq %rax")
             self.wrap(t)
@@ -3341,44 +3327,34 @@ impl CodeGen {
             return
         }
         if is_tfloat(tgt) {
-            self.uses_float = true
-            if is_tfloat(src) {
-                // the runtime image is already f64; only narrowing changes it
-                self.emit("movq %rax, %xmm0")
-                self.round_xmm0(tgt)
-                self.emit("movq %xmm0, %rax")
-                return
-            }
-            let is_u64 = match src { Type.TInt(w, sg) => w == 64 && !sg, _ => false }
+            // from a uint64: `emit_to_float` converts the other types in the
+            // %xmm registers. One with the high bit set can't go through the
+            // signed `cvtsi2sd`: halve with round-to-odd, convert, double.
             // `cvtsi2sd` writes only the low half of %xmm0: cleared first, so
             // that it needn't wait for %xmm0's last value (MYLA-950)
+            self.uses_float = true
             self.emit("xorps %xmm0, %xmm0")
-            if is_u64 {
-                // uint64 with the high bit set can't go through the signed
-                // cvtsi2sd: halve with round-to-odd, convert, double
-                let direct = self.label()
-                let done = self.label()
-                self.emit("testq %rax, %rax")
-                self.emit(format("jns {}", direct))
-                self.emit("movq %rax, %rcx")
-                self.emit("shrq $1, %rcx")
-                self.emit("andq $1, %rax")
-                self.emit("orq %rax, %rcx")
-                self.emit("cvtsi2sdq %rcx, %xmm0")
-                self.emit("addsd %xmm0, %xmm0")
-                self.emit(format("jmp {}", done))
-                self.emit(format("{}:", direct))
-                self.emit("cvtsi2sdq %rax, %xmm0")
-                self.emit(format("{}:", done))
-            } else {
-                self.emit("cvtsi2sdq %rax, %xmm0")
-            }
-            self.round_xmm0(tgt)
+            let direct = self.label()
+            let done = self.label()
+            self.emit("testq %rax, %rax")
+            self.emit(format("jns {}", direct))
+            self.emit("movq %rax, %rcx")
+            self.emit("shrq $1, %rcx")
+            self.emit("andq $1, %rax")
+            self.emit("orq %rax, %rcx")
+            self.emit("cvtsi2sdq %rcx, %xmm0")
+            self.emit("addsd %xmm0, %xmm0")
+            self.emit(format("jmp {}", done))
+            self.emit(format("{}:", direct))
+            self.emit("cvtsi2sdq %rax, %xmm0")
+            self.emit(format("{}:", done))
+            // (a float32 by way of the float64, as the interpreter does)
+            if is_tfloat32(tgt) { self.emit("cvtsd2ss %xmm0, %xmm0") }
             self.emit("movq %xmm0, %rax")
             return
         }
         if is_tfloat(src) {
-            self.float_to_int(tgt)
+            self.float_to_int(src, tgt)
             return
         }
         // a register holds a value extended from its type's width, so
@@ -3395,10 +3371,10 @@ impl CodeGen {
         self.wrap(tgt)
     }
 
-    // The float in %rax `as t`: truncate toward zero, clamp to the range of
-    // `t`, NaN gives 0 (D59). cvttsd2si alone returns 2^63 for anything
-    // outside the int64 range.
-    fun float_to_int(var self, t: Type) {
+    // The float in %rax, of type `src`, `as t`: truncate toward zero, clamp
+    // to the range of `t`, NaN gives 0 (D59). cvttsd2si alone returns 2^63
+    // for anything outside the int64 range.
+    fun float_to_int(var self, src: Type, t: Type) {
         self.uses_float = true
         let w = int_width_cg(t)
         let signed = int_signed(t)
@@ -3413,7 +3389,7 @@ impl CodeGen {
         var high: int64 = -1                         // all ones for uint64
         if top < 64 { high = (1i64 << (top as int64)) - 1 }
         let done = self.label()
-        self.emit("movq %rax, %xmm0")
+        self.float_in_xmm(src, "%rax", "%xmm0")
         self.emit("xorl %eax, %eax")
         self.emit("ucomisd %xmm0, %xmm0")
         self.emit(format("jp {}", done))             // NaN -> 0
@@ -3444,27 +3420,25 @@ impl CodeGen {
         self.emit(format("{}:", done))
     }
 
-    // Narrow %xmm0 to single precision when `t` is float32 (round to nearest),
-    // then widen it back to the f64 image floats are carried as.
-    fun round_xmm0(var self, t: Type) {
-        if is_tfloat32(t) {
-            self.emit("cvtsd2ss %xmm0, %xmm0")
-            self.emit("cvtss2sd %xmm0, %xmm0")
-        }
+    // The float of type `t` in the general register `reg` as a float64 in
+    // `xmm`: a float32 widened, which is exact.
+    fun float_in_xmm(var self, t: Type, reg: str, xmm: str) {
+        self.emit(format("movq {}, {}", reg, xmm))
+        if is_tfloat32(t) { self.emit(format("cvtss2sd {}, {}", xmm, xmm)) }
     }
 
-    // The float `%` of the f64 images in %rax and %rcx, the result, of type
-    // `t`, in %rax.
+    // The float `%` of the values of type `t` in %rax and %rcx, the result in
+    // %rax. A float32's is computed on float64s, whose result is a float32.
     fun emit_fmod(var self, t: Type) {
         self.uses_float = true
-        self.emit("movq %rax, %xmm0")
-        self.emit("movq %rcx, %xmm1")
+        self.float_in_xmm(t, "%rax", "%xmm0")
+        self.float_in_xmm(t, "%rcx", "%xmm1")
         self.emit("call __fmod")
-        self.round_xmm0(t)
+        if is_tfloat32(t) { self.emit("cvtsd2ss %xmm0, %xmm0") }
         self.emit("movq %xmm0, %rax")
     }
 
-    // The flags of a `ucomisd` as the 0/1 of the comparison `op` in %rax;
+    // The flags of a `ucomisd` or `ucomiss` as the 0/1 of the comparison `op` in %rax;
     // NaN compares unordered (only != is true).
     fun emit_float_cmp_result(var self, op: str) {
         if op == ">" { self.emit("seta %al") }
@@ -3976,6 +3950,10 @@ impl CodeGen {
     // Print the scalar in %rax, of type `t`, as `print` does
     // (shared with the IR backend, MYLA-103).
     fun emit_print(var self, t: Type) {
+        if is_tfloat32(t) {
+            self.float_in_xmm(t, "%rax", "%xmm0")
+            self.emit("movq %xmm0, %rax")
+        }
         self.emit("movq %rax, %rdi")
         match t {
             Type.TBool => { self.emit("call __print_bool") },
@@ -3993,7 +3971,7 @@ impl CodeGen {
         }
     }
 
-    // %rdi = a float's f64 image -> %rax = its text: 9 significant digits for
+    // %rdi = a float as a float64 -> %rax = its text: 9 significant digits for
     // a float32, 17 for a float64, as the interpreter prints it.
     fun float_to_str(var self, width: int32) {
         self.uses_float = true
@@ -5381,7 +5359,8 @@ fun reg_of_move(s: str) -> str {
 // into a general register too: `movl`, `movzbl` and `movzwl` into %eax take
 // the register's 32-bit name, the sign-extending ones into %rax its own
 // (MYLA-263: a byte compared with a byte). X may read %rax: whoever takes
-// the value takes it from `reg` (MYLA-162, MYLA-2033).
+// the value takes it from `reg` (MYLA-162, MYLA-2033). A `movl` from memory
+// into an %xmm register is a float32's: `movss` (MYLA-1020).
 #test("\tmovq 8(%rbx), %rax", "%r12")["\tmovq 8(%rbx), %r12"]
 #test("\tleaq .L3(%rip), %rax", "%rbx")["\tleaq .L3(%rip), %rbx"]
 #test("\tmovq %rcx, %rax", "%r12")["\tmovq %rcx, %r12"]
@@ -5393,6 +5372,8 @@ fun reg_of_move(s: str) -> str {
 #test("\tmovsbq 8(%rbx), %rax", "%rsi")["\tmovsbq 8(%rbx), %rsi"]
 #test("\tmovzbl (%rax), %eax", "%rdi")["\tmovzbl (%rax), %edi"]
 #test("\tmovq 16(%rbx,%rax,8), %rax", "%xmm2")["\tmovq 16(%rbx,%rax,8), %xmm2"]
+#test("\tmovl 16(%rbx,%rax,4), %eax", "%xmm2")["\tmovss 16(%rbx,%rax,4), %xmm2"]
+#test("\tmovl %ebx, %eax", "%xmm2")[""] // not from memory
 #test("\tmovzbl (%rbx), %eax", "%xmm1")[""] // only a general register
 #test("\tmovsbq 8(%rbx), %rax", "%xmm1")[""]
 #test("\tmovzbl (%rbx), %rax", "%rdi")[""]
@@ -5405,6 +5386,14 @@ pub fun fold_load(line: str, reg: str) -> str {
     if zext && !text_at(line, line.len() - 6, ", %eax") { return "" }
     if !zext && !text_at(line, line.len() - 6, ", %rax") { return "" }
     var dst = reg
+    if text_at(line, 0, "\tmovl ") && text_at(reg, 0, "%xmm") {
+        if !has_text(line, "(") { return "" }
+        var single = StringBuilder()
+        single.append("\tmovss ")
+        single.append(line, 6, line.len() - 4)
+        single.append(reg)
+        return single.build()
+    }
     if !full {
         // only a general register takes these
         let r32 = reg32(reg)

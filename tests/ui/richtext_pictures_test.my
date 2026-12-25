@@ -55,29 +55,29 @@ fun page(th: Theme, k: float) -> TestApp<Doc, str, ()> {
 #test
 fun a_sample_page_light_1x() {
     var a = page(light(), 1.0)
-    a.expect_picture("tests/ui/pictures/markdown-light-1x.png")
+    a.expect_picture("pictures/markdown-light-1x.png")
 }
 
 #test
 fun a_sample_page_dark_2x() {
     var a = page(dark(), 2.0)
-    a.expect_picture("tests/ui/pictures/markdown-dark-2x.png")
+    a.expect_picture("pictures/markdown-dark-2x.png")
 }
 
 #test
 fun a_sample_page_light_2x() {
     var a = page(light(), 2.0)
-    a.expect_picture("tests/ui/pictures/markdown-light-2x.png")
+    a.expect_picture("pictures/markdown-light-2x.png")
 }
 
 #test
 fun a_sample_page_dark_1x() {
     var a = page(dark(), 1.0)
-    a.expect_picture("tests/ui/pictures/markdown-dark-1x.png")
+    a.expect_picture("pictures/markdown-dark-1x.png")
 }
 
 #test
 fun spans_on_one_baseline_2x() {
     var a = ui.test(Spans { n: 0 }, ()).size(300, 120).scale(2.0)
-    a.expect_picture("tests/ui/pictures/rich-spans-2x.png")
+    a.expect_picture("pictures/rich-spans-2x.png")
 }

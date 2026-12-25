@@ -482,3 +482,48 @@ class HugeReads(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+WHOLE_LINES = """\
+import std.io as io
+
+fun main() {
+    io.println("a line")
+    io.eprintln("its error")
+    print("the built-in")
+}
+"""
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(TEST_TARGET in ("", "x86_64-linux", "aarch64-linux") and hasattr(os, "O_DIRECT"),
+                     "a pipe that keeps each write apart is Linux's")
+class WholeLines(unittest.TestCase):
+    def test_a_line_is_one_write(self):
+        """`io.println` and `io.eprintln` give the system a line whole, as
+        `print` does: written as the text and then the newline, another
+        thread's line came between the two (a probe's in the program's own
+        process: 'saved 1> wait:200' on CI, MYLA-2132)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = os.path.join(tmp, "lines")
+            native_build(Program(write_program(tmp, WHOLE_LINES)), binary)
+            argv, exe = run_argv(binary, binary)
+            pipes = []
+            for _ in range(2):
+                # (O_DIRECT: each write is a packet, and a read gives one)
+                pipes.append(os.pipe2(os.O_DIRECT))
+            proc = subprocess.Popen(argv, executable=exe, stdout=pipes[0][1], stderr=pipes[1][1])
+            for _, w in pipes:
+                os.close(w)
+            got = []
+            for r, _ in pipes:
+                packets = []
+                while True:
+                    data = os.read(r, 65536)
+                    if not data:
+                        break
+                    packets.append(data)
+                os.close(r)
+                got.append(packets)
+            self.assertEqual(proc.wait(60), 0)
+            self.assertEqual(got, [[b"a line\n", b"the built-in\n"], [b"its error\n"]])
