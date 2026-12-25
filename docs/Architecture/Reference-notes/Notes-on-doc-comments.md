@@ -434,7 +434,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 - line 1: std.random: pseudo-random numbers from a seeded generator (MYLA-337).
 
-## lib/std/regex.my
+## lib/std/regex/regex.my
 
 - line 1: std.regex: regular expressions in linear time (MYLA-335, D164).
 - line 14: tests. Strings are bytes (D164): a class matches one byte, `.` matches one byte, case folding is ASCII, and positions are byte offsets.
