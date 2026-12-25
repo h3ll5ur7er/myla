@@ -331,9 +331,11 @@ async fun main() {
     print(sum(deferred(2)))
     let h = Holder { image: pic(5), n: 0 }
     let l = layer(2)
+    // (one after the other: what each gives depends on the order)
     async let x = later(l, h)
+    print(sum(await x))
     async let y = later(l, h)
-    print(sum(await x) + sum(await y))
+    print(sum(await y))
     print(sum(l.parent))
     print(await h.change(1))
 }
