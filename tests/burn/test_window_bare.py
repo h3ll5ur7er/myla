@@ -226,6 +226,23 @@ class WindowManagers(unittest.TestCase):
         d.tool("mousemove", d.box(wid)[0] + 20, d.box(wid)[1] + 60, "sleep", 0.3, "key", "q")
         self.assertIn("\nstate framed can-minimize can-maximize\n", proc.stdout.read())
 
+    @unittest.skipUnless(shutil.which("twm"), "twm isn't installed: the window manager that keeps its frame")
+    def test_a_window_manager_that_comes_later_is_known_by_its_frame(self) -> None:
+        """An old window manager started after the window (or not yet ready
+        when the window asked who redirects the root, as on CI's aarch64 in
+        December 2026) minimises all the same: its frame says that it is
+        there."""
+        home = tempfile.mkdtemp(dir=self.dir)
+        with open(os.path.join(home, ".twmrc"), "w", encoding="utf-8") as fh:
+            fh.write("RandomPlacement\n")
+        d = _Display(self, [], home)
+        proc, wid, state = self.open(d)
+        self.assertEqual(state, "state can-maximize")
+        d.start(["twm"])
+        time.sleep(3)
+        d.tool("mousemove", d.box(wid)[0] + 20, d.box(wid)[1] + 60, "sleep", 0.3, "windowfocus", wid, "sleep", 0.3, "key", "q")
+        self.assertIn("\nstate framed can-minimize can-maximize\n", proc.stdout.read())
+
 
 PROBE_OUT = """client 200 120
 above it 0 0
