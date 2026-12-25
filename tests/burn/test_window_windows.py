@@ -438,9 +438,20 @@ class OnWindows(unittest.TestCase):
                     self.fail(first + ready + proc.stdout.read() + proc.stderr.read())
                 hwnd = int(ready.split()[1])
                 time.sleep(0.3)
-                for msg, wp, lp in POSTED:
+                seen = ""
+                for i, (msg, wp, lp) in enumerate(POSTED):
                     self.assertTrue(user32.PostMessageW(hwnd, msg, wp, lp), f"PostMessageW {msg:#x}")
-                rest = proc.stdout.read()
+                    if i == 0:
+                        # the key's own WM_CHAR ('a', which TranslateMessage
+                        # posts as the key is taken) is in the queue before
+                        # the rest: it came between the two halves of the
+                        # surrogate pair once, and the pair was no character
+                        while not seen.endswith("key a down\n"):
+                            line = proc.stdout.readline()
+                            if not line:
+                                break
+                            seen += line
+                rest = seen + proc.stdout.read()
                 err = proc.stderr.read()
                 proc.wait(60)
             finally:
