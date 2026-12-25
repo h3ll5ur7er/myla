@@ -1,0 +1,264 @@
+"""Programs of loops that index lists (MYLA-1919), made from a seed: ranges and
+counters from and to anything, of every integer type; indexes that are the
+counter, sums and products with it, or another list's elements; lists that are
+read, written, grown, replaced and shared in the loop, in variables, behind
+`var self` and in lists; branches, `break`, `continue` and `return`. Whether
+such a program traps, where, and what it printed before depends on every index
+being tested where it is used. The first argument picks a case (one function
+and its arguments), as a trap ends the program."""
+from __future__ import annotations
+
+import random
+
+HEAD = """import std.process as process
+
+struct Pair { a: int, b: float64, c: int64 }
+struct Box { n: int, data: [int], small: [uint8], rows: [[int]], at: int }
+
+fun ints(n: int, k: int) -> [int] {
+    var out: [int] = []
+    for i in 0..n { out.push(i * 7 + k) }
+    return out
+}
+fun bytes(n: int, k: int) -> [uint8] {
+    var out: [uint8] = []
+    for i in 0..n { out.push((i * 5 + k) as uint8) }
+    return out
+}
+fun floats(n: int, k: int) -> [float64] {
+    var out: [float64] = []
+    for i in 0..n { out.push((i * 3 + k) as float64 * 0.5) }
+    return out
+}
+fun pairs(n: int, k: int) -> [Pair] {
+    var out: [Pair] = []
+    for i in 0..n { out.push(Pair { a: i + k, b: i as float64, c: (k - i) as int64 }) }
+    return out
+}
+fun grid(n: int, m: int) -> [[int]] {
+    var out: [[int]] = []
+    for i in 0..n { out.push(ints(m, i)) }
+    return out
+}
+// rows that are one list
+fun shared(n: int, m: int) -> [[int]] {
+    let row = ints(m, 1)
+    var out: [[int]] = []
+    for i in 0..n { out.push(row) }
+    return out
+}
+fun box(n: int, k: int) -> Box { return Box { n: n, data: ints(n, k), small: bytes(n + 1, k), rows: shared(3, n), at: k } }
+fun mix(h: int, v: int) -> int { return h.wrapping_mul(31).wrapping_add(v) }
+fun sum(xs: [int]) -> int {
+    var h = xs.len()
+    for x in xs { h = mix(h, x) }
+    return h
+}
+fun sums(g: [[int]]) -> int {
+    var h = g.len()
+    for r in g { h = mix(h, sum(r)) }
+    return h
+}
+fun byte_sum(xs: [uint8]) -> int {
+    var h = xs.len()
+    for x in xs { h = mix(h, x as int) }
+    return h
+}
+fun float_sum(xs: [float64]) -> float64 {
+    var h = 0.0
+    for x in xs { h = h * 0.5 + x }
+    return h
+}
+fun pair_sum(xs: [Pair]) -> int {
+    var h = xs.len()
+    for x in xs { h = mix(mix(h, x.a), (x.b as int) + (x.c as int)) }
+    return h
+}
+"""
+
+# offsets that wrap, or that only a product or a second offset brings back
+FAR = [2147483647, -2147483648, -2147483645, 1073741824, 2000000000, -7, 40]
+
+
+class LoopPrograms:
+    def __init__(self, seed: int, functions: int = 6, calls: int = 5) -> None:
+        self.r = random.Random(seed)
+        self.functions, self.calls = functions, calls
+        self.names = 0
+        self.method = False
+        self.places: list[str] = []
+        self.cases = 0
+
+    def fresh(self, stem: str) -> str:
+        self.names += 1
+        return f"{stem}{self.names}"
+
+    # -- expressions -----------------------------------------------------------
+
+    def term(self, i: str) -> str:
+        """An int with the counter `i` in it, mostly."""
+        r, k = self.r, self.r.randrange(4)
+        if self.places and r.random() < 0.2:
+            # a member of a struct, which the loop may change
+            p = r.choice(self.places)
+            return r.choice([f"{p}.at + {i}", f"{i} + {p}.at", f"{p}.at", f"{p}.n - 1 - {i}", f"{p}.at * 2 + {i}"])
+        return r.choice([i, i, i, i, f"{i} + {k}", f"{i} + {k}", f"{i} - {k}", f"{k} + {i}", f"a + {i}", f"{i} + a", f"a + {i} - {k}",
+                         f"n - 1 - {i}", f"b - {i}", f"2 * {i}", f"{i} * 2 + {k}", f"({i} << 1) + 1", f"4 * {i} + {k}", f"3 * {i}",
+                         f"a * b + {i}", f"(a + 1) * n + {i}", f"{i} * a", f"{i} * a + b", f"a", f"b + {k}", f"a - b", f"{k}",
+                         f"f.wrapping_add({i})", f"{i}.wrapping_sub(f)", f"f.wrapping_mul(b).wrapping_add({i})", f"f.wrapping_add(e).wrapping_add({i})",
+                         f"{i} / 2", f"{i} % 3", f"{i} & 3"])
+
+    def index(self, counters: list[str]) -> str:
+        r = self.r
+        text = self.term(r.choice(counters[-2:]))
+        kind = r.random()
+        if kind < 0.08:
+            return f"({text}) as int64"
+        if kind < 0.12:
+            return f"(({text}) & 255) as uint8"
+        if kind < 0.16:
+            return f"(({text}) as int64) + (a as int64)"
+        if kind < 0.2:
+            return f"xs[{text}] % 7"
+        return text
+
+    def value(self, counters: list[str]) -> str:
+        """An int read somewhere, maybe out of bounds."""
+        r, x = self.r, self.index(counters)
+        lists = ["xs", "xs", "ys", "out", "out"]
+        here = [f"{r.choice(lists)}[{x}]", f"{r.choice(lists)}[{x}]", f"g[{r.choice(['a', 'b', '0', '1'])}][{x}]", f"g[{x}][{r.randrange(3)}]",
+                f"(ps[{x}].a + (ps[{x}].c as int))", f"(ds[{x}] as int)", f"(bs[{x}] as int)", f"(text[{x}] as int)", f"it.data[{x}]",
+                f"(it.small[{x}] as int)", f"it.rows[{r.choice(['0', 'b'])}][{x}]", "xs.len()", r.choice(counters)]
+        for p in self.places:
+            here += [f"{p}.data[{x}]", f"{p}.data[{x}]", f"{p}.data[{x}]", f"({p}.small[{x}] as int)", f"{p}.rows[1][{x}]", f"{p}.n", f"{p}.at"]
+        # sums that overflow, but where it doesn't get there
+        here += [f"(f + {self.term(counters[-1])})", f"({x} - {r.choice('ef')})" if " as " not in x and "xs" not in x else "h"]
+        return r.choice(here)
+
+    def condition(self, counters: list[str]) -> str:
+        r, i = self.r, self.r.choice(counters)
+        return r.choice([f"{i} % {r.randrange(2, 4)} == {r.randrange(2)}", f"{i} > {r.randrange(6)}", f"h % 3 == {r.randrange(3)}",
+                         f"{i} + 1 < xs.len()", f"{i} < xs.len()", f"{i} > 0", f"a < {r.randrange(4)}", f"{self.value(counters)} % 5 == 1"])
+
+    # -- statements ------------------------------------------------------------
+
+    def statement(self, counters: list[str], depth: int, tail: str) -> list[str]:
+        """`tail`: what a `continue` has to run first (a `while`'s step)."""
+        r = self.r
+        kind = r.random()
+        if kind < 0.3:
+            return [f"h = mix(h, {self.value(counters)})"]
+        if kind < 0.36:
+            t = self.fresh("t")
+            return [f"let {t} = {self.term(counters[-1])}", f"h = mix(h, xs[{t}])", f"out[{t}] = h & 255"]
+        if kind < 0.62:
+            x, v = self.index(counters), self.value(counters)
+            targets = [f"out[{x}] = {v}", f"out[{x}] = {v}", f"out[{x}] = mix(out[{x}], {v})", f"g[{r.choice('ab1')}][{x}] = {v}",
+                       f"g[b][{x}] = mix(g[a][{x}], 3)", f"bs[{x}] = ({v} & 127) as uint8", f"ds[{x}] = ds[{x}] * 0.5 + 1.25",
+                       f"ps[{x}].b = ps[{x}].b + 0.5", f"ps[{x}].a = {v}", f"ps[{x}] = Pair {{ a: h, b: 1.5, c: 2 }}"]
+            for p in self.places:
+                targets += [f"{p}.data[{x}] = {v}", f"{p}.data[{x}] = mix({p}.data[{x}], {v})", f"{p}.rows[b][{x}] = {v}",
+                            f"{p}.small[{x}] = (h & 63) as uint8"]
+            return [r.choice(targets)]
+        if kind < 0.68:
+            changes = [["out.push(h & 63)"], ["if out.len() > 2 { h = mix(h, out.pop()) }"], ["out = xs"], ["let kept = out", "out[0] = 5", "h = mix(h, kept[0])"],
+                       ["g[1] = g[0]"], ["g[b] = xs"], ["g.push(out)"], ["at += 1", "h = mix(h, xs[at])"], ["h = mix(h, xs[at])", "at += 1"],
+                       ["h = mix(h, helper(xs, h & 3))"], [f"if h % 7 == 1 {{ at += 1 }}"], ["at += 2", "out[at] = 1"]]
+            for p in self.places:
+                x = self.index(counters)
+                changes += [[f"{p}.at += 1"], [f"{p}.at += 1"], [f"{p}.n -= 1"], [f"{p}.data.push(3)"], [f"{p}.data = out", f"{p}.data[0] = 9", "h = mix(h, out[0])"],
+                            [f"h = mix(h, {p}.count(h & 7))"], [f"out = {p}.data", f"{p}.data[{x}] = 1", "h = mix(h, out[0])"],
+                            [f"let kept = {p}.data", f"{p}.data[{x}] = 5", f"h = mix(h, kept[{x}])"], [f"{p}.rows[0] = {p}.rows[b]"]]
+            return r.choice(changes)
+        if kind < 0.8:
+            inner = self.statement(counters, 0, tail)
+            other = self.statement(counters, 0, tail) if r.random() < 0.3 else []
+            return [f"if {self.condition(counters)} {{", *("    " + line for line in inner), *(["} else {", *("    " + line for line in other)] if other else []), "}"]
+        if kind < 0.88:
+            leave = r.choice(["break", "return h", "continue"])
+            return [f"if {self.condition(counters)} {{ {tail + '; ' if leave == 'continue' and tail else ''}{leave} }}"]
+        if depth > 0:
+            return self.loop(counters, depth - 1)
+        return [f"h = mix(h, {self.value(counters)})"]
+
+    def body(self, counters: list[str], depth: int, tail: str = "") -> list[str]:
+        out: list[str] = []
+        for _ in range(self.r.choice([1, 1, 2, 2, 3])):
+            out += self.statement(counters, depth, tail)
+        return ["    " + line for line in out]
+
+    def loop(self, counters: list[str], depth: int) -> list[str]:
+        """A loop, sometimes with something right before it that makes what
+        was read of the lists before untrue."""
+        r = self.r
+        if r.random() < 0.25:
+            m, xs = self.fresh("m"), r.choice(["out", "out", *[f"{p}.data" for p in self.places]])
+            change = r.choice([f"if {xs}.len() > 0 {{ h = mix(h, {xs}.pop()) }}", f"{xs}.push(1)", f"{xs} = ys", "at += 1", f"{xs} = ints(2, 1)"])
+            return [f"let {m} = {xs}.len()", change, *self.plain_loop(counters, depth, m)]
+        return self.plain_loop(counters, depth, "n")
+
+    def plain_loop(self, counters: list[str], depth: int, known: str) -> list[str]:
+        r, i = self.r, self.fresh("i")
+        start = r.choice(["0", "0", "0", "0", "1", "1", "2", "a", "-1", "n - 2"])
+        end = r.choice(["n", "n", "xs.len()", "xs.len()", "xs.len() - 1", "out.len()", "n - 1", "xs.len() + 1", "n / 2", "b", "it.n", "5", known, known, known, "g[b].len()", "g[0].len()"])
+        kind = r.random()
+        if kind < 0.6:
+            return [f"for {i} in {start}..{end} {{", *self.body([*counters, i], depth), "}"]
+        if kind < 0.7:
+            t, s = r.choice([("int64", "i64"), ("uint8", "u8"), ("uint32", "u32"), ("int16", "i16"), ("uint64", "u64")])
+            w = self.fresh("w")
+            if r.random() < 0.3:
+                # a narrow index that wraps, in a list long enough for both
+                x = f"{w}.wrapping_{r.choice(['add', 'mul'])}({r.randrange(100, 254) if t == 'uint8' else r.randrange(1, 9)}{s})"
+                return [f"let long{i} = ints(300, 1)", f"for {w} in {r.randrange(2)}{s}..({r.randrange(3, 15)}{s}) {{", f"    h = mix(h, long{i}[{x}])", "}"]
+            return [f"for {w} in {r.randrange(2)}{s}..((({end}) & 15) as {t}) {{", f"    let {i} = {w} as int", f"    h = mix(h, {r.choice(['xs', 'out'])}[{w}])",
+                    *self.body([*counters, i], depth), "}"]
+        if kind < 0.8:
+            return [f"for {i} in {r.choice(['ys', 'xs', 'g[0]'])} {{", *self.body([*counters, i], depth), "}"]
+        body = self.body([*counters, i], depth, f"{i} += 1")
+        step = f"    {i} += 1"
+        # the step at the end, at the start or between
+        k = r.choice([len(body), len(body), 0])
+        return [f"var {i} = {start}", f"while {i} < {r.choice([end, end, end, 'n - ' + str(r.randrange(3))])} {{", *body[:k], step, *body[k:], "}"]
+
+    # -- the program -----------------------------------------------------------
+
+    def size(self) -> str:
+        return self.r.choice(["n", "n + 1", "2 * n + 4", "40", "40"])
+
+    def function(self, k: int) -> list[str]:
+        r = self.r
+        self.method = r.random() < 0.35
+        head = "var self, " if self.method else ""
+        self.places = ["self"] if self.method else []
+        local = r.random() < 0.4
+        if local:
+            self.places.append("own")
+        lines = [f"fun f{k}({head}xs: [int], ys: [int], it: Box, text: str, a: int, b: int, n: int, e: int, f: int) -> int {{",
+                 "    var h = 17", "    var at = a", "    var out = " + r.choice(["xs", "ints(n, 3)", "ys", "ints(3 * n + 5, 3)", "ints(40, 1)"]), "    var g = " + r.choice(["grid(3, n)", "shared(3, n + 1)", "grid(4, 40)", "shared(12, 12)"]),
+                 f"    var bs = bytes({self.size()}, a)", f"    var ds = floats({self.size()}, b)", f"    var ps = pairs({self.size()}, a)",
+                 *([f"    var own = box({self.size()}, b)"] if local else []), "    print(h + a)"]
+        for _ in range(r.randrange(1, 3)):
+            lines += ["    " + line for line in self.loop([], r.choice([0, 1, 1, 2]))]
+        lines += ["    print(h)", "    print(sum(out))", "    print(sums(g))", "    print(byte_sum(bs))", "    print(float_sum(ds))", "    print(pair_sum(ps))",
+                  *(["    print(sum(own.data))", "    print(sums(own.rows))", "    print(own.at)"] if local else []), "    return mix(h, at)", "}"]
+        return ["impl Box {", *("    " + line for line in lines), "}"] if self.method else lines
+
+    def program(self) -> str:
+        r = self.r
+        out, calls = [HEAD, "fun helper(xs: [int], k: int) -> int { return xs[k] + 1 }", "impl Box {",
+                      "    fun count(var self, k: int) -> int {", "        self.data[0] = self.data[0] + k", "        return self.data.len()", "    }", "}"], []
+        for k in range(self.functions):
+            out += self.function(k)
+            for _ in range(self.calls):
+                n = r.choice([0, 1, 2, 3, 5, 8, 8, 9])
+                m = r.choice([n, n, n + 1, max(0, n - 1), 2 * n + 4, 20, 40, 40])
+                far = r.choice(FAR)
+                args = (f"ints({m}, 2), ints({r.choice([n, n + 1, 4, 40])}, 1), box({r.choice([n, n + 2, 3, 40, 40])}, 1), \"{'aé~z' * 4}\", "
+                        f"{r.choice([0, 0, 0, 1, 1, 2, -1, 3])}, {r.choice([0, 1, 1, 2, 2, 3, n])}, {n}, {-far if far > -2147483648 else 0}, {far}")
+                call = f"b{self.cases}.f{k}({args})" if self.method else f"f{k}({args})"
+                first = f"var b{self.cases} = box({r.choice([n, n + 1, 4, 40])}, 4); let before = b{self.cases}.data; " if self.method else ""
+                last = f"; print(sum(b{self.cases}.data)); print(sums(b{self.cases}.rows)); print(byte_sum(b{self.cases}.small)); print(sum(before))" if self.method else ""
+                calls.append(f"    if case == \"{self.cases}\" {{ {first}let r = {call}; print(r){last} }}")
+                self.cases += 1
+        return "\n".join([*out, "fun main() {", "    let case = process.args()[1]", *calls, "}", ""])

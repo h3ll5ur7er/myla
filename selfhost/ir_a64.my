@@ -1244,6 +1244,11 @@ impl CodeGen {
                 match insts[i + 1] {
                     Inst.LoadAt(r, q, off, width) => {
                         if q != d { return 0 }
+                        let indexed = self.a64_indexed(fr, insts[i], off, width)
+                        if indexed != "" {
+                            self.a64_load(fr, r, width, f.temps[r], indexed)
+                            return 2
+                        }
                         let (base, at) = self.a64_elem(f, fr, c, x, stride, is_str, checked, p, "x10")
                         self.a64_load(fr, r, width, f.temps[r], self.a64_mem_w(base, at + off, width))
                     },
@@ -1256,6 +1261,12 @@ impl CodeGen {
                     },
                     Inst.StoreAt(q, off, v, width) => {
                         if q != d || v == d { return 0 }
+                        let indexed = self.a64_indexed(fr, insts[i], off, width)
+                        if indexed != "" {
+                            let src = self.a64_store_from("x13", fr, width, v, f.temps[v])
+                            self.emit(format("{} {}, {}", a64_store_op(width), src, indexed))
+                            return 2
+                        }
                         let (base, at) = self.a64_elem(f, fr, c, x, stride, is_str, checked, p, "x10")
                         let src = self.a64_store_from("x13", fr, width, v, f.temps[v])
                         self.emit(format("{} {}, {}", a64_store_op(width), src, self.a64_mem_w(base, at + off, width)))
@@ -1265,6 +1276,23 @@ impl CodeGen {
                 return 2
             },
             _ => { return 0 },
+        }
+    }
+
+    // The operand `[base, index, lsl #n]` of an access of `width` bytes
+    // `off` into the element that `elem` finds, or "" when it takes more: only
+    // an unchecked element as wide as the access, nothing to be added
+    // (what a loop's second version has, MYLA-1919).
+    fun a64_indexed(var self, fr: A64Frame, elem: Inst, off: int32, width: int32) -> str {
+        return match elem {
+            Inst.Elem(d, c, x, stride, is_str, checked, p) => {
+                if checked || is_str || off != -16 || stride != width || self.a64_const(fr, x) { return "" }
+                let base = self.a64_in("x10", fr, c)
+                let index = self.a64_in("x11", fr, x)
+                if width == 1 { return format("[{}, {}]", base, index) }
+                format("[{}, {}, lsl #{}]", base, index, a64_log2(width))
+            }
+            _ => ""
         }
     }
 

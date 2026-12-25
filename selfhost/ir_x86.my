@@ -1146,16 +1146,7 @@ impl CodeGen {
                 // a count down: ZF set when it reached 0
                 if is_rc_dec(op) {
                     let rc = self.rc_dec(is_rc_atomic(op), args[0], temp_base)
-                    match term {
-                        Term.Br(c, yes, no) => {
-                            if no == next { self.emit(format("je {}", labels[yes])) }
-                            else {
-                                self.emit(format("jne {}", labels[no]))
-                                if yes != next { self.emit(format("jmp {}", labels[yes])) }
-                            }
-                        },
-                        _ => {},
-                    }
+                    self.jump_on("e", term, labels, next)
                     return
                 }
                 // `lock cmpxchg` sets ZF when it swapped
@@ -1163,31 +1154,13 @@ impl CodeGen {
                 self.load_temp(args[2], "rdx", temp_base)
                 self.load_temp(args[1], "rax", temp_base)
                 self.emit("lock cmpxchgq %rdx, " + at)
-                match term {
-                    Term.Br(c, yes, no) => {
-                        if no == next { self.emit(format("je {}", labels[yes])) }
-                        else {
-                            self.emit(format("jne {}", labels[no]))
-                            if yes != next { self.emit(format("jmp {}", labels[yes])) }
-                        }
-                    },
-                    _ => {},
-                }
+                self.jump_on("e", term, labels, next)
                 return
             },
             Inst.Un(d, op, t, x) => {
                 // `br !x, yes, no` is `br x, no, yes`
                 self.emit_test(x, temp_base)
-                match term {
-                    Term.Br(c, yes, no) => {
-                        if no == next { self.emit(format("je {}", labels[yes])) }
-                        else {
-                            self.emit(format("jne {}", labels[no]))
-                            if yes != next { self.emit(format("jmp {}", labels[yes])) }
-                        }
-                    },
-                    _ => {},
-                }
+                self.jump_on("e", term, labels, next)
                 return
             },
             Inst.Cmp(d, op, t, x, y) => {
@@ -1202,31 +1175,30 @@ impl CodeGen {
                         let (ra, rb) = if gt { self.float_operands(x, y, "%xmm0", temp_base) } else { self.float_operands(y, x, "%xmm0", temp_base) }
                         self.emit(format("{} {}, {}", float_cmp_insn(t), rb, ra))
                         let cond = if op == ">" || op == "<" { "a" } else { "ae" }
-                        match term {
-                            Term.Br(c, yes, no) => {
-                                if no == next { self.emit(format("j{} {}", cond, labels[yes])) }
-                                else {
-                                    self.emit(format("j{} {}", negated_cond(cond), labels[no]))
-                                    if yes != next { self.emit(format("jmp {}", labels[yes])) }
-                                }
-                            },
-                            _ => {},
-                        }
+                        self.jump_on(cond, term, labels, next)
                         return
                     },
                     _ => {},
                 }
                 let cond = self.emit_int_compare(op, t, x, y, temp_base)
-                match term {
-                    Term.Br(c, yes, no) => {
-                        if no == next { self.emit(format("j{} {}", cond, labels[yes])) }
-                        else {
-                            self.emit(format("j{} {}", negated_cond(cond), labels[no]))
-                            if yes != next { self.emit(format("jmp {}", labels[yes])) }
-                        }
-                    },
-                    _ => {},
+                self.jump_on(cond, term, labels, next)
+            },
+            _ => {},
+        }
+    }
+
+    // The jumps of the branch `term` when `cond` is the condition it holds on:
+    // to what follows none, and one alone where neither does, back to a
+    // loop's start.
+    fun jump_on(var self, cond: str, term: Term, labels: [str], next: int32) {
+        match term {
+            Term.Br(c, yes, no) => {
+                if yes == next {
+                    self.emit(format("j{} {}", negated_cond(cond), labels[no]))
+                    return
                 }
+                self.emit(format("j{} {}", cond, labels[yes]))
+                if no != next { self.emit(format("jmp {}", labels[no])) }
             },
             _ => {},
         }
@@ -1501,10 +1473,10 @@ impl CodeGen {
             },
             Term.Br(c, a, b) => {
                 self.emit_test(c, temp_base)
-                if b == next { self.emit(format("jnz {}", labels[a])) }
+                if a == next { self.emit(format("jz {}", labels[b])) }
                 else {
-                    self.emit(format("jz {}", labels[b]))
-                    if a != next { self.emit(format("jmp {}", labels[a])) }
+                    self.emit(format("jnz {}", labels[a]))
+                    if b != next { self.emit(format("jmp {}", labels[b])) }
                 }
             },
             Term.Ret(v) => {

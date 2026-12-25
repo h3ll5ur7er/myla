@@ -121,17 +121,17 @@ def nn(tmp, rounds):
          + "}\n\nfun dot4(x: int64, y: int64, n: int64, d: int64) -> int64 {\n"
          + stub.replace("{0}", "x + y").replace("{1}", "n + d") + "}\n\nimpl Tensor {"),
         ("""                for j in 0..m {
-                    out[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
+                    self.data[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
                 }
-""", "                calls += axpy4(address(out) + 8i64 * (row as int64), address(ys) + 8i64 * (r0 as int64), m as int64, "
+""", "                calls += axpy4(address(self.data) + 8i64 * (row as int64), address(ys) + 8i64 * (r0 as int64), m as int64, "
            "address(xs) + 8i64 * ((src + (p - 4) * at.across) as int64), at.across as int64)\n"),
         # the list unshared before its address is taken
-        ("        self.data = []\n        for i in 0..n {\n            let row = start + i * m\n",
-         "        self.data = []\n        if out.len() > 0 { out[0] = out[0] }\n        var calls: int64 = 0\n"
+        ("        for i in 0..n {\n            let row = start + i * m\n",
+         "        if self.data.len() > 0 { self.data[0] = self.data[0] }\n        var calls: int64 = 0\n"
          "        for i in 0..n {\n            let row = start + i * m\n"))
     first, last = text.index("                var s0: Real = 0.0"), text.index("                j += 4\n")
     text = (text[:first] + "                calls += dot4(address(xs) + 8i64 * (src as int64), address(ys) + 8i64 * (r0 as int64), "
-            "inner as int64, address(out) + 8i64 * ((row + j) as int64))\n" + text[last:])
+            "inner as int64, address(self.data) + 8i64 * ((row + j) as int64))\n" + text[last:])
     kernels.write_text(text)
     source = HERE / "probes/networks.my"
     asm = run("build/stage3", source, "lib")
