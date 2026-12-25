@@ -287,19 +287,39 @@ fun a64_add_imm(v: int64) -> str {
 }
 
 // The float with the bits `bits` as `fmov`'s immediate (n / 16 times a power
-// of two from 1/8 to 16, n from 16 to 31), or "".
+// of two from 1/8 to 16, n from 16 to 31), or "". Bits below 2^32 are a
+// float32's (`a64_is_single`).
 #test(4607182418800017408)["#1.0000000"]
 #test(-4611686018427387904)["#-2.0000000"]
 #test(4593671619917905920)["#0.1250000"]
 #test(4591870180066957722)[""] // 0.1
 #test(0)[""]
+#test(1065353216)["#1.0000000"] // 1.0f32
+#test(3221225472)["#-2.0000000"] // -2.0f32
+#test(1036831949)[""] // 0.1f32
 fun a64_fmov_imm(bits: int64) -> str {
+    if a64_is_single(bits) {
+        // the exponent and the significand's top four bits where a float64 has them
+        let e = ((bits >> 23) & 255) - 127 + 1023
+        let wide = (((bits >> 31) << 63) | (e << 52)) | (((bits >> 19) & 15) << 48)
+        return if bits & 524287 != 0 { "" } else { a64_fmov_imm(wide) }
+    }
     let e = ((bits >> 52) & 2047) - 1023
     if e < -3 || e > 4 || bits & 281474976710655 != 0 { return "" }
     // in 1/128ths
     let n = (16 + ((bits >> 48) & 15)) << (e + 3)
     let sign = if bits < 0 { "-" } else { "" }
     return format("#{}{}.{:07}", sign, n >> 7, (n & 127) * 78125)
+}
+
+// Whether a float constant's bits are set by writing an s register, which
+// clears the rest: a float32's. (A float64 of such bits is a tiny subnormal,
+// which no immediate gives and the pool holds whole.)
+#test(1065353216)[true]
+#test(4607182418800017408)[false]
+#test(0)[false]
+fun a64_is_single(bits: int64) -> bool {
+    return bits > 0 && bits >> 32 == 0
 }
 
 // k when `n` is 2^k (k from 0), else -1.
@@ -321,6 +341,14 @@ fun a64_log2(n: int32) -> int32 {
 #test("")[false]
 fun is_dreg(r: str) -> bool {
     return r.len() > 0 && r[0] == 'd'
+}
+
+// The d register `r` as an instruction on floats of type `t` names it: a
+// float32 is its low half, the s register.
+#test("d9", Type.TFloat(32))["s9"]
+#test("d9", Type.TFloat(64))["d9"]
+fun a64_fname(r: str, t: Type) -> str {
+    return if is_tfloat32(t) { "s" + r[1:] } else { r }
 }
 
 // Whether `inst` needs the frame's scratch cell.
@@ -793,7 +821,8 @@ impl CodeGen {
     }
 
     // The float temporary `t` in a d register to read: its home, or `r`
-    // (d0, d1), loaded.
+    // (d0, d1), loaded. A cell or a constant is loaded whole, a float32's
+    // too: its low half is the value.
     fun a64_fin(var self, r: str, fr: A64Frame, t: int32) -> str {
         let home = self.a64_home(fr, t)
         if is_dreg(home) { return home }
@@ -808,7 +837,7 @@ impl CodeGen {
     fun a64_fconst(var self, r: str, bits: int64) {
         let imm = a64_fmov_imm(bits)
         if bits == 0 { self.emit(format("fmov {}, xzr", r)) }
-        else if imm != "" { self.emit(format("fmov {}, {}", r, imm)) }
+        else if imm != "" { self.emit(format("fmov {}, {}", if a64_is_single(bits) { "s" + r[1:] } else { r }, imm)) }
         else {
             let lab = self.fconst_label(bits)
             self.emit(format("adrp x16, {}", lab))
@@ -1051,8 +1080,8 @@ impl CodeGen {
         if is_float_type(t) {
             self.uses_float = true
             let x = self.a64_fin("d0", fr, a)
-            if self.a64_const(fr, b) && fr.value[b] == 0 { self.emit(format("fcmp {}, #0.0", x)) }
-            else { self.emit(format("fcmp {}, {}", x, self.a64_fin("d1", fr, b))) }
+            if self.a64_const(fr, b) && fr.value[b] == 0 { self.emit(format("fcmp {}, #0.0", a64_fname(x, t))) }
+            else { self.emit(format("fcmp {}, {}", a64_fname(x, t), a64_fname(self.a64_fin("d1", fr, b), t))) }
             return a64_fcond(op)
         }
         let signed = match t { Type.TInt(w, s) => s, _ => true }
@@ -1367,7 +1396,7 @@ impl CodeGen {
                 self.a64_copy(s, to, size)
             },
             Inst.Bin(d, op, t, rt, a, b, pos) => {
-                if is_float_type(t) { self.a64_float_op(fr, d, op, rt, a, b) }
+                if is_float_type(t) { self.a64_float_op(fr, d, op, t, a, b) }
                 else { self.a64_int_op(fr, d, op, t, rt, a, b, pos) }
             },
             Inst.Cmp(d, op, t, a, b) => {
@@ -1379,7 +1408,7 @@ impl CodeGen {
             Inst.Un(d, op, t, a) => {
                 if is_float_type(t) {
                     let to = self.a64_fout("d0", d)
-                    self.emit(format("fneg {}, {}", to, self.a64_fin("d0", fr, a)))
+                    self.emit(format("fneg {}, {}", a64_fname(to, t), a64_fname(self.a64_fin("d0", fr, a), t)))
                     self.a64_fst(to, fr, d)
                     return
                 }
@@ -1552,7 +1581,10 @@ impl CodeGen {
                 self.a64_cell_end(fr, d, cell, stride)
             },
             Inst.Print(t, a) => {
-                self.a64_ld("x0", fr, a)
+                if is_tfloat32(t) {
+                    self.a64_widen("d0", fr, a)
+                    self.emit("fmov x0, d0")
+                } else { self.a64_ld("x0", fr, a) }
                 match t {
                     Type.TFloat(w) => {
                         // its text (9 or 17 digits, as the interpreter's), printed and dropped
@@ -1615,17 +1647,10 @@ impl CodeGen {
     }
 
     // A load of `width` bytes at `at` into the temporary `d`, extended as
-    // its type `t` holds it (a `float32` element widened to the double).
+    // its type `t` holds it (a `float32` element is an s register's).
     fun a64_load(var self, fr: A64Frame, d: int32, width: int32, t: Type, at: str) {
-        if width == 4 && is_tfloat32(t) {
-            let to = self.a64_fout("d0", d)
-            self.emit(format("ldr s0, {}", at))
-            self.emit(format("fcvt {}, s0", to))
-            self.a64_fst(to, fr, d)
-            return
-        }
         if is_dreg(self.temp_reg[d]) {
-            self.emit(format("ldr {}, {}", self.temp_reg[d], at))
+            self.emit(format("ldr {}, {}", if width == 4 { a64_fname(self.temp_reg[d], t) } else { self.temp_reg[d] }, at))
             return
         }
         let to = self.a64_out("x10", d)
@@ -1643,14 +1668,10 @@ impl CodeGen {
     }
 
     // The register a store of `width` bytes (`a64_store_op`) takes the
-    // temporary `v` of type `t` from: its own, or `r` or s0, loaded.
+    // temporary `v` of type `t` from: its own, or `r`, loaded.
     fun a64_store_from(var self, r: str, fr: A64Frame, width: int32, v: int32, t: Type) -> str {
-        if width == 4 && is_tfloat32(t) {
-            self.emit(format("fcvt s0, {}", self.a64_fin("d0", fr, v)))
-            return "s0"
-        }
         let home = self.a64_home(fr, v)
-        if is_dreg(home) { return home }
+        if is_dreg(home) { return if width == 4 { a64_fname(home, t) } else { home } }
         let src = self.a64_in_z(r, fr, v)
         return if width == 8 { src } else { a64_wname(src) }
     }
@@ -1781,33 +1802,42 @@ impl CodeGen {
         self.a64_st(to, fr, d)
     }
 
-    // %d = %a op %b on floats, rounded to a float32's when `rt` is one.
-    fun a64_float_op(var self, fr: A64Frame, d: int32, op: str, rt: Type, a: int32, b: int32) {
+    // %d = %a op %b on floats of type `t`.
+    fun a64_float_op(var self, fr: A64Frame, d: int32, op: str, t: Type, a: int32, b: int32) {
         self.uses_float = true
-        let single = is_tfloat32(rt)
-        let to = self.a64_fout("d0", d)
         if op == "%" {
-            // std.rt's, exact (aarch64 has no `frem`)
-            self.a64_words(fr, [a, b])
+            // std.rt's, exact (aarch64 has no `frem`), on float64s: a
+            // float32's remainder is a float32
             let fm = self.request_fn("std$rt$fmod", [])
-            self.emit("bl myla_std$rt$fmod")
-            if !single {
+            if !is_tfloat32(t) {
+                self.a64_words(fr, [a, b])
+                self.emit("bl myla_std$rt$fmod")
                 self.a64_st("x0", fr, d)
                 return
             }
+            self.a64_widen("d0", fr, a)
+            self.a64_widen("d1", fr, b)
+            self.emit("fmov x0, d0")
+            self.emit("fmov x1, d1")
+            self.emit("bl myla_std$rt$fmod")
+            let to = self.a64_fout("d0", d)
             self.emit("fmov d0, x0")
-        } else {
-            let x = self.a64_fin("d0", fr, a)
-            let y = self.a64_fin("d1", fr, b)
-            let o = if op == "+" { "fadd" } else if op == "-" { "fsub" } else if op == "*" { "fmul" } else if op == "/" { "fdiv" } else { "" }
-            if o == "" { panic(format("internal error: aarch64: the float operation {}", op)) }
-            self.emit(format("{} {}, {}, {}", o, if single { "d0" } else { to }, x, y))
+            self.emit(format("fcvt {}, d0", a64_fname(to, t)))
+            self.a64_fst(to, fr, d)
+            return
         }
-        if single {
-            self.emit("fcvt s0, d0")
-            self.emit(format("fcvt {}, s0", to))
-        }
+        let to = self.a64_fout("d0", d)
+        let x = self.a64_fin("d0", fr, a)
+        let y = self.a64_fin("d1", fr, b)
+        let o = if op == "+" { "fadd" } else if op == "-" { "fsub" } else if op == "*" { "fmul" } else if op == "/" { "fdiv" } else { "" }
+        if o == "" { panic(format("internal error: aarch64: the float operation {}", op)) }
+        self.emit(format("{} {}, {}, {}", o, a64_fname(to, t), a64_fname(x, t), a64_fname(y, t)))
         self.a64_fst(to, fr, d)
+    }
+
+    // The float32 temporary `t` as a float64 in the d register `r`.
+    fun a64_widen(var self, r: str, fr: A64Frame, t: int32) {
+        self.emit(format("fcvt {}, {}", r, a64_fname(self.a64_fin(r, fr, t), Type.TFloat(32))))
     }
 
     // %d = %a, of type `src`, `as tgt`.
@@ -1817,19 +1847,24 @@ impl CodeGen {
         if ft {
             self.uses_float = true
             let to = self.a64_fout("d0", d)
-            var v = "d0"
-            if fs { v = self.a64_fin("d0", fr, a) }
-            else {
-                let signed = match src { Type.TInt(w, s) => s, _ => true }
-                if !is_tfloat32(tgt) { v = to }
-                self.emit(format("{} {}, {}", if signed { "scvtf" } else { "ucvtf" }, v, self.a64_in("x10", fr, a)))
+            if fs {
+                let v = self.a64_fin("d0", fr, a)
+                if is_tfloat32(src) == is_tfloat32(tgt) {
+                    self.a64_fst(v, fr, d)
+                    return
+                }
+                self.emit(format("fcvt {}, {}", a64_fname(to, tgt), a64_fname(v, src)))
+            } else {
+                let (w, signed) = match src { Type.TInt(w, s) => (w, s), _ => (64, true) }
+                let o = if signed { "scvtf" } else { "ucvtf" }
+                let x = self.a64_in("x10", fr, a)
+                if w == 64 && is_tfloat32(tgt) {
+                    // by way of the float64, as the interpreter does
+                    self.emit(format("{} d0, {}", o, x))
+                    self.emit(format("fcvt {}, d0", a64_fname(to, tgt)))
+                } else { self.emit(format("{} {}, {}", o, a64_fname(to, tgt), x)) }
             }
-            if is_tfloat32(tgt) {
-                self.emit(format("fcvt s0, {}", v))
-                self.emit(format("fcvt {}, s0", to))
-                v = to
-            }
-            self.a64_fst(v, fr, d)
+            self.a64_fst(to, fr, d)
             return
         }
         let to = self.a64_out("x10", d)
@@ -1837,7 +1872,7 @@ impl CodeGen {
             // toward zero, clamped to the type's range, NaN 0 (D59): what
             // fcvtzs and fcvtzu do; narrower than 32 bits clamped again
             self.uses_float = true
-            let x = self.a64_fin("d0", fr, a)
+            let x = a64_fname(self.a64_fin("d0", fr, a), src)
             match tgt {
                 Type.TInt(w, s) => {
                     let o = if s { "fcvtzs" } else { "fcvtzu" }

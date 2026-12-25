@@ -27,7 +27,7 @@
 // It keeps the old one-pass path's order of evaluation, scopes, positions and
 // copies, which the Python backend shares, so both backends behave alike.
 
-from std.num import f64_literal_bits, f32_round_bits
+from std.num import f64_literal_bits, float_from_bits
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, FunData, ElseTail, ExprOrBlock, MatchArm, Pattern, PatternKind, FieldInit, MapEntry, BindElem, bind_elems, Param, call_targs, is_unread_body, unread_fun
 from .checker import CheckErr, REG_ARG_WORDS, type_name, Type, is_unit, is_slice_expr, from_end_of, slice_parts, is_hole_part, Subst, FuncSig, opt_subst_type, subst_type, builtin_method, int_op_overflows, int_min
 from .checker import tracks_caller
@@ -3393,7 +3393,8 @@ impl Lower {
             ExprKind.FloatLit(lex, suf) => {
                 var bits = f64_literal_bits(lex)
                 match t {
-                    Type.TFloat(w) => { if w == 32 { bits = f32_round_bits(bits) } },
+                    // (a float32's own bits; rounded from the float64, as the interpreter's)
+                    Type.TFloat(w) => { if w == 32 { bits = (float_from_bits(bits) as float32).to_bits() as uint64 } },
                     _ => {},
                 }
                 return self.konst(t, bits as int64)
@@ -4985,12 +4986,10 @@ impl Lower {
     // `nan_key`). A NaN in a list or an enum is std.hash's to find.
     fun nan_key_check(var self, cg: CodeGen, kt: Type, p: int32, off: int32, k: Expr) {
         if is_tfloat_ir(kt) {
-            // as `hash_key_member` reads it: a float32 widened in its word
-            let f64 = Type.TFloat(64)
-            let x = self.temp(f64)
+            let x = self.temp(kt)
             self.add(Inst.LoadAt(x, p, off, 8))
             let nan = self.temp(Type.TBool)
-            self.add(Inst.Cmp(nan, "!=", f64, x, x))
+            self.add(Inst.Cmp(nan, "!=", kt, x, x))
             let bad = self.new_block()
             let ok = self.new_block()
             self.finish(Term.Br(nan, bad, ok))
@@ -5113,11 +5112,7 @@ impl Lower {
             // (a field of a key whose `hash` the program wrote; a float32 as
             // the float64 it is in the interpreter)
             Type.TFloat(w) => {
-                var x = v
-                if w == 32 {
-                    x = self.temp(Type.TFloat(64))
-                    self.add(Inst.Cast(x, t, Type.TFloat(64), v))
-                }
+                let x = self.widened(t, v)
                 // (written as the interpreter's `py_repr` writes it, `3.0`,
                 // `1e+300`, by std.rt where it has the routine)
                 if cg.has_func("std$rt$key_float_text") {
@@ -5546,6 +5541,16 @@ impl Lower {
         return acc[0]
     }
 
+    // The value `v` of type `t`, a float32 widened to the float64 of the same
+    // value, as the runtime's float routines take it (MYLA-1020).
+    fun widened(var self, t: Type, v: int32) -> int32 {
+        let f64 = Type.TFloat(64)
+        if !is_tfloat_ir(t) || type_eq_ir(t, f64) { return v }
+        let x = self.temp(f64)
+        self.add(Inst.Cast(x, t, f64, v))
+        return x
+    }
+
     // One hole's text (D139): a value of a type with its own `format`
     // through it, the spec passed as it is; else the print form, formatted by
     // the spec with std.fmt (as the interpreter does), a new string the
@@ -5569,14 +5574,10 @@ impl Lower {
                 let v = self.expr(cg, arg)
                 var extra = 17
                 if w == 32 { extra = 9 }
+                let v64 = self.widened(t, v)
                 let text = self.temp(Type.TStr)
-                self.rt_call(cg, text, "__float_to_str", [v, self.int_const(extra)])
+                self.rt_call(cg, text, "__float_to_str", [v64, self.int_const(extra)])
                 let owned_text = self.owned_value(cg, text, Type.TStr)
-                var v64 = v
-                if w == 32 {
-                    v64 = self.temp(Type.TFloat(64))
-                    self.add(Inst.Cast(v64, t, Type.TFloat(64), v))
-                }
                 vals = [v64, owned_text]
             },
             _ => { vals = [self.render(cg, arg)] },
@@ -5610,14 +5611,10 @@ impl Lower {
                 let v = self.expr(cg, arg)
                 var extra = 17
                 if w == 32 { extra = 9 }
+                let v64 = self.widened(t, v)
                 let text = self.temp(Type.TStr)
-                self.rt_call(cg, text, "__float_to_str", [v, self.int_const(extra)])
+                self.rt_call(cg, text, "__float_to_str", [v64, self.int_const(extra)])
                 let owned_text = self.owned_value(cg, text, Type.TStr)
-                var v64 = v
-                if w == 32 {
-                    v64 = self.temp(Type.TFloat(64))
-                    self.add(Inst.Cast(v64, t, Type.TFloat(64), v))
-                }
                 vals = [v64, owned_text]
             },
             _ => { vals = [self.render(cg, arg)] },
@@ -5722,7 +5719,7 @@ impl Lower {
             Type.TChar => { helper = "__char_to_str" },
             _ => { return self.unsupported("format of a value that isn't a scalar or a string") },
         }
-        let v = self.expr(cg, arg)
+        let v = self.widened(t, self.expr(cg, arg))
         var rargs = [v]
         if extra >= 0 { rargs.push(self.int_const(extra)) }
         let d = self.temp(Type.TStr)
@@ -6854,14 +6851,9 @@ impl Lower {
         // the one the interpreter calls for a NaN too
         if is_tfloat_ir(ft) {
             let f64 = Type.TFloat(64)
-            let x = self.temp(f64)
-            if width < 8 {
-                let y = self.temp(ft)
-                self.add(Inst.LoadAt(y, p, off, width))
-                self.add(Inst.Cast(x, ft, f64, y))
-            } else {
-                self.add(Inst.LoadAt(x, p, off, 8))
-            }
+            let y = self.temp(ft)
+            self.add(Inst.LoadAt(y, p, off, width))
+            let x = self.widened(ft, y)
             let hasher = Type.TStruct("Hasher", [])
             let hs = self.new_slot("__hasher", hasher, 8, -1, false)
             self.add_store(self.slot_addr(hs), 0, self.int_const(0))
@@ -7288,12 +7280,11 @@ impl Lower {
             self.add(Inst.LoadAt(kb, b, off, 8))
             self.rt_call(cg, eq, "__str_eq", [ka, kb])
         } else if is_tfloat_ir(ft) {
-            let f64 = Type.TFloat(64)
-            let xa = self.temp(f64)
+            let xa = self.temp(ft)
             self.add(Inst.LoadAt(xa, a, off, 8))
-            let xb = self.temp(f64)
+            let xb = self.temp(ft)
             self.add(Inst.LoadAt(xb, b, off, 8))
-            self.add(Inst.Cmp(eq, "==", f64, xa, xb))
+            self.add(Inst.Cmp(eq, "==", ft, xa, xb))
         } else {
             let i64 = Type.TInt(64, true)
             let xa = self.temp(i64)

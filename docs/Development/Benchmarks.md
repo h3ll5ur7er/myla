@@ -328,7 +328,36 @@ Myla's scalar code took 1.6 to 4 times C's time without vectors, 7 to 11 times i
 | `deflate` / `inflate`, a mebibyte | 43.9 / 3.89 | 40.7 / 3.57 | −7 % / −8 % |
 | SHA-256 / CRC-32 / regex, a mebibyte | 5.50 / 0.89 / 6.39 | 5.16 / 0.78 / 6.06 | −6 % / −12 % / −5 % |
 
-The self-compile runs 4.4 % fewer instructions (callgrind, 13.58 to 12.98 billion, both compiling `3f03f512`), and `build/myla` is 36 kB smaller (12,472,600 to 12,436,088 bytes). `float32` loops wait for their conversions, which stay ([[MYLA-1020]]).
+The self-compile runs 4.4 % fewer instructions (callgrind, 13.58 to 12.98 billion, both compiling `3f03f512`), and `build/myla` is 36 kB smaller (12,472,600 to 12,436,088 bytes). The conversions in `float32` loops went after it (next).
+
+### `float32` in single precision (2026-12-25)
+
+[[MYLA-1020]] holds a `float32` as a single and computes with `addss` and its like, on every target. Before is `0b394bf6`; both compilers' programs and gcc's in turn on a machine with other work, the fastest of 8 rounds (nn: 6; `linalg`: 3). Every checksum and prediction is the same before and after.
+
+| x86-64, nanoseconds a step | `float32` before | after | `float64` | gcc `-O2`, no vectors | with Myla's checks |
+| --- | --: | --: | --: | --: | --: |
+| dot product | 3.50 | 0.48 | 0.48 | 0.48 | 0.50 |
+| matrix product 128² | 1.84 | 0.69 | 0.79 | 0.42 | 0.75 |
+| 3x3 convolution | 9.32 | 2.96 | 3.08 | 1.20 | 2.05 |
+
+| x86-64 | `float32` before | after | |
+| --- | --: | --: | --: |
+| `benchmarks/float32_std.my`: dot product / convolution, 4 M, ms | 17.3 / 52.3 | 2.56 / 15.5 | −85 % / −70 % |
+| std.matrix32: `Mat4 * Mat4` / `Mat4 * Vec4`, ns | 94 / 28 | 56 / 15 | −41 % / −44 % |
+| std.vector32: `Vector.dot` / `+` of 1,000, µs | 3.34 / 1.68 | 0.65 / 1.29 | −81 % / −23 % |
+| nn with `Real` as `float32`, an epoch, dense / convolutional, ms | 631 / 600 | 175 / 177 | −72 % / −70 % |
+
+(nn as it is, in `float64`, took 182 and 222 ms in the same rounds.) std.imgproc works in `int32` and `float64` inside, and executes the same number of instructions as before. std.draw's times changed by less than the machine's noise.
+
+| Instructions a step | dot32 | matmul32 | conv32 | dot64 | matmul64 | conv64 |
+| --- | --: | --: | --: | --: | --: | --: |
+| x86-64 before | 15.0 | 25.4 | 109 | 8.0 | 17.3 | 75.0 |
+| x86-64 after | 8.0 | 17.3 | 71.0 | 8.0 | 17.3 | 75.0 |
+| aarch64 before | 19.0 | 28.3 | 127 | 13.0 | 21.3 | 97.6 |
+| aarch64 after | 13.1 | 21.3 | 96.1 | 13.0 | 21.3 | 97.6 |
+
+Under Node, wasm32's dot product went from 5.3 to 2.8 ns a step, the matrix product from 4.2 to 3.2, the convolution from 17 to 12 (`float64`: 2.1, 3.2 to 3.7, 11 to 12).
+
 
 ## A window's frame (2026-12-24)
 

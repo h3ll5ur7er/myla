@@ -23,7 +23,7 @@ Person-weeks are for one developer who knows the compiler, as a range; what each
 | **E1** Two canvas copies fewer ([[MYLA-2031]], [[MYLA-1391]]) | days, 50 lines | A 4K frame painted in 2.4 ms, not 23 (measured) | nothing | all |
 | **E2** Pictures converted a word at a time ([[MYLA-2032]]) | days, 100 lines | 4K to X11 98 → about 10 ms, to Windows 52 → about 10 (Wayland's loop measured) | nothing | L A W |
 | **A1** Better instruction forms ([[MYLA-2033]], built: [[Development/Benchmarks]]) | 1 week, 200–400 lines | small loops 1.4 to 1.7 times (measured); nn 0 to 17 %, codecs up to 8 % | nothing | L W |
-| **A2** `float32` in single precision ([[MYLA-1020]], [[MYLA-1918]]) | 2–3 weeks, 600–1,200 lines | `float32` loops 2 to 7 times (measured with A1) | nothing | all |
+| **A2** `float32` in single precision ([[MYLA-1020]], built: [[Development/Benchmarks]]) | 2–3 weeks, 600–1,200 lines (it took about 400) | `float32` loops 2 to 7 times (measured with A1; built, 2.7 to 7.3 times) | nothing | all |
 | **A3** Checks and addresses out of loops ([[MYLA-1919]]) | 2–4 weeks, 800–1,500 lines | nn up to 1.7 to 1.9 times (measured with C's loops in place) | A1 helps | all |
 | **A4** Registers on aarch64 ([[MYLA-1021]]) | 2–4 weeks, 800–1,500 lines | every aarch64 program, perhaps 2 to 4 times | nothing | A |
 | **B1** A fixed set of vector loops ([[MYLA-2034]]) | 2–3 weeks, 1,000–1,600 lines | nn 2.0 to 2.3 times (measured); blends and blurs up to 11 times (C's loops) | A2 for `float32` | all |
@@ -135,11 +135,11 @@ That separates the three gaps. The threads' column is the product of 1024 x 1024
 ```
 
 - **No copy-on-write check** is in it (nothing is written) and no reload from the frame: the values are in registers, floats in `%xmm` ones since [[MYLA-249]].
-- **In `float32`** each element is widened to a double, the product and the sum are each narrowed and widened again: six conversions, and the sum waits for two of them each turn. That is the whole of the 4.9 ns.
+- **In `float32`** each element is widened to a double, the product and the sum are each narrowed and widened again: six conversions, and the sum waits for two of them each turn. That is the whole of the 4.9 ns. ([[MYLA-1020]] ended it: [[Development/Benchmarks]].)
 - **An index such as `row + j`** adds an addition and a sign extension for each access, and its own check. The 3x3 convolution does this ten times a pixel: 129 instructions, where gcc has 27, and 61 with checks.
 - **With many live values** (nn's `add_product`, the blur's `sep_i`) lists and offsets are in frame cells and are loaded for each access.
 
-What better forms alone would give was tried by rewriting the assembly (`probes.py peephole`, whose rules for it went when [[MYLA-2033]] built them into the backend), and what better loops would give by putting C's into nn's two products (`probes.py nn`). Both answer as before.
+What better forms alone would give was tried by rewriting the assembly (`probes.py peephole`, whose rules for it and for single precision went when [[MYLA-2033]] and [[MYLA-1020]] built them into the backend), and what better loops would give by putting C's into nn's two products (`probes.py nn`). Both answer as before.
 
 | Nanoseconds a step | Today | Better forms | and single precision | and no checks |
 | --- | --: | --: | --: | --: |
