@@ -394,7 +394,7 @@ With a load of 10 to 14, 4K took 36 → 19. A rectangle of 64 KiB takes 12 µs, 
 | `uint16` RGBA | 13 → 10 | 5.4 → 2.1 | 11 → 7.9 | 10 → 10 | 10 → 9.2 |
 | `float32` RGBA | 23 → 12 | 11 → 4.6 | 24 → 16 | 23 → 23 | 21 → 22 |
 
-A new picture over 16 MiB, the last row's, is fresh pages from the system each time ([[MYLA-2072]]). `rotate90` waits for the cache: 12 → 6.0 for `uint8` RGBA, the others within their spread.
+A new picture over 16 MiB, the last row's, was fresh pages from the system each time ([[MYLA-2072]]; since [[MYLA-2161]] a freed one is kept for the next). `rotate90` waits for the cache: 12 → 6.0 for `uint8` RGBA, the others within their spread.
 
 **A served program's frame** ([[MYLA-2073]]): a letter typed into the to-do example through `ui.automation`, request to answer, headless, the fastest of 40: at 3840 x 2160 24 → 1.2 ms (4152 page faults → 0), at 800 x 600 2.2 → 0.7 ms.
 
