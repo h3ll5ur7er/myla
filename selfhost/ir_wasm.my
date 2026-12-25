@@ -24,7 +24,7 @@ from .checker import Type, subst_type
 from .codegen import CodeGen, is_aggregate, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, tls_offset
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, inst_uses, inst_defs, term_uses, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
-from .ir_util import held_bits, int_in, is_char_type, is_float_type, reachable_blocks, wrapped
+from .ir_util import int_in, is_char_type, is_float_type, reachable_blocks, wrapped
 
 // A function being emitted: its argument words, the local of each
 // temporary (`nparams + loc[t]`, `wasm_locals`), the scratch locals, the
@@ -186,7 +186,9 @@ fun wasm_forward(lines: [str]) -> [str] {
 // Whether the conversion `b` gives back what the conversion `a` before it took.
 #test("\ti64.extend_i32_u", "\ti32.wrap_i64")[true]
 #test("\ti32.wrap_i64", "\ti64.extend_i32_u")[false] // the high half is lost
+#test("\ti32.reinterpret_f32", "\tf32.reinterpret_i32")[true] // a float32 kept as a word and read again
 fun wasm_undoes(a: str, b: str) -> bool {
+    if a == "\ti32.reinterpret_f32" { return b == "\tf32.reinterpret_i32" }
     if a == "\ti64.extend_i32_u" { return b == "\ti32.wrap_i64" }
     if a == "\tf64.reinterpret_i64" { return b == "\ti64.reinterpret_f64" }
     return a == "\ti64.reinterpret_f64" && b == "\tf64.reinterpret_i64"
@@ -530,7 +532,7 @@ impl CodeGen {
                 var x = v
                 match t {
                     Type.TInt(bits, s) => { x = wrapped(v, bits, s) },
-                    _ => { x = held_bits(t, v) },
+                    _ => {},
                 }
                 self.emit(format("i64.const {}", x))
                 self.wasm_set(w, d)
@@ -595,7 +597,7 @@ impl CodeGen {
             },
             Inst.Bin(d, op, t, rt, a, b, pos) => {
                 match t {
-                    Type.TFloat(fw) => { self.wasm_float_op(w, op, rt, a, b) },
+                    Type.TFloat(fw) => { self.wasm_float_op(w, op, t, a, b) },
                     _ => { self.wasm_int_op(w, op, t, rt, a, b, pos.line, pos.col) },
                 }
                 self.wasm_set(w, d)
@@ -603,11 +605,9 @@ impl CodeGen {
             Inst.Cmp(d, op, t, a, b) => {
                 match t {
                     Type.TFloat(fw) => {
-                        self.wasm_get(w, a)
-                        self.emit("f64.reinterpret_i64")
-                        self.wasm_get(w, b)
-                        self.emit("f64.reinterpret_i64")
-                        self.emit("f64." + wasm_fcmp(op))
+                        self.wasm_get_float(w, a, t)
+                        self.wasm_get_float(w, b, t)
+                        self.emit(wasm_ftype(t) + wasm_fcmp(op))
                     },
                     _ => {
                         var signed = true
@@ -623,10 +623,9 @@ impl CodeGen {
             Inst.Un(d, op, t, a) => {
                 match t {
                     Type.TFloat(fw) => {
-                        self.wasm_get(w, a)
-                        self.emit("f64.reinterpret_i64")
-                        self.emit("f64.neg")
-                        self.emit("i64.reinterpret_f64")
+                        self.wasm_get_float(w, a, t)
+                        self.emit(wasm_ftype(t) + "neg")
+                        self.wasm_float_word(t)
                     },
                     _ => {
                         if op == "-" {
@@ -892,7 +891,7 @@ impl CodeGen {
                 self.wasm_set(w, d)
             },
             Inst.Print(t, a) => {
-                self.wasm_get(w, a)
+                if is_tfloat32(t) { self.wasm_get_wide(w, a, t) } else { self.wasm_get(w, a) }
                 match t {
                     Type.TFloat(fw) => {
                         // its text (9 or 17 digits), printed and dropped
@@ -942,12 +941,11 @@ impl CodeGen {
     }
 
     // A load of `width` bytes at the i32 address on the stack, extended as a
-    // temporary of type `t` holds it (a `float32` element widened).
+    // temporary of type `t` holds it.
     fun wasm_load(var self, width: int32, t: Type) {
         if width == 4 && is_tfloat32(t) {
             self.emit("f32.load 0")
-            self.emit("f64.promote_f32")
-            self.emit("i64.reinterpret_f64")
+            self.wasm_float_word(t)
             return
         }
         var signed = false
@@ -963,8 +961,7 @@ impl CodeGen {
     // A store of the low `width` bytes of the i64 on the stack (of type `t`).
     fun wasm_store(var self, width: int32, t: Type) {
         if width == 4 && is_tfloat32(t) {
-            self.emit("f64.reinterpret_i64")
-            self.emit("f32.demote_f64")
+            self.wasm_word_float(t)
             self.emit("f32.store 0")
             return
         }
@@ -1038,33 +1035,62 @@ impl CodeGen {
         self.wasm_wrap(rt)
     }
 
-    // `a op b` on floats (their f64 images), rounded to a float32's when `rt`
-    // is one, as bits onto the stack.
-    fun wasm_float_op(var self, w: WFn, op: str, rt: Type, a: int32, b: int32) {
+    // `a op b` on floats of type `t`, as a word onto the stack.
+    fun wasm_float_op(var self, w: WFn, op: str, t: Type, a: int32, b: int32) {
         self.uses_float = true
         if op == "%" {
-            // std.rt's, exact (wasm has no `frem`)
+            // std.rt's, exact (wasm has no `frem`), on float64s: a float32's
+            // remainder is a float32
             let fm = self.request_fn("std$rt$fmod", [])
-            self.wasm_get(w, a)
-            self.wasm_get(w, b)
+            self.wasm_get_wide(w, a, t)
+            self.wasm_get_wide(w, b, t)
             self.wasm_call("call", "myla_std$rt$fmod", 2)
-            self.emit("f64.reinterpret_i64")
-        } else {
-            self.wasm_get(w, a)
-            self.emit("f64.reinterpret_i64")
-            self.wasm_get(w, b)
-            self.emit("f64.reinterpret_i64")
-            if op == "+" { self.emit("f64.add") }
-            else if op == "-" { self.emit("f64.sub") }
-            else if op == "*" { self.emit("f64.mul") }
-            else if op == "/" { self.emit("f64.div") }
-            else { panic(format("internal error: wasm: the float operation {}", op)) }
+            if is_tfloat32(t) {
+                self.emit("f64.reinterpret_i64")
+                self.emit("f32.demote_f64")
+                self.wasm_float_word(t)
+            }
+            return
         }
-        if is_tfloat32(rt) {
-            self.emit("f32.demote_f64")
+        self.wasm_get_float(w, a, t)
+        self.wasm_get_float(w, b, t)
+        let o = if op == "+" { "add" } else if op == "-" { "sub" } else if op == "*" { "mul" } else if op == "/" { "div" } else { "" }
+        if o == "" { panic(format("internal error: wasm: the float operation {}", op)) }
+        self.emit(wasm_ftype(t) + o)
+        self.wasm_float_word(t)
+    }
+
+    // The word on the stack that holds a float of type `t` as that float: a
+    // float32 is its low 32 bits.
+    fun wasm_word_float(var self, t: Type) {
+        if is_tfloat32(t) {
+            self.emit("i32.wrap_i64")
+            self.emit("f32.reinterpret_i32")
+        } else { self.emit("f64.reinterpret_i64") }
+    }
+
+    // The float of type `t` on the stack as the word that holds it.
+    fun wasm_float_word(var self, t: Type) {
+        if is_tfloat32(t) {
+            self.emit("i32.reinterpret_f32")
+            self.emit("i64.extend_i32_u")
+        } else { self.emit("i64.reinterpret_f64") }
+    }
+
+    // The temporary `a`, a float of type `t`, onto the stack as one.
+    fun wasm_get_float(var self, w: WFn, a: int32, t: Type) {
+        self.wasm_get(w, a)
+        self.wasm_word_float(t)
+    }
+
+    // The same as a float64's word, as the runtime's float routines take it.
+    fun wasm_get_wide(var self, w: WFn, a: int32, t: Type) {
+        self.wasm_get(w, a)
+        if is_tfloat32(t) {
+            self.wasm_word_float(t)
             self.emit("f64.promote_f32")
+            self.emit("i64.reinterpret_f64")
         }
-        self.emit("i64.reinterpret_f64")
     }
 
     // The value on the stack, of type `src`, `as tgt`.
@@ -1078,28 +1104,30 @@ impl CodeGen {
         let fs = is_float_type(src)
         if ft {
             self.uses_float = true
+            var narrowed = is_tfloat32(tgt)
             if fs {
-                self.emit("f64.reinterpret_i64")
+                self.wasm_word_float(src)
+                if is_tfloat32(src) && !narrowed { self.emit("f64.promote_f32") }
+                narrowed = narrowed && !is_tfloat32(src)
             } else {
-                var signed = true
-                match src { Type.TInt(iw, s) => { signed = s }, _ => {} }
-                if signed { self.emit("f64.convert_i64_s") } else { self.emit("f64.convert_i64_u") }
+                let (iw, signed) = match src { Type.TInt(iw, s) => (iw, s), _ => (64, true) }
+                // (64 bits to a float32 by way of the float64, as the
+                // interpreter does)
+                narrowed = narrowed && iw == 64
+                self.emit(format("{}convert_i64_{}", if narrowed { "f64." } else { wasm_ftype(tgt) }, if signed { "s" } else { "u" }))
             }
-            if is_tfloat32(tgt) {
-                self.emit("f32.demote_f64")
-                self.emit("f64.promote_f32")
-            }
-            self.emit("i64.reinterpret_f64")
+            if narrowed { self.emit("f32.demote_f64") }
+            self.wasm_float_word(tgt)
             return
         }
         if fs {
             // toward zero, clamped to the type's range, NaN 0 (D59): the
             // saturating truncation, narrower types clamped again
             self.uses_float = true
-            self.emit("f64.reinterpret_i64")
+            self.wasm_word_float(src)
             match tgt {
                 Type.TInt(bits, s) => {
-                    if s { self.emit("i64.trunc_sat_f64_s") } else { self.emit("i64.trunc_sat_f64_u") }
+                    self.emit(format("i64.trunc_sat_{}_{}", if is_tfloat32(src) { "f32" } else { "f64" }, if s { "s" } else { "u" }))
                     if bits < 64 {
                         var hi: int64 = (1i64 << (bits as int64)) - 1
                         var lo: int64 = 0
@@ -1529,6 +1557,13 @@ fun wasm_icmp(op: str, signed: bool) -> str {
     if op == "<=" { return "le" + sx }
     if op == ">" { return "gt" + sx }
     return "ge" + sx
+}
+
+// The prefix of wasm's instructions on floats of type `t`.
+#test(Type.TFloat(32))["f32."]
+#test(Type.TFloat(64))["f64."]
+fun wasm_ftype(t: Type) -> str {
+    return if is_tfloat32(t) { "f32." } else { "f64." }
 }
 
 // The f64 comparison for `op` (false for a NaN but `!=`, as wasm's are).
