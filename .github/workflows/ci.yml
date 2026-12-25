@@ -187,7 +187,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.toolchain == 'true'
     runs-on: ubuntu-24.04-arm
-    # in one job it took 72 of 75 minutes in December 2026; a shard about 17
+    # in one job it took 72 of 75 minutes in December 2026; a shard about 17,
+    # and 5 to 8 since the back end uses registers (MYLA-1021)
     timeout-minutes: 45
     strategy:
       fail-fast: false
