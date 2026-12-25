@@ -20,7 +20,7 @@ from .checker import tracks_caller
 from .builtins import code_of, is_mutating_method, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
-from .ir import render_func, verify, moves, IrFunc, Inst
+from .ir import render_func, verify, verify_scopes, moves, IrFunc, Inst
 from .ssa import SsaStats, no_ssa_stats
 from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
 from .hoist import hoist_cows
@@ -2980,6 +2980,9 @@ impl CodeGen {
             for r in l.refused { self.refused.push(r) }
             return l.f
         }
+        // no slot used where another scope's may have its cell (MYLA-2090)
+        let misplaced = verify_scopes(l.f)
+        if misplaced != "" { panic(format("internal error: {}: IR verifier: {}", mangled, misplaced)) }
         // a last use moves (MYLA-127), checked by the verifier with the rest;
         // calls to small leaf functions replaced by their bodies
         var f = moves(l.f)

@@ -828,6 +828,118 @@ pub fun verify(f: IrFunc) -> str {
     return ""
 }
 
+// Where `f`, as the lowering made it, uses a slot outside the scope it lives
+// in, "" if nowhere (MYLA-2090): two scopes never open at once share cells
+// (MYLA-183), so a slot written before its scope opens, or read after it
+// closed, may have lost its value to another's. The one use outside that is
+// safe is just before the scope opens (a match arm's bindings, a list loop's
+// element): no other scope opens in between. Through a slot's address it is
+// the same. The `scope` instructions open the scopes in the order of their
+// indices, the blocks taken in the order the lowering started them (so
+// before `moves` and inlining change any).
+#test(scoped_func([Inst.Scope(true), Inst.Store(0, 0), Inst.Load(1, 0), Inst.Scope(false)]))[""]
+#test(scoped_func([Inst.Store(0, 0), Inst.Scope(true), Inst.Load(1, 0), Inst.Scope(false)]))[""] // it opens next
+#test(scoped_func([Inst.Store(1, 0), Inst.Scope(true), Inst.Scope(false), Inst.Scope(true), Inst.Load(1, 1), Inst.Scope(false)]))["L0: $1 (b) used outside its scope: store $1, %t0"] // the first scope may share its cell
+#test(scoped_func([Inst.Scope(true), Inst.Store(0, 0), Inst.Scope(false), Inst.Load(1, 0)]))["L0: $0 (a) used outside its scope: %t1 = load $0"]
+#test(scoped_func([Inst.Scope(true), Inst.Addr(2, 0), Inst.Scope(false), Inst.LoadAt(1, 2, 0, 8)]))["L0: $0 (a) used outside its scope: %t1 = load [%t2 + 0]"] // through its address
+pub fun verify_scopes(f: IrFunc) -> str {
+    if f.scope_parent.len() < 2 { return "" }
+    // the inner scope's slot each temporary is an address in, or -1
+    var within: [int32] = []
+    for t in f.temps { within.push(-1) }
+    var addresses = false
+    var open = [0]
+    var last = 0    // the index of the scope opened last
+    for b in f.order {
+        for inst in f.blocks[b].insts {
+            match inst {
+                Inst.Scope(opens) => {
+                    if opens {
+                        last = last + 1
+                        open.push(last)
+                    } else { let closed = open.pop() }
+                },
+                _ => {},
+            }
+            let s = named_slot(inst)
+            if s >= 0 && !scope_holds(f, open, last, s) { return misplaced(f, b, s, render_inst(inst)) }
+            match inst {
+                Inst.Addr(d, k) => {
+                    if f.slots[k].scope > 0 {
+                        within[d] = k
+                        addresses = true
+                    }
+                },
+                Inst.Offset(d, p, off) => { within[d] = within[p] },
+                Inst.Mov(d, a) => { within[d] = within[a] },
+                _ => {},
+            }
+            if addresses {
+                for t in inst_uses(inst) {
+                    if within[t] >= 0 && !scope_holds(f, open, last, within[t]) { return misplaced(f, b, within[t], render_inst(inst)) }
+                }
+            }
+        }
+        if addresses {
+            for t in term_uses(f.blocks[b].term) {
+                if within[t] >= 0 && !scope_holds(f, open, last, within[t]) { return misplaced(f, b, within[t], render_term(f.blocks[b].term)) }
+            }
+        }
+    }
+    return ""
+}
+
+// `verify_scopes`' message.
+#test(scoped_func([]), 2, 1, "ret %t0")["L2: $1 (b) used outside its scope: ret %t0"]
+fun misplaced(f: IrFunc, b: int32, s: int32, use: str) -> str {
+    return format("L{}: ${} ({}) used outside its scope: {}", b, s, f.slots[s].name, use)
+}
+
+// The slot an instruction names, or -1.
+#test(Inst.Store(3, 1))[3]
+#test(Inst.DropSlot(Type.TStr, 2))[2]
+#test(Inst.Mov(3, 1))[-1]
+fun named_slot(inst: Inst) -> int32 {
+    return match inst {
+        Inst.Load(d, s) => s
+        Inst.Store(s, v) => s
+        Inst.Addr(d, s) => s
+        Inst.DropSlot(t, s) => s
+        Inst.Moved(s) => s
+        Inst.Init(s) => s
+        Inst.Bind(name, s) => s
+        _ => -1
+    }
+}
+
+// Whether slot `s` may be used where the scopes `open` are open and `last`
+// was opened last: it has a cell of its own, or its scope is open, or it
+// opens next, in one that is.
+#test(scoped_func([]), [0], 0, 0)[true] // its scope opens next
+#test(scoped_func([]), [0], 0, 1)[false] // another opens before
+#test(scoped_func([]), [0], 1, 0)[false] // it has closed
+#test(scoped_func([]), [0, 2], 2, 1)[true]
+fun scope_holds(f: IrFunc, open: [int32], last: int32, s: int32) -> bool {
+    let scope = f.slots[s].scope
+    if scope <= 0 { return true }
+    let around = if scope == last + 1 { f.scope_parent[scope] } else { scope }
+    for o in open { if o == around { return true } }
+    return false
+}
+
+// A function of one block with `insts` and two scopes side by side, slot $0
+// (a) in the first and $1 (b) in the second.
+#test([Inst.Scope(true)])[IrFunc { name: "f", ret: None, slots: [Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: -1, owns: false, inline: false, scope: 1 }, Slot { name: "b", ty: Type.TInt(64, true), size: 8, word: -1, owns: false, inline: false, scope: 2 }], temps: [Type.TInt(64, true), Type.TInt(64, true), Type.TPtr], blocks: [IrBlock { insts: [Inst.Scope(true)], term: Term.Ret(-1) }], order: [0], instances: [], frame: false, scope_parent: [-1, 0, 0] }]
+fun scoped_func(insts: [Inst]) -> IrFunc {
+    let i64 = Type.TInt(64, true)
+    let a = Slot { name: "a", ty: i64, size: 8, word: -1, owns: false, inline: false, scope: 1 }
+    let b = Slot { name: "b", ty: i64, size: 8, word: -1, owns: false, inline: false, scope: 2 }
+    return IrFunc {
+        name: "f", ret: None, slots: [a, b], temps: [i64, i64, Type.TPtr],
+        blocks: [IrBlock { insts: insts, term: Term.Ret(-1) }], order: [0], instances: [], frame: false, scope_parent: [-1, 0, 0],
+    }
+}
+
 // What is wrong with reading slot `s` (a load, or a load, copy or retain of
 // what is at its address), "" if nothing: an owning slot is read only while
 // it holds a value or was moved (its taker reads the bits after `moved`),

@@ -241,7 +241,8 @@ fun deeper(n: int, m: int) -> int {
 
 class Generator:
     """A program of functions over scalars of every width: locals changed in
-    nested loops and branches, calls of the functions before. Integers wrap by
+    nested loops and branches, ranges whose ends are `if`s and `match`es with
+    variables of their own, calls of the functions before. Integers wrap by
     name (`wrapping_add`), so the interpreter's overflow check stays quiet."""
 
     TYPES = ["int64", "int64", "int", "int", "uint32", "uint64", "uint8", "int16", "float", "float", "float32"]
@@ -297,6 +298,27 @@ class Generator:
         c = f"{self.expr(t, names, 1)} {self.r.choice(['<', '<=', '>', '>=', '==', '!='])} {self.expr(t, names, 1)}"
         return f"!({c})" if self.r.random() < 0.2 else f"({c})"
 
+    def range_end(self, names: dict[str, str]) -> str:
+        """A range's end, 1 to 8: a literal, or an `if` or `match` whose
+        branches have variables of their own (MYLA-2090)."""
+        r = self.r
+
+        def branch() -> str:
+            if r.random() < 0.3:
+                return str(r.randint(1, 6))
+            t, u = r.choice(self.TYPES), r.choice(["int", "int64", "uint8"])
+            inner = {**names, "e0": t}
+            pair = f"e2 = (e0, e1); (((e2.1 as int) & 7) + 1)" if r.random() < 0.5 else "e2 = e1 & 7; ((e2 as int) + 1)"
+            return f"let e0 = {self.expr(t, names, 1)}; let e1 = {self.expr(u, inner, 1)}; let {pair}"
+
+        kind = r.random()
+        if kind < 0.4:
+            return str(r.randint(1, 5))
+        if kind < 0.7:
+            return f"(if {self.condition(names)} {{ {branch()} }} else {{ {branch()} }})"
+        t = r.choice(["int", "int64", "uint8"])
+        return f"(match {self.expr(t, names, 1)} & 3 {{ 0 => {{ {branch()} }}, 1 => {{ {branch()} }}, e3 => {{ {branch()} }} }})"
+
     def block(self, names: dict[str, str], changed: list[str], depth: int, loops: int, pad: str) -> str:
         r, out = self.r, ""
         for _ in range(r.randint(2, 7)):
@@ -307,7 +329,7 @@ class Generator:
                 out += f" else {{\n{self.block(names, changed, depth - 1, loops, pad + '    ')}{pad}}}\n" if r.random() < 0.5 else "\n"
             elif kind < 0.24 and depth > 0 and loops > 0:
                 i = f"i{loops}"
-                out += f"{pad}for {i} in 0..{r.randint(1, 5)} {{\n"
+                out += f"{pad}for {i} in {r.randint(0, 3)}..{self.range_end(names)} {{\n"
                 out += self.block({**names, i: "int"}, changed, depth - 1, loops - 1, pad + "    ") + f"{pad}}}\n"
             else:
                 out += f"{pad}{n} = {self.expr(names[n], names, r.randint(1, 3))}\n"
