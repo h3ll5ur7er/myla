@@ -879,12 +879,15 @@ fun room_for<S: Sample>(n: int) -> Pixels<S> {
 
 impl<S: Sample> Pixels<S> {
     // Copies `count` pixels of `ch` samples, from `d` at `i` on, one after
-    // the other, to `out` at `j` on, `step` samples apart; unrolled for
-    // each number of channels, where a pixel isn't copied as a word.
+    // the other, to `out` at `j` on, `step` samples apart.
     fun copy(var self, d: [S], i: int, j: int, step: int, count: int, ch: int) {
-        if self.out.copy_words(self.size, j, step, d, i, count, ch) {
-            return
+        if !self.out.move_pixels(self.size, j, step, d, i, count, ch) {
+            self.copy_samples(d, i, j, step, count, ch)
         }
+    }
+
+    // `copy` a sample at a time, unrolled for each number of channels.
+    fun copy_samples(var self, d: [S], i: int, j: int, step: int, count: int, ch: int) {
         var o = self.out
         self.out = []
         var a = i

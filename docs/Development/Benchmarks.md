@@ -344,7 +344,30 @@ What a frame costs between the program's picture and the window system, before a
 | `Window.present`, Windows (Wine on Xvfb) | 11.6 → 1.4 | 116 → 12 |
 | `Window.present`, Wayland (weston, headless) | 1.0 → 0.9 | 9.3 → 8.9 |
 
-The conversion was the smaller part of `present`: on X11 the request was then built a byte at a time as well, and on X11 and Windows the window's own copy of the picture was cut out and pasted a byte at a time, into a list with two holders, which copied it first. A change of one row in a 4K window paid that copy too (11 ms, now 0.3). Half of what a 4K picture still takes on X11 is the socket ([[MYLA-1041]]).
+The conversion was the smaller part of `present`: on X11 the request was then built a byte at a time as well, and on X11 and Windows the window's own copy of the picture was cut out and pasted a byte at a time, into a list with two holders, which copied it first. A change of one row in a 4K window paid that copy too (11 ms, now 0.3). Half of what a 4K picture still took on X11 was the socket.
+
+**X11 through shared memory** ([[MYLA-1041]], `probes.py show`, `benchmarks/results/2026-12-24-x11-shared.json`). The fastest of 62 runs each, old and new library in turn, with a load of 10 to 14 on the 4 processors, so everything takes about twice what it does above; compare the columns, not the tables:
+
+| | 1280 x 800 | 3840 x 2160 |
+| --- | --: | --: |
+| `Window.present`, X11 (Xvfb) | 2.6 → 1.0 | 36 → 19 |
+| … until the server has drawn it | 3.3 → 1.6 | 39 → 24 |
+
+A rectangle of 64 KiB takes 12 µs, through the socket 20; one of 256 KiB 45 against 160.
+
+**std.image's moves** ([[MYLA-2071]]), 1920 x 1080 pixels, milliseconds, the fastest of 60 on the same busy machine:
+
+| | `crop` | `paste` | `flip_v` | `flip_h` | `rotate180` |
+| --- | --: | --: | --: | --: | --: |
+| `uint8` RGBA | 6.6 → 1.6 | 3.8 → 1.1 | 8.2 → 1.9 | 4.9 → 2.7 | 5.3 → 2.5 |
+| `uint8` RGB | 3.6 → 1.1 | 2.8 → 0.8 | 4.1 → 1.4 | 3.8 → 2.4 | 3.7 → 2.3 |
+| `uint8` gray | 1.0 → 0.3 | 0.9 → 0.3 | 1.2 → 0.4 | 1.2 → 1.2 | 1.3 → 1.3 |
+| `uint16` RGBA | 13 → 10 | 5.4 → 2.1 | 11 → 7.9 | 10 → 10 | 10 → 9.2 |
+| `float32` RGBA | 23 → 12 | 11 → 4.6 | 24 → 16 | 23 → 23 | 21 → 22 |
+
+A new picture over 16 MiB, the last row's, is fresh pages from the system each time ([[MYLA-2072]]). `rotate90` waits for the cache: 12 → 6.0 for `uint8` RGBA, the others within their spread.
+
+**A served program's frame** ([[MYLA-2073]]): a letter typed into the to-do example through `ui.automation`, request to answer, headless, the fastest of 40: at 3840 x 2160 24 → 1.2 ms (4152 page faults → 0), at 800 x 600 2.2 → 0.7 ms.
 
 ## aarch64: temporaries in registers (2026-12-24)
 

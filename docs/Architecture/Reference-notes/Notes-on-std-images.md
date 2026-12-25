@@ -132,6 +132,8 @@ The operations work on `data` with index arithmetic, a loop for each case and no
 | `premultiplied()` | 222 to 232 ms | 226 to 228 ms |
 | `to_f32()` | 1.44 to 1.50 s | 1.36 s |
 
+**Moves in blocks** ([[MYLA-2071]], 2026-12-24; the table is older). `crop`, `paste` and `flip_v` copy rows with std.pixels' `copy_runs`; `flip_h` and the turns move a pixel of 3, 4, 8 or 16 bytes without a check for each sample (`move_pixels`). A generic function doesn't know its sample's size: `sample_size` reads it off a list `filled` just made, whose capacity is its cell's size divided by the element's. It says 0, and the plain loop runs, in the interpreter and for a program's own sample type of 8 bytes or more, which might hold an address. A picture whose list is shorter than its size says goes to the plain loop too, which fails at the first bad index as before. `moves_are_a_pixel_at_a_time` holds both ways to the same pixels, for every layout and sample type. The times are in [[Development/Benchmarks#a-windows-frame-2026-12-24]].
+
 Lists of `float32` are the slow part natively: making one this size alone took 0.48 s. `quantize` of a 1024×1024 image of about a million colours to 256 took 0.53 to 0.59 s with dithering and 0.69 to 0.70 s without (the nearest colour of each distinct colour), most of it the nearest-colour search; an image of 256 colours or fewer takes a sort, 0.09 s. The interpreter is much slower ([[Project/Standard-library-roadmap/Images-vision-and-fonts#What was measured]]), so `#test` cases use images of a few pixels.
 
 ## Imageio

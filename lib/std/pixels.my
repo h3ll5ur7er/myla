@@ -217,11 +217,11 @@ impl<T> [T] {
 
     // Copies `count` pixels of `ch` elements, one after the other in `src`
     // from `start` on, to this list from `to` on, `step` elements apart. False,
-    // and nothing done, if a pixel is no machine word or half of one
-    // (`size` is the elements' `sample_size`) or one lies outside its list.
-    fun copy_words(var self, size: int64, to: int, step: int, src: [T], start: int, count: int, ch: int) -> bool {
+    // and nothing done, if a pixel isn't 3, 4, 8 or 16 bytes (`size` is the
+    // elements' `sample_size`) or one lies outside its list.
+    fun move_pixels(var self, size: int64, to: int, step: int, src: [T], start: int, count: int, ch: int) -> bool {
         let pixel = size * (ch as int64)
-        if (pixel != 4 && pixel != 8) || count <= 0 || !inside(src.len(), start, ch, ch, count)
+        if (pixel != 3 && pixel != 4 && pixel != 8 && pixel != 16) || count <= 0 || !inside(src.len(), start, ch, ch, count)
             || !inside(self.len(), to, step, ch, count) {
             return false
         }
@@ -236,10 +236,25 @@ impl<T> [T] {
                 a += 4
                 b += on
             }
-        } else {
+        } else if pixel == 8 {
             while a < end {
                 __store64(b, __load64(a))
                 a += 8
+                b += on
+            }
+        } else if pixel == 3 {
+            while a < end {
+                __store8(b, __load8(a))
+                __store8(b + 1, __load8(a + 1))
+                __store8(b + 2, __load8(a + 2))
+                a += 3
+                b += on
+            }
+        } else {
+            while a < end {
+                __store64(b, __load64(a))
+                __store64(b + 8, __load64(a + 8))
+                a += 16
                 b += on
             }
         }
@@ -315,9 +330,9 @@ fun runs_of<T: Eq>(xs: [T], none: T, bytes: int64) {
     for ch in 1..5 {
         for (to, step) in [(0, ch), (120 - ch, -ch), (ch, 2 * ch)] {
             var got = empty
-            let moved = got.copy_words(size, to, step, xs, ch, 120 / ch / 2 - 1, ch)
+            let moved = got.move_pixels(size, to, step, xs, ch, 120 / ch / 2 - 1, ch)
             var want = empty
-            if size * (ch as int64) == 4 || size * (ch as int64) == 8 {
+            if [3i64, 4i64, 8i64, 16i64].contains(size * (ch as int64)) {
                 for i in 0..(120 / ch / 2 - 1) * ch {
                     want[to + i / ch * step + i % ch] = xs[ch + i]
                 }
@@ -326,7 +341,7 @@ fun runs_of<T: Eq>(xs: [T], none: T, bytes: int64) {
         }
         var got = empty
         // one pixel too many, at either end
-        assert(!got.copy_words(size, ch, ch, xs, 0, 120 / ch, ch) && !got.copy_words(size, 0, ch, xs, ch, 120 / ch, ch))
+        assert(!got.move_pixels(size, ch, ch, xs, 0, 120 / ch, ch) && !got.move_pixels(size, 0, ch, xs, ch, 120 / ch, ch))
         assert(got == empty)
     }
 }
