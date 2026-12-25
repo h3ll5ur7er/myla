@@ -6,11 +6,11 @@ root (where the vendored test font is). The golden pictures
 times slower interpreted (docs/Architecture/UI.md, "Testing").
 
 A machine half as fast as a developer's (CI's aarch64 runner) doesn't get
-through all of it within a suite's limit, so it is five suites, which
+through all of it within a suite's limit, so it is four suites, which
 `scripts/test-target.py` runs side by side: `test_ui`, `test_ui_b` and
-`test_ui_c` each a third of the files interpreted, `test_ui_native` and
-`test_ui_native_b` each half of them natively (`Part` in this module, which
-they share).
+`test_ui_c` each a third of the files interpreted, `test_ui_native` all of
+them natively (`Part` in this module, which they share). Natively a part of
+the files costs more than its share, as each run compiles lib/ui (MYLA-2057).
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import os
 import subprocess
 import unittest
 
-from ._tools import STDLIB_ROOT, selfhost_tool
+from ._tools import STDLIB_ROOT, report_blocks, selfhost_tool
 
 _REPO = os.path.dirname(STDLIB_ROOT)
 NATIVE_ONLY = {"pictures_test.my", "controls_pictures_test.my", "scroll_pictures_test.my", "overlay_pictures_test.my", "menu_pictures_test.my", "palette_pictures_test.my", "textarea_pictures_test.my", "richtext_pictures_test.my",
@@ -43,13 +43,13 @@ def _files() -> list[str]:
     return [p for p in found if _count(p) > 0]
 
 
-def _test(path: str, *flags: str) -> subprocess.CompletedProcess:
-    return subprocess.run([selfhost_tool("main"), "test", path, *flags, "--stdlib", STDLIB_ROOT],
-                          capture_output=True, text=True, timeout=900, cwd=_REPO)
+def _test(*args: str, timeout: int = 900) -> subprocess.CompletedProcess:
+    return subprocess.run([selfhost_tool("main"), "test", *args, "--stdlib", STDLIB_ROOT],
+                          capture_output=True, text=True, timeout=timeout, cwd=_REPO)
 
 
 class Part:
-    """What the five suites share: their part of the files (every `OF`th one,
+    """What the four suites share: their part of the files (every `OF`th one,
     from the `PART`th, counted from 0), interpreted or natively."""
 
     PART, OF = 0, 1
@@ -67,9 +67,18 @@ class Part:
                 self._passes_all(_test(path), path)
 
     def native(self) -> None:
-        for path in _files()[self.PART::self.OF]:
-            with self.subTest(file=os.path.relpath(path, _REPO)):
-                self._passes_all(_test(path, "--native"), path)
+        # in one run, which compiles lib/ui once for its files instead of
+        # once a file (MYLA-2057); each file's block of the report is what
+        # its own run would print (test_harness_set)
+        files = [os.path.relpath(path, _REPO) for path in _files()[self.PART::self.OF]]
+        proc = _test(*files, "--native", timeout=1400)
+        blocks = report_blocks(proc.stdout)
+        for file in files:
+            with self.subTest(file=file):
+                n = _count(os.path.join(_REPO, file))
+                got = blocks.get(file, "no block in the report\n" + proc.stderr[-2000:])
+                self.assertTrue(got.endswith(f"\n{n}/{n} passed.\n"), got[-4000:])
+        self.assertEqual((sorted(blocks), proc.returncode), (sorted(files), 0), proc.stderr[-2000:])
 
 
 class UiCases(Part, unittest.TestCase):
@@ -81,8 +90,8 @@ class UiCases(Part, unittest.TestCase):
             self.assertIn(expected, names)
 
     def test_the_parts_hold_every_file_once(self) -> None:
-        from . import test_ui_b, test_ui_c, test_ui_native, test_ui_native_b
-        for suites in ((UiCases, test_ui_b.UiCases, test_ui_c.UiCases), (test_ui_native.UiCases, test_ui_native_b.UiCases)):
+        from . import test_ui_b, test_ui_c, test_ui_native
+        for suites in ((UiCases, test_ui_b.UiCases, test_ui_c.UiCases), (test_ui_native.UiCases,)):
             held = [path for part in suites for path in _files()[part.PART::part.OF]]
             self.assertEqual(sorted(held), sorted(_files()))
 

@@ -4,11 +4,19 @@ Node is what the native CLI says (MYLA-158). A suite of its own beside
 test_wasm, whose longest part it was: it interprets every example in a wasm
 module (MYLA-2053).
 
+Every example on x86-64 Linux only (D652, MYLA-2058). On aarch64 and Windows
+the module is built too, everything else here runs in it, and of the examples
+`FEW`; that it is the module Linux ran the rest in is `scripts/play-module.py`'s
+to say, from the record each machine writes where MYLA_PLAY_RECORD names a
+directory (CI's job `play-module`). `MYLA_EVERY_EXAMPLE=1` runs them all
+anywhere.
+
 Skipped where node, clang (with its wasm32 target) or wasm-ld is missing.
 """
 from __future__ import annotations
 
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -16,11 +24,19 @@ import subprocess
 import tempfile
 import unittest
 
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON
+from ._native import CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON
 from ._tools import selfhost_tool
 from .test_wasm import HAVE_WASM, WASM_SKIP, build_wasm
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
+_SPEC = importlib.util.spec_from_file_location("play_module", os.path.join(_REPO, "scripts", "play-module.py"))
+play_module = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(play_module)
+
+EVERY_EXAMPLE = HOST_TARGET == play_module.RUNS_ALL or os.environ.get("MYLA_EVERY_EXAMPLE") == "1"
+# What an engine may do its own way: floats, text, closures (indirect calls),
+# tasks and their clock, the heap growing; and a program that paints.
+FEW = ["closures.my", "concurrency.my", "draw_chart.my", "floats.my", "hello.my", "maps.my", "regressions.my", "unicode.my"]
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -35,7 +51,9 @@ class WasmPage(unittest.TestCase):
         cls.myla = selfhost_tool("main")
         cls.tmp = tempfile.TemporaryDirectory()
         cls.play = os.path.join(cls.tmp.name, "play.wasm")
-        build_wasm("selfhost/play_main.my", cls.play)
+        # (the library's path as `lib` from the repository: the positions its
+        # panics name are in the module, which is compared between machines)
+        build_wasm("selfhost/play_main.my", cls.play, "lib")
 
     @classmethod
     def tearDownClass(cls):
@@ -82,9 +100,12 @@ class WasmPage(unittest.TestCase):
 
     def test_run_gives_what_the_interpreter_gives(self):
         # every single-file example (but those reading input or files), and
-        # its #test cases
+        # its #test cases; on a machine that isn't x86-64 Linux, FEW
         cases = []
-        for path in sorted(glob.glob(os.path.join(_REPO, "examples", "*.my"))):
+        every = sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")))
+        for path in every:
+            if not EVERY_EXAMPLE and os.path.basename(path) not in FEW:
+                continue
             with open(path, encoding="utf-8") as fh:
                 cases.append((os.path.basename(path), fh.read()))
         # (four processes of Node, each with a time limit of its own: one for
@@ -95,6 +116,7 @@ class WasmPage(unittest.TestCase):
         for op in ("run", "test"):
             for part in (cases[:half], cases[half:]):
                 got += self.page([{"op": op, "files": t} for _, t in part])
+        right = 0
         for i, (name, text) in enumerate(cases):
             with self.subTest(example=name):
                 out, err, code = self.native("interp", text)
@@ -102,6 +124,10 @@ class WasmPage(unittest.TestCase):
                 out, err, code = self.native("test", text)
                 t = got[len(cases) + i]
                 self.assertEqual((t["stdout"], t["stderr"], t["exitCode"]), (out, err, code))
+                right += 1
+        self.assertGreaterEqual(right, len(FEW))
+        if os.environ.get("MYLA_PLAY_RECORD") and right == len(cases):
+            play_module.write(os.environ["MYLA_PLAY_RECORD"], HOST_TARGET, self.play, right, len(every))
 
     def test_input_arguments_modules_and_files(self):
         echo = ("import std.io as io\nfrom std.process import args\nimport std.fs as fs\n\nfun main() {\n"

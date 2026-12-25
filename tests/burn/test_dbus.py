@@ -618,7 +618,11 @@ class FakeBus:
             # a message of 1 MiB announced, 100 bytes of it sent
             conn.sendall(struct.pack("<BBBBIII", ord("l"), 4, 0, 1, 1 << 20, 9, 0) + b"\0" * 100)
         elif self.mode == "hangup":
-            return
+            # its side ends and it reads on: closing with a call of the
+            # client's unread would reset the connection instead, when the
+            # call arrives first (as on a fast machine: both jobs of master's
+            # aarch64 run, December 2026)
+            conn.shutdown(socket.SHUT_WR)
         # until the client closes
         while conn.recv(4096):
             pass
