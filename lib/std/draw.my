@@ -1869,7 +1869,7 @@ impl Canvas {
         if self.layers.len() == 0 {
             return
         }
-        var l = self.layers.pop()
+        let l = self.layers.pop()
         while self.stack.len() >= l.depth {
             let s = self.stack.pop()
             self.transform = s.transform
@@ -1881,9 +1881,6 @@ impl Canvas {
         let sx = self.ox
         let sy = self.oy
         self.image = l.parent
-        // (`l` lives to the function's end: still holding the picture under
-        // the layer, it would have the first pixel written copy all of it)
-        l.parent = no_mask().image
         self.ox = l.ox
         self.oy = l.oy
         if l.opacity == 0 {
