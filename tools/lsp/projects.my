@@ -11,7 +11,7 @@
 // `myla.toml` is checked itself (MYLA-155).
 
 from std.fs import read_to_string, is_file
-from std.toml import TomlPos
+from std.data.toml import TomlPos
 from ...selfhost.loader import LoadOptions, load_options
 from ...selfhost.project import find_manifest, load_project, loader_packages, parse_manifest, is_inside, parent_dir, program_name, ProjectError, Project
 from ...selfhost.diag import Report

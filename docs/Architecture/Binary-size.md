@@ -66,7 +66,7 @@ The to-do list (`examples/ui_todo.my`) on x86-64 Linux after the round, 2,357,89
 | --- | ---: | --- |
 | AT-SPI bridge and std.dbus | 289,928 | a desktop with an accessibility bus (D490) |
 | The carried font (Fira Code's two faces then) | 206,185 | the program names no font, or its font isn't found; always in a page |
-| Automation server (std.json, the audit, the PNG of a screenshot) | 190,410 | `MYLA_UI_AUTOMATION` (D434) |
+| Automation server (std.data.json, the audit, the PNG of a screenshot) | 190,410 | `MYLA_UI_AUTOMATION` (D434) |
 | std.i18n, three locales, lib/ui's catalogs | 152,310 | a message is shown; of it the locales `de-CH` and `en-US` 20,444, lib/ui's catalogs and what only they use 95,920 |
 | Deep copies of values crossing tasks | 130,048 | such a value is shared |
 | X11 | 76,453 | a window that isn't headless |

@@ -39,7 +39,7 @@ _RUN_MJS = os.path.join(os.path.dirname(STDLIB_ROOT), "tools", "wasm", "run.mjs"
 
 def _modules(target: str | None = BUILD_TARGET) -> list[str]:
     """The modules of `lib/std/` that have `#test` cases, each by its path
-    there without `.my` (`json`, `window/x11`), with
+    there without `.my` (`data/json`, `window/x11`), with
     the platform module of `target` (by default the one the programs are
     built for, the machine's without MYLA_TEST_TARGET) and no other; with
     `target` None, every platform module."""
@@ -105,7 +105,7 @@ def _excuse(name: str) -> str | None:
 class StdModuleCases(unittest.TestCase):
     def test_modules_are_found(self) -> None:
         names = _modules()
-        for expected in ("json", "num", "fmt", "test", "window/window", "window/x11"):
+        for expected in ("data/json", "num", "fmt", "test", "window/window", "window/x11"):
             self.assertIn(expected, names)
         # each target's own platform module, and only that one (MYLA-397)
         self.assertIn("platform/platform_wasm", _modules("wasm32-wasi"))
@@ -197,7 +197,7 @@ class RootSpellings(unittest.TestCase):
         up = "/".join((os.pardir, os.path.basename(repo), "lib", "std", "option.my"))
         lib_up = "/".join((os.pardir, os.pardir, os.path.basename(STDLIB_ROOT)))
         for cwd, name, argv in ((std, "option", ["test", "option.my", "--stdlib", ".."]),
-                                (std, "yaml", ["test", "yaml.my", "--stdlib", lib_up]),
+                                (std, "data/yaml", ["test", "data/yaml.my", "--stdlib", lib_up]),
                                 (repo, "option", ["test", up, "--stdlib", "lib"])):
             with self.subTest(argv=argv):
                 proc = self._run(cwd, *argv)

@@ -1,10 +1,10 @@
-# std.imgproc
+# std.image.imgproc
 
 Change and examine pictures: resize, turn, blur, sharpen, find edges, lines and shapes, compare two pictures, find a small one in a big one. Pictures are those of [[Language/Standard-library/Image]].
 
 ```myla
 import std.image as image
-import std.imgproc as imgproc
+import std.image.imgproc as imgproc
 from std.image import Image8, Layout
 
 fun main() {
@@ -48,9 +48,9 @@ To straighten something photographed from the side, map its four corners to a re
 
 ```myla
 import std.image as image
-import std.imgproc as imgproc
+import std.image.imgproc as imgproc
 from std.image import Image8, Layout
-from std.vector32 import vec2
+from std.linalg.vector32 import vec2
 
 fun main() {
     let photo: Image8 = image.new(40, 40, Layout.Rgb, 90)
@@ -74,7 +74,7 @@ fun main() {
 | `affine_from(src: [Vec2], dst: [Vec2]) -> Option<Mat3>` | the same for three points: move, turn, scale, slant |
 | `warp_perspective<S: Sample>(img: Image<S>, m: Mat3, w: int, h: int, filter: Filter = …, border: Border = …) -> Image<S>`, `warp_affine(…)` | the picture changed that way, in a new size |
 
-`Vec2` and `Mat3` are those of `std.vector32` and `std.matrix32` ([[Language/Standard-library/Matrix]]), which also has functions for turning and scaling.
+`Vec2` and `Mat3` are those of `std.linalg.vector32` and `std.linalg.matrix32` ([[Language/Standard-library/Matrix]]), which also has functions for turning and scaling.
 
 ## Brightness and colour
 
@@ -122,7 +122,7 @@ A filter of your own is a small table of weights:
 
 ```myla
 import std.image as image
-import std.imgproc as imgproc
+import std.image.imgproc as imgproc
 from std.image import Image8, Layout
 
 fun main() {
@@ -157,7 +157,7 @@ Pictures of different sizes or layouts give `ImageError.Mismatch`.
 
 ```myla
 import std.image as image
-import std.imgproc as imgproc
+import std.image.imgproc as imgproc
 from std.image import Image8, Layout
 
 fun main() {
@@ -201,7 +201,7 @@ To clean up such a picture, grow or shrink the white parts:
 
 ```myla
 import std.image as image
-import std.imgproc as imgproc
+import std.image.imgproc as imgproc
 from std.image import Image8, Layout
 
 fun main() {
@@ -227,7 +227,7 @@ For the outline of a shape, use contours:
 ```myla
 import std.draw as draw
 import std.image as image
-import std.imgproc as imgproc
+import std.image.imgproc as imgproc
 from std.draw import Paint
 
 fun main() {

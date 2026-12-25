@@ -1384,7 +1384,7 @@ impl Parser {
 
     #test(parser_on("a.b[0]"))[TypeExpr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, kind: TypeKind.TRef("a.b", []) }]
     #test(parser_on("args.Spec"))[TypeExpr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 10 }, kind: TypeKind.TRef("args.Spec", []) }] // a module's type, D170
-    #test(parser_on("std.deque.Deque<int>"))[TypeExpr { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 21 }, kind: TypeKind.TRef("std.deque.Deque", [TypeExpr { id: 0, line: 1, col: 17, sp: SrcSpan { sline: 1, scol: 17, eline: 1, ecol: 20 }, kind: TypeKind.TRef("int", []) }]) }]
+    #test(parser_on("std.collections.deque.Deque<int>"))[TypeExpr { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 33 }, kind: TypeKind.TRef("std.collections.deque.Deque", [TypeExpr { id: 0, line: 1, col: 29, sp: SrcSpan { sline: 1, scol: 29, eline: 1, ecol: 32 }, kind: TypeKind.TRef("int", []) }]) }]
     #test(parser_on("m.0"))[TypeExpr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: TypeKind.TRef("m", []) }]
     fun parse_type(var self) -> TypeExpr {
         self.enter("type")
@@ -4207,7 +4207,7 @@ pub fun parse_source(src: str, first_id: int32) -> Result<Parsed, Diag> {
 }
 
 // `parse_source` for source the checker writes against the linked program,
-// whose names may be the loader's qualified ones (`std$json$Json`,
+// whose names may be the loader's qualified ones (`std$data$json$Json`,
 // `lex_qualified`; a derive's impl, MYLA-385).
 #test("fun f() -> m$T { return m$T.A }", 0)[true]
 #test("fun f( {", 0)[false]

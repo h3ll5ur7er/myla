@@ -1,9 +1,9 @@
-# std.vector
+# std.linalg.vector
 
 Vectors for geometry, physics and graphics: several numbers that belong together, such as a position, a speed or a colour. `Vec2`, `Vec3` and `Vec4` have two to four of them, `Vector` any number.
 
 ```myla
-from std.vector import vec2
+from std.linalg.vector import vec2
 
 fun main() {
     var position = vec2(0.0, 10.0)
@@ -17,7 +17,7 @@ fun main() {
 // 5
 ```
 
-`std.vector` calculates in `float64`. `std.vector32` has the same names in `float32`, the format of graphics cards.
+`std.linalg.vector` calculates in `float64`. `std.linalg.vector32` has the same names in `float32`, the format of graphics cards.
 
 [TOC]
 
@@ -55,10 +55,10 @@ The parts are the fields `x`, `y`, `z` and `w`, or `v[0]`, `v[1]` and so on. In 
 | `project_onto(o)` | its shadow on the direction `o` |
 | `min(o)`, `max(o)`, `abs()` | part by part |
 | `min_element()`, `max_element()` | the smallest, the largest part |
-| `to_list()`, `to_f32()` | as a list; for `std.vector32` (there it is `to_f64()`) |
+| `to_list()`, `to_f32()` | as a list; for `std.linalg.vector32` (there it is `to_f64()`) |
 
 ```myla
-from std.vector import vec3
+from std.linalg.vector import vec3
 
 fun main() {
     let right = vec3(1.0, 0.0, 0.0)
@@ -92,8 +92,8 @@ A vector prints as `(1, 2, 3)`. A format applies to each part: `f"{v:.2}"` gives
 In JSON, a vector is a list of numbers, so a struct with `#derive(Json)` can have vectors as fields:
 
 ```myla
-import std.json as json
-from std.vector import Vec3, vec3
+import std.data.json as json
+from std.linalg.vector import Vec3, vec3
 
 fun main() {
     print(json.encode(vec3(1.0, 2.5, -3.0)))

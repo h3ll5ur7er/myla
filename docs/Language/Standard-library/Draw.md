@@ -69,7 +69,7 @@ Ready shapes:
 import std.draw as draw
 import std.image as image
 from std.draw import Paint, Cap
-from std.vector32 import vec2
+from std.linalg.vector32 import vec2
 
 fun main() {
     var c = draw.blank(120, 60, image.rgb(255, 255, 255))
@@ -172,7 +172,7 @@ These change where everything is drawn from then on. `save()` before and `restor
 | `translate(dx, dy)` | moves the origin |
 | `rotate(angle)` | turns around the origin |
 | `scale(sx, sy)` | makes everything larger or smaller |
-| `concat(m: Mat3)`, `set_transform(m: Mat3)` | adds, or sets, any change from `std.matrix32` |
+| `concat(m: Mat3)`, `set_transform(m: Mat3)` | adds, or sets, any change from `std.linalg.matrix32` |
 | `save()`, `restore()` | remembers, brings back |
 
 ```myla

@@ -1,9 +1,11 @@
 IMPORT 6 1 "import" end=6:7
 IDENT 6 8 "std" end=6:11
 DOT 6 11 "." end=6:12
-IDENT 6 12 "grid" end=6:16
-AS 6 17 "as" end=6:19
-IDENT 6 20 "grid" end=6:24
+IDENT 6 12 "collections" end=6:23
+DOT 6 23 "." end=6:24
+IDENT 6 24 "grid" end=6:28
+AS 6 29 "as" end=6:31
+IDENT 6 32 "grid" end=6:36
 NEWLINE 7 1 "\\n" end=7:1
 FUN 8 1 "fun" end=8:4
 IDENT 8 5 "main" end=8:9

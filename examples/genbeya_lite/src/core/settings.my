@@ -1,9 +1,9 @@
 // A board's settings, `.genbeya.yml`: the workflow's states in board
 // order, the task types, the task prefix and the two folders. Read with
-// std.yaml; the defaults are Genbeya's (the genbeya skill, "Find the files").
+// std.data.yaml; the defaults are Genbeya's (the genbeya skill, "Find the files").
 
-import std.yaml as yaml
-from std.yaml import Yaml
+import std.data.yaml as yaml
+from std.data.yaml import Yaml
 
 // The types a board has when `.genbeya.yml` names none.
 pub const DEFAULT_TYPES: str = "bug,feature,improvement,chore"

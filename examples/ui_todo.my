@@ -10,7 +10,7 @@
 
 import std.process as process
 import std.fs as fs
-import std.png as png
+import std.image.png as png
 import std.window as window
 from ui.app import run_on, run_with, options
 from ui.app import Model, Context, Job, context_for_tests

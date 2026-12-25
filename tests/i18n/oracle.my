@@ -4,11 +4,11 @@
 // shipped locale and prints each difference, then a count. Run by
 // tests/burn/test_i18n.py, interpreted and natively.
 import std.fs as fs
-import std.json as json
+import std.data.json as json
 import std.process as process
 import std.time as time
 import std.i18n as i18n
-from std.json import Json
+from std.data.json import Json
 from std.i18n import Locale, Style, Unit
 import std.locale.en_gb as en_gb
 import std.locale.en_us as en_us

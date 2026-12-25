@@ -15,7 +15,7 @@ describe('search', () => {
 
   it('finds by the detail line last, and modules before members', () => {
     expect(score(e('read', 'Function', 'std.fs · fun read_to_string()'), 'read_to')).toBeGreaterThan(0);
-    expect(score(e('std.json', 'Module'), 'std.json')).toBeGreaterThan(score(e('std.json', 'Function'), 'std.json'));
+    expect(score(e('std.data.json', 'Module'), 'std.data.json')).toBeGreaterThan(score(e('std.data.json', 'Function'), 'std.data.json'));
   });
 
   it('returns the best first, at most the limit', () => {

@@ -1,9 +1,9 @@
-# std.json
+# std.data.json
 
 JSON is a text format for data that nearly every language and web service understands. This module turns your structs into JSON and back, and reads JSON whose shape you don't know beforehand.
 
 ```myla
-import std.json as json
+import std.data.json as json
 
 #derive(Json)
 struct Player {
@@ -65,9 +65,9 @@ How values look:
 To write a type in another way, implement `ToJson` and `FromJson`:
 
 ```myla
-import std.json as json
+import std.data.json as json
 import std.num as num
-from std.json import Json, JsonError, ToJson, FromJson
+from std.data.json import Json, JsonError, ToJson, FromJson
 
 struct Version {
     major: int64,
@@ -119,7 +119,7 @@ Helpers for this:
 `parse` gives a `Json`, an enum: `Null`, `Bool(b)`, `Int(n)`, `Float(x)`, `Str(s)`, `Array(items)`, `Object(members)`.
 
 ```myla
-import std.json as json
+import std.data.json as json
 
 fun main() {
     let text = "{\"user\": {\"name\": \"Ada\", \"mails\": [\"ada@example.org\"]}}"
@@ -166,12 +166,12 @@ The kinds (`JsonErrorKind`) are `Syntax`, `MissingField`, `WrongType`, `OutOfRan
 
 ## Pitfalls
 
-- **`std.json isn't imported`**: `#derive(Json)` needs `import std.json as json` in the same file.
+- **`std.data.json isn't imported`**: `#derive(Json)` needs `import std.data.json as json` in the same file.
 - **Quotes inside a Myla string** need a backslash: `"{\"a\": 1}"`.
 - **`as_int()` of `1.5`** is `None`; `as_float()` takes both kinds of number.
 - **Big `uint64` numbers** above 9,223,372,036,854,775,807 can lose digits: JSON numbers are floats there. Write them as strings.
 - **Objects nested deeper than 200 levels** are refused.
-- **`json.Json.Null`** has the module's name in front; with `from std.json import Json` it is `Json.Null`.
+- **`json.Json.Null`** has the module's name in front; with `from std.data.json import Json` it is `Json.Null`.
 
 ## See also
 

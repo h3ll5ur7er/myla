@@ -37,8 +37,8 @@ from .layout import Node, Op, TextRun
 from .events import Semantic
 from .record import query_for
 from .by import role_name, role_of_name
-import std.json as json
-from std.json import Json
+import std.data.json as json
+from std.data.json import Json
 import std.font as font
 from .layout import breaks_words
 

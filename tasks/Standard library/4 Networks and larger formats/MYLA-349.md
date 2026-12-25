@@ -19,7 +19,7 @@ Wave 4 of [[Project/Standard-library-roadmap]], roadmap #57. Block and flow maps
 
 ## Done (2026-11-08)
 
-[[lib/std/yaml.my]], the page [[Language/Standard-library/Yaml]], the burn test [[tests/burn/test_yaml.py]].
+[[lib/std/data/yaml.my]], the page [[Language/Standard-library/Yaml]], the burn test [[tests/burn/test_yaml.py]].
 
 - **Values:** `enum Yaml { Null, Bool(bool), Int(int64), Float(float64), Str(str), List([Yaml]), Map([(str, Yaml)]) }`, `#derive(Eq)`; map keys are the text of scalars. Getters as `Json`'s (`as_map` for `as_object`), `field`, and `to_json`/`from_json` (the module imports `std.json`).
 - **The subset:** block and flow collections, compact nesting, plain/single/double-quoted scalars over several lines with every YAML 1.2 escape, `|` and `>` with indentation and chomping indicators, comments, `---`, `...`, a BOM, LF/CRLF/CR. Plain scalars resolve by the 1.2 core schema (`resolve`, public); an integer outside int64 is a `Float`, as in `std.json`.

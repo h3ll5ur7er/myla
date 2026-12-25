@@ -4,9 +4,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 [TOC]
 
-## lib/std/algebra.my
+## lib/std/linalg/algebra.my
 
-- line 1: std.algebra: the traits of a type's distinguished values (D201, MYLA-587).
+- line 1: std.linalg.algebra: the traits of a type's distinguished values (D201, MYLA-587).
 - line 4: (and a vector of ones), `Identity` what `*` leaves unchanged for a matrix or a rotation. They are functions without `self` (D172), called on a type:
 
 ## lib/std/archive.my
@@ -29,19 +29,19 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1013: bit; 0^0 is 1. A power of more than MAX_BITS bits is a runtime error (D184).
 - line 1096: makes more than MAX_BITS bits (D184).
 
-## lib/std/bitset.my
+## lib/std/collections/bitset.my
 
-- line 1: std.bitset: sets of small non-negative integers, a bit each (MYLA-342, D164).
+- line 1: std.collections.bitset: sets of small non-negative integers, a bit each (MYLA-342, D164).
 - line 215: An iterator over the integers in the set, ascending (D171): `for i in
 - line 217: makes. It holds the set as it is now (MYLA-553).
 
-## lib/std/bmp.my
+## lib/std/image/bmp.my
 
-- line 1: std.bmp: Windows bitmaps (MYLA-960). Reads 1, 4 and 8 bits a pixel with a palette, 16, 24 and 32 bits, bottom-up and top-down, uncompressed (BI_RGB), RLE8, RLE4 and BI_BITFIELDS (with an alpha mask, or BI_ALPHABITFIELDS), in the core (OS/2 1.x), BITMAPINFOHEADER, V2, V3, V4 and V5 headers. Writes 24 bits, or 32 with an alpha mask (a V4 header) when the image has alpha.
+- line 1: std.image.bmp: Windows bitmaps (MYLA-960). Reads 1, 4 and 8 bits a pixel with a palette, 16, 24 and 32 bits, bottom-up and top-down, uncompressed (BI_RGB), RLE8, RLE4 and BI_BITFIELDS (with an alpha mask, or BI_ALPHABITFIELDS), in the core (OS/2 1.x), BITMAPINFOHEADER, V2, V3, V4 and V5 headers. Writes 24 bits, or 32 with an alpha mask (a V4 header) when the image has alpha.
 
-## lib/std/btree.my
+## lib/std/collections/btree.my
 
-- line 1: std.btree: a sorted map and a sorted set (MYLA-343, D164).
+- line 1: std.collections.btree: a sorted map and a sorted set (MYLA-343, D164).
 - line 23: A constructor needs an expected type, which fixes `K` and `V` (MYLA-315): `var m: SortedMap<str, int> = btree.new()`, a field, a parameter or a return type.
 - line 725: An iterator over the keys with their values, in order (D171): `for kv in m.iter()`, or a pipeline of `std.iter`. It walks the leaves as it goes and holds the map as it is now.
 - line 905: An iterator over the elements, in order (D171), as `SortedMap`'s `iter`.
@@ -52,9 +52,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 3: A `str` is bytes (D164), so these move between `str` and `[uint8]` as the bytes are, any bytes; `is_utf8`, `utf8_error`, `encode_char` and `decode_char` are where UTF-8 is checked and built.
 - line 7: The readers and writers of binary data at the end (MYLA-957) read and write integers of both byte orders, floats, and bit streams of both bit orders, for the codecs.
 
-## lib/std/cache.my
+## lib/std/collections/cache.my
 
-- line 1: std.cache: an LRU cache and memoising (MYLA-404).
+- line 1: std.collections.cache: an LRU cache and memoising (MYLA-404).
 - line 5: list is a doubly linked list of indices: an entry lives in a slot (its key, its value, the slots before and after it in the list), a map takes a key to its slot, and the list runs from `head` (the most recently used) to `tail` (the least). `get`, `put`, `remove` and `contains` are a map operation and a few index writes: constant time on average (MYLA-310). A removed entry's slot goes to a free list for the next `put`, so the slots never outnumber the capacity, and a slot keeps its old key and value until it is written again (a generic `V` has nothing else to fill it with).
 - line 22: A constructor needs an expected type, which fixes `K` and `V` (MYLA-315): `var c: Lru<str, int> = cache.new(100)`, a field, a parameter or a return type.
 - line 187: An iterator over the entries, the most recently used first (D171): `for (k, v) in c.iter()`, or a pipeline of `std.iter`, without the list `items()` makes. Visiting isn't using: the order stays. It holds the cache as it is now (MYLA-553).
@@ -76,9 +76,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 21: Beside DEFLATE, the codecs of GIF and TIFF (MYLA-958): LZW in GIF's form (LSB-first, no early change) and TIFF's (MSB-first, early change, and the old LSB-first form libtiff still reads), and PackBits.
 - line 32: Why compressed data couldn't be decompressed (D168: the variants carry no position, so it is a bare enum).
 
-## lib/std/csv.my
+## lib/std/data/csv.my
 
-- line 1: std.csv: comma-separated values after RFC 4180 (MYLA-332, D164).
+- line 1: std.data.csv: comma-separated values after RFC 4180 (MYLA-332, D164).
 - line 51: The reason in words, without the position (D168).
 - line 364: whether the record has ended in them (M17)
 - line 441: however few bytes each read gives (M17).
@@ -87,9 +87,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 - line 2: sockets (MYLA-1584, D453): no libdbus, no libc.
 
-## lib/std/deque.my
+## lib/std/collections/deque.my
 
-- line 1: std.deque: a double-ended queue, which is the queue too (MYLA-330, D164).
+- line 1: std.collections.deque: a double-ended queue, which is the queue too (MYLA-330, D164).
 - line 15: A constructor needs an expected type, which fixes `T` (MYLA-315): `var q: Deque<int> = deque.new()`, a field, a parameter or a return type.
 - line 40: is a runtime error (D184).
 - line 162: An iterator over the elements, front to back (D171): `for x in d.iter()`, or a pipeline of `std.iter`. It holds the deque as it is now.
@@ -148,9 +148,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 703: What the symbolic link `path` holds: the path it leads to as written in it (relative to the link's directory, or absolute), without following it (readlink(2); on Windows a symbolic link's or a junction's target, D215's UTF-8). A path that names no link is `InvalidInput`, a missing one `NotFound`.
 - line 718: `..` (realpath(3), MYLA-841): a relative path taken from the working directory, each link on the way read and followed (a relative one from its own directory), `..` after a link taken off what the link led to. Everything on the way must be there: a missing part is `NotFound`, a part that isn't a directory before the end `NotADirectory`, more than LINKS_MAX links (a loop) `Other(40)`, Linux's ELOOP, on every target. On Windows it is Windows' own path, as `current_dir` gives it (`C:\www\a.css`, `\\server\share\a.css`; `\x` on the working directory's drive), its names spelled as written: a link that names a directory in another case leads to another spelling of it.
 
-## lib/std/gif.my
+## lib/std/image/gif.my
 
-- line 1: std.gif: GIF images and animations (D313, MYLA-964). GIF87a and GIF89a: global and local palettes, transparency, interlacing, the graphic control extension (a frame's delay and disposal) and the NETSCAPE2.0 loop count. The pixel data is LZW (std.compress's `lzw_decode_gif` and `lzw_encode_gif`); the encoder reduces colours with std.image's `quantize`.
+- line 1: std.image.gif: GIF images and animations (D313, MYLA-964). GIF87a and GIF89a: global and local palettes, transparency, interlacing, the graphic control extension (a frame's delay and disposal) and the NETSCAPE2.0 loop count. The pixel data is LZW (std.compress's `lzw_decode_gif` and `lzw_encode_gif`); the encoder reduces colours with std.image's `quantize`.
 
 ## lib/std/glob.my
 
@@ -158,17 +158,17 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 17: goes into a link to a directory (MYLA-363), as bash's globstar doesn't: a link back to a directory above it would be gone round until the path held 40 links (Linux's limit), and two such links make about 2^40 paths. `walk_with(dir, true)` follows links, but not into a directory it is already in (one the device and file number of `__path_stat` name); a component of a pattern that isn't `**` (`link/*`, `link/x`) follows a link, as shells do.
 - line 25: On Windows (D215, std.path) a path's `\` separates components as its `/` does, and an absolute pattern starts at its anchor, a drive's (`C:/`) or a UNC share's (`//srv/share/`), matched whatever the case of its letters; a pattern's own separators are `/`, as its `\` makes a character literal.
 
-## lib/std/graph.my
+## lib/std/collections/graph.my
 
-- line 1: std.graph: searches of a graph given by its neighbour function (MYLA-342, D164).
+- line 1: std.collections.graph: searches of a graph given by its neighbour function (MYLA-342, D164).
 - line 10: `int64`'s range (D184).
-- line 12: A node is any type a map key can be, `T: Eq + Hash` (D163, D167): an integer, a string, a tuple such as a grid position `(x, y)`, or a struct that derives both. The searches keep a map keyed by node; `bfs_dense` and `dijkstra_dense` take nodes numbered 0 to n - 1 and keep lists instead, four to ten times faster on a grid (`std.grid`'s `index` and `pos` number its cells).
+- line 12: A node is any type a map key can be, `T: Eq + Hash` (D163, D167): an integer, a string, a tuple such as a grid position `(x, y)`, or a struct that derives both. The searches keep a map keyed by node; `bfs_dense` and `dijkstra_dense` take nodes numbered 0 to n - 1 and keep lists instead, four to ten times faster on a grid (`std.collections.grid`'s `index` and `pos` number its cells).
 - line 20: the search settled them (D105), or a `Path` of nodes from the start to a goal with its cost; `None` when no goal is reachable.
 
-## lib/std/grid.my
+## lib/std/collections/grid.my
 
-- line 1: std.grid: a two-dimensional array of cells (MYLA-342, D164).
-- line 8: map key and a `Set` element as it is (D163), is written and taken apart without an import (`(x + 1, y)`, `let (x, y) = p`), and is the node a search of `std.graph` over the grid wants. A struct key costs the same (measured, MYLA-342), but its literal needs a `from std.grid import`.
+- line 1: std.collections.grid: a two-dimensional array of cells (MYLA-342, D164).
+- line 8: map key and a `Set` element as it is (D163), is written and taken apart without an import (`(x + 1, y)`, `let (x, y) = p`), and is the node a search of `std.collections.graph` over the grid wants. A struct key costs the same (measured, MYLA-342), but its literal needs a `from std.collections.grid import`.
 - line 21: `Hash` cells is a map key (MYLA-379).
 - line 59: of more cells than an `int` counts, is a failure (D184).
 - line 243: An iterator over the cells, row by row (D171): `for c in g.iter()`, or a pipeline of `std.iter`; `g.pos(i)` is the position of the `i`th,
@@ -180,9 +180,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 11: Every program has this module (D166): the checksums, FNV-1a, CRC-32 and Adler-32, are std.checksum's, which a program imports (MYLA-359).
 - line 145: Adds a value of any `Hash` type through its `hash` (D163): what a `Hash` impl calls for each of its fields, `h.add(self.x).add(self.y)`. `h.add(x)` is `x.hash(h)`.
 
-## lib/std/heap.my
+## lib/std/collections/heap.my
 
-- line 1: std.heap: binary heaps, the priority queues (MYLA-330, D164).
+- line 1: std.collections.heap: binary heaps, the priority queues (MYLA-330, D164).
 - line 20: A constructor needs an expected type, which fixes `T` (MYLA-315): `var h: Heap<int> = heap.new()`, a field, a parameter or a return type.
 - line 116: An iterator over the elements in the order `pop` gives them (D171): `for x in h.iter()`, or a pipeline of `std.iter`. It pops a copy of the heap as it is now, O(log n) a step, so `h.iter() |> iter.take(k)` gives the `k` least without sorting the rest; `h` stays as it is.
 
@@ -213,26 +213,26 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 2679: concatenated text shows (D488).
 - line 3114: A locale's catalog checked against the reference's signatures (D482): errors for messages the reference lacks, variables a message isn't given, variables used as their type can't be, references to nothing, cycles and variants a select can't have; warnings for messages not translated, plural keys the locale never chooses and categories it chooses that a select lacks. `ref_file` names the reference in the texts.
 
-## lib/std/image.my
+## lib/std/image/image.my
 
 - line 2: share (D313, MYLA-959). An `Image<S>` holds its samples interleaved, row by row, without padding: the sample `c` of the pixel `(x, y)` is `data[(y * width + x) * channels + c]`.
-- line 344: The errors of every codec, std.imageio and std.imgproc (D313, D168).
+- line 344: The errors of every codec, std.image.imageio and std.image.imgproc (D313, D168).
 
-## lib/std/imageio.my
+## lib/std/image/imageio.my
 
 - line 2: knows (MYLA-966), the module most programs import. A file's format is found by its contents (`sniff`, the magic bytes), never by its name, when it is read; by its name's extension (`format_of`) when it is written.
 - line 93: A format in an f-string's hole is its name (MYLA-953); the spec is ignored.
 
-## lib/std/imgproc.my
+## lib/std/image/imgproc.my
 
-- line 1: std.imgproc: image processing over std.image's `Image<S>` (D313, MYLA-967): colour and point operations, geometry, filters, morphology, edges and corners, template matching, connected regions and quality measures; and tier B (MYLA-970, after `empty_images`): contours and shapes, Hough transforms, FAST and ORB features, RANSAC estimation, optical flow, the bilateral filter, the watershed and CLAHE.
+- line 1: std.image.imgproc: image processing over std.image's `Image<S>` (D313, MYLA-967): colour and point operations, geometry, filters, morphology, edges and corners, template matching, connected regions and quality measures; and tier B (MYLA-970, after `empty_images`): contours and shapes, Hough transforms, FAST and ORB features, RANSAC estimation, optical flow, the bilateral filter, the watershed and CLAHE.
 - line 2523: work for any `r` (a square wider than the image by sums in closed form, MYLA-1060).
 - line 2834: The image blurred by a Gaussian of `sigma` pixels, separably, its kernel ceil(3 sigma) pixels to each side. Integer samples are filtered in fixed point (weights of 1/4096 a pass, rounded once at the end). A kernel wider than the image is folded onto it (`folded_gaussian`): its 6 sigma + 1 weights are computed once, and the filtering costs what the image's size needs; a kernel of more weights than a list holds (sigma past about 3.6e8) is refused (MYLA-1060).
 - line 6728: The bilateral filter (Tomasi and Manduchi, as OpenCV's `bilateralFilter`): each sample the mean of the disc of radius `d / 2` around it (round(1.5·sigma_space) if `d` <= 0, at least 1), each neighbour weighted by exp(-r² / 2σs²) for its distance r and exp(-c² / 2σc²) for its colour difference c (the sum of the colour channels' absolute differences), so edges stay sharp. Every channel is filtered with the colour channels' weights; the border is `Reflect101`. It costs about 3.14 r² weights a sample, a radius past the image's size too; a disc or a padded image of more than a list holds is refused (MYLA-1060).
 
-## lib/std/ini.my
+## lib/std/data/ini.my
 
-- line 1: std.ini: INI files, read and written (MYLA-332, D164).
+- line 1: std.data.ini: INI files, read and written (MYLA-332, D164).
 - line 32: What is wrong, without the line (D168).
 
 ## lib/std/int.my
@@ -280,14 +280,14 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 11: closure can't change what it captures (D48, D93), so all the state of an adapter is in its struct. An iterator is a value: a copy keeps its own position. The sources of the built-in types are methods of the implicit modules: `xs.iter()` (`std.list`) and `m.iter()` (`std.map`).
 - line 86: The values `step` gives, starting from `state`: `step(s)` is `Some((value, next state))`, or `None` to end. A closure can't keep state of its own (D48), so the state goes in and comes back out.
 
-## lib/std/jpeg.my
+## lib/std/image/jpeg.my
 
-- line 1: std.jpeg: JPEG decoding (MYLA-962) and baseline encoding (MYLA-963).
+- line 1: std.image.jpeg: JPEG decoding (MYLA-962) and baseline encoding (MYLA-963).
 - line 9: It gives what libjpeg gives with its defaults, bit for bit (D313, decision 7): the IDCT is libjpeg's "islow" (jidctint.c, the integer one with 13 bits of fraction), the chroma is upsampled by its "fancy" triangle filters where
 
-## lib/std/json.my
+## lib/std/data/json.my
 
-- line 1: std.json — JSON values, parsing and serialization (MYLA-79).
+- line 1: std.data.json — JSON values, parsing and serialization (MYLA-79).
 - line 4: compactly. Both follow Python's `json` module, which the tests compare them with: the same values, the same error messages and positions (Python 3.13's wording), and `to_string` writes what `json.dumps(v, ensure_ascii=False, separators=(",", ":"))` writes. Like Python, `parse` accepts `NaN`, `Infinity` and `-Infinity`; unlike it, `to_string` writes them as `null`, which JSON has (MYLA-424), and a float reads `null` as NaN (MYLA-851). Unlike Python, a `\u` escape of a lone surrogate is an error, since a Myla string holds UTF-8.
 - line 13: Typed values (D172, MYLA-385): `ToJson` and `FromJson`, their impls for the built-in types, and `encode`/`decode<T>` over them; `#derive(Json)` writes a struct's or an enum's impls, calling the helpers below (`members`, `member`, `optional_member`, `variant_of`, `unit_variant`, `payload`, `unknown_variant`) by name, so they keep their signatures.
 - line 35: fit the type it is read into (`decode`, `FromJson`, D172).
@@ -324,9 +324,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 95: `x` with the sign of `s` (a NaN `s` counts as positive, D128).
 - line 332: The base-10 logarithm (FreeBSD's e_log10.c, after fdlibm's): ln(1 + f) of the reduced argument in two parts, multiplied by 1/ln(10) in two, so it keeps its digits near 1 (`log10(0.999999)`, MYLA-796); exact for powers of ten up to 10^22.
 
-## lib/std/matrix.my
+## lib/std/linalg/matrix.my
 
-- line 1: std.matrix: square matrices of 2 to 4 and matrices of any shape of float64 (D201, MYLA-587).
+- line 1: std.linalg.matrix: square matrices of 2 to 4 and matrices of any shape of float64 (D201, MYLA-587).
 - line 12: right-handed). `m[(row, col)]` is an element, `m[i]` a column (D200).
 - line 212: elements has one (`identity * 2^-600`, MYLA-796).
 - line 437: elements has one (`identity * 2^-600`, MYLA-796).
@@ -337,9 +337,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1333: (MYLA-796; `json_nan` tests it, as a NaN equals nothing).
 - line 1412: matrix whose shape lies (D184, MYLA-796).
 
-## lib/std/matrix32.my
+## lib/std/linalg/matrix32.my
 
-- line 1: std.matrix32: square matrices of 2 to 4 and matrices of any shape of float32 (D201, MYLA-587).
+- line 1: std.linalg.matrix32: square matrices of 2 to 4 and matrices of any shape of float32 (D201, MYLA-587).
 - line 12: right-handed). `m[(row, col)]` is an element, `m[i]` a column (D200).
 - line 211: overflows (MYLA-796).
 - line 418: overflows (MYLA-796).
@@ -367,7 +367,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1141: trailing zeros in `m`, of the bits `bits` of a positive finite float (`0` gives `(0, 0)`): of the decimals with the fewest digits that read back as it, the nearest, the even one of two as near, as Python's repr writes it. Giulietti's Schubfach (Java's `Double.toString` since 19, but without its second digit for the least subnormals): the float's interval of reading back, scaled by a power of ten rounded up to 126 bits with sticky rounding, holds at most one decimal of one digit fewer than the scaled float has, and else one or two of its digits (MYLA-911).
 - line 1173: The shortest decimal of a float32, as `shortest_digits` gives a float64's, of the bits `bits` of a positive finite float32: of the decimals with the fewest digits that read back as it, rounded to a float32 directly, the nearest, the even one of two as near (as Java's `Float.toString`, Ryū's `f2s` and numpy's repr write it). Read as a float64 and then rounded, as a literal is (D155), the same digits read back: the double rounding moves no float32's shortest digits (all 2^31 bit patterns checked, MYLA-1080).
 - line 1458: 0), rounded on its exact binary value to nearest, ties to even (D139): "3.14" for (3.14159, 2), "2.67" for (2.675, 2) since 2.675 is 2.67499… in binary, "0.12" for (0.125, 2). "nan", "inf" and "-inf" as format_float writes them; a negative value that rounds to zero keeps its sign.
-- line 1542: print's (`f"{x}"`, D155), so std.json writes what print does (MYLA-849).
+- line 1542: print's (`f"{x}"`, D155), so std.data.json writes what print does (MYLA-849).
 - line 1599: The reason in words, with the byte of a bad digit (D168).
 - line 1872: `n` in lower-case hex, with leading zeros up to `width` digits; a negative `width` is a runtime error (D184).
 
@@ -394,13 +394,13 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 - line 1: std.path on Windows' paths (MYLA-704, D215): std.path's functions, with the same names and types, for x86-64 Windows, whose `std/path.my` the loader makes this file (`for_target`), as Python's `os.path` is `ntpath` there; a program on any target may import it as `std.path_windows` to read Windows' paths.
 
-## lib/std/png.my
+## lib/std/image/png.my
 
-- line 1: std.png: PNG images read and written (MYLA-961, D313).
+- line 1: std.image.png: PNG images read and written (MYLA-961, D313).
 
-## lib/std/pnm.my
+## lib/std/image/pnm.my
 
-- line 1: std.pnm: the Netpbm formats (MYLA-960). PBM (P1, P4), PGM (P2, P5), PPM (P3, P6), each in its ASCII ("plain") and binary form, and PAM (P7) with every tuple type of 1 to 4 channels; samples of 1 to 16 bits (any MAXVAL from 1 to 65535). This is the format the image tests write their expected pixels in.
+- line 1: std.image.pnm: the Netpbm formats (MYLA-960). PBM (P1, P4), PGM (P2, P5), PPM (P3, P6), each in its ASCII ("plain") and binary form, and PAM (P7) with every tuple type of 1 to 4 channels; samples of 1 to 16 bits (any MAXVAL from 1 to 65535). This is the format the image tests write their expected pixels in.
 
 ## lib/std/process.my
 
@@ -414,19 +414,19 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 471: The command's standard output a pipe this process reads (`Piped`, as without this), this process's own (`Inherit`) or nothing (`Null`), MYLA-378. A stream that isn't a pipe can't fill up: a child writing much to it never waits for this process. `output` takes it too (an output that isn't a pipe is empty in its `Output`).
 - line 722: child's output meanwhile (on one worker a blocked write never let it, MYLA-340's deadlock). `Pollable`, for a wait of one's own. `close` ends the child's input.
 
-## lib/std/qoi.my
+## lib/std/image/qoi.my
 
-- line 1: std.qoi: the Quite OK Image format (MYLA-960), the whole specification
+- line 1: std.image.qoi: the Quite OK Image format (MYLA-960), the whole specification
 
-## lib/std/quaternion.my
+## lib/std/linalg/quaternion.my
 
-- line 1: std.quaternion: quaternions of float64 (D201, MYLA-587).
+- line 1: std.linalg.quaternion: quaternions of float64 (D201, MYLA-587).
 - line 160: underflow (MYLA-796): then of it scaled by its largest component.
 - line 261: (MYLA-796; `json_nan` tests it, as a NaN equals nothing).
 
-## lib/std/quaternion32.my
+## lib/std/linalg/quaternion32.my
 
-- line 1: std.quaternion32: quaternions of float32 (D201, MYLA-587).
+- line 1: std.linalg.quaternion32: quaternions of float32 (D201, MYLA-587).
 - line 160: underflow (MYLA-796): then of it scaled by its largest component.
 - line 261: (MYLA-796; `json_nan` tests it, as a NaN equals nothing).
 
@@ -434,7 +434,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 - line 1: std.random: pseudo-random numbers from a seeded generator (MYLA-337).
 
-## lib/std/regex.my
+## lib/std/regex/regex.my
 
 - line 1: std.regex: regular expressions in linear time (MYLA-335, D164).
 - line 14: tests. Strings are bytes (D164): a class matches one byte, `.` matches one byte, case folding is ASCII, and positions are byte offsets.
@@ -510,30 +510,30 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 2: text layout (MYLA-341, D164).
 - line 481: `int`'s range is an `Overflow` error where it starts (D184; `longs` reads
 
-## lib/std/tiff.my
+## lib/std/image/tiff.my
 
-- line 1: std.tiff: baseline TIFF files, read and written (MYLA-965, D313).
+- line 1: std.image.tiff: baseline TIFF files, read and written (MYLA-965, D313).
 
 ## lib/std/time.my
 
 - line 1: std.time — the clock (D124, MYLA-230), durations, instants and civil time in UTC (MYLA-334).
 - line 102: 292 years either way is a runtime error, in every build (D184).
 
-## lib/std/toml.my
+## lib/std/data/toml.my
 
-- line 1: std.toml — TOML 1.0 documents, read and written (MYLA-89, MYLA-402, MYLA-407).
+- line 1: std.data.toml — TOML 1.0 documents, read and written (MYLA-89, MYLA-402, MYLA-407).
 - line 13: checks the document (the project tool, MYLA-93) can point at them.
 - line 15: `to_string` writes a document back (MYLA-402), so that `parse` reads it as the same value, keys in the same order (see "Writing" below).
-- line 18: Typed values (MYLA-407, as std.json's D172): `ToToml` and `FromToml`, their impls for the built-in types, and `encode`/`decode<T>` over them; `#derive(Toml)` writes a struct's or an enum's impls, calling the helpers below (`members`, `member`, `optional_member`, `variant_of`, `unit_variant`, `payload`, `unknown_variant`) by name, so they keep their signatures.
+- line 18: Typed values (MYLA-407, as std.data.json's D172): `ToToml` and `FromToml`, their impls for the built-in types, and `encode`/`decode<T>` over them; `#derive(Toml)` writes a struct's or an enum's impls, calling the helpers below (`members`, `member`, `optional_member`, `variant_of`, `unit_variant`, `payload`, `unknown_variant`) by name, so they keep their signatures.
 
 ## lib/std/unicode.my
 
 - line 2: general categories and character widths beyond ASCII (MYLA-983).
 - line 5: identifier tables (selfhost/unicode.my), by scripts/gen_std_unicode.py: every property of a code point is a record found through a three-stage trie, and the case mappings are runs of code points that move by one delta. The module is imported (`import std.unicode as unicode`), never implicit, so a program that doesn't import it carries none of it (D258).
 
-## lib/std/unionfind.my
+## lib/std/collections/unionfind.my
 
-- line 1: std.unionfind: disjoint sets of the integers 0 to n - 1 (MYLA-342, D164).
+- line 1: std.collections.unionfind: disjoint sets of the integers 0 to n - 1 (MYLA-342, D164).
 - line 139: A failure of the method `name` if `x` isn't an element (D184).
 
 ## lib/std/url.my
@@ -545,9 +545,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 - line 1: std.uuid: universally unique identifiers, RFC 9562 (MYLA-337).
 
-## lib/std/vector.my
+## lib/std/linalg/vector.my
 
-- line 1: std.vector: vectors of float64 (D201, MYLA-587).
+- line 1: std.linalg.vector: vectors of float64 (D201, MYLA-587).
 - line 11: `v[i]` reads a component and `v[i] = s` writes one (D200); `dot`, `cross`,
 - line 13: (map keys, D198), print as `(1, 2, 3)` and are JSON arrays, `[1.0, 2.0, 3.0]`,
 - line 153: (MYLA-796): then of the vector scaled by its largest component.
@@ -557,9 +557,9 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1016: (MYLA-796; `json_nan` tests it, as a NaN equals nothing).
 - line 1101: A NaN component is written `null` and reads back as NaN (MYLA-796).
 
-## lib/std/vector32.my
+## lib/std/linalg/vector32.my
 
-- line 1: std.vector32: vectors of float32 (D201, MYLA-587).
+- line 1: std.linalg.vector32: vectors of float32 (D201, MYLA-587).
 - line 11: `v[i]` reads a component and `v[i] = s` writes one (D200); `dot`, `cross`,
 - line 13: (map keys, D198), print as `(1, 2, 3)` and are JSON arrays, `[1.0, 2.0, 3.0]`,
 - line 153: (MYLA-796): then of the vector scaled by its largest component.
@@ -622,15 +622,15 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1604: The selections' events answered (MYLA-1042): a client's SelectionRequest for a selection this one owns, a requestor's deletion of the property an INCR transfer waits for, the loss of a selection. Whether the event was one of them.
 - line 1741: which some window managers read (MYLA-1432).
 
-## lib/std/xml.my
+## lib/std/data/xml.my
 
-- line 1: std.xml: a non-validating XML 1.0 parser and writer (MYLA-348, D164).
+- line 1: std.data.xml: a non-validating XML 1.0 parser and writer (MYLA-348, D164).
 - line 16: name US-ASCII or ISO-8859-1, which is converted. Strings are bytes (D164), but the parser checks that the text is well-formed UTF-8 and holds only XML's characters.
 - line 1483: once a read (MYLA-460). The bytes read before a read that fails are kept, so the next `read_event` goes on where it failed (MYLA-857).
 
-## lib/std/yaml.my
+## lib/std/data/yaml.my
 
-- line 1: std.yaml: the safe subset of YAML 1.2 (MYLA-349, D164).
+- line 1: std.data.yaml: the safe subset of YAML 1.2 (MYLA-349, D164).
 - line 88: a float would hold only roughly (D184)
 
 ## lib/ui/access.my
@@ -770,7 +770,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 ## lib/ui/local.my
 
-- line 1: A view's own state (MYLA-1474, D390 to D393, docs/Architecture/UI.md): `local(name, initial) { (b) => view }` is a slot its element keeps, as it keeps a scroll offset. The value is stored erased, as std.json's `Json`, by element (`Interaction.slots`), and read back typed when the matcher expands the view once its element is known (as `with_env`'s views are made); a value that doesn't decode is the initial one. A write is a request: the binding's action posts the element and the new value to the runtime, which stores it after the event's actions and matches the last views again, without `update` or `body` (as D387's editing commands are carried out).
+- line 1: A view's own state (MYLA-1474, D390 to D393, docs/Architecture/UI.md): `local(name, initial) { (b) => view }` is a slot its element keeps, as it keeps a scroll offset. The value is stored erased, as std.data.json's `Json`, by element (`Interaction.slots`), and read back typed when the matcher expands the view once its element is known (as `with_env`'s views are made); a value that doesn't decode is the initial one. A write is a request: the binding's action posts the element and the new value to the runtime, which stores it after the event's actions and matches the last views again, without `update` or `body` (as D387's editing commands are carried out).
 - line 35: Whether the tag `tag` is the slot of a `view` declaration's state (D419: its slot is named `view:<name>`, `view:<name>#<key>` with a `key`, D422), of the view `view`, or of any view for "".
 - line 55: A view's state field as a test or a preview names it (D423): `"field"`, or `"view_name.field"` where the view must be named; the view's name ("" for the nearest view's) and the field.
 - line 71: The field `k` of the object `j` (a view's state, D423), None when it has none.

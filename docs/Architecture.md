@@ -52,7 +52,7 @@ flowchart LR
 | `repl.my` | `myla repl` | [[Architecture/Self-hosted-compiler]] |
 | `project.my`, `project_cmd.my`, `fetch.my` | The project tool | [[Architecture/Project-tool]] |
 | `test_programs.my`, `harness.my`, `harness_set.my`, `test_files.my` | A project's test programs, the harness of `myla test --native` (D162), several files' in one program, and the report on several files | [[Language/Attributes-and-testing]], [[Development/Testing]] |
-| `lib/std/*.my` | The standard library, in Myla; `rt.my` is the native runtime, `platform*.my` the platform layer per target | [[Language/Standard-library]] |
+| `lib/std/` | The standard library, in Myla, some of its modules in folders by theme (`std.data.json`, [[Architecture/Module-loader]]); `rt.my` is the native runtime, `platform*.my` the platform layer per target | [[Language/Standard-library]] |
 | `lib/debug/myla_gdb.py` | gdb pretty-printers, embedded in `-g` binaries (D82) | [[Development/Debugging]] |
 
 The toolchain bootstraps on x86-64 and aarch64 Linux from that machine's seed and needs only its `as` and `ld` (D127), which also build programs for that machine, its default target. Building for the other machine needs clang and `ld.lld`, for wasm32 clang and `wasm-ld` (D125); running those programs on another machine needs `qemu-aarch64` or Node. The tools beyond the compiler (the language server, the grammar generator) are written in Myla too, in `tools/`.

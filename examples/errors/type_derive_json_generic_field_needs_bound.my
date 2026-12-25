@@ -3,7 +3,7 @@
 // `#derive(Json)` bounds `T` by `ToJson` and `FromJson` alone (MYLA-379);
 // `W<T>`'s written `ToJson` needs `T: Ord` too, so the derive is refused at
 // the struct, not in the impl it writes (MYLA-507).
-import std.json as json
+import std.data.json as json
 
 struct W<T> {
     v: T,

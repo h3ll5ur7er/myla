@@ -869,7 +869,7 @@ class IoErrorModule(unittest.TestCase):
 
     def test_std_io_reads_no_fs(self):
         # a library whose std.fs doesn't even parse: a program importing
-        # std.io alone (or std.process, std.csv) never reads it
+        # std.io alone (or std.process, std.data.csv) never reads it
         myla = selfhost_tool("main")
         with tempfile.TemporaryDirectory() as tmp:
             lib = os.path.join(tmp, "lib")
@@ -878,7 +878,7 @@ class IoErrorModule(unittest.TestCase):
                 fh.write("pub fun broken( {\n")
             for module, use in [("from std.io import println", 'println("hi")'),
                                 ("import std.process as process", "print(process.args().len() > 0)"),
-                                ("import std.csv as csv", "print(csv.parse(\"a\").is_ok())")]:
+                                ("import std.data.csv as csv", "print(csv.parse(\"a\").is_ok())")]:
                 path = write_program(tmp, f"{module}\n\nfun main() {{\n    {use}\n}}\n")
                 proc = subprocess.run([myla, "check", path, "--stdlib", lib], capture_output=True, text=True)
                 self.assertEqual((proc.stderr, proc.returncode), ("", 0), module)

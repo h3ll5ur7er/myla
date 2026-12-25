@@ -1,0 +1,5 @@
+type error: cannot assign value of type 'gears.Load' to binding of type 'int32'
+  --> examples/errors/type_internal_module_named_by_the_public_one.my:10:5
+   |
+10 |     let weight: int = load(3)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,9 +1,9 @@
-# std.xml
+# std.data.xml
 
 Read and write XML, the format of many documents, feeds and office files. An XML text is a tree: an *element* such as `<book>` can have *attributes* and contain text and more elements.
 
 ```myla
-import std.xml as xml
+import std.data.xml as xml
 
 fun main() {
     let text = "<library><book id=\"1\">Dune</book><book id=\"2\">Solaris</book></library>"
@@ -47,7 +47,7 @@ What you can ask an `Element`:
 `find` looks at the direct children only. To go deeper, call it again:
 
 ```myla
-import std.xml as xml
+import std.data.xml as xml
 
 fun main() {
     let feed = xml.parse("<feed><entry><title>News</title></entry></feed>").expect("valid XML")
@@ -68,8 +68,8 @@ A `Document` has `root: Element`, `declaration` (an `Option<Declaration>` with `
 Build elements with `element(name, attributes, children)` and turn them into text. Special characters are escaped for you:
 
 ```myla
-import std.xml as xml
-from std.xml import Node
+import std.data.xml as xml
+from std.data.xml import Node
 
 fun main() {
     let to = xml.element("to", [], [Node.Text("Ada & Alan")])
@@ -99,8 +99,8 @@ The writer adds no `<?xml …?>` line; put it in front if you need it. Names and
 A reader gives one *event* after another, without building a tree. Use it for documents that are too large for the memory:
 
 ```myla
-import std.xml as xml
-from std.xml import Event
+import std.data.xml as xml
+from std.data.xml import Event
 
 fun main() {
     for event in xml.reader("<list><item>one</item><item>two</item></list>") {

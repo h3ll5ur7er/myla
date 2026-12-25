@@ -1,7 +1,7 @@
 //~ type error: type 'Point' both derives Toml and has an explicit 'impl FromToml for Point'
 // A type's TOML form is derived or written by hand, not both (MYLA-407).
-import std.toml as toml
-from std.toml import Toml, TomlError, FromToml
+import std.data.toml as toml
+from std.data.toml import Toml, TomlError, FromToml
 
 #derive(Toml)
 struct Point {

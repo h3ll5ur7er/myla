@@ -25,7 +25,7 @@ const PAGES: [string, RegExp][] = [
   ['tutorial/variables', /^Variables$/],
   ['reference', /The standard library/],
   ['reference/builtins', /Builtins/],
-  ['reference/vector', /std\.vector/],
+  ['reference/vector', /std\.linalg\.vector/],
   ['reference/http', /std\.http/],
   ['learn', /Grand Line/],
   ['learn/dont-panic', /Don't Panic/],

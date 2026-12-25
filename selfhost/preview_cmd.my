@@ -18,8 +18,8 @@ from std.io import eprintln, println, write
 from std.fs import read_to_string, remove_dir_all
 from std.process import command, Stdio, ExitStatus
 from std.platform import own_job
-import std.json as json
-from std.json import Json
+import std.data.json as json
+from std.data.json import Json
 import std.num as num
 from .ast import Decl, DeclKind, FunData, Attribute, ExprKind
 from .checker import Checker, Type

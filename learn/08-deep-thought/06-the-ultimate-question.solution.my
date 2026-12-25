@@ -1,5 +1,5 @@
 import std.task as task
-import std.json as json
+import std.data.json as json
 
 async fun part(n: int) -> int {
     await task.sleep(10 * n)

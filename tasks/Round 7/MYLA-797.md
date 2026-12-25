@@ -14,7 +14,7 @@ Work package of [[Project/Review-2026-11-17]], lane "XML" (section 5). Files: `l
 
 ## What changed
 
-All in [[lib/std/xml.my]].
+All in [[lib/std/data/xml.my]].
 
 - **H10.** `XmlReader.text`, fed by a stream, failed the whole text when the bytes so far ended inside a character (`char_len` is 0 for a cut sequence, so `InvalidChar`), so the stream reader read the text again from its first byte; `scan_event` takes a text that starts with an ordinary byte for an error (`E_WAIT`), so the reader waited for the bytes to double, past the event. Now `text` stops before a character the end cuts (`char_cut`: a lead byte, only continuation bytes after it, fewer than it needs), as it stops before a `]` or a CR there: the text before it is given, and the scan starts at the cut character (`E_TEXT`: any byte may end it).
 - **Low.** `text` held back a `]` that was one of the last two bytes, though the byte after it shows whether a `]]>` can follow. Now it holds back a `]` only at the end, or a `]]` there.

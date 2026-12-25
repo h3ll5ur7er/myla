@@ -136,7 +136,8 @@ class UiCases(Part, unittest.TestCase):
             picture = os.path.join(tmp, "tests", "pictures", "swatch.png")
             code, said = run(tmp)
             self.assertEqual(code, 1, said)
-            self.assertIn(f"no picture at {picture}", said.replace("\\\\", "/"))
+            # (the path with `/` on Windows too, as the program joins it)
+            self.assertIn("no picture at " + picture.replace("\\", "/"), said.replace("\\", "/"))
             self.assertEqual(run(tmp, MYLA_PIN_PICTURES="1")[0], 0)
             self.assertTrue(os.path.isfile(picture))
             for cwd in (tmp, os.path.join(tmp, "tests"), os.path.dirname(tmp)):

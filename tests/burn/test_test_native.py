@@ -904,10 +904,10 @@ class TestNative(unittest.TestCase):
     def test_a_module_of_the_library_without_stdlib(self):
         # `myla test lib/std/<m>.my` with the library the tools carry loads
         # the file's own library, as `--stdlib lib` does: one copy of each
-        # module (std.yaml's `.json` and std.json were two, a type error)
-        for name in ("yaml", "option", "bench", "log", "net", "time"):
+        # module (std.data.yaml's `.json` and std.data.json were two, a type error)
+        for name in ("data/yaml", "option", "bench", "log", "net", "time"):
             with self.subTest(module=name):
-                rel = os.path.join("lib", "std", name + ".my")
+                rel = os.path.join("lib", "std", *(name + ".my").split("/"))
                 plain = _tool(["test", rel], _REPO)
                 given = _myla(["test", rel], _REPO)
                 self.assertEqual(plain.stderr, "")

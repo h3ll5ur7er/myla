@@ -1,4 +1,4 @@
-// std.png's encoders under tests/burn/test_png.py (MYLA-961): each line of
+// std.image.png's encoders under tests/burn/test_png.py (MYLA-961): each line of
 // stdin is `<input>\t<output>\t<mode>`; the input PNG is decoded, encoded
 // again into the output file, and that is decoded and compared with the
 // first decode. The modes: `8` (`decode`, `encode`), `16` (`decode16`,
@@ -11,8 +11,8 @@
 //     err <the decoder's error>
 //     differs <what>
 
-import std.png as png
-from std.png import Filter
+import std.image.png as png
+from std.image.png import Filter
 import std.image as image
 from std.image import Image, Sample
 import std.fs as fs

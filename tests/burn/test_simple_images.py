@@ -1,4 +1,4 @@
-"""Burn tests: std.pnm, std.bmp and std.qoi's encoders (MYLA-960).
+"""Burn tests: std.image.pnm, std.image.bmp and std.image.qoi's encoders (MYLA-960).
 
 Their decoders are tests.burn.test_images's `PnmDecoder`, `Pnm16Decoder`,
 `BmpDecoder` and `QoiDecoder` (the corpus, natively and `--checked`, the
@@ -7,7 +7,7 @@ corpus goes through `tests/burn/drivers/simple_roundtrip.my`, natively: it is
 decoded, written again by every encoder (BMP, QOI, PNM in each kind and
 form, 8 and 16 bits) and decoded again, which must give what the encoder
 keeps of the image. The QOI files Pillow wrote come back byte for byte but
-for the colour space (Pillow writes 1, qoi.h and std.qoi 0), which shows the
+for the colour space (Pillow writes 1, qoi.h and std.image.qoi 0), which shows the
 encoder makes the reference encoder's choices. With Pillow installed, Pillow
 reads every file the encoders wrote (but PAM, which it can't) to the pixels
 our decoder reads from it (skipped without Pillow).

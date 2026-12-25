@@ -61,9 +61,9 @@ class StdlibRoot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "j.my")
             with open(path, "w", encoding="utf-8") as fh:
-                fh.write("import std.json as json\n\nfun main() {\n    print(1)\n}\n")
+                fh.write("import std.data.json as json\n\nfun main() {\n    print(1)\n}\n")
             missing = os.path.join(tmp, "no-such-lib")
-            want = (f"cannot resolve import 'std.json': the standard library root '{shown(missing)}' "
+            want = (f"cannot resolve import 'std.data.json': the standard library root '{shown(missing)}' "
                     "(from --stdlib or MYLA_STDLIB) is not a directory")
             for args, env in ((["--stdlib", missing], {}), ([], {"MYLA_STDLIB": missing})):
                 with self.subTest(args=args, env=env):

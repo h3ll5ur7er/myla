@@ -28,8 +28,8 @@ pub fun write(fd: int32, s: str) -> Result<(), IoError> {
 // Write `s` to stdout, followed by a newline. Like `print`, it reports no
 // error: a closed pipe ends the program quietly.
 pub fun println(s: str) {
-    put(1, s)
-    put(1, "\n")
+    // (one write: a line is whole beside another thread's or process's)
+    put(1, s + "\n")
 }
 
 // Write `s` to stderr (no newline).
@@ -39,8 +39,7 @@ pub fun eprint(s: str) {
 
 // Write `s` to stderr, followed by a newline.
 pub fun eprintln(s: str) {
-    put(2, s)
-    put(2, "\n")
+    put(2, s + "\n")
 }
 
 // `s` to `fd` by a write without a result: a closed pipe ends the program

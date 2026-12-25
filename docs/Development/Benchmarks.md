@@ -343,11 +343,11 @@ The self-compile runs 4.4 % fewer instructions (callgrind, 13.58 to 12.98 billio
 | x86-64 | `float32` before | after | |
 | --- | --: | --: | --: |
 | `benchmarks/float32_std.my`: dot product / convolution, 4 M, ms | 17.3 / 52.3 | 2.56 / 15.5 | −85 % / −70 % |
-| std.matrix32: `Mat4 * Mat4` / `Mat4 * Vec4`, ns | 94 / 28 | 56 / 15 | −41 % / −44 % |
-| std.vector32: `Vector.dot` / `+` of 1,000, µs | 3.34 / 1.68 | 0.65 / 1.29 | −81 % / −23 % |
+| std.linalg.matrix32: `Mat4 * Mat4` / `Mat4 * Vec4`, ns | 94 / 28 | 56 / 15 | −41 % / −44 % |
+| std.linalg.vector32: `Vector.dot` / `+` of 1,000, µs | 3.34 / 1.68 | 0.65 / 1.29 | −81 % / −23 % |
 | nn with `Real` as `float32`, an epoch, dense / convolutional, ms | 631 / 600 | 175 / 177 | −72 % / −70 % |
 
-(nn as it is, in `float64`, took 182 and 222 ms in the same rounds.) std.imgproc works in `int32` and `float64` inside, and executes the same number of instructions as before. std.draw's times changed by less than the machine's noise.
+(nn as it is, in `float64`, took 182 and 222 ms in the same rounds.) std.image.imgproc works in `int32` and `float64` inside, and executes the same number of instructions as before. std.draw's times changed by less than the machine's noise.
 
 | Instructions a step | dot32 | matmul32 | conv32 | dot64 | matmul64 | conv64 |
 | --- | --: | --: | --: | --: | --: | --: |
@@ -394,7 +394,7 @@ With a load of 10 to 14, 4K took 36 → 19. A rectangle of 64 KiB takes 12 µs, 
 | `uint16` RGBA | 13 → 10 | 5.4 → 2.1 | 11 → 7.9 | 10 → 10 | 10 → 9.2 |
 | `float32` RGBA | 23 → 12 | 11 → 4.6 | 24 → 16 | 23 → 23 | 21 → 22 |
 
-A new picture over 16 MiB, the last row's, is fresh pages from the system each time ([[MYLA-2072]]). `rotate90` waits for the cache: 12 → 6.0 for `uint8` RGBA, the others within their spread.
+A new picture over 16 MiB, the last row's, was fresh pages from the system each time ([[MYLA-2072]]; since [[MYLA-2161]] a freed one is kept for the next). `rotate90` waits for the cache: 12 → 6.0 for `uint8` RGBA, the others within their spread.
 
 **A served program's frame** ([[MYLA-2073]]): a letter typed into the to-do example through `ui.automation`, request to answer, headless, the fastest of 40: at 3840 x 2160 24 → 1.2 ms (4152 page faults → 0), at 800 x 600 2.2 → 0.7 ms.
 

@@ -20,7 +20,7 @@
 // from outside (`Loader.guard`), and the language server and the
 // documentation tool ask it which modules to leave out.
 
-from std.toml import parse_doc, key_pos, value_pos, Toml, TomlDoc, TomlPos
+from std.data.toml import parse_doc, key_pos, value_pos, Toml, TomlDoc, TomlPos
 
 // What is wrong with a list, and where in the manifest.
 #derive(Eq)

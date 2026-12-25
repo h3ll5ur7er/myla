@@ -31,7 +31,7 @@
         <h3 class="kind-head" id="api-types">Types</h3>
         @for (t of g.types; track t.item.id) {
           <section class="item" [id]="t.item.id">
-            <div class="sig"><pre [innerHTML]="hl(t.item.signature)"></pre><a class="src" [href]="src(p, t.item.line)" target="_blank" rel="noopener">source</a></div>
+            <div class="sig"><pre [innerHTML]="hl(t.item.signature)"></pre><a class="src" [href]="src(t.item)" target="_blank" rel="noopener">source</a></div>
             <div class="body">
               @if (t.item.doc) {
                 <div class="doc prose" [innerHTML]="t.item.doc"></div>
@@ -73,7 +73,7 @@
         <h3 class="kind-head" id="api-functions">Functions</h3>
         @for (f of g.functions; track f.id) {
           <section class="item" [id]="f.id">
-            <div class="sig"><pre [innerHTML]="hl(f.signature)"></pre><a class="src" [href]="src(p, f.line)" target="_blank" rel="noopener">source</a></div>
+            <div class="sig"><pre [innerHTML]="hl(f.signature)"></pre><a class="src" [href]="src(f)" target="_blank" rel="noopener">source</a></div>
             @if (f.doc || f.tests.length) {
               <div class="body">
                 @if (f.doc) {
@@ -92,7 +92,7 @@
         <h3 class="kind-head" id="api-constants">Constants</h3>
         @for (c of g.constants; track c.id) {
           <section class="item" [id]="c.id">
-            <div class="sig"><pre [innerHTML]="hl(c.signature)"></pre><a class="src" [href]="src(p, c.line)" target="_blank" rel="noopener">source</a></div>
+            <div class="sig"><pre [innerHTML]="hl(c.signature)"></pre><a class="src" [href]="src(c)" target="_blank" rel="noopener">source</a></div>
             @if (c.doc) {
               <div class="body"><div class="doc prose" [innerHTML]="c.doc"></div></div>
             }

@@ -12,7 +12,7 @@
 // of `sequential`. A dense layer's weight is [features, units], the transpose
 // of what PyTorch keeps.
 
-import std.json as json
+import std.data.json as json
 import std.fs as fs
 import std.ioerror as ioerror
 from std.bytes import reader, writer, to_str

@@ -1538,7 +1538,7 @@ pub fun format_fixed(x: float64, prec: int32) -> str {
 // The shortest decimal that reads back as `x`, written as Python's repr
 // writes floats: "1.0", "0.1", "1e+16", "1.5e-07", "-0.0", "nan", "inf".
 // Exponents below -4 or from 16 on use scientific notation. The digits are
-// print's (`f"{x}"`), so std.json writes what print does.
+// print's (`f"{x}"`), so std.data.json writes what print does.
 #test(1.0)["1.0"]
 #test(0.1)["0.1"]
 #test(-2.5)["-2.5"]

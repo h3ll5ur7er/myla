@@ -18,6 +18,11 @@ woken and all but one watched again.
   tasks in `accept_async`, each taken by exactly one task, cost about the
   CPU time they cost beside 200 tasks. Before the fix: 0.49 against 0.165 s
   (0.07 against 0.05 after).
+- `AcceptWakes`: the same runs, counted instead of timed (MYLA-2131): how
+  often a task tried to accept, by a line each try prints in a copy of
+  `std.net`. Each task tries once before it waits and once each time it is
+  woken: 200 connections made 240 to 490 tries more than there are
+  tasks, beside 200 of them and beside 2,000 (every waiter woken: 400,000).
 - `Closed`: a task waiting in `read_async` on a socket another task closes
   gets EBADF (it waited for good natively), and the next socket given the
   descriptor is watched afresh.
@@ -46,12 +51,14 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+from unittest import mock
 
+from . import _native
 from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, forging_std, linux_only, native_build, run_argv, selfhost_run,
                       write_program)
+from ._tools import log_figures
 
 # A lot's primitives (MYLA-468, std.http's parked connections) on both
 # runners: sockets parked with deadlines and tags, two made readable in
@@ -517,8 +524,8 @@ class RoundTrips(_Built):
         # the three times in the log whether it passes or not, so a runner's
         # margin can be compared between commits (a failure on the native
         # aarch64 runner had no passing run's numbers to compare with)
-        sys.stderr.write(f"\nRoundTrips: {alone} µs alone, {crowded} µs beside 50,000 waiting frames, "
-                         f"{again} µs alone again; limit {1.5 * base + 5000:.0f} µs\n")
+        log_figures(f"RoundTrips: {alone} µs alone, {crowded} µs beside 50,000 waiting frames, "
+                    f"{again} µs alone again; limit {1.5 * base + 5000:.0f} µs")
         self.assertLess(crowded, 1.5 * base + 5000,
                         f"{crowded} µs beside 50,000 waiting frames, {alone} µs alone before, {again} µs after")
 
@@ -567,11 +574,49 @@ class Accepts(_Built):
         # listener again (200 connections times 2,000 wakes). The figures
         # in the log whether it passes or not, so a runner's margin can be
         # compared between commits (Windows counts CPU time in 15.6 ms ticks)
-        sys.stderr.write(f"\nAccepts: {many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s "
-                         f"the run), {few:.3f} s beside 200 ({few_whole:.3f} s); limit {1.5 * few + 0.05:.3f} s\n")
+        log_figures(f"Accepts: {many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s "
+                    f"the run), {few:.3f} s beside 200 ({few_whole:.3f} s); limit {1.5 * few + 0.05:.3f} s")
         self.assertLess(many, 1.5 * few + 0.05,
                         f"{many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s the run), "
                         f"{few:.3f} s beside 200 ({few_whole:.3f} s)")
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class AcceptWakes(unittest.TestCase):
+    TRY = "        let a = __sock_accept(h)\n"
+
+    def test_a_connection_makes_one_task_try(self):
+        from ._tools import STDLIB_ROOT
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = os.path.join(tmp, "lib")
+            shutil.copytree(STDLIB_ROOT, lib)
+            module = os.path.join(lib, "std", "net.my")
+            with open(module, encoding="utf-8") as fh:
+                before, waits = fh.read().split("async fun accept_on_async(", 1)
+            self.assertIn(self.TRY, waits)
+            with open(module, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(before + "async fun accept_on_async(" + waits.replace(self.TRY, '        print("try")\n' + self.TRY, 1))
+            binary = os.path.join(tmp, "counted")
+            with mock.patch.object(_native, "STDLIB_ROOT", lib):
+                native_build(Program(write_program(tmp, PROGRAM, "counted.my")), binary)
+            woken = {}
+            for waiting in (200, 2000):
+                argv, exe = run_argv(binary, binary, ["accepts", str(waiting)])
+                p = subprocess.run(argv, executable=exe, capture_output=True, text=True, timeout=300,
+                                   env=dict(os.environ, MYLA_THREADS="2"))
+                lines = p.stdout.split()
+                self.assertEqual((p.stderr, p.returncode, lines[-1:]), ("", 0, ["200"]))
+                woken[waiting] = lines.count("try") - waiting
+        sys.stderr.write(f"\nAcceptWakes: {woken[2000]} tries of woken tasks for 200 connections beside 2,000 accepting, "
+                         f"{woken[200]} beside 200\n")
+        for waiting, n in woken.items():
+            # the listener is armed again before the woken task has taken its
+            # connection, so another may be woken for nothing: about two a
+            # connection, a few more on a busy machine, whatever the number
+            # of tasks that wait (all of them woken: 2,000 a connection)
+            with self.subTest(waiting=waiting):
+                self.assertGreaterEqual(n, 0)
+                self.assertLessEqual(n, 5 * 200)
 
 
 class Closed(_Built):

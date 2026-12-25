@@ -1,4 +1,4 @@
-(import (ipath 0 ["std" "toml"]) nil "toml" false)
+(import (ipath 0 ["std" "data" "toml"]) nil "toml" false)
 (struct "W" [(field "v" (tref "T" []))] [] [(tp "T" [])] false)
 (impl (tref "W" [(tref "T" [])]) [(fun "to_toml" [] (tref "toml.Toml" []) (block [(return (call (getfield (getfield (name "self") "v") "to_toml") []))]) [] [] "self" false)] [(tp "T" ["toml.ToToml"])] "toml.ToToml" [])
 (impl (tref "W" [(tref "T" [])]) [(fun "from_toml" [(param "j" (tref "toml.Toml" []))] (tref "Result" [(tref "W" [(tref "T" [])]) (tref "toml.TomlError" [])]) (block [(return (call (name "Ok") [(structlit "W" [(finit "v" (try (call (getfield (name "T") "from_toml") [(name "j")])))])]))]) [] [] nil false)] [(tp "T" ["toml.FromToml" "Ord"])] "toml.FromToml" [])

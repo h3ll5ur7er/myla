@@ -20,8 +20,8 @@ import std.draw as draw
 from std.draw import Path, Seg, Mask, Paint, Canvas, FillRule
 import std.image as image
 from std.image import Image, Layout, Rect
-from std.vector32 import Vec2, vec2
-from std.matrix32 import Mat3, translation2d, scaling2d
+from std.linalg.vector32 import Vec2, vec2
+from std.linalg.matrix32 import Mat3, translation2d, scaling2d
 import std.float as fl // floor, round, trunc, sqrt, is_finite, to_bits
 import std.list as list_m // filled
 import std.map as map_m // get
