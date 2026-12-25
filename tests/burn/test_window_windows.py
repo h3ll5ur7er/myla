@@ -23,6 +23,9 @@
 - `UnderWine` (Wine and Xvfb, Linux): the window's place on the screen
   before and after another program moves it, and as lib/ui's accessibility
   bridges get it.
+- Both (MYLA-2074): what a window shows read back whole, with the system's
+  frame and without; under Wine with its X11 driver's `Decorated` off, see
+  `UnderWine.test_a_window_without_a_frame_shows_its_whole_picture`.
 - `Imports` also: a program that sets the frame's colours imports
   dwmapi.dll, a window that doesn't, doesn't.
 
@@ -267,6 +270,69 @@ async fun main() {
 
 BRIDGE_OUT = "known true, the window's true\n"
 
+# A picture presented to a window and read back at once, with the system's
+# frame and without: the samples that differ, and in how many rows.
+READ_BACK_PROGRAM = """import std.window as window
+import std.image as image
+
+fun picture(w: int, h: int) -> image.Image8 {
+    var img: image.Image8 = image.new(w, h, image.Layout.Rgba, 255u8)
+    var i = 0
+    while i < w * h {
+        img.data[4 * i] = (50 + i % w % 200) as uint8
+        img.data[4 * i + 1] = (100 + i / w % 150) as uint8
+        i += 1
+    }
+    return img
+}
+
+fun read_back(framed: bool, width: int, height: int) {
+    var w = match window.open("std.window read back", width, height, framed: framed) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    let p = picture(width, height)
+    match w.present(p, []) {
+        Ok(()) => {}
+        Err(e) => print(f"present: {e}")
+    }
+    match w.screenshot() {
+        Ok(s) => {
+            var rows = 0
+            var last = -1
+            var differ = 0
+            var i = 0
+            while i < p.data.len() && i < s.data.len() {
+                if p.data[i] != s.data[i] {
+                    differ += 1
+                    let row = i / 4 / width
+                    if row != last {
+                        rows += 1
+                        last = row
+                    }
+                }
+                i += 1
+            }
+            print(f"framed {framed}: {s.width}x{s.height}, {differ} samples differ, in {rows} rows")
+        }
+        Err(e) => print(f"screenshot: {e}")
+    }
+    w.close()
+}
+
+#main
+async fun main() {
+    read_back(true, 301, 97)
+    read_back(false, 301, 97)
+}
+"""
+
+READ_BACK_OUT = ("framed true: 301x97, 0 samples differ, in 0 rows\n"
+                 "framed false: 301x97, 0 samples differ, in 0 rows\n")
+
 # How far the test moves it: across the screen's left edge where Wine and
 # Windows put a first window, so a negative place is read too.
 MOVE = (-500, 21)
@@ -453,6 +519,18 @@ class OnWindows(unittest.TestCase):
             proc = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
             self.assertEqual((proc.stdout.replace("\r\n", "\n"), proc.stderr, proc.returncode), (BRIDGE_OUT, "", 0))
 
+    def test_a_window_without_a_frame_shows_its_whole_picture(self):
+        """MYLA-2074: the client area begins where WM_NCCALCSIZE's answer
+        says, at the window's top, with the picture's first row."""
+        if not staged():
+            self.skipTest("std.platform's window_open is UNSUPPORTED until the Stage: commit (MYLA-1106, D207)")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "prog.exe")
+            native_build(Program(write_program(tmp, READ_BACK_PROGRAM)), exe)
+            env = {k: v for k, v in os.environ.items() if k != "MYLA_WINDOW"}
+            proc = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (READ_BACK_OUT, "", 0))
+
 
 def check_origin(case: unittest.TestCase, cmd: list[str], env: dict[str, str],
                  move: Callable[[int, tuple[int, int]], None]) -> None:
@@ -525,6 +603,27 @@ class UnderWine(unittest.TestCase):
         proc = subprocess.run([*wine(), exe], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, text=True, encoding="utf-8", timeout=120)
         self.assertEqual((proc.stdout, proc.returncode), (BRIDGE_OUT, 0))
+
+    def test_a_window_without_a_frame_shows_its_whole_picture(self):
+        """MYLA-2074. Not with Wine's defaults: its X11 driver leaves the
+        height of a caption off the X11 window of any window with
+        WS_CAPTION, for the title bar the window manager is to draw, whatever
+        WM_NCCALCSIZE said. The picture's first rows are then neither on the
+        screen nor in the window's DC, and are read back black. Windows
+        documents the client area as WM_NCCALCSIZE's answer; with `Decorated`
+        off Wine does the same."""
+        exe = self.build("read_back", READ_BACK_PROGRAM)
+        key = [*wine(), "reg"]
+        value = [r"HKCU\Software\Wine\X11 Driver", "/v", "Decorated"]
+
+        def reg(*args: str) -> None:
+            subprocess.run([*key, *args], env=self.env, timeout=120, check=True, **QUIET)
+
+        reg("add", *value, "/d", "N", "/f")
+        self.addCleanup(reg, "delete", *value, "/f")
+        proc = subprocess.run([*wine(), exe], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual((proc.stdout, proc.returncode), (READ_BACK_OUT, 0))
 
     def build_mover(self) -> str:
         tmp, exe = self.dir, os.path.join(self.dir, "mover.exe")

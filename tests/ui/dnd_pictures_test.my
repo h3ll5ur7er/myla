@@ -59,18 +59,18 @@ async fun a_drag_repaints_what_its_picture_leaves_and_enters() {
 async fun pictures_of_a_card_in_flight() {
     var app = board_app().scale(2.0)
     await app.drag_over(by.id("t1"), by.id("doing"))
-    app.expect_picture("tests/ui/pictures/dnd-accepting-2x.png")
+    app.expect_picture("pictures/dnd-accepting-2x.png")
     var refused = board_app().scale(2.0).theme(dark())
     await refused.drag_over(by.id("t1"), by.id("done"))
-    refused.expect_picture("tests/ui/pictures/dnd-refusing-dark-2x.png")
+    refused.expect_picture("pictures/dnd-refusing-dark-2x.png")
 }
 
 #test
 async fun pictures_of_a_list_with_its_gap() {
     var app = lists_app(8).scale(2.0)
     await app.drag_over_index(by.text("a1"), by.id("left-list"), 4)
-    app.expect_picture("tests/ui/pictures/dnd-list-gap-2x.png")
+    app.expect_picture("pictures/dnd-list-gap-2x.png")
     var other = lists_app(8).scale(2.0).theme(dark())
     await other.drag_over_index(by.text("a2"), by.id("right"), 1)
-    other.expect_picture("tests/ui/pictures/dnd-list-across-dark-2x.png")
+    other.expect_picture("pictures/dnd-list-across-dark-2x.png")
 }

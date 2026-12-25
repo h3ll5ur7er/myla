@@ -77,7 +77,7 @@ Kinds: `lex error`, `parse error`, `module error` (`cannot read module 'missing.
 
 Not allowed: cases on generic functions, on methods of generic impls or with type parameters, on actor methods and async methods. Arguments are constant-like expressions (literals, constants, struct and enum literals; no local variables). `#test` never affects `run` or `build`.
 
-`std.test` (`import std.test as test`): `expect(cond, msg = "expectation failed")`, `expect_eq(got, want)` (`expected 3, got 4`; `T: Eq + Format`), `expect_ne(got, other)`, `fail(msg)`, `temp_dir()` and `temp_file()` (fresh, under `$TMPDIR` or `/tmp`, removed when the case ends; outside `myla test` a runtime error), `program()` (the project's built program; elsewhere the runtime error `test.program() needs a project with a program: run 'myla test' in it`). Every failure is a runtime error.
+`std.test` (`import std.test as test`): `expect(cond, msg = "expectation failed")`, `expect_eq(got, want)` (`expected 3, got 4`; `T: Eq + Format`), `expect_ne(got, other)`, `fail(msg)`, `temp_dir()` and `temp_file()` (fresh, under `$TMPDIR` or `/tmp`, removed when the case ends; outside `myla test` a runtime error), `file()` (the absolute path of the file whose cases run; the same outside), `program()` (the project's built program; elsewhere the runtime error `test.program() needs a project with a program: run 'myla test' in it`). Every failure is a runtime error.
 
 ```myla
 import std.test as test
@@ -211,7 +211,7 @@ geo = { git = "https://example.org/geo.git", tag = "v1.2" }      # or branch = "
 | `MYLA_LOCALE` | `std.i18n.system_locales()` | the user's languages over `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG` and Windows' own: a tag or tags separated by `:` (`qps` the pseudo-locale) |
 | `MYLA_LOG` | `std.log` | `error`, `warn` (default, also for unknown values), `info`, `debug`, `off`; any case |
 | `MYLA_EMULATOR` | `myla test --target` | the command the harness and test programs run under (`node tools/wasm/run.mjs`) |
-| `MYLA_TEST_PROGRAM`, `MYLA_TEST_DIR`, `MYLA_TEST_EMULATOR`, `MYLA_TEST_TOOL`, `MYLA_TEST_TIMEOUT` | set by `myla test` for harnesses | `test.program()`, the scratch root, the emulator for child cases, a case's time limit in seconds (`--timeout`; none when unset), the harness's own path for the test tool (`__test_tool()`: the child std.process's cases start, `<harness> --test-tool <step>…`, interpreted `myla --test-tool …`, MYLA-727) |
+| `MYLA_TEST_PROGRAM`, `MYLA_TEST_DIR`, `MYLA_TEST_EMULATOR`, `MYLA_TEST_TOOL`, `MYLA_TEST_FILE`, `MYLA_TEST_TIMEOUT` | set by `myla test` for harnesses | `test.program()`, the scratch root, the emulator for child cases, a case's time limit in seconds (`--timeout`; none when unset), the harness's own path for the test tool (`__test_tool()`: the child std.process's cases start, `<harness> --test-tool <step>…`, interpreted `myla --test-tool …`, MYLA-727), the absolute path of the file whose cases run (`__test_file()`, MYLA-1277) |
 | `TMPDIR` | `myla test`, `std.test` | scratch root (default `/tmp`; on Windows `%TEMP%`, std.fs's `temp_root`) |
 | `MYLA_OS`, `MYLA_ARCH`, `AS`, `LD`, `DLLTOOL`, `MYLA_RUN` | `scripts/host.sh` | bootstrap another machine's seed here (system `linux`/`windows`, arch, assembler and linker, Windows' llvm-dlltool, emulator to run stages under: `MYLA_OS=windows MYLA_RUN=wine64` for Windows' under Wine) |
 | `MYLA` | `scripts/build-page.sh` | the compiler to use (default `build/myla`) |

@@ -1160,7 +1160,7 @@ These are async; write `await` before them.
 | `size(w: int, h: int)`, `scale(k: float)`, `theme(th: Theme)`, `typeface(tf: Typeface)` | the driver with another window; 320 by 240 points unless you change it |
 | `locale(tag: str)`, `messages(domain, make)`, `lang_tag() -> str` | its language |
 | `picture() -> Image8` | the window as a picture |
-| `expect_picture(path: str)` | compares it with a PNG; when they differ, the test fails and writes `….new.png` and `….diff.png`. Run it with `MYLA_PIN_PICTURES=1` to accept the new picture, and with `myla test --native`, which is much faster |
+| `expect_picture(path: str)` | compares it with a PNG; `path` starts at the folder of the test's file (`pictures/settings.png`), wherever you run the test from. When they differ, the test fails and writes `….new.png` and `….diff.png`. Run it with `MYLA_PIN_PICTURES=1` to accept the new picture, and with `myla test --native`, which is much faster |
 | `is_closed() -> bool` | whether the window has closed |
 | `audit() -> [Finding]` | problems for people who use a screen reader or see badly; `findings_text(fs)` as text |
 | `language_audit() -> [Finding]` | texts that aren't translated or don't fit |

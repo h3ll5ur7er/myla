@@ -34,6 +34,7 @@ fun main() {}
 | `fail(msg: str)` | fails the test |
 | `temp_dir() -> str` | a new, empty folder, removed after the test |
 | `temp_file() -> str` | a new, empty file, removed after the test |
+| `file() -> str` | the absolute path of the file whose tests run, to find files beside it |
 | `program() -> str` | the path of the project's built program, in the files of `tests/` |
 
 A failed check points at the line that called it. The checks also work outside tests: then a failure stops the program.

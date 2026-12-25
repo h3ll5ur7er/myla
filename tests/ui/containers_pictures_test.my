@@ -15,11 +15,11 @@ async fun pictures_of_three_panes() {
     var p = panes(SplitKeep.Leading, 140.0)
     p.three = true
     var app = panes_app(p).scale(2.0)
-    app.expect_picture("tests/ui/pictures/split-three-2x.png")
+    app.expect_picture("pictures/split-three-2x.png")
     var d = panes_app(p).scale(2.0).theme(dark())
     // the inner divider focused
     await d.press(by.within(by.id("inner"), by.role(Role.Separator)))
-    d.expect_picture("tests/ui/pictures/split-three-dark-2x.png")
+    d.expect_picture("pictures/split-three-dark-2x.png")
 }
 
 #test
@@ -40,11 +40,11 @@ async fun a_dragged_divider_repaints_what_a_full_repaint_paints() {
 #test
 async fun pictures_of_tabs() {
     var app = tabs_app().scale(2.0)
-    app.expect_picture("tests/ui/pictures/tabs-2x.png")
+    app.expect_picture("pictures/tabs-2x.png")
     var d = tabs_app().scale(2.0).theme(dark())
     await d.key(.Tab)
     await d.key(.Right)
-    d.expect_picture("tests/ui/pictures/tabs-dark-2x.png")
+    d.expect_picture("pictures/tabs-dark-2x.png")
 }
 
 #test
@@ -53,9 +53,9 @@ async fun pictures_of_a_tree() {
     await app.press(by.label("/docs"))
     await app.press(by.label("/docs/Architecture"))
     await app.press(by.text("UI"))
-    app.expect_picture("tests/ui/pictures/tree-2x.png")
+    app.expect_picture("pictures/tree-2x.png")
     var d = files_app(false).scale(2.0).theme(dark())
     await d.press(by.label("/tasks"))
     await d.press(by.label("/tasks/GUI"))
-    d.expect_picture("tests/ui/pictures/tree-dark-2x.png")
+    d.expect_picture("pictures/tree-dark-2x.png")
 }

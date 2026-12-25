@@ -87,7 +87,7 @@ async fun menu_shot(name: str, k: float, low: bool, what: str) {
     // the pointer rests on an item: it is highlighted
     await a.hover(by.label("New"))
     t.expect(same_as_whole(a))
-    a.expect_picture(f"tests/ui/pictures/menu-{what}-{name}-{k as int}x.png")
+    a.expect_picture(f"pictures/menu-{what}-{name}-{k as int}x.png")
 }
 
 #test
@@ -117,7 +117,7 @@ async fun context_menu_at_the_pointer() {
         let first = a.picture()
         await a.secondary_press(by.id("note"))
         t.expect(same_as_whole(a))
-        a.expect_picture(f"tests/ui/pictures/menu-context-{name}-{k as int}x.png")
+        a.expect_picture(f"pictures/menu-context-{name}-{k as int}x.png")
     }
 }
 
@@ -130,7 +130,7 @@ async fun a_submenu_beside_its_item() {
     await a.key(.End)
     await a.key(.Right)
     t.expect(same_as_whole(a))
-    a.expect_picture("tests/ui/pictures/menu-submenu-light-2x.png")
+    a.expect_picture("pictures/menu-submenu-light-2x.png")
 }
 
 #test
@@ -140,7 +140,7 @@ async fun a_menu_picker_open() {
         let first = a.picture()
         await a.press(by.text("Medium"))
         t.expect(same_as_whole(a))
-        a.expect_picture(f"tests/ui/pictures/menu-picker-{name}-{k as int}x.png")
+        a.expect_picture(f"pictures/menu-picker-{name}-{k as int}x.png")
         // and closed again: the damage leaves no trace of it
         await a.key(.Escape)
         t.expect(same_as_whole(a))

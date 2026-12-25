@@ -986,6 +986,7 @@ Import: `import std.test as t`.
   - `pub fun expect_ne<T: Eq + Format>(got: T, other: T)`, `pub fun fail(msg: str)`
   - Every failure is a `panic`.
 - Scratch files: `pub fun temp_dir() -> str`, `pub fun temp_file() -> str`. Both are removed when the case ends, and both are runtime errors outside `myla test`.
+- `pub fun file() -> str`: the absolute path of the file whose cases run, a runtime error outside `myla test`.
 - Projects: `pub fun program() -> str` gives the built project program, for the tests in `tests/`.
 - Harness internals, used by `myla test --native`:
   - `pub struct Case { name: str, kind: int32, message: str, code: int32 }`

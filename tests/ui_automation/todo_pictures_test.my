@@ -25,6 +25,6 @@ async fun the_screenshot_is_the_in_process_picture() {
     await local.type_into(by.id("draft"), "Tea")
     await local.press(by.label("Add"))
     expect(remote == local.picture(), "the screenshot is the in-process driver's picture")
-    await app.expect_picture("tests/ui_automation/pictures/todo-tea.png")
+    await app.expect_picture("pictures/todo-tea.png")
     expect_eq(await app.close(), 0)
 }

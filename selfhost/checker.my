@@ -13242,9 +13242,10 @@ impl Checker {
             return Ok(Some(Type.TStr))
         }
         // the running case's scratch root, the project's program under
-        // test (std.test, D162) and the program running the cases, which
-        // is the test tool too (MYLA-727), "" outside `myla test`
-        if name == "__test_dir" || name == "__test_program" || name == "__test_tool" {
+        // test (std.test, D162), the program running the cases, which is
+        // the test tool too (MYLA-727), and the file whose cases run
+        // (MYLA-1277), "" outside `myla test`
+        if name == "__test_dir" || name == "__test_program" || name == "__test_tool" || name == "__test_file" {
             if args.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("{}() takes no arguments", name))) }
             return Ok(Some(Type.TStr))
         }

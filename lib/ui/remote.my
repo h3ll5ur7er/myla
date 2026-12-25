@@ -40,7 +40,7 @@ from .by import Query, query_json, matches
 from .events import Semantic, tree_text
 from .host import nodes_of
 from .automation import ANNOUNCE, AUTOMATION_PROTOCOL
-from .test import check_picture
+from .test import check_picture, beside_test
 from .audit import Finding, finding_of
 
 // A built program that a test drives from outside, started by `launch`. Keep
@@ -602,11 +602,12 @@ impl RemoteApp {
         }
     }
 
-    // The picture compared with the PNG at `path`, as `TestApp`'s
-    // `expect_picture` compares it (`MYLA_PIN_PICTURES=1` accepts).
+    // The picture compared with the PNG at `path`, from the folder of the
+    // test's file, as `TestApp`'s `expect_picture` compares it
+    // (`MYLA_PIN_PICTURES=1` accepts).
     async fun expect_picture(var self, path: str) {
         let img = await self.picture()
-        let msg = check_picture(img, path)
+        let msg = check_picture(img, beside_test(path))
         if msg.len() > 0 {
             self.fail(msg)
         }

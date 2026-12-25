@@ -7,6 +7,7 @@
 import std.task as task
 import std.fs as fs
 import std.font as font
+import std.path as path_m
 import std.png as png
 import std.image as image
 import std.process as process
@@ -613,12 +614,13 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         return img
     }
 
-    // Compares the window with the PNG at `path`. If they differ, the test
-    // fails and writes `.new.png` and `.diff.png` beside it. With
-    // `MYLA_PIN_PICTURES=1` the new picture is accepted.
+    // Compares the window with the PNG at `path`, which starts at the folder
+    // of the test's file. If they differ, the test fails and writes
+    // `.new.png` and `.diff.png` beside it. With `MYLA_PIN_PICTURES=1` the
+    // new picture is accepted.
     fun expect_picture(var self, path: str) {
         let img = self.picture()
-        let msg = check_picture(img, path)
+        let msg = check_picture(img, beside_test(path))
         if msg.len() > 0 {
             stdtest.fail(msg)
         }
@@ -669,6 +671,11 @@ pub fun difference(a: Image8, b: Image8) -> Image8 {
         }
     }
     return out
+}
+
+// `path` from the folder of the file whose tests run; an absolute one as it is.
+pub fun beside_test(path: str) -> str {
+    return path_m.join(path_m.parent(stdtest.file()).unwrap_or(""), path)
 }
 
 // "" when `img` is the picture at `path`, else why not (and the new and
