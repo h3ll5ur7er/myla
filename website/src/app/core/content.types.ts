@@ -43,6 +43,8 @@ export interface ApiMember {
 
 export interface ApiItem extends ApiMember {
   id: string;
+  // its file: the module's, or the internal part's it is passed on from
+  source: string;
   target: string;
   trait: string;
   members: ApiMember[];

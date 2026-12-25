@@ -34,6 +34,8 @@ module added and lists of the test's own:
   or internal; the project tool refuses a pattern of it that the list doesn't
   cover, that names no module, or that names the root module of a list of
   public modules;
+- what a public module passes on from an internal one has the public module's
+  name in a message, and is in its reference (`PassedOn`, MYLA-2140);
 - the documentation tool leaves internal modules out (the language server's
   completion is in _lsp_scenarios.py, `ProjectScenarios`).
 """
@@ -574,6 +576,182 @@ class LibraryRoot(_Tree):
                      "ui/cells/cell.my": "pub fun x() -> int {\n    return 9\n}\n"})
         proc = self.run_myla("interp", os.path.join(own, "main.my"), "--stdlib", self.lib)
         self.assertEqual((proc.stdout, proc.returncode), ("9\n", 0), proc.stderr)
+
+
+# A package whose public modules pass items on from internal ones, under
+# their names and others, and what a program that uses it wrongly is told.
+MAIL_FILES = {
+    "myla.toml": '[package]\nname = "mail"\nversion = "1.0.0"\n[modules]\ninternal = ["message", "wire", "box.*"]\n',
+    "mail.my": """\
+// mail: letters.
+
+pub from .message import Letter, letter, secret, Stamp as Mark
+from .wire import Wire, sent
+import .box.slot as slot
+
+// How many `l` is.
+pub fun count(l: Letter) -> int {
+    return sent(l) + slot.room()
+}
+""",
+    "message.my": """\
+// mail.message: internal.
+
+from .wire import Wire
+
+// A letter.
+#derive(Eq)
+pub struct Letter {
+    // what it says
+    text: str,
+    priv seen: bool,
+}
+
+// What a program can't name.
+pub struct Secret { n: int }
+
+pub enum Stamp { Red, Blue }
+
+impl Letter {
+    // Its length.
+    #test(Letter { text: "ab", seen: false })[2]
+    fun size(self) -> int { return self.text.len() }
+}
+
+impl Format for Letter {
+    fun format(self, spec: str) -> str { return self.text }
+}
+
+impl Wire for Letter {
+    fun bytes(self) -> int { return 1 }
+}
+
+impl Secret {
+    fun it(self) -> int { return self.n }
+}
+
+// A letter that says `text`.
+#test("a")[Letter { text: "a", seen: false }]
+pub fun letter(text: str) -> Letter { return Letter { text: text, seen: false } }
+
+pub fun secret() -> Secret { return Secret { n: 1 } }
+
+pub fun unlisted() { }
+""",
+    "wire.my": """\
+pub from .message import Letter
+
+pub trait Wire { fun bytes(self) -> int }
+
+pub fun sent<T: Wire>(x: T) -> int { return x.bytes() }
+
+impl Letter {
+    // Whether it is empty.
+    fun blank(self) -> bool { return self.text == "" }
+}
+
+impl bool {
+    // One for true.
+    fun flag(self) -> int { return if self { 1 } else { 0 } }
+}
+
+impl Wire for bool {
+    fun bytes(self) -> int { return 1 }
+}
+""",
+    "box/box.my": "pub from .slot import Slot\npub from ..message import Letter, Stamp\n",
+    "box/slot.my": "pub struct Slot { at: int }\n\npub fun room() -> int { return 0 }\n",
+}
+
+
+class PassedOn(_Tree):
+    """What a public module passes on from an internal one is the public
+    module's to a program: in a message and in the reference (MYLA-2140)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.mail = os.path.join(cls.tmp, "mail")
+        _write(cls.mail, MAIL_FILES)
+
+    def told(self, source: str, mail: str = "", *flags: str) -> str:
+        """The first line of what `check` says of the program `source`."""
+        proc = self.run_myla("check", self.program("mail_app.my", source), "--package", f"mail={mail or self.mail}", *flags)
+        self.assertEqual((proc.stdout, proc.returncode), ("", 1))
+        return proc.stderr.split("\n")[0]
+
+    def test_a_message_names_the_public_module(self) -> None:
+        wrong = "cannot assign value of type '{}' to binding of type 'int32'"
+        for imports, value, name in (
+                ("import mail", 'mail.letter("a")', "mail.Letter"),
+                ("import mail", '[mail.letter("a")]', "[mail.Letter]"),
+                ("import mail", "mail.Mark.Red", "mail.Mark"),                  # by the name it has there
+                ("import mail.box as box", "box.Stamp.Red", "box.Stamp"),       # (`mail` isn't loaded)
+                ("import mail.box as box\nimport mail", "box.Stamp.Red", "mail.Mark"),    # the nearest above it, not the first
+                ("import mail", "mail.secret()", "message.Secret")):            # none passes it on
+            with self.subTest(value=value):
+                self.assertEqual(self.told(f"{imports}\n\nfun main() {{\n    let n: int = {value}\n}}\n"),
+                                 "type error: " + wrong.format(name))
+
+    def test_a_function_and_a_method(self) -> None:
+        self.assertEqual(self.told("import mail\n\nfun main() {\n    let l = mail.letter()\n}\n"),
+                         "type error: function 'mail.letter' expects 1 argument(s), got 0")
+        self.assertEqual(self.told('import mail\n\nfun main() {\n    mail.letter("a").nope()\n}\n'),
+                         "type error: type 'mail.Letter' has no method 'nope'")
+
+    def test_inside_the_package_a_part_has_its_own_name(self) -> None:
+        path = os.path.join(self.tmp, "inside", "mail.my")
+        _write(os.path.dirname(path), {**MAIL_FILES, "mail.my": "from .message import letter\n\nfun f() -> int {\n    return letter(\"a\")\n}\n"})
+        proc = self.run_myla("check", path)
+        self.assertIn("message.Letter", proc.stderr.split("\n")[0])
+        self.assertEqual(proc.returncode, 1)
+
+    def test_the_hint_that_names_a_type_s_module(self) -> None:
+        lib = os.path.join(self.tmp, "lib")
+        shutil.copytree(os.path.join(STDLIB_ROOT, "std"), os.path.join(lib, "std"))
+        _write(lib, {"std/myla.toml": '[package]\nname = "std"\nversion = "1.0.0"\n[modules]\ninternal = ["post.*"]\n',
+                     "std/post/post.my": "pub from .part import Card\n",
+                     "std/post/part.my": "#derive(Eq)\npub struct Card { n: int }\n\nimpl Format for Card {\n    fun format(self, spec: str) -> str { return \"card\" }\n}\n"})
+        self.assertEqual(self.told("from std.post import Card\n\nimpl Eq for Card {\n    fun eq(self, other: Card) -> bool { return true }\n}\n\nfun main() { }\n",
+                                   "", "--stdlib", lib),
+                         "type error: type 'post.Card' derives Eq in std.post: it can't have an explicit 'impl Eq for post.Card'")
+        proc = self.run_myla("check", self.program("twice.my", "from std.post import Card\n\nimpl Format for Card {\n    fun format(self, spec: str) -> str { return \"\" }\n}\n\nfun main() { }\n"),
+                             "--stdlib", lib)
+        self.assertIn("note: the other impl is std.post's, at ", proc.stderr)
+
+    def documented(self, *flags: str) -> dict[str, list[dict]]:
+        files = [os.path.join(self.mail, *f.split("/")) for f in ("mail.my", "message.my", "wire.my", "box/box.my", "box/slot.my")]
+        proc = subprocess.run([myla_tool("tools/doc/main.my", "doc"), *flags, *files], capture_output=True, text=True, timeout=300)
+        self.assertEqual((proc.stderr, proc.returncode), ("", 0))
+        return {m["name"]: m["items"] for m in json.loads(proc.stdout)}
+
+    def test_the_reference_lists_what_a_module_passes_on(self) -> None:
+        api = self.documented()
+        self.assertEqual(list(api), ["mail", "mail.box"])
+        shown = [(i["kind"], i["signature"], [m["name"] for m in i["members"]]) for i in api["mail"]]
+        self.assertEqual(shown, [
+            ("function", "fun count(l: Letter) -> int", []),
+            ("struct", "struct Letter", ["text"]),
+            ("impl", "impl Letter", ["size"]),
+            ("impl", "impl Format for Letter", ["format"]),
+            ("impl", "impl Letter", ["blank"]),                  # in another part than the type
+            ("function", "fun letter(text: str) -> Letter", []),
+            ("function", "fun secret() -> Secret", []),
+            ("enum", "enum Mark", ["Red", "Blue"]),              # by the name it has here
+            ("impl", "impl bool", ["flag"]),                     # (`impl Wire for bool`: Wire is no program's)
+        ])
+        letter = api["mail"][1]
+        self.assertEqual((letter["doc"], letter["members"][0]["doc"]), ("A letter.", "what it says"))
+        self.assertEqual(letter["path"], os.path.join(self.mail, "message.my"))
+        self.assertEqual(api["mail"][0]["path"], "")             # the module's own file
+        self.assertEqual(api["mail"][2]["members"][0]["tests"], ['#test(Letter { text: "ab", seen: false })[2]'])
+        self.assertEqual(api["mail"][5]["tests"], ['#test("a")[Letter { text: "a", seen: false }]'])
+        self.assertEqual([i["name"] for i in api["mail.box"] if i["kind"] != "impl"], ["Slot", "Letter", "Stamp"])
+
+    def test_the_reference_with_the_internal_modules(self) -> None:
+        api = self.documented("--internal")
+        self.assertEqual(list(api), ["mail", "mail.message", "mail.wire", "mail.box", "mail.box.slot"])
+        self.assertIn("unlisted", [i["name"] for i in api["mail.message"]])
 
 
 def _patterns(library: str, key: str = "internal") -> list[str]:
