@@ -339,6 +339,96 @@ async fun main() {
 }
 """
 
+# Payloads taken out and put back under nested patterns, guards and `|`; a
+# `while let` over the place it assigns; tuples, maps, `become` and `?`.
+PATTERNS = """
+struct P { d: [int], s: str }
+enum A { X(P), Y(P, int), Z }
+enum B { One(A, P), Two(A), Nil }
+struct W { b: B, a: A, ps: [P], m: [str: P], t: (P, P), o: Option<P> }
+fun p(k: int) -> P { return P { d: [k, k], s: f"{k}" } }
+fun sp(x: P) -> str { return f"{x.d[0]}/{x.d[1]}/{x.s}" }
+fun sa(a: A) -> str { return match a { X(q) => "X" + sp(q), Y(q, n) => f"Y{sp(q)}{n}", Z => "Z" } }
+fun sb(b: B) -> str { return match b { One(a, q) => "1" + sa(a) + sp(q), Two(a) => "2" + sa(a), Nil => "N" } }
+impl W {
+    fun nested(var self, c: int) {
+        match self.b {
+            One(X(q), r) if c > 1 => {
+                var z = q
+                z.d[0] += 1
+                self.b = B.One(A.Y(z, 3), r)
+            }
+            One(Y(q, n), r) => {
+                var z = q
+                z.d[1] += n
+                var y = r
+                y.d[0] = 8
+                self.b = B.One(A.X(y), z)
+            }
+            One(a, r) => { self.a = a; self.b = B.Two(A.X(r)) }
+            Two(X(q) | Y(q, _)) => { var z = q; z.d[0] += 5; self.b = B.One(A.Y(z, 1), q) }
+            Two(a) => { self.b = B.Nil; self.a = a }
+            Nil => { self.b = B.Two(self.a) }
+        }
+    }
+    fun opt(var self) -> int {
+        while let Some(q) = self.o {
+            var z = q
+            z.d[0] -= 1
+            if z.d[0] < 0 { self.o = None } else { self.o = Some(z) }
+        }
+        return 1
+    }
+    fun tup(var self) {
+        let (a, b) = self.t
+        var c = a
+        c.d[0] += 1
+        self.t = (b, c)
+    }
+    fun maps(var self) {
+        let q = self.m.remove("k")
+        let old = self.ps
+        self.ps = [p(9)]
+        self.ps.push(old[0])
+        self.m["k"] = self.ps[0]
+        self.m["k"].d[0] = 77
+        self.m["j"] = old[0]
+    }
+}
+fun last(xs: [P], n: int) -> P {
+    if n == 0 { return xs[0] }
+    var ys = xs
+    ys[0].d[0] += 1
+    become last(ys, n - 1)
+}
+fun fails(w: W) -> Option<P> {
+    let v = w
+    let q = v.o?
+    let t = v.t
+    var r = t.0
+    r.s = q.s
+    return Some(r)
+}
+fun main() {
+    for round in 0..3 {
+        for c in 0..4 {
+            var w = W { b: B.One(A.X(p(1)), p(2)), a: A.Y(p(3), 4), ps: [p(5), p(6)], m: ["k": p(7)], t: (p(1), p(2)), o: Some(p(3)) }
+            let w0 = w
+            for i in 0..8 { w.nested((c + i) % 3); print(sb(w.b) + " " + sa(w.a)) }
+            w.tup(); w.tup(); w.tup()
+            print(sp(w.t.0) + sp(w.t.1))
+            w.maps()
+            print(sp(w.m["k"]) + sp(w.m["j"]) + sp(w.ps[0]) + sp(w.ps[1]))
+            print(match fails(w) { Some(q) => sp(q), None => "-" })
+            print(w.opt())
+            print(match fails(w) { Some(q) => sp(q), None => "-" })
+            print(sp(last(w.ps, 3)) + sp(w.ps[0]))
+            print(sb(w0.b) + sa(w0.a) + sp(w0.t.0) + sp(w0.m["k"]) + sp(w0.ps[0]) + (match w0.o { Some(q) => sp(q), None => "-" }))
+        }
+    }
+}
+"""
+
 # What takes a picture of 20 MiB from one owner to the next, by the argument.
 BIG = """import std.process as process
 import std.num as num
@@ -443,6 +533,9 @@ class Values(unittest.TestCase):
 
     def test_other_holders(self) -> None:
         self.same(OTHERS)
+
+    def test_patterns(self) -> None:
+        self.same(PATTERNS)
 
     def test_generated_programs(self) -> None:
         for seed in range(12):
