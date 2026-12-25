@@ -14,6 +14,7 @@ import unittest
 
 from ._native import CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, linux_only
 from ._tools import STDLIB_ROOT, selfhost_tool
+from .test_std_modules import OWN_PLATFORM
 from .test_wasm import HAVE_WASM, WASM_SKIP
 
 _REPO = os.path.dirname(STDLIB_ROOT)
@@ -216,9 +217,11 @@ class Native(_Files):
         self.as_one_by_one(["two.my", "two.my"], "--native")
 
     def test_the_librarys_modules(self) -> None:
-        # in std's own package, internal modules too, and std.test, which
-        # every harness imports
-        std = [os.path.join(STDLIB_ROOT, "std", *n.split("/")) + ".my" for n in ("list", "window/keys", "window/x11", "test", "process", "json", "platform/platform")]
+        # in std's own package, internal modules too, std.test, which every
+        # harness imports, and this machine's platform module (another's
+        # doesn't build here: Linux's failed on Windows itself)
+        std = [os.path.join(STDLIB_ROOT, "std", *n.split("/")) + ".my"
+               for n in ("list", "window/keys", "window/x11", "test", "process", "json", OWN_PLATFORM[HOST_TARGET])]
         ui = [os.path.join(STDLIB_ROOT, "ui", n + ".my") for n in ("layout", "theme")]
         out, _, code = self.as_one_by_one(std + ui, "--native")
         self.assertEqual(code, 0, out)
