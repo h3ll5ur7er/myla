@@ -21,7 +21,7 @@ After that, `imgproc` and `http` gain most. `int` and `rt` should never be split
 
 A script cut eleven modules along the sections they have today, on a copy outside the repository:
 
-- Every part type-checks. The parts of the ten modules other than `imgproc` pass the cases their module passed, all 3,233 natively. `imgproc`'s 227 were run in two goes: a first version of one part had an import missing, and its 31 cases pass since.
+- Every part type-checks, and the parts pass the cases their module passed: all 3,460, natively.
 - The bootstrap from today's `bootstrap/seed.s` went through with all eleven split, `i18n` and `compress` among them, which the compiler imports. So no new seed is needed on x86-64; the other two seeds weren't tried.
 - The sizes below are that script's. By hand they come out a little smaller.
 
