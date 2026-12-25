@@ -463,9 +463,20 @@ enum Pending {
     Advancing(int64)
 }
 
+// What a request goes on with once the frame that follows it is painted.
+enum After {
+    // the line answered
+    Say(str)
+    // the window's picture, or the tree, answered
+    Shot
+    Tree
+    // the request waited on looked at
+    Check
+}
+
 // The server of a run (internal to the loop): off, or the requests the
 // accepting task posts, the client's connection once it said `hello`, the
-// request waited on.
+// request waited on, what the next frame is waited for.
 pub struct Server {
     priv on: bool,
     priv incoming: Option<Channel<Incoming>>,
@@ -473,12 +484,15 @@ pub struct Server {
     priv path: str,
     priv conn: Option<Conn>,
     priv pending: Option<Pending>,
+    priv after: Option<After>,
+    // whether the client ended the run
+    priv ended: bool,
     priv waker: Option<Waker>,
 }
 
 // A server that is off.
 pub fun server_off() -> Server {
-    return Server { on: false, incoming: None, socket: None, path: "", conn: None, pending: None, waker: None }
+    return Server { on: false, incoming: None, socket: None, path: "", conn: None, pending: None, after: None, ended: false, waker: None }
 }
 
 // The server MYLA_UI_AUTOMATION asks for, started in the run's group `g`,
@@ -539,7 +553,7 @@ pub async fun start(k: Waker, g: Group<()>) -> Server {
     let incoming: Channel<Incoming> = task.unbounded()
     let s = socket
     let accepting = await g.spawn(async () => { await accept_client(s, token, incoming, k) })
-    return Server { on: true, incoming: Some(incoming), socket: Some(socket), path: path, conn: None, pending: None,
+    return Server { on: true, incoming: Some(incoming), socket: Some(socket), path: path, conn: None, pending: None, after: None, ended: false,
                     waker: Some(k) }
 }
 
@@ -603,6 +617,16 @@ impl Server {
     // Whether it serves (else the loop never asks it anything).
     priv fun serving(self) -> bool {
         return self.on
+    }
+
+    // Whether `serve` is to be called again now, a frame painted before.
+    priv fun mid_request(self) -> bool {
+        return self.after.is_some()
+    }
+
+    // Whether a frame is to be painted before `serve` is called.
+    priv fun wants_frame(self) -> bool {
+        return self.after.is_some() || self.pending.is_some()
     }
 
     // A listener of the window's wakes, taken before the loop looks for
@@ -670,27 +694,34 @@ fun driver<S: Model<M, D>, M, D>(rt: Runtime<S, M, D>, w: Window) -> TestApp<S, 
                      clock_ms: 0i64, win: w, bar: system_bar(), served: true }
 }
 
-// The run's state as a request leaves it: the server, the runtime, the
-// window, and whether the run goes on.
+// The run's state as a request leaves it: the server, the runtime and the
+// window.
 pub struct Served<S, M, D> {
     server: Server,
     rt: Runtime<S, M, D>,
     win: Window,
-    going: bool,
 }
 
 // The requests that wait served, in the group `g` (the run's, where the
-// jobs they ask for start), one at a time: a request waited on first, then
-// the new ones until one must be waited on.
+// jobs they ask for start), one at a time: the one the frame just painted
+// was for or one waited on first, then the new ones until one must be waited
+// on or a frame painted.
+//
+// The loop paints (`Server.wants_frame`, `mid_request`), not this function:
+// it has the run's state beside the loop's own, and the first pixel drawn
+// with two holders copies the whole canvas (MYLA-2073).
 pub async fun serve<S: Model<M, D>, M, D>(sv: Server, rt: Runtime<S, M, D>, w: Window, g: Group<()>) -> Served<S, M, D> {
-    var st = Served { server: sv, rt: rt, win: w, going: true }
+    var st = Served { server: sv, rt: rt, win: w }
     let Some(incoming) = sv.incoming else {
         return st
     }
-    if st.server.pending.is_some() {
-        st = await check_pending<S, M, D>(st, g)
+    if let Some(a) = st.server.after {
+        st.server.after = None
+        st = await finish<S, M, D>(st, a)
+    } else if st.server.pending.is_some() {
+        st = await check_pending<S, M, D>(st)
     }
-    while st.server.pending.is_none() && st.going {
+    while !st.server.wants_frame() && !st.server.ended {
         match await incoming.try_recv() {
             Ok(Opened(c)) => {
                 st.server.conn = Some(c)
@@ -728,19 +759,23 @@ fun window_json(k: float, w: Window) -> Json {
     return json.obj(fields)
 }
 
-// The frame that follows, painted and shown when anything changed; the
-// jobs the request asked for started.
-async fun painted<S: Model<M, D>, M, D>(start: Served<S, M, D>, g: Group<()>) -> Served<S, M, D> {
+// The rest of a request, its frame painted.
+async fun finish<S: Model<M, D>, M, D>(start: Served<S, M, D>, a: After) -> Served<S, M, D> {
     var st = start
-    let n = await st.rt.drain()
-    await st.rt.start_jobs(g)
-    st.win = st.rt.ask_window(st.win)
-    st.rt.tick(st.win.now())
-    if st.rt.dirty() {
-        let (img, rs) = st.rt.frame()
-        if rs.len() > 0 {
-            let shown = st.win.present(img, rs)
+    match a {
+        Say(line) => { await st.server.say(line) }
+        Shot => {
+            match st.win.screenshot() {
+                Ok(img) => { await st.server.say(frame_line(img, image.rect(0, 0, img.width, img.height), st.rt.env.scale)) }
+                Err(e) => { await st.server.say(error_line(f"no screenshot: {e}", "")) }
+            }
         }
+        Tree => {
+            let (s, ns) = nodes_now(st)
+            st = s
+            await st.server.say(tree_line(ns))
+        }
+        Check => { st = await check_pending<S, M, D>(st) }
     }
     return st
 }
@@ -762,7 +797,7 @@ async fun take<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request, g: Grou
         Bad(why) => { await st.server.say(error_line(why, "")) }
         Close => {
             await st.server.say(OK_LINE)
-            st.going = false
+            st.server.ended = true
         }
         Windows => {
             let line = json.to_string(json.obj([("windows", json.arr([window_json(st.rt.env.scale, st.win)]))]))
@@ -787,43 +822,36 @@ async fun take<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request, g: Grou
             }
             await st.server.say(json.to_string(json.obj([("found", nodes_json(found))])))
         }
-        Old(cs) => { st = await take_old<S, M, D>(st, cs, g) }
-        Screenshot => {
-            st = await painted(st, g)
-            match st.win.screenshot() {
-                Ok(img) => { await st.server.say(frame_line(img, image.rect(0, 0, img.width, img.height), st.rt.env.scale)) }
-                Err(e) => { await st.server.say(error_line(f"no screenshot: {e}", "")) }
-            }
-        }
+        Old(cs) => { st = await take_old<S, M, D>(st, cs) }
+        Screenshot => { st.server.after = Some(After.Shot) }
         Settle(ms) => {
             st.server.pending = Some(Pending.Settling(after(ms)))
             await st.server.wake_in(ms, g)
-            st = await check_pending(st, g)
+            st.server.after = Some(After.Check)
         }
         Wait(q, gone, ms) => {
             st.server.pending = Some(Pending.Waiting(q, gone, after(ms)))
             await st.server.wake_in(ms, g)
-            st = await check_pending(st, g)
+            st.server.after = Some(After.Check)
         }
         Advance(ms) => {
             if st.win.is_headless() {
                 // a headless window's clock is virtual: moved on at once
                 st.win.advance((ms as int64) * 1000000i64)
-                st = await painted(st, g)
-                await st.server.say(OK_LINE)
+                st.server.after = Some(After.Say(OK_LINE))
             } else {
                 st.server.pending = Some(Pending.Advancing(after(ms)))
                 await st.server.wake_in(ms, g)
             }
         }
-        _ => { st = await act<S, M, D>(st, r, g) }
+        _ => { st = await act<S, M, D>(st, r) }
     }
     return st
 }
 
 // Protocol 1's commands done: events through the driver, as `ui.test`
 // sends them; a size, a theme, the tree; `{"ok":true}` after the frame.
-async fun take_old<S: Model<M, D>, M, D>(start: Served<S, M, D>, cs: [Command], g: Group<()>) -> Served<S, M, D> {
+async fun take_old<S: Model<M, D>, M, D>(start: Served<S, M, D>, cs: [Command]) -> Served<S, M, D> {
     var st = start
     for c in cs {
         match c {
@@ -859,18 +887,14 @@ async fun take_old<S: Model<M, D>, M, D>(start: Served<S, M, D>, cs: [Command], 
                 st.rt.full = true
             }
             Tree => {
-                st = await painted(st, g)
-                let (s, ns) = nodes_now(st)
-                st = s
-                await st.server.say(tree_line(ns))
+                st.server.after = Some(After.Tree)
                 return st
             }
             Redraw => { st.rt.full = true }
-            Quit => { st.going = false }
+            Quit => { st.server.ended = true }
         }
     }
-    st = await painted(st, g)
-    await st.server.say(OK_LINE)
+    st.server.after = Some(After.Say(OK_LINE))
     return st
 }
 
@@ -887,7 +911,7 @@ fun one_of(q: Query, ns: [Semantic]) -> str {
 // One of the in-process driver's actions done by `TestApp`'s method on the
 // run's runtime and window, its queries checked first (an action whose
 // query doesn't find exactly one element does nothing).
-async fun act<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request, g: Group<()>) -> Served<S, M, D> {
+async fun act<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request) -> Served<S, M, D> {
     let (s0, ns) = nodes_now(start)
     var st = s0
     let qs = match r {
@@ -936,14 +960,13 @@ async fun act<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request, g: Group
     }
     st.rt = app.rt
     st.win = app.win
-    st = await painted(st, g)
-    await st.server.say(OK_LINE)
+    st.server.after = Some(After.Say(OK_LINE))
     return st
 }
 
 // The request waited on, answered if it is done or its time ran out.
-async fun check_pending<S: Model<M, D>, M, D>(start: Served<S, M, D>, g: Group<()>) -> Served<S, M, D> {
-    var st = await painted(start, g)
+async fun check_pending<S: Model<M, D>, M, D>(start: Served<S, M, D>) -> Served<S, M, D> {
+    var st = start
     let Some(p) = st.server.pending else {
         return st
     }
@@ -979,8 +1002,7 @@ async fun check_pending<S: Model<M, D>, M, D>(start: Served<S, M, D>, g: Group<(
         Advancing(by) => {
             if now >= by {
                 st.server.pending = None
-                st = await painted(st, g)
-                await st.server.say(OK_LINE)
+                st.server.after = Some(After.Say(OK_LINE))
             }
         }
     }

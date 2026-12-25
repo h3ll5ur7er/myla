@@ -8,7 +8,7 @@ suites run for) and run in its own window (`show`), headless:
 
 - `Protocol` speaks the protocol from Python, as a script in any language
   would: where the program says it listens, `hello` and its token, a request
-  of each kind and its answer, the errors, an address off loopback refused,
+  of each kind and its answer, no copy of the canvas for one (MYLA-2073), the errors, an address off loopback refused,
   a Unix socket, the client's end ending the program, nothing when the
   variable is unset, and an interpreted program served alike.
 - `EndToEnd` runs `tests/ui_automation/`'s Myla tests, which start the
@@ -169,6 +169,30 @@ class Protocol(unittest.TestCase):
             self.assertEqual((code, out), (0, "ended with 3 items\n"), err)
         finally:
             s.rest()
+
+    @unittest.skipUnless(BUILD_TARGET == "x86_64-linux", "counts this machine's page faults")
+    def test_a_request_copies_no_canvas(self) -> None:
+        # a canvas over 16 MiB, whose copy is 5120 pages of fresh memory
+        s = Session({"MYLA_THREADS": "1"})
+        try:
+            s.hello()
+            self.assertEqual(s.ask({"resize": {"width": 2560, "height": 2048}}), {"ok": True})
+            for what, request in (("type", {"type_into": {"by": "id", "text": "draft"}, "text": "a"}),
+                                  ("redraw", {"redraw": True})):
+                for _ in range(4):
+                    self.assertEqual(s.ask(request), {"ok": True})
+                before = self.faults(s.proc.pid)
+                for _ in range(20):
+                    s.ask(request)
+                self.assertLess((self.faults(s.proc.pid) - before) / 20, 300, f"page faults a request ({what})")
+            self.assertEqual(s.ask({"close": True}), {"ok": True})
+            s.end()
+        finally:
+            s.rest()
+
+    def faults(self, pid: int) -> int:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            return int(f.read().rsplit(")", 1)[1].split()[7])
 
     def test_errors_are_answered_and_change_nothing(self) -> None:
         s = Session()

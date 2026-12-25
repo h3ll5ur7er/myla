@@ -1370,12 +1370,29 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
         }
         if SOCKETS && features.AUTOMATION && auto.serving() {
             // the client's requests, after the inbox: each answered once the
-            // frame that followed it is painted
-            let st = await automation.serve<S, M, D>(auto, rt, w, g)
-            auto = st.server
-            rt = st.rt
-            w = st.win
-            if !st.going || rt.closing {
+            // frame that followed it is painted (here, where the canvas and
+            // the window have one holder)
+            var more = true
+            while more {
+                if auto.wants_frame() {
+                    let n = await rt.drain()
+                    await rt.start_jobs(g)
+                    w = rt.ask_window(w)
+                    rt.tick(w.now())
+                    if rt.dirty() {
+                        let (img, rs) = rt.frame()
+                        if rs.len() > 0 {
+                            let shown = w.present(img, rs)
+                        }
+                    }
+                }
+                let st = await automation.serve<S, M, D>(auto, rt, w, g)
+                auto = st.server
+                rt = st.rt
+                w = st.win
+                more = auto.mid_request()
+            }
+            if auto.ended || rt.closing {
                 w.close()
                 break
             }
