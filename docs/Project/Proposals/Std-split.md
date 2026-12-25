@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` is split and the repairs are done** ([regex as it was split](#regex-as-it-was-split)); `jpeg` is next, once it is `std.image.jpeg`. The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -209,6 +209,33 @@ All 1,967 cases run as before (1,935 of them in `cases`, the others beside their
 | Binary, bytes | 77,104 | 76,552 | −552 |
 
 Only a function of the caller's own file is inlined, so a cut can cost time where a program runs. Here it costs next to nothing: compiling patterns, searching with either engine, captures and replacing over 200 kB took at most 0.8% more instructions.
+
+## jpeg as it was split
+
+On 25 December 2026, as `std.image.jpeg` in `lib/std/image/jpeg/`. The cut is the table's above, but for two things the first try showed:
+
+- **The conversion to RGB is in `decoder`, not in `tables`.** In `tables`, its two functions for a pixel were calls again: a CMYK picture took 10.4% more instructions to decode, a YCCK one 12.8%. Beside their loop nothing is dearer.
+- **`encode` in the root calls the encoder's `encoded`**, and the reading of the EXIF orientation is in `decoder`, which needs it for the metadata.
+
+| File | Lines |
+| --- | --: |
+| `jpeg.my` | 185 |
+| `tables.my` | 339 |
+| `decoder.my` | 1,441 |
+| `encoder.my` | 651 |
+| `cases.my` | 272 |
+
+All 89 cases run as before (18 of them in `cases`), and the reference has the same items. The public types stayed in the root, though they could be in a part now: `decoder` needs one of them and `encoder` the other, and a reader finds the whole API in one short file.
+
+| Instructions, millions | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 126.20 | 124.93 | −1.0% |
+| the same, `--stdlib` | 127.04 | 130.43 | +2.7% |
+| `myla build` | 706.5 | 707.1 | +0.1% |
+| hello world, check | 22.97 | 22.98 | |
+| Binary, bytes | 111,784 | 112,320 | +536 |
+
+Decoding (4:2:0, 4:2:2, 4:4:4, gray, progressive, CMYK, YCCK) and encoding (4:2:0, 4:2:2, 4:4:4, gray) take the same number of instructions as before.
 
 ## Tests that reach lib/ui's inside
 
