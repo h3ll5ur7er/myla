@@ -76,6 +76,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `main.my` | 234 | CLI argument parsing and dispatch |
 | `repl.my` | 591 | `myla repl` |
 | `harness.my` | 776 | The program `myla test --native` builds (a function per case, structural eq and repr per type) |
+| `harness_set.my`, `test_files.my` | 250/120 | Several files' harnesses as modules of one program (each file's run by `MYLA_TEST_PART`), and `myla test`'s report on several files |
 | `preview_cmd.my` | 340 | `myla preview` (MYLA-1264): `previews_of` (the entry's `#preview` functions from the checked decls), `listing_json`, `preview_source` (the file with its entry point blanked, as the harness does, and a generated `#main` calling `ui.host.serve`), built through `run_cmd.cached_build(file, opts, root, "preview")` (an entry of its own); the program's stderr read for a runtime error, which becomes the protocol's `error` line (`error_line`) |
 | `test_programs.my` | 208 | `// input:/output:/exit:/stderr:` blocks of a project's test programs |
 | `project.my`, `project_cmd.my`, `fetch.my` | 1040/457/242 | Project tool (`myla.toml`, lock, commands, Git deps) |
