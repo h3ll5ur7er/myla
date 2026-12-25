@@ -46,12 +46,12 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
 from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, forging_std, linux_only, native_build, run_argv, selfhost_run,
                       write_program)
+from ._tools import log_figures
 
 # A lot's primitives (MYLA-468, std.http's parked connections) on both
 # runners: sockets parked with deadlines and tags, two made readable in
@@ -517,8 +517,8 @@ class RoundTrips(_Built):
         # the three times in the log whether it passes or not, so a runner's
         # margin can be compared between commits (a failure on the native
         # aarch64 runner had no passing run's numbers to compare with)
-        sys.stderr.write(f"\nRoundTrips: {alone} µs alone, {crowded} µs beside 50,000 waiting frames, "
-                         f"{again} µs alone again; limit {1.5 * base + 5000:.0f} µs\n")
+        log_figures(f"RoundTrips: {alone} µs alone, {crowded} µs beside 50,000 waiting frames, "
+                    f"{again} µs alone again; limit {1.5 * base + 5000:.0f} µs")
         self.assertLess(crowded, 1.5 * base + 5000,
                         f"{crowded} µs beside 50,000 waiting frames, {alone} µs alone before, {again} µs after")
 
@@ -567,8 +567,8 @@ class Accepts(_Built):
         # listener again (200 connections times 2,000 wakes). The figures
         # in the log whether it passes or not, so a runner's margin can be
         # compared between commits (Windows counts CPU time in 15.6 ms ticks)
-        sys.stderr.write(f"\nAccepts: {many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s "
-                         f"the run), {few:.3f} s beside 200 ({few_whole:.3f} s); limit {1.5 * few + 0.05:.3f} s\n")
+        log_figures(f"Accepts: {many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s "
+                    f"the run), {few:.3f} s beside 200 ({few_whole:.3f} s); limit {1.5 * few + 0.05:.3f} s")
         self.assertLess(many, 1.5 * few + 0.05,
                         f"{many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s the run), "
                         f"{few:.3f} s beside 200 ({few_whole:.3f} s)")
