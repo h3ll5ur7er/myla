@@ -268,7 +268,10 @@ impl Client {
             Reset => {
                 self.pre = composition("")
                 self.visible = false
-                return if self.bus.is_some() && self.inside { [self.message("Reset", [])] } else { [] }
+                // (also to a context that was told of the focus's loss
+                // already, when another event came before the one the
+                // program dropped the text at: its engine keeps the word)
+                return if self.bus.is_some() { [self.message("Reset", [])] } else { [] }
             }
         }
         return self.told()
