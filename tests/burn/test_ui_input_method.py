@@ -350,6 +350,9 @@ class FakeIbus(_OnXvfb):
                 # the window's focus lost
                 self.keys("f")
                 self.expect("notes", ("<e>", "f"))
+                # (a key let go just before: the focus's loss is behind
+                # another event, and the engine must still be told to forget)
+                self.x.send(self.win, 2, self.x.input_event(3, self.x.keycode(ord("f")), self.win, 1, 1, 0))
                 self.focus(False)
                 self.expect("notes", ("<e>f", ""))
                 self.focus(True)

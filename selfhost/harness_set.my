@@ -1,0 +1,259 @@
+// harness_set.my -- the cases of several files run natively, one program for
+// as many of them as can be one (MYLA-2057), so that what they import is
+// compiled once: `myla test a.my b.my --native` and a project's.
+//
+// Each file is checked alone, as `myla test` of it is, and gets the harness
+// it would have alone (harness.my). Files that are of the same package and
+// find their imports from the same root then become the modules of one
+// program, a set, each read with its harness in it. The set's `#main` calls
+// the harness's of the file MYLA_TEST_PART names, by its place in the set,
+// and the program is run once for each file: from its `#main` on, a file's
+// run is what it is alone, and so are its report, its child processes, its
+// time limits and its standard error.
+//
+// The files' own names can't clash, as each is a module; what a program has
+// once for all its modules can (a method on `[int]`, a trait's impl for
+// `str`). A set that doesn't compile is cut in two halves, each tried again,
+// down to a file alone, which is built and reported as it always was: no
+// error of a set is ever shown. Files with an async case are sets of their
+// own, since their `#main` is an `async fun`, and that would run the others'
+// cases in a task.
+
+from std.fs import make_dir_all, remove_dir_all
+from std.io import eprintln
+from .loader import LoadOptions, normalize, is_std_module, package_of, PLATFORM_FOLDER, copied_modules
+from .driver import harnessed, harnessed_tests, run_harness, Harnessed, compile_program, link_program, scratch_dir, scratch_sep
+from .harness import Harness
+from .interp import TestOptions, TestRun
+from .target import Target, Names
+from .project import parent_dir
+
+// The name of a set's own module, beside its files: no file's (D399).
+const SET_FILE: str = "__myla_test_set.my"
+
+// A file of the run: what checking it gave, and the program it is in, by its
+// place in `HarnessSet.programs` (-1: none, it is built alone), as which
+// part of it.
+struct Member { checked: Result<Harnessed, str>, program: int32, part: int32 }
+
+// The files of a run, in order, and the programs built for them, each in a
+// scratch directory (`dir`).
+pub struct HarnessSet { members: [Member], programs: [str], dir: str }
+
+// The files `files` checked and the programs of their harnesses built;
+// `opts`: each file's options.
+pub fun harness_set(files: [(str, LoadOptions)], sel: TestOptions, target: Target) -> HarnessSet {
+    var set = HarnessSet { members: [], programs: [], dir: scratch_dir() }
+    for (file, opts) in files {
+        set.members.push(Member { checked: harnessed(file, opts, sel, target), program: -1, part: -1 })
+    }
+    var keys: [str] = []
+    var groups: [[int32]] = []
+    var i = 0
+    while i < set.members.len() {
+        let key = match set.members[i].checked {
+            Ok(hf) => set_key(hf),
+            Err(e) => "",
+        }
+        if key != "" {
+            var g = 0
+            while g < keys.len() && keys[g] != key { g += 1 }
+            if g == keys.len() {
+                keys.push(key)
+                groups.push([])
+            }
+            groups[g].push(i)
+        }
+        i += 1
+    }
+    for g in groups { set.build(g, target) }
+    return set
+}
+
+// What the files of one set share, as a text: the directory of the set's
+// module, how they are loaded, and whether a case is async; "" for a file
+// that must be built alone.
+fun set_key(hf: Harnessed) -> str {
+    let h = match hf.harness {
+        Some(h) => h,
+        None => { return "" },
+    }
+    // a module a target has its own copy of, which a build puts in its place
+    if hf.entry != hf.file || replaced(normalize(hf.file), normalize(hf.opts.stdlib_root)) { return "" }
+    let dir = set_dir(hf)
+    if import_path(normalize(hf.file), dir) == "" { return "" }
+    let root = if hf.opts.root != "" { hf.opts.root } else { dir }
+    return f"{dir}\n{root}\n{hf.opts.stdlib_root}\n{package_at(hf)}\n{hf.opts.program}\n{h.is_async}"
+}
+
+// The package `hf`'s file is of.
+fun package_at(hf: Harnessed) -> str {
+    var packages: [(str, str)] = []
+    for (name, dir) in hf.opts.packages { packages.push((name, normalize(dir))) }
+    return package_of(normalize(hf.file), normalize(hf.opts.stdlib_root), packages)
+}
+
+// Whether `file` is one of the modules under the library root `root` that a
+// target may replace: the platform layer's, or one of `copied_modules`.
+#test("lib/std/path.my", "lib")[true]
+#test("lib/std/path_windows.my", "lib")[true]
+#test("lib/std/platform/platform_wasm.my", "lib")[true]
+#test("lib/std/paths/x.my", "lib")[false]
+#test("path.my", "lib")[false]
+fun replaced(file: str, root: str) -> bool {
+    if file.starts_with(root + PLATFORM_FOLDER) { return true }
+    for rel in copied_modules() {
+        let stem = root + "/" + rel
+        if file == stem + ".my" || file.starts_with(stem + "_") { return true }
+    }
+    return false
+}
+
+// The directory of the module of `hf`'s set: a module of std's is imported
+// from std's own folder, whose modules may import any of it; another file
+// from the project root where it is below it, else from its own directory
+// (which is its root where none is named).
+fun set_dir(hf: Harnessed) -> str {
+    let file = normalize(hf.file)
+    if is_std_module(hf.file, hf.opts.stdlib_root) { return normalize(hf.opts.stdlib_root + "/std") }
+    if hf.opts.root != "" && import_path(file, normalize(hf.opts.root)) != "" { return normalize(hf.opts.root) }
+    return parent_dir(file)
+}
+
+// The relative import that names `file` from a module in the directory
+// `dir`, both normalized; "" where it isn't below it, or a name on the way
+// is none an import can write.
+#test("tests/ui/menu_test.my", "tests/ui")[".menu_test"]
+#test("a/b/c.my", "a")[".b.c"]
+#test("c.my", ".")[".c"]
+#test("a/c.my", "ab")[""]
+#test("../c.my", ".")[""]
+#test("a/odd-name.my", "a")[""]
+#test("a/2d.my", "a")[""]
+fun import_path(file: str, dir: str) -> str {
+    var rest = file
+    if dir != "." {
+        let above = if dir.ends_with("/") { dir } else { dir + "/" }
+        if !file.starts_with(above) { return "" }
+        rest = file[above.len():]
+    }
+    if !rest.ends_with(".my") { return "" }
+    var path = StringBuilder()
+    var start = true
+    path.append(".")
+    for c in rest[:rest.len() - 3] {
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+        if c == '/' && !start {
+            path.append(".")
+            start = true
+        } else if letter || (c >= '0' && c <= '9' && !start) {
+            path.append(format("{}", c))
+            start = false
+        } else { return "" }
+    }
+    return if start { "" } else { path.build() }
+}
+
+// The set's own module: its `#main` calls the harness of the part named.
+#test([".a", ".b.c"], false)["from .a import __myla_test_main as __myla_part_0\nfrom .b.c import __myla_test_main as __myla_part_1\nfrom std.process import env as __myla_env\n\n#main\nfun __myla_test_set() {\n    let part = match __myla_env(\"MYLA_TEST_PART\") { Some(p) => p, None => \"\" }\n    if part == \"0\" { __myla_part_0() }\n    if part == \"1\" { __myla_part_1() }\n}\n"]
+#test([".a"], true)["from .a import __myla_test_main as __myla_part_0\nfrom std.process import env as __myla_env\n\n#main\nasync fun __myla_test_set() {\n    let part = match __myla_env(\"MYLA_TEST_PART\") { Some(p) => p, None => \"\" }\n    if part == \"0\" { await __myla_part_0() }\n}\n"]
+fun set_source(imports: [str], is_async: bool) -> str {
+    var sb = StringBuilder()
+    var i = 0
+    while i < imports.len() {
+        sb.append(format("from {} import __myla_test_main as __myla_part_{}\n", imports[i], i))
+        i += 1
+    }
+    sb.append("from std.process import env as __myla_env\n\n#main\n")
+    if is_async { sb.append("async ") }
+    sb.append("fun __myla_test_set() {\n    let part = match __myla_env(\"MYLA_TEST_PART\") { Some(p) => p, None => \"\" }\n")
+    i = 0
+    while i < imports.len() {
+        sb.append(format("    if part == \"{}\" {{ {}__myla_part_{}() }}\n", i, if is_async { "await " } else { "" }, i))
+        i += 1
+    }
+    sb.append("}\n")
+    return sb.build()
+}
+
+impl HarnessSet {
+    // One program built for the members `group`, or two of its halves where
+    // they can't be one; a member left alone is built when it is run. (A
+    // file named twice is one module.)
+    fun build(var self, group: [int32], target: Target) {
+        if group.len() < 2 { return }
+        var files: [str] = []
+        var imports: [str] = []
+        var parts: [int32] = []
+        var opts: Option<LoadOptions> = None
+        var is_async = false
+        var dir = ""
+        for i in group {
+            if let Ok(hf) = self.members[i].checked {
+                if let Some(h) = hf.harness {
+                    let file = normalize(hf.file)
+                    var at = 0
+                    while at < files.len() && files[at] != file { at += 1 }
+                    parts.push(at)
+                    if at < files.len() { continue }
+                    var o = opts.unwrap_or(hf.opts)
+                    dir = set_dir(hf)
+                    is_async = h.is_async
+                    o.overrides[file] = h.source
+                    opts = Some(o)
+                    files.push(file)
+                    imports.push(import_path(file, dir))
+                }
+            }
+        }
+        if files.len() < 2 { return }
+        let Some(loaded) = opts else { return }
+        var o = loaded
+        let entry = normalize(dir + "/" + SET_FILE)
+        o.overrides[entry] = set_source(imports, is_async)
+        // (names that start with `__myla_`, D399)
+        o.generated = true
+        match compile_program(entry, o, false, true, target) {
+            Ok(c) => {
+                match make_dir_all(self.dir) {
+                    Ok(()) => {},
+                    Err(e) => { return },
+                }
+                let out = format("{}{}set{}{}", self.dir, scratch_sep(), self.programs.len(), target.exe_suffix)
+                // (a step that failed said why, and each file alone will)
+                if link_program(c, out, target, Names.Symbols) != 0 { return }
+                var k = 0
+                while k < group.len() {
+                    self.members[group[k]].program = self.programs.len()
+                    self.members[group[k]].part = parts[k]
+                    k += 1
+                }
+                self.programs.push(out)
+            },
+            Err(e) => {
+                let half = group.len() / 2
+                self.build(group[:half], target)
+                self.build(group[half:], target)
+            },
+        }
+    }
+
+    // The cases of the `i`th file run, its warnings first on stderr.
+    fun run(self, i: int32, sel: TestOptions, target: Target) -> Result<TestRun, str> {
+        let m = self.members[i]
+        let hf = m.checked?
+        for w in hf.warnings { eprintln(w) }
+        if m.program < 0 { return harnessed_tests(hf, sel, target) }
+        let h = hf.harness.expect("a file in a set has cases")
+        // (its scratch files apart from the other files' and the programs)
+        let dir = format("{}{}part{}", self.dir, scratch_sep(), i)
+        let r = run_harness(h, dir, self.programs[m.program], f"{m.part}", sel, target)
+        let gone = remove_dir_all(dir)
+        return r
+    }
+
+    // The programs removed.
+    fun remove(self) {
+        if self.programs.len() > 0 { let gone = remove_dir_all(self.dir) }
+    }
+}

@@ -186,6 +186,8 @@ To test the project's own program from outside, run it: `test.program()` is its 
 
 `myla test` interprets the cases. `myla test --native` builds them and runs the machine code, each case in a process of its own; `--target` does it for another system. The reports are the same. A native case that fails doesn't run its `defer` blocks.
 
+`myla test` takes several files, `myla test a.my b.my`, and prints each file's report under a line `== a.my`. With `--native` it builds them together, which is much faster than one after the other when they import the same large library. A file that doesn't compile is reported on its own; the others still run.
+
 ## Constants
 
 ```myla

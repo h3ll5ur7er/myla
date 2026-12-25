@@ -11,7 +11,9 @@
 // per case; on wasm32, which starts none, `myla test` runs the harness
 // `--from <n>` and again after each case that ended a run, MYLA-370). The
 // report is the interpreter's, line for line, so `myla test` and `myla test
-// --native` can be held to each other.
+// --native` can be held to each other. The `#main` is public: several files'
+// harnesses can be the modules of one program, whose `#main` calls the one
+// of the file asked for (harness_set.my, MYLA-2057).
 //
 // A child tells how its case ended in a record on stderr, framed with the
 // run's nonce (D191, `std.test`'s `reporting`): the verdict of a case that
@@ -48,9 +50,9 @@ fun op_symbol(tr: str) -> str {
 // list, which the report names `[str].m`).
 pub struct Case { name: str, kind: Expected, func: str }
 
-// The names of the cases `harness_source` would build, in order, for the
-// report and `--list`.
-pub struct Harness { source: str, cases: [Case] }
+// The harness's text, the names of its cases, in order, for the report, and
+// whether its `#main` is an `async fun` (a case of the file is).
+pub struct Harness { source: str, cases: [Case], is_async: bool }
 
 // The harness program for the file with the text `text`, checked as `ch`
 // (its declarations `decls`): None when no case of it is selected by
@@ -137,7 +139,7 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
         sb.append(format("        __myla_Case {{ name: {}, kind: {}, message: {}, code: {} }},\n", str_lit(rc.name), rc.kind, str_lit(rc.message), rc.code))
     }
     sb.append("    ]\n}\n\n#main\n")
-    sb.append(format("{} __myla_test_main() {{\n", fun_kw))
+    sb.append(format("pub {} __myla_test_main() {{\n", fun_kw))
     sb.append("    let __cases = __myla_cases()\n")
     sb.append("    let __argv = __myla_args()\n")
     // `--test-tool <step>…`: the child a case starts, which every target
@@ -164,7 +166,7 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
     sb.append(format("        if __myla_t.report_inline(__cases[__i], {}__myla_run_case(__i)) {{ __passed = __passed + 1 }}\n", aw))
     sb.append("        __i = __i + 1\n    }\n")
     sb.append("    __myla_t.end(__myla_t.summary(__passed, __cases.len()))\n}\n")
-    return Some(Harness { source: sb.build(), cases: g.cases })
+    return Some(Harness { source: sb.build(), cases: g.cases, is_async: g.has_async })
 }
 
 // `c` as `std.test`'s runner knows it: a value (`kind` 0), a runtime error

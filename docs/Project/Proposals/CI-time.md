@@ -132,14 +132,36 @@ A first job looks at the changed files. If all of them are in `docs/`, `tasks/`,
 - **Gives up:** the documentation's examples are then built on Windows and aarch64 only after the merge, by master's run.
 - **Not needed with it:** a rule in the repository's settings. No check is required for a merge today, so a job that doesn't run can't block one.
 
-### 5. Less work in the slow suites
+### 5. Less work in the slow suites (built)
 
-For later: they buy room for growth, about 2 to 4 minutes of the aarch64 job's 52 each before sharding.
+Built on 24 and 25 December, after steps 1 to 4 and [[MYLA-1021]] had landed. By then a pull request's run took 17.7 minutes (51687756402). [[MYLA-1021]], registers for aarch64, had halved that machine's jobs and more: 5 to 8 minutes where they took 11 to 17. **Linux and Windows are what a run waits for now.**
 
-- **One harness for many files** ([[MYLA-2057]]). `myla test --native` on 124 UI files compiles the whole of `lib/ui` 124 times, about 3 s of processor time each, of which running the cases is the small part.
-- **The interpreter's wasm module on one machine only** ([[MYLA-2058]]). `test_wasm_page` runs the same module under Node on Linux, aarch64 and Windows, about 13 and 11 minutes on the last two. If the module built there has the same bytes, running it again tests Node. This gives something up, so it is a decision.
-- **Registers for aarch64** ([[MYLA-1021]]). The bootstrap takes 74 s there and 16 on x86-64. This is the one change that makes the tests on aarch64 as fast as the others, and every program with them. It is weeks of work and already in D642's order.
-- **`bootstrap-arm64` and `bootstrap-windows` build every example again** ([[MYLA-2059]]), 6.2 and 2.5 minutes, one at a time. In parallel they take a third of it. It matters once the burn jobs are below 13 minutes.
+- **One harness for many files** ([[MYLA-2057]]). `myla test a.my b.my … --native` builds the harnesses of all the files as the modules of one program, and runs it once for each file. The report of each is what its own run prints: compared on the UI's 124 files (1,175 cases) and on the 43 files of `examples/genbeya_lite` (standard error too), byte for byte. A file that doesn't compile fails alone.
+- **The interpreter's wasm module on one machine** ([[MYLA-2058]], D652). Every example on x86-64 Linux, eight on aarch64 and Windows, and a job `play-module` that holds their module to Linux's. The compiler writes the same 58 MB of assembly on the three; with the same clang the module is the same bytes too.
+- **The bootstrap jobs' examples four at once** ([[MYLA-2059]]).
+- **The shards by each machine's own times** ([[MYLA-2054]]). One table scaled for the three machines no longer fitted. A shard's length also counts its longest suite and what must run alone.
+
+Processor time here on x86-64, before and after, the same tests:
+
+| | Before, s | After, s |
+| --- | --: | --: |
+| The UI's files natively (`test_ui_native`) | 433 | 152 |
+| `examples/genbeya_lite`, its project natively | 213 | 95 |
+| The library's 92 modules natively (part of `test_std_modules`) | 44 | 24 |
+
+What is left of the UI's 152 s is mostly checking each file alone, about 0.65 s each, which is what keeps its errors its own.
+
+The burn jobs' longest shard, in seconds of tests. The second column is the replayed schedule with the suites' times of the runs 51687756402 and 51690215611, those of the changed suites worked out from the table above; only a run in CI can confirm it:
+
+| | Measured, the two runs | Predicted, each shard |
+| --- | --: | --- |
+| Linux, 2 shards | 936 and 776 | 728, 730 |
+| Windows, 3 shards | 1,005 and 921 | 664, 632, 607 |
+| aarch64, 4 shards | 363 and 475 | 226, 238, 214, 249 |
+
+With their set-up of up to 90 s a pull request would take about 14 minutes, set by Linux, and half a minute more for the `play-module` job, which waits for the others.
+
+**Next, a decision:** Linux in three shards (578, 534, 488 s predicted) and aarch64 in two (434, 436) are one job fewer and about 12 minutes, set by Windows. D649 has the numbers of shards as they are.
 
 ### Considered and not recommended
 
@@ -155,7 +177,7 @@ For later: they buy room for growth, about 2 to 4 minutes of the aarch64 job's 5
 python3 scripts/ci_times.py --last 5                          # each job's queue, set-up, bootstrap and tests
 python3 scripts/ci_times.py --suites 51433458152              # the burn jobs' suites
 python3 scripts/ci_times.py --shards 4 --job "aarch64 (native" 51433458152
-python3 scripts/ci_times.py --last 5 --weights --job "aarch64 (native"   # tests/burn/_weights.py
+python3 scripts/ci_times.py --last 5 --weights                 # tests/burn/_weights.py, a table a machine
 ```
 
 They read GitHub through `gh api` and change nothing. The computed columns above replace the times of the suites that step 1 changed. On aarch64: `test_http` 155 s, `test_test_native` 360, `test_ui`, `_b` and `_c` 639, 499 and 723, `test_wasm` 271, `test_wasm_page` 812 (`--as test_http=155` and so on).

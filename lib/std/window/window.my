@@ -2154,7 +2154,16 @@ impl X11Window {
         if kind == 21 && !b.wm.ewmh {
             // ReparentNotify: an old window manager's frame, and how far
             // below its top the window is
-            self.stands(b.state.maximized, x11.i16_at(p, 18) >= TITLE_BAR_MIN)
+            let framed = x11.i16_at(p, 18) >= TITLE_BAR_MIN
+            if framed && !b.wm.minimizes {
+                // a frame is a window manager's, also of one that came (or
+                // began to redirect the root's children) after the window
+                // asked who does
+                b.wm.minimizes = true
+                b.state.can_minimize = true
+                self.bare = Some(b)
+            }
+            self.stands(b.state.maximized, framed)
             return false
         }
         if kind == 9 || kind == 10 {
