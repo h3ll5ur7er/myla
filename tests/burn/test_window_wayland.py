@@ -865,26 +865,42 @@ class UnderCompositors(_Program):
         out.proc.kill()
         c.env["MYLA_UI_RECORD"] = events
         out = self.start(c.env, "show")
-        time.sleep(1.5)
+        seen = 0
 
-        def recorded(line: str) -> None:
-            for _ in range(100):
-                with open(events, encoding="utf-8") as fh:
-                    if line in fh.read().splitlines():
-                        return
-                time.sleep(0.05)
-            self.fail(f"{line} didn't come")
+        def recorded(*want: str) -> None:
+            """Waits for `want`, in this order, among the events after those of
+            the last call: the window has each size and state twice here, and an
+            earlier one says nothing of the step before."""
+            nonlocal seen
+            wanted, lines = list(want), []
+            end = time.monotonic() + 10
+            while wanted:
+                if time.monotonic() > end:
+                    self.fail(f"{wanted} not in {lines[seen:]}, after {lines[:seen]}; {out.proc.poll()}")
+                if os.path.exists(events):
+                    with open(events, encoding="utf-8") as fh:
+                        # (whole lines: the last may be half written)
+                        lines = fh.read().split("\n")[:-1]
+                    while wanted and wanted[0] in lines[seen:]:
+                        seen = lines.index(wanted.pop(0), seen) + 1
+                time.sleep(0.02)
 
+        # each step waits for what the one before did to the window: a key or
+        # a click that overtakes it finds another state (Mutter toggles; the
+        # pointer meets the window only where it has been drawn)
         me = self.remote(c)
-        me.key(56, 68)                      # alt and F10: Mutter's own for maximise
-        recorded("resize 800 600 1")
+        me.key(42)                          # (the keyboard is there from its first key on)
+        recorded("focus in")
         me.move(-2000, -2000)
         me.move(300, 20)
+        me.key(56, 68)                      # alt and F10: Mutter's own for maximise
+        recorded("resize 800 600 1", "move 300 20")
         me.click(2)                         # on the bar: back again
-        recorded("resize 240 180 1")
+        recorded("state can-minimize can-maximize", "resize 240 180 1")
         me.key(56, 68)
+        recorded("resize 800 600 1", "move 300 20")
         me.move(475, 0)
-        time.sleep(0.5)
+        recorded("move 775 20")
         me.click()                          # the button that closes
         self.assertEqual(out.proc.wait(10), 0)
 
