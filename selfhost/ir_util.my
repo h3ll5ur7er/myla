@@ -2,6 +2,7 @@
 // ir_wasm.my; MYLA-298): which blocks a function reaches, a constant wrapped
 // to its width, and tests on lists and types.
 
+from std.float import from_bits32
 from .checker import Type
 from .ir import IrFunc, IrBlock, Inst, Term, successors, ir_func_of  // ir_func_of: IR for #test cases (MYLA-184)
 
@@ -48,6 +49,12 @@ pub fun wrapped(v: int64, w: int32, signed: bool) -> int64 {
 pub fun int_in(xs: [int32], x: int32) -> bool {
     for y in xs { if y == x { return true } }
     return false
+}
+
+// The bits `v` of a constant of type `t` as aarch64 and wasm32 hold it: a
+// float32's as the float64 of the same value (until each has singles, MYLA-1020).
+pub fun held_bits(t: Type, v: int64) -> int64 {
+    return match t { Type.TFloat(w) => if w == 32 { ((from_bits32(v as uint32) as float64).to_bits()) as int64 } else { v }, _ => v }
 }
 
 #test(Type.TFloat(32))[true]

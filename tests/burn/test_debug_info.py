@@ -448,7 +448,7 @@ class GdbVariables:
         session = gdb(binary, "break heap.my:34", "run", "info locals")
         self.assertIn("auto-loading has been declined", session)    # gdb says why
         self.assertRegex(session, r"bag = Bag \{items: 0x[0-9a-f]+, label: 0x[0-9a-f]+, "
-                                  r"ratio: 0.10000000149011612, tags: 0x[0-9a-f]+\}")
+                                  r"ratio: 0.100000001, tags: 0x[0-9a-f]+\}")
         # the same script, loaded by hand
         session = gdb(binary, f"source {GDB_SCRIPT}", "break heap.my:34", "run", "info locals")
         for line in HEAP_LOCALS:

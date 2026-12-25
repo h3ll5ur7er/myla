@@ -24,7 +24,7 @@ from .checker import Type, subst_type
 from .codegen import CodeGen, is_aggregate, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, tls_offset
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, inst_uses, inst_defs, term_uses, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
-from .ir_util import int_in, is_char_type, is_float_type, reachable_blocks, wrapped
+from .ir_util import held_bits, int_in, is_char_type, is_float_type, reachable_blocks, wrapped
 
 // A function being emitted: its argument words, the local of each
 // temporary (`nparams + loc[t]`, `wasm_locals`), the scratch locals, the
@@ -530,7 +530,7 @@ impl CodeGen {
                 var x = v
                 match t {
                     Type.TInt(bits, s) => { x = wrapped(v, bits, s) },
-                    _ => {},
+                    _ => { x = held_bits(t, v) },
                 }
                 self.emit(format("i64.const {}", x))
                 self.wasm_set(w, d)

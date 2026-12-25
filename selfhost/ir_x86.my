@@ -299,35 +299,13 @@ impl CodeGen {
         self.begin_labels("")
     }
 
-    // The load of the `width`-byte scalar at `src` into %rax (D120); a
-    // `float32` element, 4 bytes, widened to the double a temporary holds.
-    fun emit_load(var self, width: int32, t: Type, src: str) {
-        if width == 4 && is_tfloat32(t) {
-            self.uses_float = true
-            // `movss` from memory writes the whole register: a `cvtss2sd`
-            // from memory would merge into %xmm0's last value and wait for
-            // it, which in a loop is the previous iteration's (MYLA-950)
-            self.emit(format("movss {}, %xmm0", src))
-            self.emit("cvtss2sd %xmm0, %xmm0")
-            self.emit("movq %xmm0, %rax")
-            return
-        }
-        self.emit(load_insn(width, t, src))
-    }
-
     // The store of the low `width` bytes of `v` (an immediate or a
-    // register), of type `t`, at `dst` (D120); a `float32` element narrowed
-    // from the double a temporary holds.
-    fun emit_store(var self, width: int32, t: Type, v: str, dst: str) {
-        if width == 4 && is_tfloat32(t) {
+    // register) at `dst` (D120); a `float32` element is an %xmm register's
+    // low 4 (MYLA-1020).
+    fun emit_store(var self, width: int32, v: str, dst: str) {
+        if width == 4 && text_has_xmm(v) {
             self.uses_float = true
-            // narrowed in %xmm0 itself, which a whole-register move filled
-            // first: `cvtsd2ss %xmmN, %xmm0` would wait for %xmm0's last
-            // value too (MYLA-950)
-            if text_has_xmm(v) { if v != "%xmm0" { self.emit(format("movapd {}, %xmm0", v)) } }
-            else { self.emit(format("movq {}, %xmm0", v)) }
-            self.emit("cvtsd2ss %xmm0, %xmm0")
-            self.emit(format("movss %xmm0, {}", dst))
+            self.emit(format("movss {}, {}", v, dst))
             return
         }
         self.emit(store_insn(width, v, dst))
@@ -711,16 +689,16 @@ impl CodeGen {
             },
             Inst.StoreAt(p, off, v, width) => {
                 if self.temp_mem[p] != "" {
-                    self.emit_store(width, f.temps[v], self.value_operand(v, temp_base), self.rt_var_at(self.temp_mem[p], off))
+                    self.emit_store(width, self.value_operand(v, temp_base), self.rt_var_at(self.temp_mem[p], off))
                     return
                 }
                 let base = self.reg_of(p)
-                if self.temp_frame[p] != 0 && self.in_frame { self.emit_store(width, f.temps[v], self.value_operand(v, temp_base), format("{}(%r15)", self.temp_frame[p] + off)) }
-                else if self.temp_frame[p] != 0 { self.emit_store(width, f.temps[v], self.value_operand(v, temp_base), format("{}(%rbp)", self.temp_frame[p] + off)) }
-                else if base != "" { self.emit_store(width, f.temps[v], self.value_operand(v, temp_base), format("{}({})", off, base)) }
+                if self.temp_frame[p] != 0 && self.in_frame { self.emit_store(width, self.value_operand(v, temp_base), format("{}(%r15)", self.temp_frame[p] + off)) }
+                else if self.temp_frame[p] != 0 { self.emit_store(width, self.value_operand(v, temp_base), format("{}(%rbp)", self.temp_frame[p] + off)) }
+                else if base != "" { self.emit_store(width, self.value_operand(v, temp_base), format("{}({})", off, base)) }
                 else {
                     self.load_temp(p, "rcx", temp_base)
-                    self.emit_store(width, f.temps[v], self.value_operand(v, temp_base), format("{}(%rcx)", off))
+                    self.emit_store(width, self.value_operand(v, temp_base), format("{}(%rcx)", off))
                 }
             },
             Inst.Copy(d, src, size) => {
@@ -737,7 +715,7 @@ impl CodeGen {
                         }
                         self.load_temp(a, "rax", temp_base)
                         self.load_temp(b, "rcx", temp_base)
-                        self.emit_fmod(rt)
+                        self.emit_fmod(t)
                     },
                     _ => {
                         // `a + k`, `a - k` or `a + b` from registers into a
@@ -809,7 +787,7 @@ impl CodeGen {
                     Type.TFloat(w) => {
                         self.uses_float = true
                         let (ra, rb) = self.float_operands(a, b, "%xmm0", temp_base)
-                        self.emit(format("ucomisd {}, {}", rb, ra))
+                        self.emit(format("{} {}, {}", float_cmp_insn(t), rb, ra))
                         self.emit_float_cmp_result(op)
                     },
                     _ => {
@@ -847,6 +825,7 @@ impl CodeGen {
                 self.store_temp(d, temp_base)
             },
             Inst.Cast(d, src, tgt, a) => {
+                if self.emit_to_float(d, src, tgt, a, temp_base) { return }
                 self.load_temp(a, "rax", temp_base)
                 self.emit_cast(src, tgt)
                 self.store_temp(d, temp_base)
@@ -1221,7 +1200,7 @@ impl CodeGen {
                         self.uses_float = true
                         let gt = op == ">" || op == ">="
                         let (ra, rb) = if gt { self.float_operands(x, y, "%xmm0", temp_base) } else { self.float_operands(y, x, "%xmm0", temp_base) }
-                        self.emit(format("ucomisd {}, {}", rb, ra))
+                        self.emit(format("{} {}, {}", float_cmp_insn(t), rb, ra))
                         let cond = if op == ">" || op == "<" { "a" } else { "ae" }
                         match term {
                             Term.Br(c, yes, no) => {
@@ -1805,7 +1784,7 @@ impl CodeGen {
         }
         let at = format("{}({},{},{})", off, rx, rz, scale)
         if sv >= 0 {
-            self.emit_store(width, f.temps[sv], vo, at)
+            self.emit_store(width, vo, at)
             return true
         }
         self.load_into(d, width, f.temps[d], at, temp_base)
@@ -1865,7 +1844,7 @@ impl CodeGen {
                     at = format("{}({},{})", off, rx, ry)
                 }
                 if sv >= 0 {
-                    self.emit_store(width, f.temps[sv], self.value_operand(sv, temp_base), at)
+                    self.emit_store(width, self.value_operand(sv, temp_base), at)
                     return true
                 }
                 self.load_into(d, width, f.temps[d], at, temp_base)
@@ -1902,8 +1881,8 @@ impl CodeGen {
                         // address may be reading %rax and %rcx
                         if self.temp_imm[v] == "" && self.reg_of(v) == "" && !self.held(v) {
                             self.load_temp(v, "rdx", temp_base)
-                            self.emit_store(width, f.temps[v], "%rdx", at)
-                        } else { self.emit_store(width, f.temps[v], self.value_operand(v, temp_base), at) }
+                            self.emit_store(width, "%rdx", at)
+                        } else { self.emit_store(width, self.value_operand(v, temp_base), at) }
                     },
                     _ => { return false },
                 }
@@ -1965,19 +1944,11 @@ impl CodeGen {
         return format("{}({},{})", base, cell, product)
     }
 
-    // The `width`-byte scalar at `at`, of type `t`, into the temporary `d`: a
-    // `float32` straight into the %xmm register `d` lives in (MYLA-2033), any
-    // other by way of %rax, which the held-back store folds into a load of
-    // `d`'s register or into the instruction reading it.
+    // The `width`-byte scalar at `at`, of type `t`, into the temporary `d`:
+    // by way of %rax, which the held-back store folds into a load of `d`'s
+    // register or into the instruction reading it.
     fun load_into(var self, d: int32, width: int32, t: Type, at: str, temp_base: int32) {
-        let home = "%" + self.temp_reg[d]
-        if width == 4 && is_tfloat32(t) && text_has_xmm(home) {
-            self.uses_float = true
-            self.emit(format("movss {}, {}", at, home))
-            self.emit(format("cvtss2sd {}, {}", home, home))
-            return
-        }
-        self.emit_load(width, t, at)
+        self.emit(load_insn(width, t, at))
         self.store_temp(d, temp_base)
     }
 
@@ -2031,6 +2002,26 @@ impl CodeGen {
     // in place of a register (MYLA-162).
     fun take_load(var self, t: int32) -> str {
         let src = self.held_load(t)
+        if src != "" { self.take_held() }
+        return src
+    }
+
+    // When the float32 temporary `t` was just loaded from an element into
+    // %eax and only one instruction reads it: the load's 4-byte memory
+    // operand, as `held_load` gives an 8-byte one's; "" otherwise.
+    fun held_single(self, t: int32) -> str {
+        if !self.held(t) || self.temp_uses[t] != 1 || self.text.len() == 0 { return "" }
+        let line = self.text[self.text.len() - 1]
+        if !text_at(line, 0, "\tmovl ") || line.len() < 13 || !text_at(line, line.len() - 6, ", %eax") { return "" }
+        var sb = StringBuilder()
+        sb.append(line, 6, line.len() - 6)
+        let src = sb.build()
+        return if has_text(src, "(") { src } else { "" }
+    }
+
+    // The same with that load taken back.
+    fun take_single(var self, t: int32) -> str {
+        let src = self.held_single(t)
         if src != "" { self.take_held() }
         return src
     }
@@ -2869,8 +2860,14 @@ impl CodeGen {
     }
 
     // The float temporary `t` in an %xmm register: its home, or loaded into
-    // `xmm`.
+    // `xmm`. A cell or a constant is loaded whole, a float32's too: its low
+    // half is the value, and nothing reads the other.
     fun xmm_in(var self, t: int32, xmm: str, temp_base: int32) -> str {
+        let element = self.take_single(t)
+        if element != "" {
+            self.emit(format("movss {}, {}", element, xmm))
+            return xmm
+        }
         let at = self.float_operand(t)
         if text_has_xmm(at) { return at }
         if at != "" {
@@ -2900,7 +2897,10 @@ impl CodeGen {
     fun float_operand(var self, t: int32) -> str {
         let r = self.reg_of(t)
         if r != "" { return if text_has_xmm(r) { r } else { "" } }
-        if self.held(t) { return self.take_load(t) }
+        if self.held(t) {
+            let whole = self.take_load(t)
+            return if whole != "" { whole } else { self.take_single(t) }
+        }
         if self.temp_src[t] != "" { return self.temp_src[t] }
         if self.temp_remat[t] == "" { return format("{}(%rbp)", self.temp_off[t]) }
         if !self.temp_fconst.contains(t) || self.temp_fconst[t] == 0 { return "" }
@@ -2935,7 +2935,7 @@ impl CodeGen {
         var x = a
         var y = b
         // (which of two NaNs comes out is not part of the contract, D128)
-        if (op == "+" || op == "*") && (self.held_load(a) != "" || (target != "" && self.reg_of(b) == target && self.reg_of(a) != target)) {
+        if (op == "+" || op == "*") && (self.held_load(a) != "" || self.held_single(a) != "" || (target != "" && self.reg_of(b) == target && self.reg_of(a) != target)) {
             x = b
             y = a
         }
@@ -2943,13 +2943,47 @@ impl CodeGen {
         if target == "" || (self.reg_of(y) == target && self.reg_of(x) != target) { at = "%xmm0" }
         let (rx, ry) = self.float_operands(x, y, at, temp_base)
         if rx != at { self.emit(format("movapd {}, {}", rx, at)) }
-        self.emit(format("{} {}, {}", float_insn(op), ry, at))
-        if is_tfloat32(rt) {
-            self.emit(format("cvtsd2ss {}, {}", at, at))
-            self.emit(format("cvtss2sd {}, {}", at, at))
-        }
+        self.emit(format("{} {}, {}", float_insn(op, rt), ry, at))
         if target == "" { self.xmm_result(d, temp_base) }
         else if at != target { self.emit(format("movapd {}, {}", at, target)) }
+    }
+
+    // A value `as` a float type, without a general register on the way: a
+    // float narrowed or widened, a signed integer (or an unsigned one of less
+    // than 64 bits, whose word is one) converted. Each conversion writes the
+    // register's low part only, so the register is written whole before it,
+    // not to wait for its last value (MYLA-950). False for any other cast.
+    fun emit_to_float(var self, d: int32, src: Type, tgt: Type, a: int32, temp_base: int32) -> bool {
+        if !is_float(tgt) { return false }
+        let home = self.xmm_home(d)
+        let at = if home != "" { home } else { "%xmm0" }
+        if is_float(src) {
+            self.uses_float = true
+            self.move_float(a, at, temp_base)
+            if is_tfloat32(src) && !is_tfloat32(tgt) { self.emit(format("cvtss2sd {}, {}", at, at)) }
+            if !is_tfloat32(src) && is_tfloat32(tgt) { self.emit(format("cvtsd2ss {}, {}", at, at)) }
+        } else {
+            let (w, signed) = match src {
+                Type.TInt(w, s) => (w, s),
+                _ => (0, false),
+            }
+            if w == 0 || (w == 64 && !signed) { return false }
+            self.uses_float = true
+            var r = self.reg_of(a)
+            if r == "" {
+                self.load_temp(a, "rax", temp_base)
+                r = "%rax"
+            }
+            self.emit(format("xorps {}, {}", at, at))
+            if w < 64 && is_tfloat32(tgt) { self.emit(format("cvtsi2ssq {}, {}", r, at)) }
+            else {
+                self.emit(format("cvtsi2sdq {}, {}", r, at))
+                // (64 bits by way of the float64, as the interpreter does)
+                if is_tfloat32(tgt) { self.emit(format("cvtsd2ss {}, {}", at, at)) }
+            }
+        }
+        if home == "" { self.xmm_result(d, temp_base) }
+        return true
     }
 
     // The float temporary `t` into the %xmm register `xmm`.
@@ -3504,14 +3538,22 @@ fun clobber_kind(inst: Inst) -> int32 {
     }
 }
 
-// The SSE instruction of a float arithmetic operator.
-#test("+")["addsd"]
-#test("/")["divsd"]
-fun float_insn(op: str) -> str {
-    if op == "+" { return "addsd" }
-    if op == "-" { return "subsd" }
-    if op == "*" { return "mulsd" }
-    return "divsd"
+// The SSE instruction of an arithmetic operator on floats of type `t`.
+#test("+", Type.TFloat(64))["addsd"]
+#test("/", Type.TFloat(32))["divss"]
+fun float_insn(op: str, t: Type) -> str {
+    let width = if is_tfloat32(t) { "ss" } else { "sd" }
+    if op == "+" { return "add" + width }
+    if op == "-" { return "sub" + width }
+    if op == "*" { return "mul" + width }
+    return "div" + width
+}
+
+// The SSE instruction comparing two floats of type `t`.
+#test(Type.TFloat(32))["ucomiss"]
+#test(Type.TFloat(64))["ucomisd"]
+fun float_cmp_insn(t: Type) -> str {
+    return if is_tfloat32(t) { "ucomiss" } else { "ucomisd" }
 }
 
 // Whether a binary operation is a float `%`, which calls `__fmod`.

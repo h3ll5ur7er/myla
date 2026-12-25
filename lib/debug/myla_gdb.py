@@ -2,9 +2,8 @@
 #
 # The DWARF of a -g build describes a heap value inside a struct, tuple, enum,
 # list or map (a str, list, builder or map, a boxed enum) as a pointer to its
-# cell, and a float32 kept as a double as an 8-byte float named float32: gdb
-# can't give fields and elements types whose size depends on their value.
-# These printers show them as Myla values instead:
+# cell: gdb can't give fields and elements types whose size depends on their
+# value. These printers show them as Myla values instead:
 #
 #   Bag {items: [4, 5], label: "two", ratio: 0.100000001, tags: {"k": 4}}
 #
@@ -16,8 +15,6 @@
 # turns them off.
 #
 # Keep this file ASCII: the compilers copy it byte for byte into the assembly.
-
-import struct
 
 import gdb
 import gdb.printing
@@ -117,17 +114,6 @@ class MapPrinter:
         return "{" + ", ".join(parts) + "}"
 
 
-class Float32Printer:
-    """A float32 kept as a double (a field or element): as gdb prints a float."""
-
-    def __init__(self, val):
-        self.val = val
-
-    def to_string(self):
-        single = struct.unpack("<f", struct.pack("<f", float(self.val)))[0]
-        return "%.9g" % single
-
-
 class DerefPrinter:
     """A pointer to a struct or enum (a boxed enum inside an aggregate, a
     function's aggregate result): the value it points at."""
@@ -143,10 +129,6 @@ class DerefPrinter:
 
 def _printer(val):
     t = val.type.strip_typedefs()
-    if t.code == gdb.TYPE_CODE_FLT:
-        if t.name == "float32" and t.sizeof == 8:
-            return Float32Printer(val)
-        return None
     pointer = t.code == gdb.TYPE_CODE_PTR
     if pointer:
         t = t.target().strip_typedefs()
@@ -176,5 +158,5 @@ class MylaPrinters(gdb.printing.PrettyPrinter):
 
 # Globally, not for the objfile being loaded: gdb runs an embedded script of a
 # given name once per program space, so the printers must outlive the first
-# Myla binary loaded. They only match the compilers' cell and float32 types.
+# Myla binary loaded. They only match the compilers' cell types.
 gdb.printing.register_pretty_printer(None, MylaPrinters(), replace=True)

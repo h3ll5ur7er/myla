@@ -20,7 +20,7 @@ from .checker import Type
 from .codegen import CodeGen, codegen_on, int_width_cg, is_tfloat32, list_has_str, tls_offset, TLS_SIZE
 from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, def_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
 from .ir_x86 import Registers, slots_at, cell_positions, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, read_slots, reads_before_writes, swapped_cmp
-from .ir_util import int_in, is_char_type, is_float_type, ordered_moves, reachable_blocks, wrapped
+from .ir_util import held_bits, int_in, is_char_type, is_float_type, ordered_moves, reachable_blocks, wrapped
 
 // The argument words that come in registers (x0 to x7).
 const A64_WORDS: int32 = 8
@@ -570,7 +570,7 @@ impl CodeGen {
                 match b.insts[i] {
                     Inst.Const(d, t, v) => {
                         if defs[d] == 1 {
-                            let x = match t { Type.TInt(w, s) => wrapped(v, w, s), _ => v }
+                            let x = match t { Type.TInt(w, s) => wrapped(v, w, s), _ => held_bits(t, v) }
                             fr.known[d] = Known.Const
                             fr.value[d] = x
                             if (is_float_type(t) && (x == 0 || a64_fmov_imm(x) != "")) || (!is_float_type(t) && a64_one_mov(x)) { self.temp_remat[d] = "const" }
@@ -1283,7 +1283,7 @@ impl CodeGen {
         match inst {
             Inst.Const(d, t, v) => {
                 if self.temp_remat[d] != "" || self.temp_uses[d] == 0 { return }
-                let x = match t { Type.TInt(w, s) => wrapped(v, w, s), _ => v }
+                let x = match t { Type.TInt(w, s) => wrapped(v, w, s), _ => held_bits(t, v) }
                 if is_dreg(self.temp_reg[d]) {
                     self.a64_fconst(self.temp_reg[d], x)
                     return
