@@ -232,3 +232,23 @@ def peak_memory(argv: list[str], exe: str | None = None) -> tuple[str, int]:
     code, kb = measured(r.stderr)
     assert code == 0, r.stderr
     return r.stdout, kb
+
+
+def report_blocks(report: str) -> dict[str, str]:
+    """The report of `myla test` on several files (MYLA-2057) cut into what
+    a run of each file alone prints: the lines under its `== <file>`, and
+    the count of its cases that passed."""
+    lines = report.rstrip("\n").rpartition("\n\n")[0].splitlines(keepends=True)
+    blocks: dict[str, str] = {}
+    name = ""
+    for line in lines:
+        if line.startswith("== "):
+            name = line[3:].rstrip("\n")
+            blocks[name] = ""
+        else:
+            blocks[name] += line if line.endswith("\n") else line + "\n"
+    for name, text in blocks.items():
+        cases = [line for line in text.splitlines() if not line.startswith("      ")]
+        passed = sum(1 for line in cases if line.startswith("PASS  "))
+        blocks[name] = f"{text}\n{passed}/{len(cases)} passed.\n"
+    return blocks
