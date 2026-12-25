@@ -185,6 +185,7 @@ manifest error: [modules] has 'internal' or 'public', not both: list the modules
 - The package's `myla check` also reports an `except` pattern that no pattern of the list covers: `except = ["wire"]` beside `internal = ["parts.*"]`. The root module can't be taken out of a `public` list.
 - `except` without `internal` or `public` is an error.
 - Editors don't offer internal modules outside their package.
+- Outside the package, an error message names what a public module passes on by that module: `geo.Point`, not `wire.Point`.
 
 `priv` hides a member of a type, `internal` a whole module. A library usually has one public module, named as the package, and keeps the rest internal: `public = []` says just that.
 
