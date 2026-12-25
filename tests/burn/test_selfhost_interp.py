@@ -31,13 +31,14 @@ from __future__ import annotations
 import glob
 import io
 import os
+import shutil
 import subprocess
 import tempfile
 import time
 import unittest
 
 from ._golden import NoGolden, answered_or_recorded, golden, recorded_examples
-from ._native import CAN_BUILD_NATIVE, ON_WINDOWS, linux_only, shown
+from ._native import CAN_BUILD_NATIVE, HOST_TARGET, ON_WINDOWS, linux_only, shown
 from ._tools import STDLIB_ROOT, peak_memory, selfhost_tool
 
 _REPO = os.path.abspath(
@@ -544,14 +545,14 @@ class SelfHostedInterpParity(unittest.TestCase):
                 proc.kill()
                 proc.communicate()
 
-    def _run_waiting(self, path: str, *argv: str) -> tuple[str, str, int, float]:
-        """`myla interp path argv`, its standard input a pipe that stays empty
-        and open: (stdout, stderr, status, seconds until it ended); killed
-        after 30 s."""
+    def _run_waiting(self, path: str, *argv: str, before: list[str] | None = None) -> tuple[str, str, int, float]:
+        """`myla interp path argv` (behind the command `before`), its standard
+        input a pipe that stays empty and open: (stdout, stderr, status,
+        seconds until it ended); killed after 30 s."""
         r, w = os.pipe()
         start = time.perf_counter()
         try:
-            proc = subprocess.Popen([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path, *argv],
+            proc = subprocess.Popen([*(before or []), selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path, *argv],
                                     stdin=r, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             os.close(r)
             r = -1
@@ -583,6 +584,32 @@ class SelfHostedInterpParity(unittest.TestCase):
                 self.assertEqual((err, code), ("", 0))
                 ms[n] = int(out.split()[-2])
         self.assertLess(ms[400], 2 * ms[0] + 100, ms)
+
+    @unittest.skipUnless(HOST_TARGET == "x86_64-linux" and shutil.which("strace"),
+                         "strace's delays and counts, on x86-64 Linux")
+    def test_a_dear_poll_costs_no_turn(self) -> None:
+        """The same where a poll is dear (a loaded Windows runner's
+        PeekNamedPipe: 678 ms beside 400 waiting, 98 ms beside none), as
+        strace makes each `ppoll` here, 200 µs longer, and counts them. The
+        next look was timed from the last one's start and 50 ms later at
+        most, so one that took longer was followed by another at every turn:
+        with 100 µs, 161,488 polls and 25 s (MYLA-2210). 400 tasks that wait
+        for one descriptor take one poll a look, and those on 400 listeners
+        a look every 50 ms at most."""
+        if self._binary is None:
+            self.skipTest("timing needs the natively built interpreter")
+        for name, source, most in (("one", WAITERS, 2000), ("each its own", LISTENERS, 12000)):
+            with self.subTest(descriptors=name), tempfile.TemporaryDirectory() as tmp:
+                path, log = os.path.join(tmp, "waiters.my"), os.path.join(tmp, "polls")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                out, err, code, _ = self._run_waiting(path, "400", before=[
+                    "strace", "-f", "-qq", "--seccomp-bpf", "-o", log, "-e", "trace=ppoll", "-e", "inject=ppoll:delay_exit=200"])
+                self.assertEqual((err, code), ("", 0))
+                with open(log, encoding="utf-8") as fh:
+                    polls = sum("ppoll(" in line for line in fh)
+                self.assertGreaterEqual(polls, 400)
+                self.assertLess(polls, most, out)
 
     def test_exit_ends_the_tasks_that_wait(self) -> None:
         """The entry's `exit` ends the program at once while its children
@@ -679,6 +706,20 @@ async fun main() {
     exit(0)
 }
 """
+
+# The same, each task waiting for a connection to a listener of its own.
+LISTENERS = WAITERS.replace("""\
+    var r = stdin()
+    return match await r.read_line_async() {
+        Ok(Some(l)) => l.len()
+        _ => 0
+    }
+""", """\
+    return match net.listen(net.addr(net.loopback(), 0)) {
+        Ok(l) => match await l.accept_async() { Ok(s) => 1, Err(e) => 0 }
+        Err(e) => 0
+    }
+""").replace("from std.io import stdin", "import std.net as net")
 
 # The entry exits while a child sleeps, waits for input or waits on a
 # notifier (test_exit_ends_the_tasks_that_wait).
