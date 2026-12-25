@@ -502,12 +502,12 @@ class XmlAgainstReferences(unittest.TestCase):
         read, refused = self.check_against_expat(self.native, _wellformed(1, 2000))
         self.assertEqual(self.check_against_expat(self.checked, _wellformed(1, 2000)), (read, refused))
         self.assertEqual(refused, 0)
-        print(f"\nstd.xml: {read} generated documents read as expat reads them", file=sys.stderr)
+        print(f"\nstd.data.xml: {read} generated documents read as expat reads them", file=sys.stderr)
 
     def test_broken(self) -> None:
         read, refused = self.check_against_expat(self.native, _broken(2, 4000))
         self.assertGreater(refused, 2000)
-        print(f"\nstd.xml: {refused} broken documents refused and {read} read, as expat does "
+        print(f"\nstd.data.xml: {refused} broken documents refused and {read} read, as expat does "
               f"({self.lax_versions} of the refused for a version number expat doesn't check)", file=sys.stderr)
         self.assertEqual(self.check_against_expat(self.checked, _broken(2, 4000)), (read, refused))
 
@@ -551,7 +551,7 @@ class XmlAgainstReferences(unittest.TestCase):
                 v_out += 1
                 v_out_ok += a == want
         self.assertEqual(wrong, [], "valid cases read wrongly")
-        print(f"\nstd.xml, xmltest: not-wf/sa {len(inside)}/{len(inside)} refused without a DOCTYPE, "
+        print(f"\nstd.data.xml, xmltest: not-wf/sa {len(inside)}/{len(inside)} refused without a DOCTYPE, "
               f"{out_refused}/{len(outside)} with one; valid/sa {v_in_ok}/{v_in} canonical inside the subset, "
               f"{v_out_ok}/{v_out} outside it", file=sys.stderr)
 
