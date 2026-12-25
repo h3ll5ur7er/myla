@@ -24,7 +24,7 @@ source .my
        gen_any_function / gen_any_lambda
          anf Norm.block            (only async fns when the program has tasks: g.frames)
          lower.lower_function / lower_lambda → Lowered{f: IrFunc, lams, partials, fnvals, refused, wants}
-       take_ir:  ir.moves → inline.inline_small+merge_blocks → hoist.hoist_cows → ranges.widen_counters → ir.verify
+       take_ir:  ir.verify_scopes → ir.moves → inline.inline_small+merge_blocks → hoist.hoist_cows → ranges.widen_counters → ir.verify
                  (queues instances, called fns, lambdas, partials, fn values, per-type routines)
        emit_ir_at (ir_x86.my):  ssa.promote (--ssa only) → hoist_tail_drops → ownership.expand_ownership
                  → emit_wasm (ir_wasm) | emit_a64 (ir_a64) | x86 selection + register allocation (ir_x86)
@@ -58,7 +58,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `anf.my` | 627 | `Norm`: async bodies with each `await` in `let t = await x` (interpreter's async evaluator and the compiler's frame functions) |
 | `codegen.my` | 5152 | `CodeGen` state (checker tables copied, layouts `size`/`field_offset`/`variant_tag`, string/position pools, worklists), monomorphizer (`generate`, `request_fn`, `solve_targs`), `take_ir`, x86 text assembly (`assemble_source`, data/runtime variables), DWARF (`dbg_*`), shared x86 instruction helpers (`emit_int_op`, `emit_cast`, …), many predicates (`is_aggregate`, `is_cell_t`, `type_key`, `mangle_fn`, `trap_labels`, `tls_offset`); `CodeGen.bcodes`, the checker's builtins map (`builtin_code`) |
 | `lower.my` | 8083 | Checked AST → `IrFunc` (`Lower` methods `stmt_body`, `expr`, `addr`, `call`, `direct_call`, `match_expr`, `pattern`, …); every per-type routine as IR (`derived_eq_ir`, `key_hash_ir`, `map_*_ir`, `walk_ir`, `clone_ir`, `deep_*_ir`, `env_*_ir`, `partial_ir`, `frame_new_ir`, `compose_ir`, `trap_value_ir`); `myla_runtime_function(code, name)` (a builtin's by the table, the lowering's own helpers by `is_rt_helper`) |
-| `ir.my` | 1556 | IR types (`Inst`, `Term`, `Intrinsic`, `Slot`, `IrFunc`), text form (`render_func`), ownership verifier (`verify`), `moves` (last use moves), use/def helpers |
+| `ir.my` | 1556 | IR types (`Inst`, `Term`, `Intrinsic`, `Slot`, `IrFunc`), text form (`render_func`), ownership verifier (`verify`), slots used in their scopes (`verify_scopes`), `moves` (last use moves), use/def helpers |
 | `ir_util.my` | 60 | Backend helpers: `reachable_blocks`, `wrapped`, `int_in`, type tests |
 | `inline.my` | 433 | Small scalar leaf functions of the same module copied into callers (`inlinable`, `inline_calls`, `merge_blocks`) |
 | `hoist.my` | 397 | A loop's list copy-on-write check made once before it (`hoist_cows`, MYLA-251) |
