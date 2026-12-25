@@ -372,6 +372,32 @@ fun kept(a: int, n: int) -> int {
     }
     return s + xs[0] * 1000 + ys[0] * 10000
 }""", "replaced([1, 2, 3, 4], [5, 6, 7], a, b)", [(9, 4), (1, 3), (1, 4), (0, 4), (9, 5)]),
+    "renamed": ("""fun renamed(ys: [int], n: int) -> int {
+    var xs = up_to(4)
+    if n > 9 { xs = ys }
+    let first = xs
+    var s = 0
+    for i in 0..n {
+        s = s * 3 + first[i]
+        xs = ys
+    }
+    return s + xs.len() * 100000
+}""", "renamed([5, 6][0:a], b)", [(2, 4), (1, 3), (2, 5), (0, 0)]),
+    # a list that is `self`
+    "itself": ("""impl [int] {
+    fun mark(var self, a: int, n: int) -> int {
+        let before = self
+        for i in 0..n { self[a + i] += before[i] }
+        return before[0] + self[0]
+    }
+}
+fun itself(a: int, n: int) -> int {
+    var xs = [1, 2, 3, 4]
+    let keep = xs
+    var s = xs.mark(a, n) * 100 + keep[0]
+    for v in xs { s = (s * 31 + v) % 1000003 }
+    return s
+}""", "itself(a, b)", [(0, 4), (1, 3), (1, 4), (-1, 2)]),
     "longer": ("""fun longer(given: [int], n: int) -> int {
     var out = given
     var i = 0
@@ -449,6 +475,64 @@ fun kept(a: int, n: int) -> int {
     for i in 0..n { h = (h * 31 + (s[a + i] as int)) % 1000003 }
     return h
 }""", 'strings("héllo", a, b)', [(0, 6), (0, 7), (1, 5), (1, 6), (-1, 2)]),
+    # a variable whose scope closed before the loop, whose cell the loop's own
+    # may have, among more than there are registers for
+    "closed": ("""struct Two { x: int, y: int }
+fun more(n: int) -> int { return n + 1 }
+fun closed(p: Two, xs: [int], n: int) -> int {
+    var m = 0
+    var s = more(p.y)
+    var v0 = n + 0
+    var v1 = n + 1
+    var v2 = n + 2
+    var v3 = n + 3
+    var v4 = n + 4
+    var v5 = n + 5
+    var v6 = n + 6
+    var v7 = n + 7
+    var v8 = n + 8
+    var v9 = n + 9
+    var v10 = n + 10
+    var v11 = n + 11
+    var v12 = n + 12
+    var v13 = n + 13
+    var v14 = n + 14
+    var v15 = n + 15
+    match p {
+        Two { x, y } => {
+            var twice = x
+            if y > 1 { twice = x * 2 }
+            m = twice
+        }
+    }
+    match p {
+        Two { x, y } => {
+            let first = s * 7
+            let second = s * 9
+            for i in 0..m {
+                s = s * 3 + xs[i + 1]
+                v0 += s & 1
+                v1 += s & 2
+                v2 += s & 3
+                v3 += s & 4
+                v4 += s & 5
+                v5 += s & 6
+                v6 += s & 7
+                v7 += s & 8
+                v8 += s & 9
+                v9 += s & 10
+                v10 += s & 11
+                v11 += s & 12
+                v12 += s & 13
+                v13 += s & 14
+                v14 += s & 15
+                v15 += s & 16
+            }
+            s += first + second * x + y
+        }
+    }
+    return s + v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11 + v12 + v13 + v14 + v15
+}""", "closed(Two { x: b, y: 2 }, up_to(a), 5)", [(5, 2), (5, 3), (9, 0)]),
     # a payload read only where the tag says there is one
     "tagged": ("""enum T { Nums([int]), Num(int) }
 struct S { t: T, k: int }

@@ -123,6 +123,9 @@ const MAX_INSTS: int32 = 160
 const MAX_SPANS: int32 = 8
 // The largest offset from an element's base that goes into the access.
 const MAX_OFF: int64 = 1048576
+// For `forget`: memory, and the variables of scopes that may have closed.
+const MEMORY: int32 = -1
+const LOCALS: int32 = -2
 // A counter of 64 bits stays below it, so that no sum here wraps.
 const FAR: int64 = 281474976710656
 
@@ -889,15 +892,19 @@ impl Loop {
                         Val.Unknown => {},
                     }
                 },
+                // (another variable may have the cell of one whose scope has
+                // closed, MYLA-183)
+                Inst.Scope(open) => { if !open { self.forget(LOCALS) } },
                 _ => {
-                    if changes_nothing(inst) { self.evaluate_before(inst) } else { self.forget(-1) }
+                    if changes_nothing(inst) { self.evaluate_before(inst) } else { self.forget(MEMORY) }
                 },
             }
         }
     }
 
-    // Nothing read from the slot `s` is known now; for -1, nothing read
-    // from memory or a slot whose address something has.
+    // Nothing read from the slot `s` is known now; for `MEMORY`, nothing read
+    // from memory or a slot whose address something has; for `LOCALS`, nothing
+    // from a variable that has a scope.
     fun forget(var self, s: int32) {
         self.held = self.held_without(s)
         var kept: [int32] = []
@@ -910,7 +917,7 @@ impl Loop {
     fun held_without(self, s: int32) -> [int32: Val] {
         var out: [int32: Val] = [:]
         for (k, v) in self.held.items() {
-            if k != s && !(s < 0 && self.addressed[k]) && !self.mentions(v, s) { out[k] = v }
+            if k != s && !(s == MEMORY && self.addressed[k]) && !self.mentions(v, s) { out[k] = v }
         }
         return out
     }
@@ -932,16 +939,18 @@ impl Loop {
     fun expr_mentions(self, e: int32, s: int32) -> bool {
         return match self.exprs[e] {
             Expr.Temp(t) => false
-            Expr.Slot(x) => x == s || (s < 0 && self.addressed[x])
-            Expr.Addr(x) => x == s
+            Expr.Slot(x) => x == s || (s == MEMORY && self.addressed[x]) || (s == LOCALS && self.is_scoped(x))
+            Expr.Addr(x) => x == s || (s == LOCALS && self.is_scoped(x))
             Expr.Off(p, off) => self.expr_mentions(p, s)
-            Expr.At(p, off, width) => s < 0 || self.expr_mentions(p, s)
+            Expr.At(p, off, width) => s == MEMORY || self.expr_mentions(p, s)
             Expr.Times(a, b) => self.expr_mentions(a, s) || self.expr_mentions(b, s)
             Expr.Wrap(f, w, signed) => self.form_mentions(f, s)
             Expr.Elem(c, f, stride) => self.expr_mentions(c, s) || self.form_mentions(f, s)
             Expr.Cow(h) => self.expr_mentions(h, s)
         }
     }
+
+    fun is_scoped(self, s: int32) -> bool { return self.f.slots[s].scope >= 0 && self.f.slots[s].word < 0 }
 
     // What is known of the temporary `t`: of one written in the loop once
     // what `evaluate` found, of one from before it that it doesn't change.
@@ -1675,7 +1684,8 @@ impl Loop {
         if rest.atoms.len() == 0 && (scale == 0 || !cg.a64) {
             // from the cell itself, read from its variable where it is one
             match self.exprs[cell] {
-                Expr.Slot(s) => { p.slot = s },
+                // (a variable that the loop leaves alone)
+                Expr.Slot(s) => { if self.changes(s) { p.base = self.make(cell) } else { p.slot = s } },
                 _ => { p.base = self.make(cell) },
             }
             p.off = off as int32 + head

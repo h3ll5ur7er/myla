@@ -87,6 +87,7 @@ class LoopPrograms:
         self.names = 0
         self.method = False
         self.places: list[str] = []
+        self.olds: list[str] = []       # names for what a list was before a loop
         self.cases = 0
 
     def fresh(self, stem: str) -> str:
@@ -125,7 +126,7 @@ class LoopPrograms:
     def value(self, counters: list[str]) -> str:
         """An int read somewhere, maybe out of bounds."""
         r, x = self.r, self.index(counters)
-        lists = ["xs", "xs", "ys", "out", "out"]
+        lists = ["xs", "xs", "ys", "out", "out", *3 * self.olds]
         here = [f"{r.choice(lists)}[{x}]", f"{r.choice(lists)}[{x}]", f"g[{r.choice(['a', 'b', '0', '1'])}][{x}]", f"g[{x}][{r.randrange(3)}]",
                 f"(ps[{x}].a + (ps[{x}].c as int))", f"(ds[{x}] as int)", f"(bs[{x}] as int)", f"(text[{x}] as int)", f"it.data[{x}]",
                 f"(it.small[{x}] as int)", f"it.rows[{r.choice(['0', 'b'])}][{x}]", "xs.len()", r.choice(counters)]
@@ -195,6 +196,12 @@ class LoopPrograms:
             m, xs = self.fresh("m"), r.choice(["out", "out", *[f"{p}.data" for p in self.places]])
             change = r.choice([f"if {xs}.len() > 0 {{ h = mix(h, {xs}.pop()) }}", f"{xs}.push(1)", f"{xs} = ys", "at += 1", f"{xs} = ints(2, 1)"])
             return [f"let {m} = {xs}.len()", change, *self.plain_loop(counters, depth, m)]
+        if r.random() < 0.25:
+            old, xs = self.fresh("old"), r.choice(["out", "out", *[f"{p}.data" for p in self.places]])
+            self.olds.append(old)
+            lines = self.plain_loop(counters, depth, f"{old}.len()")
+            self.olds.pop()
+            return [f"if n > 7 {{ {xs} = ys }}", f"let {old} = {xs}", *lines]
         return self.plain_loop(counters, depth, "n")
 
     def plain_loop(self, counters: list[str], depth: int, known: str) -> list[str]:
