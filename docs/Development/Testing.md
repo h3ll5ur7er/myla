@@ -7,7 +7,7 @@ The tests are the burn tests in `tests/burn/`: modules of the standard library's
 ## Running
 
 ```bash
-scripts/test.sh fast                                     # about a minute once the tools are cached (the quick burn modules; 2026-11-06, bae1a7f)
+scripts/test.sh fast                                     # the 111 suites under 10 s: about a minute on 4 idle CPUs once the tools are cached (245 s of processor time, 2026-12-25)
 scripts/test.sh                                          # every burn test (all)
 python3 -m unittest discover -s tests/burn -t .          # the same
 python3 -m unittest tests.burn.test_error_corpus -v      # one file
