@@ -249,7 +249,8 @@ class TestModulesOfTheLibraryThatMoved(unittest.TestCase):
         from ._tools import STDLIB_ROOT, selfhost_tool
         with tempfile.TemporaryDirectory() as tmp:
             for folder, prefix in MOVED_FOLDERS.items():
-                names = sorted(f[:-3] for f in os.listdir(os.path.join(STDLIB_ROOT, "std", folder)) if f != folder + ".my")
+                # (a module is a file, or a folder with its parts, as std.image.jpeg)
+                names = sorted(os.path.splitext(f)[0] for f in os.listdir(os.path.join(STDLIB_ROOT, "std", folder)) if f != folder + ".my")
                 self.assertGreater(len(names), 5)
                 for name in names:
                     with self.subTest(module=name, folder=folder):
