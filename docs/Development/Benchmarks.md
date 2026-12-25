@@ -346,16 +346,16 @@ What a frame costs between the program's picture and the window system, before a
 
 The conversion was the smaller part of `present`: on X11 the request was then built a byte at a time as well, and on X11 and Windows the window's own copy of the picture was cut out and pasted a byte at a time, into a list with two holders, which copied it first. A change of one row in a 4K window paid that copy too (11 ms, now 0.3). Half of what a 4K picture still took on X11 was the socket.
 
-**X11 through shared memory** ([[MYLA-1041]], `probes.py show`, `benchmarks/results/2026-12-24-x11-shared.json`). The fastest of 62 runs each, old and new library in turn, with a load of 10 to 14 on the 4 processors, so everything takes about twice what it does above; compare the columns, not the tables:
+**X11 through shared memory** ([[MYLA-1041]], `probes.py show`, `benchmarks/results/2026-12-25-x11-shared.json`). The fastest of 25 runs each, old and new library in turn, with a load of about 5 on the 4 processors:
 
 | | 1280 x 800 | 3840 x 2160 |
 | --- | --: | --: |
-| `Window.present`, X11 (Xvfb) | 2.6 → 1.0 | 36 → 19 |
-| … until the server has drawn it | 3.3 → 1.6 | 39 → 24 |
+| `Window.present`, X11 (Xvfb) | 2.3 → 1.0 | 23 → 9.3 |
+| … until the server has drawn it | 2.8 → 1.4 | 24 → 13 |
 
-A rectangle of 64 KiB takes 12 µs, through the socket 20; one of 256 KiB 45 against 160.
+With a load of 10 to 14, 4K took 36 → 19. A rectangle of 64 KiB takes 12 µs, through the socket 20; one of 256 KiB 45 against 160.
 
-**std.image's moves** ([[MYLA-2071]]), 1920 x 1080 pixels, milliseconds, the fastest of 60 on the same busy machine:
+**std.image's moves** ([[MYLA-2071]]), 1920 x 1080 pixels, milliseconds, the fastest of 60 with a load of about 12:
 
 | | `crop` | `paste` | `flip_v` | `flip_h` | `rotate180` |
 | --- | --: | --: | --: | --: | --: |

@@ -1,0 +1,17 @@
+{
+ "what": "milliseconds, the fastest; benchmarks/kernels/probes/show.my on Xvfb, the libraries before and after in turn",
+ "date": "2026-12-25",
+ "machine": "Intel Xeon, 4 virtual cores, load about 5",
+ "before 0b394bf6": {
+  "present 1280x800": 2.25,
+  "drawn 1280x800": 2.78,
+  "present 3840x2160": 23.22,
+  "drawn 3840x2160": 23.92
+ },
+ "after (MYLA-1041)": {
+  "present 1280x800": 0.98,
+  "drawn 1280x800": 1.42,
+  "present 3840x2160": 9.3,
+  "drawn 3840x2160": 12.72
+ }
+}
