@@ -8,8 +8,8 @@ labels: [backend, platforms]
 ---
 A target of [[MYLA-62]] after [[MYLA-162]]: Windows x64 through the x86-64 backend, with Windows' own C calling convention (the backend's business, [[Architecture/IR]]) and its system DLLs as the platform layer (D117 (2)); PE/COFF files and linking as [[MYLA-160]] settles.
 
-- [ ] The platform layer over the Windows API (memory, files and paths, processes, threads and waiting, thread-local state, console output in UTF-8)
-- [ ] `myla build --target x86_64-windows`; the parity, stress and concurrency programs pass on a Windows runner
+- [x] The platform layer over the Windows API (memory, files and paths, processes, threads and waiting, thread-local state, console output in UTF-8)
+- [x] `myla build --target x86_64-windows`; the parity, stress and concurrency programs pass on a Windows runner
 
 ## What the first two targets say about this one (2026-11-04, [[Project/Reflection-2026-11]])
 
@@ -21,22 +21,22 @@ A target of [[MYLA-62]] after [[MYLA-162]]: Windows x64 through the x86-64 backe
 - **Processes:** `CreateProcess` with a command line, not fork/exec; executables found through `PATHEXT` ([[MYLA-190]]).
 - **The driver:** it runs the assembler and linker through `/usr/bin/env`, which doesn't exist on Windows ([[MYLA-262]]).
 
-- [ ] [[MYLA-262]], [[MYLA-265]] and [[MYLA-269]] (or their parts this target needs) before the port
+- [x] [[MYLA-262]], [[MYLA-265]] and [[MYLA-269]] (or their parts this target needs) before the port
 
 ## The plan (accepted 2026-11-14, D209 to D216)
 
 The owner took the eight recommendations of the Windows plan ([[Project/Follow-up-plan#windows-2026-11-14]]): the platform interface in Myla's terms first (D209), the port in steps with what isn't there yet `Unsupported` (D210), LLVM's assembler and linker (D211), system libraries only (D212), Wine and a Windows runner (D213), cross-built first and bootstrapped on Windows later (D214), UTF-8 in Myla with UTF-16 at the API (D215), and what Windows defines differently (D216). [[MYLA-269]]'s object model isn't needed first: clang reads GAS text for COFF too.
 
-- [ ] [[MYLA-700]] a target record, each target's tools named by it
-- [ ] [[MYLA-701]] the platform interface in Myla's terms
-- [ ] [[MYLA-702]] hello world as a static `.exe`, Wine in CI
-- [ ] [[MYLA-703]] memory, threads, thread-local state, stack overflow
-- [ ] [[MYLA-704]] files, directories and paths
-- [ ] [[MYLA-705]] child processes
-- [ ] [[MYLA-706]] the poller on IOCP, sockets over Winsock
-- [ ] [[MYLA-707]] the terminal and signals
-- [ ] [[MYLA-708]] a job on a Windows runner
-- [ ] [[MYLA-709]] bootstrapping on Windows (later)
+- [x] [[MYLA-700]] a target record, each target's tools named by it
+- [x] [[MYLA-701]] the platform interface in Myla's terms
+- [x] [[MYLA-702]] hello world as a static `.exe`, Wine in CI
+- [x] [[MYLA-703]] memory, threads, thread-local state, stack overflow
+- [x] [[MYLA-704]] files, directories and paths
+- [x] [[MYLA-705]] child processes
+- [x] [[MYLA-706]] the poller on IOCP, sockets over Winsock
+- [x] [[MYLA-707]] the terminal and signals
+- [x] [[MYLA-708]] a job on a Windows runner
+- [x] [[MYLA-709]] bootstrapping on Windows (later)
 
 ## Evidence
 
