@@ -169,16 +169,16 @@ class Instructions(unittest.TestCase):
                 shutil.copy(path, tmp)
             asm = assembly(os.path.join(tmp, os.path.basename(CASES)))
         self.assertNotIn("call myla_std$simd$", asm)
-        # what the unchecked loop has of vectors, and at most how many
-        # instructions in all
+        # what the unchecked loop has of vectors, and how many instructions
+        # it takes in all
         for name, want, most in (
-                ("Tensor.add_row", {"mulps": 1, "addps": 1, "movups": 3}, 11),
-                ("Tensor.add_rows4", {"mulps": 4, "addps": 4, "movups": 6}, 22),
-                ("Tensor.fade_and_add", {"mulps": 2, "addps": 1, "movups": 3}, 13),
-                ("Tensor.step_down", {"mulps": 2, "sqrtps": 1, "addps": 1, "divps": 1, "subps": 1, "movups": 4}, 20),
-                ("Tensor.add_dots", {"mulps": 4, "addps": 4, "movups": 5, "unpcklps": 2, "unpckhps": 2, "unpcklpd": 2, "unpckhpd": 2, "pshufd": 4}, 46),
-                ("Pixels.blend", {"pmullw": 2, "packuswb": 1, "pcmpeqd": 1, "movups": 2}, 40),
-                ("Pixels.set_swapped", {"pslld": 1, "psrld": 1, "movups": 2}, 22)):
+                ("Tensor.add_row", {"mulps": 1, "addps": 1, "movups": 3}, 10),
+                ("Tensor.add_rows4", {"mulps": 4, "addps": 4, "movups": 6}, 19),
+                ("Tensor.fade_and_add", {"mulps": 2, "addps": 1, "movups": 3}, 11),
+                ("Tensor.step_down", {"mulps": 2, "sqrtps": 1, "addps": 1, "divps": 1, "subps": 1, "movups": 4}, 16),
+                ("Tensor.add_dots", {"mulps": 4, "addps": 4, "movups": 5, "unpcklps": 2, "unpckhps": 2, "unpcklpd": 2, "unpckhpd": 2, "pshufd": 4}, 39),
+                ("Pixels.blend", {"pmullw": 2, "packuswb": 1, "pcmpeqd": 1, "movups": 2}, 34),
+                ("Pixels.set_swapped", {"pslld": 1, "psrld": 1, "movups": 2}, 19)):
             with self.subTest(name):
                 fast = next(lp for lp in loops(asm, "simd_kernels$" + name) if any(line.startswith("movups") for line in lp))
                 text = "\n".join(fast)

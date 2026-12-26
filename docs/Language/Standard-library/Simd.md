@@ -1,0 +1,200 @@
+# std.simd
+
+A vector here is 16 bytes that hold several numbers side by side, its **lanes**: four `float32`, sixteen `uint8`, two `int64`. One operation works on all of them at once. Use it for the few loops where a program spends its time on rows of numbers or pixels.
+
+For vectors in geometry (`x`, `y`, `z`), see [[Language/Standard-library/Vector]].
+
+```myla
+from std.simd import Vector, float32x4
+
+// ys[i] += k * xs[i]
+fun add_scaled(ys0: [float32], k: float32, xs: [float32]) -> [float32] {
+    var ys = ys0
+    let ks = float32x4.splat(k)
+    let n = xs.len()
+    for q in 0..n / 4 {
+        let i = 4 * q
+        ys.store(i, float32x4.load(ys, i) + ks * float32x4.load(xs, i))
+    }
+    // what is left of the row
+    for i in n / 4 * 4..n { ys[i] += k * xs[i] }
+    return ys
+}
+
+fun main() {
+    let ys = add_scaled([1.0, 1.0, 1.0, 1.0, 1.0], 2.0, [1.0, 2.0, 3.0, 4.0, 5.0])
+    for y in ys { print(y) }
+}
+// output:
+// 3
+// 5
+// 7
+// 9
+// 11
+```
+
+[TOC]
+
+## Two rules first
+
+- **`+`, `-` and `*` of integer vectors wrap**, in every build. The `integer overflow` error of single numbers doesn't exist here.
+- **You choose the order of a sum.** Adding four running sums and then their lanes is not the same order as adding one number after the other, and with floats the last digits differ. The result is the same on every machine and in the interpreter; it isn't always the plain loop's.
+
+## The types
+
+| Lanes | Floats | Signed | Unsigned | Mask |
+| --- | --- | --- | --- | --- |
+| 16 | | `int8x16` | `uint8x16` | `bool8x16` |
+| 8 | | `int16x8` | `uint16x8` | `bool16x8` |
+| 4 | `float32x4` | `int32x4` | `uint32x4` | `bool32x4` |
+| 2 | `float64x2` | `int64x2` | `uint64x2` | `bool64x2` |
+
+A mask is what a comparison gives: true or false for each lane.
+
+## Make one, take it apart
+
+| Call | Gives |
+| --- | --- |
+| `float32x4.splat(x)` | `x` in every lane |
+| `float32x4_of(a, b, c, d)` | these lanes; every type has such a function |
+| `float32x4.load(xs, i)` | the elements of the list `xs` from `i` on |
+| `xs.store(i, v)` | nothing; writes the lanes of `v` into the list from `i` on |
+| `v.lane(k)` | lane `k` as a number |
+| `float32x4.width()` | the number of lanes |
+
+A load or store needs all its elements in the list: otherwise it is an index error, and a store then writes nothing. `lane(k)` stops the program unless `k` is a lane.
+
+`splat`, `load`, `lane` and `width` belong to the trait `Vector<T>`, so a function can take any vector of a lane type. The trait has to be imported to be named:
+
+```myla
+from std.simd import Vector, float64x2, int32x4
+
+fun first_sum<T: Add, V: Vector<T>>(xs: [T], v: V) -> T {
+    let start = V.load(xs, 0)
+    return start.lane(0) + v.lane(0)
+}
+
+fun main() {
+    print(first_sum([1.5, 2.5], float64x2.splat(10.0)))
+    print(first_sum([1, 2, 3, 4], int32x4.splat(5)))
+}
+// output:
+// 11.5
+// 6
+```
+
+## Calculate
+
+Each works on the lanes of the same place.
+
+| Operation | On | Does |
+| --- | --- | --- |
+| `a + b`, `a - b` | all numbers | adds, subtracts; integers wrap |
+| `a * b` | floats, 16 and 32 bits | multiplies; integers wrap |
+| `a / b`, `-a` | floats | divides, changes the sign |
+| `a.sqrt()`, `a.abs()` | floats | the square root; without the sign |
+| `a.min(b)`, `a.max(b)` | floats, integers up to 32 bits | the smaller, the larger; a NaN gives way to the other number |
+| `a.bitand(b)`, `a.bitor(b)`, `a.bitxor(b)` | integers | bit by bit |
+| `a.shl(n)`, `a.shr(n)` | integers | shifts all lanes by `n` bits, counted modulo the lane's bits; `shr` keeps the sign of signed lanes |
+| `a.add_saturating(b)`, `a.sub_saturating(b)` | integers of 8 and 16 bits | adds, subtracts, and stops at the type's limits |
+| `a.sum()` | all numbers | adds up the lanes |
+
+`sum()` of floats adds neighbours first: `(l0 + l1) + (l2 + l3)`. Of 8 and 16 bit lanes it gives an `int`, which holds every such sum; of 32 and 64 bits the lane's type, and it wraps.
+
+There is no division of integers, no product of 8 or 64 bit lanes and no `a * b + c` in one step.
+
+## Compare and choose
+
+| Call | On | Gives |
+| --- | --- | --- |
+| `a.eq(b)` | all | a mask, true where the lanes are equal |
+| `a.lt(b)`, `a.le(b)` | floats, integers up to 32 bits | true where `a`'s lane is less; at most |
+| `m.all()`, `m.any()` | masks | whether every lane is true; whether one is |
+| `a.select(m, b)` | all | `a`'s lane where `m` is true, else `b`'s |
+
+`<` and `==` themselves don't work on vectors, as they would have to be one `bool`.
+
+```myla
+from std.simd import Vector, int32x4
+
+fun main() {
+    let a = int32x4.load([3, -8, 0, 12], 0)
+    let limit = int32x4.splat(5)
+    let low = a.lt(limit)
+    print(low.all())
+    print(low.any())
+    // at most 5
+    let b = a.select(low, limit)
+    print(f"{b.lane(0)} {b.lane(1)} {b.lane(2)} {b.lane(3)}")
+}
+// output:
+// false
+// true
+// 3 -8 0 5
+```
+
+## Move lanes
+
+For `a` with the lanes `a0 a1 a2 a3` and `b` with `b0 b1 b2 b3`:
+
+| Call | Gives |
+| --- | --- |
+| `a.zip_low(b)` | `a0 b0 a1 b1` |
+| `a.zip_high(b)` | `a2 b2 a3 b3` |
+| `a.low_halves(b)` | `a0 a1 b0 b1` (not with two lanes, where it is `zip_low`) |
+| `a.high_halves(b)` | `a2 a3 b2 b3` (likewise `zip_high`) |
+| `a.splat_lane(k)` | lane `k` in every lane |
+| `a.reversed()` | `a3 a2 a1 a0` |
+
+## Convert
+
+| Call | From, to |
+| --- | --- |
+| `a.low()`, `a.high()` | the first or last half of 8, 16 or 32 bit lanes, twice as wide: `uint8x16` to `uint16x8` |
+| `a.narrow(b)` | the lanes of `a`, then those of `b`, half as wide: `uint16x8` to `uint8x16`. What is too large becomes the largest, too small the smallest |
+| `a.to_int32x4()` | `float32x4`, as `as int32` does: the fraction cut off, too large the largest, NaN 0 |
+| `a.to_float32x4()` | `int32x4`, the nearest `float32` |
+
+These keep the 128 bits and read them as other lanes. The first lane is always the lowest bytes:
+
+| Call | From, to |
+| --- | --- |
+| `a.bits()` | floats or signed lanes, as unsigned ones of the same width; a NaN gives the same bits each time |
+| `a.signed()` | unsigned lanes, as signed ones |
+| `a.floats()` | `uint32x4` as `float32x4`, `uint64x2` as `float64x2` |
+| `a.bytes()` | unsigned lanes, as `uint8x16` |
+| `a.words()` | unsigned lanes, as `uint32x4` |
+
+```myla
+from std.simd import Vector, uint8x16, uint16x8
+
+// a grey picture, half as bright, 16 pixels at a time
+fun main() {
+    let row: [uint8] = [for i in 0..16 { (i * 17) as uint8 }]
+    let px = uint8x16.load(row, 0)
+    let low = px.low() * uint16x8.splat(128)
+    let high = px.high() * uint16x8.splat(128)
+    let half = low.shr(8).narrow(high.shr(8))
+    print(f"{half.lane(1)} {half.lane(15)}")
+}
+// output:
+// 8 127
+```
+
+## Speed
+
+- On x86-64, Linux and Windows, each method is one processor instruction or a few. On the other targets and in the interpreter it is computed lane by lane: the same result, but slower than a plain loop.
+- Vectors are fast while they stay in variables of one function. A vector passed to a function of yours, or returned from it, goes through memory.
+- Write the index as a multiple of the loop's counter, `4 * q`, and end the loop at `n / 4`. The index checks are then made once, before the loop.
+- `lane(k)` and `splat_lane(k)` are fast when `k` is a number in the source, not a variable.
+- A list has to be there: there is no pointer and no address. Nothing has to be aligned.
+
+## Pitfalls
+
+- **The rest of a row.** `n / 4` turns leave up to three numbers, which need a plain loop.
+- **`mask.select(a, b)`** doesn't exist: the first choice comes first, `a.select(mask, b)`.
+- **`import std.simd` gives every list a `store`.** A program's own `store` method on lists collides with it.
+
+## See also
+
+[[Language/Standard-library/List]], [[Language/Standard-library/Vector]], [[Language/Types]].

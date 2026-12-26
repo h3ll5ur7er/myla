@@ -39,6 +39,7 @@ Each target has Myla's own convention, which its backend chooses and its tests h
 | floats | The IEEE double's 64 bits, in an 8-byte slot, or in an `%xmm` register while no call is crossed ([[MYLA-249]]; arguments and results still in general registers); a `float32` is its 32 bits in the low half, computed with `addss`, `mulss`, … ([[MYLA-1020]]) |
 | `str` | Pointer to `[len:8][bytes…]`, a reference-counted heap cell (D62, [[MYLA-18]]). Literals and the renderers' constants (`true`, `nan`, …) are cells in `.data` with the same header and a count of 2^62 (`STATIC_RC`), which retains and drops change but never bring to zero, so they need no special case |
 | struct | Fields inline, each in its stored size, in declaration order |
+| vector of std.simd | A struct of 16 bytes: its lanes side by side, each as wide as a list's element ([[MYLA-2242]], [[Architecture/IR#vectors]]) |
 | tuple | Elements inline |
 | enum | `[tag:8][payload union]`: the tag is the variant's index; the payload area is as large as the largest variant. A derived `eq` compares tags first; on an enum without payloads only that comparison is emitted ([[MYLA-87]]) |
 | boxed (recursive) enum, as a member | An 8-byte pointer to a heap cell holding the inline enum value |
