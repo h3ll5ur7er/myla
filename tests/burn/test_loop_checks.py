@@ -46,6 +46,17 @@ impl Row {
         }
     }
 }
+impl [float64] {
+    fun of_a_list(var self, a: int, n: int, k: float64) {
+        for i in 0..n { self[a + i] += k }
+    }
+    fun replaced(var self, k: float64) {
+        for i in 0..self.len() {
+            self[i] = k
+            self = [k]
+        }
+    }
+}
 fun reversed(xs: [int], ys: [int], n: int) -> int {
     var s = 0
     for i in 0..n { s += xs[n - 1 - i] * ys[2 * i + 1] }
@@ -118,6 +129,8 @@ fun main() {
     r.through_self(1.0)
     r.counted(r, 0)
     r.handed_on()
+    r.data.of_a_list(0, 1, 1.0)
+    r.data.replaced(1.0)
     print(reversed([1], [1, 2], 1) + rows([[1, 2], [3, 4]], 1, 2)[1][1] + own_counter([1], [1, 2]) + bytes_of("ab", 1, 1))
     print(of_elements([1], [0], 1) + grows([1], 1) + calls([1, 2], 1) + below([1, 2]))
 }
@@ -170,7 +183,7 @@ class Shape(unittest.TestCase):
     def test_which_loops(self) -> None:
         got = self.loops()
         # the unchecked version, then the one that was there
-        for name, checks in (("Row.through_self", 1), ("Row.counted", 2), ("reversed", 2), ("rows", 4), ("own_counter", 1), ("bytes_of", 1),
+        for name, checks in (("Row.through_self", 1), ("Row.counted", 2), ("__list.of_a_list", 1), ("reversed", 2), ("rows", 4), ("own_counter", 1), ("bytes_of", 1),
                              ("strides", 1)):
             with self.subTest(name):
                 self.assertEqual([lp[0] for lp in got[name]], [0, checks])
@@ -184,6 +197,8 @@ class Shape(unittest.TestCase):
         got = self.loops()
         self.assertEqual([lp[1] for lp in got["Row.through_self"]], [0, 0])
         self.assertEqual([lp[1] for lp in got["Row.counted"]], [0, 0])
+        self.assertEqual([lp[1] for lp in got["__list.of_a_list"]], [0, 0])
+        self.assertEqual([lp[:2] for lp in got["__list.replaced"]], [(1, 1)])
         # a row: only once its index is known to be good
         self.assertEqual([lp[1] for lp in got["rows"]], [0, 1])
         self.assertEqual({lp[1] for lp in got["Row.handed_on"]}, {1})
