@@ -49,6 +49,7 @@ Since D85 the IR is stable: the instruction set, the terminators, the model of s
 | [[selfhost/loopchecks.my]] | A second version of a loop without its element checks, chosen before it (`loop_checks`, [[MYLA-1919]]) |
 | [[selfhost/ranges.my]] | A counter's `+ 1` that can't overflow (`i < x` held for an int32 `x`) retyped int64, so no backend re-extends it (`widen_counters`, [[MYLA-251]]) |
 | [[selfhost/vector_ops.my]], [[selfhost/vectors.my]], [[selfhost/vectors_x86.my]] | std.simd ([[MYLA-2242]]): the methods the compiler knows, their calls in the lowering, and SSE2's instructions for them |
+| [[selfhost/vectors_wasm.my]], [[selfhost/wasm_flow.my]] | simd128's instructions for them ([[MYLA-2244]]), and the nested loops of a wasm function with vectors ([[MYLA-2295]]) |
 | [[selfhost/runtime_x86.my]] | `impl CodeGen`: the runtime's x86-64 Linux assembly, the part not in `std.rt` ([[MYLA-162]], D108) |
 | [[selfhost/ir_a64.my]], [[selfhost/runtime_a64.my]] | The aarch64 Linux backend and its runtime ([[MYLA-163]]) |
 | [[selfhost/ir_wasm.my]], [[selfhost/runtime_wasm.my]] | The wasm32 backend and its runtime, and the module's text for clang ([[MYLA-158]], D125) |
@@ -169,14 +170,21 @@ A *full barrier* lets no load or store move across it either way; an *acquire* l
 
 A vector of std.simd ([[MYLA-2241]], [[MYLA-2242]], D775, D780) is an ordinary struct, and each method has a body in Myla: that body is the contract. The checker, the interpreter, a program built with `gen_main --no-vectors` and every backend without instructions of its own know nothing more, but for one thing: **a vector is 16 bytes wherever it is stored, on every target**, its lanes side by side as a list's elements are (`struct_size`, `field_offset`). So the two ways meet at memory, and any method may take either.
 
-Where `CodeGen.vectors` is on (x86-64), the lowering ([[selfhost/vectors.my]]) keeps a vector in one temporary, whose type is the struct's:
+Where `CodeGen.vectors` is on (x86-64, wasm32), the lowering ([[selfhost/vectors.my]]) keeps a vector in one temporary, whose type is the struct's:
 
 - **Values.** `load $s` and `store $s` of a slot of 16 bytes, `load.16` and `store.16` at any address, `mov`. A variable's address is taken by nothing that only reads it (an argument is a copy), so it can live in a register.
 - **Operations.** `%d = intr vec add float32x4(%a, %b)`. `vector_op` ([[selfhost/vector_ops.my]]) says what each takes and gives, and the verifier holds it to that. A constant shift, `lane` or `splat_lane` has its number in the instruction (`vec shl uint16x8 8`); a shift by another count is `shl_by`, `shr_by`; `narrow_clear` is a `narrow` of lanes whose top bits are known to be 0. `lane` and `splat_lane` by no constant call their bodies.
 - **No operation:** `width()` is a constant, and a `let` of it too, so that `q * lanes` is a multiple of the counter; `signed`, `floats`, `bytes`, `words` and the `bits` of integers are a `mov`; `float32x4_of(…)` is four stores and a load.
 - **Loads and stores** check two `elem`s, the vector's last element and then its first, as the bodies do; the loop pass takes both out of a loop as one range. A load's index error stands in std.simd's file, where the body reports it, so the positions of the two agree: a `Pos` with a negative line is a line of that file.
 
-**A backend that gets vectors** ([[MYLA-2243]] aarch64, [[MYLA-2244]] wasm32) turns `CodeGen.vectors` on for its target (`generate`) and translates: loads, stores and `mov` of 16 bytes; `Intrinsic.Vec`, `vec_shift`'s and the others' sequences being SSE2's own trouble (NEON and simd128 have most of `vector_op`'s table as one instruction); spills of 16 bytes (`temp_off` gives a vector two cells); and `Loop.place`'s `vectors`, which keeps x86-64's addressing of a row to itself. The allocator hands float registers to vectors already. On aarch64 only the low halves of `d8` to `d15` survive a call, so a vector can't have one of `saved_floats` across it. `test_simd` is listed for every target and needs no change.
+**A backend that gets vectors** ([[MYLA-2243]] aarch64) turns `CodeGen.vectors` on for its target (`generate`) and translates: loads, stores and `mov` of 16 bytes; `Intrinsic.Vec`, `vec_shift`'s and the others' sequences being SSE2's own trouble (NEON and simd128 have most of `vector_op`'s table as one instruction); spills of 16 bytes (`temp_off` gives a vector two cells); and `Loop.place`'s `vectors`, which keeps x86-64's addressing of a row to itself. The allocator hands float registers to vectors already. On aarch64 only the low halves of `d8` to `d15` survive a call, so a vector can't have one of `saved_floats` across it. `test_simd` is listed for every target and needs no change.
+
+**wasm32** ([[selfhost/vectors_wasm.my]]): a vector is a local of type `v128`, a temporary's (`wasm_locals` shares those among themselves) or a variable's (`wasm_homes`), and the engine puts locals into registers; a sequence reads an operand's local again where x86-64 copies a register. In such a function the plain variables whose address nothing takes are locals too, and its blocks are nested loops ([[MYLA-2295]], [[Architecture/Native-backend#wasm32-on-wasi]]). Most of `vector_op`'s table is one instruction. More than one:
+
+- *`min` and `max` of floats:* `pmin(b, a)`, which is a where a < b, else b, then a `bitselect` for a `b` that is a NaN. `f32x4.min` won't do: it gives NaN for a NaN on either side.
+- *`narrow` of unsigned lanes:* the instruction reads signed ones, so `min_u` first.
+- *`bits` of floats:* a `bitselect` puts the one quiet NaN in. An operation may give a NaN of any payload and sign (wasm leaves both to the engine), and `bits` is the only method that shows them; `to_bits` of a lane does the same for a number (D128). `neg`, `abs`, `select` and the moves only pass bits on.
+- *`sum`:* pairwise widening additions, then the four lanes one by one, floats neighbours first.
 
 What the passes know of it: `is_arithmetic` (a loop with vectors is hoisted from and gets its unchecked version), `plain_scalar` (a vector owns nothing), and in [[selfhost/loopchecks.my]] a counter's step of 16 bytes or more, shifted once a turn for all rows (`vector_step`).
 

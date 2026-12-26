@@ -303,7 +303,7 @@ At 4096 points Myla runs 5.1 times C's instructions (callgrind, the two-list ver
 `benchmarks/kernels/` holds nine inner loops (a dot product, a matrix product and a 3x3 convolution in both widths of float, a blur and a blend of bytes, a hash) in Myla and in C, and `run.py`, which builds the C with and without vectors and prints nanoseconds and instructions a step. `probes.py` repeats the other measurements of [[Project/Proposals/Hardware-acceleration]], where the results are read: rewritten assembly, C's loops inside a training, a 4K frame and its conversion for the screen, tasks, an OpenGL ES call.
 
     python3 benchmarks/kernels/run.py [--rounds N] [--json FILE]
-    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|simd|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|simd|simd_wasm|gl
 
 Myla's scalar code took 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`, from before [[MYLA-2033]].
 
@@ -474,6 +474,23 @@ With C's scalar loops in its two products nn takes 137 and 151 ms (`probes.py nn
 The epochs run nn of `cc1e05fb` with these kernels in a scratch copy (lib/nn itself follows with [[MYLA-2246]]); all variants predict the same number to the last digit. Four rows take 19 instructions a turn of 16 steps.
 
 **What it costs.** The compiler compiling its sources of `d673ec9a` runs 0.25 % more instructions (15,064 to 15,101 M), `examples/regressions.my` 0.08 %. `build/myla` grows by 196 kB (1.5 %), 89 kB of it std.simd's text.
+
+### Under Node
+
+[[MYLA-2244]] and [[MYLA-2295]]: the same loops built for wasm32, run by Node 22 on the same machine (`probes.py simd_wasm`, `benchmarks/results/2026-12-26-simd-wasm.json`; the other columns in turn the same day). The *bodies* are what `std.simd` was on wasm32 before. *Vectors in locals* keeps the dispatch loop of D125; `std.simd` has the loops of [[selfhost/wasm_flow.my]] too. The last column is an experiment, not built: the plain loops with those loops and locals ([[MYLA-2296]]).
+
+| wasm32, nanoseconds a step | Plain Myla | The bodies | Vectors in locals | `std.simd` | x86-64's `std.simd` | Plain, if every function had loops |
+| --- | --: | --: | --: | --: | --: | --: |
+| a row added, `float32` | 3.70 | 23.3 | 0.964 | 0.281 | 0.182 | 1.42 |
+| four rows added | 1.77 | 10.3 | 0.346 | 0.141 | 0.089 | 1.15 |
+| dot products, eight rows | 1.93 | 15.4 | 0.310 | 0.183 | 0.178 | 1.15 |
+| blend of a pixel | 8.60 | 153 | 1.052 | 0.631 | 0.615 | 4.04 |
+| RGBA to BGRX | | 93.9 | 0.947 | 0.421 | 0.305 | |
+| `fade_and_add` | 3.94 | 23.6 | 0.928 | 0.306 | 0.181 | 1.78 |
+| `fade_and_add_squares` | 4.32 | 25.1 | 0.920 | 0.320 | 0.185 | 2.47 |
+| `step_down` | 11.8 | 36.1 | 0.751 | 0.555 | 0.526 | 7.67 |
+
+The module is 176,080 bytes, 197,798 with the bodies. A module without vectors is the same as before, byte for byte.
 
 ## How the first round went
 
