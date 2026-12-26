@@ -389,7 +389,9 @@ impl CodeGen {
         var safe = true
         var i = 0
         while i < n && safe {
-            let r = self.reg_of(ws[i])
+            // a value held back in %rax is stored before the first move, so
+            // it is read from its register too (MYLA-2230)
+            let r = if i > 0 && self.held(ws[i]) { "%" + self.temp_reg[ws[i]] } else { self.reg_of(ws[i]) }
             var j = 0
             while j < i {
                 if r == "%" + arg_reg(j) { safe = false }
