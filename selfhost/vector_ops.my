@@ -132,6 +132,9 @@ pub fun vector_op(lanes: str, op: str) -> Option<VecSig> {
     if op == "select" { return Some(VecSig { args: [VecKind.Same, VecKind.Lanes(mask_of(lanes)), VecKind.Same], gives: VecKind.Same, imm: false }) }
     if op == "splat" { return Some(VecSig { args: [VecKind.Lane], gives: VecKind.Same, imm: false }) }
     if op == "lane" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Lane, imm: true }) }
+    // aarch64's own (`joined_vecs`, vectors_a64.my)
+    if op == "narrow_halves" { return binary(VecKind.Lanes(resized(lanes, lane_bits(lanes) / 2))) }
+    if op == "mul_lane" { return Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Same, imm: true }) }
     if op == "splat_lane" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Same, imm: true }) }
     if op == "shl" || op == "shr" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Same, imm: true }) }
     // the shifts by a count that is no constant

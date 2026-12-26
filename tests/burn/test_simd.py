@@ -7,9 +7,11 @@ methods' bodies in Myla say what they mean (D775, D780).
   the bodies called, `--no-vectors`): the same bits, messages and positions.
 - `Generated`: programs of all of them from seeds (`SimdPrograms`), the same.
 - `Places`: tests/burn/data/simd_places.my, vectors wherever a value can be.
+- `Calls`: tests/burn/data/simd_calls.my, vectors that live across a call.
 - `Kernels`: benchmarks/kernels/probes/simd_kernels.my against plain loops.
 - `Instructions`: what those kernels' loops are on x86-64, and that no method
   is left to its body there but those listed.
+- `InstructionsA64`: the same of aarch64's, read on every machine.
 """
 from __future__ import annotations
 
@@ -149,6 +151,18 @@ class Places(unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Calls(unittest.TestCase):
+    def test_vectors_that_live_across_one(self) -> None:
+        path = os.path.join(ROOT, "tests", "burn", "data", "simd_calls.my")
+        want = selfhost_run(path)
+        self.assertEqual((want[0].splitlines()[0], want[2]), ("15129 3090 3042 12954", 0), want[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            for flags in ([], ["--checked"], ["--no-vectors"], ["--no-inline"]):
+                with self.subTest(flags=flags):
+                    self.assertEqual(run(build(path, os.path.join(tmp, "prog"), *flags)), want)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class Kernels(unittest.TestCase):
     def test_the_plain_loops_bits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -167,7 +181,7 @@ def loops(asm: str, function: str) -> list[list[str]]:
     lines = body.splitlines()
     label = {line[:-1]: k for k, line in enumerate(lines) if line.endswith(":")}
     backs = [(label[m.group(1)], k) for k, line in enumerate(lines)
-             if (m := re.match(r"\tj\w+ (\.L\S+)$", line)) and label.get(m.group(1), k) < k]
+             if (m := re.match(r"\t(?:j\w+|b\.\w+|cbn?z \w+,) (\.L\S+)$", line)) and label.get(m.group(1), k) < k]
     return [[line.strip() for line in lines[a:b + 1] if line.startswith("\t")] for a, b in backs
             if sum(a <= c and d <= b for c, d in backs) == 1]
 
@@ -223,6 +237,67 @@ class Instructions(unittest.TestCase):
         saved = re.findall(r"movups (%xmm\d+), (\d+)\(%rsp\)", copy.group(1))
         self.assertGreater(len(saved), 0)
         self.assertEqual([(reg, at) for at, reg in re.findall(r"movups (\d+)\(%rsp\), (%xmm\d+)", copy.group(2))], saved)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class InstructionsA64(unittest.TestCase):
+    maxDiff = 4000
+    A64 = ("--target", "aarch64-linux")
+
+    def kernels(self) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in (KERNELS, CASES):
+                shutil.copy(path, tmp)
+            return assembly(os.path.join(tmp, os.path.basename(CASES)), *self.A64)
+
+    def test_the_kernels(self) -> None:
+        asm = self.kernels()
+        self.assertNotIn("bl myla_std$simd$", asm)
+        # what the unchecked loop has of vectors, and how many instructions
+        # it takes in all
+        for name, want, most in (
+                ("Tensor.add_row", {"fmul": 1, "fadd": 1, "ldr": 2, "str": 1}, 8),
+                ("Tensor.add_rows4", {"fmul": 4, "fadd": 4, "ldr": 5, "str": 1}, 17),
+                ("Tensor.fade_and_add", {"fmul": 2, "fadd": 1, "ldr": 2, "str": 1}, 9),
+                ("Tensor.step_down", {"fmul": 2, "fsqrt": 1, "fadd": 1, "fdiv": 1, "fsub": 1, "ldr": 3, "str": 1}, 13),
+                ("Tensor.add_dots", {"fmul": 4, "fadd": 4, "ldr": 5, "zip1": 4, "zip2": 4, "dup": 0}, 24),
+                ("Pixels.blend", {"mul": 2, "uxtl": 1, "uxtl2": 1, "uzp1": 1, "cmeq": 1, "ldr": 1, "str": 1}, 22),
+                ("Pixels.set_swapped", {"shl": 1, "ushr": 1, "ldr": 1, "str": 1}, 13)):
+            with self.subTest(name):
+                fast = next(lp for lp in loops(asm, "simd_kernels$" + name) if any(re.match(r"ldr q", line) for line in lp))
+                text = "\n".join(fast)
+                ops = [line.split()[0] for line in fast]
+                self.assertEqual({op: ops.count(op) for op in want}, want, text)
+                # the step's compare alone: no element's check, no call, no
+                # address computed, no number by itself, nothing in the frame
+                self.assertEqual([ops.count("cmp"), ops.count("bl"), sum(op[:2] == "b." for op in ops)], [1, 0, 1], text)
+                self.assertEqual([line for line in fast if line.startswith("add x")], [line for line in fast if re.match(r"add (x\d+), \1, #1$", line)], text)
+                self.assertNotRegex(text, r"\b[sd]\d|\[sp", text)
+                self.assertLessEqual(len(fast), most, text)
+
+    def test_no_method_is_left_to_its_body(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            asm = assembly(write_program(tmp, operations()), *self.A64)
+        called = {re.sub(r"^\w+\.", "", c) for c in re.findall(r"bl myla_std\$simd\$(\S+)", asm)}
+        self.assertEqual(called, {"lane", "splat_lane"})
+        self.assertNotIn("bl myla___list.store", asm)
+
+    def test_what_a_copy_of_a_list_keeps(self) -> None:
+        body = re.search(r"^myla_simd_kernels\$Tensor\.add_row:\n(.*?)\n\tret\n", self.kernels(), re.S | re.M).group(1)
+        copy = re.search(r"\tb\.ls \S+\n(.*?)\tbl __clone_list_\.f32\n(.*?)\tstr x0", body, re.S)
+        saved = re.findall(r"st[rp] (q\d+.*, \[sp, #\d+\])", copy.group(1))
+        self.assertGreater(len(saved), 0)
+        self.assertEqual(re.findall(r"ld[rp] (q\d+.*, \[sp, #\d+\])", copy.group(2)), saved)
+        down, up = re.search(r"sub sp, sp, #(\d+)", copy.group(1)), re.search(r"add sp, sp, #(\d+)", copy.group(2))
+        self.assertEqual(down.group(1), up.group(1))
+
+    def test_no_vector_in_what_a_call_keeps_half_of(self) -> None:
+        # d8 to d15: only their low halves survive a call, so a vector there
+        # would have to live across none
+        asm = assembly(os.path.join(ROOT, "tests", "burn", "data", "simd_calls.my"), *self.A64)
+        body = re.search(r"^myla_turns:\n(.*?)\n\tret\n", asm, re.S | re.M).group(1)
+        self.assertRegex(body, r"\bd(8|9|1[0-5])\b")
+        self.assertNotRegex(body, r"\b[qv](8|9|1[0-5])\b")
 
 
 if __name__ == "__main__":
