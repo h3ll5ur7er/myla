@@ -587,6 +587,24 @@ pub fun is_fits(op: Intrinsic) -> bool {
     }
 }
 
+// Whether `op` only computes a number from its operands: it reads and writes
+// no memory.
+#test(Intrinsic.Sqrt)[true]
+#test(Intrinsic.Fits("+", true))[true]
+#test(Intrinsic.RcInc)[false]
+pub fun is_arithmetic(op: Intrinsic) -> bool {
+    return match op {
+        Intrinsic.Sqrt => true
+        Intrinsic.F64Round => true
+        Intrinsic.F64Bits => true
+        Intrinsic.F64FromBits => true
+        Intrinsic.Rotl => true
+        Intrinsic.Bsr64 => true
+        Intrinsic.Fits(o, signed) => true
+        _ => false
+    }
+}
+
 // Whether `op` is `cas64`.
 #test(Intrinsic.Cas64)[true]
 #test(Intrinsic.Xchg64)[false]

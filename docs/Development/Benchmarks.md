@@ -419,6 +419,38 @@ The kernels, instructions a step:
 | aarch64 before | 62.1 | 70.1 | 84.3 | 94.3 | 339 | 379 | 119 | 112 | 46.0 |
 | aarch64 after | 13.0 | 19.0 | 21.3 | 28.3 | 97.6 | 128 | 36.4 | 29.4 | 10.0 |
 
+## Element checks before the loop (2026-12-25)
+
+[[MYLA-1919]] tests a loop's first and last index before it and runs a version without checks when both are good ([[Architecture/IR#optimisations]]). Before is `b6f9b6db`. A machine with other work, so the times are the fastest of 10 to 15 rounds, both compilers' programs in turn; instructions are callgrind's and, for aarch64, `benchmarks/qemu_count.py`'s. Every checksum and prediction is the same before and after.
+
+| x86-64, nanoseconds a step | Before | After | gcc `-O2`, no vectors | `--checked` before | after |
+| --- | --: | --: | --: | --: | --: |
+| dot product, `float64` | 0.55 | 0.55 | 0.51 | 0.48 | 0.50 |
+| matrix product 128², `float64` / `float32` | 0.69 / 0.70 | 0.37 / 0.45 | 0.44 / 0.42 | 0.93 / 0.88 | 0.49 / 0.43 |
+| 3x3 convolution, `float64` / `float32` | 3.31 / 3.54 | 1.41 / 1.40 | 1.31 / 1.19 | 3.84 / 3.81 | 1.42 / 1.17 |
+| blur / blend of bytes | 1.21 / 1.25 | 0.80 / 1.17 | 0.45 / 0.85 | 1.70 / 1.70 | 1.00 / 1.54 |
+
+A dot product waits for its additions, so fewer instructions change nothing there.
+
+| Instructions a step | dot64 | matmul64 | conv64 | blur8 | blend8 |
+| --- | --: | --: | --: | --: | --: |
+| x86-64 before | 8.0 | 17.3 | 75.0 | 29.0 | 27.0 |
+| x86-64 after | 6.0 | 8.5 | 26.0 | 18.0 | 25.0 |
+| gcc `-O2`, no vectors | 6.0 | 8.2 | 26.8 | 11.0 | 14.0 |
+| aarch64 before | 13.0 | 21.3 | 97.6 | 36.4 | 29.4 |
+| aarch64 after | 8.0 | 8.4 | 36.7 | 19.4 | 22.4 |
+
+| | Before | After | |
+| --- | --: | --: | --: |
+| an epoch of nn, dense / convolutional, ms | 175 / 213 | 148 / 161 | −15 % / −25 % |
+| the same with `--checked` | 216 / 293 | 157 / 164 | −27 % / −44 % |
+| the sieve, 2 M, instructions | 88.8 M | 80.1 M | −9.8 % |
+| Game of Life, 150², instructions | 121.6 M | 118.5 M | −2.6 % |
+
+With C's scalar loops in its two products nn takes 137 and 151 ms (`probes.py nn`). The other benchmarks run the same instructions to 0.3 %.
+
+**What it costs.** The compiler compiling its sources of `b6f9b6db` runs 1.3 % more instructions (14,331 to 14,517 M), `examples/regressions.my` 0.1 %. `build/myla` grows by 128 kB (1.0 %), 8 kB of it the second versions of its own 77 loops, the rest the pass.
+
 ## How the first round went
 
 The first round (fib, the sieve, binary trees) checked the method and needed two additions to `run.py`: user and system time and page faults, and names for valgrind's addresses. Instruction counts alone hid both large gaps of the round: the sieve's page faults, and binary trees running C's instruction count in 5.7× C's time. The second turned out to be `rep movsq` copying the three-word `Tree` at every match: a microcoded instruction that starts slowly, and which callgrind counts as one. Copying up to 8 words with moves fixed it ([[MYLA-246]]).

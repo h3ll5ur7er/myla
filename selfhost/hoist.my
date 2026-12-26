@@ -13,9 +13,11 @@
 // nothing in it calls anything or uses the list's slot except to read its
 // elements and length and to write them through the `cow`. A `cow` moved
 // before a loop that runs no turn copies a shared list nobody writes, which
-// no program can see.
+// no program can see. A list in the struct behind a `var self` (`self.xs[i] =
+// v`) is one such place too (MYLA-1919): the slot holds the struct's address,
+// and the place is so many bytes from it (`through`).
 
-from .ir import IrFunc, IrBlock, Inst, Term, successors, inst_uses, term_uses, is_fits, Pos, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
+from .ir import IrFunc, IrBlock, Inst, Term, successors, inst_uses, term_uses, is_arithmetic, Pos, Slot, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
 from .checker import Type
 from .ssa import rename_uses, rename_term
 
@@ -25,6 +27,7 @@ from .ssa import rename_uses, rename_term
 #test(loop_fixture([]))[ir_func_of([test_slot(Type.TList(Type.TInt(32, true)), 8)], [Type.TPtr, Type.TList(Type.TInt(32, true)), Type.TPtr, Type.TInt(32, true), Type.TBool, Type.TPtr, Type.TList(Type.TInt(32, true))], [IrBlock { insts: [Inst.Addr(5, 0), Inst.Cow(6, Type.TList(Type.TInt(32, true)), 5), Inst.Const(3, Type.TInt(32, true), 0)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Addr(0, 0), Inst.Elem(2, 6, 3, 4, false, true, Pos { line: 2, col: 5 }), Inst.StoreAt(2, 0, 3, 4), Inst.Cmp(4, "<", Type.TInt(32, true), 3, 3)], term: Term.Br(4, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }])] // the cow before the loop
 #test(loop_fixture([Inst.Call(-1, "f", [])]))[loop_fixture([Inst.Call(-1, "f", [])])] // a loop that calls something keeps it
 #test(loop_fixture([Inst.Store(0, 1)]))[loop_fixture([Inst.Store(0, 1)])] // one that puts a list into the slot too
+#test(self_fixture([]))[self_hoisted()] // a list behind `var self`
 pub fun hoist_cows(f0: IrFunc) -> IrFunc {
     if f0.frame || !has_cow(f0) { return f0 }
     var f = f0
@@ -53,8 +56,23 @@ fun has_cow(f: IrFunc) -> bool {
     return false
 }
 
-// The slot each temporary holds the address of (`addr`), else -1.
+// The place `off` bytes into what the parameter in slot `s` points at, as a
+// number beside the slots' (which stand for themselves, -1 for none).
+#test(0, 0)[-2]
+#test(1, 8)[-65546]
+fun through(s: int32, off: int32) -> int32 { return -2 - (s * PLACES + off) }
+
+// And the slot and the bytes of the place `p` made by it.
+#test(-65546)[(1, 8)]
+fun place_of(p: int32) -> (int32, int32) { return ((-2 - p) / PLACES, (-2 - p) % PLACES) }
+
+// More bytes than a place in a struct is ever from its start here.
+const PLACES: int32 = 65536
+
+// The place each temporary holds the address of: a slot (`addr`), or one
+// `through` a parameter; else -1.
 #test(loop_fixture([]))[[0, -1, -1, -1, -1]]
+#test(self_fixture([]))[[-10, -1, -1, -1, -1, -2]]
 fun addr_slots(f: IrFunc) -> [int32] {
     var out: [int32] = []
     for t in f.temps { out.push(-1) }
@@ -62,11 +80,31 @@ fun addr_slots(f: IrFunc) -> [int32] {
         for inst in b.insts {
             match inst {
                 Inst.Addr(d, s) => { out[d] = s },
+                Inst.Load(d, s) => { if by_address(f.slots[s]) && s < 16384 { out[d] = through(s, 0) } },
+                Inst.Offset(d, p, off) => {
+                    if out[p] < -1 {
+                        let (s, at) = place_of(out[p])
+                        if off >= 0 && at + off < PLACES { out[d] = through(s, at + off) }
+                    }
+                },
                 _ => {},
             }
         }
     }
     return out
+}
+
+// Whether the slot `s` is a parameter holding the address of a struct or
+// tuple of the caller's.
+#test(Slot { name: "self", ty: Type.TStruct("P", []), size: 8, word: 0, owns: false, inline: false, scope: -1 })[true]
+#test(test_slot(Type.TStruct("P", []), 8))[false] // a local, which holds it itself
+fun by_address(s: Slot) -> bool {
+    if s.word < 0 || s.inline { return false }
+    return match s.ty {
+        Type.TStruct(n, args) => true
+        Type.TTuple(es) => true
+        _ => false
+    }
 }
 
 // One pass over the loops; whether anything moved.
@@ -172,7 +210,7 @@ fun hoist_loop(f0: IrFunc, at: [int32], preds: [[int32]], slot_of: [int32], lo: 
         k = k + 1
     }
     if entry < 0 { return (f, []) }
-    // the slots a `cow` in the loop takes the address of; none in a loop
+    // the places a `cow` in the loop takes the address of; none in a loop
     // that calls anything (most loops that do much), which can't qualify
     var slots: [int32] = []
     k = lo
@@ -181,14 +219,14 @@ fun hoist_loop(f0: IrFunc, at: [int32], preds: [[int32]], slot_of: [int32], lo: 
             match inst {
                 Inst.Cow(d, t, h) => {
                     let s = slot_of[h]
-                    if s >= 0 && !has(slots, s) { slots.push(s) }
+                    if s != -1 && !has(slots, s) { slots.push(s) }
                 },
                 Inst.Call(d, name, args) => { return (f, []) },
                 Inst.CallSret(name, r, args) => { return (f, []) },
                 Inst.CallInd(d, fv, args) => { return (f, []) },
                 Inst.CallIndSret(fv, r, args) => { return (f, []) },
                 Inst.Rt(d, name, args) => { return (f, []) },
-                Inst.Intr(d, op, args) => { if !is_fits(op) { return (f, []) } },
+                Inst.Intr(d, op, args) => { if !is_arithmetic(op) { return (f, []) } },
                 _ => {},
             }
         }
@@ -196,7 +234,7 @@ fun hoist_loop(f0: IrFunc, at: [int32], preds: [[int32]], slot_of: [int32], lo: 
     }
     var added: [(int32, int32)] = []
     for s in slots {
-        if only_reads_and_cows(f, slot_of, lo, hi, s) {
+        if if s >= 0 { only_reads_and_cows(f, slot_of, lo, hi, s) } else { stays_unique(f, slot_of, lo, hi, s) } {
             f = move_cows(f, slot_of, lo, hi, s, entry)
             // the address temporary it added (the next to last)
             added.push((f.temps.len() - 2, s))
@@ -250,7 +288,7 @@ fun only_reads_and_cows(f: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: in
                 Inst.CallInd(d, fv, args) => { return false },
                 Inst.CallIndSret(fv, r, args) => { return false },
                 Inst.Rt(d, name, args) => { return false },
-                Inst.Intr(d, op, args) => { if !is_fits(op) { return false } },
+                Inst.Intr(d, op, args) => { if !is_arithmetic(op) { return false } },
                 Inst.Store(sl, v) => { if sl == s || derived[v] { return false } },
                 Inst.DropSlot(t, sl) => { if sl == s { return false } },
                 Inst.Moved(sl) => { if sl == s { return false } },
@@ -271,6 +309,63 @@ fun only_reads_and_cows(f: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: in
             if derived[u] { return false }
         }
         k = k + 1
+    }
+    return true
+}
+
+// The same for the list at the place `s` `through` a parameter: nothing in
+// the loop writes that place, hands on what points at it or keeps the list.
+// The rest of the struct may change, and other parameters point elsewhere (an
+// argument read from the receiver is a copy, MYLA-123).
+#test(self_fixture([]), [-10, -1, -1, -1, -1, -2], 1, 1, -10)[true]
+#test(self_fixture([Inst.StoreAt(5, 0, 3, 8)]), [-10, -1, -1, -1, -1, -2], 1, 1, -10)[true] // another member
+#test(self_fixture([Inst.StoreAt(5, 8, 3, 8)]), [-10, -1, -1, -1, -1, -2], 1, 1, -10)[false] // another list
+#test(self_fixture([Inst.RetainVal(Type.TList(Type.TInt(32, true)), 1)]), [-10, -1, -1, -1, -1, -2], 1, 1, -10)[false] // shared again
+#test(self_fixture([Inst.Copy(3, 5, 16)]), [-10, -1, -1, -1, -1, -2], 1, 1, -10)[false] // the whole struct
+fun stays_unique(f: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: int32) -> bool {
+    let (slot, at) = place_of(s)
+    // how far into the struct a temporary points, -1 when it doesn't
+    var into: [int32] = []
+    // the temporaries that hold the list
+    var lists: [bool] = []
+    for p in slot_of {
+        into.push(if p < -1 && place_of(p).0 == slot { place_of(p).1 } else { -1 })
+        lists.push(false)
+    }
+    while into.len() < f.temps.len() {
+        into.push(-1)
+        lists.push(false)
+    }
+    for k in lo..hi + 1 {
+        for inst in f.blocks[f.order[k]].insts {
+            let ok = match inst {
+                Inst.Call(d, name, args) => false
+                Inst.CallSret(name, r, args) => false
+                Inst.CallInd(d, fv, args) => false
+                Inst.CallIndSret(fv, r, args) => false
+                Inst.Rt(d, name, args) => false
+                Inst.Intr(d, op, args) => is_arithmetic(op)
+                Inst.Store(sl, v) => sl != slot && into[v] < 0 && !lists[v]
+                Inst.Cow(d, t, h) => {
+                    if slot_of[h] == s { lists[d] = true }
+                    true
+                }
+                Inst.LoadAt(d, p, off, width) => {
+                    if into[p] >= 0 && into[p] + off == at { lists[d] = true }
+                    true
+                }
+                Inst.StoreAt(p, off, v, width) => !lists[v] && into[v] < 0 && (into[p] < 0 || into[p] + off + width <= at || at + 8 <= into[p] + off)
+                Inst.Offset(d, p, off) => !lists[p] && (into[p] < 0 || into[d] >= 0)
+                Inst.Elem(d, c, i, stride, is_str, checked, pos) => true
+                _ => {
+                    var free = true
+                    for u in inst_uses(inst) { if lists[u] || into[u] >= 0 { free = false } }
+                    free
+                }
+            }
+            if !ok { return false }
+        }
+        for u in term_uses(f.blocks[f.order[k]].term) { if lists[u] || into[u] >= 0 { return false } }
     }
     return true
 }
@@ -300,6 +395,16 @@ fun move_cows(f0: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: int32, entr
         }
         k = k + 1
     }
+    // what puts the place's address into the temporary `a`
+    var slot = s
+    var address: [Inst] = []
+    if s < -1 {
+        let place = place_of(s)
+        slot = place.0
+        let whole = f.temps.len()
+        f.temps.push(addr_t)
+        address = [Inst.Load(whole, slot), Inst.Offset(whole + 1, whole, place.1)]
+    } else { address = [Inst.Addr(f.temps.len(), s)] }
     let a = f.temps.len()
     f.temps.push(addr_t)
     let c = f.temps.len()
@@ -348,21 +453,21 @@ fun move_cows(f0: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: int32, entr
     var at = 0
     var i = 0
     while i < insts.len() {
-        if touches(insts[i], s) { at = i + 1 }
+        if touches(insts[i], slot) { at = i + 1 }
         i = i + 1
     }
     var out: [Inst] = []
     i = 0
     while i < insts.len() {
         if i == at {
-            out.push(Inst.Addr(a, s))
+            for made in address { out.push(made) }
             out.push(Inst.Cow(c, cow_t, a))
         }
         out.push(insts[i])
         i = i + 1
     }
     if at == insts.len() {
-        out.push(Inst.Addr(a, s))
+        for made in address { out.push(made) }
         out.push(Inst.Cow(c, cow_t, a))
     }
     f.blocks[entry].insts = out
@@ -389,7 +494,7 @@ fun touches(inst: Inst, s: int32) -> bool {
         Inst.CallInd(d, fv, args) => true
         Inst.CallIndSret(fv, r, args) => true
         Inst.Rt(d, name, args) => true
-        Inst.Intr(d, op, args) => !is_fits(op)
+        Inst.Intr(d, op, args) => !is_arithmetic(op)
         Inst.Cow(d, t, h) => true
         Inst.Append(d, h, c, stride) => true
         Inst.Pop(d, c, stride, pos) => true
@@ -428,4 +533,25 @@ fun loop_fixture(extra: [Inst]) -> IrFunc {
         IrBlock { insts: body, term: Term.Br(4, 1, 2) },
         IrBlock { insts: [], term: Term.Ret(-1) },
     ])
+}
+
+// The same loop writing the list 8 bytes into the struct that the parameter
+// in slot $0 points at (%t5, whose list is at %t0).
+fun self_fixture(extra: [Inst]) -> IrFunc {
+    var f = loop_fixture(extra)
+    f.slots[0] = Slot { name: "self", ty: Type.TStruct("P", []), size: 8, word: 0, owns: false, inline: false, scope: -1 }
+    f.temps.push(Type.TPtr)
+    f.blocks[1].insts[0] = Inst.Offset(0, 5, 8)
+    f.blocks[0].insts.push(Inst.Load(5, 0))
+    return f
+}
+
+// `self_fixture` with the check before the loop.
+fun self_hoisted() -> IrFunc {
+    var f = self_fixture([])
+    let list = Type.TList(Type.TInt(32, true))
+    for t in [Type.TPtr, Type.TPtr, list] { f.temps.push(t) }
+    f.blocks[0].insts = [Inst.Const(3, Type.TInt(32, true), 0), Inst.Load(5, 0), Inst.Load(6, 0), Inst.Offset(7, 6, 8), Inst.Cow(8, list, 7)]
+    f.blocks[1].insts = [Inst.Offset(0, 5, 8), Inst.Elem(2, 8, 3, 4, false, true, Pos { line: 2, col: 5 }), Inst.StoreAt(2, 0, 3, 4), Inst.Cmp(4, "<", Type.TInt(32, true), 3, 3)]
+    return f
 }

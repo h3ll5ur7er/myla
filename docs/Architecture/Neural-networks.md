@@ -56,7 +56,7 @@ An optimizer is an immutable description too. What it remembers (running average
 Copy-on-write decides whether a write is in place, so:
 
 - A kernel is a method of its destination, `self.nodes[y].value.add_product(…, self.nodes[a].value, …)`: arguments are borrowed, nothing is copied.
-- A loop moves the destination's list to a local first (`var out = self.data`, `self.data = []`, and back at the end). The check that the list has one owner is then made before the loop. Through `self` it is made at every write ([[MYLA-1919]]), 1.02 ns a multiply-add instead of 0.76.
+- A loop writes `self.data[i]`. The compiler checks once, before the loop, that the list has one owner, and there too that a row's indexes are in bounds ([[MYLA-1919]], [[Architecture/IR#optimisations]]).
 - Don't keep `g.value(v)` in a variable across an update: the parameter then has two owners, and the first write copies it. That is right, only slower.
 
 ## Kernels
@@ -101,7 +101,7 @@ Native, one core of a Xeon at 2.1 GHz, float64 (2026-12-22, ecc4bf0e and this br
 
 Training on all of MNIST takes 444 MB, nearly all of it the images as float64.
 
-`myla run` builds with overflow checks and takes 1.3 times as long (`digits.my`). The interpreter takes about a thousand times as long (`same_bits.my`: 4.4 s and 4 ms), so the suite interprets only tiny trainings.
+`myla run` builds with overflow checks, which cost next to nothing in these loops: they are made before them. The interpreter takes about a thousand times as long (`same_bits.my`: 4.4 s and 4 ms), so the suite interprets only tiny trainings.
 
 A program is about 190 KB larger than an empty one: `nn_xor.my` 207 KB, `digits.my` 215 KB, `mnist.my`, with decompression, PNG and JSON, 327 KB.
 
@@ -115,14 +115,14 @@ Where the time of the MNIST trainings goes (instructions, callgrind, 1,000 image
 | the optimizer | 17 % | below 1 % |
 | the rest | 22 % | 12 % |
 
-A multiply-add of `add_product` is about 18 instructions and 0.76 ns. Two are arithmetic; the others compute the index, sign-extend it, compare it with the length and move values between registers.
+(From before [[MYLA-1919]].) A multiply-add of `add_product` is about 5 instructions, two of them arithmetic; it was 18 while each index was computed, sign-extended and compared with the length.
 
 ## What faster kernels need from the language
 
 In the order of what they give:
 
 1. **float32 in single precision**: done ([[MYLA-1020]]). float32 is as fast as float64, with half the memory.
-2. **One bounds check for a run of indices** ([[MYLA-1919]]): `xs[r + j]` for `j` in `0..m` is checked at each step; one check of `r` and `r + m` before the loop would do.
+2. **One bounds check for a run of indices**: done ([[MYLA-1919]]). `xs[r + j]` for `j` in `0..m` is checked before the loop. What is left there: `xs[src + p * across]` with a stride that isn't a constant.
 3. **SIMD values**, such as `f64x2`, `f32x4`, `f32x8`: load and store at an index of a list, `+`, `*`, a value in all lanes, the sum of the lanes, perhaps a fused multiply-add. `Simd<T, N>` with a lane count the target picks would keep one source.
 4. **A view of part of a list** that doesn't copy, to hand a kernel one row. Today it gets the list and an offset.
 5. **Threads over one buffer.** Tasks get deep copies of what they are given, so splitting a product between cores copies its inputs. Splitting a batch works today: a copy of the network for each task, the gradients added up; worth it for large batches only.

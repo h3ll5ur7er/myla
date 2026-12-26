@@ -19,7 +19,7 @@ flowchart LR
     anf --> cg
     checker --> cg["Code generator<br/>codegen.my<br/>(monomorphizes as it goes)"]
     cg -->|"each function"| ir["IR<br/>lower.my → ir.my (verified)"]
-    ir --> passes["inline.my → hoist.my → ranges.my<br/>(ssa.my with --ssa)"]
+    ir --> passes["inline.my → hoist.my → loopchecks.my → ranges.my<br/>(ssa.my with --ssa)"]
     passes --> own["ownership.my<br/>(counts made plain)"]
     own --> x86["ir_x86.my"]
     own --> a64["ir_a64.my"]
@@ -43,7 +43,7 @@ flowchart LR
 | `checker.my` | Type representation, the checker, the types of every expression | [[Architecture/Type-checker]] |
 | `interp.my`, `anf.my` | Tree-walking interpreter and `#test` runner; async bodies normalized for its async evaluator | [[Architecture/Interpreter]] |
 | `codegen.my` | The code generator: the worklist of functions and their concrete copies, layouts, the module's text, debug information (still with x86-64 code in it, [[MYLA-262]]) | [[Architecture/Monomorphization]], [[Architecture/Native-backend]] |
-| `lower.my`, `ir.my`, `ownership.my`, `inline.my`, `partmoves.my`, `hoist.my`, `ranges.my`, `ssa.my`, `ir_util.my` | Every function through the IR: lowering, verifier, the ownership instructions made plain, inlining, a loop's copy-on-write check hoisted, a counter's step without re-extension, slots promoted to values; helpers the backends share | [[Architecture/IR]] |
+| `lower.my`, `ir.my`, `ownership.my`, `inline.my`, `partmoves.my`, `hoist.my`, `loopchecks.my`, `ranges.my`, `ssa.my`, `ir_util.my` | Every function through the IR: lowering, verifier, the ownership instructions made plain, inlining, a loop's copy-on-write and element checks made before it, a counter's step without re-extension, slots promoted to values; helpers the backends share | [[Architecture/IR]] |
 | `ir_x86.my`, `ir_a64.my`, `ir_wasm.my` | The backends: the IR to x86-64 (with register allocation), aarch64 and wasm32 | [[Architecture/Native-backend]] |
 | `runtime_x86.my`, `runtime_a64.my`, `runtime_wasm.my` | Each target's hand-written runtime: start, traps, system calls, threads, the jumps into frames | [[Architecture/Native-backend]] |
 | `play_main.my`, `tools/wasm/` | The checker and interpreter as wasm for a page, and the WASI shim that runs it | [[Architecture/Native-backend#the-page-api]] |
