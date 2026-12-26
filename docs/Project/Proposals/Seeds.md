@@ -1,6 +1,6 @@
 # Seeds
 
-What the three seeds cost the repository, and whether fewer, smaller or no committed seeds would be better. The owner's concern of 26 December 2026: "seed commits of huge assembly files all the time". Measured and written that day at `e791daf4`; nothing here is decided and no seed or script was changed. Part of [[Project/Proposals]]; its other half is [[Project/Proposals/Low-level-Myla]].
+What the three seeds cost the repository, and whether fewer, smaller or no committed seeds would be better. The owner's concern of 26 December 2026: "seed commits of huge assembly files all the time". Measured and written that day at `e791daf4`; no seed or script was changed. The owner accepted it that day as D785 to D789 below. Part of [[Project/Proposals]]; its other half is [[Project/Proposals/Low-level-Myla]].
 
 [TOC]
 

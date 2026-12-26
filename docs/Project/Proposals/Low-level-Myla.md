@@ -592,7 +592,7 @@ Vector types come to about 2,300 to 3,500 lines written by hand, less than the 3
 
 ### What becomes of K1's loops
 
-They are finished, tested and measured, and the owner is deciding about them now (D767 to D771).
+They are finished, tested and measured, and stay on their branch as the yardstick (D781, in place of the proposals D767 and D768; D771 is dropped).
 
 | | For | Against |
 | --- | --- | --- |
