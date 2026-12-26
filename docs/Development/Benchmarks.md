@@ -471,7 +471,7 @@ With C's scalar loops in its two products nn takes 137 and 151 ms (`probes.py nn
 | dense | 146.9 | 103.1 | **66.9** |
 | convolutional | 161.3 | 110.9 | 117.8 |
 
-The epochs run nn of `cc1e05fb` with these kernels in a scratch copy (lib/nn itself follows with [[MYLA-2246]]); all variants predict the same number to the last digit. Four rows take 19 instructions a turn of 16 steps.
+The epochs run nn of `cc1e05fb` with these kernels in a scratch copy (lib/nn itself has them since [[MYLA-2246]], below); all variants predict the same number to the last digit. Four rows take 19 instructions a turn of 16 steps.
 
 **aarch64** ([[MYLA-2243]]), instructions counted under qemu (`benchmarks/qemu_count.py`), the kernels called as above: no aarch64 machine was at hand, so there are no times. "The loop" is a turn of the unchecked loop alone, its instructions by its steps, beside K1's hand-written loop, counted in their text; the counted ones have the calls' own checks and beginnings with them, which weigh most in short rows. A step is a multiply-add, a number or a pixel.
 
@@ -493,6 +493,24 @@ The epochs run nn of `cc1e05fb` with these kernels in a scratch copy (lib/nn its
 
 The predictions are those of x86-64, to the last digit.
 
+**In the library** ([[MYLA-2246]], measured 2026-12-26, before at `fdfab051`): lib/nn's products, `add_scaled` and optimizer loops, std.pixels' conversion for a window, std.draw's translucent spans.
+
+| | Before | After | |
+| --- | --: | --: | --: |
+| nn, an epoch of 3,000 images, dense, x86-64, ms | 148.9 | 68.3 | −54 % |
+| nn, 300 images, convolutional, x86-64, ms | 163.3 | 120.6 | −26 % |
+| nn, dense, 300 images, aarch64, M instructions | 268.6 | 151.5 | −44 % |
+| nn, convolutional, 30 images, aarch64, M instructions | 222.3 | 142.4 | −36 % |
+| nn, dense, under Node, ms | 854 | 228 | −73 % |
+| nn, convolutional, under Node, ms | 903 | 405 | −55 % |
+| `fill` of 400 x 300 with alpha 77 over opaque pixels, ns a pixel | 5.50 | 1.10 | −80 % |
+| the same over translucent ones, which stay plain | 10.5 | 10.8 | +3 % |
+| a picture of 1280 x 800 for X11, Windows, Wayland (`probes.py present`), ms | 0.62 | 0.31 | −50 % |
+| one of 3840 x 2160 in X11's pieces, ms | 5.06 | 2.13 | −58 % |
+| one of 3840 x 2160 for Wayland, ms (the memory's speed) | 6.05 | 4.59 | −24 % |
+
+The predictions are the same to the last digit everywhere. The fill's kernel sits in a method of lists; its checks leave its loops since [[MYLA-2305]] (1.31 ns a pixel before that). A program with nn is 3 to 7 KB larger, one with lib/ui between 3 KB smaller and 1 KB larger.
+
 **What it costs.** The compiler compiling its sources of `d673ec9a` runs 0.25 % more instructions (15,064 to 15,101 M), `examples/regressions.my` 0.08 %. `build/myla` grows by 196 kB (1.5 %), 89 kB of it std.simd's text.
 
 ### Under Node
@@ -511,6 +529,24 @@ The predictions are those of x86-64, to the last digit.
 | `step_down` | 11.8 | 36.1 | 0.751 | 0.555 | 0.526 | 7.67 |
 
 The module is 176,080 bytes, 197,798 with the bodies. A module without vectors is the same as before, byte for byte.
+
+## std.int's bit operations (2026-12-26)
+
+[[MYLA-2240]], [[MYLA-2248]]: std.int's rotations, wide products and bit counts as instructions, and the library's hand-written ones replaced by them. x86-64, the fastest of 5 rounds of 9, before at `fdfab051`.
+
+| | Before | After | |
+| --- | --: | --: | --: |
+| SHA-256, ms a MiB | 7.24 | 5.77 | −20 % |
+| SHA-512, ms a MiB | 5.97 | 3.42 | −43 % |
+| SHA-1, ms a MiB | 4.19 | 2.83 | −33 % |
+| MD5, ms a MiB | 4.66 | 4.19 | −10 % |
+| `Rng.next_u64`, ns | 3.95 | 3.52 | −11 % |
+| `Rng.below`, ns | 8.48 | 5.97 | −30 % |
+| `leading_zeros` and `trailing_zeros` of a word, ns | 6.42 | 1.11 | −83 % |
+| `count_ones` of a word, ns (the body, copied into the loop) | 1.94 | 1.92 | |
+| CRC-32, ms a MiB; 200 increments of a map's entries, ns each | 0.92; 57 | 0.92; 58 | |
+
+CRC-32 goes by tables, and a map's hash rotated with a primitive already (`__rotl`). Interpreted, the four digests of 6,000 bytes take 0.47 s, 0.64 before: the interpreter rotates by itself. With the bodies it was 0.94.
 
 ## How the first round went
 

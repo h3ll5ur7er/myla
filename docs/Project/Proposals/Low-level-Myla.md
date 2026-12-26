@@ -1,6 +1,6 @@
 # Low-level Myla
 
-How a program, a package or the standard library writes a loop that uses the processor's vector and bit instructions, without assembly and without a new seed each time. The owner's question of 26 December 2026, measured and written that day at `e791daf4`. The owner accepted it that day as D775 to D784 below. Steps 2 to 6 are built ([[MYLA-2241]], [[MYLA-2242]], [[MYLA-2243]], [[MYLA-2244]], [[MYLA-2245]]): [[Development/Benchmarks]] has the measurements, [[Architecture/IR#vectors]] how. The rest of the page is as it was decided on. Part of [[Project/Proposals]]; its other half is [[Project/Proposals/Seeds]].
+How a program, a package or the standard library writes a loop that uses the processor's vector and bit instructions, without assembly and without a new seed each time. The owner's question of 26 December 2026, measured and written that day at `e791daf4`. The owner accepted it that day as D775 to D784 below. Steps 1 to 7 and 9 are built ([[MYLA-2240]] to [[MYLA-2246]], [[MYLA-2248]]): [[Development/Benchmarks]] has the measurements, [[Architecture/IR#vectors]] and [[Architecture/IR#stdints-bit-operations]] how. The rest of the page is as it was decided on. Part of [[Project/Proposals]]; its other half is [[Project/Proposals/Seeds]].
 
 [TOC]
 

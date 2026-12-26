@@ -184,7 +184,28 @@ fun main() {
 ## Speed
 
 - On x86-64 (Linux and Windows), aarch64 and wasm32, each method is one instruction or a few. In the interpreter it is computed lane by lane: the same result, but slower than a plain loop.
-- On wasm32 a program that uses vectors needs an engine with WebAssembly SIMD. Today's browsers, Node and Wasmtime have it, but Node and Chrome not on an x86-64 processor without SSE4.1. Without it, `run.mjs` ends the program at once with an error that says so. A program without vectors runs there too.
+- On wasm32 a program that uses vectors needs an engine with WebAssembly SIMD. Today's browsers, Node and Wasmtime have it, but Node and Chrome not on an x86-64 processor without SSE4.1. Without it, `run.mjs` ends the program at once with an error that says so. A program without vectors runs there too. Drawing (`std.draw`, and with it the UI library), `std.image` and the neural networks use vectors.
+- `native()` tells a program which of the two it is: `true` where the methods are instructions, `false` in the interpreter. A function that also runs there can keep its plain loop beside the vectors:
+
+```myla
+from std.simd import Vector, float32x4, native
+
+fun scale(xs0: [float32], k: float32) -> [float32] {
+    var xs = xs0
+    var done = 0
+    if native() {
+        for q in 0..xs.len() / 4 { xs.store(4 * q, float32x4.load(xs, 4 * q) * float32x4.splat(k)) }
+        done = xs.len() / 4 * 4
+    }
+    for i in done..xs.len() { xs[i] *= k }
+    return xs
+}
+
+fun main() { print(scale([1.0, 2.0, 3.0, 4.0, 5.0], 3.0)[4]) }
+// output:
+// 15
+```
+
 - Vectors are fast while they stay in variables of one function. A vector passed to a function of yours, or returned from it, goes through memory.
 - Write the index as a multiple of the loop's counter, `4 * q`, and end the loop at `n / 4`. The index checks are then made once, before the loop.
 - `lane(k)` and `splat_lane(k)` are fast when `k` is a number in the source, not a variable.
@@ -192,6 +213,7 @@ fun main() {
 
 ## Pitfalls
 
+- **Two ways, two results.** The vectors and the plain loop that `native()` chooses between must add in the same order, or the interpreter gives other last digits than the built program.
 - **The rest of a row.** `n / 4` turns leave up to three numbers, which need a plain loop.
 - **`mask.select(a, b)`** doesn't exist: the first choice comes first, `a.select(mask, b)`.
 - **`import std.simd` gives every list a `store`.** A program's own `store` method on lists collides with it.
