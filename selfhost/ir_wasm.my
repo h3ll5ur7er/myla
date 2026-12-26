@@ -1262,6 +1262,8 @@ impl CodeGen {
     // An intrinsic, done in place (`Intrinsic` says what each means).
     fun wasm_intr(var self, f: IrFunc, w: WFn, d: int32, op: Intrinsic, args: [int32]) {
         match op {
+            // (`CodeGen.vectors` is off here until MYLA-2244)
+            Intrinsic.Vec(o, lanes, n) => { self.unplain() },
             Intrinsic.Sqrt => {
                 self.uses_float = true
                 self.wasm_get(w, args[0])

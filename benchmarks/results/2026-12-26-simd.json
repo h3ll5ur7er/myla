@@ -1,0 +1,19 @@
+{
+ "simd": {
+  "blend plain": 3.5832,
+  "blend vectors": 0.6199,
+  "dots_f32 plain": 0.247,
+  "dots_f32 vectors": 0.1784,
+  "fade plain": 0.6983,
+  "fade vectors": 0.181,
+  "row_f32 plain": 0.4656,
+  "row_f32 vectors": 0.1825,
+  "rows4_f32 plain": 0.3567,
+  "rows4_f32 vectors": 0.0887,
+  "squares plain": 0.8119,
+  "squares vectors": 0.1848,
+  "step plain": 3.4304,
+  "step vectors": 0.5257,
+  "swap vectors": 0.3075
+ }
+}

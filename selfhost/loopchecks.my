@@ -35,6 +35,7 @@ from .checker import Type, subst_type, type_name
 from .codegen import CodeGen, codegen_on
 from .ir import IrFunc, IrBlock, Inst, Term, Pos, Intrinsic, successors, inst_uses, term_uses, plain_scalar, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .ir_util import reachable_blocks, int_in
+from .vector_ops import VECTOR_BYTES
 from .ssa import rename_uses, rename_term
 
 // A value the loop doesn't change, by its number in `Loop.exprs`, `n` times.
@@ -105,7 +106,9 @@ struct Span { room: Room, form: Form, lo: int64, hi: int64 }
 // Where the unchecked loop has an element: `off` bytes from the temporary
 // `base`, or the cell in the variable `slot`, plus `scale` times the counter
 // (an `elem`, unless `scale` is 0), and how it is reached.
-struct Place { base: int32, slot: int32, off: int32, scale: int32, use: Use }
+// `shift`: how far the counter is shifted for it, when `scale` is more than
+// an operand's (`vector_step`), else 0.
+struct Place { base: int32, slot: int32, off: int32, scale: int32, shift: int32, use: Use }
 
 enum Use {
     // the address computed as it was
@@ -174,6 +177,8 @@ struct Loop {
     made: [int32: int32],
     sums: [(Form, int32)],
     bases: [(int32, Form, int32, int32)],
+    // the counter shifted by so many bits, made as each turn begins
+    shifted: [int32: int32],
     // the checked sums, whether their checks are to go, and those that do
     sums_checked: [int32: int32],
     trusting: bool,
@@ -347,7 +352,7 @@ fun loop_at(f: IrFunc, head: int32, latch: int32) -> Option<Loop> {
     return Some(Loop {
         f: f, defs: defs, head: head, latch: latch, entry: entry, blocks: blocks, inside: inside,
         stores: stores, store_at: store_at, clobbered: clobbered, steps: steps, param_writes: [], elem_refs: false, retains: false, elem_cows: false,
-        counter: -1, ahead: 0, closed: false, cuts: [], exprs: [], types: [], vals: vals, held: [:], early: [], addressed: addressed, made: [:], sums: [], bases: [], sums_checked: [:], trusting: false, dropped: [:], tested: [], indexes: [], fitting: [], short: [],
+        counter: -1, ahead: 0, closed: false, cuts: [], exprs: [], types: [], vals: vals, held: [:], early: [], addressed: addressed, made: [:], sums: [], bases: [], shifted: [:], sums_checked: [:], trusting: false, dropped: [:], tested: [], indexes: [], fitting: [], short: [],
         cur: -1, pre: [],
     })
 }
@@ -1647,6 +1652,7 @@ impl Loop {
         self.f.blocks[self.cur].term = Term.Jmp(ids[self.head])
         for b in self.blocks {
             self.cur = ids[b]
+            if b == self.head { self.shift_counter(places) }
             for inst in self.f.blocks[b].insts {
                 if for_debugging(inst) { continue }
                 self.copy_inst(inst, places, to)
@@ -1672,9 +1678,10 @@ impl Loop {
     // Where the unchecked loop finds the element of `a`; what that needs is
     // computed at the end of the code before the loop.
     fun place(var self, cg: CodeGen, a: Access) -> Place {
-        var p = Place { base: -1, slot: -1, off: 0, scale: 0, use: Use.AsIs }
+        var p = Place { base: -1, slot: -1, off: 0, scale: 0, shift: 0, use: Use.AsIs }
         // what reads the address: loads and stores, or something else too
         var plain = true
+        var vectors = !cg.a64 && !cg.wasm
         var uses = 0
         var early = true
         for b in self.blocks {
@@ -1686,6 +1693,11 @@ impl Loop {
                 if here && a.form.k != 0 && !self.ordered(b, i, self.store_at[self.counter], false) { early = false }
                 if reads == 0 { continue }
                 uses += reads
+                vectors = vectors && match insts[i] {
+                    Inst.LoadAt(d, q, off, width) => width == VECTOR_BYTES
+                    Inst.StoreAt(q, off, v, width) => width == VECTOR_BYTES
+                    _ => false
+                }
                 plain = plain && reads == 1 && match insts[i] {
                     Inst.LoadAt(d, q, off, width) => true
                     Inst.StoreAt(q, off, v, width) => v != a.d
@@ -1694,9 +1706,12 @@ impl Loop {
                 }
             }
         }
+        // only checked: the last element of a vector
+        if uses == 0 { return Place { base: -1, slot: -1, off: 0, scale: 0, shift: 0, use: Use.Each } }
         let scale = a.form.k * (a.stride as int64)
         let addressed = scale == 1 || scale == 2 || scale == 4 || scale == 8
-        if !early || scale < 0 || (!addressed && a.form.k > 1) || scale > 1048576 { return p }
+        let shift = if vectors { vector_step(scale) } else { 0 }
+        if !early || scale < 0 || (!addressed && shift == 0 && a.form.k > 1) || scale > 1048576 { return p }
         let rest = Form { k: 0, atoms: a.form.atoms, c: a.form.c, bits: EXACT }
         let off = rest.c * (a.stride as int64)
         if off.abs() > MAX_OFF { return p }
@@ -1717,11 +1732,12 @@ impl Loop {
             p.off = off as int32
         }
         p.scale = scale as int32
+        p.shift = shift
         // (`elem` skips a list's head)
         if scale > 0 { p.off -= 16 }
         // one operand at each use on x86-64, on aarch64 when nothing has to
         // be added to it; else an address for all
-        let each = uses == 1 || (addressed && !cg.wasm && (!cg.a64 || (rest.c == 0 && scale == a.stride as int64)))
+        let each = uses == 1 || shift > 0 || (addressed && !cg.wasm && (!cg.a64 || (rest.c == 0 && scale == a.stride as int64)))
         p.use = if !plain { Use.Whole } else if scale == 0 || each { Use.Each } else { Use.Once }
         return p
     }
@@ -1738,6 +1754,23 @@ impl Loop {
         return t
     }
 
+    // The counter shifted as `places` need it, at the start of a turn: what
+    // the rows of a loop over vectors have in common, once.
+    fun shift_counter(var self, places: [int32: Place]) {
+        let long = Type.TInt(64, true)
+        for (d, p) in places.items() {
+            if p.shift == 0 || self.shifted.contains(p.shift) { continue }
+            // (a narrower counter is extended to 64 bits as it is)
+            let i = self.temp(self.f.slots[self.counter].ty)
+            self.add(Inst.Load(i, self.counter))
+            let by = self.temp(long)
+            self.add(Inst.Const(by, long, p.shift as int64))
+            let t = self.temp(long)
+            self.add(Inst.Bin(t, "<<", long, long, i, by, Pos { line: 0, col: 0 }))
+            self.shifted[p.shift] = t
+        }
+    }
+
     // The address that `p` is `p.off` bytes from, as a temporary.
     fun address(var self, p: Place) -> int32 {
         var t = p.base
@@ -1746,6 +1779,11 @@ impl Loop {
             self.add(Inst.Load(t, p.slot))
         }
         if p.scale == 0 { return t }
+        if p.shift > 0 {
+            let e = self.temp(Type.TPtr)
+            self.add(Inst.Elem(e, t, self.shifted[p.shift], 1, false, false, Pos { line: 0, col: 0 }))
+            return e
+        }
         let i = self.temp(self.f.slots[self.counter].ty)
         self.add(Inst.Load(i, self.counter))
         let e = self.temp(Type.TPtr)
@@ -1862,6 +1900,18 @@ impl Loop {
     }
 
     fun is_inside(self, b: int32) -> bool { return b < self.inside.len() && self.inside[b] }
+}
+
+// The bits the counter is shifted by when a step of a loop over vectors is
+// `scale` bytes: a power of two larger than the scale of an operand; 0 for
+// any other step.
+#test(16)[4]
+#test(64)[6]
+#test(8)[0]
+#test(48)[0]
+fun vector_step(scale: int64) -> int32 {
+    for k in 4..12 { if scale == 1i64 << (k as int64) { return k } }
+    return 0
 }
 
 // `t` with its jumps to `from` going to `to`.

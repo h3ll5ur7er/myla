@@ -1997,6 +1997,8 @@ impl CodeGen {
     // An intrinsic, done in place (`Intrinsic` says what each means).
     fun a64_intr(var self, f: IrFunc, fr: A64Frame, d: int32, op: Intrinsic, args: [int32]) {
         match op {
+            // (`CodeGen.vectors` is off here until MYLA-2243)
+            Intrinsic.Vec(o, lanes, n) => { self.unplain() },
             Intrinsic.Sqrt => {
                 self.uses_float = true
                 let to = self.a64_fout("d0", d)

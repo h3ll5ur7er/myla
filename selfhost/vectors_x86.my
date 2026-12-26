@@ -1,0 +1,607 @@
+// vectors_x86.my: `vec`, std.simd's operations, in SSE2's instructions
+// (MYLA-2242, D641: what every x86-64 processor has, so nothing is detected).
+//
+// A vector lives in an %xmm register, handed out as a float's (`alloc_xmm`),
+// or in 16 bytes of the frame, at any address (`movups`). A function with
+// vectors keeps %xmm0 to %xmm3 for these sequences (`x86_registers`); one
+// without keeps two, as before. The body of each method in lib/std/simd.my
+// says what a sequence must give.
+
+from .checker import Type
+from .codegen import CodeGen, narrow_operand
+from .ir import Inst, Intrinsic
+from .ir_x86 import imm_int
+from .vector_ops import lane_bits
+
+// The registers of the sequences, which no value lives in.
+const X0: str = "%xmm0"
+const X1: str = "%xmm1"
+const X2: str = "%xmm2"
+const X3: str = "%xmm3"
+
+// The one instruction that is `op` on `lanes`, "" where it takes more.
+#test("add", "float32x4")["addps"]
+#test("add", "uint8x16")["paddb"]
+#test("min", "uint8x16")["pminub"]
+#test("min", "int8x16")[""]
+#test("zip_high", "int32x4")["punpckhdq"]
+fun one_insn(op: str, lanes: str) -> str {
+    let bits = lane_bits(lanes)
+    let float = lanes[0] == 'f'
+    let signed = lanes[0] == 'i'
+    if float {
+        let w = if bits == 32 { "ps" } else { "pd" }
+        if op == "add" || op == "sub" || op == "mul" || op == "div" { return op + w }
+        if op == "eq" || op == "lt" || op == "le" { return "cmp" + op + w }
+        if op == "zip_low" { return "unpckl" + w }
+        if op == "zip_high" { return "unpckh" + w }
+        if op == "low_halves" { return "unpcklpd" }
+        if op == "high_halves" { return "unpckhpd" }
+        return ""
+    }
+    let w = if bits == 8 { "b" } else if bits == 16 { "w" } else if bits == 32 { "d" } else { "q" }
+    if op == "add" || op == "sub" { return "p" + op + w }
+    if op == "mul" && bits == 16 { return "pmullw" }
+    if op == "bitand" { return "pand" }
+    if op == "bitor" { return "por" }
+    if op == "bitxor" { return "pxor" }
+    if op == "add_saturating" { return "padd" + (if signed { "s" } else { "us" }) + w }
+    if op == "sub_saturating" { return "psub" + (if signed { "s" } else { "us" }) + w }
+    if (op == "min" || op == "max") && ((bits == 8 && !signed) || (bits == 16 && signed)) { return "p" + op + (if signed { "sw" } else { "ub" }) }
+    if op == "eq" && bits < 64 { return "pcmpeq" + w }
+    if op == "zip_low" || op == "zip_high" {
+        let pair = if bits == 8 { "bw" } else if bits == 16 { "wd" } else if bits == 32 { "dq" } else { "qdq" }
+        return (if op == "zip_low" { "punpckl" } else { "punpckh" }) + pair
+    }
+    if op == "low_halves" { return "punpcklqdq" }
+    if op == "high_halves" { return "punpckhqdq" }
+    if op == "narrow_clear" { return "packuswb" }
+    if op == "narrow" && signed { return if bits == 16 { "packsswb" } else { "packssdw" } }
+    return ""
+}
+
+// Whether `a op b` is `b op a`, bit for bit but for a NaN's (D128).
+#test("add")[true]
+#test("sub")[false]
+fun commutes(op: str) -> bool {
+    return op == "add" || op == "mul" || op == "bitand" || op == "bitor" || op == "bitxor" || op == "add_saturating" || op == "eq"
+}
+
+// `x`, the low `bits` bits of a lane, in each lane of 64 bits.
+#test(0x80, 8)[0x8080808080808080u64]
+#test(0xFF00, 16)[0xFF00FF00FF00FF00u64]
+#test(5, 64)[5]
+fun in_lanes(x: uint64, bits: int32) -> uint64 {
+    var out = x
+    var have = bits as uint64
+    while have < 64 {
+        out = out | (out << have)
+        have = have * 2
+    }
+    return out
+}
+
+// A lane's sign bit in each lane.
+#test(32)[0x8000000080000000u64]
+fun sign_bits(bits: int32) -> uint64 { return in_lanes(1u64 << ((bits - 1) as uint64), bits) }
+
+impl CodeGen {
+    // Whether the temporary `t` is a vector.
+    fun is_vec(self, t: int32) -> bool { return t < self.vec_temps.len() && self.vec_temps[t] }
+
+    // The register the vector `t` is in: its own or its variable's, else
+    // loaded into `xmm`.
+    fun vec_in(var self, t: int32, xmm: str) -> str {
+        if self.temp_reg[t] != "" { return "%" + self.temp_reg[t] }
+        var at = self.temp_src[t]
+        if at != "" && at[0] == '%' { return at }
+        if at == "" { at = format("{}(%rbp)", self.temp_off[t]) }
+        self.emit(format("movups {}, {}", at, xmm))
+        return xmm
+    }
+
+    // The vector `t` in `xmm` itself.
+    fun vec_into(var self, t: int32, xmm: str) {
+        let r = self.vec_in(t, xmm)
+        if r != xmm { self.emit(format("movaps {}, {}", r, xmm)) }
+    }
+
+    // The register where a vector `d` is best computed: `target`, where its
+    // only reader wants it, its own, or %xmm0.
+    fun vec_target(self, d: int32, target: str) -> str {
+        if target != "" { return target }
+        return if self.temp_reg[d] != "" { "%" + self.temp_reg[d] } else { X0 }
+    }
+
+    // The vector `d`, computed in `xmm`, to where it lives.
+    fun vec_done(var self, d: int32, xmm: str, target: str) {
+        let at = self.vec_target(d, target)
+        if target != "" || self.temp_reg[d] != "" {
+            if at != xmm { self.emit(format("movaps {}, {}", xmm, at)) }
+        } else { self.emit(format("movups {}, {}(%rbp)", xmm, self.temp_off[d])) }
+    }
+
+    // The memory operand of 16 bytes, `x` twice, in the constant pool.
+    fun vec_const(var self, x: uint64) -> str {
+        let key = x as int64
+        if !self.vconst_labels.contains(key) {
+            let lab = format(".Lvc{:x}", x)
+            self.vconst_labels[key] = lab
+            self.rodata.push(format("\t.p2align 4\n{}:\n\t.quad {}, {}", lab, key, key))
+        }
+        return self.vconst_labels[key] + "(%rip)"
+    }
+
+    // `d = vec op lanes n (args)`; `target`: the register of the variable
+    // that alone takes it, "" for none.
+    fun emit_vec(var self, d: int32, op: str, lanes: str, n: int32, args: [int32], target: str, temp_base: int32) {
+        let bits = lane_bits(lanes)
+        let insn = one_insn(op, lanes)
+        if insn != "" { return self.vec_pair(d, insn, commutes(op), args[0], args[1], target) }
+        if op == "splat" { return self.vec_splat(d, lanes, args[0], target, temp_base) }
+        if op == "lane" || op == "sum" || op == "all" || op == "any" { return self.vec_scalar(d, op, lanes, n, args[0], temp_base) }
+        let at = self.vec_target(d, target)
+        let float = lanes[0] == 'f'
+        let signed = lanes[0] == 'i'
+        // one instruction from register to register
+        var move_ = ""
+        if op == "sqrt" { move_ = if bits == 32 { "sqrtps " } else { "sqrtpd " } }
+        if op == "to_float32x4" { move_ = "cvtdq2ps " }
+        if op == "splat_lane" && bits == 32 { move_ = format("pshufd ${}, ", n * 0x55) }
+        if op == "splat_lane" && bits == 64 { move_ = format("pshufd ${}, ", if n == 0 { 0x44 } else { 0xEE }) }
+        if op == "reversed" && bits == 32 { move_ = "pshufd $0x1B, " }
+        if op == "reversed" && bits == 64 { move_ = "pshufd $0x4E, " }
+        if move_ != "" {
+            self.emit(move_ + self.vec_in(args[0], at) + ", " + at)
+            return self.vec_done(d, at, target)
+        }
+        // some from one register to itself
+        if op == "neg" || op == "abs" || ((op == "shl" || op == "shr") && bits != 8 && !(op == "shr" && signed && bits == 64)) {
+            self.vec_into(args[0], at)
+            if op == "neg" { self.emit(format("xorps {}, {}", self.vec_const(sign_bits(bits)), at)) }
+            else if op == "abs" { self.emit(format("andps {}, {}", self.vec_const(~sign_bits(bits)), at)) }
+            else if n != 0 { self.emit(format("{} ${}, {}", shift_insn(op, bits, signed), n, at)) }
+            return self.vec_done(d, at, target)
+        }
+        if op == "low" || op == "high" {
+            self.vec_wider(op, bits, signed, args[0], at)
+            return self.vec_done(d, at, target)
+        }
+        if op == "select" {
+            // b ^ ((a ^ b) & m)
+            let (xor, and) = if float { ("xorps", "andps") } else { ("pxor", "pand") }
+            let to = if self.vec_register(args[1]) == at || self.vec_register(args[2]) == at { X0 } else { at }
+            self.vec_into(args[0], to)
+            let b = self.vec_in(args[2], X1)
+            self.emit(format("{} {}, {}", xor, b, to))
+            self.emit(format("{} {}, {}", and, self.vec_in(args[1], X2), to))
+            self.emit(format("{} {}, {}", xor, b, to))
+            return self.vec_done(d, to, target)
+        }
+        // the others in %xmm0, the operands left as they are
+        if op == "shl" || op == "shl_by" || op == "shr" || op == "shr_by" { self.vec_shift(op, bits, signed, n, args, temp_base) }
+        else if op == "min" || op == "max" { return self.vec_extreme(d, op, lanes, args, target) }
+        else if op == "mul" { self.vec_mul32(args) }
+        else if op == "eq" {
+            // 64 bits: both halves
+            self.vec_into(args[0], X0)
+            self.emit(format("pcmpeqd {}, %xmm0", self.vec_in(args[1], X1)))
+            self.emit("pshufd $0xB1, %xmm0, %xmm1")
+            self.emit("pand %xmm1, %xmm0")
+        }
+        else if op == "lt" || op == "le" { self.vec_less(op, bits, signed, args) }
+        else if op == "narrow" { self.vec_narrow(bits, args) }
+        else if op == "to_int32x4" {
+            // a NaN is 0; one too large becomes 0x80000000, inverted
+            self.vec_into(args[0], X0)
+            self.emit("movaps %xmm0, %xmm1")
+            self.emit("cmpordps %xmm1, %xmm1")
+            self.emit("andps %xmm1, %xmm0")
+            self.emit(format("movaps {}, %xmm1", self.vec_const(0x4F0000004F000000)))
+            self.emit("cmpleps %xmm0, %xmm1")
+            self.emit("cvttps2dq %xmm0, %xmm0")
+            self.emit("pxor %xmm1, %xmm0")
+        }
+        else if op == "bits" {
+            // the one quiet NaN for each
+            let w = if bits == 32 { "ps" } else { "pd" }
+            self.vec_into(args[0], X0)
+            self.emit("movaps %xmm0, %xmm1")
+            self.emit(format("cmpunord{} %xmm1, %xmm1", w))
+            self.emit("movaps %xmm1, %xmm2")
+            self.emit(format("andps {}, %xmm2", self.vec_const(if bits == 32 { 0x7FC000007FC00000 } else { 0x7FF8000000000000 })))
+            self.emit("andnps %xmm0, %xmm1")
+            self.emit("orps %xmm2, %xmm1")
+            return self.vec_done(d, X1, target)
+        }
+        else if op == "splat_lane" { self.vec_splat_lane(bits, n, args[0]) }
+        else if op == "reversed" {
+            self.emit(format("pshufd $0x4E, {}, %xmm0", self.vec_in(args[0], X0)))
+            self.emit("pshuflw $0x1B, %xmm0, %xmm0")
+            self.emit("pshufhw $0x1B, %xmm0, %xmm0")
+            if bits == 8 {
+                self.emit("movaps %xmm0, %xmm1")
+                self.emit("psrlw $8, %xmm1")
+                self.emit("psllw $8, %xmm0")
+                self.emit("por %xmm1, %xmm0")
+            }
+        }
+        else { panic(f"internal error: no instructions for vec {op} {lanes}") }
+        self.vec_done(d, X0, target)
+    }
+
+    // `d = a insn b`, in the register that is to hold it unless `b` is there
+    // and the order counts.
+    fun vec_pair(var self, d: int32, insn: str, either: bool, a: int32, b: int32, target: str) {
+        var at = self.vec_target(d, target)
+        var (x, y) = (a, b)
+        if self.vec_register(b) == at && self.vec_register(a) != at {
+            if either {
+                x = b
+                y = a
+            } else { at = X0 }
+        }
+        self.vec_into(x, at)
+        self.emit(format("{} {}, {}", insn, self.vec_in(y, X1), at))
+        self.vec_done(d, at, target)
+    }
+
+    // The register the vector `t` is in already, "" for none.
+    fun vec_register(self, t: int32) -> str {
+        if self.temp_reg[t] != "" { return "%" + self.temp_reg[t] }
+        let at = self.temp_src[t]
+        return if at != "" && at[0] == '%' { at } else { "" }
+    }
+
+    fun vec_splat(var self, d: int32, lanes: str, x: int32, target: str, temp_base: int32) {
+        let bits = lane_bits(lanes)
+        let at = self.vec_target(d, target)
+        // a constant from the pool, 0 from nothing
+        var known: Option<uint64> = None
+        if self.temp_fconst.contains(x) && self.temp_remat[x] != "" { known = Some(self.temp_fconst[x] as uint64) }
+        else if self.temp_imm[x] != "" { known = Some(imm_int(self.temp_imm[x]) as uint64) }
+        if let Some(v) = known {
+            let all = in_lanes(if bits == 64 { v } else { v & ((1u64 << (bits as uint64)) - 1) }, bits)
+            self.emit(if all == 0 { format("pxor {}, {}", at, at) } else { format("movaps {}, {}", self.vec_const(all), at) })
+            return self.vec_done(d, at, target)
+        }
+        if lanes[0] == 'f' {
+            self.uses_float = true
+            let r = self.xmm_in(x, at, temp_base)
+            if r != at { self.emit(format("movaps {}, {}", r, at)) }
+            self.emit(if bits == 32 { format("shufps $0, {}, {}", at, at) } else { format("unpcklpd {}, {}", at, at) })
+            return self.vec_done(d, at, target)
+        }
+        var r = self.reg_of(x)
+        if r == "" {
+            self.load_temp(x, "rax", temp_base)
+            r = "%rax"
+        }
+        if bits == 64 { self.emit(format("movq {}, {}", r, at)) } else { self.emit(format("movd {}, {}", narrow_operand(r, 4), at)) }
+        if bits == 8 { self.emit(format("punpcklbw {}, {}", at, at)) }
+        if bits <= 16 { self.emit(format("pshuflw $0, {}, {}", at, at)) }
+        self.emit(if bits == 32 { format("pshufd $0, {}, {}", at, at) } else { format("punpcklqdq {}, {}", at, at) })
+        self.vec_done(d, at, target)
+    }
+
+    // What is a number: a lane, a sum, whether all or any lanes are true.
+    fun vec_scalar(var self, d: int32, op: str, lanes: str, n: int32, x: int32, temp_base: int32) {
+        if self.temp_uses[d] == 0 { return }
+        let bits = lane_bits(lanes)
+        let signed = lanes[0] == 'i'
+        if op == "all" || op == "any" {
+            self.vec_mask_test(op, x)
+            self.emit(if op == "all" { "sete %al" } else { "setne %al" })
+            self.emit("movzbl %al, %eax")
+            self.store_temp(d, temp_base)
+            return
+        }
+        if lanes[0] == 'f' {
+            self.uses_float = true
+            let home = self.xmm_home(d)
+            let at = if home != "" { home } else { X0 }
+            if op == "lane" {
+                let r = self.vec_in(x, at)
+                if n > 0 { self.emit(format("pshufd ${}, {}, {}", if bits == 64 { 0xEE } else { n }, r, at)) }
+                else if r != at { self.emit(format("movaps {}, {}", r, at)) }
+                if home == "" { self.xmm_result(d, temp_base) }
+                return
+            }
+            self.vec_into(x, X0)
+            if bits == 32 {
+                // l0 + l1 and l2 + l3, then their sum
+                self.emit("pshufd $0xB1, %xmm0, %xmm1")
+                self.emit("addps %xmm1, %xmm0")
+            }
+            self.emit("pshufd $0xEE, %xmm0, %xmm1")
+            self.emit(if bits == 32 { "addss %xmm1, %xmm0" } else { "addsd %xmm1, %xmm0" })
+            self.xmm_result(d, temp_base)
+            return
+        }
+        if op == "lane" { return self.vec_int_lane(d, bits, signed, n, x, temp_base) }
+        // sums: of bytes and halves of words as an int, wider ones wrapping
+        self.vec_into(x, X0)
+        var more = 0
+        if bits == 8 {
+            if signed {
+                self.emit(format("pxor {}, %xmm0", self.vec_const(sign_bits(8))))
+                more = -2048
+            }
+            self.emit("pxor %xmm1, %xmm1")
+            self.emit("psadbw %xmm1, %xmm0")
+        } else if bits == 16 {
+            if !signed {
+                self.emit(format("pxor {}, %xmm0", self.vec_const(sign_bits(16))))
+                more = 262144
+            }
+            self.emit(format("pmaddwd {}, %xmm0", self.vec_const(in_lanes(1, 16))))
+        }
+        if bits == 16 || bits == 32 {
+            self.emit("pshufd $0xB1, %xmm0, %xmm1")
+            self.emit("paddd %xmm1, %xmm0")
+        }
+        self.emit("pshufd $0xEE, %xmm0, %xmm1")
+        self.emit(if bits == 64 { "paddq %xmm1, %xmm0" } else { "paddd %xmm1, %xmm0" })
+        if bits == 64 { self.emit("movq %xmm0, %rax") }
+        else {
+            self.emit("movd %xmm0, %eax")
+            if more != 0 { self.emit(format("addl ${}, %eax", more)) }
+            if signed || bits < 32 { self.emit("movslq %eax, %rax") }
+        }
+        self.store_temp(d, temp_base)
+    }
+
+    // The flags of whether `all` lanes of the mask `x` are true (equal), or
+    // `any` (not equal).
+    fun vec_mask_test(var self, op: str, x: int32) {
+        self.emit(format("pmovmskb {}, %eax", self.vec_in(x, X0)))
+        self.emit(if op == "all" { "cmpl $0xFFFF, %eax" } else { "testl %eax, %eax" })
+    }
+
+    fun vec_int_lane(var self, d: int32, bits: int32, signed: bool, n: int32, x: int32, temp_base: int32) {
+        var r = self.vec_in(x, X0)
+        if bits >= 32 {
+            if n > 0 {
+                self.emit(format("pshufd ${}, {}, %xmm0", if bits == 64 { 0xEE } else { n }, r))
+                r = X0
+            }
+            self.emit(if bits == 64 { format("movq {}, %rax", r) } else { format("movd {}, %eax", r) })
+            if bits == 32 && signed { self.emit("movslq %eax, %rax") }
+        } else if bits == 16 {
+            self.emit(format("pextrw ${}, {}, %eax", n, r))
+            if signed { self.emit("movswq %ax, %rax") }
+        } else {
+            self.emit(format("pextrw ${}, {}, %eax", n / 2, r))
+            if n % 2 == 1 { self.emit("shrl $8, %eax") }
+            self.emit(if signed { "movsbq %al, %rax" } else { "movzbl %al, %eax" })
+        }
+        self.store_temp(d, temp_base)
+    }
+
+    // A shift by the constant `n`, or by the count in the second operand,
+    // that is no single instruction.
+    fun vec_shift(var self, op: str, bits: int32, signed: bool, n: int32, args: [int32], temp_base: int32) {
+        var by = format("${}", n)
+        let left = op == "shl" || op == "shl_by"
+        if op == "shl_by" || op == "shr_by" {
+            self.load_temp(args[1], "rax", temp_base)
+            self.emit(format("andl ${}, %eax", bits - 1))
+            self.emit("movd %eax, %xmm1")
+            by = X1
+        }
+        self.vec_into(args[0], X0)
+        if bits == 64 && signed && !left {
+            // the bits below the sign shifted in as zeros, inverted for a
+            // negative number
+            self.emit("pshufd $0xF5, %xmm0, %xmm2")
+            self.emit("psrad $31, %xmm2")
+            self.emit("pxor %xmm2, %xmm0")
+            self.emit(format("psrlq {}, %xmm0", by))
+            self.emit("pxor %xmm2, %xmm0")
+            return
+        }
+        if bits != 8 {
+            self.emit(format("{} {}, %xmm0", shift_insn(if left { "shl" } else { "shr" }, bits, signed), by))
+            return
+        }
+        // the odd bytes in %xmm2, the even ones in %xmm0, each in 16 bits
+        let (odd, even) = (self.vec_const(0xFF00FF00FF00FF00), self.vec_const(0x00FF00FF00FF00FF))
+        self.emit("movaps %xmm0, %xmm2")
+        if left {
+            self.emit(format("pand {}, %xmm2", odd))
+            self.emit(format("psllw {}, %xmm2", by))
+            self.emit(format("psllw {}, %xmm0", by))
+            self.emit(format("pand {}, %xmm0", even))
+        } else {
+            self.emit(format("{} {}, %xmm2", if signed { "psraw" } else { "psrlw" }, by))
+            self.emit(format("pand {}, %xmm2", odd))
+            if signed {
+                self.emit("psllw $8, %xmm0")
+                self.emit(format("psraw {}, %xmm0", by))
+                self.emit("psrlw $8, %xmm0")
+            } else {
+                self.emit(format("pand {}, %xmm0", even))
+                self.emit(format("psrlw {}, %xmm0", by))
+            }
+        }
+        self.emit("por %xmm2, %xmm0")
+    }
+
+    // The smaller or larger of each two lanes, where that is no instruction
+    // of its own.
+    fun vec_extreme(var self, d: int32, op: str, lanes: str, args: [int32], target: str) {
+        let bits = lane_bits(lanes)
+        let min = op == "min"
+        if lanes[0] == 'f' {
+            // `minps` gives its second operand unless the first is smaller:
+            // right but where that is the NaN, which gives way
+            let w = if bits == 32 { "ps" } else { "pd" }
+            self.vec_into(args[0], X1)
+            let b = self.vec_in(args[1], X3)
+            self.emit("movaps %xmm1, %xmm0")
+            self.emit(format("{}{} {}, %xmm0", op, w, b))
+            self.emit(format("movaps {}, %xmm2", b))
+            self.emit(format("cmpunord{} %xmm2, %xmm2", w))
+            self.emit("andps %xmm2, %xmm1")
+            self.emit("andnps %xmm0, %xmm2")
+            self.emit("orps %xmm1, %xmm2")
+            return self.vec_done(d, X2, target)
+        }
+        if bits == 8 {
+            // in the order of unsigned bytes
+            let sign = self.vec_const(sign_bits(8))
+            self.vec_into(args[0], X0)
+            self.vec_into(args[1], X1)
+            self.emit(format("pxor {}, %xmm0", sign))
+            self.emit(format("pxor {}, %xmm1", sign))
+            self.emit(format("p{}ub %xmm1, %xmm0", op))
+            self.emit(format("pxor {}, %xmm0", sign))
+            return self.vec_done(d, X0, target)
+        }
+        if bits == 16 {
+            // a - (a - b, at least 0), or b + it
+            let b = self.vec_in(args[1], X2)
+            self.vec_into(args[0], X0)
+            if min { self.emit("movaps %xmm0, %xmm1") }
+            self.emit(format("psubusw {}, %xmm0", b))
+            if min {
+                self.emit("psubw %xmm0, %xmm1")
+                return self.vec_done(d, X1, target)
+            }
+            self.emit(format("paddw {}, %xmm0", b))
+            return self.vec_done(d, X0, target)
+        }
+        // a ^ ((a ^ b) where a > b), or where not
+        let a = self.vec_in(args[0], X1)
+        self.vec_into(args[1], X0)
+        self.emit(format("movaps {}, %xmm2", a))
+        self.emit("movaps %xmm0, %xmm3")
+        if lanes[0] == 'u' {
+            let sign = self.vec_const(sign_bits(32))
+            self.emit(format("pxor {}, %xmm2", sign))
+            self.emit(format("pxor {}, %xmm3", sign))
+        }
+        self.emit("pcmpgtd %xmm3, %xmm2")
+        self.emit(format("pxor {}, %xmm0", a))
+        self.emit(if min { "pand %xmm0, %xmm2" } else { "pandn %xmm0, %xmm2" })
+        self.emit(format("pxor {}, %xmm2", a))
+        self.vec_done(d, X2, target)
+    }
+
+    // The low halves of the products of lanes of 32 bits: the even ones and
+    // the odd ones, each two as 64 bits.
+    fun vec_mul32(var self, args: [int32]) {
+        self.vec_into(args[0], X0)
+        self.vec_into(args[1], X2)
+        self.emit("movaps %xmm0, %xmm3")
+        self.emit("pmuludq %xmm2, %xmm0")
+        self.emit("psrlq $32, %xmm3")
+        self.emit("psrlq $32, %xmm2")
+        self.emit("pmuludq %xmm2, %xmm3")
+        self.emit("pshufd $8, %xmm0, %xmm0")
+        self.emit("pshufd $8, %xmm3, %xmm3")
+        self.emit("punpckldq %xmm3, %xmm0")
+    }
+
+    // `a < b` as `b > a`, `a <= b` as not `a > b`, of integers up to 32 bits,
+    // unsigned ones in the order of signed.
+    fun vec_less(var self, op: str, bits: int32, signed: bool, args: [int32]) {
+        let less = op == "lt"
+        self.vec_into(args[if less { 1 } else { 0 }], X0)
+        var other = self.vec_in(args[if less { 0 } else { 1 }], X1)
+        if !signed {
+            let sign = self.vec_const(sign_bits(bits))
+            self.emit(format("pxor {}, %xmm0", sign))
+            if other != X1 { self.emit(format("movaps {}, %xmm1", other)) }
+            self.emit(format("pxor {}, %xmm1", sign))
+            other = X1
+        }
+        self.emit(format("pcmpgt{} {}, %xmm0", if bits == 8 { "b" } else if bits == 16 { "w" } else { "d" }, other))
+        if !less { self.emit(format("pxor {}, %xmm0", self.vec_const(~0u64))) }
+    }
+
+    // Half of the lanes in lanes twice as wide, in `at`.
+    fun vec_wider(var self, op: str, bits: int32, signed: bool, x: int32, at: str) {
+        let unpack = (if op == "low" { "punpckl" } else { "punpckh" }) + (if bits == 8 { "bw" } else if bits == 16 { "wd" } else { "dq" })
+        self.vec_into(x, at)
+        if signed && bits < 32 {
+            // each in the upper half, then down with its sign
+            self.emit(format("{} {}, {}", unpack, at, at))
+            self.emit(if bits == 8 { format("psraw $8, {}", at) } else { format("psrad $16, {}", at) })
+            return
+        }
+        self.emit("pxor %xmm1, %xmm1")
+        if signed { self.emit(format("pcmpgtd {}, %xmm1", at)) }
+        self.emit(format("{} %xmm1, {}", unpack, at))
+    }
+
+    // Two vectors of unsigned lanes in one of half the width, one too large
+    // the largest.
+    fun vec_narrow(var self, bits: int32, args: [int32]) {
+        self.vec_into(args[0], X0)
+        self.vec_into(args[1], X1)
+        if bits == 16 {
+            // up to 0xFFFF for each above 0xFF, else 0xFF00 more
+            let (up, low) = (self.vec_const(0xFF00FF00FF00FF00), self.vec_const(0x00FF00FF00FF00FF))
+            for x in [X0, X1] {
+                self.emit(format("paddusw {}, {}", up, x))
+                self.emit(format("pand {}, {}", low, x))
+            }
+            self.emit("packuswb %xmm1, %xmm0")
+            return
+        }
+        self.emit("pxor %xmm3, %xmm3")
+        for x in [X0, X1] {
+            // all bits set where the upper half isn't 0; then the lower one
+            // with its sign, which the packing keeps
+            self.emit(format("movaps {}, %xmm2", x))
+            self.emit("psrld $16, %xmm2")
+            self.emit("pcmpgtd %xmm3, %xmm2")
+            self.emit(format("por %xmm2, {}", x))
+            self.emit(format("pslld $16, {}", x))
+            self.emit(format("psrad $16, {}", x))
+        }
+        self.emit("packssdw %xmm1, %xmm0")
+    }
+
+    // Lane `n`, of 8 or 16 bits, in every lane.
+    fun vec_splat_lane(var self, bits: int32, n0: int32, x: int32) {
+        var n = n0
+        self.vec_into(x, X0)
+        if bits == 8 {
+            self.emit(if n < 8 { "punpcklbw %xmm0, %xmm0" } else { "punpckhbw %xmm0, %xmm0" })
+            n = n % 8
+        }
+        self.emit(format("{} ${}, %xmm0, %xmm0", if n < 4 { "pshuflw" } else { "pshufhw" }, n % 4 * 0x55))
+        self.emit(if n < 4 { "punpcklqdq %xmm0, %xmm0" } else { "punpckhqdq %xmm0, %xmm0" })
+    }
+
+    // `d = vec …` and `store [$s], %d`, its only reader, a variable living
+    // in a register: computed there. False for any other pair.
+    fun emit_vec_store(var self, a: Inst, b: Inst, temp_base: int32) -> bool {
+        match a {
+            Inst.Intr(d, op, args) => {
+                match op {
+                    Intrinsic.Vec(name, lanes, n) => {
+                        if !self.is_vec(d) { return false }
+                        let home = self.stored_in(d, b)
+                        if home == "" { return false }
+                        self.emit_vec(d, name, lanes, n, args, home, temp_base)
+                        return true
+                    },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+        return false
+    }
+}
+
+#test("shl", 16, true)["psllw"]
+#test("shr", 32, true)["psrad"]
+#test("shr", 64, false)["psrlq"]
+fun shift_insn(op: str, bits: int32, signed: bool) -> str {
+    let w = if bits == 16 { "w" } else if bits == 32 { "d" } else { "q" }
+    return (if op == "shl" { "psll" } else if signed { "psra" } else { "psrl" }) + w
+}

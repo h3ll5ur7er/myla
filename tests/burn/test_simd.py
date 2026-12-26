@@ -1,0 +1,229 @@
+"""Burn tests of std.simd (MYLA-2241, MYLA-2242): the vector types, whose
+methods' bodies in Myla say what they mean (D775, D780).
+
+- `Module`: the module is what its generator writes.
+- `Operations`: every operation against its scalar model on awkward numbers,
+  and the errors of what isn't there, interpreted and built (and built with
+  the bodies called, `--no-vectors`): the same bits, messages and positions.
+- `Generated`: programs of all of them from seeds (`SimdPrograms`), the same.
+- `Places`: tests/burn/data/simd_places.my, vectors wherever a value can be.
+- `Kernels`: benchmarks/kernels/probes/simd_kernels.my against plain loops.
+- `Instructions`: what those kernels' loops are on x86-64, and that no method
+  is left to its body there but those listed.
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from ._native import (CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, X86_REASON, Program, assemble, native_build, run_argv, selfhost_run,
+                      target_flags, write_program)
+from ._simd_programs import ERROR_CASES, ERRORS, SimdPrograms, operations
+from ._tools import STDLIB_ROOT, selfhost_tool
+
+ROOT = os.path.dirname(STDLIB_ROOT)
+KERNELS = os.path.join(ROOT, "benchmarks", "kernels", "probes", "simd_kernels.my")
+CASES = os.path.join(ROOT, "tests", "burn", "data", "simd_kernels_cases.my")
+SEEDS = 24
+
+
+def run(binary: str, *args: str) -> tuple[str, str, int]:
+    argv, exe = run_argv(binary, args=args)
+    proc = subprocess.run(argv, executable=exe, capture_output=True, text=True, timeout=600)
+    return proc.stdout, proc.stderr, proc.returncode
+
+
+def assembly(path: str, *flags: str) -> str:
+    """The code of the program `path` for the target the suite builds for."""
+    proc = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT, *target_flags(), *flags], capture_output=True, text=True)
+    if proc.returncode:
+        raise AssertionError(proc.stdout[-2000:] + proc.stderr[-2000:])
+    return proc.stdout
+
+
+def build(path: str, out: str, *flags: str) -> str:
+    """The program `path` built by the code generator with `flags`."""
+    with open(out + ".s", "w", encoding="utf-8") as fh:
+        fh.write(assembly(path, *flags))
+    assemble(out + ".s", out)
+    return out
+
+
+class Module(unittest.TestCase):
+    def test_it_is_what_the_generator_writes(self) -> None:
+        proc = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "gen_std_simd.py"), "--check"], capture_output=True, text=True)
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Operations(unittest.TestCase):
+    maxDiff = 4000
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def test_every_operation(self) -> None:
+        path = write_program(self.tmp, operations())
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            interpreted = pool.submit(selfhost_run, path)
+            built = os.path.join(self.tmp, "prog")
+            native_build(Program(path), built)
+            out, err, code = run(built)
+            self.assertEqual((err, code), ("", 0))
+            self.assertEqual([line for line in out.splitlines() if ": 0 wrong, " not in line], [])
+            self.assertGreater(len(out.splitlines()), 500)
+            self.assertEqual(interpreted.result(), (out, "", 0))
+            bodies = build(path, os.path.join(self.tmp, "bodies"), "--no-vectors")
+            self.assertEqual(run(bodies), (out, "", 0))
+
+    def test_what_is_not_there(self) -> None:
+        path = write_program(self.tmp, ERRORS)
+        built = os.path.join(self.tmp, "prog")
+        native_build(Program(path), built)
+
+        def case(c: tuple[str, int, int]) -> tuple[tuple, tuple]:
+            args = [c[0], str(c[1]), str(c[2])]
+            return selfhost_run(path, args), run(built, *args)
+
+        failed = 0
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            for c, (interpreted, native) in zip(ERROR_CASES, pool.map(case, ERROR_CASES)):
+                with self.subTest(c):
+                    self.assertEqual(native[0], interpreted[0])
+                    self.assertEqual(native[1].splitlines()[:2], interpreted[1].splitlines()[:2])
+                    self.assertEqual(native[2], interpreted[2])
+                failed += interpreted[2] != 0
+        self.assertGreater(failed, 40)
+        self.assertGreater(len(ERROR_CASES) - failed, 20)
+
+    def test_a_position_is_the_programs(self) -> None:
+        # a store's error is its call's, also through a function that passes
+        # its own caller's on
+        path = write_program(self.tmp, ERRORS)
+        for args, want in ((["store", "13", "16"], "list index 16 out of bounds (len 16)"), (["passed_on", "1", "4"], "list index 4 out of bounds (len 4)")):
+            _, err, code = selfhost_run(path, args)
+            self.assertEqual(code, 1)
+            self.assertIn(want, err)
+            self.assertIn("main.my:", err)
+        self.assertIn("simd.my:", selfhost_run(path, ["load", "13", "16"])[1])
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Generated(unittest.TestCase):
+    maxDiff = 4000
+
+    def test_programs_from_seeds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor() as pool:
+            def one(seed: int) -> dict[str, tuple[str, str, int]]:
+                path = write_program(tmp, SimdPrograms(seed).program(), f"p{seed}.my")
+                got = {"interpreted": selfhost_run(path)}
+                for name, flags in (("built", []), ("checked", ["--checked"]), ("the bodies", ["--no-vectors"])):
+                    got[name] = run(build(path, os.path.join(tmp, f"p{seed}{name[:3]}"), *flags))
+                return got
+
+            for seed, got in enumerate(pool.map(one, range(SEEDS))):
+                with self.subTest(seed=seed):
+                    self.assertEqual((got["interpreted"][1], got["interpreted"][2]), ("", 0))
+                    for name in got:
+                        self.assertEqual(got[name], got["interpreted"], name)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Places(unittest.TestCase):
+    def test_wherever_a_value_can_be(self) -> None:
+        path = os.path.join(ROOT, "tests", "burn", "data", "simd_places.my")
+        want = selfhost_run(path)
+        self.assertEqual((want[0].splitlines()[:3], want[2]), (["4321", "14196", "33882"], 0), want[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            for flags in ([], ["--checked"], ["--no-vectors"], ["--no-inline"], *([["-g"], ["--ssa"]] if READS_X86 else [])):
+                with self.subTest(flags=flags):
+                    self.assertEqual(run(build(path, os.path.join(tmp, "prog"), *flags)), want)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Kernels(unittest.TestCase):
+    def test_the_plain_loops_bits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in (KERNELS, CASES):
+                shutil.copy(path, tmp)
+            path = os.path.join(tmp, os.path.basename(CASES))
+            want = ("128 cases, 0 wrong\n", "", 0)
+            self.assertEqual(selfhost_run(path), want)
+            for name, flags in (("built", []), ("checked", ["--checked"])):
+                self.assertEqual(run(build(path, os.path.join(tmp, name), *flags)), want, name)
+
+
+def loops(asm: str, function: str) -> list[list[str]]:
+    """The instructions of each innermost loop of a function, in its order."""
+    body = re.search(rf"^myla_{re.escape(function)}:\n(.*?)\n\tret\n", asm, re.S | re.M).group(1)
+    lines = body.splitlines()
+    label = {line[:-1]: k for k, line in enumerate(lines) if line.endswith(":")}
+    backs = [(label[m.group(1)], k) for k, line in enumerate(lines)
+             if (m := re.match(r"\tj\w+ (\.L\S+)$", line)) and label.get(m.group(1), k) < k]
+    return [[line.strip() for line in lines[a:b + 1] if line.startswith("\t")] for a, b in backs
+            if sum(a <= c and d <= b for c, d in backs) == 1]
+
+
+@unittest.skipUnless(READS_X86, X86_REASON)
+class Instructions(unittest.TestCase):
+    maxDiff = 4000
+
+    def test_the_kernels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in (KERNELS, CASES):
+                shutil.copy(path, tmp)
+            asm = assembly(os.path.join(tmp, os.path.basename(CASES)))
+        self.assertNotIn("call myla_std$simd$", asm)
+        # what the unchecked loop has of vectors, and how many instructions
+        # it takes in all
+        for name, want, most in (
+                ("Tensor.add_row", {"mulps": 1, "addps": 1, "movups": 3}, 10),
+                ("Tensor.add_rows4", {"mulps": 4, "addps": 4, "movups": 6}, 19),
+                ("Tensor.fade_and_add", {"mulps": 2, "addps": 1, "movups": 3}, 11),
+                ("Tensor.step_down", {"mulps": 2, "sqrtps": 1, "addps": 1, "divps": 1, "subps": 1, "movups": 4}, 16),
+                ("Tensor.add_dots", {"mulps": 4, "addps": 4, "movups": 5, "unpcklps": 2, "unpckhps": 2, "unpcklpd": 2, "unpckhpd": 2, "pshufd": 4}, 39),
+                ("Pixels.blend", {"pmullw": 2, "packuswb": 1, "pcmpeqd": 1, "movups": 2}, 34),
+                ("Pixels.set_swapped", {"pslld": 1, "psrld": 1, "movups": 2}, 19)):
+            with self.subTest(name):
+                fast = next(lp for lp in loops(asm, "simd_kernels$" + name) if any(line.startswith("movups") for line in lp))
+                text = "\n".join(fast)
+                ops = [line.split()[0] for line in fast]
+                self.assertEqual({op: ops.count(op) for op in want}, want, text)
+                # the step's compare alone: no element's check, no call
+                self.assertEqual([ops.count("cmpq"), ops.count("call"), sum(op[0] == "j" for op in ops)], [1, 0, 1], text)
+                self.assertNotRegex(text, r"\b\w+(ss|sd) ", text)
+                self.assertLessEqual(len(fast), most, text)
+
+    def test_no_method_is_left_to_its_body(self) -> None:
+        # (a lane whose number is no constant, D780: the body is right, only
+        # slower)
+        with tempfile.TemporaryDirectory() as tmp:
+            asm = assembly(write_program(tmp, operations()))
+        called = {re.sub(r"^\w+\.", "", c) for c in re.findall(r"call myla_std\$simd\$(\S+)", asm)}
+        self.assertEqual(called, {"lane", "splat_lane"})
+        self.assertNotIn("call myla___list.store", asm)
+
+    def test_what_a_copy_of_a_list_keeps(self) -> None:
+        # the loop's constants, in registers from before the list's own
+        # copy is made: that is a call, which may use them (on Windows)
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in (KERNELS, CASES):
+                shutil.copy(path, tmp)
+            asm = assembly(os.path.join(tmp, os.path.basename(CASES)))
+        body = re.search(r"^myla_simd_kernels\$Tensor\.add_row:\n(.*?)\n\tret\n", asm, re.S | re.M).group(1)
+        copy = re.search(r"\tpushq %rcx\n(.*?)\tcall __clone_list_\.f32\n(.*?)\tpopq %rcx\n", body, re.S)
+        saved = re.findall(r"movups (%xmm\d+), (\d+)\(%rsp\)", copy.group(1))
+        self.assertGreater(len(saved), 0)
+        self.assertEqual([(reg, at) for at, reg in re.findall(r"movups (\d+)\(%rsp\), (%xmm\d+)", copy.group(2))], saved)
+
+
+if __name__ == "__main__":
+    unittest.main()

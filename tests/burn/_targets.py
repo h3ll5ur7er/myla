@@ -73,6 +73,8 @@ SUITES = [
     "tests.burn.test_element_checks",
     # and those made before a loop (MYLA-1919)
     "tests.burn.test_loop_checks",
+    # std.simd's operations, each target's own instructions or the bodies (MYLA-2241)
+    "tests.burn.test_simd",
     "tests.burn.test_map_remove",
     # every standard library module's cases through the harness (MYLA-370:
     # on wasm32 too, every case run)

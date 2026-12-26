@@ -1,0 +1,161 @@
+// The inner loops of nn's products and optimizer, of a translucent span and of
+// the conversion for a window, with std.simd's vectors: the yardstick of
+// docs/Project/Proposals/Low-level-Myla.md. probes.py's `simd` times them
+// beside plain loops (simd_loops.my); tests/burn/test_simd.py holds them to
+// those loops' bits on every target, and reads their instructions.
+from std.simd import float32x4, uint8x16, uint16x8, uint32x4, float32x4_of, uint16x8_of, Vector
+
+typealias Real = float32
+typealias Reals = float32x4
+
+pub struct Tensor { data: [Real] }
+
+impl Tensor {
+    // self[to + j] += k * ys[y + j]
+    fun add_row(var self, to: int, ys: [Real], y: int, n: int, k: Real) {
+        let lanes = Reals.width()
+        let ks = Reals.splat(k)
+        for q in 0..n / lanes {
+            let j = q * lanes
+            self.data.store(to + j, Reals.load(self.data, to + j) + ks * Reals.load(ys, y + j))
+        }
+        for j in n / lanes * lanes..n { self.data[to + j] += k * ys[y + j] }
+    }
+
+    // four rows of `n` numbers at once
+    fun add_rows4(var self, to: int, ys: [Real], y: int, n: int, k0: Real, k1: Real, k2: Real, k3: Real) {
+        let lanes = Reals.width()
+        let (v0, v1, v2, v3) = (Reals.splat(k0), Reals.splat(k1), Reals.splat(k2), Reals.splat(k3))
+        let (y1, y2, y3) = (y + n, y + 2 * n, y + 3 * n)
+        for q in 0..n / lanes {
+            let j = q * lanes
+            let sum = v0 * Reals.load(ys, y + j) + v1 * Reals.load(ys, y1 + j) + v2 * Reals.load(ys, y2 + j) + v3 * Reals.load(ys, y3 + j)
+            self.data.store(to + j, Reals.load(self.data, to + j) + sum)
+        }
+        for j in n / lanes * lanes..n {
+            self.data[to + j] += k0 * ys[y + j] + k1 * ys[y1 + j] + k2 * ys[y2 + j] + k3 * ys[y3 + j]
+        }
+    }
+
+    // self = keep * self + k * a
+    fun fade_and_add(var self, keep: Real, a: Tensor, k: Real) {
+        let lanes = Reals.width()
+        let n = self.data.len()
+        let (keeps, ks) = (Reals.splat(keep), Reals.splat(k))
+        for q in 0..n / lanes {
+            let i = q * lanes
+            self.data.store(i, keeps * Reals.load(self.data, i) + ks * Reals.load(a.data, i))
+        }
+        for i in n / lanes * lanes..n { self.data[i] = keep * self.data[i] + k * a.data[i] }
+    }
+
+    // self = keep * self + k * a * a
+    fun fade_and_add_squares(var self, keep: Real, a: Tensor, k: Real) {
+        let lanes = Reals.width()
+        let n = self.data.len()
+        let (keeps, ks) = (Reals.splat(keep), Reals.splat(k))
+        for q in 0..n / lanes {
+            let i = q * lanes
+            let x = Reals.load(a.data, i)
+            self.data.store(i, keeps * Reals.load(self.data, i) + ks * x * x)
+        }
+        for i in n / lanes * lanes..n { self.data[i] = keep * self.data[i] + k * a.data[i] * a.data[i] }
+    }
+
+    // self -= rate * a / (sqrt(share * squares) + epsilon)
+    fun step_down(var self, rate: Real, a: Tensor, squares: Tensor, share: Real, epsilon: Real) {
+        let lanes = Reals.width()
+        let n = self.data.len()
+        let (rates, shares, epsilons) = (Reals.splat(rate), Reals.splat(share), Reals.splat(epsilon))
+        for q in 0..n / lanes {
+            let i = q * lanes
+            let root = (shares * Reals.load(squares.data, i)).sqrt()
+            self.data.store(i, Reals.load(self.data, i) - rates * Reals.load(a.data, i) / (root + epsilons))
+        }
+        for i in n / lanes * lanes..n { self.data[i] -= rate * a.data[i] / ((share * squares.data[i]).sqrt() + epsilon) }
+    }
+
+    // self[to + r] += xs[x..] · row r of ys, for the `rows` rows of `n`
+    //
+    // The lanes hold the sums of four different rows, so each sum adds in
+    // its own order; the rows are turned four by four.
+    fun add_dots(var self, to: int, xs: [Real], x: int, ys: [Real], y: int, n: int, rows: int) {
+        for group in 0..rows / 4 {
+            let r0 = y + 4 * group * n
+            let (r1, r2, r3) = (r0 + n, r0 + 2 * n, r0 + 3 * n)
+            var sums = float32x4.splat(0.0)
+            for q in 0..n / 4 {
+                let p = 4 * q
+                let a = float32x4.load(ys, r0 + p)
+                let b = float32x4.load(ys, r1 + p)
+                let c = float32x4.load(ys, r2 + p)
+                let d = float32x4.load(ys, r3 + p)
+                let (ab, cd) = (a.zip_low(b), c.zip_low(d))
+                let (ab2, cd2) = (a.zip_high(b), c.zip_high(d))
+                let v = float32x4.load(xs, x + p)
+                sums = sums + v.splat_lane(0) * ab.low_halves(cd)
+                sums = sums + v.splat_lane(1) * ab.high_halves(cd)
+                sums = sums + v.splat_lane(2) * ab2.low_halves(cd2)
+                sums = sums + v.splat_lane(3) * ab2.high_halves(cd2)
+            }
+            for p in n / 4 * 4..n {
+                sums = sums + float32x4.splat(xs[x + p]) * float32x4_of(ys[r0 + p], ys[r1 + p], ys[r2 + p], ys[r3 + p])
+            }
+            self.data.store(to + 4 * group, float32x4.load(self.data, to + 4 * group) + sums)
+        }
+        for r in rows / 4 * 4..rows {
+            var s: Real = 0.0
+            for p in 0..n { s += xs[x + p] * ys[y + r * n + p] }
+            self.data[to + r] += s
+        }
+    }
+}
+
+
+pub struct Pixels { data: [uint8] }
+
+impl Pixels {
+    // A colour of alpha `a` over the opaque pixels among `n` from `at` on
+    fun blend(var self, at: int, n: int, r: int, g: int, b: int, a: int) {
+        let keep = uint16x8.splat((255 - a) as uint16)
+        // the colour's part of each channel and the rounding: r g b a r g b a
+        let (ra, ga, ba, aa) = ((r * a + 128) as uint16, (g * a + 128) as uint16, (b * a + 128) as uint16, (255 * a + 128) as uint16)
+        let add = uint16x8_of(ra, ga, ba, aa, ra, ga, ba, aa)
+        let colours = uint32x4.splat(0x00FFFFFF)
+        let ones = uint32x4.splat(0xFFFFFFFF)
+        for q in 0..n / 4 {
+            let i = at + 16 * q
+            let px = uint8x16.load(self.data, i)
+            let low = px.low() * keep + add
+            let high = px.high() * keep + add
+            let mixed = (low + low.shr(8)).shr(8).narrow((high + high.shr(8)).shr(8))
+            // only the opaque ones
+            let opaque = px.words().bitor(colours).eq(ones)
+            self.data.store(i, mixed.words().select(opaque, px.words()).bytes())
+        }
+        for p in n / 4 * 4..n { self.blend_one(at + 4 * p, r, g, b, a) }
+    }
+
+    fun blend_one(var self, i: int, r: int, g: int, b: int, a: int) {
+        if self.data[i + 3] != 255 { return }
+        self.data[i] = ((((self.data[i] as int) * (255 - a) + r * a + 128) * 257) >> 16) as uint8
+        self.data[i + 1] = ((((self.data[i + 1] as int) * (255 - a) + g * a + 128) * 257) >> 16) as uint8
+        self.data[i + 2] = ((((self.data[i + 2] as int) * (255 - a) + b * a + 128) * 257) >> 16) as uint8
+    }
+
+    // RGBA to BGRX, the fourth byte 255
+    fun set_swapped(var self, src: [uint8]) {
+        let (ends, green, opaque) = (uint32x4.splat(0x00FF00FF), uint32x4.splat(0x0000FF00), uint32x4.splat(0xFF000000))
+        for q in 0..src.len() / 16 {
+            let v = uint8x16.load(src, 16 * q).words()
+            let rb = v.bitand(ends)
+            self.data.store(16 * q, rb.shl(16).bitor(rb.shr(16)).bitand(ends).bitor(v.bitand(green)).bitor(opaque).bytes())
+        }
+        for p in src.len() / 16 * 4..src.len() / 4 {
+            self.data[4 * p] = src[4 * p + 2]
+            self.data[4 * p + 1] = src[4 * p + 1]
+            self.data[4 * p + 2] = src[4 * p]
+            self.data[4 * p + 3] = 255
+        }
+    }
+}

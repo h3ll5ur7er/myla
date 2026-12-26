@@ -1,0 +1,307 @@
+// vectors.my: std.simd's vectors in the lowering (MYLA-2242): a vector in one
+// temporary of 16 bytes, and an instruction (`Intrinsic.Vec`) or a plain load
+// or store in the place of a call of one of its methods.
+//
+// Only for a back end that has them (`CodeGen.vectors`); without, a vector is
+// a struct as any, and its methods are called. The two meet at memory: a
+// variable, a field, an element, an argument and a result hold a vector's 16
+// bytes either way, so whatever isn't known here (a method called with a
+// lane number that is no constant, a function of the program) takes the way
+// every struct takes, through an address.
+
+from .ast import Expr, ExprKind, StmtKind, BindElem
+from .checker import Type, subst_type
+from .codegen import CodeGen, is_list_t, place_root, args_have_hole
+from .ir import Inst, Intrinsic, Pos, plain_scalar
+from .lower import Lower, args_before_place
+from .vector_ops import SIMD, VECTOR_BYTES, is_vector, is_simd_name, is_known, lanes_of, lane_bits, lane_count, vector_type, vector_op, is_view, kind_type
+
+// A call of std.simd's method or function `op` on the vectors `lanes`, by
+// its operands; `op` is "" for any other expression.
+pub struct VecCall { op: str, lanes: str, args: [Expr] }
+
+fun no_call() -> VecCall { return VecCall { op: "", lanes: "", args: [] } }
+
+impl Lower {
+    // What the expression `e` calls of std.simd; not a method or an operator
+    // that the program adds to its types.
+    fun vec_callee(self, cg: CodeGen, e: Expr) -> VecCall {
+        match e.kind {
+            ExprKind.Call(callee, args, targs) => {
+                if args_have_hole(args) { return no_call() }
+                match callee.kind {
+                    // `float32x4_of(a, b, c, d)`
+                    ExprKind.Name(n) => { if is_simd_name(n) && n.ends_with("_of") { return VecCall { op: "of", lanes: n[9:^3], args: args } } },
+                    ExprKind.GetField(recv, field) => {
+                        // `float32x4.load(xs, i)`, on a type parameter too
+                        match cg.static_calls.get(e.id) {
+                            Some(st) => {
+                                let t = subst_type(st, cg.subst)
+                                return if is_vector(t) && is_known(lanes_of(t), field) { VecCall { op: field, lanes: lanes_of(t), args: args } } else { no_call() }
+                            },
+                            None => {},
+                        }
+                        let rt = cg.type_of(recv.id)
+                        if is_vector(rt) && is_known(lanes_of(rt), field) { return VecCall { op: field, lanes: lanes_of(rt), args: with_receiver(recv, args) } }
+                        if field == "store" && args.len() == 2 && is_list_t(rt) && is_vector(cg.type_of(args[1].id)) {
+                            return VecCall { op: "store", lanes: lanes_of(cg.type_of(args[1].id)), args: with_receiver(recv, args) }
+                        }
+                    },
+                    _ => {},
+                }
+            },
+            ExprKind.Binary(op, l, r) => {
+                let t = cg.type_of(l.id)
+                // (`v * 2.0` would be the program's own `Mul<float32>`)
+                if !is_vector(t) || lanes_of(cg.type_of(r.id)) != lanes_of(t) { return no_call() }
+                let name = if op == "+" { "add" } else if op == "-" { "sub" } else if op == "*" { "mul" } else if op == "/" { "div" } else { "" }
+                return VecCall { op: name, lanes: lanes_of(t), args: [l, r] }
+            },
+            ExprKind.Unary(op, x) => {
+                let t = cg.type_of(x.id)
+                if op == "-" && is_vector(t) { return VecCall { op: "neg", lanes: lanes_of(t), args: [x] } }
+            },
+            _ => {},
+        }
+        return no_call()
+    }
+
+    // The value of `e`, a vector, in a temporary of its own.
+    fun vec(var self, cg: CodeGen, e: Expr) -> int32 {
+        if self.err != "" { return 0 }
+        let t = cg.type_of(e.id)
+        let c = self.vec_callee(cg, e)
+        if c.op != "" { return self.vec_call(cg, e, c) }
+        let d = self.temp(t)
+        match e.kind {
+            ExprKind.Name(n) => {
+                let s = self.lookup(n)
+                if s >= 0 && self.holds_vector(s) {
+                    self.add(Inst.Load(d, s))
+                    return d
+                }
+            },
+            _ => {},
+        }
+        let p = self.addr(cg, e)
+        self.add(Inst.LoadAt(d, p, 0, VECTOR_BYTES))
+        return d
+    }
+
+    // Whether the slot `s` holds a vector itself, not the address of one (a
+    // parameter's): it may live in a register while nothing takes its
+    // address.
+    fun holds_vector(self, s: int32) -> bool {
+        let sl = self.f.slots[s]
+        return sl.size == VECTOR_BYTES && (sl.word < 0 || sl.inline) && is_vector(sl.ty)
+    }
+
+    // The vector in the temporary `v` where an aggregate has to be: in the
+    // slot `into`, or one of its own; its address.
+    fun vec_in_memory(var self, cg: CodeGen, t: Type, v: int32, into: int32) -> int32 {
+        let slot = self.build_slot(cg, "__vector", t, into)
+        let base = self.slot_addr(slot)
+        self.add(Inst.StoreAt(base, 0, v, VECTOR_BYTES))
+        self.built(slot, into, base)
+        return base
+    }
+
+    // `d = vec op lanes n (args)`; `d`.
+    fun vec_inst(var self, op: str, lanes: str, n: int32, args: [int32]) -> int32 {
+        let Some(sig) = vector_op(lanes, op) else { return self.unsupported("a vector's operation") }
+        let d = self.temp(kind_type(sig.gives, lanes))
+        self.add(Inst.Intr(d, Intrinsic.Vec(op, lanes, n), args))
+        return d
+    }
+
+    // The call `c` that `e` is: its result's temporary, -1 for none.
+    fun vec_call(var self, cg: CodeGen, e: Expr, c: VecCall) -> int32 {
+        let (op, lanes) = (c.op, c.lanes)
+        if op == "width" { return self.konst(Type.TInt(32, true), lane_count(lanes) as int64) }
+        if op == "load" { return self.vec_load(cg, lanes, c.args) }
+        if op == "store" { return self.vec_store(cg, e, lanes, c.args) }
+        if op == "of" { return self.vec_of(cg, lanes, c.args) }
+        var vals: [int32] = []
+        for a in c.args { vals.push(if is_vector(cg.type_of(a.id)) { self.vec(cg, a) } else { self.expr(cg, a) }) }
+        if is_view(lanes, op) {
+            let d = self.temp(cg.type_of(e.id))
+            self.add(Inst.Mov(d, vals[0]))
+            return d
+        }
+        match vector_op(lanes, op) {
+            Some(sig) => {
+                if !sig.imm {
+                    // (a shift down leaves the top bits 0)
+                    let clear = op == "narrow" && lanes == "uint16x8" && self.top_clear.contains(vals[0]) && self.top_clear.contains(vals[1])
+                    return self.vec_inst(if clear { "narrow_clear" } else { op }, lanes, 0, vals)
+                }
+                let k = self.last_constant(vals[1])
+                if op == "shl" || op == "shr" {
+                    return match k {
+                        Some(n) => {
+                            let by = (n & (lane_bits(lanes) - 1) as int64) as int32
+                            let d = self.vec_inst(op, lanes, by, [vals[0]])
+                            if op == "shr" && lanes == "uint16x8" && by > 0 { self.top_clear[d] = true }
+                            d
+                        }
+                        None => self.vec_inst(op + "_by", lanes, 0, vals)
+                    }
+                }
+                if let Some(n) = k {
+                    if n >= 0 && n < lane_count(lanes) as int64 { return self.vec_inst(op, lanes, n as int32, [vals[0]]) }
+                }
+            },
+            None => {},
+        }
+        return self.vec_body(cg, SIMD + lanes + "." + op, vals, cg.type_of(e.id))
+    }
+
+    // The constant that the last instruction put into `t`.
+    fun last_constant(self, t: int32) -> Option<int64> {
+        let insts = self.f.blocks[self.cur].insts
+        if insts.len() == 0 { return None }
+        return match insts[^1] {
+            Inst.Const(d, ty, v) => if d == t { Some(v) } else { None }
+            _ => None
+        }
+    }
+
+    // A call of the method's body, `name`, on the values `vals`, its result
+    // of type `t` in a temporary.
+    fun vec_body(var self, cg: CodeGen, name: str, vals: [int32], t: Type) -> int32 {
+        var words: [int32] = []
+        for v in vals {
+            let vt = self.f.temps[v]
+            words.push(if is_vector(vt) { self.vec_in_memory(cg, vt, v, -1) } else { v })
+        }
+        let d = self.temp(t)
+        if !is_vector(t) {
+            self.add(Inst.Call(d, name, words))
+            return d
+        }
+        let slot = self.scoped_slot(cg, "__result", t, false)
+        let r = self.slot_addr(slot)
+        self.add(Inst.CallSret(name, r, words))
+        self.add(Inst.LoadAt(d, r, 0, VECTOR_BYTES))
+        return d
+    }
+
+    // The index of the last lane's element for a vector from `i` on, wrapped
+    // as the body's is.
+    fun last_index(var self, i: int32, lanes: str) -> int32 {
+        let int = Type.TInt(32, true)
+        let more = lane_count(lanes) - 1
+        if let Some(k) = self.last_constant(i) { return self.konst(int, ((k as int32).wrapping_add(more)) as int64) }
+        let d = self.temp(int)
+        self.add(Inst.Bin(d, "+", int, int, i, self.konst(int, more as int64), Pos { line: 0, col: 0 }))
+        return d
+    }
+
+    // The address of the vector from element `i` of the list `cell` on, both
+    // its last element and its first checked, in this order, as the body
+    // does; `pos`: where that reports it.
+    fun vec_place(var self, cg: CodeGen, cell: int32, i: int32, lanes: str, pos: Pos) -> int32 {
+        let stride = lane_bits(lanes) / 8
+        let last = self.last_index(i, lanes)
+        let unread = self.temp(Type.TPtr)
+        self.add(Inst.Elem(unread, cell, last, stride, false, true, pos))
+        let p = self.temp(Type.TPtr)
+        self.add(Inst.Elem(p, cell, i, stride, false, true, pos))
+        return p
+    }
+
+    fun vec_load(var self, cg: CodeGen, lanes: str, args: [Expr]) -> int32 {
+        let cell = self.operand(cg, args[0], [args[1]])
+        let i = self.expr(cg, args[1])
+        let p = self.vec_place(cg, cell, i, lanes, load_position(cg, lanes))
+        let d = self.temp(vector_type(lanes))
+        self.add(Inst.LoadAt(d, p, 0, VECTOR_BYTES))
+        return d
+    }
+
+    // `xs.store(i, v)`: the list's place, the index and the vector in the
+    // order of any method's call, then the list made unique. The body's own
+    // way where the error is a caller's.
+    fun vec_store(var self, cg: CodeGen, e: Expr, lanes: str, args: [Expr]) -> int32 {
+        let root = place_root(args[0])
+        if root == "" || self.lookup(root) < 0 || self.caller >= 0 { return self.direct_call(cg, e, "__list.store", args, -1, false) }
+        // (`args_before_place`: an argument may change the list's place)
+        let late = args_before_place(args[0], args[1:], root)
+        let recv = if late { self.held_receiver(cg, args[0], e.id) } else { args[0] }
+        var holder = if late { -1 } else { self.place(cg, recv) }
+        let i = self.expr(cg, args[1])
+        let v = self.vec(cg, args[2])
+        if late { holder = self.place(cg, recv) }
+        let cell = self.temp(Type.TPtr)
+        self.add(Inst.Cow(cell, cg.type_of(args[0].id), holder))
+        let p = self.vec_place(cg, cell, i, lanes, Pos { line: e.line, col: e.col })
+        self.add(Inst.StoreAt(p, 0, v, VECTOR_BYTES))
+        return -1
+    }
+
+    // `float32x4_of(a, b, c, d)`: its lanes stored one by one, then loaded.
+    fun vec_of(var self, cg: CodeGen, lanes: str, args: [Expr]) -> int32 {
+        var vals: [int32] = []
+        for a in args { vals.push(self.expr(cg, a)) }
+        let t = vector_type(lanes)
+        let base = self.slot_addr(self.scoped_slot(cg, "__vector", t, false))
+        let size = lane_bits(lanes) / 8
+        for k in 0..vals.len() { self.add(Inst.StoreAt(base, k * size, vals[k], size)) }
+        let d = self.temp(t)
+        self.add(Inst.LoadAt(d, base, 0, VECTOR_BYTES))
+        return d
+    }
+
+    // `let (a, b) = (x, y)` with a vector among plain values: each in a
+    // variable of its own without the tuple between them. False for any
+    // other, nothing lowered.
+    fun vec_destructure(var self, cg: CodeGen, elems: [BindElem], init: Expr) -> bool {
+        let ExprKind.TupleLit(xs) = init.kind else { return false }
+        var some = false
+        for x in xs {
+            let t = cg.type_of(x.id)
+            if is_vector(t) { some = true } else if !plain_scalar(t) { return false }
+        }
+        for b in elems { match b { BindElem.BTuple(es, l, c, sp) => { return false }, _ => {} } }
+        if !some { return false }
+        var vals: [int32] = []
+        for x in xs { vals.push(if is_vector(cg.type_of(x.id)) { self.vec(cg, x) } else { self.expr(cg, x) }) }
+        for k in 0..elems.len() {
+            match elems[k] {
+                BindElem.BName(n, l, c, sp) => {
+                    let slot = self.value_slot(cg, n, cg.type_of(xs[k].id), false)
+                    self.add(Inst.Store(slot, vals[k]))
+                    self.declare(n, slot)
+                    self.add(Inst.Bind(n, slot))
+                },
+                _ => {},
+            }
+        }
+        return true
+    }
+}
+
+fun with_receiver(recv: Expr, args: [Expr]) -> [Expr] {
+    var out = [recv]
+    for a in args { out.push(a) }
+    return out
+}
+
+// Where `lanes`' body of `load` reports an index error: at its call of
+// `check_lanes`, its first statement, a line of std.simd's file (negative
+// for `position_label`).
+fun load_position(cg: CodeGen, lanes: str) -> Pos {
+    let fd = cg.sig_of(SIMD + lanes + ".load").decl
+    match fd.body {
+        Some(b) => {
+            if b.stmts.len() > 0 {
+                match b.stmts[0].kind {
+                    StmtKind.ExprStmt(x) => { return Pos { line: -x.line, col: x.col } },
+                    _ => {},
+                }
+            }
+        },
+        None => {},
+    }
+    panic("internal error: std.simd's load has no body to report its position")
+}
