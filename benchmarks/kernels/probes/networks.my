@@ -16,7 +16,7 @@ fun images(n: int, seed: uint64) -> nn.Dataset {
         for y in 0..28 { for x in 0..28 {
             // MNIST's ink: about a fifth of the pixels, in the middle
             let ink = y >= 6 && y < 22 && x >= 7 && x < 21 && rng.float() < 0.65
-            im.push(if ink { rng.float() } else { 0.0 })
+            im.push(if ink { rng.float() as nn.Real } else { 0.0 })
         } }
         xs.push(im)
         ys.push(i % 10)
@@ -37,6 +37,6 @@ fun main() {
     net.fit(data, nn.training(1, 32, nn.adam(0.001), nn.Loss.CrossEntropy))
     let p = net.predict(data.inputs.row(0))
     var s = 0.0
-    for x in p { s += x }
+    for x in p { s += x as float64 }
     print(f"{s:.15} {args[1]} {n} images: {((time.now_ns() - t0) as float) / 1000000.0:.1} ms")
 }

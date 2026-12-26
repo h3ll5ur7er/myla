@@ -111,7 +111,7 @@ def nn(tmp, rounds):
     shutil.copytree(ROOT / "lib", lib)
     # only std reads raw memory
     algebra = lib / "std/linalg/algebra.my"
-    algebra.write_text(algebra.read_text() + "\npub fun address(xs: [float64]) -> int64 { return __list_addr(xs) + 16i64 }\n")
+    algebra.write_text(algebra.read_text() + "\npub fun address(xs: [float32]) -> int64 { return __list_addr(xs) + 16i64 }\n")
     kernels = lib / "nn/kernels.my"
     stub = "    var i: int64 = 0\n    while i < 9i64 { print({0}); i += 1i64 }\n    return i + {1}\n"
     text = edit(
@@ -125,15 +125,15 @@ def nn(tmp, rounds):
         ("""                for j in 0..m {
                     self.data[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
                 }
-""", "                calls += axpy4(address(self.data) + 8i64 * (row as int64), address(ys) + 8i64 * (r0 as int64), m as int64, "
-           "address(xs) + 8i64 * ((src + (p - 4) * at.across) as int64), at.across as int64)\n"),
+""", "                calls += axpy4(address(self.data) + 4i64 * (row as int64), address(ys) + 4i64 * (r0 as int64), m as int64, "
+           "address(xs) + 4i64 * ((src + (p - 4) * at.across) as int64), at.across as int64)\n"),
         # the list unshared before its address is taken
         ("        for i in 0..n {\n            let row = start + i * m\n",
          "        if self.data.len() > 0 { self.data[0] = self.data[0] }\n        var calls: int64 = 0\n"
          "        for i in 0..n {\n            let row = start + i * m\n"))
     first, last = text.index("                var s0: Real = 0.0"), text.index("                j += 4\n")
-    text = (text[:first] + "                calls += dot4(address(xs) + 8i64 * (src as int64), address(ys) + 8i64 * (r0 as int64), "
-            "inner as int64, address(self.data) + 8i64 * ((row + j) as int64))\n" + text[last:])
+    text = (text[:first] + "                calls += dot4(address(xs) + 4i64 * (src as int64), address(ys) + 4i64 * (r0 as int64), "
+            "inner as int64, address(self.data) + 4i64 * ((row + j) as int64))\n" + text[last:])
     kernels.write_text(text)
     source = HERE / "probes/networks.my"
     asm = run("build/stage3", source, "lib")

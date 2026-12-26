@@ -1,6 +1,6 @@
 """The neural networks of lib/nn (MYLA-1910 to MYLA-1916): every module with
 `#test` cases and every test file of tests/nn/, interpreted and natively (or
-for the target MYLA_TEST_TARGET names); the same again in float32, by a copy
+for the target MYLA_TEST_TARGET names); the same again in float64, by a copy
 of the library with its one `Real` line changed; the same weights to the last
 bit from the interpreter and native code; the weight files read by Python; and
 the examples in examples/neural_networks/.
@@ -81,19 +81,19 @@ class Native(NnCase):
             with self.subTest(file=os.path.relpath(path, _REPO)):
                 self.passes_all(path, *(target_flags() or ["--native"]))
 
-    def test_in_float32(self) -> None:
+    def test_in_float64(self) -> None:
         # `Real` is the one line that says how wide a number is: with it
         # changed everything compiles and learns as before, and the gradient
-        # checks hold to what float32 can show
+        # checks hold to six digits, which float32 can't show
         with tempfile.TemporaryDirectory() as tmp:
             stdlib = os.path.join(tmp, "lib")
             shutil.copytree(STDLIB_ROOT, stdlib)
             tensor = os.path.join(stdlib, "nn", "tensor.my")
             with open(tensor, encoding="utf-8") as fh:
                 text = fh.read()
-            self.assertEqual(text.count("pub typealias Real = float64\n"), 1)
+            self.assertEqual(text.count("pub typealias Real = float32\n"), 1)
             with open(tensor, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text.replace("pub typealias Real = float64\n", "pub typealias Real = float32\n"))
+                fh.write(text.replace("pub typealias Real = float32\n", "pub typealias Real = float64\n"))
             for path in _files(os.path.join(stdlib, "nn")):
                 with self.subTest(file=os.path.basename(path)):
                     self.passes_all(path, *(target_flags() or ["--native"]), stdlib=stdlib)
@@ -165,11 +165,11 @@ class Programs(unittest.TestCase):
                           "7.weight": [256, 10], "7.bias": [10]})
         end = 0
         for t in header.values():
-            self.assertEqual((t["dtype"], t["data_offsets"][0]), ("F64", end))
+            self.assertEqual((t["dtype"], t["data_offsets"][0]), ("F32", end))
             end = t["data_offsets"][1]
-            self.assertEqual(end - t["data_offsets"][0], 8 * _product(t["shape"]))
+            self.assertEqual(end - t["data_offsets"][0], 4 * _product(t["shape"]))
         self.assertEqual((8 + size + end, (8 + size) % 8), (len(data), 0))
-        bias = struct.unpack("<8d", data[8 + size + 1600:8 + size + 1664])
+        bias = struct.unpack("<8f", data[8 + size + 800:8 + size + 832])
         self.assertTrue(all(abs(x) < 0.1 for x in bias) and any(bias), bias)
 
 

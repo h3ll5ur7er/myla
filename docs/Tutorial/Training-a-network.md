@@ -19,7 +19,7 @@ fun points(n: int, seed: uint64) -> nn.Dataset {
     for i in 0..n {
         let x = rng.float() * 2.0 - 1.0
         let y = rng.float() * 2.0 - 1.0
-        places.push([x, y])
+        places.push([x as nn.Real, y as nn.Real])
         classes.push(if x * x + y * y < 0.4 { 1 } else { 0 })
     }
     return nn.classified(places, classes)
@@ -33,7 +33,7 @@ fun main() {
 // 100 points
 ```
 
-`classified` puts the questions (`places`, two numbers each) and the answers (`classes`) together.
+`classified` puts the questions (`places`, two numbers each) and the answers (`classes`) together. `nn.Real` is the number type of networks, a `float32`; `as nn.Real` makes one of the `float64` that `rng.float()` gives.
 
 ## The network
 
@@ -77,7 +77,7 @@ fun points(n: int, seed: uint64) -> nn.Dataset {
     for i in 0..n {
         let x = rng.float() * 2.0 - 1.0
         let y = rng.float() * 2.0 - 1.0
-        places.push([x, y])
+        places.push([x as nn.Real, y as nn.Real])
         classes.push(if x * x + y * y < 0.4 { 1 } else { 0 })
     }
     return nn.classified(places, classes)
