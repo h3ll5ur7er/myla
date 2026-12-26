@@ -1461,7 +1461,7 @@ impl CodeGen {
 
     // Its end: the position into `reg` and the call of `trap`.
     fun end_cold_trap(var self, p: Pos, reg: str, trap: str) {
-        if p.line > 0 { self.cold_traps.push(format("\tleaq {}(%rip), %{}", self.position_label(p.line, p.col), reg)) }
+        if p.line != 0 { self.cold_traps.push(format("\tleaq {}(%rip), %{}", self.position_label(p.line, p.col), reg)) }
         else { self.cold_traps.push(format("\tmovq $0, %{}", reg)) }
         self.cold_traps.push("\tcall " + trap)
     }

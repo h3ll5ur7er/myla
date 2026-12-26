@@ -620,7 +620,7 @@ impl CodeGen {
     // made the first time (shared by the backends).
     #test(codegen_on("fun main() {}"), 3, 9)[".Lpos0"] // the first position's record
     fun position_label(var self, line0: int32, col: int32) -> str {
-        // (a negative line is one of std.simd's file, `load_position`)
+        // (a negative line is one of std.simd's file: `load_position`, vectors.my)
         let path = if line0 < 0 { self.simd_path } else { self.cur_path }
         let line = line0.abs()
         let key = format("{}:{}:{}", path, line, col)
@@ -2306,6 +2306,7 @@ impl CodeGen {
             return ""
         }
         self.vectors = !self.no_vectors && !self.a64 && !self.wasm && self.struct_ix.contains(SIMD + "float32x4")
+        if self.vectors { self.simd_path = self.path_of(self.sig_of(SIMD + "float32x4.load").decl_id) }
         if self.wasm { self.emit_runtime_prelude_wasm(en) } else if self.a64 { self.emit_runtime_prelude_a64(en) } else { self.emit_runtime_prelude(en) }
         // Start from the entry point: every function is emitted once a function
         // emitted calls it, makes it a value or applies it partially (MYLA-108;
