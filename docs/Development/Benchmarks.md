@@ -473,6 +473,26 @@ With C's scalar loops in its two products nn takes 137 and 151 ms (`probes.py nn
 
 The epochs run nn of `cc1e05fb` with these kernels in a scratch copy (lib/nn itself follows with [[MYLA-2246]]); all variants predict the same number to the last digit. Four rows take 19 instructions a turn of 16 steps.
 
+**aarch64** ([[MYLA-2243]]), instructions counted under qemu (`benchmarks/qemu_count.py`), the kernels called as above: no aarch64 machine was at hand, so there are no times. "The loop" is a turn of the unchecked loop alone, its instructions by its steps, beside K1's hand-written loop, counted in their text; the counted ones have the calls' own checks and beginnings with them, which weigh most in short rows. A step is a multiply-add, a number or a pixel.
+
+| aarch64, instructions a step | Plain Myla | `std.simd` | The loop | K1's loop | The bodies called |
+| --- | --: | --: | --: | --: | --: |
+| a row added, `float32` | 8.14 | 2.22 | 8 / 4 = 2.00 | 7 / 4 = 1.75 | 107 |
+| four rows added | 4.50 | 1.41 | 17 / 16 = 1.06 | 16 / 16 = 1.00 | 48 |
+| dot products, eight rows | 5.06 | 1.58 | 24 / 16 = 1.50 | 43 / 32 = 1.34 | 54 |
+| blend of a pixel | 64.1 | 5.65 | 22 / 4 = 5.50 | 19 / 4 = 4.75 | 548 |
+| RGBA to BGRX | | 3.34 | 13 / 4 = 3.25 | 9 / 4 = 2.25 | 356 |
+| `fade_and_add` | 9.02 | 2.28 | 9 / 4 = 2.25 | | 110 |
+| `fade_and_add_squares` | 11.0 | 2.53 | 10 / 4 = 2.50 | | 114 |
+| `step_down` | 46.0 | 3.28 | 13 / 4 = 3.25 | | 163 |
+
+| aarch64, an epoch of nn in `float32`, M instructions | Plain loops | K1's loops | `std.simd` |
+| --- | --: | --: | --: |
+| dense, 300 images | 268.6 | 207.4 | **153.9** |
+| convolutional, 30 images | 222.3 | 136.1 | 143.1 |
+
+The predictions are those of x86-64, to the last digit.
+
 **What it costs.** The compiler compiling its sources of `d673ec9a` runs 0.25 % more instructions (15,064 to 15,101 M), `examples/regressions.my` 0.08 %. `build/myla` grows by 196 kB (1.5 %), 89 kB of it std.simd's text.
 
 ## How the first round went
