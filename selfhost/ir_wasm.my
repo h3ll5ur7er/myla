@@ -223,14 +223,9 @@ fun wasm_declared(lines: [str], nparams: int32, kinds: [str]) -> [str] {
     var used: [bool] = [for k in kinds { false }]
     for line in lines {
         var here = (-1, -1)
-        for k in 0..3 {
-            let l = wasm_local_of(line, ops[k])
-            if l == "" { continue }
-            let n = parse_value(l, 10) as int32 - nparams
-            if n >= 0 {
-                here = (k, n)
-                used[n] = true
-            }
+        if line.starts_with("\tlocal.") {
+            for k in 0..3 { if line.starts_with(ops[k]) { here = (k, parse_value(line[ops[k].len():], 10) as int32 - nparams) } }
+            if here.1 >= 0 { used[here.1] = true }
         }
         at.push(here)
     }
@@ -244,7 +239,7 @@ fun wasm_declared(lines: [str], nparams: int32, kinds: [str]) -> [str] {
     if named.len() > 0 { out.push("\t.local " + named.join(", ")) }
     for i in 0..lines.len() {
         let (k, n) = at[i]
-        out.push(if k < 0 { lines[i] } else { f"{ops[k]}{num[n]}" })
+        out.push(if n < 0 { lines[i] } else { f"{ops[k]}{num[n]}" })
     }
     return out
 }
@@ -260,19 +255,22 @@ fun wasm_undoes(a: str, b: str) -> bool {
     return a == "\ti64.reinterpret_f64" && b == "\tf64.reinterpret_i64"
 }
 
+const MOST_HOMES: int32 = 10000
+
 // Which slots of `f` live in locals instead of a cell of the frame: those of
 // 8 bytes, and with `vectors` those of a vector, whose address nothing takes
 // and which nothing has to drop (x86-64's `alloc_regs` keeps the same in
 // registers); a parameter's is the local it came in, the environment's too.
 // A frame function's slots stay in its heap frame, where a suspended call
-// finds them: none of its.
+// finds them: none of its. Nor one past `MOST_HOMES`, as Node refuses more
+// than 50,000 locals in a function.
 #test(ir_func_of([test_slot(Type.TStruct("std$simd$int32x4", []), 16), test_slot(Type.TStruct("std$simd$int32x4", []), 16)], [Type.TStruct("std$simd$int32x4", []), Type.TPtr], [IrBlock { insts: [Inst.Load(0, 0), Inst.Store(1, 0), Inst.Addr(1, 1)], term: Term.Ret(-1) }]), true)[[true, false]]
 #test(ir_func_of([test_slot(Type.TBool, 8), test_slot(Type.TStruct("std$simd$int32x4", []), 16)], [], []), false)[[true, false]]
 #test(IrFunc { name: "f", ret: None, slots: [test_slot(Type.TBool, 8)], temps: [], blocks: [], order: [], instances: [], frame: true, scope_parent: [] }, true)[[false]]
 #test(ir_func_of([Slot { name: "n", ty: Type.TInt(32, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }, test_slot(Type.TStr, 8)], [Type.TStruct("std$simd$int32x4", [])], [IrBlock { insts: [], term: Term.Ret(-1) }]), true)[[true, true]]
 fun wasm_homes(f: IrFunc, vectors: bool) -> [bool] {
     var out: [bool] = []
-    for s in f.slots { out.push(!f.frame && !s.owns && !s.inline && (s.size == 8 || (vectors && s.word < 0 && holds_vector(s)))) }
+    for s in f.slots { out.push(!f.frame && out.len() < MOST_HOMES && !s.owns && !s.inline && (s.size == 8 || (vectors && s.word < 0 && holds_vector(s)))) }
     for b in f.blocks { for inst in b.insts { match inst { Inst.Addr(d, s) => { out[s] = false }, _ => {} } } }
     return out
 }
