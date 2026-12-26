@@ -215,7 +215,8 @@ pub fun a64_forward(lines: [str]) -> [str] {
 // The registers `alloc_regs` hands out here (MYLA-1021), beside those the
 // instruction selection uses for itself (x9 to x16, d0 and d1): x19 to x28
 // survive a call (x28 is a frame function's frame), and d8 to d15 (the low
-// half of a v register, which is all that is used); x0 to x7, the argument
+// half of a v register: all that a float uses, and why no vector lives there
+// across a call, MYLA-2243); x0 to x7, the argument
 // words, x8, x17 and the other d registers don't. A call's function value
 // may live in an argument's register (`a64_callee`), and no copy uses any
 // of these. `vectors`: the function has some, whose sequences take v2 and v3

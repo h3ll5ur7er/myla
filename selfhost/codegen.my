@@ -311,7 +311,7 @@ pub struct CodeGen {
     no_vectors: bool,
     simd_path: str,
     // per temporary of the function being emitted, whether it is a vector ([]
-    // in a program without), the %xmm registers that live across a list's
+    // in a program without), the %xmm (aarch64: v) registers that live across a list's
     // copy there (`cow_unique_at_rcx`), and the pool's labels of 16 bytes
     vec_temps: [bool],
     kept_xmm: [str],

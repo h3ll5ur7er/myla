@@ -1,5 +1,5 @@
 import std.simd as simd
-from std.simd import Vector, float32x4, int32x4, uint8x16
+from std.simd import Vector, float32x4, int32x4, uint8x16, uint16x8, int8x16
 
 // Vectors wherever a value can be (test_simd.py): variants, fields, lists, maps,
 // tuples, options, closures, actors, tasks, arguments past the registers, a tail
@@ -10,6 +10,17 @@ impl Mul<float32> for float32x4 { fun mul(self, k: float32) -> float32x4 { retur
 impl Mul<float32x4, float32x4> for float32 { fun mul(self, v: float32x4) -> float32x4 { return v * self } }
 trait Named { fun named(self, xs: [int], f: (int) -> int) -> str }
 impl Named for int32x4 { fun named(self, xs: [int], f: (int) -> int) -> str { return f"{f(xs[0]) + self.lane(0)}" } }
+
+// (names that std.simd has for other lanes, or the compiler for itself)
+trait Mine { fun abs(self) -> int32x4; fun shl_by(self, n: int) -> int32x4 }
+impl Mine for int32x4 {
+    fun abs(self) -> int32x4 { return self + int32x4.splat(100) }
+    fun shl_by(self, n: int) -> int32x4 { return self - int32x4.splat(n) }
+}
+trait Halves { fun narrow_clear(self) -> int }
+impl Halves for uint16x8 { fun narrow_clear(self) -> int { return self.sum() + 1 } }
+impl Mul for int8x16 { fun mul(self, o: int8x16) -> int8x16 { return self + o } }
+impl Neg for int32x4 { fun neg(self) -> int32x4 { return self + self } }
 
 enum Shape { Dot(int32x4), Pair(int32x4, int), None_ }
 struct Deep { inner: (int, float32x4), more: [int32x4], opt: Option<int32x4> }
@@ -96,5 +107,7 @@ async fun main() {
     let half = one.lerp(one + one, 0.5)
     print((half * 2.0f32).sum())
     print((2.0f32 * half).sum())
+    print(total(a.abs()) + total(a.shl_by(1)) + total(-a))
+    print(uint16x8.splat(3).narrow_clear() + (int8x16.splat(3) * int8x16.splat(4)).sum())
     print(int32x4.splat(4).named([1], (x) => x * 10))
 }
