@@ -242,6 +242,12 @@ HEADER = """\
 // -1, all bits of it alike, as the instructions make it.
 import std.float as float
 
+// Whether this program computes with the processor's vectors. The interpreter
+// doesn't: there a method takes longer than the plain loop over its lanes, so
+// a function that has both ways asks here. Both must give the same result.
+// (False where the bodies run; the compiler puts true in the place of a call.)
+pub fun native() -> bool { return false }
+
 // What the vector types have in common: `width()` lanes of `T`.
 pub trait Vector<T> {
     // The number of lanes.

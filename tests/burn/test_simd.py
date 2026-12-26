@@ -39,6 +39,21 @@ SEEDS = 24
 # whether the engine takes a function that makes a vector
 SIMD_PROBE = "console.log(WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 9, 1, 7, 0, 65, 0, 253, 15, 26, 11])))"
 
+NATIVE = """import std.image as image
+import std.simd as simd
+from std.simd import native
+fun main() {
+    print(f"{native()} {simd.native()}")
+    var img: image.Image8 = image.new(23, 4, image.Layout.Rgba, 0u8)
+    for i in 0..img.data.len() { img.data[i] = (i * 37 % 251) as uint8 }
+    for w in 0..23 {
+        var h = 0
+        for b in image.to_bgra(img, image.rect(1, 1, w, 3), true) { h = h.wrapping_mul(31).wrapping_add(b as int) }
+        print(h)
+    }
+}
+"""
+
 
 def run(binary: str, *args: str) -> tuple[str, str, int]:
     argv, exe = run_argv(binary, args=args)
@@ -99,6 +114,17 @@ class Operations(unittest.TestCase):
         self.assertEqual(nans, {"7fc00000"})
         for name, flags in (("built", []), ("bodies", ["--no-vectors"])):
             self.assertEqual(run(build(path, os.path.join(self.tmp, name), *flags)), want, name)
+
+    def test_native(self) -> None:
+        # whether the instructions are there; the picture goes through
+        # std.platform.vectors' load and store, which only std can call
+        path = write_program(self.tmp, NATIVE)
+        out, err, code = selfhost_run(path)
+        self.assertEqual((err, code), ("", 0))
+        self.assertTrue(out.startswith("false false\n"), out)
+        native_build(Program(path), os.path.join(self.tmp, "prog"))
+        self.assertEqual(run(os.path.join(self.tmp, "prog")), (out.replace("false", "true"), "", 0))
+        self.assertEqual(run(build(path, os.path.join(self.tmp, "bodies"), "--no-vectors")), (out, "", 0))
 
     def test_what_is_not_there(self) -> None:
         path = write_program(self.tmp, ERRORS)

@@ -14,6 +14,10 @@ from .checker import Type
 // The module's types and functions, as the loader names them.
 pub const SIMD: str = "std$simd$"
 
+// std.platform.vectors' two functions: a vector at an address.
+pub const LOAD_BYTES: str = "std$platform$vectors$load_bytes"
+pub const STORE_BYTES: str = "std$platform$vectors$store_bytes"
+
 // The bytes of a vector.
 pub const VECTOR_BYTES: int32 = 16
 
