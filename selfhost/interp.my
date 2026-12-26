@@ -216,6 +216,30 @@ fun look_gap(took: int64) -> int64 {
     return gap
 }
 
+// While tasks are ready, the turns between two reads of the clock that asks
+// whether a look is due: about READ_GAP nanoseconds' worth, READ_TURNS at
+// most, as native code's workers read it (std.rt's `glance_every`, the
+// runtime's own). A read a turn was a system call a turn, or two calls of
+// the performance counter's on Windows, as soon as anything waited.
+const READ_GAP: int64 = 250000
+const READ_TURNS: int64 = 64
+
+// The turns until the next read of the clock, from `every` and the `since`
+// ns those `every` took: at most twice as many as before.
+#test(1, 0)[2]
+#test(1, 4000)[2]
+#test(32, 128000)[62]
+#test(64, 250000)[64]
+#test(64, 1000000)[16]
+#test(64, 1000000000)[1]
+fun read_every(every: int64, since: int64) -> int64 {
+    var next = every * 2
+    if since > 0 && every * READ_GAP / since < next { next = every * READ_GAP / since }
+    if next < 1 { return 1 }
+    if next > READ_TURNS { return READ_TURNS }
+    return next
+}
+
 // A task's deadline (`std.task.timeout`, D124): at `at` the task `task` is
 // cancelled and `Interp.fired[rec]` says so.
 struct Deadline { at: int64, task: int32, rec: int32 }
@@ -329,6 +353,11 @@ pub struct Interp {
     // ready, and the time until the next look (MYLA-604)
     fds_seen: int64,
     fds_gap: int64,
+    // the turns since the clock was read for a look, how many go between
+    // two reads and when it was read (`look_due`, MYLA-2212)
+    unread: int64,
+    read_turns: int64,
+    read_at: int64,
     // MYLA-387: the notifiers, the waits on them (`free_waits`: the slots
     // `__woken` gave back) and those parked now (as native code's
     // `__parked`)
@@ -717,7 +746,7 @@ pub fun new_interp(c: Checker, argv: [str]) -> Interp {
         failing: false, fail_err: None, fail_code: 0,
         on_failure: (r: RtError) => false, fail_reported: false,
         depth: 0,
-        sleepers: [], deadlines: [], fired: [], fd_waits: [], fds_seen: 0, fds_gap: LOOK_GAP_MIN, notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], parked_waits: [], lots: [], sock_tags: [:], parked_socks: 0, lots_seen: 0, lots_gap: LOOK_GAP_MIN, fi_find_from: -1, fi_extend: -1, bcodes: interp_codes(c.bcodes), sleep_seq: 0, virtual_time: false, vclock: 0,
+        sleepers: [], deadlines: [], fired: [], fd_waits: [], fds_seen: 0, fds_gap: LOOK_GAP_MIN, unread: 0, read_turns: 1, read_at: 0, notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], parked_waits: [], lots: [], sock_tags: [:], parked_socks: 0, lots_seen: 0, lots_gap: LOOK_GAP_MIN, fi_find_from: -1, fi_extend: -1, bcodes: interp_codes(c.bcodes), sleep_seq: 0, virtual_time: false, vclock: 0,
         testing: false, test_timeout: 0, case_deadline: 0, timed_out: false, case_ticks: 0, case_children: [], run_stderr: None, defer_errs: [], captured: [], captured_io: false, print_errno: -1, test_root: "", test_program: "", test_file: "", checker: c,
         static_calls: c.static_calls, op_sites: c.op_sites, op_sets: c.op_sets, op_impls: c.op_impls, impl_selfs: c.static_selfs, call_types: c.call_types,
         tparams: [], envs: [], env_memo: [:], type_env_memo: [:], env_next: -1, env_fi: -1, env_tail: -1, env_tail_fi: -1,
@@ -2191,13 +2220,26 @@ impl Interp {
         }
     }
 
+    // Whether this turn asks the clock if a look is due (`read_every`).
+    fun look_due(var self) -> bool {
+        self.unread += 1
+        if self.unread < self.read_turns { return false }
+        let now = __clock_ns()
+        self.read_turns = read_every(self.read_turns, now - self.read_at)
+        self.unread = 0
+        self.read_at = now
+        return true
+    }
+
     // The tasks whose descriptor is readable ready (in the order they began
     // waiting), and the parked sockets that are on their lots
     // (`wake_parked`); whether there were any. A look is a poll a wait, so
     // while tasks are ready (`busy`) the waits are looked at as the parked
     // sockets are, at most 1/LOOK_SHARE of the time (a turn cost a poll a
-    // waiting task, MYLA-604); with none ready, at once.
+    // waiting task, MYLA-604), and the clock is asked every few turns
+    // (`look_due`); with none ready, at once.
     fun wake_readers(var self, busy: bool) -> bool {
+        if busy && !self.look_due() { return false }
         var woke = false
         if self.parked_socks > 0 { woke = self.wake_parked() }
         if self.fd_waits.len() == 0 { return woke }
