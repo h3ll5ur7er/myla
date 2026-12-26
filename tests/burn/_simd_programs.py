@@ -115,6 +115,8 @@ def scalar_ops(t: Vec) -> list[tuple[str, str, str, str]]:
             top = (1 << (t.bits // 2 - (1 if t.kind == "int" else 0))) - 1
             clamp = f"(if k < {n} {{ xs[i + k] }} else {{ ys[j + k - {n}] }}).max({-top - 1 if t.kind == 'int' else 0}).min({top}) as {s}"
             op("narrow", "a.narrow(b)", clamp, f"{s}x{2 * n}")
+            for c in (0, 1, t.bits // 2):       # (an instruction less once the top bits are 0)
+                op(f"narrow shr {c}", f"a.shr({c}).narrow(b.shr({c}))", clamp.replace("}).max", f"}} >> {c}).max"), f"{s}x{2 * n}")
         if T == "int32x4":
             op("to_float32x4", "a.to_float32x4()", "x as float32", "float32x4")
     if T == "float32x4":
@@ -312,3 +314,226 @@ ERROR_CASES = [(which, at, n)
     + [(which, at, 4) for which in ("lane", "splat_lane") for at in (0, 3, 4, -1)] \
     + [(which, at, n) for which in ("total", "doubled") for at, n in ((0, 16), (1, 17), (1, 16), (4, 16), (-4, 16), (0, 11), (0, 8), (0, 3), (2147483640, 16))] \
     + [("passed_on", 0, 4), ("passed_on", 1, 4)]
+
+
+HELPERS = """struct Pair { v: {A}, n: int, w: {B} }
+fun mix_{A}(a: {A}, b: {A}) -> {A} { return a.select(a.eq(b), b) + a }
+fun halves<V: Vector<{a}>>(xs: [{a}], i: int, s: V) -> {a} { return V.load(xs, i).lane(V.width() / 2) }
+"""
+
+
+class SimdPrograms:
+    """One program from a seed: some functions of vectors in variables, fields,
+    lists, tuples and closures, loops over lists, branches on masks."""
+
+    def __init__(self, seed: int) -> None:
+        self.r = random.Random(seed)
+        self.types = self.r.sample(TYPES, 3)
+        self.names = 0
+        self.depth = 0
+
+    def fresh(self, stem: str) -> str:
+        self.names += 1
+        return f"{stem}{self.names}"
+
+    def number(self, t: Vec) -> str:
+        r = self.r
+        if t.kind == "float":
+            return r.choice(["0.0", "-0.0", "1.5", "-2.25", "1e30", "3.0", "0.1", "-1e-30"]) + ("f32" if t.bits == 32 else "")
+        low = -(1 << (t.bits - 1)) if t.kind == "int" else 0
+        high = (1 << (t.bits - 1)) - 1 if t.kind == "int" else (1 << t.bits) - 1
+        return str(r.choice([0, 1, 2, high, low, r.randint(low, high), r.randint(0, 100)]))
+
+    def index(self, t: Vec) -> str:
+        """An index that a vector of `t` fits at, in a list of 40."""
+        r = self.r
+        if self.loops and r.random() < 0.7:
+            q, n = r.choice(self.loops)
+            step = r.choice([1, (40 - t.n) // max(n - 1, 1)] if n > 1 else [1])
+            if r.random() < 0.3 and step == 1:
+                return f"base + {q}"      # (base is 0 to 3)
+            return f"{q} * {step}"
+        return r.choice([str(r.randint(0, 40 - t.n)), "base", f"n - {t.n}"])
+
+    def scalar(self, t: Vec, depth: int) -> str:
+        r = self.r
+        if depth > 0 and r.random() < 0.6:
+            v = self.vector(t, depth - 1)
+            return r.choice([f"{v}.lane({r.randrange(t.n)})", f"{v}.lane((base + 1) % {t.n})"] + ([f"{v}.sum()"] if t.bits >= 32 or t.kind == "float" else []))
+        return r.choice([self.number(t), f"{self.lists[t.name]}[{r.randrange(40)}]"])
+
+    def condition(self, depth: int) -> str:
+        r = self.r
+        t = r.choice(self.types)
+        ops = ["eq"] + (["lt", "le"] if t.kind == "float" or t.bits <= 32 else [])
+        a, b = self.vector(t, depth), self.vector(t, depth)
+        return f"{a}.{r.choice(ops)}({b}).{r.choice(['all', 'any'])}()"
+
+    def vector(self, t: Vec, depth: int) -> str:
+        r = self.r
+        names = [n for n, u in self.vars if u.name == t.name]
+        if depth == 0 or r.random() < 0.15:
+            if names and r.random() < 0.7:
+                return r.choice(names)
+            return r.choice([f"{t.name}.splat({self.number(t)})", f"{t.name}.load({self.lists[t.name]}, {self.index(t)})"])
+        a, b = (lambda: self.vector(t, depth - 1)), (lambda: self.vector(t, depth - 1))
+        ops = ["+", "-", "zip_low", "zip_high", "select", "reversed", "splat_lane", "splat", "load", "of", "if", "match"]
+        if t.n > 2:
+            ops += ["low_halves", "high_halves"]
+        if t.kind == "float":
+            ops += ["*", "/", "neg", "abs", "min", "max", "sqrt"]
+        else:
+            ops += ["bitand", "bitor", "bitxor", "shl", "shr", "shl", "shr"]
+            if t.bits in (16, 32):
+                ops += ["*"]
+            if t.bits <= 32:
+                ops += ["min", "max"]
+            if t.bits <= 16:
+                ops += ["add_saturating", "sub_saturating"]
+        for u in self.types:        # from another type
+            ops += [(u, c) for c in self.conversions(u, t)] * 3
+        if t.name == self.types[0].name:
+            ops += ["mix", "field"]
+        op = r.choice(ops)
+        if isinstance(op, tuple):
+            x = self.vector(op[0], depth - 1)
+            return f"{x}.{op[1]}({self.vector(op[0], depth - 1)})" if op[1] == "narrow" else f"{x}.{op[1]}()"
+        if op in "+-*/":
+            return f"({a()} {op} {b()})"
+        if op == "neg":
+            return f"(-{a()})"
+        if op == "select":
+            c = r.choice(["eq"] + (["lt", "le"] if t.kind == "float" or t.bits <= 32 else []))
+            return f"{a()}.select({a()}.{c}({b()}), {b()})"
+        if op in ("reversed", "abs", "sqrt"):
+            return f"{a()}.{op}()"
+        if op == "splat_lane":
+            return f"{a()}.splat_lane({r.choice([str(r.randrange(t.n)), f'n % {t.n}'])})"
+        if op in ("shl", "shr"):
+            return f"{a()}.{op}({r.choice([str(r.randrange(t.bits + 2)), 'base', 'n + base'])})"
+        if op == "splat":
+            return f"{t.name}.splat({self.scalar(t, depth - 1)})"
+        if op == "load":
+            return f"{t.name}.load({self.lists[t.name]}, {self.index(t)})"
+        if op == "of":
+            return f"simd.{t.name}_of({', '.join(self.scalar(t, 0) for _ in range(t.n))})"
+        if op == "if":
+            return f"(if {self.condition(0)} {{ {a()} }} else {{ {b()} }})"
+        if op == "match":
+            return f"(match base {{ 0 => {a()}, 1 => {b()}, _ => {a()} }})"
+        if op == "mix":
+            return f"mix_{t.name}({a()}, {b()})"
+        if op == "field":
+            return "held.v"
+        return f"{a()}.{op}({b()})"
+
+    @staticmethod
+    def conversions(u: Vec, t: Vec) -> list[str]:
+        out = []
+        if u.kind == t.kind and u.kind != "float":
+            if t.bits == 2 * u.bits:
+                out += ["low", "high"]
+            if u.bits == 2 * t.bits and u.bits <= 32:
+                out.append("narrow")
+        if u.bits == t.bits and t.kind == "uint" and u.kind != "uint":
+            out.append("bits")
+        if u.bits == t.bits and u.kind == "uint" and t.kind != "uint" and (t.kind == "int" or t.bits >= 32):
+            out.append("signed" if t.kind == "int" else "floats")
+        if t.name == "uint8x16" and u.kind == "uint" and u.bits > 8:
+            out.append("bytes")
+        if t.name == "uint32x4" and u.kind == "uint" and u.bits != 32:
+            out.append("words")
+        if (u.name, t.name) in (("float32x4", "int32x4"), ("int32x4", "float32x4")):
+            out.append("to_" + t.name)
+        return out
+
+    def block(self, indent: str, n: int) -> list[str]:
+        out = []
+        known = len(self.vars)
+        for _ in range(n):
+            out += [indent + line for line in self.statement()]
+        del self.vars[known:]
+        return out
+
+    def statement(self) -> list[str]:
+        r = self.r
+        t = r.choice(self.types)
+        kinds = ["let", "set", "set", "store", "store", "pair", "number", "field", "push", "print", "share"]
+        if self.depth < 2:
+            kinds += ["for", "for", "if"]
+        kind = r.choice(kinds)
+        if kind == "let":
+            name = self.fresh("v")
+            line = f"let {name} = {self.vector(t, 2)}"
+            self.vars.append((name, t))
+            return [line]
+        if kind == "pair":
+            a, b = self.fresh("p"), self.fresh("p")
+            line = f"let ({a}, {b}) = ({self.vector(t, 1)}, {self.vector(self.types[0], 1)})"
+            self.vars += [(a, t), (b, self.types[0])]
+            return [line]
+        if kind == "set":
+            return [f"{self.sets[t.name]} = {self.vector(t, 3)}"]
+        if kind == "store":
+            return [f"{self.lists[t.name]}.store({self.index(t)}, {self.vector(t, 2)})"]
+        if kind == "number":
+            return [f"{self.lists[t.name]}[{r.randrange(40)}] = {self.scalar(t, 2)}"]
+        if kind == "share":     # the next store copies the list
+            return [f"rows.push({self.lists[self.types[0].name]})"]
+        if kind == "field":
+            u = self.types[r.choice([0, 1])]
+            return [f"held.{'v' if u is self.types[0] else 'w'} = {self.vector(u, 2)}", "held.n += 1"]
+        if kind == "push":
+            t = self.types[0]
+            return [f"many.push({self.vector(t, 1)})", f"{self.sets[t.name]} = many[many.len() - 1] - many[0]"]
+        if kind == "print":
+            return [f'print({self.condition(1)})'] if self.depth == 0 else ["held.n += 1"]
+        self.depth += 1
+        if kind == "for":
+            q, n = self.fresh("q"), r.choice([1, 3, 6])
+            self.loops.append((q, n))
+            body = self.block("    ", r.randint(1, 4))
+            self.loops.pop()
+            out = [f"for {q} in 0..{n} {{", *body, "}"]
+        else:
+            out = [f"if {self.condition(1)} {{", *self.block("    ", r.randint(1, 3)), "} else {", *self.block("    ", r.randint(1, 2)), "}"]
+        self.depth -= 1
+        return out
+
+    def program(self) -> str:
+        r = self.r
+        first, second = self.types[0], self.types[1]
+        out = [head(TYPES)]
+        for t in self.types:
+            out.append(f"fun list_{t.name}() -> [{t.lane}] {{ return [{', '.join((edges(t) * 2)[(k * 3) % len(edges(t))] for k in range(40))}] }}")
+        out.append(HELPERS.replace("{A}", first.name).replace("{B}", second.name).replace("{a}", first.lane))
+        calls = []
+        for f in range(3):
+            self.loops: list[tuple[str, int]] = []
+            self.vars: list[tuple[str, Vec]] = [("given", first)]
+            self.lists = {t.name: f"xs{k}" for k, t in enumerate(self.types)}
+            self.sets = {t.name: f"s{k}" for k, t in enumerate(self.types)}
+            body = [f"fun f{f}(given: {first.name}, base: int, n: int) -> uint64 {{"]
+            for t in self.types:
+                body.append(f"    var {self.lists[t.name]} = list_{t.name}()")
+            for t in self.types:
+                body.append(f"    var {self.sets[t.name]} = {t.name}.load({self.lists[t.name]}, base)")
+                self.vars.append((self.sets[t.name], t))
+            body.append(f"    var held = Pair {{ v: given, n: 0, w: {self.sets[second.name]} }}")
+            body.append(f"    var many = [given, {self.sets[first.name]}]")
+            body.append(f"    var rows = [{self.lists[first.name]}]")
+            body += self.block("    ", r.randint(4, 8))
+            # what a closure keeps, a generic function's load and a loop over vectors
+            body.append(f"    let later = (k: int) => (given + {self.sets[first.name]}).lane(k % {first.n})")
+            body.append(f"    var h = bits_{first.lane}(later(n)) ^ (bits_{first.lane}(halves({self.lists[first.name]}, base, given)) << 1) ^ held.n as uint64")
+            body.append(f"    for row in rows {{ for x in row {{ h = h.wrapping_mul(1099511628211).wrapping_add(bits_{first.lane}(x)) }} }}")
+            for k, t in enumerate(self.types):
+                body.append(f"    {self.lists[t.name]}.store(3, {self.sets[t.name]})")
+                body.append(f"    for x in {self.lists[t.name]} {{ h = h.wrapping_mul(1099511628211).wrapping_add(bits_{t.lane}(x)) }}")
+            body.append(f"    for v in many {{ h = h.wrapping_mul(31).wrapping_add(bits_{first.lane}((v - held.v).lane({r.randrange(first.n)}))) }}")
+            body.append(f"    h = h.wrapping_mul(31).wrapping_add(bits_{second.lane}(held.w.lane({r.randrange(second.n)})))")
+            body += ["    return h", "}"]
+            out += body
+            calls += [f"print(f{f}({first.name}.load(list_{first.name}(), {k}), {b}, {n}))" for k, b, n in ((0, 0, 40), (3, 1, 40), (5, 3, 40))]
+        out.append("fun main() {\n    " + "\n    ".join(calls) + "\n}")
+        return "\n".join(out) + "\n"

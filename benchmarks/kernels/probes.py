@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The other measurements of docs/Project/Proposals/Hardware-acceleration.md.
 
-    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|simd|gl
 
 Each builds what it needs into a temporary directory from the working tree
 (build/myla and build/stage3 must exist: scripts/bootstrap.sh), changes
@@ -25,6 +25,7 @@ file, under the probe's name. x86-64 Linux only.
             and Wine on Xvfb, whichever are installed
 - tasks     a matrix product split over four tasks (mind the machine's load)
 - std       std's codecs, hashes, blur and regex (probes/std_work.my)
+- simd      loops over std.simd's vectors beside plain ones (probes/simd_loops.my)
 - gl        a Myla program linked dynamically that has OpenGL ES clear a
             texture; with a task, its workers' state is moved from %fs to %gs
 """
@@ -255,6 +256,12 @@ def std(tmp, rounds):
         fastest(rounds, {"": [exe, w, 5]}, lambda out: [(w, float(out.split()[2]), "")])
 
 
+def simd(tmp, rounds):
+    run("build/myla", "build", HERE / "probes/simd_loops.my", "-o", tmp / "simd")
+    print("nanoseconds a step (a multiply-add, a number, a pixel)")
+    fastest(rounds, {"": [tmp / "simd"]}, lambda out: [(" ".join(r[:-2]), float(r[-2]), r[-1]) for r in map(str.split, out.splitlines())])
+
+
 def gl(tmp, rounds):
     glue = tmp / "glue.o"
     run("gcc", "-O2", "-c", "-fPIC", HERE / "probes/gl_probe.c", "-o", glue)
@@ -270,7 +277,7 @@ def gl(tmp, rounds):
 
 
 def main():
-    probes = {f.__name__: f for f in (peephole, nn, frames, present, show, tasks, std, gl)}
+    probes = {f.__name__: f for f in (peephole, nn, frames, present, show, tasks, std, simd, gl)}
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--json", type=Path, metavar="FILE")

@@ -55,7 +55,7 @@ fun one_insn(op: str, lanes: str) -> str {
     }
     if op == "low_halves" { return "punpcklqdq" }
     if op == "high_halves" { return "punpckhqdq" }
-    if op == "narrow_fit" { return "packuswb" }
+    if op == "narrow_clear" { return "packuswb" }
     if op == "narrow" && signed { return if bits == 16 { "packsswb" } else { "packssdw" } }
     return ""
 }

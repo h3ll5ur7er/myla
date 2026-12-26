@@ -1,0 +1,83 @@
+// benchmarks/kernels/probes/simd_kernels.my beside plain loops (test_simd.py): how
+// many of the cases have other bits.
+from .simd_kernels import Tensor, Pixels
+import std.random as random
+
+fun numbers(var_n: int, seed: uint64) -> [float32] {
+    var rng = random.seeded(seed)
+    return [for i in 0..var_n { if i % 37 == 5 { -0.0f32 } else { ((rng.float() - 0.5) * 100.0) as float32 } }]
+}
+
+fun same(a: [float32], b: [float32]) -> bool {
+    for i in 0..a.len() { if a[i].to_bits() != b[i].to_bits() { return false } }
+    return a.len() == b.len()
+}
+
+fun main() {
+    var bad = 0
+    var cases = 0
+    for n in [0, 1, 3, 4, 5, 8, 13, 17] {
+        let ys = numbers(12 * n + 8, 3)
+        let xs = numbers(n + 8, 4)
+        let d = numbers(n + 24, 5)
+        var a = Tensor { data: d }
+        a.add_row(3, ys, 2, n, 1.7)
+        var w = d
+        for j in 0..n { w[3 + j] += 1.7f32 * ys[2 + j] }
+        if !same(a.data, w) { bad += 1 }
+        a = Tensor { data: d }
+        a.add_rows4(3, ys, 2, n, 1.7, -0.3, 0.11, 9.0)
+        w = d
+        for j in 0..n { w[3 + j] += 1.7f32 * ys[2 + j] + -0.3f32 * ys[2 + n + j] + 0.11f32 * ys[2 + 2 * n + j] + 9.0f32 * ys[2 + 3 * n + j] }
+        if !same(a.data, w) { bad += 1 }
+        for rows in [1, 4, 7, 9] {
+            a = Tensor { data: d }
+            a.add_dots(3, xs, 2, ys, 2, n, rows)
+            w = d
+            for r in 0..rows {
+                var s = 0.0f32
+                for p in 0..n { s += xs[2 + p] * ys[2 + r * n + p] }
+                w[3 + r] += s
+            }
+            if !same(a.data, w) { bad += 1 }
+            cases += 1
+        }
+        let g = Tensor { data: numbers(d.len(), 6) }
+        let sq = Tensor { data: [for x in numbers(d.len(), 7) { x * x }] }
+        a = Tensor { data: d }
+        a.fade_and_add(0.9, g, 0.1)
+        w = d
+        for j in 0..d.len() { w[j] = 0.9f32 * w[j] + 0.1f32 * g.data[j] }
+        if !same(a.data, w) { bad += 1 }
+        a = Tensor { data: d }
+        a.fade_and_add_squares(0.999, g, 0.001)
+        w = d
+        for j in 0..d.len() { w[j] = 0.999f32 * w[j] + 0.001f32 * g.data[j] * g.data[j] }
+        if !same(a.data, w) { bad += 1 }
+        a = Tensor { data: d }
+        a.step_down(0.001, g, sq, 1.3, 0.0000001)
+        w = d
+        for j in 0..d.len() { w[j] -= 0.001f32 * g.data[j] / ((1.3f32 * sq.data[j]).sqrt() + 0.0000001f32) }
+        if !same(a.data, w) { bad += 1 }
+        cases += 5
+        // pixels, one of them not opaque
+        let px = [for i in 0..4 * n + 8 { if i % 4 == 3 { if i == 27 { 254u8 } else { 255u8 } } else { (i * 77 % 256) as uint8 } }]
+        for alpha in [0, 1, 77, 128, 254, 255] {
+            var p = Pixels { data: px }
+            p.blend(4, n, 10, 200, 90, alpha)
+            var v = px
+            for i in 0..n {
+                let at = 4 + 4 * i
+                if v[at + 3] == 255 { for (c, k) in [(0, 10), (1, 200), (2, 90)] { v[at + c] = ((((v[at + c] as int) * (255 - alpha) + k * alpha + 128) * 257) >> 16) as uint8 } }
+            }
+            if p.data != v { bad += 1 }
+            cases += 1
+        }
+        var p = Pixels { data: [for _ in 0..px.len() { 0u8 }] }
+        p.set_swapped(px)
+        let v = [for i in 0..px.len() { if i % 4 == 0 { px[i + 2] } else { if i % 4 == 2 { px[i - 2] } else { if i % 4 == 3 { 255u8 } else { px[i] } } } }]
+        if p.data != v { bad += 1 }
+        cases += 1
+    }
+    print(f"{cases} cases, {bad} wrong")
+}
