@@ -5862,6 +5862,13 @@ impl Lower {
             self.add(Inst.Global(d, sym, 4))
             return d
         }
+        // the size of a list's element that holds no heap cell, known here
+        // (MYLA-2270); the list is evaluated all the same
+        if nm == "__plain_size" {
+            let xs = self.expr(cg, args[0])
+            let et = list_elem(cg.type_of(args[0].id))
+            return self.konst(t, if cg.owns_heap(et) { 0 } else { cg.elem_size(et) as int64 })
+        }
         // raw memory (MYLA-162's prototype): loads and stores of a width,
         // the allocator, a string's cell and back
         if is_raw_memory_code(bc) {
