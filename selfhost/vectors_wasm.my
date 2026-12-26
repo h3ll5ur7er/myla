@@ -1,0 +1,205 @@
+// vectors_wasm.my: `vec`, std.simd's operations, in wasm's simd128
+// instructions (MYLA-2244, D644).
+//
+// A vector is a local of type `v128`, a temporary's or a variable's
+// (`wasm_homes`), which the engine puts into registers as it does any other;
+// what an operation reads it can read again, so its sequences need no
+// register of their own but `WFn.vt`. The body of each method in
+// lib/std/simd.my says what a sequence must give. Which NaN an operation gives
+// is the engine's to choose; a program can't see it (D128): `bits` is the one
+// way to it, and makes every NaN the same.
+//
+// A module without vectors has none of this and runs where simd128 is
+// missing.
+
+from .checker import Type
+from .codegen import CodeGen
+from .ir_wasm import WFn, wasm_ftype
+from .vector_ops import lane_bits, lane_count, lane_type
+
+// The shape of `lanes` as wasm names it, a mask's that of its integers.
+#test("float32x4")["f32x4"]
+#test("uint8x16")["i8x16"]
+#test("bool64x2")["i64x2"]
+fun shape_of(lanes: str) -> str {
+    let kind = if lanes[0] == 'f' { "f" } else { "i" }
+    return f"{kind}{lane_bits(lanes)}x{lane_count(lanes)}"
+}
+
+// The one instruction that is `op` on `lanes`, its operands in their order;
+// "" where it takes more, or a number.
+#test("add", "float32x4")["f32x4.add"]
+#test("min", "uint8x16")["i8x16.min_u"]
+#test("min", "float32x4")[""]
+#test("lt", "float64x2")["f64x2.lt"]
+#test("le", "int16x8")["i16x8.le_s"]
+#test("high", "uint16x8")["i32x4.extend_high_i16x8_u"]
+#test("narrow", "uint16x8")[""]
+#test("narrow_clear", "uint16x8")["i8x16.narrow_i16x8_u"]
+fun one_insn(op: str, lanes: str) -> str {
+    let shape = shape_of(lanes)
+    let bits = lane_bits(lanes)
+    let float = lanes[0] == 'f'
+    let sign = if lanes[0] == 'u' { "_u" } else { "_s" }
+    if op == "add" || op == "sub" || op == "mul" || op == "div" || op == "neg" || op == "sqrt" || op == "eq" { return f"{shape}.{op}" }
+    if op == "abs" && float { return shape + ".abs" }
+    if op == "lt" || op == "le" { return if float { f"{shape}.{op}" } else { f"{shape}.{op}{sign}" } }
+    if (op == "min" || op == "max") && !float { return f"{shape}.{op}{sign}" }
+    if op == "bitand" { return "v128.and" }
+    if op == "bitor" { return "v128.or" }
+    if op == "bitxor" { return "v128.xor" }
+    if op == "add_saturating" { return f"{shape}.add_sat{sign}" }
+    if op == "sub_saturating" { return f"{shape}.sub_sat{sign}" }
+    if op == "low" || op == "high" { return f"i{2 * bits}x{64 / bits}.extend_{op}_{shape}{sign}" }
+    // (it takes its lanes as signed ones)
+    if (op == "narrow" && sign == "_s") || op == "narrow_clear" { return f"i{bits / 2}x{256 / bits}.narrow_{shape}{sign}" }
+    // toward zero, one too large the largest, a NaN 0: `as int32`
+    if op == "to_int32x4" { return "i32x4.trunc_sat_f32x4_s" }
+    if op == "to_float32x4" { return "f32x4.convert_i32x4_s" }
+    return ""
+}
+
+// The lanes that the move `op` gives, counted through the first vector's
+// `count` and on through the second's; [] for no move.
+#test("zip_low", 4, 0)[[0, 4, 1, 5]]
+#test("zip_high", 4, 0)[[2, 6, 3, 7]]
+#test("low_halves", 4, 0)[[0, 1, 4, 5]]
+#test("high_halves", 2, 0)[[1, 3]]
+#test("reversed", 4, 0)[[3, 2, 1, 0]]
+#test("splat_lane", 2, 1)[[1, 1]]
+#test("add", 4, 0)[[]]
+fun moved_lanes(op: str, count: int32, n: int32) -> [int32] {
+    var out: [int32] = []
+    for k in 0..count {
+        let half = k % (count / 2)
+        if op == "zip_low" { out.push(k / 2 + k % 2 * count) }
+        else if op == "zip_high" { out.push((count + k) / 2 + k % 2 * count) }
+        else if op == "low_halves" { out.push(half + (k - half) * 2) }
+        else if op == "high_halves" { out.push(half + count / 2 + (k - half) * 2) }
+        else if op == "reversed" { out.push(count - 1 - k) }
+        else if op == "splat_lane" { out.push(n) }
+    }
+    return out
+}
+
+// The `i8x16.shuffle` that moves whole lanes of `bits` bits.
+#test([1, 3], 64)["i8x16.shuffle 8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30, 31"]
+fun shuffle_insn(lanes: [int32], bits: int32) -> str {
+    let size = bits / 8
+    return "i8x16.shuffle " + [for b in 0..16 { f"{lanes[b / size] * size + b % size}" }].join(", ")
+}
+
+impl CodeGen {
+    // `d = vec op lanes n (args)`.
+    fun wasm_vec(var self, w: WFn, d: int32, op: str, lanes: str, n: int32, args: [int32]) {
+        let shape = shape_of(lanes)
+        let bits = lane_bits(lanes)
+        let float = lanes[0] == 'f'
+        let insn = one_insn(op, lanes)
+        let moved = moved_lanes(op, lane_count(lanes), n)
+        if insn != "" {
+            for a in args { self.wasm_get(w, a) }
+            self.emit(insn)
+        } else if moved.len() > 0 {
+            self.wasm_get(w, args[0])
+            self.wasm_get(w, args[^1])
+            self.emit(shuffle_insn(moved, bits))
+        } else if op == "min" || op == "max" {
+            // of floats: `pmin(b, a)` is a where a < b, else b, as the body
+            // but for a `b` that is the NaN, which gives way
+            self.wasm_get(w, args[0])
+            self.wasm_get(w, args[1])
+            self.wasm_get(w, args[0])
+            self.emit(f"{shape}.p{op}")
+            self.wasm_get(w, args[1])
+            self.wasm_get(w, args[1])
+            self.emit(shape + ".ne")
+            self.emit("v128.bitselect")
+        } else if op == "select" {
+            self.wasm_get(w, args[0])
+            self.wasm_get(w, args[2])
+            self.wasm_get(w, args[1])
+            self.emit("v128.bitselect")
+        } else if op == "narrow" {
+            // the instruction takes unsigned lanes as signed: those too
+            // large the largest first
+            let most = if bits == 16 { "255" } else { "65535" }
+            for a in args {
+                self.wasm_get(w, a)
+                self.emit(f"i32.const {most}")
+                self.emit(shape + ".splat")
+                self.emit(shape + ".min_u")
+            }
+            self.emit(one_insn("narrow_clear", lanes))
+        } else if op == "bits" {
+            // the one quiet NaN for each
+            self.emit(if bits == 32 { "i32.const 0x7FC00000" } else { "i64.const 0x7FF8000000000000" })
+            self.emit(f"i{shape[1:]}.splat")
+            self.wasm_get(w, args[0])
+            self.wasm_get(w, args[0])
+            self.wasm_get(w, args[0])
+            self.emit(shape + ".ne")
+            self.emit("v128.bitselect")
+        } else if op == "shl" || op == "shr" || op == "shl_by" || op == "shr_by" {
+            // (by the count modulo the lane's bits, as the body)
+            let sign = if op[2] == 'l' { "" } else if lanes[0] == 'u' { "_u" } else { "_s" }
+            self.wasm_get(w, args[0])
+            if args.len() == 1 { self.emit(f"i32.const {n}") } else {
+                self.wasm_get(w, args[1])
+                self.emit("i32.wrap_i64")
+            }
+            self.emit(f"{shape}.{op[:3]}{sign}")
+        } else if op == "splat" {
+            self.wasm_get(w, args[0])
+            if float { self.wasm_word_float(lane_type(lanes)) } else if bits < 64 { self.emit("i32.wrap_i64") }
+            self.emit(shape + ".splat")
+        } else if op == "all" || op == "any" {
+            self.wasm_get(w, args[0])
+            self.emit(if op == "all" { shape + ".all_true" } else { "v128.any_true" })
+            self.emit("i64.extend_i32_u")
+        } else if op == "lane" {
+            self.wasm_get(w, args[0])
+            self.wasm_lane(lanes, n)
+            self.wasm_lane_word(lanes)
+        } else if op == "sum" { self.wasm_sum(w, lanes, args[0]) }
+        else { panic(f"internal error: no instructions for vec {op} {lanes}") }
+        self.wasm_set(w, d)
+    }
+
+    // Lane `n` of the vector on the stack, as a number of wasm's: narrow
+    // lanes as an i32 extended from their width.
+    fun wasm_lane(var self, lanes: str, n: int32) {
+        let sign = if lane_bits(lanes) >= 32 { "" } else if lanes[0] == 'u' { "_u" } else { "_s" }
+        self.emit(f"{shape_of(lanes)}.extract_lane{sign} {n}")
+    }
+
+    // That number as the word a temporary holds it in.
+    fun wasm_lane_word(var self, lanes: str) {
+        if lanes[0] == 'f' { self.wasm_float_word(lane_type(lanes)) }
+        else if lane_bits(lanes) < 64 { self.emit(if lanes[0] == 'u' { "i64.extend_i32_u" } else { "i64.extend_i32_s" }) }
+    }
+
+    // All lanes added up: floats neighbours first, narrow integers as an
+    // int, wider ones wrapping.
+    fun wasm_sum(var self, w: WFn, lanes: str, x: int32) {
+        self.wasm_get(w, x)
+        var of = lanes
+        if lane_bits(of) == 8 {
+            self.emit(if of[0] == 'u' { "i16x8.extadd_pairwise_i8x16_u" } else { "i16x8.extadd_pairwise_i8x16_s" })
+            of = if of[0] == 'u' { "uint16x8" } else { "int16x8" }
+        }
+        if lane_bits(of) == 16 {
+            self.emit(if of[0] == 'u' { "i32x4.extadd_pairwise_i16x8_u" } else { "i32x4.extadd_pairwise_i16x8_s" })
+            of = "int32x4"
+        }
+        self.emit(f"local.tee {w.vt}")
+        let add = if of[0] == 'f' { wasm_ftype(lane_type(of)) } else if lane_bits(of) == 64 { "i64." } else { "i32." }
+        for k in 0..lane_count(of) {
+            if k > 0 { self.emit(f"local.get {w.vt}") }
+            self.wasm_lane(of, k)
+            if k % 2 == 1 { self.emit(add + "add") }
+        }
+        if lane_count(of) == 4 { self.emit(add + "add") }
+        self.wasm_lane_word(of)
+    }
+}

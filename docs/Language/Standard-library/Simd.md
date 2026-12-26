@@ -183,7 +183,8 @@ fun main() {
 
 ## Speed
 
-- On x86-64 (Linux and Windows) and aarch64, each method is one processor instruction or a few. On wasm32 and in the interpreter it is computed lane by lane: the same result, but slower than a plain loop.
+- On x86-64 (Linux and Windows), aarch64 and wasm32, each method is one instruction or a few. In the interpreter it is computed lane by lane: the same result, but slower than a plain loop.
+- On wasm32 a program that uses vectors needs an engine with WebAssembly SIMD. Today's browsers, Node and Wasmtime have it, but Node and Chrome not on an x86-64 processor without SSE4.1. Without it, `run.mjs` ends the program at once with an error that says so. A program without vectors runs there too.
 - Vectors are fast while they stay in variables of one function. A vector passed to a function of yours, or returned from it, goes through memory.
 - Write the index as a multiple of the loop's counter, `4 * q`, and end the loop at `n / 4`. The index checks are then made once, before the loop.
 - `lane(k)` and `splat_lane(k)` are fast when `k` is a number in the source, not a variable.

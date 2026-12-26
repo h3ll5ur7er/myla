@@ -250,6 +250,47 @@ def operations(types: list[Vec] = TYPES) -> str:
     return "\n".join(out) + "\n"
 
 
+# Every kind of NaN beside other numbers through the operations that take
+# floats: which one comes out is the processor's or the engine's business, and
+# `bits` shows the same one everywhere (D128, D777).
+NANS = """from std.simd import Vector, float32x4, uint32x4, float64x2, uint64x2
+
+fun show32(name: str, v: float32x4) {
+    let b = v.bits()
+    print(f"{name}: {b.lane(0):x} {b.lane(1):x} {b.lane(2):x} {b.lane(3):x}")
+}
+fun show64(name: str, v: float64x2) { print(f"{name}: {v.bits().lane(0):x} {v.bits().lane(1):x}") }
+
+fun main() {
+    // quiet and signaling ones of either sign, with and without more bits
+    let xs: [uint32] = [0x7FC00000, 0xFFC00000, 0x7F800001, 0xFFFFFFFF, 0x7F800000, 0x80000000, 0, 0x3F800000, 0xFF812345, 0xBF800000, 0x7F7FFFFF, 0x7FFFFFFF, 1, 0x807FFFFF]
+    let ys: [uint64] = [0x7FF8000000000000, 0xFFF8000000000000, 0x7FF0000000000001, 0, 0xFFFFFFFFFFFFFFFF, 0x3FF0000000000000, 0x8000000000000000, 0x7FF0000000000000, 0xFFF0000000000001]
+    for i in 0..xs.len() - 3 {
+        for j in 0..xs.len() - 3 {
+            let (a, b) = (uint32x4.load(xs, i).floats(), uint32x4.load(xs, j).floats())
+            show32(f"{i} {j} min", a.min(b))
+            show32("max", a.max(b))
+            show32("arithmetic", (a + b) * a - b / a)
+            show32("roots", (-a).sqrt() + b.abs())
+            show32("chosen", a.select(a.lt(b), b))
+            show32("moved", a.zip_low(b).high_halves(b.reversed()))
+            let t = a.to_int32x4()
+            print(f"{t.sum()} {a.eq(b).all()} {a.le(b).any()} {a.sum().to_bits():x} {b.lane(1).to_bits():x}")
+        }
+    }
+    for i in 0..ys.len() - 1 {
+        for j in 0..ys.len() - 1 {
+            let (a, b) = (uint64x2.load(ys, i).floats(), uint64x2.load(ys, j).floats())
+            show64(f"{i} {j} min", a.min(b))
+            show64("max", a.max(b))
+            show64("arithmetic", (a + b) * a - b / a)
+            show64("chosen", b.select(a.le(b), -a))
+            print(f"{a.eq(b).any()} {a.sum().to_bits():x}")
+        }
+    }
+}
+"""
+
 # A program whose argument picks what fails: each prints first what a loop did
 # before.
 ERRORS = """import std.simd as simd

@@ -134,7 +134,7 @@ pub fun targets() -> [Target] {
         // `--strip-debug`, though there is no DWARF: the names stay, which
         // `--strip-all` leaves out)
         Target { name: "wasm32-wasi", os: Os.Wasi, arch: Arch.Wasm32, format: ObjectFormat.Wasm, exe_suffix: "", platform_file: "platform_wasm.my", copies: "_wasm.my",
-                 cross: Toolchain { assemble: ["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext", "-c", "-o", "{obj}", "{asm}"], imports: [],
+                 cross: Toolchain { assemble: ["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext", "-msimd128", "-c", "-o", "{obj}", "{asm}"], imports: [],
                                     link: ["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", "{out}", "{obj}"], bare_link: ["--strip-all"], symbols_link: [], debug_link: [], needs: "clang and wasm-ld" },
                  native: None, emulator: [], spawns: false, debug_info: false, supported: true },
         // D211: clang reads the backend's GAS text for COFF too; the import

@@ -12,6 +12,8 @@ methods' bodies in Myla say what they mean (D775, D780).
 - `Instructions`: what those kernels' loops are on x86-64, and that no method
   is left to its body there but those listed.
 - `InstructionsA64`: the same of aarch64's, read on every machine.
+- `WasmInstructions`: the same on wasm32 (MYLA-2244), and an engine that has no
+  simd128.
 """
 from __future__ import annotations
 
@@ -24,15 +26,18 @@ import sys
 import tempfile
 import unittest
 
-from ._native import (CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, X86_REASON, Program, assemble, native_build, run_argv, selfhost_run,
+from ._native import (CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, TEST_TARGET, X86_REASON, Program, assemble, native_build, run_argv, selfhost_run,
                       target_flags, write_program)
-from ._simd_programs import ERROR_CASES, ERRORS, SimdPrograms, operations
+from ._simd_programs import ERROR_CASES, ERRORS, NANS, SimdPrograms, operations
 from ._tools import STDLIB_ROOT, selfhost_tool
+from .test_wasm import HAVE_WASM, RUNNER, WASM_SKIP, build_wasm
 
 ROOT = os.path.dirname(STDLIB_ROOT)
 KERNELS = os.path.join(ROOT, "benchmarks", "kernels", "probes", "simd_kernels.my")
 CASES = os.path.join(ROOT, "tests", "burn", "data", "simd_kernels_cases.my")
 SEEDS = 24
+# whether the engine takes a function that makes a vector
+SIMD_PROBE = "console.log(WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 9, 1, 7, 0, 65, 0, 253, 15, 26, 11])))"
 
 
 def run(binary: str, *args: str) -> tuple[str, str, int]:
@@ -41,9 +46,9 @@ def run(binary: str, *args: str) -> tuple[str, str, int]:
     return proc.stdout, proc.stderr, proc.returncode
 
 
-def assembly(path: str, *flags: str) -> str:
+def assembly(path: str, *flags: str, target: list[str] = target_flags()) -> str:
     """The code of the program `path` for the target the suite builds for."""
-    proc = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT, *target_flags(), *flags], capture_output=True, text=True)
+    proc = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT, *target, *flags], capture_output=True, text=True)
     if proc.returncode:
         raise AssertionError(proc.stdout[-2000:] + proc.stderr[-2000:])
     return proc.stdout
@@ -85,6 +90,15 @@ class Operations(unittest.TestCase):
             self.assertEqual(interpreted.result(), (out, "", 0))
             bodies = build(path, os.path.join(self.tmp, "bodies"), "--no-vectors")
             self.assertEqual(run(bodies), (out, "", 0))
+
+    def test_every_nan(self) -> None:
+        path = write_program(self.tmp, NANS)
+        want = selfhost_run(path)
+        self.assertEqual((len(want[0].splitlines()), want[2]), (11 * 11 * 7 + 8 * 8 * 5, 0), want[1])
+        nans = {w for w in re.findall(r"\b[0-9a-f]{8}\b", want[0]) if int(w, 16) & 0x7FFFFFFF > 0x7F800000}
+        self.assertEqual(nans, {"7fc00000"})
+        for name, flags in (("built", []), ("bodies", ["--no-vectors"])):
+            self.assertEqual(run(build(path, os.path.join(self.tmp, name), *flags)), want, name)
 
     def test_what_is_not_there(self) -> None:
         path = write_program(self.tmp, ERRORS)
@@ -298,6 +312,91 @@ class InstructionsA64(unittest.TestCase):
         body = re.search(r"^myla_turns:\n(.*?)\n\tret\n", asm, re.S | re.M).group(1)
         self.assertRegex(body, r"\bd(8|9|1[0-5])\b")
         self.assertNotRegex(body, r"\b[qv](8|9|1[0-5])\b")
+
+
+WASM = ["--target", "wasm32-wasi"]
+# V8 has simd128 only where the processor has these; off, it stands in for an
+# engine without
+NO_SIMD = ["node", "--no-enable-sse4-1", "--no-enable-ssse3", "--no-enable-sse3"]
+SIMD_LACKS = subprocess.run([*NO_SIMD, "-e", SIMD_PROBE], capture_output=True, text=True).stdout == "false\n" if HAVE_WASM else False
+
+
+def wasm_loops(asm: str, function: str) -> list[list[str]]:
+    """The instructions of each innermost loop of a function for wasm32."""
+    body = re.search(rf"^myla_{re.escape(function)}:\n(.*?)\n\tend_function\n", asm, re.S | re.M).group(1)
+    return [[line.strip() for line in lp.splitlines()] for lp in re.findall(r"\tloop\n((?:(?!\tloop\n).)*?)\tend_loop\n", body, re.S)]
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE and HAVE_WASM and TEST_TARGET in ("", "wasm32-wasi"), WASM_SKIP)
+class WasmInstructions(unittest.TestCase):
+    maxDiff = 4000
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def module(self, source: str, *flags: str) -> str:
+        path = write_program(self.tmp, source)
+        if flags:
+            with open(path + ".s", "w", encoding="utf-8") as fh:
+                fh.write(assembly(path, *flags, target=WASM))
+            return path + ".s"
+        build_wasm(path, os.path.join(self.tmp, "prog.wasm"))
+        return os.path.join(self.tmp, "prog.wasm")
+
+    def test_the_kernels(self) -> None:
+        for path in (KERNELS, CASES):
+            shutil.copy(path, self.tmp)
+        asm = assembly(os.path.join(self.tmp, os.path.basename(CASES)), target=WASM)
+        self.assertNotIn("call myla_std$simd$", asm)
+        # what the unchecked loop has of vectors; a row's address comes to 8
+        # instructions of numbers
+        for name, want in (
+                ("Tensor.add_row", {"f32x4.mul": 1, "f32x4.add": 1, "v128.load": 2, "v128.store": 1}),
+                ("Tensor.add_rows4", {"f32x4.mul": 4, "f32x4.add": 4, "v128.load": 5, "v128.store": 1}),
+                ("Tensor.fade_and_add", {"f32x4.mul": 2, "f32x4.add": 1, "v128.load": 2, "v128.store": 1}),
+                ("Tensor.step_down", {"f32x4.mul": 2, "f32x4.sqrt": 1, "f32x4.add": 1, "f32x4.div": 1, "f32x4.sub": 1, "v128.load": 3, "v128.store": 1}),
+                ("Tensor.add_dots", {"f32x4.mul": 4, "f32x4.add": 4, "v128.load": 5, "i8x16.shuffle": 12}),
+                ("Pixels.blend", {"i16x8.extend_low_i8x16_u": 1, "i16x8.extend_high_i8x16_u": 1, "i16x8.mul": 2, "i16x8.add": 4, "i16x8.shr_u": 4,
+                                  "i8x16.narrow_i16x8_u": 1, "i32x4.eq": 1, "v128.or": 1, "v128.bitselect": 1, "v128.load": 1, "v128.store": 1}),
+                ("Pixels.set_swapped", {"i32x4.shl": 1, "i32x4.shr_u": 1, "v128.and": 3, "v128.or": 3, "v128.load": 1, "v128.store": 1})):
+            with self.subTest(name):
+                fast = next(lp for lp in wasm_loops(asm, "simd_kernels$" + name) if any(line.startswith("v128.load") for line in lp))
+                text = "\n".join(fast)
+                ops = [line.split()[0] for line in fast]
+                self.assertEqual({op: ops.count(op) for op in set(ops) if re.match(r"v128|[if]\d+x", op)}, want, text)
+                # the step's compare alone, no element's check, no call; every
+                # variable in a local, none in the frame; back by a `br`
+                self.assertEqual([op for op in ops if re.match(r"i64\.(lt|le|gt|ge|eq|ne|load|store)|if|call|br_table", op)], ["i64.lt_s"], text)
+                self.assertLessEqual(len([op for op in ops if not op.startswith(("local", "v128", "f32x4", "i8x16", "i16x8", "i32x4"))]),
+                                     10 + 8 * (want["v128.load"] + want.get("v128.store", 0)) + (6 if name == "Pixels.blend" else 2), text)
+
+    def test_no_method_is_left_to_its_body(self) -> None:
+        asm = assembly(write_program(self.tmp, operations()), target=WASM)
+        called = {re.sub(r"^\w+\.", "", c) for c in re.findall(r"call myla_std\$simd\$(\S+)", asm)}
+        self.assertEqual(called, {"lane", "splat_lane"})
+        self.assertNotIn("call myla___list.store", asm)
+
+    def test_a_program_without_vectors(self) -> None:
+        # has none of it, imported or not; nor has one that calls the bodies
+        plain = "import std.simd as simd\nfun main() { for i in 0..3 { print(i * 2) } }\n"
+        with open(self.module(plain, "--no-inline"), encoding="utf-8") as fh:
+            self.assertNotRegex(fh.read(), r"\t(v128|[if]\d+x\d+)\.")
+        with open(self.module(operations(), "--no-vectors"), encoding="utf-8") as fh:
+            self.assertNotRegex(fh.read(), r"\t(v128|[if]\d+x\d+)\.")
+
+    @unittest.skipUnless(SIMD_LACKS, "needs node on x86-64, whose simd128 can be switched off")
+    def test_an_engine_without_simd128(self) -> None:
+        def result(module: str) -> tuple[str, str, int]:
+            proc = subprocess.run([*NO_SIMD, RUNNER, module], capture_output=True, text=True, timeout=600)
+            return proc.stdout, proc.stderr, proc.returncode
+
+        # a program without vectors runs as it did
+        self.assertEqual(result(self.module("import std.simd as simd\nfun main() { print(6 * 7) }\n")), ("42\n", "", 0))
+        out, err, code = result(self.module("from std.simd import int32x4\nfun main() { print(int32x4.splat(6).sum()) }\n"))
+        self.assertEqual((out, code), ("", 1))
+        self.assertRegex(err, r"^error: this engine has no WebAssembly SIMD, which a program with std\.simd's vectors needs \(.+\)\n$")
 
 
 if __name__ == "__main__":
