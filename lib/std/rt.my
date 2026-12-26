@@ -2985,7 +2985,9 @@ fun alloc_mapped(size: int64) -> int64 {
     if size + 16 > CHUNK {
         return alloc_big(size, 16, 0)
     }
-    kept_dropped()
+    if __rt_get("__heap_end") != 0 {    // not for the first chunk
+        kept_dropped()
+    }
     if os.HEAP_COMMIT != 0 {
         let c = chunk_reserved(16 + size)
         __store64(__rt_addr("__heap_ptr"), c + 16 + size)
@@ -3073,7 +3075,9 @@ fun alloc_tasks_mapped(size: int64) -> int64 {
     if size + 32 > CHUNK {
         return alloc_big_tasks(size)
     }
-    kept_dropped_tasks()
+    if __rt_get("__heap_end") != 0 {    // not for this worker's first chunk
+        kept_dropped_tasks()
+    }
     if os.HEAP_COMMIT != 0 {
         let c = chunk_reserved(32 + size)
         __store64(c, __rt_get("__worker_id"))
@@ -3192,7 +3196,9 @@ fun free_big(p: int64) {
 // them would keep one of its cells). The kept cell goes back to the system
 //   - when anything else is mapped for the heap, a chunk or a big cell that
 //     fits no kept one, before it is: the heap's peak is higher by the rest
-//     of the chunks at most;
+//     of the chunks at most. Not for a worker's first chunk (D755): one
+//     task's cell went back up to once for each worker that first ran it,
+//     and the peak is higher by what is used of those chunks at most;
 //   - when nothing took it for KEPT_NS: seen when its worker waits, for a
 //     frame, a timer, a descriptor or in a sleep, which it interrupts for
 //     that (`kept_left`). A worker that never waits nor maps keeps it.

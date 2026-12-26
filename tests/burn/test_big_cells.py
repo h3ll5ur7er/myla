@@ -101,11 +101,14 @@ async fun main() {
         print(f"{then} {status_mb("VmRSS")} {sum}")
     }
     if mode == "trim" { await trim(ns[0]) }
+    if mode == "first" { await first(ns[0]) }
     if mode == "tasks" { await tasks(ns[0], ns[1], ns[2]) }
 }
 """
 
 ALONE = """async fun tasks(k: int, n: int, mb: int) { print(0) }
+
+async fun first(mb: int) { print(0) }
 
 #allow(primitive)
 async fun trim(mb: int) {
@@ -117,8 +120,7 @@ async fun trim(mb: int) {
 
 # `k` tasks making `n` cells each: their page faults, what is resident once
 # they ended and a second and a half later, and the peak. Every worker maps its
-# first chunk of the heap before (`start`), as mapping one gives the kept cells
-# back: a worker that ran its first frame during the turns would.
+# first chunk of the heap before (`start`), so its pages aren't counted.
 TASKS = """import std.fs as fs
 
 // The program's minor page faults so far (the 10th word of /proc/self/stat).
@@ -141,6 +143,19 @@ async fun start(dir: str, workers: int) -> int {
     var n = 0
     for x in await task.all(jobs) { n += x }
     return n
+}
+
+// A cell of `mb` MB freed, then each of the workers' first chunk mapped (but
+// this one's), then such a cell again: its faults, and what is resident before
+// and after the chunks.
+async fun first(mb: int) {
+    let n = work(mb)
+    let then = status_mb("VmRSS")
+    let started = await start(args()[3], num.parse_int32(args()[4]).unwrap_or(0))
+    let now = status_mb("VmRSS")
+    let before = faults()
+    print(n + work(mb))
+    print(f"{faults() - before} {then} {now}")
 }
 
 // A cell of `mb` MB freed by each of the workers, which all hold one at once.
@@ -369,6 +384,16 @@ class BigCells(unittest.TestCase):
         faults, _, _, peak = self.run_tasks(1, 60, 40, workers=4)
         self.assertLess(peak, 60)
         self.assertLess(faults, 40 * PAGES + 1000)
+
+    def test_a_workers_first_chunk_gives_nothing_back(self):
+        # tasks whose workers run their first frames while another keeps a
+        # cell: each of them gave it back for its first chunk, so one task's
+        # cell was mapped up to four times on four workers (D755)
+        with tempfile.TemporaryDirectory() as there:
+            (total, faults, then, now), _ = self.run_mode("tasks", "first", 40, there, 4, workers=4)
+            self.assertEqual((total, len(os.listdir(there))), (14, 4))
+            self.assertGreater(min(then, now), 39)
+            self.assertLess(faults, 300)      # taken, not mapped
 
     def test_each_worker_keeps_one(self):
         for workers in (1, 4, 16):
