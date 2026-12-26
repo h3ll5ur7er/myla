@@ -12,7 +12,7 @@ from .tokens import SrcSpan, no_span
 from .diag import write_report
 from .checker import tracks_caller
 from .target import WINDOWS // the machine the interpreter runs on
-from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_TEST_FILE, B_PLAIN_SIZE, B_HEAP_TRIM, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES, B_RAW
+from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_TEST_FILE, B_PLAIN_SIZE, B_HEAP_TRIM, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES, B_RAW, B_ROTATE_LEFT, B_ROTATE_RIGHT
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
 from .checker import Fills, fd_expr
 from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
@@ -4042,6 +4042,18 @@ impl Interp {
         return Value.VInt(wrap_opt(res, self.typed_of(e.id)))
     }
 
+    // `recv` of `bits` bits rotated by `count`, as std.int's bodies do it.
+    #test(interp_on("[int]"), 32, true, true, expr_of("1"), expr_of("31"))[Value.VInt(-2147483648)]
+    #test(interp_on("[int]"), 8, false, false, expr_of("3"), expr_of("1"))[Value.VInt(129)]
+    fun eval_rotate(var self, bits: int32, signed: bool, left: bool, recv: Expr, count: Expr) -> Value {
+        let x = wrap_int_w(as_int(self.eval(recv)), bits, false) as uint64
+        let n = as_int(self.eval(count))
+        let k = (if left { n } else { -n }) & (bits - 1) as int64
+        // (a shift by 64 would be one by 0)
+        let low = if k == 0 { 0u64 } else { x >> (bits as int64 - k) as uint64 }
+        return Value.VInt(wrap_int_w((x << k as uint64 | low) as int64, bits, signed))
+    }
+
     #test(interp_on("[int]"), "<", Value.VInt(0), Value.VInt(3))[true]
     fun compare(self, op: str, lv: Value, rv: Value) -> bool {
         match lv {
@@ -4270,6 +4282,10 @@ impl Interp {
                 // many, and no impl can define the name on an integer
                 let bc = self.builtin_code(field)
                 if bc == G_WRAPPING && is_int_value_type(self.resolved_of(tgt.id)) { return self.eval_wrapping_on(e, field, tgt, args) }
+                // and `w.rotate_left(n)`, for the same reason (MYLA-2240)
+                if bc == B_ROTATE_LEFT || bc == B_ROTATE_RIGHT {
+                    if let Some(Type.TInt(bits, signed)) = self.resolved_of(tgt.id) { return self.eval_rotate(bits, signed, bc == B_ROTATE_LEFT, tgt, args[0]) }
+                }
                 // `T.zero()`, `int.zero()`: a function of the type (D172)
                 match self.static_calls.get(e.id) {
                     Some(st) => { return self.eval_static_call(e, st, field, args) },
