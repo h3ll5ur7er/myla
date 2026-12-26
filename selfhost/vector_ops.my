@@ -1,0 +1,178 @@
+// vector_ops.my: what the compiler knows of std.simd (MYLA-2242, D775, D780):
+// its types and the operations of the intrinsic `vec` (ir.my).
+//
+// A vector is an ordinary struct, and each of its methods has a body in Myla
+// that says what it computes. A back end that has instructions for them
+// (`CodeGen.vectors`) keeps a vector in one temporary and puts an instruction
+// in the place of each call that `vector_op` names; what it doesn't name, and
+// every target without them, calls the body. A name that isn't here is a
+// slower method, never a wrong one; tests/burn/test_simd.py holds the two to
+// the same bits.
+
+from .checker import Type
+
+// The module's types and functions, as the loader names them.
+pub const SIMD: str = "std$simd$"
+
+// The bytes of a vector.
+pub const VECTOR_BYTES: int32 = 16
+
+// Whether `t` is a vector type of std.simd, a mask too: the module has no
+// other structs.
+#test(Type.TStruct("std$simd$float32x4", []))[true]
+#test(Type.TStruct("float32x4", []))[false]
+#test(Type.TFloat(32))[false]
+pub fun is_vector(t: Type) -> bool {
+    return match t {
+        Type.TStruct(n, a) => is_simd_name(n)
+        _ => false
+    }
+}
+
+#test("std$simd$uint8x16.load")[true]
+#test("std$simp")[false]
+pub fun is_simd_name(n: str) -> bool {
+    if n.len() < 10 || n[4] != 's' || n[8] != '$' { return false }
+    for k in 0..9 { if n[k] != SIMD[k] { return false } }
+    return true
+}
+
+// A vector type's own name, `float32x4`.
+#test(Type.TStruct("std$simd$float32x4", []))["float32x4"]
+pub fun lanes_of(t: Type) -> str {
+    return match t {
+        Type.TStruct(n, a) => n[9:]
+        _ => ""
+    }
+}
+
+#test("bool32x4")[Type.TStruct("std$simd$bool32x4", [])]
+pub fun vector_type(lanes: str) -> Type { return Type.TStruct(SIMD + lanes, []) }
+
+// The bits of a lane of `float32x4`: the digits before the `x`.
+#test("float32x4")[32]
+#test("bool8x16")[8]
+#test("int64x2")[64]
+pub fun lane_bits(lanes: str) -> int32 {
+    var bits = 0
+    for k in 0..lanes.len() {
+        if lanes[k] == 'x' { return bits }
+        if lanes[k] >= '0' && lanes[k] <= '9' { bits = bits * 10 + (lanes[k] - '0') as int32 }
+    }
+    return bits
+}
+
+#test("float32x4")[4]
+#test("uint8x16")[16]
+pub fun lane_count(lanes: str) -> int32 { return 128 / lane_bits(lanes) }
+
+// The type of a lane; a mask's is an integer, 0 or -1.
+#test("float32x4")[Type.TFloat(32)]
+#test("uint16x8")[Type.TInt(16, false)]
+#test("bool64x2")[Type.TInt(64, true)]
+pub fun lane_type(lanes: str) -> Type {
+    let bits = lane_bits(lanes)
+    if lanes[0] == 'f' { return Type.TFloat(bits) }
+    return Type.TInt(bits, lanes[0] != 'u')
+}
+
+// The mask of a type's comparisons.
+#test("uint16x8")["bool16x8"]
+pub fun mask_of(lanes: str) -> str { return f"bool{lane_bits(lanes)}x{lane_count(lanes)}" }
+
+// What an operand or a result of `vec` is.
+#derive(Eq)
+pub enum VecKind {
+    // a vector of the operation's lanes, or of others
+    Same
+    Lanes(str)
+    // a number of the lane's type, an int, a bool
+    Lane
+    Int
+    Bool
+}
+
+// An operation: what it takes and gives. `imm`: the last argument of the
+// method is a constant, which is part of the instruction.
+pub struct VecSig { args: [VecKind], gives: VecKind, imm: bool }
+
+fun unary(gives: VecKind) -> Option<VecSig> { return Some(VecSig { args: [VecKind.Same], gives: gives, imm: false }) }
+fun binary(gives: VecKind) -> Option<VecSig> { return Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: gives, imm: false }) }
+
+// `float32x4`'s sibling with lanes of twice or half the width.
+#test("uint8x16", 16)["uint16x8"]
+#test("int32x4", 16)["int16x8"]
+fun resized(lanes: str, bits: int32) -> str {
+    let kind = if lanes[0] == 'u' { "uint" } else { "int" }
+    return f"{kind}{bits}x{128 / bits}"
+}
+
+// What the method `op` of the vectors `lanes` takes and gives as one `vec`,
+// `None` for a method that isn't one: a load, a store and a view of the same
+// bits need none.
+#test("float32x4", "add")[Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Same, imm: false })]
+#test("uint8x16", "lt")[Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Lanes("bool8x16"), imm: false })]
+#test("uint8x16", "load")[None]
+pub fun vector_op(lanes: str, op: str) -> Option<VecSig> {
+    if op == "add" || op == "sub" || op == "mul" || op == "div" || op == "min" || op == "max" { return binary(VecKind.Same) }
+    if op == "zip_low" || op == "zip_high" || op == "low_halves" || op == "high_halves" { return binary(VecKind.Same) }
+    if op == "bitand" || op == "bitor" || op == "bitxor" || op == "add_saturating" || op == "sub_saturating" { return binary(VecKind.Same) }
+    if op == "eq" || op == "lt" || op == "le" { return binary(VecKind.Lanes(mask_of(lanes))) }
+    if op == "narrow" { return binary(VecKind.Lanes(resized(lanes, lane_bits(lanes) / 2))) }
+    if op == "neg" || op == "sqrt" || op == "abs" || op == "reversed" { return unary(VecKind.Same) }
+    if op == "low" || op == "high" { return unary(VecKind.Lanes(resized(lanes, lane_bits(lanes) * 2))) }
+    if op == "to_int32x4" { return unary(VecKind.Lanes("int32x4")) }
+    if op == "to_float32x4" { return unary(VecKind.Lanes("float32x4")) }
+    // (a NaN's bits are always the same ones)
+    if op == "bits" && lanes[0] == 'f' { return unary(VecKind.Lanes(f"uint{lane_bits(lanes)}x{lane_count(lanes)}")) }
+    if op == "sum" { return unary(if lane_bits(lanes) < 32 { VecKind.Int } else { VecKind.Lane }) }
+    if op == "all" || op == "any" { return unary(VecKind.Bool) }
+    if op == "select" { return Some(VecSig { args: [VecKind.Same, VecKind.Lanes(mask_of(lanes)), VecKind.Same], gives: VecKind.Same, imm: false }) }
+    if op == "splat" { return Some(VecSig { args: [VecKind.Lane], gives: VecKind.Same, imm: false }) }
+    if op == "lane" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Lane, imm: true }) }
+    if op == "splat_lane" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Same, imm: true }) }
+    if op == "shl" || op == "shr" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Same, imm: true }) }
+    // the shifts by a count that is no constant
+    if op == "shl_by" || op == "shr_by" { return Some(VecSig { args: [VecKind.Same, VecKind.Int], gives: VecKind.Same, imm: false }) }
+    return None
+}
+
+// Whether the method gives the same bits as another type, which is a copy.
+#test("uint32x4", "bytes")[true]
+#test("float32x4", "bits")[false]
+pub fun is_view(lanes: str, op: str) -> bool {
+    return op == "bytes" || op == "words" || op == "signed" || op == "floats" || (op == "bits" && lanes[0] == 'i')
+}
+
+// Whether a temporary of type `t` is what an operation on `lanes` takes.
+#test(VecKind.Lane, "uint8x16", Type.TInt(8, false))[true]
+#test(VecKind.Same, "uint8x16", Type.TStruct("std$simd$int8x16", []))[false]
+pub fun fits_kind(k: VecKind, lanes: str, t: Type) -> bool {
+    return match k {
+        VecKind.Same => lanes_of(t) == lanes && is_vector(t)
+        VecKind.Lanes(l) => lanes_of(t) == l && is_vector(t)
+        VecKind.Lane => same_lane(t, lane_type(lanes))
+        VecKind.Int => same_lane(t, Type.TInt(32, true))
+        VecKind.Bool => match t { Type.TBool => true, _ => false }
+    }
+}
+
+fun same_lane(a: Type, b: Type) -> bool {
+    return match (a, b) {
+        (Type.TInt(w, s), Type.TInt(v, u)) => w == v && s == u
+        (Type.TFloat(w), Type.TFloat(v)) => w == v
+        _ => false
+    }
+}
+
+// The type of what an operation on `lanes` gives.
+#test(VecKind.Lane, "bool8x16")[Type.TInt(8, true)]
+pub fun kind_type(k: VecKind, lanes: str) -> Type {
+    return match k {
+        VecKind.Same => vector_type(lanes)
+        VecKind.Lanes(l) => vector_type(l)
+        VecKind.Lane => lane_type(lanes)
+        VecKind.Int => Type.TInt(32, true)
+        VecKind.Bool => Type.TBool
+    }
+}

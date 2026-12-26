@@ -2,7 +2,8 @@
 // (MYLA-67, D79; wiki: Architecture/IR): three-address code on basic blocks.
 //
 // A function has slots (frame memory: locals, and the argument words of its
-// parameters), temporaries (8-byte scalars, assigned by any number of
+// parameters), temporaries (8-byte scalars, or 16-byte vectors of std.simd
+// where the back end has them, MYLA-2242; assigned by any number of
 // instructions: not SSA) and blocks, block 0 the entry. Each block ends in one
 // terminator. Scalars are 8-byte values in the backend's canonical form, and
 // every instruction that computes one carries the Myla type it has, so the
@@ -10,6 +11,7 @@
 // `render_func` prints the text form (`gen_main --emit-ir`).
 
 from .checker import Type, type_name
+from .vector_ops import is_vector, vector_op, fits_kind, kind_type, VecSig, VECTOR_BYTES
 
 // A source position: of a statement (`Loc`), or where a runtime error is
 // reported (a division's divisor).
@@ -33,7 +35,8 @@ pub enum Inst {
     Offset(int32, int32, int32),
     // %dst = load [%ptr + off]: the scalar there, of the width (1, 2, 4 or
     // 8 bytes; a narrower one zero- or sign-extended as the type of %dst
-    // says, D120); the text form names a width other than 8 (`load.1`)
+    // says, D120); the text form names a width other than 8 (`load.1`).
+    // 16 bytes is a vector (MYLA-2242), at any address
     LoadAt(int32, int32, int32, int32),
     // store [%ptr + off], %src: of the width (the low bytes of %src)
     StoreAt(int32, int32, int32, int32),
@@ -441,6 +444,12 @@ pub enum Intrinsic {
     // a `bin` after it). A checked build's 64-bit check (D175, MYLA-430):
     // x86-64's and aarch64's overflow or carry flag, no division
     Fits(str, bool),
+    // vec op lanes n (args): std.simd's method `op` on vectors of `lanes`
+    // (`add float32x4`), whose body in Myla says what it computes, bit for
+    // bit; `n` the constant a shift, `lane` or `splat_lane` takes
+    // (`VecSig.imm`), else 0. Its arguments and result: `vector_op`. Only
+    // for a back end that has it (`CodeGen.vectors`, MYLA-2242)
+    Vec(str, str, int32),
 }
 
 // The intrinsic a primitive of the language's runtime code names (`__cas64`
@@ -469,6 +478,8 @@ pub fun primitive_intrinsic(name: str) -> Option<Intrinsic> {
 #test(Intrinsic.FetchAdd64)["fetch_add64"]
 #test(Intrinsic.Unique("__clone_list_.str"))["unique __clone_list_.str"]
 #test(Intrinsic.Fits("*", false))["fits * uint64"]
+#test(Intrinsic.Vec("add", "float32x4", 0))["vec add float32x4"]
+#test(Intrinsic.Vec("shl", "uint16x8", 3))["vec shl uint16x8 3"]
 pub fun intrinsic_name(op: Intrinsic) -> str {
     return match op {
         Intrinsic.Sqrt => "sqrt"
@@ -493,6 +504,10 @@ pub fun intrinsic_name(op: Intrinsic) -> str {
         Intrinsic.RunFrame => "run_frame"
         Intrinsic.CallCode => "call_code"
         Intrinsic.Fits(op, signed) => "fits " + op + (if signed { " int64" } else { " uint64" })
+        Intrinsic.Vec(op, lanes, n) => match vector_op(lanes, op) {
+            Some(sig) => if sig.imm { f"vec {op} {lanes} {n}" } else { f"vec {op} {lanes}" }
+            None => f"vec {op} {lanes}"
+        }
     }
 }
 
@@ -510,6 +525,7 @@ pub fun intrinsic_arity(op: Intrinsic) -> int32 {
         Intrinsic.CallCode => 2
         Intrinsic.Fits(op, signed) => 2
         Intrinsic.Cas64 => 3
+        Intrinsic.Vec(op, lanes, n) => match vector_op(lanes, op) { Some(sig) => sig.args.len(), None => -1 }
         _ => 1
     }
 }
@@ -601,6 +617,7 @@ pub fun is_arithmetic(op: Intrinsic) -> bool {
         Intrinsic.Rotl => true
         Intrinsic.Bsr64 => true
         Intrinsic.Fits(o, signed) => true
+        Intrinsic.Vec(o, lanes, n) => true
         _ => false
     }
 }
@@ -756,9 +773,20 @@ pub fun verify(f: IrFunc) -> str {
                                 if !is_int64_of(f.temps[a], signed) { return format("L{}: intr {} takes {}, given %t{} ({})", bi, intrinsic_name(op), type_name(Type.TInt(64, signed)), a, type_name(f.temps[a])) }
                             }
                         },
+                        // and a `vec` the vectors and numbers of its operation
+                        Intrinsic.Vec(o, lanes, n) => {
+                            let sig = vector_op(lanes, o).expect("a vec no arity knows")
+                            for k in 0..args.len() {
+                                if !fits_kind(sig.args[k], lanes, f.temps[args[k]]) { return format("L{}: intr {} takes {}, given %t{} ({})", bi, intrinsic_name(op), type_name(kind_type(sig.args[k], lanes)), args[k], type_name(f.temps[args[k]])) }
+                            }
+                            if !fits_kind(sig.gives, lanes, f.temps[d]) { return format("L{}: intr {} gives {}, but writes %t{} ({})", bi, intrinsic_name(op), type_name(kind_type(sig.gives, lanes)), d, type_name(f.temps[d])) }
+                        },
                         _ => {},
                     }
                 },
+                // a vector is loaded and stored whole, and nothing else is
+                Inst.LoadAt(d, p, off, width) => { if (width == VECTOR_BYTES) != is_vector(f.temps[d]) { return format("L{}: a load of {} bytes into %t{} ({})", bi, width, d, type_name(f.temps[d])) } },
+                Inst.StoreAt(p, off, v, width) => { if (width == VECTOR_BYTES) != is_vector(f.temps[v]) { return format("L{}: a store of {} bytes from %t{} ({})", bi, width, v, type_name(f.temps[v])) } },
                 _ => {},
             }
         }
@@ -1514,7 +1542,7 @@ fun move_drop(f: IrFunc, insts: [Inst], term: Term, at: int32, s: int32) -> int3
 }
 
 // Whether a temporary of type `t` is a plain value: an integer (but a
-// `uint64`, which may be an address), a float, a bool or a char.
+// `uint64`, which may be an address), a float, a bool, a char or a vector.
 #test(Type.TInt(32, true))[true]
 #test(Type.TInt(64, false))[false]
 #test(Type.TStr)[false]
@@ -1524,7 +1552,7 @@ pub fun plain_scalar(t: Type) -> bool {
         Type.TFloat(w) => true
         Type.TBool => true
         Type.TChar => true
-        _ => false
+        _ => is_vector(t)
     }
 }
 
@@ -1665,6 +1693,9 @@ fun prepend(x: int32, xs: [int32]) -> [int32] {
 #test([Inst.Intr(-1, Intrinsic.StoreRel64, [2, 2])])[""]
 #test([Inst.Intr(-1, Intrinsic.RcDec, [1])])[""]
 #test([Inst.Intr(1, Intrinsic.Fits("+", true), [2, 2])])["L0: intr fits + int64 takes int64, given %t2 (ptr)"]
+#test([Inst.Intr(1, Intrinsic.Vec("add", "float32x4", 0), [2, 2])])["L0: intr vec add float32x4 takes std$simd$float32x4, given %t2 (ptr)"]
+#test([Inst.Intr(1, Intrinsic.Vec("widen", "float32x4", 0), [2, 2])])["L0: intr vec widen float32x4 takes -1 arguments, given 2"]
+#test([Inst.LoadAt(1, 2, 0, 16)])["L0: a load of 16 bytes into %t1 (bool)"]
 #test([Inst.Intr(1, Intrinsic.Fits("/", true), [2, 2])])["L0: intr fits of the operator /"]
 fun verify_block(insts: [Inst]) -> str {
     return verify(test_func([IrBlock { insts: insts, term: Term.Ret(-1) }]))

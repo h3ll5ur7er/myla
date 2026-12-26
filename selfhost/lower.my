@@ -40,6 +40,8 @@ from .tokens import Note, no_span
 from .ir_x86 import slots_at, frame_size
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, Instance, ENV_WORD, Intrinsic, primitive_intrinsic
 from .ir_util import is_char_type
+from .vector_ops import is_vector, VECTOR_BYTES
+import .vectors as vectors  // `vec` and what it needs, methods of Lower
 from .parser import fused_compound
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 
@@ -84,8 +86,9 @@ struct LoopTarget { cont: int32, brk: int32, owners: int32, temps: int32 }
 // the runtime, `checked_code`). `caller`: a `#track_caller` function's slot
 // of its caller's position (MYLA-435), or -1. `cut`: the statement lowered
 // last was an `if` decided here whose taken side left the block, so nothing
-// after it runs (`if_stmt`, MYLA-1731).
-struct Lower { f: IrFunc, cur: int32, scopes: [[Local]], scope_ids: [int32], owners: [[int32]], temps: [[int32]], loops: [LoopTarget], sret: int32, arm_binds: [Local], err: str, lams: [LamJob], partials: [PartialJob], fnvals: [str], holder: [int32], into: int32, placed: [bool], tail: bool, tailed: bool, frame_fn: bool, result: int32, tasks: [TaskSlot], actor_self: int32, actor_off: int32, deep_res: bool, narrow: [int32: int32], wants: [Want], defers: [LDefer], received: int32, refused: [CheckErr], fn_name: str, by_addr: int32, by_addr_t: Type, resized: [str], scanned: bool, below: [LenFact], len_lets: [LenFact], nonneg: [int32], checked: bool, fused: int32, fused_val: int32, caller: int32, cut: bool }
+// after it runs (`if_stmt`, MYLA-1731). `widths`: the `let`s that hold a
+// vector type's `width()`, each its constant (MYLA-2242).
+pub struct Lower { f: IrFunc, cur: int32, scopes: [[Local]], scope_ids: [int32], owners: [[int32]], temps: [[int32]], loops: [LoopTarget], sret: int32, arm_binds: [Local], err: str, lams: [LamJob], partials: [PartialJob], fnvals: [str], holder: [int32], into: int32, placed: [bool], tail: bool, tailed: bool, frame_fn: bool, result: int32, tasks: [TaskSlot], actor_self: int32, actor_off: int32, deep_res: bool, narrow: [int32: int32], wants: [Want], defers: [LDefer], received: int32, refused: [CheckErr], fn_name: str, by_addr: int32, by_addr_t: Type, resized: [str], scanned: bool, below: [LenFact], len_lets: [LenFact], nonneg: [int32], checked: bool, fused: int32, fused_val: int32, caller: int32, cut: bool, widths: [int32: int64] }
 
 // A per-type routine a routine built as IR calls, for the code generator to
 // emit (MYLA-162): `kind` 0 a cell's deep copy, 1 an inline value's deep
@@ -202,7 +205,7 @@ struct LDefer { depth: int32, nscopes: int32, nnames: int32, body: Block, cg: Co
 // entry block, the receiver of `#test` cases of the lowering's methods
 // (MYLA-184), with a code generator from `codegen_on` as their `cg`.
 pub fun lower_on() -> Lower {
-    var lw = Lower { f: IrFunc { name: "test", ret: None, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false }
+    var lw = Lower { f: IrFunc { name: "test", ret: None, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:] }
     lw.start(lw.new_block())
     return lw
 }
@@ -226,7 +229,7 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     match fd.body { Some(b) => { if is_unread_body(b) { return Err("its body was never read") } }, None => {} }
     let sig = cg.sig_of(fd.name)
     let ret = opt_subst_type(sig.ret, cg.subst)
-    var lw = Lower { f: IrFunc { name: mangled, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false }
+    var lw = Lower { f: IrFunc { name: mangled, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:] }
     lw.fn_name = fd.name
     lw.checked = cg.checked && checked_code(mangled)
     var first_word = 0
@@ -346,7 +349,7 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
 // own at entry, borrowed as a parameter is (captures are immutable, D48).
 pub fun lower_lambda(cg: CodeGen, job: LamJob) -> Result<Lowered, str> {
     let ret = opt_subst_type(tfunc_ret(job.ftype), cg.subst)
-    var lw = Lower { f: IrFunc { name: job.lifted, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false }
+    var lw = Lower { f: IrFunc { name: job.lifted, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:] }
     lw.checked = cg.checked && checked_code(job.lifted)
     // an async lambda, when tasks take turns: a frame function, as an async
     // function's (D90); its frame holds the environment and the arguments
@@ -713,7 +716,7 @@ fun settled_operands(es: [Expr], root: str) -> bool {
 #test(expr_of("g[5]"), [expr_of("val(7)")], "g")[true]
 #test(expr_of("g[5]"), [expr_of("n")], "g")[false]
 #test(expr_of("c.g"), [expr_of("val(7)")], "c")[false]
-fun args_before_place(recv: Expr, args: [Expr], root: str) -> bool {
+pub fun args_before_place(recv: Expr, args: [Expr], root: str) -> bool {
     if !settled_operands(args, root) { return true }
     if !indexed_path(recv) { return false }
     for a in args { if !quiet_operand(a) { return true } }
@@ -1629,7 +1632,9 @@ impl Lower {
                 // the length (MYLA-251)
                 var len_of = ""
                 if k == "let" { len_of = self.len_call_key(cg, init) }
-                if is_aggregate(t) {
+                if cg.vectors && is_vector(t) {
+                    self.add(Inst.Store(slot, self.vec(cg, init)))
+                } else if is_aggregate(t) {
                     // built in the variable's slot when it can be
                     self.into = slot
                     let src = self.addr(cg, init)
@@ -1643,6 +1648,9 @@ impl Lower {
                     }
                 } else {
                     let v = self.expr(cg, init)
+                    if cg.vectors && k == "let" && self.vec_callee(cg, init).op == "width" {
+                        if let Some(n) = self.last_constant(v) { self.widths[slot] = n }
+                    }
                     let took = self.took(cg, t, v)
                     self.add(Inst.Store(slot, v))
                     if !took && borrows { self.f.slots[slot].owns = false }
@@ -1728,6 +1736,7 @@ impl Lower {
                     let d = self.unsupported("a local's type")
                     return
                 }
+                if cg.vectors && self.vec_destructure(cg, bind_elems(binding), init) { return }
                 let src = self.addr(cg, init)
                 self.destructure(cg, bind_elems(binding), src, t)
             },
@@ -1750,7 +1759,11 @@ impl Lower {
             match b {
                 BindElem.BName(n, l, c, sp) => {
                     let slot = self.value_slot(cg, n, et, true)
-                    if is_aggregate(et) {
+                    if cg.vectors && is_vector(et) {
+                        let v = self.temp(et)
+                        self.add(Inst.LoadAt(v, base, off, VECTOR_BYTES))
+                        self.add(Inst.Store(slot, v))
+                    } else if is_aggregate(et) {
                         let dst = self.slot_addr(slot)
                         self.add(Inst.Copy(dst, self.unbox(cg, et, self.offset(base, off)), cg.size(et)))
                         self.retain(cg, et, dst)
@@ -2759,6 +2772,13 @@ impl Lower {
             ExprKind.Name(n) => self.lookup(n)
             _ => -1
         }
+        if cg.vectors && is_vector(t) {
+            // the value first, as below; a variable's into its slot
+            let v = self.vec(cg, value)
+            if local >= 0 && self.holds_vector(local) { self.add(Inst.Store(local, v)) }
+            else { self.add(Inst.StoreAt(self.place(cg, target), 0, v, VECTOR_BYTES)) }
+            return
+        }
         match target.kind {
             ExprKind.Name(n) => {
                 if local < 0 {
@@ -3449,7 +3469,10 @@ impl Lower {
                 if is_aggregate(t) { return self.unsupported("an aggregate field used as a scalar") }
                 let base = self.field_base(cg, tgt)
                 let d = self.temp(t)
-                self.add_load(d, base, cg.field_offset(self.place_type(cg, tgt), field))
+                let st = self.place_type(cg, tgt)
+                // (a vector's lanes are as wide as a list's elements)
+                if is_vector(st) { self.add(Inst.LoadAt(d, base, cg.field_offset(st, field), cg.elem_size(t))) }
+                else { self.add_load(d, base, cg.field_offset(st, field)) }
                 return d
             },
             ExprKind.TupleIndex(tgt, idx) => {
@@ -3504,6 +3527,7 @@ impl Lower {
     fun name(var self, cg: CodeGen, n: str, t: Type) -> int32 {
         let slot = self.lookup(n)
         if slot >= 0 {
+            if self.widths.contains(slot) { return self.konst(t, self.widths[slot]) }
             if is_aggregate(self.f.slots[slot].ty) { return self.unsupported("an aggregate used as a scalar") }
             return self.read_var(slot)
         }
@@ -3871,6 +3895,15 @@ impl Lower {
         if self.err != "" { return 0 }
         let t = cg.type_of(e.id)
         if !lowerable(cg, t) { return self.unsupported("an aggregate of that type") }
+        if cg.vectors && is_vector(t) {
+            // computed in a temporary, then where the address is wanted; a
+            // variable copied, so that it can stay in a register
+            let known = self.vec_callee(cg, e).op != "" || match e.kind {
+                ExprKind.Name(n) => self.lookup(n) >= 0 && self.holds_vector(self.lookup(n))
+                _ => false
+            }
+            if known { return self.vec_in_memory(cg, t, self.vec(cg, e), into) }
+        }
         let ci = cg.ctor_info(e)
         if ci.ok { return self.enum_ctor(cg, t, ci.enum_name, ci.variant, ci.args, into) }
         match e.kind {
@@ -3896,7 +3929,11 @@ impl Lower {
             ExprKind.StructLit(name, fields) => {
                 let slot = self.build_slot(cg, "__struct", t, into)
                 let base = self.slot_addr(slot)
-                for fi in fields { self.store_member(cg, fi.value, base, cg.field_offset(t, fi.name)) }
+                for fi in fields {
+                    let off = cg.field_offset(t, fi.name)
+                    if is_vector(t) { self.add(Inst.StoreAt(base, off, self.expr(cg, fi.value), cg.elem_size(cg.type_of(fi.value.id)))) }
+                    else { self.store_member(cg, fi.value, base, off) }
+                }
                 self.built(slot, into, base)
                 return base
             },
@@ -4048,7 +4085,9 @@ impl Lower {
     // Store `value` as the member at `base + off`, with its own references.
     fun store_member(var self, cg: CodeGen, value: Expr, base: int32, off: int32) {
         let mt = cg.type_of(value.id)
-        if cg.is_boxed(mt) {
+        if cg.vectors && is_vector(mt) {
+            self.add(Inst.StoreAt(base, off, self.vec(cg, value), VECTOR_BYTES))
+        } else if cg.is_boxed(mt) {
             self.add_store(base, off, self.box(cg, value, mt))
         } else if is_aggregate(mt) {
             let src = self.addr(cg, value)
@@ -4080,6 +4119,14 @@ impl Lower {
         // the calls in the arguments of one that `become` makes aren't its
         let tail = self.tail
         self.tail = false
+        if cg.vectors && !tail {
+            let c = self.vec_callee(cg, e)
+            if c.op != "" {
+                let v = self.vec_call(cg, e, c)
+                if v < 0 || !is_vector(self.f.temps[v]) { return v }
+                return self.vec_in_memory(cg, self.f.temps[v], v, into)
+            }
+        }
         if args_have_hole(args) { return self.partial(cg, e, callee, args) }
         match callee.kind {
             ExprKind.Name(nm) => {
@@ -5169,6 +5216,7 @@ impl Lower {
     // `return` in between drops it with the statement's temporaries.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), Type.TInt(32, true), expr_of("(a, 'c')"))[(-1, 0)]
     fun stage(var self, cg: CodeGen, vt: Type, value: Expr) -> (int32, int32) {
+        if cg.vectors && is_vector(vt) { return (-1, self.vec_in_memory(cg, vt, self.vec(cg, value), -1)) }
         let owns = cg.owns_heap(vt)
         if is_aggregate(vt) {
             let src = self.addr(cg, value)
@@ -6196,6 +6244,11 @@ impl Lower {
     }
 
     fun store_result(var self, cg: CodeGen, ex: Expr, result: int32, rt: Type) {
+        if cg.vectors && is_vector(rt) {
+            let v = self.vec(cg, ex)
+            self.add(Inst.StoreAt(self.slot_addr(result), 0, v, VECTOR_BYTES))
+            return
+        }
         if is_aggregate(rt) {
             let src = self.addr(cg, ex)
             let took = self.took(cg, rt, src)
@@ -6500,7 +6553,7 @@ fun calls_nothing(e: Expr) -> bool {
 // An empty lowering of the routine `name` with result type `ret`, its entry
 // block started.
 fun routine(name: str, ret: Option<Type>) -> Lower {
-    var lw = Lower { f: IrFunc { name: name, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false }
+    var lw = Lower { f: IrFunc { name: name, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:] }
     let entry = lw.new_block()
     lw.start(entry)
     return lw
