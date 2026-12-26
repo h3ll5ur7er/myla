@@ -2842,8 +2842,10 @@ impl CodeGen {
         while i < nv {
             link.push(-1)
             let ty = if i < nt { f.temps[i] } else { f.slots[i - nt].ty }
-            // (a struct is a vector, but in a parameter's slot its address)
-            let float = match ty { Type.TFloat(w) => true, Type.TStruct(n, a) => i < nt || f.slots[i - nt].size == VECTOR_BYTES, _ => false }
+            // or a vector; any other struct's type is that of its address: a
+            // parameter's slot, a temporary it was promoted to (`--ssa`)
+            let vector = if i < nt { self.is_vec(i) } else { f.slots[i - nt].size == VECTOR_BYTES && is_vector(ty) }
+            let float = vector || match ty { Type.TFloat(w) => true, _ => false }
             // (a second pass, for the saved ones: what the first left)
             let homed = if i < nt { self.temp_reg[i] != "" } else { self.slot_reg[i - nt] != "" }
             if cand[i] && float && first[i] >= 0 && !homed && (saved || cpre[last[i] + 1] - cpre[first[i]] == 0) {
