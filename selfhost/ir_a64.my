@@ -2071,15 +2071,48 @@ impl CodeGen {
                 self.a64_add_offset("x10", tls_offset(sym))
                 self.a64_st("x10", fr, d)
             },
-            Intrinsic.Rotl => {
-                // left by n is right by 64 - n
+            Intrinsic.Rotl(bits) => {
+                // left by n is right by `bits` - n
                 let x = self.a64_in("x10", fr, args[0])
                 let to = self.a64_out("x10", d)
-                if self.a64_const(fr, args[1]) { self.emit(format("ror {}, {}, #{}", to, x, -fr.value[args[1]] & 63)) }
+                if self.a64_const(fr, args[1]) { self.emit(format("ror {}, {}, #{}", a64_name(to, bits), a64_name(x, bits), -fr.value[args[1]] & (bits - 1) as int64)) }
                 else {
                     self.emit(format("neg x11, {}", self.a64_in("x11", fr, args[1])))
-                    self.emit(format("ror {}, {}, x11", to, x))
+                    self.emit(format("ror {}, {}, {}", a64_name(to, bits), a64_name(x, bits), a64_name("x11", bits)))
                 }
+                self.a64_st(to, fr, d)
+            },
+            // std.int's others (MYLA-2240)
+            Intrinsic.SwapBytes(bits) | Intrinsic.LeadingZeros(bits) | Intrinsic.TrailingZeros(bits) => {
+                var x = a64_name(self.a64_in("x10", fr, args[0]), bits)
+                let to = self.a64_out("x10", d)
+                let out = a64_name(to, bits)
+                let what = match op {
+                    Intrinsic.SwapBytes(b) => "rev"
+                    Intrinsic.TrailingZeros(b) => {
+                        self.emit(format("rbit {}, {}", out, x))
+                        x = out
+                        "clz"
+                    }
+                    _ => "clz"
+                }
+                self.emit(format("{} {}, {}", what, out, x))
+                self.a64_st(to, fr, d)
+            },
+            Intrinsic.CountOnes => {
+                self.uses_float = true
+                self.emit(format("fmov d0, {}", self.a64_in("x10", fr, args[0])))
+                self.emit("cnt v0.8b, v0.8b")
+                self.emit("addv b0, v0.8b")
+                let to = self.a64_out("x10", d)
+                self.emit(format("fmov {}, s0", a64_wname(to)))
+                self.a64_st(to, fr, d)
+            },
+            Intrinsic.MulHigh(signed) => {
+                let a = self.a64_in("x10", fr, args[0])
+                let b = self.a64_in("x11", fr, args[1])
+                let to = self.a64_out("x10", d)
+                self.emit(format("{} {}, {}, {}", if signed { "smulh" } else { "umulh" }, to, a, b))
                 self.a64_st(to, fr, d)
             },
             // whether a 64-bit `+`, `-` or `*` fits (MYLA-430)
@@ -2321,6 +2354,11 @@ pub fun a64_wname(r: str) -> str {
     sb.append(r, 1, r.len())
     return sb.build()
 }
+
+// The name of `r` for an instruction on 64 or 32 bits.
+#test("x9", 64)["x9"]
+#test("x9", 32)["w9"]
+fun a64_name(r: str, bits: int32) -> str { return if bits == 64 { r } else { a64_wname(r) } }
 
 // The condition that holds exactly when `cond` doesn't (after `fcmp` too:
 // the flags' complement, so it holds for a NaN where `cond` doesn't).

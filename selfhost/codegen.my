@@ -304,11 +304,12 @@ pub struct CodeGen {
     tag_enums: [str: bool],         // MYLA-133: the enums whose `==` compares tags only
     // MYLA-2242: whether the back end keeps std.simd's vectors in registers
     // and has instructions for their methods (`vectors.my`), in a program
-    // that has any; `no_vectors`: it calls the bodies all the same
-    // (`--no-vectors`, for the tests that hold the two to the same bits);
+    // that has any; `bodies`: their bodies are called all the same, and those
+    // of std.int's methods with an instruction (`int_ops.my`) too
+    // (`--bodies`, for the tests that hold the two to the same bits);
     // `simd_path`: std.simd's file, once an error of its own is reported
     vectors: bool,
-    no_vectors: bool,
+    bodies: bool,
     simd_path: str,
     // per temporary of the function being emitted, whether it is a vector ([]
     // in a program without), the %xmm (aarch64: v) registers that live across a list's
@@ -486,7 +487,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
         keep_ir: false, wants_ftoa: false, inlining: true, inl_names: [], inl_bodies: [], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, no_vectors: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
     }
 }
 
@@ -2307,7 +2308,7 @@ impl CodeGen {
             self.refused.push(CheckErr { line: 0, col: 0, sp: no_span(), msg: "error: no entry point: define '#main' or a function named 'main'", decl: -1, notes: [] })
             return ""
         }
-        self.vectors = !self.no_vectors && self.struct_ix.contains(SIMD + "float32x4")
+        self.vectors = !self.bodies && self.struct_ix.contains(SIMD + "float32x4")
         if self.vectors { self.simd_path = self.path_of(self.sig_of(SIMD + "float32x4.load").decl_id) }
         if self.wasm { self.emit_runtime_prelude_wasm(en) } else if self.a64 { self.emit_runtime_prelude_a64(en) } else { self.emit_runtime_prelude(en) }
         // Start from the entry point: every function is emitted once a function
@@ -5513,7 +5514,7 @@ fun reg64(r32: str) -> str {
 #test("%r12")["%r12d"]
 #test("%xmm1")[""]
 #test("%rsp")[""]
-fun reg32(reg: str) -> str {
+pub fun reg32(reg: str) -> str {
     if reg == "%rbx" || reg == "%rcx" || reg == "%rdx" || reg == "%rsi" || reg == "%rdi" {
         var sb = StringBuilder()
         sb.append("%e")

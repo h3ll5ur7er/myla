@@ -1348,6 +1348,17 @@ impl CodeGen {
         self.emit(format("local.get {}", w.la))
     }
 
+    // `d` = the instruction `op` of 32 or 64 bits on the operands (MYLA-2240).
+    fun wasm_bits(var self, w: WFn, d: int32, op: str, bits: int32, args: [int32]) {
+        for a in args {
+            self.wasm_get(w, a)
+            if bits == 32 { self.emit("i32.wrap_i64") }
+        }
+        self.emit(f"i{bits}.{op}")
+        if bits == 32 { self.emit("i64.extend_i32_u") }
+        self.wasm_set(w, d)
+    }
+
     // An intrinsic, done in place (`Intrinsic` says what each means).
     fun wasm_intr(var self, f: IrFunc, w: WFn, d: int32, op: Intrinsic, args: [int32]) {
         match op {
@@ -1384,12 +1395,12 @@ impl CodeGen {
                 self.emit("i64.extend_i32_u")
                 self.wasm_set(w, d)
             },
-            Intrinsic.Rotl => {
-                self.wasm_get(w, args[0])
-                self.wasm_get(w, args[1])
-                self.emit("i64.rotl")
-                self.wasm_set(w, d)
-            },
+            Intrinsic.Rotl(bits) => { self.wasm_bits(w, d, "rotl", bits, args) },
+            Intrinsic.LeadingZeros(bits) => { self.wasm_bits(w, d, "clz", bits, args) },
+            Intrinsic.TrailingZeros(bits) => { self.wasm_bits(w, d, "ctz", bits, args) },
+            Intrinsic.CountOnes => { self.wasm_bits(w, d, "popcnt", 64, args) },
+            Intrinsic.SwapBytes(bits) => { panic("internal error: wasm32 has no instruction that swaps bytes") },
+            Intrinsic.MulHigh(signed) => { panic("internal error: wasm32 has no instruction for the high half of a product") },
             Intrinsic.Fits(o, signed) => {
                 self.wasm_fits(w, o, signed, args[0], args[1])
                 self.wasm_set(w, d)

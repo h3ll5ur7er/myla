@@ -11,7 +11,7 @@
 
 from .ast import FunData
 from .checker import Type
-from .codegen import CodeGen, codegen_on, CgBinding, list_has_str, int_signed, same_int, takes_operand, is_cmp, fold_load, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
+from .codegen import CodeGen, codegen_on, reg32, CgBinding, list_has_str, int_signed, same_int, takes_operand, is_cmp, fold_load, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
 from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_dec, is_rc_atomic, is_cas, is_atomic_at, render_func, touches, use_counts, def_counts, inst_uses, term_uses, successors, ends_in_call, Pos, IrBlock, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
 from .ir_util import reachable_blocks, wrapped, ordered_moves
 from .vector_ops import is_vector, VECTOR_BYTES
@@ -462,8 +462,9 @@ impl CodeGen {
     // The registers each uses besides its operands' (MYLA-294): `sqrt`,
     // `f64_round` %rax and %xmm0; `f64_bits`, `f64_from_bits`, `rt_addr`,
     // the atomics but `cas64`, `rc_inc`, `rc_dec` and `bsr64` %rax; `cas64`
-    // %rax and %rdx; `rt_waddr`, `rotl` and `fits` %rax and %rcx (and %rdx,
-    // `fits` of an unsigned `*`); `unique` %rcx and
+    // %rax and %rdx; `rt_waddr`, `rotl`, `leading_zeros`, `trailing_zeros` and
+    // `fits` %rax and %rcx (and %rdx, `fits` of an unsigned `*`); `swap_bytes`
+    // %rax; `mul_high` all three; `unique` %rcx and
     // its clone's call; `run_frame` %rax, %rdi and %r11 and the call;
     // `call_code` %rdi and %r11 and the call. None of %rax, %rcx, %rdx and
     // %xmm0 is one the allocator hands out (`alloc_regs`), and the three
@@ -618,20 +619,55 @@ impl CodeGen {
             },
             // a rotation (MYLA-162): one `rol`, by an immediate when the
             // count is a constant
-            Intrinsic.Rotl => {
+            Intrinsic.Rotl(bits) => {
+                let rol = if bits == 64 { "rolq" } else { "roll" }
                 // in place when the result's register holds the value
                 if self.temp_imm[args[1]] != "" && d >= 0 && self.temp_reg[d] != "" && self.temp_uses[d] > 0 && self.reg_of(args[0]) == "%" + self.temp_reg[d] && !text_has_xmm("%" + self.temp_reg[d]) {
-                    self.emit(format("rolq {}, %{}", self.temp_imm[args[1]], self.temp_reg[d]))
+                    let r = "%" + self.temp_reg[d]
+                    self.emit(format("{} {}, {}", rol, self.temp_imm[args[1]], if bits == 64 { r } else { reg32(r) }))
                     return
                 }
+                let rax = if bits == 64 { "%rax" } else { "%eax" }
                 if self.temp_imm[args[1]] != "" {
                     self.load_temp(args[0], "rax", temp_base)
-                    self.emit(format("rolq {}, %rax", self.temp_imm[args[1]]))
+                    self.emit(format("{} {}, {}", rol, self.temp_imm[args[1]], rax))
                 } else {
                     self.load_temp(args[1], "rcx", temp_base)
                     self.load_temp(args[0], "rax", temp_base)
-                    self.emit("rolq %cl, %rax")
+                    self.emit(format("{} %cl, {}", rol, rax))
                 }
+                self.store_temp(d, temp_base)
+            },
+            // std.int's others (MYLA-2240)
+            Intrinsic.SwapBytes(bits) => {
+                self.load_temp(args[0], "rax", temp_base)
+                self.emit(if bits == 64 { "bswapq %rax" } else { "bswapl %eax" })
+                self.store_temp(d, temp_base)
+            },
+            Intrinsic.LeadingZeros(bits) => {
+                // the place of the highest bit, from the other end; for 0,
+                // where `bsr` leaves its result open, a place beyond
+                let last = bits - 1
+                self.load_temp(args[0], "rax", temp_base)
+                self.emit(format("movl ${}, %ecx", last + bits))
+                self.emit(if bits == 64 { "bsrq %rax, %rax" } else { "bsrl %eax, %eax" })
+                self.emit("cmovzl %ecx, %eax")
+                self.emit(format("xorl ${}, %eax", last))
+                self.store_temp(d, temp_base)
+            },
+            Intrinsic.TrailingZeros(bits) => {
+                self.load_temp(args[0], "rax", temp_base)
+                self.emit(format("movl ${}, %ecx", bits))
+                self.emit(if bits == 64 { "bsfq %rax, %rax" } else { "bsfl %eax, %eax" })
+                self.emit("cmovzl %ecx, %eax")
+                self.store_temp(d, temp_base)
+            },
+            Intrinsic.CountOnes => { panic("internal error: no instruction counts ones on every x86-64") },
+            Intrinsic.MulHigh(signed) => {
+                self.load_temp(args[0], "rax", temp_base)
+                self.load_temp(args[1], "rcx", temp_base)
+                self.emit(if signed { "imulq %rcx" } else { "mulq %rcx" })
+                self.emit("movq %rdx, %rax")
                 self.store_temp(d, temp_base)
             },
         }
@@ -3850,7 +3886,9 @@ fun writes_no_slot(inst: Inst) -> bool {
         Inst.Scope(open) => true
         // the intrinsics that compute a value and write nothing
         Inst.Intr(d, op, args) => match op {
-            Intrinsic.Rotl | Intrinsic.Bsr64 | Intrinsic.Sqrt | Intrinsic.F64Bits | Intrinsic.F64FromBits | Intrinsic.F64Round => true
+            Intrinsic.Bsr64 | Intrinsic.Sqrt | Intrinsic.F64Bits | Intrinsic.F64FromBits | Intrinsic.F64Round | Intrinsic.CountOnes => true
+            Intrinsic.Rotl(bits) | Intrinsic.SwapBytes(bits) | Intrinsic.LeadingZeros(bits) | Intrinsic.TrailingZeros(bits) => true
+            Intrinsic.MulHigh(signed) => true
             Intrinsic.RtAddr(sym) | Intrinsic.RtWaddr(sym) => true
             Intrinsic.Fits(o, signed) => true
             Intrinsic.Vec(o, lanes, n) => true

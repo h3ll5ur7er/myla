@@ -385,8 +385,23 @@ pub enum Intrinsic {
     F64Bits,
     // f64_from_bits(n): the float64 whose bits are the int64 n's, unchanged
     F64FromBits,
-    // rotl(x, n): the 64 bits of x rotated left by n mod 64
-    Rotl,
+    // rotl bits(x, n): the low `bits` (32 or 64) bits of x rotated left by n
+    // modulo `bits`, as an unsigned number (MYLA-2240)
+    Rotl(int32),
+    // swap_bytes bits(x): the bytes of the low `bits` (32 or 64) bits of x in
+    // the opposite order, as an unsigned number. Not for wasm32
+    SwapBytes(int32),
+    // leading_zeros bits(x), trailing_zeros bits(x): the zeros above the
+    // highest and below the lowest bit set of the low `bits` (32 or 64) bits
+    // of x; `bits` for 0
+    LeadingZeros(int32),
+    TrailingZeros(int32),
+    // count_ones(x): the bits set of the 64 of x. Not for x86-64, where
+    // `popcnt` isn't always there
+    CountOnes,
+    // mul_high signed(a, b): the high 64 bits of the product of two 64-bit
+    // integers, both signed or both not. Not for wasm32
+    MulHigh(bool),
     // bsr64(x): the place of x's highest set bit, 0 to 63, for an x other
     // than 0 (std.rt passes none)
     Bsr64,
@@ -461,7 +476,7 @@ pub fun primitive_intrinsic(name: str) -> Option<Intrinsic> {
     if name == "__f64_round" { return Some(Intrinsic.F64Round) }
     if name == "__f64_bits" { return Some(Intrinsic.F64Bits) }
     if name == "__f64_from_bits" { return Some(Intrinsic.F64FromBits) }
-    if name == "__rotl" { return Some(Intrinsic.Rotl) }
+    if name == "__rotl" { return Some(Intrinsic.Rotl(64)) }
     if name == "__bsr64" { return Some(Intrinsic.Bsr64) }
     if name == "__cas64" { return Some(Intrinsic.Cas64) }
     if name == "__xchg64" { return Some(Intrinsic.Xchg64) }
@@ -478,6 +493,8 @@ pub fun primitive_intrinsic(name: str) -> Option<Intrinsic> {
 #test(Intrinsic.FetchAdd64)["fetch_add64"]
 #test(Intrinsic.Unique("__clone_list_.str"))["unique __clone_list_.str"]
 #test(Intrinsic.Fits("*", false))["fits * uint64"]
+#test(Intrinsic.Rotl(32))["rotl 32"]
+#test(Intrinsic.MulHigh(true))["mul_high int64"]
 #test(Intrinsic.Vec("add", "float32x4", 0))["vec add float32x4"]
 #test(Intrinsic.Vec("shl", "uint16x8", 3))["vec shl uint16x8 3"]
 pub fun intrinsic_name(op: Intrinsic) -> str {
@@ -486,7 +503,12 @@ pub fun intrinsic_name(op: Intrinsic) -> str {
         Intrinsic.F64Round => "f64_round"
         Intrinsic.F64Bits => "f64_bits"
         Intrinsic.F64FromBits => "f64_from_bits"
-        Intrinsic.Rotl => "rotl"
+        Intrinsic.Rotl(bits) => f"rotl {bits}"
+        Intrinsic.SwapBytes(bits) => f"swap_bytes {bits}"
+        Intrinsic.LeadingZeros(bits) => f"leading_zeros {bits}"
+        Intrinsic.TrailingZeros(bits) => f"trailing_zeros {bits}"
+        Intrinsic.CountOnes => "count_ones"
+        Intrinsic.MulHigh(signed) => "mul_high " + (if signed { "int64" } else { "uint64" })
         Intrinsic.Bsr64 => "bsr64"
         Intrinsic.Cas64 => "cas64"
         Intrinsic.Xchg64 => "xchg64"
@@ -518,7 +540,8 @@ pub fun intrinsic_arity(op: Intrinsic) -> int32 {
     return match op {
         Intrinsic.Pause => 0
         Intrinsic.RtAddr(sym) => 0
-        Intrinsic.Rotl => 2
+        Intrinsic.Rotl(bits) => 2
+        Intrinsic.MulHigh(signed) => 2
         Intrinsic.Xchg64 => 2
         Intrinsic.FetchAdd64 => 2
         Intrinsic.StoreRel64 => 2
@@ -595,7 +618,7 @@ pub fun is_xchg(op: Intrinsic) -> bool {
 
 // Whether `op` is a `fits` (MYLA-430): it only computes, as a `bin` does.
 #test(Intrinsic.Fits("+", true))[true]
-#test(Intrinsic.Rotl)[false]
+#test(Intrinsic.Rotl(64))[false]
 pub fun is_fits(op: Intrinsic) -> bool {
     return match op {
         Intrinsic.Fits(o, signed) => true
@@ -614,7 +637,9 @@ pub fun is_arithmetic(op: Intrinsic) -> bool {
         Intrinsic.F64Round => true
         Intrinsic.F64Bits => true
         Intrinsic.F64FromBits => true
-        Intrinsic.Rotl => true
+        Intrinsic.Rotl(bits) | Intrinsic.SwapBytes(bits) | Intrinsic.LeadingZeros(bits) | Intrinsic.TrailingZeros(bits) => true
+        Intrinsic.CountOnes => true
+        Intrinsic.MulHigh(signed) => true
         Intrinsic.Bsr64 => true
         Intrinsic.Fits(o, signed) => true
         Intrinsic.Vec(o, lanes, n) => true

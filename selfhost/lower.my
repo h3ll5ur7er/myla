@@ -42,6 +42,7 @@ from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, Instance, ENV_WORD, Intr
 from .ir_util import is_char_type
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors as vectors  // `vec` and what it needs, methods of Lower
+import .int_ops as int_ops  // `int_op`, a method of Lower
 from .parser import fused_compound
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 
@@ -4238,6 +4239,10 @@ impl Lower {
                         return self.tuple_hash(cg, rt, recv, args[0], into)
                     }
                     return self.indirect_call(cg, e, callee, args, tail)
+                }
+                if !tail {
+                    let v = self.int_op(cg, cg.type_of(recv.id), field, recv, args)
+                    if v >= 0 { return v }
                 }
                 var argv: [Expr] = [recv]
                 for a in args { argv.push(a) }

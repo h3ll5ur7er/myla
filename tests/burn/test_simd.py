@@ -4,7 +4,7 @@ methods' bodies in Myla say what they mean (D775, D780).
 - `Module`: the module is what its generator writes.
 - `Operations`: every operation against its scalar model on awkward numbers,
   and the errors of what isn't there, interpreted and built (and built with
-  the bodies called, `--no-vectors`): the same bits, messages and positions.
+  the bodies called, `--bodies`): the same bits, messages and positions.
 - `Generated`: programs of all of them from seeds (`SimdPrograms`), the same.
 - `Places`: tests/burn/data/simd_places.my, vectors wherever a value can be.
 - `Calls`: tests/burn/data/simd_calls.my, vectors that live across a call.
@@ -103,7 +103,7 @@ class Operations(unittest.TestCase):
             self.assertEqual([line for line in out.splitlines() if ": 0 wrong, " not in line], [])
             self.assertGreater(len(out.splitlines()), 500)
             self.assertEqual(interpreted.result(), (out, "", 0))
-            bodies = build(path, os.path.join(self.tmp, "bodies"), "--no-vectors")
+            bodies = build(path, os.path.join(self.tmp, "bodies"), "--bodies")
             self.assertEqual(run(bodies), (out, "", 0))
 
     def test_every_nan(self) -> None:
@@ -112,7 +112,7 @@ class Operations(unittest.TestCase):
         self.assertEqual((len(want[0].splitlines()), want[2]), (11 * 11 * 7 + 8 * 8 * 5, 0), want[1])
         nans = {w for w in re.findall(r"\b[0-9a-f]{8}\b", want[0]) if int(w, 16) & 0x7FFFFFFF > 0x7F800000}
         self.assertEqual(nans, {"7fc00000"})
-        for name, flags in (("built", []), ("bodies", ["--no-vectors"])):
+        for name, flags in (("built", []), ("bodies", ["--bodies"])):
             self.assertEqual(run(build(path, os.path.join(self.tmp, name), *flags)), want, name)
 
     def test_native(self) -> None:
@@ -124,7 +124,7 @@ class Operations(unittest.TestCase):
         self.assertTrue(out.startswith("false false\n"), out)
         native_build(Program(path), os.path.join(self.tmp, "prog"))
         self.assertEqual(run(os.path.join(self.tmp, "prog")), (out.replace("false", "true"), "", 0))
-        self.assertEqual(run(build(path, os.path.join(self.tmp, "bodies"), "--no-vectors")), (out, "", 0))
+        self.assertEqual(run(build(path, os.path.join(self.tmp, "bodies"), "--bodies")), (out, "", 0))
 
     def test_what_is_not_there(self) -> None:
         path = write_program(self.tmp, ERRORS)
@@ -167,7 +167,7 @@ class Generated(unittest.TestCase):
             def one(seed: int) -> dict[str, tuple[str, str, int]]:
                 path = write_program(tmp, SimdPrograms(seed).program(), f"p{seed}.my")
                 got = {"interpreted": selfhost_run(path)}
-                for name, flags in (("built", []), ("checked", ["--checked"]), ("the bodies", ["--no-vectors"])):
+                for name, flags in (("built", []), ("checked", ["--checked"]), ("the bodies", ["--bodies"])):
                     got[name] = run(build(path, os.path.join(tmp, f"p{seed}{name[:3]}"), *flags))
                 return got
 
@@ -185,7 +185,7 @@ class Places(unittest.TestCase):
         want = selfhost_run(path)
         self.assertEqual((want[0].splitlines()[:3], want[2]), (["4321", "14196", "33882"], 0), want[1])
         with tempfile.TemporaryDirectory() as tmp:
-            for flags in ([], ["--checked"], ["--no-vectors"], ["--no-inline"], *([["-g"], ["--ssa"]] if READS_X86 else [])):
+            for flags in ([], ["--checked"], ["--bodies"], ["--no-inline"], *([["-g"], ["--ssa"]] if READS_X86 else [])):
                 with self.subTest(flags=flags):
                     self.assertEqual(run(build(path, os.path.join(tmp, "prog"), *flags)), want)
 
@@ -197,7 +197,7 @@ class Calls(unittest.TestCase):
         want = selfhost_run(path)
         self.assertEqual((want[0].splitlines()[0], want[2]), ("15129 3090 3042 12954", 0), want[1])
         with tempfile.TemporaryDirectory() as tmp:
-            for flags in ([], ["--checked"], ["--no-vectors"], ["--no-inline"]):
+            for flags in ([], ["--checked"], ["--bodies"], ["--no-inline"]):
                 with self.subTest(flags=flags):
                     self.assertEqual(run(build(path, os.path.join(tmp, "prog"), *flags)), want)
 
@@ -409,7 +409,7 @@ class WasmInstructions(unittest.TestCase):
         plain = "import std.simd as simd\nfun main() { for i in 0..3 { print(i * 2) } }\n"
         with open(self.module(plain, "--no-inline"), encoding="utf-8") as fh:
             self.assertNotRegex(fh.read(), r"\t(v128|[if]\d+x\d+)\.")
-        with open(self.module(operations(), "--no-vectors"), encoding="utf-8") as fh:
+        with open(self.module(operations(), "--bodies"), encoding="utf-8") as fh:
             self.assertNotRegex(fh.read(), r"\t(v128|[if]\d+x\d+)\.")
 
     @unittest.skipUnless(SIMD_LACKS, "needs node on x86-64, whose simd128 can be switched off")

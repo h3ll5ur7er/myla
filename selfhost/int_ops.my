@@ -1,0 +1,100 @@
+// int_ops.my: the methods of std.int that the target has an instruction for
+// (MYLA-2240, D779, D780): bit counts, rotations, the bytes swapped, the high
+// half of a product.
+//
+// Each has a body in Myla (scripts/gen_std_int.py) that says what it
+// computes: the interpreter runs it, and so does a program on a target
+// without the instruction or built with `gen_main --bodies`. What a name here
+// gives is an intrinsic of ir.my in the place of the call. So a method that
+// isn't here is slower, never wrong; tests/burn/test_int_ops.py holds the two
+// to the same numbers. The counterpart of vector_ops.my and vectors.my, which
+// need types and values of their own; an integer has both already.
+//
+// `add_carry` and `sub_borrow` aren't here: their bodies are copied into the
+// caller (inline.my), and comparisons do there what `adc` would.
+
+from .ast import Expr
+from .checker import Type
+from .codegen import CodeGen
+from .ir import Inst, Intrinsic, Pos
+from .lower import Lower
+
+// Whether the target has instructions for std.int's method `name` of integers
+// of `bits` bits: what every processor of it has (D641), so not `popcnt` on
+// x86-64.
+#test("rotate_left", 32, false, false)[true]
+#test("rotate_left", 8, false, false)[false]
+#test("count_ones", 64, false, false)[false]
+#test("count_ones", 8, true, false)[true]
+#test("mul_high", 64, false, true)[false]
+#test("pow", 64, false, false)[false]
+fun has_instruction(name: str, bits: int32, a64: bool, wasm: bool) -> bool {
+    if name == "leading_zeros" || name == "trailing_zeros" { return true }
+    if name == "count_ones" { return a64 || wasm }
+    if name == "rotate_left" || name == "rotate_right" { return bits >= 32 }
+    if name == "swap_bytes" { return bits >= 32 && !wasm }
+    return name == "mul_high" && !wasm
+}
+
+impl Lower {
+    // The call of the method `name` on the integer `recv`, of type `t`, as an
+    // intrinsic: the temporary with its result; -1 for a call that stays one.
+    fun int_op(var self, cg: CodeGen, t: Type, name: str, recv: Expr, args: [Expr]) -> int32 {
+        let Type.TInt(bits, signed) = t else { return -1 }
+        if cg.bodies || !has_instruction(name, bits, cg.a64, cg.wasm) { return -1 }
+        let int = Type.TInt(32, true)
+        let unsigned = Type.TInt(bits, false)
+        var x = self.expr(cg, recv)
+        if name == "mul_high" { return self.int_intr(t, Intrinsic.MulHigh(signed), [x, self.expr(cg, args[0])]) }
+        if name == "rotate_left" || name == "rotate_right" {
+            var n = self.expr(cg, args[0])
+            // right by n is left by -n, and a count is taken modulo the bits
+            if let Some(k) = self.last_constant(n) {
+                n = self.konst(int, (if name == "rotate_left" { k } else { -k }) & (bits - 1) as int64)
+            } else if name == "rotate_right" {
+                let back = self.temp(int)
+                self.add(Inst.Bin(back, "-", int, int, self.konst(int, 0), n, Pos { line: 0, col: 0 }))
+                n = back
+            }
+            x = self.int_intr(unsigned, Intrinsic.Rotl(bits), [x, n])
+            return if signed { self.converted(x, unsigned, t) } else { x }
+        }
+        if name == "swap_bytes" {
+            x = self.int_intr(unsigned, Intrinsic.SwapBytes(bits), [x])
+            return if signed { self.converted(x, unsigned, t) } else { x }
+        }
+        // the counts: of a narrow or, for `count_ones`, a signed number's own
+        // bits, not those above them in the register
+        if signed && (bits < 32 || (name == "count_ones" && bits < 64)) { x = self.converted(x, t, unsigned) }
+        if name == "count_ones" { return self.int_intr(int, Intrinsic.CountOnes, [x]) }
+        let wide = if bits < 32 { 32 } else { bits }
+        if name == "trailing_zeros" {
+            // (a bit above the number's own ends the count for 0)
+            if bits < 32 {
+                let above = self.temp(int)
+                self.add(Inst.Bin(above, "|", int, int, x, self.konst(int, 1i64 << bits as int64), Pos { line: 0, col: 0 }))
+                x = above
+            }
+            return self.int_intr(int, Intrinsic.TrailingZeros(wide), [x])
+        }
+        let zeros = self.int_intr(int, Intrinsic.LeadingZeros(wide), [x])
+        if bits >= 32 { return zeros }
+        let own = self.temp(int)
+        self.add(Inst.Bin(own, "-", int, int, zeros, self.konst(int, (32 - bits) as int64), Pos { line: 0, col: 0 }))
+        return own
+    }
+
+    // `op(args)`, a value of type `t`.
+    priv fun int_intr(var self, t: Type, op: Intrinsic, args: [int32]) -> int32 {
+        let d = self.temp(t)
+        self.add(Inst.Intr(d, op, args))
+        return d
+    }
+
+    // The integer `x` of type `from_t` as one of `to_t`, of the same bits.
+    priv fun converted(var self, x: int32, from_t: Type, to_t: Type) -> int32 {
+        let d = self.temp(to_t)
+        self.add(Inst.Cast(d, from_t, to_t, x))
+        return d
+    }
+}

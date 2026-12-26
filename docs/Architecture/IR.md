@@ -168,7 +168,7 @@ A *full barrier* lets no load or store move across it either way; an *acquire* l
 
 ### Vectors
 
-A vector of std.simd ([[MYLA-2241]], [[MYLA-2242]], D775, D780) is an ordinary struct, and each method has a body in Myla: that body is the contract. The checker, the interpreter, a program built with `gen_main --no-vectors` and every backend without instructions of its own know nothing more, but for one thing: **a vector is 16 bytes wherever it is stored, on every target**, its lanes side by side as a list's elements are (`struct_size`, `field_offset`). So the two ways meet at memory, and any method may take either.
+A vector of std.simd ([[MYLA-2241]], [[MYLA-2242]], D775, D780) is an ordinary struct, and each method has a body in Myla: that body is the contract. The checker, the interpreter, a program built with `gen_main --bodies` and every backend without instructions of its own know nothing more, but for one thing: **a vector is 16 bytes wherever it is stored, on every target**, its lanes side by side as a list's elements are (`struct_size`, `field_offset`). So the two ways meet at memory, and any method may take either.
 
 Where `CodeGen.vectors` is on (x86-64, aarch64, wasm32), the lowering ([[selfhost/vectors.my]]) keeps a vector in one temporary, whose type is the struct's:
 
