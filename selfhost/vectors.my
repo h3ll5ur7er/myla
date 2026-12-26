@@ -20,6 +20,14 @@ from .vector_ops import SIMD, VECTOR_BYTES, is_vector, is_simd_name, is_known, l
 // its operands; `op` is "" for any other expression.
 pub struct VecCall { op: str, lanes: str, args: [Expr] }
 
+// Whether `op` is a method of std.simd's own that the compiler knows, not one
+// of the program with such a name (`abs` of integers, a `mul` of bytes).
+fun is_simds(cg: CodeGen, lanes: str, op: str) -> bool {
+    if !is_known(lanes, op) { return false }
+    let id = cg.decl_of(SIMD + lanes + "." + op)
+    return id < 0 || cg.path_of(id) == cg.simd_path
+}
+
 fun no_call() -> VecCall { return VecCall { op: "", lanes: "", args: [] } }
 
 impl Lower {
@@ -37,12 +45,12 @@ impl Lower {
                         match cg.static_calls.get(e.id) {
                             Some(st) => {
                                 let t = subst_type(st, cg.subst)
-                                return if is_vector(t) && is_known(lanes_of(t), field) { VecCall { op: field, lanes: lanes_of(t), args: args } } else { no_call() }
+                                return if is_vector(t) && is_simds(cg, lanes_of(t), field) { VecCall { op: field, lanes: lanes_of(t), args: args } } else { no_call() }
                             },
                             None => {},
                         }
                         let rt = cg.type_of(recv.id)
-                        if is_vector(rt) && is_known(lanes_of(rt), field) { return VecCall { op: field, lanes: lanes_of(rt), args: with_receiver(recv, args) } }
+                        if is_vector(rt) && is_simds(cg, lanes_of(rt), field) { return VecCall { op: field, lanes: lanes_of(rt), args: with_receiver(recv, args) } }
                         if field == "store" && args.len() == 2 && is_list_t(rt) && is_vector(cg.type_of(args[1].id)) {
                             return VecCall { op: "store", lanes: lanes_of(cg.type_of(args[1].id)), args: with_receiver(recv, args) }
                         }
@@ -55,11 +63,12 @@ impl Lower {
                 // (`v * 2.0` would be the program's own `Mul<float32>`)
                 if !is_vector(t) || lanes_of(cg.type_of(r.id)) != lanes_of(t) { return no_call() }
                 let name = if op == "+" { "add" } else if op == "-" { "sub" } else if op == "*" { "mul" } else if op == "/" { "div" } else { "" }
+                if name != "" && !is_simds(cg, lanes_of(t), name) { return no_call() }
                 return VecCall { op: name, lanes: lanes_of(t), args: [l, r] }
             },
             ExprKind.Unary(op, x) => {
                 let t = cg.type_of(x.id)
-                if op == "-" && is_vector(t) { return VecCall { op: "neg", lanes: lanes_of(t), args: [x] } }
+                if op == "-" && is_vector(t) && is_simds(cg, lanes_of(t), "neg") { return VecCall { op: "neg", lanes: lanes_of(t), args: [x] } }
             },
             _ => {},
         }

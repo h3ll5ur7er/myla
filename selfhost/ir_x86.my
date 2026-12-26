@@ -2846,7 +2846,9 @@ impl CodeGen {
             let float = match ty { Type.TFloat(w) => true, Type.TStruct(n, a) => i < nt || f.slots[i - nt].size == VECTOR_BYTES, _ => false }
             // (a second pass, for the saved ones: what the first left)
             let homed = if i < nt { self.temp_reg[i] != "" } else { self.slot_reg[i - nt] != "" }
-            if cand[i] && float && first[i] >= 0 && !homed && (saved || cpre[last[i] + 1] - cpre[first[i]] == 0) {
+            // (a call keeps the low half of aarch64's saved ones, no vector)
+            let kept = saved && !is_vector(ty)
+            if cand[i] && float && first[i] >= 0 && !homed && (kept || cpre[last[i] + 1] - cpre[first[i]] == 0) {
                 link[i] = head[first[i]]
                 head[first[i]] = i
             }
@@ -3649,7 +3651,7 @@ fun has_vectors(insts: [Inst]) -> bool {
 // Whether `op` tells whether all or any lanes of a mask are true.
 #test(Intrinsic.Vec("all", "bool32x4", 0))[true]
 #test(Intrinsic.Vec("sum", "int32x4", 0))[false]
-fun is_mask_test(op: Intrinsic) -> bool {
+pub fun is_mask_test(op: Intrinsic) -> bool {
     return match op {
         Intrinsic.Vec(name, lanes, n) => name == "all" || name == "any"
         _ => false
@@ -3668,7 +3670,7 @@ fun is_unique(inst: Inst) -> bool {
 
 #test([false, true], true)[true]
 #test([], true)[false]
-fun contains_bool(xs: [bool], x: bool) -> bool {
+pub fun contains_bool(xs: [bool], x: bool) -> bool {
     for y in xs { if y == x { return true } }
     return false
 }

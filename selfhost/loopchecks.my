@@ -1681,7 +1681,7 @@ impl Loop {
         var p = Place { base: -1, slot: -1, off: 0, scale: 0, shift: 0, use: Use.AsIs }
         // what reads the address: loads and stores, or something else too
         var plain = true
-        var vectors = !cg.a64 && !cg.wasm
+        var vectors = cg.vectors
         var uses = 0
         var early = true
         for b in self.blocks {
@@ -1709,8 +1709,10 @@ impl Loop {
         // only checked: the last element of a vector
         if uses == 0 { return Place { base: -1, slot: -1, off: 0, scale: 0, shift: 0, use: Use.Each } }
         let scale = a.form.k * (a.stride as int64)
-        let addressed = scale == 1 || scale == 2 || scale == 4 || scale == 8
-        let shift = if vectors { vector_step(scale) } else { 0 }
+        // (a step of one vector is an operand's scale on aarch64)
+        let by_vector = vectors && cg.a64 && scale == VECTOR_BYTES as int64
+        let addressed = scale == 1 || scale == 2 || scale == 4 || scale == 8 || by_vector
+        let shift = if vectors && !by_vector { vector_step(scale) } else { 0 }
         if !early || scale < 0 || (!addressed && shift == 0 && a.form.k > 1) || scale > 1048576 { return p }
         let rest = Form { k: 0, atoms: a.form.atoms, c: a.form.c, bits: EXACT }
         let off = rest.c * (a.stride as int64)
@@ -1737,7 +1739,7 @@ impl Loop {
         if scale > 0 { p.off -= 16 }
         // one operand at each use on x86-64, on aarch64 when nothing has to
         // be added to it; else an address for all
-        let each = uses == 1 || shift > 0 || (addressed && !cg.wasm && (!cg.a64 || (rest.c == 0 && scale == a.stride as int64)))
+        let each = uses == 1 || shift > 0 || (addressed && !cg.wasm && (!cg.a64 || (rest.c == 0 && (by_vector || scale == a.stride as int64))))
         p.use = if !plain { Use.Whole } else if scale == 0 || each { Use.Each } else { Use.Once }
         return p
     }
