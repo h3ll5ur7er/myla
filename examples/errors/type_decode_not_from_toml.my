@@ -1,7 +1,7 @@
 //~ type error: type 'Point' does not satisfy the bound 'T: FromToml' required by 'decode'
 //~ help: '#derive(Toml)' on 'Point' gives it 'ToToml' and 'FromToml'
 // `toml.decode<T>` needs `T: FromToml`; the help names the derive (MYLA-407).
-import std.toml as toml
+import std.data.toml as toml
 
 struct Point {
     x: int,

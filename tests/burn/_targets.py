@@ -63,15 +63,19 @@ SUITES = [
     "tests.burn.test_slot_scopes",
     # float32 results to the last bit (MYLA-1020)
     "tests.burn.test_float32",
+    # the big cells the workers keep (MYLA-2161)
+    "tests.burn.test_big_cells",
     # integer overflow, checked and plain (D175)
     "tests.burn.test_overflow",
     # an element's bounds check, per element and index type (MYLA-2033)
     "tests.burn.test_element_checks",
+    # and those made before a loop (MYLA-1919)
+    "tests.burn.test_loop_checks",
     "tests.burn.test_map_remove",
     # every standard library module's cases through the harness (MYLA-370:
     # on wasm32 too, every case run)
     "tests.burn.test_std_modules",
-    # std.toml against tomllib and the toml-test suite, its drivers built for
+    # std.data.toml against tomllib and the toml-test suite, its drivers built for
     # the target (MYLA-424)
     "tests.burn.test_toml",
     "tests.burn.test_images",

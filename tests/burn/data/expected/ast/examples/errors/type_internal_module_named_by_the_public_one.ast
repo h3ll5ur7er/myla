@@ -1,0 +1,2 @@
+(import (ipath 0 ["gears"]) [(iitem "load" nil)] nil false)
+(fun "main" [] nil (block [(vardecl "let" "weight" (tref "int" []) (call (name "load") [(int 3 nil false)])) (exprstmt (call (name "print") [(name "weight")]))]) [] [] nil false)

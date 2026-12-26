@@ -2,7 +2,7 @@
 (import (ipath 0 ["std" "draw"]) nil "draw" false)
 (import (ipath 0 ["std" "image"]) nil "image" false)
 (import (ipath 0 ["std" "fs"]) nil "fs" false)
-(import (ipath 0 ["std" "png"]) nil "png" false)
+(import (ipath 0 ["std" "image" "png"]) nil "png" false)
 (import (ipath 0 ["std" "process"]) nil "process" false)
 (import (ipath 0 ["std" "draw"]) [(iitem "Canvas" nil) (iitem "Paint" nil)] nil false)
 (import (ipath 0 ["std" "font"]) [(iitem "Truncation" nil)] nil false)

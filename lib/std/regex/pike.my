@@ -1,0 +1,218 @@
+// std.regex.pike: the Pike VM, which walks a text once with a list of
+// threads and knows the groups of a match. Internal to std.regex.
+
+from ..regex import Regex
+from .syntax import is_word_byte, BEGIN_TEXT, END_TEXT, BEGIN_LINE, END_LINE, WORD_BOUNDARY
+from .program import zeros, find_bytes, OP_BYTE, OP_SET, OP_ANY, OP_NOT_NL, OP_SPLIT, OP_JMP, OP_SAVE, OP_LOOK, OP_MATCH
+
+// The state of a search: two queues of threads, the one at the current
+// position and the one at the next, each a sparse set of instructions
+// (`dense`, `sparse`, in priority order) with `nslots` slots per thread.
+pub struct Vm {
+    op: [int],
+    arg: [int],
+    arg2: [int],
+    sets: [bool],
+    n: int,
+    nslots: int,
+    dense: [int],
+    sparse: [int],
+    counts: [int],
+    slots: [int],
+    // the slots of the thread being followed
+    cur: [int],
+    // the slots of the match found
+    best: [int],
+    // frames: an instruction to explore (>= 0), or a slot to restore
+    // (-slot - 1, above its old value)
+    stack: [int],
+    s: str,
+    anchored: bool,
+    prefix: str,
+}
+
+pub fun new_vm(re: Regex, s: str, nslots: int) -> Vm {
+    let n = re.op.len()
+    var cur: [int] = []
+    var k = 0
+    while k < nslots {
+        cur.push(-1)
+        k += 1
+    }
+    return Vm {
+        op: re.op,
+        arg: re.arg,
+        arg2: re.arg2,
+        sets: re.sets,
+        n: n,
+        nslots: nslots,
+        dense: zeros(2 * n),
+        sparse: zeros(2 * n),
+        counts: [0, 0],
+        slots: zeros(2 * n * nslots),
+        cur: cur,
+        best: cur,
+        stack: [],
+        s: s,
+        anchored: re.anchored,
+        prefix: re.prefix,
+    }
+}
+
+impl Vm {
+    // Whether the assertion `k` holds at `pos`.
+    fun look(self, k: int, pos: int) -> bool {
+        let n = self.s.len()
+        if k == BEGIN_TEXT { return pos == 0 }
+        if k == END_TEXT { return pos == n }
+        if k == BEGIN_LINE { return pos == 0 || self.s[pos - 1] == '\n' }
+        if k == END_LINE { return pos == n || self.s[pos] == '\n' }
+        let before = pos > 0 && is_word_byte(self.s[pos - 1])
+        let after = pos < n && is_word_byte(self.s[pos])
+        if k == WORD_BOUNDARY { return before != after }
+        return before == after
+    }
+
+    // Adds the thread at `pc0`, with the slots `cur`, to queue `q` at
+    // `pos`, following splits, jumps, saves and assertions, each
+    // instruction once per position.
+    fun add(var self, q: int, pc0: int, pos: int) {
+        let base = q * self.n
+        let nslots = self.nslots
+        self.stack.push(pc0)
+        while self.stack.len() > 0 {
+            let top = self.stack.pop()
+            if top < 0 {
+                let old = self.stack.pop()
+                self.cur[-top - 1] = old
+                continue
+            }
+            var pc = top
+            while true {
+                let count = self.counts[q]
+                let at = self.sparse[base + pc]
+                if at < count && self.dense[base + at] == pc {
+                    break
+                }
+                self.sparse[base + pc] = count
+                self.dense[base + count] = pc
+                self.counts[q] = count + 1
+                let o = self.op[pc]
+                if o == OP_SPLIT {
+                    self.stack.push(self.arg2[pc])
+                    pc = self.arg[pc]
+                } else if o == OP_JMP {
+                    pc = self.arg[pc]
+                } else if o == OP_SAVE {
+                    let k = self.arg[pc]
+                    if k < nslots {
+                        self.stack.push(self.cur[k])
+                        self.stack.push(-k - 1)
+                        self.cur[k] = pos
+                    }
+                    pc += 1
+                } else if o == OP_LOOK {
+                    if !self.look(self.arg[pc], pos) {
+                        break
+                    }
+                    pc += 1
+                } else {
+                    // a byte test or the match: the thread waits here
+                    let sb = (base + pc) * nslots
+                    var k = 0
+                    while k < nslots {
+                        self.slots[sb + k] = self.cur[k]
+                        k += 1
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    // Searches from `start` for the leftmost-first match; true if there is
+    // one, with its slots in `best`. With `here`, only a match that starts
+    // at `start`.
+    fun run(var self, start: int, here: bool) -> bool {
+        let s = self.s
+        let len = s.len()
+        let n = self.n
+        let nslots = self.nslots
+        let use_prefix = self.prefix.len() > 0 && !self.anchored && !here
+        var matched = false
+        var q = 0
+        self.counts[0] = 0
+        self.counts[1] = 0
+        var pos = start
+        while true {
+            if self.counts[q] == 0 {
+                if matched || ((self.anchored || here) && pos > start) {
+                    break
+                }
+                if use_prefix {
+                    let at = find_bytes(s, self.prefix, pos)
+                    if at < 0 {
+                        break
+                    }
+                    pos = at
+                }
+            }
+            if !matched && (!self.anchored || pos == 0) && (!here || pos == start) {
+                var k = 0
+                while k < nslots {
+                    self.cur[k] = -1
+                    k += 1
+                }
+                self.add(q, 0, pos)
+            }
+            let nq = 1 - q
+            self.counts[nq] = 0
+            let base = q * n
+            let byte = if pos < len { s[pos] as int } else { -1 }
+            var i = 0
+            while i < self.counts[q] {
+                let pc = self.dense[base + i]
+                let o = self.op[pc]
+                var ok = false
+                if o == OP_BYTE {
+                    ok = byte == self.arg[pc]
+                } else if o == OP_SET {
+                    ok = byte >= 0 && self.sets[self.arg[pc] * 256 + byte]
+                } else if o == OP_ANY {
+                    ok = byte >= 0
+                } else if o == OP_NOT_NL {
+                    ok = byte >= 0 && byte != 10
+                } else if o == OP_MATCH {
+                    if nslots == 0 {
+                        return true
+                    }
+                    let sb = (base + pc) * nslots
+                    var k = 0
+                    while k < nslots {
+                        self.best[k] = self.slots[sb + k]
+                        k += 1
+                    }
+                    matched = true
+                    // the threads after this one have less priority
+                    break
+                }
+                if ok {
+                    let sb = (base + pc) * nslots
+                    var k = 0
+                    while k < nslots {
+                        self.cur[k] = self.slots[sb + k]
+                        k += 1
+                    }
+                    self.add(nq, pc + 1, pos + 1)
+                }
+                i += 1
+            }
+            if pos >= len {
+                break
+            }
+            pos += 1
+            q = nq
+        }
+        return matched
+    }
+}

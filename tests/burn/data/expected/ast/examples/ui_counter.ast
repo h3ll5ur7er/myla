@@ -1,6 +1,6 @@
 (import (ipath 0 ["std" "process"]) nil "process" false)
 (import (ipath 0 ["std" "fs"]) nil "fs" false)
-(import (ipath 0 ["std" "png"]) nil "png" false)
+(import (ipath 0 ["std" "image" "png"]) nil "png" false)
 (import (ipath 0 ["std" "window"]) nil "window" false)
 (import (ipath 0 ["std" "window"]) [(iitem "Event" nil) (iitem "Key" nil)] nil false)
 (import (ipath 0 ["ui"]) nil nil false)

@@ -16,7 +16,7 @@ The derive of D172 ([[MYLA-354]]), after [[MYLA-384]].
 
 ## What was built
 
-**std.json** ([[lib/std/json.my]], [[Language/Standard-library/Json#typed-values]]):
+**std.json** ([[lib/std/data/json.my]], [[Language/Standard-library/Json#typed-values]]):
 
 - `pub trait ToJson`, `pub trait FromJson` (a function without `self`, D172), `encode<T: ToJson>(v) -> str`, `decode<T: FromJson>(text) -> Result<T, JsonError>`.
 - Impls for `int8` … `int64`, `uint8` … `uint64`, `float32`, `float64`, `bool`, `str`, `char` (a one-character string), `Json` (itself), `impl<T: ToJson> ToJson for [T]`, `impl<V: ToJson> ToJson for [str: V]`, `impl<T: ToJson> ToJson for Option<T>` and their `FromJson`s. Integers are range-checked on reading; a whole `Float` (`2.0`, `1e3`) reads as an integer, a fraction is `WrongType`; a `uint64` beyond `int64` is written as the nearest float and read back only below 2^64; a non-finite float is `null`; a `float32` is written in its shortest form (`0.1`).

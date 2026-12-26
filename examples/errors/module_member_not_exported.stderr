@@ -1,4 +1,4 @@
-module error: module 'std.deque' does not export 'Nope' (declarations are private unless marked 'pub')
+module error: module 'std.collections.deque' does not export 'Nope' (declarations are private unless marked 'pub')
   --> examples/errors/module_member_not_exported.my:8:13
   |
 8 |     let d = deque.Nope()

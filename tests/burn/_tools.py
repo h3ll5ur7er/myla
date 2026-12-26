@@ -234,6 +234,19 @@ def peak_memory(argv: list[str], exe: str | None = None) -> tuple[str, int]:
     return r.stdout, kb
 
 
+# What a line of figures starts with in a suite's output: `scripts/test-target.py`
+# prints those of a passing suite too, whose other output it leaves out.
+FIGURES = "figures: "
+
+
+def log_figures(text: str) -> None:
+    """One line of what a test measured, into the run's log whether the test
+    passes or not (MYLA-2131), so a runner's margin can be compared between
+    commits."""
+    # (a line of its own: unittest may have written the test's name before it)
+    sys.stderr.write(f"\n{FIGURES}{text}\n")
+
+
 def report_blocks(report: str) -> dict[str, str]:
     """The report of `myla test` on several files (MYLA-2057) cut into what
     a run of each file alone prints: the lines under its `== <file>`, and

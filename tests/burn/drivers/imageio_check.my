@@ -1,4 +1,4 @@
-// std.imageio (MYLA-966) against the codecs under it, for
+// std.image.imageio (MYLA-966) against the codecs under it, for
 // tests/burn/test_imageio.py. It reads requests from stdin, a line each,
 // fields separated by tabs, until an empty line or the end, and prints a
 // line for each:
@@ -28,15 +28,15 @@
 
 import std.image as image
 from std.image import Image, Image8, Image16, ImageError, Layout, Sample
-import std.imageio as imageio
-from std.imageio import Format
-import std.png as png
-import std.jpeg as jpeg
-import std.gif as gif
-import std.tiff as tiff
-import std.bmp as bmp
-import std.pnm as pnm
-import std.qoi as qoi
+import std.image.imageio as imageio
+from std.image.imageio import Format
+import std.image.png as png
+import std.image.jpeg as jpeg
+import std.image.gif as gif
+import std.image.tiff as tiff
+import std.image.bmp as bmp
+import std.image.pnm as pnm
+import std.image.qoi as qoi
 import std.digest as digest
 import std.encoding as encoding
 import std.fs as fs

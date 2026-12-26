@@ -1,10 +1,10 @@
-# std.heap
+# std.collections.heap
 
 A heap gives you the smallest value first, however you put them in. Use it as a priority queue: the next event, the nearest place, the most urgent job.
 
 ```myla
-import std.heap as heap
-from std.heap import Heap
+import std.collections.heap as heap
+from std.collections.heap import Heap
 
 fun main() {
     var h: Heap<int> = heap.of([5, 1, 4])
@@ -43,8 +43,8 @@ A `Heap<T>` compares the values themselves: numbers, `char`, `str`, or a type of
 A `KeyedHeap<T>` holds values of any type. You give each a number, and the smallest number comes first:
 
 ```myla
-import std.heap as heap
-from std.heap import KeyedHeap
+import std.collections.heap as heap
+from std.collections.heap import KeyedHeap
 
 fun main() {
     var jobs: KeyedHeap<str> = heap.keyed_new()

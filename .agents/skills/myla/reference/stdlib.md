@@ -1,10 +1,12 @@
 # Standard library API index
 
-Read from the source, `lib/std/*.my` (November 2026); the prose reference is `docs/Language/Standard-library.md` and one page per module below it. Re-check a signature with `grep -n "fun name" lib/std/<module>.my` before relying on a detail.
+Read from the source, `lib/std/` (November 2026); the prose reference is `docs/Language/Standard-library.md` and one page per module below it. Re-check a signature with `grep -rn "fun name" lib/std/` before relying on a detail.
 
 Implicit modules (methods in every program, no import): `std.str`, `std.char`, `std.int`, `std.float`, `std.list`, `std.option`, `std.map`, `std.hash`.
 
-Other modules: `std.algebra`, `std.archive`, `std.args`, `std.bench`, `std.bigint`, `std.bitset`, `std.btree`, `std.bmp`, `std.bytes`, `std.cache`, `std.checksum`, `std.compress`, `std.csv`, `std.dbus`, `std.deque`, `std.digest`, `std.draw`, `std.encoding`, `std.fmt`, `std.font`, `std.fs`, `std.gif`, `std.glob`, `std.graph`, `std.grid`, `std.heap`, `std.http`, `std.image`, `std.imgproc`, `std.imageio`, `std.ini`, `std.io`, `std.ioerror`, `std.iter`, `std.jpeg`, `std.json`, `std.log`, `std.math`, `std.net`, `std.num`, `std.path`, `std.platform` (with `std.rt`: internal), `std.png`, `std.pnm`, `std.process`, `std.qoi`, `std.random`, `std.regex`, `std.set`, `std.signal`, `std.slice`, `std.task`, `std.term`, `std.test`, `std.text`, `std.tiff`, `std.time`, `std.toml`, `std.unicode`, `std.unionfind`, `std.url`, `std.uuid`, `std.vector` (with `std.matrix`, `std.quaternion` and the `32` twins), `std.window`, `std.xml`, `std.yaml`, and the gdb helper `lib/debug/myla_gdb.py`.
+Folders: the picture formats, `imageio` and `imgproc` are under `std.image` (a module too), `json`, `toml`, `yaml`, `xml`, `csv` and `ini` under `std.data`, `btree`, `deque`, `heap`, `bitset`, `cache`, `graph`, `grid` and `unionfind` under `std.collections`, `vector`, `matrix`, `quaternion` (and `32` twins) and `algebra` under `std.linalg`, the locales under `std.locale`; the old paths (`std.json`) are errors that name the new one.
+
+Other modules: `std.linalg.algebra`, `std.archive`, `std.args`, `std.bench`, `std.bigint`, `std.collections.bitset`, `std.collections.btree`, `std.image.bmp`, `std.bytes`, `std.collections.cache`, `std.checksum`, `std.compress`, `std.data.csv`, `std.dbus`, `std.collections.deque`, `std.digest`, `std.draw`, `std.encoding`, `std.fmt`, `std.font`, `std.fs`, `std.image.gif`, `std.glob`, `std.collections.graph`, `std.collections.grid`, `std.collections.heap`, `std.http`, `std.image`, `std.image.imgproc`, `std.image.imageio`, `std.data.ini`, `std.io`, `std.ioerror`, `std.iter`, `std.image.jpeg`, `std.data.json`, `std.log`, `std.math`, `std.net`, `std.num`, `std.path`, `std.platform` (with `std.rt`: internal), `std.image.png`, `std.image.pnm`, `std.process`, `std.image.qoi`, `std.random`, `std.regex`, `std.set`, `std.signal`, `std.slice`, `std.task`, `std.term`, `std.test`, `std.text`, `std.image.tiff`, `std.time`, `std.data.toml`, `std.unicode`, `std.collections.unionfind`, `std.url`, `std.uuid`, `std.linalg.vector` (with `std.linalg.matrix`, `std.linalg.quaternion` and the `32` twins), `std.window`, `std.data.xml`, `std.data.yaml`, and the gdb helper `lib/debug/myla_gdb.py`.
 
 ## Conventions
 
@@ -176,10 +178,10 @@ tar (ustar + pax/GNU read; pax written) read/write; zip read only (stored + defl
 - `struct ZipFile { name, kind, mode: int32, mtime: int64, method: int32, flags: int32, crc: uint32, csize: int64, size: int64, offset: int64, … }`
 - `fun zip_list(b: [uint8]) -> Result<[ZipFile], ArchiveError>` · `fun zip_data(b: [uint8], f: ZipFile, max_output: int = 0x7FFFFFFF) -> Result<[uint8], ArchiveError>` · `fun zip_read(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[Entry], ArchiveError>`
 
-## std.algebra: `Zero`, `One`, `Identity`
+## std.linalg.algebra: `Zero`, `One`, `Identity`
 Purpose: the traits of distinguished values (D201): `trait Zero { fun zero() -> Self }`, `trait One { fun one() -> Self }`, `trait Identity { fun identity() -> Self }`, called on a type (`int.zero()`, `Vec3.zero()`, `Mat4.identity()`, `T.zero()` under a bound). Every integer and float type implements `Zero` and `One` here.
 - `pub fun sum<T: Add + Zero>(xs: [T]) -> T`, `pub fun product<T: Mul + One>(xs: [T]) -> T`
-- Gotchas: importing it (or std.vector/matrix/quaternion, which do) makes `zero`/`one` the number types' methods: a program's own `impl Zero for int` of another trait is then a duplicate method. `#test` can't sit on a generic function (its cases are a test function with `assert`).
+- Gotchas: importing it (or std.linalg.vector/matrix/quaternion, which do) makes `zero`/`one` the number types' methods: a program's own `impl Zero for int` of another trait is then a duplicate method. `#test` can't sit on a generic function (its cases are a test function with `assert`).
 - Prose: `docs/Language/Standard-library/Algebra.md`
 
 ## std.args: command-line parsing (getopt and GNU forms)
@@ -217,19 +219,19 @@ Arbitrary-precision integers (Karatsuba, Burnikel-Ziegler). `import std.bigint a
 - Methods: `.is_zero()`, `.is_negative()`, `.signum() -> int`, `.neg()`, `.abs()`, `.pow(exp: uint32)`, `.div_rem(o) -> (BigInt, BigInt)`, `.div_floor(o)`, `.mod_floor(o)`, `.div_euclid(o)`, `.rem_euclid(o)`, `.shl(n: int)`, `.shr(n: int)`, `.bit_len() -> int`, `.to_int64() -> Option<int64>`, `.to_uint64() -> Option<uint64>`, `.to_str_radix(radix: int) -> str`
 - Gotcha: no unary minus (`-x` is `unary '-' requires a numeric operand`): use `x.neg()`. Mixed `BigInt + int` doesn't exist: wrap with `bigint.from_int(n)`.
 
-## std.bitset
-Sets of small non-negative ints, a bit each. `import std.bitset as bitset`.
+## std.collections.bitset
+Sets of small non-negative ints, a bit each. `import std.collections.bitset as bitset`.
 - `#derive(Eq, Hash) struct BitSet` · `fun new() -> BitSet` (growable) · `fun fixed(n: int) -> BitSet` (0..n-1; inserting outside is a failure) · `fun of(xs: [int]) -> BitSet`
 - `.insert(var self, i: int) -> bool`, `.remove(var self, i) -> bool`, `.toggle(var self, i) -> bool`, `.contains(i) -> bool`, `.popcount() -> int`, `.is_empty()`, `.capacity() -> int`, `.cleared() -> BitSet`, `.items() -> [int]`, `.next_from(i: int) -> Option<int>`, `.union(o)`, `.intersection(o)`, `.difference(o)`, `.symmetric_difference(o)`, `.complemented()` (fixed sets), `.is_subset(o) -> bool`, `.is_disjoint(o) -> bool`
 
-## std.bmp
-Windows bitmaps (MYLA-960). `import std.bmp as bmp`; images and errors are std.image's.
+## std.image.bmp
+Windows bitmaps (MYLA-960). `import std.image.bmp as bmp`; images and errors are std.image's.
 - `fun info(b: [uint8]) -> Result<ImageInfo, ImageError>` (`bit_depth`: palette index bits, widest mask, or 8) · `fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError>` (`Rgb`, or `Rgba` with an alpha mask; palettes become `Rgb`) · `fun encode(img: Image8) -> [uint8]` (24-bit `BI_RGB`, or 32-bit `BI_BITFIELDS` with a V4 header when the image has alpha; gray repeated)
 - Reads 1/4/8 bits with a palette (`BI_RGB`, `BI_RLE4`, `BI_RLE8`), 16 (5-5-5 or bit fields), 24, 32 (`BI_RGB` is opaque RGB; `BI_BITFIELDS`/`BI_ALPHABITFIELDS`); core (12-byte) to V5 headers; negative height top-down. Channels under 8 bits scale as Pillow, `v * 255 / (2^bits - 1)` truncated. RLE: skipped pixels are index 0, runs cut at the row's end. JPEG/PNG inside: `Unsupported`.
 - Prose: `docs/Language/Standard-library/Bmp.md`
 
-## std.btree
-Sorted map and set (B+ tree in an arena; O(log n)). `import std.btree as btree`.
+## std.collections.btree
+Sorted map and set (B+ tree in an arena; O(log n)). `import std.collections.btree as btree`.
 - `struct SortedMap<K, V>` (`K: Ord`) · `fun new<K: Ord, V>() -> SortedMap<K, V>` · `fun of<K: Ord, V>(pairs: [(K, V)]) -> SortedMap<K, V>`
   - `.insert(var self, k: K, v: V) -> Option<V>` (old value) · `.get(k) -> Option<V>` · `.contains(k) -> bool` · `.remove(var self, k) -> Option<V>` · `.len() -> int` · `.is_empty() -> bool`
   - `.first() -> Option<(K, V)>` · `.last()` · `.floor(k) -> Option<(K, V)>` (greatest ≤ k) · `.ceiling(k)` (least ≥ k) · `.range(lo: K, hi: K) -> [(K, V)]` (lo inclusive, hi exclusive)
@@ -250,8 +252,8 @@ Import: `import std.bytes as bytes`.
 - Gotcha: a decoder can't take a reader as a parameter and advance it (parameters are immutable): keep it in a field of the decoder's struct and read in `var self` methods, `self.r.u16_be()`. Reads are calls the compiler doesn't inline, about 2x a hand-written loop: a hot bit loop may keep the documented fields `acc`, `n`, `next` in locals (page, "In a hot loop")
 - Prose: `docs/Language/Standard-library/Bytes.md`
 
-## std.cache
-LRU cache and memoising. `import std.cache as cache`.
+## std.collections.cache
+LRU cache and memoising. `import std.collections.cache as cache`.
 - `struct Lru<K, V>` (`K: Eq + Hash`) · `fun new<K: Eq + Hash, V>(capacity: int) -> Lru<K, V>` (capacity < 1 keeps nothing)
   - `.len()` · `.is_empty()` · `.capacity() -> int` · `.contains(k) -> bool` (no use) · `.get(var self, k) -> Option<V>` (marks it used: needs `var`) · `.peek(k) -> Option<V>` (no use) · `.put(var self, k, v) -> Option<(K, V)>` (the evicted entry) · `.remove(var self, k) -> Option<V>` · `.clear(var self)` · `.keys() -> [K]` · `.items() -> [(K, V)]` (most recent first)
 - `struct Memo<K, V>` · `fun new_memo<K: Eq + Hash, V>(f: (K) -> V) -> Memo<K, V>` · `fun recursive<K: Eq + Hash, V>(step: (K, [K: V]) -> Result<V, K>) -> Memo<K, V>`
@@ -275,8 +277,8 @@ DEFLATE (RFC 1951) inflate and deflate; gzip and zlib containers; as functions a
 - PackBits: `fun packbits_decode(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError>` (a run cut short: `Truncated`) · `fun packbits_encode(b: [uint8]) -> [uint8]`
 - Gotcha: works on `[uint8]`, not `str`: `bytes.from_str(s)` / `bytes.to_str(b)` from `std.bytes`.
 
-## std.csv
-RFC 4180 CSV (Go/Python-strict semantics). `import std.csv as csv`.
+## std.data.csv
+RFC 4180 CSV (Go/Python-strict semantics). `import std.data.csv as csv`.
 - `enum CsvErrorKind { BareQuote, UnclosedQuote, AfterQuote, FieldCount, DuplicateName, Io }` · `struct CsvError { kind, line: int, col: int }` (`f"{e}"` = `line:col: msg`)
 - `fun parse(text: str) -> Result<[[str]], CsvError>` · `fun parse_with(text: str, delim: char) -> Result<[[str]], CsvError>`
 - `fun parse_records(text: str) -> Result<[[str: str]], CsvError>` (first row is the header; each row a map) · `fun parse_records_with(text, delim: char)`
@@ -295,8 +297,8 @@ RFC 4180 CSV (Go/Python-strict semantics). `import std.csv as csv`.
 - Gotchas: in `match req` write the bare variants (`Call(m) =>`); `await bus.call(...)?` parses as `await (… ?)`: write `(await bus.call(...))?`.
 - Prose: `docs/Language/Standard-library/Dbus.md`
 
-## std.deque
-Ring-buffer double-ended queue (also the FIFO queue). `import std.deque as deque`.
+## std.collections.deque
+Ring-buffer double-ended queue (also the FIFO queue). `import std.collections.deque as deque`.
 - `struct Deque<T>` · `fun new<T>() -> Deque<T>` · `fun with_capacity<T>(n: int) -> Deque<T>` · `fun of<T>(xs: [T]) -> Deque<T>`
 - `.len() -> int` · `.is_empty() -> bool` · `.push_back(var self, v: T)` · `.push_front(var self, v: T)` · `.pop_back(var self) -> Option<T>` · `.pop_front(var self) -> Option<T>` · `.front() -> Option<T>` · `.back() -> Option<T>` · `.get(i: int) -> Option<T>` · `.set(var self, i: int, v: T)` (out of bounds: failure) · `.iter() -> DequeIter<T>` (`Iterator<T>`, front to back) · `.items() -> [T]`
 - Gotcha: `pop_front()` is an `Option`: `print(q.pop_front())` doesn't type-check; no `d[i]` indexing (use `get`/`set`).
@@ -309,7 +311,7 @@ MD5, SHA-1, SHA-224/256, SHA-384/512, HMAC. `import std.digest as digest`.
 - HMAC: `fun hmac<D: Digest>(d: D, key: [uint8], msg: [uint8]) -> [uint8]` (`hmac(digest.new_sha256(), k, m)`); `hmac_md5(key: [uint8], msg: [uint8])`, `hmac_md5_hex(key: str, msg: str) -> str`, and `hmac_sha1`, `hmac_sha256`, `hmac_sha512` with `_hex` twins.
 
 ## std.draw: 2D vector drawing (paths, rasteriser, canvas)
-Paths, an exact-area coverage rasteriser and an RGBA canvas over std.image's `Image8` (MYLA-968). `import std.draw as draw`. Coordinates are `float32` pixels, y down; points `Vec2` (std.vector32), transforms `Mat3` (std.matrix32).
+Paths, an exact-area coverage rasteriser and an RGBA canvas over std.image's `Image8` (MYLA-968). `import std.draw as draw`. Coordinates are `float32` pixels, y down; points `Vec2` (std.linalg.vector32), transforms `Mat3` (std.linalg.matrix32).
 - `struct Path { segs: [Seg], … }`, `enum Seg { Move(Vec2), Line(Vec2), Quad(Vec2, Vec2), Cubic(Vec2, Vec2, Vec2), Close }`. `fun path() -> Path`; `var self`: `.move_to(x, y)`, `.line_to(x, y)`, `.quad_to(cx, cy, x, y)`, `.cubic_to(c1x, c1y, c2x, c2y, x, y)`, `.arc(cx, cy, r, start, end)`, `.close()`, `.append(other)`; `.is_empty()`, `.transformed(m: Mat3) -> Path`, `.bounds() -> Option<(Vec2, Vec2)>` (control points included), `.flatten(tolerance = 0.25) -> [[Vec2]]` (a closed subpath ends at its first point again), `.stroked(style: Stroke, tolerance = 0.25) -> Path` (an outline to fill non-zero). Shapes: `rect(x, y, w, h)`, `rounded_rect(x, y, w, h, r)`, `circle(cx, cy, r)`, `ellipse(cx, cy, rx, ry)`, `polygon(points: [Vec2])`, `polyline(points)`, `line(x0, y0, x1, y1)`. `const TOLERANCE: float32 = 0.25`.
 - Rasteriser: `enum FillRule { NonZero, EvenOdd }`, `struct Mask { image: Image8, x: int, y: int }` (Gray coverage placed at `(x, y)`). `fun rasterize(path, rule = FillRule.NonZero, tolerance = TOLERANCE) -> Mask` (a tight mask anywhere; a box past 2^28 pixels panics), `rasterize_clipped(path, clip: Rect, rule = …, tolerance = …) -> Mask`, `coverage(path, width, height, rule = …, tolerance = …) -> Image8`. Exact area per pixel (FreeType's / font-rs's signed-area accumulation); an empty mask is 0 by 0 at `(0, 0)`.
 - Canvas: `struct Canvas { image: Image8 (RGBA, straight alpha), transform: Mat3, clip: Rect, masked: bool }`; `fun canvas(img: Image8) -> Canvas` (converted to RGBA), `blank(w, h, background: Color)`. `var self`: `.save()`, `.restore()`, `.translate(dx, dy)`, `.scale(sx, sy)`, `.rotate(angle)`, `.concat(m)`, `.set_transform(m)`, `.clip_to(r: Rect)`, `.clip_path(path, rule = FillRule.NonZero)` (anti-aliased: every later drawing's coverage times the path's, `clear`/`set_pixel` mixed by it; nested clips multiply; kept by `save`/`restore`; a path of whole pixels stays a rectangle clip with no mask), `.clear(color)`, `.fill(path, paint, rule = FillRule.NonZero)`, `.fill_rect(x, y, w, h, paint)`, `.stroke(path, style, paint)`, `.fill_mask(m: Mask, paint)` (a solid paint without a clip path takes a fast row-wise path, same bytes), `.scroll(r: Rect, dx: int, dy: int)` (moves `r`'s pixels within it, the uncovered strip left; no blending), `.draw_image(src: Image8, x: int, y: int, opacity: float32 = 1.0)`, `.draw_image_scaled(src, dst: Rect, filter = Filter.Bilinear)` (`enum Filter { Nearest, Bilinear }`), `.begin_layer(opacity: float32 = 1.0, bounds: Option<Rect> = None)` / `.end_layer()` (a group drawn into a transparent buffer over the clip, composited once with the opacity as `draw_image` does; nests; saves and restores the state; inside it `image` is the buffer at `(ox, oy)`, coordinates stay the canvas's), `.shadow(path, blur: float32, dx: float32, dy: float32, color)` (coverage moved by `(dx, dy)` pixels, Gaussian of std dev `blur` px, kernel ceil(3 blur) a side; draw the shape after it), `.shadow_mask(path, blur, dx, dy) -> Mask` (that coverage over the whole canvas, to keep: `fill_mask(m, Paint.Solid(color))` draws the same shadow); `.width()`, `.height()`, `.clip_bounds() -> Rect`. Paths, strokes and paints go through `transform`; masks, images and pixel art are placed in pixels. Source-over, each result rounded once.
@@ -383,8 +385,8 @@ Import: `import std.fs as fs`. `IoError`, `from_errno` and `io_error_name` are r
   - Ignored `Result`s must be bound (`let r = fs.remove_dir_all(d)`).
 - Prose: `docs/Language/Standard-library/Fs.md`
 
-## std.gif: GIF images and animations
-GIF87a/GIF89a read and written (MYLA-964): palettes, transparency, interlacing, delays, disposal, the NETSCAPE2.0 loop count; LZW from std.compress. `import std.gif as gif`, `from std.gif import Animation, Frame, Disposal` (struct literals need the import).
+## std.image.gif: GIF images and animations
+GIF87a/GIF89a read and written (MYLA-964): palettes, transparency, interlacing, delays, disposal, the NETSCAPE2.0 loop count; LZW from std.compress. `import std.image.gif as gif`, `from std.image.gif import Animation, Frame, Disposal` (struct literals need the import).
 - `enum Disposal { Unspecified, Keep, Background, Previous }` (`Eq`, `Format`, `d.code()` 0 to 3; `disposal_of(n)`, 4 to 7 `Unspecified`). `struct Frame { image: Image8, x: int, y: int, delay_ms: int, disposal: Disposal }` (the frame's own rectangle). `struct Animation { width, height, loops: int (0 forever, -1 no loop extension), background: Color, frames: [Frame] }`; `background` is the canvas at first and what `Background` clears to (decoded as Pillow: the first frame's transparent colour with alpha 0, else the global background colour, opaque).
 - `decode(b, max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError>` (the first frame as shown, the whole canvas, `Rgba`), `decode_all(b, max_pixels = …) -> Result<Animation, ImageError>` (every frame its own rectangle, `Rgba`; the transparent index alpha 0, keeping its colour), `info(b) -> Result<ImageInfo, ImageError>` (frames counted). The canvas grows to hold the first frame; `max_pixels` counts each frame's rectangle plus a canvas per frame, all frames together.
 - `composite(a: Animation) -> [Image8]`: each frame as shown (Pillow's frames exactly over the corpus): alpha 0 leaves the canvas, other pixels replace it, clipped; then the frame's disposal.
@@ -398,8 +400,8 @@ Import: `import std.glob as glob`. Syntax: `*`, `?`, `[a-z]`, `[!…]`, `\`, and
 - `pub fun glob(pattern: str) -> Result<[str], IoError>`, `pub fun glob_in(dir: str, pattern: str) -> Result<[str], IoError>`
 - Prose: `docs/Language/Standard-library/Glob.md`
 
-## std.graph
-Searches over a neighbour function (no stored graph). `import std.graph as graph`. Nodes: any `T: Eq + Hash`; weights `int64`, never negative (a negative weight or overflow is a failure).
+## std.collections.graph
+Searches over a neighbour function (no stored graph). `import std.collections.graph as graph`. Nodes: any `T: Eq + Hash`; weights `int64`, never negative (a negative weight or overflow is a failure).
 - `struct Path<T> { nodes: [T], cost: int64 }` · `enum GraphError { Cycle }`
 - `fun bfs<T: Eq + Hash>(start: T, next: (T) -> [T]) -> [T: int]` (distances, in visiting order)
 - `fun bfs_path<T: Eq + Hash>(start: T, goal: (T) -> bool, next: (T) -> [T]) -> Option<Path<T>>`
@@ -411,15 +413,15 @@ Searches over a neighbour function (no stored graph). `import std.graph as graph
 - Dense (nodes 0..n-1, 4-10x faster; `-1` = unreached): `fun bfs_dense(n: int, start: int, next: (int) -> [int]) -> [int]` · `fun dijkstra_dense(n: int, start: int, next: (int) -> [(int, int64)]) -> [int64]`
 - Gotcha: edge weights are `int64`: write `1i64` in the neighbour lambda.
 
-## std.grid
-2-D grid, positions are `(x, y)` tuples (`y` down). `import std.grid as grid`.
+## std.collections.grid
+2-D grid, positions are `(x, y)` tuples (`y` down). `import std.collections.grid as grid`.
 - `#derive(Eq, Hash) struct Grid<T> { width: int, height: int, cells: [T] }` · `enum GridError { Ragged(int, int, int) }`
 - `fun new<T>(width: int, height: int, fill: T) -> Grid<T>` · `fun of<T>(rows: [[T]]) -> Result<Grid<T>, GridError>` · `fun parse(text: str) -> Result<Grid<char>, GridError>` · `fun parse_with<T>(text: str, f: (char) -> T) -> Result<Grid<T>, GridError>`
 - `.in_bounds(p: (int, int)) -> bool` · `.at(p) -> Option<T>` · `.set(var self, p, v: T)` · `.neighbours4(p) -> [(int, int)]` · `.neighbours8(p)` · `.index(p) -> int` · `.pos(i: int) -> (int, int)` · `.positions() -> [(int, int)]` · `.row(y: int) -> [T]` · `.column(x: int) -> [T]` · `.map<U>(f: (T) -> U) -> Grid<U>` · `.transposed() -> Grid<T>`
 - With `T: Eq`: `.find(v: T) -> Option<(int, int)>`, `.find_all(v) -> [(int, int)]`. With `T: Format`: `.text() -> str` (no trailing newline).
 
-## std.heap
-Binary heaps. `import std.heap as heap`.
+## std.collections.heap
+Binary heaps. `import std.collections.heap as heap`.
 - `struct Heap<T>` (`T: Ord`, least first unless max) · `fun new<T: Ord>() -> Heap<T>` · `fun max_new<T: Ord>() -> Heap<T>` · `fun of<T: Ord>(xs: [T]) -> Heap<T>` (O(n)) · `fun max_of<T: Ord>(xs: [T]) -> Heap<T>`
   - `.len()` · `.is_empty()` · `.push(var self, x: T)` · `.pop(var self) -> Option<T>` · `.peek() -> Option<T>` · `.iter() -> HeapIter<T>` (pops a copy, in pop order; `Iterator<T>`) · `.into_sorted(self) -> [T]` (pop order)
 - `struct KeyedHeap<T>` (any `T`, `int64` priority, least first) · `fun keyed_new<T>() -> KeyedHeap<T>`
@@ -493,7 +495,7 @@ async fun main() {
 ```
 
 ## std.image
-The image type of the codecs, std.imgproc, std.draw (D313, MYLA-959). `import std.image as image`, `from std.image import Image8, Layout, Color` (struct literals need the import).
+The image type of the codecs, std.image.imgproc, std.draw (D313, MYLA-959). `import std.image as image`, `from std.image import Image8, Layout, Color` (struct literals need the import).
 - `pub struct Image<S> { width: int, height: int, layout: Layout, data: [S] }` (`Eq`), samples interleaved row by row: `data[(y * width + x) * channels + c]`. `typealias Image8 = Image<uint8>`, `Image16`, `ImageF` (`float32`). `enum Layout { Gray, GrayAlpha, Rgb, Rgba }` with `channels()`, `has_alpha()`, `is_color()`, `Format` (`"gray+alpha"`); `layout_of(n) -> Option<Layout>`.
 - `trait Sample` (`uint8`, `uint16`, `float32`; called on the type): `max_value()`, `s.to_f32()` (unscaled), `from_f32(v)` (rounded, clamped), `s.to_unorm8()`, `from_unorm8(v)`, `luma(r, g, b)` (BT.601; integers `(R*19595 + G*38470 + B*7471 + 0x8000) >> 16`, Pillow's `convert("L")` exactly), `s.mul_alpha(a)`, `s.div_alpha(a)` (Pillow's `"RGBa"` and back).
 - `struct Color { r, g, b, a: uint8 }` (straight alpha, `Eq`, `Hash`, `Format` `#rrggbbaa`): `rgb(r, g, b)`, `rgba(r, g, b, a)`, `parse_color(s) -> Option<Color>` (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), `c.with_alpha(a)`, `c.lerp(d, t: float32)`. `struct Rect { x, y, w, h: int }`: `rect(x, y, w, h)`, `r.contains(x, y)`, `r.is_empty()`, `r.intersect(o)` (`rect(0, 0, 0, 0)` if none).
@@ -507,17 +509,17 @@ The image type of the codecs, std.imgproc, std.draw (D313, MYLA-959). `import st
 - Gotchas: no `impl Image<uint8>` (refused): 8-bit-only code is generic over `Sample` or a free function of `Image8`. Generic calls need the sample type from outside (`var img: Image8 = image.new(…)`, `from_data<uint8>(…)`). Keep `#test` images to a few pixels: the interpreter is slow.
 - Prose: `docs/Language/Standard-library/Image.md`
 
-## std.imageio
-Every image format at once (MYLA-966): PNG, JPEG, GIF, TIFF, BMP, PNM (PBM/PGM/PPM/PAM), QOI through their codecs. `import std.imageio as imageio`, `from std.imageio import Format`; images and errors are std.image's.
+## std.image.imageio
+Every image format at once (MYLA-966): PNG, JPEG, GIF, TIFF, BMP, PNM (PBM/PGM/PPM/PAM), QOI through their codecs. `import std.image.imageio as imageio`, `from std.image.imageio import Format`; images and errors are std.image's.
 - `#derive(Eq, Hash) enum Format { Png, Jpeg, Gif, Tiff, Bmp, Pnm, Qoi }`: `f.name()` (`"jpeg"`, as `ImageInfo.format`), `f.extension()` (`"jpg"`, `"tif"`, no dot), `f.lossless()` (false for JPEG, GIF); `formats() -> [Format]`. `f"{f}"` is `f.name()` (`impl Format`, MYLA-953).
 - `sniff(b: [uint8]) -> Option<Format>` (magic bytes: PNG's signature, `FF D8 FF`, `GIF87a`/`GIF89a`, `II*\0`/`MM\0*` (and BigTIFF's), `BM`, `P1`–`P7` + whitespace, `qoif`) · `format_of(path: str) -> Option<Format>` (extension, any case: .png .jpg .jpeg .jpe .jfif .gif .tif .tiff .bmp .dib .pbm .pgm .ppm .pnm .pam .qoi).
 - Reading (by the contents, never the name; `BadSignature` if no format): `info(b) -> Result<ImageInfo, ImageError>` · `decode(b, max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError>` (the codec's `decode`: a GIF's first frame `Rgba`, a TIFF's first page, a JPEG as stored) · `decode16(b, max_pixels) -> Result<Image16, ImageError>` (PNG, TIFF, PNM at 16 bits, others ×257) · `load(path, max_pixels) -> Result<Image8, ImageError>` and `load16` (file errors `ImageError.Io`; a JPEG turned by its EXIF orientation, `jpeg.apply_orientation`).
 - Writing: `encode(img: Image8, f: Format, quality: int = 90) -> [uint8]` (codecs' defaults; PNG may write a smaller layout: gray, no alpha) · `encode16(img: Image16, f, quality)` (16 bits for PNG, TIFF, PNM) · `save(path, img, quality = 90) -> Result<(), ImageError>` and `save16` (format from the extension; `.pgm`/`.ppm`/`.pbm`/`.pam` that Netpbm kind; unknown extension `Unsupported("extension .webp")`).
-- Gotchas: JPEG is written 4:2:0 at `quality` (default 90; std.jpeg's own default is 85); use `jpeg.encode` for other subsampling. Compare round trips with `back.convert(Layout.Rgba) == img.convert(Layout.Rgba)` (BMP and QOI give gray as RGB, PNG drops an opaque alpha). Importing it costs a program about 50 ms more `check` than std.png alone.
+- Gotchas: JPEG is written 4:2:0 at `quality` (default 90; std.image.jpeg's own default is 85); use `jpeg.encode` for other subsampling. Compare round trips with `back.convert(Layout.Rgba) == img.convert(Layout.Rgba)` (BMP and QOI give gray as RGB, PNG drops an opaque alpha). Importing it costs a program about 50 ms more `check` than std.image.png alone.
 - Prose: `docs/Language/Standard-library/Imageio.md`
 
-## std.imgproc
-Image processing over std.image's `Image<S>` (tier A MYLA-967, tier B MYLA-970). `import std.imgproc as imgproc`. Free functions, image first, chained with `|>`. Integer images in, integer images out (rounded halves up, clamped); signed or fractional results (derivatives, responses, scores, distances) are `ImageF` **in the input's sample units** (0..255 for an `Image8`). Point ops keep alpha; filters treat every channel alike.
+## std.image.imgproc
+Image processing over std.image's `Image<S>` (tier A MYLA-967, tier B MYLA-970). `import std.image.imgproc as imgproc`. Free functions, image first, chained with `|>`. Integer images in, integer images out (rounded halves up, clamped); signed or fractional results (derivatives, responses, scores, distances) are `ImageF` **in the input's sample units** (0..255 for an `Image8`). Point ops keep alpha; filters treat every channel alike.
 - Types: `enum Border { Constant(float32), Replicate, Reflect, Reflect101, Wrap }` (default `Reflect101`; `Constant` in sample units), `enum Filter { Nearest, Bilinear, Bicubic, Area, Lanczos3 }`, `enum Threshold { Binary, BinaryInv, Trunc, ToZero, ToZeroInv }`, `enum Adaptive { Mean, Gaussian }`, `enum Morph { Open, Close, Gradient, TopHat, BlackHat }`, `enum Match { Ssd, Ncc, Zncc }`, `struct Kernel { w, h, data: [float32] }`, `struct Element { w, h, mask: [bool] }`, `struct Region { area: int, bbox: Rect, centroid: Vec2 }`, `struct Components { count, width, height, labels: [int32], stats: [Region] }` (`stats[0]` the background, `c.mask(l)`), `struct Extremes { min, max: float32, min_x, min_y, max_x, max_y: int }`, `struct Integral { width, height, sums: [float64] }` with `.sum(r: Rect) -> float64`
 - Colour, point (Image8 unless noted): `gray` (Pillow's integer luma, drops alpha), `to_rgb`, `to_hsv -> ImageF` (degrees, 0..1), `from_hsv(f: ImageF)`, `to_linear -> ImageF`, `to_srgb(f: ImageF)`, `invert<S>`, `lut(img, table: [uint8])`, `adjust(img, brightness: float32, contrast: float32 = 1.0f32)`, `gamma(img, g: float32)`, `threshold(img, t: uint8, mode = Threshold.Binary, max: uint8 = 255u8)`, `otsu(img) -> uint8`, `adaptive_threshold(img, block: int, c: float32, method = Adaptive.Mean)`, `in_range(img, lo: Color, hi: Color)` (mask), `histogram(img, channel = 0) -> [int]`, `equalize`, `normalize(img, lo: uint8 = 0u8, hi: uint8 = 255u8)`, `normalize_f(f: ImageF) -> Image8`, `abs_diff<S>(a, b)`, `blend<S>(a, b, alpha: float32)`, `apply_mask<S>(img, mask: Image8)` (the last three `Result<Image<S>, ImageError>`, `Mismatch` for sizes)
 - Geometry (generic): `resize(img, w, h, filter = Filter.Bilinear)` (an Image8 is Pillow's `resize` exactly, except RGBA isn't premultiplied), `thumbnail(img, max_w, max_h, filter = Filter.Area)`, `rotate(img, degrees: float32, fill: Color = transparent black, expand = false)` (counterclockwise), `warp_affine(img, m: Mat3, w, h, filter = Filter.Bilinear, border = Border.Constant(0.0f32))`, `warp_perspective(…)` (`m` maps source to result, OpenCV's; pixel (x, y) is the point (x, y)), `affine_from(src: [Vec2], dst: [Vec2]) -> Option<Mat3>` (3 points), `perspective_from` (4), `pad(img, top, right, bottom, left, border = Border.Constant(0.0f32))`, `pyr_down(img, border = …)`, `pyr_up`
@@ -533,8 +535,8 @@ Image processing over std.image's `Image<S>` (tier A MYLA-967, tier B MYLA-970).
 - Gotchas: a `#test` case gives every argument, defaults too; Sobel of an `Image8` is unscaled (a step of 255 gives 1020); `harris` and `good_features` use the first channel only (`gray` first); bad arguments (wrong kernel length, singular warp matrix, even adaptive block) are failures, not `Err`; RGBA resize differs from Pillow's (premultiplied there).
 - Prose: `docs/Language/Standard-library/Imgproc.md`
 
-## std.png
-PNG read and written (D313, MYLA-961). `import std.png as png`, `from std.png import Filter, PngMeta`. Images are std.image's.
+## std.image.png
+PNG read and written (D313, MYLA-961). `import std.image.png as png`, `from std.image.png import Filter, PngMeta`. Images are std.image's.
 - `fun info(b: [uint8]) -> Result<ImageInfo, ImageError>` (size, the layout `decode` gives, `bit_depth` as stored 1..16, `format` "png"; reads up to the first IDAT). `decode(b, max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError>` (16 bits rounded `(v * 255 + 32767) / 65535`), `decode16(b, max_pixels = …) -> Result<Image16, ImageError>` (8 and fewer widened by 257), `decode_with_meta(b, max_pixels = …) -> Result<(Image8, PngMeta), ImageError>`.
 - Layouts: gray, gray+alpha, RGB, RGBA as stored; a palette `Rgb`, or `Rgba` with a `tRNS` (an index past the palette black); gray or RGB with a `tRNS` key `GrayAlpha`/`Rgba` (alpha 0 at the key); gray below 8 bits scaled `v * 255 / (2^d - 1)`. Adam7, the five filters, every chunk's CRC (`Checksum`), `max_pixels` checked at IHDR (`TooLarge`), inflate limited to the size the header claims; an unknown critical chunk `Unsupported`, an unknown ancillary skipped, a missing IEND forgiven when the data is whole.
 - `struct PngMeta { gamma: Option<int64> (×100000), srgb: Option<int>, icc_name: str, icc_profile: [uint8] (inflated, not applied), phys: Option<Phys>, text: [TextChunk] }`, `struct Phys { x: int64, y: int64, meter: bool }`, `struct TextChunk { keyword, text, language, translated: str, compressed: bool }` (tEXt/zTXt Latin-1 given as UTF-8, iTXt UTF-8); all `Eq`.
@@ -542,8 +544,8 @@ PNG read and written (D313, MYLA-961). `import std.png as png`, `from std.png im
 - Gotchas: the variant is `Filter.NoFilter` (not `None`, which is `Option`'s). A decode of an encode can come back in a smaller layout (`img.convert(layout)` restores it). In a `#test` argument pass `max_pixels` and `level`/`filter` explicitly (MYLA-972).
 - Prose: `docs/Language/Standard-library/Png.md`
 
-## std.ini
-INI (configparser-like, no interpolation). `import std.ini as ini`.
+## std.data.ini
+INI (configparser-like, no interpolation). `import std.data.ini as ini`.
 - `enum IniErrorKind { BadSection, NoSeparator, EmptyKey }` · `struct IniError { kind, line: int }` · `struct Ini`
 - `fun new() -> Ini` · `fun parse(text: str) -> Result<Ini, IniError>` · `fun write(doc: Ini) -> str`
 - `.get(section: str, key: str) -> Option<str>` (section "" = before the first header) · `.sections() -> [str]` (without "") · `.keys(section) -> [str]` · `.set(var self, section, key, value)`
@@ -643,8 +645,8 @@ Import: `import std.iter as iter`. Everything is a free function taking the iter
   - Inside your own adapter, loop `while let Some(v) = self.inner.next()`, because a `for` loop works on a copy.
 - Prose: `docs/Language/Standard-library/Iter.md`
 
-## std.jpeg
-JPEG decoding, bit-exact with libjpeg's defaults (islow IDCT, fancy upsampling, its YCbCr tables), so with Pillow (D313, MYLA-962), and baseline encoding byte for byte as libjpeg writes (MYLA-963). `import std.jpeg as jpeg`; `from std.jpeg import Subsampling`.
+## std.image.jpeg
+JPEG decoding, bit-exact with libjpeg's defaults (islow IDCT, fancy upsampling, its YCbCr tables), so with Pillow (D313, MYLA-962), and baseline encoding byte for byte as libjpeg writes (MYLA-963). `import std.image.jpeg as jpeg`; `from std.image.jpeg import Subsampling`.
 - `info(b: [uint8]) -> Result<ImageInfo, ImageError>` (`Gray` for 1 component, `Rgb` for 3 or 4) · `decode(b, max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError>` (`Gray` or `Rgb`, the pixels as stored; CMYK and YCCK converted to RGB) · `decode_with_meta(b, max_pixels) -> Result<(Image8, JpegMeta), ImageError>`.
 - `struct JpegMeta { jfif: bool, density_unit: int, density_x: int, density_y: int, exif: [uint8], orientation: int, icc: [uint8], adobe_transform: int, progressive: bool, components: int }` (`exif` after "Exif\0\0"; `adobe_transform` -1 without APP14).
 - `orientation(b) -> int` (EXIF 1..8, 1 if none) · `apply_orientation<S: Sample>(img: Image<S>, o: int) -> Image<S>` (Pillow's `exif_transpose`: 6 is `rotate90`, 8 `rotate270`).
@@ -653,8 +655,8 @@ JPEG decoding, bit-exact with libjpeg's defaults (islow IDCT, fancy upsampling, 
 - Gotchas: `decode` doesn't apply the EXIF orientation. About 6x Pillow's time natively (12 MP baseline decode 0.42 s, encode at q85 4:2:0 0.3 s); the interpreter is slow, keep `#test` files tiny.
 - Prose: `docs/Language/Standard-library/Jpeg.md`
 
-## std.json
-JSON values, parse/print (Python-compatible messages), typed encode/decode with `#derive(Json)`. `import std.json as json`; `from std.json import Json, JsonError` for the types.
+## std.data.json
+JSON values, parse/print (Python-compatible messages), typed encode/decode with `#derive(Json)`. `import std.data.json as json`; `from std.data.json import Json, JsonError` for the types.
 - `enum Json { Null, Bool(bool), Int(int64), Float(float64), Str(str), Array([Json]), Object([(str, Json)]) }` (an object keeps order and duplicates)
 - `#derive(Eq) enum JsonErrorKind { Syntax, MissingField, WrongType, OutOfRange, UnknownVariant }`
 - `#derive(Eq) struct JsonError { kind: JsonErrorKind, msg: str, line: int32, col: int32, path: str }`: `.message() -> str`; `f"{e}"` is `line:col: msg` (syntax) or `$.items[2].n: msg` (typed)
@@ -668,8 +670,8 @@ JSON values, parse/print (Python-compatible messages), typed encode/decode with 
 - Gotchas: a tuple field has no JSON form (`derive` error: make it a struct); a map needs `str` keys; `decode` refuses an integer beyond int64 that a float64 doesn't hold exactly (`OutOfRange` at line:col); nesting deeper than 200 is an error; a number of any length parses, its digits past the 800th significant one only rounding it (MYLA-795).
 
 ```myla
-import std.json as json
-from std.json import Json, JsonError
+import std.data.json as json
+from std.data.json import Json, JsonError
 
 #derive(Json, Eq)
 enum Kind {
@@ -771,8 +773,8 @@ Import: `import std.path as path`.
 ## std.platform, std.platform.linux_calls, std.platform.platform_wasm, std.platform.platform_windows, std.rt
 Runtime internals, not for programs, which can only import `std.platform` (the others are in `lib/std/myla.toml`'s `[modules] internal`, with the window systems `std.window.x11`, `.wayland`, …; MYLA-2001). `std.rt` is the runtime written in Myla that a native build loads with every program (string concat/compare, maps, printing, files, processes, sockets `sock_*`, the heap, the executor/timers/notifiers, `exit_program`); it uses the `__load64`/`__store64`/`__syscall`… primitives that only the standard library may call (D152). `std.platform` is its OS layer: Linux, on x86-64 and aarch64 alike (the generic system calls, their numbers and layouts from `std.platform.linux_calls`, whose copy `linux_calls_aarch64.my` stands in for it on aarch64, MYLA-758); `platform_wasm.my` and `platform_windows.my` stand in for it on `--target wasm32-wasi` (WASI preview 1: no processes, no sockets, one worker) and `x86_64-windows` (kernel32 and the system DLLs it names: the standard streams, memory, clocks, files and directories (MYLA-704; std.path is `path_windows.my` there), child processes (MYLA-705), random bytes over bcrypt (MYLA-722), the console as the terminal and Ctrl-C and the console's close as SIGINT and SIGTERM (MYLA-707), workers as on Linux (MYLA-703), sockets over Winsock with the poller on an I/O completion port (MYLA-706)); its interface is in Myla's terms (D209): errors as std.ioerror's cause codes, a file's kind, directory entries as names and kinds, `PROCESSES`/`SOCKETS` saying what a target lacks. The only thing a program can usefully take: `from std.platform import TARGET` (`pub const TARGET: str`, `"x86_64-linux"`, `"aarch64-linux"`, `"wasm32-wasi"` or `"x86_64-windows"`: the target being built for). Documented in `docs/Language/Standard-library/Rt.md`.
 
-## std.pnm
-Netpbm images (MYLA-960): PBM, PGM, PPM (plain P1 to P3, binary P4 to P6) and PAM (P7, tuple types of 1 to 4 channels), MAXVAL 1 to 65535. `import std.pnm as pnm`, `from std.pnm import Kind`; images and errors are std.image's.
+## std.image.pnm
+Netpbm images (MYLA-960): PBM, PGM, PPM (plain P1 to P3, binary P4 to P6) and PAM (P7, tuple types of 1 to 4 channels), MAXVAL 1 to 65535. `import std.image.pnm as pnm`, `from std.image.pnm import Kind`; images and errors are std.image's.
 - `fun info(b: [uint8]) -> Result<ImageInfo, ImageError>` (`bit_depth` the bits of MAXVAL) · `fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError>` · `fun decode16(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image16, ImageError>`
 - `fun encode(img: Image8) -> [uint8]` (P5 for `Gray`, P6 for `Rgb`, P7 with alpha) · `fun encode_as(img: Image8, kind: Kind, ascii: bool = false) -> [uint8]` · `fun encode16(img: Image16) -> [uint8]` · `fun encode16_as(img: Image16, kind: Kind, ascii: bool = false) -> [uint8]` (MAXVAL 65535). `enum Kind { Pbm, Pgm, Ppm, Pam }`: PGM/PPM convert to gray/RGB (alpha dropped), PBM thresholds the gray at half scale, PAM keeps the layout and has no plain form (`ascii` ignored).
 - Samples scale rounded half up (`v * 255 / maxval`, `v * 65535 / maxval`); MAXVAL > 255 decodes through 16 bits then `to_unorm8`. PBM 1 is black; PAM `BLACKANDWHITE` 1 is white. Plain samples above MAXVAL are `Corrupt`, binary ones clamped. An unknown TUPLTYPE is read by DEPTH.
@@ -812,8 +814,8 @@ Import: `import std.process as process`.
   - A `Command` is an immutable value (D147).
 - Prose: `docs/Language/Standard-library/Process.md`
 
-## std.qoi
-The Quite OK Image format (MYLA-960), all of version 1.0. `import std.qoi as qoi`; images and errors are std.image's.
+## std.image.qoi
+The Quite OK Image format (MYLA-960), all of version 1.0. `import std.image.qoi as qoi`; images and errors are std.image's.
 - `fun info(b: [uint8]) -> Result<ImageInfo, ImageError>` · `fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError>` (`Rgb` for 3 channels, `Rgba` for 4; the end marker not required) · `fun encode(img: Image8) -> [uint8]` (the reference encoder's bytes; 3 channels for gray and RGB, 4 with alpha; colour space 0)
 - Prose: `docs/Language/Standard-library/Qoi.md`
 
@@ -1033,8 +1035,8 @@ Import: `import std.text as text`.
   - `Scanner.next` is a `var self` method, not `Iterator`.
 - Prose: `docs/Language/Standard-library/Text.md`
 
-## std.tiff
-Baseline TIFF read and written (MYLA-965). `import std.tiff as tiff`.
+## std.image.tiff
+Baseline TIFF read and written (MYLA-965). `import std.image.tiff as tiff`.
 - `decode(b, page: int = 0, max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError>`, `decode16(…) -> Result<Image16, …>` (8 bits ×257), `decode_f32(…) -> Result<ImageF, …>` (floats as stored, integers 0..1). Page 0 the first; past the last `Mismatch`.
 - Reads II and MM, the IFD chain (loop-guarded), strips and tiles (edges cropped), planar 1 and 2, none, PackBits, LZW, Deflate (8, 32946), predictors 2 (8/16/32-bit) and 3 (float32), 1–16-bit unsigned and float32 samples, FillOrder 2, photometric 0 (inverted), 1, 2, 3 (ColorMap: high byte at 8 bits, as Pillow); the first extra sample is alpha (associated unpremultiplied; `ExtraSamples` 0 dropped). Layouts `Gray`, `GrayAlpha`, `Rgb`, `Rgba` (palette → `Rgb`/`Rgba`).
 - `Unsupported(name)`: `"JPEG compression"`, `"old-style JPEG compression"`, `"CCITT G3 compression"` …, `"compression 99"`, `"BigTIFF"`, `"CMYK"`, `"YCbCr"`, …; signed samples, other float sizes, >16-bit integers.
@@ -1072,15 +1074,15 @@ Import: `import std.time as time`. There is no sleep here: use `await task.sleep
   - `MYLA_TIME=virtual` makes the interpreter's clock move only when every task sleeps.
 - Prose: `docs/Language/Standard-library/Time.md`
 
-## std.toml
-TOML 1.0 read/write, positions, typed encode/decode with `#derive(Toml)`. `import std.toml as toml`.
+## std.data.toml
+TOML 1.0 read/write, positions, typed encode/decode with `#derive(Toml)`. `import std.data.toml as toml`.
 - `enum Toml { Str(str), Int(int64), Float(float64), Bool(bool), DateTime(TomlDateTime), Date(TomlDate), Time(TomlTime), Array([Toml]), Table([(str, Toml)]) }` (`Eq`, NaN == NaN)
 - `#derive(Eq) struct TomlDate { year: int32, month: int32, day: int32 }` · `struct TomlTime { hour, minute, second, nanosecond: int32 }` · `struct TomlDateTime { date: TomlDate, time: TomlTime, offset: Option<int32> }` (minutes; `None` = local)
 - `#derive(Eq) enum TomlErrorKind { Syntax, MissingField, WrongType, OutOfRange, UnknownVariant }` · `#derive(Eq) struct TomlError { kind, msg: str, line: int32, col: int32, path: str }` (`.message()`, `Format` as JsonError)
 - `#derive(Eq) struct TomlPos { line, col, end_line, end_col: int32 }` · `struct TomlDoc { root: Toml, … }`
 - `fun parse(text: str) -> Result<Toml, TomlError>` · `fun parse_doc(text: str) -> Result<TomlDoc, TomlError>` · `fun key_pos(d: TomlDoc, path: [str]) -> Option<TomlPos>` · `fun value_pos(d: TomlDoc, path: [str]) -> Option<TomlPos>` · `fun field(t: Toml, key: str) -> Option<Toml>`
 - `fun to_string(doc: Toml) -> str` (round-trips through `parse`) · `fun inline_string(v: Toml) -> str` (one value as on the right of `=`)
-- Typed: `trait ToToml { fun to_toml(self) -> Toml }` · `trait FromToml { fun from_toml(t: Toml) -> Result<Self, TomlError> }` · `fun encode<T: ToToml>(v: T) -> Result<str, TomlError>` (`WrongType` unless it is a table) · `fun decode<T: FromToml>(text: str) -> Result<T, TomlError>` · helpers `wrong_type`, `members`, `member<T>`, `optional_member<T>` as in std.json.
+- Typed: `trait ToToml { fun to_toml(self) -> Toml }` · `trait FromToml { fun from_toml(t: Toml) -> Result<Self, TomlError> }` · `fun encode<T: ToToml>(v: T) -> Result<str, TomlError>` (`WrongType` unless it is a table) · `fun decode<T: FromToml>(text: str) -> Result<T, TomlError>` · helpers `wrong_type`, `members`, `member<T>`, `optional_member<T>` as in std.data.json.
 - Impls: all ints, `float32/64`, `bool`, `str`, `char`, `TomlDateTime`, `TomlDate`, `TomlTime`, `Toml`, `[T]`, `[str: V]`; no `Option<T>` impl (only as a derived struct's field, omitted when `None`).
 - Gotchas: no `as_*`/`at` helpers (match `Toml.Table(ms)` or use `field`); `encode` is a `Result`, `json.encode` isn't. Enums as with JSON: `"Red"`, `{ Dot = x }`, `{ Line = [a, b] }`.
 
@@ -1098,8 +1100,8 @@ Purpose: text beyond ASCII from the UCD 15.1.0 (MYLA-983). `import std.unicode a
   - No normalisation (NFC/NFD), word or sentence boundaries, bidi or collation.
 - Prose: `docs/Language/Standard-library/Unicode.md`
 
-## std.unionfind
-Disjoint sets over 0..n-1 (path compression + union by rank). `import std.unionfind as unionfind`.
+## std.collections.unionfind
+Disjoint sets over 0..n-1 (path compression + union by rank). `import std.collections.unionfind as unionfind`.
 - `struct UnionFind` · `fun new(n: int) -> UnionFind`
 - `.len() -> int` · `.sets() -> int` · `.add(var self) -> int` (new element) · `.find(var self, x: int) -> int` · `.union(var self, a, b) -> bool` (false if already joined) · `.same(var self, a, b) -> bool` · `.size_of(var self, x) -> int` · `.groups(var self) -> [[int]]`
 - Gotcha: `find`, `same`, `size_of`, `groups` take `var self` (path compression): the union-find must be a `var`.
@@ -1133,13 +1135,13 @@ Import: `import std.uuid as uuid`.
 - `pub struct Generator`, `pub fun generator(rng: random.Rng) -> Generator`, with `.v4() -> Uuid` and `.v7(unix_ms: int64) -> Uuid` (`var self`)
 - Prose: `docs/Language/Standard-library/Uuid.md`
 
-## std.vector, std.matrix, std.quaternion (and std.vector32, std.matrix32, std.quaternion32)
+## std.linalg.vector, std.linalg.matrix, std.linalg.quaternion (and std.linalg.vector32, std.linalg.matrix32, std.linalg.quaternion32)
 Purpose: linear algebra for graphics and numerics (D201, MYLA-587). The plain modules are `float64`, the `32` ones `float32` with the same names (`vector32.Vec3`), all six GENERATED by `scripts/gen_std_linalg.py` (edit the script; `--check` in `test_linalg`). `x.to_f32()` / `x.to_f64()` convert between twins.
-- std.vector: `Vec2`/`Vec3`/`Vec4` `{ x, y[, z[, w]] }` (`#derive(Eq, Hash)`, print `(1, 2, 3)`), `vec3(x, y, z)`, `splat3(s)`, `Vec3.zero()`, `Vec3.one()`. Operators: `+ - * /` by component, `v * s`, `s * v`, `v / s`, `-v`, `v[i]`, `v[i] = s`. Methods: `dot`, `length`, `length_squared`, `normalized` (NaN for zero), `try_normalized -> Option`, `distance`, `distance_squared`, `lerp(o, t)`, `min`, `max`, `abs`, `min_element`, `max_element`, `reflect(n)`, `project_onto(o)`, `angle_between(o)`, `to_list`; `Vec2.perp()`, `perp_dot`, `extend(z)`; `Vec3.cross(o)`, `extend(w)`, `truncate()`; `Vec4.truncate()`. `Vector { data: [S] }` of any length: `vector(xs)`, `zeros(n)`, `filled(n, v)`, the same operators (lengths checked: `vector lengths differ: 2 and 3`), `len`, `dot`, `length`, `normalized`, `distance`, `sum`, `map(f)`, `to_list`.
-- std.matrix: column-major `Mat2`/`Mat3`/`Mat4`, fields = columns `x_axis`, `y_axis`, `z_axis`, `w_axis`; `m * v` (column vectors: `a * b * v` applies `b` first). `mat3(c0, c1, c2)` (columns), `mat3_from_rows(r0, r1, r2)`, `Mat3.identity()`, `Mat3.zero()`. Operators: `a * b`, `m * v`, `m * s`, `s * m`, `+`, `-`, `-m`, `m[(row, col)]` (and `= s`), `m[i]` a column (and `= col`). Methods: `col(i)`, `row(i)`, `transpose`, `determinant`, `inverse -> Option`, `trace`, `to_list` (column-major), `to_matrix`; `Mat3.to_mat4()`, `transform_point2`, `transform_vector2`; `Mat4.upper_left()`, `transform_point3` (affine, no divide), `transform_vector3`, `project_point3` (divides by w). Free functions: `rotation2(a) -> Mat2`, `translation2d(v)`, `rotation2d(a)`, `scaling2d(v)` (affine Mat3); `translation(v)`, `scaling(v)`, `rotation_x/y/z(a)`, `rotation_axis(axis, a)`, `look_at_rh(eye, center, up)`, `perspective_rh_gl(fov_y, aspect, near, far)` / `orthographic_rh_gl(l, r, b, t, n, f)` (depth -1..1), `perspective_rh` / `orthographic_rh` (depth 0..1). `Matrix { rows, cols, data }` (column-major): `matrix(r, c, data)`, `from_rows([[…]])`, `zero_matrix(r, c)`, `identity(n)`; `*` by Matrix/Vector/scalar, `+`, `-`, `m[(r, c)]`, `row`, `col`, `transpose`, `determinant`, `inverse` (Gauss-Jordan, partial pivoting; None only for a pivot of 0, as LAPACK); shape errors are runtime errors (`matrix shapes don't fit: 2x3 * 2x3`), and so is a shape past what a list holds (counted in int64: `a 65536x65536 matrix takes 4294967296 elements, …`), a row or column out of range (`column 3 out of range for a 2x3 matrix`) and a `Vector`'s index (`index 5 out of range for a vector of 2`). Fixed matrices print by rows `[(1, 0), (0, 1)]`, a `Matrix` `[[1, 0], [0, 1]]`.
-- std.quaternion: `Quat { x, y, z, w }`: `from_axis_angle(axis, a)`, `from_rotation_x/y/z(a)`, `from_euler_xyz(x, y, z)` (x first), `quat(x, y, z, w)`, `Quat.identity()`. `a * b` (b first), `q * v` rotates a `Vec3`, `q * s`, `+`, `-`, `-q`. Methods: `dot`, `length`, `normalized`, `conjugate`, `inverse`, `slerp(end, t)`, `to_mat3`, `to_mat4`, `to_axis_angle -> (Vec3, S)`.
+- std.linalg.vector: `Vec2`/`Vec3`/`Vec4` `{ x, y[, z[, w]] }` (`#derive(Eq, Hash)`, print `(1, 2, 3)`), `vec3(x, y, z)`, `splat3(s)`, `Vec3.zero()`, `Vec3.one()`. Operators: `+ - * /` by component, `v * s`, `s * v`, `v / s`, `-v`, `v[i]`, `v[i] = s`. Methods: `dot`, `length`, `length_squared`, `normalized` (NaN for zero), `try_normalized -> Option`, `distance`, `distance_squared`, `lerp(o, t)`, `min`, `max`, `abs`, `min_element`, `max_element`, `reflect(n)`, `project_onto(o)`, `angle_between(o)`, `to_list`; `Vec2.perp()`, `perp_dot`, `extend(z)`; `Vec3.cross(o)`, `extend(w)`, `truncate()`; `Vec4.truncate()`. `Vector { data: [S] }` of any length: `vector(xs)`, `zeros(n)`, `filled(n, v)`, the same operators (lengths checked: `vector lengths differ: 2 and 3`), `len`, `dot`, `length`, `normalized`, `distance`, `sum`, `map(f)`, `to_list`.
+- std.linalg.matrix: column-major `Mat2`/`Mat3`/`Mat4`, fields = columns `x_axis`, `y_axis`, `z_axis`, `w_axis`; `m * v` (column vectors: `a * b * v` applies `b` first). `mat3(c0, c1, c2)` (columns), `mat3_from_rows(r0, r1, r2)`, `Mat3.identity()`, `Mat3.zero()`. Operators: `a * b`, `m * v`, `m * s`, `s * m`, `+`, `-`, `-m`, `m[(row, col)]` (and `= s`), `m[i]` a column (and `= col`). Methods: `col(i)`, `row(i)`, `transpose`, `determinant`, `inverse -> Option`, `trace`, `to_list` (column-major), `to_matrix`; `Mat3.to_mat4()`, `transform_point2`, `transform_vector2`; `Mat4.upper_left()`, `transform_point3` (affine, no divide), `transform_vector3`, `project_point3` (divides by w). Free functions: `rotation2(a) -> Mat2`, `translation2d(v)`, `rotation2d(a)`, `scaling2d(v)` (affine Mat3); `translation(v)`, `scaling(v)`, `rotation_x/y/z(a)`, `rotation_axis(axis, a)`, `look_at_rh(eye, center, up)`, `perspective_rh_gl(fov_y, aspect, near, far)` / `orthographic_rh_gl(l, r, b, t, n, f)` (depth -1..1), `perspective_rh` / `orthographic_rh` (depth 0..1). `Matrix { rows, cols, data }` (column-major): `matrix(r, c, data)`, `from_rows([[…]])`, `zero_matrix(r, c)`, `identity(n)`; `*` by Matrix/Vector/scalar, `+`, `-`, `m[(r, c)]`, `row`, `col`, `transpose`, `determinant`, `inverse` (Gauss-Jordan, partial pivoting; None only for a pivot of 0, as LAPACK); shape errors are runtime errors (`matrix shapes don't fit: 2x3 * 2x3`), and so is a shape past what a list holds (counted in int64: `a 65536x65536 matrix takes 4294967296 elements, …`), a row or column out of range (`column 3 out of range for a 2x3 matrix`) and a `Vector`'s index (`index 5 out of range for a vector of 2`). Fixed matrices print by rows `[(1, 0), (0, 1)]`, a `Matrix` `[[1, 0], [0, 1]]`.
+- std.linalg.quaternion: `Quat { x, y, z, w }`: `from_axis_angle(axis, a)`, `from_rotation_x/y/z(a)`, `from_euler_xyz(x, y, z)` (x first), `quat(x, y, z, w)`, `Quat.identity()`. `a * b` (b first), `q * v` rotates a `Vec3`, `q * s`, `+`, `-`, `-q`. Methods: `dot`, `length`, `normalized`, `conjugate`, `inverse`, `slerp(end, t)`, `to_mat3`, `to_mat4`, `to_axis_angle -> (Vec3, S)`.
 - JSON (D206): arrays, as glTF writes them: `Vec3` `[1.0, 2.0, 3.0]`, `Mat4` 16 numbers column by column, `Quat` `[x, y, z, w]`, `Vector` an array, `Matrix` `{"rows", "cols", "data"}`; so a `#derive(Json)` struct can hold them. Wrong length / non-number / shape mismatch are `JsonError`s with a path (`$[2]: expected a number, found a string`).
-- Gotchas: radians everywhere, right-handed; `MatN.inverse` is the adjugate over the determinant, None when that is 0 (an exactly singular matrix of small integers) or the inverse isn't finite, a matrix of tiny or huge elements scaled by a power of two first (a float32 one computed in float64); `m.is_finite()`; `Format` applies its spec to each element (`f"{v:.2}"` is `(1.00, 2.50)`); `length` and `normalized` scale a vector whose squares would over- or underflow; a JSON `null` component reads as NaN, which std.json writes as `null`; the operator methods beside others of their trait are renamed (`mul$float64`), so use the operators, not `v.mul(2.0)`.
+- Gotchas: radians everywhere, right-handed; `MatN.inverse` is the adjugate over the determinant, None when that is 0 (an exactly singular matrix of small integers) or the inverse isn't finite, a matrix of tiny or huge elements scaled by a power of two first (a float32 one computed in float64); `m.is_finite()`; `Format` applies its spec to each element (`f"{v:.2}"` is `(1.00, 2.50)`); `length` and `normalized` scale a vector whose squares would over- or underflow; a JSON `null` component reads as NaN, which std.data.json writes as `null`; the operator methods beside others of their trait are renamed (`mul$float64`), so use the operators, not `v.mul(2.0)`.
 - Prose: `docs/Language/Standard-library/Vector.md`, `Matrix.md`, `Quaternion.md`
 
 ## std.window: windows, events, a surface (D314)
@@ -1156,8 +1158,8 @@ Purpose: linear algebra for graphics and numerics (D201, MYLA-587). The plain mo
 - Gotchas: the first event is always `Resize`; ask for a frame there and paint on `Frame`. To wait for "a window event or a message": post to your inbox (a `task.Channel`), then `wk.wake()`; after every event drain the inbox with `try_recv`. A copy of a window keeps its own queue: keep one. Painting is ~3,000× slower interpreted: tiny pictures in interpreted tests.
 - Prose: `docs/Language/Standard-library/Window.md`
 
-## std.xml
-Non-validating XML 1.0: tree, pull reader, stream reader, writer. `import std.xml as xml`.
+## std.data.xml
+Non-validating XML 1.0: tree, pull reader, stream reader, writer. `import std.data.xml as xml`.
 - `enum XmlErrorKind { UnexpectedEnd, Expected(str), InvalidChar, InvalidName, MismatchedTag, DuplicateAttribute, InvalidReference, UndefinedEntity, LtInAttribute, InvalidComment, CDataEndInText, MisplacedDeclaration, InvalidDeclaration, UnsupportedEncoding, TextOutsideRoot, MultipleRoots, NoRoot, MisplacedMarkup, Io }` · `struct XmlError { kind, line: int, col: int }`
 - `enum Node { Element(Element), Text(str), Comment(str), Pi(str, str) }` · `struct Element { name: str, attrs: [(str, str)], children: [Node] }` · `struct Declaration { version, encoding, standalone: str }` · `struct Document { declaration: Option<Declaration>, doctype: Option<str>, prolog: [Node], root: Element, epilog: [Node] }`
 - `fun element(name: str, attrs: [(str, str)], children: [Node]) -> Element`: `.attr(name) -> Option<str>` · `.elements() -> [Element]` (child elements) · `.find(name) -> Option<Element>` · `.find_all(name) -> [Element]` · `.text() -> str`
@@ -1166,8 +1168,8 @@ Non-validating XML 1.0: tree, pull reader, stream reader, writer. `import std.xm
 - Write: `fun to_string(e: Element) -> str` · `fun pretty(e: Element, indent: int = 2) -> str` · `fun escape_text(s: str) -> str` · `fun escape_attr(s: str) -> str`
 - Gotchas: no namespaces (`svg:rect` is the name); DOCTYPE skipped, no declared entities.
 
-## std.yaml
-Safe YAML 1.2 subset (core schema: `yes`/`no` are strings). `import std.yaml as yaml`.
+## std.data.yaml
+Safe YAML 1.2 subset (core schema: `yes`/`no` are strings). `import std.data.yaml as yaml`.
 - `#derive(Eq) enum Yaml { Null, Bool(bool), Int(int64), Float(float64), Str(str), List([Yaml]), Map([(str, Yaml)]) }`
 - `enum YamlErrorKind { Anchor, Alias, Tag, Directive, MultipleDocuments, ExplicitKey, ComplexKey, Tab, Indentation, MissingColon, InlineCollection, MultilineKey, DuplicateKey, UnclosedQuote, InvalidEscape, UnclosedFlow, MissingComma, BlockScalarHeader, Unexpected, TooDeep, OutOfRange }` · `struct YamlError { kind, line: int, col: int }`
 - `fun parse(text: str) -> Result<Yaml, YamlError>` · `fun to_string(v: Yaml) -> str` · `fun resolve(text: str) -> Yaml` (a plain scalar by the core schema) · `fun field(v: Yaml, key: str) -> Option<Yaml>` · `.as_int()`, `.as_float()`, `.as_str()`, `.as_bool()`, `.as_list() -> Option<[Yaml]>`, `.as_map() -> Option<[(str, Yaml)]>` · `fun to_json(v: Yaml) -> Json` · `fun from_json(j: Json) -> Yaml`

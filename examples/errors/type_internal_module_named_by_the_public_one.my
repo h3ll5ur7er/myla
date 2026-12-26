@@ -1,0 +1,12 @@
+// A type of an internal module is named as a program reaches it, by the
+// module that passes it on: `gears.Load`, not `wire.Load` (its package's
+// `wire.my` declares it).
+//~ package: gears=packages/gears
+//~ type error: cannot assign value of type 'gears.Load' to binding of type 'int32'
+//~ span: let weight: int = load(3)
+from gears import load
+
+fun main() {
+    let weight: int = load(3)
+    print(weight)
+}

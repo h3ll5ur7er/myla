@@ -30,7 +30,7 @@
 // compile errors) and `tokens` (the keywords), not on the loader or the CLI.
 
 from std.fs import read_to_string, is_dir, is_file, current_dir, IoError
-from std.toml import parse_doc, Toml, TomlDoc, TomlPos, key_pos, value_pos
+from std.data.toml import parse_doc, Toml, TomlDoc, TomlPos, key_pos, value_pos
 import std.path as stdpath         // the machine's paths: Windows' on Windows (MYLA-930)
 from .tokens import keywords, SrcSpan
 from .target import WINDOWS      // the machine the tools run on

@@ -1,10 +1,10 @@
-# std.btree
+# std.collections.btree
 
 A map and a set that keep their keys sorted. Use them when you need the smallest or largest key, the next key after a value, or all keys in a range: appointments by time, scores, prices. If you only look up single keys, an ordinary map is faster.
 
 ```myla
-import std.btree as btree
-from std.btree import SortedMap
+import std.collections.btree as btree
+from std.collections.btree import SortedMap
 
 fun main() {
     var events: SortedMap<int, str> = btree.new()
@@ -55,8 +55,8 @@ The reason to use it, finding keys by their order:
 A set holds each value once, in order:
 
 ```myla
-import std.btree as btree
-from std.btree import SortedSet
+import std.collections.btree as btree
+from std.collections.btree import SortedSet
 
 fun main() {
     let mine: SortedSet<str> = btree.set_of(["pear", "fig", "apple", "fig"])

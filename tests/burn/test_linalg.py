@@ -1,10 +1,10 @@
-"""Burn test: std.vector, std.matrix, std.quaternion and their float32 twins
+"""Burn test: std.linalg.vector, std.linalg.matrix, std.linalg.quaternion and their float32 twins
 (D201, MYLA-587).
 
 The fixed sizes (`Vec2`-`Vec4`, `Mat2`-`Mat4`, `Quat`) and `Vector`/`Matrix`
 of any size, in float64 and float32: their operators (D200), the transforms
 (column-major, column vectors, right-handed), inverses, quaternion rotations
-agreeing with the matrices, std.algebra's `Zero`/`One`/`Identity`, vectors as
+agreeing with the matrices, std.linalg.algebra's `Zero`/`One`/`Identity`, vectors as
 map keys (D198), the conversions between the precisions; alike in the
 interpreter and natively. A shape mismatch is a runtime error. The six
 modules are what scripts/gen_std_linalg.py writes."""
@@ -18,17 +18,17 @@ from tests.burn._native import CAN_BUILD_NATIVE, SKIP_REASON, Program, build_and
 
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-PROGRAM = """import std.vector as vector
-import std.matrix as matrix
-import std.quaternion as quaternion
-import std.vector32 as v32
-import std.matrix32 as m32
-import std.quaternion32 as q32
-import std.algebra as algebra
+PROGRAM = """import std.linalg.vector as vector
+import std.linalg.matrix as matrix
+import std.linalg.quaternion as quaternion
+import std.linalg.vector32 as v32
+import std.linalg.matrix32 as m32
+import std.linalg.quaternion32 as q32
+import std.linalg.algebra as algebra
 import std.float as float
-from std.vector import Vec2, Vec3, Vec4, vec2, vec3, vec4
-from std.matrix import Mat3, Mat4, mat3, translation, scaling, rotation_x, rotation_y, rotation_z
-from std.quaternion import Quat, from_axis_angle
+from std.linalg.vector import Vec2, Vec3, Vec4, vec2, vec3, vec4
+from std.linalg.matrix import Mat3, Mat4, mat3, translation, scaling, rotation_x, rotation_y, rotation_z
+from std.linalg.quaternion import Quat, from_axis_angle
 
 fun close3(a: Vec3, b: Vec3) -> bool {
     return (a - b).length() < 1e-9
@@ -209,8 +209,8 @@ true
 (3, 4, 5)
 """
 
-SHAPE_ERROR = """import std.matrix as matrix
-import std.vector as vector
+SHAPE_ERROR = """import std.linalg.matrix as matrix
+import std.linalg.vector as vector
 
 fun main() {
     let m = matrix.from_rows([[1.0, 2.0], [3.0, 4.0]])
@@ -225,7 +225,7 @@ class LinearAlgebra(unittest.TestCase):
         self.assertEqual(run_source_both_now(PROGRAM), (WANT, "", 0))
 
     def test_a_shape_mismatch_is_a_runtime_error(self) -> None:
-        # the same message and place in std.matrix (the interpreter shows the
+        # the same message and place in std.linalg.matrix (the interpreter shows the
         # source line under them too)
         with tempfile.TemporaryDirectory() as tmp:
             path = write_program(tmp, SHAPE_ERROR)
@@ -240,11 +240,11 @@ class LinearAlgebra(unittest.TestCase):
 # JSON as arrays, as glTF writes them (the owner's choice, 2026-11-13): a
 # vector its components, a matrix its elements column by column, a quaternion
 # [x, y, z, w]; `Vector` an array, `Matrix` {"rows", "cols", "data"}
-JSON_PROGRAM = """import std.json as json
-from std.vector import Vec3, Vector, vec2, vec3, vector
-from std.matrix import Mat2, Mat4, Matrix, mat2, matrix, translation
-from std.quaternion import Quat, quat
-import std.vector32 as v32
+JSON_PROGRAM = """import std.data.json as json
+from std.linalg.vector import Vec3, Vector, vec2, vec3, vector
+from std.linalg.matrix import Mat2, Mat4, Matrix, mat2, matrix, translation
+from std.linalg.quaternion import Quat, quat
+import std.linalg.vector32 as v32
 
 #derive(Json)
 struct Node {
@@ -319,10 +319,10 @@ class Json(unittest.TestCase):
 # JSON or a constructor, and a row, column or component out of range, are
 # the same named error on every runner, a plain build's included, where the
 # shape's int32 product overflowed and lied
-SHAPES = """import std.json as json
+SHAPES = """import std.data.json as json
 import std.process as process
-from std.vector import vector
-from std.matrix import Matrix, matrix, zero_matrix, identity, from_rows
+from std.linalg.vector import vector
+from std.linalg.matrix import Matrix, matrix, zero_matrix, identity, from_rows
 
 fun main() {
     let c = process.args()[1]
@@ -354,8 +354,8 @@ SHAPE_WANT = {
 
 # M7: `inverse` is None for an exactly singular matrix (its determinant is
 # exactly 0), and Some for a well-conditioned one of tiny elements
-INVERSES = """from std.vector import vec2, vec3, vec4
-from std.matrix import Mat4, mat2, mat3, mat4
+INVERSES = """from std.linalg.vector import vec2, vec3, vec4
+from std.linalg.matrix import Mat4, mat2, mat3, mat4
 
 fun close(x: float, want: float) -> bool {
     return ((x - want) / want).abs() < 1e-15

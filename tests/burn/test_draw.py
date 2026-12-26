@@ -70,7 +70,7 @@ import std.process as process
 import std.encoding as encoding
 from std.draw import Path, FillRule, Join, Cap, Filter, Paint
 from std.image import Image8, Layout, Rect
-from std.vector32 import vec2
+from std.linalg.vector32 import vec2
 
 struct Tokens {
     t: [str],

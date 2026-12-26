@@ -21,7 +21,7 @@ fuzz runs), and `Harness` checks the rest: the PAM it writes, `err` and
 caught with its case, seeded mutations, the benchmark's picture.
 
 `CODECS` is where a codec lane plugs in: a driver `tests/burn/drivers/<name>.my`
-(the protocol is in `_images.py`) for a module `lib/std/<module>.my`. Each
+(the protocol is in `_images.py`) for a module `lib/std/image/<module>.my`. Each
 codec gets a test class that is skipped until both exist: the format's
 corpus natively and `--checked`, the smallest files in the interpreter, and
 the fuzz runs (truncations up to 512 bytes and 10,000 seeded mutations, plain
@@ -60,7 +60,7 @@ def _not_float(e: dict) -> bool:
 @dataclass
 class Codec:
     """A decoder under test: `driver` names `tests/burn/drivers/<driver>.my`,
-    `module` the std module it needs (`lib/std/<module>.my`), `format` the
+    `module` the std module it needs (`lib/std/image/<module>.my`), `format` the
     manifest's format. `accepts(entry)` picks the entries it reads (a
     decoder of 8 bits reads 16-bit files too, compared rounded to 8);
     `max_abs` and `min_psnr` loosen the comparison (an entry's own
@@ -87,7 +87,7 @@ class Codec:
 
 
 # The codec lanes add or change their rows here (MYLA-960 to MYLA-965): a
-# driver per decoder function (std.png's `decode` and `decode16`, TIFF's
+# driver per decoder function (std.image.png's `decode` and `decode16`, TIFF's
 # `decode_f32` would be a third with `serve_f32`), each skipped until its
 # module and its driver exist.
 CODECS: list[Codec] = [
@@ -118,8 +118,8 @@ def _tiff_last_pages() -> list[dict]:
 
 
 def _missing(codec: Codec) -> str | None:
-    if not os.path.exists(os.path.join(STDLIB_ROOT, "std", codec.module + ".my")):
-        return f"lib/std/{codec.module}.my doesn't exist yet"
+    if not os.path.exists(os.path.join(STDLIB_ROOT, "std", "image", codec.module + ".my")):
+        return f"lib/std/image/{codec.module}.my doesn't exist yet"
     if not os.path.exists(im.driver_source(codec.driver)):
         return f"tests/burn/drivers/{codec.driver}.my doesn't exist yet"
     return None
@@ -382,7 +382,7 @@ SELFTEST = Codec("selftest_pam", "image", "pam", entries=_pam_items, interpreted
 
 for _c in [SELFTEST, *CODECS]:
     _name = "".join(w.capitalize() for w in _c.driver.split("_")) + "Decoder"
-    _doc = f"std.{_c.module} through tests/burn/drivers/{_c.driver}.my {_c.notes}".strip()
+    _doc = f"std.image.{_c.module} through tests/burn/drivers/{_c.driver}.my {_c.notes}".strip()
     globals()[_name] = type(_name, (_CodecTests, unittest.TestCase), {"codec": _c, "__doc__": _doc})
 del _c, _name, _doc
 

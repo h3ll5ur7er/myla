@@ -1,8 +1,8 @@
-"""Burn tests: `std.toml` (MYLA-89, MYLA-402, MYLA-407) against Python's
+"""Burn tests: `std.data.toml` (MYLA-89, MYLA-402, MYLA-407) against Python's
 `tomllib` and the toml-test suite.
 
 The driver (`DRIVER`) reads length-framed documents from stdin and prints,
-for each, `ok <value as toml-test's tagged JSON>\\t<what std.toml writes>` or
+for each, `ok <value as toml-test's tagged JSON>\\t<what std.data.toml writes>` or
 `err <line> <col> <message>`. Python generates TOML 1.0 documents from a seed
 (tables, dotted and quoted headers, arrays of tables, dotted keys, bare,
 quoted and literal keys, basic, literal and multi-line strings with escapes
@@ -13,14 +13,14 @@ comments and trailing commas, nested inline tables with dotted keys,
 comments, CRLF, random spacing), and broken ones by deleting, inserting or
 duplicating a character or cutting the text short. For each:
 
-- when `tomllib` rejects it, `std.toml` must reject it too;
-- when `tomllib` accepts it, `std.toml` must give the same value, keys in
+- when `tomllib` rejects it, `std.data.toml` must reject it too;
+- when `tomllib` accepts it, `std.data.toml` must give the same value, keys in
   order, or reject an integer beyond int64 ("integer out of range", as TOML
   asks of a parser that can't hold it); generated documents that `tomllib`
   accepts must be accepted (a few repeat a key or a table by chance, and
   both reject those).
 
-The writer (MYLA-402): every document `std.toml` reads, it writes with
+The writer (MYLA-402): every document `std.data.toml` reads, it writes with
 `to_string`; the driver checks that `parse` reads that back as the same value,
 and `tomllib` must read it as the original's value, keys in order. Random
 values (arrays of tables, arrays of any values, floats, dates) are written and
@@ -59,9 +59,9 @@ from ._tools import STDLIB_ROOT, selfhost_tool
 VENDORED = os.path.join(os.path.dirname(__file__), "data", "toml_test_1.0.json")
 
 DRIVER = """from std.io import stdin, println, Reader
-from std.toml import parse, Toml, TomlError
-import std.toml as toml
-from std.json import Json, to_string
+from std.data.toml import parse, Toml, TomlError
+import std.data.toml as toml
+from std.data.json import Json, to_string
 from std.num import parse_int
 
 struct Input { r: Reader }
@@ -122,7 +122,7 @@ fun main() {
         match input.next() {
             Some(text) => {
                 match parse(text) {
-                    // the value, a tab, the text `std.toml` writes, if it
+                    // the value, a tab, the text `std.data.toml` writes, if it
                     // reads back as the value (MYLA-402)
                     Ok(v) => {
                         let written = toml.to_string(v)
@@ -241,9 +241,9 @@ def _out_of_range(line: str) -> bool:
 
 
 def _written_ok(expected, written: str) -> bool:
-    """Whether `written`, the driver's JSON string of what `std.toml` wrote
+    """Whether `written`, the driver's JSON string of what `std.data.toml` wrote
     (MYLA-402), is TOML that `tomllib` reads as `expected` (normalised, keys
-    in order); the driver checked that `std.toml` reads it back as the same
+    in order); the driver checked that `std.data.toml` reads it back as the same
     value."""
     if written.startswith("not read back"):
         return False
@@ -478,10 +478,10 @@ def _broken_documents(seed: int, count: int) -> list[str]:
 
 
 # Writes TOML for any value (MYLA-402): reads length-framed JSON values and
-# prints, for each, what `std.toml` writes, as a JSON string. A value that
+# prints, for each, what `std.data.toml` writes, as a JSON string. A value that
 # JSON hasn't (a float, a date, a time) comes as `{"$toml": "<its TOML>"}`.
 WRITER_DRIVER = DRIVER.split("// A scalar as toml-test")[0].replace(
-    "from std.json import Json, to_string", "from std.json import Json, to_string\nimport std.json as json") + """
+    "from std.data.json import Json, to_string", "from std.data.json import Json, to_string\nimport std.data.json as json") + """
 fun to_toml(j: Json) -> Toml {
     return match j {
         Json.Str(s) => Toml.Str(s)
@@ -530,7 +530,7 @@ fun main() {
 
 
 def _any_value(rng: random.Random, depth: int):
-    """A value of any kind `std.toml`'s type holds, as JSON for the writer's
+    """A value of any kind `std.data.toml`'s type holds, as JSON for the writer's
     driver and as Python's value: arrays of any values and arrays of tables
     too."""
     kinds = ["str", "int", "bool", "float", "date"] + (["array", "tables", "table", "table"] if depth < 3 else [])
@@ -698,7 +698,7 @@ class TomlAgainstPython(unittest.TestCase):
         self.assertGreater(counts.get("ok", 0), 500, counts)
 
     def test_writer(self) -> None:
-        # MYLA-402: what `std.toml` writes for any value of its type, arrays
+        # MYLA-402: what `std.data.toml` writes for any value of its type, arrays
         # of tables and of other values included, is TOML that tomllib reads
         # as that value, keys in order
         rng = random.Random(5)

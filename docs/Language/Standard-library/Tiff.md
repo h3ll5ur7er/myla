@@ -1,9 +1,9 @@
-# std.tiff
+# std.image.tiff
 
 Read and write TIFF, a format for scans, printing and science. A file can have several pages, 16-bit or float values, and many tags with extra information. For ordinary pictures most programs use [[Language/Standard-library/Imageio]].
 
 ```myla
-import std.tiff as tiff
+import std.image.tiff as tiff
 import std.image as image
 from std.image import Image8, Layout
 
@@ -62,7 +62,7 @@ A page that doesn't exist gives `Mismatch`: `no page 3: the file has 3 pages`.
 Everything a file says about itself is in numbered tags: 270 is the description, 306 the date, 282 the resolution.
 
 ```myla
-import std.tiff as tiff
+import std.image.tiff as tiff
 import std.image as image
 from std.image import Image8, Layout
 

@@ -1,4 +1,4 @@
-"""Burn tests: `std.imgproc`'s tier B (MYLA-970) against OpenCV and ground truth.
+"""Burn tests: `std.image.imgproc`'s tier B (MYLA-970) against OpenCV and ground truth.
 
 As `test_imgproc` (tier A), each case runs one function through a driver
 (`DRIVER`, built natively once) on inputs pure Python makes from a seed, and
@@ -10,14 +10,14 @@ the test itself needs neither.
 
 Two kinds of reference:
 
-- OpenCV's own function where std.imgproc follows it: `findContours`
+- OpenCV's own function where std.image.imgproc follows it: `findContours`
   (`CHAIN_APPROX_NONE`, each retrieval mode, the hierarchy as parents),
   `contourArea`, `arcLength`, `boundingRect`, `convexHull`, `minAreaRect`
   (its corners, `boxPoints`), `moments` of contours and images, `HuMoments`,
   `pointPolygonTest`, `HoughLinesWithAccumulator`, `FastFeatureDetector`,
   `erode`/`dilate` with large rectangles, `bilateralFilter`, `watershed`
   and `CLAHE`.
-- Ground truth where std.imgproc's method is its own (ORB's sampling
+- Ground truth where std.image.imgproc's method is its own (ORB's sampling
   pattern, RANSAC's random numbers, the probabilistic Hough transform's
   order, the circle Hough transform's radius estimate, Ramer-Douglas-Peucker's
   start): polygons with known corners, drawn lines and circles, a known
@@ -47,11 +47,11 @@ DATA = os.path.join(os.path.dirname(__file__), "data", "imgproc_b")
 
 DRIVER = r'''import std.image as image
 from std.image import Image, Image8, ImageF, Layout
-import std.imgproc as ip
-from std.imgproc import RetrievalMode
-import std.vector32 as v32
-from std.vector32 import Vec2
-import std.matrix32 as m32
+import std.image.imgproc as ip
+from std.image.imgproc import RetrievalMode
+import std.linalg.vector32 as v32
+from std.linalg.vector32 import Vec2
+import std.linalg.matrix32 as m32
 import std.fs as fs
 import std.num as num
 import std.process as process

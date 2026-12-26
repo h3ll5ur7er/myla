@@ -340,7 +340,7 @@ fun starts_a_declaration(text: str) -> bool {
 #test(Value.VChar(10))["'\\n'"]
 #test(Value.VMap(new_mapv()))["[:]"]
 #test(Value.VEnum("Option", "Some", [Value.VFloat(1.5)]))["Some(1.5)"]
-#test(Value.VEnum("std$json$Json", "Null", []))["Json.Null"]
+#test(Value.VEnum("std$data$json$Json", "Null", []))["Json.Null"]
 pub fun show(v: Value) -> str {
     return match v {
         Value.VInt(i) => format("{}", i),
@@ -549,8 +549,8 @@ fun hex(n: int64) -> str {
     return hex(n / 16) + part(digits, (n % 16) as int32, (n % 16) as int32 + 1)
 }
 
-// A declaration's name without its module prefix (`std$json$Json` -> `Json`).
-#test("std$json$Json")["Json"]
+// A declaration's name without its module prefix (`std$data$json$Json` -> `Json`).
+#test("std$data$json$Json")["Json"]
 #test("P")["P"]
 fun unqualified(n: str) -> str {
     var start = 0

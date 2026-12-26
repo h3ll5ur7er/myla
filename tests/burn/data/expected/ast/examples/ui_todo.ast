@@ -1,6 +1,6 @@
 (import (ipath 0 ["std" "process"]) nil "process" false)
 (import (ipath 0 ["std" "fs"]) nil "fs" false)
-(import (ipath 0 ["std" "png"]) nil "png" false)
+(import (ipath 0 ["std" "image" "png"]) nil "png" false)
 (import (ipath 0 ["std" "window"]) nil "window" false)
 (import (ipath 0 ["ui" "app"]) [(iitem "run_on" nil) (iitem "run_with" nil) (iitem "options" nil)] nil false)
 (import (ipath 0 ["ui" "app"]) [(iitem "Model" nil) (iitem "Context" nil) (iitem "Job" nil) (iitem "context_for_tests" nil)] nil false)

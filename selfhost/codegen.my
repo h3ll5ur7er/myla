@@ -24,6 +24,7 @@ from .ssa import SsaStats, no_ssa_stats
 from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
 from .hoist import hoist_cows
 from .partmoves import part_moves
+from .loopchecks import loop_checks
 from .ranges import widen_counters
 from .anf import Norm, new_norm
 from .lower import async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
@@ -2973,6 +2974,8 @@ impl CodeGen {
         }
         // a loop's copy-on-write checks made before it (MYLA-251)
         if !self.debug { f = hoist_cows(f) }
+        // and its element checks (MYLA-1919), the loop as it was kept beside
+        if !self.debug && self.inlining { f = loop_checks(self, f) }
         // a counting loop's step without the int32 re-extension (MYLA-251)
         f = widen_counters(f)
         let problem = verify(f)
@@ -3329,10 +3332,12 @@ impl CodeGen {
         if is_tfloat(tgt) {
             // from a uint64: `emit_to_float` converts the other types in the
             // %xmm registers. One with the high bit set can't go through the
-            // signed `cvtsi2sd`: halve with round-to-odd, convert, double.
+            // signed `cvtsi2sd` (a float32's `cvtsi2ss`, rounded once,
+            // MYLA-2110): halve with round-to-odd, convert, double.
             // `cvtsi2sd` writes only the low half of %xmm0: cleared first, so
             // that it needn't wait for %xmm0's last value (MYLA-950)
             self.uses_float = true
+            let width = if is_tfloat32(tgt) { "ss" } else { "sd" }
             self.emit("xorps %xmm0, %xmm0")
             let direct = self.label()
             let done = self.label()
@@ -3342,14 +3347,12 @@ impl CodeGen {
             self.emit("shrq $1, %rcx")
             self.emit("andq $1, %rax")
             self.emit("orq %rax, %rcx")
-            self.emit("cvtsi2sdq %rcx, %xmm0")
-            self.emit("addsd %xmm0, %xmm0")
+            self.emit(format("cvtsi2{}q %rcx, %xmm0", width))
+            self.emit(format("add{} %xmm0, %xmm0", width))
             self.emit(format("jmp {}", done))
             self.emit(format("{}:", direct))
-            self.emit("cvtsi2sdq %rax, %xmm0")
+            self.emit(format("cvtsi2{}q %rax, %xmm0", width))
             self.emit(format("{}:", done))
-            // (a float32 by way of the float64, as the interpreter does)
-            if is_tfloat32(tgt) { self.emit("cvtsd2ss %xmm0, %xmm0") }
             self.emit("movq %xmm0, %rax")
             return
         }

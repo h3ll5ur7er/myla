@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, re
 import { Title } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
 import { ContentService } from '../../core/content.service';
-import { ApiItem, ModulePage, TocEntry } from '../../core/content.types';
+import { ApiItem, TocEntry } from '../../core/content.types';
 import { DocContentComponent } from '../../content/doc-content.component';
 import { DocLayoutComponent } from '../../content/doc-layout.component';
 import { highlight } from '../../editor/highlight';
@@ -92,8 +92,8 @@ export class ModulePageComponent {
     return highlight(code);
   }
 
-  src(p: ModulePage, line: number): string {
-    return `${this.blob}/${p.source}#L${line}`;
+  src(item: ApiItem): string {
+    return `${this.blob}/${item.source}#L${item.line}`;
   }
 
   implTitle(i: ApiItem): string {

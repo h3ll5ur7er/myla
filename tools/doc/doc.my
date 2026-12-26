@@ -9,7 +9,7 @@
 // of the module (with their methods, which are public with their type, but
 // for a `priv` one, which is its package's, as a `priv` field is, D395).
 
-import std.json as json
+import std.data.json as json
 from ...selfhost.parser import parse_source
 from ...selfhost.lexer import lex
 from ...selfhost.ast import Decl, DeclKind, TypeExpr, TypeKind
@@ -18,8 +18,10 @@ from ..lsp.text import lines_of
 
 // One documented declaration: `kind` is function, struct, enum, trait,
 // impl, constant or type; a member's method, field or variant. `line`
-// counts from 1. An impl names its `target` type (without type arguments)
-// and its trait, if any.
+// counts from 1, in the file `path`: "" for the module's own, else the
+// internal module's that the module passes it on from (passed_on.my). An
+// impl names its `target` type (without type arguments) and its trait, if
+// any.
 #derive(Json)
 pub struct Item {
     name: str,
@@ -28,12 +30,13 @@ pub struct Item {
     doc: str,
     tests: [str],
     line: int,
+    path: str,
     target: str,
     trait_name: str,
     members: [Item],
 }
 
-// A module: `std.vector`, its file, its header comment and its API.
+// A module: `std.linalg.vector`, its file, its header comment and its API.
 #derive(Json)
 pub struct Module {
     name: str,
@@ -184,7 +187,7 @@ fun item_of(lines: [str], s: Symbol, target: str, trait_name: str, members: [Ite
     }
     // a `view` is listed as the view it is, not as its lowering (D419)
     let kind = if is_view_detail(s.detail) { "view" } else { kind_name(s.kind) }
-    return Item { name: s.name, kind: kind, signature: signature, doc: doc, tests: tests, line: at + 1, target: target, trait_name: trait_name, members: members }
+    return Item { name: s.name, kind: kind, signature: signature, doc: doc, tests: tests, line: at + 1, path: "", target: target, trait_name: trait_name, members: members }
 }
 
 // The documented API of the module `name` in `path`, whose text is

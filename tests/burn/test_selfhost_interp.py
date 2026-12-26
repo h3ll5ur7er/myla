@@ -39,7 +39,7 @@ import unittest
 
 from ._golden import NoGolden, answered_or_recorded, golden, recorded_examples
 from ._native import CAN_BUILD_NATIVE, HOST_TARGET, ON_WINDOWS, linux_only, shown
-from ._tools import STDLIB_ROOT, peak_memory, selfhost_tool
+from ._tools import STDLIB_ROOT, peak_memory, selfhost_tool, log_figures
 
 _REPO = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
@@ -143,10 +143,10 @@ INTERP_PROGRAMS = {
                                         "print(xs[1].len())", before=_TRACE),
     "string_comparison": _main("let s = \"\"", "print(s == \"\")", "print(\"ab\" != \"ab\")", "print(\"a\" + \"b\" == \"ab\")"),
     "map_store_inserts": _main("var m = [\"a\": [1]]", "m[\"b\"] = [2, 3]", "print(m[\"b\"].len())"),
-    # the int64 minimum divided by anything but -1 (found by std.toml, MYLA-89)
+    # the int64 minimum divided by anything but -1 (found by std.data.toml, MYLA-89)
     "int64_min_divided": _main("let a: int64 = -9223372036854775807 - 1", "print(a / 10)", "print(a % 10)",
                                "print(a / -10)", "print(a % -7)", "print(a / 3)", "print(a / -1)"),
-    # `?` returning early out of a destructuring `let` (found by std.toml, MYLA-89)
+    # `?` returning early out of a destructuring `let` (found by std.data.toml, MYLA-89)
     "try_in_destructuring_let": _main("match first(true) { Ok(n) => print(n), Err(e) => print(e) }",
                                       "match first(false) { Ok(n) => print(n), Err(e) => print(e) }", before=(
         "fun pair(ok: bool) -> Result<(int, str), str> {\n"
@@ -583,6 +583,15 @@ class SelfHostedInterpParity(unittest.TestCase):
                 out, err, code, _ = self._run_waiting(path, str(n))
                 self.assertEqual((err, code), ("", 0))
                 ms[n] = int(out.split()[-2])
+            # where the time goes, for a slow run's figures: what the turns
+            # cost once anything waits, and starting the 400 alone (one turn)
+            one = int(self._run_waiting(path, "1")[0].split()[-2])
+            start = int(self._run_waiting(path, "400", "1")[0].split()[-2])
+        log_figures(f"Turns: {one} ms beside 1 waiting task; the 400 tasks started in {start} ms")
+        # (in the log of a passing run too: MYLA-2210's failures on Windows
+        # had no passing run's figures beside them)
+        log_figures(f"Turns: {ms[400]} ms for 20,000 turns beside 400 tasks waiting for input, {ms[0]} ms beside none; "
+                    f"limit {2 * ms[0] + 100} ms")
         self.assertLess(ms[400], 2 * ms[0] + 100, ms)
 
     @unittest.skipUnless(HOST_TARGET == "x86_64-linux" and shutil.which("strace"),
@@ -610,6 +619,30 @@ class SelfHostedInterpParity(unittest.TestCase):
                     polls = sum("ppoll(" in line for line in fh)
                 self.assertGreaterEqual(polls, 400)
                 self.assertLess(polls, most, out)
+
+    @unittest.skipUnless(HOST_TARGET == "x86_64-linux" and shutil.which("strace"),
+                         "strace's counts, on x86-64 Linux")
+    def test_a_turn_reads_no_clock(self) -> None:
+        """Whether it is time to look at the waiting tasks isn't asked of the
+        clock at every turn: one waiting task made each of the 20,000 turns
+        a system call here (20,014 reads, 2 with none waiting) and two calls
+        on Windows. The clock is read about every 250 µs, 64 turns at most,
+        as native code's workers read it (MYLA-2212)."""
+        if self._binary is None:
+            self.skipTest("the count is the natively built interpreter's")
+        with tempfile.TemporaryDirectory() as tmp:
+            path, log = os.path.join(tmp, "waiters.my"), os.path.join(tmp, "reads")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(WAITERS)
+            for n in (1, 400):
+                with self.subTest(waiting=n):
+                    _, err, code, _ = self._run_waiting(path, str(n), before=[
+                        "strace", "-f", "-qq", "--seccomp-bpf", "-o", log, "-e", "trace=clock_gettime"])
+                    self.assertEqual((err, code), ("", 0))
+                    with open(log, encoding="utf-8") as fh:
+                        reads = sum("clock_gettime(" in line for line in fh)
+                    self.assertGreater(reads, 10)
+                    self.assertLess(reads, 5000)
 
     def test_exit_ends_the_tasks_that_wait(self) -> None:
         """The entry's `exit` ends the program at once while its children
@@ -668,7 +701,8 @@ fun main() {
 
 
 # N tasks wait for input on the standard input (a pipe that stays empty);
-# meanwhile one task takes 20,000 turns: how long they take
+# meanwhile one task takes 20,000 turns (one, given another argument: the N
+# tasks started, no more): how long they take
 # (test_a_turn_costs_nothing_per_waiting_task).
 WAITERS = """\
 import std.task as task
@@ -685,10 +719,10 @@ async fun reader() -> int {
     }
 }
 
-async fun spin() -> int {
+async fun spin(turns: int) -> int {
     let t = time.now_ms()
     var i = 0
-    while i < 20000 {
+    while i < turns {
         await task.yield()
         i += 1
     }
@@ -701,8 +735,9 @@ async fun main() {
     var fs: [async () -> int] = []
     for k in 0..n { fs.push(async () => await reader()) }
     async let all = task.all(fs)
-    let ms = await spin()
-    print(f"{n} waiting: 20,000 turns in {ms} ms")
+    let turns = if args().len() > 2 { 1 } else { 20000 }
+    let ms = await spin(turns)
+    print(f"{n} waiting: {turns} turns in {ms} ms")
     exit(0)
 }
 """

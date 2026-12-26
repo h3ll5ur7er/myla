@@ -27,11 +27,11 @@
 
 import std.fs as fs
 import std.io as io
-import std.json as json
+import std.data.json as json
 import std.bytes as bytes
 import std.process as process
 import std.num as num
-from std.json import Json
+from std.data.json import Json
 from std.window import Event, Key, Button, Modifiers, key_name, key_of_name, Composition
 import .by as by
 from .by import Query, matches, query_json, query_of, role_name
@@ -747,8 +747,8 @@ pub fun test_source(recording: str, name: str, start: str, imports: [str]) -> Re
         out.push(if all.contains("modifiers(") { "from std.window import Key, modifiers" } else { "from std.window import Key" })
     }
     if all.contains("app.request(") {
-        out.push("import std.json as json")
-        out.push("from std.json import Json")
+        out.push("import std.data.json as json")
+        out.push("from std.data.json import Json")
     }
     out.push(if all.contains("Role.") { "from ui import by, Role" } else { "from ui import by" })
     for i in imports {

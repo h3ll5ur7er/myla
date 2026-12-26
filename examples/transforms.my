@@ -1,12 +1,12 @@
 // A small 3D pipeline: a cube's corners moved, rotated and looked at, then
-// projected onto a 640x480 screen (std.vector, std.matrix, std.quaternion,
+// projected onto a 640x480 screen (std.linalg.vector, std.linalg.matrix, std.linalg.quaternion,
 // D200, D201). Matrices are column-major and multiply column vectors, so in
 // `projection * view * model` the model's transform comes first.
 
 import std.float as float
-from std.vector import Vec2, Vec3, vec2, vec3
-from std.matrix import translation, rotation_y, look_at_rh, perspective_rh_gl
-from std.quaternion import from_axis_angle
+from std.linalg.vector import Vec2, Vec3, vec2, vec3
+from std.linalg.matrix import translation, rotation_y, look_at_rh, perspective_rh_gl
+from std.linalg.quaternion import from_axis_angle
 
 // A point in clip space's -1..1 square, in pixels (y down).
 #test(vec3(0.0, 0.0, 0.5), 640.0, 480.0)[vec2(320.0, 240.0)]

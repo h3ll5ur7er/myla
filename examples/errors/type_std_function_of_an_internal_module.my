@@ -1,0 +1,9 @@
+// The same for a function: `std.window` passes `symbol_char` on from its
+// internal module `std.window.keys`.
+//~ type error: function 'window.symbol_char' expects 1 argument(s), got 2
+//~ span: window.symbol_char(65, 66)
+import std.window as window
+
+fun main() {
+    print(window.symbol_char(65, 66).unwrap_or('?'))
+}

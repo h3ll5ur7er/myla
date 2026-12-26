@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Nothing has moved. Written on 24 December 2026 for the owner to answer line by line: the table is at the end. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -184,6 +184,58 @@ That is 0.4 million instructions for each module more. With the library read fro
 **In time** the difference is lost in the noise of a machine that other work shares: a check took 11 to 58 ms of processor time and a build 105 to 280 ms, and either library came out ahead in some rows.
 
 **The two for now,** `regex` and `jpeg` with their API in the root, from disk: check 66.2 → 70.1 (+5.8%) and 102.2 → 105.4 (+3.1%), build +0.2% and +0.1%.
+
+## regex as it was split
+
+By hand, on 25 December 2026. The cut is the table's above, but for `DFA_MIN_TEXT`, which went to `dfa` because the cases need it and the root may not show it.
+
+| File | Lines |
+| --- | --: |
+| `regex.my` | 602 |
+| `syntax.my` | 701 |
+| `program.my` | 293 |
+| `dfa.my` | 354 |
+| `pike.my` | 218 |
+| `cases.my` | 2,267 |
+
+All 1,967 cases run as before (1,935 of them in `cases`, the others beside their functions), and the reference has the same items.
+
+| Instructions, millions | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 68.33 | 69.18 | +1.2% |
+| the same, `--stdlib lib` | 69.95 | 72.45 | +3.6% |
+| `myla build` | 510.2 | 511.3 | +0.2% |
+| hello world, check | 22.97 | 22.97 | |
+| Binary, bytes | 77,104 | 76,552 | −552 |
+
+Only a function of the caller's own file is inlined, so a cut can cost time where a program runs. Here it costs next to nothing: compiling patterns, searching with either engine, captures and replacing over 200 kB took at most 0.8% more instructions.
+
+## jpeg as it was split
+
+On 25 December 2026, as `std.image.jpeg` in `lib/std/image/jpeg/`. The cut is the table's above, but for two things the first try showed:
+
+- **The conversion to RGB is in `decoder`, not in `tables`.** In `tables`, its two functions for a pixel were calls again: a CMYK picture took 10.4% more instructions to decode, a YCCK one 12.8%. Beside their loop nothing is dearer.
+- **`encode` in the root calls the encoder's `encoded`**, and the reading of the EXIF orientation is in `decoder`, which needs it for the metadata.
+
+| File | Lines |
+| --- | --: |
+| `jpeg.my` | 185 |
+| `tables.my` | 339 |
+| `decoder.my` | 1,441 |
+| `encoder.my` | 651 |
+| `cases.my` | 272 |
+
+All 89 cases run as before (18 of them in `cases`), and the reference has the same items. The public types stayed in the root, though they could be in a part now: `decoder` needs one of them and `encoder` the other, and a reader finds the whole API in one short file.
+
+| Instructions, millions | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 126.20 | 124.93 | −1.0% |
+| the same, `--stdlib` | 127.04 | 130.43 | +2.7% |
+| `myla build` | 706.5 | 707.1 | +0.1% |
+| hello world, check | 22.97 | 22.98 | |
+| Binary, bytes | 111,784 | 112,320 | +536 |
+
+Decoding (4:2:0, 4:2:2, 4:4:4, gray, progressive, CMYK, YCCK) and encoding (4:2:0, 4:2:2, 4:4:4, gray) take the same number of instructions as before.
 
 ## Tests that reach lib/ui's inside
 

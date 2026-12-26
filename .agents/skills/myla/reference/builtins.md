@@ -98,7 +98,7 @@ Only `Eq`, `Hash`, `Json` and `Toml` can be derived, and only on a struct or enu
 
 - `Eq`: every field or payload must be Eq. A float is Eq, a map isn't. On a generic type it gives `impl<T: Eq> Eq for Box<T>`. Deriving `Eq` and also writing `impl Eq` is an error.
 - `Hash`: the type must also be `Eq` (`cannot derive Hash for 'P': it isn't Eq; derive both, '#derive(Eq, Hash)', …`). Float fields are fine (D198).
-- `Json` / `Toml`: needs `import std.json as json` / `import std.toml as toml` in the file (`… std.json isn't imported`). Fields may be integers, floats, `bool`, `str`, `char`, lists, maps with `str` keys and derived types. `Option` fields are allowed (for TOML only as a struct field). No tuples.
+- `Json` / `Toml`: needs `import std.data.json as json` / `import std.data.toml as toml` in the file (`… std.data.json isn't imported`). Fields may be integers, floats, `bool`, `str`, `char`, lists, maps with `str` keys and derived types. `Option` fields are allowed (for TOML only as a struct field). No tuples.
 - Attributes: `#derive(...)`, `#test(...)[...]`, a bare `#test`, `#main`, `#allow(primitive|reentrancy|unused_result)`. Anything else is `unknown attribute '#x'`. `#main`/`#test` don't go on a generic function. On a method only `#test` and `#allow` are allowed.
 
 ## Type rules
@@ -210,7 +210,7 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | --- | --- |
 | `from std.io import println, eprintln` | the names (a trailing comma is fine). `from m import f as g` renames one |
 | `import std.task as task` | `task`, for `task.f(x)`, `task.T` in types and bounds, `task.E.V` in expressions |
-| `import std.deque` | the whole path, `std.deque.Deque<int>` and `std.deque.new()` |
+| `import std.collections.deque` | the whole path, `std.collections.deque.Deque<int>` and `std.collections.deque.new()` |
 | `from .x import f`, `import .x as x` | relative to the importing file's directory. Each extra dot (`..x`) goes up one level |
 | `pub from .impl import f`, `pub import .geo as geo` | re-exports. A `pub import` needs `as`. Re-exported modules chain: `u.geo.Pt`, `u.geo.origin()` |
 

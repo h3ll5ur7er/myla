@@ -9,10 +9,8 @@
 // (a convolution is a matrix product over patches, `gather_patches`).
 //
 // Every kernel is handed tensors whose sizes its caller has checked, and none
-// allocates. The loops over a destination move its list to a local variable
-// first (`var out = self.data`, `self.data = []`) and back at the end: the
-// list stays the only copy, and the compiler then checks once before the
-// loop, not at every write, that it is.
+// allocates. The compiler checks before a loop, not in it, that a
+// destination's list is held once and that a row's indexes are in bounds.
 
 from .tensor import Tensor, Real, tensor
 
@@ -78,74 +76,47 @@ fun inside(places: int, stride: int, shift: int, n: int) -> (int, int) {
 impl Tensor {
     // Every number becomes `value`.
     fun fill(var self, value: Real) {
-        var out = self.data
-        self.data = []
-        for i in 0..out.len() { out[i] = value }
-        self.data = out
+        for i in 0..self.data.len() { self.data[i] = value }
     }
 
     // self = a
     fun copy_from(var self, a: Tensor) {
-        var out = self.data
-        self.data = []
-        for i in 0..out.len() { out[i] = a.data[i] }
-        self.data = out
+        for i in 0..self.data.len() { self.data[i] = a.data[i] }
     }
 
     // self *= k
     fun scale_by(var self, k: Real) {
-        var out = self.data
-        self.data = []
-        for i in 0..out.len() { out[i] *= k }
-        self.data = out
+        for i in 0..self.data.len() { self.data[i] *= k }
     }
 
     // self += k * a
     fun add_scaled(var self, a: Tensor, k: Real) {
-        var out = self.data
-        self.data = []
-        for i in 0..out.len() { out[i] += k * a.data[i] }
-        self.data = out
+        for i in 0..self.data.len() { self.data[i] += k * a.data[i] }
     }
 
     // self = k * a + c
     fun set_scaled(var self, a: Tensor, k: Real, c: Real) {
-        var out = self.data
-        self.data = []
-        for i in 0..out.len() { out[i] = k * a.data[i] + c }
-        self.data = out
+        for i in 0..self.data.len() { self.data[i] = k * a.data[i] + c }
     }
 
     // self += k * a * b, number by number
     fun add_times(var self, a: Tensor, b: Tensor, k: Real = 1.0) {
-        var out = self.data
-        self.data = []
-        for i in 0..out.len() { out[i] += k * a.data[i] * b.data[i] }
-        self.data = out
+        for i in 0..self.data.len() { self.data[i] += k * a.data[i] * b.data[i] }
     }
 
     // self = keep * self + k * a: a running average, or a sum that fades
     fun fade_and_add(var self, keep: Real, a: Tensor, k: Real) {
-        var out = self.data
-        self.data = []
-        for i in 0..out.len() { out[i] = keep * out[i] + k * a.data[i] }
-        self.data = out
+        for i in 0..self.data.len() { self.data[i] = keep * self.data[i] + k * a.data[i] }
     }
 
     // self = keep * self + k * a * a, number by number
     fun fade_and_add_squares(var self, keep: Real, a: Tensor, k: Real) {
-        var out = self.data
-        self.data = []
-        for i in 0..out.len() { out[i] = keep * out[i] + k * a.data[i] * a.data[i] }
-        self.data = out
+        for i in 0..self.data.len() { self.data[i] = keep * self.data[i] + k * a.data[i] * a.data[i] }
     }
 
     // self -= rate * a / (sqrt(share * squares) + epsilon), number by number
     fun step_down(var self, rate: Real, a: Tensor, squares: Tensor, share: Real, epsilon: Real) {
-        var out = self.data
-        self.data = []
-        for i in 0..out.len() { out[i] -= rate * a.data[i] / ((share * squares.data[i]).sqrt() + epsilon) }
-        self.data = out
+        for i in 0..self.data.len() { self.data[i] -= rate * a.data[i] / ((share * squares.data[i]).sqrt() + epsilon) }
     }
 
     // The matrix product: self += A B, where A is `n` x `inner` (laid out in
@@ -159,8 +130,6 @@ impl Tensor {
     fun add_product(var self, start: int, a: Tensor, at: Matrix, b: Tensor, b_start: int, n: int, inner: int, m: int) {
         let xs = a.data
         let ys = b.data
-        var out = self.data
-        self.data = []
         for i in 0..n {
             let row = start + i * m
             let src = at.start + i * at.down
@@ -177,7 +146,7 @@ impl Tensor {
                 p += 4
                 if k0 == 0.0 && k1 == 0.0 && k2 == 0.0 && k3 == 0.0 { continue }
                 for j in 0..m {
-                    out[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
+                    self.data[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
                 }
             }
             while p < inner {
@@ -185,10 +154,9 @@ impl Tensor {
                 let r = b_start + p * m
                 p += 1
                 if k == 0.0 { continue }
-                for j in 0..m { out[row + j] += k * ys[r + j] }
+                for j in 0..m { self.data[row + j] += k * ys[r + j] }
             }
         }
-        self.data = out
     }
 
     // The matrix product with the second matrix transposed: self += A Bᵀ,
@@ -200,8 +168,6 @@ impl Tensor {
     fun add_product_transposed(var self, start: int, a: Tensor, a_start: int, b: Tensor, b_start: int, n: int, inner: int, m: int) {
         let xs = a.data
         let ys = b.data
-        var out = self.data
-        self.data = []
         for i in 0..n {
             let row = start + i * m
             let src = a_start + i * inner
@@ -222,21 +188,20 @@ impl Tensor {
                     s2 += x * ys[r2 + p]
                     s3 += x * ys[r3 + p]
                 }
-                out[row + j] += s0
-                out[row + j + 1] += s1
-                out[row + j + 2] += s2
-                out[row + j + 3] += s3
+                self.data[row + j] += s0
+                self.data[row + j + 1] += s1
+                self.data[row + j + 2] += s2
+                self.data[row + j + 3] += s3
                 j += 4
             }
             while j < m {
                 let r = b_start + j * inner
                 var s: Real = 0.0
                 for p in 0..inner { s += xs[src + p] * ys[r + p] }
-                out[row + j] += s
+                self.data[row + j] += s
                 j += 1
             }
         }
-        self.data = out
     }
 
     // self += b along one axis: self is `outer` blocks of `b`'s size times
@@ -244,38 +209,32 @@ impl Tensor {
     // numbers of every block (a bias per column, `inner` 1, or per channel
     // of an image, `inner` its pixels).
     fun add_along(var self, b: Tensor, outer: int, inner: int) {
-        var out = self.data
-        self.data = []
         var at = 0
         for i in 0..outer {
             for j in 0..b.data.len() {
                 let v = b.data[j]
                 for k in 0..inner {
-                    out[at] += v
+                    self.data[at] += v
                     at += 1
                 }
             }
         }
-        self.data = out
     }
 
     // The other way round, `add_along`'s gradient: number j of self grows by
     // the sum of what stands at j along the axis in `a`.
     fun add_sums_along(var self, a: Tensor, outer: int, inner: int) {
-        var out = self.data
-        self.data = []
         var at = 0
         for i in 0..outer {
-            for j in 0..out.len() {
+            for j in 0..self.data.len() {
                 var s: Real = 0.0
                 for k in 0..inner {
                     s += a.data[at]
                     at += 1
                 }
-                out[j] += s
+                self.data[j] += s
             }
         }
-        self.data = out
     }
 
     // self += the `n` numbers of `a` from `a_start`, written from `start`
@@ -304,8 +263,6 @@ impl Tensor {
         let down = win.places(height)
         let across = win.places(width)
         let xs = a.data
-        var out = self.data
-        self.data = []
         var row = 0
         for c in 0..channels {
             for ky in 0..win.size {
@@ -315,19 +272,18 @@ impl Tensor {
                         let y = oy * win.stride + ky - win.padding
                         let to = row + oy * across
                         if y < 0 || y >= height {
-                            for ox in 0..across { out[to + ox] = 0.0 }
+                            for ox in 0..across { self.data[to + ox] = 0.0 }
                             continue
                         }
                         let src = start + (c * height + y) * width + kx - win.padding
-                        for ox in 0..lo { out[to + ox] = 0.0 }
-                        for ox in lo..hi { out[to + ox] = xs[src + ox * win.stride] }
-                        for ox in hi..across { out[to + ox] = 0.0 }
+                        for ox in 0..lo { self.data[to + ox] = 0.0 }
+                        for ox in lo..hi { self.data[to + ox] = xs[src + ox * win.stride] }
+                        for ox in hi..across { self.data[to + ox] = 0.0 }
                     }
                     row += down * across
                 }
             }
         }
-        self.data = out
     }
 
     // `gather_patches`'s gradient: each number of the patches is added back
@@ -336,8 +292,6 @@ impl Tensor {
         let down = win.places(height)
         let across = win.places(width)
         let ps = patches.data
-        var out = self.data
-        self.data = []
         var row = 0
         for c in 0..channels {
             for ky in 0..win.size {
@@ -348,13 +302,12 @@ impl Tensor {
                         if y < 0 || y >= height { continue }
                         let src = row + oy * across
                         let to = start + (c * height + y) * width + kx - win.padding
-                        for ox in lo..hi { out[to + ox * win.stride] += ps[src + ox] }
+                        for ox in lo..hi { self.data[to + ox * win.stride] += ps[src + ox] }
                     }
                     row += down * across
                 }
             }
         }
-        self.data = out
     }
 
     // The largest pixel the window sees at each place, for `images` planes

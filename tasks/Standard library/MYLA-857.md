@@ -6,7 +6,7 @@ status: done
 priority: medium
 labels: [std, xml, streams, round-7]
 ---
-Found by [[MYLA-797]] while testing the stream reader with a failure after every part of a document. `XmlStreamReader.fill` ([[lib/std/xml.my]]) may read several times in one pass (until the bytes may end the event that failed, or match what it held back, [[MYLA-460]]); when a read after the first fails, it returned the `Io` error and dropped the bytes the reads before it had given. A program that calls `read_event` again after such an error (a stream that doesn't wait gives a read that would block, `IoError.Other(11)`, and is read again later) then reads the document with a gap: no error, other events.
+Found by [[MYLA-797]] while testing the stream reader with a failure after every part of a document. `XmlStreamReader.fill` ([[lib/std/data/xml.my]]) may read several times in one pass (until the bytes may end the event that failed, or match what it held back, [[MYLA-460]]); when a read after the first fails, it returned the `Io` error and dropped the bytes the reads before it had given. A program that calls `read_event` again after such an error (a stream that doesn't wait gives a read that would block, `IoError.Other(11)`, and is read again later) then reads the document with a gap: no error, other events.
 
 To reproduce: a stream that gives `<log>` a byte at a time and fails once after each byte. At the base of round 7 (`e659342`), the reader gave `start l`: the `og` read before the failures in the same pass were lost.
 

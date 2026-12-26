@@ -1,7 +1,7 @@
 //~ type error: type 'Point' both derives Json and has an explicit 'impl ToJson for Point'
 // A type's JSON form is derived or written by hand, not both (D172).
-import std.json as json
-from std.json import Json, ToJson
+import std.data.json as json
+from std.data.json import Json, ToJson
 
 #derive(Json)
 struct Point {

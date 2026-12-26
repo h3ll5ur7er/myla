@@ -2,11 +2,11 @@
 
 Only `test_archive` built its driver `--checked` as well as plain; the other
 parsers' burn tests build theirs plain, where an integer overflow wraps, so
-a parser that overflows on a document passes there (std.yaml's B5, a hex
+a parser that overflows on a document passes there (std.data.yaml's B5, a hex
 scalar past 64 bits: `integer overflow` interpreted and checked, a float in
 a plain build, MYLA-550). Here the drivers of `test_json`, `test_toml`,
-`test_xml` and `test_yaml`, and two small ones for `std.ini` and
-`std.csv`, are built plain and `--checked` and given their tests' corpora
+`test_xml` and `test_yaml`, and two small ones for `std.data.ini` and
+`std.data.csv`, are built plain and `--checked` and given their tests' corpora
 and documents with numbers at and past every limit. Both builds must give
 the same answers, and neither may end in a runtime error (D184: a parser
 reports what it can't take as its error).
@@ -56,7 +56,7 @@ fun line(s: str) -> str { return s.replace("\\\\", "\\\\\\\\").replace("\\n", "\
 
 INI_DRIVER = """from std.io import stdin, println, Reader
 from std.num import parse_int
-import std.ini as ini
+import std.data.ini as ini
 
 """ + FRAMED_INPUT + """
 // each document read and written back, or its error
@@ -80,7 +80,7 @@ fun main() {
 
 CSV_DRIVER = """from std.io import stdin, println, Reader
 from std.num import parse_int
-import std.csv as csv
+import std.data.csv as csv
 
 """ + FRAMED_INPUT + """
 // each document's rows, written back, and its records, or its errors

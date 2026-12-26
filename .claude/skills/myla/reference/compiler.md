@@ -24,7 +24,7 @@ source .my
        gen_any_function / gen_any_lambda
          anf Norm.block            (only async fns when the program has tasks: g.frames)
          lower.lower_function / lower_lambda → Lowered{f: IrFunc, lams, partials, fnvals, refused, wants}
-       take_ir:  ir.verify_scopes → ir.moves → inline.inline_small+merge_blocks → hoist.hoist_cows → ranges.widen_counters → ir.verify
+       take_ir:  ir.verify_scopes → ir.moves → inline.inline_small+merge_blocks → hoist.hoist_cows → loopchecks.loop_checks → ranges.widen_counters → ir.verify
                  (queues instances, called fns, lambdas, partials, fn values, per-type routines)
        emit_ir_at (ir_x86.my):  ssa.promote (--ssa only) → hoist_tail_drops → ownership.expand_ownership
                  → emit_wasm (ir_wasm) | emit_a64 (ir_a64) | x86 selection + register allocation (ir_x86)
@@ -62,7 +62,8 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `ir_util.my` | 60 | Backend helpers: `reachable_blocks`, `wrapped`, `int_in`, type tests |
 | `inline.my` | 433 | Small scalar leaf functions of the same module copied into callers (`inlinable`, `inline_calls`, `merge_blocks`) |
 | `partmoves.my` | 949 | A part of a value (field, payload, place behind `var self`) moved at its last use (`part_moves`, MYLA-2070) |
-| `hoist.my` | 397 | A loop's list copy-on-write check made once before it (`hoist_cows`, MYLA-251) |
+| `hoist.my` | 557 | A loop's list copy-on-write check made once before it (`hoist_cows`, MYLA-251), a list behind `var self` too (MYLA-1919) |
+| `loopchecks.my` | 2012 | A second version of an innermost loop without its element checks (a checked build's overflow checks too), chosen by tests of the first and last index before it (`loop_checks`, `Form`, `Expr`; MYLA-1919); the checked loop stays for every other case |
 | `ranges.my` | 311 | Counter `+ 1` proven not to overflow retyped int64 (`widen_counters`, MYLA-251) |
 | `ssa.my` | 604 | D123 prototype: scalar slots promoted (Braun et al.), back to temps+movs; only with `--ssa` |
 | `ownership.my` | 209 | `expand_ownership`: retain/drop/cow/deep/clone → loads, `intr rc_inc/rc_dec`, calls of per-type routines |
@@ -167,7 +168,7 @@ Order of work: grammar → lexer/parser → AST (only if no desugaring fits) →
 
 **10. Runtime variable**: a data label in `CodeGen.assemble_source` (x86-64; ca34622 added `__exit_hook: .skip 96`) and in `runtime_a64.my` / `runtime_wasm.my` preludes as needed; a per-worker one gets a `tls_offset` slot (and `TLS_SIZE`). std.rt reads it with `__rt_get`/`__rt_addr`. Stage the seed before std.rt uses it.
 
-**11. A new type** (built-in): `checker.my` `Type` variant (exhaustive matches everywhere: `type_name`, `subst_type`, unify, …), its spelling in the type parser/resolver, layout in `codegen.my` (`size`, `is_aggregate`, `is_cell_t`, `owns_heap`, `type_key`, `mono_token`, `dbg_*`), ownership routines in lower.my (drop/clone/walk/deep/eq/hash), `Value` in interp.my, astcache only if `TypeKind` changes. Big: prefer a library struct (std.deque, std.bigint are libraries).
+**11. A new type** (built-in): `checker.my` `Type` variant (exhaustive matches everywhere: `type_name`, `subst_type`, unify, …), its spelling in the type parser/resolver, layout in `codegen.my` (`size`, `is_aggregate`, `is_cell_t`, `owns_heap`, `type_key`, `mono_token`, `dbg_*`), ownership routines in lower.my (drop/clone/walk/deep/eq/hash), `Value` in interp.my, astcache only if `TypeKind` changes. Big: prefer a library struct (std.collections.deque, std.bigint are libraries).
 
 **12. Tests** (Python burn tests in `tests/burn/`, run `python3 -m unittest tests.burn.test_<x>`, not the whole suite while iterating):
 - A feature test `tests/burn/test_<feature>.py` with a `PROGRAM` run by `run_source_both_now` (interpreter and native must agree) and error cases; register its program for the other targets: `PROGRAMS["<feature>"] = test_<feature>.PROGRAM` in `test_aarch64.py` (test_wasm reuses it); suites run on targets are listed in `tests/burn/_targets.py` (`SUITES`, excuses `SKIP`), `python3 scripts/test-target.py aarch64-linux test_<feature>`.

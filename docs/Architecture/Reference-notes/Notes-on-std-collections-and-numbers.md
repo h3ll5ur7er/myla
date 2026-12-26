@@ -8,7 +8,7 @@ What [[Architecture/Reference-notes]] describes, for the pages named below.
 
 From [[Language/Standard-library/Deque]].
 
-**std.deque**
+**std.collections.deque**
 
 - `Deque<T>`, a double-ended queue ([[MYLA-330]]): it adds and takes elements at both ends in constant time, and reaches any element by its index in constant time. It is the queue too: `push_back` and `pop_front` are a queue's push and pop, and `push_back` and `pop_back` a stack's. The module imports nothing.
 - `with_capacity<T>(n: int) -> Deque<T>`: An empty deque whose first push makes room for `n` elements, so that it doesn't grow again before it holds more. A negative `n` or one past 2^30 (1073741824, the most elements a deque holds) is a runtime error naming it (D184)
@@ -38,7 +38,7 @@ Measured natively on x86-64, best of five runs (2026-11-07, `90177ad`):
 
 From [[Language/Standard-library/Heap]].
 
-**std.heap**
+**std.collections.heap**
 
 - Binary heaps, the priority queues ([[MYLA-330]]). `Heap<T>` holds values of an ordered type and gives the least first, or the greatest; `KeyedHeap<T>` holds values of any type by an `int64` priority, as Dijkstra's algorithm and A* want them. The module imports nothing.
 - `h.iter() -> HeapIter<T>`: An iterator over the elements in the order `pop` gives them, lazily: each step pops a copy of the heap, in O(log n), and `h` stays as it is (D171)
@@ -74,7 +74,7 @@ Measured natively on x86-64, best of five runs, against the `Heap` of the Advent
 
 From [[Language/Standard-library/Btree]].
 
-**std.btree**
+**std.collections.btree**
 
 - A sorted map and a sorted set ([[MYLA-343]]). `SortedMap<K, V>` keeps its keys in order, so it finds the greatest key below a value, the least above it, or every key in a range; `SortedSet<T>` is a sorted map to `()`. Both are B+ trees, and their keys are of any ordered type (`K: Ord`). The module imports std.list and std.option.
 - `m.iter() -> SortedMapIter<K, V>`: An iterator over the keys with their values, in order (D171)
@@ -140,7 +140,7 @@ A search to the end by halving took 279 ms for the million gets, one by one from
 
 From [[Language/Standard-library/Bitset]].
 
-**std.bitset**
+**std.collections.bitset**
 
 - `BitSet`, a set of small non-negative integers that takes a bit for each ([[MYLA-342]]). The integer `i` is bit `i % 64` of the word `i / 64`, a `uint64`, so a set of the integers below n takes n / 8 bytes and the set operations work 64 integers at a time. A set is growable, making room for whatever is inserted, or fixed, holding 0 to n - 1. The module imports `std.int`, for `leading_zeros` and `trailing_zeros`.
 - `used`, `past`, `trim` and `reserve` are the set's own steps (the words in use; whether the set can't hold an integer; the zero words dropped; room made), public only because a method can't be private yet ([[MYLA-433]]); a program has no need of them.
@@ -166,9 +166,9 @@ A `[bool]` is faster for one bit at a time, where each `BitSet` call checks its 
 
 From [[Language/Standard-library/Graph]].
 
-**std.graph**
+**std.collections.graph**
 
-- Searches of a graph given by its neighbour function ([[MYLA-342]]): breadth-first and depth-first search, Dijkstra's algorithm, A*, topological sort and connected components. No graph is stored. A search asks `next(u)` for the nodes the edges from `u` lead to, when it reaches `u`, so the graph can be a grid, a puzzle's states or a list of edges, and only the part a search reaches is made. The module imports `std.deque`, `std.heap` and `std.list`.
+- Searches of a graph given by its neighbour function ([[MYLA-342]]): breadth-first and depth-first search, Dijkstra's algorithm, A*, topological sort and connected components. No graph is stored. A search asks `next(u)` for the nodes the edges from `u` lead to, when it reaches `u`, so the graph can be a grid, a puzzle's states or a list of edges, and only the part a search reaches is made. The module imports `std.collections.deque`, `std.collections.heap` and `std.list`.
 - `GraphError`: `Cycle`: no topological order exists. It has `message()` and implements `Format` (D168)
 
 **Nodes and edges**
@@ -203,7 +203,7 @@ The maps keyed by node make `bfs` and `dijkstra` four to ten times slower than t
 
 From [[Language/Standard-library/Grid]].
 
-**std.grid**
+**std.collections.grid**
 
 - `Grid<T>`, a two-dimensional array of cells with a width and a height ([[MYLA-342]]). It reads a grid from text and prints it back, reaches a cell by its position with a bounds check, and gives the 4 or 8 neighbours of a cell. The searches of [[Language/Standard-library/Graph]] take it as their graph. The module imports std.list and std.option.
 - `new<T>(width: int, height: int, fill: T) -> Grid<T>`: A grid of `width` by `height` cells, each `fill`. A negative size, or more than 2147483647 cells, is a failure (D184)
@@ -214,8 +214,8 @@ From [[Language/Standard-library/Grid]].
 
 **Positions**
 
-- A position is an `(int, int)` tuple `(x, y)`. `x` counts columns from the left, `y` rows from the top, so "up" is `y - 1`, as the text reads. A tuple is a map key and a `Set` element as it is (D163), it is written and taken apart without an import (`(x + 1, y)`, `let (x, y) = p`), and it is the node a search of `std.graph` over the grid wants.
-- A `#derive(Eq, Hash)` struct `Pos { x, y }` was the other choice. It gives names (`p.x`) and could have methods, but its literal `Pos { x: 1, y: 2 }` needs a `from std.grid import Pos` (D170 covers types, not literals), and it isn't faster: a breadth-first search over a 1000×1000 grid keyed by each took 461 to 477 ms with tuples and 465 to 504 ms with the struct.
+- A position is an `(int, int)` tuple `(x, y)`. `x` counts columns from the left, `y` rows from the top, so "up" is `y - 1`, as the text reads. A tuple is a map key and a `Set` element as it is (D163), it is written and taken apart without an import (`(x + 1, y)`, `let (x, y) = p`), and it is the node a search of `std.collections.graph` over the grid wants.
+- A `#derive(Eq, Hash)` struct `Pos { x, y }` was the other choice. It gives names (`p.x`) and could have methods, but its literal `Pos { x: 1, y: 2 }` needs a `from std.collections.grid import Pos` (D170 covers types, not literals), and it isn't faster: a breadth-first search over a 1000×1000 grid keyed by each took 461 to 477 ms with tuples and 465 to 504 ms with the struct.
 
 ### Limits
 
@@ -226,7 +226,7 @@ From [[Language/Standard-library/Grid]].
 
 From [[Language/Standard-library/Unionfind]].
 
-**std.unionfind**
+**std.collections.unionfind**
 
 - `UnionFind`, disjoint sets of the integers 0 to n - 1 ([[MYLA-342]]). It joins two sets and tells whether two integers are in the same one, in nearly constant time each. The module imports nothing.
 - Every method but `len` and `sets` needs a `var` place (see below). An integer outside 0 to `len() - 1` is a failure that names the method and the integer, `unionfind.find: element 3 is out of range for 3 elements`, and `new` of a negative number is one too (D184, [[MYLA-550]]; they were a list's index error).
@@ -247,7 +247,7 @@ Measured natively on x86-64, best of five runs: `new(1000000)`, a million `union
 
 From [[Language/Standard-library/Cache]].
 
-**std.cache**
+**std.collections.cache**
 
 - An LRU cache, `Lru<K, V>`, and memoising, `Memo<K, V>` ([[MYLA-404]]). A key is what a map key can be: a type that is `Eq` and `Hash` (D163), so `K: Eq + Hash`. The module imports `std.map`.
 
@@ -402,7 +402,7 @@ Measured natively on x86-64, best of five runs (2026-11-08, `a1e0269`):
 
 From [[Language/Standard-library/Algebra]].
 
-**std.algebra**
+**std.linalg.algebra**
 
 - The traits of a type's distinguished values (D201, [[MYLA-587]]): `Zero` (`fun zero() -> Self`, the additive identity), `One` (`fun one() -> Self`, the multiplicative one; a vector's all ones) and `Identity` (`fun identity() -> Self`, what `*` leaves unchanged for a matrix or a rotation). They are functions without `self` (D172), called on a type, `int.zero()`, `Vec3.zero()`, `Mat4.identity()`, or on a type parameter bounded by the trait, `T.zero()`. Every integer and float type implements `Zero` and `One` here; [[Language/Standard-library/Vector]], [[Language/Standard-library/Matrix]] and [[Language/Standard-library/Quaternion]] implement them for theirs. `sum(xs)` and `product(xs)` fold a list from `T.zero()` and `T.one()`.
 
@@ -410,15 +410,15 @@ From [[Language/Standard-library/Algebra]].
 
 From [[Language/Standard-library/Vector]].
 
-**std.vector**
+**std.linalg.vector**
 
-- Vectors of `float64` (D201, [[MYLA-587]]); `std.vector32` is the same module in `float32` (`vector32.Vec3`), both generated from one template by `scripts/gen_std_linalg.py`. `Vec2`, `Vec3` and `Vec4` have the fields `x`, `y`, `z`, `w` and are made by `vec3(x, y, z)`, `splat3(s)`, `Vec3.zero()` and `Vec3.one()` ([[Language/Standard-library/Algebra]]); `Vector` has any length, made by `vector([…])`, `zeros(n)` or `filled(n, v)`, and its operators check that the lengths agree (`vector lengths differ: 2 and 3`).
+- Vectors of `float64` (D201, [[MYLA-587]]); `std.linalg.vector32` is the same module in `float32` (`vector32.Vec3`), both generated from one template by `scripts/gen_std_linalg.py`. `Vec2`, `Vec3` and `Vec4` have the fields `x`, `y`, `z`, `w` and are made by `vec3(x, y, z)`, `splat3(s)`, `Vec3.zero()` and `Vec3.one()` ([[Language/Standard-library/Algebra]]); `Vector` has any length, made by `vector([…])`, `zeros(n)` or `filled(n, v)`, and its operators check that the lengths agree (`vector lengths differ: 2 and 3`).
 - Operators (D200): `+ - * /` between two vectors by component, `v * s`, `s * v`, `v / s`, `-v`, `v[i]`, `v[i] = s`, and the compound forms
 - Vectors are `Eq` and `Hash` (map keys, D198) and print as `(1, 2, 3)`, a `Vector` as `[1, 2, 3]`.
 
 **JSON**
 
-- Vectors are JSON arrays, as glTF writes them (D206): a `Vec3` is `[1.0, 2.0, 3.0]`, a `Vector` the array of its elements. So a `#derive(Json)` struct with a `Vec3` field reads a document's `"translation": [1, 2, 3]`. An array of another length, or an element that isn't a number, is an error with its path ([[Language/Standard-library/Json]]); a `null` reads as NaN, which std.json writes as `null`, as JavaScript does ([[MYLA-796]]). A vector prints as `(1, 2, 3)`, a spec applied to each component (`f"{v:.2}"` is `(1.00, 2.00, 3.00)`); a `Vector`'s index outside it is a runtime error that names both (`index 5 out of range for a vector of 2`).
+- Vectors are JSON arrays, as glTF writes them (D206): a `Vec3` is `[1.0, 2.0, 3.0]`, a `Vector` the array of its elements. So a `#derive(Json)` struct with a `Vec3` field reads a document's `"translation": [1, 2, 3]`. An array of another length, or an element that isn't a number, is an error with its path ([[Language/Standard-library/Json]]); a `null` reads as NaN, which std.data.json writes as `null`, as JavaScript does ([[MYLA-796]]). A vector prints as `(1, 2, 3)`, a spec applied to each component (`f"{v:.2}"` is `(1.00, 2.00, 3.00)`); a `Vector`'s index outside it is a runtime error that names both (`index 5 out of range for a vector of 2`).
 
 ### Speed
 
@@ -436,13 +436,13 @@ From [[Language/Standard-library/Vector]].
 
 From [[Language/Standard-library/Matrix]].
 
-**std.matrix**
+**std.linalg.matrix**
 
-- Matrices of `float64` (D201, [[MYLA-587]]); `std.matrix32` is the same module in `float32`. `Mat2`, `Mat3` and `Mat4` are **column-major**: their fields are the columns, `x_axis`, `y_axis`, `z_axis`, `w_axis` (vectors of [[Language/Standard-library/Vector]]), and a matrix multiplies a **column vector**, `m * v`, so in `a * b * v` the transform `b` comes first. `m[(row, col)]` is an element, `m[i]` a column (D200). They are made by `mat3(c0, c1, c2)` (columns), `mat3_from_rows(r0, r1, r2)`, `Mat3.identity()` and `Mat3.zero()` ([[Language/Standard-library/Algebra]]), and the transforms below, all right-handed. `Matrix` has any shape, its elements in one column-major list, its operators checking the shapes (`matrix shapes don't fit: 2x3 * 2x3`).
+- Matrices of `float64` (D201, [[MYLA-587]]); `std.linalg.matrix32` is the same module in `float32`. `Mat2`, `Mat3` and `Mat4` are **column-major**: their fields are the columns, `x_axis`, `y_axis`, `z_axis`, `w_axis` (vectors of [[Language/Standard-library/Vector]]), and a matrix multiplies a **column vector**, `m * v`, so in `a * b * v` the transform `b` comes first. `m[(row, col)]` is an element, `m[i]` a column (D200). They are made by `mat3(c0, c1, c2)` (columns), `mat3_from_rows(r0, r1, r2)`, `Mat3.identity()` and `Mat3.zero()` ([[Language/Standard-library/Algebra]]), and the transforms below, all right-handed. `Matrix` has any shape, its elements in one column-major list, its operators checking the shapes (`matrix shapes don't fit: 2x3 * 2x3`).
 
 **JSON**
 
-- `MatN.inverse` is the adjugate over the determinant, `None` when the determinant is 0 or the inverse isn't finite ([[MYLA-796]]): an exactly singular matrix of small integers has a determinant of exactly 0, which elimination, whose pivots round, didn't see (a `Mat4` of rank 3 got elements of -4.5e15). Where the determinant under- or overflows, the matrix is first scaled by a power of two that brings its largest element near 1, so the identity times 1e-200 has its inverse; a `std.matrix32` matrix is inverted in float64. A matrix singular only by its elements' rounding may still get one of huge elements, as in every library that inverts by the determinant (glam) or by its pivots (LAPACK).
+- `MatN.inverse` is the adjugate over the determinant, `None` when the determinant is 0 or the inverse isn't finite ([[MYLA-796]]): an exactly singular matrix of small integers has a determinant of exactly 0, which elimination, whose pivots round, didn't see (a `Mat4` of rank 3 got elements of -4.5e15). Where the determinant under- or overflows, the matrix is first scaled by a power of two that brings its largest element near 1, so the identity times 1e-200 has its inverse; a `std.linalg.matrix32` matrix is inverted in float64. A matrix singular only by its elements' rounding may still get one of huge elements, as in every library that inverts by the determinant (glam) or by its pivots (LAPACK).
 - A `Matrix`'s shape is counted in int64: `matrix`, `zero_matrix`, `identity` and `*` give a runtime error for a shape past what a list holds (`a 65536x65536 matrix takes 4294967296 elements, more than a list holds`), and JSON's an error at `$.data` (D184). Matrices print by rows, a spec applied to each element (`f"{m:.1}"`).
 - A matrix is the JSON array of its elements column by column, as glTF writes a node's `"matrix"` (D206): a `Mat4` is 16 numbers, the translation in the 13th to 15th. A `Matrix` is `{"rows": 2, "cols": 3, "data": […]}`, its data column by column too; data that doesn't fit the shape is an error at `$.data`.
 
@@ -462,7 +462,7 @@ From [[Language/Standard-library/Matrix]].
 
 From [[Language/Standard-library/Quaternion]].
 
-**std.quaternion**
+**std.linalg.quaternion**
 
-- Rotations of 3D space as `float64` quaternions (D201, [[MYLA-587]]); `std.quaternion32` is the same module in `float32`. `Quat` has the fields `x`, `y`, `z` (the vector part) and `w`, and is made by `from_axis_angle(axis, angle)`, `from_rotation_x/y/z(angle)`, `from_euler_xyz(x, y, z)` (x first, then y, then z), `quat(x, y, z, w)` and `Quat.identity()` ([[Language/Standard-library/Algebra]]). `a * b` rotates by `b` first, as matrices do ([[Language/Standard-library/Matrix]]), and `q * v` rotates the `Vec3` `v`.
+- Rotations of 3D space as `float64` quaternions (D201, [[MYLA-587]]); `std.linalg.quaternion32` is the same module in `float32`. `Quat` has the fields `x`, `y`, `z` (the vector part) and `w`, and is made by `from_axis_angle(axis, angle)`, `from_rotation_x/y/z(angle)`, `from_euler_xyz(x, y, z)` (x first, then y, then z), `quat(x, y, z, w)` and `Quat.identity()` ([[Language/Standard-library/Algebra]]). `a * b` rotates by `b` first, as matrices do ([[Language/Standard-library/Matrix]]), and `q * v` rotates the `Vec3` `v`.
 - A quaternion is the JSON array `[x, y, z, w]`, as glTF writes a node's `"rotation"` (D206, [[Language/Standard-library/Matrix#print-compare-json]]); a decoded one isn't normalized.

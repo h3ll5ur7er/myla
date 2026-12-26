@@ -3,7 +3,7 @@
 // `#derive(Toml)` bounds `T` by `ToToml` and `FromToml` alone (MYLA-379);
 // `W<T>`'s written `FromToml` needs `T: Ord` too, so the derive is refused
 // at the enum, not in the impl it writes (MYLA-507).
-import std.toml as toml
+import std.data.toml as toml
 
 struct W<T> {
     v: T,

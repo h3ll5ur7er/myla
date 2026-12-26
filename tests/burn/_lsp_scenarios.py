@@ -606,7 +606,7 @@ class LspRequestScenarios(LspRequestHelpers):
         self.assertNotIn("fun", top)                     # no keywords in an import path
         self.assertNotIn("doc", top)                     # nor the document itself
         uri = self.open("from std.\nfun main() {}\n", "doc2.my")
-        self.assertLessEqual({"io", "json", "fs", "process"}, self.labels(uri, 0, 9))
+        self.assertLessEqual({"io", "data", "fs", "process"}, self.labels(uri, 0, 9))
         uri = self.open("import std.\nfun main() {}\n", "doc3.my")
         self.assertIn("io", self.labels(uri, 0, 11))
         uri = self.open("from .\nfun main() {}\n", "doc4.my")
@@ -743,6 +743,26 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertEqual(self.labels(other, 1, len("import .parts.")), ["gear", "parts"])
         self.assertIn("shapes", self.labels(other, 0, len("import .")))
 
+    def test_what_a_module_passes_on_from_an_internal_one(self):
+        # MYLA-2140: a program knows it as the public module's: in a
+        # diagnostic, on hover and in a completion
+        self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\ninternal = ["shapes"]\n')
+        self.write_in(self.geo, "src/geo.my", "pub from .shapes import Square, square_area, square\n" + GEO)
+        self.write_in(self.geo, "src/shapes.my", SHAPES + "\npub fun square(n: int) -> Square {\n    return Square { side: n }\n}\n")
+        uri = self.open_src("src/main.my", "import geo\nfrom geo import Square\n\nfun main() {\n    let s = geo.square(2)\n    let n: int = s\n    print(s.side)\n}\n")
+        self.assertEqual(self.client.diagnostics(1), {uri: ["cannot assign value of type 'geo.Square' to binding of type 'int32'"]})
+        for line, character, text in ((1, 18, "pub struct Square"), (4, 8, "let s: Square"),
+                                      (4, 18, "pub fun square(n: int) -> Square")):
+            self.assertEqual(self.at("textDocument/hover", uri, line, character)["contents"]["value"], f"```myla\n{text}\n```")
+        for text, want in (("    geo.", [("area", "pub fun area(n: int) -> int"), ("Square", "pub struct Square"),
+                                         ("square_area", "pub fun square_area(s: Square) -> int"),
+                                         ("square", "pub fun square(n: int) -> Square")]),
+                           ("    s.", [("side", "int")])):
+            self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [
+                {"text": f"import geo\n\nfun main() {{\n    let s = geo.square(2)\n{text}\n}}\n"}]})
+            items = self.at("textDocument/completion", uri, 4, len(text))["items"]
+            self.assertEqual([(i["label"], i["detail"]) for i in items], want)
+
     def test_a_list_of_public_modules_completes_them_and_the_root(self):
         # MYLA-2040: `[modules] public`: only what it lists is offered
         # outside the package, and the root module
@@ -805,6 +825,21 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertNotIn("locale_fr_ch", std)
         self.assertEqual(self.labels(uri, 1, len("import std.locale.")),
                          ["de", "de_ch", "en_gb", "en_us", "fr", "fr_ch", "it", "it_ch", "vi"])
+
+    def test_modules_of_std_that_moved_into_a_folder(self):
+        # MYLA-2005: the same of the pictures, data formats, collections and
+        # linear algebra; `std.image` is a module and its folder
+        uri = self.open_src("src/main.my", "import std.png as png\n\nfun main() {\n    print(png.decode([]).is_ok())\n}\n")
+        self.assertEqual(self.client.diagnostics(1), {uri: ["cannot import 'std.png': the module is now 'std.image.png'"]})
+        uri = self.open_src("src/other.my", "import std.\nimport std.image.\nimport std.data.\nfrom std.image import \n")
+        std = self.labels(uri, 0, len("import std."))
+        self.assertLessEqual({"image", "data", "collections", "linalg"}, set(std))
+        self.assertEqual({"png", "json", "deque", "vector"} & set(std), set())
+        self.assertEqual(self.labels(uri, 1, len("import std.image.")),
+                         # `image` is the folder's root, by its longer path (MYLA-2171)
+                         ["bmp", "gif", "image", "imageio", "imgproc", "jpeg", "png", "pnm", "qoi", "tiff"])
+        self.assertEqual(self.labels(uri, 2, len("import std.data.")), ["csv", "ini", "json", "toml", "xml", "yaml"])
+        self.assertIn("Image", self.labels(uri, 3, len("from std.image import ")))
 
     def test_priv_members_complete_only_inside_their_package(self):
         # D395, MYLA-1480: the dependency's `priv` field and method aren't

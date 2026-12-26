@@ -1,9 +1,9 @@
-# std.bitset
+# std.collections.bitset
 
 A set of small whole numbers from 0 up, which takes one bit for each. For numbers up to a few million it is much smaller and faster than a `Set<int>`. Good for "which of these are done?" and for finding primes.
 
 ```myla
-import std.bitset as bitset
+import std.collections.bitset as bitset
 
 fun main() {
     var done = bitset.new()
@@ -60,7 +60,7 @@ The result is of the same kind (growing or fixed) as the first set.
 The primes below 30, by crossing out multiples:
 
 ```myla
-import std.bitset as bitset
+import std.collections.bitset as bitset
 
 fun main() {
     var prime = bitset.fixed(30).complemented()   // all of 0 to 29

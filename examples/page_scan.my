@@ -1,16 +1,16 @@
 // A photo of a page, flattened (MYLA-970): a page is drawn with std.draw,
 // then photographed at an angle (a homography puts its corners on a
-// quadrilateral of a dark desk). std.imgproc finds the page's outline
+// quadrilateral of a dark desk). std.image.imgproc finds the page's outline
 // (Otsu's threshold, the outer contours), its four corners (Ramer, Douglas
 // and Peucker's simplification), and warps the page flat again.
 
 import std.image as image
 from std.image import Image8, Layout
 import std.draw as draw
-import std.imgproc as imgproc
-from std.imgproc import Border, Filter, RetrievalMode
-import std.vector32 as v32
-from std.vector32 import Vec2
+import std.image.imgproc as imgproc
+from std.image.imgproc import Border, Filter, RetrievalMode
+import std.linalg.vector32 as v32
+from std.linalg.vector32 import Vec2
 
 // Four corners in the order top left, top right, bottom right, bottom left:
 // the smallest and largest x + y, and the smallest and largest y - x.

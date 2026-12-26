@@ -1,9 +1,11 @@
 IMPORT 8 1 "import" end=8:7
 IDENT 8 8 "std" end=8:11
 DOT 8 11 "." end=8:12
-IDENT 8 12 "deque" end=8:17
-AS 8 18 "as" end=8:20
-IDENT 8 21 "deque" end=8:26
+IDENT 8 12 "collections" end=8:23
+DOT 8 23 "." end=8:24
+IDENT 8 24 "deque" end=8:29
+AS 8 30 "as" end=8:32
+IDENT 8 33 "deque" end=8:38
 NEWLINE 9 1 "\\n" end=9:1
 IMPORT 9 1 "import" end=9:7
 IDENT 9 8 "std" end=9:11

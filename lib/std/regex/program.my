@@ -1,0 +1,293 @@
+// std.regex.program: a pattern's tree compiled to the instructions both
+// engines run, and what is known of its matches beforehand (their literal
+// start, whether they are anchored). Internal to std.regex.
+
+from ..regex import RegexError, ErrorKind
+from .syntax import Node, nullable, BEGIN_TEXT
+
+// The instructions. Each continues at the next one unless it says otherwise.
+pub const OP_BYTE: int = 0      // the byte `arg`
+pub const OP_SET: int = 1       // a byte of set `arg`
+pub const OP_ANY: int = 2       // any byte
+pub const OP_NOT_NL: int = 3    // any byte but `\n`
+pub const OP_SPLIT: int = 4     // go on at `arg` and, with less priority, at `arg2`
+pub const OP_JMP: int = 5       // go on at `arg`
+pub const OP_SAVE: int = 6      // record the position in slot `arg`
+pub const OP_LOOK: int = 7      // the assertion `arg`
+pub const OP_MATCH: int = 8
+
+const MAX_PROGRAM: int = 100000
+
+pub struct Compiler {
+    op: [int],
+    arg: [int],
+    arg2: [int],
+    // 256 flags per set
+    sets: [bool],
+    nsets: int,
+}
+
+impl Compiler {
+    fun emit(var self, op: int, a: int, b: int) -> Result<int, RegexError> {
+        let pc = self.op.len()
+        if pc >= MAX_PROGRAM {
+            return Err(RegexError { kind: ErrorKind.TooLarge, pos: 0 })
+        }
+        self.op.push(op)
+        self.arg.push(a)
+        self.arg2.push(b)
+        return Ok(pc)
+    }
+
+    fun pc(self) -> int {
+        return self.op.len()
+    }
+
+    fun patch(var self, at: int, a: int, b: int) {
+        self.arg[at] = a
+        self.arg2[at] = b
+    }
+
+    // A split at `at` between `body` and `skip`, preferring `body` if greedy.
+    fun patch_split(var self, at: int, body: int, skip: int, greedy: bool) {
+        if greedy {
+            self.patch(at, body, skip)
+        } else {
+            self.patch(at, skip, body)
+        }
+    }
+
+    fun set(var self, s: [bool]) -> Result<(), RegexError> {
+        var count = 0
+        var one = 0
+        var b = 0
+        while b < 256 {
+            if s[b] {
+                count += 1
+                one = b
+            }
+            b += 1
+        }
+        if count == 1 {
+            self.emit(OP_BYTE, one, 0)?
+            return Ok(())
+        }
+        if count == 256 {
+            self.emit(OP_ANY, 0, 0)?
+            return Ok(())
+        }
+        if count == 255 && !s[10] {
+            self.emit(OP_NOT_NL, 0, 0)?
+            return Ok(())
+        }
+        // an empty set (`[^\x00-\xff]`) is a set that never matches
+        self.emit(OP_SET, self.nsets, 0)?
+        self.nsets += 1
+        for x in s {
+            self.sets.push(x)
+        }
+        return Ok(())
+    }
+
+    fun node(var self, n: Node) -> Result<(), RegexError> {
+        match n {
+            Empty => {}
+            Byte(b) => {
+                self.emit(OP_BYTE, b, 0)?
+            }
+            Set(s) => {
+                self.set(s)?
+            }
+            Look(k) => {
+                self.emit(OP_LOOK, k, 0)?
+            }
+            Group(sub, index) => {
+                self.emit(OP_SAVE, 2 * index, 0)?
+                self.node(sub)?
+                self.emit(OP_SAVE, 2 * index + 1, 0)?
+            }
+            Cat(xs) => {
+                for x in xs {
+                    self.node(x)?
+                }
+            }
+            Alt(xs) => {
+                var jumps: [int] = []
+                var k = 0
+                while k < xs.len() {
+                    if k < xs.len() - 1 {
+                        let split = self.emit(OP_SPLIT, 0, 0)?
+                        self.node(xs[k])?
+                        jumps.push(self.emit(OP_JMP, 0, 0)?)
+                        self.patch(split, split + 1, self.pc())
+                    } else {
+                        self.node(xs[k])?
+                    }
+                    k += 1
+                }
+                let end = self.pc()
+                for j in jumps {
+                    self.patch(j, end, 0)
+                }
+            }
+            Rep(sub, min, max, greedy) => {
+                self.repeat(sub, min, max, greedy)?
+            }
+        }
+        return Ok(())
+    }
+
+    // `sub{min,max}`, expanded as Go's `regexp/syntax` simplifies it:
+    // `x{2,5}` is `xx(x(x(x)?)?)?` and `x{3,}` is `xxx+`.
+    fun repeat(var self, sub: Node, min: int, max: int, greedy: bool) -> Result<(), RegexError> {
+        if max == -1 {
+            if min == 0 {
+                return self.star(sub, greedy)
+            }
+            var k = 0
+            while k < min - 1 {
+                self.node(sub)?
+                k += 1
+            }
+            return self.plus(sub, greedy)
+        }
+        var k = 0
+        while k < min {
+            self.node(sub)?
+            k += 1
+        }
+        var splits: [int] = []
+        while k < max {
+            splits.push(self.emit(OP_SPLIT, 0, 0)?)
+            self.node(sub)?
+            k += 1
+        }
+        let end = self.pc()
+        for s in splits {
+            self.patch_split(s, s + 1, end, greedy)
+        }
+        return Ok(())
+    }
+
+    // `sub*`. One that can match the empty string is `(sub+)?`, so that
+    // an empty iteration has the priority it has in RE2 and Go.
+    fun star(var self, sub: Node, greedy: bool) -> Result<(), RegexError> {
+        let split = self.emit(OP_SPLIT, 0, 0)?
+        if nullable(sub) {
+            self.plus(sub, greedy)?
+        } else {
+            self.node(sub)?
+            self.emit(OP_JMP, split, 0)?
+        }
+        self.patch_split(split, split + 1, self.pc(), greedy)
+        return Ok(())
+    }
+
+    fun plus(var self, sub: Node, greedy: bool) -> Result<(), RegexError> {
+        let body = self.pc()
+        self.node(sub)?
+        let split = self.emit(OP_SPLIT, 0, 0)?
+        self.patch_split(split, body, split + 1, greedy)
+        return Ok(())
+    }
+}
+
+// The literal bytes every match starts with, and whether `n` is all of
+// them (false when something follows that isn't a literal).
+pub fun literal_prefix(n: Node) -> (str, bool) {
+    return match n {
+        Byte(b) => {
+            var sb = StringBuilder()
+            sb.append_byte(b as uint8)
+            (sb.build(), true)
+        }
+        Group(sub, _) => literal_prefix(sub)
+        Cat(xs) => {
+            var sb = StringBuilder()
+            var whole = true
+            for x in xs {
+                if whole {
+                    let part = literal_prefix(x)
+                    sb.append(part.0)
+                    whole = part.1
+                }
+            }
+            (sb.build(), whole)
+        }
+        Empty => ("", true)
+        _ => ("", false)
+    }
+}
+
+// `n` backwards, without its groups: it matches the reversed texts.
+pub fun reversed(n: Node) -> Node {
+    return match n {
+        Cat(xs) => {
+            var ys: [Node] = []
+            var i = xs.len() - 1
+            while i >= 0 {
+                ys.push(reversed(xs[i]))
+                i -= 1
+            }
+            Node.Cat(ys)
+        }
+        Alt(xs) => {
+            var ys: [Node] = []
+            for x in xs {
+                ys.push(reversed(x))
+            }
+            Node.Alt(ys)
+        }
+        Rep(sub, min, max, greedy) => Node.Rep(reversed(sub), min, max, greedy)
+        Group(sub, _) => reversed(sub)
+        _ => n
+    }
+}
+
+// Whether every match of `n` starts at the beginning of the text.
+pub fun anchored_start(n: Node) -> bool {
+    return match n {
+        Look(k) => k == BEGIN_TEXT
+        Group(sub, _) => anchored_start(sub)
+        Cat(xs) => xs.len() > 0 && anchored_start(xs[0])
+        _ => false
+    }
+}
+
+// --- Shared by the engines ----------------------------------------------------
+
+pub fun zeros(n: int) -> [int] {
+    var xs: [int] = []
+    var k = 0
+    while k < n {
+        xs.push(0)
+        k += 1
+    }
+    return xs
+}
+
+// The first position at or after `lo` where `needle` (not empty) is in
+// `s`, or -1.
+#test("abcabc", "ca", 0)[2]
+#test("abcabc", "bc", 2)[4]
+#test("abcabc", "cb", 0)[-1]
+#test("ab", "abc", 0)[-1]
+pub fun find_bytes(s: str, needle: str, lo: int) -> int {
+    let first = needle[0]
+    let m = needle.len()
+    let last = s.len() - m
+    var i = lo
+    while i <= last {
+        if s[i] == first {
+            var k = 1
+            while k < m && s[i + k] == needle[k] {
+                k += 1
+            }
+            if k == m {
+                return i
+            }
+        }
+        i += 1
+    }
+    return -1
+}

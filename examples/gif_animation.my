@@ -1,10 +1,10 @@
-// An animated GIF with std.gif (MYLA-964): a ball rolling over a striped
+// An animated GIF with std.image.gif (MYLA-964): a ball rolling over a striped
 // floor, made frame by frame, written with `encode_all` and read back with
 // `decode_all`. The encoder writes each frame after the first as the
 // rectangle that changed, so the frames read back are small; `composite`
 // shows them on the whole canvas again.
-import std.gif as gif
-from std.gif import Animation, Frame, Disposal
+import std.image.gif as gif
+from std.image.gif import Animation, Frame, Disposal
 import std.image as image
 from std.image import Color, Layout
 

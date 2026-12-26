@@ -221,7 +221,7 @@ class Native(_Files):
         # harness imports, and this machine's platform module (another's
         # doesn't build here: Linux's failed on Windows itself)
         std = [os.path.join(STDLIB_ROOT, "std", *n.split("/")) + ".my"
-               for n in ("list", "window/keys", "window/x11", "test", "process", "json", OWN_PLATFORM[HOST_TARGET])]
+               for n in ("list", "window/keys", "window/x11", "test", "process", "data/json", OWN_PLATFORM[HOST_TARGET])]
         ui = [os.path.join(STDLIB_ROOT, "ui", n + ".my") for n in ("layout", "theme")]
         out, _, code = self.as_one_by_one(std + ui, "--native")
         self.assertEqual(code, 0, out)

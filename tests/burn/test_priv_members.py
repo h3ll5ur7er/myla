@@ -120,7 +120,7 @@ pub fun replaced(c: Cell, v: int) -> Cell {
 # A module of the package `shapes`' kind with derives, written beside the
 # corpus's package in a copy of it.
 DERIVED = """\
-import std.json as json
+import std.data.json as json
 
 #derive(Eq, Hash, Json)
 pub struct Tag {
@@ -143,7 +143,7 @@ pub fun boxed<T>(item: T) -> Boxed<T> {
 """
 
 ALLOWED = """\
-import std.json as json
+import std.data.json as json
 from std.privdemo import meter
 from std.privpeek import reset_to
 from ui.cell import cell
@@ -210,7 +210,7 @@ REFUSED = {
 # The standard library's own internals (MYLA-1484): a cache's lists, a
 # handle built by hand, a stream's descriptor, a window's backend, a helper.
 STD_REFUSED = {
-    "cache": ("import std.cache as cache\nfun main() {\n    var c: cache.Lru<str, int> = cache.new(4)\n    c.slot_keys = []\n}\n",
+    "cache": ("import std.collections.cache as cache\nfun main() {\n    var c: cache.Lru<str, int> = cache.new(4)\n    c.slot_keys = []\n}\n",
               "field 'slot_keys' of 'cache.Lru' is private to the standard library"),
     "notifier": ("from std.task import Notifier\nfun main() {\n    let n = Notifier { id: 7i64 }\n}\n",
                  "cannot build 'task.Notifier' with a struct literal here: its field 'id' is private to the standard library"),
@@ -220,7 +220,7 @@ STD_REFUSED = {
                "field 'backend' of 'window.Window' is private to the standard library"),
     "bus": ("from std.dbus import Bus\nfun raw(b: Bus) {\n    let c = b.core\n}\nfun main() { }\n",
             "field 'core' of 'dbus.Bus' is private to the standard library"),
-    "helper": ("import std.heap as heap\nfun main() {\n    var h = heap.of([3, 1, 2])\n    h.sift_down(0)\n}\n",
+    "helper": ("import std.collections.heap as heap\nfun main() {\n    var h = heap.of([3, 1, 2])\n    h.sift_down(0)\n}\n",
                "method 'sift_down' of 'heap.Heap' is private to the standard library"),
 }
 

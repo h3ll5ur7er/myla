@@ -1,10 +1,10 @@
-# std.deque
+# std.collections.deque
 
 A list that is fast at both ends. Use it as a queue (first in, first out), for the last few values of a series, or whenever you would insert at the start of a list.
 
 ```myla
-import std.deque as deque
-from std.deque import Deque
+import std.collections.deque as deque
+from std.collections.deque import Deque
 
 fun main() {
     var waiting: Deque<str> = deque.new()
@@ -47,8 +47,8 @@ An empty deque doesn't know what it will hold. Say it: `var q: Deque<int> = dequ
 The last three values of a series:
 
 ```myla
-import std.deque as deque
-from std.deque import Deque
+import std.collections.deque as deque
+from std.collections.deque import Deque
 
 fun main() {
     var recent: Deque<int> = deque.new()

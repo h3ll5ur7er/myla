@@ -1,14 +1,14 @@
-// Encoding JPEG files with std.jpeg (MYLA-963): a picture drawn pixel by
+// Encoding JPEG files with std.image.jpeg (MYLA-963): a picture drawn pixel by
 // pixel, encoded at several qualities and chroma subsamplings, decoded back,
 // and compared with the original: the file's size and the PSNR. The files
 // are the bytes Pillow (libjpeg) writes for the same pixels and settings.
 // Give the program a file name to write the picture at quality 85 there.
 
-import std.jpeg as jpeg
-from std.jpeg import Subsampling
+import std.image.jpeg as jpeg
+from std.image.jpeg import Subsampling
 import std.image as image
 from std.image import Image, Image8, Layout
-import std.imgproc as imgproc
+import std.image.imgproc as imgproc
 import std.fs as fs
 import std.process as process
 

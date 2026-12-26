@@ -1,9 +1,9 @@
-# std.unionfind
+# std.collections.unionfind
 
 Keeps track of which things belong together while you connect them one pair at a time: computers in a network, cells of a maze, cities joined by roads. The things are numbered from 0. Joining two and asking whether two are connected are both very fast.
 
 ```myla
-import std.unionfind as unionfind
+import std.collections.unionfind as unionfind
 
 fun main() {
     var computers = unionfind.new(5)
@@ -45,7 +45,7 @@ fun main() {
 `union` tells whether it joined something. That is all you need to connect every city with the cheapest roads: take the roads from cheap to expensive and skip those that join nothing.
 
 ```myla
-import std.unionfind as unionfind
+import std.collections.unionfind as unionfind
 
 fun main() {
     var roads = [(4, 0, 1), (8, 1, 2), (2, 2, 3), (6, 0, 2), (5, 1, 3)]

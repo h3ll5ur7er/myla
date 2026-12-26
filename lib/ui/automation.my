@@ -21,14 +21,14 @@
 
 import std.task as task
 import std.net as net
-import std.json as json
+import std.data.json as json
 import std.bytes as bytes
 import std.process as process
 import std.io as io
 import std.fs as fs
 import std.time as time
 import std.image as image
-from std.json import Json
+from std.data.json import Json
 from std.task import Group, Channel, Listener
 from std.window import Window, Event, Waker, Key, no_modifiers
 from std.ioerror import IoError

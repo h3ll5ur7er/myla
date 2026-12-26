@@ -16,9 +16,9 @@
 
 import std.image as image
 from std.image import Image, Image8, Color, Rect, Layout
-from std.vector32 import Vec2, vec2
-from std.matrix32 import Mat3, translation2d, rotation2d, scaling2d
-from std.algebra import Identity
+from std.linalg.vector32 import Vec2, vec2
+from std.linalg.matrix32 import Mat3, translation2d, rotation2d, scaling2d
+from std.linalg.algebra import Identity
 import std.float as fl // floor, ceil, sqrt, sin, cos, tan, acos, atan2, PI
 import std.list as list_m // filled, extend, reversed, truncate
 import std.option as option_m // unwrap_or
@@ -182,7 +182,7 @@ impl Path {
     }
 
     // The path with every point transformed by the affine matrix `m`
-    // (std.matrix32's `translation2d`, `rotation2d`, `scaling2d` and their
+    // (std.linalg.matrix32's `translation2d`, `rotation2d`, `scaling2d` and their
     // products).
     #test(line(1.0f32, 2.0f32, 3.0f32, 4.0f32), translation2d(vec2(1.0, -1.0)))[line(2.0f32, 1.0f32, 4.0f32, 3.0f32)]
     #test(rect(0.0f32, 0.0f32, 1.0f32, 2.0f32), scaling2d(vec2(2.0, 3.0)))[rect(0.0f32, 0.0f32, 2.0f32, 6.0f32)]

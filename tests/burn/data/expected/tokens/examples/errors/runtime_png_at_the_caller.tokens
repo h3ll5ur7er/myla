@@ -1,9 +1,11 @@
 IMPORT 6 1 "import" end=6:7
 IDENT 6 8 "std" end=6:11
 DOT 6 11 "." end=6:12
-IDENT 6 12 "png" end=6:15
-AS 6 16 "as" end=6:18
-IDENT 6 19 "png" end=6:22
+IDENT 6 12 "image" end=6:17
+DOT 6 17 "." end=6:18
+IDENT 6 18 "png" end=6:21
+AS 6 22 "as" end=6:24
+IDENT 6 25 "png" end=6:28
 NEWLINE 7 1 "\\n" end=7:1
 IMPORT 7 1 "import" end=7:7
 IDENT 7 8 "std" end=7:11

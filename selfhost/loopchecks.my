@@ -1,0 +1,2012 @@
+// loopchecks.my: a loop's element checks made once, before it (MYLA-1919).
+//
+// `for j in 0..m { out[to + j] += x * b[r + j] }` compares each index with a
+// length every turn, though the first and the last turn's tell for all of
+// them. So such a loop gets a second version whose elements aren't checked,
+// and code before the two that chooses:
+//
+//     entry:  … br %more, P0, exit
+//     P0:     br 0 <= to, P1, checked loop
+//     P1:     br to + (m - 1) < len(out), P2, checked loop
+//     …       the same for r and b
+//     Pn:     the elements' addresses for j = 0; jmp unchecked loop
+//
+// The checked loop is the one that was there, as it was. It runs when any
+// index the loop could use is out of bounds, so a program that traps still
+// traps at the same element, with the same message, after everything the
+// loop did before; and a loop that never reaches that element (it leaves
+// before, or the access is behind an `if`) runs as it did.
+//
+// What is known of an integer in the loop is a `Form`: a multiple of the
+// loop's counter, plus multiples of values the loop doesn't change, plus a
+// constant. An int32's arithmetic wraps, so a form tells the value modulo
+// 2^32 (`bits`); as an index of a list of less than 2^31 elements is a number
+// below that, the sum computed on 64 bits before the loop is the wrapped one
+// whenever it is in bounds (a longer list's loop stays checked,
+// `test_length`). In the unchecked loop an element's address is then a multiple of
+// the counter on from a base computed before it, and the arithmetic of the
+// index, which nothing reads any more, goes.
+//
+// Only innermost loops qualify, that count a variable up to a value, by a
+// value, they don't change, call nothing and aren't too long (`MAX_INSTS`),
+// as the code is there twice.
+
+from .checker import Type, subst_type, type_name
+from .codegen import CodeGen, codegen_on
+from .ir import IrFunc, IrBlock, Inst, Term, Pos, Intrinsic, successors, inst_uses, term_uses, plain_scalar, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
+from .ir_util import reachable_blocks, int_in
+from .ssa import rename_uses, rename_term
+
+// A value the loop doesn't change, by its number in `Loop.exprs`, `n` times.
+#derive(Eq)
+struct Atom { e: int32, n: int64 }
+
+// `k` times the counter as the turn began, plus the atoms, plus `c`: the
+// value itself (`bits` is EXACT), or what it is modulo 2^bits.
+#derive(Eq)
+struct Form { k: int64, atoms: [Atom], c: int64, bits: int32 }
+
+const EXACT: int32 = 99
+
+// A value the loop doesn't change, and how to have it before the loop.
+#derive(Eq)
+enum Expr {
+    // a temporary set before the loop
+    Temp(int32)
+    // what the slot holds when the loop is entered
+    Slot(int32)
+    // the slot's address
+    Addr(int32)
+    // an address, so many bytes on
+    Off(int32, int32)
+    // what is at an address, so many bytes on, of a width
+    At(int32, int32, int32)
+    // the product of two integers
+    Times(int32, int32)
+    // a form wrapped to an integer of that width, signed or not
+    Wrap(Form, int32, bool)
+    // the address of an element of a list, checked before it is used; the
+    // stride
+    Elem(int32, Form, int32)
+    // the list whose cell is at an address, held there alone: a
+    // copy-on-write check
+    Cow(int32)
+}
+
+// What is known of a temporary: nothing, an integer's form, or the address
+// or cell that an `Expr` gives.
+#derive(Eq)
+enum Val {
+    Unknown
+    Int(Form)
+    Ref(int32)
+}
+
+// The instruction that writes a temporary, and how many do.
+struct Def { b: int32, i: int32, n: int32 }
+
+// Which blocks of a turn come surely after the one at `b` (`after`), and
+// which surely before it (`before`).
+struct Cut { b: int32, after: [bool], before: [bool] }
+
+// The element at `form` of the list or string `cell`, whose address `d` gets.
+struct Access { d: int32, cell: int32, form: Form, stride: int32, is_str: bool, checked: bool }
+
+// What a value is to be: an index of a cell, or a number of an integer type.
+#derive(Eq)
+enum Room {
+    Cell(int32)
+    Number(int32, bool)
+}
+
+// `form` + `lo` to `form` + `hi`, in every turn, and what they are to be.
+struct Span { room: Room, form: Form, lo: int64, hi: int64 }
+
+// Where the unchecked loop has an element: `off` bytes from the temporary
+// `base`, or the cell in the variable `slot`, plus `scale` times the counter
+// (an `elem`, unless `scale` is 0), and how it is reached.
+struct Place { base: int32, slot: int32, off: int32, scale: int32, use: Use }
+
+enum Use {
+    // the address computed as it was
+    AsIs
+    // `Place` at each load and store
+    Each
+    // the address made once, the offset in each load and store
+    Once
+    // the element's address itself
+    Whole
+}
+
+// The longest loop that gets a second version, in instructions, and the most
+// comparisons before it.
+const MAX_INSTS: int32 = 160
+const MAX_SPANS: int32 = 8
+// The largest offset from an element's base that goes into the access.
+const MAX_OFF: int64 = 1048576
+// For `forget`: memory, and the variables of scopes that may have closed.
+const MEMORY: int32 = -1
+const LOCALS: int32 = -2
+// A counter of 64 bits stays below it, so that no sum here wraps.
+const FAR: int64 = 281474976710656
+// The largest int32: each index of a list of at most this length is one.
+const LONGEST: int64 = 2147483647
+
+struct Loop {
+    f: IrFunc,
+    defs: [Def],
+    // the first block, the one that jumps back to it, the one that enters
+    // it; the loop's blocks, in their order
+    head: int32,
+    latch: int32,
+    entry: int32,
+    blocks: [int32],
+    inside: [bool],
+    // per slot: how many stores in the loop, the last one's place, whether
+    // something else in the loop writes it, and what one that every turn
+    // stores goes up by
+    stores: [int32],
+    store_at: [(int32, int32)],
+    clobbered: [bool],
+    steps: [Option<Form>],
+    // the bytes of the caller's values the loop writes (from, to), and
+    // whether it writes an address into an element, takes another reference
+    // to a value, and checks for a copy a list held in an element
+    param_writes: [(int32, int32)],
+    elem_refs: bool,
+    retains: bool,
+    elem_cows: bool,
+    // the slot of the counter that ends the loop, and by how much it is
+    // compared ahead (`i + 4 <= n`) and with what (`<=`: up to the end itself)
+    counter: int32,
+    ahead: int64,
+    closed: bool,
+    cuts: [Cut],
+    exprs: [Expr],
+    types: [Type],
+    vals: [Val],
+    // what the entry block left in a slot, and its temporaries in `vals`;
+    // the slots whose address something takes
+    held: [int32: Val],
+    early: [int32],
+    addressed: [bool],
+    // the temporaries that hold an `Expr`, a form or an element's base
+    made: [int32: int32],
+    sums: [(Form, int32)],
+    bases: [(int32, Form, int32, int32)],
+    // the checked sums, whether their checks are to go, and those that do
+    sums_checked: [int32: int32],
+    trusting: bool,
+    dropped: [int32: bool],
+    tested: [Form],
+    indexes: [(Form, int32)],
+    fitting: [(Form, Form, int32)],
+    short: [int32],
+    // the block being written, and those written before the loop
+    cur: int32,
+    pre: [int32],
+}
+
+// `f` with a second, unchecked version of each loop whose element checks can
+// be made before it.
+#test(codegen_on("fun f() {}"), indexing_loop([]))[both_versions()]
+#test(codegen_on("fun f() {}"), indexing_loop([Inst.Call(-1, "f", [])]))[indexing_loop([Inst.Call(-1, "f", [])])] // a call may do anything
+#test(codegen_on("fun f() {}"), indexing_loop([Inst.Store(1, 5)]))[indexing_loop([Inst.Store(1, 5)])] // another list each turn
+#test(codegen_on("fun f() {}"), indexing_loop([Inst.Store(2, 4)]))[indexing_loop([Inst.Store(2, 4)])] // the end moves
+pub fun loop_checks(cg: CodeGen, f0: IrFunc) -> IrFunc {
+    if f0.frame { return f0 }
+    var f = f0
+    for lp in inner_loops(f0) {
+        if let Some(g) = unchecked_version(cg, f, lp.0, lp.1) { f = g }
+    }
+    return f
+}
+
+// The loops with no other in them whose blocks check an element: the first
+// block and the one that jumps back to it.
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Elem(1, 0, 0, 8, false, true, Pos { line: 1, col: 1 })], term: Term.Br(0, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[[(1, 1)]]
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Elem(1, 0, 0, 8, false, false, Pos { line: 1, col: 1 })], term: Term.Br(0, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[[]] // checked nowhere
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Elem(1, 0, 0, 8, false, true, Pos { line: 1, col: 1 })], term: Term.Jmp(2) }, IrBlock { insts: [], term: Term.Br(0, 2, 3) }, IrBlock { insts: [], term: Term.Br(0, 1, 4) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[[]] // the inner loop checks nothing, the outer isn't innermost
+fun inner_loops(f: IrFunc) -> [(int32, int32)] {
+    var at: [int32] = []
+    for b in f.blocks { at.push(-1) }
+    for k in 0..f.order.len() { at[f.order[k]] = k }
+    // how many checks the blocks before each position make
+    var checks: [int32] = [0]
+    var loops: [(int32, int32)] = []
+    for k in 0..f.order.len() {
+        let b = f.blocks[f.order[k]]
+        var n = checks[k]
+        for inst in b.insts {
+            match inst {
+                Inst.Elem(d, c, i, stride, is_str, checked, pos) => { if checked { n += 1 } },
+                _ => {},
+            }
+        }
+        checks.push(n)
+        for s in successors(b.term) {
+            if at[s] >= 0 && at[s] <= k { loops.push((at[s], k)) }
+        }
+    }
+    var out: [(int32, int32)] = []
+    for lp in loops {
+        if checks[lp.1 + 1] == checks[lp.0] { continue }
+        var holding = 0
+        for other in loops {
+            if lp.0 <= other.0 && other.1 <= lp.1 { holding += 1 }
+        }
+        if holding == 1 { out.push((f.order[lp.0], f.order[lp.1])) }
+    }
+    return out
+}
+
+// `f` with an unchecked version of the loop from `head` to the jump back in
+// `latch`; `None` when it doesn't qualify or no check would go.
+fun unchecked_version(cg: CodeGen, f: IrFunc, head: int32, latch: int32) -> Option<IrFunc> {
+    var lp = loop_at(f, head, latch)?
+    if !lp.writes() { return None }
+    lp.read_entry()
+    if !lp.find_counter() { return None }
+    lp.find_sums()
+    if lp.sums_checked.len() > 0 {
+        // a checked build's: first with its overflow checks made before too
+        var both = lp
+        both.trusting = true
+        if let Some(g) = both.version(cg) { return Some(g) }
+    }
+    return lp.version(cg)
+}
+
+// The loop from `head` to `latch` in `f`, when it is entered at its first
+// block alone, from one block outside it, and jumped back to from one place.
+fun loop_at(f: IrFunc, head: int32, latch: int32) -> Option<Loop> {
+    var lo = 0
+    var hi = 0
+    for k in 0..f.order.len() {
+        if f.order[k] == head { lo = k }
+        if f.order[k] == latch { hi = k }
+    }
+    // a loop that calls something, or is too long, is the usual case
+    var n = 0
+    for k in lo..hi + 1 {
+        for inst in f.blocks[f.order[k]].insts {
+            if !allowed(inst) { return None }
+            if !for_debugging(inst) { n += 1 }
+        }
+    }
+    if n > MAX_INSTS { return None }
+    let reach = reachable_blocks(f)
+    var near: [bool] = []
+    var inside: [bool] = []
+    var stores: [int32] = []
+    var store_at: [(int32, int32)] = []
+    var clobbered: [bool] = []
+    var steps: [Option<Form>] = []
+    for b in f.blocks {
+        near.push(false)
+        inside.push(false)
+    }
+    var addressed: [bool] = []
+    for s in f.slots {
+        addressed.push(false)
+        stores.push(0)
+        store_at.push((-1, -1))
+        clobbered.push(false)
+        steps.push(None)
+    }
+    for k in lo..hi + 1 { near[f.order[k]] = true }
+    // the blocks a turn reaches
+    var work = [head]
+    inside[head] = true
+    while work.len() > 0 {
+        let b = work.pop()
+        match f.blocks[b].term {
+            Term.Suspend(s) => { return None },
+            Term.Become => { return None },
+            _ => {},
+        }
+        for s in successors(f.blocks[b].term) {
+            if near[s] && !inside[s] {
+                inside[s] = true
+                work.push(s)
+            }
+        }
+    }
+    var entry = -1
+    var back = 0
+    for b in f.order {
+        if !reach[b] { continue }
+        for s in successors(f.blocks[b].term) {
+            if s == head && inside[b] {
+                back += 1
+            } else if inside[s] && !inside[b] {
+                if s != head || entry >= 0 { return None }
+                entry = b
+            }
+        }
+    }
+    if entry < 0 || back != 1 || !inside[latch] { return None }
+    var blocks: [int32] = []
+    for k in lo..hi + 1 { if inside[f.order[k]] { blocks.push(f.order[k]) } }
+    var defs: [Def] = []
+    var vals: [Val] = []
+    for t in f.temps {
+        defs.push(Def { b: -1, i: -1, n: 0 })
+        vals.push(Val.Unknown)
+    }
+    for b in 0..f.blocks.len() {
+        for i in 0..f.blocks[b].insts.len() {
+            let d = result(f.blocks[b].insts[i])
+            if d >= 0 { defs[d] = Def { b: b, i: i, n: defs[d].n + 1 } }
+            match f.blocks[b].insts[i] {
+                Inst.Addr(a, s) => { addressed[s] = true },
+                _ => {},
+            }
+        }
+    }
+    return Some(Loop {
+        f: f, defs: defs, head: head, latch: latch, entry: entry, blocks: blocks, inside: inside,
+        stores: stores, store_at: store_at, clobbered: clobbered, steps: steps, param_writes: [], elem_refs: false, retains: false, elem_cows: false,
+        counter: -1, ahead: 0, closed: false, cuts: [], exprs: [], types: [], vals: vals, held: [:], early: [], addressed: addressed, made: [:], sums: [], bases: [], sums_checked: [:], trusting: false, dropped: [:], tested: [], indexes: [], fitting: [], short: [],
+        cur: -1, pre: [],
+    })
+}
+
+// Whether a loop with `inst` in it may get a second version: what it does to
+// memory is known. No calls, which may do anything.
+#test(Inst.Call(-1, "f", []))[false]
+#test(Inst.Rt(-1, "__free", [1]))[false]
+#test(Inst.Intr(1, Intrinsic.Sqrt, [2]))[true]
+#test(Inst.Intr(1, Intrinsic.Cas64, [2, 3, 4]))[false]
+fun allowed(inst: Inst) -> bool {
+    return match inst {
+        Inst.Const(d, t, v) => true
+        Inst.Str(d, text) => true
+        Inst.Load(d, s) => true
+        Inst.Store(s, v) => true
+        Inst.Addr(d, s) => true
+        Inst.Offset(d, p, off) => true
+        Inst.LoadAt(d, p, off, width) => true
+        Inst.StoreAt(p, off, v, width) => true
+        Inst.Mov(d, a) => true
+        Inst.Copy(d, src, size) => true
+        Inst.Bin(d, op, lt, rt, a, b, pos) => true
+        Inst.Cmp(d, op, t, a, b) => true
+        Inst.Un(d, op, t, a) => true
+        Inst.Cast(d, from_t, to_t, a) => true
+        Inst.Intr(d, op, args) => is_arithmetic(op)
+        Inst.RetainVal(t, v) => true
+        Inst.Retain(t, p) => true
+        Inst.DropSlot(t, s) => true
+        Inst.DropVal(t, v) => true
+        Inst.DropAt(t, p) => true
+        Inst.Init(s) => true
+        Inst.Moved(s) => true
+        Inst.Elem(d, c, i, stride, is_str, checked, pos) => true
+        Inst.Load8(d, p) => true
+        Inst.Cow(d, t, h) => true
+        Inst.Append(d, h, c, stride) => true
+        Inst.Check(v, kind, pos) => true
+        _ => for_debugging(inst)
+    }
+}
+
+#test(Inst.Scope(true))[true]
+#test(Inst.Const(0, Type.TBool, 1))[false]
+fun for_debugging(inst: Inst) -> bool {
+    return match inst {
+        Inst.Loc(p) => true
+        Inst.Bind(name, s) => true
+        Inst.Scope(open) => true
+        _ => false
+    }
+}
+
+// --- Forms ------------------------------------------------------------------
+
+#test(7)[Form { k: 0, atoms: [], c: 7, bits: EXACT }]
+fun number(c: int64) -> Form { return Form { k: 0, atoms: [], c: c, bits: EXACT } }
+
+#test(3)[Form { k: 0, atoms: [Atom { e: 3, n: 1 }], c: 0, bits: EXACT }]
+fun one(e: int32) -> Form { return Form { k: 0, atoms: [Atom { e: e, n: 1 }], c: 0, bits: EXACT } }
+
+// `a` + `n` times `b`.
+#test(one(1), one(0), 2)[Form { k: 0, atoms: [Atom { e: 0, n: 2 }, Atom { e: 1, n: 1 }], c: 0, bits: EXACT }]
+#test(one(1), one(1), -1)[number(0)]
+#test(number(5), Form { k: 1, atoms: [], c: 2, bits: 32 }, -3)[Form { k: -3, atoms: [], c: -1, bits: 32 }]
+fun plus(a: Form, b: Form, n: int64) -> Form {
+    var atoms: [Atom] = []
+    var i = 0
+    var j = 0
+    while i < a.atoms.len() || j < b.atoms.len() {
+        if j == b.atoms.len() || (i < a.atoms.len() && a.atoms[i].e < b.atoms[j].e) {
+            atoms.push(a.atoms[i])
+            i += 1
+        } else if i == a.atoms.len() || b.atoms[j].e < a.atoms[i].e {
+            if n != 0 { atoms.push(Atom { e: b.atoms[j].e, n: n * b.atoms[j].n }) }
+            j += 1
+        } else {
+            let sum = a.atoms[i].n + n * b.atoms[j].n
+            if sum != 0 { atoms.push(Atom { e: a.atoms[i].e, n: sum }) }
+            i += 1
+            j += 1
+        }
+    }
+    return Form { k: a.k + n * b.k, atoms: atoms, c: a.c + n * b.c, bits: if a.bits < b.bits { a.bits } else { b.bits } }
+}
+
+// `n` times `f`.
+#test(Form { k: 1, atoms: [Atom { e: 2, n: 3 }], c: -1, bits: 32 }, 4)[Form { k: 4, atoms: [Atom { e: 2, n: 12 }], c: -4, bits: 32 }]
+#test(one(1), 0)[number(0)]
+fun scaled(f: Form, n: int64) -> Form {
+    return plus(Form { k: 0, atoms: [], c: 0, bits: EXACT }, f, n)
+}
+
+// `f` known modulo 2^bits at most, and nothing at all when a number in it is
+// so large that later sums could overflow.
+#test(number(5), 32)[Val.Int(Form { k: 0, atoms: [], c: 5, bits: 32 })]
+#test(number(1099511627777), 64)[Val.Unknown]
+fun tame(f: Form, bits: int32) -> Val {
+    if f.k.abs() > 4096 || f.c.abs() > 1099511627776 || f.atoms.len() > 8 { return Val.Unknown }
+    for a in f.atoms { if a.n.abs() > 1048576 { return Val.Unknown } }
+    return Val.Int(Form { k: f.k, atoms: f.atoms, c: f.c, bits: if f.bits < bits { f.bits } else { bits } })
+}
+
+// `f` in its first turn, without the constant.
+#test(Form { k: 2, atoms: [Atom { e: 1, n: 1 }], c: 3, bits: 32 })[Form { k: 0, atoms: [Atom { e: 1, n: 1 }], c: 0, bits: 32 }]
+fun sum_of(f: Form) -> Form { return Form { k: 0, atoms: f.atoms, c: 0, bits: f.bits } }
+
+// `form` for the constant 0.
+#test(number(4))[number(0)]
+fun without_constant(form: Form) -> Form { return Form { k: form.k, atoms: form.atoms, c: 0, bits: EXACT } }
+
+// `spans` with `form` among those of its form and what they are to be.
+#test([], Room.Cell(2), number(3))[[Span { room: Room.Cell(2), form: number(0), lo: 3, hi: 3 }]]
+#test([Span { room: Room.Cell(2), form: number(0), lo: 3, hi: 3 }], Room.Cell(2), number(1))[[Span { room: Room.Cell(2), form: number(0), lo: 1, hi: 3 }]]
+#test([Span { room: Room.Cell(2), form: number(0), lo: 3, hi: 3 }], Room.Cell(1), number(1))[[Span { room: Room.Cell(2), form: number(0), lo: 3, hi: 3 }, Span { room: Room.Cell(1), form: number(0), lo: 1, hi: 1 }]]
+fun with_span(spans: [Span], room: Room, form: Form) -> [Span] {
+    var out = spans
+    let base = without_constant(form)
+    for i in 0..out.len() {
+        if out[i].room == room && out[i].form == base {
+            if form.c < out[i].lo { out[i].lo = form.c }
+            if form.c > out[i].hi { out[i].hi = form.c }
+            return out
+        }
+    }
+    out.push(Span { room: room, form: base, lo: form.c, hi: form.c })
+    return out
+}
+
+// An integer's width and signedness.
+#test(Type.TInt(8, false))[Some((8, false))]
+#test(Type.TChar)[None]
+fun int_type(t: Type) -> Option<(int32, bool)> {
+    return match t {
+        Type.TInt(w, signed) => Some((w, signed))
+        _ => None
+    }
+}
+
+#test(Type.TStr)[true]
+#test(Type.TList(Type.TBool))[true]
+#test(Type.TMap(Type.TStr, Type.TBool))[false]
+fun is_cell(t: Type) -> bool {
+    return match t {
+        Type.TList(e) => true
+        Type.TStr => true
+        _ => false
+    }
+}
+
+// Whether a value of type `t` holds the same members whatever it is: no enum
+// in it, whose payload may be read only behind a test of its tag.
+#test(codegen_on("struct P { a: [int], b: Q }\nstruct Q { c: (int, str) }\nfun f() {}"), Type.TStruct("P", []))[true]
+#test(codegen_on("enum E { A([int]) B }\nstruct P { a: (int, E) }\nfun f() {}"), Type.TStruct("P", []))[false]
+#test(codegen_on("fun f() {}"), Type.TList(Type.TEnum("E", [])))[true] // a cell, whatever is in it
+fun fixed_shape(cg: CodeGen, t: Type) -> bool {
+    return match t {
+        Type.TStruct(n, args) => {
+            let info = cg.struct_info(n)
+            let sub = cg.type_subst(info.type_params, args)
+            for m in info.fields { if !fixed_shape(cg, subst_type(m.ty, sub)) { return false } }
+            true
+        }
+        Type.TTuple(es) => {
+            for e in es { if !fixed_shape(cg, e) { return false } }
+            true
+        }
+        Type.TEnum(n, args) => false
+        _ => true
+    }
+}
+
+// --- What the loop does -----------------------------------------------------
+
+impl Loop {
+    // The number of `x`, a value of type `t`.
+    fun expr(var self, x: Expr, t: Type) -> int32 {
+        for i in 0..self.exprs.len() { if self.exprs[i] == x { return i } }
+        self.exprs.push(x)
+        self.types.push(t)
+        return self.exprs.len() - 1
+    }
+
+    // The function with the loop's unchecked version, when there is one.
+    fun version(var self, cg: CodeGen) -> Option<IrFunc> {
+        self.evaluate_all(cg)
+        let (start, last) = self.range()?
+        var accesses: [Access] = []
+        var spans: [Span] = []
+        var proven = 0
+        for b in self.blocks {
+            for inst in self.f.blocks[b].insts {
+                match inst {
+                    Inst.Elem(d, c, i, stride, is_str, checked, pos) => {
+                        if let Some(a) = self.access(inst, start, last) {
+                            accesses.push(a)
+                            if a.checked {
+                                proven += 1
+                                spans = with_span(spans, Room.Cell(a.cell), a.form)
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        if proven == 0 || spans.len() > MAX_SPANS { return None }
+        if self.trusting {
+            spans = self.with_sums(spans)?
+            if spans.len() > 2 * MAX_SPANS { return None }
+        }
+        if self.read_behind() { return None }
+        let entered = self.is_entered(start, last)
+        self.begin()
+        self.test_range(start, last, entered)
+        self.make_unique()
+        for s in spans { self.test_span(s, start, last) }
+        self.copy(cg, accesses)
+        return Some(self.f)
+    }
+
+    // The sums of a checked build (D175) that narrow what was added on 64
+    // bits and trap when that changes it: the narrowed temporary of each, by
+    // what its `check` reads.
+    fun find_sums(var self) {
+        for b in self.blocks {
+            for inst in self.f.blocks[b].insts {
+                match inst {
+                    Inst.Check(v, kind, pos) => {
+                        if kind != "overflow" || self.defs[v].n != 1 { continue }
+                        match self.f.blocks[self.defs[v].b].insts[self.defs[v].i] {
+                            Inst.Cmp(d, op, t, x, y) => {
+                                if op != "==" || self.defs[x].n != 1 { continue }
+                                match self.f.blocks[self.defs[x].b].insts[self.defs[x].i] {
+                                    Inst.Cast(e, from_t, to_t, a) => { if a == y { self.sums_checked[v] = x } },
+                                    _ => {},
+                                }
+                            },
+                            _ => {},
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+
+    // `spans` and the ranges the checked sums must stay in for their checks
+    // to go (`dropped`), but those that an index in bounds or the counter
+    // implies; `None` when a sum counted on isn't known after all.
+    fun with_sums(var self, spans: [Span]) -> Option<[Span]> {
+        var out = spans
+        for (v, x) in self.sums_checked.items() {
+            let Val.Int(form) = self.vals[x] else { continue }
+            if form.bits != EXACT { continue }
+            let (w, signed) = int_type(self.f.temps[x])?
+            self.dropped[v] = true
+            // (the counter and its next value, which `test_range` sees to)
+            let step = self.steps[self.counter].unwrap_or(number(1))
+            let more = plus(form, Form { k: 1, atoms: [], c: 0, bits: EXACT }, -1)
+            if (more == number(0) || more == step) && type_name(self.f.temps[x]) == type_name(self.f.slots[self.counter].ty) { continue }
+            var implied = false
+            for s in spans {
+                if w == 32 && s.form == without_constant(form) && s.lo <= form.c && form.c <= s.hi { implied = true }
+            }
+            if !implied { out = with_span(out, Room.Number(w, signed), form) }
+        }
+        // a counter taken for exact, as its step's check says
+        for s in 0..self.steps.len() {
+            if self.steps[s] == None || s == self.counter { continue }
+            match self.f.blocks[self.store_at[s].0].insts[self.store_at[s].1] {
+                Inst.Store(sl, v) => { if self.is_checked_sum(v) && !self.sum_dropped(v) { return None } },
+                _ => {},
+            }
+        }
+        return Some(out)
+    }
+
+    fun is_checked_sum(self, t: int32) -> bool {
+        for (v, x) in self.sums_checked.items() { if x == t { return true } }
+        return false
+    }
+
+    fun sum_dropped(self, t: int32) -> bool {
+        for (v, x) in self.sums_checked.items() { if x == t && self.dropped.contains(v) { return true } }
+        return false
+    }
+
+    // Whether a temporary of the loop is read behind it, which would need its
+    // value from both versions.
+    fun read_behind(self) -> bool {
+        for b in self.f.order {
+            if self.inside[b] { continue }
+            for inst in self.f.blocks[b].insts {
+                for u in inst_uses(inst) { if self.defs[u].b >= 0 && self.inside[self.defs[u].b] { return true } }
+            }
+            for u in term_uses(self.f.blocks[b].term) { if self.defs[u].b >= 0 && self.inside[self.defs[u].b] { return true } }
+        }
+        return false
+    }
+
+    // Notes what the loop writes; false when it writes somewhere unknown.
+    fun writes(var self) -> bool {
+        for b in self.blocks {
+            let insts = self.f.blocks[b].insts
+            for i in 0..insts.len() {
+                let known = match insts[i] {
+                    Inst.Store(s, v) => {
+                        self.stores[s] += 1
+                        self.store_at[s] = (b, i)
+                        true
+                    }
+                    Inst.Init(s) => { self.clobbered[s] = true; true }
+                    Inst.DropSlot(t, s) => { self.clobbered[s] = true; true }
+                    Inst.Moved(s) => { self.clobbered[s] = true; true }
+                    Inst.StoreAt(p, off, v, width) => self.write(p, off, width, !plain_scalar(self.f.temps[v]))
+                    Inst.Copy(d, src, size) => self.write(d, 0, size, true)
+                    Inst.Cow(d, t, h) => {
+                        let refs = self.elem_refs
+                        self.elem_refs = false
+                        let known = self.write(h, 0, 8, true)
+                        // (one in an element, `evaluate_all` settles)
+                        if self.elem_refs { self.elem_cows = true }
+                        self.elem_refs = refs
+                        known
+                    }
+                    Inst.RetainVal(t, v) => { self.retains = true; true }
+                    Inst.Retain(t, p) => { self.retains = true; true }
+                    // a list that grows isn't one that is indexed, unless
+                    // it is read from its place again
+                    Inst.Append(d, h, c, stride) => (self.defs[c].n == 1 && self.inside[self.defs[c].b]) && self.write(h, 0, 8, true)
+                    _ => true
+                }
+                if !known { return false }
+            }
+        }
+        return true
+    }
+
+    // Notes a write of `size` bytes at `p` + `off`, of an address perhaps
+    // (`refs`); false when it isn't known where that is.
+    fun write(var self, p: int32, off: int32, size: int32, refs: bool) -> bool {
+        var t = p
+        var at = off
+        while true {
+            if self.defs[t].n != 1 { return false }
+            match self.f.blocks[self.defs[t].b].insts[self.defs[t].i] {
+                Inst.Addr(d, s) => {
+                    self.clobbered[s] = true
+                    return true
+                },
+                Inst.Offset(d, q, o) => {
+                    t = q
+                    at += o
+                },
+                Inst.Elem(d, c, i, stride, is_str, checked, pos) => {
+                    if refs { self.elem_refs = true }
+                    return true
+                },
+                // a new element
+                Inst.Append(d, h, c, stride) => { return true },
+                Inst.Load(d, s) => {
+                    if !self.by_address(s) || self.changes(s) { return false }
+                    self.param_writes.push((at, at + size))
+                    return true
+                },
+                _ => { return false },
+            }
+        }
+        return false
+    }
+
+    // Whether the slot `s` is a parameter that holds the address of the
+    // caller's struct or tuple.
+    fun by_address(self, s: int32) -> bool {
+        let sl = self.f.slots[s]
+        if sl.word < 0 || sl.inline { return false }
+        return match sl.ty {
+            Type.TStruct(n, args) => true
+            Type.TTuple(es) => true
+            _ => false
+        }
+    }
+
+    // Whether the loop writes the slot `s` at all.
+    fun changes(self, s: int32) -> bool { return self.stores[s] > 0 || self.clobbered[s] }
+
+    // Whether instruction `i` of block `b` runs surely after (`after`) or
+    // surely before the one at `at` in the same turn.
+    fun ordered(var self, b: int32, i: int32, at: (int32, int32), after: bool) -> bool {
+        if b == at.0 { return if after { i > at.1 } else { i < at.1 } }
+        for c in self.cuts {
+            if c.b == at.0 { return if after { c.after[b] } else { c.before[b] } }
+        }
+        // what a turn reaches without the block isn't after it, what it
+        // reaches from the block isn't before it
+        let around = self.reached([self.head], at.0)
+        var next: [int32] = []
+        for s in successors(self.f.blocks[at.0].term) { if s != self.head { next.push(s) } }
+        let on = self.reached(next, at.0)
+        var c = Cut { b: at.0, after: [], before: [] }
+        for k in 0..self.inside.len() {
+            c.after.push(!around[k])
+            c.before.push(!on[k])
+        }
+        self.cuts.push(c)
+        return if after { c.after[b] } else { c.before[b] }
+    }
+
+    // The loop's blocks a turn reaches from `from` without passing `without`.
+    fun reached(self, starts: [int32], without: int32) -> [bool] {
+        var out: [bool] = []
+        for b in self.inside { out.push(false) }
+        var work: [int32] = []
+        for b in starts {
+            if self.inside[b] && b != without && !out[b] {
+                out[b] = true
+                work.push(b)
+            }
+        }
+        while work.len() > 0 {
+            for s in successors(self.f.blocks[work.pop()].term) {
+                if self.inside[s] && s != self.head && s != without && !out[s] {
+                    out[s] = true
+                    work.push(s)
+                }
+            }
+        }
+        return out
+    }
+
+    // What each slot stored once a turn goes up by, and the slot compared at
+    // the loop's end, `s < x` for the next turn, that goes up; false when
+    // there is none.
+    fun find_counter(var self) -> bool {
+        for s in 0..self.stores.len() {
+            if self.stores[s] != 1 || self.clobbered[s] { continue }
+            let at = self.store_at[s]
+            // in every turn
+            if at.0 != self.latch && !self.ordered(self.latch, 0, at, true) { continue }
+            match self.f.blocks[at.0].insts[at.1] {
+                Inst.Store(sl, v) => { self.steps[s] = self.moved_from(v, s, false) },
+                _ => {},
+            }
+        }
+        let Term.Br(c, a, b) = self.f.blocks[self.latch].term else { return false }
+        if a != self.head || b == self.head || self.defs[c].n != 1 || self.defs[c].b != self.latch { return false }
+        let Inst.Cmp(d, op, t, x, y) = self.f.blocks[self.latch].insts[self.defs[c].i] else { return false }
+        if op == "==" || op == "!=" || int_type(t) == None { return false }
+        for s in 0..self.steps.len() {
+            if let Some(step) = self.steps[s] {
+                if type_name(self.f.slots[s].ty) != type_name(t) { continue }
+                if let Some(ahead) = self.moved_from(if op == "<" || op == "<=" { x } else { y }, s, true) {
+                    if ahead.atoms.len() > 0 || (step.atoms.len() == 0 && step.c < 1) { return false }
+                    // (one of 64 bits is held to be small, its step too)
+                    if step.atoms.len() > 0 && !self.is_narrow_slot(s) { return false }
+                    self.counter = s
+                    self.ahead = ahead.c
+                    self.closed = op == "<=" || op == ">="
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun is_narrow_slot(self, s: int32) -> bool {
+        return match int_type(self.f.slots[s].ty) {
+            Some((w, signed)) => w <= 32
+            None => false
+        }
+    }
+
+    // What the temporary `t` is more than the slot `s`, read after its store
+    // in the same turn (`after`) or before it: a value the loop doesn't
+    // change. `None` when it isn't such a sum.
+    fun moved_from(var self, t: int32, s: int32, after: bool) -> Option<Form> {
+        var at = t
+        var by = number(0)
+        while self.defs[at].n == 1 && self.inside[self.defs[at].b] {
+            let d = self.defs[at]
+            match self.f.blocks[d.b].insts[d.i] {
+                Inst.Load(e, sl) => { return if sl == s && self.ordered(d.b, d.i, self.store_at[s], after) { Some(by) } else { None } },
+                // (a checked build's sum on 64 bits)
+                Inst.Cast(e, from_t, to_t, a) => {
+                    if int_type(from_t) == None || type_name(to_t) != type_name(self.f.slots[s].ty) { return None }
+                    at = a
+                },
+                Inst.Bin(e, op, lt, rt, a, b, pos) => {
+                    if int_type(lt) == None || (op != "+" && op != "-") { return None }
+                    match self.still(b) {
+                        Some(n) => {
+                            by = plus(by, n, if op == "+" { 1i64 } else { -1i64 })
+                            at = a
+                        },
+                        None => {
+                            if op == "-" { return None }
+                            by = plus(by, self.still(a)?, 1)
+                            at = b
+                        },
+                    }
+                    if by.c.abs() > 4096 || by.atoms.len() > 1 { return None }
+                },
+                _ => { return None },
+            }
+        }
+        return None
+    }
+
+    // The value of the temporary `t`, when it is a constant or read from
+    // what the loop doesn't change.
+    fun still(var self, t: int32) -> Option<Form> {
+        if self.defs[t].n != 1 { return None }
+        if let Some(n) = self.constant(t) { return Some(number(n)) }
+        var val = Val.Unknown
+        if self.inside[self.defs[t].b] {
+            match self.f.blocks[self.defs[t].b].insts[self.defs[t].i] {
+                Inst.Load(d, s) => { if !self.changes(s) { val = self.slot_value(s) } },
+                _ => {},
+            }
+        } else { val = self.val(t) }
+        return match val {
+            Val.Int(f) => if f.bits == EXACT { Some(f) } else { None }
+            _ => None
+        }
+    }
+
+    // The integer constant that the temporary `t` is.
+    fun constant(self, t: int32) -> Option<int64> {
+        if self.defs[t].n != 1 { return None }
+        return match self.f.blocks[self.defs[t].b].insts[self.defs[t].i] {
+            Inst.Const(d, ty, v) => if int_type(ty) == None { None } else { Some(v) }
+            _ => None
+        }
+    }
+
+    // What the block that enters the loop computes and leaves in slots.
+    fun read_entry(var self) {
+        let b = self.entry
+        for i in 0..self.f.blocks[b].insts.len() {
+            let inst = self.f.blocks[b].insts[i]
+            match inst {
+                Inst.Store(s, v) => {
+                    let val = self.val(v)
+                    self.forget(s)
+                    match val {
+                        Val.Int(f) => { if f.bits == EXACT && int_type(self.f.slots[s].ty) != None { self.held[s] = val } },
+                        Val.Ref(e) => { if is_cell(self.f.slots[s].ty) { self.held[s] = val } },
+                        Val.Unknown => {},
+                    }
+                },
+                // (another variable may have the cell of one whose scope has
+                // closed, MYLA-183)
+                Inst.Scope(open) => { if !open { self.forget(LOCALS) } },
+                _ => {
+                    if changes_nothing(inst) { self.evaluate_before(inst) } else { self.forget(MEMORY) }
+                },
+            }
+        }
+    }
+
+    // Nothing read from the slot `s` is known now; for `MEMORY`, nothing read
+    // from memory or a slot whose address something has; for `LOCALS`, nothing
+    // from a variable that has a scope.
+    fun forget(var self, s: int32) {
+        self.held = self.held_without(s)
+        var kept: [int32] = []
+        for t in self.early {
+            if self.mentions(self.vals[t], s) { self.vals[t] = Val.Unknown } else { kept.push(t) }
+        }
+        self.early = kept
+    }
+
+    fun held_without(self, s: int32) -> [int32: Val] {
+        var out: [int32: Val] = [:]
+        for (k, v) in self.held.items() {
+            if k != s && !(s == MEMORY && self.addressed[k]) && !self.mentions(v, s) { out[k] = v }
+        }
+        return out
+    }
+
+    // Whether `v` is computed from what the slot `s` holds.
+    fun mentions(self, v: Val, s: int32) -> bool {
+        return match v {
+            Val.Unknown => false
+            Val.Int(f) => self.form_mentions(f, s)
+            Val.Ref(e) => self.expr_mentions(e, s)
+        }
+    }
+
+    fun form_mentions(self, f: Form, s: int32) -> bool {
+        for a in f.atoms { if self.expr_mentions(a.e, s) { return true } }
+        return false
+    }
+
+    fun expr_mentions(self, e: int32, s: int32) -> bool {
+        return match self.exprs[e] {
+            Expr.Temp(t) => false
+            Expr.Slot(x) => x == s || (s == MEMORY && self.addressed[x]) || (s == LOCALS && self.is_scoped(x))
+            Expr.Addr(x) => x == s || (s == LOCALS && self.is_scoped(x))
+            Expr.Off(p, off) => self.expr_mentions(p, s)
+            Expr.At(p, off, width) => s == MEMORY || self.expr_mentions(p, s)
+            Expr.Times(a, b) => self.expr_mentions(a, s) || self.expr_mentions(b, s)
+            Expr.Wrap(f, w, signed) => self.form_mentions(f, s)
+            Expr.Elem(c, f, stride) => self.expr_mentions(c, s) || self.form_mentions(f, s)
+            Expr.Cow(h) => self.expr_mentions(h, s)
+        }
+    }
+
+    fun is_scoped(self, s: int32) -> bool { return self.f.slots[s].scope >= 0 && self.f.slots[s].word < 0 }
+
+    // What is known of the temporary `t`: of one written in the loop once
+    // what `evaluate` found, of one from before it that it doesn't change.
+    fun val(var self, t: int32) -> Val {
+        if self.defs[t].n == 0 { return Val.Unknown }
+        if self.vals[t] != Val.Unknown { return self.vals[t] }
+        if self.defs[t].n == 1 && self.inside[self.defs[t].b] { return Val.Unknown }
+        if self.defs[t].n > 1 {
+            // written in two places, one of them perhaps in the loop
+            return Val.Unknown
+        }
+        if let Some(n) = self.constant(t) { return Val.Int(number(n)) }
+        let ty = match self.f.blocks[self.defs[t].b].insts[self.defs[t].i] {
+            Inst.Cow(d, list_t, h) => list_t
+            _ => self.f.temps[t]
+        }
+        if int_type(ty) != None { return Val.Int(one(self.expr(Expr.Temp(t), ty))) }
+        if is_cell(ty) { return Val.Ref(self.expr(Expr.Temp(t), ty)) }
+        return Val.Unknown
+    }
+
+    // What `inst`, in the block before the loop, gives.
+    fun evaluate_before(var self, inst: Inst) {
+        if result(inst) >= 0 { self.early.push(result(inst)) }
+        match inst {
+            Inst.Load(d, s) => { self.vals[d] = self.slot_value(s) },
+            Inst.LoadAt(d, p, off, width) => {
+                match self.val(p) {
+                    Val.Ref(e) => { self.vals[d] = self.place_value(e, off, width, self.f.temps[d]) },
+                    _ => {},
+                }
+            },
+            Inst.Bin(d, op, lt, rt, a, b, pos) => { self.vals[d] = self.arithmetic(op, lt, rt, a, b) },
+            Inst.Cast(d, from_t, to_t, a) => { self.vals[d] = self.cast(d, from_t, to_t, a) },
+            Inst.Addr(d, s) => { self.vals[d] = Val.Ref(self.expr(Expr.Addr(s), Type.TPtr)) },
+            Inst.Offset(d, p, off) => { self.vals[d] = self.offset(p, off) },
+            _ => {},
+        }
+    }
+
+    // What the slot `s` holds when the loop is entered.
+    fun slot_value(var self, s: int32) -> Val {
+        if self.held.contains(s) { return self.held[s] }
+        let ty = self.f.slots[s].ty
+        if self.f.slots[s].size == 8 && int_type(ty) != None { return Val.Int(one(self.expr(Expr.Slot(s), ty))) }
+        if is_cell(ty) { return Val.Ref(self.expr(Expr.Slot(s), ty)) }
+        if self.by_address(s) { return Val.Ref(self.expr(Expr.Slot(s), Type.TPtr)) }
+        return Val.Unknown
+    }
+
+    // What is at `e` + `off`, of type `t`, before the loop.
+    fun place_value(var self, e: int32, off: int32, width: int32, t: Type) -> Val {
+        if int_type(t) != None { return Val.Int(one(self.expr(Expr.At(e, off, width), t))) }
+        if is_cell(t) && width == 8 { return Val.Ref(self.expr(Expr.At(e, off, width), t)) }
+        return Val.Unknown
+    }
+
+    fun offset(var self, p: int32, off: int32) -> Val {
+        return match self.val(p) {
+            Val.Ref(e) => match self.exprs[e] {
+                Expr.Off(q, o) => Val.Ref(self.expr(Expr.Off(q, o + off), Type.TPtr))
+                _ => Val.Ref(self.expr(Expr.Off(e, off), Type.TPtr))
+            }
+            _ => Val.Unknown
+        }
+    }
+
+    // What each temporary of the loop holds. A list in an element that the
+    // loop writes (`g[y][x] = v`) can be made the only holder's before it
+    // when its place is the same in every turn; when one's isn't, any element
+    // may be another list in the next turn.
+    fun evaluate_all(var self, cg: CodeGen) {
+        if self.retains && self.elem_cows { self.elem_refs = true }
+        for round in 0..2 {
+            var settled = true
+            for b in self.blocks {
+                for i in 0..self.f.blocks[b].insts.len() {
+                    let inst = self.f.blocks[b].insts[i]
+                    self.evaluate(cg, inst, b, i)
+                    match inst {
+                        Inst.Cow(d, t, h) => { if self.vals[d] == Val.Unknown { settled = false } },
+                        _ => {},
+                    }
+                }
+            }
+            if settled || !self.elem_cows || self.elem_refs { return }
+            self.elem_refs = true
+            for b in self.blocks {
+                for inst in self.f.blocks[b].insts { if result(inst) >= 0 { self.vals[result(inst)] = Val.Unknown } }
+            }
+        }
+    }
+
+    // What `inst`, instruction `i` of the loop's block `b`, gives.
+    fun evaluate(var self, cg: CodeGen, inst: Inst, b: int32, i: int32) {
+        match inst {
+            Inst.Load(d, s) => { if self.defs[d].n == 1 { self.vals[d] = self.read_slot(s, b, i) } },
+            Inst.LoadAt(d, p, off, width) => {
+                if self.defs[d].n != 1 { return }
+                match self.val(p) {
+                    Val.Ref(e) => {
+                        if self.stays(cg, e, off, width, self.f.temps[d]) { self.vals[d] = self.place_value(e, off, width, self.f.temps[d]) }
+                    },
+                    _ => {},
+                }
+            },
+            Inst.Cow(d, t, h) => {
+                if self.defs[d].n != 1 || self.elem_refs { return }
+                match self.val(h) {
+                    Val.Ref(e) => {
+                        // (a place in a variable `hoist_cows` has seen to)
+                        if self.stays(cg, e, 0, 8, t) && self.in_element(e) { self.vals[d] = Val.Ref(self.expr(Expr.Cow(e), t)) }
+                    },
+                    _ => {},
+                }
+            },
+            Inst.Mov(d, a) => { if self.defs[d].n == 1 { self.vals[d] = self.val(a) } },
+            Inst.Const(d, t, v) => { if self.defs[d].n == 1 && int_type(t) != None { self.vals[d] = Val.Int(number(v)) } },
+            Inst.Bin(d, op, lt, rt, x, y, pos) => { if self.defs[d].n == 1 { self.vals[d] = self.arithmetic(op, lt, rt, x, y) } },
+            Inst.Cast(d, from_t, to_t, a) => { if self.defs[d].n == 1 { self.vals[d] = self.cast(d, from_t, to_t, a) } },
+            Inst.Addr(d, s) => { if self.defs[d].n == 1 { self.vals[d] = Val.Ref(self.expr(Expr.Addr(s), Type.TPtr)) } },
+            Inst.Offset(d, p, off) => { if self.defs[d].n == 1 { self.vals[d] = self.offset(p, off) } },
+            Inst.Elem(d, c, x, stride, is_str, checked, pos) => {
+                if self.defs[d].n != 1 || is_str { return }
+                match self.val(c) {
+                    Val.Ref(cell) => {
+                        match self.index(x) {
+                            Some(form) => {
+                                if form.k == 0 { self.vals[d] = Val.Ref(self.expr(Expr.Elem(cell, form, stride), Type.TPtr)) }
+                            },
+                            None => {},
+                        }
+                    },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+    }
+
+    // Whether `e` is the address of a list's element or of something in it.
+    fun in_element(self, e: int32) -> bool {
+        return match self.exprs[e] {
+            Expr.Off(p, off) => self.in_element(p)
+            Expr.Elem(c, f, stride) => true
+            _ => false
+        }
+    }
+
+    // What the loop reads from the slot `s` at instruction `i` of block `b`.
+    fun read_slot(var self, s: int32, b: int32, i: int32) -> Val {
+        if self.clobbered[s] { return Val.Unknown }
+        if self.stores[s] == 0 { return self.slot_value(s) }
+        if self.stores[s] > 1 { return Val.Unknown }
+        let at = self.store_at[s]
+        let after = self.ordered(b, i, at, true)
+        if s == self.counter {
+            if !after { return if self.ordered(b, i, at, false) { Val.Int(Form { k: 1, atoms: [], c: 0, bits: EXACT }) } else { Val.Unknown } }
+            // (`test_range` sees to it that the step can't wrap)
+            return match self.steps[s] {
+                Some(step) => Val.Int(plus(Form { k: 1, atoms: [], c: 0, bits: EXACT }, step, 1))
+                None => Val.Unknown
+            }
+        }
+        if let Some(step) = self.steps[s] {
+            // one beside a counter that goes up by 1
+            if step.atoms.len() > 0 || self.steps[self.counter] != Some(number(1)) { return Val.Unknown }
+            if !after && !self.ordered(b, i, at, false) { return Val.Unknown }
+            let Val.Int(first) = self.slot_value(s) else { return Val.Unknown }
+            let Val.Int(start) = self.slot_value(self.counter) else { return Val.Unknown }
+            var now = plus(plus(first, start, -step.c), Form { k: step.c, atoms: [], c: 0, bits: EXACT }, 1)
+            if after { now.c += step.c }
+            if self.trusting {
+                match self.f.blocks[at.0].insts[at.1] {
+                    Inst.Store(sl, v) => { if self.is_checked_sum(v) { return Val.Int(now) } },
+                    _ => {},
+                }
+            }
+            return match int_type(self.f.slots[s].ty) {
+                Some((w, signed)) => tame(now, w)
+                None => Val.Unknown
+            }
+        }
+        // what this turn stored
+        if !after { return Val.Unknown }
+        return match self.f.blocks[at.0].insts[at.1] {
+            Inst.Store(sl, v) => self.val(v)
+            _ => Val.Unknown
+        }
+    }
+
+    // Whether what is at `e` + `off`, of type `t`, can be read before the
+    // loop and stays while it runs.
+    fun stays(self, cg: CodeGen, e: int32, off: int32, width: int32, t: Type) -> bool {
+        // a cell's length: no list the loop indexes grows in it
+        if is_cell(self.types[e]) { return off == 0 && width == 8 }
+        var at = off
+        var root = e
+        match self.exprs[e] {
+            Expr.Off(p, o) => {
+                root = p
+                at += o
+            },
+            _ => {},
+        }
+        return match self.exprs[root] {
+            Expr.Addr(s) => !self.changes(s) && fixed_shape(cg, self.f.slots[s].ty)
+            Expr.Slot(s) => {
+                for w in self.param_writes { if at < w.1 && w.0 < at + width { return false } }
+                self.by_address(s) && fixed_shape(cg, self.f.slots[s].ty)
+            }
+            // a list in a list, which only a store of a list changes
+            Expr.Elem(c, f, stride) => !self.elem_refs && is_cell(t) && match self.types[c] {
+                Type.TList(et) => fixed_shape(cg, et)
+                _ => false
+            }
+            _ => false
+        }
+    }
+
+    // `a op b`, integers of the type `lt`, the result of the type `rt`.
+    fun arithmetic(var self, op: str, lt: Type, rt: Type, a: int32, b: int32) -> Val {
+        let (w, signed) = match int_type(rt) {
+            Some(x) => x
+            None => { return Val.Unknown }
+        }
+        if int_type(lt) == None { return Val.Unknown }
+        let x = match self.val(a) {
+            Val.Int(f) => f
+            _ => { return Val.Unknown }
+        }
+        let y = match self.val(b) {
+            Val.Int(f) => f
+            _ => { return Val.Unknown }
+        }
+        // on 64 bits, two narrower ones can't overflow
+        let bits = if w == 64 && signed && x.bits == EXACT && y.bits == EXACT && self.is_narrow(a) && self.is_narrow(b) { EXACT } else { w }
+        if op == "+" { return tame(plus(x, y, 1), bits) }
+        if op == "-" { return tame(plus(x, y, -1), bits) }
+        if op == "<<" && y.k == 0 && y.atoms.len() == 0 && y.c >= 0 && y.c < 12 { return tame(scaled(x, 1i64 << y.c), bits) }
+        if op == "*" {
+            if y.k == 0 && y.atoms.len() == 0 && y.c.abs() <= 1048576 { return tame(scaled(x, y.c), bits) }
+            if x.k == 0 && x.atoms.len() == 0 && x.c.abs() <= 1048576 { return tame(scaled(y, x.c), bits) }
+            if x.k == 0 && y.k == 0 && x.atoms.len() <= 3 && y.atoms.len() <= 3 {
+                // each term by each
+                var sum = plus(scaled(sum_of(y), x.c), scaled(sum_of(x), y.c), 1)
+                sum.c = x.c * y.c
+                for p in x.atoms {
+                    for q in y.atoms {
+                        let e = if p.e < q.e { Expr.Times(p.e, q.e) } else { Expr.Times(q.e, p.e) }
+                        if (p.n * q.n).abs() > 1048576 { return Val.Unknown }
+                        sum = plus(sum, one(self.expr(e, Type.TInt(64, true))), p.n * q.n)
+                    }
+                }
+                return tame(sum, bits)
+            }
+        }
+        return Val.Unknown
+    }
+
+    fun is_narrow(self, t: int32) -> bool {
+        return match int_type(self.f.temps[t]) {
+            Some((w, signed)) => w <= 32
+            None => false
+        }
+    }
+
+    // `a` cast from one integer type to another; a checked sum's result is
+    // the sum itself, when it is taken to be tested before the loop.
+    fun cast(var self, d: int32, from_t: Type, to_t: Type, a: int32) -> Val {
+        let src = match int_type(from_t) {
+            Some(x) => x
+            None => { return Val.Unknown }
+        }
+        let to = match int_type(to_t) {
+            Some(x) => x
+            None => { return Val.Unknown }
+        }
+        let f = match self.val(a) {
+            Val.Int(x) => x
+            _ => { return Val.Unknown }
+        }
+        if f.bits == EXACT {
+            // a type that holds every value of the other
+            if self.trusting && self.is_checked_sum(d) { return Val.Int(f) }
+            let holds = (src.1 == to.1 && src.0 <= to.0) || (!src.1 && src.0 < to.0)
+            return tame(f, if holds { EXACT } else { to.0 })
+        }
+        return if to.0 <= f.bits { tame(f, to.0) } else { Val.Unknown }
+    }
+
+    // The form of the temporary `t` as an index: one that, in bounds, is the
+    // index. A narrow one that wrapped isn't.
+    fun index(var self, t: int32) -> Option<Form> {
+        let w = int_type(self.f.temps[t])?.0
+        return match self.val(t) {
+            Val.Int(f) => if f.bits == EXACT || (f.bits >= w && w >= 32) { Some(f) } else { None }
+            _ => None
+        }
+    }
+
+    // --- What is tested before it -------------------------------------------
+
+    // The counter's first value and the most it can be in a turn.
+    fun range(var self) -> Option<(Form, Form)> {
+        let Val.Int(start) = self.slot_value(self.counter) else { return None }
+        let Term.Br(c, a, b) = self.f.blocks[self.latch].term else { return None }
+        let Inst.Cmp(d, op, t, x, y) = self.f.blocks[self.latch].insts[self.defs[c].i] else { return None }
+        let bound = if op == "<" || op == "<=" { y } else { x }
+        let Val.Int(end) = self.val(bound) else { return None }
+        if end.k != 0 { return None }
+        let most = -self.ahead - if self.closed { 0i64 } else { 1i64 }
+        if end.bits != EXACT {
+            let (w, signed) = int_type(self.f.temps[bound])?
+            let e = self.expr(Expr.Wrap(end, w, signed), self.f.temps[bound])
+            return Some((start, plus(one(e), number(most), 1)))
+        }
+        return Some((start, plus(end, number(most), 1)))
+    }
+
+    // The element `inst` reaches, when it can be tested before the loop and
+    // the test isn't known to fail.
+    fun access(var self, inst: Inst, start: Form, last: Form) -> Option<Access> {
+        return match inst {
+            Inst.Elem(d, c, i, stride, is_str, checked, pos) => {
+                if self.defs[d].n != 1 { return None }
+                let cell = match self.val(c) {
+                    Val.Ref(e) => e
+                    _ => { return None }
+                }
+                if !is_cell(self.types[cell]) { return None }
+                let form = self.index(i)?
+                let a = Access { d: d, cell: cell, form: form, stride: stride, is_str: is_str, checked: checked }
+                if !checked {
+                    // the lowering proved it: the counter itself
+                    return if form.k == 1 && form.atoms.len() == 0 { Some(a) } else { None }
+                }
+                let (lo, hi) = self.ends(form, start, last)
+                if lo.atoms.len() == 0 && lo.c < 0 { return None }
+                let room = plus(hi, one(self.length(cell)), -1)
+                if room.atoms.len() == 0 && room.c >= 0 { return None }
+                Some(a)
+            }
+            _ => None
+        }
+    }
+
+    // The smallest and the largest value of `form` in the loop.
+    fun ends(self, form: Form, start: Form, last: Form) -> (Form, Form) {
+        let rest = Form { k: 0, atoms: form.atoms, c: form.c, bits: EXACT }
+        let first = plus(rest, start, form.k)
+        let final = plus(rest, last, form.k)
+        return if form.k >= 0 { (first, final) } else { (final, first) }
+    }
+
+    // The number of the length of the cell `e`.
+    fun length(var self, e: int32) -> int32 { return self.expr(Expr.At(e, 0, 8), Type.TInt(64, true)) }
+
+    // Whether `f` is 0 or more, whatever the values are.
+    fun never_negative(self, f: Form) -> bool {
+        for a in f.atoms {
+            if a.n < 0 || !self.is_length(a.e) { return false }
+        }
+        return f.c >= 0
+    }
+
+    fun is_length(self, e: int32) -> bool {
+        return match self.exprs[e] {
+            Expr.At(p, off, width) => is_cell(self.types[p])
+            _ => false
+        }
+    }
+
+    // --- The code before it -------------------------------------------------
+
+    fun begin(var self) {
+        self.cur = self.block()
+        self.pre.push(self.cur)
+        self.f.blocks[self.entry].term = to_block(self.f.blocks[self.entry].term, self.head, self.cur)
+    }
+
+    fun block(var self) -> int32 {
+        self.f.blocks.push(IrBlock { insts: [], term: Term.Open })
+        return self.f.blocks.len() - 1
+    }
+
+    fun temp(var self, t: Type) -> int32 {
+        self.f.temps.push(t)
+        return self.f.temps.len() - 1
+    }
+
+    fun add(var self, inst: Inst) { self.f.blocks[self.cur].insts.push(inst) }
+
+    // The unchecked loop needs `a op b` too.
+    fun test(var self, op: str, t: Type, a: int32, b: int32) {
+        let c = self.temp(Type.TBool)
+        self.add(Inst.Cmp(c, op, t, a, b))
+        let next = self.block()
+        self.f.blocks[self.cur].term = Term.Br(c, next, self.head)
+        self.cur = next
+        self.pre.push(next)
+    }
+
+    fun constant_temp(var self, n: int64) -> int32 {
+        let t = self.temp(Type.TInt(64, true))
+        self.add(Inst.Const(t, Type.TInt(64, true), n))
+        return t
+    }
+
+    fun int64_op(var self, op: str, a: int32, b: int32) -> int32 {
+        let t = self.temp(Type.TInt(64, true))
+        self.add(Inst.Bin(t, op, Type.TInt(64, true), Type.TInt(64, true), a, b, Pos { line: 0, col: 0 }))
+        return t
+    }
+
+    // A temporary with the value of `e`.
+    fun make(var self, e: int32) -> int32 {
+        if self.made.contains(e) { return self.made[e] }
+        let t = match self.exprs[e] {
+            Expr.Temp(t) => t
+            Expr.Slot(s) => {
+                // read where it is used, from the variable's register
+                let t = self.temp(self.types[e])
+                self.add(Inst.Load(t, s))
+                return t
+            }
+            Expr.Addr(s) => {
+                let t = self.temp(Type.TPtr)
+                self.add(Inst.Addr(t, s))
+                t
+            }
+            Expr.Off(p, off) => {
+                let a = self.make(p)
+                let t = self.temp(Type.TPtr)
+                self.add(Inst.Offset(t, a, off))
+                t
+            }
+            Expr.At(p, off, width) => {
+                let a = self.make(p)
+                let t = self.temp(self.types[e])
+                self.add(Inst.LoadAt(t, a, off, width))
+                t
+            }
+            Expr.Times(a, b) => {
+                let x = self.make(a)
+                let y = self.make(b)
+                self.int64_op("*", x, y)
+            }
+            Expr.Wrap(f, w, signed) => {
+                let x = self.sum(f)
+                let t = self.temp(Type.TInt(w, signed))
+                self.add(Inst.Cast(t, Type.TInt(64, true), Type.TInt(w, signed), x))
+                t
+            }
+            Expr.Elem(c, f, stride) => {
+                self.test_below(f, c)
+                let cell = self.make(c)
+                let x = self.sum(f)
+                let t = self.temp(Type.TPtr)
+                self.add(Inst.Elem(t, cell, x, stride, false, false, Pos { line: 0, col: 0 }))
+                t
+            }
+            Expr.Cow(h) => {
+                let a = self.make(h)
+                let t = self.temp(self.types[e])
+                self.add(Inst.Cow(t, self.types[e], a))
+                t
+            }
+        }
+        self.made[e] = t
+        return t
+    }
+
+    // A temporary with the value of `f` in the first turn, on 64 bits.
+    fun sum(var self, f: Form) -> int32 {
+        for s in self.sums { if s.0.atoms == f.atoms && s.0.c == f.c { return s.1 } }
+        var t = -1
+        // first what is added, so that nothing is negated
+        for adding in [true, false] {
+            for a in f.atoms {
+                if (a.n > 0) != adding { continue }
+                var x = self.make(a.e)
+                if t < 0 && !adding { t = self.constant_temp(0) }
+                if a.n.abs() != 1 { x = self.int64_op("*", x, self.constant_temp(a.n.abs())) }
+                t = if t < 0 { x } else { self.int64_op(if adding { "+" } else { "-" }, t, x) }
+            }
+        }
+        if t < 0 {
+            t = self.constant_temp(f.c)
+        } else if f.c != 0 { t = self.int64_op(if f.c > 0 { "+" } else { "-" }, t, self.constant_temp(f.c.abs())) }
+        // (a variable alone is read where it is used)
+        if f.atoms.len() != 1 || f.atoms[0].n != 1 || f.c != 0 { self.sums.push((f, t)) }
+        return t
+    }
+
+    // The length of the cell `e`, read where it is compared.
+    fun length_temp(var self, e: int32) -> int32 {
+        let cell = self.make(e)
+        let t = self.temp(Type.TInt(64, true))
+        self.add(Inst.LoadAt(t, cell, 0, 8))
+        return t
+    }
+
+    // Leaves for the checked loop unless `f` is 0 or more in the first turn.
+    fun test_not_negative(var self, f: Form) {
+        if self.never_negative(f) { return }
+        for t in self.tested { if t.atoms == f.atoms && t.c == f.c { return } }
+        self.tested.push(f)
+        let x = self.sum(f)
+        self.test(">=", Type.TInt(64, true), x, self.constant_temp(0))
+    }
+
+    // Leaves for it when the cell `e` is so long that a number below its
+    // length may be no int32: the index in the loop is then the wrapped one,
+    // which is negative, not the sum tested here. Asked of every cell, as a
+    // length that is no int32 may be the loop's end too.
+    fun test_length(var self, e: int32) {
+        if int_in(self.short, e) { return }
+        self.short.push(e)
+        let n = self.length_temp(e)
+        self.test("<=", Type.TInt(64, false), n, self.constant_temp(LONGEST))
+    }
+
+    // Leaves for it unless `f` is an index of the cell `e` in the first turn:
+    // below its length as an unsigned number.
+    fun test_below(var self, f: Form, e: int32) {
+        for t in self.indexes { if t.0.atoms == f.atoms && t.0.c == f.c && t.1 == e { return } }
+        self.indexes.push((f, e))
+        self.test_length(e)
+        let x = self.sum(f)
+        self.test("<", Type.TInt(64, false), x, self.length_temp(e))
+    }
+
+    // The same for the loop's range: that a counter of 64 bits is so small
+    // that no sum wraps, that the counter goes up and its step doesn't wrap,
+    // and that the first turn is one the end allows, which the test that
+    // enters the loop usually says (`entered`).
+    fun test_range(var self, start: Form, last: Form, entered: bool) {
+        let step = self.steps[self.counter].unwrap_or(number(1))
+        let (w, signed) = int_type(self.f.slots[self.counter].ty).unwrap_or((32, true))
+        if w == 64 {
+            self.test_not_negative(start)
+            let length = last.atoms.len() == 1 && last.atoms[0].n == 1 && self.is_length(last.atoms[0].e) && last.c <= 0
+            if !length {
+                let x = self.sum(last)
+                self.test("<", Type.TInt(64, false), x, self.constant_temp(FAR))
+            }
+        } else {
+            if step.atoms.len() > 0 { self.test_not_negative(step) }
+            // the next value and what is compared; at `i < n`, by 1, they are
+            // at most the end
+            if self.closed || self.ahead != 0 || step != number(1) {
+                self.test_fits(start, plus(last, step, 1), w, signed)
+                if self.ahead != 0 { self.test_fits(plus(start, number(self.ahead), 1), plus(plus(last, step, 1), number(self.ahead), 1), w, signed) }
+            }
+        }
+        if !entered {
+            let x = self.sum(start)
+            let y = self.sum(last)
+            self.test("<=", Type.TInt(64, true), x, y)
+        }
+    }
+
+    // The lists in elements that the loop writes, held by those alone from
+    // here on. What was read from memory before is read again: it may have
+    // been one of them.
+    fun make_unique(var self) {
+        var some = false
+        for e in 0..self.exprs.len() {
+            match self.exprs[e] {
+                Expr.Cow(h) => {
+                    let t = self.make(e)
+                    some = true
+                },
+                _ => {},
+            }
+        }
+        if !some { return }
+        var kept: [int32: int32] = [:]
+        for (e, t) in self.made.items() {
+            match self.exprs[e] {
+                Expr.Cow(h) => { kept[e] = t },
+                _ => {},
+            }
+        }
+        self.made = kept
+        self.sums = []
+    }
+
+    // And for the indexes `s`, whose first and last turn tell for all.
+    fun test_span(var self, s: Span, start: Form, last: Form) {
+        let low = self.ends(plus(s.form, number(s.lo), 1), start, last).0
+        let high = self.ends(plus(s.form, number(s.hi), 1), start, last).1
+        let cell = match s.room {
+            Room.Cell(e) => e
+            Room.Number(w, signed) => {
+                self.test_fits(low, high, w, signed)
+                return
+            }
+        }
+        if s.form.k == 0 && s.lo == s.hi {
+            self.test_below(low, cell)
+            return
+        }
+        self.test_not_negative(low)
+        self.test_length(cell)
+        let left = plus(high, one(self.length(cell)), -1)
+        if left.atoms.len() > 0 || left.c >= 0 {
+            // (one more is the loop's end, mostly there already; as the last
+            // index is no smaller than the first, it isn't -1)
+            let x = self.sum(plus(high, number(1), 1))
+            self.test("<=", Type.TInt(64, false), x, self.length_temp(cell))
+        }
+    }
+
+    // Leaves for it unless the values from `low` to `high` are ones of an
+    // integer type of `w` bits.
+    fun test_fits(var self, low: Form, high: Form, w: int32, signed: bool) {
+        let what = (low, high, w)
+        for t in self.fitting { if t == what { return } }
+        self.fitting.push(what)
+        let least = if signed { -(1i64 << ((w - 1) as int64)) } else { 0i64 }
+        let most = (1i64 << ((if signed { w - 1 } else { w }) as int64)) - 1
+        if !self.fits(low, w, signed) && !(least <= 0 && self.never_negative(low)) {
+            let x = self.sum(low)
+            self.test(">=", Type.TInt(64, true), x, self.constant_temp(least))
+        }
+        if !self.fits(high, w, signed) {
+            let x = self.sum(high)
+            self.test("<=", Type.TInt(64, true), x, self.constant_temp(most))
+        }
+    }
+
+    // Whether `f` is one value of that type, or a constant in it.
+    fun fits(self, f: Form, w: int32, signed: bool) -> bool {
+        if f.atoms.len() == 0 { return f.c.abs() < (1i64 << ((w - 1) as int64)) && (signed || f.c >= 0) }
+        if f.atoms.len() != 1 || f.atoms[0].n != 1 || f.c != 0 { return false }
+        return match int_type(self.types[f.atoms[0].e]) {
+            Some((aw, asigned)) => aw <= w && asigned == signed
+            None => false
+        }
+    }
+
+    // Whether the block that enters the loop leaves for it only when the
+    // counter's first value is at most its last.
+    fun is_entered(var self, start: Form, last: Form) -> bool {
+        let Term.Br(c, a, b) = self.f.blocks[self.entry].term else { return false }
+        if a != self.head || b == self.head || self.defs[c].n != 1 || self.defs[c].b != self.entry { return false }
+        let Inst.Cmp(d, op, t, x, y) = self.f.blocks[self.entry].insts[self.defs[c].i] else { return false }
+        if self.ahead != 0 || op != (if self.closed { "<=" } else { "<" }) || type_name(t) != type_name(self.f.slots[self.counter].ty) { return false }
+        return self.val(x) == Val.Int(start) && self.val(y) == Val.Int(plus(last, number(if self.closed { 0i64 } else { 1i64 }), 1))
+    }
+
+    // --- The unchecked loop -------------------------------------------------
+
+    // The loop once more, without the checks of `accesses`, before the one
+    // that is there.
+    fun copy(var self, cg: CodeGen, accesses: [Access]) {
+        var places: [int32: Place] = [:]
+        for a in accesses { places[a.d] = self.place(cg, a) }
+        var to: [int32] = []
+        for t in self.f.temps { to.push(-1) }
+        var ids: [int32: int32] = [:]
+        for b in self.blocks {
+            ids[b] = self.block()
+            for inst in self.f.blocks[b].insts {
+                let d = result(inst)
+                if d >= 0 && to[d] < 0 { to[d] = self.temp(self.f.temps[d]) }
+            }
+        }
+        // a list made unique already
+        for b in self.blocks {
+            for inst in self.f.blocks[b].insts {
+                match inst {
+                    Inst.Cow(d, t, h) => {
+                        match self.vals[d] {
+                            Val.Ref(e) => { to[d] = self.make(e) },
+                            Val.Int(f) => {},
+                            Val.Unknown => {},
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        self.f.blocks[self.cur].term = Term.Jmp(ids[self.head])
+        for b in self.blocks {
+            self.cur = ids[b]
+            for inst in self.f.blocks[b].insts {
+                if for_debugging(inst) { continue }
+                self.copy_inst(inst, places, to)
+            }
+            var term = rename_term(self.f.blocks[b].term, to)
+            for s in successors(term) { if ids.contains(s) { term = to_block(term, s, ids[s]) } }
+            self.f.blocks[ids[b]].term = term
+        }
+        var fast: [int32] = []
+        for b in self.blocks { fast.push(ids[b]) }
+        // the code before it, then the loop, both before the checked one
+        var added = self.pre
+        for b in fast { added.push(b) }
+        self.sweep(added)
+        var order: [int32] = []
+        for b in self.f.order {
+            if b == self.head { for a in added { order.push(a) } }
+            order.push(b)
+        }
+        self.f.order = order
+    }
+
+    // Where the unchecked loop finds the element of `a`; what that needs is
+    // computed at the end of the code before the loop.
+    fun place(var self, cg: CodeGen, a: Access) -> Place {
+        var p = Place { base: -1, slot: -1, off: 0, scale: 0, use: Use.AsIs }
+        // what reads the address: loads and stores, or something else too
+        var plain = true
+        var uses = 0
+        var early = true
+        for b in self.blocks {
+            let insts = self.f.blocks[b].insts
+            for i in 0..insts.len() {
+                var reads = 0
+                for u in inst_uses(insts[i]) { if u == a.d { reads += 1 } }
+                let here = reads > 0 || result(insts[i]) == a.d
+                if here && a.form.k != 0 && !self.ordered(b, i, self.store_at[self.counter], false) { early = false }
+                if reads == 0 { continue }
+                uses += reads
+                plain = plain && reads == 1 && match insts[i] {
+                    Inst.LoadAt(d, q, off, width) => true
+                    Inst.StoreAt(q, off, v, width) => v != a.d
+                    Inst.Load8(d, q) => true
+                    _ => false
+                }
+            }
+        }
+        let scale = a.form.k * (a.stride as int64)
+        let addressed = scale == 1 || scale == 2 || scale == 4 || scale == 8
+        if !early || scale < 0 || (!addressed && a.form.k > 1) || scale > 1048576 { return p }
+        let rest = Form { k: 0, atoms: a.form.atoms, c: a.form.c, bits: EXACT }
+        let off = rest.c * (a.stride as int64)
+        if off.abs() > MAX_OFF { return p }
+        let cell = a.cell
+        let head = if a.is_str { 8 } else { 16 }
+        if rest.atoms.len() == 0 && (scale == 0 || !cg.a64) {
+            // from the cell itself, read from its variable where it is one
+            match self.exprs[cell] {
+                // (a variable that the loop leaves alone)
+                Expr.Slot(s) => { if self.changes(s) { p.base = self.make(cell) } else { p.slot = s } },
+                _ => { p.base = self.make(cell) },
+            }
+            p.off = off as int32 + head
+        } else if scale == 0 && !a.is_str {
+            p.base = self.make(self.expr(Expr.Elem(cell, a.form, a.stride), Type.TPtr))
+        } else {
+            p.base = self.base(cell, rest, a.stride, a.is_str)
+            p.off = off as int32
+        }
+        p.scale = scale as int32
+        // (`elem` skips a list's head)
+        if scale > 0 { p.off -= 16 }
+        // one operand at each use on x86-64, on aarch64 when nothing has to
+        // be added to it; else an address for all
+        let each = uses == 1 || (addressed && !cg.wasm && (!cg.a64 || (rest.c == 0 && scale == a.stride as int64)))
+        p.use = if !plain { Use.Whole } else if scale == 0 || each { Use.Each } else { Use.Once }
+        return p
+    }
+
+    // The address of the element of the cell `e` at the atoms of `rest`.
+    fun base(var self, e: int32, rest: Form, stride: int32, is_str: bool) -> int32 {
+        let form = sum_of(rest)
+        for b in self.bases { if b.0 == e && b.1 == form && b.2 == stride { return b.3 } }
+        let cell = self.make(e)
+        let x = self.sum(form)
+        let t = self.temp(Type.TPtr)
+        self.add(Inst.Elem(t, cell, x, stride, is_str, false, Pos { line: 0, col: 0 }))
+        self.bases.push((e, form, stride, t))
+        return t
+    }
+
+    // The address that `p` is `p.off` bytes from, as a temporary.
+    fun address(var self, p: Place) -> int32 {
+        var t = p.base
+        if p.slot >= 0 {
+            t = self.temp(self.f.slots[p.slot].ty)
+            self.add(Inst.Load(t, p.slot))
+        }
+        if p.scale == 0 { return t }
+        let i = self.temp(self.f.slots[self.counter].ty)
+        self.add(Inst.Load(i, self.counter))
+        let e = self.temp(Type.TPtr)
+        self.add(Inst.Elem(e, t, i, p.scale, false, false, Pos { line: 0, col: 0 }))
+        return e
+    }
+
+    // `inst` in the unchecked loop, its temporaries renamed by `to`, the
+    // elements where `places` says.
+    fun copy_inst(var self, inst: Inst, places: [int32: Place], to: [int32]) {
+        match inst {
+            Inst.Elem(d, c, i, stride, is_str, checked, pos) => {
+                if places.contains(d) {
+                    let p = places[d]
+                    match p.use {
+                        Use.AsIs => { self.add(Inst.Elem(to[d], renamed(c, to), renamed(i, to), stride, is_str, false, pos)) },
+                        Use.Each => {},
+                        Use.Once => {
+                            let e = self.address(p)
+                            self.add(Inst.Mov(to[d], e))
+                        },
+                        Use.Whole => {
+                            let e = self.address(p)
+                            self.add(Inst.Offset(to[d], e, p.off))
+                        },
+                    }
+                    return
+                }
+            },
+            Inst.LoadAt(d, p, off, width) => {
+                if let Some(at) = self.element(places, p, to) {
+                    self.add(Inst.LoadAt(to[d], at.0, off + at.1, width))
+                    return
+                }
+            },
+            Inst.Load8(d, p) => {
+                if let Some(at) = self.element(places, p, to) {
+                    self.add(Inst.LoadAt(to[d], at.0, at.1, 1))
+                    return
+                }
+            },
+            Inst.StoreAt(p, off, v, width) => {
+                if let Some(at) = self.element(places, p, to) {
+                    self.add(Inst.StoreAt(at.0, off + at.1, renamed(v, to), width))
+                    return
+                }
+            },
+            Inst.Cow(d, t, h) => { if self.vals[d] != Val.Unknown { return } },
+            Inst.Check(v, kind, pos) => { if self.dropped.contains(v) { return } },
+            _ => {},
+        }
+        self.add(with_result(rename_uses(inst, to), to))
+    }
+
+    // The address a use of the element's address `d` reads or writes, and
+    // the offset from it; `None` where `d` itself is that address.
+    fun element(var self, places: [int32: Place], d: int32, to: [int32]) -> Option<(int32, int32)> {
+        if !places.contains(d) { return None }
+        let p = places[d]
+        return match p.use {
+            Use.Each => Some((self.address(p), p.off))
+            Use.Once => Some((to[d], p.off))
+            _ => None
+        }
+    }
+
+    // Takes out of the new blocks what nothing reads any more: the
+    // indexes, and the variables that held them.
+    fun sweep(var self, added: [int32]) {
+        var again = true
+        while again {
+            again = false
+            var reads: [int32] = []
+            for t in self.f.temps { reads.push(0) }
+            // (what the checked loop reads alone, it stored in the same turn:
+            // `read_slot`, whose other loads are here too)
+            var loads: [bool] = []
+            for s in self.f.slots { loads.push(!plain_scalar(s.ty) || s.owns) }
+            for b in 0..self.f.blocks.len() {
+                if self.is_inside(b) { continue }
+                for inst in self.f.blocks[b].insts {
+                    match inst {
+                        Inst.Load(d, s) => { loads[s] = true },
+                        Inst.Addr(d, s) => { loads[s] = true },
+                        _ => {},
+                    }
+                }
+            }
+            for b in added {
+                for inst in self.f.blocks[b].insts { for u in inst_uses(inst) { reads[u] += 1 } }
+                for u in term_uses(self.f.blocks[b].term) { reads[u] += 1 }
+            }
+            for k in 0..added.len() {
+                let b = added[added.len() - 1 - k]
+                var kept: [Inst] = []
+                let insts = self.f.blocks[b].insts
+                for j in 0..insts.len() {
+                    let inst = insts[insts.len() - 1 - j]
+                    let dead = match inst {
+                        Inst.Store(s, v) => !loads[s]
+                        _ => {
+                            let d = pure_result(inst)
+                            d >= 0 && reads[d] == 0
+                        }
+                    }
+                    if dead {
+                        again = true
+                        for u in inst_uses(inst) { reads[u] -= 1 }
+                    } else { kept.push(inst) }
+                }
+                self.f.blocks[b].insts = kept[::-1]
+            }
+        }
+    }
+
+    fun is_inside(self, b: int32) -> bool { return b < self.inside.len() && self.inside[b] }
+}
+
+// `t` with its jumps to `from` going to `to`.
+#test(Term.Br(1, 2, 3), 3, 7)[Term.Br(1, 2, 7)]
+#test(Term.Jmp(3), 3, 7)[Term.Jmp(7)]
+#test(Term.Ret(3), 3, 7)[Term.Ret(3)]
+fun to_block(t: Term, from_b: int32, to: int32) -> Term {
+    return match t {
+        Term.Jmp(b) => Term.Jmp(if b == from_b { to } else { b })
+        Term.Br(c, a, b) => Term.Br(c, if a == from_b { to } else { a }, if b == from_b { to } else { b })
+        _ => t
+    }
+}
+
+#test(1, [-1, 5])[5]
+#test(0, [-1, 5])[0]
+fun renamed(t: int32, to: [int32]) -> int32 { return if to[t] >= 0 { to[t] } else { t } }
+
+// The temporary an instruction writes, or -1 (`inst_defs` without a list).
+#test(Inst.Load(3, 1))[3]
+#test(Inst.Call(-1, "f", [2]))[-1]
+#test(Inst.Append(4, 1, 2, 8))[4]
+fun result(inst: Inst) -> int32 {
+    let d = pure_result(inst)
+    if d >= 0 { return d }
+    return match inst {
+        Inst.Bin(d, op, lt, rt, a, b, pos) => d
+        Inst.Elem(d, c, i, stride, is_str, checked, pos) => d
+        Inst.Cow(d, t, h) => d
+        Inst.Append(d, h, c, stride) => d
+        Inst.Pop(d, c, stride, pos) => d
+        Inst.Call(d, name, args) => d
+        Inst.CallInd(d, fv, args) => d
+        Inst.Rt(d, name, args) => d
+        Inst.SbBuild(d, c) => d
+        Inst.Global(d, sym, w) => d
+        Inst.Label(d, sym) => d
+        Inst.Position(d, p) => d
+        Inst.Frame(d) => d
+        _ => -1
+    }
+}
+
+// The temporary an instruction gives that does nothing else, or -1.
+#test(Inst.Load(3, 1))[3]
+#test(Inst.Elem(2, 1, 0, 8, false, true, Pos { line: 1, col: 1 }))[-1] // it may trap
+#test(Inst.Bin(2, "/", Type.TInt(32, true), Type.TInt(32, true), 0, 1, Pos { line: 1, col: 1 }))[-1] // so may a division
+#test(Inst.Store(3, 1))[-1]
+fun pure_result(inst: Inst) -> int32 {
+    return match inst {
+        Inst.Const(d, t, v) => d
+        Inst.Str(d, text) => d
+        Inst.Load(d, s) => d
+        Inst.Addr(d, s) => d
+        Inst.Offset(d, p, off) => d
+        Inst.LoadAt(d, p, off, width) => d
+        Inst.Load8(d, p) => d
+        Inst.Mov(d, a) => d
+        Inst.Bin(d, op, lt, rt, a, b, pos) => if op == "/" || op == "%" { -1 } else { d }
+        Inst.Cmp(d, op, t, a, b) => d
+        Inst.Un(d, op, t, a) => d
+        Inst.Cast(d, from_t, to_t, a) => d
+        Inst.Elem(d, c, i, stride, is_str, checked, pos) => if checked { -1 } else { d }
+        Inst.Intr(d, op, args) => d
+        _ => -1
+    }
+}
+
+// Whether `inst` leaves slots and memory as they are.
+#test(Inst.Load(3, 1))[true]
+#test(Inst.Elem(2, 1, 0, 8, false, true, Pos { line: 1, col: 1 }))[true]
+#test(Inst.Cow(2, Type.TList(Type.TBool), 1))[false]
+fun changes_nothing(inst: Inst) -> bool {
+    return for_debugging(inst) || match inst {
+        Inst.Bin(d, op, lt, rt, a, b, pos) => true
+        Inst.Elem(d, c, i, stride, is_str, checked, pos) => true
+        Inst.Check(v, kind, pos) => true
+        Inst.Intr(d, op, args) => allowed(inst)
+        _ => pure_result(inst) >= 0
+    }
+}
+
+// `inst`, one that a loop with a second version may have, with the temporary
+// it writes renamed by `to`.
+#test(Inst.Load(1, 0), [-1, 7])[Inst.Load(7, 0)]
+#test(Inst.Store(1, 1), [-1, 7])[Inst.Store(1, 1)]
+fun with_result(inst: Inst, to: [int32]) -> Inst {
+    return match inst {
+        Inst.Const(d, t, v) => Inst.Const(to[d], t, v)
+        Inst.Str(d, text) => Inst.Str(to[d], text)
+        Inst.Load(d, s) => Inst.Load(to[d], s)
+        Inst.Addr(d, s) => Inst.Addr(to[d], s)
+        Inst.Offset(d, p, off) => Inst.Offset(to[d], p, off)
+        Inst.LoadAt(d, p, off, width) => Inst.LoadAt(to[d], p, off, width)
+        Inst.Mov(d, a) => Inst.Mov(to[d], a)
+        Inst.Bin(d, op, lt, rt, a, b, pos) => Inst.Bin(to[d], op, lt, rt, a, b, pos)
+        Inst.Cmp(d, op, t, a, b) => Inst.Cmp(to[d], op, t, a, b)
+        Inst.Un(d, op, t, a) => Inst.Un(to[d], op, t, a)
+        Inst.Cast(d, from_t, to_t, a) => Inst.Cast(to[d], from_t, to_t, a)
+        Inst.Intr(d, op, args) => Inst.Intr(if d < 0 { d } else { to[d] }, op, args)
+        Inst.Elem(d, c, i, stride, is_str, checked, pos) => Inst.Elem(to[d], c, i, stride, is_str, checked, pos)
+        Inst.Load8(d, p) => Inst.Load8(to[d], p)
+        Inst.Cow(d, t, h) => Inst.Cow(to[d], t, h)
+        Inst.Append(d, h, c, stride) => Inst.Append(to[d], h, c, stride)
+        _ => inst
+    }
+}
+
+// `for i in 0..n { print(xs[i]); extra }` for `#test` cases (MYLA-184): slots
+// $0 i, $1 the list, $2 n.
+fun indexing_loop(extra: [Inst]) -> IrFunc {
+    let int = Type.TInt(32, true)
+    let list = Type.TList(int)
+    let pos = Pos { line: 2, col: 5 }
+    var body = [Inst.Load(4, 0), Inst.Load(5, 1), Inst.Elem(6, 5, 4, 4, false, true, pos), Inst.LoadAt(7, 6, 0, 4), Inst.Check(7, "shift", pos)]
+    for x in extra { body.push(x) }
+    for x in [Inst.Const(8, int, 1), Inst.Bin(9, "+", int, int, 4, 8, pos), Inst.Store(0, 9), Inst.Load(10, 0), Inst.Load(11, 2), Inst.Cmp(12, "<", int, 10, 11)] { body.push(x) }
+    return ir_func_of([test_slot(int, 8), test_slot(list, 8), test_slot(int, 8)], [int, int, int, Type.TBool, int, list, Type.TPtr, int, int, int, int, int, Type.TBool], [
+        IrBlock { insts: [Inst.Const(0, int, 0), Inst.Store(0, 0), Inst.Load(1, 0), Inst.Load(2, 2), Inst.Cmp(3, "<", int, 1, 2)], term: Term.Br(3, 1, 2) },
+        IrBlock { insts: body, term: Term.Br(12, 1, 2) },
+        IrBlock { insts: [], term: Term.Ret(-1) },
+    ])
+}
+
+// The same with its second version: L3 tests that the list isn't too long for
+// an int32, L4 compares n with its length, L5 enters the unchecked loop L6.
+fun both_versions() -> IrFunc {
+    let int = Type.TInt(32, true)
+    let long = Type.TInt(64, true)
+    let list = Type.TList(int)
+    let pos = Pos { line: 2, col: 5 }
+    var f = indexing_loop([])
+    // the list, its length, the longest, whether it is shorter; n, the list,
+    // its length, whether it is long enough; the loop's own; the element's
+    // address
+    for t in [list, long, long, Type.TBool, int, list, long, Type.TBool, int, list, Type.TPtr, int, int, int, int, int, Type.TBool, list, int, Type.TPtr] { f.temps.push(t) }
+    f.blocks[0].term = Term.Br(3, 3, 2)
+    f.blocks.push(IrBlock { insts: [Inst.Load(13, 1), Inst.LoadAt(14, 13, 0, 8), Inst.Const(15, long, LONGEST), Inst.Cmp(16, "<=", Type.TInt(64, false), 14, 15)], term: Term.Br(16, 4, 1) })
+    f.blocks.push(IrBlock { insts: [Inst.Load(17, 2), Inst.Load(18, 1), Inst.LoadAt(19, 18, 0, 8), Inst.Cmp(20, "<=", Type.TInt(64, false), 17, 19)], term: Term.Br(20, 5, 1) })
+    f.blocks.push(IrBlock { insts: [], term: Term.Jmp(6) })
+    f.blocks.push(IrBlock { insts: [
+        Inst.Load(21, 0), Inst.Load(30, 1), Inst.Load(31, 0), Inst.Elem(32, 30, 31, 4, false, false, Pos { line: 0, col: 0 }), Inst.LoadAt(24, 32, 0, 4),
+        Inst.Check(24, "shift", pos), Inst.Const(25, int, 1), Inst.Bin(26, "+", int, int, 21, 25, pos), Inst.Store(0, 26), Inst.Load(27, 0),
+        Inst.Load(28, 2), Inst.Cmp(29, "<", int, 27, 28),
+    ], term: Term.Br(29, 6, 2) })
+    f.order = [0, 3, 4, 5, 6, 1, 2]
+    return f
+}

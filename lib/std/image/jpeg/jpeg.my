@@ -1,0 +1,185 @@
+// std.image.jpeg: JPEG decoding and baseline encoding.
+//
+// The decoder reads baseline and extended sequential DCT (SOF0, SOF1) and
+// progressive DCT (SOF2), Huffman coded, 8 bits a sample, one, three or four
+// components with any sampling factors, restart intervals, and Adobe's
+// APP14 (RGB, CMYK and YCCK). Arithmetic coding, lossless and hierarchical
+// JPEG and 12-bit samples are `Unsupported`, by name.
+//
+// It gives what libjpeg gives with its defaults, bit for bit (decision 7):
+// the IDCT is libjpeg's "islow" (jidctint.c, the integer one with 13 bits of
+// fraction), the chroma is upsampled by its "fancy" triangle filters where
+// it has them (jdsample.c: 2x1, 1x2 and 2x2; other ratios are replicated, as
+// libjpeg does) and YCbCr becomes RGB by its fixed-point tables (jdcolor.c).
+// So a JPEG decodes to the same pixels on every target and to what Pillow
+// (libjpeg-turbo) gives.
+//
+// The work goes in stages. `Decoder.run` walks the markers: tables, the
+// frame, and each scan, which it decodes as it meets it. A sequential scan
+// turns each block into samples at once (dequantised, `Idct.block`) in the
+// component's plane; a progressive scan adds its bits to the coefficients,
+// which become samples after the last scan. `Decoder.finish` then upsamples
+// the planes and converts their colours row by row.
+//
+// Input is untrusted: every segment's length is checked against the data
+// before it is read, every table and index against its bounds, and the
+// arithmetic can't overflow (the IDCT works in int64), so a broken file is
+// an `Err` (or, where libjpeg would go on, an image), never a runtime error.
+// Like libjpeg, a scan whose data ends early is decoded on as if zero bits
+// followed, to the end of the MCU that ran out; the interval's other MCUs
+// are left as they are (gray in a sequential scan), and a restart marker out
+// of turn is resynchronised as libjpeg does.
+//
+// The encoder (`encode`) writes a baseline JFIF file, byte for byte the one
+// libjpeg writes with the same settings (so Pillow with `optimize` off): its
+// RGB to YCbCr (jccolor.c), its edge padding and downsampling (jcprepct.c,
+// jcsample.c), the islow forward DCT (jfdctint.c), libjpeg-turbo's
+// quantisation by reciprocals (jcdctmgr.c), the dummy blocks of partial MCUs
+// (jccoefct.c) and the standard Huffman tables (jchuff.c), an MCU row at a
+// time.
+
+// This file has all that is public. Its parts are internal: `tables` (what
+// both directions share, and the inverse DCT), `decoder`, `encoder`, and
+// `cases` (the tests against libjpeg).
+
+import std.image as image
+from std.image import Image, Image8, ImageInfo, ImageError, Layout, Sample
+from .decoder import new_decoder, exif_orientation
+from .encoder import encoded
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+// What a JPEG file says beside its pixels.
+#derive(Eq)
+pub struct JpegMeta {
+    // Whether it has a JFIF APP0 segment, and its pixel density: unit 0 is
+    // an aspect ratio only, 1 dots per inch, 2 dots per centimetre (all 0
+    // without JFIF).
+    jfif: bool,
+    density_unit: int,
+    density_x: int,
+    density_y: int,
+    // The EXIF data (APP1 "Exif"): from its TIFF header on, empty if none.
+    exif: [uint8],
+    // EXIF's orientation 1 to 8, 1 if there is none.
+    orientation: int,
+    // The ICC profile (APP2 "ICC_PROFILE", its chunks joined), empty if none
+    // or if chunks are missing.
+    icc: [uint8],
+    // Adobe APP14's colour transform (0 none: RGB or CMYK, 1 YCbCr, 2 YCCK),
+    // -1 without APP14.
+    adobe_transform: int,
+    // Progressive (SOF2) rather than sequential.
+    progressive: bool,
+    // The components as stored: 1 gray, 3 YCbCr or RGB, 4 CMYK or YCCK.
+    components: int,
+}
+
+// The size and layout of the JPEG image `b` from its frame header, without
+// decoding it: Gray for one component, Rgb for three or four (CMYK is
+// converted).
+#test([0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x0Bu8, 0x08u8, 0x00u8, 0x02u8, 0x00u8, 0x03u8, 0x01u8, 0x01u8, 0x11u8, 0x00u8])[Ok(ImageInfo { width: 3, height: 2, layout: Layout.Gray, bit_depth: 8, frames: 1, format: "jpeg" })]
+#test([0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x0Bu8, 0x08u8, 0x00u8, 0x02u8, 0x00u8])[Err(ImageError.Truncated)]
+#test([0xFFu8, 0xD8u8, 0xFFu8, 0xD9u8])[Err(ImageError.Corrupt("no frame header before EOI"))]
+pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {
+    var d = new_decoder(b, image.MAX_PIXELS, true)
+    let r = d.run()
+    if !d.frame {
+        return match r {
+            Err(e) => Err(e)
+            Ok(()) => Err(ImageError.Truncated)
+        }
+    }
+    let layout = if d.comps.len() == 1 { Layout.Gray } else { Layout.Rgb }
+    return Ok(ImageInfo { width: d.width, height: d.height, layout: layout, bit_depth: 8, frames: 1, format: "jpeg" })
+}
+
+// The picture in the bytes of a JPEG, gray or RGB, as it is stored;
+// `apply_orientation` turns it upright. More than `max_pixels` pixels is
+// `TooLarge`.
+#test([0xFFu8, 0xD8u8], 268435456i64)[Err(ImageError.Truncated)]
+#test([0x89u8, 0x50u8, 0x4Eu8, 0x47u8], 268435456i64)[Err(ImageError.BadSignature)]
+#test([0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x0Bu8, 0x08u8, 0x00u8, 0x02u8, 0x00u8, 0x03u8, 0x01u8, 0x01u8, 0x11u8, 0x00u8, 0xFFu8, 0xD9u8], 268435456i64)[Err(ImageError.Corrupt("no image data before EOI"))]
+#test([0xFFu8, 0xD8u8, 0xFFu8, 0xC0u8, 0x00u8, 0x0Bu8, 0x08u8, 0x00u8, 0x02u8, 0x00u8, 0x03u8, 0x01u8, 0x01u8, 0x11u8, 0x00u8], 5i64)[Err(ImageError.TooLarge(6i64))]
+pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {
+    var d = new_decoder(b, max_pixels, false)
+    d.run()?
+    return Ok(d.finish())
+}
+
+// `decode`, and what the file says beside the pixels.
+#test([0xFFu8, 0xD8u8, 0xFFu8, 0xD9u8], 268435456i64)[Err(ImageError.Corrupt("no frame header before EOI"))]
+pub fun decode_with_meta(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<(Image8, JpegMeta), ImageError> {
+    var d = new_decoder(b, max_pixels, false)
+    d.run()?
+    let img = d.finish()
+    return Ok((img, d.meta()))
+}
+
+// The EXIF orientation of the JPEG image `b`, 1 to 8 (1 if it has none):
+// how to turn the stored pixels to show them (`apply_orientation`).
+#test([0xFFu8, 0xD8u8, 0xFFu8, 0xE1u8, 0x00u8, 0x1Eu8, 0x45u8, 0x78u8, 0x69u8, 0x66u8, 0x00u8, 0x00u8, 0x4Du8, 0x4Du8, 0x00u8, 0x2Au8, 0x00u8, 0x00u8, 0x00u8, 0x08u8, 0x00u8, 0x01u8, 0x01u8, 0x12u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0xFFu8, 0xD9u8])[3]
+#test([0xFFu8, 0xD8u8, 0xFFu8, 0xE1u8, 0x00u8, 0x1Eu8, 0x45u8, 0x78u8, 0x69u8, 0x66u8, 0x00u8, 0x00u8, 0x4Du8, 0x4Du8, 0x00u8, 0x2Au8, 0x00u8, 0x00u8, 0x00u8, 0x08u8, 0x00u8, 0x01u8])[1]
+#test([0xFFu8, 0xD8u8, 0xFFu8, 0xD9u8])[1]
+pub fun orientation(b: [uint8]) -> int {
+    if b.len() < 4 || b[0] != 0xFF || b[1] != 0xD8 {
+        return 1
+    }
+    var d = new_decoder(b, image.MAX_PIXELS, true)
+    d.pos = 2
+    while true {
+        let Some(m) = d.next_marker() else {
+            return 1
+        }
+        if m == 0xDA || m == 0xD9 {
+            return 1
+        }
+        if (m >= 0xD0 && m <= 0xD7) || m == 0x01 || m == 0xD8 {
+            continue
+        }
+        let Ok((start, end)) = d.segment() else {
+            return 1
+        }
+        if m == 0xE1 && end - start >= 6 && d.text_at(start, "Exif") && b[start + 4] == 0 && b[start + 5] == 0 {
+            return exif_orientation(b[start + 6:end])
+        }
+    }
+    unreachable()
+}
+
+// The picture turned and mirrored as the orientation `o` (1 to 8) says, so
+// that it stands upright. 1 changes nothing.
+pub fun apply_orientation<S: Sample>(img: Image<S>, o: int) -> Image<S> {
+    return match o {
+        2 => img.flip_h()
+        3 => img.rotate180()
+        4 => img.flip_v()
+        5 => img.transpose()
+        6 => img.rotate90()
+        7 => img.transpose().rotate180()
+        8 => img.rotate270()
+        _ => img
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+// How exactly `encode` stores colours; brightness is always exact. `S444`: for
+// each pixel; `S422`: for every two; `S420`: for every four.
+#derive(Eq)
+pub enum Subsampling {
+    S444
+    S422
+    S420
+}
+
+// The bytes of a JPEG. `quality` goes from 1 (small) to 100. Transparency is
+// left out. A picture JPEG can't hold (no pixels, or a side over 65,535) gives
+// no bytes.
+pub fun encode(img: Image8, quality: int = 85, subsampling: Subsampling = Subsampling.S420) -> [uint8] {
+    return encoded(img, quality, subsampling)
+}

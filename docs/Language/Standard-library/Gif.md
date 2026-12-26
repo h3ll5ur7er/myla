@@ -1,13 +1,13 @@
-# std.gif
+# std.image.gif
 
 Read and write GIF pictures and animations. A GIF has at most 256 colours in each frame, so photos look poor, but every program can show it. For a single picture most programs use [[Language/Standard-library/Imageio]].
 
 A dot that moves over a gray background:
 
 ```myla
-import std.gif as gif
+import std.image.gif as gif
 import std.image as image
-from std.gif import Animation, Frame, Disposal
+from std.image.gif import Animation, Frame, Disposal
 from std.image import Image8, Layout
 
 fun main() {

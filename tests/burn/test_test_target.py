@@ -2,12 +2,15 @@
 suites first, by the seconds of `_weights.py`, those that bound elapsed time
 last and alone, and `--shard K/N`, whose shards hold every suite once and
 take about as long as each other; and that CI's workflow runs every shard,
-and only scripts that are there."""
+and only scripts that are there. And its log: the figures a suite measures
+are in it whether the suite passes or not (MYLA-2131)."""
 import argparse
 import glob
 import importlib.util
 import os
 import re
+import subprocess
+import sys
 import unittest
 
 from tests.burn import _targets
@@ -91,6 +94,29 @@ class Schedule(unittest.TestCase):
         for wrong in ("0/3", "4/3", "3", "a/b", "1/0"):
             with self.subTest(shard=wrong), self.assertRaises(argparse.ArgumentTypeError):
                 script.shard_of(wrong)
+
+
+class Log(unittest.TestCase):
+    def run_suite(self, name: str) -> tuple[int, str]:
+        p = subprocess.run([sys.executable, os.path.join(_REPO, "scripts", "test-target.py"), "host",
+                            "tests.burn._figures_suite." + name],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", timeout=120,
+                           env=dict(os.environ, PYTHONUTF8="1"))    # (as CI's Windows jobs)
+        return p.returncode, p.stdout
+
+    def test_a_passing_suites_figures(self):
+        code, log = self.run_suite("Passes")
+        self.assertEqual(code, 0, log)
+        self.assertEqual([line for line in log.splitlines() if "Sample" in line],
+                         ["figures: Sample: 1.5 µs, limit 2 µs"])
+        self.assertNotIn("not a figure", log)    # (not all the suite wrote)
+
+    def test_a_failing_suites_figures_once(self):
+        # in its log, which is shown whole
+        code, log = self.run_suite("Fails")
+        self.assertEqual(code, 1, log)
+        self.assertEqual([line for line in log.splitlines() if "Sample" in line],
+                         ["figures: Sample: 2.5 µs, limit 2 µs"])
 
 
 class Workflow(unittest.TestCase):

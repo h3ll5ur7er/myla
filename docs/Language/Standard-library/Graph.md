@@ -1,9 +1,9 @@
-# std.graph
+# std.collections.graph
 
 Find the shortest way, everything that can be reached, or an order in which things can be done. You don't build a graph: you give a function that says where you can go from one place. That works for a maze, a road map, or the states of a puzzle.
 
 ```myla
-import std.graph as graph
+import std.collections.graph as graph
 
 fun roads(town: str) -> [str] {
     return match town {
@@ -53,8 +53,8 @@ A `Path` has `nodes`, all places from start to goal, and `cost`, the number of s
 In a maze, [[Language/Standard-library/Grid]] gives the neighbours of a cell:
 
 ```myla
-import std.graph as graph
-import std.grid as grid
+import std.collections.graph as graph
+import std.collections.grid as grid
 
 fun main() {
     let maze = grid.parse("S.#.\n..#.\n...E").expect("a maze")
@@ -73,7 +73,7 @@ fun main() {
 Here `next` gives pairs: a place and what it costs to go there. Costs are `int64` and can't be negative.
 
 ```myla
-import std.graph as graph
+import std.collections.graph as graph
 
 fun trains(town: str) -> [(str, int64)] {
     return match town {
@@ -103,7 +103,7 @@ For `astar`, `h` guesses the cost from a place to the goal. The guess must never
 ## An order of tasks
 
 ```myla
-import std.graph as graph
+import std.collections.graph as graph
 
 fun before(item: str) -> [str] {
     return match item {
@@ -133,7 +133,7 @@ fun main() {
 `components<T>(nodes: [T], next: (T) -> [T]) -> [[T]]` gives the groups of places that are connected in some way, whichever direction the steps have:
 
 ```myla
-import std.graph as graph
+import std.collections.graph as graph
 
 fun main() {
     let friends = (p: str) => match p {

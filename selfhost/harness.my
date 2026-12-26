@@ -632,7 +632,7 @@ impl Gen {
     // (their variants stand alone), else the name or its alias.
     #test(gen_on("enum E { A }"), "Option")[""] // its variants stand alone
     #test(gen_on("enum E { A }"), "E")["E"]
-    #test(gen_on("enum E { A }"), "std$json$JsonErrorKind")["__myla_t1"]
+    #test(gen_on("enum E { A }"), "std$data$json$JsonErrorKind")["__myla_t1"]
     fun enum_path(var self, en: str) -> str {
         if en == "Option" || en == "Result" { return "" }
         if is_qualified(en) { return self.alias_of(en) }

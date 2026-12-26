@@ -1,9 +1,9 @@
-# std.csv
+# std.data.csv
 
 Read and write tables as text with one line for each row, as spreadsheets export them. The module handles quotes, commas inside a field, and other separators such as `;`.
 
 ```myla
-import std.csv as csv
+import std.data.csv as csv
 
 fun main() {
     let text = "name,city\nAda,London\nAlan,\"Wilmslow, UK\"\n"
@@ -30,7 +30,7 @@ fun main() {
 | `parse_records_with(text: str, delim: char)`, `parse_with(text: str, delim: char)` | the same with another separator, such as `';'` or `'\t'` |
 
 ```myla
-import std.csv as csv
+import std.data.csv as csv
 
 fun main() {
     let rows = csv.parse_with("id;price\n1;3,50\n2;4,00\n", ';').expect("valid CSV")
@@ -55,7 +55,7 @@ The rules of the format:
 `write` puts quotes around a field where it needs them:
 
 ```myla
-import std.csv as csv
+import std.data.csv as csv
 
 fun main() {
     let rows = [["id", "label"], ["1", "plain"], ["2", "with, comma"]]
@@ -77,7 +77,7 @@ fun main() {
 `stream_reader` reads from an open file or any other stream and keeps only one row in memory. Use it in a `for` loop:
 
 ```myla
-import std.csv as csv
+import std.data.csv as csv
 import std.fs as fs
 from std.fs import IoError
 

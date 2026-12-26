@@ -5,7 +5,7 @@
 // theme is data, read from TOML with `theme_from_toml`.
 
 import std.image as image
-import std.toml as toml
+import std.data.toml as toml
 
 // A colour by its role, or a literal one (0 to 255 a channel).
 #derive(Eq, Hash)

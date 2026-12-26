@@ -1,0 +1,32 @@
+IMPORT 5 1 "import" end=5:7
+IDENT 5 8 "std" end=5:11
+DOT 5 11 "." end=5:12
+IDENT 5 12 "window" end=5:18
+AS 5 19 "as" end=5:21
+IDENT 5 22 "window" end=5:28
+NEWLINE 6 1 "\\n" end=6:1
+FUN 7 1 "fun" end=7:4
+IDENT 7 5 "main" end=7:9
+LPAREN 7 9 "(" end=7:10
+RPAREN 7 10 ")" end=7:11
+LBRACE 7 12 "{" end=7:13
+NEWLINE 8 1 "\\n" end=8:1
+IDENT 8 5 "print" end=8:10
+LPAREN 8 10 "(" end=8:11
+IDENT 8 11 "window" end=8:17
+DOT 8 17 "." end=8:18
+IDENT 8 18 "symbol_char" end=8:29
+LPAREN 8 29 "(" end=8:30
+INT 8 30 "65" int=65 end=8:32
+COMMA 8 32 "," end=8:33
+INT 8 34 "66" int=66 end=8:36
+RPAREN 8 36 ")" end=8:37
+DOT 8 37 "." end=8:38
+IDENT 8 38 "unwrap_or" end=8:47
+LPAREN 8 47 "(" end=8:48
+CHAR 8 48 "'?'" cp=63 end=8:51
+RPAREN 8 51 ")" end=8:52
+RPAREN 8 52 ")" end=8:53
+NEWLINE 9 1 "\\n" end=9:1
+RBRACE 9 1 "}" end=9:2
+EOF 10 1 "" end=10:1

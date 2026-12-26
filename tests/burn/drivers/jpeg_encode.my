@@ -1,8 +1,8 @@
-// std.jpeg's encoder under tests/burn/test_jpeg_encode.py (MYLA-963): each
+// std.image.jpeg's encoder under tests/burn/test_jpeg_encode.py (MYLA-963): each
 // line of stdin is `<input>\t<output>\t<quality>\t<subsampling>`, the input
-// a PNM or PAM image (std.pnm) or `photo:<w>x<h>`, benchmarks/images_std.my's
+// a PNM or PAM image (std.image.pnm) or `photo:<w>x<h>`, benchmarks/images_std.my's
 // picture of that size; the subsampling `444`, `422` or `420`. The image is
-// encoded into the output file, which std.jpeg's decoder reads back. Each
+// encoded into the output file, which std.image.jpeg's decoder reads back. Each
 // line's answer:
 //
 //     ok <bytes> <width> <height> <layout> <decoded> <psnr> <file>
@@ -12,12 +12,12 @@
 // the image's (without its alpha) in dB to 3 places, `file` the SHA-256 of
 // the file written.
 
-import std.jpeg as jpeg
-from std.jpeg import Subsampling
-import std.pnm as pnm
+import std.image.jpeg as jpeg
+from std.image.jpeg import Subsampling
+import std.image.pnm as pnm
 import std.image as image
 from std.image import Image, Image8, Layout
-import std.imgproc as imgproc
+import std.image.imgproc as imgproc
 import std.digest as digest
 import std.encoding as encoding
 import std.fs as fs

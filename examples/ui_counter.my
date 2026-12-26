@@ -7,7 +7,7 @@
 
 import std.process as process
 import std.fs as fs
-import std.png as png
+import std.image.png as png
 import std.window as window
 from std.window import Event, Key
 import ui

@@ -1,4 +1,4 @@
-(import (ipath 0 ["std" "jpeg"]) nil "jpeg" false)
+(import (ipath 0 ["std" "image" "jpeg"]) nil "jpeg" false)
 (import (ipath 0 ["std" "image"]) nil "image" false)
 (import (ipath 0 ["std" "image"]) [(iitem "Image" nil) (iitem "Image8" nil) (iitem "Layout" nil)] nil false)
 (import (ipath 0 ["std" "encoding"]) nil "encoding" false)

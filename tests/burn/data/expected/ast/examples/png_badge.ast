@@ -1,6 +1,6 @@
 (import (ipath 0 ["std" "draw"]) nil "draw" false)
 (import (ipath 0 ["std" "image"]) nil "image" false)
-(import (ipath 0 ["std" "png"]) nil "png" false)
+(import (ipath 0 ["std" "image" "png"]) nil "png" false)
 (import (ipath 0 ["std" "checksum"]) nil "checksum" false)
 (import (ipath 0 ["std" "draw"]) [(iitem "Paint" nil)] nil false)
 (import (ipath 0 ["std" "image"]) [(iitem "Image8" nil)] nil false)

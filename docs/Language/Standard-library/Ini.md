@@ -1,9 +1,9 @@
-# std.ini
+# std.data.ini
 
 Read and write INI files, the simple configuration format with `[sections]` and `key = value` lines.
 
 ```myla
-import std.ini as ini
+import std.data.ini as ini
 
 fun main() {
     let text = "name = demo\n\n[server]\nhost = example.org\nport = 8080\n"
@@ -44,7 +44,7 @@ How a file is read:
 ## Change and write
 
 ```myla
-import std.ini as ini
+import std.data.ini as ini
 
 fun main() {
     var doc = ini.new()

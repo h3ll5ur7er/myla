@@ -1,4 +1,4 @@
-// std.vector and std.matrix against the same work written by hand (MYLA-587):
+// std.linalg.vector and std.linalg.matrix against the same work written by hand (MYLA-587):
 // each pair computes the same value, the library's way and with plain loops
 // over `[float]`, so the difference is what the library's shape costs.
 // `build/myla build benchmarks/linalg_std.my -o /tmp/linalg && /tmp/linalg`
@@ -6,8 +6,8 @@
 // Language/Standard-library/Matrix and Vector.
 import std.bench as bench
 from std.bench import Report
-from std.vector import Vec4, Vector, vec4, vector
-from std.matrix import Mat4, Matrix, mat4, matrix
+from std.linalg.vector import Vec4, Vector, vec4, vector
+from std.linalg.matrix import Mat4, Matrix, mat4, matrix
 
 // A 4x4 matrix, column-major, its elements 1.0 / (i + 1) apart.
 fun mat_data(seed: float) -> [float] {

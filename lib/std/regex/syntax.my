@@ -1,0 +1,701 @@
+// std.regex.syntax: a pattern's text as a tree, with the byte sets and the
+// kinds of assertion the tree is made of. Internal to std.regex.
+
+from ..regex import RegexError, ErrorKind
+
+// --- The tree -----------------------------------------------------------------
+
+// The kinds of empty-width assertion.
+pub const BEGIN_TEXT: int = 1
+pub const END_TEXT: int = 2
+pub const BEGIN_LINE: int = 3
+pub const END_LINE: int = 4
+pub const WORD_BOUNDARY: int = 5
+pub const NOT_WORD_BOUNDARY: int = 6
+
+// A parsed pattern. `Set` holds 256 flags, one per byte; `Rep` a minimum, a
+// maximum (-1: none) and whether it is greedy; `Group` a capture's index.
+pub enum Node {
+    Empty,
+    Byte(int),
+    Set([bool]),
+    Cat([Node]),
+    Alt([Node]),
+    Rep(Node, int, int, bool),
+    Group(Node, int),
+    Look(int),
+}
+
+// Whether `n` can match the empty string.
+pub fun nullable(n: Node) -> bool {
+    return match n {
+        Empty => true
+        Byte(_) => false
+        Set(_) => false
+        Look(_) => true
+        Group(sub, _) => nullable(sub)
+        Rep(sub, min, _, _) => min == 0 || nullable(sub)
+        Cat(xs) => {
+            var all = true
+            for x in xs {
+                if !nullable(x) { all = false }
+            }
+            all
+        }
+        Alt(xs) => {
+            var any = false
+            for x in xs {
+                if nullable(x) { any = true }
+            }
+            any
+        }
+    }
+}
+
+// --- Byte sets ----------------------------------------------------------------
+
+fun no_bytes() -> [bool] {
+    var s: [bool] = []
+    var b = 0
+    while b < 256 {
+        s.push(false)
+        b += 1
+    }
+    return s
+}
+
+fun byte_range(lo: int, hi: int) -> [bool] {
+    return with_range(no_bytes(), lo, hi)
+}
+
+// `set` with the bytes `lo` to `hi` added.
+fun with_range(set: [bool], lo: int, hi: int) -> [bool] {
+    var s = set
+    var b = lo
+    while b <= hi {
+        s[b] = true
+        b += 1
+    }
+    return s
+}
+
+fun negated(set: [bool]) -> [bool] {
+    var s = no_bytes()
+    var b = 0
+    while b < 256 {
+        s[b] = !set[b]
+        b += 1
+    }
+    return s
+}
+
+fun united(a: [bool], b: [bool]) -> [bool] {
+    var s = no_bytes()
+    var k = 0
+    while k < 256 {
+        s[k] = a[k] || b[k]
+        k += 1
+    }
+    return s
+}
+
+// `set` with each ASCII letter's other case added.
+fun folded(set: [bool]) -> [bool] {
+    var s = set
+    var b = 65
+    while b <= 90 {
+        if set[b] || set[b + 32] {
+            s[b] = true
+            s[b + 32] = true
+        }
+        b += 1
+    }
+    return s
+}
+
+// The class of a Perl escape letter (`d`, `w`, `s` and their capitals).
+fun perl_class(c: uint8) -> [bool] {
+    var s = no_bytes()
+    if c == 'd' || c == 'D' {
+        s = with_range(s, 48, 57)
+    } else if c == 'w' || c == 'W' {
+        s = with_range(s, 48, 57)
+        s = with_range(s, 65, 90)
+        s = with_range(s, 97, 122)
+        s[95] = true
+    } else {
+        // RE2's \s: tab, newline, form feed, carriage return and space
+        s[9] = true
+        s[10] = true
+        s[12] = true
+        s[13] = true
+        s[32] = true
+    }
+    if c == 'D' || c == 'W' || c == 'S' {
+        return negated(s)
+    }
+    return s
+}
+
+// The POSIX class `name` (`alpha`, `digit`, …), or None.
+#test("digit")[Some(byte_range(48, 57))]
+#test("word")[None]
+fun posix_class(name: str) -> Option<[bool]> {
+    var s = no_bytes()
+    if name == "alnum" {
+        s = with_range(s, 48, 57)
+        s = with_range(s, 65, 90)
+        s = with_range(s, 97, 122)
+    } else if name == "alpha" {
+        s = with_range(s, 65, 90)
+        s = with_range(s, 97, 122)
+    } else if name == "ascii" {
+        s = with_range(s, 0, 127)
+    } else if name == "blank" {
+        s[9] = true
+        s[32] = true
+    } else if name == "cntrl" {
+        s = with_range(s, 0, 31)
+        s[127] = true
+    } else if name == "digit" {
+        s = with_range(s, 48, 57)
+    } else if name == "graph" {
+        s = with_range(s, 33, 126)
+    } else if name == "lower" {
+        s = with_range(s, 97, 122)
+    } else if name == "print" {
+        s = with_range(s, 32, 126)
+    } else if name == "punct" {
+        s = with_range(s, 33, 47)
+        s = with_range(s, 58, 64)
+        s = with_range(s, 91, 96)
+        s = with_range(s, 123, 126)
+    } else if name == "space" {
+        s = with_range(s, 9, 13)
+        s[32] = true
+    } else if name == "upper" {
+        s = with_range(s, 65, 90)
+    } else if name == "word" {
+        return None
+    } else if name == "xdigit" {
+        s = with_range(s, 48, 57)
+        s = with_range(s, 65, 70)
+        s = with_range(s, 97, 102)
+    } else {
+        return None
+    }
+    return Some(s)
+}
+
+// --- Parsing ------------------------------------------------------------------
+
+const MAX_REPEAT: int = 1000
+const MAX_DEPTH: int = 100
+
+// Not std.char's `is_digit` and `to_digit` (for `hex_value`): with them
+// `replace_all`'s `$1` took 6 % longer and compiling 10 % (MYLA-428).
+pub fun is_digit(c: uint8) -> bool {
+    return c >= '0' && c <= '9'
+}
+
+pub fun is_word_byte(c: uint8) -> bool {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+fun hex_value(c: uint8) -> int {
+    if c >= '0' && c <= '9' { return (c as int) - 48 }
+    if c >= 'a' && c <= 'f' { return (c as int) - 87 }
+    if c >= 'A' && c <= 'F' { return (c as int) - 55 }
+    return -1
+}
+
+struct Parser {
+    p: str,
+    i: int,
+    fold: bool,
+    multi: bool,
+    dotall: bool,
+    ungreedy: bool,
+    // the name of each group, "" for an unnamed one; [0] is the whole match
+    names: [str],
+}
+
+impl Parser {
+    fun err(self, kind: ErrorKind, at: int) -> RegexError {
+        return RegexError { kind: kind, pos: at }
+    }
+
+    fun at_end(self) -> bool {
+        return self.i >= self.p.len()
+    }
+
+    fun peek(self, k: int) -> int {
+        let j = self.i + k
+        return if j < self.p.len() { self.p[j] as int } else { -1 }
+    }
+
+    // Alternatives up to a `)` or the end, which it doesn't take.
+    fun alternation(var self, depth: int) -> Result<Node, RegexError> {
+        var alts: [Node] = []
+        alts.push(self.concatenation(depth)?)
+        while !self.at_end() && self.p[self.i] == '|' {
+            self.i += 1
+            alts.push(self.concatenation(depth)?)
+        }
+        if alts.len() == 1 {
+            return Ok(alts[0])
+        }
+        return Ok(Node.Alt(alts))
+    }
+
+    fun concatenation(var self, depth: int) -> Result<Node, RegexError> {
+        var items: [Node] = []
+        // what the last item is: 0 nothing to repeat, 1 an atom, 2 a repetition
+        var last = 0
+        while !self.at_end() {
+            let c = self.p[self.i]
+            if c == '|' || c == ')' {
+                break
+            }
+            let start = self.i
+            var min = -1
+            var max = -1
+            if c == '*' {
+                min = 0
+                self.i += 1
+            } else if c == '+' {
+                min = 1
+                self.i += 1
+            } else if c == '?' {
+                min = 0
+                max = 1
+                self.i += 1
+            } else if c == '{' {
+                match self.counts()? {
+                    Some(mm) => {
+                        min = mm.0
+                        max = mm.1
+                    }
+                    None => {}
+                }
+            }
+            if min >= 0 {
+                if last == 0 {
+                    return Err(self.err(ErrorKind.MissingRepeatArgument, start))
+                }
+                if last == 2 {
+                    return Err(self.err(ErrorKind.InvalidNestedRepeat, start))
+                }
+                var greedy = true
+                if !self.at_end() && self.p[self.i] == '?' {
+                    greedy = false
+                    self.i += 1
+                }
+                if self.ungreedy {
+                    greedy = !greedy
+                }
+                let atom = items.pop()
+                items.push(Node.Rep(atom, min, max, greedy))
+                last = 2
+                continue
+            }
+            match self.atom(depth)? {
+                Some(n) => {
+                    items.push(n)
+                    last = 1
+                }
+                None => {
+                    last = 0
+                }
+            }
+        }
+        if items.len() == 0 {
+            return Ok(Node.Empty)
+        }
+        if items.len() == 1 {
+            return Ok(items[0])
+        }
+        return Ok(Node.Cat(items))
+    }
+
+    // At a `{`: the counts of `{n}`, `{n,}` or `{n,m}` (-1 for no maximum),
+    // taken; None, and nothing taken, if it isn't one, which makes the `{`
+    // a literal.
+    fun counts(var self) -> Result<Option<(int, int)>, RegexError> {
+        let start = self.i
+        var j = self.i + 1
+        let n = self.p.len()
+        var min = 0
+        var digits = 0
+        while j < n && is_digit(self.p[j]) {
+            if min <= MAX_REPEAT { min = min * 10 + (self.p[j] as int) - 48 }
+            digits += 1
+            j += 1
+        }
+        if digits == 0 || j >= n {
+            return Ok(None)
+        }
+        var max = min
+        if self.p[j] == ',' {
+            j += 1
+            max = -1
+            var mdigits = 0
+            var m = 0
+            while j < n && is_digit(self.p[j]) {
+                if m <= MAX_REPEAT { m = m * 10 + (self.p[j] as int) - 48 }
+                mdigits += 1
+                j += 1
+            }
+            if mdigits > 0 { max = m }
+        }
+        if j >= n || self.p[j] != '}' {
+            return Ok(None)
+        }
+        self.i = j + 1
+        if min > MAX_REPEAT || max > MAX_REPEAT || (max >= 0 && max < min) {
+            return Err(self.err(ErrorKind.InvalidRepeatCount, start))
+        }
+        return Ok(Some((min, max)))
+    }
+
+    // A literal byte, folded when `(?i)` is on.
+    fun literal(self, b: int) -> Node {
+        if self.fold && ((b >= 65 && b <= 90) || (b >= 97 && b <= 122)) {
+            var s = no_bytes()
+            s[b] = true
+            return Node.Set(folded(s))
+        }
+        return Node.Byte(b)
+    }
+
+    // One atom; None for a group of flags only, `(?i)`, which leaves
+    // nothing to repeat.
+    fun atom(var self, depth: int) -> Result<Option<Node>, RegexError> {
+        let c = self.p[self.i]
+        if c == '(' {
+            return self.group(depth)
+        }
+        if c == '[' {
+            return Ok(Some(self.class()?))
+        }
+        if c == '\\' {
+            return Ok(Some(self.escape()?))
+        }
+        self.i += 1
+        if c == '.' {
+            if self.dotall {
+                return Ok(Some(Node.Set(byte_range(0, 255))))
+            }
+            return Ok(Some(Node.Set(negated(byte_range(10, 10)))))
+        }
+        if c == '^' {
+            return Ok(Some(Node.Look(if self.multi { BEGIN_LINE } else { BEGIN_TEXT })))
+        }
+        if c == '$' {
+            return Ok(Some(Node.Look(if self.multi { END_LINE } else { END_TEXT })))
+        }
+        if c >= 0xC0u8 {
+            // a UTF-8 character is one atom, so `é*` repeats all of it
+            var bytes: [Node] = [Node.Byte(c as int)]
+            while !self.at_end() && self.p[self.i] >= 0x80u8 && self.p[self.i] < 0xC0u8 {
+                bytes.push(Node.Byte(self.p[self.i] as int))
+                self.i += 1
+            }
+            if bytes.len() == 1 {
+                return Ok(Some(bytes[0]))
+            }
+            return Ok(Some(Node.Cat(bytes)))
+        }
+        return Ok(Some(self.literal(c as int)))
+    }
+
+    fun group(var self, depth: int) -> Result<Option<Node>, RegexError> {
+        let open = self.i
+        if depth >= MAX_DEPTH {
+            return Err(self.err(ErrorKind.NestingTooDeep, open))
+        }
+        let saved = (self.fold, self.multi, self.dotall, self.ungreedy)
+        self.i += 1
+        var index = -1
+        if self.peek(0) == '?' {
+            let named = (self.peek(1) == 'P' && self.peek(2) == '<') ||
+                (self.peek(1) == '<' && self.peek(2) != '=' && self.peek(2) != '!')
+            if named {
+                self.i += if self.peek(1) == 'P' { 3 } else { 2 }
+                let name_at = self.i
+                while !self.at_end() && is_word_byte(self.p[self.i]) {
+                    self.i += 1
+                }
+                if self.at_end() || self.p[self.i] != '>' || self.i == name_at {
+                    return Err(self.err(ErrorKind.InvalidGroupName, name_at))
+                }
+                var sb = StringBuilder()
+                sb.append(self.p, name_at, self.i)
+                let name = sb.build()
+                for other in self.names {
+                    if other == name {
+                        return Err(self.err(ErrorKind.DuplicateGroupName, name_at))
+                    }
+                }
+                self.i += 1
+                index = self.names.len()
+                self.names.push(name)
+            } else {
+                // flags: (?imsU-imsU) for the rest of the group, or (?flags:re)
+                self.i += 1
+                var on = true
+                var seen_minus = false
+                var any = false
+                var any_after_minus = false
+                while true {
+                    if self.at_end() {
+                        return Err(self.err(ErrorKind.MissingParen, open))
+                    }
+                    let f = self.p[self.i]
+                    if f == 'i' {
+                        self.fold = on
+                    } else if f == 'm' {
+                        self.multi = on
+                    } else if f == 's' {
+                        self.dotall = on
+                    } else if f == 'U' {
+                        self.ungreedy = on
+                    } else if f == '-' && !seen_minus {
+                        seen_minus = true
+                        on = false
+                        self.i += 1
+                        continue
+                    } else if f == ')' || f == ':' {
+                        if (!any && f == ')') || (seen_minus && !any_after_minus) {
+                            return Err(self.err(ErrorKind.InvalidFlags, open))
+                        }
+                        self.i += 1
+                        if f == ')' {
+                            // the flags hold until the enclosing group ends
+                            return Ok(None)
+                        }
+                        break
+                    } else if any || seen_minus || (f != 'P' && ((f >= 'a' && f <= 'z') || (f >= 'A' && f <= 'Z'))) {
+                        return Err(self.err(ErrorKind.InvalidFlags, open))
+                    } else {
+                        return Err(self.err(ErrorKind.InvalidGroup, open))
+                    }
+                    any = true
+                    if seen_minus { any_after_minus = true }
+                    self.i += 1
+                }
+            }
+        } else {
+            index = self.names.len()
+            self.names.push("")
+        }
+        let sub = self.alternation(depth + 1)?
+        if self.at_end() {
+            return Err(self.err(ErrorKind.MissingParen, open))
+        }
+        self.i += 1
+        self.fold = saved.0
+        self.multi = saved.1
+        self.dotall = saved.2
+        self.ungreedy = saved.3
+        if index < 0 {
+            return Ok(Some(sub))
+        }
+        return Ok(Some(Node.Group(sub, index)))
+    }
+
+    // At a `\` outside a class.
+    fun escape(var self) -> Result<Node, RegexError> {
+        let at = self.i
+        if self.i + 1 >= self.p.len() {
+            return Err(self.err(ErrorKind.InvalidEscape, at))
+        }
+        let c = self.p[self.i + 1]
+        if c == 'd' || c == 'D' || c == 'w' || c == 'W' || c == 's' || c == 'S' {
+            self.i += 2
+            return Ok(Node.Set(perl_class(c)))
+        }
+        if c == 'b' || c == 'B' || c == 'A' || c == 'z' || c == 'C' {
+            self.i += 2
+            if c == 'b' { return Ok(Node.Look(WORD_BOUNDARY)) }
+            if c == 'B' { return Ok(Node.Look(NOT_WORD_BOUNDARY)) }
+            if c == 'A' { return Ok(Node.Look(BEGIN_TEXT)) }
+            if c == 'z' { return Ok(Node.Look(END_TEXT)) }
+            return Ok(Node.Set(byte_range(0, 255)))
+        }
+        let b = self.escaped_byte()?
+        return Ok(self.literal(b))
+    }
+
+    // At a `\` that stands for one byte: `\n`, `\x41`, `\101`, `\.`, ….
+    fun escaped_byte(var self) -> Result<int, RegexError> {
+        let at = self.i
+        let n = self.p.len()
+        if self.i + 1 >= n {
+            return Err(self.err(ErrorKind.InvalidEscape, at))
+        }
+        let c = self.p[self.i + 1]
+        self.i += 2
+        if c >= '1' && c <= '7' && !(self.i < n && self.p[self.i] >= '0' && self.p[self.i] <= '7') {
+            // \1 alone would be a backreference
+            return Err(self.err(ErrorKind.InvalidEscape, at))
+        }
+        if c >= '0' && c <= '7' {
+            var v = (c as int) - 48
+            var k = 1
+            while k < 3 && self.i < n && self.p[self.i] >= '0' && self.p[self.i] <= '7' {
+                v = v * 8 + (self.p[self.i] as int) - 48
+                self.i += 1
+                k += 1
+            }
+            if v > 255 {
+                return Err(self.err(ErrorKind.InvalidEscape, at))
+            }
+            return Ok(v)
+        }
+        if c == 'x' {
+            if self.i < n && self.p[self.i] == '{' {
+                self.i += 1
+                var v = 0
+                var digits = 0
+                while self.i < n && hex_value(self.p[self.i]) >= 0 {
+                    if v <= 255 { v = v * 16 + hex_value(self.p[self.i]) }
+                    digits += 1
+                    self.i += 1
+                }
+                if digits == 0 || self.i >= n || self.p[self.i] != '}' || v > 255 {
+                    return Err(self.err(ErrorKind.InvalidEscape, at))
+                }
+                self.i += 1
+                return Ok(v)
+            }
+            if self.i + 1 < n && hex_value(self.p[self.i]) >= 0 && hex_value(self.p[self.i + 1]) >= 0 {
+                let v = hex_value(self.p[self.i]) * 16 + hex_value(self.p[self.i + 1])
+                self.i += 2
+                return Ok(v)
+            }
+            return Err(self.err(ErrorKind.InvalidEscape, at))
+        }
+        if c == 'a' { return Ok(7) }
+        if c == 'f' { return Ok(12) }
+        if c == 't' { return Ok(9) }
+        if c == 'n' { return Ok(10) }
+        if c == 'r' { return Ok(13) }
+        if c == 'v' { return Ok(11) }
+        if c < 128u8 && !is_word_byte(c) || c == '_' {
+            return Ok(c as int)
+        }
+        return Err(self.err(ErrorKind.InvalidEscape, at))
+    }
+
+    // At a `[`.
+    fun class(var self) -> Result<Node, RegexError> {
+        let open = self.i
+        let n = self.p.len()
+        self.i += 1
+        var negate = false
+        if self.i < n && self.p[self.i] == '^' {
+            negate = true
+            self.i += 1
+        }
+        var set = no_bytes()
+        var first = true
+        while true {
+            if self.i >= n {
+                return Err(self.err(ErrorKind.MissingBracket, open))
+            }
+            let c = self.p[self.i]
+            if c == ']' && !first {
+                self.i += 1
+                break
+            }
+            first = false
+            if c == '[' && self.peek(1) == ':' {
+                match self.posix()? {
+                    Some(s) => {
+                        set = united(set, s)
+                        continue
+                    }
+                    None => {}
+                }
+            }
+            if c == '\\' && self.i + 1 < n {
+                let e = self.p[self.i + 1]
+                if e == 'd' || e == 'D' || e == 'w' || e == 'W' || e == 's' || e == 'S' {
+                    set = united(set, perl_class(e))
+                    self.i += 2
+                    continue
+                }
+            }
+            let range_at = self.i
+            let lo = self.class_byte()?
+            var hi = lo
+            if self.i + 1 < n && self.p[self.i] == '-' && self.p[self.i + 1] != ']' {
+                self.i += 1
+                hi = self.class_byte()?
+                if hi < lo {
+                    return Err(self.err(ErrorKind.InvalidClassRange, range_at))
+                }
+            }
+            set = with_range(set, lo, hi)
+        }
+        if self.fold {
+            set = folded(set)
+        }
+        if negate {
+            set = negated(set)
+        }
+        return Ok(Node.Set(set))
+    }
+
+    // At `[:` in a class: the POSIX class `[:name:]` or `[:^name:]`, taken;
+    // None, and nothing taken, without a `:]` (then `[` is a literal).
+    fun posix(var self) -> Result<Option<[bool]>, RegexError> {
+        let start = self.i
+        let n = self.p.len()
+        var j = self.i + 2
+        while j + 1 < n && !(self.p[j] == ':' && self.p[j + 1] == ']') {
+            j += 1
+        }
+        if j + 1 >= n {
+            return Ok(None)
+        }
+        var k = self.i + 2
+        let negate = k < j && self.p[k] == '^'
+        if negate {
+            k += 1
+        }
+        var sb = StringBuilder()
+        sb.append(self.p, k, j)
+        return match posix_class(sb.build()) {
+            Some(s) => {
+                self.i = j + 2
+                Ok(Some(if negate { negated(s) } else { s }))
+            }
+            None => Err(self.err(ErrorKind.InvalidPosixClass, start))
+        }
+    }
+
+    // One byte of a class: a literal or an escape.
+    fun class_byte(var self) -> Result<int, RegexError> {
+        let c = self.p[self.i]
+        if c == '\\' {
+            return self.escaped_byte()
+        }
+        if c >= 0x80u8 {
+            return Err(self.err(ErrorKind.NonAsciiInClass, self.i))
+        }
+        self.i += 1
+        return Ok(c as int)
+    }
+}
+
+// The tree of `pattern` and its groups' names.
+pub fun parse(pattern: str) -> Result<(Node, [str]), RegexError> {
+    var p = Parser { p: pattern, i: 0, fold: false, multi: false, dotall: false, ungreedy: false, names: [""] }
+    let tree = p.alternation(0)?
+    if !p.at_end() {
+        return Err(p.err(ErrorKind.UnexpectedParen, p.i))
+    }
+    return Ok((tree, p.names))
+}

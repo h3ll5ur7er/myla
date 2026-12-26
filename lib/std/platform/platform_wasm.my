@@ -1483,7 +1483,7 @@ pub fun cpus_allowed() -> int64 {
     return 1
 }
 
-pub fun park(addr: int64, seen: int64) {
+pub fun park(addr: int64, seen: int64, ns: int64) {
 }
 
 pub fun yield_cpu() {

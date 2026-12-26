@@ -1,13 +1,13 @@
-// Image files with std.pnm, std.bmp and std.qoi (MYLA-960): a small
+// Image files with std.image.pnm, std.image.bmp and std.image.qoi (MYLA-960): a small
 // picture written in each format, the size of each file, each read back, a
 // tiny plain PGM shown as the text it is, and a file cut short.
 
 import std.image as image
 from std.image import Image8, ImageError, Layout
-import std.pnm as pnm
-from std.pnm import Kind
-import std.bmp as bmp
-import std.qoi as qoi
+import std.image.pnm as pnm
+from std.image.pnm import Kind
+import std.image.bmp as bmp
+import std.image.qoi as qoi
 import std.bytes as bytes
 
 // A `w` by `h` picture: red to blue from left to right, a green band, and

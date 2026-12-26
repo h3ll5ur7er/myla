@@ -12,7 +12,7 @@ from .theme import light, Color
 from .richtext import Span
 from .scroll import ScrollWorld, scroll_world
 from .overlay import OverlayWorld, overlay_world
-from std.json import Json
+from std.data.json import Json
 from .local import SlotQueue, local_child
 from .lang import Lang, catalog_key, digits_in, unknown_domain
 from std.i18n import Message, Catalog

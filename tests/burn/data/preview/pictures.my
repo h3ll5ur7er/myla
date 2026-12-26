@@ -5,7 +5,7 @@
 // don't count here, as only the entry file's do.
 
 import std.fs as fs
-import std.png as png
+import std.image.png as png
 import std.process as process
 from std.image import Image8
 import ui

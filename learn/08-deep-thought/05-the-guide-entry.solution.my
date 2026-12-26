@@ -1,4 +1,4 @@
-import std.json as json
+import std.data.json as json
 
 #derive(Json)
 struct Entry {

@@ -9,7 +9,7 @@
 // directory, each picture is written there too.
 
 import std.fs as fs
-import std.png as png
+import std.image.png as png
 import std.process as process
 import ui
 from ui import Model, Context, Job, View, TestApp, Theme, light, dark, vstack, hstack, text, button, toggle, text_field,

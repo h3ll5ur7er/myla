@@ -1,4 +1,4 @@
-"""Burn tests: `std.yaml` (MYLA-349) against the YAML test suite.
+"""Burn tests: `std.data.yaml` (MYLA-349) against the YAML test suite.
 
 The suite (https://github.com/yaml/yaml-test-suite, its data release) has a
 directory per case: the YAML text (`in.yaml`), the parse events a conforming
@@ -8,7 +8,7 @@ parser reports (`test.event`) and, for a text that isn't YAML, a file
 - **in the subset**: no anchors, aliases, tags, directives, collections as
   keys or second documents. The value the events describe, with the plain
   scalars resolved by the YAML 1.2 core schema (below), must be what
-  `std.yaml` parses, compared as `std.json` writes it (through `to_json`).
+  `std.data.yaml` parses, compared as `std.data.json` writes it (through `to_json`).
   A mapping that repeats a key must be refused (`DuplicateKey`), and an
   explicit key (`? a`), which the events don't show, may be.
 - **left out**: a case that uses a feature the subset leaves out must be
@@ -16,7 +16,7 @@ parser reports (`test.event`) and, for a text that isn't YAML, a file
   something else.
 - **not YAML**: the case must be refused, with any error.
 
-What `std.yaml` reads, `to_string` writes and `parse` reads back must be the
+What `std.data.yaml` reads, `to_string` writes and `parse` reads back must be the
 same value. A Myla driver reads length-framed texts from stdin and prints, for
 each, `ok <round trip> <json>` or `err <line> <col> <kind>`; it runs natively,
 and a few cases run on the self-hosted interpreter too. The broken texts and
@@ -54,8 +54,8 @@ _URL = "https://github.com/yaml/yaml-test-suite"
 _TAG = "data-2022-01-17"
 
 DRIVER = """from std.io import stdin, println, Reader
-import std.yaml as yaml
-import std.json as json
+import std.data.yaml as yaml
+import std.data.json as json
 from std.num import parse_int
 
 struct Input { r: Reader }
@@ -185,7 +185,7 @@ def _resolve(text: str):
 
 
 def _int(n: int, text: str):
-    """An integer outside int64 is a float, as in std.json."""
+    """An integer outside int64 is a float, as in std.data.json."""
     return n if -(2 ** 63) <= n < 2 ** 63 else float(n)
 
 
@@ -247,7 +247,7 @@ def _expected(events: list[str]) -> tuple[set[str], str]:
         if isinstance(node, _Scalar):
             v = _resolve(node.text) if node.style == ":" else node.text
             if isinstance(v, float) and not math.isfinite(v):
-                return "null"                   # as std.json writes NaN and the infinities
+                return "null"                   # as std.data.json writes NaN and the infinities
             return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
         kind, items = node
         if kind == "+SEQ":
@@ -404,8 +404,8 @@ class YamlTestSuite(unittest.TestCase):
 
 
 WRITER = """from std.io import stdin, println, Reader
-import std.yaml as yaml
-from std.yaml import Yaml
+import std.data.yaml as yaml
+from std.data.yaml import Yaml
 from std.num import parse_int
 
 struct Input { r: Reader }
@@ -454,7 +454,7 @@ def _numbers(seed: int, count: int) -> list[str]:
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class YamlNumbers(unittest.TestCase):
     """A plain integer scalar is an `Int` within int64; outside it a decimal
-    one is a `Float`, as in `std.json`, and one in base 8 or 16 is
+    one is a `Float`, as in `std.data.json`, and one in base 8 or 16 is
     `OutOfRange` (D184): built plain and checked, the driver gives the same."""
 
     def test_numbers(self) -> None:

@@ -1,4 +1,4 @@
-# std.toml
+# std.data.toml
 
 TOML is a format for configuration files that people edit by hand:
 
@@ -13,7 +13,7 @@ users = 100
 With `#derive(Toml)`, such a file becomes a struct of yours in one step:
 
 ```myla
-import std.toml as toml
+import std.data.toml as toml
 
 #derive(Toml)
 struct Limits {
@@ -52,7 +52,7 @@ Write `#derive(Toml)` above a struct or an enum, then:
 | `encode<T: ToToml>(v: T) -> Result<str, TomlError>` | a value to text |
 
 ```myla
-import std.toml as toml
+import std.data.toml as toml
 
 #derive(Toml)
 struct Server {
@@ -108,9 +108,9 @@ fun main() {
 To write a type in another way, implement `ToToml` and `FromToml`:
 
 ```myla
-import std.toml as toml
+import std.data.toml as toml
 import std.num as num
-from std.toml import Toml, TomlError, ToToml, FromToml
+from std.data.toml import Toml, TomlError, ToToml, FromToml
 
 struct Percent { value: int64 }
 
@@ -153,8 +153,8 @@ fun main() {
 `parse` gives a `Toml`, an enum: `Str(s)`, `Int(n)`, `Float(x)`, `Bool(b)`, `DateTime(d)`, `Date(d)`, `Time(t)`, `Array(items)` and `Table(entries)`. The document itself is a `Table`; its entries keep their order.
 
 ```myla
-import std.toml as toml
-from std.toml import Toml
+import std.data.toml as toml
+from std.data.toml import Toml
 
 fun main() {
     let text = "[server]\nports = [80, 443]\n\n[[user]]\nname = \"Ada\"\n\n[[user]]\nname = \"Bob\"\n"
@@ -204,7 +204,7 @@ The kinds (`TomlErrorKind`) are `Syntax`, `MissingField`, `WrongType`, `OutOfRan
 A program that checks a file itself can point at the right place too:
 
 ```myla
-import std.toml as toml
+import std.data.toml as toml
 
 fun main() {
     let doc = toml.parse_doc("[server]\nport = 99999\n").expect("valid TOML")
@@ -258,7 +258,7 @@ name = "Ada"
 - **`null` doesn't exist** in TOML. An `Option` field that is `None` is left out.
 - **A document is a table.** `toml.encode` of a list or a number gives `$: expected a table for a TOML document, found …`.
 - **Dates have a type of their own**; they aren't strings.
-- **`std.toml isn't imported`**: `#derive(Toml)` needs `import std.toml as toml` in the same file.
+- **`std.data.toml isn't imported`**: `#derive(Toml)` needs `import std.data.toml as toml` in the same file.
 
 ## See also
 

@@ -23,7 +23,7 @@ from .paint import Painter, painter_for
 from .events import Interaction, interaction, semantics_of
 from .binding import Binding
 from .local import merged, is_local_tag
-from std.json import Json
+from std.data.json import Json
 from std.platform import SOCKETS
 from .scroll import Blit, scroll_damage, scroll_world
 import .features as features

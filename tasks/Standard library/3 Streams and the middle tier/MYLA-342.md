@@ -21,7 +21,7 @@ Wave 3 of [[Project/Standard-library-roadmap]], roadmap #28, #29, #30, #31. AoC'
 
 ## Evidence
 
-- **Modules and pages:** [[lib/std/grid.my]], [[lib/std/graph.my]], [[lib/std/bitset.my]], [[lib/std/unionfind.my]]; [[Language/Standard-library/Grid]], [[Language/Standard-library/Graph]], [[Language/Standard-library/Bitset]], [[Language/Standard-library/Unionfind]], four rows of the index on [[Language/Standard-library]].
+- **Modules and pages:** [[lib/std/collections/grid.my]], [[lib/std/collections/graph.my]], [[lib/std/collections/bitset.my]], [[lib/std/collections/unionfind.my]]; [[Language/Standard-library/Grid]], [[Language/Standard-library/Graph]], [[Language/Standard-library/Bitset]], [[Language/Standard-library/Unionfind]], four rows of the index on [[Language/Standard-library]].
 - **Choices:**
   - A grid position is an `(int, int)` tuple, not a `#derive(Eq, Hash)` struct `Pos`: it needs no import to write or take apart, and is the node `std.graph` wants. Measured, natively, a generic BFS over a 1000×1000 grid keyed by each: tuples 461 to 477 ms, the struct 465 to 504 ms, an `int` 373 to 380 ms.
   - `std.graph` works over a neighbour function, `(T) -> [T]` or `(T) -> [(T, int64)]`. Weights are `int64`, as `KeyedHeap`'s priorities are and as path costs need. Goals are predicates. Paths are `Option<Path<T>>` with `nodes` and `cost`; distances are maps in settle order. `bfs_dense` and `dijkstra_dense` over numbered nodes keep lists: four to ten times faster than the maps on a grid, so `Grid` has `index` and `pos`.

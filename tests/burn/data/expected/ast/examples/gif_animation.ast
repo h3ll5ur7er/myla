@@ -1,5 +1,5 @@
-(import (ipath 0 ["std" "gif"]) nil "gif" false)
-(import (ipath 0 ["std" "gif"]) [(iitem "Animation" nil) (iitem "Frame" nil) (iitem "Disposal" nil)] nil false)
+(import (ipath 0 ["std" "image" "gif"]) nil "gif" false)
+(import (ipath 0 ["std" "image" "gif"]) [(iitem "Animation" nil) (iitem "Frame" nil) (iitem "Disposal" nil)] nil false)
 (import (ipath 0 ["std" "image"]) nil "image" false)
 (import (ipath 0 ["std" "image"]) [(iitem "Color" nil) (iitem "Layout" nil)] nil false)
 (const "W" (tref "int" []) (int 20 nil false) [] false)

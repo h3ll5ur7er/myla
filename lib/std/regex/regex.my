@@ -1,0 +1,602 @@
+// std.regex: regular expressions in linear time.
+//
+// RE2's model: a pattern is parsed to a tree, compiled to a Thompson NFA
+// (a program of byte tests, splits and saves) and run by a Pike VM, which
+// walks the text once and keeps at most one thread per instruction, so a
+// search takes time proportional to the text times the program, whatever
+// the pattern. There are no backreferences and no lookaround, which no
+// linear-time matcher can have. On a longer text a lazily built DFA finds
+// where a match ends, a DFA of the reversed pattern where it starts, and
+// the Pike VM runs only over the match, for its groups.
+//
+// The syntax is RE2's (and Go's `regexp`'s), the matches are its
+// leftmost-first ones, and the tests compare them with RE2's own search
+// tests. Strings are bytes: a class matches one byte, `.` matches one byte,
+// case folding is ASCII, and positions are byte offsets.
+
+// This file has all that is public, and chooses the engine for a search.
+// Its parts are internal: `syntax` (a pattern's tree), `program` (the
+// instructions the tree compiles to), `dfa` and `pike` (the engines), and
+// `cases` (the tests).
+
+from .syntax import is_digit, is_word_byte, parse
+from .program import Compiler, literal_prefix, reversed, anchored_start, find_bytes, OP_SPLIT, OP_ANY, OP_JMP, OP_SAVE, OP_MATCH
+from .dfa import Dfa, new_dfa, DFA_MIN_TEXT
+from .pike import Vm, new_vm
+
+// --- Errors -------------------------------------------------------------------
+
+// What is wrong with a pattern.
+#derive(Eq)
+pub enum ErrorKind {
+    // A `(` without its `)`.
+    MissingParen,
+    // A `)` without its `(`.
+    UnexpectedParen,
+    // A `[` without its `]`.
+    MissingBracket,
+    // A `\` before a character that isn't an escape, or one at the end.
+    InvalidEscape,
+    // A class range whose end comes before its start, `[z-a]`.
+    InvalidClassRange,
+    // A `[:name:]` with an unknown name.
+    InvalidPosixClass,
+    // A non-ASCII character in a class: classes match bytes.
+    NonAsciiInClass,
+    // `*`, `+`, `?` or `{n}` with nothing before it to repeat.
+    MissingRepeatArgument,
+    // A repetition of a repetition, `a**`.
+    InvalidNestedRepeat,
+    // A count above 1000, or `{n,m}` with `m` below `n`.
+    InvalidRepeatCount,
+    // A group syntax this module doesn't have, such as lookaround `(?=`.
+    InvalidGroup,
+    // A group name that is empty or not letters, digits and `_`.
+    InvalidGroupName,
+    // Two groups with one name.
+    DuplicateGroupName,
+    // A flag other than `i`, `m`, `s` and `U`, or a `-` without one.
+    InvalidFlags,
+    // Groups nested more than 100 deep.
+    NestingTooDeep,
+    // A program of more than 100,000 instructions.
+    TooLarge,
+}
+
+// Why a pattern doesn't compile, and where: `pos` is the byte offset in the
+// pattern of the construct at fault.
+#derive(Eq)
+pub struct RegexError {
+    kind: ErrorKind,
+    pos: int,
+}
+
+impl RegexError {
+    // The reason in words.
+    fun message(self) -> str {
+        return match self.kind {
+            MissingParen => "missing closing )"
+            UnexpectedParen => "unexpected )"
+            MissingBracket => "missing closing ]"
+            InvalidEscape => "invalid escape sequence"
+            InvalidClassRange => "invalid character class range"
+            InvalidPosixClass => "invalid POSIX character class"
+            NonAsciiInClass => "non-ASCII character in a class"
+            MissingRepeatArgument => "missing argument to repetition operator"
+            InvalidNestedRepeat => "invalid nested repetition operator"
+            InvalidRepeatCount => "invalid repeat count"
+            InvalidGroup => "invalid or unsupported group syntax"
+            InvalidGroupName => "invalid group name"
+            DuplicateGroupName => "duplicate group name"
+            InvalidFlags => "invalid flags"
+            NestingTooDeep => "groups nested too deeply"
+            TooLarge => "expression too large"
+        }
+    }
+}
+
+impl Format for RegexError {
+    fun format(self, spec: str) -> str {
+        return f"{self.message()} at {self.pos}"
+    }
+}
+
+// --- The regular expression ---------------------------------------------------
+
+// A compiled pattern.
+pub struct Regex {
+    priv pattern: str,
+    priv op: [int],
+    priv arg: [int],
+    priv arg2: [int],
+    priv sets: [bool],
+    // the name of each group ("" for an unnamed one); [0] is the whole match
+    priv names: [str],
+    // every match starts at 0
+    priv anchored: bool,
+    // the bytes every match starts with
+    priv prefix: str,
+    // where the program has a `.*?` in front, for an unanchored DFA
+    priv loop_pc: int,
+    // the program of the reversed pattern, without groups
+    priv rop: [int],
+    priv rarg: [int],
+    priv rarg2: [int],
+    priv rsets: [bool],
+}
+
+// One match: its byte offsets in the text and its text.
+#derive(Eq)
+pub struct Match {
+    start: int,
+    end: int,
+    text: str,
+}
+
+// The groups of one match: `get(0)` is the whole match.
+pub struct Captures {
+    priv haystack: str,
+    // a start and an end per group, -1 for a group that didn't take part
+    priv slots: [int],
+    priv names: [str],
+}
+
+// `pattern` compiled, or why it doesn't compile.
+pub fun compile(pattern: str) -> Result<Regex, RegexError> {
+    let parsed = parse(pattern)?
+    let tree = parsed.0
+    var c = Compiler { op: [], arg: [], arg2: [], sets: [], nsets: 0 }
+    c.emit(OP_SAVE, 0, 0)?
+    c.node(tree)?
+    c.emit(OP_SAVE, 1, 0)?
+    c.emit(OP_MATCH, 0, 0)?
+    // `.*?` and then the program, as the start of the forward DFA
+    let loop_pc = c.pc()
+    c.emit(OP_SPLIT, 0, loop_pc + 1)?
+    c.emit(OP_ANY, 0, 0)?
+    c.emit(OP_JMP, loop_pc, 0)?
+    var r = Compiler { op: [], arg: [], arg2: [], sets: [], nsets: 0 }
+    r.node(reversed(tree))?
+    r.emit(OP_MATCH, 0, 0)?
+    return Ok(Regex {
+        pattern: pattern,
+        op: c.op,
+        arg: c.arg,
+        arg2: c.arg2,
+        sets: c.sets,
+        names: parsed.1,
+        anchored: anchored_start(tree),
+        prefix: literal_prefix(tree).0,
+        loop_pc: loop_pc,
+        rop: r.op,
+        rarg: r.arg,
+        rarg2: r.arg2,
+        rsets: r.sets,
+    })
+}
+
+// `s` with every byte that has a meaning in a pattern escaped: a pattern
+// that matches `s` itself.
+#test("a.b*c")["a\\.b\\*c"]
+#test("[x](y){z}")["\\[x\\]\\(y\\)\\{z\\}"]
+#test("1+1=2?")["1\\+1=2\\?"]
+#test("^$|\\")["\\^\\$\\|\\\\"]
+#test("plain")["plain"]
+pub fun escape(s: str) -> str {
+    var sb = StringBuilder()
+    var i = 0
+    while i < s.len() {
+        let c = s[i]
+        if c == '\\' || c == '.' || c == '+' || c == '*' || c == '?' || c == '(' || c == ')' || c == '|' ||
+            c == '[' || c == ']' || c == '{' || c == '}' || c == '^' || c == '$' {
+            sb.append_byte('\\')
+        }
+        sb.append_byte(c)
+        i += 1
+    }
+    return sb.build()
+}
+
+fun substring(s: str, start: int, end: int) -> str {
+    var sb = StringBuilder()
+    sb.append(s, start, end)
+    return sb.build()
+}
+
+// Where the next search starts after the empty match at `pos`: past the
+// character there (a whole UTF-8 sequence), as in Go.
+fun next_after_empty(s: str, pos: int) -> int {
+    var j = pos + 1
+    if pos < s.len() && s[pos] >= 0xC0u8 {
+        while j < s.len() && j < pos + 4 && s[j] >= 0x80u8 && s[j] < 0xC0u8 {
+            j += 1
+        }
+    }
+    return j
+}
+
+impl Regex {
+    // The pattern the regex was compiled from.
+    fun as_str(self) -> str {
+        return self.pattern
+    }
+
+    // The number of groups, the whole match not counted.
+    fun group_count(self) -> int {
+        return self.names.len() - 1
+    }
+
+    // A search of `s` that wants `nslots` slots: the DFAs for a text of
+    // `DFA_MIN_TEXT` bytes or more (`engine` 0), or always (1), or never
+    // (-1: the Pike VM alone).
+    priv fun searcher(self, s: str, nslots: int, engine: int) -> Searcher {
+        let use_dfa = engine > 0 || (engine == 0 && s.len() >= DFA_MIN_TEXT)
+        let start = if self.anchored { 0 } else { self.loop_pc }
+        return Searcher {
+            s: s,
+            fwd: new_dfa(self.op, self.arg, self.arg2, self.sets, start, false, s, use_dfa),
+            rev: new_dfa(self.rop, self.rarg, self.rarg2, self.rsets, 0, true, s, use_dfa),
+            vm: new_vm(self, s, nslots),
+            use_dfa: use_dfa,
+            anchored: self.anchored,
+            prefix: self.prefix,
+            nslots: nslots,
+            slots: [],
+        }
+    }
+
+    // Whether `s` has a match.
+    fun is_match(self, s: str) -> bool {
+        var sr = self.searcher(s, 0, 0)
+        return sr.is_match()
+    }
+
+    // The leftmost-first match in `s`.
+    fun find(self, s: str) -> Option<Match> {
+        return self.find_at(s, 0)
+    }
+
+    // The leftmost-first match in `s` that starts at `start` or later. The
+    // text before `start` still counts for `^` and `\b`.
+    fun find_at(self, s: str, start: int) -> Option<Match> {
+        if start < 0 || start > s.len() {
+            return None
+        }
+        var sr = self.searcher(s, 2, 0)
+        if !sr.search(start) {
+            return None
+        }
+        let a = sr.slots[0]
+        let b = sr.slots[1]
+        return Some(Match { start: a, end: b, text: substring(s, a, b) })
+    }
+
+    // The slots of the successive matches (at most `limit` of them, all for
+    // -1) that don't overlap the one before, as Go finds them: an empty
+    // match right after a match doesn't count.
+    priv fun all_slots(self, s: str, nslots: int, limit: int, engine: int) -> [[int]] {
+        var found: [[int]] = []
+        var sr = self.searcher(s, nslots, engine)
+        var pos = 0
+        var prev_end = -1
+        while pos <= s.len() && (limit < 0 || found.len() < limit) {
+            if !sr.search(pos) {
+                break
+            }
+            let a = sr.slots[0]
+            let b = sr.slots[1]
+            var accept = true
+            if b == a {
+                if a == prev_end {
+                    accept = false
+                }
+                pos = next_after_empty(s, a)
+            } else {
+                pos = b
+            }
+            prev_end = b
+            if accept {
+                found.push(sr.slots)
+            }
+        }
+        return found
+    }
+
+    // Every match in `s`, left to right, none overlapping another.
+    fun find_all(self, s: str) -> [Match] {
+        var out: [Match] = []
+        for m in self.all_slots(s, 2, -1, 0) {
+            out.push(Match { start: m[0], end: m[1], text: substring(s, m[0], m[1]) })
+        }
+        return out
+    }
+
+    // The groups of the leftmost-first match in `s`.
+    fun captures(self, s: str) -> Option<Captures> {
+        var sr = self.searcher(s, 2 * self.names.len(), 0)
+        if !sr.search(0) {
+            return None
+        }
+        return Some(Captures { haystack: s, slots: sr.slots, names: self.names })
+    }
+
+    // The groups of every match in `s`, as `find_all` finds them.
+    fun captures_all(self, s: str) -> [Captures] {
+        var out: [Captures] = []
+        for slots in self.all_slots(s, 2 * self.names.len(), -1, 0) {
+            out.push(Captures { haystack: s, slots: slots, names: self.names })
+        }
+        return out
+    }
+
+    // `s` with its first match replaced by `with`, in which `$1` or `${1}`
+    // stands for a group's text, `$name` or `${name}` for a named one's and
+    // `$$` for a `$`.
+    fun replace(self, s: str, with: str) -> str {
+        return self.replacen(s, with, 1)
+    }
+
+    // `s` with every match replaced by `with`, expanded as `replace` does.
+    fun replace_all(self, s: str, with: str) -> str {
+        return self.replacen(s, with, -1)
+    }
+
+    fun replacen(self, s: str, with: str, limit: int) -> str {
+        let plain = !has_dollar(with)
+        let nslots = if plain { 2 } else { 2 * self.names.len() }
+        var sb = StringBuilder()
+        var last = 0
+        for slots in self.all_slots(s, nslots, limit, 0) {
+            sb.append(s, last, slots[0])
+            if plain {
+                sb.append(with)
+            } else {
+                sb.append(expanded(with, s, slots, self.names))
+            }
+            last = slots[1]
+        }
+        sb.append(s, last, s.len())
+        return sb.build()
+    }
+
+    // The pieces of the text between the matches. `n` matches give `n + 1`
+    // pieces, some perhaps empty.
+    fun split(self, s: str) -> [str] {
+        var pieces: [str] = []
+        var last = 0
+        for m in self.all_slots(s, 2, -1, 0) {
+            pieces.push(substring(s, last, m[0]))
+            last = m[1]
+        }
+        pieces.push(substring(s, last, s.len()))
+        return pieces
+    }
+}
+
+// --- Groups and replacements --------------------------------------------------
+
+impl Captures {
+    // The number of groups, the whole match included.
+    fun len(self) -> int {
+        return self.names.len()
+    }
+
+    // Group `i`'s match; None if it didn't take part (or there is no such
+    // group). Group 0 is the whole match.
+    fun get(self, i: int) -> Option<Match> {
+        if i < 0 || 2 * i + 1 >= self.slots.len() {
+            return None
+        }
+        let a = self.slots[2 * i]
+        let b = self.slots[2 * i + 1]
+        if a < 0 || b < 0 {
+            return None
+        }
+        return Some(Match { start: a, end: b, text: substring(self.haystack, a, b) })
+    }
+
+    // The group named `n`'s match.
+    fun name(self, n: str) -> Option<Match> {
+        var i = 1
+        while i < self.names.len() {
+            if self.names[i] == n {
+                return self.get(i)
+            }
+            i += 1
+        }
+        return None
+    }
+
+    // Group `i`'s text, "" if it didn't take part.
+    fun text(self, i: int) -> str {
+        return match self.get(i) {
+            Some(m) => m.text
+            None => ""
+        }
+    }
+}
+
+fun has_dollar(s: str) -> bool {
+    var i = 0
+    while i < s.len() {
+        if s[i] == '$' {
+            return true
+        }
+        i += 1
+    }
+    return false
+}
+
+// The replacement `with` expanded for the match of `slots` in `s`.
+#test("<$1>", "ab", [0, 2, 1, 2], ["", ""])["<b>"]
+#test("${x}-$$-$x", "ab", [0, 2, 0, 1], ["", "x"])["a-$-a"]
+#test("$2$", "ab", [0, 2, 0, 1], ["", ""])["$"] // no group 2; a $ at the end
+#test("$1x", "ab", [0, 2, 0, 1], ["", ""])[""] // the name is 1x
+#test("${1}x", "ab", [0, 2, 0, 1], ["", ""])["ax"]
+#test("${", "ab", [0, 2], [""])["${"]
+#test("$-", "ab", [0, 2], [""])["$-"]
+fun expanded(with: str, s: str, slots: [int], names: [str]) -> str {
+    var sb = StringBuilder()
+    let n = with.len()
+    var i = 0
+    while i < n {
+        let c = with[i]
+        if c != '$' || i + 1 >= n {
+            sb.append_byte(c)
+            i += 1
+            continue
+        }
+        if with[i + 1] == '$' {
+            sb.append_byte('$')
+            i += 2
+            continue
+        }
+        var start = i + 1
+        var end = start
+        var after = start
+        if with[i + 1] == '{' {
+            start = i + 2
+            end = start
+            while end < n && is_word_byte(with[end]) {
+                end += 1
+            }
+            if end >= n || with[end] != '}' || end == start {
+                sb.append_byte('$')
+                i += 1
+                continue
+            }
+            after = end + 1
+        } else {
+            while end < n && is_word_byte(with[end]) {
+                end += 1
+            }
+            if end == start {
+                sb.append_byte('$')
+                i += 1
+                continue
+            }
+            after = end
+        }
+        let group = group_index(substring(with, start, end), names)
+        if group >= 0 && 2 * group + 1 < slots.len() && slots[2 * group] >= 0 {
+            sb.append(s, slots[2 * group], slots[2 * group + 1])
+        }
+        i = after
+    }
+    return sb.build()
+}
+
+// The group a replacement names: a number, or a group's name; -1 if none.
+#test("2", [""])[2]
+#test("07", [""])[7]
+#test("x", ["", "x"])[1]
+#test("y", ["", "x"])[-1]
+fun group_index(name: str, names: [str]) -> int {
+    var v = 0
+    var k = 0
+    while k < name.len() && is_digit(name[k]) {
+        if v < 100000 { v = v * 10 + (name[k] as int) - 48 }
+        k += 1
+    }
+    if k == name.len() {
+        return v
+    }
+    var i = 1
+    while i < names.len() {
+        if names[i] == name {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+// --- Searching ----------------------------------------------------------------
+
+// One search of a text: the DFAs find where a match ends (forwards) and
+// where it starts (backwards from there), and the Pike VM finds the groups
+// of that match, or does it all when the DFAs give up.
+struct Searcher {
+    s: str,
+    fwd: Dfa,
+    rev: Dfa,
+    vm: Vm,
+    use_dfa: bool,
+    anchored: bool,
+    prefix: str,
+    nslots: int,
+    // the slots of the match found
+    slots: [int],
+}
+
+impl Searcher {
+    fun is_match(var self) -> bool {
+        if self.use_dfa {
+            var lo = 0
+            if self.prefix.len() > 0 && !self.anchored {
+                lo = find_bytes(self.s, self.prefix, 0)
+                if lo < 0 {
+                    return false
+                }
+            }
+            let end = self.fwd.forward(lo, true)
+            if end >= -1 {
+                return end >= 0
+            }
+            self.use_dfa = false
+        }
+        return self.vm.run(0, false)
+    }
+
+    // Searches from `start` for the leftmost-first match; true if there is
+    // one, with its slots in `slots`.
+    fun search(var self, start: int) -> bool {
+        if self.use_dfa {
+            let found = self.dfa_search(start)
+            if found >= 0 {
+                return found == 1
+            }
+            self.use_dfa = false
+        }
+        if !self.vm.run(start, false) {
+            return false
+        }
+        self.slots = self.vm.best
+        return true
+    }
+
+    // 1 if the DFAs find a match, 0 if there is none, -1 if they give up.
+    fun dfa_search(var self, start: int) -> int {
+        if self.anchored && start > 0 {
+            return 0
+        }
+        var lo = start
+        if self.prefix.len() > 0 && !self.anchored {
+            lo = find_bytes(self.s, self.prefix, start)
+            if lo < 0 {
+                return 0
+            }
+        }
+        let end = self.fwd.forward(lo, false)
+        if end == -1 {
+            return 0
+        }
+        if end < 0 {
+            return -1
+        }
+        let begin = self.rev.backward(end, lo)
+        if begin < 0 {
+            return -1
+        }
+        if self.nslots <= 2 {
+            self.slots = [begin, end]
+            return 1
+        }
+        // the groups: the Pike VM, from the start alone
+        if !self.vm.run(begin, true) {
+            return -1
+        }
+        self.slots = self.vm.best
+        return 1
+    }
+}

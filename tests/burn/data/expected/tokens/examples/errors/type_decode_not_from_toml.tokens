@@ -1,9 +1,11 @@
 IMPORT 4 1 "import" end=4:7
 IDENT 4 8 "std" end=4:11
 DOT 4 11 "." end=4:12
-IDENT 4 12 "toml" end=4:16
-AS 4 17 "as" end=4:19
-IDENT 4 20 "toml" end=4:24
+IDENT 4 12 "data" end=4:16
+DOT 4 16 "." end=4:17
+IDENT 4 17 "toml" end=4:21
+AS 4 22 "as" end=4:24
+IDENT 4 25 "toml" end=4:29
 NEWLINE 5 1 "\\n" end=5:1
 STRUCT 6 1 "struct" end=6:7
 IDENT 6 8 "Point" end=6:13

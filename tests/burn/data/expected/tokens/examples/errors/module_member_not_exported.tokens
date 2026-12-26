@@ -1,9 +1,11 @@
 IMPORT 5 1 "import" end=5:7
 IDENT 5 8 "std" end=5:11
 DOT 5 11 "." end=5:12
-IDENT 5 12 "deque" end=5:17
-AS 5 18 "as" end=5:20
-IDENT 5 21 "deque" end=5:26
+IDENT 5 12 "collections" end=5:23
+DOT 5 23 "." end=5:24
+IDENT 5 24 "deque" end=5:29
+AS 5 30 "as" end=5:32
+IDENT 5 33 "deque" end=5:38
 NEWLINE 6 1 "\\n" end=6:1
 FUN 7 1 "fun" end=7:4
 IDENT 7 5 "main" end=7:9

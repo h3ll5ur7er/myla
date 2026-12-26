@@ -1,4 +1,4 @@
-"""Burn tests: std.gif's encoder (MYLA-964).
+"""Burn tests: std.image.gif's encoder (MYLA-964).
 
 `tests/burn/drivers/gif_encode.my` encodes, natively, every GIF of the
 corpus again (`decode_all`, then `encode_all`) and two animations it makes
@@ -7,7 +7,7 @@ moving square and a moving transparent hole, so frames are written as their
 changed rectangles and some need the `Background` disposal). Each output
 decodes again to the frames the input shows (exactly, alpha all or nothing),
 but the quantised one. With Pillow installed, Pillow reads every output to
-the same frames as std.gif does, with the same delays and loop count, the
+the same frames as std.image.gif does, with the same delays and loop count, the
 quantised animation at a PSNR above 30 dB against its source. The decoder's own tests are
 test_images.py's `GifDecoder` (the corpus and the fuzz runs).
 """

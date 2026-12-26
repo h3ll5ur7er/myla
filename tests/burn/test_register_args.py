@@ -309,6 +309,32 @@ fun main() {
 }
 """
 
+# The call's last word is computed right before it and stored into %rdi, as
+# its own register holds `v1`: the first word must not be moved there before
+# the last is read (MYLA-2230).
+HELD = """fun sink(p0: int64, p1: int64, p2: int64, p3: int64, p4: int64, p5: int64) -> int64 {
+    if p0 == -1 { return sink(p0, p1, p2, p3, p4, p5) }
+    return p0 + p1 * 100 + p2 * 10000 + p3 * 1000000 + p4 * 100000000 + p5 * 10000000000
+}
+
+fun at(x: int64, i: int) -> int64 {
+    if i < 0 { return at(x, 0) }
+    return x + i as int64
+}
+
+fun main() {
+    var t: int64 = 0
+    let x: int64 = 1
+    for n in 1..3 {
+        for c in 1..3 {
+            let (v0, v1) = (at(x, 3), at(x, 4))
+            t = t + sink(c as int64, c as int64 + v1, n as int64, c as int64, v1, c as int64)
+        }
+    }
+    print(t)
+}
+"""
+
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class RegisterArguments(unittest.TestCase):
@@ -338,6 +364,9 @@ class RegisterArguments(unittest.TestCase):
 
     def test_calls_with_tasks_print_the_same(self):
         self.same("tasks", ASYNC, EXPECTED_ASYNC)
+
+    def test_a_word_held_back_is_read_before_its_register_is_loaded(self):
+        self.same("held", HELD, "62006062606\n")
 
     def asm(self, text: str) -> str:
         path = self.write("code", text)

@@ -3,8 +3,8 @@
 - An index that is negative, the length, past it or far past it traps with the
   interpreter's message at the index's `[`, whatever the element's type (each
   has its own stride and its own load and store), the index's type and the
-  access: a read, a write, `+=`, a member, outside a loop and in one, by a
-  constant index, with the list and the index in registers and, with many
+  access: a read, a write, `+=`, a member, outside a loop and in one, by the
+  counter and by an offset from it, by a constant index, with the list and the index in registers and, with many
   values alive, in the frame.
 - The accesses that are in bounds print the same natively and interpreted.
 - On x86-64 a check is a compare with the length in memory and a branch to a
@@ -40,6 +40,7 @@ TYPES = {
 NUMBERS = [t for t in TYPES if t not in ("bool", "char", "str", "Pair", "Three")]
 INDEX_TYPES = ["int8", "uint8", "int16", "uint16", "uint32", "int64", "uint64"]
 FAR = 2000000000  # an int32 whose offset in a list of 8-byte elements isn't one
+IN_LOOPS = ("loop", "fill", "offset", "shift")
 SMALL = {"int8": 100, "uint8": 200, "int16": 30000, "uint16": 60000}
 
 
@@ -85,6 +86,15 @@ def program() -> Program:
               f"    var xs = given\n    for k in a..b {{ xs@[k] = v }}\n    return xs\n}}",
               f"{xs}let a = if i < 0 {{ i }} else {{ 1 }}; "
               f"for x in fill_{t}(xs, a, i + 1, {new}) {{ print({shown.format('x')}) }}")
+        # the same by an offset and the counter, whose checks a loop makes
+        # before it when both ends are good (MYLA-1919)
+        first = "let a = if i < 0 { i } else { 0 }; let n = if i < 0 { 1 } else { i + 1 }"
+        p.add(f"offset_{t}", f"fun offset_{t}(xs: [{t}], a: int, n: int) -> {t} {{\n    var last = xs[0]\n"
+              f"    for k in 0..n {{ last = xs@[a + k] }}\n    return last\n}}",
+              f"{xs}{first}; print({shown.format(f'offset_{t}(xs, a, n)')})")
+        p.add(f"shift_{t}", f"fun shift_{t}(given: [{t}], a: int, n: int, v: {t}) -> [{t}] {{\n"
+              f"    var xs = given\n    var k = 0\n    while k < n {{\n        xs@[k + a] = v\n        k += 1\n    }}\n    return xs\n}}",
+              f"{xs}{first}; for x in shift_{t}(xs, a, n, {new}) {{ print({shown.format('x')}) }}")
         p.add(f"constant_{t}", f"fun constant_{t}(xs: [{t}]) -> {t} {{\n    return xs@[2]\n}}",
               f"{xs}print({shown.format(f'constant_{t}(xs[0:i])')})")
         p.add(f"far_{t}", f"fun far_{t}(xs: [{t}]) -> {t} {{\n    return xs@[{FAR}]\n}}",
@@ -129,7 +139,7 @@ def runs(p: Program) -> list[tuple[str, int, str]]:
             out.append((name, 0, f"list index {FAR} out of bounds (len 3)"))
             continue
         bad = [-1, 3, 4, SMALL.get(t, FAR) if kind == "by" else FAR]
-        if kind in ("loop", "fill") or name == "string_loop":
+        if kind in IN_LOOPS or name == "string_loop":
             bad = [-1, 3, 7]
         for i in [0, 1, 2]:
             out.append((name, i, ""))
@@ -138,7 +148,7 @@ def runs(p: Program) -> list[tuple[str, int, str]]:
             if kind == "by" and i < 0 and t.startswith("uint"):
                 shown = i + 2 ** int(t[4:])
             # a loop reaches the length first
-            if i > 3 and (kind in ("loop", "fill") or name == "string_loop"):
+            if i > 3 and (kind in IN_LOOPS or name == "string_loop"):
                 shown = 3
             out.append((name, i, f"{what} index {shown} out of bounds (len 3)"))
     return out
@@ -228,7 +238,7 @@ class ElementChecks(unittest.TestCase):
         p = program()
         path = self.write("elements.my", p.text())
         picked = [r for r in runs(p) if r[0] in ("read_float32", "write_Three", "add_uint8", "loop_float64", "far_int64",
-                                                 "by_uint32", "string_loop", "crowded")]
+                                                 "by_uint32", "string_loop", "crowded", "offset_float32", "shift_Three")]
         for flag in ("-g", "--checked"):
             exe = self.build(path, flag)
             for name, i, error in picked:

@@ -1,0 +1,339 @@
+// std.image.jpeg.tables: what the decoder and the encoder are made of: the
+// zigzag order, the Annex K quantisation and Huffman tables, IJG's quality
+// scaling, and the inverse DCT. Internal to std.image.jpeg.
+
+import std.list as list_m // `filled`
+
+// ---------------------------------------------------------------------------
+// The tables (T.81 Annex A and K), shared with the encoder
+// ---------------------------------------------------------------------------
+
+// The position in a block (row by row) of each coefficient in zigzag order,
+// libjpeg's `jpeg_natural_order`, with 16 more entries of 63 so a corrupt
+// run that goes past the block's end lands on its last coefficient.
+pub fun natural_order() -> [int] {
+    return [
+        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+        12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+        35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+        58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+        63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63,
+    ]
+}
+
+// Annex K's luminance quantisation table (K.1), row by row: IJG's quality 50.
+pub fun luma_quant() -> [int] {
+    return [
+        16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
+        14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
+        18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
+        49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+    ]
+}
+
+// Annex K's chrominance quantisation table (K.2), row by row.
+pub fun chroma_quant() -> [int] {
+    return [
+        17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99,
+        24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
+        99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+        99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+    ]
+}
+
+// IJG's scale factor in percent for a quality of 1 to 100 (clamped), as
+// libjpeg's `jpeg_quality_scaling`: 50 is the tables as they are.
+#test(50)[100]
+#test(85)[30]
+#test(10)[500]
+#test(0)[5000]
+#test(100)[0]
+fun quality_scale(quality: int) -> int {
+    let q = if quality < 1 { 1 } else if quality > 100 { 100 } else { quality }
+    if q < 50 {
+        return 5000 / q
+    }
+    return 200 - 2 * q
+}
+
+// `base` scaled by `quality` as libjpeg's `jpeg_set_quality` does, each value
+// rounded, at least 1 and at most 255 (baseline).
+#test([16, 11, 99, 1], 85)[[5, 3, 30, 1]]
+#test([16, 11, 99, 1], 10)[[80, 55, 255, 5]]
+#test([16, 11, 99, 1], 100)[[1, 1, 1, 1]]
+pub fun scaled_quant(base: [int], quality: int) -> [int] {
+    let scale = quality_scale(quality)
+    var out: [int] = []
+    for b in base {
+        var v = (b * scale + 50) / 100
+        if v < 1 { v = 1 }
+        if v > 255 { v = 255 }
+        out.push(v)
+    }
+    return out
+}
+
+// Annex K.3's Huffman tables, as a DHT holds them: the number of codes of
+// each length 1 to 16, then the symbols in code order. `luma` picks the
+// luminance tables, `ac` the AC ones.
+#test(true, false)[12]
+#test(false, true)[162]
+fun std_huffman_size(luma: bool, ac: bool) -> int {
+    let (counts, _) = std_huffman(luma, ac)
+    var n = 0
+    for c in counts { n += c }
+    return n
+}
+
+pub fun std_huffman(luma: bool, ac: bool) -> ([int], [int]) {
+    if !ac {
+        let symbols = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        if luma {
+            return ([0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0], symbols)
+        }
+        return ([0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0], symbols)
+    }
+    if luma {
+        return ([0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125], [
+            1, 2, 3, 0, 4, 17, 5, 18, 33, 49, 65, 6, 19, 81, 97, 7,
+            34, 113, 20, 50, 129, 145, 161, 8, 35, 66, 177, 193, 21, 82, 209, 240,
+            36, 51, 98, 114, 130, 9, 10, 22, 23, 24, 25, 26, 37, 38, 39, 40,
+            41, 42, 52, 53, 54, 55, 56, 57, 58, 67, 68, 69, 70, 71, 72, 73,
+            74, 83, 84, 85, 86, 87, 88, 89, 90, 99, 100, 101, 102, 103, 104, 105,
+            106, 115, 116, 117, 118, 119, 120, 121, 122, 131, 132, 133, 134, 135, 136, 137,
+            138, 146, 147, 148, 149, 150, 151, 152, 153, 154, 162, 163, 164, 165, 166, 167,
+            168, 169, 170, 178, 179, 180, 181, 182, 183, 184, 185, 186, 194, 195, 196, 197,
+            198, 199, 200, 201, 202, 210, 211, 212, 213, 214, 215, 216, 217, 218, 225, 226,
+            227, 228, 229, 230, 231, 232, 233, 234, 241, 242, 243, 244, 245, 246, 247, 248,
+            249, 250,
+        ])
+    }
+    return ([0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 119], [
+        0, 1, 2, 3, 17, 4, 5, 33, 49, 6, 18, 65, 81, 7, 97, 113,
+        19, 34, 50, 129, 8, 20, 66, 145, 161, 177, 193, 9, 35, 51, 82, 240,
+        21, 98, 114, 209, 10, 22, 36, 52, 225, 37, 241, 23, 24, 25, 26, 38,
+        39, 40, 41, 42, 53, 54, 55, 56, 57, 58, 67, 68, 69, 70, 71, 72,
+        73, 74, 83, 84, 85, 86, 87, 88, 89, 90, 99, 100, 101, 102, 103, 104,
+        105, 106, 115, 116, 117, 118, 119, 120, 121, 122, 130, 131, 132, 133, 134, 135,
+        136, 137, 138, 146, 147, 148, 149, 150, 151, 152, 153, 154, 162, 163, 164, 165,
+        166, 167, 168, 169, 170, 178, 179, 180, 181, 182, 183, 184, 185, 186, 194, 195,
+        196, 197, 198, 199, 200, 201, 202, 210, 211, 212, 213, 214, 215, 216, 217, 218,
+        226, 227, 228, 229, 230, 231, 232, 233, 234, 242, 243, 244, 245, 246, 247, 248,
+        249, 250,
+    ])
+}
+
+// The fixed point of libjpeg's colour conversions, both ways: 16 bits of
+// fraction, FIX(x) = round(x * 65536).
+pub const SCALEBITS: int = 16
+pub const ONE_HALF: int = 32768
+
+// ---------------------------------------------------------------------------
+// The IDCT (libjpeg's jidctint.c, "islow")
+// ---------------------------------------------------------------------------
+
+// The output of an IDCT value `x` (before the +128): libjpeg's range limit,
+// which wraps at 1024 so a wild value can't index outside its table: -128 to
+// 127 is x + 128, up to 511 255, down to -512 0.
+#test(-128)[0]
+#test(127)[255]
+#test(300)[255]
+#test(-300)[0]
+#test(1024 + 5)[133]
+fun idct_limit(x: int) -> int {
+    return limit_table()[x & 1023] as int
+}
+
+fun limit_table() -> [uint8] {
+    var t = list_m.filled(1024, 0u8)
+    for i in 0..1024 {
+        t[i] = if i < 128 { (i + 128) as uint8 } else if i < 512 { 255u8 } else if i < 896 { 0u8 } else { (i - 896) as uint8 }
+    }
+    return t
+}
+
+// The IDCT's constants: FIX(x) = round(x * 8192).
+const CONST_BITS: int64 = 13
+const F_0_298631336: int64 = 2446
+const F_0_390180644: int64 = 3196
+const F_0_541196100: int64 = 4433
+const F_0_765366865: int64 = 6270
+const F_0_899976223: int64 = 7373
+const F_1_175875602: int64 = 9633
+const F_1_501321110: int64 = 12299
+const F_1_847759065: int64 = 15137
+const F_1_961570560: int64 = 16069
+const F_2_053119869: int64 = 16819
+const F_2_562915447: int64 = 20995
+const F_3_072711026: int64 = 25172
+
+// The inverse DCT into a plane of samples: `out` holds the planes, `ws` the
+// first pass's 64 values, `lim` the range limit.
+pub struct Idct {
+    ws: [int64],
+    out: [uint8],
+    lim: [uint8],
+}
+
+pub fun new_idct(out: [uint8]) -> Idct {
+    return Idct { ws: list_m.filled(64, 0i64), out: out, lim: limit_table() }
+}
+
+impl Idct {
+    // The dequantised coefficients `blk` (row by row) as 8x8 samples at
+    // `dst` in `out`, rows `stride` apart. `dc_only`: the AC coefficients
+    // are all zero, so every sample is the same (as the full computation
+    // gives).
+    fun block(var self, blk: [int], dst: int, stride: int, dc_only: bool) {
+        // the lists in locals while they change (no field access each time)
+        var out = self.out
+        self.out = []
+        let lim = self.lim
+        if dc_only {
+            let w = (blk[0] as int64) << 2
+            let v = lim[(((w + 16) >> 5) & 1023i64) as int]
+            for y in 0..8 {
+                let o = dst + y * stride
+                for x in 0..8 {
+                    out[o + x] = v
+                }
+            }
+            self.out = out
+            return
+        }
+        var ws = self.ws
+        self.ws = []
+        // pass 1: the columns, into `ws`, scaled up by 2^PASS1_BITS (2)
+        for c in 0..8 {
+            if blk[8 + c] == 0 && blk[16 + c] == 0 && blk[24 + c] == 0 && blk[32 + c] == 0 &&
+                blk[40 + c] == 0 && blk[48 + c] == 0 && blk[56 + c] == 0 {
+                let d = (blk[c] as int64) << 2
+                for r in 0..8 {
+                    ws[r * 8 + c] = d
+                }
+                continue
+            }
+            var z2 = blk[16 + c] as int64
+            var z3 = blk[48 + c] as int64
+            var z1 = (z2 + z3) * F_0_541196100
+            var tmp2 = z1 - z3 * F_1_847759065
+            var tmp3 = z1 + z2 * F_0_765366865
+            z2 = blk[c] as int64
+            z3 = blk[32 + c] as int64
+            var tmp0 = (z2 + z3) << CONST_BITS
+            var tmp1 = (z2 - z3) << CONST_BITS
+            let tmp10 = tmp0 + tmp3
+            let tmp13 = tmp0 - tmp3
+            let tmp11 = tmp1 + tmp2
+            let tmp12 = tmp1 - tmp2
+            tmp0 = blk[56 + c] as int64
+            tmp1 = blk[40 + c] as int64
+            tmp2 = blk[24 + c] as int64
+            tmp3 = blk[8 + c] as int64
+            z1 = tmp0 + tmp3
+            z2 = tmp1 + tmp2
+            z3 = tmp0 + tmp2
+            var z4 = tmp1 + tmp3
+            let z5 = (z3 + z4) * F_1_175875602
+            tmp0 = tmp0 * F_0_298631336
+            tmp1 = tmp1 * F_2_053119869
+            tmp2 = tmp2 * F_3_072711026
+            tmp3 = tmp3 * F_1_501321110
+            z1 = -z1 * F_0_899976223
+            z2 = -z2 * F_2_562915447
+            z3 = -z3 * F_1_961570560 + z5
+            z4 = -z4 * F_0_390180644 + z5
+            tmp0 += z1 + z3
+            tmp1 += z2 + z4
+            tmp2 += z2 + z3
+            tmp3 += z1 + z4
+            ws[c] = (tmp10 + tmp3 + 1024) >> 11
+            ws[56 + c] = (tmp10 - tmp3 + 1024) >> 11
+            ws[8 + c] = (tmp11 + tmp2 + 1024) >> 11
+            ws[48 + c] = (tmp11 - tmp2 + 1024) >> 11
+            ws[16 + c] = (tmp12 + tmp1 + 1024) >> 11
+            ws[40 + c] = (tmp12 - tmp1 + 1024) >> 11
+            ws[24 + c] = (tmp13 + tmp0 + 1024) >> 11
+            ws[32 + c] = (tmp13 - tmp0 + 1024) >> 11
+        }
+        // pass 2: the rows, descaled by 2^(13 + 2 + 3), through the range limit
+        for r in 0..8 {
+            let w = r * 8
+            let o = dst + r * stride
+            let w0 = ws[w]
+            let w1 = ws[w + 1]
+            let w2 = ws[w + 2]
+            let w3 = ws[w + 3]
+            let w4 = ws[w + 4]
+            let w5 = ws[w + 5]
+            let w6 = ws[w + 6]
+            let w7 = ws[w + 7]
+            if w1 == 0 && w2 == 0 && w3 == 0 && w4 == 0 && w5 == 0 && w6 == 0 && w7 == 0 {
+                let v = lim[(((w0 + 16) >> 5) & 1023i64) as int]
+                for x in 0..8 {
+                    out[o + x] = v
+                }
+                continue
+            }
+            var z1 = (w2 + w6) * F_0_541196100
+            var tmp2 = z1 - w6 * F_1_847759065
+            var tmp3 = z1 + w2 * F_0_765366865
+            var tmp0 = (w0 + w4) << CONST_BITS
+            var tmp1 = (w0 - w4) << CONST_BITS
+            let tmp10 = tmp0 + tmp3
+            let tmp13 = tmp0 - tmp3
+            let tmp11 = tmp1 + tmp2
+            let tmp12 = tmp1 - tmp2
+            z1 = w7 + w1
+            var z2 = w5 + w3
+            var z3 = w7 + w3
+            var z4 = w5 + w1
+            let z5 = (z3 + z4) * F_1_175875602
+            tmp0 = w7 * F_0_298631336
+            tmp1 = w5 * F_2_053119869
+            tmp2 = w3 * F_3_072711026
+            tmp3 = w1 * F_1_501321110
+            z1 = -z1 * F_0_899976223
+            z2 = -z2 * F_2_562915447
+            z3 = -z3 * F_1_961570560 + z5
+            z4 = -z4 * F_0_390180644 + z5
+            tmp0 += z1 + z3
+            tmp1 += z2 + z4
+            tmp2 += z2 + z3
+            tmp3 += z1 + z4
+            let half = 131072i64
+            out[o] = lim[(((tmp10 + tmp3 + half) >> 18) & 1023i64) as int]
+            out[o + 7] = lim[(((tmp10 - tmp3 + half) >> 18) & 1023i64) as int]
+            out[o + 1] = lim[(((tmp11 + tmp2 + half) >> 18) & 1023i64) as int]
+            out[o + 6] = lim[(((tmp11 - tmp2 + half) >> 18) & 1023i64) as int]
+            out[o + 2] = lim[(((tmp12 + tmp1 + half) >> 18) & 1023i64) as int]
+            out[o + 5] = lim[(((tmp12 - tmp1 + half) >> 18) & 1023i64) as int]
+            out[o + 3] = lim[(((tmp13 + tmp0 + half) >> 18) & 1023i64) as int]
+            out[o + 4] = lim[(((tmp13 - tmp0 + half) >> 18) & 1023i64) as int]
+        }
+        self.out = out
+        self.ws = ws
+    }
+}
+
+// The IDCT of one block of dequantised coefficients (row by row), as 64
+// samples: for the tests.
+#test([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])[[128, 128, 128, 128, 128, 128, 128, 128]]
+#test([80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])[[138, 138, 138, 138, 138, 138, 138, 138]]
+#test([0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])[[135, 134, 132, 129, 127, 124, 122, 121]]
+#test([-1024, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])[[0, 0, 0, 0, 0, 0, 0, 0]]
+fun idct_first_row(blk: [int]) -> [int] {
+    var t = new_idct(list_m.filled(64, 0u8))
+    var dc_only = true
+    for i in 1..64 {
+        if blk[i] != 0 {
+            dc_only = false
+        }
+    }
+    t.block(blk, 0, 8, dc_only)
+    var out: [int] = []
+    for x in 0..8 {
+        out.push(t.out[x] as int)
+    }
+    return out
+}

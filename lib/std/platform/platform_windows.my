@@ -5944,14 +5944,15 @@ pub fun yield_cpu() {
 }
 
 // The worker parked while the 32-bit word at `addr` still holds `seen`
-// (it may also wake for no reason). The value it is compared with is the
+// (it may also wake for no reason), for `ns` at most unless that is 0
+// (rounded up to a millisecond). The value it is compared with is the
 // thread's own word of the runtime's (`__win_io`, free between reads and
 // writes), as this runs while the worker has nothing to do and allocates
 // nothing.
-pub fun park(addr: int64, seen: int64) {
+pub fun park(addr: int64, seen: int64, ns: int64) {
     let expected = __rt_addr("__win_io")
     __store32(expected, (seen & LOW32) as uint32)
-    let r = __syscall5(__rt_get("__imp_WaitOnAddress"), addr, expected, 4, INFINITE, 0)
+    let r = __syscall5(__rt_get("__imp_WaitOnAddress"), addr, expected, 4, if ns == 0 { INFINITE } else { (ns + 999999) / 1000000 }, 0)
 }
 
 // One worker parked on the word at `addr` woken.

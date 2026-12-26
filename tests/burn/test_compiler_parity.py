@@ -83,9 +83,9 @@ fun main() {
     # MYLA-553, MYLA-580, MYLA-546: containers' iter(), ldexp, padding in bulk
     "iter_ldexp_and_padding_in_bulk": r"""// MYLA-553, MYLA-580, MYLA-546: `iter()` on a BitSet, an Lru and a Grid;
 // `ldexp` past ±2100 in three steps; long paddings and repeats in bulk
-import std.bitset as bitset
-import std.cache as cache
-import std.grid as grid
+import std.collections.bitset as bitset
+import std.collections.cache as cache
+import std.collections.grid as grid
 import std.iter as iter
 import std.math as math
 import std.num as num
@@ -672,8 +672,8 @@ fun main() {
     # MYLA-379: `#derive(Json)` on generic structs and enums, round trips
     "json_derive_generic": r"""// MYLA-379: `#derive(Json)` on generic structs and enums, bounded by
 // `T: ToJson` and `T: FromJson`
-import std.json as json
-from std.json import JsonError
+import std.data.json as json
+from std.data.json import JsonError
 
 #derive(Json, Eq)
 struct Page<T> {
@@ -733,8 +733,8 @@ fun main() {
     # D172 (MYLA-385): `#derive(Json)`, nested structs, lists, maps, an `Option` field absent and present, every built-in type, round trips
     "json_derive_structs": r"""// D172 (MYLA-385): `#derive(Json)` on structs: nested structs, lists, maps,
 // an `Option` field absent and present, the built-in types, round trips
-import std.json as json
-from std.json import Json, JsonError, ToJson
+import std.data.json as json
+from std.data.json import Json, JsonError, ToJson
 
 #derive(Json)
 struct Point {
@@ -850,8 +850,8 @@ fun main() {
     "json_derive_enums": r"""// D172 (MYLA-385): `#derive(Json)` on enums, externally tagged: `"Red"`
 // for a variant without payload, `{"Dot": x}` for one, `{"Line": [a, b]}`
 // for several; inside structs and lists, and back
-import std.json as json
-from std.json import Json
+import std.data.json as json
+from std.data.json import Json
 
 #derive(Json)
 struct Point {
@@ -924,7 +924,7 @@ fun main() {
     # D172 (MYLA-385): `#derive(Json)`, recursive types: a tree of structs, an enum through lists, mutual recursion
     "json_derive_recursive": r"""// D172 (MYLA-385): `#derive(Json)` on recursive types: a tree of structs
 // through a list, an enum through a list and an Option, mutual recursion
-import std.json as json
+import std.data.json as json
 
 #derive(Json)
 struct Tree {
@@ -1000,8 +1000,8 @@ fun main() {
     "json_derive_errors": r"""// D172 (MYLA-385): decoding errors carry their path: a missing field, a
 // wrong type, an integer out of range, an unknown variant, a payload of the
 // wrong size, a syntax error, each with its kind
-import std.json as json
-from std.json import Json, JsonError, JsonErrorKind
+import std.data.json as json
+from std.data.json import Json, JsonError, JsonErrorKind
 
 #derive(Json)
 struct Item {
@@ -1092,8 +1092,8 @@ fun main() {
     "toml_derive_structs": r"""// MYLA-407: `#derive(Toml)` on structs: nested structs, lists, maps, arrays
 // of tables, an `Option` field absent and present, dates and times, the
 // built-in types, round trips through the document's text
-import std.toml as toml
-from std.toml import Toml, TomlError, TomlDate, TomlDateTime, ToToml
+import std.data.toml as toml
+from std.data.toml import Toml, TomlError, TomlDate, TomlDateTime, ToToml
 
 #derive(Toml, Eq)
 struct Point {
@@ -1203,8 +1203,8 @@ fun main() {
 // is: `"Red"` for a variant without payload, `{ Dot = x }` for one with
 // one, `{ Line = [a, b, c] }` for one with more; a variant with a payload is
 // a table, so a document of its own, one without isn't
-import std.toml as toml
-from std.toml import Toml, TomlError, ToToml
+import std.data.toml as toml
+from std.data.toml import Toml, TomlError, ToToml
 
 #derive(Toml, Eq)
 enum Color {
@@ -1278,8 +1278,8 @@ fun main() {
     "toml_derive_generic": r"""// MYLA-407: `#derive(Toml)` on generic structs and enums, bounded by
 // `T: ToToml` and `T: FromToml` (as MYLA-379 bounds Eq, Hash and Json), and
 // on recursive types
-import std.toml as toml
-from std.toml import Toml, TomlError, ToToml
+import std.data.toml as toml
+from std.data.toml import Toml, TomlError, ToToml
 
 #derive(Toml, Eq)
 struct Page<T> {
@@ -1389,8 +1389,8 @@ fun main() {
 // for an integer, an unknown variant, a payload of the wrong size, a variant
 // with or without the payload it hasn't, a quoted key, not a table; encoding
 // a value that isn't a table; an impl written by hand
-import std.toml as toml
-from std.toml import Toml, TomlError, TomlErrorKind, ToToml, FromToml
+import std.data.toml as toml
+from std.data.toml import Toml, TomlError, TomlErrorKind, ToToml, FromToml
 
 #derive(Toml)
 enum Kind {
@@ -3505,8 +3505,8 @@ fun show_str(o: Option<str>) -> str {
     # `<` `<=` `>` `>=` on strings, byte by byte (unsigned) as list_dir sorts,
     # past whole words of eight, and `str` is `Ord`: sort, sorted,
     # sort_unstable, binary_search, a generic `T: Ord`, a Heap<str> (MYLA-318)
-    "string_ordering": """import std.heap as heap
-from std.heap import Heap
+    "string_ordering": """import std.collections.heap as heap
+from std.collections.heap import Heap
 
 // `<`, `<=`, `>`, `>=` on strings order them byte by byte, as list_dir
 // sorts, and `str` is `Ord` (MYLA-318): sort, sorted, a Heap<str>, a
@@ -4158,14 +4158,14 @@ fun main() {
 """,
     # MYLA-371 (D170): the standard library's types named through their
     # modules, `args.Spec`, `num.ParseIntError`, `deque.Deque<int>`, and
-    # `std.deque.Deque<int>` through a module bound by its whole path
+    # `std.collections.deque.Deque<int>` through a module bound by its whole path
     "std_module_types_by_the_module_name": """// a module's type by its module's name in a type position (D170, MYLA-371):
 // a return type, a parameter, an annotation, a field, a list's element, a
 // generic type's argument, a function type, a module bound by its whole path
 import std.args as args
 import std.num as num
-import std.deque as deque
-import std.deque
+import std.collections.deque as deque
+import std.collections.deque
 
 struct Tool {
     spec: args.Spec,
@@ -4205,7 +4205,7 @@ fun main() {
     t.queue.push_back(5)
     let qs: [deque.Deque<int>] = [t.queue, deque.of([1])]
     print(total(qs))
-    let f: (std.deque.Deque<int>) -> int = (q) => q.len()
+    let f: (std.collections.deque.Deque<int>) -> int = (q) => q.len()
     print(f(t.queue))
     let argv = ["-v"]
     match args.parse(t.spec, argv) {
@@ -10026,7 +10026,7 @@ async fun main() {
 }
 """,    "literals_left_of_operators_take_their_type": r"""// M15 and the left literals (MYLA-612, MYLA-544, MYLA-609): a literal on
 // the left of an operator takes its type from the impl or the other side
-import std.vector32 as v32
+import std.linalg.vector32 as v32
 
 struct B<T> {
     v: T,
@@ -11286,7 +11286,7 @@ fun main() {
 """
 
 JSON_DERIVE_GEO = r"""// derived in a module of its own, whose names the loader qualifies
-import std.json as json
+import std.data.json as json
 
 #derive(Json)
 pub struct Point {
@@ -11308,7 +11308,7 @@ pub fun origin_text() -> str {
 
 JSON_DERIVE_SCENE = r"""// D172 (MYLA-385): a derived type of another module in a derived struct,
 // read and written through the module's alias
-import std.json as json
+import std.data.json as json
 import .geo as geo
 from .geo import Point, Shape
 
@@ -11342,8 +11342,8 @@ fun main() {
 
 TOML_DERIVE_GEO = r"""// derived in a module of its own, whose names the loader qualifies, for
 // both formats at once
-import std.json as json
-import std.toml as toml
+import std.data.json as json
+import std.data.toml as toml
 
 #derive(Json, Toml)
 pub struct Point {
@@ -11365,7 +11365,7 @@ pub fun origin_text() -> str {
 
 TOML_DERIVE_SCENE = r"""// MYLA-407: a derived type of another module in a derived struct, read and
 // written through the module's alias; the module derives Json and Toml both
-import std.toml as toml
+import std.data.toml as toml
 import .geo as geo
 from .geo import Point, Shape
 
@@ -11557,7 +11557,7 @@ class TestCompilerParity(unittest.TestCase):
             self.assertEqual(run_file_both_now(main), ('shapes = [{ Dot = { x = 1, y = 2 } }, "Nothing", { Segment = [{ x = 0, y = 0 }, { x = 3, y = 4 }] }]\n\n[focus]\nx = 5\ny = 6\n\ntrue\n{"x":0,"y":0}\n$.shapes[0].Segment: expected an array of 2 items, found an array of 1 item\n98\n', "", 0))
 
     def test_generic_constructors_of_a_module(self):
-        # MYLA-315: the shapes std.deque and std.set take (MYLA-330), a module's
+        # MYLA-315: the shapes std.collections.deque and std.set take (MYLA-330), a module's
         # `pub fun new<T>() -> Deque<T>` called as `deque.new()` where the
         # expected type fixes `T`: an annotation, a field, a parameter, an
         # assignment, a generic method's own type parameter

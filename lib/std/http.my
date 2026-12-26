@@ -46,7 +46,7 @@ import std.time as time
 import std.str as str_m
 import std.list as list_m
 import std.option as option_m
-import std.json as json_m
+import std.data.json as json_m
 import std.fs as fs_m
 import std.platform.path_style as style_m
 import std.num as num_m

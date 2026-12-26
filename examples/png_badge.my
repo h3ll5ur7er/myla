@@ -1,11 +1,11 @@
-// A badge drawn with std.draw and kept as PNG with std.png (MYLA-961):
+// A badge drawn with std.draw and kept as PNG with std.image.png (MYLA-961):
 // encoded with adaptive filtering, decoded back to the same pixels, then
 // written again as a palette image of its colours, and a file with a broken
 // byte refused. A program would write the bytes with `fs.write_bytes`.
 
 import std.draw as draw
 import std.image as image
-import std.png as png
+import std.image.png as png
 import std.checksum as checksum
 from std.draw import Paint
 from std.image import Image8

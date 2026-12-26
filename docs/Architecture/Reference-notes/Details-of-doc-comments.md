@@ -15,15 +15,15 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 
 - `BigInt`: In decimal, or in hex, binary or octal with the kinds `x`, `X`, `b` and `o` (`#` adds the prefix 0x, 0b or 0o); `+` writes the sign of a number that isn't negative, `0` zeros after the sign up to the width; fill, alignment (right by default) and width as for an integer. A precision is a runtime error, as is a spec that isn't one.
 
-## std.bitset
+## std.collections.bitset
 
 - `BitSet.capacity`: The integers it holds without growing, 0 to `capacity()` - 1: the size of a fixed set; for a growable one, a multiple of 64 above its greatest integer, but at most int's maximum (a set that holds 2147483647 holds it too).
 
-## std.bmp
+## std.image.bmp
 
 - `encode`: `img` as a BMP file, bottom-up: 24 bits (BI_RGB, a BITMAPINFOHEADER) for a layout without alpha, gray repeated; 32 bits (BI_BITFIELDS with an alpha mask, a BITMAPV4HEADER, sRGB) for one with alpha.
 
-## std.btree
+## std.collections.btree
 
 - `SortedSet.difference`: The elements of this set that `other` hasn't, in order, in O(n + m).
 - `SortedSet.union`: The elements of either set, in order. A merge of the two, in O(n + m).
@@ -36,7 +36,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `MsbBitReader.byte_pos`: The position in `data` of the byte that holds the next bit; after `align_byte`, of the next byte. At the end of the data, `data.len()`, or for JPEG the start of the marker's fill bytes.
 - `MsbBitReader`: Bits read from bytes, each byte's highest bit first: JPEG, TIFF's LZW, PNG's packed samples. With JPEG's rules (`jpeg_reader`) the data is an entropy-coded segment: 0xFF 0x00 is the byte 0xFF, and 0xFF followed by any other byte (after fill bytes 0xFF) is a marker, where the data ends. The fields are the state, for a hot loop that keeps `acc` and `n` in local variables and stores them back: the next bit to read is bit `n - 1` of `acc`, and `refill()` loads bytes until `n` is at least 56 or the data ends. Leave `jpeg`, `end`, `extra`, `mark` and `mark_pos` to the methods.
 
-## std.cache
+## std.collections.cache
 
 - `recursive`: A memo of a recursive function, given as a step: `step(k, known)` is `Ok(v)`, the value of `k`, when the values it needs are in `known`, else `Err(j)`, a key whose value it needs first (which `get` computes, then asks again).
 - `Lru.put`: Sets the value of `k` to `v` and makes it the most recently used. When `k` is new and the cache full, the least recently used entry makes room: that entry, else None. A cache of no capacity keeps nothing and gives `(k, v)` back.
@@ -64,7 +64,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `zlib_decompress`: The bytes the zlib stream `b` (RFC 1950) stands for, at most `max_output` of them (else `TooLarge`).
 - `inflate`: The bytes the raw DEFLATE stream `b` (RFC 1951, no header) stands for. Bytes after its end are `TrailingData`; more than `max_output` bytes of output are `TooLarge`.
 
-## std.csv
+## std.data.csv
 
 - `write`: The records as CSV text, each ended by CRLF. A field is quoted only when it must be: when it holds a `,`, a `"` or a line end, or when it is the only field of its record and empty (a blank line would be no record).
 - `CsvStreamReader`: The records of a stream (`std.io`'s `Read`), read one at a time: what `parse_with` gives, the same records and the same errors, without the text in memory. It holds the record it reads and a chunk of the stream. An `Iterator` of `Result<[str], CsvError>`: `Ok` for each record, one `Err` if the text is broken or the stream fails, then nothing.
@@ -127,7 +127,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `substitute`: The glyphs `gs` (-1 for a character not in the face) with the lookups of the face's features (`with_features`) applied in turn, each over the whole sequence from its start, as OpenType's shaping does; without features, `gs`. As many glyphs as `gs` has: characters joined into fewer glyphs or split into more keep their own.
 - `parse`: The face `index` of a TrueType font (`.ttf`, index 0) or collection (`.ttc`). The tables `head`, `hhea`, `hmtx`, `maxp`, `cmap` (a Unicode subtable of format 4 or 12), `loca` and `glyf` are needed; `kern` (format 0), `name` and `OS/2` are read when there.
 
-## std.gif
+## std.image.gif
 
 - `encode`: The image `img` (any layout) as a GIF of one frame. A pixel of alpha below 128 is transparent, the others opaque. An image of at most 256 colours (255 with transparent pixels) keeps them exactly; one of more is reduced by `image.quantize`, dithered if `dither`. More than 65535 pixels wide or high is a failure.
 - `composite`: Each frame of `a` as it is shown: the canvas, `Rgba`, `a.width` by `a.height`. The canvas starts as `a.background`; a frame's pixels with alpha 0 leave it as it is, the others replace it (GIF's transparency is all or nothing), clipped to the canvas; then the frame's disposal applies to its rectangle before the next frame: `Background` clears it to `a.background`, `Previous` puts back what it was before the frame.
@@ -141,7 +141,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `Pattern.matches`: Whether the path matches the pattern: both from the same anchor (both absolute, or both relative), and the components matching. Empty components don't count, so `a//b/` is `a/b`; `.` and `..` are names like any other.
 - `Pattern`: A compiled pattern, to match many paths with: where it starts (`root`, std.path's anchor: `/`, on Windows also a drive or a UNC share; `""` for a relative pattern) and its components after that.
 
-## std.graph
+## std.collections.graph
 
 - `components`: The connected components of the graph of `nodes` and every node their edges reach, an edge joining its two ends whichever way it points: each component's nodes in breadth-first order from its first node, the components in the order of their first nodes in `nodes`.
 - `topo_sort`: The nodes of `nodes`, and every node their edges reach, in an order in which each node comes before the nodes its edges lead to; `Cycle` if no such order exists. Of the nodes that may come next, the one first in `nodes` (then in the order they were reached) comes first, so sorted `nodes` give the least order.
@@ -149,15 +149,15 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `dijkstra`: The cost of a cheapest path from `start` to each node it reaches, in the order Dijkstra's algorithm settles them, cheapest first. `next(u)` gives the edges from `u` with their weights.
 - `dfs`: The nodes reachable from `start` in depth-first preorder: a node before the nodes reached through it, its neighbours in the order `next` gives them, as a recursive search visits them (without its depth of recursion).
 
-## std.grid
+## std.collections.grid
 
-- `Grid.index`: The index of `p` in `cells`, `y * width + x`: a node number for the searches of `std.graph` over integers (`bfs_dense`, `dijkstra_dense`). A `p` out of bounds is a failure, as it is for `set`.
+- `Grid.index`: The index of `p` in `cells`, `y * width + x`: a node number for the searches of `std.collections.graph` over integers (`bfs_dense`, `dijkstra_dense`). A `p` out of bounds is a failure, as it is for `set`.
 
 ## std.hash
 
 - `Hasher.add_u64`: Adds a 64-bit word: one folded multiplication. Every other integer, `bool` and `char` is widened to one (a signed one sign-extended), so `add_u8(255)` and `add_u64(255)` give the same state.
 
-## std.heap
+## std.collections.heap
 
 - `Heap.into_sorted`: The elements in the order `pop` gives them: ascending, or descending for a max-heap. Sorts in place, in O(n log n).
 
@@ -211,7 +211,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `uint8.mul_alpha`: Pillow's "RGBa": 200 * 128 / 255 is 100.4
 - `uint8.luma`: Pillow's `convert("L")` gives the same for every one of the 2^24 triples (checked with Pillow 13 when this was written).
 
-## std.imageio
+## std.image.imageio
 
 - `save`: `img` written to the file at `path` (created or replaced) in the format its extension names (`format_of`), as `encode` writes it, JPEG at `quality`. `.pbm`, `.pgm`, `.ppm` and `.pam` write that Netpbm kind (`pnm.encode_as`: PGM and PPM convert to gray or RGB, dropping alpha, PBM to black and white), `.pnm` the image's own. An extension no format has is `Unsupported("extension .webp")`; a file that can't be written `ImageError.Io`.
 - `encode16`: `img` with 16-bit samples as a file of `f`: PNG, TIFF and PNM at 16 bits (`encode16`), the others, which hold 8 bits at most, rounded to 8 first (`img.to_u8()`) and written by `encode`.
@@ -221,10 +221,10 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `decode`: The image of the file `b`, its format found by `sniff`, with 8-bit samples, as its codec's `decode` gives it: a GIF's first frame as it is shown (`Rgba`), a TIFF's first page, a JPEG's pixels as stored (not turned: `load` turns them), 16 bits rounded to 8. `BadSignature` if no format matches; more than `max_pixels` pixels is `TooLarge`.
 - `info`: What the file `b` says of its image without decoding it (its format found by `sniff`), as its codec's `info` gives it: the size, the layout `decode` gives, the bits of a sample as stored, the frames (a GIF's) or pages (a TIFF's), and `format`, `Format.name()`. `BadSignature` if no format matches.
 - `format_of`: The format of the file `path` names, by its extension, in any case: `.png`; `.jpg`, `.jpeg`, `.jpe`, `.jfif`; `.gif`; `.tif`, `.tiff`; `.bmp`, `.dib`; `.pbm`, `.pgm`, `.ppm`, `.pnm`, `.pam`; `.qoi`. None for another extension or none.
-- `sniff`: The format of the file `b` by its first bytes (its magic number): PNG's signature, FF D8 FF for JPEG, `GIF87a` or `GIF89a`, `II*\0` or `MM\0*` for TIFF (and BigTIFF's `II+\0` and `MM\0+`, which std.tiff names as unsupported), `BM` for BMP, `P1` to `P7` and a whitespace byte for the Netpbm formats, `qoif`; None for anything else.
+- `sniff`: The format of the file `b` by its first bytes (its magic number): PNG's signature, FF D8 FF for JPEG, `GIF87a` or `GIF89a`, `II*\0` or `MM\0*` for TIFF (and BigTIFF's `II+\0` and `MM\0+`, which std.image.tiff names as unsupported), `BM` for BMP, `P1` to `P7` and a whitespace byte for the Netpbm formats, `qoif`; None for anything else.
 - `Format.lossless`: Whether `encode` keeps every pixel of any 8-bit image: false for JPEG, and for GIF, which keeps 256 colours (and alpha only as full or none). The layout may come back another: PNG writes gray pixels as gray and drops an alpha that is all opaque, BMP and QOI write gray as RGB. 16 bits are written at 8 by all but PNG, TIFF and PNM.
 
-## std.imgproc
+## std.image.imgproc
 
 - `clahe`: Contrast-limited adaptive histogram equalisation (Zuiderveld, as OpenCV's `CLAHE` with `tiles` by `tiles` tiles): each tile's histogram clipped at `clip` times its mean bin (the excess spread evenly), made into an equalising table, and each pixel mapped by the bilinear blend of the four nearest tiles' tables. An image whose size isn't a multiple of `tiles` is extended (`Reflect101`) for the tables, as OpenCV does. Each colour channel alike; alpha stays.
 - `watershed`: Meyer's flooding watershed (as OpenCV's `watershed`): `markers` (a label a pixel, row by row) holds the seeds, labels above 0, and 0 where the region is unknown; the unknown pixels are flooded from the seeds in the order of the colour difference (the largest of the colour channels' absolute differences) between each and the neighbour it is reached from, 4-connected. Each gets its region's label, or -1 where two regions meet; the image's outermost pixels are -1 too, as in OpenCV.
@@ -280,11 +280,11 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `warp_perspective`: The image under the homography `m` (source to result, as OpenCV's `warpPerspective`), `w` by `h`. `m` must be invertible.
 - `gray`: The image in gray, with Pillow's integer luma for colour, L = (R * 19595 + G * 38470 + B * 7471 + 0x8000) >> 16 (ITU-R 601-2); alpha is dropped.
 
-## std.ini
+## std.data.ini
 
 - `write`: `doc` as INI text: the keys of "" first, then each section after a blank line, every key as `key = value`. `parse` reads it back as it was unless a name or a value holds a line end, has spaces at an end, a key holds `=` or `:` or starts with `[`, `;` or `#`, or a value starts a line that isn't a key.
 
-## std.jpeg
+## std.image.jpeg
 
 - `encode`: `img` as a baseline JFIF JPEG at `quality` (1 to 100, clamped: IJG's scaling of Annex K's tables) with the chroma sampled as `subsampling` says. Gray and gray + alpha images are one component (gray), RGB and RGBA images YCbCr; alpha is dropped. It is what libjpeg (Pillow, `optimize` off, not progressive) writes with the same settings, byte for byte but its JFIF density: the islow DCT, libjpeg's colour conversion, its downsampling (each chroma sample the mean of its 2 or 4 pixels, rounded alternately up and down), its rounding and the standard Huffman tables. An image JPEG can't hold (no pixels, a side over 65,535) or whose `data` doesn't fit its size gives no bytes.
 - `Subsampling`: How `encode` samples a colour image's chroma (Cb and Cr): at every pixel (4:4:4), every other column (4:2:2) or every other column of every other row (4:2:0). The luma (Y) is always kept at every pixel.
@@ -297,14 +297,14 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `enabled`: Whether MYLA_LOG lets messages of `level` through now: to skip building one that would be dropped.
 - `threshold`: The most verbose level a setting of MYLA_LOG lets through, `None` for `off`. Unset, or a value it doesn't know, is `warn`; spaces around it and the case don't matter.
 
-## std.matrix
+## std.linalg.matrix
 
 - `Matrix.inverse`: The inverse of a square matrix, by Gauss-Jordan elimination with partial pivoting; None when a pivot is 0 (as LAPACK's `getrf` says a matrix is singular), so a matrix singular only by its elements' rounding may give one of huge elements: `Mat4.inverse` of its `to_mat4` tells by the determinant.
 - `Mat4.inverse`: The inverse; None for a matrix with no inverse: one whose determinant is 0, or whose inverse isn't finite. Where its determinant under- or overflows, of the matrix scaled by a power of two that brings its largest element near 1, so a well-conditioned matrix of tiny or huge elements has one (`identity * 2^-600`).
 - `Mat3.inverse`: The inverse; None for a matrix with no inverse: one whose determinant is 0, or whose inverse isn't finite. Where its determinant under- or overflows, of the matrix scaled by a power of two that brings its largest element near 1, so a well-conditioned matrix of tiny or huge elements has one (`identity * 2^-600`).
 - `Mat2.inverse`: The inverse; None for a matrix with no inverse: one whose determinant is 0, or whose inverse isn't finite. Where its determinant under- or overflows, of the matrix scaled by a power of two that brings its largest element near 1, so a well-conditioned matrix of tiny or huge elements has one (`identity * 2^-600`).
 
-## std.matrix32
+## std.linalg.matrix32
 
 - `Matrix.inverse`: The inverse of a square matrix, by Gauss-Jordan elimination with partial pivoting; None when a pivot is 0 (as LAPACK's `getrf` says a matrix is singular), so a matrix singular only by its elements' rounding may give one of huge elements: `Mat4.inverse` of its `to_mat4` tells by the determinant.
 - `Mat4.inverse`: The inverse; None for a matrix with no inverse: one whose determinant is 0, or whose inverse isn't finite in float32. Computed in float64, so the determinant of a well-conditioned matrix neither under- nor overflows.
@@ -322,7 +322,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `parse_ip`: An IPv4 address, `a.b.c.d` (each 0 to 255 in decimal, without leading zeros), or an IPv6 one in RFC 4291's forms: eight hex groups, `::` for a run of zero groups, the last 32 bits in IPv4's form (`::ffff:1.2.3.4`). No zone (`%eth0`) and no brackets.
 - `IpAddr`: IPv4 as `a.b.c.d`; IPv6 in RFC 5952's form: lower-case hex without leading zeros, the longest run of two or more zero groups (the first of equal ones) as `::`, an IPv4-mapped address as `::ffff:a.b.c.d`.
 
-## std.png
+## std.image.png
 
 - `encode_indexed`: The palette image `ix` as a PNG, its palette in `PLTE` and its alphas in `tRNS` (up to the last that isn't opaque), its indices at the smallest bit depth that holds them and unfiltered (as libpng advises for palettes), compressed at `level`. An index past the palette is transparent black, as `ix.to_image()` gives it. A palette of more than 256 colours, an image of no pixels or indices that don't fill it is a failure.
 - `encode`: The PNG of `img`, compressed at `level` (0 to 9, as zlib's) with rows filtered by `filter`, in the smallest colour type that loses nothing: gray if every pixel is gray, without alpha if every pixel is opaque. An image of no pixels, or whose samples don't fill it, is a failure.
@@ -330,7 +330,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `PngMeta`: What a PNG tells beside its pixels. `gamma` is `gAMA`'s value, the gamma times 100000 (45455 for 1 / 2.2); `srgb` is `sRGB`'s rendering intent (0 to 3); `icc_name` and `icc_profile` are `iCCP`'s name and its profile, decompressed but not applied (empty without one); `phys` is `pHYs`; `text` holds the text chunks in file order. Nothing of it changes the pixels.
 - `TextChunk`: A text chunk: `tEXt` and `zTXt` (Latin-1, here as UTF-8) or `iTXt` (UTF-8, with a language tag and a translated keyword). `compressed` says whether it was stored compressed (`zTXt`, or a compressed `iTXt`).
 
-## std.pnm
+## std.image.pnm
 
 - `encode_as`: `img` as `kind`, plain (ASCII: P1, P2, P3) if `ascii` (PAM has no plain form, so `ascii` is ignored for it). PGM and PPM convert the image to gray or RGB, dropping alpha; PBM writes a sample below 128 (of its gray) as black.
 
@@ -350,13 +350,13 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `colors`: Whether the stream `s` should get colours and styles: it is a terminal that interprets escape sequences (`enable_ansi`), `TERM` isn't `dumb` and `NO_COLOR` is unset or empty (no-color.org).
 - `is_tty`: Whether the stream `s` is a terminal (never on wasm32).
 
-## std.tiff
+## std.image.tiff
 
 - `tags`: Every tag of page `page` of `b`, by number, its values as stored. A tag of a field type TIFF 6 doesn't define, or whose values lie past the end of the file, is left out; of a tag given twice, the first.
 - `pages`: Every page of `b`, in order: its size, the layout `decode` gives, the bits of a sample as stored (32 for floats). A loop in the chain of IFDs ends it, and so do IFDs that overlap (`ifds_fit`); a page this module can't decode is an error.
 - `decode`: Page `page` (0 the first) of the TIFF file `b` with 8-bit samples: fewer bits scaled up, 16 rounded down, floats from 0..1 rounded and clamped; a palette's colours (the high byte of each of its 16-bit values, as Pillow), WhiteIsZero inverted. Gray, gray and alpha, RGB or RGBA.
 
-## std.toml
+## std.data.toml
 
 - `wrong_type`: The error for a value `found` where `expected` (in words: "an integer", "a color") should be, at the value itself (`$`), for a `FromToml` impl written by hand: `Err(toml.wrong_type("a color", t))`.
 - `ToToml`: A value with a TOML form. `#derive(Toml)` writes the impl for a struct (a table of its fields, named as written, an `Option` field left out when it is `None`: TOML has no null) and for an enum (`"Red"` for a variant without payload, `{ Dot = x }` for one with one, `{ Line = [a, b] }` for one with more), as `#derive(Json)` does. Writing never fails: a `uint64` beyond `int64` is a float.
@@ -390,7 +390,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `open`: A window titled `title`, of `width` by `height` pixels: the system's (X11 on Linux, from `DISPLAY`; user32 on Windows; on wasm32 the host's canvas, of `width` by `height` CSS pixels at the page's scale), or a headless one when the environment says `MYLA_WINDOW=headless` (at the scale `MYLA_WINDOW_SCALE`, 1 by default, with the events of the file `MYLA_WINDOW_EVENTS`, if set, in `parse_events`' form). `NoDisplay` when there is no display, `Unsupported` on a target without windows.
 - `headless`: A window in memory of `width` by `height` pixels at the display scale `scale`, on every target: its first event is `Resize(width, height, scale)`; then the events `inject` gives it, and a `Frame` when one is asked for and no event waits. Its picture starts white. A size below 1 is a runtime error.
 
-## std.xml
+## std.data.xml
 
 - `pretty`: The element as text with each child element on a line of its own, indented by `indent` more spaces a level (with 0 or less, not indented). An element that holds text other than whitespace is written as `to_string` writes it, so that its text stays as it is; the whitespace-only text between child elements is dropped.
 - `to_string`: The element as XML text, without a declaration: attributes in double quotes, an element without content as `<a/>`, text and attribute values escaped as `escape_text` and `escape_attr` escape them. Names, comments and processing instructions are written as they are: a comment holding `--` or a name that isn't one gives text that doesn't parse.
@@ -400,7 +400,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 - `Document`: A whole document: the declaration, the DOCTYPE's text (what stands between `<!DOCTYPE` and its `>`, trimmed), the comments and processing instructions before and after the root element, and the root.
 - `Node`: A piece of an element's content. Text holds the characters with the references replaced; CDATA sections and the text around them are one `Text`, and no two `Text`s follow each other.
 
-## std.yaml
+## std.data.yaml
 
 - `to_string`: `v` as a YAML document in block style, ending with a line break: a map's entries as `key: value`, a list's items as `- item`, each level indented two more spaces, an empty map or list as `{}` or `[]`. A string is plain unless it would read back as something else (a number, `true`, `null`, …, or YAML 1.1's `yes`, `no`, `on` and `off`) or holds a character that plain scalars can't: then it is double-quoted, with escapes. `parse` reads the text back as `v`, except NaN, which isn't equal to itself.
 - `Yaml`: A YAML value. A plain scalar is resolved by the core schema: `null`, `~` or nothing is `Null`, `true` and `false` are a `Bool`, a decimal, `0o` or `0x` integer that fits in int64 is an `Int` (a larger one a `Float`), a decimal with a fraction or an exponent, `.inf` or `.nan` is a `Float`, anything else a `Str`; a quoted or block scalar is always a `Str`. A map keeps its entries in order; its keys are the text of scalars, so `1: a` has the key "1".

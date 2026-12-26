@@ -12,9 +12,10 @@ Each suite runs in its own process, as many at once as there are CPUs
 (`-j N` to change), and is stopped after `--limit` seconds (a program hung
 under an emulator then fails its suite, with the test it was in, instead of
 holding the run until CI cancels it with nothing said); each suite's result
-is printed as it ends, with the processor time it used, failures' logs, the
-slowest tests and the summary at the end (scripts/ci_times.py reads them from
-CI's logs, MYLA-2050). Exits 1 if any suite failed."""
+is printed as it ends, with the processor time it used, the figures it
+measured (`_tools.log_figures`, MYLA-2131), failures' logs, the slowest tests
+and the summary at the end (scripts/ci_times.py reads them from CI's logs,
+MYLA-2050). Exits 1 if any suite failed."""
 from __future__ import annotations
 
 import argparse
@@ -34,7 +35,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from tests.burn import _native, _targets, _weights  # noqa: E402
+from tests.burn import _native, _targets, _tools, _weights  # noqa: E402
 
 
 def _excused(suite: unittest.TestSuite) -> unittest.TestSuite:
@@ -280,7 +281,11 @@ def main() -> int:
         tail = log.strip().splitlines()[-1] if log.strip() else ""
         print(f"{'ok  ' if code == 0 else 'FAIL'} {module} ({secs:.0f} s{spent}) {tail}", flush=True)
         if code:
-            failed.append((module, log))
+            failed.append((module, log))    # (shown whole below, its figures too)
+            return
+        for line in log.splitlines():
+            if line.startswith(_tools.FIGURES):
+                print(line, flush=True)
 
     # The suites that assert wall-clock bounds run after the others, one at a
     # time, when several suites run at once: beside a suite that keeps every

@@ -1,9 +1,9 @@
-# std.grid
+# std.collections.grid
 
 A rectangle of cells: a board, a map, a maze, a picture made of characters. Read one from text, look at cells and their neighbours, and print it again.
 
 ```myla
-import std.grid as grid
+import std.collections.grid as grid
 
 fun main() {
     var board = grid.parse("#.#\n..#\n###").expect("a grid")
@@ -36,7 +36,7 @@ fun main() {
 The rows must have the same length. Otherwise you get the error `GridError.Ragged(row, cells, first)`, which prints as `row 2 has 1 cell, row 1 has 2` (also `message()`).
 
 ```myla
-import std.grid as grid
+import std.collections.grid as grid
 
 fun main() {
     let numbers = grid.parse_with("123\n456", (c) => c - '0').expect("digits")
@@ -70,7 +70,7 @@ fun main() {
 Positions outside the grid are left out, so you needn't check the edges.
 
 ```myla
-import std.grid as grid
+import std.collections.grid as grid
 
 fun main() {
     let field = grid.parse("*..\n...\n.*.").expect("a field")

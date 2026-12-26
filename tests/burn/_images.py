@@ -54,7 +54,7 @@ The driver protocol
 A codec lane writes `tests/burn/drivers/<format>.my`, about ten lines, which
 hands its decoder to `tests/burn/drivers/image_driver.my`:
 
-    import std.png as png
+    import std.image.png as png
     import image_driver as driver
 
     fun main() {
@@ -77,7 +77,7 @@ also written there as PAM images. `bad` is a decoder bug the driver caught
 (samples that don't fill the image). `--max-pixels N` passes `max_pixels`.
 
 Then `test_images.py`'s `CODECS` table names the driver, and its tests run it
-(skipped while `lib/std/<module>.my` or the driver doesn't exist):
+(skipped while `lib/std/image/<module>.my` or the driver doesn't exist):
 
 - `check_corpus`: every manifest entry of the format, natively, its pixels
   compared exactly (or within the codec's tolerance: max abs difference,
@@ -255,7 +255,7 @@ def _paeth(a: int, b: int, c: int) -> int:
 
 
 def png_decode(data: bytes) -> Pixels:
-    """PNG's pixels as std.png should give them: palette to rgb or rgba,
+    """PNG's pixels as std.image.png should give them: palette to rgb or rgba,
     `tRNS` to an alpha channel, fewer than 8 bits scaled to 8, 16 kept.
     ValueError for anything wrong (the CRCs are checked)."""
     if data[:8] != b"\x89PNG\r\n\x1a\n":

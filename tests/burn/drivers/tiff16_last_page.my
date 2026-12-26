@@ -1,7 +1,7 @@
-// std.tiff's `decode16` (MYLA-965) through image_driver's protocol: the
+// std.image.tiff's `decode16` (MYLA-965) through image_driver's protocol: the
 // last page `pages` finds, at 16 bits (page 0 where `pages` fails).
 
-import std.tiff as tiff
+import std.image.tiff as tiff
 from std.image import Image16, ImageError
 import image_driver as driver
 

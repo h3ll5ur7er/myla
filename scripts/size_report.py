@@ -20,7 +20,7 @@ weren't there: they, and all that only they reach. That is what a feature
 costs, where a module's own row isn't: `ui.atspi` is less than half of what it
 brings along. `--why NAME` prints the shortest chain of references from the
 program's start to NAME. A name is the assembly's without `myla_`:
-`std$json$parse`, `__drop_list_.str`.
+`std$data$json$parse`, `__drop_list_.str`.
 
 A constant is counted with the module of the functions that use it, or under
 "(shared constants)" when several do. A routine the compiler makes for a type

@@ -1,11 +1,11 @@
-# std.jpeg
+# std.image.jpeg
 
 Read and write JPEG, the usual format for photos. It makes small files by leaving out what the eye hardly notices, so each time you save, a little is lost.
 
 Most programs use [[Language/Standard-library/Imageio]]. This module gives you more control over the quality, and the information that cameras store beside the picture.
 
 ```myla
-import std.jpeg as jpeg
+import std.image.jpeg as jpeg
 import std.image as image
 from std.image import Image8, Layout
 

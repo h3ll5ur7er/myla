@@ -1,4 +1,4 @@
-"""Burn tests: `std.json` and `std.num` (MYLA-79) against Python's `json`.
+"""Burn tests: `std.data.json` and `std.num` (MYLA-79) against Python's `json`.
 
 A Myla driver reads length-framed JSON texts from stdin and prints, for each,
 `ok <to_string(value)>` or `err <line> <col> <message>`. Python generates the
@@ -8,7 +8,7 @@ float bit patterns) in two spellings, compact UTF-8 and indented ASCII with
 `\\u` escapes; the driver's output must be exactly what Python makes of them:
 `json.dumps(json.loads(text), ensure_ascii=False, separators=(",", ":"))`,
 which also checks that floats are written as their shortest repr (but NaN and
-the infinities, which std.json writes as `null`). Broken
+the infinities, which std.data.json writes as `null`). Broken
 texts (characters deleted, inserted or duplicated, or the text cut short)
 must fail where Python fails, with Python's message and position (3.13's
 wording; older Pythons only have to fail too).
@@ -34,7 +34,7 @@ from ._native import CAN_BUILD_NATIVE, EXE, SKIP_REASON, assemble
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 DRIVER = """from std.io import stdin, println, Reader
-from std.json import parse, to_string, JsonError
+from std.data.json import parse, to_string, JsonError
 from std.num import parse_int
 
 struct Input { r: Reader }
@@ -114,7 +114,7 @@ def _canonical(value) -> str:
 
 
 def _without_nan(value):
-    """`value` as std.json writes it: NaN and the infinities as null, as
+    """`value` as std.data.json writes it: NaN and the infinities as null, as
     JavaScript writes them (Python writes `NaN` and `Infinity`, which aren't
     JSON; MYLA-424). `parse` reads them, as Python does."""
     if isinstance(value, float) and not math.isfinite(value):

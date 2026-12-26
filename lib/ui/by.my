@@ -3,8 +3,8 @@
 // `by.id("save")`, `by.label("+")`, `by.text("3 items")`,
 // `by.role(.Button)`, `by.within(by.id("row-3"), by.role(.Toggle))`.
 
-import std.json as json
-from std.json import Json
+import std.data.json as json
+from std.data.json import Json
 from .view import Role
 from .events import Semantic
 from std.i18n import Message

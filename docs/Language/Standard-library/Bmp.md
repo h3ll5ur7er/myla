@@ -1,9 +1,9 @@
-# std.bmp
+# std.image.bmp
 
 Read and write Windows bitmaps (`.bmp`), a simple format without compression that old programs and the Windows clipboard use. Most programs use [[Language/Standard-library/Imageio]], which picks the format by the file's name.
 
 ```myla
-import std.bmp as bmp
+import std.image.bmp as bmp
 import std.image as image
 from std.image import Image8, Layout
 

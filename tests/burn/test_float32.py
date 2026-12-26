@@ -35,6 +35,16 @@ def single(x: float) -> float:
     return ctypes.c_float(x).value
 
 
+def nearest_single(n: int) -> float:
+    """The float32 nearest to the integer `n`, ties to even: rounded once,
+    in integers (`single(float(n))` rounds 64 bits twice, MYLA-2110)."""
+    drop = max(abs(n).bit_length() - 24, 0)
+    m, rest = divmod(abs(n), 1 << drop)
+    if 2 * rest > 1 << drop or (2 * rest == 1 << drop and m & 1):
+        m += 1
+    return math.copysign(math.ldexp(m, drop), n)
+
+
 def of_bits(b: int) -> float:
     return struct.unpack("<f", struct.pack("<I", b))[0]
 
@@ -121,10 +131,19 @@ fun main() {
 }
 """
 
-# integers whose nearest float32 is a matter of rounding
-WHOLE = [0, 1, -1, 7, 127, -128, 255, 16777216, 16777217, 16777219, -16777217, 33554435, 2**31 - 1, -2**31, 2**32 - 1,
-         2**53 + 1, 2**60 + 2**36, 2**60 + 2**36 + 1, 2**60 + 3 * 2**36, -(2**60) - 2**36 - 1, 2**63 - 1, -2**63,
-         2**63 + 2**39, 2**63 + 2**39 + 1, 2**63 + 2**39 + 2**11, 2**64 - 1]
+# integers whose nearest float32 is a matter of rounding: the least and the
+# largest, and around the middles between two float32s by 1, and by what a
+# float64 of that size has no digits for (rounding to one first makes a
+# middle of them, MYLA-2110)
+WHOLE = [0, 1, -1, 7, 127, -128, 255, 2**31 - 1, -2**31, 2**32 - 1, 2**53 - 1, 2**53, 2**53 + 1, 2**63 - 1, -2**63, 2**63,
+         2**64 - 1, 2**64 - 2**39 - 1, 2**64 - 2**39, 2**63 - 2**38 - 1, 2**63 - 2**38]
+for _e in [24, 25, 31, 32, 53, 54, 60, 62, 63]:
+    _half = 1 << (_e - 24)    # half the way from one float32 to the next, from 2**_e on
+    for _m in [2**_e + _half, 2**_e + 3 * _half, 2**_e + (2 * _rng.getrandbits(22) + 1) * _half]:
+        for _d in [0, 1, (_half >> 18) + 1, _half >> 1]:
+            WHOLE += [s * (_m + d) for s in [1, -1] for d in [_d, -_d]]
+WHOLE += [_rng.getrandbits(64) for _ in range(20)] + [-_rng.getrandbits(63) for _ in range(20)]
+WHOLE = list(dict.fromkeys(WHOLE))
 
 # float64s to round: ties, the least past them, over and under the range
 WIDE = [0.1, 1 + 2**-24, 1 + 2**-24 + 2**-52, 1 + 3 * 2**-24, -1 - 2**-24, 3.4028235677973366e38, 3.4028235677973362e38,
@@ -132,16 +151,26 @@ WIDE = [0.1, 1 + 2**-24, 1 + 2**-24 + 2**-52, 1 + 3 * 2**-24, -1 - 2**-24, 3.402
 
 
 def _conversions() -> tuple[str, list[str]]:
-    text, want = "import std.float as fl\n\nfun main() {\n", []
+    text, want = "import std.float as fl\n\n", []
+    shown = "print(f\"{(v as float32).to_bits():x}\")"
+    main = "fun main() {\n"
     for t, (lo, hi) in INTS.items():
-        vs = [v for v in WHOLE if lo <= v <= hi and v != -2**63]
-        text += f"    let of_{t}: [{t}] = [{', '.join(map(str, vs))}]\n    for v in of_{t} {{ print(f\"{{(v as float32).to_bits():x}}\") }}\n"
-        # (64 bits go by way of the nearest float64, so are rounded twice)
-        want += [f"{bits(single(float(v))):x}" for v in vs]
-    text += f"    let wide: [float64] = [{', '.join(f'fl.from_bits({bits64(v)}u64)' for v in WIDE)}]\n"
-    text += "    for v in wide { print(f\"{(v as float32).to_bits():x} {((v as float32) as float64).to_bits():x}\") }\n}\n"
+        vs = [v for v in WHOLE if lo <= v <= hi]
+        # (the literal of the least int64 is out of range)
+        lits = [str(v) if v != -2**63 else "-9223372036854775807 - 1" for v in vs]
+        main += f"    let of_{t}: [{t}] = [{', '.join(lits)}]\n    for v in of_{t} {{ {shown} }}\n"
+        want += [f"{bits(nearest_single(v)):x}" for v in vs]
+    # constants, and literals cast where they are
+    for t, suffix in [("int64", "i64"), ("uint64", "u64")]:
+        vs = [v for v in WHOLE if INTS[t][0] <= v <= INTS[t][1] and abs(v) > 2**53 and v != -2**63]
+        for i, v in enumerate(vs):
+            text += f"const {t.upper()}_{i}: float32 = {v}{suffix} as float32\n"
+            main += f"    print(f\"{{{t.upper()}_{i}.to_bits():x}} {{({v}{suffix} as float32).to_bits():x}}\")\n"
+            want.append(f"{bits(nearest_single(v)):x} {bits(nearest_single(v)):x}")
+    main += f"    let wide: [float64] = [{', '.join(f'fl.from_bits({bits64(v)}u64)' for v in WIDE)}]\n"
+    main += "    for v in wide { print(f\"{(v as float32).to_bits():x} {((v as float32) as float64).to_bits():x}\") }\n}\n"
     want += [f"{bits(single(v)):x} {bits64(single(v)):x}" for v in WIDE]
-    return text, want
+    return text + main, want
 
 
 # Chains in which rounding once at the end, or a fused operation, would show
