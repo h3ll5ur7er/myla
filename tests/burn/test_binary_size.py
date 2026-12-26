@@ -42,9 +42,9 @@ TODO = "examples/ui_todo.my"
 # window, 61 KB in i18n_cli)
 SIZES = {
     ("hello", "x86_64-linux"): 18_208,
-    ("hello", "wasm32-wasi"): 22_154,
+    ("hello", "wasm32-wasi"): 15_365,
     (I18N, "x86_64-linux"): 295_272,
-    (I18N, "wasm32-wasi"): 451_952,
+    (I18N, "wasm32-wasi"): 374_991,
     # 108 and 187 KB of them input methods (MYLA-1870): the client of IBus,
     # dead keys and the compose key (std.window.keys), the composition in
     # fields and editors; the rest since the measurement before is lib/ui's
@@ -62,7 +62,8 @@ SIZES = {
     # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
     # std.window.com 6 KB, the runtime's stubs 1 KB, what they use of std
     (TODO, "x86_64-windows"): 2_757_120,
-    (TODO, "wasm32-wasi"): 3_475_843,
+    # (3,519,998 before functions had nested loops and locals, MYLA-2296)
+    (TODO, "wasm32-wasi"): 2_831_144,
 }
 MARGIN = 1.05
 TOOLS = {"x86_64-linux": ("as", "ld"), "aarch64-linux": ("clang", "ld.lld"), "wasm32-wasi": ("clang", "wasm-ld"),

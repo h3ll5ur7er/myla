@@ -497,20 +497,54 @@ The predictions are those of x86-64, to the last digit.
 
 ### Under Node
 
-[[MYLA-2244]] and [[MYLA-2295]]: the same loops built for wasm32, run by Node 22 on the same machine (`probes.py simd_wasm`, `benchmarks/results/2026-12-26-simd-wasm.json`; the other columns in turn the same day). The *bodies* are what `std.simd` was on wasm32 before. *Vectors in locals* keeps the dispatch loop of D125; `std.simd` has the loops of [[selfhost/wasm_flow.my]] too. The last column is an experiment, not built: the plain loops with those loops and locals ([[MYLA-2296]]).
+[[MYLA-2244]] and [[MYLA-2295]]: the same loops built for wasm32, run by Node 22 on the same machine (`probes.py simd_wasm`, `benchmarks/results/2026-12-26-simd-wasm.json`; the other columns in turn the same day). The *bodies* are what `std.simd` was on wasm32 before. *Vectors in locals* keeps the dispatch loop of D125; `std.simd` has the loops of [[selfhost/wasm_flow.my]] too. The last column is the plain loops since every function has those loops and locals ([[MYLA-2296]], below).
 
-| wasm32, nanoseconds a step | Plain Myla | The bodies | Vectors in locals | `std.simd` | x86-64's `std.simd` | Plain, if every function had loops |
+| wasm32, nanoseconds a step | Plain Myla | The bodies | Vectors in locals | `std.simd` | x86-64's `std.simd` | Plain, since [[MYLA-2296]] |
 | --- | --: | --: | --: | --: | --: | --: |
 | a row added, `float32` | 3.70 | 23.3 | 0.964 | 0.281 | 0.182 | 1.42 |
 | four rows added | 1.77 | 10.3 | 0.346 | 0.141 | 0.089 | 1.15 |
-| dot products, eight rows | 1.93 | 15.4 | 0.310 | 0.183 | 0.178 | 1.15 |
-| blend of a pixel | 8.60 | 153 | 1.052 | 0.631 | 0.615 | 4.04 |
+| dot products, eight rows | 1.93 | 15.4 | 0.310 | 0.183 | 0.178 | 1.14 |
+| blend of a pixel | 8.60 | 153 | 1.052 | 0.631 | 0.615 | 3.88 |
 | RGBA to BGRX | | 93.9 | 0.947 | 0.421 | 0.305 | |
-| `fade_and_add` | 3.94 | 23.6 | 0.928 | 0.306 | 0.181 | 1.78 |
-| `fade_and_add_squares` | 4.32 | 25.1 | 0.920 | 0.320 | 0.185 | 2.47 |
-| `step_down` | 11.8 | 36.1 | 0.751 | 0.555 | 0.526 | 7.67 |
+| `fade_and_add` | 3.94 | 23.6 | 0.928 | 0.306 | 0.181 | 1.76 |
+| `fade_and_add_squares` | 4.32 | 25.1 | 0.920 | 0.320 | 0.185 | 2.46 |
+| `step_down` | 11.8 | 36.1 | 0.751 | 0.555 | 0.526 | 7.02 |
 
-The module is 176,080 bytes, 197,798 with the bodies. A module without vectors is the same as before, byte for byte.
+The module is 176,080 bytes, 197,798 with the bodies.
+
+#### Nested loops and locals for every function
+
+[[MYLA-2296]], against `fdfab051` (2026-12-26, Node 22, both in turn on a machine that other work loaded, the fastest of 4; `benchmarks/results/2026-12-26-wasm-flow.json`). The programs of this page at `bench.json`'s `size`, seconds with Node's own start:
+
+| wasm32 | Dispatch loop, cells | Nested loops, locals | |
+| --- | --: | --: | --: |
+| ackermann | 3.17 | 1.81 | 0.57 |
+| binary_trees | 11.12 | 6.41 | 0.58 |
+| closures | 2.44 | 1.30 | 0.53 |
+| fannkuch | 2.93 | 1.39 | 0.47 |
+| fib | 0.54 | 0.28 | 0.52 |
+| game_of_life | 3.99 | 2.11 | 0.53 |
+| mandelbrot | 2.02 | 1.17 | 0.58 |
+| map_remove | 0.27 | 0.20 | 0.74 |
+| n_body | 0.65 | 0.43 | 0.65 |
+| quicksort | 1.70 | 0.91 | 0.54 |
+| sieve | 2.19 | 1.28 | 0.58 |
+| string_build | 1.59 | 1.04 | 0.66 |
+| word_freq | 4.57 | 2.31 | 0.50 |
+
+| | Before | After | |
+| --- | --: | --: | --: |
+| The compiler in wasm, `examples/regressions.my`, s with Node's start | 1.44 | 0.69 | 0.48 |
+| The same, its own sources, s | 13.4 | 7.6 | 0.57 |
+| The compiler's module, bytes | 13,595,483 | 12,555,742 | 0.92 |
+| The playground's, bytes | 11,698,015 | 10,993,427 | 0.94 |
+| `ui_todo.my` / hello, `myla build`, bytes | 3,519,998 / 22,528 | 2,831,144 / 15,365 | 0.80 / 0.68 |
+| The playground checks `jpeg_decode.my`, ms | 164 | 78 | 0.48 |
+| … runs it | 738 | 258 | 0.35 |
+| … runs `nn_xor.my` | 2,225 | 744 | 0.33 |
+| Depth of a recursion before `stack overflow`, Node's default stack | 7,324 | 8,300 | 1.13 |
+
+`WebAssembly.validate` of the playground's module takes the same 13 to 20 ms; compiling all of it with V8's optimizing compiler took 5.1 to 5.4 s and takes 3.2 to 4.1. Our compiler runs 0.5 % fewer instructions for `regressions.my` to wasm32. What came in steps: the loops and locals alone take the compiler to 0.77 s for `regressions.my`; no frame for a function with nothing in memory, and only the locals a function names, to 0.69. Without the last a recursion went less deep than before (6,543).
 
 ## How the first round went
 
