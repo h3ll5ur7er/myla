@@ -116,7 +116,7 @@ def nn(tmp, rounds):
     stub = "    var i: int64 = 0\n    while i < 9i64 { print({0}); i += 1i64 }\n    return i + {1}\n"
     plain = kernels.read_text()
     # the loops over four rows of the first product, vectors and rest
-    first = plain.index("                var done = 0\n")
+    first = plain.index("                if quick {\n")
     end = "k3 * ys[r3 + j]\n                }\n"
     four_rows = plain[first:plain.index(end, first) + len(end)]
     text = edit(

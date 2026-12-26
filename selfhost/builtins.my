@@ -392,9 +392,10 @@ fun interp_codes_take_cancel() -> bool {
 }
 
 // `codes` with std.task's `cancel`, std.platform's `uid`, `shared_memory`
-// and `locale_names`, std.platform.memory's `raw` and std.int's rotations,
-// which the interpreter runs itself.
-#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL, "std$platform$uid": B_UID, "std$platform$shared_memory": B_SHARED_MEMORY, "std$platform$locale_names": B_LOCALE_NAMES, "std$platform$memory$raw": B_RAW, "rotate_left": B_ROTATE_LEFT, "rotate_right": B_ROTATE_RIGHT]]
+// and `locale_names`, std.platform.memory's `raw`, std.simd's `native` (its
+// body says false too, only slower) and std.int's rotations, which the
+// interpreter runs itself.
+#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL, "std$platform$uid": B_UID, "std$platform$shared_memory": B_SHARED_MEMORY, "std$platform$locale_names": B_LOCALE_NAMES, "std$platform$memory$raw": B_RAW, "std$simd$native": B_RAW, "rotate_left": B_ROTATE_LEFT, "rotate_right": B_ROTATE_RIGHT]]
 pub fun interp_codes(codes: [str: int32]) -> [str: int32] {
     var m = codes
     m["std$task$cancel"] = B_TASK_CANCEL
@@ -402,6 +403,7 @@ pub fun interp_codes(codes: [str: int32]) -> [str: int32] {
     m["std$platform$shared_memory"] = B_SHARED_MEMORY
     m["std$platform$locale_names"] = B_LOCALE_NAMES
     m["std$platform$memory$raw"] = B_RAW
+    m["std$simd$native"] = B_RAW
     m["rotate_left"] = B_ROTATE_LEFT
     m["rotate_right"] = B_ROTATE_RIGHT
     return m

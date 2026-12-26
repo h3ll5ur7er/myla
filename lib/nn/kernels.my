@@ -231,6 +231,7 @@ impl Tensor {
         let xs = a.data
         let ys = b.data
         let quick = native()
+        let done = if quick { m / Reals.width() * Reals.width() } else { 0 }
         for i in 0..n {
             let row = start + i * m
             let src = at.start + i * at.down
@@ -246,7 +247,6 @@ impl Tensor {
                 let r3 = r2 + m
                 p += 4
                 if k0 == 0.0 && k1 == 0.0 && k2 == 0.0 && k3 == 0.0 { continue }
-                var done = 0
                 if quick {
                     let lanes = Reals.width()
                     let (v0, v1, v2, v3) = (Reals.splat(k0), Reals.splat(k1), Reals.splat(k2), Reals.splat(k3))
@@ -255,7 +255,6 @@ impl Tensor {
                         let sum = v0 * Reals.load(ys, r0 + j) + v1 * Reals.load(ys, r1 + j) + v2 * Reals.load(ys, r2 + j) + v3 * Reals.load(ys, r3 + j)
                         self.data.store(row + j, Reals.load(self.data, row + j) + sum)
                     }
-                    done = m / lanes * lanes
                 }
                 for j in done..m {
                     self.data[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
@@ -266,7 +265,6 @@ impl Tensor {
                 let r = b_start + p * m
                 p += 1
                 if k == 0.0 { continue }
-                var done = 0
                 if quick {
                     let lanes = Reals.width()
                     let ks = Reals.splat(k)
@@ -274,7 +272,6 @@ impl Tensor {
                         let j = q * lanes
                         self.data.store(row + j, Reals.load(self.data, row + j) + ks * Reals.load(ys, r + j))
                     }
-                    done = m / lanes * lanes
                 }
                 for j in done..m { self.data[row + j] += k * ys[r + j] }
             }
