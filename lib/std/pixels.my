@@ -1,4 +1,4 @@
-// std.pixels — pictures' samples moved in blocks and converted a machine word
+// std.pixels — pictures' samples moved in blocks and converted four
 // at a time: the words X11, Windows and Wayland show, a window's own copy of
 // what it shows, and std.image's crops, pastes and flips.
 //
@@ -8,6 +8,8 @@
 // the fast way.
 
 from .platform.memory import raw
+from .platform.vectors import load_bytes, store_bytes
+from .simd import Vector, uint8x16, uint16x8, uint16x8_of, uint32x4
 from .list import filled
 
 // The order of a pixel's four bytes, whose RGBA it is made from.
@@ -25,33 +27,40 @@ pub enum Order {
 // `order` from the address `to` on; a row begins `src_stride` and
 // `to_stride` pixels after the one before it.
 pub fun convert(src: int64, src_stride: int64, to: int64, to_stride: int64, w: int64, h: int64, order: Order) {
-    let ones: int64 = if order == Order.Bgra { -72057589759737856 } else { 0 }      // 0xff000000ff000000
+    let opaque = if order == Order.Bgra { 0xff000000u32 } else { 0u32 }
+    let (ends, green, fourth) = (uint32x4.splat(0x00ff00ffu32), uint32x4.splat(0x0000ff00u32), uint32x4.splat(opaque))
     var y: int64 = 0
     while y < h {
         var a = src + y * src_stride * 4
         var b = to + y * to_stride * 4
+        // four pixels at once, then those that are left
         let end = a + w * 4
-        let pairs = end - (w & 1) * 4
+        let fours = end - (w & 3) * 4
         if order == Order.Rgb0 {
-            while a < pairs {
-                __store64(b, (__load64(a) & 72057589759737855) << 8)        // 0x00ffffff00ffffff
-                a += 8
-                b += 8
+            while a < fours {
+                store_bytes(b, load_bytes(a).words().shl(8).bytes())
+                a += 16
+                b += 16
             }
-            if a < end {
+            while a < end {
                 __store32(b, __load32(a) << 8)
+                a += 4
+                b += 4
             }
         } else {
-            while a < pairs {
-                // red and blue change places, two pixels at once
-                let v = __load64(a)
-                __store64(b, ((v & 1095216660735) << 16) | ((v >> 16) & 1095216660735) | (v & 280375465148160) | ones)
-                a += 8
-                b += 8
+            while a < fours {
+                // red and blue change places
+                let v = load_bytes(a).words()
+                let rb = v.bitand(ends)
+                store_bytes(b, rb.shl(16).bitor(rb.shr(16)).bitor(v.bitand(green)).bitor(fourth).bytes())
+                a += 16
+                b += 16
             }
-            if a < end {
+            while a < end {
                 let v = __load32(a)
-                __store32(b, ((v & 255u32) << 16) | ((v >> 16) & 255u32) | (v & 65280u32) | ((ones & 4278190080) as uint32))
+                __store32(b, ((v & 255u32) << 16) | ((v >> 16) & 255u32) | (v & 65280u32) | opaque)
+                a += 4
+                b += 4
             }
         }
         y += 1
@@ -147,6 +156,32 @@ impl [uint8] {
         check(self.len(), stride, x, y, w, h)
         let first = (y * stride + x) * 4
         self.copy_runs(first, stride * 4, src, first, stride * 4, w * 4, h)
+    }
+
+    // Blends a colour of one alpha over the `n` RGBA pixels from element `at`
+    // on, four at once, if they are opaque; how many it did: all but the
+    // last few, or none. `ra`, `ga` and `ba`: the colour's channels times its
+    // alpha; `na`: 255 less its alpha.
+    fun blend_opaque(var self, at: int, n: int, ra: int, ga: int, ba: int, na: int) -> int {
+        // looked at first and then blended: a loop that may stop at a pixel
+        // keeps the checks of its list inside
+        let (colours, ones) = (uint32x4.splat(0x00ffffffu32), uint32x4.splat(0xffffffffu32))
+        var alphas = ones
+        for q in 0..n / 4 { alphas = alphas.bitand(uint8x16.load(self, at + 16 * q).words()) }
+        if !alphas.bitor(colours).eq(ones).all() { return 0 }
+        let keep = uint16x8.splat(na as uint16)
+        // the colour's part of each channel and the rounding: r g b a, twice
+        let (r, g, b, a) = ((ra + 128) as uint16, (ga + 128) as uint16, (ba + 128) as uint16, (255 * (255 - na) + 128) as uint16)
+        let add = uint16x8_of(r, g, b, a, r, g, b, a)
+        for q in 0..n / 4 {
+            let i = at + 16 * q
+            let px = uint8x16.load(self, i)
+            // each sum by 255, rounded: `(s * 257) >> 16`
+            let low = px.low() * keep + add
+            let high = px.high() * keep + add
+            self.store(i, (low + low.shr(8)).shr(8).narrow((high + high.shr(8)).shr(8)))
+        }
+        return n / 4 * 4
     }
 }
 
@@ -249,21 +284,22 @@ impl<T> [T] {
     }
 }
 
-// Every order and copy of rectangles that begin and end anywhere in a word,
+// Every order and copy of rectangles that begin and end anywhere in a vector,
 // against the loops the interpreter runs.
 #test
-fun words_are_the_bytes() {
+fun converted_and_copied() {
     var rgba: [uint8] = []
     var s: uint32 = 1
-    for _ in 0..7 * 5 * 4 {
+    for _ in 0..19 * 5 * 4 {
         s = s.wrapping_mul(1664525).wrapping_add(1013904223)
         rgba.push((s >> 24) as uint8)
     }
     let kept = rgba[:]
-    for (x, y, w, h) in [(0, 0, 7, 5), (0, 0, 1, 1), (1, 0, 6, 5), (2, 1, 3, 3), (6, 4, 1, 1), (3, 2, 2, 1), (0, 1, 7, 2)] {
+    for (x, y, w, h) in [(0, 0, 19, 5), (0, 0, 1, 1), (1, 0, 18, 5), (2, 1, 3, 3), (18, 4, 1, 1), (3, 2, 2, 1), (0, 1, 19, 2), (5, 3, 4, 2),
+                         (7, 0, 12, 5), (2, 2, 17, 3)] {
         for order in [Order.Bgra, Order.Bgr0, Order.Rgb0] {
             for head in [[], [1u8, 2u8, 3u8]] {
-                assert(converted(head, rgba, 7, x, y, w, h, order) == pushed(head, rgba, 7, x, y, w, h, order))
+                assert(converted(head, rgba, 19, x, y, w, h, order) == pushed(head, rgba, 19, x, y, w, h, order))
             }
         }
         var out: [uint8] = []
@@ -271,15 +307,43 @@ fun words_are_the_bytes() {
             out.push(9u8)
         }
         let before = out
-        out.copy_pixels(rgba, 7, x, y, w, h)
+        out.copy_pixels(rgba, 19, x, y, w, h)
         for i in 0..out.len() {
-            let px = i / 4 % 7
-            let row = i / 28
+            let px = i / 4 % 19
+            let row = i / 76
             let inside = px >= x && px < x + w && row >= y && row < y + h
             assert(out[i] == (if inside { rgba[i] } else { 9u8 }) && before[i] == 9u8)
         }
     }
     assert(rgba == kept)
+}
+
+// Spans of every length over opaque pixels with one that isn't, against the
+// division by 255 of each channel.
+#test
+fun blended() {
+    for n in 0..13 {
+        // `hole`: the pixel that isn't opaque, `n` for none
+        for hole in 0..n + 1 {
+            let a = 1 + (n * 19 + hole * 7) % 254
+            let (cr, cg, cb) = (255, 3 * a % 256, 0)
+            var d: [uint8] = []
+            for i in 0..(n + 1) * 4 {
+                d.push(if i % 4 != 0 { (i * 53 % 256) as uint8 } else if i / 4 == hole + 1 { 254u8 } else { 255u8 })
+            }
+            var want = d
+            // `d` from its first alpha on: the pixels begin at element 1
+            let did = d.blend_opaque(1, n, cr * a, cg * a, cb * a, 255 - a)
+            assert(did == (if hole < n / 4 * 4 { 0 } else { n / 4 * 4 }))
+            for p in 0..did {
+                for (c, k) in [(cr, 1), (cg, 2), (cb, 3)] {
+                    let s = (want[4 * p + k] as int) * (255 - a) + c * a + 128
+                    want[4 * p + k] = ((s * 257) >> 16) as uint8
+                }
+            }
+            assert(d == want)
+        }
+    }
 }
 
 // Runs forwards, backwards, whole and at a list's ends, and pixels turned
