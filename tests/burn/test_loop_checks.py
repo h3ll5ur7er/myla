@@ -20,7 +20,7 @@ import tempfile
 import unittest
 
 from ._loop_programs import LoopPrograms
-from ._native import (BUILD_TARGET, CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, X86_REASON, Program, native_build, run_argv,
+from ._native import (BUILD_TARGET, CAN_BUILD_NATIVE, HOST_TARGET, READS_X86, SKIP_REASON, X86_REASON, Program, native_build, run_argv,
                       selfhost_run, write_program)
 from ._tools import STDLIB_ROOT, selfhost_tool
 
@@ -195,6 +195,7 @@ class Shape(unittest.TestCase):
         self.assertEqual(got["own_counter"][0][0], 0)
         self.assertEqual(got["own_counter"][0][2], 2)         # s += x * y
 
+    @unittest.skipIf(HOST_TARGET == "aarch64-linux", "no debug information for aarch64 (`-g` is refused there)")
     def test_no_second_version_with_debug_information(self) -> None:
         self.assertEqual([lp[0] for lp in self.loops("-g")["reversed"]], [2])
 

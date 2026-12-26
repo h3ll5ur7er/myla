@@ -742,7 +742,8 @@ class PassedOn(_Tree):
         ])
         letter = api["mail"][1]
         self.assertEqual((letter["doc"], letter["members"][0]["doc"]), ("A letter.", "what it says"))
-        self.assertEqual(letter["path"], os.path.join(self.mail, "message.my"))
+        # (the tool joins a path with `/`, on Windows too)
+        self.assertEqual(letter["path"].replace("\\", "/"), os.path.join(self.mail, "message.my").replace("\\", "/"))
         self.assertEqual(api["mail"][0]["path"], "")             # the module's own file
         self.assertEqual(api["mail"][2]["members"][0]["tests"], ['#test(Letter { text: "ab", seen: false })[2]'])
         self.assertEqual(api["mail"][5]["tests"], ['#test("a")[Letter { text: "a", seen: false }]'])

@@ -39,7 +39,7 @@ import unittest
 
 from ._golden import NoGolden, answered_or_recorded, golden, recorded_examples
 from ._native import CAN_BUILD_NATIVE, HOST_TARGET, ON_WINDOWS, linux_only, shown
-from ._tools import STDLIB_ROOT, peak_memory, selfhost_tool
+from ._tools import STDLIB_ROOT, peak_memory, selfhost_tool, log_figures
 
 _REPO = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
@@ -583,6 +583,10 @@ class SelfHostedInterpParity(unittest.TestCase):
                 out, err, code, _ = self._run_waiting(path, str(n))
                 self.assertEqual((err, code), ("", 0))
                 ms[n] = int(out.split()[-2])
+        # (in the log of a passing run too: MYLA-2210's failures on Windows
+        # had no passing run's figures beside them)
+        log_figures(f"Turns: {ms[400]} ms for 20,000 turns beside 400 tasks waiting for input, {ms[0]} ms beside none; "
+                    f"limit {2 * ms[0] + 100} ms")
         self.assertLess(ms[400], 2 * ms[0] + 100, ms)
 
     @unittest.skipUnless(HOST_TARGET == "x86_64-linux" and shutil.which("strace"),
