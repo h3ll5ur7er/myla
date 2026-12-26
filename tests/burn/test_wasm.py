@@ -80,7 +80,7 @@ def run_wasm(wb: str) -> tuple[str, str, int]:
 def build_wasm(src: str, out: str, stdlib: str = STDLIB_ROOT) -> None:
     with open(out + ".s", "wb") as fh:
         subprocess.run([native_compiler(), src, stdlib, "--target", "wasm32-wasi"], stdout=fh, check=True, cwd=_REPO)
-    subprocess.run(["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext",
+    subprocess.run(["clang", "--target=wasm32-wasi", "-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext", "-msimd128",
                     "-c", "-o", out + ".o", out + ".s"], check=True)
     subprocess.run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", out, out + ".o"], check=True)
 

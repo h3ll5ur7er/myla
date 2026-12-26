@@ -1681,7 +1681,7 @@ impl Loop {
         var p = Place { base: -1, slot: -1, off: 0, scale: 0, shift: 0, use: Use.AsIs }
         // what reads the address: loads and stores, or something else too
         var plain = true
-        var vectors = !cg.a64 && !cg.wasm
+        var vectors = !cg.a64
         var uses = 0
         var early = true
         for b in self.blocks {
