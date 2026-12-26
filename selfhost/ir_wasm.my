@@ -4,14 +4,14 @@
 // The third backend, after `ir_x86.my` and `ir_a64.my`. wasm has no
 // registers to allocate: every temporary is a local (an i64), and the
 // engine allocates. What it does have that the others don't is structured
-// control flow, which a function gets here the simple way (D125 (3)): a
-// loop over a block-number local, each IR block one arm of a `br_table`
-// dispatch, a jump storing the next block's number and branching back to
-// the loop. The slots are cells of a frame in linear memory (the shadow
-// stack, `__stack_pointer`), as their addresses are taken; a frame
-// function's slots are in its heap frame. A function with std.simd's vectors
-// has nested loops and blocks instead (wasm_flow.my) and its variables in
-// locals where it can (`wasm_homes`; MYLA-2295).
+// control flow: a function's blocks are nested loops and blocks
+// (wasm_flow.my, MYLA-2296). Where they can't be, a frame function that
+// suspends above all, they are arms of a dispatch (D125 (3)): a loop over a
+// block-number local with a `br_table`, a jump storing the next block's
+// number and branching back to the loop. A variable whose address nothing
+// takes is a local too (`wasm_homes`); the other slots are cells of a frame in
+// linear memory (the shadow stack, `__stack_pointer`), a frame function's in
+// its heap frame.
 //
 // Addresses are 32-bit, held zero-extended in i64 locals and in memory as
 // today's 8-byte words (D122's 4-byte layouts come after, MYLA-158). Every
@@ -30,6 +30,7 @@ from .vector_ops import is_vector, VECTOR_BYTES
 from .wasm_flow import wasm_flow, Flow, Open
 import .vectors_wasm as vectors_wasm  // `wasm_vec`, a method of CodeGen
 from .ir_util import int_in, is_char_type, is_float_type, reachable_blocks, wrapped
+from .util import parse_value
 
 // A function being emitted: its argument words, the local of each
 // temporary (`nparams + loc[t]`, `wasm_locals`), the scratch locals, the
@@ -37,7 +38,7 @@ from .ir_util import int_in, is_char_type, is_float_type, reachable_blocks, wrap
 // in the heap frame), the dispatch number of each block, the blocks in
 // dispatch order, the points a frame function resumes at; the local each slot
 // lives in instead of a cell (-1: in its cell), and the scratch one of 128
-// bits, both only in a function with vectors (vectors_wasm.my).
+// bits, only in a function with vectors (vectors_wasm.my).
 pub struct WFn { nparams: int32, la: int32, lb: int32, bb: int32, fp: int32, size: int32, soff: [int32], scratch: int32, frame: bool, num: [int32], order: [int32], resumes: [int32], loc: [int32], homes: [int32], vt: int32 }
 
 // The local of each temporary of `f`, counted after the parameters, and how
@@ -165,10 +166,15 @@ fun wasm_local_of(line: str, op: str) -> str {
 // most instructions' operands were the previous one's result, set and got
 // back. Conversions that then undo one another go too: an address made 64
 // bits wide and narrowed again, a float's bits read as a float and back.
+// A `block` or `loop` after a `call_indirect` says that it takes and gives
+// nothing: LLVM 18's assembler takes the call's type for it otherwise
+// (MYLA-2296).
 #test(["\ti64.load 0", "\tlocal.set 4", "\tlocal.get 4", "\tdrop"])[["\ti64.load 0", "\tdrop"]]
 #test(["\tlocal.set 4", "\tlocal.get 4", "\tlocal.get 4", "\ti64.add"])[["\tlocal.tee 4", "\tlocal.get 4", "\ti64.add"]]
 #test(["\tlocal.set 4", "\tend_block", "\tlocal.get 4"])[["\tlocal.set 4", "\tend_block", "\tlocal.get 4"]]
 #test(["\tlocal.set 4", "\tlocal.get 41"])[["\tlocal.set 4", "\tlocal.get 41"]]
+#test(["\tcall_indirect (i64) -> (i64)", "\tdrop", "\tloop", "\tblock"])[["\tcall_indirect (i64) -> (i64)", "\tdrop", "\tloop () -> ()", "\tblock"]]
+#test(["\tcall_indirect (i64) -> (i64)", "\tdrop", "\tend_block", "\tblock"])[["\tcall_indirect (i64) -> (i64)", "\tdrop", "\tend_block", "\tblock"]]
 #test(["\ti32.add", "\ti64.extend_i32_u", "\tlocal.set 4", "\tlocal.get 4", "\ti32.wrap_i64", "\ti64.load 0"])[["\ti32.add", "\ti64.load 0"]]
 fun wasm_forward(lines: [str]) -> [str] {
     var gets: [str: int32] = [:]
@@ -177,10 +183,18 @@ fun wasm_forward(lines: [str]) -> [str] {
         if l != "" { gets[l] = gets.get_or(l, 0) + 1 }
     }
     var out: [str] = []
+    // a type the assembler still holds
+    var typed = false
     var i = 0
     while i < lines.len() {
         let line = lines[i]
         i += 1
+        if line.starts_with("\tcall_indirect") { typed = true } else if line.starts_with("\tend_") { typed = false }
+        if typed && (line == "\tblock" || line == "\tloop") {
+            typed = false
+            out.push(line + " () -> ()")
+            continue
+        }
         let l = wasm_local_of(line, "\tlocal.set ")
         if l != "" && i < lines.len() && wasm_local_of(lines[i], "\tlocal.get ") == l {
             i += 1
@@ -196,6 +210,45 @@ fun wasm_forward(lines: [str]) -> [str] {
     return out
 }
 
+// `lines` with only the locals they name, numbered anew, behind the
+// `.local` that declares them: `kinds` has the types of those after the
+// `nparams` parameters. `wasm_forward` leaves many of no use, and an engine's
+// first compiler gives every local room on its stack and clears it.
+#test(["\tlocal.get 0", "\tlocal.tee 3", "\tlocal.set 4", "\tlocal.get 3"], 2, ["i64", "i32", "v128"])[["\t.local i32, v128", "\tlocal.get 0", "\tlocal.tee 2", "\tlocal.set 3", "\tlocal.get 2"]]
+#test(["\tlocal.get 0"], 1, ["i64"])[["\tlocal.get 0"]]
+fun wasm_declared(lines: [str], nparams: int32, kinds: [str]) -> [str] {
+    let ops = ["\tlocal.get ", "\tlocal.set ", "\tlocal.tee "]
+    // each line's operation on a local after the parameters
+    var at: [(int32, int32)] = []
+    var used: [bool] = [for k in kinds { false }]
+    for line in lines {
+        var here = (-1, -1)
+        for k in 0..3 {
+            let l = wasm_local_of(line, ops[k])
+            if l == "" { continue }
+            let n = parse_value(l, 10) as int32 - nparams
+            if n >= 0 {
+                here = (k, n)
+                used[n] = true
+            }
+        }
+        at.push(here)
+    }
+    var num: [int32] = []
+    var named: [str] = []
+    for k in 0..kinds.len() {
+        num.push(nparams + named.len())
+        if used[k] { named.push(kinds[k]) }
+    }
+    var out: [str] = []
+    if named.len() > 0 { out.push("\t.local " + named.join(", ")) }
+    for i in 0..lines.len() {
+        let (k, n) = at[i]
+        out.push(if k < 0 { lines[i] } else { f"{ops[k]}{num[n]}" })
+    }
+    return out
+}
+
 // Whether the conversion `b` gives back what the conversion `a` before it took.
 #test("\ti64.extend_i32_u", "\ti32.wrap_i64")[true]
 #test("\ti32.wrap_i64", "\ti64.extend_i32_u")[false] // the high half is lost
@@ -207,23 +260,44 @@ fun wasm_undoes(a: str, b: str) -> bool {
     return a == "\ti64.reinterpret_f64" && b == "\tf64.reinterpret_i64"
 }
 
-// Which slots of `f`, a function with vectors, live in locals of their own
-// instead of a cell of the frame: those of 8 bytes and of a vector whose
-// address nothing takes and which nothing has to drop (x86-64's `alloc_regs`
-// keeps the same in registers); a parameter's is the local it came in. [] for
-// a function without vectors, whose module is as it was. A frame function's
-// slots stay in its heap frame, where a suspended call finds them.
-#test(ir_func_of([test_slot(Type.TStruct("std$simd$int32x4", []), 16), test_slot(Type.TStruct("std$simd$int32x4", []), 16)], [Type.TStruct("std$simd$int32x4", []), Type.TPtr], [IrBlock { insts: [Inst.Load(0, 0), Inst.Store(1, 0), Inst.Addr(1, 1)], term: Term.Ret(-1) }]))[[true, false]]
-#test(ir_func_of([test_slot(Type.TBool, 8)], [Type.TBool], [IrBlock { insts: [Inst.Load(0, 0)], term: Term.Ret(-1) }]))[[]]
-#test(ir_func_of([Slot { name: "n", ty: Type.TInt(32, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }, test_slot(Type.TStr, 8)], [Type.TStruct("std$simd$int32x4", [])], [IrBlock { insts: [], term: Term.Ret(-1) }]))[[true, true]]
-fun wasm_homes(f: IrFunc) -> [bool] {
-    var some = false
-    for t in f.temps { if is_vector(t) { some = true } }
-    if !some || f.frame { return [] }
+// Which slots of `f` live in locals instead of a cell of the frame: those of
+// 8 bytes, and with `vectors` those of a vector, whose address nothing takes
+// and which nothing has to drop (x86-64's `alloc_regs` keeps the same in
+// registers); a parameter's is the local it came in, the environment's too.
+// A frame function's slots stay in its heap frame, where a suspended call
+// finds them: none of its.
+#test(ir_func_of([test_slot(Type.TStruct("std$simd$int32x4", []), 16), test_slot(Type.TStruct("std$simd$int32x4", []), 16)], [Type.TStruct("std$simd$int32x4", []), Type.TPtr], [IrBlock { insts: [Inst.Load(0, 0), Inst.Store(1, 0), Inst.Addr(1, 1)], term: Term.Ret(-1) }]), true)[[true, false]]
+#test(ir_func_of([test_slot(Type.TBool, 8), test_slot(Type.TStruct("std$simd$int32x4", []), 16)], [], []), false)[[true, false]]
+#test(IrFunc { name: "f", ret: None, slots: [test_slot(Type.TBool, 8)], temps: [], blocks: [], order: [], instances: [], frame: true, scope_parent: [] }, true)[[false]]
+#test(ir_func_of([Slot { name: "n", ty: Type.TInt(32, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }, test_slot(Type.TStr, 8)], [Type.TStruct("std$simd$int32x4", [])], [IrBlock { insts: [], term: Term.Ret(-1) }]), true)[[true, true]]
+fun wasm_homes(f: IrFunc, vectors: bool) -> [bool] {
     var out: [bool] = []
-    for s in f.slots { out.push(!s.owns && !s.inline && s.word != ENV_WORD && (s.size == 8 || (s.word < 0 && holds_vector(s)))) }
+    for s in f.slots { out.push(!f.frame && !s.owns && !s.inline && (s.size == 8 || (vectors && s.word < 0 && holds_vector(s)))) }
     for b in f.blocks { for inst in b.insts { match inst { Inst.Addr(d, s) => { out[s] = false }, _ => {} } } }
     return out
+}
+
+// Which local each slot of `f` that lives in one (`homed`) has, counted from
+// the first of them, and how many they are, the vectors (`wide`) by
+// themselves; parameters came in theirs. The variables of two scopes never
+// open at once share one, as cells do: an engine's first compiler keeps every
+// local in its frame.
+#test(IrFunc { name: "f", ret: None, slots: [Slot { name: "a", ty: Type.TBool, size: 8, word: -1, owns: false, inline: false, scope: 0 }, Slot { name: "b", ty: Type.TBool, size: 8, word: -1, owns: false, inline: false, scope: 1 }, Slot { name: "c", ty: Type.TBool, size: 8, word: -1, owns: false, inline: false, scope: 2 }], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1, 0, 0] }, [true, true, true], false)[([0, 1, 1], 2)]
+#test(ir_func_of([test_slot(Type.TStr, 8), test_slot(Type.TStruct("std$simd$int32x4", []), 16), test_slot(Type.TStruct("std$simd$int32x4", []), 16)], [], []), [true, true, true], true)[([-1, 0, 1], 2)]
+fun local_positions(f: IrFunc, homed: [bool], wide: bool) -> ([int32], int32) {
+    var out: [bool] = []
+    for k in 0..homed.len() { out.push(!homed[k] || f.slots[k].word != -1 || holds_vector(f.slots[k]) != wide) }
+    let (at, bytes) = cell_positions(f, false, out, true)
+    let each = if wide { VECTOR_BYTES } else { 8 }
+    return ([for a in at { if a < 0 { -1 } else { a / each } }], bytes / each)
+}
+
+// Whether `f` needs the frame's scratch cell.
+#test(ir_func_of([], [Type.TPtr, Type.TBool], [IrBlock { insts: [Inst.SbAppendByte(0, 1)], term: Term.Ret(-1) }]))[true]
+#test(ir_func_of([], [], []))[false]
+fun appends_byte(f: IrFunc) -> bool {
+    for b in f.blocks { for inst in b.insts { match inst { Inst.SbAppendByte(h, v) => { return true }, _ => {} } } }
+    return false
 }
 
 // Whether the slot `s` holds a vector, not the address of one.
@@ -254,10 +328,10 @@ impl CodeGen {
                 nparams = nparams + 1
             }
         }
-        // what of a function with vectors is in locals (`wasm_homes`)
-        let homed = if self.vectors { wasm_homes(f) } else { [] }
+        // the slots in locals (`wasm_homes`)
+        let homed = wasm_homes(f, self.vectors)
         // the frame: each slot a cell (a frame function's are in its heap
-        // frame), then a scratch cell
+        // frame), then a scratch cell for what needs one; none with neither
         var soff: [int32] = []
         var cur = 0
         if f.frame {
@@ -270,7 +344,7 @@ impl CodeGen {
             cur = extent
         }
         let scratch = cur
-        cur = cur + 8
+        if appends_byte(f) { cur = cur + 8 }
         let size = (cur + 15) / 16 * 16
         // the blocks reached, numbered in the order they are laid out
         let reach = reachable_blocks(f)
@@ -294,79 +368,65 @@ impl CodeGen {
         // the slots in locals: numbers after those of the temporaries, vectors
         // last of all, after the four scratch ones
         var homes: [int32] = []
+        let (words, nwords) = local_positions(f, homed, false)
+        let (wide, nwide) = local_positions(f, homed, true)
+        let first = nparams + t + nwords + 4
         for k in 0..homed.len() {
             let s = f.slots[k]
-            if !homed[k] { homes.push(-1) } else if s.word >= 0 { homes.push(s.word) } else if holds_vector(s) {
-                homes.push(vecs)
-                vecs += 1
-            } else {
-                homes.push(nparams + t)
-                t += 1
-            }
+            homes.push(if !homed[k] { -1 } else if s.word == ENV_WORD { envp } else if s.word >= 0 { s.word }
+                       else if holds_vector(s) { first + vecs + wide[k] } else { nparams + t + words[k] })
         }
-        let first = nparams + t + 4
-        for k in 0..homes.len() { if homed[k] && holds_vector(f.slots[k]) { homes[k] += first } }
+        t += nwords
+        vecs += nwide
         for k in 0..loc.len() { if is_vector(f.temps[k]) { loc[k] += t + 4 } }
         let w = WFn { nparams: nparams, la: nparams + t, lb: nparams + t + 1, bb: nparams + t + 2, fp: nparams + t + 3, size: size, soff: soff, scratch: scratch, frame: f.frame, num: num, order: order, resumes: resumes, loc: loc, homes: homes, vt: first + vecs }
         let name = format("myla_{}", mangled)
         self.wasm_define(name, nparams)
         self.emit("")
         self.emit(format("{}:", name))
-        let body_at = self.text.len()
         self.emit(format(".functype {} {}", name, wasm_sig(nparams)))
-        var locals = StringBuilder()
-        locals.append(".local ")
-        var k = 0
-        while k < t + 2 {
-            locals.append("i64, ")
-            k = k + 1
-        }
-        locals.append("i32, i32")
+        let body_at = self.text.len()
+        var kinds: [str] = []
+        for k in 0..t + 2 { kinds.push("i64") }
+        kinds.push("i32")
+        kinds.push("i32")
         // (and a scratch one)
-        if vecs > 0 { for k in 0..vecs + 1 { locals.append(", v128") } }
-        self.emit(locals.build())
+        if vecs > 0 { for k in 0..vecs + 1 { kinds.push("v128") } }
         // the frame below the stack pointer; no room for it is a stack
         // overflow (the stack lies below the data, `--stack-first`, so it
         // can only run out at address 0; MYLA-261)
-        self.emit("global.get __stack_pointer")
-        self.emit(format("i32.const {}", size))
-        self.emit("i32.lt_u")
-        self.emit("if")
-        self.wasm_call("call", "__trap_stack", 0)
-        self.emit("drop")
-        self.emit("unreachable")
-        self.emit("end_if")
-        self.emit("global.get __stack_pointer")
-        self.emit(format("i32.const {}", size))
-        self.emit("i32.sub")
-        self.emit(format("local.tee {}", w.fp))
-        self.emit("global.set __stack_pointer")
+        if size > 0 {
+            self.emit("global.get __stack_pointer")
+            self.emit(format("i32.const {}", size))
+            self.emit("i32.lt_u")
+            self.emit("if")
+            self.wasm_call("call", "__trap_stack", 0)
+            self.emit("drop")
+            self.emit("unreachable")
+            self.emit("end_if")
+            self.emit("global.get __stack_pointer")
+            self.emit(format("i32.const {}", size))
+            self.emit("i32.sub")
+            self.emit(format("local.tee {}", w.fp))
+            self.emit("global.set __stack_pointer")
+        }
         if !f.frame {
-            // the parameters into their cells, the environment too
-            var si = 0
-            while si < f.slots.len() {
+            // the parameters that have cells into them, the environment too
+            for si in 0..f.slots.len() {
                 let s = f.slots[si]
-                if s.word == ENV_WORD {
+                let word = if s.word == ENV_WORD { envp } else { s.word }
+                if word < 0 || homes[si] >= 0 { continue }
+                for j in 0..if s.inline { s.size / 8 } else { 1 } {
                     self.emit(format("local.get {}", w.fp))
-                    self.emit(format("local.get {}", envp))
-                    self.emit(format("i64.store {}", soff[si]))
-                } else if s.word >= 0 && self.wasm_home(w, si) < 0 {
-                    var n = 1
-                    if s.inline { n = s.size / 8 }
-                    var j = 0
-                    while j < n {
-                        self.emit(format("local.get {}", w.fp))
-                        self.emit(format("local.get {}", s.word + j))
-                        self.emit(format("i64.store {}", soff[si] + 8 * j))
-                        j = j + 1
-                    }
+                    self.emit(format("local.get {}", word + j))
+                    self.emit(format("i64.store {}", soff[si] + 8 * j))
                 }
-                si = si + 1
             }
         }
-        // nested loops and blocks for a function with vectors, else the dispatch
+        // nested loops and blocks; the dispatch for a function that resumes in
+        // the middle, or whose loops nest in no order of its blocks
         var flow: Option<Flow> = None
-        if homed.len() > 0 {
+        if resumes.len() == 0 {
             flow = wasm_flow([for b in order { [for s in successors(f.blocks[b].term) { num[s] }] }])
         }
         var open = Open { of: [] }
@@ -472,7 +532,7 @@ impl CodeGen {
         self.emit("end_function")
         var body: [str] = []
         while self.text.len() > body_at { body.push(self.text.pop()) }
-        for line in wasm_forward(body.reversed()) { self.text.push(line) }
+        for line in wasm_declared(wasm_forward(body.reversed()), nparams, kinds) { self.text.push(line) }
         if f.frame { self.emit_frame_new_ir(f, mangled) }
     }
 
@@ -506,7 +566,7 @@ impl CodeGen {
     }
 
     // The local that slot `s` lives in, -1 for a cell.
-    fun wasm_home(self, w: WFn, s: int32) -> int32 { return if s < w.homes.len() { w.homes[s] } else { -1 } }
+    fun wasm_home(self, w: WFn, s: int32) -> int32 { return w.homes[s] }
 
     // The i32 address of slot `s`'s cell (its offset not added: `wasm_soff`).
     fun wasm_slot_base(var self, w: WFn) {
@@ -595,6 +655,7 @@ impl CodeGen {
 
     // The frame given back to the stack (before a return or a tail call).
     fun wasm_leave(var self, w: WFn) {
+        if w.size == 0 { return }
         self.emit(format("local.get {}", w.fp))
         self.emit(format("i32.const {}", w.size))
         self.emit("i32.add")

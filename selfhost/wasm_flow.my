@@ -1,13 +1,12 @@
 // wasm_flow.my: a function's blocks as wasm's nested loops and blocks, where
 // their order allows it (MYLA-2295).
 //
-// ir_wasm.my's own way is one loop over a block number (D125 (3)): each jump
-// stores the number and goes back to a `br_table`. That does any function,
-// but the engine sees no loop of the program's in it. Here a jump back is a
-// `br` to a `loop` that opens at its target, a jump forward one out of a
-// `block` that ends there, and the next block is reached by falling into it.
-// Used for the functions with vectors, whose loops it is for; the module of
-// any other program stays what it was.
+// One loop over a block number (D125 (3)), where each jump stores the number
+// and goes back to a `br_table`, does any function, but the engine sees no
+// loop of the program's in it. Here a jump back is a `br` to a `loop` that
+// opens at its target, a jump forward one out of a `block` that ends there,
+// and the next block is reached by falling into it. Every function has this
+// (MYLA-2296) but those it can't be done for: ir_wasm.my says which.
 
 // Which constructs a function takes, by the positions of its blocks: up to
 // which position each one's loop reaches (-1: no loop), the targets whose

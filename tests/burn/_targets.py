@@ -59,6 +59,8 @@ SUITES = [
     "tests.burn.test_ir_contract",
     # what a register allocator can get wrong (MYLA-1021)
     "tests.burn.test_registers",
+    # loops, matches, `defer`, `?` and tail calls in one another (MYLA-2296)
+    "tests.burn.test_control_flow",
     # slots of scopes never open at once, which share cells (MYLA-2090)
     "tests.burn.test_slot_scopes",
     # float32 results to the last bit (MYLA-1020)
