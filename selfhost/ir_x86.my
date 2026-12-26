@@ -2416,9 +2416,7 @@ impl CodeGen {
                 ii = ii + 1
             }
         }
-        var depth = loop_depths(f, reach)
-        for b in self.cold { depth[b] = 0 }
-        self.cold = []
+        let depth = loop_depths(f, reach)
 
         // what each reachable instruction and terminator reads and writes, in
         // emission order (`tv[tat[p]]` up to `tv[tat[p + 1]]` at position p:
@@ -2478,6 +2476,9 @@ impl CodeGen {
                 w = w * 10
                 d = d + 1
             }
+            // a loop over vectors before the one over what is left of a row,
+            // and before its own checked version (`loop_checks`)
+            if keeps && depth[b] > 0 && has_vectors(f.blocks[b].insts) { w = w * 8 }
             var ii = tc.at[b]
             for inst in f.blocks[b].insts {
                 tat.push(tv.len())
@@ -3626,6 +3627,22 @@ fun is_float(t: Type) -> bool {
         Type.TFloat(w) => true,
         _ => false,
     }
+}
+
+// Whether one of `insts` is an operation on vectors, and none checks an
+// element.
+#test([Inst.Intr(1, Intrinsic.Vec("add", "int32x4", 0), [2, 3])])[true]
+#test([Inst.Intr(1, Intrinsic.Sqrt, [2])])[false]
+fun has_vectors(insts: [Inst]) -> bool {
+    var some = false
+    for inst in insts {
+        match inst {
+            Inst.Intr(d, op, args) => { match op { Intrinsic.Vec(name, lanes, n) => { some = true }, _ => {} } },
+            Inst.Elem(d, c, i, stride, is_str, checked, pos) => { if checked { return false } },
+            _ => {},
+        }
+    }
+    return some
 }
 
 // Whether `op` tells whether all or any lanes of a mask are true.

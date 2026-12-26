@@ -198,27 +198,13 @@ struct Loop {
 #test(codegen_on("fun f() {}"), indexing_loop([Inst.Call(-1, "f", [])]))[indexing_loop([Inst.Call(-1, "f", [])])] // a call may do anything
 #test(codegen_on("fun f() {}"), indexing_loop([Inst.Store(1, 5)]))[indexing_loop([Inst.Store(1, 5)])] // another list each turn
 #test(codegen_on("fun f() {}"), indexing_loop([Inst.Store(2, 4)]))[indexing_loop([Inst.Store(2, 4)])] // the end moves
-pub fun loop_checks(cg: CodeGen, f0: IrFunc) -> IrFunc { return with_cold_blocks(cg, f0).0 }
-
-// `loop_checks`, and the blocks of the loops that were there: they run only
-// when a test before them failed, so the registers go to the others first
-// (`alloc_regs`).
-pub fun with_cold_blocks(cg: CodeGen, f0: IrFunc) -> (IrFunc, [int32]) {
-    if f0.frame { return (f0, []) }
+pub fun loop_checks(cg: CodeGen, f0: IrFunc) -> IrFunc {
+    if f0.frame { return f0 }
     var f = f0
-    var cold: [int32] = []
     for lp in inner_loops(f0) {
-        if let Some(g) = unchecked_version(cg, f, lp.0, lp.1) {
-            f = g
-            var inside = false
-            for b in f0.order {
-                if b == lp.0 { inside = true }
-                if inside { cold.push(b) }
-                if b == lp.1 { inside = false }
-            }
-        }
+        if let Some(g) = unchecked_version(cg, f, lp.0, lp.1) { f = g }
     }
-    return (f, cold)
+    return f
 }
 
 // The loops with no other in them whose blocks check an element: the first

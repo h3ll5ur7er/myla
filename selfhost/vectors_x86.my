@@ -55,6 +55,7 @@ fun one_insn(op: str, lanes: str) -> str {
     }
     if op == "low_halves" { return "punpcklqdq" }
     if op == "high_halves" { return "punpckhqdq" }
+    if op == "narrow_fit" { return "packuswb" }
     if op == "narrow" && signed { return if bits == 16 { "packsswb" } else { "packssdw" } }
     return ""
 }
@@ -162,17 +163,23 @@ impl CodeGen {
             else if n != 0 { self.emit(format("{} ${}, {}", shift_insn(op, bits, signed), n, at)) }
             return self.vec_done(d, at, target)
         }
-        // the others in %xmm0, the operands left as they are
-        if op == "shl" || op == "shl_by" || op == "shr" || op == "shr_by" { self.vec_shift(op, bits, signed, n, args, temp_base) }
-        else if op == "select" {
+        if op == "low" || op == "high" {
+            self.vec_wider(op, bits, signed, args[0], at)
+            return self.vec_done(d, at, target)
+        }
+        if op == "select" {
             // b ^ ((a ^ b) & m)
             let (xor, and) = if float { ("xorps", "andps") } else { ("pxor", "pand") }
-            self.vec_into(args[0], X0)
+            let to = if self.vec_register(args[1]) == at || self.vec_register(args[2]) == at { X0 } else { at }
+            self.vec_into(args[0], to)
             let b = self.vec_in(args[2], X1)
-            self.emit(format("{} {}, %xmm0", xor, b))
-            self.emit(format("{} {}, %xmm0", and, self.vec_in(args[1], X2)))
-            self.emit(format("{} {}, %xmm0", xor, b))
+            self.emit(format("{} {}, {}", xor, b, to))
+            self.emit(format("{} {}, {}", and, self.vec_in(args[1], X2), to))
+            self.emit(format("{} {}, {}", xor, b, to))
+            return self.vec_done(d, to, target)
         }
+        // the others in %xmm0, the operands left as they are
+        if op == "shl" || op == "shl_by" || op == "shr" || op == "shr_by" { self.vec_shift(op, bits, signed, n, args, temp_base) }
         else if op == "min" || op == "max" { return self.vec_extreme(d, op, lanes, args, target) }
         else if op == "mul" { self.vec_mul32(args) }
         else if op == "eq" {
@@ -183,7 +190,6 @@ impl CodeGen {
             self.emit("pand %xmm1, %xmm0")
         }
         else if op == "lt" || op == "le" { self.vec_less(op, bits, signed, args) }
-        else if op == "low" || op == "high" { self.vec_wider(op, bits, signed, args[0]) }
         else if op == "narrow" { self.vec_narrow(bits, args) }
         else if op == "to_int32x4" {
             // a NaN is 0; one too large becomes 0x80000000, inverted
@@ -514,19 +520,19 @@ impl CodeGen {
         if !less { self.emit(format("pxor {}, %xmm0", self.vec_const(~0u64))) }
     }
 
-    // Half of the lanes in lanes twice as wide.
-    fun vec_wider(var self, op: str, bits: int32, signed: bool, x: int32) {
+    // Half of the lanes in lanes twice as wide, in `at`.
+    fun vec_wider(var self, op: str, bits: int32, signed: bool, x: int32, at: str) {
         let unpack = (if op == "low" { "punpckl" } else { "punpckh" }) + (if bits == 8 { "bw" } else if bits == 16 { "wd" } else { "dq" })
-        self.vec_into(x, X0)
+        self.vec_into(x, at)
         if signed && bits < 32 {
             // each in the upper half, then down with its sign
-            self.emit(format("{} %xmm0, %xmm0", unpack))
-            self.emit(if bits == 8 { "psraw $8, %xmm0" } else { "psrad $16, %xmm0" })
+            self.emit(format("{} {}, {}", unpack, at, at))
+            self.emit(if bits == 8 { format("psraw $8, {}", at) } else { format("psrad $16, {}", at) })
             return
         }
         self.emit("pxor %xmm1, %xmm1")
-        if signed { self.emit("pcmpgtd %xmm0, %xmm1") }
-        self.emit(format("{} %xmm1, %xmm0", unpack))
+        if signed { self.emit(format("pcmpgtd {}, %xmm1", at)) }
+        self.emit(format("{} %xmm1, {}", unpack, at))
     }
 
     // Two vectors of unsigned lanes in one of half the width, one too large

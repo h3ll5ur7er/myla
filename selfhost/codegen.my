@@ -24,7 +24,7 @@ from .ssa import SsaStats, no_ssa_stats
 from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
 from .hoist import hoist_cows
 from .partmoves import part_moves
-from .loopchecks import with_cold_blocks
+from .loopchecks import loop_checks
 from .ranges import widen_counters
 from .vector_ops import is_vector, is_simd_name, SIMD
 from .anf import Norm, new_norm
@@ -315,9 +315,6 @@ pub struct CodeGen {
     // copy there (`cow_unique_at_rcx`), and the pool's labels of 16 bytes
     vec_temps: [bool],
     kept_xmm: [str],
-    // the blocks of the function `take_ir` gave last that seldom run
-    // (`with_cold_blocks`)
-    cold: [int32],
     vconst_labels: [int64: str],
     a64: bool,                      // MYLA-163: the target is aarch64 Linux (`ir_a64.my`), else x86-64
     // MYLA-158: the target is wasm32 on WASI (`ir_wasm.my`); each function's
@@ -489,7 +486,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
         keep_ir: false, wants_ftoa: false, inlining: true, inl_names: [], inl_bodies: [], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, no_vectors: false, simd_path: "", vec_temps: [], kept_xmm: [], cold: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, no_vectors: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
     }
 }
 
@@ -3002,12 +2999,7 @@ impl CodeGen {
         // a loop's copy-on-write checks made before it (MYLA-251)
         if !self.debug { f = hoist_cows(f) }
         // and its element checks (MYLA-1919), the loop as it was kept beside
-        self.cold = []
-        if !self.debug && self.inlining {
-            let checked = with_cold_blocks(self, f)
-            f = checked.0
-            self.cold = checked.1
-        }
+        if !self.debug && self.inlining { f = loop_checks(self, f) }
         // a counting loop's step without the int32 re-extension (MYLA-251)
         f = widen_counters(f)
         let problem = verify(f)

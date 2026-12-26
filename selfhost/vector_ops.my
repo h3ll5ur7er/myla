@@ -119,6 +119,8 @@ pub fun vector_op(lanes: str, op: str) -> Option<VecSig> {
     if op == "bitand" || op == "bitor" || op == "bitxor" || op == "add_saturating" || op == "sub_saturating" { return binary(VecKind.Same) }
     if op == "eq" || op == "lt" || op == "le" { return binary(VecKind.Lanes(mask_of(lanes))) }
     if op == "narrow" { return binary(VecKind.Lanes(resized(lanes, lane_bits(lanes) / 2))) }
+    // `narrow` of lanes known to fit
+    if op == "narrow_fit" { return binary(VecKind.Lanes(resized(lanes, lane_bits(lanes) / 2))) }
     if op == "neg" || op == "sqrt" || op == "abs" || op == "reversed" { return unary(VecKind.Same) }
     if op == "low" || op == "high" { return unary(VecKind.Lanes(resized(lanes, lane_bits(lanes) * 2))) }
     if op == "to_int32x4" { return unary(VecKind.Lanes("int32x4")) }
