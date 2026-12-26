@@ -13,7 +13,7 @@ from .ir import Inst, Intrinsic
 from .ir_x86 import imm_int
 from .vector_ops import lane_bits
 
-// A register's place in the text of an instruction of two vectors.
+// The registers of the sequences, which no value lives in.
 const X0: str = "%xmm0"
 const X1: str = "%xmm1"
 const X2: str = "%xmm2"

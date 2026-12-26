@@ -6,6 +6,7 @@ methods' bodies in Myla say what they mean (D775, D780).
   and the errors of what isn't there, interpreted and built (and built with
   the bodies called, `--no-vectors`): the same bits, messages and positions.
 - `Generated`: programs of all of them from seeds (`SimdPrograms`), the same.
+- `Places`: tests/burn/data/simd_places.my, vectors wherever a value can be.
 - `Kernels`: benchmarks/kernels/probes/simd_kernels.my against plain loops.
 - `Instructions`: what those kernels' loops are on x86-64, and that no method
   is left to its body there but those listed.
@@ -133,6 +134,18 @@ class Generated(unittest.TestCase):
                     self.assertEqual((got["interpreted"][1], got["interpreted"][2]), ("", 0))
                     for name in got:
                         self.assertEqual(got[name], got["interpreted"], name)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Places(unittest.TestCase):
+    def test_wherever_a_value_can_be(self) -> None:
+        path = os.path.join(ROOT, "tests", "burn", "data", "simd_places.my")
+        want = selfhost_run(path)
+        self.assertEqual((want[0].splitlines()[:3], want[2]), (["4321", "14196", "33882"], 0), want[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            for flags in ([], ["--checked"], ["--no-vectors"], ["--no-inline"], *([["-g"], ["--ssa"]] if READS_X86 else [])):
+                with self.subTest(flags=flags):
+                    self.assertEqual(run(build(path, os.path.join(tmp, "prog"), *flags)), want)
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)

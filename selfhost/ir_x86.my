@@ -1705,9 +1705,10 @@ impl CodeGen {
     }
 
     // `d = a << k` (64-bit, a constant `k`) from a register into another, in
-    // `d`'s; false for anything else.
+    // `d`'s: the step of a loop over vectors (`shift_counter`). False for
+    // anything else, and in a program without vectors.
     fun emit_shift_in_reg(var self, d: int32, op: str, rt: Type, a: int32, b: int32) -> bool {
-        if op != "<<" || !is_wide(rt) || self.temp_imm[b] == "" || self.temp_reg[d] == "" || self.temp_uses[d] == 0 { return false }
+        if self.vec_temps.len() == 0 || op != "<<" || !is_wide(rt) || self.temp_imm[b] == "" || self.temp_reg[d] == "" || self.temp_uses[d] == 0 { return false }
         let rd = "%" + self.temp_reg[d]
         let ra = self.reg_of(a)
         if ra == "" || text_has_xmm(ra) || text_has_xmm(rd) { return false }

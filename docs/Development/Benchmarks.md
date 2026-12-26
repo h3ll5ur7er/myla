@@ -303,7 +303,7 @@ At 4096 points Myla runs 5.1 times C's instructions (callgrind, the two-list ver
 `benchmarks/kernels/` holds nine inner loops (a dot product, a matrix product and a 3x3 convolution in both widths of float, a blur and a blend of bytes, a hash) in Myla and in C, and `run.py`, which builds the C with and without vectors and prints nanoseconds and instructions a step. `probes.py` repeats the other measurements of [[Project/Proposals/Hardware-acceleration]], where the results are read: rewritten assembly, C's loops inside a training, a 4K frame and its conversion for the screen, tasks, an OpenGL ES call.
 
     python3 benchmarks/kernels/run.py [--rounds N] [--json FILE]
-    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|simd|gl
 
 Myla's scalar code took 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`, from before [[MYLA-2033]].
 
@@ -450,6 +450,30 @@ A dot product waits for its additions, so fewer instructions change nothing ther
 With C's scalar loops in its two products nn takes 137 and 151 ms (`probes.py nn`). The other benchmarks run the same instructions to 0.3 %.
 
 **What it costs.** The compiler compiling its sources of `b6f9b6db` runs 1.3 % more instructions (14,331 to 14,517 M), `examples/regressions.my` 0.1 %. `build/myla` grows by 128 kB (1.0 %), 8 kB of it the second versions of its own 77 loops, the rest the pass.
+
+## Loops over std.simd's vectors (2026-12-26)
+
+[[MYLA-2242]] and [[MYLA-2245]]: the kernels of [[Project/Proposals/Low-level-Myla]] as they stand there (the blend chooses by a mask instead of a branch), `benchmarks/kernels/probes/simd_kernels.my`, beside plain loops (`probes.py simd`, `benchmarks/results/2026-12-26-simd.json`). In turn on the same machine and day: lane K1's hand-written SSE2 loops (branch `claude/k1-nn-float32`, not merged, D781) and C, the fastest of 5 rounds of 15 runs. "The form" is that page's forecast: C with one intrinsic an operation.
+
+| x86-64, nanoseconds a step | Plain Myla | `std.simd` | The form | K1's loops | gcc `-O2`, no vectors | gcc `-O3` |
+| --- | --: | --: | --: | --: | --: | --: |
+| a row added, `float32` | 0.466 | 0.182 | | | | |
+| four rows added | 0.357 | 0.089 | 0.071 | 0.064 | 0.230 | 0.060 |
+| dot products, eight rows | 0.247 | 0.178 | 0.173 | 0.173 | 0.244 | 0.345 |
+| blend of a pixel | 3.58 | 0.620 | 0.598 | 0.541 | 1.476 | 1.453 |
+| RGBA to BGRX | 0.619 | 0.307 | 0.303 | 0.246 | 0.847 | 0.257 |
+| `fade_and_add` | 0.698 | 0.181 | 0.176 | | | |
+| `fade_and_add_squares` | 0.812 | 0.185 | 0.175 | | | |
+| `step_down` | 3.43 | 0.526 | 0.517 | | | |
+
+| An epoch of nn in `float32`, ms, the fastest of 15 | Plain loops | K1's loops | `std.simd` |
+| --- | --: | --: | --: |
+| dense | 146.9 | 103.1 | **66.9** |
+| convolutional | 161.3 | 110.9 | 117.8 |
+
+The epochs run nn of `cc1e05fb` with these kernels in a scratch copy (lib/nn itself follows with [[MYLA-2246]]); all variants predict the same number to the last digit. Four rows take 19 instructions a turn of 16 steps.
+
+**What it costs.** The compiler compiling its sources of `d673ec9a` runs 0.25 % more instructions (15,064 to 15,101 M), `examples/regressions.my` 0.08 %. `build/myla` grows by 196 kB (1.5 %), 89 kB of it std.simd's text.
 
 ## How the first round went
 

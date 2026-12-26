@@ -1,0 +1,100 @@
+import std.simd as simd
+from std.simd import Vector, float32x4, int32x4, uint8x16
+
+// Vectors wherever a value can be (test_simd.py): variants, fields, lists, maps,
+// tuples, options, closures, actors, tasks, arguments past the registers, a tail
+// call, a `defer`; and methods and operators of the program's own on them.
+trait Lerp { fun lerp(self, o: float32x4, t: float32) -> float32x4 }
+impl Lerp for float32x4 { fun lerp(self, o: float32x4, t: float32) -> float32x4 { return self + (o - self) * float32x4.splat(t) } }
+impl Mul<float32> for float32x4 { fun mul(self, k: float32) -> float32x4 { return self * float32x4.splat(k) } }
+impl Mul<float32x4, float32x4> for float32 { fun mul(self, v: float32x4) -> float32x4 { return v * self } }
+trait Named { fun named(self, xs: [int], f: (int) -> int) -> str }
+impl Named for int32x4 { fun named(self, xs: [int], f: (int) -> int) -> str { return f"{f(xs[0]) + self.lane(0)}" } }
+
+enum Shape { Dot(int32x4), Pair(int32x4, int), None_ }
+struct Deep { inner: (int, float32x4), more: [int32x4], opt: Option<int32x4> }
+struct Holder { d: Deep, k: int }
+
+fun total(v: int32x4) -> int { return v.lane(0) + v.lane(1) * 10 + v.lane(2) * 100 + v.lane(3) * 1000 }
+fun find(vs: [int32x4], at: int) -> Option<int32x4> { return if at < vs.len() { Some(vs[at]) } else { None } }
+fun first(vs: [int32x4], at: int) -> Option<int> {
+    let v = find(vs, at)?
+    return Some(total(v + int32x4.splat(1)))
+}
+fun area(s: Shape) -> int {
+    return match s {
+        Dot(v) => total(v)
+        Pair(v, n) => total(v + int32x4.splat(n))
+        None_ => -1
+    }
+}
+async fun later(v: int32x4, n: int) -> int32x4 {
+    var s = v
+    for i in 0..n {
+        s = s + int32x4.splat(i)
+        await tick(i)
+        s = s.zip_low(v)
+    }
+    return s
+}
+async fun tick(i: int) -> int { return i }
+fun down(v: int32x4, n: int) -> int32x4 {
+    if n == 0 { return v }
+    become down(v + int32x4.splat(n), n - 1)
+}
+fun apply(f: (int32x4) -> int32x4, v: int32x4) -> int32x4 { return f(v) }
+fun many(a: int32x4, b: int32x4, c: int32x4, d: int32x4, e: int32x4, f: int32x4, g: int32x4, h: int) -> int32x4 { return a + b - c + d - e + f - g.shl(h) }
+
+actor Sum { s: int32x4 }
+impl Sum {
+    async fun add(var self, v: int32x4) -> int32x4 {
+        self.s = self.s + v
+        return self.s
+    }
+}
+
+async fun main() {
+    let a = simd.int32x4_of(1, 2, 3, 4)
+    print(total(a))
+    print(area(Shape.Dot(a)) + area(.Pair(a, 5)) + area(.None_))
+    var h = Holder { d: Deep { inner: (3, float32x4.splat(1.5)), more: [a, a + a], opt: Some(a) }, k: 1 }
+    h.d.more[1] = h.d.more[0] * h.d.more[1]
+    h.d.opt = None
+    h.d.inner = (4, h.d.inner.1 * float32x4.splat(2.0))
+    print(total(h.d.more[1]))
+    print(h.d.inner.1.sum())
+    if let Some(v) = h.d.opt { print(total(v)) } else { print("none") }
+    print(first(h.d.more, 1).unwrap_or(-1) + first(h.d.more, 2).unwrap_or(-7))
+    var m: [str: int32x4] = [:]
+    m["x"] = a
+    m["x"] = m["x"] + a
+    print(total(m["x"]))
+    print(total(m.get("y").unwrap_or(a.reversed())))
+    async let p = later(a, 3)
+    async let q = later(a + a, 2)
+    print(total(await p) + total(await q))
+    print(total(down(a, 5)))
+    let b = a.shl(3)
+    print(total(apply((x: int32x4) => x + b, a)))
+    print(total(many(a, b, a, b, a, b, a, 2)))
+    var s = Sum { s: a }
+    print(total(await s.add(b)) + total(await s.add(a)))
+    var t = a
+    for v in h.d.more {
+        defer { t = t + v }
+        if v.eq(a).all() { continue }
+        t = t - v
+    }
+    print(total(t))
+    let (x, (y, z)) = (a, (1, b))
+    print(total(x) + y + total(z))
+    var w = a
+    while w.lt(int32x4.splat(100)).all() { w = w + w }
+    print(total(w))
+    print(uint8x16.splat(200).add_saturating(uint8x16.splat(100)).sum())
+    let one = float32x4.splat(1.0)
+    let half = one.lerp(one + one, 0.5)
+    print((half * 2.0f32).sum())
+    print((2.0f32 * half).sum())
+    print(int32x4.splat(4).named([1], (x) => x * 10))
+}

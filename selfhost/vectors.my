@@ -14,7 +14,7 @@ from .checker import Type, subst_type
 from .codegen import CodeGen, is_list_t, place_root, args_have_hole
 from .ir import Inst, Intrinsic, Pos, plain_scalar
 from .lower import Lower, args_before_place
-from .vector_ops import SIMD, VECTOR_BYTES, is_vector, is_simd_name, lanes_of, lane_bits, lane_count, vector_type, vector_op, is_view, kind_type
+from .vector_ops import SIMD, VECTOR_BYTES, is_vector, is_simd_name, is_known, lanes_of, lane_bits, lane_count, vector_type, vector_op, is_view, kind_type
 
 // A call of std.simd's method or function `op` on the vectors `lanes`, by
 // its operands; `op` is "" for any other expression.
@@ -23,7 +23,8 @@ pub struct VecCall { op: str, lanes: str, args: [Expr] }
 fun no_call() -> VecCall { return VecCall { op: "", lanes: "", args: [] } }
 
 impl Lower {
-    // What the expression `e` calls of std.simd.
+    // What the expression `e` calls of std.simd; not a method or an operator
+    // that the program adds to its types.
     fun vec_callee(self, cg: CodeGen, e: Expr) -> VecCall {
         match e.kind {
             ExprKind.Call(callee, args, targs) => {
@@ -36,12 +37,12 @@ impl Lower {
                         match cg.static_calls.get(e.id) {
                             Some(st) => {
                                 let t = subst_type(st, cg.subst)
-                                return if is_vector(t) { VecCall { op: field, lanes: lanes_of(t), args: args } } else { no_call() }
+                                return if is_vector(t) && is_known(lanes_of(t), field) { VecCall { op: field, lanes: lanes_of(t), args: args } } else { no_call() }
                             },
                             None => {},
                         }
                         let rt = cg.type_of(recv.id)
-                        if is_vector(rt) { return VecCall { op: field, lanes: lanes_of(rt), args: with_receiver(recv, args) } }
+                        if is_vector(rt) && is_known(lanes_of(rt), field) { return VecCall { op: field, lanes: lanes_of(rt), args: with_receiver(recv, args) } }
                         if field == "store" && args.len() == 2 && is_list_t(rt) && is_vector(cg.type_of(args[1].id)) {
                             return VecCall { op: "store", lanes: lanes_of(cg.type_of(args[1].id)), args: with_receiver(recv, args) }
                         }
@@ -51,7 +52,8 @@ impl Lower {
             },
             ExprKind.Binary(op, l, r) => {
                 let t = cg.type_of(l.id)
-                if !is_vector(t) { return no_call() }
+                // (`v * 2.0` would be the program's own `Mul<float32>`)
+                if !is_vector(t) || lanes_of(cg.type_of(r.id)) != lanes_of(t) { return no_call() }
                 let name = if op == "+" { "add" } else if op == "-" { "sub" } else if op == "*" { "mul" } else if op == "/" { "div" } else { "" }
                 return VecCall { op: name, lanes: lanes_of(t), args: [l, r] }
             },

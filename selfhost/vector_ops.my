@@ -146,6 +146,14 @@ pub fun is_view(lanes: str, op: str) -> bool {
     return op == "bytes" || op == "words" || op == "signed" || op == "floats" || (op == "bits" && lanes[0] == 'i')
 }
 
+// Whether the compiler has another way than a call for the method `op`.
+#test("float32x4", "width")[true]
+#test("float32x4", "lerp")[false]
+pub fun is_known(lanes: str, op: str) -> bool {
+    if op == "width" || op == "load" || is_view(lanes, op) { return true }
+    return match vector_op(lanes, op) { Some(sig) => true, None => false }
+}
+
 // Whether a temporary of type `t` is what an operation on `lanes` takes.
 #test(VecKind.Lane, "uint8x16", Type.TInt(8, false))[true]
 #test(VecKind.Same, "uint8x16", Type.TStruct("std$simd$int8x16", []))[false]
