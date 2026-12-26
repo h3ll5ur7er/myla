@@ -106,15 +106,44 @@ async fun main() {
 
 ALONE = "async fun tasks(k: int, n: int, mb: int) { print(0) }"
 
-# `k` tasks making `n` cells each: what is resident once they ended, and a
-# second and a half later
-TASKS = """async fun tasks(k: int, n: int, mb: int) {
+# `k` tasks making `n` cells each: their page faults, what is resident once
+# they ended and a second and a half later, and the peak. Every worker maps its
+# first chunk of the heap before (`start`), as mapping one gives the kept cells
+# back: a worker that ran its first frame during the turns would.
+TASKS = """import std.fs as fs
+
+// The program's minor page faults so far (the 10th word of /proc/self/stat).
+fun faults() -> int {
+    let words = read_to_string("/proc/self/stat").unwrap_or("").split(" ")
+    return num.parse_int32(words[9]).unwrap_or(-1)
+}
+
+// One of `workers` tasks, each on a worker of its own: none ends or suspends
+// until all have run (and made a file, which allocates).
+fun arrive(dir: str, i: int, workers: int) -> int {
+    let made = fs.write_to_file(f"{dir}/{i}", "").is_ok()
+    while fs.list_dir(dir).expect("the files").len() < workers {}
+    return if made { 1 } else { 0 }
+}
+
+async fun start(dir: str, workers: int) -> int {
+    var jobs: [async () -> int] = []
+    for i in 0..workers { jobs.push(async () => arrive(dir, i, workers)) }
+    var n = 0
+    for x in await task.all(jobs) { n += x }
+    return n
+}
+
+async fun tasks(k: int, n: int, mb: int) {
+    let started = await start(args()[5], num.parse_int32(args()[6]).unwrap_or(0))
+    let before = faults()
     let fs: [async () -> int] = list.filled(k, async () => await turns(n, mb))
     var sum = 0
     for s in await task.all(fs) { sum += s }
+    let made = faults() - before
     let then = status_mb("VmRSS")
     await task.sleep(1500)
-    print(f"{sum} {then} {status_mb("VmRSS")} {status_mb("VmHWM")}")
+    print(f"{sum} {made} {then} {status_mb("VmRSS")} {status_mb("VmHWM")}")
 }"""
 
 # Tasks with big cells of sizes around the rules' bounds, each with its own
@@ -282,23 +311,29 @@ class BigCells(unittest.TestCase):
                 self.assertLess(max(then, later), 40)
                 self.assertGreater(min(then, later), 19)    # in use: not given back
 
+    def run_tasks(self, k: int, n: int, mb: int, workers: int) -> tuple[int, int, int, int]:
+        """`k` tasks making `n` cells of `mb` MB each: (the faults of it, the
+        MB resident after, a second and a half later, and at the peak)."""
+        with tempfile.TemporaryDirectory() as there:
+            (total, *rest), _ = self.run_mode("tasks", "tasks", k, n, mb, there, workers, workers=workers)
+            self.assertEqual((total, len(os.listdir(there))), (7 * k * n, workers))
+            return tuple(rest)
+
     def test_a_worker_takes_what_another_kept(self):
         # one task, resumed by whichever worker is free: its cell is made
         # once, not kept by each of them
-        (total, _, _, peak), faults = self.run_mode("tasks", "tasks", 1, 60, 40, workers=4)
-        self.assertEqual(total, 7 * 60)
+        faults, _, _, peak = self.run_tasks(1, 60, 40, workers=4)
         self.assertLess(peak, 60)
-        self.assertLess(faults, 2 * 40 * PAGES)
+        self.assertLess(faults, 40 * PAGES + 1000)
 
     def test_each_worker_keeps_one(self):
         for workers in (1, 4, 16):
             with self.subTest(workers=workers):
                 k, n, mb = 8, 20, 20
-                (total, _, later, _), faults = self.run_mode("tasks", "tasks", k, n, mb, workers=workers)
-                self.assertEqual(total, 7 * k * n)
+                faults, _, later, _ = self.run_tasks(k, n, mb, workers)
                 # each worker's first, and those that meet while one is being
                 # taken (each of the 160 cells', without a kept one)
-                self.assertLess(faults, (min(workers, k) + 4) * mb * PAGES + 160 * 100 + 5000)
+                self.assertLess(faults, (min(workers, k) + 4) * mb * PAGES + 1000)
                 self.assertLess(later, 20 + workers)    # all given back, a parked worker's too
 
 
