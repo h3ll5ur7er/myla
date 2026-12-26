@@ -1,0 +1,487 @@
+// vectors_a64.my: `vec`, std.simd's operations, in NEON's instructions
+// (MYLA-2243; every aarch64 processor has them).
+//
+// A vector lives in a whole v register, handed out by its low half's name
+// (`d18`, as a float's is), or in 16 bytes of the frame. A call keeps only
+// the low halves of d8 to d15 (D677), so no vector gets one of these
+// (`alloc_xmm`). A function with vectors keeps v0 to v3 for these sequences
+// (`a64_registers`). Most operations are one instruction of three operands;
+// the body of each method in lib/std/simd.my says what a sequence must give.
+
+from .codegen import CodeGen
+from .ir import IrFunc, IrBlock, Inst, Intrinsic, Term, touches, def_counts, use_counts, ir_func_of  // the last: IR for #test cases
+from .ir_a64 import A64Frame, a64_fmov_imm, a64_wname, is_dreg
+from .ir_util import int_in
+from .ssa import rename_uses, rename_term
+from .vector_ops import is_vector, vector_type, lane_bits, VECTOR_BYTES
+
+// The registers of the sequences, which no value lives in.
+const V0: str = "d0"
+const V1: str = "d1"
+const V2: str = "d2"
+const V3: str = "d3"
+
+// The d register `r` as the whole of its v register.
+#test("d18")["q18"]
+pub fun a64_q(r: str) -> str { return "q" + r[1:] }
+
+// The same with the lanes an instruction works on.
+#test("d18", "4s")["v18.4s"]
+fun lanes_in(r: str, arrangement: str) -> str { return f"v{r[1:]}.{arrangement}" }
+
+// How instructions write lanes of `bits` bits, and one of them.
+#test(8)["16b"]
+#test(64)["2d"]
+fun arrangement(bits: int32) -> str { return f"{128 / bits}{lane_letter(bits)}" }
+
+#test(32)["s"]
+fun lane_letter(bits: int32) -> str { return if bits == 8 { "b" } else if bits == 16 { "h" } else if bits == 32 { "s" } else { "d" } }
+
+// The one instruction of two vectors that is `op` on `lanes`, its lanes'
+// arrangement, and whether it takes them the other way round (`a < b` is
+// `b > a`); "" where it takes more.
+#test("add", "float32x4")[("fadd", "4s", false)]
+#test("bitand", "uint16x8")[("and", "16b", false)]
+#test("lt", "uint8x16")[("cmhi", "16b", true)]
+#test("high_halves", "uint8x16")[("zip2", "2d", false)]
+#test("min", "float32x4")[("", "4s", false)]
+fun one_insn(op: str, lanes: str) -> (str, str, bool) {
+    let bits = lane_bits(lanes)
+    let float = lanes[0] == 'f'
+    let signed = lanes[0] == 'i'
+    let each = arrangement(bits)
+    if op == "zip_low" { return ("zip1", each, false) }
+    if op == "zip_high" { return ("zip2", each, false) }
+    if op == "low_halves" { return ("zip1", "2d", false) }
+    if op == "high_halves" { return ("zip2", "2d", false) }
+    if float {
+        if op == "add" || op == "sub" || op == "mul" || op == "div" { return ("f" + op, each, false) }
+        if op == "eq" { return ("fcmeq", each, false) }
+        if op == "lt" { return ("fcmgt", each, true) }
+        if op == "le" { return ("fcmge", each, true) }
+        return ("", each, false)
+    }
+    if op == "add" || op == "sub" || op == "mul" { return (op, each, false) }
+    if op == "bitand" { return ("and", "16b", false) }
+    if op == "bitor" { return ("orr", "16b", false) }
+    if op == "bitxor" { return ("eor", "16b", false) }
+    if op == "eq" { return ("cmeq", each, false) }
+    if op == "lt" { return (if signed { "cmgt" } else { "cmhi" }, each, true) }
+    if op == "le" { return (if signed { "cmge" } else { "cmhs" }, each, true) }
+    let kind = if signed { "s" } else { "u" }
+    if op == "min" || op == "max" { return (kind + op, each, false) }
+    if op == "add_saturating" { return (kind + "qadd", each, false) }
+    if op == "sub_saturating" { return (kind + "qsub", each, false) }
+    if op == "narrow_halves" { return ("uzp1", "16b", false) }
+    return ("", each, false)
+}
+
+// `x`, the low `bits` bits of a lane, in each lane of 64 bits.
+#test(0x80, 8)[0x8080808080808080u64]
+#test(5, 64)[5]
+fun in_lanes(x: uint64, bits: int32) -> uint64 {
+    if bits == 64 { return x }
+    let low = x & ((1u64 << (bits as uint64)) - 1)
+    var out = 0u64
+    for k in 0..64 / bits { out = out | (low << ((k * bits) as uint64)) }
+    return out
+}
+
+// The instruction that puts `x`, 64 bits, twice into the v register of `r`,
+// "" where no immediate does.
+#test("d4", 0)["movi v4.2d, #0x0"]
+#test("d4", 0x00FF00FF00FF00FF)["movi v4.2d, #0xff00ff00ff00ff"]
+#test("d4", 0x0505050505050505)["movi v4.16b, #5"]
+#test("d4", 0x0500050005000500)["movi v4.8h, #5, lsl #8"]
+#test("d4", 0xFFFFFEFFFFFFFEFF)["mvni v4.4s, #1, lsl #8"]
+#test("d4", 0x3F8000003F800000)["fmov v4.4s, #1.0000000"]
+#test("d4", 0x3FF0000000000000)["fmov v4.2d, #1.0000000"]
+#test("d4", 0x1234567812345678)[""]
+fun vector_imm(r: str, x: uint64) -> str {
+    var whole = true
+    for k in 0..8 {
+        let b = (x >> ((8 * k) as uint64)) & 255
+        if b != 0 && b != 255 { whole = false }
+    }
+    if whole { return format("movi {}, #0x{:x}", lanes_in(r, "2d"), x) }
+    for bits in [8, 16, 32] {
+        if x != in_lanes(x, bits) { continue }
+        // one byte of a lane, the others all 0 or all 1
+        for k in 0..bits / 8 {
+            let at = (8 * k) as uint64
+            let by = if k == 0 { "" } else { format(", lsl #{}", at) }
+            let b = (x >> at) & 255
+            if x == in_lanes(b << at, bits) { return format("movi {}, #{}{}", lanes_in(r, arrangement(bits)), b, by) }
+            let not_b = b ^ 255
+            if bits > 8 && ~x == in_lanes(not_b << at, bits) { return format("mvni {}, #{}{}", lanes_in(r, arrangement(bits)), not_b, by) }
+        }
+    }
+    if x == in_lanes(x, 32) {
+        let imm = a64_fmov_imm((x & 0xFFFFFFFF) as int64)
+        if imm != "" { return format("fmov {}, {}", lanes_in(r, "4s"), imm) }
+    }
+    // (below 2^32 its bits would be read as a float32's)
+    let imm = if x >> 32 == 0 { "" } else { a64_fmov_imm(x as int64) }
+    return if imm == "" { "" } else { format("fmov {}, {}", lanes_in(r, "2d"), imm) }
+}
+
+// `f` with its vectors' copies gone (a view of the same bits is one) and with
+// what one instruction does here and another target has no name for, known by
+// its operands in the same block: `mul_lane`, a `mul` whose operand is a
+// `splat_lane` that nothing else reads, and `narrow_halves`, a narrowing of
+// lanes shifted down by half their bits or more, which takes every other
+// byte.
+#test(test_vecs([Inst.Intr(1, Intrinsic.Vec("splat_lane", "float32x4", 2), [0]), Inst.Intr(2, Intrinsic.Vec("mul", "float32x4", 0), [1, 3])]))[test_vecs([Inst.Intr(2, Intrinsic.Vec("mul_lane", "float32x4", 2), [3, 0])])]
+#test(test_vecs([Inst.Mov(1, 0), Inst.Intr(2, Intrinsic.Vec("add", "float32x4", 0), [1, 3])]))[test_vecs([Inst.Intr(2, Intrinsic.Vec("add", "float32x4", 0), [0, 3])])]
+pub fun joined_vecs(f0: IrFunc) -> IrFunc {
+    if !has_vector(f0) { return f0 }
+    let tc = touches(f0)
+    let defs = def_counts(f0, tc)
+    let uses = use_counts(f0, tc)
+    var f = f0
+    // a copy's readers read what it copies: both are written once, so that
+    // still holds it
+    var to: [int32] = []
+    for t in f.temps { to.push(-1) }
+    var copies: [int32] = []
+    for b in f.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.Mov(d, a) => {
+                    if is_vector(f.temps[d]) && defs[d] == 1 && defs[a] == 1 {
+                        to[d] = a
+                        copies.push(d)
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    for b in 0..f.blocks.len() {
+        // by temporary: the `splat_lane` it is, by its number, and of what;
+        // how far its lanes of 16 bits were shifted down
+        var lane: [int32: (int32, int32)] = [:]
+        var down: [int32: int32] = [:]
+        var out: [Inst] = []
+        var folded: [int32] = []
+        for inst0 in f.blocks[b].insts {
+            let inst = if copies.len() > 0 { rename_uses(inst0, to) } else { inst0 }
+            var now = inst
+            match inst {
+                Inst.Mov(d, a) => { if to[d] >= 0 { continue } },
+                Inst.Intr(d, op, args) => match op {
+                    Intrinsic.Vec(name, lanes, n) => {
+                        if name == "splat_lane" && defs[d] == 1 && uses[d] == 1 && defs[args[0]] == 1 { lane[d] = (n, args[0]) }
+                        if name == "shr" && lanes == "uint16x8" && defs[d] == 1 { down[d] = n }
+                        if name == "narrow_clear" && down.get_or(args[0], 0) >= 8 && down.get_or(args[1], 0) >= 8 {
+                            now = Inst.Intr(d, Intrinsic.Vec("narrow_halves", lanes, 0), args)
+                        }
+                        if name == "mul" && lane_bits(lanes) >= 32 {
+                            for k in 0..2 {
+                                match lane.get(args[k]) {
+                                    Some(l) => {
+                                        now = Inst.Intr(d, Intrinsic.Vec("mul_lane", lanes, l.0), [args[1 - k], l.1])
+                                        folded.push(args[k])
+                                        break
+                                    },
+                                    None => {},
+                                }
+                            }
+                        }
+                    },
+                    _ => {},
+                },
+                _ => {},
+            }
+            out.push(now)
+        }
+        if folded.len() > 0 {
+            var kept: [Inst] = []
+            for inst in out {
+                let gone = match inst {
+                    Inst.Intr(d, op, args) => int_in(folded, d)
+                    _ => false
+                }
+                if !gone { kept.push(inst) }
+            }
+            out = kept
+        }
+        f.blocks[b].insts = out
+        if copies.len() > 0 { f.blocks[b].term = rename_term(f.blocks[b].term, to) }
+    }
+    return f
+}
+
+fun has_vector(f: IrFunc) -> bool {
+    for t in f.temps { if is_vector(t) { return true } }
+    return false
+}
+
+// A function of `insts` on four `float32x4`, %t0 and %t3 loaded before them,
+// for `#test` cases.
+#test([])[test_vecs([])]
+fun test_vecs(insts: [Inst]) -> IrFunc {
+    let v = vector_type("float32x4")
+    var all = [Inst.Load(0, 0), Inst.Load(3, 1)]
+    for inst in insts { all.push(inst) }
+    return ir_func_of([], [v, v, v, v], [IrBlock { insts: all, term: Term.Ret(2) }])
+}
+
+impl CodeGen {
+    // The vector `t` in a d register to read: its home, or `r`, loaded.
+    fun a64_vin(var self, r: str, fr: A64Frame, t: int32) -> str {
+        let home = self.a64_home(fr, t)
+        if home != "" { return home }
+        let at = if self.temp_remat[t] != "" { self.a64_vec_slot(fr, fr.value[t] as int32) } else { self.a64_mem_w("sp", fr.toff[t], VECTOR_BYTES) }
+        self.emit(format("ldr {}, {}", a64_q(r), at))
+        return r
+    }
+
+    // The memory operand of the 16 bytes of slot `s`.
+    fun a64_vec_slot(var self, fr: A64Frame, s: int32) -> str {
+        return self.a64_mem_w(if fr.frame { "x28" } else { "sp" }, fr.soff[s], VECTOR_BYTES)
+    }
+
+    fun a64_vmove(var self, to: str, r: str) {
+        if to != r { self.emit(format("mov {}, {}", lanes_in(to, "16b"), lanes_in(r, "16b"))) }
+    }
+
+    // The vector in `r` into the temporary `d`.
+    fun a64_vst(var self, r: str, fr: A64Frame, d: int32) {
+        if self.temp_reg[d] != "" { self.a64_vmove(self.temp_reg[d], r) }
+        else { self.emit(format("str {}, {}", a64_q(r), self.a64_mem_w("sp", fr.toff[d], VECTOR_BYTES))) }
+    }
+
+    // `%d = load $s` of a vector.
+    fun a64_vec_load(var self, fr: A64Frame, d: int32, s: int32) {
+        let to = self.a64_fout(V0, d)
+        if self.slot_reg[s] != "" { return self.a64_vst(self.slot_reg[s], fr, d) }
+        self.emit(format("ldr {}, {}", a64_q(to), self.a64_vec_slot(fr, s)))
+        self.a64_vst(to, fr, d)
+    }
+
+    // `store $s, %v` of a vector.
+    fun a64_vec_store(var self, fr: A64Frame, s: int32, v: int32) {
+        let to = self.slot_reg[s]
+        if to != "" { return self.a64_vmove(to, self.a64_vin(to, fr, v)) }
+        let r = self.a64_vin(V0, fr, v)
+        self.emit(format("str {}, {}", a64_q(r), self.a64_vec_slot(fr, s)))
+    }
+
+    // `d = vec …` at `insts[i]`, and the `store $s, %d` after it that alone
+    // reads `d`, of a variable living in a register: computed there. How
+    // many instructions it took, 0 for any other (nothing emitted).
+    fun a64_vec_at(var self, fr: A64Frame, insts: [Inst], i: int32, stop: int32) -> int32 {
+        let Inst.Intr(d, op, args) = insts[i] else { return 0 }
+        let Intrinsic.Vec(name, lanes, n) = op else { return 0 }
+        if self.temp_uses[d] == 0 { return 1 }
+        if i + 1 < stop && self.is_vec(d) && self.temp_uses[d] == 1 {
+            match insts[i + 1] {
+                Inst.Store(s, v) => {
+                    if v == d && self.slot_reg[s] != "" {
+                        let r = self.a64_vec(fr, self.slot_reg[s], name, lanes, n, args)
+                        self.a64_vmove(self.slot_reg[s], r)
+                        return 2
+                    }
+                },
+                _ => {},
+            }
+        }
+        if self.is_vec(d) { self.a64_vst(self.a64_vec(fr, self.a64_fout(V0, d), name, lanes, n, args), fr, d) }
+        else { self.a64_vec_number(fr, d, name, lanes, n, args[0]) }
+        return 1
+    }
+
+    // `vec op lanes n (args)` that gives a vector, in `to` unless a sequence
+    // left it elsewhere: the register it is in.
+    fun a64_vec(var self, fr: A64Frame, to: str, op: str, lanes: str, n: int32, args: [int32]) -> str {
+        let bits = lane_bits(lanes)
+        let each = arrangement(bits)
+        let float = lanes[0] == 'f'
+        let signed = lanes[0] == 'i'
+        if op == "splat" { return self.a64_vec_splat(fr, to, bits, float, args[0]) }
+        let x = self.a64_vin(V0, fr, args[0])
+        let (insn, at, swapped) = one_insn(op, lanes)
+        if insn != "" {
+            let y = self.a64_vin(V1, fr, args[1])
+            let (a, b) = if swapped { (y, x) } else { (x, y) }
+            self.emit(format("{} {}, {}, {}", insn, lanes_in(to, at), lanes_in(a, at), lanes_in(b, at)))
+            return to
+        }
+        if op == "mul_lane" {
+            let y = self.a64_vin(V1, fr, args[1])
+            self.emit(format("{} {}, {}, v{}.{}[{}]", if float { "fmul" } else { "mul" }, lanes_in(to, each), lanes_in(x, each), y[1:], lane_letter(bits), n))
+            return to
+        }
+        // one instruction from register to register
+        var o = ""
+        if op == "neg" { o = "fneg" }
+        if op == "abs" { o = "fabs" }
+        if op == "sqrt" { o = "fsqrt" }
+        if op == "to_int32x4" { o = "fcvtzs" }
+        if op == "to_float32x4" { o = "scvtf" }
+        if o != "" {
+            self.emit(format("{} {}, {}", o, lanes_in(to, each), lanes_in(x, each)))
+            return to
+        }
+        if op == "low" || op == "high" {
+            let half = if op == "low" { format("v{}.{}{}", x[1:], 64 / bits, lane_letter(bits)) } else { lanes_in(x, each) }
+            self.emit(format("{}xtl{} {}, {}", if signed { "s" } else { "u" }, if op == "low" { "" } else { "2" }, lanes_in(to, arrangement(2 * bits)), half))
+            return to
+        }
+        if op == "splat_lane" {
+            self.emit(format("dup {}, v{}.{}[{}]", lanes_in(to, each), x[1:], lane_letter(bits), n))
+            return to
+        }
+        if op == "reversed" {
+            // within each half, then the halves
+            var r = x
+            if bits < 64 {
+                self.emit(format("rev64 {}, {}", lanes_in(to, each), lanes_in(x, each)))
+                r = to
+            }
+            let all = lanes_in(r, "16b")
+            self.emit(format("ext {}, {}, {}, #8", lanes_in(to, "16b"), all, all))
+            return to
+        }
+        if op == "shl" || op == "shr" {
+            // (a shift down by 0 is no instruction)
+            if n == 0 { return x }
+            self.emit(format("{} {}, {}, #{}", if op == "shl" { "shl" } else if signed { "sshr" } else { "ushr" }, lanes_in(to, each), lanes_in(x, each), n))
+            return to
+        }
+        if op == "shl_by" || op == "shr_by" {
+            // down is up by a negative count
+            self.emit(format("and w11, {}, #{}", a64_wname(self.a64_in("x11", fr, args[1])), bits - 1))
+            if op == "shr_by" { self.emit("neg w11, w11") }
+            self.emit(format("dup {}, {}", lanes_in(V1, each), if bits == 64 { "x11" } else { "w11" }))
+            self.emit(format("{} {}, {}, {}", if signed { "sshl" } else { "ushl" }, lanes_in(to, each), lanes_in(x, each), lanes_in(V1, each)))
+            return to
+        }
+        if op == "narrow" || op == "narrow_clear" {
+            let y = self.a64_vin(V1, fr, args[1])
+            let at = if y == to { V0 } else { to }
+            let half = bits / 2
+            let o = if signed { "sqxtn" } else { "uqxtn" }
+            self.emit(format("{} v{}.{}{}, {}", o, at[1:], 64 / half, lane_letter(half), lanes_in(x, each)))
+            self.emit(format("{}2 {}, {}", o, lanes_in(at, arrangement(half)), lanes_in(y, each)))
+            return at
+        }
+        if op == "select" {
+            // the bits of `x` where the mask has them, the others of `y`
+            let y = self.a64_vin(V1, fr, args[2])
+            let m = self.a64_vin(V2, fr, args[1])
+            let (vx, vy, vm) = (lanes_in(x, "16b"), lanes_in(y, "16b"), lanes_in(m, "16b"))
+            if y == to { self.emit(format("bit {}, {}, {}", vy, vx, vm)) }
+            else if x == to { self.emit(format("bif {}, {}, {}", vx, vy, vm)) }
+            else {
+                self.a64_vmove(to, m)
+                self.emit(format("bsl {}, {}, {}", lanes_in(to, "16b"), vx, vy))
+            }
+            return to
+        }
+        if op == "min" || op == "max" {
+            // of floats: `x` where it is the smaller or `y` is a NaN. (No
+            // `fminnm`: that orders -0.0 before 0.0.)
+            let y = self.a64_vin(V1, fr, args[1])
+            let at = if x == to || y == to { V2 } else { to }
+            let (vx, vy) = (lanes_in(x, each), lanes_in(y, each))
+            self.emit(if op == "min" { format("fcmgt {}, {}, {}", lanes_in(at, each), vy, vx) } else { format("fcmgt {}, {}, {}", lanes_in(at, each), vx, vy) })
+            self.emit(format("fcmeq {}, {}, {}", lanes_in(V3, each), vy, vy))
+            self.emit(format("orn {}, {}, {}", lanes_in(at, "16b"), lanes_in(at, "16b"), lanes_in(V3, "16b")))
+            self.emit(format("bsl {}, {}, {}", lanes_in(at, "16b"), lanes_in(x, "16b"), lanes_in(y, "16b")))
+            return at
+        }
+        if op == "bits" {
+            // the one quiet NaN for each
+            self.emit(if bits == 32 { "mov w10, #2143289344" } else { "mov x10, #9221120237041090560" })
+            self.emit(format("dup {}, {}", lanes_in(V1, each), if bits == 32 { "w10" } else { "x10" }))
+            self.emit(format("fcmeq {}, {}, {}", lanes_in(V2, each), lanes_in(x, each), lanes_in(x, each)))
+            self.emit(format("bit {}, {}, {}", lanes_in(V1, "16b"), lanes_in(x, "16b"), lanes_in(V2, "16b")))
+            return V1
+        }
+        panic(f"internal error: aarch64: no instructions for vec {op} {lanes}")
+    }
+
+    fun a64_vec_splat(var self, fr: A64Frame, to: str, bits: int32, float: bool, x: int32) -> str {
+        let each = lanes_in(to, arrangement(bits))
+        if self.a64_const(fr, x) {
+            let one = vector_imm(to, in_lanes(fr.value[x] as uint64, bits))
+            if one != "" {
+                self.emit(one)
+                return to
+            }
+        }
+        if float && !(self.a64_const(fr, x) && !is_dreg(self.a64_home(fr, x))) {
+            self.uses_float = true
+            let r = self.a64_fin(V0, fr, x)
+            self.emit(format("dup {}, v{}.{}[0]", each, r[1:], lane_letter(bits)))
+            return to
+        }
+        let r = self.a64_in("x10", fr, x)
+        self.emit(format("dup {}, {}", each, if bits == 64 { r } else { a64_wname(r) }))
+        return to
+    }
+
+    // What is a number: a lane, a sum, whether all or any lanes are true.
+    fun a64_vec_number(var self, fr: A64Frame, d: int32, op: str, lanes: str, n: int32, v: int32) {
+        let bits = lane_bits(lanes)
+        let each = arrangement(bits)
+        let signed = lanes[0] == 'i'
+        if lanes[0] == 'f' {
+            self.uses_float = true
+            let to = self.a64_fout(V0, d)
+            let one = lane_letter(bits) + to[1:]
+            let x = self.a64_vin(V0, fr, v)
+            if op == "lane" { self.emit(format("mov {}, v{}.{}[{}]", one, x[1:], lane_letter(bits), n)) }
+            else if bits == 64 { self.emit(format("faddp {}, {}", one, lanes_in(x, each))) }
+            else {
+                // l0 + l1 and l2 + l3, then their sum
+                self.emit(format("faddp v0.4s, {}, {}", lanes_in(x, each), lanes_in(x, each)))
+                self.emit(format("faddp {}, v0.2s", one))
+            }
+            self.a64_fst(to, fr, d)
+            return
+        }
+        let to = self.a64_out("x10", d)
+        if op == "all" || op == "any" {
+            self.a64_mask_test(fr, op, v)
+            self.emit(format("and {}, x10, #1", to))
+            return self.a64_st(to, fr, d)
+        }
+        var x = self.a64_vin(V0, fr, v)[1:]
+        var (at, wide, k) = (bits, bits, n)
+        if op == "sum" {
+            // (of lanes up to 16 bits as an int, wider ones wrapping)
+            let (o, sums) = if bits == 64 { ("addp", 64) } else if bits == 32 { ("addv", 32) } else if signed { ("saddlv", 2 * bits) } else { ("uaddlv", 2 * bits) }
+            self.emit(format("{} {}0, v{}.{}", o, lane_letter(sums), x, each))
+            x = "0"
+            at = sums
+            k = 0
+        }
+        let from_ = format("v{}.{}[{}]", x, lane_letter(at), k)
+        if signed && at < 64 { self.emit(format("smov {}, {}", to, from_)) }
+        else { self.emit(format("umov {}, {}", if at == 64 { to } else { a64_wname(to) }, from_)) }
+        self.a64_st(to, fr, d)
+    }
+
+    // Whether `all` or `any` lanes of the mask `v` are true: w10 isn't 0.
+    fun a64_mask_test(var self, fr: A64Frame, op: str, v: int32) {
+        self.emit(format("{} b0, {}", if op == "all" { "uminv" } else { "umaxv" }, lanes_in(self.a64_vin(V0, fr, v), "16b")))
+        self.emit("fmov w10, s0")
+    }
+
+    // The v registers that live across a list's copy (`kept_xmm`), stored
+    // below sp before it (`str`, `stp`) or loaded after.
+    fun a64_kept(var self, save: bool) {
+        let rs = self.kept_xmm
+        if rs.len() == 0 { return }
+        if save { self.emit(format("sub sp, sp, #{}", 16 * rs.len())) }
+        for k in 0..(rs.len() + 1) / 2 {
+            let at = 32 * k
+            if 2 * k + 1 < rs.len() { self.emit(format("{} {}, {}, [sp, #{}]", if save { "stp" } else { "ldp" }, a64_q(rs[2 * k]), a64_q(rs[2 * k + 1]), at)) }
+            else { self.emit(format("{} {}, [sp, #{}]", if save { "str" } else { "ldr" }, a64_q(rs[2 * k]), at)) }
+        }
+        if !save { self.emit(format("add sp, sp, #{}", 16 * rs.len())) }
+    }
+}

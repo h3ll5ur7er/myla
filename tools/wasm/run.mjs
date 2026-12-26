@@ -11,7 +11,7 @@
 // <the engine's message>`, with exit code 1 (MYLA-261, as myla.mjs).
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { Wasi } from "./wasi.mjs";
+import { compileError, Wasi } from "./wasi.mjs";
 import { NodeFs, nodeStdio } from "./node_fs.mjs";
 import { FakeCanvas } from "./canvas.mjs";
 
@@ -42,7 +42,15 @@ try {
 // path without the drive and with `/` (MYLA-940)
 if (process.platform === "win32") pwd = pwd.replace(/^[A-Za-z]:/, "").replaceAll("\\", "/");
 const wasi = new Wasi({ args: [argv0 ?? file, ...rest], env: { ...process.env, PWD: pwd }, fs: new NodeFs(), ...nodeStdio });
-const module = new WebAssembly.Module(readFileSync(file));
+let module;
+try {
+  module = new WebAssembly.Module(readFileSync(file));
+} catch (e) {
+  const why = compileError(e);
+  if (why === e) throw e;
+  process.stderr.write(`error: ${why.message}\n`);
+  process.exit(1);
+}
 // a program that opens a window (MYLA-1145) gets canvas.mjs's fake: at the
 // scale MYLA_CANVAS_SCALE (1), with the events of the JSON file
 // MYLA_CANVAS_EVENTS (a list of [kind, a, b, c]) after its first RESIZE;

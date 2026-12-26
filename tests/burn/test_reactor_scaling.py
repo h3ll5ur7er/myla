@@ -485,6 +485,24 @@ def _ended_cpu_seconds(p: subprocess.Popen) -> float:
     return sum(t.dwHighDateTime << 32 | t.dwLowDateTime for t in times[2:]) / 1e7   # 100 ns units
 
 
+def _ended_cycles(p: subprocess.Popen) -> int | str:
+    """The processor cycles all threads of the ended Windows process `p`
+    took, from its handle (QueryProcessCycleTime), or why they aren't known:
+    whether the counter answers for an ended process is what the figures of
+    a run on Windows are to show (D758)."""
+    import ctypes
+    from ctypes import wintypes
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.QueryProcessCycleTime.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_uint64)]
+        cycles = ctypes.c_uint64()
+        if not k32.QueryProcessCycleTime(int(p._handle), ctypes.byref(cycles)):
+            return f"QueryProcessCycleTime failed: {ctypes.WinError(ctypes.get_last_error())}"
+        return cycles.value
+    except (OSError, AttributeError) as e:
+        return f"QueryProcessCycleTime failed: {e}"
+
+
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class _Built(unittest.TestCase):
     binary = ""
@@ -531,6 +549,11 @@ class RoundTrips(_Built):
 
 
 class Accepts(_Built):
+    def setUp(self):
+        # on Windows, the cycles of each run, by its mode and its number of
+        # waiting tasks (D758)
+        self.cycles: dict[tuple[str, int], list[int | str]] = {}
+
     def cpu(self, waiting: int, connections: bool = True) -> float:
         """The CPU seconds of 200 connections taken beside `waiting` tasks
         accepting, each by exactly one; without `connections`, of the same
@@ -543,6 +566,7 @@ class Accepts(_Built):
             if ON_WINDOWS:
                 p.wait()
                 cpu = _ended_cpu_seconds(p)
+                self.cycles.setdefault((mode, waiting), []).append(_ended_cycles(p))
             else:
                 _, status, usage = os.wait4(p.pid, 0)
                 p.returncode = os.waitstatus_to_exitcode(status)
@@ -566,6 +590,19 @@ class Accepts(_Built):
         twin = min(self.cpu(waiting, connections=False) for _ in range(3))
         return max(whole - twin, 0.0), whole
 
+    def cycle_figures(self) -> str:
+        """`connections_cpu`'s figures in cycles, for the log alone (D758);
+        "" where none were counted."""
+        if not self.cycles:
+            return ""
+        why = next((c for runs in self.cycles.values() for c in runs if isinstance(c, str)), "")
+        if why:
+            return f"; cycles: {why}"
+        best = {run: min(runs) / 1e6 for run, runs in self.cycles.items()}
+        parts = [f"{best['accepts', n] - best['accepts-none', n]:.1f} M beside {n:,} ({best['accepts', n]:.1f} M the run)"
+                 for n in (2000, 200)]
+        return "; cycles: " + ", ".join(parts)
+
     def test_a_connection_wakes_one_accepting_task(self):
         few, few_whole = self.connections_cpu(200)
         many, many_whole = self.connections_cpu(2000)
@@ -575,7 +612,7 @@ class Accepts(_Built):
         # in the log whether it passes or not, so a runner's margin can be
         # compared between commits (Windows counts CPU time in 15.6 ms ticks)
         log_figures(f"Accepts: {many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s "
-                    f"the run), {few:.3f} s beside 200 ({few_whole:.3f} s); limit {1.5 * few + 0.05:.3f} s")
+                    f"the run), {few:.3f} s beside 200 ({few_whole:.3f} s); limit {1.5 * few + 0.05:.3f} s{self.cycle_figures()}")
         self.assertLess(many, 1.5 * few + 0.05,
                         f"{many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s the run), "
                         f"{few:.3f} s beside 200 ({few_whole:.3f} s)")

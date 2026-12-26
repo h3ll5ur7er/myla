@@ -26,6 +26,7 @@ from .hoist import hoist_cows
 from .partmoves import part_moves
 from .loopchecks import loop_checks
 from .ranges import widen_counters
+from .vector_ops import is_vector, is_simd_name, SIMD
 from .anf import Norm, new_norm
 from .lower import async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
 import .ir_x86 as ir_x86
@@ -301,6 +302,20 @@ pub struct CodeGen {
     handed: [str: [int32]],
     passed_on: [str: [int32]],
     tag_enums: [str: bool],         // MYLA-133: the enums whose `==` compares tags only
+    // MYLA-2242: whether the back end keeps std.simd's vectors in registers
+    // and has instructions for their methods (`vectors.my`), in a program
+    // that has any; `no_vectors`: it calls the bodies all the same
+    // (`--no-vectors`, for the tests that hold the two to the same bits);
+    // `simd_path`: std.simd's file, once an error of its own is reported
+    vectors: bool,
+    no_vectors: bool,
+    simd_path: str,
+    // per temporary of the function being emitted, whether it is a vector ([]
+    // in a program without), the %xmm (aarch64: v) registers that live across a list's
+    // copy there (`cow_unique_at_rcx`), and the pool's labels of 16 bytes
+    vec_temps: [bool],
+    kept_xmm: [str],
+    vconst_labels: [int64: str],
     a64: bool,                      // MYLA-163: the target is aarch64 Linux (`ir_a64.my`), else x86-64
     // MYLA-158: the target is wasm32 on WASI (`ir_wasm.my`); each function's
     // words, and those its calls pass (-1: two different counts)
@@ -471,7 +486,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
         keep_ir: false, wants_ftoa: false, inlining: true, inl_names: [], inl_bodies: [], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, no_vectors: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
     }
 }
 
@@ -606,8 +621,11 @@ impl CodeGen {
     // The label of the record of position `line:col` in the current file,
     // made the first time (shared by the backends).
     #test(codegen_on("fun main() {}"), 3, 9)[".Lpos0"] // the first position's record
-    fun position_label(var self, line: int32, col: int32) -> str {
-        let key = format("{}:{}:{}", self.cur_path, line, col)
+    fun position_label(var self, line0: int32, col: int32) -> str {
+        // (a negative line is one of std.simd's file: `load_position`, vectors.my)
+        let path = if line0 < 0 { self.simd_path } else { self.cur_path }
+        let line = line0.abs()
+        let key = format("{}:{}:{}", path, line, col)
         var lab = ""
         match self.pos_labels.get(key) {
             Some(l) => { lab = l },
@@ -619,7 +637,7 @@ impl CodeGen {
                     lab = format(".Lpos{}", self.pos_labels.len())
                 }
                 self.pos_labels[key] = lab
-                let file = self.string_label(self.cur_path)
+                let file = self.string_label(path)
                 self.posdata.push("\t.balign 8")
                 self.posdata.push(format("{}:", lab))
                 self.posdata.push(format("\t.quad {}", file))
@@ -992,12 +1010,14 @@ impl CodeGen {
             Type.TStruct(n, a) => {
                 let info = self.struct_info(n)
                 let sub = self.type_subst(info.type_params, a)
+                let packed = is_simd_name(n)
                 for f in info.fields {
                     let ft = subst_type(f.ty, sub)
+                    let width = if packed { self.elem_size(ft) } else { self.stored_size(ft) }
                     members.push(f.name)
-                    types.push(self.dbg_element(ft))
+                    types.push(if packed { self.dbg_base(ft, width) } else { self.dbg_element(ft) })
                     offs.push(off)
-                    off = off + self.stored_size(ft)
+                    off = off + width
                 }
             },
             Type.TTuple(es) => {
@@ -2082,6 +2102,7 @@ impl CodeGen {
 
     #test(codegen_on("struct P { x: int, y: int }"), "Name", [])[16]
     fun struct_size(self, name: str, args: [Type]) -> int32 {
+        if is_simd_name(name) { return 16 }
         let info = self.struct_info(name)
         let sub = self.type_subst(info.type_params, args)
         var total = 0
@@ -2113,11 +2134,12 @@ impl CodeGen {
     fun field_offset(self, st: Type, field: str) -> int32 {
         let name = struct_name_of(st)
         let info = self.struct_info(name)
+        let packed = is_simd_name(name)
         let sub = self.type_subst(info.type_params, type_args_of(st))
         var off = 0
         for f in info.fields {
             if f.name == field { return off }
-            off = off + self.stored_size(subst_type(f.ty, sub))
+            off = off + if packed { self.elem_size(f.ty) } else { self.stored_size(subst_type(f.ty, sub)) }
         }
         return off
     }
@@ -2285,6 +2307,8 @@ impl CodeGen {
             self.refused.push(CheckErr { line: 0, col: 0, sp: no_span(), msg: "error: no entry point: define '#main' or a function named 'main'", decl: -1, notes: [] })
             return ""
         }
+        self.vectors = !self.no_vectors && self.struct_ix.contains(SIMD + "float32x4")
+        if self.vectors { self.simd_path = self.path_of(self.sig_of(SIMD + "float32x4.load").decl_id) }
         if self.wasm { self.emit_runtime_prelude_wasm(en) } else if self.a64 { self.emit_runtime_prelude_a64(en) } else { self.emit_runtime_prelude(en) }
         // Start from the entry point: every function is emitted once a function
         // emitted calls it, makes it a value or applies it partially (MYLA-108;
@@ -3537,7 +3561,13 @@ impl CodeGen {
         self.emit("cmpq $1, -8(%rdi)")
         self.emit(format("jbe {}", skip))
         self.emit("pushq %rcx")
+        // (the vectors of a loop, whose lists are made unique before it)
+        let n = self.kept_xmm.len()
+        if n > 0 { self.emit(format("subq ${}, %rsp", 16 * n)) }
+        for k in 0..n { self.emit(format("movups %{}, {}(%rsp)", self.kept_xmm[k], 16 * k)) }
         self.emit("call " + clone)
+        for k in 0..n { self.emit(format("movups {}(%rsp), %{}", 16 * k, self.kept_xmm[k])) }
+        if n > 0 { self.emit(format("addq ${}, %rsp", 16 * n)) }
         self.emit("popq %rcx")
         self.emit("movq %rax, (%rcx)")
         self.emit("movq %rax, %rdi")

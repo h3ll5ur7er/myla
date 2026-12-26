@@ -32,13 +32,14 @@ from .diag import render
 // (`--ssa`; `--ssa-stats` also reports what that did on stderr, and with
 // `--emit-ir` the text shows the promoted functions). `no_inline`: no
 // small function copied into its callers (`--no-inline`, for the tests of
-// one function's code). `target`: `x86_64-linux`, `aarch64-linux`
+// one function's code). `no_vectors`: std.simd's methods called, no
+// instruction in their place (`--no-vectors`). `target`: `x86_64-linux`, `aarch64-linux`
 // (MYLA-163), `wasm32-wasi` (MYLA-158) or `x86_64-windows` (MYLA-702)
 // with `--target` (target.my, MYLA-700); by default the
 // target this compiler was built for, the machine's it runs on (MYLA-276).
 // `primitives`: the program may call the raw-memory primitives
 // (`--primitives`, for the tests of their code; an error otherwise).
-struct Mode { debug: bool, emit_ir: bool, frames: bool, ssa: bool, ssa_stats: bool, no_inline: bool, target: Target, primitives: bool, checked: bool }
+struct Mode { debug: bool, emit_ir: bool, frames: bool, ssa: bool, ssa_stats: bool, no_inline: bool, no_vectors: bool, target: Target, primitives: bool, checked: bool }
 
 // (`__io_errno`: the cause of a failed write of the output, MYLA-718)
 #allow(primitive)
@@ -53,6 +54,7 @@ fun emit_asm(prog: Loaded, mode: Mode, stdlib_root: str) -> int32 {
             if mode.emit_ir { g.keep_ir_text() }
             if mode.ssa { g.ssa = true }
             if mode.no_inline { g.inlining = false }
+            if mode.no_vectors { g.no_vectors = true }
             if mode.checked { g.checked = true }
             let asm = g.generate()
             if g.refused.len() > 0 {
@@ -88,12 +90,12 @@ fun main() {
     heap_huge_pages()
     let argv = args()
     if argv.len() < 2 {
-        eprintln("usage: gen_main <file.my> [stdlib_root] [-g] [--emit-ir] [--no-inline] [--checked] [--primitives] [--ssa | --ssa-stats] [--target <t>] [--package name=dir]... [--root dir]")
+        eprintln("usage: gen_main <file.my> [stdlib_root] [-g] [--emit-ir] [--no-inline] [--no-vectors] [--checked] [--primitives] [--ssa | --ssa-stats] [--target <t>] [--package name=dir]... [--root dir]")
         exit(2)
     }
     var opts = load_options(default_stdlib_root())
     opts.runtime = true
-    var mode = Mode { debug: false, emit_ir: false, frames: false, ssa: false, ssa_stats: false, no_inline: false, target: host(), primitives: false, checked: false }
+    var mode = Mode { debug: false, emit_ir: false, frames: false, ssa: false, ssa_stats: false, no_inline: false, no_vectors: false, target: host(), primitives: false, checked: false }
     var j = 2
     while j < argv.len() {
         if argv[j] == "-g" {
@@ -106,6 +108,8 @@ fun main() {
             mode.checked = true
         } else if argv[j] == "--no-inline" {
             mode.no_inline = true
+        } else if argv[j] == "--no-vectors" {
+            mode.no_vectors = true
         } else if argv[j] == "--primitives" {
             mode.primitives = true
         } else if argv[j] == "--ssa" {

@@ -38,7 +38,7 @@ fun main() {
 
 - `nn.sequential(input, layers, seed)` makes a network for samples of the shape `input`.
 - `net.fit(data, how)` trains it, `net.predict(sample)` asks it.
-- The number type is `nn.Real`, which is `float64`. Literals fit it by themselves; convert a variable with `x as nn.Real`.
+- The number type is `nn.Real`, which is `float32`. Literals fit it by themselves; convert a `float64`, as `rng.float()` or a parsed number is, with `x as nn.Real`.
 
 ## Shapes
 
@@ -199,6 +199,8 @@ match net.load("digits.safetensors") {
 
 The format is [safetensors](https://github.com/huggingface/safetensors), which Python's libraries read as well. The names are the layer's number and the part, `0.weight`, `0.bias`. A dense layer's weight has the shape `[features, units]`, the transpose of PyTorch's; a convolution's is the same as there. The layers themselves are not in the file.
 
+`save` writes the numbers as `F32`. `load` takes `F32` and `F64`: a file with `float64` numbers is read too, each rounded to the nearest `float32`.
+
 ## The same result every time
 
 The seed fixes everything random: the first weights, the order of the samples, dropout. The same program with the same seed gives the same network, to the last bit, on every system Myla runs on. Another seed gives another network, often one that learns a little better or worse.
@@ -279,7 +281,7 @@ To give you an idea: on one core of a server, a dense network with 100,000 param
 - **`softmax()` as the last layer with `Loss.CrossEntropy`**: the loss takes it again, and learning is slow. Leave it out.
 - **`g.value(g.relu(x))`** is an index error or an old value: `g` is read before the argument changes it. Write `let y = g.relu(x)`, then `g.value(y)`.
 - **`cannot call the mutating method 'predict' on an immutable receiver`**: declare the network with `var`.
-- **`type mismatch: 'float64' vs …`**: write `x as nn.Real` for a variable of another type.
+- **`type mismatch: 'float64' vs 'float32'`**, or `push value must be '[float32]', found '[float64]'`: write `x as nn.Real` for a number of another type.
 
 ## See also
 

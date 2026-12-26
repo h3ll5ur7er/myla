@@ -212,7 +212,7 @@ def measure(asm: str, units: dict[str, Unit], target: str, tmp: str) -> None:
     with open(src, "w", encoding="utf-8") as fh: fh.write(asm)
     triple = {"x86_64-linux": "x86_64-linux-gnu", "aarch64-linux": "aarch64-linux-gnu", "x86_64-windows": "x86_64-pc-windows-msvc",
               "wasm32-wasi": "wasm32-wasi"}[target]
-    features = ["-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext"] if target == "wasm32-wasi" else []
+    features = ["-mtail-call", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext", "-msimd128"] if target == "wasm32-wasi" else []
     _run(["clang", "--target=" + triple, *features, "-c", "-o", obj, src])
     if target == "wasm32-wasi":
         _run(["wasm-ld", "--stack-first", "-z", "stack-size=8388608", "--strip-debug", "--compress-relocations", "-o", out, obj])

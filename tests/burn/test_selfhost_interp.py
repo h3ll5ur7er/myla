@@ -571,18 +571,22 @@ class SelfHostedInterpParity(unittest.TestCase):
         """While tasks are ready, the tasks waiting for input are looked at
         now and then, not at every turn: 20,000 turns take about as long
         with 400 tasks waiting for the standard input as with none
-        (MYLA-604: a poll a waiting task a turn, 2,321 ms against 151 ms)."""
+        (MYLA-604: a poll a waiting task a turn, 2,321 ms against 151 ms).
+        The best of three runs each, in turn: one interruption of the
+        process would count as the turns' (D760)."""
         if self._binary is None:
             self.skipTest("timing needs the natively built interpreter")
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "waiters.my")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(WAITERS)
-            ms = {}
-            for n in (0, 400):
-                out, err, code, _ = self._run_waiting(path, str(n))
-                self.assertEqual((err, code), ("", 0))
-                ms[n] = int(out.split()[-2])
+            runs: dict[int, list[int]] = {0: [], 400: []}
+            for _ in range(3):
+                for n, took in runs.items():
+                    out, err, code, _ = self._run_waiting(path, str(n))
+                    self.assertEqual((err, code), ("", 0))
+                    took.append(int(out.split()[-2]))
+            ms = {n: min(took) for n, took in runs.items()}
             # where the time goes, for a slow run's figures: what the turns
             # cost once anything waits, and starting the 400 alone (one turn)
             one = int(self._run_waiting(path, "1")[0].split()[-2])
@@ -592,7 +596,7 @@ class SelfHostedInterpParity(unittest.TestCase):
         # had no passing run's figures beside them)
         log_figures(f"Turns: {ms[400]} ms for 20,000 turns beside 400 tasks waiting for input, {ms[0]} ms beside none; "
                     f"limit {2 * ms[0] + 100} ms")
-        self.assertLess(ms[400], 2 * ms[0] + 100, ms)
+        self.assertLess(ms[400], 2 * ms[0] + 100, runs)
 
     @unittest.skipUnless(HOST_TARGET == "x86_64-linux" and shutil.which("strace"),
                          "strace's delays and counts, on x86-64 Linux")

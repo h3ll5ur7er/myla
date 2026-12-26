@@ -19,8 +19,11 @@
 from .checker import Type
 from .codegen import CodeGen, codegen_on, int_width_cg, is_tfloat32, list_has_str, tls_offset, TLS_SIZE
 from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, def_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
-from .ir_x86 import Registers, slots_at, cell_positions, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, read_slots, reads_before_writes, swapped_cmp
+from .ir_x86 import Registers, contains_bool, is_mask_test, slots_at, cell_positions, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, read_slots, reads_before_writes, swapped_cmp
 from .ir_util import int_in, is_char_type, is_float_type, ordered_moves, reachable_blocks, wrapped
+from .vector_ops import is_vector, VECTOR_BYTES
+import .vectors_a64 as vectors_a64  // `vec` and what it needs, methods of CodeGen
+from .vectors_a64 import a64_q, joined_vecs
 
 // The argument words that come in registers (x0 to x7).
 const A64_WORDS: int32 = 8
@@ -36,7 +39,7 @@ const A64_FAR_INSTS: int32 = 15000
 // constant (an integer, or a float's bits), a slot's address, what the slot
 // holds until its last read, or an async function's heap frame.
 #derive(Eq)
-enum Known {
+pub enum Known {
     Nothing,
     Const,
     Address,
@@ -54,7 +57,7 @@ enum Known {
 // terminator) right after a definition of it, so that a store of it that the
 // next line's load forwards is dead (`a64_forward`, MYLA-929). `far`: whether
 // a block may be out of a conditional branch's reach (`A64_FAR_INSTS`).
-struct A64Frame { toff: [int32], soff: [int32], scratch: int32, frame: bool, far: bool, resumes: [int32], once: [bool], known: [Known], value: [int64] }
+pub struct A64Frame { toff: [int32], soff: [int32], scratch: int32, frame: bool, far: bool, resumes: [int32], once: [bool], known: [Known], value: [int64] }
 
 // A frame of the slots at `soff`, for `#test` cases.
 #test([8], true)[A64Frame { toff: [], soff: [8], scratch: 0, frame: true, far: false, resumes: [], once: [], known: [], value: [] }]
@@ -212,12 +215,14 @@ pub fun a64_forward(lines: [str]) -> [str] {
 // The registers `alloc_regs` hands out here (MYLA-1021), beside those the
 // instruction selection uses for itself (x9 to x16, d0 and d1): x19 to x28
 // survive a call (x28 is a frame function's frame), and d8 to d15 (the low
-// half of a v register, which is all that is used); x0 to x7, the argument
+// half of a v register: all that a float uses, and why no vector lives there
+// across a call, MYLA-2243); x0 to x7, the argument
 // words, x8, x17 and the other d registers don't. A call's function value
 // may live in an argument's register (`a64_callee`), and no copy uses any
-// of these.
-#test(true)[Registers { names: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x17"], ncallee: 9, copied: [], early: [], words: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"], floats: ["d2", "d3", "d4", "d5", "d6", "d7", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31"], saved_floats: ["d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15"], first: "x0" }]
-fun a64_registers(frame: bool) -> Registers {
+// of these. `vectors`: the function has some, whose sequences take v2 and v3
+// as well.
+#test(true, false)[Registers { names: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x17"], ncallee: 9, copied: [], early: [], words: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"], floats: ["d2", "d3", "d4", "d5", "d6", "d7", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31"], saved_floats: ["d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15"], first: "x0" }]
+fun a64_registers(frame: bool, vectors: bool) -> Registers {
     var names: [str] = []
     // (the end first: a seed gives `k` the frame cell of an `if` in it,
     // MYLA-2090)
@@ -231,7 +236,7 @@ fun a64_registers(frame: bool) -> Registers {
     names.push("x17")
     var floats: [str] = []
     var saved_floats: [str] = []
-    for k in 2..32 { if k < 8 || k >= 16 { floats.push(format("d{}", k)) } else { saved_floats.push(format("d{}", k)) } }
+    for k in (if vectors { 4 } else { 2 })..32 { if k < 8 || k >= 16 { floats.push(format("d{}", k)) } else { saved_floats.push(format("d{}", k)) } }
     return Registers { names: names, ncallee: ncallee, copied: [], early: [], words: words, floats: floats, saved_floats: saved_floats, first: "x0" }
 }
 
@@ -297,7 +302,7 @@ fun a64_add_imm(v: int64) -> str {
 #test(1065353216)["#1.0000000"] // 1.0f32
 #test(3221225472)["#-2.0000000"] // -2.0f32
 #test(1036831949)[""] // 0.1f32
-fun a64_fmov_imm(bits: int64) -> str {
+pub fun a64_fmov_imm(bits: int64) -> str {
     if a64_is_single(bits) {
         // the exponent and the significand's top four bits where a float64 has them
         let e = ((bits >> 23) & 255) - 127 + 1023
@@ -339,7 +344,7 @@ fun a64_log2(n: int32) -> int32 {
 #test("d9")[true]
 #test("x9")[false]
 #test("")[false]
-fun is_dreg(r: str) -> bool {
+pub fun is_dreg(r: str) -> bool {
     return r.len() > 0 && r[0] == 'd'
 }
 
@@ -384,17 +389,20 @@ fun a64_frameless(lines: [str]) -> [str] {
 
 impl CodeGen {
     // `f` as `myla_<mangled>` for aarch64.
-    fun emit_a64(var self, f: IrFunc, decl_id: int32, line: int32, col: int32, mangled: str) {
+    fun emit_a64(var self, f0: IrFunc, decl_id: int32, line: int32, col: int32, mangled: str) {
+        let f = if self.vectors { joined_vecs(f0) } else { f0 }
         self.cur_file = self.file_number(decl_id)
         self.cur_path = self.path_of(decl_id)
         let tc = touches(f)
         self.temp_uses = use_counts(f, tc)
+        self.vec_temps = []
+        if self.vectors { for t in f.temps { self.vec_temps.push(is_vector(t)) } }
         let reach = reachable_blocks(f)
         // which temporaries are recomputed where they are read, and what
         // lives in a register (`alloc_regs`, x86-64's too; MYLA-1021)
         self.clear_regs(f)
         var fr = self.a64_known(f, def_counts(f, tc))
-        self.alloc_regs(f, reach, tc, a64_registers(f.frame))
+        self.alloc_regs(f, reach, tc, a64_registers(f.frame, contains_bool(self.vec_temps, true)))
         if f.frame { self.saved_regs.push("x28") }
         // the outgoing words: the most any call passes on the stack
         var out = 0
@@ -411,7 +419,15 @@ impl CodeGen {
         // block that aren't live at once
         let ncells = self.alloc_temps(f, tc)
         var cur = 8 * out
-        for off in self.temp_off { fr.toff.push(cur - off - 8) }
+        // (a vector's 16 bytes at a multiple of 16, as `ldr` and `str` have
+        // offsets above 255)
+        for t in 0..f.temps.len() {
+            if self.is_vec(t) && self.temp_reg[t] == "" && self.temp_remat[t] == "" && self.temp_uses[t] > 0 {
+                cur += (cur - self.temp_off[t]) % 16
+                break
+            }
+        }
+        for t in 0..f.temps.len() { fr.toff.push(cur - self.temp_off[t] - (if self.is_vec(t) { VECTOR_BYTES } else { 8 })) }
         cur = cur + 8 * ncells
         var words = 0
         if f.frame {
@@ -513,6 +529,7 @@ impl CodeGen {
                 var i = 0
                 while i < stop {
                     var n = self.a64_checked(fr, insts, i, stop)
+                    if n == 0 && self.vectors { n = self.a64_vec_at(fr, insts, i, stop) }
                     if n == 0 { n = self.a64_elem_access(f, fr, insts, i, stop) }
                     if n > 0 { i = i + n }
                     else {
@@ -581,7 +598,7 @@ impl CodeGen {
         }
         // the slots `alloc_regs` may give a register
         var scalar: [bool] = []
-        for s in f.slots { scalar.push(s.size == 8 && !s.owns && !f.frame) }
+        for s in f.slots { scalar.push(!s.owns && !f.frame && (s.size == 8 || (self.vectors && s.size == VECTOR_BYTES && s.word < 0 && is_vector(s.ty)))) }
         for b in f.blocks {
             for inst in b.insts {
                 match inst {
@@ -998,13 +1015,13 @@ impl CodeGen {
     // position record, as `__panic` takes it).
     // A call of `__trap_<kind>(pos, …)` (D183), its values in x1 and on.
     fun a64_value_trap(var self, trap: str, line: int32, col: int32) {
-        if line <= 0 { self.emit("mov x0, #0") }
+        if line == 0 { self.emit("mov x0, #0") }
         else { self.a64_adr("x0", self.position_label(line, col)) }
         self.emit(format("bl {}", trap))
     }
 
     fun a64_trap(var self, trap: str, line: int32, col: int32) {
-        if line <= 0 { self.emit("mov x1, #0") }
+        if line == 0 { self.emit("mov x1, #0") }
         else { self.a64_adr("x1", self.position_label(line, col)) }
         self.emit(format("bl {}", trap))
     }
@@ -1105,7 +1122,7 @@ impl CodeGen {
                 match insts[last] {
                     Inst.Cmp(d, op, t, x, y) => if d == c { last } else { -1 },
                     Inst.Un(d, op, t, x) => if d == c && op == "!" { last } else { -1 },
-                    Inst.Intr(d, op, args) => if d == c && is_rc_dec(op) { last } else { -1 },
+                    Inst.Intr(d, op, args) => if d == c && (is_rc_dec(op) || is_mask_test(op)) { last } else { -1 },
                     _ => -1,
                 }
             },
@@ -1127,6 +1144,11 @@ impl CodeGen {
                         self.a64_branch(fr, format("cbz {}, ", r), format("cbnz {}, ", r), a, b, labels, next)
                     },
                     Inst.Intr(d, op, args) => {
+                        if let Intrinsic.Vec(name, lanes, n) = op {
+                            self.a64_mask_test(fr, name, args[0])
+                            self.a64_branch(fr, "cbnz w10, ", "cbz w10, ", a, b, labels, next)
+                            return
+                        }
                         self.a64_count(fr, op, args[0])
                         self.a64_branch(fr, "cbz x10, ", "cbnz x10, ", a, b, labels, next)
                     },
@@ -1282,14 +1304,15 @@ impl CodeGen {
     // The operand `[base, index, lsl #n]` of an access of `width` bytes
     // `off` into the element that `elem` finds, or "" when it takes more: only
     // an unchecked element as wide as the access, nothing to be added
-    // (what a loop's second version has, MYLA-1919).
+    // (what a loop's second version has, MYLA-1919), or a vector at so many
+    // bytes (`shift_counter`).
     fun a64_indexed(var self, fr: A64Frame, elem: Inst, off: int32, width: int32) -> str {
         return match elem {
             Inst.Elem(d, c, x, stride, is_str, checked, p) => {
-                if checked || is_str || off != -16 || stride != width || self.a64_const(fr, x) { return "" }
+                if checked || is_str || off != -16 || (stride != width && !(width == VECTOR_BYTES && stride == 1)) || self.a64_const(fr, x) { return "" }
                 let base = self.a64_in("x10", fr, c)
                 let index = self.a64_in("x11", fr, x)
-                if width == 1 { return format("[{}, {}]", base, index) }
+                if stride == 1 { return format("[{}, {}]", base, index) }
                 format("[{}, {}, lsl #{}]", base, index, a64_log2(width))
             }
             _ => ""
@@ -1298,7 +1321,8 @@ impl CodeGen {
 
     // The place of element `i` of the list `c` (of byte `i` of a string), as
     // a register (`c`'s, or `to`, computed) and an offset from it, `i`
-    // checked against the length first when `checked`. Uses x11 and x12.
+    // checked against the length first when `checked`; only that for a `to`
+    // of "". Uses x11 and x12.
     fun a64_elem(var self, f: IrFunc, fr: A64Frame, c: int32, i: int32, stride: int32, is_str: bool, checked: bool, p: Pos, to: str) -> (str, int32) {
         let cell = self.a64_in("x10", fr, c)
         let head = if is_str { 8 } else { 16 }
@@ -1324,6 +1348,7 @@ impl CodeGen {
             }
             self.a64_out_of_line(bad, at0)
         }
+        if to == "" { return ("", 0) }
         if known && fr.value[i] * (stride as int64) < 32000 { return (cell, head + stride * (fr.value[i] as int32)) }
         let x = if known { self.a64_in("x11", fr, i) } else { at }
         let k = a64_log2(stride)
@@ -1356,6 +1381,7 @@ impl CodeGen {
             Inst.Position(d, p) => { self.a64_symbol(fr, d, self.position_label(p.line, p.col)) },
             Inst.Load(d, s) => {
                 if self.temp_remat[d] != "" || self.temp_uses[d] == 0 { return }
+                if self.is_vec(d) { return self.a64_vec_load(fr, d, s) }
                 let src = self.slot_reg[s]
                 if is_dreg(src) { self.a64_fst(src, fr, d) }
                 else if src != "" { self.a64_st(src, fr, d) }
@@ -1367,6 +1393,7 @@ impl CodeGen {
                 }
             },
             Inst.Store(s, v) => {
+                if self.is_vec(v) { return self.a64_vec_store(fr, s, v) }
                 let to = self.slot_reg[s]
                 if is_dreg(to) {
                     let src = self.a64_fin(to, fr, v)
@@ -1410,7 +1437,9 @@ impl CodeGen {
                 self.emit(format("{} {}, {}", a64_store_op(width), src, self.a64_at("x11", fr, p, off, width)))
             },
             Inst.Mov(d, a) => {
-                if is_dreg(self.a64_home(fr, a)) { self.a64_fst(self.a64_home(fr, a), fr, d) }
+                if self.is_vec(d) {
+                    if self.temp_uses[d] > 0 { self.a64_vst(self.a64_vin(self.a64_fout("d0", d), fr, a), fr, d) }
+                } else if is_dreg(self.a64_home(fr, a)) { self.a64_fst(self.a64_home(fr, a), fr, d) }
                 else if is_dreg(self.temp_reg[d]) {
                     let src = self.a64_fin(self.temp_reg[d], fr, a)
                     self.a64_fst(src, fr, d)
@@ -1571,6 +1600,11 @@ impl CodeGen {
                 if self.frames { self.emit("bl __task_exit") } else { self.emit("bl __exit_program") }
             },
             Inst.Elem(d, c, i, stride, is_str, checked, p) => {
+                if self.vectors && self.temp_uses[d] == 0 {
+                    // only checked: the last element of a vector
+                    let unread = self.a64_elem(f, fr, c, i, stride, is_str, checked, p, "")
+                    return
+                }
                 let to = self.a64_out("x10", d)
                 let (base, off) = self.a64_elem(f, fr, c, i, stride, is_str, checked, p, "x10")
                 if off < 4096 { self.emit(format("add {}, {}, #{}", to, base, off)) }
@@ -1679,6 +1713,12 @@ impl CodeGen {
     // A load of `width` bytes at `at` into the temporary `d`, extended as
     // its type `t` holds it (a `float32` element is an s register's).
     fun a64_load(var self, fr: A64Frame, d: int32, width: int32, t: Type, at: str) {
+        if width == VECTOR_BYTES {
+            if self.temp_uses[d] == 0 { return }
+            let to = self.a64_fout("d0", d)
+            self.emit(format("ldr {}, {}", a64_q(to), at))
+            return self.a64_vst(to, fr, d)
+        }
         if is_dreg(self.temp_reg[d]) {
             self.emit(format("ldr {}, {}", if width == 4 { a64_fname(self.temp_reg[d], t) } else { self.temp_reg[d] }, at))
             return
@@ -1700,6 +1740,7 @@ impl CodeGen {
     // The register a store of `width` bytes (`a64_store_op`) takes the
     // temporary `v` of type `t` from: its own, or `r`, loaded.
     fun a64_store_from(var self, r: str, fr: A64Frame, width: int32, v: int32, t: Type) -> str {
+        if width == VECTOR_BYTES { return a64_q(self.a64_vin("d0", fr, v)) }
         let home = self.a64_home(fr, v)
         if is_dreg(home) { return if width == 4 { a64_fname(home, t) } else { home } }
         let src = self.a64_in_z(r, fr, v)
@@ -1997,6 +2038,8 @@ impl CodeGen {
     // An intrinsic, done in place (`Intrinsic` says what each means).
     fun a64_intr(var self, f: IrFunc, fr: A64Frame, d: int32, op: Intrinsic, args: [int32]) {
         match op {
+            // (`a64_vec_at` has done it)
+            Intrinsic.Vec(o, lanes, n) => { self.unplain() },
             Intrinsic.Sqrt => {
                 self.uses_float = true
                 let to = self.a64_fout("d0", d)
@@ -2123,7 +2166,9 @@ impl CodeGen {
                 let done = self.label()
                 self.emit("cmp x12, #1")
                 self.emit(format("b.ls {}", done))
+                self.a64_kept(true)
                 self.emit(format("bl {}", clone))
+                self.a64_kept(false)
                 self.emit(format("str x0, {}", self.a64_at("x11", fr, args[0], 0, 8)))
                 self.emit(format("{}:", done))
                 self.a64_st("x0", fr, d)
@@ -2270,7 +2315,7 @@ fun a64_call_words(inst: Inst) -> int32 {
 
 // The 32-bit name of the 64-bit register `r` (`x10` → `w10`).
 #test("x10")["w10"]
-fun a64_wname(r: str) -> str {
+pub fun a64_wname(r: str) -> str {
     var sb = StringBuilder()
     sb.append("w")
     sb.append(r, 1, r.len())

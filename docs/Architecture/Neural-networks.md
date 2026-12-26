@@ -30,10 +30,12 @@ A project's `[dependencies]` can't name it yet: a path dependency's modules are 
 
 ## Numbers
 
-A `Tensor` is a shape (`[int]`) and a flat, row-major list of `Real`, and `Real` is one `typealias` in [[lib/nn/tensor.my]], `float64` today.
+A `Tensor` is a shape (`[int]`) and a flat, row-major list of `Real`, and `Real` is one `typealias` in [[lib/nn/tensor.my]]: `float32` ([[MYLA-2034]], D643), `float64` until December 2026.
 
-- **Why float64.** Native code computed float32 in double precision when this was chosen, at twice the time. Since [[MYLA-1020]] the two take about the same (`benchmarks/kernels/probes/networks.my`, a copy of the module in float32: 175 ms an epoch against 182, convolutional 177 against 222), and [[MYLA-2034]]'s vectors are what would make float32 the better choice. Finite differences also check a gradient to six digits instead of two.
-- **Why an alias, not `Tensor<T>`.** Generics cost nothing at run time, but every type and function here would carry `<T: Real>`, and a program has no use for two widths at once. Changing the line is tested: `tests.burn.test_nn` runs all cases on a copy with `float32`. When SIMD comes, float32 has twice the lanes and becomes the better choice.
+- **Why float32.** Half the memory for the same time or less since native code computes it in single precision ([[MYLA-1020]]; the times are on [[Development/Benchmarks#nn-in-float32-2026-12-26]]), and four numbers in a vector register, not two. Accuracy is no reason against it: the trainings of the tests and the examples reach what they reached.
+- **What float64 is still for.** Finite differences check a gradient to six digits in float64 and to two in float32. So `tests.burn.test_nn` runs every case natively a second time, on a copy of the library with the line changed back.
+- **Why an alias, not `Tensor<T>`.** Generics cost nothing at run time, but every type and function here would carry `<T: Real>`, and a program has no use for two widths at once. Another width is a change of one line, which that same test holds.
+- **What a program sees of it.** `std.random` and `std.num` give `float64`, so numbers of its own need `as nn.Real`. A file of weights says each tensor's type, and both load.
 
 ## Gradients: a tape
 
