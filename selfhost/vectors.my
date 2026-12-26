@@ -208,16 +208,19 @@ impl Lower {
         return d
     }
 
-    // `xs.store(i, v)`; the body's own way where an argument may change the
-    // list, or the error is a caller's.
+    // `xs.store(i, v)`: the list's place, the index and the vector in the
+    // order of any method's call, then the list made unique. The body's own
+    // way where the error is a caller's.
     fun vec_store(var self, cg: CodeGen, e: Expr, lanes: str, args: [Expr]) -> int32 {
         let root = place_root(args[0])
-        if root == "" || self.lookup(root) < 0 || self.caller >= 0 || args_before_place(args[0], args[1:], root) {
-            return self.direct_call(cg, e, "__list.store", args, -1, false)
-        }
-        let holder = self.place(cg, args[0])
+        if root == "" || self.lookup(root) < 0 || self.caller >= 0 { return self.direct_call(cg, e, "__list.store", args, -1, false) }
+        // (`args_before_place`: an argument may change the list's place)
+        let late = args_before_place(args[0], args[1:], root)
+        let recv = if late { self.held_receiver(cg, args[0], e.id) } else { args[0] }
+        var holder = if late { -1 } else { self.place(cg, recv) }
         let i = self.expr(cg, args[1])
         let v = self.vec(cg, args[2])
+        if late { holder = self.place(cg, recv) }
         let cell = self.temp(Type.TPtr)
         self.add(Inst.Cow(cell, cg.type_of(args[0].id), holder))
         let p = self.vec_place(cg, cell, i, lanes, Pos { line: e.line, col: e.col })

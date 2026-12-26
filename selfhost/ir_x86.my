@@ -2354,6 +2354,7 @@ impl CodeGen {
         for s in f.slots { sreg.push("") }
         self.temp_reg = treg
         self.slot_reg = sreg
+        self.kept_xmm = []
         self.saved_regs = []
     }
 
@@ -2429,6 +2430,10 @@ impl CodeGen {
         var cpre: [int32] = [0]
         // the same with the copies, whose `rep movs` uses %rsi and %rdi too
         var spre: [int32] = [0]
+        // and without the lists made unique, in a function with vectors: the
+        // copy keeps the %xmm registers (`kept_xmm`)
+        let keeps = contains_bool(self.vec_temps, true)
+        var xpre: [int32] = [0]
         // per position, whether it is a call reading all its operands before
         // it clobbers anything (`reads_then_calls`), and the instruction
         var callpos: [bool] = []
@@ -2461,6 +2466,7 @@ impl CodeGen {
                 } else if kind == 1 { sc = sc + 1 }
                 cpre.push(c)
                 spre.push(sc)
+                if keeps { xpre.push(xpre[xpre.len() - 1] + if kind == 2 && !is_unique(inst) { 1 } else { 0 }) }
                 callpos.push(reads_then_calls(inst))
                 callinst.push(inst)
                 // a variable read where it is used is read there (`temp_src`)
@@ -2495,6 +2501,7 @@ impl CodeGen {
             tat.push(tv.len())
             cpre.push(cpre[cpre.len() - 1])
             spre.push(spre[spre.len() - 1])
+            if keeps { xpre.push(xpre[xpre.len() - 1]) }
             callpos.push(false)
             callinst.push(Inst.Init(-1))
             for u in term_uses(f.blocks[b].term) {
@@ -2552,7 +2559,10 @@ impl CodeGen {
         // float temporaries whose interval holds no call (nothing clobbers
         // there) live in %xmm2..%xmm15, which need no save (MYLA-249); the
         // rest go through the scan below like any other value
-        self.alloc_xmm(f, nt, cand, first, last, weight, cpre, pos, tv, tat, rf.floats, false)
+        self.alloc_xmm(f, nt, cand, first, last, weight, if keeps { xpre } else { cpre }, pos, tv, tat, rf.floats, false)
+        if keeps {
+            for r in rf.floats { if list_has_str(self.temp_reg, r) || list_has_str(self.slot_reg, r) { self.kept_xmm.push(r) } }
+        }
         if rf.saved_floats.len() > 0 { self.alloc_xmm(f, nt, cand, first, last, weight, cpre, pos, tv, tat, rf.saved_floats, true) }
         i = 0
         while i < nv {
@@ -3591,6 +3601,16 @@ fun is_float(t: Type) -> bool {
     return match t {
         Type.TFloat(w) => true,
         _ => false,
+    }
+}
+
+// Whether `inst` makes a list unique, which calls only its copy.
+#test(Inst.Intr(1, Intrinsic.Unique("__clone_list_.i32"), [2]))[true]
+#test(Inst.Intr(1, Intrinsic.RunFrame, [2]))[false]
+fun is_unique(inst: Inst) -> bool {
+    return match inst {
+        Inst.Intr(d, op, args) => match op { Intrinsic.Unique(clone) => true, _ => false }
+        _ => false
     }
 }
 
