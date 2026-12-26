@@ -63,6 +63,8 @@ SUITES = [
     "tests.burn.test_slot_scopes",
     # float32 results to the last bit (MYLA-1020)
     "tests.burn.test_float32",
+    # the primitives of the standard library that touch no raw memory (MYLA-2270)
+    "tests.burn.test_std_primitives",
     # the big cells the workers keep (MYLA-2161)
     "tests.burn.test_big_cells",
     # integer overflow, checked and plain (D175)
