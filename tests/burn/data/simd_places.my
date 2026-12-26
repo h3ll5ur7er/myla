@@ -32,6 +32,13 @@ fun first(vs: [int32x4], at: int) -> Option<int> {
     let v = find(vs, at)?
     return Some(total(v + int32x4.splat(1)))
 }
+// (a struct behind an address that a loop reads: no vector itself)
+struct Plain { a: int, b: int, c: int }
+fun weight(p: Plain, n: int) -> int {
+    var s = p.c
+    for i in 0..n { s += p.a * i + p.b }
+    return s
+}
 fun area(s: Shape) -> int {
     return match s {
         Dot(v) => total(v)
@@ -73,6 +80,7 @@ async fun main() {
     h.d.opt = None
     h.d.inner = (4, h.d.inner.1 * float32x4.splat(2.0))
     print(total(h.d.more[1]))
+    print(weight(Plain { a: 2, b: 3, c: 4 }, 5))
     print(h.d.inner.1.sum())
     if let Some(v) = h.d.opt { print(total(v)) } else { print("none") }
     print(first(h.d.more, 1).unwrap_or(-1) + first(h.d.more, 2).unwrap_or(-7))
