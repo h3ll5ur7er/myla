@@ -204,10 +204,12 @@ impl int8 {
     fun count_ones(self) -> int {
         let v: uint64 = (self as uint64) & 0xFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -260,10 +262,12 @@ impl int8 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -837,10 +841,12 @@ impl int16 {
     fun count_ones(self) -> int {
         let v: uint64 = (self as uint64) & 0xFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -897,10 +903,12 @@ impl int16 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -1486,10 +1494,12 @@ impl int32 {
     fun count_ones(self) -> int {
         let v: uint64 = (self as uint64) & 0xFFFFFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -1550,10 +1560,12 @@ impl int32 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFFFFFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -2139,10 +2151,12 @@ impl int64 {
     fun count_ones(self) -> int {
         let v: uint64 = self as uint64
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -2207,10 +2221,12 @@ impl int64 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1)
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -2769,10 +2785,12 @@ impl uint8 {
     fun count_ones(self) -> int {
         let v: uint64 = self as uint64
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -2820,10 +2838,12 @@ impl uint8 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -3273,10 +3293,12 @@ impl uint16 {
     fun count_ones(self) -> int {
         let v: uint64 = self as uint64
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -3328,10 +3350,12 @@ impl uint16 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -3793,10 +3817,12 @@ impl uint32 {
     fun count_ones(self) -> int {
         let v: uint64 = self as uint64
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -3852,10 +3878,12 @@ impl uint32 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFFFFFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -4318,10 +4346,12 @@ impl uint64 {
     fun count_ones(self) -> int {
         let v: uint64 = self
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -4381,10 +4411,12 @@ impl uint64 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1)
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 

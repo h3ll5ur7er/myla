@@ -31,6 +31,7 @@ import std.float as fl
 import std.list as list_m
 import std.option as option_m // `expect` in the test functions
 import std.math as math
+import std.int as int_m // `count_ones`
 import std.random as random // RANSAC's samples, the probabilistic Hough transform
 
 // What a filter takes for the pixels beyond the edge. For a row `abcdefgh`:
@@ -5780,23 +5781,13 @@ pub fun orb(img: Image8, n: int = 500) -> [Feature] {
     return out
 }
 
-// The number of bits set in `v`.
-#test(0xF0F0u64)[8]
-#test(0xFFFFFFFFFFFFFFFFu64)[64]
-fun popcount64(v: uint64) -> int {
-    var x = v - ((v >> 1u64) & 0x5555555555555555u64)
-    x = (x & 0x3333333333333333u64) + ((x >> 2u64) & 0x3333333333333333u64)
-    x = (x + (x >> 4u64)) & 0x0F0F0F0F0F0F0F0Fu64
-    return (x.wrapping_mul(0x0101010101010101u64) >> 56u64) as int
-}
-
 // How different two descriptors are: 0 for equal ones, at most 256.
 #test([1u64, 0u64, 0u64, 3u64], [0u64, 0u64, 0u64, 1u64])[2]
 pub fun hamming(a: [uint64], b: [uint64]) -> int {
     var d = 0
     let n = if a.len() < b.len() { a.len() } else { b.len() }
     for k in 0..n {
-        d += popcount64(a[k] ^ b[k])
+        d += (a[k] ^ b[k]).count_ones()
     }
     return d
 }
@@ -5833,7 +5824,7 @@ pub fun match_features(a: [Feature], b: [Feature], cross_check: bool = true) -> 
         let a2 = da[4 * i + 2]
         let a3 = da[4 * i + 3]
         for j in 0..nb {
-            let d = popcount64(a0 ^ db[4 * j]) + popcount64(a1 ^ db[4 * j + 1]) + popcount64(a2 ^ db[4 * j + 2]) + popcount64(a3 ^ db[4 * j + 3])
+            let d = (a0 ^ db[4 * j]).count_ones() + (a1 ^ db[4 * j + 1]).count_ones() + (a2 ^ db[4 * j + 2]).count_ones() + (a3 ^ db[4 * j + 3]).count_ones()
             if d < dist_a[i] {
                 dist_a[i] = d
                 best_a[i] = j

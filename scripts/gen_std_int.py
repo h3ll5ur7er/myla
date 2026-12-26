@@ -457,10 +457,12 @@ def methods(w: Width) -> list[tuple[str, str, str]]:
         bits64 = "self as uint64"
     neg_note = " (a negative number's are its two's complement's)" if S else ""
     swar = ("    // SWAR: the counts of each 2, 4 and 8 bits side by side, then the\n"
-            "    // bytes' added up by a multiplication into the top byte.\n"
-            "    var x = v - ((v >> 1) & 0x5555555555555555)\n"
-            "    x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)\n"
-            "    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F\n"
+            "    // bytes' added up by a multiplication into the top byte. (Nothing\n"
+            "    // overflows; `wrapping_*` has no position to report, so that a\n"
+            "    // `--checked` build copies the body into its callers too.)\n"
+            "    var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)\n"
+            "    x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)\n"
+            "    x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F\n"
             "    return (x.wrapping_mul(0x0101010101010101) >> 56) as int\n}")
     add_method("count_ones", f"The number of bits set{neg_note}.",
                f"fun count_ones(self) -> int {{\n"
