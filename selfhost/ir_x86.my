@@ -748,6 +748,7 @@ impl CodeGen {
                         // the result's register an operand's already: in
                         // place, without going through %rax
                         if self.emit_bin_in_reg(d, op, rt, a, b, temp_base) { return }
+                        if self.emit_shift_in_reg(d, op, rt, a, b) { return }
                         // the operands swapped when the second is still in
                         // %rax and the order doesn't matter (MYLA-121)
                         if self.swap_operands(op, a, b) {
@@ -1062,7 +1063,7 @@ impl CodeGen {
             Term.Br(c, a, b) => match insts[last] {
                 // a compare-and-swap only the branch reads: its flag (MYLA-162)
                 Inst.Intr(d, op, args) => {
-                    if d != c || self.temp_uses[d] != 1 || !(is_rc_dec(op) || is_cas(op)) { return -1 }
+                    if d != c || self.temp_uses[d] != 1 || !(is_rc_dec(op) || is_cas(op) || is_mask_test(op)) { return -1 }
                     last
                 },
                 // a negated flag only the branch reads: the inverted jump (MYLA-251)
@@ -1177,6 +1178,15 @@ impl CodeGen {
                     let rc = self.rc_dec(is_rc_atomic(op), args[0], temp_base)
                     self.jump_on("e", term, labels, next)
                     return
+                }
+                // a mask's bits, compared with all or none
+                match op {
+                    Intrinsic.Vec(name, lanes, n) => {
+                        self.vec_mask_test(name, args[0])
+                        self.jump_on(if name == "all" { "e" } else { "ne" }, term, labels, next)
+                        return
+                    },
+                    _ => {},
                 }
                 // `lock cmpxchg` sets ZF when it swapped
                 let at = self.atomic_at(args[0], temp_base)
@@ -1691,6 +1701,18 @@ impl CodeGen {
         else if op != "-" && self.reg_of(b) == rd { other = a }
         if other < 0 { return false }
         self.emit(format("{} {}, {}", insn, self.second_operand(op, other, temp_base), rd))
+        return true
+    }
+
+    // `d = a << k` (64-bit, a constant `k`) from a register into another, in
+    // `d`'s; false for anything else.
+    fun emit_shift_in_reg(var self, d: int32, op: str, rt: Type, a: int32, b: int32) -> bool {
+        if op != "<<" || !is_wide(rt) || self.temp_imm[b] == "" || self.temp_reg[d] == "" || self.temp_uses[d] == 0 { return false }
+        let rd = "%" + self.temp_reg[d]
+        let ra = self.reg_of(a)
+        if ra == "" || text_has_xmm(ra) || text_has_xmm(rd) { return false }
+        if ra != rd { self.emit(format("movq {}, {}", ra, rd)) }
+        self.emit(format("shlq ${}, {}", imm_int(self.temp_imm[b]) & 63, rd))
         return true
     }
 
@@ -2394,7 +2416,9 @@ impl CodeGen {
                 ii = ii + 1
             }
         }
-        let depth = loop_depths(f, reach)
+        var depth = loop_depths(f, reach)
+        for b in self.cold { depth[b] = 0 }
+        self.cold = []
 
         // what each reachable instruction and terminator reads and writes, in
         // emission order (`tv[tat[p]]` up to `tv[tat[p + 1]]` at position p:
@@ -3601,6 +3625,16 @@ fun is_float(t: Type) -> bool {
     return match t {
         Type.TFloat(w) => true,
         _ => false,
+    }
+}
+
+// Whether `op` tells whether all or any lanes of a mask are true.
+#test(Intrinsic.Vec("all", "bool32x4", 0))[true]
+#test(Intrinsic.Vec("sum", "int32x4", 0))[false]
+fun is_mask_test(op: Intrinsic) -> bool {
+    return match op {
+        Intrinsic.Vec(name, lanes, n) => name == "all" || name == "any"
+        _ => false
     }
 }
 

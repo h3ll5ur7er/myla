@@ -284,8 +284,7 @@ impl CodeGen {
         let bits = lane_bits(lanes)
         let signed = lanes[0] == 'i'
         if op == "all" || op == "any" {
-            self.emit(format("pmovmskb {}, %eax", self.vec_in(x, X0)))
-            self.emit(if op == "all" { "cmpl $0xFFFF, %eax" } else { "testl %eax, %eax" })
+            self.vec_mask_test(op, x)
             self.emit(if op == "all" { "sete %al" } else { "setne %al" })
             self.emit("movzbl %al, %eax")
             self.store_temp(d, temp_base)
@@ -344,6 +343,13 @@ impl CodeGen {
             if signed || bits < 32 { self.emit("movslq %eax, %rax") }
         }
         self.store_temp(d, temp_base)
+    }
+
+    // The flags of whether `all` lanes of the mask `x` are true (equal), or
+    // `any` (not equal).
+    fun vec_mask_test(var self, op: str, x: int32) {
+        self.emit(format("pmovmskb {}, %eax", self.vec_in(x, X0)))
+        self.emit(if op == "all" { "cmpl $0xFFFF, %eax" } else { "testl %eax, %eax" })
     }
 
     fun vec_int_lane(var self, d: int32, bits: int32, signed: bool, n: int32, x: int32, temp_base: int32) {

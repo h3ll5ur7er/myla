@@ -198,13 +198,27 @@ struct Loop {
 #test(codegen_on("fun f() {}"), indexing_loop([Inst.Call(-1, "f", [])]))[indexing_loop([Inst.Call(-1, "f", [])])] // a call may do anything
 #test(codegen_on("fun f() {}"), indexing_loop([Inst.Store(1, 5)]))[indexing_loop([Inst.Store(1, 5)])] // another list each turn
 #test(codegen_on("fun f() {}"), indexing_loop([Inst.Store(2, 4)]))[indexing_loop([Inst.Store(2, 4)])] // the end moves
-pub fun loop_checks(cg: CodeGen, f0: IrFunc) -> IrFunc {
-    if f0.frame { return f0 }
+pub fun loop_checks(cg: CodeGen, f0: IrFunc) -> IrFunc { return with_cold_blocks(cg, f0).0 }
+
+// `loop_checks`, and the blocks of the loops that were there: they run only
+// when a test before them failed, so the registers go to the others first
+// (`alloc_regs`).
+pub fun with_cold_blocks(cg: CodeGen, f0: IrFunc) -> (IrFunc, [int32]) {
+    if f0.frame { return (f0, []) }
     var f = f0
+    var cold: [int32] = []
     for lp in inner_loops(f0) {
-        if let Some(g) = unchecked_version(cg, f, lp.0, lp.1) { f = g }
+        if let Some(g) = unchecked_version(cg, f, lp.0, lp.1) {
+            f = g
+            var inside = false
+            for b in f0.order {
+                if b == lp.0 { inside = true }
+                if inside { cold.push(b) }
+                if b == lp.1 { inside = false }
+            }
+        }
     }
-    return f
+    return (f, cold)
 }
 
 // The loops with no other in them whose blocks check an element: the first
@@ -1760,15 +1774,13 @@ impl Loop {
         let long = Type.TInt(64, true)
         for (d, p) in places.items() {
             if p.shift == 0 || self.shifted.contains(p.shift) { continue }
-            let ty = self.f.slots[self.counter].ty
-            let i = self.temp(ty)
+            // (a narrower counter is extended to 64 bits as it is)
+            let i = self.temp(self.f.slots[self.counter].ty)
             self.add(Inst.Load(i, self.counter))
-            let wide = self.temp(long)
-            self.add(Inst.Cast(wide, ty, long, i))
             let by = self.temp(long)
             self.add(Inst.Const(by, long, p.shift as int64))
             let t = self.temp(long)
-            self.add(Inst.Bin(t, "<<", long, long, wide, by, Pos { line: 0, col: 0 }))
+            self.add(Inst.Bin(t, "<<", long, long, i, by, Pos { line: 0, col: 0 }))
             self.shifted[p.shift] = t
         }
     }
