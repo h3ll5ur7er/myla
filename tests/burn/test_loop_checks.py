@@ -284,6 +284,36 @@ CASES = {
     for i in 0u8..n { s = s * 3 + xs[i.wrapping_add(f)] }
     return s % 1000
 }""", "narrow(up_to(if a > 200 { 300 } else { 4 }), a as uint8, b as uint8)", [(0, 4), (0, 5), (254, 4), (254, 2), (250, 7), (1, 4)]),
+    # an index of 8 or 16 bits that wraps to a negative one, or to one that is
+    # in the list, while the sum it wrapped from is in the list as well
+    "wraps8": ("""fun wraps8(xs: [int], f: int8, n: int8) -> int {
+    var s = 0
+    for i in 0i8..n { s = (s * 3 + xs[f.wrapping_add(i)]) % 1000003 }
+    return s
+}""", "wraps8(up_to(300), a as int8, b as int8)", [(120, 8), (120, 9), (127, 1), (127, 2), (0, 127), (-128, 1)]),
+    "counts8": ("""fun counts8(xs: [int], f: int8, n: int) -> int {
+    var s = 0
+    var at = f
+    for i in 0..n {
+        s = (s * 3 + xs[at]) % 1000003
+        at = at.wrapping_add(1i8)
+    }
+    return s
+}""", "counts8(up_to(300), a as int8, b)", [(100, 28), (100, 29), (0, 128), (0, 129), (-1, 3)]),
+    "closed8": ("""fun closed8(xs: [int], a: int8, n: int8) -> int {
+    var s = 0
+    var i = a
+    while i <= n {
+        s = (s * 3 + xs[i]) % 1000003
+        i = i.wrapping_add(1i8)
+    }
+    return s
+}""", "closed8(up_to(300), a as int8, b as int8)", [(100, 126), (100, 127), (127, 127), (0, 5)]),
+    "wraps16": ("""fun wraps16(xs: [int], f: uint16, n: uint16) -> int {
+    var s = 0
+    for i in 0u16..n { s = (s * 3 + xs[i.wrapping_add(f)]) % 1000003 }
+    return s
+}""", "wraps16(up_to(if a == 65535 { 9 } else { 65600 }), a as uint16, b as uint16)", [(65530, 6), (65530, 9), (0, 300), (65535, 2)]),
     "wide": ("""fun wide(xs: [int], f: int64, n: int64) -> int {
     var s = 0
     for i in f - 1i64..n { s = s * 3 + xs[i + 1i64] }
@@ -613,6 +643,39 @@ class Traps(Same):
             self.assertFalse(all(errors), name)
         self.assertIn("list index 4 out of bounds (len 4)", got["first_bad", "2", "3"][1])
         self.assertIn("integer overflow", got["overflows", "2147483639", "4"][1])
+
+    def test_a_list_longer_than_an_int32_counts(self) -> None:
+        """The index 2147483640 + i wraps to a negative one while the sum is
+        still in the list, so the loop must run checked. Its elements take no
+        memory, and the interpreter would take minutes to make it: what it
+        prints is written down."""
+        source = """import std.process as process
+
+fun far(xs: [()], r: int, n: int) -> int {
+    var s = 0
+    for i in 0..n {
+        xs[SUM]
+        s += 1
+    }
+    return s
+}
+
+fun main() {
+    var xs: [()] = []
+    for i in 0..2147483647 { xs.push(()) }
+    for i in 0..50 { xs.push(()) }
+    print(far(xs, 2147483640, 8))
+    print(far(xs, 2147483640, 20))
+}
+"""
+        for checked, total, error in ((False, "r.wrapping_add(i)", "list index -2147483648 out of bounds (len 2147483697)"),
+                                      (True, "r + i", "integer overflow")):
+            with self.subTest(checked=checked), tempfile.TemporaryDirectory() as tmp:
+                binary = os.path.join(tmp, "long")
+                native_build(Program(write_program(tmp, source.replace("SUM", total))), binary, checked=checked)
+                argv, exe = run_argv(binary)
+                p = subprocess.run(argv, executable=exe, capture_output=True, text=True, timeout=600)
+                self.assertEqual((p.stdout, p.stderr.splitlines()[:1], p.returncode), ("8\n", ["runtime error: " + error], 1))
 
     def test_async_functions(self) -> None:
         source = """import std.process as process

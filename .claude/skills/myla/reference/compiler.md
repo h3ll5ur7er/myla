@@ -63,7 +63,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `inline.my` | 433 | Small scalar leaf functions of the same module copied into callers (`inlinable`, `inline_calls`, `merge_blocks`) |
 | `partmoves.my` | 949 | A part of a value (field, payload, place behind `var self`) moved at its last use (`part_moves`, MYLA-2070) |
 | `hoist.my` | 557 | A loop's list copy-on-write check made once before it (`hoist_cows`, MYLA-251), a list behind `var self` too (MYLA-1919) |
-| `loopchecks.my` | 1992 | A second version of an innermost loop without its element checks (a checked build's overflow checks too), chosen by tests of the first and last index before it (`loop_checks`, `Form`, `Expr`; MYLA-1919); the checked loop stays for every other case |
+| `loopchecks.my` | 2012 | A second version of an innermost loop without its element checks (a checked build's overflow checks too), chosen by tests of the first and last index before it (`loop_checks`, `Form`, `Expr`; MYLA-1919); the checked loop stays for every other case |
 | `ranges.my` | 311 | Counter `+ 1` proven not to overflow retyped int64 (`widen_counters`, MYLA-251) |
 | `ssa.my` | 604 | D123 prototype: scalar slots promoted (Braun et al.), back to temps+movs; only with `--ssa` |
 | `ownership.my` | 209 | `expand_ownership`: retain/drop/cow/deep/clone → loads, `intr rc_inc/rc_dec`, calls of per-type routines |

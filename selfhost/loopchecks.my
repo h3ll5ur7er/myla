@@ -20,9 +20,10 @@
 // What is known of an integer in the loop is a `Form`: a multiple of the
 // loop's counter, plus multiples of values the loop doesn't change, plus a
 // constant. An int32's arithmetic wraps, so a form tells the value modulo
-// 2^32 (`bits`); as an index in bounds is a number below 2^31, the sum
-// computed on 64 bits before the loop is the wrapped one whenever it is in
-// bounds. In the unchecked loop an element's address is then a multiple of
+// 2^32 (`bits`); as an index of a list of less than 2^31 elements is a number
+// below that, the sum computed on 64 bits before the loop is the wrapped one
+// whenever it is in bounds (a longer list's loop stays checked,
+// `test_length`). In the unchecked loop an element's address is then a multiple of
 // the counter on from a base computed before it, and the arithmetic of the
 // index, which nothing reads any more, goes.
 //
@@ -33,7 +34,7 @@
 from .checker import Type, subst_type, type_name
 from .codegen import CodeGen, codegen_on
 from .ir import IrFunc, IrBlock, Inst, Term, Pos, Intrinsic, successors, inst_uses, term_uses, plain_scalar, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
-from .ir_util import reachable_blocks
+from .ir_util import reachable_blocks, int_in
 from .ssa import rename_uses, rename_term
 
 // A value the loop doesn't change, by its number in `Loop.exprs`, `n` times.
@@ -128,6 +129,8 @@ const MEMORY: int32 = -1
 const LOCALS: int32 = -2
 // A counter of 64 bits stays below it, so that no sum here wraps.
 const FAR: int64 = 281474976710656
+// The largest int32: each index of a list of at most this length is one.
+const LONGEST: int64 = 2147483647
 
 struct Loop {
     f: IrFunc,
@@ -178,6 +181,7 @@ struct Loop {
     tested: [Form],
     indexes: [(Form, int32)],
     fitting: [(Form, Form, int32)],
+    short: [int32],
     // the block being written, and those written before the loop
     cur: int32,
     pre: [int32],
@@ -343,7 +347,7 @@ fun loop_at(f: IrFunc, head: int32, latch: int32) -> Option<Loop> {
     return Some(Loop {
         f: f, defs: defs, head: head, latch: latch, entry: entry, blocks: blocks, inside: inside,
         stores: stores, store_at: store_at, clobbered: clobbered, steps: steps, param_writes: [], elem_refs: false, retains: false, elem_cows: false,
-        counter: -1, ahead: 0, closed: false, cuts: [], exprs: [], types: [], vals: vals, held: [:], early: [], addressed: addressed, made: [:], sums: [], bases: [], sums_checked: [:], trusting: false, dropped: [:], tested: [], indexes: [], fitting: [],
+        counter: -1, ahead: 0, closed: false, cuts: [], exprs: [], types: [], vals: vals, held: [:], early: [], addressed: addressed, made: [:], sums: [], bases: [], sums_checked: [:], trusting: false, dropped: [:], tested: [], indexes: [], fitting: [], short: [],
         cur: -1, pre: [],
     })
 }
@@ -1467,11 +1471,23 @@ impl Loop {
         self.test(">=", Type.TInt(64, true), x, self.constant_temp(0))
     }
 
+    // Leaves for it when the cell `e` is so long that a number below its
+    // length may be no int32: the index in the loop is then the wrapped one,
+    // which is negative, not the sum tested here. Asked of every cell, as a
+    // length that is no int32 may be the loop's end too.
+    fun test_length(var self, e: int32) {
+        if int_in(self.short, e) { return }
+        self.short.push(e)
+        let n = self.length_temp(e)
+        self.test("<=", Type.TInt(64, false), n, self.constant_temp(LONGEST))
+    }
+
     // Leaves for it unless `f` is an index of the cell `e` in the first turn:
     // below its length as an unsigned number.
     fun test_below(var self, f: Form, e: int32) {
         for t in self.indexes { if t.0.atoms == f.atoms && t.0.c == f.c && t.1 == e { return } }
         self.indexes.push((f, e))
+        self.test_length(e)
         let x = self.sum(f)
         self.test("<", Type.TInt(64, false), x, self.length_temp(e))
     }
@@ -1548,6 +1564,7 @@ impl Loop {
             return
         }
         self.test_not_negative(low)
+        self.test_length(cell)
         let left = plus(high, one(self.length(cell)), -1)
         if left.atoms.len() > 0 || left.c >= 0 {
             // (one more is the loop's end, mostly there already; as the last
@@ -1969,24 +1986,27 @@ fun indexing_loop(extra: [Inst]) -> IrFunc {
     ])
 }
 
-// The same with its second version: L3 compares n with the length, L4 enters
-// the unchecked loop L5.
+// The same with its second version: L3 tests that the list isn't too long for
+// an int32, L4 compares n with its length, L5 enters the unchecked loop L6.
 fun both_versions() -> IrFunc {
     let int = Type.TInt(32, true)
+    let long = Type.TInt(64, true)
     let list = Type.TList(int)
     let pos = Pos { line: 2, col: 5 }
     var f = indexing_loop([])
-    // n, the list, its length, whether it is long enough; the loop's own;
-    // the element's address
-    for t in [int, list, Type.TInt(64, true), Type.TBool, int, list, Type.TPtr, int, int, int, int, int, Type.TBool, list, int, Type.TPtr] { f.temps.push(t) }
+    // the list, its length, the longest, whether it is shorter; n, the list,
+    // its length, whether it is long enough; the loop's own; the element's
+    // address
+    for t in [list, long, long, Type.TBool, int, list, long, Type.TBool, int, list, Type.TPtr, int, int, int, int, int, Type.TBool, list, int, Type.TPtr] { f.temps.push(t) }
     f.blocks[0].term = Term.Br(3, 3, 2)
-    f.blocks.push(IrBlock { insts: [Inst.Load(13, 2), Inst.Load(14, 1), Inst.LoadAt(15, 14, 0, 8), Inst.Cmp(16, "<=", Type.TInt(64, false), 13, 15)], term: Term.Br(16, 4, 1) })
-    f.blocks.push(IrBlock { insts: [], term: Term.Jmp(5) })
+    f.blocks.push(IrBlock { insts: [Inst.Load(13, 1), Inst.LoadAt(14, 13, 0, 8), Inst.Const(15, long, LONGEST), Inst.Cmp(16, "<=", Type.TInt(64, false), 14, 15)], term: Term.Br(16, 4, 1) })
+    f.blocks.push(IrBlock { insts: [Inst.Load(17, 2), Inst.Load(18, 1), Inst.LoadAt(19, 18, 0, 8), Inst.Cmp(20, "<=", Type.TInt(64, false), 17, 19)], term: Term.Br(20, 5, 1) })
+    f.blocks.push(IrBlock { insts: [], term: Term.Jmp(6) })
     f.blocks.push(IrBlock { insts: [
-        Inst.Load(17, 0), Inst.Load(26, 1), Inst.Load(27, 0), Inst.Elem(28, 26, 27, 4, false, false, Pos { line: 0, col: 0 }), Inst.LoadAt(20, 28, 0, 4),
-        Inst.Check(20, "shift", pos), Inst.Const(21, int, 1), Inst.Bin(22, "+", int, int, 17, 21, pos), Inst.Store(0, 22), Inst.Load(23, 0),
-        Inst.Load(24, 2), Inst.Cmp(25, "<", int, 23, 24),
-    ], term: Term.Br(25, 5, 2) })
-    f.order = [0, 3, 4, 5, 1, 2]
+        Inst.Load(21, 0), Inst.Load(30, 1), Inst.Load(31, 0), Inst.Elem(32, 30, 31, 4, false, false, Pos { line: 0, col: 0 }), Inst.LoadAt(24, 32, 0, 4),
+        Inst.Check(24, "shift", pos), Inst.Const(25, int, 1), Inst.Bin(26, "+", int, int, 21, 25, pos), Inst.Store(0, 26), Inst.Load(27, 0),
+        Inst.Load(28, 2), Inst.Cmp(29, "<", int, 27, 28),
+    ], term: Term.Br(29, 6, 2) })
+    f.order = [0, 3, 4, 5, 6, 1, 2]
     return f
 }
