@@ -10,7 +10,7 @@ from std.ioerror import IoError, io_error_name
 import std.list as list_m // `filled`
 import std.float as fl // `is_nan`
 import std.option as option_m // `expect` in the tests
-from ..pixels import converted, sample_size, Order
+from ..pixels import converted, Order
 
 // The most pixels a decoder allocates unless told otherwise: 2^28.
 pub const MAX_PIXELS: int64 = 0x10000000
@@ -711,7 +711,7 @@ impl<S: Sample> Image<S> {
         let ch = self.layout.channels()
         let d = self.data
         var out = list_m.filled(k.w * k.h * ch, S.from_unorm8(0u8))
-        out.copy_runs(sample_size(out), 0, k.w * ch, d, (k.y * self.width + k.x) * ch, self.width * ch, k.w * ch, k.h)
+        out.copy_runs(0, k.w * ch, d, (k.y * self.width + k.x) * ch, self.width * ch, k.w * ch, k.h)
         return Image { width: k.w, height: k.h, layout: self.layout, data: out }
     }
 
@@ -724,7 +724,7 @@ impl<S: Sample> Image<S> {
             return
         }
         let ch = self.layout.channels()
-        self.data.copy_runs(sample_size(list_m.filled(16, S.from_unorm8(0u8))), (k.y * self.width + k.x) * ch, self.width * ch,
+        self.data.copy_runs((k.y * self.width + k.x) * ch, self.width * ch,
                             s.data, ((k.y - y) * s.width + (k.x - x)) * ch, s.width * ch, k.w * ch, k.h)
     }
 
@@ -771,7 +771,7 @@ impl<S: Sample> Image<S> {
         let stride = self.width * self.layout.channels()
         let d = self.data
         var out = list_m.filled(d.len(), S.from_unorm8(0u8))
-        out.copy_runs(sample_size(out), (self.height - 1) * stride, -stride, d, 0, stride, stride, self.height)
+        out.copy_runs((self.height - 1) * stride, -stride, d, 0, stride, stride, self.height)
         return Image { width: self.width, height: self.height, layout: self.layout, data: out }
     }
 
@@ -867,21 +867,18 @@ fun turned<S: Sample>(img: Image<S>, ry: int, dy: int, cx: int, dx: int) -> Imag
 // The samples being moved by the flips and turns.
 struct Pixels<S> {
     out: [S],
-    // `sample_size` of it
-    size: int64,
 }
 
 // Room for `n` samples to be moved to.
 fun room_for<S: Sample>(n: int) -> Pixels<S> {
-    let out = list_m.filled(n, S.from_unorm8(0u8))
-    return Pixels { size: sample_size(out), out: out }
+    return Pixels { out: list_m.filled(n, S.from_unorm8(0u8)) }
 }
 
 impl<S: Sample> Pixels<S> {
     // Copies `count` pixels of `ch` samples, from `d` at `i` on, one after
     // the other, to `out` at `j` on, `step` samples apart.
     fun copy(var self, d: [S], i: int, j: int, step: int, count: int, ch: int) {
-        if !self.out.move_pixels(self.size, j, step, d, i, count, ch) {
+        if !self.out.move_pixels(j, step, d, i, count, ch) {
             self.copy_samples(d, i, j, step, count, ch)
         }
     }
