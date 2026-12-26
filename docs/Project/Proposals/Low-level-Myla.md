@@ -398,9 +398,9 @@ Nanoseconds a step (a multiply-add, a number, a pixel), x86-64, the fastest of m
 - **Not offered: the fused multiply-add.** It rounds once where `a * b + c` rounds twice, so the last bit differs. In [[Project/Proposals/Hardware-acceleration]] nn's prediction changed with it. x86-64 has it only since AVX2 and simd128 doesn't, so a version with the same bits everywhere would be computed in software, slower than the two operations.
 - **`popcnt` on x86-64** would take 0.39 ns where today's body takes 1.8. D641's "nothing is detected" rules it out, and only `std.image.imgproc`'s feature matching would notice.
 
-The bodies are ordinary Myla. This one runs today, and would move to `std.int`:
+The bodies are ordinary Myla. Two of them, which are in `std.int` now:
 
-```myla
+```myla fragment
 impl uint32 {
     // The bits moved `n` places up, those pushed out coming in below.
     fun rotate_left(self, n: int) -> uint32 {
@@ -418,7 +418,9 @@ impl uint64 {
         return b * d + ((a * d) >> 32) + ((b * c) >> 32) + (mid >> 32)
     }
 }
+```
 
+```myla
 fun main() {
     print(f"{0x80000001u32.rotate_left(4):#x} {0x80000001u32.rotate_left(0):#x}")
     print(0xffffffffffffffffu64.mul_high(0xffffffffffffffff) == 0xfffffffffffffffe)
@@ -445,7 +447,7 @@ SHA-256's Σ1, before:
 x = e as uint64; x = (x << 32u64) | x; y = x >> 6u64; y = (x >> 11u64) ^ y; y = (x >> 25u64) ^ y; t = y as uint32
 ```
 
-and after (proposed; the method doesn't exist yet):
+and after:
 
 ```myla fragment
 t = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25)
