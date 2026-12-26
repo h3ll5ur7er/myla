@@ -100,11 +100,20 @@ async fun main() {
         for x in xs { sum += x as int64 }
         print(f"{then} {status_mb("VmRSS")} {sum}")
     }
+    if mode == "trim" { await trim(ns[0]) }
     if mode == "tasks" { await tasks(ns[0], ns[1], ns[2]) }
 }
 """
 
-ALONE = "async fun tasks(k: int, n: int, mb: int) { print(0) }"
+ALONE = """async fun tasks(k: int, n: int, mb: int) { print(0) }
+
+#allow(primitive)
+async fun trim(mb: int) {
+    print(work(mb))
+    let then = status_mb("VmRSS")
+    __heap_trim()
+    print(f"{then} {status_mb("VmRSS")}")
+}"""
 
 # `k` tasks making `n` cells each: their page faults, what is resident once
 # they ended and a second and a half later, and the peak. Every worker maps its
@@ -132,6 +141,27 @@ async fun start(dir: str, workers: int) -> int {
     var n = 0
     for x in await task.all(jobs) { n += x }
     return n
+}
+
+// A cell of `mb` MB freed by each of the workers, which all hold one at once.
+fun one_each(dir: str, i: int, workers: int, mb: int) -> int {
+    let xs = list.filled(mb * 1048576 - 1024, 7u8)
+    let n = arrive(dir, i, workers)
+    return n * xs[xs.len() / 2] as int
+}
+
+#allow(primitive)
+async fun trim(mb: int) {
+    let (dir, workers) = (args()[3], num.parse_int32(args()[4]).unwrap_or(0))
+    let started = await start(dir, workers)
+    var fs: [async () -> int] = []
+    for i in 0..workers { fs.push(async () => one_each(f"{dir}/cells", i, workers, mb)) }
+    var sum = 0
+    for x in await task.all(fs) { sum += x }
+    print(sum)
+    let then = status_mb("VmRSS")
+    __heap_trim()
+    print(f"{then} {status_mb("VmRSS")}")
 }
 
 async fun tasks(k: int, n: int, mb: int) {
@@ -294,6 +324,20 @@ class BigCells(unittest.TestCase):
                 self.assertLess(later, 20)        # and given back
                 (_, later), _ = self.run_mode(name, "after", 50, 300)
                 self.assertGreater(later, 49)     # not before its time
+
+    def test_a_trim_gives_every_kept_cell_back(self):
+        # `__heap_trim`, at once and whoever calls it (MYLA-2271)
+        (total, then, later), _ = self.run_mode("alone", "trim", 50)
+        self.assertEqual(total, 7)
+        self.assertGreater(then, 49)
+        self.assertLess(later, 20)
+        for workers in (1, 4):
+            with self.subTest(workers=workers), tempfile.TemporaryDirectory() as there:
+                os.mkdir(os.path.join(there, "cells"))
+                (total, then, later), _ = self.run_mode("tasks", "trim", 30, there, workers, workers=workers)
+                self.assertEqual(total, 7 * workers)
+                self.assertGreater(then, 29 * workers)      # each worker kept its own
+                self.assertLess(later, 20)
 
     def test_the_peak_is_what_it_was(self):
         for name in self.binaries:

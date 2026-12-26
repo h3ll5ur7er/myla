@@ -1,6 +1,8 @@
-"""Burn tests: a primitive the standard library is to use once the seeds know
-it (MYLA-2270): `__plain_size(xs)`, the bytes of an element of the list `xs`
-that can be copied as bytes."""
+"""Burn tests: two primitives the standard library is to use once the seeds
+know them (MYLA-2270, MYLA-2271): `__plain_size(xs)`, the bytes of an element
+of the list `xs` that can be copied as bytes, and `__heap_trim()`, which gives
+the big cells the workers keep back to the system (what it gives back is
+measured in test_big_cells)."""
 import os
 import subprocess
 import tempfile
@@ -77,6 +79,41 @@ NATIVE = {"bool": 1, "uint8": 1, "int8": 1, "uint16": 2, "int": 4, "char": 4, "f
           "()": 0, "Nothing": 0, "str": 0, "[uint8]": 0, "[int: int]": 0, "Named": 0, "Pair<int, str>": 0,
           "Option<str>": 0, "Tree": 0, "() -> int": 0}
 
+# Cells freed and kept, given back, taken again: nothing is given back twice
+# or read after; TASKS or not (the runtime's allocator is another one).
+TRIM = """import std.list as list
+import std.task as task
+
+fun work(mb: int, v: uint8) -> int {
+    let xs = list.filled(mb * 1048576, v)
+    return xs[0] as int + xs[xs.len() - 1] as int
+}
+
+#allow(primitive)
+async fun turns(n: int) -> int {
+    var sum = 0
+    for i in 0..n {
+        sum += work(17 + i % 3, 1u8)
+        __heap_trim()
+        await task.yield()
+        __heap_trim()
+    }
+    return sum
+}
+
+#allow(primitive)
+async fun main() {
+    __heap_trim()
+    let live = list.filled(20 * 1048576, 7u8)
+    MANY
+    __heap_trim()
+    print(live[live.len() - 1])
+}
+"""
+ONE = "print(await turns(12))"
+TASKS = "print((await task.all([async () => await turns(4), async () => await turns(4), async () => await turns(4)])).sum(0))"
+
+
 class StdPrimitives(unittest.TestCase):
     maxDiff = None
 
@@ -98,12 +135,21 @@ class StdPrimitives(unittest.TestCase):
         want = "".join(f"{name} 0 0 0\n" for name in NATIVE) + "0 0\n"
         self.assertEqual(self.interpreted(SIZES), (want, "", 0))
 
+    def test_the_heap_trimmed(self):
+        for name, many in (("one", ONE), ("tasks", TASKS)):
+            source = TRIM.replace("MANY", many)
+            with self.subTest(program=name):
+                self.assertEqual(self.interpreted(source), ("24\n7\n", "", 0))
+                if CAN_BUILD_NATIVE:
+                    self.assertEqual(self.native(source), ("24\n7\n", "", 0))
+
     def test_what_they_take(self):
         for call, message in (
                 ("__plain_size()", "__plain_size() takes 1 argument(s)"),
                 ("__plain_size([1], [2])", "__plain_size() takes 1 argument(s)"),
                 ("__plain_size(1)", "__plain_size() takes a list, found 'int32'"),
-                ('__plain_size("a")', "__plain_size() takes a list, found 'str'")):
+                ('__plain_size("a")', "__plain_size() takes a list, found 'str'"),
+                ("__heap_trim(1)", "__heap_trim() takes no arguments")):
             with self.subTest(call=call), tempfile.TemporaryDirectory() as tmp:
                 path = write_program(tmp, f"#allow(primitive)\nfun main() {{ {call} }}\n")
                 ran = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT],
@@ -113,7 +159,7 @@ class StdPrimitives(unittest.TestCase):
 
     def test_a_program_is_warned(self):
         # as of every primitive that touches no raw memory (D100)
-        for call in ("let n = __plain_size([1])",):
+        for call in ("let n = __plain_size([1])", "__heap_trim()"):
             with self.subTest(call=call), tempfile.TemporaryDirectory() as tmp:
                 path = write_program(tmp, f"fun main() {{ {call} }}\n")
                 ran = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT],

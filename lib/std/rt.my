@@ -3273,16 +3273,17 @@ fun kept_taken_tasks(want: int64) -> int64 {
     return 0
 }
 
-// The cell this worker keeps, if there is one, given back.
-fun kept_dropped() {
+// The cell this worker keeps, if there is one, given back (`__heap_trim`
+// without tasks, for memory mapped beside the heap's, MYLA-2271).
+pub fun kept_dropped() {
     let p = __xchg64(__rt_addr("__free_buckets") + KEPT, 0)
     if p != 0 {
         big_unmapped(p)
     }
 }
 
-// Every worker's.
-fun kept_dropped_tasks() {
+// Every worker's (`__heap_trim` with tasks).
+pub fun kept_dropped_tasks() {
     for w in 0..__rt_get("__exec_workers") {
         let slot = __rt_waddr("__free_buckets", w) + KEPT
         if __load64(slot) != 0 {

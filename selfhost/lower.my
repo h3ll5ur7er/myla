@@ -5869,6 +5869,11 @@ impl Lower {
             let et = list_elem(cg.type_of(args[0].id))
             return self.konst(t, if cg.owns_heap(et) { 0 } else { cg.elem_size(et) as int64 })
         }
+        // the kept big cells given back, every worker's with tasks (MYLA-2271)
+        if nm == "__heap_trim" {
+            self.rt_call(cg, -1, if cg.frames { "__kept_dropped_tasks" } else { "__kept_dropped" }, [])
+            return -1
+        }
         // raw memory (MYLA-162's prototype): loads and stores of a width,
         // the allocator, a string's cell and back
         if is_raw_memory_code(bc) {
@@ -6407,6 +6412,7 @@ fun char_cast_checked(src: Type, t: Type) -> bool {
 #test(B_STAT, "__stat")["std$rt$stat"]
 #test(G_NET, "__sock_send")["std$rt$sock_send"]
 #test(B_TASKS_WAITING, "__tasks_waiting")["std$rt$tasks_waiting"]
+#test(0, "__kept_dropped_tasks")["std$rt$kept_dropped_tasks"]
 #test(G_RAW_MEMORY, "__alloc")[""]
 #test(B_EXIT, "__exit")[""]
 pub fun myla_runtime_function(c: int32, name: str) -> str {
@@ -6417,6 +6423,9 @@ pub fun myla_runtime_function(c: int32, name: str) -> str {
     // (spelled out for `test_lazy_std`, which reads the names a back end
     // calls from its text)
     if name == "__tasks_waiting" { return "std$rt$tasks_waiting" }
+    // `__heap_trim`'s, without tasks and with them (MYLA-2271)
+    if name == "__kept_dropped" { return "std$rt$kept_dropped" }
+    if name == "__kept_dropped_tasks" { return "std$rt$kept_dropped_tasks" }
     if is_rt_function_code(c) || is_rt_helper(name) {
         // `__stat` -> `std$rt$stat`
         var sb = StringBuilder()
