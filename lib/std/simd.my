@@ -53,6 +53,7 @@ pub fun float32x4_of(l0: float32, l1: float32, l2: float32, l3: float32) -> floa
 impl Vector<float32> for float32x4 {
     fun width() -> int { return 4 }
     fun splat(x: float32) -> float32x4 { return float32x4 { l0: x, l1: x, l2: x, l3: x } }
+    #track_caller
     fun load(xs: [float32], i: int) -> float32x4 {
         check_lanes(xs.len(), i, 4)
         return float32x4 { l0: xs[i], l1: xs[i + 1], l2: xs[i + 2], l3: xs[i + 3] }
@@ -109,6 +110,7 @@ pub fun float64x2_of(l0: float64, l1: float64) -> float64x2 { return float64x2 {
 impl Vector<float64> for float64x2 {
     fun width() -> int { return 2 }
     fun splat(x: float64) -> float64x2 { return float64x2 { l0: x, l1: x } }
+    #track_caller
     fun load(xs: [float64], i: int) -> float64x2 {
         check_lanes(xs.len(), i, 2)
         return float64x2 { l0: xs[i], l1: xs[i + 1] }
@@ -158,6 +160,7 @@ pub fun int8x16_of(l0: int8, l1: int8, l2: int8, l3: int8, l4: int8, l5: int8, l
 impl Vector<int8> for int8x16 {
     fun width() -> int { return 16 }
     fun splat(x: int8) -> int8x16 { return int8x16 { l0: x, l1: x, l2: x, l3: x, l4: x, l5: x, l6: x, l7: x, l8: x, l9: x, l10: x, l11: x, l12: x, l13: x, l14: x, l15: x } }
+    #track_caller
     fun load(xs: [int8], i: int) -> int8x16 {
         check_lanes(xs.len(), i, 16)
         return int8x16 { l0: xs[i], l1: xs[i + 1], l2: xs[i + 2], l3: xs[i + 3], l4: xs[i + 4], l5: xs[i + 5], l6: xs[i + 6], l7: xs[i + 7], l8: xs[i + 8], l9: xs[i + 9], l10: xs[i + 10], l11: xs[i + 11], l12: xs[i + 12], l13: xs[i + 13], l14: xs[i + 14], l15: xs[i + 15] }
@@ -222,6 +225,7 @@ pub fun int16x8_of(l0: int16, l1: int16, l2: int16, l3: int16, l4: int16, l5: in
 impl Vector<int16> for int16x8 {
     fun width() -> int { return 8 }
     fun splat(x: int16) -> int16x8 { return int16x8 { l0: x, l1: x, l2: x, l3: x, l4: x, l5: x, l6: x, l7: x } }
+    #track_caller
     fun load(xs: [int16], i: int) -> int16x8 {
         check_lanes(xs.len(), i, 8)
         return int16x8 { l0: xs[i], l1: xs[i + 1], l2: xs[i + 2], l3: xs[i + 3], l4: xs[i + 4], l5: xs[i + 5], l6: xs[i + 6], l7: xs[i + 7] }
@@ -289,6 +293,7 @@ pub fun int32x4_of(l0: int32, l1: int32, l2: int32, l3: int32) -> int32x4 { retu
 impl Vector<int32> for int32x4 {
     fun width() -> int { return 4 }
     fun splat(x: int32) -> int32x4 { return int32x4 { l0: x, l1: x, l2: x, l3: x } }
+    #track_caller
     fun load(xs: [int32], i: int) -> int32x4 {
         check_lanes(xs.len(), i, 4)
         return int32x4 { l0: xs[i], l1: xs[i + 1], l2: xs[i + 2], l3: xs[i + 3] }
@@ -354,6 +359,7 @@ pub fun int64x2_of(l0: int64, l1: int64) -> int64x2 { return int64x2 { l0: l0, l
 impl Vector<int64> for int64x2 {
     fun width() -> int { return 2 }
     fun splat(x: int64) -> int64x2 { return int64x2 { l0: x, l1: x } }
+    #track_caller
     fun load(xs: [int64], i: int) -> int64x2 {
         check_lanes(xs.len(), i, 2)
         return int64x2 { l0: xs[i], l1: xs[i + 1] }
@@ -398,6 +404,7 @@ pub fun uint8x16_of(l0: uint8, l1: uint8, l2: uint8, l3: uint8, l4: uint8, l5: u
 impl Vector<uint8> for uint8x16 {
     fun width() -> int { return 16 }
     fun splat(x: uint8) -> uint8x16 { return uint8x16 { l0: x, l1: x, l2: x, l3: x, l4: x, l5: x, l6: x, l7: x, l8: x, l9: x, l10: x, l11: x, l12: x, l13: x, l14: x, l15: x } }
+    #track_caller
     fun load(xs: [uint8], i: int) -> uint8x16 {
         check_lanes(xs.len(), i, 16)
         return uint8x16 { l0: xs[i], l1: xs[i + 1], l2: xs[i + 2], l3: xs[i + 3], l4: xs[i + 4], l5: xs[i + 5], l6: xs[i + 6], l7: xs[i + 7], l8: xs[i + 8], l9: xs[i + 9], l10: xs[i + 10], l11: xs[i + 11], l12: xs[i + 12], l13: xs[i + 13], l14: xs[i + 14], l15: xs[i + 15] }
@@ -464,6 +471,7 @@ pub fun uint16x8_of(l0: uint16, l1: uint16, l2: uint16, l3: uint16, l4: uint16, 
 impl Vector<uint16> for uint16x8 {
     fun width() -> int { return 8 }
     fun splat(x: uint16) -> uint16x8 { return uint16x8 { l0: x, l1: x, l2: x, l3: x, l4: x, l5: x, l6: x, l7: x } }
+    #track_caller
     fun load(xs: [uint16], i: int) -> uint16x8 {
         check_lanes(xs.len(), i, 8)
         return uint16x8 { l0: xs[i], l1: xs[i + 1], l2: xs[i + 2], l3: xs[i + 3], l4: xs[i + 4], l5: xs[i + 5], l6: xs[i + 6], l7: xs[i + 7] }
@@ -535,6 +543,7 @@ pub fun uint32x4_of(l0: uint32, l1: uint32, l2: uint32, l3: uint32) -> uint32x4 
 impl Vector<uint32> for uint32x4 {
     fun width() -> int { return 4 }
     fun splat(x: uint32) -> uint32x4 { return uint32x4 { l0: x, l1: x, l2: x, l3: x } }
+    #track_caller
     fun load(xs: [uint32], i: int) -> uint32x4 {
         check_lanes(xs.len(), i, 4)
         return uint32x4 { l0: xs[i], l1: xs[i + 1], l2: xs[i + 2], l3: xs[i + 3] }
@@ -602,6 +611,7 @@ pub fun uint64x2_of(l0: uint64, l1: uint64) -> uint64x2 { return uint64x2 { l0: 
 impl Vector<uint64> for uint64x2 {
     fun width() -> int { return 2 }
     fun splat(x: uint64) -> uint64x2 { return uint64x2 { l0: x, l1: x } }
+    #track_caller
     fun load(xs: [uint64], i: int) -> uint64x2 {
         check_lanes(xs.len(), i, 2)
         return uint64x2 { l0: xs[i], l1: xs[i + 1] }

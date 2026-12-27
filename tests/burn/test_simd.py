@@ -150,15 +150,16 @@ class Operations(unittest.TestCase):
         self.assertGreater(len(ERROR_CASES) - failed, 20)
 
     def test_a_position_is_the_programs(self) -> None:
-        # a store's error is its call's, also through a function that passes
+        # a load's error and a store's are their call's, also through a function that passes
         # its own caller's on
         path = write_program(self.tmp, ERRORS)
-        for args, want in ((["store", "13", "16"], "list index 16 out of bounds (len 16)"), (["passed_on", "1", "4"], "list index 4 out of bounds (len 4)")):
+        for args, want in ((["store", "13", "16"], "list index 16 out of bounds (len 16)"), (["passed_on", "1", "4"], "list index 4 out of bounds (len 4)"),
+                           (["load", "13", "16"], "list index 16 out of bounds (len 16)"), (["load_passed_on", "1", "4"], "list index 4 out of bounds (len 4)"),
+                           (["generic", "13", "16"], "list index 16 out of bounds (len 16)")):
             _, err, code = selfhost_run(path, args)
             self.assertEqual(code, 1)
             self.assertIn(want, err)
             self.assertIn("main.my:", err)
-        self.assertIn("simd.my:", selfhost_run(path, ["load", "13", "16"])[1])
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)

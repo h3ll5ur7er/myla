@@ -308,7 +308,7 @@ pub struct CodeGen {
     // that has any; `bodies`: their bodies are called all the same, and those
     // of std.int's methods with an instruction (`int_ops.my`) too
     // (`--bodies`, for the tests that hold the two to the same bits);
-    // `simd_path`: std.simd's file, once an error of its own is reported
+    // `simd_path`: std.simd's file, by which its own names are known
     vectors: bool,
     bodies: bool,
     simd_path: str,
@@ -623,11 +623,8 @@ impl CodeGen {
     // The label of the record of position `line:col` in the current file,
     // made the first time (shared by the backends).
     #test(codegen_on("fun main() {}"), 3, 9)[".Lpos0"] // the first position's record
-    fun position_label(var self, line0: int32, col: int32) -> str {
-        // (a negative line is one of std.simd's file: `load_position`, vectors.my)
-        let path = if line0 < 0 { self.simd_path } else { self.cur_path }
-        let line = line0.abs()
-        let key = format("{}:{}:{}", path, line, col)
+    fun position_label(var self, line: int32, col: int32) -> str {
+        let key = format("{}:{}:{}", self.cur_path, line, col)
         var lab = ""
         match self.pos_labels.get(key) {
             Some(l) => { lab = l },
@@ -639,7 +636,7 @@ impl CodeGen {
                     lab = format(".Lpos{}", self.pos_labels.len())
                 }
                 self.pos_labels[key] = lab
-                let file = self.string_label(path)
+                let file = self.string_label(self.cur_path)
                 self.posdata.push("\t.balign 8")
                 self.posdata.push(format("{}:", lab))
                 self.posdata.push(format("\t.quad {}", file))

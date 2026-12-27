@@ -336,6 +336,8 @@ fun passed_on(xs0: [float32], i: int) {
     var xs = xs0
     xs.store(i, float32x4.splat(1.0))
 }
+#track_caller
+fun load_passed_on(xs: [float32], i: int) -> float32 { return (float32x4.load(xs, i) + float32x4.splat(1.0)).sum() }
 
 fun main() {
     let a = args()
@@ -349,11 +351,12 @@ fun main() {
     if which == "total" { print(total(floats(n), at, 4)) }
     if which == "doubled" { print(doubled(floats(n), at, 4)[n - 1]) }
     if which == "passed_on" { passed_on(floats(n), at) }
+    if which == "load_passed_on" { print(load_passed_on(floats(n), at)) }
     print("done")
 }
 """
 ERROR_CASES = [(which, at, n)
-               for which in ("load", "store", "generic", "bytes")
+               for which in ("load", "store", "generic", "bytes", "load_passed_on")
                for at, n in ((0, 16), (1, 16), (12, 16), (13, 16), (15, 16), (16, 16), (99, 16), (-1, 16), (-4, 16), (-3, 16), (0, 0), (0, 3), (0, 4),
                              (2147483647, 16), (2147483645, 16), (-2147483648, 16))] \
     + [(which, at, 4) for which in ("lane", "splat_lane") for at in (0, 3, 4, -1)] \

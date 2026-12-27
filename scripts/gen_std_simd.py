@@ -205,6 +205,7 @@ def vector(t: Lanes) -> list[str]:
     out += [f"impl Vector<{t.lane}> for {T} {{",
             f"    fun width() -> int {{ return {t.n} }}",
             f"    fun splat(x: {t.lane}) -> {T} {{ return {each(t, lambda f: 'x')} }}",
+            "    #track_caller",
             f"    fun load(xs: [{t.lane}], i: int) -> {T} {{",
             f"        check_lanes(xs.len(), i, {t.n})",
             f"        return {lit(t, [f'xs[i + {k}]' if k else 'xs[i]' for k in range(t.n)])}",

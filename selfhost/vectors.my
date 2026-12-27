@@ -133,7 +133,7 @@ impl Lower {
         let (op, lanes) = (c.op, c.lanes)
         if op == "width" { return self.konst(Type.TInt(32, true), lane_count(lanes) as int64) }
         if op == "native" { return self.konst(Type.TBool, 1) }
-        if op == "load" { return self.vec_load(cg, lanes, c.args) }
+        if op == "load" { return self.vec_load(cg, e, lanes, c.args) }
         if op == "store" { return self.vec_store(cg, e, lanes, c.args) }
         if op == "of" { return self.vec_of(cg, lanes, c.args) }
         var vals: [int32] = []
@@ -225,11 +225,17 @@ impl Lower {
         return p
     }
 
-    fun vec_load(var self, cg: CodeGen, lanes: str, args: [Expr]) -> int32 {
+    // `float32x4.load(xs, i)`: the body's own way where the error is a
+    // caller's.
+    fun vec_load(var self, cg: CodeGen, e: Expr, lanes: str, args: [Expr]) -> int32 {
+        let d = self.temp(vector_type(lanes))
+        if self.caller >= 0 {
+            self.add(Inst.LoadAt(d, self.direct_call(cg, e, SIMD + lanes + ".load", args, -1, false), 0, VECTOR_BYTES))
+            return d
+        }
         let cell = self.operand(cg, args[0], [args[1]])
         let i = self.expr(cg, args[1])
-        let p = self.vec_place(cg, cell, i, lanes, load_position(cg, lanes))
-        let d = self.temp(vector_type(lanes))
+        let p = self.vec_place(cg, cell, i, lanes, Pos { line: e.line, col: e.col })
         self.add(Inst.LoadAt(d, p, 0, VECTOR_BYTES))
         return d
     }
@@ -300,23 +306,4 @@ fun with_receiver(recv: Expr, args: [Expr]) -> [Expr] {
     var out = [recv]
     for a in args { out.push(a) }
     return out
-}
-
-// Where `lanes`' body of `load` reports an index error: at its call of
-// `check_lanes`, its first statement, a line of std.simd's file (negative
-// for `position_label`).
-fun load_position(cg: CodeGen, lanes: str) -> Pos {
-    let fd = cg.sig_of(SIMD + lanes + ".load").decl
-    match fd.body {
-        Some(b) => {
-            if b.stmts.len() > 0 {
-                match b.stmts[0].kind {
-                    StmtKind.ExprStmt(x) => { return Pos { line: -x.line, col: x.col } },
-                    _ => {},
-                }
-            }
-        },
-        None => {},
-    }
-    panic("internal error: std.simd's load has no body to report its position")
 }
