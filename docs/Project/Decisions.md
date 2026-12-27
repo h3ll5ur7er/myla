@@ -719,7 +719,7 @@ Add a row at the top with the next number (D863, …; D830 and D831 were accepte
 
 *2026-12-27*
 
-**Decision.** *(proposed)*
+**Decision.** A test helper that other parts' cases need lives in the part that needs it, or in a part of its own when several do, never in `cases`.
 
 **Rationale.** Otherwise a program would load the tests ([[MYLA-2004]]).
 
@@ -728,7 +728,7 @@ Add a row at the top with the next number (D863, …; D830 and D831 were accepte
 
 *2026-12-27*
 
-**Decision.** *(proposed)*
+**Decision.** A split module's `impl` of another module's type stays in the root.
 
 **Rationale.** The reference lists such an impl only where it stands; in a part it dropped out (`impl Canvas` of std.font) ([[MYLA-2004]]).
 
