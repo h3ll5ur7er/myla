@@ -1,0 +1,666 @@
+// std.i18n.format: a locale's data, and numbers, dates, times and lists written
+// by it. Internal to std.i18n.
+
+import std.str as str_m // `bytes`, `pad_start`, `replace`
+import std.list as list_m // `join`
+import std.option as option_m // `unwrap_or`
+import std.float as float_m // `to_bits`
+import std.num as num
+from std.time import DateTime
+from .plural import Plural, operands_of_int, operands, Rules, parse_rules
+
+// --- A locale's data ------------------------------------------------------------------
+
+// A currency's format in a locale: `positive` and `negative` patterns
+// with `#` for the number (`€#`, `-€#`, `# €`, `CHF-#`), and its digits.
+#derive(Eq)
+pub struct Currency {
+    code: str,
+    positive: str,
+    negative: str,
+    digits: int,
+}
+
+// How one language and region writes numbers, dates, amounts and lists: what
+// the `std.locale.*` modules' `data()` gives. Change a field and pass it to
+// `locale_of` for a locale of your own. In the patterns `#` is the number,
+// `{0}` and `{1}` are the parts put together; months start with January, days
+// with Monday, and the date and time patterns are full, long, medium and
+// short. `currency_decimal` is the sign before the cents, and with
+// `min_grouping` 2 a number needs five digits to be grouped (`1234`, `12.345`).
+#derive(Eq)
+pub struct LocaleData {
+    tag: str,
+    plural: str,
+    ordinal: str,
+    decimal: str,
+    currency_decimal: str,
+    group: str,
+    minus: str,
+    min_grouping: int,
+    percent: str,
+    currencies: [Currency],
+    months_wide: [str],
+    months_abbr: [str],
+    days_wide: [str],
+    date_patterns: [str],
+    time_patterns: [str],
+    datetime_patterns: [str],
+    am: str,
+    pm: str,
+    utc_short: str,
+    utc_long: str,
+    list_and: [str],
+    list_or: [str],
+    relative: [(str, str)],
+}
+
+// A locale: its data, and its plural rules parsed.
+#derive(Eq)
+pub struct Locale {
+    data: LocaleData,
+    priv cardinal: Rules,
+    priv ordinal: Rules,
+}
+
+// The locale of `d`; rules that don't parse are a failure, as only
+// generated data reaches here.
+pub fun locale_of(d: LocaleData) -> Locale {
+    let c = match parse_rules(d.plural) {
+        Ok(r) => r
+        Err(e) => { panic(f"locale {d.tag}: {e}") }
+    }
+    let o = match parse_rules(d.ordinal) {
+        Ok(r) => r
+        Err(e) => { panic(f"locale {d.tag}: {e}") }
+    }
+    return Locale { data: d, cardinal: c, ordinal: o }
+}
+
+impl Locale {
+    // The locale's tag.
+    fun tag(self) -> str {
+        return self.data.tag
+    }
+
+    // The plural category of the integer `n` (`[one]`, `[other]`).
+    fun plural(self, n: int64) -> Plural {
+        return self.cardinal.select(operands_of_int(n))
+    }
+
+    // The plural category of `x` as `number` shows it with these fraction
+    // digits (`1.0` is `other` in English where `1` is `one`).
+    fun plural_of(self, x: float, min_fraction: int = 0, max_fraction: int = 3) -> Plural {
+        let d = rounded(dec_of_float(x), clamp_digits(max_fraction))
+        return self.cardinal.select(operands(plain_text(d, clamp_digits(min_fraction))))
+    }
+
+    // The ordinal category of `n` (English: 1st `one`, 2nd `two`, 3rd `few`).
+    fun ordinal_of(self, n: int64) -> Plural {
+        return self.ordinal.select(operands_of_int(n))
+    }
+}
+
+// --- Numbers --------------------------------------------------------------------------
+
+// A decimal: its digits without leading or trailing zeros ("" for zero),
+// how many of them stand before the point (`point`, may be negative or
+// past the digits), and its sign.
+#derive(Eq)
+pub struct Dec {
+    neg: bool,
+    digits: str,
+    point: int,
+}
+
+#test(1234.5)[Dec { neg: false, digits: "12345", point: 4 }]
+#test(-0.0012)[Dec { neg: true, digits: "12", point: -2 }]
+#test(0.0)[Dec { neg: false, digits: "", point: 0 }]
+#test(1e21)[Dec { neg: false, digits: "1", point: 22 }]
+pub fun dec_of_float(x: float) -> Dec {
+    let neg = x < 0.0 || (x == 0.0 && 1.0 / x < 0.0)
+    let a = if x < 0.0 { -x } else { x }
+    if a == 0.0 {
+        return Dec { neg: neg, digits: "", point: 0 }
+    }
+    let (m, e) = num.shortest_digits(a.to_bits())
+    let ds = f"{m}"
+    return trimmed_dec(Dec { neg: neg, digits: ds, point: ds.len() + e })
+}
+
+#test(-9223372036854775807i64 - 1)[Dec { neg: true, digits: "9223372036854775808", point: 19 }]
+#test(1200i64)[Dec { neg: false, digits: "12", point: 4 }]
+pub fun dec_of_int(x: int64) -> Dec {
+    let s = f"{x}"
+    let neg = x < 0
+    let ds = if neg { s[1:] } else { s }
+    if x == 0 {
+        return Dec { neg: false, digits: "", point: 0 }
+    }
+    return trimmed_dec(Dec { neg: neg, digits: ds, point: ds.len() })
+}
+
+// Without trailing zeros.
+fun trimmed_dec(d: Dec) -> Dec {
+    var n = d.digits.len()
+    while n > 0 && d.digits[n - 1] == '0' {
+        n -= 1
+    }
+    var out = d
+    out.digits = d.digits[:n]
+    if n == 0 {
+        out.point = 0
+    }
+    return out
+}
+
+// `d` rounded to `frac` digits after the point, half away from zero (as
+// ICU's `halfExpand`, ECMA-402's default, does to the shortest decimal).
+#test(Dec { neg: false, digits: "1005", point: 1 }, 2)[Dec { neg: false, digits: "101", point: 1 }]
+#test(Dec { neg: false, digits: "9996", point: 1 }, 2)[Dec { neg: false, digits: "1", point: 2 }]
+#test(Dec { neg: true, digits: "4", point: -1 }, 1)[Dec { neg: true, digits: "", point: 0 }]
+#test(Dec { neg: false, digits: "5", point: 0 }, 0)[Dec { neg: false, digits: "1", point: 1 }]
+pub fun rounded(d: Dec, frac: int) -> Dec {
+    let keep = d.point + frac
+    if keep >= d.digits.len() {
+        return d
+    }
+    if keep < 0 {
+        return Dec { neg: d.neg, digits: "", point: 0 }
+    }
+    let up = d.digits[keep] >= '5'
+    var ds = d.digits[:keep]
+    var point = d.point
+    if up {
+        // add one at the last kept digit, carrying
+        var bytes = ds.bytes()
+        var k = bytes.len() - 1
+        var carry = true
+        while carry && k >= 0 {
+            if bytes[k] == '9' {
+                bytes[k] = '0'
+                k -= 1
+            } else {
+                bytes[k] = bytes[k] + 1
+                carry = false
+            }
+        }
+        var sb = StringBuilder()
+        if carry {
+            sb.append("1")
+            point += 1
+        }
+        for b in bytes {
+            sb.append(f"{b as char}")
+        }
+        ds = sb.build()
+    }
+    return trimmed_dec(Dec { neg: d.neg, digits: ds, point: point })
+}
+
+// The digits before the point, at least `min_int` of them.
+fun int_digits(d: Dec, min_int: int) -> str {
+    var sb = StringBuilder()
+    var n = 0
+    if d.point > 0 {
+        let have = if d.point < d.digits.len() { d.point } else { d.digits.len() }
+        n = d.point
+        for _ in n..min_int {
+            sb.append("0")
+        }
+        sb.append(d.digits, 0, have)
+        for _ in have..d.point {
+            sb.append("0")
+        }
+    } else {
+        for _ in 0..(if min_int > 1 { min_int } else { 1 }) {
+            sb.append("0")
+        }
+    }
+    return sb.build()
+}
+
+// The digits after the point (all of them: `d` is rounded first), at least
+// `min_frac` of them.
+fun frac_digits(d: Dec, min_frac: int) -> str {
+    var sb = StringBuilder()
+    var n = 0
+    if d.point < 0 {
+        for _ in d.point..0 {
+            sb.append("0")
+            n += 1
+        }
+    }
+    let fstart = if d.point > 0 { d.point } else { 0 }
+    if fstart < d.digits.len() {
+        sb.append(d.digits, fstart, d.digits.len())
+        n += d.digits.len() - fstart
+    }
+    for _ in n..min_frac {
+        sb.append("0")
+    }
+    return sb.build()
+}
+
+// `d` as plain decimal text (`1.50`, the sign left out), for the plural
+// operands.
+pub fun plain_text(d: Dec, min_frac: int) -> str {
+    let f = frac_digits(d, min_frac)
+    return if f.len() > 0 { int_digits(d, 1) + "." + f } else { int_digits(d, 1) }
+}
+
+pub fun clamp_digits(k: int) -> int {
+    return if k < 0 { 0 } else if k > 20 { 20 } else { k }
+}
+
+// How a number is written: how many digits before and after the point, with or
+// without separators, as a percentage, as an amount of a currency.
+#derive(Eq, Hash)
+pub struct NumberOptions {
+    priv min_int: int,
+    priv min_frac: int,
+    priv max_frac: int,
+    priv grouping: bool,
+    priv percent: bool,
+    priv currency: str,
+    priv ordinal: bool,
+}
+
+// The default: as `number(x, loc)` writes it, up to 3 fraction digits.
+pub fun number_options() -> NumberOptions {
+    return NumberOptions { min_int: 1, min_frac: 0, max_frac: 3, grouping: true, percent: false, currency: "", ordinal: false }
+}
+
+// The integer digits `ds` with the locale's group separator every three
+// digits, when there are enough of them (CLDR's minimum grouping digits).
+fun grouped(ds: str, d: LocaleData) -> str {
+    let n = ds.len()
+    if n < 4 || n - 3 < d.min_grouping {
+        return ds
+    }
+    var sb = StringBuilder()
+    for k in 0..n {
+        if k > 0 && (n - k) % 3 == 0 {
+            sb.append(d.group)
+        }
+        sb.append(ds, k, k + 1)
+    }
+    return sb.build()
+}
+
+// `d` written by the options without its sign, `point` its decimal sign.
+fun dec_text(d: Dec, o: NumberOptions, data: LocaleData, point: str) -> str {
+    let r = rounded(d, clamp_digits(o.max_frac))
+    let ip = int_digits(r, o.min_int)
+    let whole = if o.grouping { grouped(ip, data) } else { ip }
+    let fp = frac_digits(r, clamp_digits(o.min_frac))
+    return if fp.len() > 0 { whole + point + fp } else { whole }
+}
+
+// Whether `d` rounds to zero at these fraction digits.
+fun rounds_to_zero(d: Dec, frac: int) -> bool {
+    return rounded(d, frac).digits.len() == 0
+}
+
+fun with_sign(d: Dec, body: str, data: LocaleData) -> str {
+    // (a negative number that rounds to zero keeps its sign, as ICU's does)
+    return if d.neg { data.minus + body } else { body }
+}
+
+// `x` written by the options: grouping, the decimal sign and the minus of
+// the locale; a percent by its percent pattern; a currency by its pattern
+// and digits (`min_frac` and `max_frac` then don't count).
+pub fun format_dec(d: Dec, o: NumberOptions, loc: Locale) -> str {
+    let data = loc.data
+    if o.currency.len() > 0 {
+        let c = currency_of(data, o.currency)
+        var co = o
+        co.min_frac = c.digits
+        co.max_frac = c.digits
+        let body = dec_text(d, co, data, data.currency_decimal)
+        let pat = if d.neg && !rounds_to_zero(d, c.digits) { c.negative } else if d.neg { c.negative } else { c.positive }
+        return pat.replace("#", body).replace("-", data.minus)
+    }
+    if o.percent {
+        let p = Dec { neg: d.neg, digits: d.digits, point: if d.digits.len() > 0 { d.point + 2 } else { 0 } }
+        return with_sign(p, data.percent.replace("#", dec_text(p, o, data, data.decimal)), data)
+    }
+    return with_sign(d, dec_text(d, o, data, data.decimal), data)
+}
+
+// The currency `code`'s format in the locale: its own when the locale has
+// it, else the code before the number.
+fun currency_of(data: LocaleData, code: str) -> Currency {
+    for c in data.currencies {
+        if c.code == code {
+            return c
+        }
+    }
+    return Currency { code: code, positive: code + "\u{a0}#", negative: "-" + code + "\u{a0}#", digits: 2 }
+}
+
+// The number as this locale writes it, rounded to `max_fraction` digits after
+// the point: `1,234.5` in British English, `1'234.5` in Swiss German.
+pub fun number(x: float, loc: Locale, min_fraction: int = 0, max_fraction: int = 3) -> str {
+    var o = number_options()
+    o.min_frac = min_fraction
+    o.max_frac = if max_fraction < min_fraction { min_fraction } else { max_fraction }
+    return format_dec(dec_of_float(x), o, loc)
+}
+
+// The integer `n` in the locale's way: `1,234` (en-GB), `1234` (it).
+pub fun integer(n: int64, loc: Locale) -> str {
+    return format_dec(dec_of_int(n), number_options(), loc)
+}
+
+// `x` written by `o`.
+pub fun number_with(x: float, o: NumberOptions, loc: Locale) -> str {
+    return format_dec(dec_of_float(x), o, loc)
+}
+
+// `x` (0.25 for 25 %) as a percentage: `25%` (en-GB), `25 %` (fr).
+pub fun percent(x: float, loc: Locale, max_fraction: int = 0) -> str {
+    var o = number_options()
+    o.percent = true
+    o.max_frac = max_fraction
+    return format_dec(dec_of_float(x), o, loc)
+}
+
+// An amount of the currency `code` (ISO 4217: `EUR`, `CHF`): `€1,234.50`
+// (en-GB), `CHF 1'234.50` (de-CH), `1 234,50 €` (fr); the currency's
+// digits (0 for JPY and VND).
+pub fun currency(amount: float, code: str, loc: Locale) -> str {
+    var o = number_options()
+    o.currency = code
+    return format_dec(dec_of_float(amount), o, loc)
+}
+
+// --- Dates and times ------------------------------------------------------------------
+
+// The four lengths CLDR has for dates and times.
+#derive(Eq, Hash)
+pub enum Style {
+    Full
+    Long
+    Medium
+    Short
+}
+
+fun style_index(s: Style) -> int {
+    return match s {
+        Full => 0
+        Long => 1
+        Medium => 2
+        Short => 3
+    }
+}
+
+// The style a catalog names (`"short"`), if it is one.
+#test("medium")[Some(Style.Medium)]
+#test("tiny")[None]
+pub fun style_of(name: str) -> Option<Style> {
+    return match name {
+        "full" => Some(Style.Full)
+        "long" => Some(Style.Long)
+        "medium" => Some(Style.Medium)
+        "short" => Some(Style.Short)
+        _ => None
+    }
+}
+
+// The date of `t` in the locale's pattern of that style: `25 Dec 2026`
+// (en-GB, medium), `25.12.26` (de-CH, short). Times are UTC's (std.time has
+// no time zones yet).
+pub fun date(t: DateTime, style: Style, loc: Locale) -> str {
+    return format_pattern(pattern_at(loc.data.date_patterns, style), t, loc.data)
+}
+
+// The time of day of `t`: `21:30` (en-GB, short), `9:30 PM` (en-US).
+pub fun time_of_day(t: DateTime, style: Style, loc: Locale) -> str {
+    return format_pattern(pattern_at(loc.data.time_patterns, style), t, loc.data)
+}
+
+// The date and the time of `t`, joined as the locale joins them for the
+// date's style: `25 December 2026 at 21:30`.
+pub fun date_time(t: DateTime, date_style: Style, time_style: Style, loc: Locale) -> str {
+    let glue = pattern_at(loc.data.datetime_patterns, date_style)
+    return glued(glue, date(t, date_style, loc), time_of_day(t, time_style, loc))
+}
+
+// A date-time pattern (`{1} 'at' {0}`) with the date for `{1}` and the time
+// for `{0}`, its quoted text unquoted.
+#test("{1} 'at' {0}", "D", "T")["D at T"]
+#test("'{0}''s' {0}", "D", "T")["{0}'s T"]
+fun glued(p: str, d: str, t: str) -> str {
+    var sb = StringBuilder()
+    var k = 0
+    var quoted = false
+    while k < p.len() {
+        let c = p[k]
+        if c == '\'' {
+            if k + 1 < p.len() && p[k + 1] == '\'' {
+                sb.append("'")
+                k += 2
+                continue
+            }
+            quoted = !quoted
+            k += 1
+            continue
+        }
+        if !quoted && c == '{' && k + 2 < p.len() && p[k + 2] == '}' && (p[k + 1] == '0' || p[k + 1] == '1') {
+            sb.append(if p[k + 1] == '1' { d } else { t })
+            k += 3
+            continue
+        }
+        sb.append(p, k, k + 1)
+        k += 1
+    }
+    return sb.build()
+}
+
+fun pattern_at(ps: [str], s: Style) -> str {
+    let k = style_index(s)
+    return if k < ps.len() { ps[k] } else { "" }
+}
+
+fun padded(x: int, width: int) -> str {
+    return f"{x}".pad_start(width, '0')
+}
+
+fun name_at(names: [str], k: int) -> str {
+    return if k >= 0 && k < names.len() { names[k] } else { f"{k + 1}" }
+}
+
+// `t` written by a CLDR pattern: `y` the year (`yy` two digits), `M` and
+// `L` the month (`MM` two digits, `MMM` abbreviated, `MMMM` wide), `d` the
+// day, `E` the weekday (wide), `h` (1 to 12) and `H` (0 to 23) the hour, `m`
+// the minute, `s` the second, `a` the day period, `z` UTC's short name
+// (`zzzz` its long one); text in `'…'` (`''` a quote) and other characters
+// as they are.
+#test("d.MM.yy 'um' H:mm", DateTime { year: 2026, month: 1, day: 5, hour: 9, minute: 7, second: 3, nanosecond: 0 }, test_data())["5.01.26 um 9:07"]
+#test("EEEE, MMMM d, y 'at' h:mm a ''ok''", DateTime { year: 2026, month: 12, day: 25, hour: 0, minute: 30, second: 0, nanosecond: 0 }, test_data())["Friday, December 25, 2026 at 12:30 AM 'ok'"]
+fun format_pattern(p: str, t: DateTime, d: LocaleData) -> str {
+    var sb = StringBuilder()
+    var k = 0
+    let n = p.len()
+    while k < n {
+        let c = p[k]
+        if c == '\'' {
+            if k + 1 < n && p[k + 1] == '\'' {
+                sb.append("'")
+                k += 2
+                continue
+            }
+            var j = k + 1
+            while j < n {
+                if p[j] == '\'' {
+                    if j + 1 < n && p[j + 1] == '\'' {
+                        sb.append("'")
+                        j += 2
+                        continue
+                    }
+                    break
+                }
+                sb.append(p, j, j + 1)
+                j += 1
+            }
+            k = j + 1
+            continue
+        }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            var j = k
+            while j < n && p[j] == c {
+                j += 1
+            }
+            let w = j - k
+            sb.append(field_text(c, w, t, d))
+            k = j
+            continue
+        }
+        sb.append(p, k, k + 1)
+        k += 1
+    }
+    return sb.build()
+}
+
+fun field_text(c: uint8, w: int, t: DateTime, d: LocaleData) -> str {
+    if c == 'y' {
+        return if w == 2 { padded(t.year % 100, 2) } else { padded(t.year, w) }
+    }
+    if c == 'M' || c == 'L' {
+        if w >= 4 {
+            return name_at(d.months_wide, t.month - 1)
+        }
+        if w == 3 {
+            return name_at(d.months_abbr, t.month - 1)
+        }
+        return padded(t.month, w)
+    }
+    if c == 'd' {
+        return padded(t.day, w)
+    }
+    if c == 'E' || c == 'c' || c == 'e' {
+        return name_at(d.days_wide, t.weekday().number() - 1)
+    }
+    if c == 'h' {
+        let h = t.hour % 12
+        return padded(if h == 0 { 12 } else { h }, w)
+    }
+    if c == 'H' {
+        return padded(t.hour, w)
+    }
+    if c == 'm' {
+        return padded(t.minute, w)
+    }
+    if c == 's' {
+        return padded(t.second, w)
+    }
+    if c == 'a' || c == 'b' || c == 'B' {
+        return if t.hour < 12 { d.am } else { d.pm }
+    }
+    if c == 'z' || c == 'v' || c == 'V' || c == 'O' {
+        return if w >= 4 { d.utc_long } else { d.utc_short }
+    }
+    var sb = StringBuilder()
+    for _ in 0..w {
+        sb.append(f"{c as char}")
+    }
+    return sb.build()
+}
+
+// --- Lists and relative times ---------------------------------------------------------
+
+// The items joined as the locale writes "a, b and c" (`list_and`), or by
+// one of its patterns (start, middle, end, two).
+fun joined(xs: [str], pats: [str]) -> str {
+    let n = xs.len()
+    if n == 0 {
+        return ""
+    }
+    if n == 1 {
+        return xs[0]
+    }
+    if pats.len() < 4 {
+        return xs.join(", ")
+    }
+    if n == 2 {
+        return pats[3].replace("{0}", xs[0]).replace("{1}", xs[1])
+    }
+    // from the end: end(x[n-2], x[n-1]), then middles, then the start
+    var acc = pats[2].replace("{0}", xs[n - 2]).replace("{1}", xs[n - 1])
+    var k = n - 3
+    while k >= 1 {
+        acc = pats[1].replace("{0}", xs[k]).replace("{1}", acc)
+        k -= 1
+    }
+    return pats[0].replace("{0}", xs[0]).replace("{1}", acc)
+}
+
+// `xs` as a list: `a, b and c` (en-GB), `a, b, and c` (en-US), `a, b und c`.
+pub fun list(xs: [str], loc: Locale) -> str {
+    return joined(xs, loc.data.list_and)
+}
+
+// `xs` as alternatives: `a, b or c`.
+pub fun list_or(xs: [str], loc: Locale) -> str {
+    return joined(xs, loc.data.list_or)
+}
+
+// The units of a relative time.
+#derive(Eq, Hash)
+pub enum Unit {
+    Second
+    Minute
+    Hour
+    Day
+    Week
+    Month
+    Quarter
+    Year
+}
+
+fun unit_name(u: Unit) -> str {
+    return match u {
+        Second => "second"
+        Minute => "minute"
+        Hour => "hour"
+        Day => "day"
+        Week => "week"
+        Month => "month"
+        Quarter => "quarter"
+        Year => "year"
+    }
+}
+
+fun relative_entry(d: LocaleData, key: str) -> Option<str> {
+    for (k, v) in d.relative {
+        if k == key {
+            return Some(v)
+        }
+    }
+    return None
+}
+
+// A time relative to now in words: `yesterday`, `in 3 days`, `2 hours ago`.
+// `n` is negative for the past.
+pub fun relative(n: int64, unit: Unit, loc: Locale) -> str {
+    let u = unit_name(unit)
+    match relative_entry(loc.data, f"{u}:{n}") {
+        Some(s) => { return s }
+        None => {}
+    }
+    let a = if n < 0 { -n } else { n }
+    let dir = if n < 0 { "past" } else { "future" }
+    let cat = loc.plural(a).key()
+    let pat = match relative_entry(loc.data, f"{u}:{dir}:{cat}") {
+        Some(p) => p
+        None => relative_entry(loc.data, f"{u}:{dir}:other").unwrap_or("{0}")
+    }
+    return pat.replace("{0}", integer(a, loc))
+}
+
+// English data for the module's own cases (the `std.locale.*` modules
+// import this one, so its cases can't import them).
+pub fun test_data() -> LocaleData {
+    return LocaleData { tag: "en-US", plural: "one: i = 1 and v = 0", ordinal: "one: n % 10 = 1 and n % 100 != 11; two: n % 10 = 2 and n % 100 != 12; few: n % 10 = 3 and n % 100 != 13", decimal: ".", currency_decimal: ".", group: ",", minus: "-", min_grouping: 1, percent: "#%", currencies: [Currency { code: "EUR", positive: "€#", negative: "-€#", digits: 2 }, Currency { code: "JPY", positive: "¥#", negative: "-¥#", digits: 0 }], months_wide: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], months_abbr: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], days_wide: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], date_patterns: ["EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"], time_patterns: ["h:mm:ss a zzzz", "h:mm:ss a z", "h:mm:ss a", "h:mm a"], datetime_patterns: ["{1} 'at' {0}", "{1} 'at' {0}", "{1}, {0}", "{1}, {0}"], am: "AM", pm: "PM", utc_short: "UTC", utc_long: "Coordinated Universal Time", list_and: ["{0}, {1}", "{0}, {1}", "{0}, and {1}", "{0} and {1}"], list_or: ["{0}, {1}", "{0}, {1}", "{0}, or {1}", "{0} or {1}"], relative: [("day:-1", "yesterday"), ("day:1", "tomorrow"), ("day:past:one", "{0} day ago"), ("day:past:other", "{0} days ago"), ("day:future:one", "in {0} day"), ("day:future:other", "in {0} days")] }
+}

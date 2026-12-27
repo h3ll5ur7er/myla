@@ -1,0 +1,470 @@
+// std.i18n.catalog: a catalog resolves messages; the pseudo-locale. Internal to
+// std.i18n.
+
+import std.str as str_m // `find`, `repeat`
+import std.list as list_m // `contains`
+import std.map as map_m // `get`
+import std.num as num
+import std.time as time
+from std.time import DateTime
+from .plural import operands
+from .tags import parse_tag, canonical, fallbacks, negotiate
+from .format import LocaleData, Locale, locale_of, Dec, dec_of_float, dec_of_int, rounded, plain_text, clamp_digits, NumberOptions, format_dec, number
+from .format import Style, style_of, date, time_of_day, date_time
+from .syntax import Arg, Message, Call, Selector, Variant, Part, Entry, MAX_DEPTH, plain_call, parse_catalog
+
+// --- Catalogs -------------------------------------------------------------------------
+
+// A locale's catalog in a domain: its messages and terms by id, and its
+// locale's data.
+pub struct Layer {
+    priv tag: str,
+    priv locale: Locale,
+    priv messages: [str: Entry],
+    priv terms: [str: Entry],
+}
+
+// The layer of the catalog file `source` for `loc`, with the entries that
+// parsed (`parse_catalog` reports the others).
+pub fun layer(tag: str, source: str, loc: Locale) -> Layer {
+    let (entries, errors) = parse_catalog(source)
+    var ms: [str: Entry] = [:]
+    var ts: [str: Entry] = [:]
+    for e in entries {
+        if e.term {
+            ts[e.id] = e
+        } else {
+            ms[e.id] = e
+        }
+    }
+    return Layer { tag: tag, locale: loc, messages: ms, terms: ts }
+}
+
+// What resolves messages of one domain: the layers from the locale's to the
+// reference's; `pseudo` brackets every message (`qps`).
+pub struct Catalog {
+    priv domain: str,
+    tag: str,
+    priv layers: [Layer],
+    priv pseudo: bool,
+}
+
+// A shipped locale's catalog: its tag, its file's text and its data.
+pub struct Source {
+    tag: str,
+    text: str,
+    locale: () -> Locale,
+}
+
+// The catalog for a reader who wants the languages `requested`, from those in
+// `sources`. What is missing comes from the language `reference`.
+pub fun catalog_of(domain: str, requested: [str], sources: [Source], reference: str) -> Catalog {
+    var tags: [str] = []
+    for s in sources {
+        tags.push(s.tag)
+    }
+    var ref_layer = Layer { tag: reference, locale: empty_locale(reference), messages: [:], terms: [:] }
+    for s in sources {
+        if s.tag == reference {
+            let f = s.locale
+            ref_layer = layer(s.tag, s.text, f())
+        }
+    }
+    let first = if requested.len() > 0 { canonical(requested[0]) } else { "" }
+    if first == "qps" || first == "qps-ploc" {
+        return Catalog { domain: domain, tag: "qps", layers: [pseudo_layer(ref_layer)], pseudo: true }
+    }
+    let chosen = negotiate(requested, tags, reference)
+    var layers: [Layer] = []
+    for t in fallbacks(chosen) {
+        if t == reference {
+            continue
+        }
+        for s in sources {
+            if canonical(s.tag) == t {
+                let f = s.locale
+                layers.push(layer(s.tag, s.text, f()))
+            }
+        }
+    }
+    layers.push(ref_layer)
+    // a text of a fallback in the locale's own language (en-US's from
+    // en-GB's) is formatted as the locale formats: 12/25/26, not 25/12/2026
+    let lead = layers[0].locale
+    let lang = language_of(lead.data.tag)
+    for k in 1..layers.len() {
+        if language_of(layers[k].tag) == lang {
+            layers[k].locale = lead
+        }
+    }
+    return Catalog { domain: domain, tag: chosen, layers: layers, pseudo: false }
+}
+
+fun language_of(tag: str) -> str {
+    return match parse_tag(tag) {
+        Ok(t) => t.language
+        Err(e) => tag
+    }
+}
+
+// A catalog of one layer: `source`'s messages in the locale `loc`.
+pub fun single(domain: str, source: str, loc: Locale) -> Catalog {
+    let l = layer(loc.data.tag, source, loc)
+    return Catalog { domain: domain, tag: loc.data.tag, layers: [l], pseudo: false }
+}
+
+// A locale with no data: no plural categories but `other`, ASCII numbers,
+// ISO dates.
+fun empty_locale(tag: str) -> Locale {
+    return locale_of(LocaleData { tag: tag, plural: "", ordinal: "", decimal: ".", currency_decimal: ".", group: ",", minus: "-", min_grouping: 1, percent: "#%", currencies: [], months_wide: [], months_abbr: [], days_wide: [], date_patterns: ["y-MM-dd", "y-MM-dd", "y-MM-dd", "y-MM-dd"], time_patterns: ["HH:mm:ss z", "HH:mm:ss z", "HH:mm:ss", "HH:mm"], datetime_patterns: ["{1} {0}", "{1} {0}", "{1} {0}", "{1} {0}"], am: "AM", pm: "PM", utc_short: "UTC", utc_long: "UTC", list_and: [], list_or: [], relative: [] })
+}
+
+// How many placeables one message may resolve, references included: a
+// catalog whose messages reference each other in a tree can't make a text
+// of millions of pieces.
+const MAX_PLACEABLES: int = 200
+
+// The state of one resolution: the text so far, the placeables left, the
+// messages being resolved (to catch a cycle).
+struct Resolver {
+    sb: StringBuilder,
+    budget: int,
+    stack: [str],
+    letters: int,
+}
+
+impl Catalog {
+    // The locale whose data formats numbers and dates in the catalog's own
+    // messages: its first layer's.
+    fun locale(self) -> Locale {
+        return self.layers[0].locale
+    }
+
+    // Whether some layer has the message `key` (`id` or `id.attribute`).
+    fun has(self, key: str) -> bool {
+        return self.find(key) >= 0
+    }
+
+    // The layer the text of `key` comes from: -1 for none.
+    fun find(self, key: str) -> int {
+        let (id, attr) = split_key(key)
+        for k in 0..self.layers.len() {
+            match self.layers[k].messages.get(id) {
+                Some(e) => {
+                    if attr.len() == 0 && e.has_value {
+                        return k
+                    }
+                    for a in e.attributes {
+                        if a.name == attr {
+                            return k
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+        return -1
+    }
+
+    // The words of a message, with its arguments in place. A missing text
+    // shows as `{key}`, a missing argument as `{$name}`; it never fails.
+    fun text(self, m: Message) -> str {
+        if m.domain != self.domain && m.domain.len() > 0 && self.domain.len() > 0 {
+            return "{" + m.domain + ":" + m.key + "}"
+        }
+        let k = self.find(m.key)
+        if k < 0 {
+            return "{" + m.key + "}"
+        }
+        let (id, attr) = split_key(m.key)
+        var r = Resolver { sb: StringBuilder(), budget: MAX_PLACEABLES, stack: [m.key], letters: 0 }
+        r.message(self, k, id, attr, m.args)
+        let s = r.sb.build()
+        return if self.pseudo { "[" + s + padding(r.letters) + "]" } else { s }
+    }
+}
+
+// `id.attr` as `(id, attr)`; `attr` is `""` for the value.
+#test("search.placeholder")[("search", "placeholder")]
+#test("cancel")[("cancel", "")]
+pub fun split_key(key: str) -> (str, str) {
+    return match key.find(".") {
+        Some(k) => (key[:k], key[k + 1:])
+        None => (key, "")
+    }
+}
+
+impl Resolver {
+    // the message `id` (or its attribute) of the layer `k` and the layers
+    // after it
+    fun message(var self, cat: Catalog, k: int, id: str, attr: str, args: [(str, Arg)]) {
+        var li = k
+        while li < cat.layers.len() {
+            match cat.layers[li].messages.get(id) {
+                Some(e) => {
+                    if attr.len() == 0 && e.has_value {
+                        self.pattern(cat, li, e.value, args)
+                        return
+                    }
+                    for a in e.attributes {
+                        if a.name == attr {
+                            self.pattern(cat, li, a.pattern, args)
+                            return
+                        }
+                    }
+                }
+                None => {}
+            }
+            li += 1
+        }
+        self.sb.append(if attr.len() > 0 { "{" + id + "." + attr + "}" } else { "{" + id + "}" })
+    }
+
+    fun pattern(var self, cat: Catalog, k: int, ps: [Part], args: [(str, Arg)]) {
+        let loc = cat.layers[k].locale
+        for p in ps {
+            match p {
+                Text(t) => {
+                    if cat.pseudo {
+                        let (a, n) = accented(t)
+                        self.sb.append(a)
+                        self.letters += n
+                    } else {
+                        self.sb.append(t)
+                    }
+                }
+                Literal(t) => {
+                    match num.parse_float(t) {
+                        Some(x) => { self.sb.append(number(x, loc)) }
+                        None => { self.sb.append(t) }
+                    }
+                }
+                _ => {
+                    self.budget -= 1
+                    if self.budget < 0 {
+                        self.sb.append("{…}")
+                        return
+                    }
+                    self.placeable(cat, k, loc, p, args)
+                }
+            }
+        }
+    }
+
+    fun placeable(var self, cat: Catalog, k: int, loc: Locale, p: Part, args: [(str, Arg)]) {
+        match p {
+            Var(v, line) => {
+                match arg_of(args, v) {
+                    Some(a) => { self.sb.append(arg_text(a, plain_call(), loc)) }
+                    None => { self.sb.append("{$" + v + "}") }
+                }
+            }
+            Fun(v, call, line) => {
+                match arg_of(args, v) {
+                    Some(a) => { self.sb.append(arg_text(a, call, loc)) }
+                    None => { self.sb.append("{$" + v + "}") }
+                }
+            }
+            MessageRef(id, attr, line) => {
+                let key = if attr.len() > 0 { id + "." + attr } else { id }
+                if self.stack.contains(key) || self.stack.len() > MAX_DEPTH {
+                    self.sb.append("{" + key + "}")
+                    return
+                }
+                self.stack.push(key)
+                self.message(cat, k, id, attr, args)
+                self.stack.pop()
+            }
+            TermRef(id, line) => {
+                let key = "-" + id
+                if self.stack.contains(key) || self.stack.len() > MAX_DEPTH {
+                    self.sb.append("{-" + id + "}")
+                    return
+                }
+                var li = k
+                while li < cat.layers.len() {
+                    match cat.layers[li].terms.get(id) {
+                        Some(e) => {
+                            self.stack.push(key)
+                            // a term sees no arguments
+                            self.pattern(cat, li, e.value, [])
+                            self.stack.pop()
+                            return
+                        }
+                        None => {}
+                    }
+                    li += 1
+                }
+                self.sb.append("{-" + id + "}")
+            }
+            Select(sel, variants) => {
+                let v = choose(sel, arg_of(args, sel.name), variants, loc)
+                self.pattern(cat, k, v.pattern, args)
+            }
+            Text(t) => { self.sb.append(t) }
+            Literal(t) => { self.sb.append(t) }
+        }
+    }
+}
+
+fun arg_of(args: [(str, Arg)], name: str) -> Option<Arg> {
+    for (k, v) in args {
+        if k == name {
+            return Some(v)
+        }
+    }
+    return None
+}
+
+// An argument's text: a number by the call's options, a time by its styles
+// (a short date when it names none), a text as it is.
+fun arg_text(a: Arg, c: Call, loc: Locale) -> str {
+    return match a {
+        Int(x) => format_dec(dec_of_int(x), c.options, loc)
+        Float(x) => format_dec(dec_of_float(x), c.options, loc)
+        Str(s) => s
+        Time(secs) => time_text(time.from_unix_ns(0), secs, c, loc)
+    }
+}
+
+fun time_text(epoch: DateTime, secs: int64, c: Call, loc: Locale) -> str {
+    let t = match time.from_unix(secs, 0) {
+        Ok(t) => t
+        Err(e) => epoch
+    }
+    let ds = style_of(c.date_style)
+    let ts = style_of(c.time_style)
+    return match (ds, ts) {
+        (Some(d), Some(x)) => date_time(t, d, x, loc)
+        (Some(d), None) => date(t, d, loc)
+        (None, Some(x)) => time_of_day(t, x, loc)
+        (None, None) => date(t, Style.Short, loc)
+    }
+}
+
+// The variant a select shows for the value `a`: one whose key is the value
+// (a number compared as a number), then the value's plural category (by the
+// selector's options: the fraction digits, cardinal or ordinal), then the
+// default.
+fun choose(sel: Selector, a: Option<Arg>, vs: [Variant], loc: Locale) -> Variant {
+    var cat = ""
+    match a {
+        Some(Int(x)) => {
+            let d = rounded(dec_of_int(x), clamp_digits(sel.call.options.max_frac))
+            cat = category_of(d, sel.call.options, loc)
+            for v in vs {
+                if key_is_number(v.key, d) {
+                    return v
+                }
+            }
+        }
+        Some(Float(x)) => {
+            let d = rounded(dec_of_float(x), clamp_digits(sel.call.options.max_frac))
+            cat = category_of(d, sel.call.options, loc)
+            for v in vs {
+                if key_is_number(v.key, d) {
+                    return v
+                }
+            }
+        }
+        Some(Str(s)) => {
+            for v in vs {
+                if v.key == s {
+                    return v
+                }
+            }
+        }
+        _ => {}
+    }
+    if cat.len() > 0 {
+        for v in vs {
+            if v.key == cat {
+                return v
+            }
+        }
+    }
+    for v in vs {
+        if v.default {
+            return v
+        }
+    }
+    return vs[0]
+}
+
+fun category_of(d: Dec, o: NumberOptions, loc: Locale) -> str {
+    let ops = operands(plain_text(d, clamp_digits(o.min_frac)))
+    let rules = if o.ordinal { loc.ordinal } else { loc.cardinal }
+    return rules.select(ops).key()
+}
+
+// Whether a variant's key is a number equal to `d`.
+fun key_is_number(key: str, d: Dec) -> bool {
+    if key.len() == 0 {
+        return false
+    }
+    let c = key[0]
+    if !((c >= '0' && c <= '9') || c == '-') {
+        return false
+    }
+    return match num.parse_float(key) {
+        Some(x) => {
+            let kd = dec_of_float(x)
+            kd.digits == d.digits && kd.point == d.point && (kd.neg == d.neg || kd.digits.len() == 0)
+        }
+        None => false
+    }
+}
+
+// --- The pseudo-locale ----------------------------------------------------------------
+
+// The text with accents and longer than it is, for finding what isn't
+// translated or doesn't fit.
+#test("Files")["Fíĺéš··"]
+#test("{ok}")["{öķ}·"]
+#test("")[""]
+pub fun pseudo_text(t: str) -> str {
+    let (s, letters) = accented(t)
+    return s + padding(letters)
+}
+
+// The dots that make a text of `letters` letters about 40 % longer.
+fun padding(letters: int) -> str {
+    return "·".repeat((letters * 4 + 9) / 10)
+}
+
+// `t` with its letters accented, and how many ASCII letters it has.
+#test("ok!")[("öķ!", 2)]
+fun accented(t: str) -> (str, int) {
+    let plain = "acdeghijklnorstuwyzACDEGHIJKLNORSTUWYZ"
+    let to = ["á", "ç", "ď", "é", "ĝ", "ĥ", "í", "ĵ", "ķ", "ĺ", "ñ", "ö", "ř", "š", "ť", "ü", "ŵ", "ý", "ž", "Å", "Ç", "Ď", "É", "Ĝ", "Ĥ", "Î", "Ĵ", "Ķ", "Ĺ", "Ñ", "Ö", "Ř", "Š", "Ť", "Ü", "Ŵ", "Ý", "Ž"]
+    var sb = StringBuilder()
+    var letters = 0
+    for c in t {
+        var done = false
+        if c < '\u{80}' {
+            match plain.find(f"{c}") {
+                Some(k) => {
+                    sb.append(to[k])
+                    done = true
+                }
+                None => {}
+            }
+        }
+        if !done {
+            sb.append(f"{c}")
+        }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            letters += 1
+        }
+    }
+    return (sb.build(), letters)
+}
+
+// `l` as the pseudo-locale's layer: its texts are made pseudo when they are
+// resolved (the catalog's `pseudo`), so the layer is the reference's under
+// the tag `qps`.
+pub fun pseudo_layer(l: Layer) -> Layer {
+    var out = l
+    out.tag = "qps"
+    return out
+}

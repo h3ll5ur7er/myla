@@ -202,7 +202,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 2581: doesn't, which parks it within twice that, MYLA-927); a
 - line 4316: the file as it is read (D260, MYLA-795). A symbolic link below `dir` is followed when where it leads stays under `dir` (MYLA-841). Anything else is 404: a path that leaves `dir`, a link that leads out of it, a directory, a FIFO or a device, a file that can't be read, a dot file's (`.env`, `.git/`) unless `dot_files`, a link's too, and on Windows a device's name (`nul`, `con.txt`), a name ending in a dot or a space, one with `:` and the like, or a short name's (`~1`); `served_segments` has the rules.
 
-## lib/std/i18n.my
+## lib/std/i18n/i18n.my
 
 - line 2: rules, locale tags and formatting by a locale's data (D480 to D488, MYLA-1631, MYLA-1633).
 - line 12: - Catalogs are files in a strict subset of Fluent's syntax (D481):

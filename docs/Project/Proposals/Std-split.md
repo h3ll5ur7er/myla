@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http` and `font` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font` and `i18n` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -290,6 +290,30 @@ All 127 cases run as before, 19 of them in `cases`.
 | `myla build` | 1,268.4 | 1,247.1 | −1.7% |
 | parsing, layout, masks | 140.8 | 140.8 |  |
 | Binary, bytes | 206,520 | 206,160 | −360 |
+
+### i18n
+
+The cases of `format` take `test_data`, which went there from the tests' section. 13 of 92 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `i18n.my` | 35 |
+| `plural.my` | 333 |
+| `tags.my` | 264 |
+| `format.my` | 666 |
+| `syntax.my` | 982 |
+| `catalog.my` | 470 |
+| `checks.my` | 680 |
+| `cases.my` | 209 |
+
+All 100 cases run as before, 21 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 187.4 | 191.5 | +2.2% |
+| `myla build` | 934.3 | 930.7 | −0.4% |
+| numbers, dates, messages | 139.1 | 139.2 | +0.1% |
+| Binary, bytes | 217,960 | 217,704 | −256 |
 
 ## Tests that reach lib/ui's inside
 
