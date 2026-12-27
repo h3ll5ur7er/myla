@@ -590,18 +590,27 @@ class Accepts(_Built):
         twin = min(self.cpu(waiting, connections=False) for _ in range(3))
         return max(whole - twin, 0.0), whole
 
-    def cycle_figures(self) -> str:
-        """`connections_cpu`'s figures in cycles, for the log alone (D758);
-        "" where none were counted."""
+    def connections_cycles(self) -> dict[int, tuple[float, float]] | str:
+        """By the number of accepting tasks, (the millions of cycles the 200
+        connections took, the run's whole), as `connections_cpu` counts
+        seconds: on Windows, which counts those in 15.6 ms ticks (D758). ""
+        where none were counted, or why the counter gave none."""
         if not self.cycles:
             return ""
         why = next((c for runs in self.cycles.values() for c in runs if isinstance(c, str)), "")
         if why:
-            return f"; cycles: {why}"
+            return why
         best = {run: min(runs) / 1e6 for run, runs in self.cycles.items()}
-        parts = [f"{best['accepts', n] - best['accepts-none', n]:.1f} M beside {n:,} ({best['accepts', n]:.1f} M the run)"
-                 for n in (2000, 200)]
-        return "; cycles: " + ", ".join(parts)
+        return {n: (max(best["accepts", n] - best["accepts-none", n], 0.0), best["accepts", n]) for n in (2000, 200)}
+
+    def cycle_figures(self) -> str:
+        """`connections_cycles` for the log; "" where none were counted."""
+        cycles = self.connections_cycles()
+        if not cycles:
+            return ""
+        if isinstance(cycles, str):
+            return f"; cycles: {cycles}"
+        return "; cycles: " + ", ".join(f"{cycles[n][0]:.1f} M beside {n:,} ({cycles[n][1]:.1f} M the run)" for n in (2000, 200))
 
     def test_a_connection_wakes_one_accepting_task(self):
         few, few_whole = self.connections_cpu(200)
@@ -613,6 +622,14 @@ class Accepts(_Built):
         # compared between commits (Windows counts CPU time in 15.6 ms ticks)
         log_figures(f"Accepts: {many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s "
                     f"the run), {few:.3f} s beside 200 ({few_whole:.3f} s); limit {1.5 * few + 0.05:.3f} s{self.cycle_figures()}")
+        cycles = self.connections_cycles()
+        if isinstance(cycles, dict):
+            # Windows: the cycles, which a tick of 15.6 ms doesn't round
+            # (D758); 50 M of them are about the 15 ms of one tick
+            self.assertLess(cycles[2000][0], 1.5 * cycles[200][0] + 50,
+                            f"{cycles[2000][0]:.1f} M cycles for the connections beside 2,000 accepting "
+                            f"({cycles[2000][1]:.1f} M the run), {cycles[200][0]:.1f} M beside 200 ({cycles[200][1]:.1f} M)")
+            return
         self.assertLess(many, 1.5 * few + 0.05,
                         f"{many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s the run), "
                         f"{few:.3f} s beside 200 ({few_whole:.3f} s)")
