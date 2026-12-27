@@ -1297,6 +1297,16 @@ pub fun window_show(w: int64, data: int64, x: int64, y: int64, rw: int64, rh: in
     return call(W_WIN_PRESENT)
 }
 
+// The two halves of `window_show` where the caller writes the pixels, into
+// the window's own picture in memory: Windows' windows only.
+pub fun window_lock(w: int64, x: int64, y: int64, rw: int64, rh: int64, width: int64, height: int64) -> (int64, bool) {
+    return (-UNSUPPORTED, false)
+}
+
+pub fun window_unlock(w: int64, x: int64, y: int64, rw: int64, rh: int64, whole: bool) -> int64 {
+    return -UNSUPPORTED
+}
+
 // The window `w`'s title (the page's): 0, or minus the cause.
 pub fun window_set_title(w: int64, title: str) -> int64 {
     arg(0, __addr_of(title) + 8)

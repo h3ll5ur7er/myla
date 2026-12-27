@@ -16,6 +16,9 @@ What is built must not depend on which bodies were read (MYLA-552): with
 MYLA_EAGER_BODIES=1 the loader reads every body it left for later before the
 check (`eager_bodies`), and the parity programs and the compiler build to the
 same assembly, on x86-64 and aarch64, as when only the called ones are read.
+
+And a module that a program doesn't import, and that the modules under every
+program don't need, isn't loaded on any target: std.simd (MYLA-2380).
 """
 from __future__ import annotations
 
@@ -321,6 +324,46 @@ class EagerOracle(unittest.TestCase):
 
     def test_the_compiler_builds_the_same(self) -> None:
         self.assertEqual(self.differing([os.path.join(_SELFHOST, "main.my")], "x86_64-linux"), [])
+
+
+class NotUnderEveryProgram(unittest.TestCase):
+    """MYLA-2380: std.simd is loaded only for a program that imports it or a
+    module that does. The platform modules differ from target to target, and
+    Windows' once imported std.pixels, which is written with std.simd: every
+    program for Windows paid for it, and one with a method `store` of its own
+    on lists didn't build there."""
+
+    TARGETS = ("x86_64-linux", "aarch64-linux", "wasm32-wasi", "x86_64-windows")
+    OWN_STORE = ("impl<T> [T] {\n    fun store(var self, i: int, v: T) {\n        self[i] = v\n    }\n}\n\n"
+                 "fun main() {\n    var xs = [1, 2, 3]\n    xs.store(1, 5)\n    print(xs[1])\n}\n")
+
+    def assembled(self, src: str, lib: str, target: str) -> subprocess.CompletedProcess:
+        # the compiler to its assembly, which needs no tool of the target's
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "p.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            return subprocess.run([selfhost_tool("gen_main"), path, lib, "--target", target],
+                                  capture_output=True, text=True, timeout=600)
+
+    def test_a_program_s_own_method_of_a_name_of_std_simd_s(self) -> None:
+        for target in self.TARGETS:
+            with self.subTest(target=target):
+                proc = self.assembled(self.OWN_STORE, STDLIB_ROOT, target)
+                self.assertEqual((proc.stderr, proc.returncode), ("", 0))
+
+    def test_a_library_without_std_simd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = os.path.join(tmp, "lib")
+            shutil.copytree(STDLIB_ROOT, lib)
+            os.remove(os.path.join(lib, "std", "simd.my"))
+            for target in self.TARGETS:
+                with self.subTest(target=target):
+                    proc = self.assembled('fun main() {\n    print("hello")\n}\n', lib, target)
+                    self.assertEqual((proc.stderr, proc.returncode), ("", 0))
+            # (and a program that imports it does miss it)
+            proc = self.assembled("import std.simd as simd\n\nfun main() {\n    print(1)\n}\n", lib, "x86_64-linux")
+            self.assertNotEqual(proc.returncode, 0)
 
 
 if __name__ == "__main__":
