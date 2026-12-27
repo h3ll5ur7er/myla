@@ -228,7 +228,7 @@ What the passes know of it: `is_arithmetic` (a loop with vectors is hoisted from
 | `add_carry`, `sub_borrow` | the body | the body | the body |
 
 - **Narrow numbers** (8 and 16 bits) are counted in 32: the sign's copies above them cleared, a bit set above them for `trailing_zeros`, the difference taken off for `leading_zeros`. Their rotations are the bodies.
-- **The bodies are copied into their callers** as any small method's ([[MYLA-947]]), in a `--checked` build too since `count_ones` and `trailing_zeros` report no position. So `add_carry` is a few additions and comparisons in the caller; `adc` would need an instruction with two results, which no intrinsic has.
+- **The bodies are copied into their callers** as any small method's ([[MYLA-947]]), in a `--checked` build too since they report no position: `reports_no_position` looks at the blocks the entry reaches, not at the `trap match` an `if` value leaves on no path ([[MYLA-2350]]), and what a checked build traps on is a `check` of its own. So `add_carry` is a few additions and comparisons in the caller; `adc` would need an instruction with two results, which no intrinsic has.
 - **The interpreter** runs the bodies, but for the rotations, which it computes itself (`eval_rotate`), as it does the `wrapping_*` methods: hashes make many.
 
 ### Ownership in the IR

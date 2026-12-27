@@ -4451,9 +4451,10 @@ impl Checker {
                 },
             }
             // a trait's method is called through a bound too, which passes
-            // no caller's position (MYLA-435)
+            // no caller's position (MYLA-435); a function without `self`
+            // is known at each call (D799)
             match track_attr(m.attributes) {
-                Some(a) => { if have_trait { self.record(terr_at(a.line, a.col, a.sp, "'#track_caller' can't stand on a method of a trait's impl"))? } },
+                Some(a) => { if have_trait && !no_self { self.record(terr_at(a.line, a.col, a.sp, "'#track_caller' can't stand on a method of a trait's impl"))? } },
                 None => {},
             }
             match bad {
@@ -11981,8 +11982,8 @@ impl Checker {
 
     // `#track_caller` (MYLA-435) on the function or method `fd` (of the type
     // `key`, "" for a function): no arguments, and only where each call can
-    // pass the caller's position (a trait's method, called through a bound,
-    // is refused where its impl is read).
+    // pass the caller's position (a trait's method with `self`, called
+    // through a bound, is refused where its impl is read).
     #test(checker_on(""), fun_of("#track_caller\nfun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "")[Ok(0)]
     #test(checker_on(""), fun_of("#track_caller\nasync fun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "")[Err(terr_at(1, 1, no_span(), "'#track_caller' can't stand on an async function"))]
     #test(checker_on(""), fun_of("fun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [expr_of("x")], outputs: None, label: "" }, "")[Err(terr_at(1, 1, no_span(), "'#track_caller' takes no arguments"))]

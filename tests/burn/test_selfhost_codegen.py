@@ -1328,7 +1328,8 @@ class SelfHostedCodegenParity(unittest.TestCase):
         # (its receiver and its `Option` result by address, a call of a
         # method on its slow path) is copied into its caller, as a reader's
         # `bits` in a decoder's loop; one whose copy would report a position
-        # (a division) stays a call, so its trap still names its own file
+        # (a division) stays a call, so its trap still names its own file. The
+        # trap an `if` value leaves behind, on no path, isn't one (MYLA-2350)
         module = (
             "pub struct Bits {\n"
             "    acc: uint64,\n"
@@ -1357,6 +1358,12 @@ class SelfHostedCodegenParity(unittest.TestCase):
             "    fun per(var self, k: int) -> int {\n"
             "        return self.n / k\n"
             "    }\n"
+            "    fun most(self, k: int) -> int {\n"
+            "        return if self.n > k { self.n } else { k }\n"
+            "    }\n"
+            "    fun per_most(self, k: int) -> int {\n"
+            "        return 100 / (if self.n > k { self.n } else { k })\n"
+            "    }\n"
             "}\n")
         main = (
             "from .pkg.m import bits_of\n"
@@ -1370,6 +1377,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
             "    }\n"
             "    print(f\"{c} {s}\")\n"
             "    print(r.per(1))\n"
+            "    print(f\"{r.most(c)} {r.per_most(c)}\")\n"
             "    print(r.per(0))\n"
             "}\n")
         with tempfile.TemporaryDirectory() as tmp:
@@ -1387,13 +1395,15 @@ class SelfHostedCodegenParity(unittest.TestCase):
                     fh.write(asm)
                 assemble(asm_path, bin_path)
                 run = subprocess.run([bin_path], capture_output=True, text=True, timeout=30)
-            self.assertEqual((run.stdout, run.returncode), ("615 2521383\n5\n", 1))
+            self.assertEqual((run.stdout, run.returncode), ("615 2521383\n5\n615 0\n", 1))
             self.assertIn("division by zero", run.stderr)
             self.assertIn("m.my:26:", run.stderr)
         body = self._whole_function_asm(asm, "main")
         self.assertNotIn("call myla_pkg$m$Bits.take", body)
         self.assertIn("call myla_pkg$m$Bits.refill", body)
-        self.assertIn("call myla_pkg$m$Bits.per", body)
+        self.assertIn("call myla_pkg$m$Bits.per\n", body)
+        self.assertNotIn("call myla_pkg$m$Bits.most", body)
+        self.assertIn("call myla_pkg$m$Bits.per_most", body)
 
     def test_plain_fills_and_slices_copy_blocks(self) -> None:
         # MYLA-949, MYLA-951: `list.filled` and a slice of elements that hold

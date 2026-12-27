@@ -3103,7 +3103,7 @@ impl CodeGen {
         if method && !methods && !vectors { return None }
         if !here && !method && !vectors { return None }
         match self.inline_body(name) {
-            Some(body) => { if here || reports_no_position(body, self.checked) { return Some(body) } },
+            Some(body) => { if here || reports_no_position(body) { return Some(body) } },
             None => {},
         }
         return None
