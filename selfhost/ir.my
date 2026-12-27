@@ -470,6 +470,10 @@ pub enum Intrinsic {
     // a `bin` after it). A checked build's 64-bit check (D175, MYLA-430):
     // x86-64's and aarch64's overflow or carry flag, no division
     Fits(str, bool),
+    // select (cond, a, b): a where the bool cond is true, else b, both numbers
+    // or chars of one type, bit for bit; no branch (std.int's `select`,
+    // MYLA-2400)
+    Select,
     // vec op lanes n (args): std.simd's method `op` on vectors of `lanes`
     // (`add float32x4`), whose body in Myla says what it computes, bit for
     // bit; `n` the constant a shift, `lane` or `splat_lane` takes
@@ -519,6 +523,7 @@ pub fun intrinsic_name(op: Intrinsic) -> str {
         Intrinsic.LeadingZeros(bits) => f"leading_zeros {bits}"
         Intrinsic.TrailingZeros(bits) => f"trailing_zeros {bits}"
         Intrinsic.CountOnes => "count_ones"
+        Intrinsic.Select => "select"
         Intrinsic.MulHigh(signed) => "mul_high " + (if signed { "int64" } else { "uint64" })
         Intrinsic.Bsr64 => "bsr64"
         Intrinsic.Cas64 => "cas64"
@@ -559,6 +564,7 @@ pub fun intrinsic_arity(op: Intrinsic) -> int32 {
         Intrinsic.CallCode => 2
         Intrinsic.Fits(op, signed) => 2
         Intrinsic.Cas64 => 3
+        Intrinsic.Select => 3
         Intrinsic.Vec(op, lanes, n) => match vector_op(lanes, op) { Some(sig) => sig.args.len(), None => -1 }
         _ => 1
     }
@@ -650,10 +656,21 @@ pub fun is_arithmetic(op: Intrinsic) -> bool {
         Intrinsic.F64FromBits => true
         Intrinsic.Rotl(bits) | Intrinsic.SwapBytes(bits) | Intrinsic.LeadingZeros(bits) | Intrinsic.TrailingZeros(bits) => true
         Intrinsic.CountOnes => true
+        Intrinsic.Select => true
         Intrinsic.MulHigh(signed) => true
         Intrinsic.Bsr64 => true
         Intrinsic.Fits(o, signed) => true
         Intrinsic.Vec(o, lanes, n) => true
+        _ => false
+    }
+}
+
+// Whether `op` is `select`.
+#test(Intrinsic.Select)[true]
+#test(Intrinsic.Sqrt)[false]
+pub fun is_select(op: Intrinsic) -> bool {
+    return match op {
+        Intrinsic.Select => true
         _ => false
     }
 }
@@ -807,6 +824,13 @@ pub fun verify(f: IrFunc) -> str {
                             if o != "+" && o != "-" && o != "*" { return format("L{}: intr fits of the operator {}", bi, o) }
                             for a in args {
                                 if !is_int64_of(f.temps[a], signed) { return format("L{}: intr {} takes {}, given %t{} ({})", bi, intrinsic_name(op), type_name(Type.TInt(64, signed)), a, type_name(f.temps[a])) }
+                            }
+                        },
+                        // and a `select` a bool and two values of its result's type
+                        Intrinsic.Select => {
+                            if type_name(f.temps[args[0]]) != "bool" { return format("L{}: intr select by %t{} ({})", bi, args[0], type_name(f.temps[args[0]])) }
+                            for a in args[1:] {
+                                if type_name(f.temps[a]) != type_name(f.temps[d]) { return format("L{}: intr select of %t{} ({}), but writes %t{} ({})", bi, a, type_name(f.temps[a]), d, type_name(f.temps[d])) }
                             }
                         },
                         // and a `vec` the vectors and numbers of its operation
@@ -1923,6 +1947,7 @@ fun prepend(x: int32, xs: [int32]) -> [int32] {
 #test([Inst.Intr(1, Intrinsic.Vec("add", "float32x4", 0), [2, 2])])["L0: intr vec add float32x4 takes std$simd$float32x4, given %t2 (ptr)"]
 #test([Inst.Intr(1, Intrinsic.Vec("widen", "float32x4", 0), [2, 2])])["L0: intr vec widen float32x4 takes -1 arguments, given 2"]
 #test([Inst.LoadAt(1, 2, 0, 16)])["L0: a load of 16 bytes into %t1 (bool)"]
+#test([Inst.Intr(1, Intrinsic.Select, [2, 1, 1])])["L0: intr select by %t2 (ptr)"]
 #test([Inst.Intr(1, Intrinsic.Fits("/", true), [2, 2])])["L0: intr fits of the operator /"]
 fun verify_block(insts: [Inst]) -> str {
     return verify(test_func([IrBlock { insts: insts, term: Term.Ret(-1) }]))

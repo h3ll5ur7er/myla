@@ -5,8 +5,8 @@
 // the same methods (`int` is `int32`); the cases are computed by the
 // generator's exact integers.
 //
-// - `abs` and `signum` (signed widths), `min`, `max`, `clamp`, `pow`, `gcd`,
-//   `lcm`, `div_euclid` and `rem_euclid` (never negative);
+// - `abs` and `signum` (signed widths), `min`, `max`, `clamp`, `select`, `pow`,
+//   `gcd`, `lcm`, `div_euclid` and `rem_euclid` (never negative);
 // - `count_ones`, `leading_zeros` and `trailing_zeros`, of the bits;
 //   `rotate_left`, `rotate_right` and `swap_bytes` (16 bits and more);
 // - `mul_high` (64 bits), `add_carry` and `sub_borrow` (uint64), for numbers
@@ -86,6 +86,16 @@ impl int8 {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
         }
         return if self < lo { lo } else if self > hi { hi } else { self }
+    }
+
+    // The number itself where `cond` is true, else `other`: computed without a
+    // branch in a built program. Both are computed whatever `cond` is.
+    #test(3i8, true, 4)[3]
+    #test(3i8, false, 4)[4]
+    #test(-128i8, true, 127)[-128]
+    #test(127i8, false, -128)[-128]
+    fun select(self, cond: bool, other: int8) -> int8 {
+        return if cond { self } else { other }
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
@@ -723,6 +733,16 @@ impl int16 {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
         }
         return if self < lo { lo } else if self > hi { hi } else { self }
+    }
+
+    // The number itself where `cond` is true, else `other`: computed without a
+    // branch in a built program. Both are computed whatever `cond` is.
+    #test(3i16, true, 4)[3]
+    #test(3i16, false, 4)[4]
+    #test(-32768i16, true, 32767)[-32768]
+    #test(32767i16, false, -32768)[-32768]
+    fun select(self, cond: bool, other: int16) -> int16 {
+        return if cond { self } else { other }
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
@@ -1376,6 +1396,16 @@ impl int32 {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
         }
         return if self < lo { lo } else if self > hi { hi } else { self }
+    }
+
+    // The number itself where `cond` is true, else `other`: computed without a
+    // branch in a built program. Both are computed whatever `cond` is.
+    #test(3i32, true, 4)[3]
+    #test(3i32, false, 4)[4]
+    #test(-2147483648i32, true, 2147483647)[-2147483648]
+    #test(2147483647i32, false, -2147483648)[-2147483648]
+    fun select(self, cond: bool, other: int32) -> int32 {
+        return if cond { self } else { other }
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
@@ -2033,6 +2063,16 @@ impl int64 {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
         }
         return if self < lo { lo } else if self > hi { hi } else { self }
+    }
+
+    // The number itself where `cond` is true, else `other`: computed without a
+    // branch in a built program. Both are computed whatever `cond` is.
+    #test(3i64, true, 4)[3]
+    #test(3i64, false, 4)[4]
+    #test(-9223372036854775808i64, true, 9223372036854775807)[-9223372036854775808]
+    #test(9223372036854775807i64, false, -9223372036854775808)[-9223372036854775808]
+    fun select(self, cond: bool, other: int64) -> int64 {
+        return if cond { self } else { other }
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
@@ -2702,6 +2742,16 @@ impl uint8 {
         return if self < lo { lo } else if self > hi { hi } else { self }
     }
 
+    // The number itself where `cond` is true, else `other`: computed without a
+    // branch in a built program. Both are computed whatever `cond` is.
+    #test(3u8, true, 4)[3]
+    #test(3u8, false, 4)[4]
+    #test(0u8, true, 255)[0]
+    #test(255u8, false, 0)[0]
+    fun select(self, cond: bool, other: uint8) -> uint8 {
+        return if cond { self } else { other }
+    }
+
     // The number to the power `exp`, multiplied as `*` does: past the width
     // it overflows.
     #test(3u8, 4)[81]
@@ -3208,6 +3258,16 @@ impl uint16 {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
         }
         return if self < lo { lo } else if self > hi { hi } else { self }
+    }
+
+    // The number itself where `cond` is true, else `other`: computed without a
+    // branch in a built program. Both are computed whatever `cond` is.
+    #test(3u16, true, 4)[3]
+    #test(3u16, false, 4)[4]
+    #test(0u16, true, 65535)[0]
+    #test(65535u16, false, 0)[0]
+    fun select(self, cond: bool, other: uint16) -> uint16 {
+        return if cond { self } else { other }
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
@@ -3732,6 +3792,16 @@ impl uint32 {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
         }
         return if self < lo { lo } else if self > hi { hi } else { self }
+    }
+
+    // The number itself where `cond` is true, else `other`: computed without a
+    // branch in a built program. Both are computed whatever `cond` is.
+    #test(3u32, true, 4)[3]
+    #test(3u32, false, 4)[4]
+    #test(0u32, true, 4294967295)[0]
+    #test(4294967295u32, false, 0)[0]
+    fun select(self, cond: bool, other: uint32) -> uint32 {
+        return if cond { self } else { other }
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width
@@ -4261,6 +4331,16 @@ impl uint64 {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
         }
         return if self < lo { lo } else if self > hi { hi } else { self }
+    }
+
+    // The number itself where `cond` is true, else `other`: computed without a
+    // branch in a built program. Both are computed whatever `cond` is.
+    #test(3u64, true, 4)[3]
+    #test(3u64, false, 4)[4]
+    #test(0u64, true, 18446744073709551615)[0]
+    #test(18446744073709551615u64, false, 0)[0]
+    fun select(self, cond: bool, other: uint64) -> uint64 {
+        return if cond { self } else { other }
     }
 
     // The number to the power `exp`, multiplied as `*` does: past the width

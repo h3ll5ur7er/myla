@@ -147,6 +147,7 @@ The contract each backend implements, the same on every target ([[MYLA-264]]). T
 | `f64_bits`, `f64_from_bits` | the 64 bits, unchanged | none |
 | `rotl bits` | (x, n) → the low 32 or 64 bits of x rotated left by n modulo `bits`, as an unsigned number ([[#stdints-bit-operations]]) | none |
 | `swap_bytes bits` | x → the bytes of its low 32 or 64 bits in the opposite order, as an unsigned number; not for wasm32 | none |
+| `select` | (cond, a, b) → a where the bool cond is 1, else b: a number or a char, its word as it is ([[#stdints-bit-operations]]) | none |
 | `leading_zeros bits`, `trailing_zeros bits` | x → the zeros at either end of its low 32 or 64 bits, `bits` for 0 | none |
 | `count_ones` | x → how many of its 64 bits are set; not for x86-64 | none |
 | `mul_high int64`, `mul_high uint64` | (a, b) of the type → the high 64 bits of their product; not for wasm32 | none |
@@ -183,6 +184,12 @@ Where `CodeGen.vectors` is on (x86-64, aarch64, wasm32), the lowering ([[selfhos
 - **No operation:** `width()` is a constant, and a `let` of it too, so that `q * lanes` is a multiple of the counter; `signed`, `floats`, `bytes`, `words` and the `bits` of integers are a `mov`; `float32x4_of(…)` is four stores and a load.
 - **Loads and stores** check two `elem`s, the vector's last element and then its first, as the bodies do; the loop pass takes both out of a loop as one range. The index error stands at the call (`#track_caller`); in a function that passes its own caller's position on, the body is called instead.
 
+**`float64x2` to 32 bits and back** ([[MYLA-2390]]). Two `float64x2` give an `int32x4` or a `float32x4`, as two vectors give one in `narrow`, and each half of these gives a `float64x2`. On x86-64 `cvttpd2dq` gives the smallest int32 for whatever doesn't fit, so before it a NaN is made 0 by a mask and one too large the largest by `minpd`: five instructions for each two lanes, the others one or two. wasm32 has `i32x4.trunc_sat_f64x2_s_zero` and its siblings, and a shuffle. Left out:
+
+- *`float64x2` to and from 64-bit integers:* aarch64 has an instruction; SSE2 and wasm32 have none, and a sequence with the same bits for every number is longer than two `cvttsd2si`.
+- *`uint32x4` to `float64x2`:* `signed()` first does it for numbers below 2^31, which samples are.
+- *A product of 64-bit lanes* (the 16-bit Gaussian's columns): no instruction on x86-64 or aarch64; three products of 32 bits, two shifts and two sums.
+
 **Calls** ([[MYLA-2281]]). A function takes a vector and gives one by address, as any struct; there is no calling convention for them. A small one is copied into its caller instead ([[selfhost/inline.my]]), its vectors as values:
 
 - `may_inline` counts a vector as a scalar where the backend has vectors. Such a function, as a small method, has the small functions it calls copied into it first.
@@ -196,7 +203,7 @@ A vector that is computed in the register of a `-`'s second operand costs x86-64
 **On aarch64** ([[selfhost/vectors_a64.my]], [[MYLA-2243]]):
 
 - A vector has a whole `v` register, named by its low half as a float's is (`d18`). A call keeps only the low halves of `d8` to `d15` (D677), so `alloc_xmm` gives a vector one of these only where it lives across no call; one that does is in the frame. `v2` and `v3` belong to the sequences in a function with vectors.
-- Most operations are one instruction of three operands. Longer: `min` and `max` of floats (`fminnm` puts -0.0 before 0.0, and the bodies don't), `narrow`, `reversed`, a float's `sum` and `bits`, a shift by no constant. `to_int32x4` is `fcvtzs`, which already gives 0 for a NaN and the nearest for one too large.
+- Most operations are one instruction of three operands. Longer: `min` and `max` of floats (`fminnm` puts -0.0 before 0.0, and the bodies don't), `narrow`, `reversed`, a float's `sum` and `bits`, a shift by no constant. `to_int32x4` is `fcvtzs`, which already gives 0 for a NaN and the nearest for one too large; of `float64x2` it is two to 64 bits and `sqxtn`, `sqxtn2`, which hold them to 32.
 - `joined_vecs` goes over a function first: the copies that a view of the same bits is go, a `splat_lane` that only a `mul` reads becomes the lane operand of that `mul` (`mul_lane`), and a narrowing of lanes shifted down by 8 or more takes every other byte (`narrow_halves`, `uzp1`). A sum with a shifted vector that nothing else reads is `add_shr` (`usra`, `ssra`), and the two halves of a rotation put together are `rotl`: `rev32` and its siblings for half a lane, else `shl` and `sri` ([[MYLA-2290]]). No lowering makes these four and no method has such a name.
 - A row is read at `[base, q, lsl #4]`, the counter itself: no shift of it, but for loops of more than one vector a turn (`vector_step`). The operand has no room for a constant beside the counter, so a row read at `i + 4` starts there: `moved_base` makes its address before the loop, one for all accesses at that distance, a register each ([[MYLA-2290]]).
 - Not done: `ldp` and `stp` of two vectors side by side. They take a constant but no counter, so each row needs its address in every turn again: a gain only from three vectors of a row a turn on (18 instructions for 20 in a dot product of four), and no loop of the library has these.
@@ -226,7 +233,9 @@ What the passes know of it: `is_arithmetic` (a loop with vectors is hoisted from
 | `leading_zeros`, `trailing_zeros` | `bsr`, `bsf` and a `cmov` for 0 | `clz`, after `rbit` for the trailing ones | `clz`, `ctz` |
 | `count_ones` | the body: `popcnt` isn't on every x86-64 (D641) | `cnt` and `addv` | `popcnt` |
 | `add_carry`, `sub_borrow` | the body | the body | the body |
+| `select`, of floats and chars too | `cmov`; for floats `minsd`, `maxsd` or a mask | `csel`, `fcsel` | `select` |
 
+- **`select`** ([[MYLA-2400]]) is a method of floats and chars too (std.float, std.char; `is_selectable`); the compiler makes none by itself (D874). A comparison that only it reads, with nothing but values read in place between the two (`select_by`), sets the flags for it. On x86-64 that is `cmp` and `cmov`, in the register that holds one of the two values where that is the result's; a chosen float is one `minsd` or `maxsd` where the two compared are the two chosen from (they give the second operand for a NaN and for equal ones, as the `if` does), else a mask (`cmpsd`, `andpd`, `andnpd`, `orpd`) in the %xmm registers, or a `cmov` where neither value is in one. On aarch64 it is `cmp` and `csel`, `fcmp` and `fcsel`; on wasm32 `i64.select`, which V8 makes a `cmov` or a branch as it sees fit.
 - **Narrow numbers** (8 and 16 bits) are counted in 32: the sign's copies above them cleared, a bit set above them for `trailing_zeros`, the difference taken off for `leading_zeros`. Their rotations are the bodies.
 - **The bodies are copied into their callers** as any small method's ([[MYLA-947]]), in a `--checked` build too. So `add_carry` is a few additions and comparisons in the caller; `adc` would need an instruction with two results, which no intrinsic has.
 - **The interpreter** runs the bodies, but for the rotations, which it computes itself (`eval_rotate`), as it does the `wrapping_*` methods: hashes make many.

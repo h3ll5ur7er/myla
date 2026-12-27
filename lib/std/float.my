@@ -164,6 +164,15 @@ impl float64 {
         return math.max(lo, math.min(self, hi))
     }
 
+    // The number itself where `cond` is true, else `other`, any NaN and zero
+    // as it is: computed without a branch in a built program. Both are
+    // computed whatever `cond` is.
+    #test(1.5, true, 2.5)[1.5]
+    #test(1.5, false, 2.5)[2.5]
+    fun select(self, cond: bool, other: float64) -> float64 {
+        return if cond { self } else { other }
+    }
+
     #test(2.0)[1.4142135623730951]
     fun sqrt(self) -> float64 {
         return math.sqrt(self)
@@ -397,6 +406,15 @@ impl float32 {
     fun clamp(self, lo: float32, hi: float32) -> float32 {
         if self != self { return self }
         return math.max(lo as float64, math.min(self as float64, hi as float64)) as float32
+    }
+
+    // The number itself where `cond` is true, else `other`, any NaN and zero
+    // as it is: computed without a branch in a built program. Both are
+    // computed whatever `cond` is.
+    #test(1.5f32, true, 2.5f32)[1.5f32]
+    #test(1.5f32, false, 2.5f32)[2.5f32]
+    fun select(self, cond: bool, other: float32) -> float32 {
+        return if cond { self } else { other }
     }
 
     #test(2.0f32)[1.4142135f32]

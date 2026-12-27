@@ -375,7 +375,10 @@ impl [float64] {
                 self[to + i] = (xs[at + i].to_unorm8() as int32) as float64
             }
         } else {
-            for i in 0..n {
+            // (a `Sample` of two bytes is a uint16, one of four a float32, and
+            // each of the two leaves the other's alone)
+            let done = self.take_shorts_as_floats(to, xs, at, n) + self.take_singles(to, xs, at, n)
+            for i in done..n {
                 self[to + i] = xs[at + i].to_f32() as float64
             }
         }
@@ -429,13 +432,13 @@ impl<S: Sample> [S] {
                 self[to + i] = S.from_unorm8(clamp_u8(xs[i]))
             }
         } else if mx > 1.0 {
-            for i in 0..xs.len() {
+            for i in self.put_floats_as_shorts(to, xs)..xs.len() {
                 let x = xs[i]
                 let v = if !(x > 0.0) { 0.0 } else if x >= mx { mx } else { ((x + 0.5) as int64) as float64 }
                 self[to + i] = S.from_f32(v as float32)
             }
         } else {
-            for i in 0..xs.len() {
+            for i in self.put_singles(to, xs)..xs.len() {
                 self[to + i] = S.from_f32(xs[i] as float32)
             }
         }

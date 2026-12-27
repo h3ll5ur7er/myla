@@ -528,6 +528,7 @@ impl CodeGen {
                     var n = self.a64_checked(fr, insts, i, stop)
                     if n == 0 && self.vectors { n = self.a64_vec_at(fr, insts, i, stop) }
                     if n == 0 { n = self.a64_elem_access(f, fr, insts, i, stop) }
+                    if n == 0 { n = self.a64_compared_select(f, fr, insts, i, stop) }
                     if n > 0 { i = i + n }
                     else {
                         self.a64_inst(f, fr, insts[i])
@@ -1230,6 +1231,38 @@ impl CodeGen {
             },
             _ => { return 0 },
         }
+    }
+
+    // A comparison at `insts[i]` and the `select` by it that alone reads it
+    // (MYLA-2400): the flags, and a choice by them. How many instructions it
+    // took, 0 for any other sequence (nothing emitted).
+    fun a64_compared_select(var self, f: IrFunc, fr: A64Frame, insts: [Inst], i: int32, stop: int32) -> int32 {
+        let at = self.select_by(insts, i, stop)
+        if at < 0 { return 0 }
+        let Inst.Cmp(c, op, t, x, y) = insts[i] else { return 0 }
+        let Inst.Intr(d, sel, args) = insts[at] else { return 0 }
+        let cond = self.a64_compare(fr, op, t, x, y)
+        self.a64_select(fr, d, cond, args[1], args[2], is_float_type(f.temps[d]))
+        return at - i + 1
+    }
+
+    // `d` = `a` where the flags hold `cond`, else `b`. (Loading a value sets
+    // no flags.)
+    fun a64_select(var self, fr: A64Frame, d: int32, cond: str, a: int32, b: int32, float: bool) {
+        if float {
+            self.uses_float = true
+            let x = self.a64_fin("d0", fr, a)
+            let y = self.a64_fin("d1", fr, b)
+            let to = self.a64_fout("d0", d)
+            self.emit(format("fcsel {}, {}, {}, {}", to, x, y, cond))
+            self.a64_fst(to, fr, d)
+            return
+        }
+        let x = self.a64_in_z("x10", fr, a)
+        let y = self.a64_in_z("x11", fr, b)
+        let to = self.a64_out("x10", d)
+        self.emit(format("csel {}, {}, {}, {}", to, x, y, cond))
+        self.a64_st(to, fr, d)
     }
 
     // `to = x op y` (64-bit `+`, `-` or `*`), setting the flags; the
@@ -2111,6 +2144,10 @@ impl CodeGen {
                 let to = self.a64_out("x10", d)
                 self.emit(format("{} {}, {}, {}", if signed { "smulh" } else { "umulh" }, to, a, b))
                 self.a64_st(to, fr, d)
+            },
+            Intrinsic.Select => {
+                self.emit(format("cmp {}, #0", self.a64_in("x10", fr, args[0])))
+                self.a64_select(fr, d, "ne", args[1], args[2], is_float_type(f.temps[d]))
             },
             // whether a 64-bit `+`, `-` or `*` fits (MYLA-430)
             Intrinsic.Fits(o, signed) => {
