@@ -21,6 +21,7 @@ from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
 from .ir import render_func, verify, verify_scopes, moves, IrFunc, Inst
 from .ssa import SsaStats, no_ssa_stats
+from .vector_values import by_value, settled_vectors
 from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
 from .hoist import hoist_cows
 from .partmoves import part_moves
@@ -2997,6 +2998,8 @@ impl CodeGen {
             // the copies' blocks joined to their neighbours
             if f.blocks.len() != n { f = merge_blocks(f) }
         }
+        // the vectors a call or a statement put into memory (MYLA-2281)
+        if self.vectors && !self.debug { f = settled_vectors(f) }
         // a loop's copy-on-write checks made before it (MYLA-251)
         if !self.debug { f = hoist_cows(f) }
         // and its element checks (MYLA-1919), the loop as it was kept beside
@@ -3094,8 +3097,10 @@ impl CodeGen {
         if id < 0 { return None }
         let here = self.module_of(id) == home
         let method = self.is_method_fn(name)
-        if method && !methods { return None }
-        if !here && !method { return None }
+        // (one of vectors by their values goes wherever a function does)
+        let vectors = self.takes_vectors(name)
+        if method && !methods && !vectors { return None }
+        if !here && !method && !vectors { return None }
         match self.inline_body(name) {
             Some(body) => { if here || reports_no_position(body, self.checked) { return Some(body) } },
             None => {},
@@ -3134,14 +3139,16 @@ impl CodeGen {
                 Ok(l) => {
                     var body = part_moves(self, moves(l.f))
                     let method = self.is_method_fn(name)
-                    if method {
-                        // a method's copy goes into other modules too: its
-                        // own module's leaf functions in it first, as in the
-                        // method itself (MYLA-947); the name marked while
-                        // that runs, so that a cycle of calls ends
+                    if method || self.takes_vectors(name) {
+                        // a method's copy goes into other modules too, and so
+                        // does one of vectors: its own module's leaf
+                        // functions in it first, as in the method itself
+                        // (MYLA-947); the name marked while that runs, so
+                        // that a cycle of calls ends
                         self.inl_no[name] = true
                         body = merge_blocks(self.inline_small(body, self.decl_of(name), false))
                         self.inl_no.remove(name)
+                        if self.vectors { body = settled_vectors(by_value(body)) }
                     }
                     if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && inlinable(body, method) {
                         self.inl_names.push(name)
@@ -3167,11 +3174,21 @@ impl CodeGen {
         match fd.receiver {
             Some(r) => {
                 if tracks_caller(fd) || sig.params.len() == 0 { return false }
-                return match sig.params[0] { Type.TActor(n, a) => false, _ => may_inline([], None, lines) }
+                return match sig.params[0] { Type.TActor(n, a) => false, _ => may_inline([], None, lines, self.vectors) }
             },
             None => {},
         }
-        return may_inline(sig.params, sig.ret, lines)
+        return may_inline(sig.params, sig.ret, lines, self.vectors)
+    }
+
+    // Whether the function `name` takes or gives a vector of std.simd by
+    // itself, and the back end keeps those in registers (MYLA-2281).
+    #test(codegen_on("fun f(x: int) -> int { return x }"), "f")[false]
+    fun takes_vectors(self, name: str) -> bool {
+        if !self.vectors || !self.has_func(name) { return false }
+        let sig = self.sig_of(name)
+        for t in sig.params { if is_vector(t) { return true } }
+        return match sig.ret { Some(t) => is_vector(t), None => false }
     }
 
     // Queue the non-generic function `name` (a generic instance is named by

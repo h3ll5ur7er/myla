@@ -7,7 +7,10 @@ methods' bodies in Myla say what they mean (D775, D780).
   the bodies called, `--bodies`): the same bits, messages and positions.
 - `Generated`: programs of all of them from seeds (`SimdPrograms`), the same.
 - `Places`: tests/burn/data/simd_places.my, vectors wherever a value can be.
-- `Calls`: tests/burn/data/simd_calls.my, vectors that live across a call.
+- `Calls`: tests/burn/data/simd_calls.my, vectors that live across a call, and
+  simd_rows.my, rows read beside each other and shifts put together (MYLA-2290).
+- `Helpers`: tests/burn/data/simd_helpers.my, small functions of vectors, and
+  that a kernel written with some has the loop of one without (MYLA-2281).
 - `Kernels`: benchmarks/kernels/probes/simd_kernels.my against plain loops.
 - `Instructions`: what those kernels' loops are on x86-64, and that no method
   is left to its body there but those listed.
@@ -192,6 +195,15 @@ class Places(unittest.TestCase):
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class Calls(unittest.TestCase):
+    def test_rows_and_shifts(self) -> None:
+        path = os.path.join(ROOT, "tests", "burn", "data", "simd_rows.my")
+        want = selfhost_run(path)
+        self.assertEqual((want[0].splitlines()[-1], want[2]), ("same", 0), want[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            for flags in ([], ["--checked"], ["--bodies"], ["--no-inline"]):
+                with self.subTest(flags=flags):
+                    self.assertEqual(run(build(path, os.path.join(tmp, "prog"), *flags)), want)
+
     def test_vectors_that_live_across_one(self) -> None:
         path = os.path.join(ROOT, "tests", "burn", "data", "simd_calls.my")
         want = selfhost_run(path)
@@ -200,6 +212,57 @@ class Calls(unittest.TestCase):
             for flags in ([], ["--checked"], ["--bodies"], ["--no-inline"]):
                 with self.subTest(flags=flags):
                     self.assertEqual(run(build(path, os.path.join(tmp, "prog"), *flags)), want)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Helpers(unittest.TestCase):
+    maxDiff = 4000
+    PATH = os.path.join(ROOT, "tests", "burn", "data", "simd_helpers.my")
+
+    def test_every_shape(self) -> None:
+        want = selfhost_run(self.PATH)
+        self.assertEqual((want[0].splitlines()[:3], want[2]), (["true"] * 3, 0), want[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            for flags in ([], ["--checked"], ["--bodies"], ["--no-inline"], *([["-g"], ["--ssa"]] if READS_X86 else [])):
+                with self.subTest(flags=flags):
+                    self.assertEqual(run(build(self.PATH, os.path.join(tmp, "prog"), *flags)), want)
+
+    def test_a_helper_of_another_module(self) -> None:
+        # copied too, but not one that could report a line of its own file
+        with tempfile.TemporaryDirectory() as tmp:
+            write_program(tmp, "from std.simd import Vector, int32x4\n"
+                          "pub fun plus(a: int32x4, k: int) -> int32x4 { return a + int32x4.splat(k) }\n"
+                          "pub fun over(a: int32x4, k: int) -> int32x4 { return a + int32x4.splat(12 / k) }\n", "helpers.my")
+            path = write_program(tmp, "from std.simd import Vector, int32x4\nfrom std.process import args\nfrom .helpers import plus, over\n"
+                                 "fun main() {\n    let a = plus(int32x4.splat(3), 4)\n    print(a.sum())\n    print(over(a, args().len() - 1).sum())\n}\n")
+            called = set(re.findall(r"\t(?:call|bl) myla_(helpers\S+)", assembly(path)))
+            self.assertEqual(called, {"helpers$over"})
+            binary = build(path, os.path.join(tmp, "prog"))
+            self.assertEqual(run(binary, "x", "y"), selfhost_run(path, ["x", "y"]))
+            self.assertRegex(run(binary)[1], r"(?s)division by zero.*helpers\.my:3:")
+
+    def same_loops(self, asm: str, of, call: str) -> None:
+        # the instructions of the unchecked loop, in whichever order (a
+        # helper's arguments are computed before it); an engine puts wasm's
+        # locals into registers, so moving one is none
+        for name, vectors in (("lerp", r"addps|fadd|f32x4\.add"), ("fade", r"pmullw|mul v|i16x8\.mul"), ("squares", r"mulps|fmul|f32x4\.mul")):
+            with self.subTest(name):
+                plain, split = (min((lp for lp in of(asm, f"{kind}_{name}") if re.search(vectors, "\n".join(lp))), key=len) for kind in ("plain", "split"))
+                ops = [sorted(op for op in (line.split()[0] for line in lp) if not op.startswith("local.")) for lp in (plain, split)]
+                self.assertEqual(ops[1], ops[0], "\n".join(split))
+        called = set(re.findall(rf"\t{call} myla_(\S+)", asm))
+        self.assertIn("long", called)
+        self.assertEqual({c for c in called if re.match(r"(lerp|over_255|faded|chosen|number|repeated|below|both|doubled)$|std\$simd\$float32x4", c)}, set())
+
+    @unittest.skipUnless(READS_X86, X86_REASON)
+    def test_the_loops_of_one_piece(self) -> None:
+        self.same_loops(assembly(self.PATH), loops, "call")
+
+    def test_the_loops_of_one_piece_on_aarch64(self) -> None:
+        self.same_loops(assembly(self.PATH, target=["--target", "aarch64-linux"]), loops, "bl")
+
+    def test_the_loops_of_one_piece_on_wasm32(self) -> None:
+        self.same_loops(assembly(self.PATH, target=["--target", "wasm32-wasi"]), wasm_loops, "call")
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -258,9 +321,9 @@ class Instructions(unittest.TestCase):
 
     def test_no_method_is_left_to_its_body(self) -> None:
         # (a lane whose number is no constant, D780: the body is right, only
-        # slower)
+        # slower; not copied here, so that a call shows it)
         with tempfile.TemporaryDirectory() as tmp:
-            asm = assembly(write_program(tmp, operations()))
+            asm = assembly(write_program(tmp, operations()), "--no-inline")
         called = {re.sub(r"^\w+\.", "", c) for c in re.findall(r"call myla_std\$simd\$(\S+)", asm)}
         self.assertEqual(called, {"lane", "splat_lane"})
         self.assertNotIn("call myla___list.store", asm)
@@ -301,8 +364,8 @@ class InstructionsA64(unittest.TestCase):
                 ("Tensor.fade_and_add", {"fmul": 2, "fadd": 1, "ldr": 2, "str": 1}, 9),
                 ("Tensor.step_down", {"fmul": 2, "fsqrt": 1, "fadd": 1, "fdiv": 1, "fsub": 1, "ldr": 3, "str": 1}, 13),
                 ("Tensor.add_dots", {"fmul": 4, "fadd": 4, "ldr": 5, "zip1": 4, "zip2": 4, "dup": 0}, 24),
-                ("Pixels.blend", {"mul": 2, "uxtl": 1, "uxtl2": 1, "uzp1": 1, "cmeq": 1, "ldr": 1, "str": 1}, 22),
-                ("Pixels.set_swapped", {"shl": 1, "ushr": 1, "ldr": 1, "str": 1}, 13)):
+                ("Pixels.blend", {"mul": 2, "uxtl": 1, "uxtl2": 1, "usra": 2, "ushr": 2, "uzp1": 1, "cmeq": 1, "ldr": 1, "str": 1}, 19),
+                ("Pixels.set_swapped", {"rev32": 1, "shl": 0, "ushr": 0, "ldr": 1, "str": 1}, 11)):
             with self.subTest(name):
                 fast = next(lp for lp in loops(asm, "simd_kernels$" + name) if any(re.match(r"ldr q", line) for line in lp))
                 text = "\n".join(fast)
@@ -317,7 +380,7 @@ class InstructionsA64(unittest.TestCase):
 
     def test_no_method_is_left_to_its_body(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            asm = assembly(write_program(tmp, operations()), *self.A64)
+            asm = assembly(write_program(tmp, operations()), "--no-inline", *self.A64)
         called = {re.sub(r"^\w+\.", "", c) for c in re.findall(r"bl myla_std\$simd\$(\S+)", asm)}
         self.assertEqual(called, {"lane", "splat_lane"})
         self.assertNotIn("bl myla___list.store", asm)
@@ -330,6 +393,16 @@ class InstructionsA64(unittest.TestCase):
         self.assertEqual(re.findall(r"ld[rp] (q\d+.*, \[sp, #\d+\])", copy.group(2)), saved)
         down, up = re.search(r"sub sp, sp, #(\d+)", copy.group(1)), re.search(r"add sp, sp, #(\d+)", copy.group(2))
         self.assertEqual(down.group(1), up.group(1))
+
+    def test_rows_beside_each_other(self) -> None:
+        # a row read at `i + 4` starts there before the loop: no turn adds it
+        asm = assembly(os.path.join(ROOT, "tests", "burn", "data", "simd_rows.my"), *self.A64)
+        for name, accesses, most in (("two", 6, 14), ("dot", 8, 20), ("three", 4, 9), ("later", 2, 6), ("turned", 2, 8)):
+            with self.subTest(name):
+                fast = min((lp for lp in loops(asm, name) if any(re.match(r"ldr q", line) for line in lp)), key=len)
+                text = "\n".join(fast)
+                self.assertEqual(len([line for line in fast if re.match(r"(ldr|str) q\d+, \[x\d+, x\d+(, lsl #4)?\]$", line)]), accesses, text)
+                self.assertLessEqual(len(fast), most, text)
 
     def test_no_vector_in_what_a_call_keeps_half_of(self) -> None:
         # d8 to d15: only their low halves survive a call, so a vector there
@@ -399,7 +472,7 @@ class WasmInstructions(unittest.TestCase):
                                      10 + 8 * (want["v128.load"] + want.get("v128.store", 0)) + (6 if name == "Pixels.blend" else 2), text)
 
     def test_no_method_is_left_to_its_body(self) -> None:
-        asm = assembly(write_program(self.tmp, operations()), target=WASM)
+        asm = assembly(write_program(self.tmp, operations()), "--no-inline", target=WASM)
         called = {re.sub(r"^\w+\.", "", c) for c in re.findall(r"call myla_std\$simd\$(\S+)", asm)}
         self.assertEqual(called, {"lane", "splat_lane"})
         self.assertNotIn("call myla___list.store", asm)

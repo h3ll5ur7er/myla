@@ -60,7 +60,8 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `lower.my` | 8083 | Checked AST → `IrFunc` (`Lower` methods `stmt_body`, `expr`, `addr`, `call`, `direct_call`, `match_expr`, `pattern`, …); every per-type routine as IR (`derived_eq_ir`, `key_hash_ir`, `map_*_ir`, `walk_ir`, `clone_ir`, `deep_*_ir`, `env_*_ir`, `partial_ir`, `frame_new_ir`, `compose_ir`, `trap_value_ir`); `myla_runtime_function(code, name)` (a builtin's by the table, the lowering's own helpers by `is_rt_helper`) |
 | `ir.my` | 1556 | IR types (`Inst`, `Term`, `Intrinsic`, `Slot`, `IrFunc`), text form (`render_func`), ownership verifier (`verify`), slots used in their scopes (`verify_scopes`), `moves` (last use moves), use/def helpers |
 | `ir_util.my` | 60 | Backend helpers: `reachable_blocks`, `wrapped`, `int_in`, type tests |
-| `inline.my` | 433 | Small scalar leaf functions of the same module copied into callers (`inlinable`, `inline_calls`, `merge_blocks`) |
+| `inline.my` | 574 | Small leaf functions of scalars and std.simd's vectors copied into callers (`inlinable`, `inline_calls`, `merge_blocks`) |
+| `vector_values.my` | 333 | Vectors out of memory again (MYLA-2281): a copied body's as values (`by_value`), what a call left in its caller (`settled_vectors`) |
 | `partmoves.my` | 949 | A part of a value (field, payload, place behind `var self`) moved at its last use (`part_moves`, MYLA-2070) |
 | `hoist.my` | 557 | A loop's list copy-on-write check made once before it (`hoist_cows`, MYLA-251), a list behind `var self` too (MYLA-1919), or a list method's `self` (MYLA-2305) |
 | `loopchecks.my` | 2012 | A second version of an innermost loop without its element checks (a checked build's overflow checks too), chosen by tests of the first and last index before it (`loop_checks`, `Form`, `Expr`; MYLA-1919); the checked loop stays for every other case |
