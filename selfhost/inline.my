@@ -25,6 +25,7 @@ from .checker import Type
 from .vector_ops import is_vector, VECTOR_BYTES
 from .vector_values import gives_vector, RESULT_SLOT
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, successors, Pos, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
+from .ir_util import reachable_blocks
 
 // The most instructions (debug ones aside) and blocks a body may have, of
 // those its entry reaches (a `return` leaves an unreachable block behind).
@@ -140,23 +141,10 @@ pub fun inlinable(f: IrFunc, method: bool) -> bool {
             return false
         }
     }
-    // the blocks the entry reaches
-    var reach: [bool] = []
-    for b in f.blocks {
-        reach.push(false)
-    }
-    var stack: [int32] = [f.order[0]]
-    reach[f.order[0]] = true
+    let reach = reachable_blocks(f)
     var nb = 0
-    while stack.len() > 0 {
-        let bi = stack.pop()
-        nb += 1
-        for c in successors(f.blocks[bi].term) {
-            if !reach[c] {
-                reach[c] = true
-                stack.push(c)
-            }
-        }
+    for r in reach {
+        if r { nb += 1 }
     }
     if nb > MAX_BLOCKS {
         return false
@@ -202,21 +190,26 @@ fun sret_slot(f: IrFunc) -> bool {
 }
 
 // Whether the copyable body `f` has nothing that reports a position: no
-// check, trap, division (by zero) or arithmetic checked for overflow
-// (`checked`). A copy in another module's function would report its own
-// file with the callee's line (MYLA-947).
-#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]), false)[true]
-#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]), true)[false] // checked for overflow
-#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "/", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]), false)[false] // a division by zero
-#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]), false)[false]
-pub fun reports_no_position(f: IrFunc, checked: bool) -> bool {
-    for b in f.blocks {
+// check (a checked build's of an overflow is one too), trap or division (by
+// zero). A copy in another module's function would report its own file with
+// the callee's line (MYLA-947). A block no path reaches, such as the `trap
+// match` after an `if` that gives a value, makes no code and counts for
+// nothing (MYLA-2350).
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]))[true]
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [Inst.Check(0, "overflow", Pos { line: 3, col: 1 })], term: Term.Ret(-1) }]))[false]
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "/", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]))[false] // a division by zero
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]))[false]
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]))[true] // no path to the trap
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [Inst.Const(0, Type.TBool, 1)], term: Term.Br(0, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]))[false] // one path to it
+pub fun reports_no_position(f: IrFunc) -> bool {
+    let reach = reachable_blocks(f)
+    for k in 0..f.blocks.len() {
+        if !reach[k] { continue }
+        let b = f.blocks[k]
         for i in b.insts {
             match i {
                 Inst.Check(v, kind, pos) => { return false },
-                Inst.Bin(d, op, lt, rt, a, b2, pos) => { if op == "/" || op == "%" || checked { return false } },
-                Inst.Un(d, op, t, a) => { if checked { return false } },
-                Inst.Cast(d, from_t, to_t, a) => { if checked { return false } },
+                Inst.Bin(d, op, lt, rt, a, b2, pos) => { if op == "/" || op == "%" { return false } },
                 _ => {},
             }
         }

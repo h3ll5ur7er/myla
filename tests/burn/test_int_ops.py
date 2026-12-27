@@ -114,6 +114,22 @@ class Code(unittest.TestCase):
     def test_aarch64(self) -> None:
         self.read(["--target", "aarch64-linux"], 3)
 
+    def test_the_body_is_copied(self) -> None:
+        # D817: `add_carry` and `sub_borrow` have no instruction, and no call
+        # either; their `if` value leaves a trap that no path reaches (MYLA-2350)
+        text = "\n".join(["fun sum(xs: [uint64], ys: [uint64]) -> uint64 {", "    var (h, up, down) = (0u64, false, false)", "    for i in 0..xs.len() {",
+                          "        let (a, c) = xs[i].add_carry(ys[i], up)", "        let (b, d) = a.sub_borrow(xs[i], down)", "        up = c", "        down = d",
+                          "        h = h ^ b", "    }", "    return h", "}", "fun main() { print(sum([1, 2], [3, 4])) }", ""])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, text)
+            for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi"):
+                for flags in ([], ["--checked"]):
+                    with self.subTest(target=target, flags=flags):
+                        asm = assembly(path, *flags, target=["--target", target])
+                        self.assertIn("sum", asm)
+                        self.assertNotRegex(asm, r"uint64\W{1,3}(add_carry|sub_borrow)")
+                        self.assertRegex(assembly(path, "--no-inline", *flags, target=["--target", target]), r"uint64\W{1,3}add_carry")
+
 
 if __name__ == "__main__":
     unittest.main()
