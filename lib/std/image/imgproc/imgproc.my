@@ -30,7 +30,9 @@ pub from .pixels import Border, Filter, Threshold, Adaptive, Morph, Match, Kerne
 pub from .color import gray, to_rgb, to_hsv, from_hsv, to_linear, to_srgb, invert, lut, adjust, gamma, threshold, histogram, otsu, adaptive_threshold
 pub from .color import in_range, equalize, normalize, normalize_f, abs_diff, blend, apply_mask
 pub from .geometry import resize, thumbnail, warp_affine, warp_perspective, rotate, affine_from, perspective_from, pad, pyr_down, pyr_up
-pub from .filters import kernel, convolve, convolve_sep, box_blur, gaussian_blur, median, sharpen, unsharp_mask, sobel, scharr, laplacian, gradients
+pub from .filters import kernel, convolve, convolve_sep, box_blur, gaussian_blur
+pub from .median import median
+pub from .filters import sharpen, unsharp_mask, sobel, scharr, laplacian, gradients
 pub from .morphology import rect, cross, ellipse, erode, dilate, morph
 pub from .edges import canny, harris, good_features, integral, match_template, min_max
 pub from .regions import components, flood_fill, distance_transform

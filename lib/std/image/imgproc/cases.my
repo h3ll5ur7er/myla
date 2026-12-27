@@ -12,7 +12,8 @@ import std.list as list_m
 from .pixels import Border, Filter, Morph, border_at
 from .color import gray, to_rgb, gaussian_kernel, adaptive_threshold
 from .geometry import resize, warp_affine, warp_perspective, rotate, pad, pyr_down
-from .filters import kernel, convolve, box_blur, box_wide, folded_gaussian, gaussian_blur, median, unsharp_mask, sobel, laplacian, bilateral
+from .filters import kernel, convolve, box_blur, box_wide, folded_gaussian, gaussian_blur, unsharp_mask, sobel, laplacian, bilateral
+from .median import median
 from .morphology import rect, ellipse, erode, morph
 from .edges import canny, harris, good_features, integral
 from .regions import components, distance_transform, find_contours, image_moments

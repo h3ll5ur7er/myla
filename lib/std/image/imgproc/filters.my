@@ -6,7 +6,7 @@ from std.image import Image, Image8, ImageF, Layout, Sample
 import std.float as fl // `abs`, `atan2`, `ceil`, `exp` …
 import std.list as list_m
 from std.simd import float32x4, float64x2, int32x4, native
-from .pixels import Border, Kernel, clampi, iabs, ifloor, round_even, clamp_u8, color_channels, border_at, samples, border_value, border_table
+from .pixels import Border, Kernel, clampi, iabs, ifloor, round_even, color_channels, border_at, samples, border_value, border_table
 from .pixels import integer_samples, bytes_samples, to_f64, to_i32, from_f64, from_i32, image8, pad_f, widen, pad_i, sep_i
 from .pixels import sep_wide, sums_fit, quantize, div_round_i, i64_image_f, as_ints
 from .rows import passes, correlated, correlated_twice
@@ -498,83 +498,6 @@ pub fun gaussian_blur<S: Sample>(img: Image<S>, sigma: float32, border: Border =
         return from_i32(div_round_i(acc, 16777216i64, mx), w, h, img.layout)
     }
     return correlated_twice(img, kx, ky, border)
-}
-
-// Each pixel replaced by the middle value of a square of `2r + 1` pixels.
-// Removes single wrong pixels and keeps edges.
-#test(Image { width: 3, height: 3, layout: Layout.Gray, data: [1u8, 2u8, 3u8, 4u8, 200u8, 6u8, 7u8, 8u8, 9u8] }, 1, Border.Replicate)[Image { width: 3, height: 3, layout: Layout.Gray, data: [2u8, 3u8, 3u8, 4u8, 6u8, 6u8, 7u8, 8u8, 9u8] }]
-pub fun median(img: Image8, r: int, border: Border = Border.Replicate) -> Image8 {
-    if r <= 0 || img.width == 0 || img.height == 0 {
-        return img
-    }
-    let w = img.width
-    let h = img.height
-    let most = if w > h { w } else { h }
-    if r > most {
-        panic(f"median: a radius of {r} for a {w} by {h} image (at most {most})")
-    }
-    let c = img.layout.channels()
-    let n = 2 * r + 1
-    let th = n * n / 2
-    let pw = w + 2 * r
-    let ph = h + 2 * r
-    let b = match border {
-        Constant(v) => Border.Constant(clamp_u8(v as float64) as float32)
-        _ => border
-    }
-    let _ = samples(pw, ph, c, "median")
-    let p = pad_f(to_f64(img), w, h, c, r, r, r, r, b)
-    var plane = list_m.filled(pw * ph, 0)
-    var hist = list_m.filled(256, 0)
-    var out = img
-    for ch in 0..c {
-        for i in 0..pw * ph {
-            plane[i] = p[i * c + ch] as int
-        }
-        for y in 0..h {
-            for v in 0..256 {
-                hist[v] = 0
-            }
-            for dy in 0..n {
-                let rb = (y + dy) * pw
-                for dx in 0..n {
-                    hist[plane[rb + dx]] += 1
-                }
-            }
-            var m = 0
-            var lt = 0
-            while lt + hist[m] <= th {
-                lt += hist[m]
-                m += 1
-            }
-            out.data[(y * w) * c + ch] = m as uint8
-            for x in 1..w {
-                for dy in 0..n {
-                    let rb = (y + dy) * pw
-                    let a = plane[rb + x - 1]
-                    hist[a] -= 1
-                    if a < m {
-                        lt -= 1
-                    }
-                    let bb = plane[rb + x + n - 1]
-                    hist[bb] += 1
-                    if bb < m {
-                        lt += 1
-                    }
-                }
-                while lt > th {
-                    m -= 1
-                    lt -= hist[m]
-                }
-                while lt + hist[m] <= th {
-                    lt += hist[m]
-                    m += 1
-                }
-                out.data[(y * w + x) * c + ch] = m as uint8
-            }
-        }
-    }
-    return out
 }
 
 // The image sharpened by its Laplacian: `v + amount * (4v - the four
