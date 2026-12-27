@@ -116,6 +116,7 @@ fun resized(lanes: str, bits: int32) -> str {
 // bits need none.
 #test("float32x4", "add")[Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Same, imm: false })]
 #test("uint8x16", "lt")[Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Lanes("bool8x16"), imm: false })]
+#test("bool64x2", "bitor")[Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Same, imm: false })]
 #test("uint8x16", "load")[None]
 pub fun vector_op(lanes: str, op: str) -> Option<VecSig> {
     if op == "add" || op == "sub" || op == "mul" || op == "div" || op == "min" || op == "max" { return binary(VecKind.Same) }
@@ -138,6 +139,8 @@ pub fun vector_op(lanes: str, op: str) -> Option<VecSig> {
     if op == "lane" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Lane, imm: true }) }
     // aarch64's own (`joined_vecs`, vectors_a64.my)
     if op == "narrow_halves" { return binary(VecKind.Lanes(resized(lanes, lane_bits(lanes) / 2))) }
+    if op == "add_shr" { return Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Same, imm: true }) }
+    if op == "rotl" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Same, imm: true }) }
     if op == "mul_lane" { return Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Same, imm: true }) }
     if op == "splat_lane" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Same, imm: true }) }
     if op == "shl" || op == "shr" { return Some(VecSig { args: [VecKind.Same], gives: VecKind.Same, imm: true }) }

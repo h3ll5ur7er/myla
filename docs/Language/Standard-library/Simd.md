@@ -2,7 +2,12 @@
 
 A vector here is 16 bytes that hold several numbers side by side, its **lanes**: four `float32`, sixteen `uint8`, two `int64`. One operation works on all of them at once. Use it for the few loops where a program spends its time on rows of numbers or pixels.
 
-For vectors in geometry (`x`, `y`, `z`), see [[Language/Standard-library/Vector]].
+New to it? Start with [[Tutorial/Making-a-loop-faster]]. For vectors in geometry (`x`, `y`, `z`), see [[Language/Standard-library/Vector]].
+
+Two rules come first:
+
+- **`+`, `-` and `*` of integer vectors wrap**, in every build: past the largest number they go on at the smallest. The `integer overflow` error of single numbers doesn't exist here.
+- **The order of a sum is the one you write.** Adding four running sums and then their lanes is another order than one number after the other, and with floats the last digits differ. The compiler never changes your order, so the result is the same on every machine and in the interpreter.
 
 ```myla
 from std.simd import Vector, float32x4
@@ -34,11 +39,6 @@ fun main() {
 ```
 
 [TOC]
-
-## Two rules first
-
-- **`+`, `-` and `*` of integer vectors wrap**, in every build. The `integer overflow` error of single numbers doesn't exist here.
-- **You choose the order of a sum.** Adding four running sums and then their lanes is not the same order as adding one number after the other, and with floats the last digits differ. The result is the same on every machine and in the interpreter; it isn't always the plain loop's.
 
 ## The types
 
@@ -110,6 +110,7 @@ There is no division of integers, no product of 8 or 64 bit lanes and no `a * b 
 | `a.eq(b)` | all | a mask, true where the lanes are equal |
 | `a.lt(b)`, `a.le(b)` | floats, integers up to 32 bits | true where `a`'s lane is less; at most |
 | `m.all()`, `m.any()` | masks | whether every lane is true; whether one is |
+| `m.bitand(o)`, `m.bitor(o)`, `m.bitxor(o)` | masks of the same type | a mask, true where both are; where one or both are; where exactly one is |
 | `a.select(m, b)` | all | `a`'s lane where `m` is true, else `b`'s |
 
 `<` and `==` themselves don't work on vectors, as they would have to be one `bool`.
@@ -132,6 +133,24 @@ fun main() {
 // true
 // 3 -8 0 5
 ```
+
+Two conditions at once are two masks and a `bitand`:
+
+```myla
+from std.simd import Vector, int32x4
+
+// the numbers from 4 to 9, 0 in place of the others
+fun main() {
+    let a = int32x4.load([3, 8, 12, 5], 0)
+    let inside = int32x4.splat(4).le(a).bitand(a.le(int32x4.splat(9)))
+    let b = a.select(inside, int32x4.splat(0))
+    print(f"{b.lane(0)} {b.lane(1)} {b.lane(2)} {b.lane(3)}")
+}
+// output:
+// 0 8 0 5
+```
+
+There is no "not": swap the two choices of `select`, `b.select(m, a)`.
 
 ## Move lanes
 
@@ -206,7 +225,7 @@ fun main() { print(scale([1.0, 2.0, 3.0, 4.0, 5.0], 3.0)[4]) }
 // 15
 ```
 
-- Vectors are fast while they stay in variables of one function. A vector passed to a function of yours, or returned from it, goes through memory.
+- A loop may be split into small functions of your own: one of a few lines that takes and gives vectors and numbers costs nothing, as if its lines stood in the loop. A longer function, or one with type parameters, is called, and its vectors go through memory.
 - Write the index as a multiple of the loop's counter, `4 * q`, and end the loop at `n / 4`. The index checks are then made once, before the loop.
 - `lane(k)` and `splat_lane(k)` are fast when `k` is a number in the source, not a variable.
 - A list has to be there: there is no pointer and no address. Nothing has to be aligned.
@@ -220,4 +239,4 @@ fun main() { print(scale([1.0, 2.0, 3.0, 4.0, 5.0], 3.0)[4]) }
 
 ## See also
 
-[[Language/Standard-library/List]], [[Language/Standard-library/Vector]], [[Language/Types]].
+[[Tutorial/Making-a-loop-faster]], [[Language/Standard-library/Bench]], [[Language/Standard-library/List]], [[Language/Standard-library/Vector]], [[Language/Types]].
