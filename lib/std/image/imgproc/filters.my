@@ -1,0 +1,1058 @@
+// std.image.imgproc.filters: convolution, blurs, gradients, the median, the
+// bilateral filter, the watershed and CLAHE. Internal to std.image.imgproc.
+
+import std.image as image
+from std.image import Image, Image8, ImageF, Layout, Sample
+import std.float as fl // `abs`, `atan2`, `ceil`, `exp` …
+import std.list as list_m
+from .pixels import Border, Kernel, clampi, iabs, ifloor, round_even, clamp_u8, color_channels, border_at, samples, border_value, border_table
+from .pixels import integer_samples, bytes_samples, to_f64, to_i32, from_f64, from_i32, to_image_f, image8, pad_f, sep_f, corr2d, widen, pad_i, sep_i
+from .pixels import sep_wide, sums_fit, quantize, div_round_i, i64_image_f, as_ints
+from .color import gaussian_kernel
+from .morphology import rect, morph_runs, rect_morph
+
+// ---- filters ----
+
+// The `w` by `h` kernel of `data`, row by row.
+#test(1, 3, [1.0f32, 2.0f32, 1.0f32])[Kernel { w: 1, h: 3, data: [1.0f32, 2.0f32, 1.0f32] }]
+#test(65536, 65536, [])[panic("a 65536x65536 kernel needs 4294967296 weights, not 0")]
+#track_caller
+pub fun kernel(w: int, h: int, data: [float32]) -> Kernel {
+    let n = (w as int64) * (h as int64)
+    if w <= 0 || h <= 0 || (data.len() as int64) != n {
+        panic(f"a {w}x{h} kernel needs {n} weights, not {data.len()}")
+    }
+    return Kernel { w: w, h: h, data: data }
+}
+
+// The picture filtered with the weights `k`: each pixel becomes the weighted
+// sum of its surroundings.
+pub fun convolve<S: Sample>(img: Image<S>, k: Kernel, border: Border = Border.Reflect101) -> Image<S> {
+    let f = corr2d(to_f64(img), img.width, img.height, img.layout.channels(), k, border)
+    return from_f64(f, img.width, img.height, img.layout)
+}
+
+// The image correlated with `kx` along the rows and `ky` along the
+// columns: the kernel `ky * kx` in two passes.
+pub fun convolve_sep<S: Sample>(img: Image<S>, kx: [float32], ky: [float32], border: Border = Border.Reflect101) -> Image<S> {
+    let f = sep_f(to_f64(img), img.width, img.height, img.layout.channels(), widen(kx), widen(ky), border)
+    return from_f64(f, img.width, img.height, img.layout)
+}
+
+// The mean of each (2r + 1) by (2r + 1) square, by running sums: the same
+// work for any `r` (a square wider than the image by sums in closed form).
+pub fun box_blur<S: Sample>(img: Image<S>, r: int, border: Border = Border.Reflect101) -> Image<S> {
+    if r <= 0 || img.width == 0 || img.height == 0 {
+        return img
+    }
+    let w = img.width
+    let h = img.height
+    if r > w || r > h {
+        return box_wide(img, r, border)
+    }
+    let c = img.layout.channels()
+    let n = 2 * r + 1
+    let rw = w * c
+    // the row sums in int32 while they fit (a radius past 16383 for 16
+    // bits goes the exact float64 way)
+    if integer_samples<S>() && (S.max_value().to_f32() as float64) * (n as float64) <= 2147483647.0 {
+        let sums = box_sums_i(to_i32(img), w, h, c, r, border)
+        let mx = S.max_value().to_f32() as int
+        return from_i32(div_round_i(sums, (n as int64) * (n as int64), mx), w, h, img.layout)
+    }
+    let p = pad_f(to_f64(img), w, h, c, 0, r, 0, r, border)
+    let prw = (w + 2 * r) * c
+    var hs = list_m.filled(rw * h, 0.0)
+    for y in 0..h {
+        let pb = y * prw
+        let ob = y * rw
+        for ch in 0..c {
+            var s = 0.0
+            for t in 0..n {
+                s += p[pb + t * c + ch]
+            }
+            var i = ch
+            while i < rw {
+                hs[ob + i] = s
+                if i + c < rw {
+                    s += p[pb + i + n * c] - p[pb + i]
+                }
+                i += c
+            }
+        }
+    }
+    let b2 = match border {
+        Constant(v) => Border.Constant(((v as float64) * (n as float64)) as float32)
+        _ => border
+    }
+    let q = pad_f(hs, w, h, c, r, 0, r, 0, b2)
+    var acc = list_m.filled(rw, 0.0)
+    for t in 0..n {
+        let qb = t * rw
+        for i in 0..rw {
+            acc[i] += q[qb + i]
+        }
+    }
+    let nn = (n as float64) * (n as float64)
+    var out = list_m.filled(rw * h, 0.0)
+    for y in 0..h {
+        let ob = y * rw
+        let add = (y + n) * rw
+        let sub = y * rw
+        for i in 0..rw {
+            out[ob + i] = acc[i] / nn
+        }
+        if y + 1 < h {
+            for i in 0..rw {
+                acc[i] += q[add + i] - q[sub + i]
+            }
+        }
+    }
+    return from_f64(out, w, h, img.layout)
+}
+
+// `box_blur` for a radius past the image's width or height, where padding
+// by `r` would cost more than the image (or more than a list holds): each
+// window's sum in closed form along the rows, then along the columns of
+// those sums (`line_window_sums`), O(w h) for any `r`. Integer samples get the
+// running sums' exact results while the sums fit a float64 exactly (a
+// window of up to 2^53 / max samples), and their float means past that.
+pub fun box_wide<S: Sample>(img: Image<S>, r: int, border: Border) -> Image<S> {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    let n = 2 * (r as int64) + 1
+    let ints = integer_samples<S>()
+    let src = to_f64(img)
+    // a constant border as the running sums have it: rounded for integers
+    let cv = if ints { round_even(border_value(border)) as float64 } else { border_value(border) }
+    var rows = list_m.filled(src.len(), 0.0)
+    for y in 0..h {
+        for ch in 0..c {
+            let line = line_window_sums(src, y * w * c + ch, c, w, r as int64, border, cv)
+            for x in 0..w {
+                rows[(y * w + x) * c + ch] = line[x]
+            }
+        }
+    }
+    var sums = list_m.filled(src.len(), 0.0)
+    for x in 0..w {
+        for ch in 0..c {
+            let line = line_window_sums(rows, x * c + ch, w * c, h, r as int64, border, cv * (n as float64))
+            for y in 0..h {
+                sums[(y * w + x) * c + ch] = line[y]
+            }
+        }
+    }
+    let nn = (n as float64) * (n as float64)
+    if ints {
+        let mx = S.max_value().to_f32() as float64
+        if nn * mx < 9007199254740992.0 {
+            var exact = list_m.filled(sums.len(), 0i64)
+            for i in 0..sums.len() {
+                exact[i] = sums[i] as int64
+            }
+            return from_i32(div_round_i(exact, n * n, mx as int), w, h, img.layout)
+        }
+    }
+    var out = list_m.filled(sums.len(), 0.0)
+    for i in 0..sums.len() {
+        out[i] = sums[i] / nn
+    }
+    return from_f64(out, w, h, img.layout)
+}
+
+// The sum of every window of `2r + 1` samples along a line of `n`
+// samples, `xs[at + i * step]`, extended past its ends by the border `b`
+// (`cv` for a constant one), in closed form: the difference of two
+// cumulative sums of the extended line, which a periodic border (its
+// period's sum a whole number of times) and a constant or replicated one
+// (a straight line past the ends) give for any `r`.
+#test([1.0, 2.0, 3.0], 0, 1, 3, 1i64, Border.Replicate, 0.0)[[4.0, 6.0, 8.0]]
+#test([1.0, 2.0, 3.0], 0, 1, 3, 1i64, Border.Constant(0.0f32), 5.0)[[8.0, 6.0, 10.0]]
+#test([1.0, 2.0, 3.0], 0, 1, 3, 1i64, Border.Reflect101, 0.0)[[5.0, 6.0, 7.0]]
+#test([1.0, 2.0, 3.0], 0, 1, 3, 3i64, Border.Wrap, 0.0)[[13.0, 14.0, 15.0]]
+#test([1.0, 9.0, 2.0, 9.0], 0, 2, 2, 2i64, Border.Reflect, 0.0)[[8.0, 7.0]]
+pub fun line_window_sums(xs: [float64], at: int, step: int, n: int, r: int64, b: Border, cv: float64) -> [float64] {
+    var out = list_m.filled(n, 0.0)
+    if n == 0 {
+        return out
+    }
+    let p = border_period(n, b)
+    if p == 0 {
+        // constant or replicated: the cumulative sum within the line, a
+        // straight line past it
+        var pre = list_m.filled(n + 1, 0.0)
+        for i in 0..n {
+            pre[i + 1] = pre[i] + xs[at + i * step]
+        }
+        let lo = match b {
+            Replicate => xs[at]
+            _ => cv
+        }
+        let hi = match b {
+            Replicate => xs[at + (n - 1) * step]
+            _ => cv
+        }
+        let n64 = n as int64
+        let cum = (t: int64) => if t <= 0 { (t as float64) * lo } else if t >= n64 { pre[n] + ((t - n64) as float64) * hi } else { pre[t as int] }
+        for x in 0..n {
+            out[x] = cum((x as int64) + r + 1) - cum((x as int64) - r)
+        }
+        return out
+    }
+    // periodic: the extended line's cumulative sum is (t div p) periods
+    // and the part of one up to t mod p
+    var pre = list_m.filled(p + 1, 0.0)
+    for j in 0..p {
+        pre[j + 1] = pre[j] + xs[at + border_at(j, n, b) * step]
+    }
+    let p64 = p as int64
+    for x in 0..n {
+        let a = (x as int64) - r
+        let e = (x as int64) + r + 1
+        let qa = floor_div64(a, p64)
+        let qe = floor_div64(e, p64)
+        out[x] = ((qe - qa) as float64) * pre[p] + (pre[(e - qe * p64) as int] - pre[(a - qa * p64) as int])
+    }
+    return out
+}
+
+// The period of a line of `n` samples extended by `b`, 0 for a border that
+// isn't periodic (constant, replicated).
+#test(4, Border.Reflect101)[6]
+#test(1, Border.Reflect101)[1]
+#test(4, Border.Reflect)[8]
+#test(4, Border.Wrap)[4]
+#test(4, Border.Replicate)[0]
+fun border_period(n: int, b: Border) -> int {
+    return match b {
+        Reflect => 2 * n
+        Reflect101 => if n == 1 { 1 } else { 2 * n - 2 }
+        Wrap => n
+        _ => 0
+    }
+}
+
+// `a` divided by `b` (positive), rounded down.
+#test(-1i64, 6i64)[-1i64]
+#test(-6i64, 6i64)[-1i64]
+#test(7i64, 6i64)[1i64]
+fun floor_div64(a: int64, b: int64) -> int64 {
+    let q = a / b
+    return if q * b > a { q - 1 } else { q }
+}
+
+// The weights of a Gaussian of `sigma` from -r to r, normalised, folded
+// onto a line of `n` samples extended by `b`: a centred kernel of at most
+// 2n + 1 weights that filters the line as the whole kernel does, since
+// each weight it gathers falls on the sample the ones folded onto it fall
+// on (a periodic border's are a period apart; a constant or replicated
+// border's past the line all fall on its end). The 2r + 1 weights are
+// computed, not kept: O(r) time, O(n) memory (MYLA-1060).
+#test(1.0, 3, 1, Border.Wrap)[[1.0]]
+pub fun folded_gaussian(sigma: float64, r: int, n: int, b: Border) -> [float64] {
+    let p = border_period(n, b)
+    let half = if p > 0 { p / 2 } else { n }
+    var k = list_m.filled(2 * half + 1, 0.0)
+    let d = 2.0 * sigma * sigma
+    var s = 0.0
+    for t in 0..r + 1 {
+        let x = t as float64
+        let v = (-(x * x) / d).exp()
+        let sides = if t == 0 { 1 } else { 2 }
+        for side in 0..sides {
+            let u = if side == 0 { t } else { -t }
+            var j = u
+            if p > 0 {
+                j = u % p
+                if j < 0 {
+                    j += p
+                }
+                if j > half {
+                    j -= p
+                }
+            } else if j > n {
+                j = n
+            } else if j < -n {
+                j = -n
+            }
+            k[j + half] += v
+            s += v
+        }
+    }
+    for i in 0..k.len() {
+        k[i] = k[i] / s
+    }
+    return k
+}
+
+// The sums of each (2r + 1) by (2r + 1) square of integer samples, by
+// running sums along the rows (int32), then the columns (int64).
+fun box_sums_i(src: [int32], w: int, h: int, c: int, r: int, border: Border) -> [int64] {
+    let n = 2 * r + 1
+    let rw = w * c
+    let p = pad_i(src, w, h, c, 0, r, 0, r, border)
+    let prw = (w + 2 * r) * c
+    var hs = list_m.filled(rw * h, 0)
+    for y in 0..h {
+        let pb = y * prw
+        let ob = y * rw
+        for ch in 0..c {
+            var s = 0
+            for t in 0..n {
+                s += p[pb + t * c + ch]
+            }
+            var i = ch
+            while i < rw {
+                hs[ob + i] = s
+                if i + c < rw {
+                    s += p[pb + i + n * c] - p[pb + i]
+                }
+                i += c
+            }
+        }
+    }
+    let b2 = match border {
+        Constant(v) => Border.Constant(((round_even(v as float64) * n) as float64) as float32)
+        _ => border
+    }
+    let q = pad_i(hs, w, h, c, r, 0, r, 0, b2)
+    var acc = list_m.filled(rw, 0i64)
+    for t in 0..n {
+        let qb = t * rw
+        for i in 0..rw {
+            acc[i] += q[qb + i] as int64
+        }
+    }
+    var out = list_m.filled(rw * h, 0i64)
+    for y in 0..h {
+        let ob = y * rw
+        let add = (y + n) * rw
+        let sub = y * rw
+        for i in 0..rw {
+            out[ob + i] = acc[i]
+        }
+        if y + 1 < h {
+            for i in 0..rw {
+                acc[i] += ((q[add + i] - q[sub + i]) as int64)
+            }
+        }
+    }
+    return out
+}
+
+// The radius of a Gaussian of `sigma`: ceil(3 sigma), at least 1.
+#test(2.0f32)[6]
+#test(0.1f32)[1]
+fun gaussian_radius(sigma: float32) -> int {
+    let r = ((sigma as float64) * 3.0).ceil() as int
+    return if r < 1 { 1 } else { r }
+}
+
+// The picture blurred; the larger `sigma` (in pixels), the softer.
+#track_caller
+pub fun gaussian_blur<S: Sample>(img: Image<S>, sigma: float32, border: Border = Border.Reflect101) -> Image<S> {
+    if !(sigma > 0.0f32) {
+        return img
+    }
+    let taps = 2.0 * ((sigma as float64) * 3.0).ceil() + 1.0
+    if taps > (image.MAX_SAMPLES as float64) {
+        panic(f"gaussian_blur: a sigma of {sigma} needs {taps as int64} weights, more than 2147483647")
+    }
+    let r = gaussian_radius(sigma)
+    let w = img.width
+    let h = img.height
+    if w == 0 || h == 0 {
+        return img
+    }
+    let k = if r > w && r > h { [1.0] } else { gaussian_kernel(sigma as float64, r) }
+    let kx = if r > w { folded_gaussian(sigma as float64, r, w, border) } else { k }
+    let ky = if r <= h { k } else if h == w { kx } else { folded_gaussian(sigma as float64, r, h, border) }
+    if integer_samples<S>() {
+        let (ix, iy) = (quantize(kx, 4096), quantize(ky, 4096))
+        let edge = border_value(border)
+        if bytes_samples<S>() && edge >= 0.0 && edge <= 255.0 && ix.all((k: int32) => k >= 0) && iy.all((k: int32) => k >= 0) {
+            // sums from 0 to 255 * 2^24: they fit in int32 if they begin at
+            // its least, and at half of 2^24 more to be rounded
+            let sums = sep_i(img, ix, iy, border)
+            var out = list_m.filled(img.data.len(), S.from_unorm8(0u8))
+            for y in 0..h {
+                out.put_shifted(y * sums.rw, sums.row(y, -2147483647 - 1 + 8388608), 24, 128)
+            }
+            return Image { width: w, height: h, layout: img.layout, data: out }
+        }
+        let acc = sep_wide(img, ix, iy, border)
+        let mx = S.max_value().to_f32() as int
+        return from_i32(div_round_i(acc, 16777216i64, mx), w, h, img.layout)
+    }
+    let f = sep_f(to_f64(img), w, h, img.layout.channels(), kx, ky, border)
+    return from_f64(f, w, h, img.layout)
+}
+
+// Each pixel replaced by the middle value of a square of `2r + 1` pixels.
+// Removes single wrong pixels and keeps edges.
+#test(Image { width: 3, height: 3, layout: Layout.Gray, data: [1u8, 2u8, 3u8, 4u8, 200u8, 6u8, 7u8, 8u8, 9u8] }, 1, Border.Replicate)[Image { width: 3, height: 3, layout: Layout.Gray, data: [2u8, 3u8, 3u8, 4u8, 6u8, 6u8, 7u8, 8u8, 9u8] }]
+pub fun median(img: Image8, r: int, border: Border = Border.Replicate) -> Image8 {
+    if r <= 0 || img.width == 0 || img.height == 0 {
+        return img
+    }
+    let w = img.width
+    let h = img.height
+    let most = if w > h { w } else { h }
+    if r > most {
+        panic(f"median: a radius of {r} for a {w} by {h} image (at most {most})")
+    }
+    let c = img.layout.channels()
+    let n = 2 * r + 1
+    let th = n * n / 2
+    let pw = w + 2 * r
+    let ph = h + 2 * r
+    let b = match border {
+        Constant(v) => Border.Constant(clamp_u8(v as float64) as float32)
+        _ => border
+    }
+    let _ = samples(pw, ph, c, "median")
+    let p = pad_f(to_f64(img), w, h, c, r, r, r, r, b)
+    var plane = list_m.filled(pw * ph, 0)
+    var hist = list_m.filled(256, 0)
+    var out = img
+    for ch in 0..c {
+        for i in 0..pw * ph {
+            plane[i] = p[i * c + ch] as int
+        }
+        for y in 0..h {
+            for v in 0..256 {
+                hist[v] = 0
+            }
+            for dy in 0..n {
+                let rb = (y + dy) * pw
+                for dx in 0..n {
+                    hist[plane[rb + dx]] += 1
+                }
+            }
+            var m = 0
+            var lt = 0
+            while lt + hist[m] <= th {
+                lt += hist[m]
+                m += 1
+            }
+            out.data[(y * w) * c + ch] = m as uint8
+            for x in 1..w {
+                for dy in 0..n {
+                    let rb = (y + dy) * pw
+                    let a = plane[rb + x - 1]
+                    hist[a] -= 1
+                    if a < m {
+                        lt -= 1
+                    }
+                    let bb = plane[rb + x + n - 1]
+                    hist[bb] += 1
+                    if bb < m {
+                        lt += 1
+                    }
+                }
+                while lt > th {
+                    m -= 1
+                    lt -= hist[m]
+                }
+                while lt + hist[m] <= th {
+                    lt += hist[m]
+                    m += 1
+                }
+                out.data[(y * w + x) * c + ch] = m as uint8
+            }
+        }
+    }
+    return out
+}
+
+// The image sharpened by its Laplacian: `v + amount * (4v - the four
+// neighbours)`.
+pub fun sharpen<S: Sample>(img: Image<S>, amount: float32 = 1.0f32, border: Border = Border.Reflect101) -> Image<S> {
+    let a = amount
+    let k = Kernel { w: 3, h: 3, data: [0.0f32, -a, 0.0f32, -a, 1.0f32 + 4.0f32 * a, -a, 0.0f32, -a, 0.0f32] }
+    return convolve(img, k, border)
+}
+
+// An unsharp mask: `v + amount * (v - blurred)` where |v - blurred| is at
+// least `threshold` (in sample units), the blur a Gaussian of `sigma`.
+pub fun unsharp_mask<S: Sample>(img: Image<S>, sigma: float32, amount: float32 = 1.0f32, threshold: float32 = 0.0f32) -> Image<S> {
+    let src = to_f64(img)
+    let k = gaussian_kernel(sigma as float64, gaussian_radius(sigma))
+    let bl = sep_f(src, img.width, img.height, img.layout.channels(), k, k, Border.Reflect101)
+    let am = amount as float64
+    let th = threshold as float64
+    var out = src
+    for i in 0..src.len() {
+        let d = src[i] - bl[i]
+        if d.abs() >= th {
+            out[i] = src[i] + am * d
+        }
+    }
+    return from_f64(out, img.width, img.height, img.layout)
+}
+
+// The 1D Sobel kernel of a derivative of `order` and `size` taps: the
+// binomial smoothing differenced `order` times (OpenCV's
+// `getDerivKernels`).
+#test(1, 3)[[-1.0, 0.0, 1.0]]
+#test(0, 3)[[1.0, 2.0, 1.0]]
+#test(2, 3)[[1.0, -2.0, 1.0]]
+#test(1, 5)[[-1.0, -2.0, 0.0, 2.0, 1.0]]
+#test(1, 1)[[-1.0, 0.0, 1.0]]
+#test(0, 1)[[1.0]]
+pub fun deriv_kernel(order: int, size: int) -> [float64] {
+    if size == 1 {
+        return if order == 0 { [1.0] } else { deriv_kernel(order, 3) }
+    }
+    var k = [1.0]
+    for _ in 0..size - 1 - order {
+        var nk = list_m.filled(k.len() + 1, 0.0)
+        for i in 0..nk.len() {
+            let a = if i > 0 { k[i - 1] } else { 0.0 }
+            let b = if i < k.len() { k[i] } else { 0.0 }
+            nk[i] = a + b
+        }
+        k = nk
+    }
+    for _ in 0..order {
+        var nk = list_m.filled(k.len() + 1, 0.0)
+        for i in 0..nk.len() {
+            let a = if i > 0 { k[i - 1] } else { 0.0 }
+            let b = if i < k.len() { k[i] } else { 0.0 }
+            nk[i] = a - b
+        }
+        k = nk
+    }
+    return k
+}
+
+// The image correlated with the integer kernels `kx` and `ky`, as an
+// ImageF: exactly, in integers, for integer samples.
+fun deriv<S: Sample>(img: Image<S>, kx: [float64], ky: [float64], border: Border) -> ImageF {
+    let c = img.layout.channels()
+    if integer_samples<S>() {
+        if img.data.len() == 0 {
+            // the rows or columns of an image without pixels may number 2^31 - 1
+            return Image { width: img.width, height: img.height, layout: img.layout, data: [] }
+        }
+        let (ix, iy) = (as_ints(kx), as_ints(ky))
+        if !sums_fit(S.max_value().to_f32() as int, ix, iy, border) {
+            return i64_image_f(sep_wide(img, ix, iy, border), img.width, img.height, img.layout)
+        }
+        let sums = sep_i(img, ix, iy, border)
+        var data = list_m.filled(img.data.len(), 0.0f32)
+        for y in 0..img.height {
+            let row = sums.row(y)
+            for i in 0..row.len() {
+                data[y * sums.rw + i] = row[i] as float32
+            }
+        }
+        return Image { width: img.width, height: img.height, layout: img.layout, data: data }
+    }
+    let f = sep_f(to_f64(img), img.width, img.height, c, kx, ky, border)
+    return to_image_f(f, img.width, img.height, img.layout)
+}
+
+// How fast the brightness changes to the right (`dx` 1, `dy` 0) or downwards
+// (0, 1). `size` is 1, 3, 5 or 7. The result has signs.
+#track_caller
+pub fun sobel<S: Sample>(img: Image<S>, dx: int, dy: int, size: int = 3, border: Border = Border.Reflect101) -> ImageF {
+    if size != 1 && size != 3 && size != 5 && size != 7 {
+        panic(f"sobel of size {size}: 1, 3, 5 or 7")
+    }
+    let lim = if size == 1 { 2 } else { size - 1 }
+    if dx < 0 || dy < 0 || dx + dy == 0 || dx > lim || dy > lim {
+        panic(f"sobel of order {dx}, {dy} and size {size}")
+    }
+    return deriv(img, deriv_kernel(dx, size), deriv_kernel(dy, size), border)
+}
+
+// Scharr's derivative in x (`dx` 1, `dy` 0) or y (`dx` 0, `dy` 1):
+// [-1 0 1] smoothed by [3 10 3].
+#track_caller
+pub fun scharr<S: Sample>(img: Image<S>, dx: int, dy: int, border: Border = Border.Reflect101) -> ImageF {
+    let d = [-1.0, 0.0, 1.0]
+    let s = [3.0, 10.0, 3.0]
+    let (kx, ky) = if dx == 1 && dy == 0 { (d, s) } else if dx == 0 && dy == 1 { (s, d) } else { panic(f"scharr of order {dx}, {dy}") }
+    return deriv(img, kx, ky, border)
+}
+
+// The Laplacian, d²/dx² + d²/dy²: `size` 1 is the kernel
+// [0 1 0; 1 -4 1; 0 1 0], 3, 5 or 7 the sum of two Sobel derivatives.
+pub fun laplacian<S: Sample>(img: Image<S>, size: int = 1, border: Border = Border.Reflect101) -> ImageF {
+    if size == 1 {
+        let k = Kernel { w: 3, h: 3, data: [0.0f32, 1.0f32, 0.0f32, 1.0f32, -4.0f32, 1.0f32, 0.0f32, 1.0f32, 0.0f32] }
+        let c = img.layout.channels()
+        return to_image_f(corr2d(to_f64(img), img.width, img.height, c, k, border), img.width, img.height, img.layout)
+    }
+    let gxx = sobel(img, 2, 0, size, border)
+    let gyy = sobel(img, 0, 2, size, border)
+    var f = gxx
+    for i in 0..f.data.len() {
+        f.data[i] = (((gxx.data[i] as float64) + (gyy.data[i] as float64)) as float32)
+    }
+    return f
+}
+
+// The gradient's magnitude and direction (radians, atan2(gy, gx), -π to
+// π) from the 3 by 3 Sobel derivatives, every channel.
+pub fun gradients<S: Sample>(img: Image<S>, border: Border = Border.Reflect101) -> (ImageF, ImageF) {
+    let gxi = sobel(img, 1, 0, 3, border)
+    let gyi = sobel(img, 0, 1, 3, border)
+    let n = gxi.data.len()
+    var mag = list_m.filled(n, 0.0f32)
+    var ang = list_m.filled(n, 0.0f32)
+    for i in 0..n {
+        let gx = gxi.data[i] as float64
+        let gy = gyi.data[i] as float64
+        mag[i] = (gx * gx + gy * gy).sqrt() as float32
+        ang[i] = gy.atan2(gx) as float32
+    }
+    return (Image { width: img.width, height: img.height, layout: img.layout, data: mag }, Image { width: img.width, height: img.height, layout: img.layout, data: ang })
+}
+
+#test
+fun filters_generic() {
+    let g: Image8 = Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 90u8, 0u8] }
+    assert(box_blur(g, 1).data == [60u8, 30u8, 60u8])
+    assert(box_blur(g, 1, Border.Constant(0.0f32)).data == [10u8, 10u8, 10u8])
+    let k = kernel(3, 1, [0.0f32, 0.0f32, 1.0f32])
+    assert(convolve(g, k).data == [90u8, 0u8, 90u8])
+    assert(convolve_sep(g, [1.0f32], [1.0f32]).data == g.data)
+    let blurred = gaussian_blur(g, 1.0f32)
+    assert(blurred.data[1] < 90u8 && blurred.data[0] > 0u8)
+    let flat: ImageF = image.new(4, 4, Layout.Gray, 0.5f32)
+    assert(gaussian_blur(flat, 1.5f32).data == flat.data)
+    assert(sharpen(flat).data == flat.data)
+    let ramp: Image8 = Image { width: 4, height: 1, layout: Layout.Gray, data: [0u8, 10u8, 20u8, 30u8] }
+    // Reflect101 mirrors the ramp at the ends, so the derivative is 0 there
+    assert(sobel(ramp, 1, 0).data == [0.0f32, 80.0f32, 80.0f32, 0.0f32])
+    assert(sobel(ramp, 1, 0, 1, Border.Replicate).data == [10.0f32, 20.0f32, 20.0f32, 10.0f32])
+    assert(scharr(ramp, 1, 0).data == [0.0f32, 320.0f32, 320.0f32, 0.0f32])
+    assert(laplacian(ramp).data == [20.0f32, 0.0f32, 0.0f32, -20.0f32])
+    let (mag, ang) = gradients(ramp)
+    assert(mag.data[1] == 80.0f32 && ang.data[1] == 0.0f32)
+    let us = unsharp_mask(g, 1.0f32, 1.0f32, 0.0f32)
+    assert(us.data[1] > 90u8)
+    // a radius whose row sums of 16-bit samples pass int32
+    let white16: image.Image16 = image.new(2, 1, Layout.Gray, 65535u16)
+    assert(box_blur(white16, 20000).data == [65535u16, 65535u16])
+}
+
+// ---- more filters ----
+
+// Smooths surfaces and keeps edges. `d` is the width it looks at;
+// `sigma_color` how different colours may be to be mixed, `sigma_space` how
+// far away.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 20u8, 200u8] }, 3, 30.0f32, 5.0f32)[Image { width: 3, height: 1, layout: Layout.Gray, data: [14u8, 18u8, 200u8] }]
+#track_caller
+pub fun bilateral(img: Image8, d: int, sigma_color: float32, sigma_space: float32) -> Image8 {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    let cc = color_channels(img.layout)
+    if w == 0 || h == 0 {
+        return img
+    }
+    let sc = if sigma_color > 0.0f32 { sigma_color as float64 } else { 1.0 }
+    let ss = if sigma_space > 0.0f32 { sigma_space as float64 } else { 1.0 }
+    var radius = if d <= 0 { round_even(ss * 1.5) } else { d / 2 }
+    if radius < 1 {
+        radius = 1
+    }
+    let r64 = radius as int64
+    let taps = (2 * r64 + 1) * (2 * r64 + 1)
+    let padded = ((w as int64) + 2 * r64) * ((h as int64) + 2 * r64) * (c as int64)
+    if taps > image.MAX_SAMPLES || padded > image.MAX_SAMPLES {
+        panic(f"bilateral: a radius of {radius} needs {taps} weights a sample and {padded} padded samples, more than 2147483647")
+    }
+    let gc = -0.5 / (sc * sc)
+    let gs = -0.5 / (ss * ss)
+    var color_w = list_m.filled(256 * cc, 0.0)
+    for i in 0..color_w.len() {
+        color_w[i] = f32r((((i * i) as float64) * gc).exp())
+    }
+    let pw = w + 2 * radius
+    var space_w: [float64] = []
+    var space_off: [int] = []
+    for i in -radius..radius + 1 {
+        for j in -radius..radius + 1 {
+            let r = ((i * i + j * j) as float64).sqrt()
+            if r > (radius as float64) {
+                continue
+            }
+            space_w.push(f32r((r * r * gs).exp()))
+            space_off.push((i * pw + j) * c)
+        }
+    }
+    let nk = space_w.len()
+    var out = list_m.filled(w * h * c, 0u8)
+    if c == 1 {
+        // gray: the samples as integers, the colour weight a lookup
+        let si = pad_i(to_i32(img), w, h, c, radius, radius, radius, radius, Border.Reflect101)
+        // the weight of each offset and difference (256 differences an
+        // offset) in fixed point, 2^20 for 1
+        var wt = list_m.filled(nk * 256, 0)
+        for k in 0..nk {
+            for d in 0..256 {
+                wt[k * 256 + d] = ifloor(space_w[k] * color_w[d] * 1048576.0 + 0.5)
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let p0 = (y + radius) * pw + x + radius
+                let v0 = si[p0] as int
+                var sum: int64 = 0
+                var wsum: int64 = 0
+                var row = 0
+                for k in 0..nk {
+                    let v = si[p0 + space_off[k]] as int
+                    // |v - v0| without a branch
+                    let dv = v - v0
+                    let m = dv >> 31
+                    let wk = wt[row + ((dv ^ m) - m)] as int64
+                    sum += (v as int64) * wk
+                    wsum += wk
+                    row += 256
+                }
+                out[y * w + x] = ((2 * sum + wsum) / (2 * wsum)) as uint8
+            }
+        }
+        return image8(w, h, img.layout, out)
+    }
+    let src = pad_f(to_f64(img), w, h, c, radius, radius, radius, radius, Border.Reflect101)
+    var sums = list_m.filled(c, 0.0)
+    for y in 0..h {
+        for x in 0..w {
+            let p0 = ((y + radius) * pw + x + radius) * c
+            for ch in 0..c {
+                sums[ch] = 0.0
+            }
+            var wsum = 0.0
+            for k in 0..nk {
+                let q = p0 + space_off[k]
+                var diff = 0.0
+                for ch in 0..cc {
+                    diff += (src[q + ch] - src[p0 + ch]).abs()
+                }
+                let wt = space_w[k] * color_w[diff as int]
+                for ch in 0..c {
+                    sums[ch] += src[q + ch] * wt
+                }
+                wsum += wt
+            }
+            let o = (y * w + x) * c
+            for ch in 0..c {
+                out[o + ch] = clampi(round_even(sums[ch] / wsum), 0, 255) as uint8
+            }
+        }
+    }
+    return image8(w, h, img.layout, out)
+}
+
+// Grows the areas you have marked until they meet. `markers` has a number
+// above 0 for each pixel you know, and 0 for the others. The result has the
+// area's number for each pixel, -1 at the borders.
+#test(Image { width: 5, height: 3, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 10u8, 90u8, 10u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] }, [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 1i32, 0i32, 2i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32])[[-1i32, -1i32, -1i32, -1i32, -1i32, -1i32, 1i32, -1i32, 2i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32]]
+#track_caller
+pub fun watershed(img: Image8, markers: [int32]) -> [int32] {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    let cc = color_channels(img.layout)
+    if markers.len() != w * h {
+        panic(f"watershed: {markers.len()} markers for {w}x{h} pixels")
+    }
+    if w == 0 || h == 0 {
+        return []
+    }
+    let wshed = -1
+    let in_queue = -2
+    var m = list_m.filled(w * h, 0)
+    for i in 0..w * h {
+        m[i] = if markers[i] < 0i32 { 0 } else { markers[i] as int }
+    }
+    var px = list_m.filled(w * h * c, 0)
+    for i in 0..px.len() {
+        px[i] = img.data[i] as int
+    }
+    for x in 0..w {
+        m[x] = wshed
+        m[(h - 1) * w + x] = wshed
+    }
+    for y in 0..h {
+        m[y * w] = wshed
+        m[y * w + w - 1] = wshed
+    }
+    // 256 queues of pixels, linked through `next`
+    var first = list_m.filled(256, -1)
+    var last = list_m.filled(256, -1)
+    var next = list_m.filled(w * h, -1)
+    let diff = (p: int, q: int) => {
+        var d = 0
+        for ch in 0..cc {
+            let e = px[p * c + ch] - px[q * c + ch]
+            let ae = if e < 0 { -e } else { e }
+            if ae > d {
+                d = ae
+            }
+        }
+        return d
+    }
+    let nbs = [-1, 1, -w, w]
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let p = y * w + x
+            if m[p] != 0 {
+                continue
+            }
+            var idx = 256
+            for q in nbs {
+                if m[p + q] > 0 {
+                    let t = diff(p, p + q)
+                    if t < idx {
+                        idx = t
+                    }
+                }
+            }
+            if idx < 256 {
+                next[p] = -1
+                if last[idx] >= 0 {
+                    next[last[idx]] = p
+                } else {
+                    first[idx] = p
+                }
+                last[idx] = p
+                m[p] = in_queue
+            }
+        }
+    }
+    var active = 0
+    while active < 256 && first[active] < 0 {
+        active += 1
+    }
+    while active < 256 {
+        if first[active] < 0 {
+            var i = active + 1
+            while i < 256 && first[i] < 0 {
+                i += 1
+            }
+            if i == 256 {
+                break
+            }
+            active = i
+        }
+        let p = first[active]
+        first[active] = next[p]
+        if first[active] < 0 {
+            last[active] = -1
+        }
+        var lab = 0
+        for q in nbs {
+            let t = m[p + q]
+            if t > 0 {
+                if lab == 0 {
+                    lab = t
+                } else if t != lab {
+                    lab = wshed
+                }
+            }
+        }
+        m[p] = lab
+        if lab == wshed {
+            continue
+        }
+        for q in nbs {
+            let r = p + q
+            if m[r] == 0 {
+                let t = diff(p, r)
+                next[r] = -1
+                if last[t] >= 0 {
+                    next[last[t]] = r
+                } else {
+                    first[t] = r
+                }
+                last[t] = r
+                if t < active {
+                    active = t
+                }
+                m[r] = in_queue
+            }
+        }
+    }
+    var out = list_m.filled(w * h, 0i32)
+    for i in 0..w * h {
+        out[i] = m[i] as int32
+    }
+    return out
+}
+
+// `x` rounded to float32, kept as float64. (`hough` has its own: only a
+// function of the same file is copied into a loop.)
+fun f32r(x: float64) -> float64 {
+    return (x as float32) as float64
+}
+
+// The brightness spread out for each part of the picture separately, `tiles`
+// by `tiles` of them. `clip` limits how much; lower is gentler.
+#test(Image { width: 2, height: 2, layout: Layout.Gray, data: [0u8, 100u8, 100u8, 200u8] }, 40.0f32, 1)[Image { width: 2, height: 2, layout: Layout.Gray, data: [128u8, 191u8, 191u8, 255u8] }]
+#track_caller
+pub fun clahe(img: Image8, clip: float32 = 40.0f32, tiles: int = 8) -> Image8 {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    let cc = color_channels(img.layout)
+    if tiles < 1 {
+        panic(f"clahe: {tiles} tiles")
+    }
+    if w == 0 || h == 0 {
+        return img
+    }
+    // the size the tables are made over
+    var ew = w
+    var eh = h
+    if w % tiles != 0 || h % tiles != 0 {
+        ew = w + tiles - w % tiles
+        eh = h + tiles - h % tiles
+    }
+    let tw = ew / tiles
+    let th = eh / tiles
+    let total = tw * th
+    let lut_scale = f32r(255.0 / (total as float64))
+    var limit = 0
+    if clip > 0.0f32 {
+        limit = ((clip as float64) * (total as float64) / 256.0) as int
+        if limit < 1 {
+            limit = 1
+        }
+    }
+    let xt = border_table(w, 0, ew - w, Border.Reflect101)
+    let yt = border_table(h, 0, eh - h, Border.Reflect101)
+    // the interpolation of each column and row
+    let inv_tw = f32r(1.0 / (tw as float64))
+    let inv_th = f32r(1.0 / (th as float64))
+    var x1s = list_m.filled(w, 0)
+    var x2s = list_m.filled(w, 0)
+    var xas = list_m.filled(w, 0.0)
+    for x in 0..w {
+        let txf = f32r(f32r((x as float64) * inv_tw) - 0.5)
+        let t1 = ifloor(txf)
+        xas[x] = f32r(txf - (t1 as float64))
+        x1s[x] = if t1 < 0 { 0 } else { t1 }
+        x2s[x] = if t1 + 1 > tiles - 1 { tiles - 1 } else { t1 + 1 }
+    }
+    var out = img.data
+    var lut = list_m.filled(tiles * tiles * 256, 0)
+    var hist = list_m.filled(256, 0)
+    for ch in 0..cc {
+        for ty in 0..tiles {
+            for tx in 0..tiles {
+                for i in 0..256 {
+                    hist[i] = 0
+                }
+                for y in ty * th..(ty + 1) * th {
+                    let row = yt[y] * w
+                    for x in tx * tw..(tx + 1) * tw {
+                        hist[img.data[(row + xt[x]) * c + ch] as int] += 1
+                    }
+                }
+                if limit > 0 {
+                    var clipped = 0
+                    for i in 0..256 {
+                        if hist[i] > limit {
+                            clipped += hist[i] - limit
+                            hist[i] = limit
+                        }
+                    }
+                    let batch = clipped / 256
+                    var residual = clipped - batch * 256
+                    for i in 0..256 {
+                        hist[i] += batch
+                    }
+                    if residual != 0 {
+                        let rstep = if 256 / residual > 1 { 256 / residual } else { 1 }
+                        var i = 0
+                        while i < 256 && residual > 0 {
+                            hist[i] += 1
+                            i += rstep
+                            residual -= 1
+                        }
+                    }
+                }
+                var sum = 0
+                let base = (ty * tiles + tx) * 256
+                for i in 0..256 {
+                    sum += hist[i]
+                    lut[base + i] = clampi(round_even(f32r((sum as float64) * lut_scale)), 0, 255)
+                }
+            }
+        }
+        for y in 0..h {
+            let tyf = f32r(f32r((y as float64) * inv_th) - 0.5)
+            let t1 = ifloor(tyf)
+            let ya = f32r(tyf - (t1 as float64))
+            let ya1 = f32r(1.0 - ya)
+            let y1 = if t1 < 0 { 0 } else { t1 }
+            let y2 = if t1 + 1 > tiles - 1 { tiles - 1 } else { t1 + 1 }
+            for x in 0..w {
+                let o = (y * w + x) * c + ch
+                let v = img.data[o] as int
+                let xa = xas[x]
+                let xa1 = f32r(1.0 - xa)
+                let l11 = lut[(y1 * tiles + x1s[x]) * 256 + v] as float64
+                let l12 = lut[(y1 * tiles + x2s[x]) * 256 + v] as float64
+                let l21 = lut[(y2 * tiles + x1s[x]) * 256 + v] as float64
+                let l22 = lut[(y2 * tiles + x2s[x]) * 256 + v] as float64
+                let top = f32r(f32r(l11 * xa1) + f32r(l12 * xa))
+                let bottom = f32r(f32r(l21 * xa1) + f32r(l22 * xa))
+                let res = f32r(f32r(top * ya1) + f32r(bottom * ya))
+                out[o] = clampi(round_even(res), 0, 255) as uint8
+            }
+        }
+    }
+    return image8(w, h, img.layout, out)
+}
+
+#test
+fun more_filters() {
+    // the fast rectangles agree with the runs of tier A's morphology
+    var img: Image8 = image.new(13, 9, Layout.Rgb, 0u8)
+    var s: uint32 = 7u32
+    for i in 0..img.data.len() {
+        s = s.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+        img.data[i] = (s >> 24u32) as uint8
+    }
+    for (ew, eh) in [(1, 1), (3, 3), (4, 2), (1, 5), (7, 1), (20, 3)] {
+        for take_max in [false, true] {
+            for (ax, ay) in [(ew / 2, eh / 2), (ew - 1 - ew / 2, eh - 1 - eh / 2)] {
+                assert(rect_morph(img, ew, eh, ax, ay, take_max) == morph_runs(img, rect(ew, eh), ax, ay, take_max))
+            }
+        }
+    }
+    // a flat image stays; a step stays sharp
+    let flat: Image8 = image.new(6, 4, Layout.Gray, 77u8)
+    assert(bilateral(flat, 5, 20.0f32, 3.0f32) == flat)
+    let step: Image8 = Image { width: 6, height: 1, layout: Layout.Gray, data: [10u8, 10u8, 10u8, 200u8, 200u8, 200u8] }
+    assert(bilateral(step, 5, 10.0f32, 3.0f32) == step)
+    // two basins split where they meet
+    var g: Image8 = image.new(9, 5, Layout.Gray, 0u8)
+    for y in 0..5 {
+        for x in 0..9 {
+            g[(x, y, 0)] = (iabs(x - 4) * 30) as uint8
+        }
+    }
+    let wm = list_m.filled(45, 0i32)
+    var marks = wm
+    marks[2 * 9 + 1] = 1i32
+    marks[2 * 9 + 7] = 2i32
+    let lab = watershed(g, marks)
+    assert(lab[2 * 9 + 2] == 1i32 && lab[2 * 9 + 6] == 2i32 && lab[0] == -1i32)
+    assert(lab[1 * 9 + 3] == 1i32 && lab[3 * 9 + 5] == 2i32)
+    // CLAHE of a flat image keeps it flat
+    let cl = clahe(flat, 2.0f32, 2)
+    assert(cl.data.all((v: uint8) => v == cl.data[0]))
+    let e: Image8 = image.new(0, 0, Layout.Gray, 0u8)
+    assert(clahe(e).width == 0 && bilateral(e, 3, 1.0f32, 1.0f32).width == 0 && watershed(e, []).len() == 0)
+}

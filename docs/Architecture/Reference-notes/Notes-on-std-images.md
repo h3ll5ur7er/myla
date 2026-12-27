@@ -164,6 +164,8 @@ From [[Language/Standard-library/Imgproc]].
 
 **std.image.imgproc**
 
+The module is a folder ([[MYLA-2004]]): [[lib/std/image/imgproc/imgproc.my]] only passes on what is public; the parts are internal: `pixels` (the public types, samples and borders, the filters' inner loops), `color` (with thresholds and histograms), `geometry` (resizing, warps, pyramids), `filters` (with the median, the bilateral filter, the watershed and CLAHE), `morphology`, `edges` (corners and templates too), `regions` (components, contours, shapes), `quality`, `hough`, `features` (and the maps estimated from them), `motion` and `cases` (tests of sizes at the limits, which no program loads). A function of another file is never copied into a loop, so three small ones (`clampi`, `ifloor`, `f32r`) have a second copy where a loop calls them.
+
 - Image processing over std.image's `Image<S>` ([[Project/Standard-library-roadmap/Images-vision-and-fonts#std.imgproc (MYLA-967, MYLA-970)]]). Tier A ([[MYLA-967]]): colour and point operations, resizing and warps, filters and derivatives, morphology, Canny's edges, corners, template matching, connected components, the distance transform and quality measures. Tier B ([[MYLA-970]]): contours and shapes, Hough transforms, FAST and ORB features and their matching, robust homographies and affine maps (RANSAC), optical flow, and the bilateral filter, fast rectangle morphology, the watershed and CLAHE. The module imports std.image, std.linalg.vector32, std.linalg.matrix32, std.collections.unionfind, std.random, std.float, std.list, std.option and std.math.
 
 **Conventions**

@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n`, `compress`, `xml` and `dbus` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n`, `compress`, `xml`, `dbus` and `imgproc` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -384,6 +384,37 @@ All 124 cases run as before, 10 of them in `cases`.
 | `myla build` | 699.6 | 702.2 | +0.4% |
 | encoding and decoding | 414.6 | 414.6 |  |
 | Binary, bytes | 100,256 | 100,000 | −256 |
+
+### imgproc
+
+As in the table; `rect_morph` and the two passes under it went to `morphology`, which leaves one circle less. The tests of sizes past the limits are `cases`. 46 of 147 private declarations became `pub` in an internal part.
+
+Only a function of the caller's own file is copied into a loop. Cut plainly, `clahe` took 31% more instructions, `canny` 19%, `optical_flow` 18% and `hough_circles` 9%, for the calls of `clampi`, `ifloor` and `f32r`. A second copy of these stands where such a loop is, and `canny` and `flood_fill` take std.int's `abs`, a method, which is copied. Then every function takes the instructions it took, but for `clahe` (+3.2%).
+
+| File | Lines |
+| --- | --: |
+| `imgproc.my` | 43 |
+| `pixels.my` | 1,071 |
+| `color.my` | 611 |
+| `geometry.my` | 856 |
+| `filters.my` | 1,058 |
+| `morphology.my` | 373 |
+| `edges.my` | 475 |
+| `regions.my` | 1,065 |
+| `quality.my` | 105 |
+| `hough.my` | 521 |
+| `features.my` | 907 |
+| `motion.my` | 298 |
+| `cases.my` | 219 |
+
+All 229 cases run as before, 34 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 403.7 | 418.9 | +3.8% |
+| `myla build` | 1,870.1 | 1,881.8 | +0.6% |
+| every function once | 1,886.6 | 1,885.2 | −0.1% |
+| Binary, bytes | 346,120 | 346,032 | −88 |
 
 ## Tests that reach lib/ui's inside
 

@@ -1,0 +1,521 @@
+// std.image.imgproc.hough: lines, segments and circles by voting. Internal to
+// std.image.imgproc.
+
+import std.image as image
+from std.image import Image, Image8, Layout
+from std.linalg.vector32 import Vec2
+import std.float as fl
+import std.list as list_m
+import std.random as random
+from .pixels import Border, clampi, iabs, round_even
+from .color import gray
+from .geometry import solve
+from .filters import sobel
+from .edges import canny
+
+// ---- Hough transforms ----
+
+// A line `x·cos(theta) + y·sin(theta) = rho` and the votes it had.
+#derive(Eq)
+pub struct Line {
+    rho: float32,
+    theta: float32,
+    votes: int,
+}
+
+// A segment from (x0, y0) to (x1, y1).
+#derive(Eq)
+pub struct Segment {
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+}
+
+// A circle and the votes its centre had.
+#derive(Eq)
+pub struct Circle {
+    center: Vec2,
+    radius: float32,
+    votes: int,
+}
+
+// `x` rounded to float32, kept as float64. (`filters` has its own: only a
+// function of the same file is copied into a loop.)
+fun f32r(x: float64) -> float64 {
+    return (x as float32) as float64
+}
+
+// `pixels`' function of this name, here because only a function of the same file
+// is copied into a loop.
+fun ifloor(x: float64) -> int {
+    if !(x > -1073741824.0) {
+        return if x != x { 0 } else { -1073741824 }
+    }
+    if x > 1073741824.0 {
+        return 1073741824
+    }
+    let i = x as int
+    return if (i as float64) > x { i - 1 } else { i }
+}
+
+// `v` (well within ±2^30) rounded to the nearest integer, halves to even,
+// written out for the voting loops.
+#test(2.5)[2]
+#test(-2.5)[-2]
+#test(-2.6)[-3]
+#test(3.5)[4]
+#test(-0.5)[0]
+#test(0.49999997)[0]
+#test(-1.5)[-2]
+#test(3000000.5)[3000000]
+#test(-3000001.5)[-3000002]
+fun round_half_even(v: float64) -> int {
+    if v > -1048576.0 && v < 1048576.0 {
+        // shifted to be positive, where truncating floors: no branch on
+        // the sign or the fraction (mispredicted half the time in the
+        // voting loops). Exact for float32 values, whose fractions are
+        // coarser than 2^-32 there.
+        let t = v + 1048576.5
+        let i = t as int
+        let r = i - 1048576
+        if (i as float64) == t && (r & 1) == 1 {
+            return r - 1
+        }
+        return r
+    }
+    var r = v as int
+    var fr = v - (r as float64)
+    if fr < 0.0 {
+        r -= 1
+        fr += 1.0
+    }
+    if fr > 0.5 || (fr == 0.5 && (r & 1) == 1) {
+        r += 1
+    }
+    return r
+}
+
+// The number of angles from 0 to π in steps of `theta` (OpenCV's
+// `computeNumangle`: the last dropped when it is π); steps that aren't
+// positive are a failure.
+#track_caller
+fun hough_angles(rho: float32, theta: float32) -> int {
+    if !(rho > 0.0f32) || !(theta > 0.0f32) || !(rho < 1000000.0f32) {
+        panic(f"a Hough transform in steps of {rho} and {theta}")
+    }
+    let t = theta as float64
+    var n = ifloor(fl.PI / t) + 1
+    if n > 1 && (fl.PI - ((n - 1) as float64) * t).abs() < t / 2.0 {
+        n -= 1
+    }
+    return n
+}
+
+// The tables `cos(n·theta) / rho`, `sin(n·theta) / rho` as OpenCV's
+// `createTrigTable` makes them (the angle summed in float32).
+fun hough_tables(numangle: int, rho: float32, theta: float32) -> ([float64], [float64]) {
+    let irho = f32r(1.0 / (rho as float64))
+    var cs = list_m.filled(numangle, 0.0)
+    var sn = list_m.filled(numangle, 0.0)
+    var ang = 0.0
+    for n in 0..numangle {
+        cs[n] = f32r(ang.cos() * irho)
+        sn[n] = f32r(ang.sin() * irho)
+        ang = f32r(ang + (theta as float64))
+    }
+    return (cs, sn)
+}
+
+// The straight lines through the white pixels, strongest first. `rho` and
+// `theta` are the steps to try, in pixels and radians; a line needs more than
+// `threshold` pixels.
+#test(Image { width: 5, height: 4, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 9u8, 9u8, 9u8, 9u8, 9u8, 0u8, 0u8, 0u8, 0u8, 0u8] }, 1.0f32, 0.7853982f32, 4)[[Line { rho: 2.0, theta: 1.5707964, votes: 5 }]]
+#test(Image { width: 1, height: 1, layout: Layout.Gray, data: [1u8] }, 0.0f32, 0.5f32, 1)[panic("a Hough transform in steps of 0 and 0.5")]
+#track_caller
+pub fun hough_lines(img: Image8, rho: float32, theta: float32, threshold: int) -> [Line] {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    let numangle = hough_angles(rho, theta)
+    if w == 0 || h == 0 {
+        return []
+    }
+    // (w + h) * 2 + 1 in float64, where it can't overflow
+    let numrho = round_even(f32r((((w as float64) + (h as float64)) * 2.0 + 1.0) / (rho as float64)))
+    let (cs, sn) = hough_tables(numangle, rho, theta)
+    let stride = numrho + 2
+    var acc = list_m.filled((numangle + 2) * stride, 0)
+    let half = (numrho - 1) / 2
+    for y in 0..h {
+        for x in 0..w {
+            if img.data[(y * w + x) * c] == 0u8 {
+                continue
+            }
+            let fx = x as float64
+            let fy = y as float64
+            var base = stride + 1 + half
+            for n in 0..numangle {
+                let v = f32r(f32r(fx * cs[n]) + f32r(fy * sn[n]))
+                let r = round_half_even(v)
+                acc[base + r] += 1
+                base += stride
+            }
+        }
+    }
+    var found: [(int, int)] = []
+    for n in 0..numangle {
+        for r in 0..numrho {
+            let b = (n + 1) * stride + r + 1
+            let v = acc[b]
+            if v > threshold && v > acc[b - 1] && v >= acc[b + 1] && v > acc[b - stride] && v >= acc[b + stride] {
+                found.push((v, b))
+            }
+        }
+    }
+    found.sort_by((p: (int, int), q: (int, int)) => p.0 > q.0 || (p.0 == q.0 && p.1 < q.1))
+    var out: [Line] = []
+    for (v, b) in found {
+        let n = b / stride - 1
+        let r = b - (n + 1) * stride - 1
+        let lr = ((r - (numrho - 1) / 2) as float32) * rho
+        let lt = (n as float32) * theta
+        out.push(Line { rho: lr, theta: lt, votes: v })
+    }
+    return out
+}
+
+// Pieces of straight lines through the white pixels, at least `min_length`
+// long, across gaps of up to `max_gap`. The same `seed` gives the same result.
+#track_caller
+pub fun hough_segments(img: Image8, rho: float32, theta: float32, threshold: int, min_length: int, max_gap: int, seed: uint64 = 1u64) -> [Segment] {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    let numangle = hough_angles(rho, theta)
+    if w == 0 || h == 0 {
+        return []
+    }
+    // (w + h) * 2 + 1 in float64, where it can't overflow
+    let numrho = round_even(f32r((((w as float64) + (h as float64)) * 2.0 + 1.0) / (rho as float64)))
+    let (cs, sn) = hough_tables(numangle, rho, theta)
+    let half = (numrho - 1) / 2
+    var acc = list_m.filled(numangle * numrho, 0)
+    var mask = list_m.filled(w * h, false)
+    var pts: [int] = []
+    for i in 0..w * h {
+        if img.data[i * c] != 0u8 {
+            mask[i] = true
+            pts.push(i)
+        }
+    }
+    var rng = random.seeded(seed)
+    var out: [Segment] = []
+    let shift = 16
+    var count = pts.len()
+    while count > 0 {
+        let k = rng.int_in(0, count)
+        let p = pts[k]
+        pts[k] = pts[count - 1]
+        count -= 1
+        if !mask[p] {
+            continue
+        }
+        let px = p % w
+        let py = p / w
+        var best = threshold - 1
+        var best_n = 0
+        var base = half
+        for n in 0..numangle {
+            let r = round_half_even((px as float64) * cs[n] + (py as float64) * sn[n])
+            acc[base + r] += 1
+            let v = acc[base + r]
+            if v > best {
+                best = v
+                best_n = n
+            }
+            base += numrho
+        }
+        if best < threshold {
+            continue
+        }
+        // walk along the line both ways in 16.16 fixed point
+        let a = -sn[best_n]
+        let b = cs[best_n]
+        var x0 = px
+        var y0 = py
+        var dx0 = 0
+        var dy0 = 0
+        let xflag = a.abs() > b.abs()
+        if xflag {
+            dx0 = if a > 0.0 { 1 } else { -1 }
+            dy0 = round_half_even(b * 65536.0 / a.abs())
+            y0 = (y0 << shift) + (1 << (shift - 1))
+        } else {
+            dy0 = if b > 0.0 { 1 } else { -1 }
+            dx0 = round_half_even(a * 65536.0 / b.abs())
+            x0 = (x0 << shift) + (1 << (shift - 1))
+        }
+        var ends = [(px, py), (px, py)]
+        for side in 0..2 {
+            var gap = 0
+            var x = x0
+            var y = y0
+            let dx = if side > 0 { -dx0 } else { dx0 }
+            let dy = if side > 0 { -dy0 } else { dy0 }
+            while true {
+                let j1 = if xflag { x } else { x >> shift }
+                let i1 = if xflag { y >> shift } else { y }
+                if j1 < 0 || j1 >= w || i1 < 0 || i1 >= h {
+                    break
+                }
+                if mask[i1 * w + j1] {
+                    gap = 0
+                    ends[side] = (j1, i1)
+                } else {
+                    gap += 1
+                    if gap > max_gap {
+                        break
+                    }
+                }
+                x += dx
+                y += dy
+            }
+        }
+        let (ex0, ey0) = ends[0]
+        let (ex1, ey1) = ends[1]
+        let good = iabs(ex1 - ex0) >= min_length || iabs(ey1 - ey0) >= min_length
+        for side in 0..2 {
+            var x = x0
+            var y = y0
+            let dx = if side > 0 { -dx0 } else { dx0 }
+            let dy = if side > 0 { -dy0 } else { dy0 }
+            let (endx, endy) = ends[side]
+            while true {
+                let j1 = if xflag { x } else { x >> shift }
+                let i1 = if xflag { y >> shift } else { y }
+                if j1 < 0 || j1 >= w || i1 < 0 || i1 >= h {
+                    break
+                }
+                let q = i1 * w + j1
+                if mask[q] {
+                    if good {
+                        var bb = half
+                        for n in 0..numangle {
+                            let r = round_half_even((j1 as float64) * cs[n] + (i1 as float64) * sn[n])
+                            acc[bb + r] -= 1
+                            bb += numrho
+                        }
+                    }
+                    mask[q] = false
+                }
+                if i1 == endy && j1 == endx {
+                    break
+                }
+                x += dx
+                y += dy
+            }
+        }
+        if good {
+            out.push(Segment { x0: ex0, y0: ey0, x1: ex1, y1: ey1 })
+        }
+    }
+    return out
+}
+
+// The circles in a picture, strongest first, with a radius between
+// `min_radius` and `max_radius` and their centres at least `min_dist` apart. A
+// lower `threshold` or `support` (the visible share of a circle) finds more.
+pub fun hough_circles(img: Image8, min_radius: int, max_radius: int, min_dist: float32, canny_high: float32 = 100.0f32, threshold: int = 20, support: float32 = 0.3f32) -> [Circle] {
+    let g = gray(img)
+    let w = g.width
+    let h = g.height
+    if w == 0 || h == 0 || max_radius < min_radius || max_radius <= 0 {
+        return []
+    }
+    let edges = canny(g, canny_high * 0.5f32, canny_high)
+    let gx = sobel(g, 1, 0, 3, Border.Replicate)
+    let gy = sobel(g, 0, 1, 3, Border.Replicate)
+    let r0 = if min_radius < 1 { 1 } else { min_radius }
+    var acc = list_m.filled(w * h, 0)
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x
+            if edges.data[i] == 0u8 {
+                continue
+            }
+            let vx = gx.data[i] as float64
+            let vy = gy.data[i] as float64
+            let m = (vx * vx + vy * vy).sqrt()
+            if m == 0.0 {
+                continue
+            }
+            let ux = vx / m
+            let uy = vy / m
+            let fx = (x as float64) + 0.5
+            let fy = (y as float64) + 0.5
+            for r in r0..max_radius + 1 {
+                let dx = (r as float64) * ux
+                let dy = (r as float64) * uy
+                // the centres on both sides
+                let ax = ifloor(fx + dx)
+                let ay = ifloor(fy + dy)
+                if ax >= 0 && ay >= 0 && ax < w && ay < h {
+                    acc[ay * w + ax] += 1
+                }
+                let bx = ifloor(fx - dx)
+                let by = ifloor(fy - dy)
+                if bx >= 0 && by >= 0 && bx < w && by < h {
+                    acc[by * w + bx] += 1
+                }
+            }
+        }
+    }
+    var cands: [(int, int)] = []
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x
+            let v = acc[i]
+            if v <= threshold {
+                continue
+            }
+            let l = if x > 0 { acc[i - 1] } else { 0 }
+            let rr = if x + 1 < w { acc[i + 1] } else { 0 }
+            let u = if y > 0 { acc[i - w] } else { 0 }
+            let d = if y + 1 < h { acc[i + w] } else { 0 }
+            if v > l && v >= rr && v > u && v >= d {
+                cands.push((v, i))
+            }
+        }
+    }
+    cands.sort_by((p: (int, int), q: (int, int)) => p.0 > q.0)
+    let md2 = (min_dist as float64) * (min_dist as float64)
+    let nb = max_radius + 2
+    var out: [Circle] = []
+    for (votes, ci) in cands {
+        let cx = (ci % w) as float64
+        let cy = (ci / w) as float64
+        var near = false
+        for o in out {
+            let dx = (o.center.x as float64) - cx
+            let dy = (o.center.y as float64) - cy
+            if dx * dx + dy * dy < md2 {
+                near = true
+                break
+            }
+        }
+        if near {
+            continue
+        }
+        // the edge pixels around it, by their distance
+        var hist = list_m.filled(nb + 1, 0)
+        let x0 = clampi(ci % w - max_radius - 1, 0, w)
+        let x1 = clampi(ci % w + max_radius + 2, 0, w)
+        let y0 = clampi(ci / w - max_radius - 1, 0, h)
+        let y1 = clampi(ci / w + max_radius + 2, 0, h)
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if edges.data[y * w + x] == 0u8 {
+                    continue
+                }
+                let dx = (x as float64) - cx
+                let dy = (y as float64) - cy
+                let k = ifloor((dx * dx + dy * dy).sqrt() + 0.5)
+                if k >= r0 && k <= max_radius {
+                    hist[k] += 1
+                }
+            }
+        }
+        // the radius whose two bins cover the most of its circumference
+        var best_r = -1
+        var best_s = 0.0
+        for r in r0..max_radius + 1 {
+            let s = ((hist[r] + hist[r + 1]) as float64) / (2.0 * fl.PI * ((r as float64) + 0.5))
+            if s > best_s {
+                best_s = s
+                best_r = r
+            }
+        }
+        if best_r < 0 || best_s < (support as float64) {
+            continue
+        }
+        // Kåsa's fit: x² + y² + D·x + E·y + F = 0 by least squares
+        let lo = (best_r as float64) - 0.5
+        let hi = (best_r as float64) + 1.5
+        var ata = list_m.filled(9, 0.0)
+        var atb = list_m.filled(3, 0.0)
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if edges.data[y * w + x] == 0u8 {
+                    continue
+                }
+                // relative to the candidate, for the conditioning
+                let dx = (x as float64) - cx
+                let dy = (y as float64) - cy
+                let dd = (dx * dx + dy * dy).sqrt()
+                if dd < lo || dd >= hi {
+                    continue
+                }
+                let row = [dx, dy, 1.0]
+                let z = -(dx * dx + dy * dy)
+                for a in 0..3 {
+                    for b in 0..3 {
+                        ata[a * 3 + b] += row[a] * row[b]
+                    }
+                    atb[a] += row[a] * z
+                }
+            }
+        }
+        var fx = cx
+        var fy = cy
+        var frad = (best_r as float64) + 0.5
+        if let Some(s) = solve(ata, atb, 3) {
+            let ox = -s[0] / 2.0
+            let oy = -s[1] / 2.0
+            let r2 = ox * ox + oy * oy - s[2]
+            if r2 > 0.0 && ox.abs() <= 2.0 && oy.abs() <= 2.0 {
+                fx = cx + ox
+                fy = cy + oy
+                frad = r2.sqrt()
+            }
+        }
+        out.push(Circle { center: Vec2 { x: fx as float32, y: fy as float32 }, radius: frad as float32, votes: votes })
+    }
+    return out
+}
+
+#test
+fun hough() {
+    // a horizontal and a vertical line
+    var img: Image8 = image.new(16, 12, Layout.Gray, 0u8)
+    for x in 1..15 {
+        img[(x, 3, 0)] = 255u8
+    }
+    for y in 0..12 {
+        img[(10, y, 0)] = 255u8
+    }
+    let ls = hough_lines(img, 1.0f32, (fl.PI / 4.0) as float32, 8)
+    assert(ls.len() == 2)
+    assert(ls[0].votes == 14 && ls[0].rho == 3.0f32 && ls[1].rho == 10.0f32 && ls[1].theta == 0.0f32)
+    let segs = hough_segments(img, 1.0f32, (fl.PI / 4.0) as float32, 5, 8, 1)
+    assert(segs.len() == 2)
+    for s in segs {
+        let horizontal = s.y0 == 3 && s.y1 == 3 && iabs(s.x1 - s.x0) >= 12
+        let vertical = s.x0 == 10 && s.x1 == 10 && iabs(s.y1 - s.y0) == 11
+        assert(horizontal || vertical)
+    }
+    // a disc of radius 5
+    var d: Image8 = image.new(16, 16, Layout.Gray, 0u8)
+    for y in 0..16 {
+        for x in 0..16 {
+            if (x - 8) * (x - 8) + (y - 7) * (y - 7) <= 25 {
+                d[(x, y, 0)] = 200u8
+            }
+        }
+    }
+    let cs = hough_circles(d, 3, 7, 5.0f32, 100.0f32, 6, 0.3f32)
+    assert(cs.len() == 1)
+    let c = cs[0]
+    assert((c.center.x - 8.0f32).abs() < 0.5f32 && (c.center.y - 7.0f32).abs() < 0.5f32)
+    assert(c.radius > 4.0f32 && c.radius < 6.0f32)
+}

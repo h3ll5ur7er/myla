@@ -1,0 +1,298 @@
+// std.image.imgproc.motion: optical flow. Internal to std.image.imgproc.
+
+import std.image as image
+from std.image import Image8, Layout, ImageError
+from std.linalg.vector32 import Vec2
+import std.float as fl // `abs`, `exp`, `sqrt`
+import std.list as list_m
+import std.option as option_m // `expect`
+from .pixels import Border, ifloor, clamp_u8, border_table, image8
+from .color import gray
+from .geometry import pyr_down
+
+// ---- motion ----
+
+// `v` held to `lo` to `hi`: `pixels` has it for the others, but only a function
+// of the same file is copied into a loop.
+fun clampi(v: int, lo: int, hi: int) -> int {
+    if v < lo {
+        return lo
+    }
+    if v > hi {
+        return hi
+    }
+    return v
+}
+
+// The samples of `img` (w by h, 0 to 255) at the `n` by `n` window whose
+// top left is (x, y), bilinear, the border replicated, scaled to 0 to 1.
+fun window_at(img: [uint8], w: int, h: int, x: float64, y: float64, n: int) -> [float64] {
+    let ix = ifloor(x)
+    let iy = ifloor(y)
+    let fx = x - (ix as float64)
+    let fy = y - (iy as float64)
+    let k = 1.0 / 255.0
+    let w00 = (1.0 - fx) * (1.0 - fy) * k
+    let w10 = fx * (1.0 - fy) * k
+    let w01 = (1.0 - fx) * fy * k
+    let w11 = fx * fy * k
+    var out = list_m.filled(n * n, 0.0)
+    if ix >= 0 && iy >= 0 && ix + n < w && iy + n < h {
+        for j in 0..n {
+            var p = (iy + j) * w + ix
+            for i in 0..n {
+                out[j * n + i] = w00 * ((img[p] as int) as float64) + w10 * ((img[p + 1] as int) as float64) +
+                    w01 * ((img[p + w] as int) as float64) + w11 * ((img[p + w + 1] as int) as float64)
+                p += 1
+            }
+        }
+        return out
+    }
+    for j in 0..n {
+        let y0 = clampi(iy + j, 0, h - 1) * w
+        let y1 = clampi(iy + j + 1, 0, h - 1) * w
+        for i in 0..n {
+            let x0 = clampi(ix + i, 0, w - 1)
+            let x1 = clampi(ix + i + 1, 0, w - 1)
+            out[j * n + i] = w00 * ((img[y0 + x0] as int) as float64) + w10 * ((img[y0 + x1] as int) as float64) +
+                w01 * ((img[y1 + x0] as int) as float64) + w11 * ((img[y1 + x1] as int) as float64)
+        }
+    }
+    return out
+}
+
+// `pyr_down` of a gray Image8 in integers, computing only the samples
+// it keeps (four times less work; the same result).
+fun pyr_down_gray(img: Image8) -> Image8 {
+    let w = img.width
+    let h = img.height
+    let ow = (w + 1) / 2
+    let oh = (h + 1) / 2
+    let xt = border_table(w, 2, 2, Border.Reflect101)
+    let yt = border_table(h, 2, 2, Border.Reflect101)
+    // the rows filtered at the even columns
+    var t = list_m.filled(ow * h, 0)
+    for y in 0..h {
+        let r = y * w
+        for x in 0..ow {
+            let c = 2 * x
+            t[y * ow + x] = (img.data[r + xt[c]] as int) + 4 * (img.data[r + xt[c + 1]] as int) + 6 * (img.data[r + xt[c + 2]] as int) +
+                4 * (img.data[r + xt[c + 3]] as int) + (img.data[r + xt[c + 4]] as int)
+        }
+    }
+    var out = list_m.filled(ow * oh, 0u8)
+    for y in 0..oh {
+        let c = 2 * y
+        let r0 = yt[c] * ow
+        let r1 = yt[c + 1] * ow
+        let r2 = yt[c + 2] * ow
+        let r3 = yt[c + 3] * ow
+        let r4 = yt[c + 4] * ow
+        for x in 0..ow {
+            let v = t[r0 + x] + 4 * t[r1 + x] + 6 * t[r2 + x] + 4 * t[r3 + x] + t[r4 + x]
+            out[y * ow + x] = ((v + 128) >> 8) as uint8
+        }
+    }
+    return image8(ow, oh, Layout.Gray, out)
+}
+
+// The window of `window_at` and Scharr's derivatives at it (each
+// divided by 32 · 255), as (values, d/dx, d/dy): the derivatives are
+// those of the image with its border replicated, computed on the pixels
+// the window needs only.
+fun window_derivs(img: [uint8], w: int, h: int, x: float64, y: float64, n: int) -> ([float64], [float64], [float64]) {
+    let ix = ifloor(x)
+    let iy = ifloor(y)
+    let fx = x - (ix as float64)
+    let fy = y - (iy as float64)
+    // the pixels (ix - 1, iy - 1) to (ix + n + 1, iy + n + 1)
+    let m = n + 3
+    var p = list_m.filled(m * m, 0)
+    for j in 0..m {
+        let row = clampi(iy - 1 + j, 0, h - 1) * w
+        for i in 0..m {
+            p[j * m + i] = img[row + clampi(ix - 1 + i, 0, w - 1)] as int
+        }
+    }
+    // the derivatives at (ix + i, iy + j), i and j from 0 to n
+    let g = n + 1
+    var dx = list_m.filled(g * g, 0.0)
+    var dy = list_m.filled(g * g, 0.0)
+    for j in 0..g {
+        for i in 0..g {
+            let c = (j + 1) * m + i + 1
+            let ex = 3 * (p[c - m + 1] - p[c - m - 1]) + 10 * (p[c + 1] - p[c - 1]) + 3 * (p[c + m + 1] - p[c + m - 1])
+            let ey = 3 * (p[c + m - 1] - p[c - m - 1]) + 10 * (p[c + m] - p[c - m]) + 3 * (p[c + m + 1] - p[c - m + 1])
+            dx[j * g + i] = ex as float64
+            dy[j * g + i] = ey as float64
+        }
+    }
+    let k = 1.0 / 255.0
+    let kd = 1.0 / (32.0 * 255.0)
+    let w00 = (1.0 - fx) * (1.0 - fy)
+    let w10 = fx * (1.0 - fy)
+    let w01 = (1.0 - fx) * fy
+    let w11 = fx * fy
+    var a = list_m.filled(n * n, 0.0)
+    var ax = list_m.filled(n * n, 0.0)
+    var ay = list_m.filled(n * n, 0.0)
+    for j in 0..n {
+        for i in 0..n {
+            let q = (j + 1) * m + i + 1
+            let d = j * g + i
+            a[j * n + i] = (w00 * (p[q] as float64) + w10 * (p[q + 1] as float64) + w01 * (p[q + m] as float64) + w11 * (p[q + m + 1] as float64)) * k
+            ax[j * n + i] = (w00 * dx[d] + w10 * dx[d + 1] + w01 * dx[d + g] + w11 * dx[d + g + 1]) * kd
+            ay[j * n + i] = (w00 * dy[d] + w10 * dy[d + 1] + w01 * dy[d + g] + w11 * dy[d + g + 1]) * kd
+        }
+    }
+    return (a, ax, ay)
+}
+
+// Where each of the points in `prev` is in `next`, the following frame, and
+// whether it was found. Pictures of different sizes are `Mismatch`.
+#track_caller
+pub fun optical_flow(prev: Image8, next: Image8, points: [Vec2], window: int = 21, levels: int = 3) -> Result<[(Vec2, bool)], ImageError> {
+    if prev.width != next.width || prev.height != next.height {
+        return Err(ImageError.Mismatch(f"optical_flow: {prev.width}x{prev.height} and {next.width}x{next.height}"))
+    }
+    if window < 3 || window % 2 == 0 {
+        panic(f"optical_flow: a window of {window}: odd, at least 3")
+    }
+    if prev.width == 0 || prev.height == 0 {
+        // no pixels to follow a point in
+        var lost: [(Vec2, bool)] = []
+        for p in points {
+            lost.push((p, false))
+        }
+        return Ok(lost)
+    }
+    // the pyramids
+    var pa: [Image8] = [gray(prev)]
+    var pb: [Image8] = [gray(next)]
+    var l = 0
+    while l < levels {
+        let top = pa[pa.len() - 1]
+        if (top.width + 1) / 2 < window || (top.height + 1) / 2 < window {
+            break
+        }
+        pa.push(pyr_down_gray(top))
+        pb.push(pyr_down_gray(pb[pb.len() - 1]))
+        l += 1
+    }
+    let nl = pa.len()
+    let half = (window - 1) / 2
+    let area = (window * window) as float64
+    var out: [(Vec2, bool)] = []
+    for p in points {
+        var gx = 0.0
+        var gy = 0.0
+        var ok = true
+        var k = nl - 1
+        var final_x = p.x as float64
+        var final_y = p.y as float64
+        while k >= 0 {
+            let w = pa[k].width
+            let h = pa[k].height
+            let s = (1 << k) as float64
+            let px = (p.x as float64) / s
+            let py = (p.y as float64) / s
+            let ox = px - (half as float64)
+            let oy = py - (half as float64)
+            let (wa, wx, wy) = window_derivs(pa[k].data, w, h, ox, oy, window)
+            var a11 = 0.0
+            var a12 = 0.0
+            var a22 = 0.0
+            for i in 0..wx.len() {
+                a11 += wx[i] * wx[i]
+                a12 += wx[i] * wy[i]
+                a22 += wy[i] * wy[i]
+            }
+            let det = a11 * a22 - a12 * a12
+            let min_eig = (a11 + a22 - ((a11 - a22) * (a11 - a22) + 4.0 * a12 * a12).sqrt()) / (2.0 * area)
+            // OpenCV's 10⁻⁴ in these units: (32·255)² / 2²⁰ times larger
+            if !(min_eig >= 0.0001 * 1048576.0 / (8160.0 * 8160.0)) || det == 0.0 {
+                ok = false
+                break
+            }
+            var vx = 0.0
+            var vy = 0.0
+            for _ in 0..30 {
+                let qx = px + gx + vx
+                let qy = py + gy + vy
+                if qx < -(half as float64) || qy < -(half as float64) || qx >= ((w + half) as float64) || qy >= ((h + half) as float64) {
+                    break
+                }
+                let wb = window_at(pb[k].data, w, h, qx - (half as float64), qy - (half as float64), window)
+                var b1 = 0.0
+                var b2 = 0.0
+                for i in 0..wb.len() {
+                    let d = wa[i] - wb[i]
+                    b1 += d * wx[i]
+                    b2 += d * wy[i]
+                }
+                let ddx = (a22 * b1 - a12 * b2) / det
+                let ddy = (a11 * b2 - a12 * b1) / det
+                vx += ddx
+                vy += ddy
+                if ddx * ddx + ddy * ddy < 0.0001 {
+                    break
+                }
+            }
+            if k > 0 {
+                gx = 2.0 * (gx + vx)
+                gy = 2.0 * (gy + vy)
+            } else {
+                final_x = px + gx + vx
+                final_y = py + gy + vy
+            }
+            k -= 1
+        }
+        let inside = final_x >= 0.0 && final_y >= 0.0 && final_x <= ((prev.width - 1) as float64) && final_y <= ((prev.height - 1) as float64)
+        if !(final_x == final_x) || !(final_y == final_y) {
+            ok = false
+            final_x = p.x as float64
+            final_y = p.y as float64
+        }
+        out.push((Vec2 { x: final_x as float32, y: final_y as float32 }, ok && inside))
+    }
+    return Ok(out)
+}
+
+#test
+fun motion() {
+    // a smooth blob moved by (1.5, -0.75)
+    var a: Image8 = image.new(24, 24, Layout.Gray, 0u8)
+    var b: Image8 = image.new(24, 24, Layout.Gray, 0u8)
+    for y in 0..24 {
+        for x in 0..24 {
+            let fx = (x as float64) - 11.0
+            let fy = (y as float64) - 12.0
+            a[(x, y, 0)] = clamp_u8(200.0 * (-(fx * fx + fy * fy) / 30.0).exp())
+            let gx = fx - 1.5
+            let gy = fy + 0.75
+            b[(x, y, 0)] = clamp_u8(200.0 * (-(gx * gx + gy * gy) / 30.0).exp())
+        }
+    }
+    let flow = optical_flow(a, b, [Vec2 { x: 9.0f32, y: 10.0f32 }, Vec2 { x: 13.0f32, y: 13.0f32 }], 9, 1).expect("same size")
+    for (_, found) in flow {
+        assert(found)
+    }
+    let (q0, _) = flow[0]
+    assert((q0.x - 10.5f32).abs() < 0.1f32 && (q0.y - 9.25f32).abs() < 0.1f32)
+    // the integer pyramid is `pyr_down`'s
+    for (w, h) in [(24, 24), (7, 5), (1, 1), (2, 3)] {
+        let c = a.crop(image.rect(1, 2, w, h))
+        assert(pyr_down_gray(c) == pyr_down(c))
+    }
+    let flat: Image8 = image.new(24, 24, Layout.Gray, 7u8)
+    let (_, none) = optical_flow(flat, flat, [Vec2 { x: 12.0f32, y: 12.0f32 }], 9, 2).expect("same size")[0]
+    assert(!none)
+    match optical_flow(a, flat.crop(image.rect(0, 0, 5, 5)), [], 9, 2) {
+        Ok(_) => assert(false)
+        Err(_) => {}
+    }
+    // no pixels: every point is lost
+    let e: Image8 = image.new(0, 0, Layout.Gray, 0u8)
+    let lost = optical_flow(e, e, [Vec2 { x: 1.0f32, y: 2.0f32 }]).expect("same size")
+    assert(lost.len() == 1 && lost[0] == (Vec2 { x: 1.0f32, y: 2.0f32 }, false))
+}

@@ -563,7 +563,7 @@ The predictions are the same to the last digit everywhere. The fill's kernel sit
 
 [[MYLA-2249]] and [[MYLA-1402]], measured 2026-12-27, before at `743be966`: the fastest of 14 runs (15 of the drawing), before and after in turn. A picture is a megapixel of `probes.py images`, in ms. The pixels are the same.
 
-| [[lib/std/image/imgproc.my]] | Before | After | Under Node, before | after |
+| [[lib/std/image/imgproc/imgproc.my]] | Before | After | Under Node, before | after |
 | --- | --: | --: | --: | --: |
 | `gaussian_blur`, sigma 2, RGB | 92.2 | 17.3 | 94.6 | 21.0 |
 | the same, grey | 17.6 | 5.2 | 28.8 | 6.2 |

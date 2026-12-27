@@ -1,0 +1,105 @@
+// std.image.imgproc.quality: how much two pictures differ. Internal to
+// std.image.imgproc.
+
+import std.image as image
+from std.image import Image, Image8, Layout, Sample, ImageError
+import std.float as fl
+import std.option as option_m // `expect`
+from .pixels import Border, to_f64, same_shape, sep_f
+from .color import gaussian_kernel
+
+// ---- quality ----
+
+// The mean squared difference of the samples, in sample units.
+pub fun mse<S: Sample>(a: Image<S>, b: Image<S>) -> Result<float64, ImageError> {
+    same_shape(a, b, "mse")?
+    if a.data.len() == 0 {
+        return Ok(0.0)
+    }
+    var s = 0.0
+    for i in 0..a.data.len() {
+        let d = (a.data[i].to_f32() as float64) - (b.data[i].to_f32() as float64)
+        s += d * d
+    }
+    return Ok(s / (a.data.len() as float64))
+}
+
+// The peak signal-to-noise ratio in decibels, 10·log10(max² / mse);
+// infinite for equal images.
+pub fun psnr<S: Sample>(a: Image<S>, b: Image<S>) -> Result<float64, ImageError> {
+    let e = mse(a, b)?
+    if e == 0.0 {
+        return Ok(fl.infinity())
+    }
+    let mx = S.max_value().to_f32() as float64
+    return Ok(10.0 * (mx * mx / e).log10())
+}
+
+// How alike two pictures look to people: 1 for equal ones. Both must be at
+// least 11 by 11 pixels.
+pub fun ssim<S: Sample>(a: Image<S>, b: Image<S>) -> Result<float64, ImageError> {
+    same_shape(a, b, "ssim")?
+    if a.width < 11 || a.height < 11 {
+        return Err(ImageError.Mismatch(f"ssim needs 11x11 at least, not {a.width}x{a.height}"))
+    }
+    let w = a.width
+    let h = a.height
+    let c = a.layout.channels()
+    let l = S.max_value().to_f32() as float64
+    let c1 = (0.01 * l) * (0.01 * l)
+    let c2 = (0.03 * l) * (0.03 * l)
+    let k = gaussian_kernel(1.5, 5)
+    let fa = to_f64(a)
+    let fb = to_f64(b)
+    var aa = fa
+    var bb = fb
+    var ab = fa
+    for i in 0..fa.len() {
+        aa[i] = fa[i] * fa[i]
+        bb[i] = fb[i] * fb[i]
+        ab[i] = fa[i] * fb[i]
+    }
+    let ma = sep_f(fa, w, h, c, k, k, Border.Reflect101)
+    let mb = sep_f(fb, w, h, c, k, k, Border.Reflect101)
+    let saa = sep_f(aa, w, h, c, k, k, Border.Reflect101)
+    let sbb = sep_f(bb, w, h, c, k, k, Border.Reflect101)
+    let sab = sep_f(ab, w, h, c, k, k, Border.Reflect101)
+    var total = 0.0
+    var n = 0
+    for y in 5..h - 5 {
+        for x in 5..w - 5 {
+            for ch in 0..c {
+                let i = (y * w + x) * c + ch
+                let mua = ma[i]
+                let mub = mb[i]
+                let va = saa[i] - mua * mua
+                let vb = sbb[i] - mub * mub
+                let cov = sab[i] - mua * mub
+                total += ((2.0 * mua * mub + c1) * (2.0 * cov + c2)) / ((mua * mua + mub * mub + c1) * (va + vb + c2))
+                n += 1
+            }
+        }
+    }
+    return Ok(total / (n as float64))
+}
+
+#test
+fun quality() {
+    var a: Image8 = image.new(12, 12, Layout.Gray, 100u8)
+    var b = a
+    assert(mse(a, b).expect("same") == 0.0)
+    assert(psnr(a, b).expect("same").is_infinite())
+    assert(ssim(a, b).expect("same") > 0.9999999)
+    b[(3, 3, 0)] = 110u8
+    let e = mse(a, b).expect("same")
+    assert(e == 100.0 / 144.0)
+    let p = psnr(a, b).expect("same")
+    assert(p > 49.7 && p < 49.8)
+    let s = ssim(a, b).expect("same")
+    assert(s < 1.0 && s > 0.9)
+    let small: Image8 = image.new(4, 4, Layout.Gray, 0u8)
+    match ssim(small, small) {
+        Ok(_) => assert(false)
+        Err(e) => assert(e == ImageError.Mismatch("ssim needs 11x11 at least, not 4x4"))
+    }
+}

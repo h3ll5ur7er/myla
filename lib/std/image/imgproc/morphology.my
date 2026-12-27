@@ -1,0 +1,373 @@
+// std.image.imgproc.morphology: erosion, dilation and what they make. Internal
+// to std.image.imgproc.
+
+import std.image as image
+from std.image import Image, Image8, Layout
+import std.float as fl // `sqrt`
+import std.list as list_m
+from .pixels import Morph, Element, iabs, round_even, image8
+
+// ---- morphology ----
+
+// A `w` by `h` rectangle.
+#test(2, 1)[Element { w: 2, h: 1, mask: [true, true] }]
+#test(65536, 65536)[panic("a 65536x65536 structuring element is more than 2147483647 pixels")]
+#track_caller
+pub fun rect(w: int, h: int) -> Element {
+    if w <= 0 || h <= 0 {
+        panic(f"a {w}x{h} structuring element")
+    }
+    if (w as int64) * (h as int64) > image.MAX_SAMPLES {
+        panic(f"a {w}x{h} structuring element is more than 2147483647 pixels")
+    }
+    return Element { w: w, h: h, mask: list_m.filled(w * h, true) }
+}
+
+// A cross: the middle row and the middle column of `w` by `h`.
+#test(3, 3)[Element { w: 3, h: 3, mask: [false, true, false, true, true, true, false, true, false] }]
+pub fun cross(w: int, h: int) -> Element {
+    var e = rect(w, h)
+    for y in 0..h {
+        for x in 0..w {
+            e.mask[y * w + x] = y == h / 2 || x == w / 2
+        }
+    }
+    return e
+}
+
+// An ellipse of this size, for `dilate`, `erode` and `morph`.
+#test(5, 5)[Element { w: 5, h: 5, mask: [false, false, true, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, true, false, false] }]
+pub fun ellipse(w: int, h: int) -> Element {
+    var e = rect(w, h)
+    let r = h / 2
+    let c = w / 2
+    let inv_r2 = if r > 0 { 1.0 / ((r * r) as float64) } else { 0.0 }
+    for i in 0..h {
+        let dy = i - r
+        var j1 = 0
+        var j2 = 0
+        if iabs(dy) <= r {
+            let dx = round_even((c as float64) * (((r * r - dy * dy) as float64) * inv_r2).sqrt())
+            j1 = if c - dx > 0 { c - dx } else { 0 }
+            j2 = if c + dx + 1 < w { c + dx + 1 } else { w }
+        }
+        for j in 0..w {
+            e.mask[i * w + j] = j >= j1 && j < j2
+        }
+    }
+    return e
+}
+
+// The minimum (or the maximum, `take_max`) of each channel under the
+// element anchored at (ax, ay), pixels past the edge ignored: van Herk and
+// Gil-Werman's passes for a rectangle whose sides add up to 8 or more
+// (MYLA-970: the same work at any size, 33 ms for 1024 by 1024 where the
+// runs take 30 ms at 3 by 3, 41 at 5 by 5 and 84 at 15 by 15), else
+// `morph_runs`.
+fun morph_core(img: Image8, se: Element, ax: int, ay: int, take_max: bool) -> Image8 {
+    if img.data.len() == 0 {
+        return img
+    }
+    if se.w + se.h >= 8 && is_full(se) {
+        return rect_morph(img, se.w, se.h, ax, ay, take_max)
+    }
+    return morph_runs(img, se, ax, ay, take_max)
+}
+
+// The same by the runs of the element's rows: the extreme of each run,
+// computed once for the whole image, then combined row by row.
+pub fun morph_runs(img: Image8, se: Element, ax: int, ay: int, take_max: bool) -> Image8 {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    let rw = w * c
+    let ident = if take_max { 0 } else { 255 }
+    var src = list_m.filled(img.data.len(), 0)
+    for i in 0..src.len() {
+        src[i] = img.data[i] as int
+    }
+    // the runs of each row of the element: (row, start, length)
+    var runs: [(int, int, int)] = []
+    for ty in 0..se.h {
+        var tx = 0
+        while tx < se.w {
+            if se.mask[ty * se.w + tx] {
+                let start = tx
+                while tx < se.w && se.mask[ty * se.w + tx] {
+                    tx += 1
+                }
+                runs.push((ty, start, tx - start))
+            } else {
+                tx += 1
+            }
+        }
+    }
+    // the extreme over each distinct (start, length), for every pixel
+    var keys: [(int, int)] = []
+    var planes: [[int]] = []
+    var which = list_m.filled(runs.len(), 0)
+    for ri in 0..runs.len() {
+        let (_, start, len) = runs[ri]
+        let key = (start, len)
+        var found = -1
+        for ki in 0..keys.len() {
+            if keys[ki] == key {
+                found = ki
+            }
+        }
+        if found < 0 {
+            found = keys.len()
+            keys.push(key)
+            var pl = list_m.filled(rw * h, ident)
+            let off = start - ax
+            for y in 0..h {
+                let rb = y * rw
+                for x in 0..w {
+                    let lo = if x + off > 0 { x + off } else { 0 }
+                    let hi = if x + off + len < w { x + off + len } else { w }
+                    for ch in 0..c {
+                        var m = ident
+                        var s = rb + lo * c + ch
+                        for _ in lo..hi {
+                            let v = src[s]
+                            if take_max {
+                                if v > m {
+                                    m = v
+                                }
+                            } else if v < m {
+                                m = v
+                            }
+                            s += c
+                        }
+                        pl[rb + x * c + ch] = m
+                    }
+                }
+            }
+            planes.push(pl)
+        }
+        which[ri] = found
+    }
+    var out = list_m.filled(rw * h, ident)
+    for ri in 0..runs.len() {
+        let (ty, _, _) = runs[ri]
+        let pl = planes[which[ri]]
+        for y in 0..h {
+            let sy = y + ty - ay
+            if sy < 0 || sy >= h {
+                continue
+            }
+            let ob = y * rw
+            let sb = sy * rw
+            if take_max {
+                for i in 0..rw {
+                    let v = pl[sb + i]
+                    if v > out[ob + i] {
+                        out[ob + i] = v
+                    }
+                }
+            } else {
+                for i in 0..rw {
+                    let v = pl[sb + i]
+                    if v < out[ob + i] {
+                        out[ob + i] = v
+                    }
+                }
+            }
+        }
+    }
+    var res = list_m.filled(out.len(), 0u8)
+    for i in 0..out.len() {
+        res[i] = out[i] as uint8
+    }
+    return image8(w, h, img.layout, res)
+}
+
+// Each sample as the minimum under the element `se` (anchored at its
+// middle); pixels past the edge don't count.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [9u8, 1u8, 9u8] }, Element { w: 3, h: 1, mask: [true, true, true] })[Image { width: 3, height: 1, layout: Layout.Gray, data: [1u8, 1u8, 1u8] }]
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [9u8, 1u8, 7u8] }, Element { w: 2, h: 1, mask: [true, true] })[Image { width: 3, height: 1, layout: Layout.Gray, data: [9u8, 1u8, 1u8] }]
+pub fun erode(img: Image8, se: Element) -> Image8 {
+    return morph_core(img, se, se.w / 2, se.h / 2, false)
+}
+
+// Each sample as the maximum under the element `se`.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 5u8, 0u8] }, Element { w: 3, h: 1, mask: [true, true, true] })[Image { width: 3, height: 1, layout: Layout.Gray, data: [5u8, 5u8, 5u8] }]
+pub fun dilate(img: Image8, se: Element) -> Image8 {
+    return morph_core(img, se, se.w / 2, se.h / 2, true)
+}
+
+// `a - b` sample by sample, held at 0.
+fun sub_sat(a: Image8, b: Image8) -> Image8 {
+    var out = a
+    for i in 0..a.data.len() {
+        let d = (a.data[i] as int) - (b.data[i] as int)
+        out.data[i] = if d < 0 { 0u8 } else { d as uint8 }
+    }
+    return out
+}
+
+// An opening, closing, gradient, top hat or black hat (see `Morph`).
+#test(Image { width: 5, height: 1, layout: Layout.Gray, data: [0u8, 9u8, 0u8, 9u8, 9u8] }, Morph.Open, Element { w: 2, h: 1, mask: [true, true] })[Image { width: 5, height: 1, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 9u8, 9u8] }]
+#test(Image { width: 5, height: 1, layout: Layout.Gray, data: [9u8, 0u8, 9u8, 0u8, 0u8] }, Morph.Close, Element { w: 2, h: 1, mask: [true, true] })[Image { width: 5, height: 1, layout: Layout.Gray, data: [9u8, 9u8, 9u8, 0u8, 0u8] }]
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 9u8, 9u8] }, Morph.Gradient, Element { w: 3, h: 1, mask: [true, true, true] })[Image { width: 3, height: 1, layout: Layout.Gray, data: [9u8, 9u8, 0u8] }]
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [1u8, 9u8, 1u8] }, Morph.TopHat, Element { w: 3, h: 1, mask: [true, true, true] })[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 8u8, 0u8] }]
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [9u8, 1u8, 9u8] }, Morph.BlackHat, Element { w: 3, h: 1, mask: [true, true, true] })[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 8u8, 0u8] }]
+pub fun morph(img: Image8, op: Morph, se: Element) -> Image8 {
+    return match op {
+        Open => reflected(erode(img, se), se, true)
+        Close => reflected(dilate(img, se), se, false)
+        Gradient => sub_sat(dilate(img, se), erode(img, se))
+        TopHat => sub_sat(img, reflected(erode(img, se), se, true))
+        BlackHat => sub_sat(reflected(dilate(img, se), se, false), img)
+    }
+}
+
+// The second step of an opening (a dilation, `take_max`) or a closing,
+// under the element reflected about its anchor, so that the result is an
+// opening for an even size too.
+fun reflected(img: Image8, se: Element, take_max: bool) -> Image8 {
+    var e = se
+    let n = se.mask.len()
+    for i in 0..n {
+        e.mask[i] = se.mask[n - 1 - i]
+    }
+    return morph_core(img, e, se.w - 1 - se.w / 2, se.h - 1 - se.h / 2, take_max)
+}
+
+// The minimum (or the maximum, `take_max`) of each channel under an `ew`
+// by `eh` rectangle anchored at (ax, ay), pixels past the edge ignored:
+// van Herk and Gil and Werman's algorithm, a pass along the rows and one
+// along the columns, each three comparisons a sample whatever the size.
+// The maximum is the minimum of the inverted image, inverted.
+pub fun rect_morph(img: Image8, ew: int, eh: int, ax: int, ay: int, take_max: bool) -> Image8 {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    var res = list_m.filled(img.data.len(), 0u8)
+    if w == 0 || h == 0 {
+        return image8(w, h, img.layout, res)
+    }
+    let flip = if take_max { 255 } else { 0 }
+    for ch in 0..c {
+        var p = list_m.filled(w * h, 0)
+        for i in 0..w * h {
+            p[i] = (img.data[i * c + ch] as int) ^ flip
+        }
+        p = vhgw_rows(p, w, h, ew, ax)
+        p = vhgw_columns(p, w, h, eh, ay)
+        for i in 0..w * h {
+            res[i * c + ch] = (p[i] ^ flip) as uint8
+        }
+    }
+    return image8(w, h, img.layout, res)
+}
+
+// The minimum of each `k` samples of the rows of `p` (w by h, 0 to 255)
+// from `an` before each to `k - 1 - an` after, 255 past the ends.
+fun vhgw_rows(p: [int], w: int, h: int, k: int, an: int) -> [int] {
+    if k <= 1 && an == 0 {
+        return p
+    }
+    let blocks = (w + k - 1 + k - 1) / k
+    let len = blocks * k
+    var out = p
+    var line = list_m.filled(len, 255)
+    var g = list_m.filled(len, 255)
+    var hh = list_m.filled(len, 255)
+    for y in 0..h {
+        let rb = y * w
+        for x in 0..w {
+            line[an + x] = p[rb + x]
+        }
+        var b0 = 0
+        while b0 < len {
+            var m = line[b0]
+            g[b0] = m
+            for i in b0 + 1..b0 + k {
+                let v = line[i]
+                if v < m {
+                    m = v
+                }
+                g[i] = m
+            }
+            m = line[b0 + k - 1]
+            hh[b0 + k - 1] = m
+            var i = b0 + k - 2
+            while i >= b0 {
+                let v = line[i]
+                if v < m {
+                    m = v
+                }
+                hh[i] = m
+                i -= 1
+            }
+            b0 += k
+        }
+        for x in 0..w {
+            let u = hh[x]
+            let v = g[x + k - 1]
+            out[rb + x] = if u < v { u } else { v }
+        }
+    }
+    return out
+}
+
+// The same along the columns, a whole row at a time.
+fun vhgw_columns(p: [int], w: int, h: int, k: int, an: int) -> [int] {
+    if k <= 1 && an == 0 {
+        return p
+    }
+    let blocks = (h + k - 1 + k - 1) / k
+    let len = blocks * k
+    // the rows padded: `an` rows of 255 above, the rest below
+    var line = list_m.filled(len * w, 255)
+    for i in 0..w * h {
+        line[an * w + i] = p[i]
+    }
+    var g = line
+    var hh = line
+    for b in 0..blocks {
+        let r0 = b * k
+        for r in r0 + 1..r0 + k {
+            let o = r * w
+            for x in 0..w {
+                let u = g[o - w + x]
+                if u < g[o + x] {
+                    g[o + x] = u
+                }
+            }
+        }
+        var r = r0 + k - 2
+        while r >= r0 {
+            let o = r * w
+            for x in 0..w {
+                let u = hh[o + w + x]
+                if u < hh[o + x] {
+                    hh[o + x] = u
+                }
+            }
+            r -= 1
+        }
+    }
+    var out = p
+    for y in 0..h {
+        let o = y * w
+        let og = (y + k - 1) * w
+        for x in 0..w {
+            let u = hh[o + x]
+            let v = g[og + x]
+            out[o + x] = if u < v { u } else { v }
+        }
+    }
+    return out
+}
+
+// Whether every sample of the element is set.
+fun is_full(se: Element) -> bool {
+    for m in se.mask {
+        if !m {
+            return false
+        }
+    }
+    return true
+}

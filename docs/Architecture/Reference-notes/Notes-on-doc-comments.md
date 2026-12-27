@@ -223,7 +223,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 2: knows (MYLA-966), the module most programs import. A file's format is found by its contents (`sniff`, the magic bytes), never by its name, when it is read; by its name's extension (`format_of`) when it is written.
 - line 93: A format in an f-string's hole is its name (MYLA-953); the spec is ignored.
 
-## lib/std/image/imgproc.my
+## lib/std/image/imgproc/imgproc.my
 
 - line 1: std.image.imgproc: image processing over std.image's `Image<S>` (D313, MYLA-967): colour and point operations, geometry, filters, morphology, edges and corners, template matching, connected regions and quality measures; and tier B (MYLA-970, after `empty_images`): contours and shapes, Hough transforms, FAST and ORB features, RANSAC estimation, optical flow, the bilateral filter, the watershed and CLAHE.
 - line 2523: work for any `r` (a square wider than the image by sums in closed form, MYLA-1060).
