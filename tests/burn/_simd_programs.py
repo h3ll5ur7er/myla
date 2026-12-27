@@ -125,6 +125,10 @@ def scalar_ops(t: Vec) -> list[tuple[str, str, str, str]]:
     for name, o in compares:
         op(f"select {name}", f"a.select(a.{name}(b), b)", f"if x {o} y {{ x }} else {{ y }}")
         op(f"select {name} of others", f"b.select(c.{name}(a), c)", f"if xs[j + i % 3 + k] {o} x {{ y }} else {{ xs[j + i % 3 + k] }}")
+    first, second = compares[len(compares) // 2], compares[-1]      # (lt and le, or eq twice)
+    for name, o in (("bitand", "&&"), ("bitor", "||"), ("bitxor", "!=")):
+        both = f"(x {first[1]} y) {o} (y {second[1]} xs[j + i % 3 + k])"
+        op(f"masks' {name}", f"a.select(a.{first[0]}(b).{name}(b.{second[0]}(c)), a.reversed())", f"if {both} {{ x }} else {{ xs[i + {n - 1} - k] }}")
     op("zip_low", "a.zip_low(b)", "if k % 2 == 0 { xs[i + k / 2] } else { ys[j + k / 2] }")
     op("zip_high", "a.zip_high(b)", f"if k % 2 == 0 {{ xs[i + {h} + k / 2] }} else {{ ys[j + {h} + k / 2] }}")
     if n > 2:
@@ -359,6 +363,12 @@ ERROR_CASES = [(which, at, n)
 
 HELPERS = """struct Pair { v: {A}, n: int, w: {B} }
 fun mix_{A}(a: {A}, b: {A}) -> {A} { return a.select(a.eq(b), b) + a }
+fun bend_{A}(a: {A}, b: {A}, k: int) -> {A} {
+    if k == 2 { return b }
+    var x = mix_{A}(b, a)
+    if k > 0 { x = x - b }
+    return x + a
+}
 fun halves<V: Vector<{a}>>(xs: [{a}], i: int, s: V) -> {a} { return V.load(xs, i).lane(V.width() / 2) }
 """
 
@@ -408,7 +418,11 @@ class SimdPrograms:
         t = r.choice(self.types)
         ops = ["eq"] + (["lt", "le"] if t.kind == "float" or t.bits <= 32 else [])
         a, b = self.vector(t, depth), self.vector(t, depth)
-        return f"{a}.{r.choice(ops)}({b}).{r.choice(['all', 'any'])}()"
+        mask = f"{a}.{r.choice(ops)}({b})"
+        if r.random() < 0.4:        # two masks of one width
+            u = r.choice([u for u in self.types if u.bits == t.bits])
+            mask += f".{r.choice(['bitand', 'bitor', 'bitxor'])}({self.vector(u, 0)}.eq({self.vector(u, 0)}))"
+        return f"{mask}.{r.choice(['all', 'any'])}()"
 
     def vector(self, t: Vec, depth: int) -> str:
         r = self.r
@@ -424,7 +438,7 @@ class SimdPrograms:
         if t.kind == "float":
             ops += ["*", "/", "neg", "abs", "min", "max", "sqrt"]
         else:
-            ops += ["bitand", "bitor", "bitxor", "shl", "shr", "shl", "shr"]
+            ops += ["bitand", "bitor", "bitxor", "shl", "shr", "shl", "shr", "turn", "add_shr"]
             if t.bits in (16, 32):
                 ops += ["*"]
             if t.bits <= 32:
@@ -434,7 +448,7 @@ class SimdPrograms:
         for u in self.types:        # from another type
             ops += [(u, c) for c in self.conversions(u, t)] * 3
         if t.name == self.types[0].name:
-            ops += ["mix", "field"]
+            ops += ["mix", "bend", "field"]
         op = r.choice(ops)
         if isinstance(op, tuple):
             x = self.vector(op[0], depth - 1)
@@ -464,6 +478,19 @@ class SimdPrograms:
             return f"(match base {{ 0 => {a()}, 1 => {b()}, _ => {a()} }})"
         if op == "mix":
             return f"mix_{t.name}({a()}, {b()})"
+        if op == "bend":
+            return f"bend_{t.name}({a()}, {b()}, {r.choice(['base', 'n', '1'])})"
+        if op in ("turn", "add_shr"):
+            # what aarch64 has an instruction for, and what looks like it
+            v = r.choice(names) if names else f"{t.name}.splat({self.number(t)})"
+            k = r.randrange(1, t.bits)
+            if op == "add_shr":
+                w = r.choice([v, a()])
+                return r.choice([f"({w} + {v}.shr({k}))", f"({v}.shr({k}) + {w})"])
+            k = r.choice([k, t.bits // 2])
+            up, down = f"{v}.shl({k})", f"{v}.shr({r.choice([t.bits - k] * 4 + [k])})"
+            join = r.choice(["{}.bitor({})", "{}.bitxor({})", "({} + {})"])
+            return join.format(*r.sample([up, down], 2))
         if op == "field":
             return "held.v"
         return f"{a()}.{op}({b()})"

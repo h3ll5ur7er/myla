@@ -154,20 +154,11 @@ impl Lower {
         }
         match vector_op(lanes, op) {
             Some(sig) => {
-                if !sig.imm {
-                    // (a shift down leaves the top bits 0)
-                    let clear = op == "narrow" && lanes == "uint16x8" && self.top_clear.contains(vals[0]) && self.top_clear.contains(vals[1])
-                    return self.vec_inst(if clear { "narrow_clear" } else { op }, lanes, 0, vals)
-                }
+                if !sig.imm { return self.vec_inst(op, lanes, 0, vals) }
                 let k = self.last_constant(vals[1])
                 if op == "shl" || op == "shr" {
                     return match k {
-                        Some(n) => {
-                            let by = (n & (lane_bits(lanes) - 1) as int64) as int32
-                            let d = self.vec_inst(op, lanes, by, [vals[0]])
-                            if op == "shr" && lanes == "uint16x8" && by > 0 { self.top_clear[d] = true }
-                            d
-                        }
+                        Some(n) => self.vec_inst(op, lanes, (n & (lane_bits(lanes) - 1) as int64) as int32, [vals[0]])
                         None => self.vec_inst(op + "_by", lanes, 0, vals)
                     }
                 }

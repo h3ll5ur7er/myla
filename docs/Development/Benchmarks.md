@@ -493,6 +493,26 @@ The epochs run nn of `cc1e05fb` with these kernels in a scratch copy (lib/nn its
 
 The predictions are those of x86-64, to the last digit.
 
+[[MYLA-2290]] took instructions out of these loops (before at `743be966`, counted the same way; still no times). The other loops of the table are as they were; the lower ones are those of `tests/burn/data/simd_rows.my`.
+
+| aarch64, instructions a turn | Before | After | By |
+| --- | --: | --: | --- |
+| blend of 4 pixels (5.64 → 4.89 a pixel in all) | 22 | 19 | `usra`; one fewer from [[MYLA-2281]] |
+| RGBA to BGRX, 4 pixels (3.34 → 2.84) | 13 | 11 | `rev32` |
+| two rotations of `uint32x4` | 11 | 8 | `rev32`, `shl` and `sri` |
+| a row added to itself 4 and 8 places on | 11 | 9 | addresses before the loop |
+| a row written where it is read, at `i + 4` | 8 | 6 | the same |
+| two rows, two vectors a turn | 17 | 14 | the same |
+| a dot product, four vectors a turn | 26 | 20 | the same |
+
+**Kernels with helpers** ([[MYLA-2281]], x86-64, the fastest of 25 runs, a machine with other work, before at `743be966`): `tests/burn/data/simd_helpers.my`'s loops over 16 KiB, 200 times, in µs.
+
+| | In one piece | With helpers, before | With helpers, after |
+| --- | --: | --: | --: |
+| a lerp of two rows | 275 | 769 | 282 |
+| a fade of bytes, a helper that calls another | 415 | 1427 | 417 |
+| squared differences added up, methods | 125 | 1254 | 125 |
+
 **In the library** ([[MYLA-2246]], measured 2026-12-26, before at `fdfab051`): lib/nn's products, `add_scaled` and optimizer loops, std.pixels' conversion for a window, std.draw's translucent spans.
 
 | | Before | After | |
