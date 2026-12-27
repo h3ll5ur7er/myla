@@ -14,8 +14,19 @@ from .checker import Type, type_name
 from .vector_ops import is_vector, vector_op, fits_kind, kind_type, VecSig, VECTOR_BYTES
 
 // A source position: of a statement (`Loc`), or where a runtime error is
-// reported (a division's divisor).
-pub struct Pos { line: int32, col: int32 }
+// reported (a division's divisor). `file`: 0 for the file that declares the
+// function, as the lowering makes every position; in the copy of another
+// file's function (inline.my, MYLA-2392) the number of that file, which is
+// one more than `CodeGen.module_of` says.
+pub struct Pos { line: int32, col: int32, file: int32 }
+
+// `p` as the text form shows it.
+#test(Pos { line: 3, col: 9, file: 0 })["3:9"]
+#test(Pos { line: 3, col: 9, file: 2 })["3:9 of file 2"]
+pub fun place_text(p: Pos) -> str {
+    let place = format("{}:{}", p.line, p.col)
+    return if p.file == 0 { place } else { format("{} of file {}", place, p.file) }
+}
 
 // An instruction. `dst` and the operands are temporaries.
 pub enum Inst {
@@ -247,7 +258,7 @@ pub fun render_func(f: IrFunc) -> str {
 }
 
 #test(Inst.Const(0, Type.TInt(32, true), 42))["%t0 = const int32 42"]
-#test(Inst.Bin(3, "/", Type.TInt(32, true), Type.TInt(32, true), 1, 2, Pos { line: 4, col: 9 }))["%t3 = / int32 %t1, %t2 @4:9"]
+#test(Inst.Bin(3, "/", Type.TInt(32, true), Type.TInt(32, true), 1, 2, Pos { line: 4, col: 9, file: 0 }))["%t3 = / int32 %t1, %t2 @4:9"]
 #test(Inst.Call(-1, "f", [1, 2]))["call myla_f(%t1, %t2)"]
 #test(Inst.Scope(true))["scope open"]
 pub fun render_inst(inst: Inst) -> str {
@@ -281,22 +292,22 @@ pub fun render_inst(inst: Inst) -> str {
         Inst.Init(s) => format("init ${}", s)
         Inst.Elem(d, c, i, stride, is_str, checked, p) => {
             if !checked { return format("%t{} = elem %t{}[%t{}] {}{} unchecked", d, c, i, stride, str_suffix(is_str)) }
-            format("%t{} = elem %t{}[%t{}] {}{} @{}:{}", d, c, i, stride, str_suffix(is_str), p.line, p.col)
+            format("%t{} = elem %t{}[%t{}] {}{} @{}", d, c, i, stride, str_suffix(is_str), place_text(p))
         }
         Inst.Load8(d, p) => format("%t{} = load8 [%t{}]", d, p)
         Inst.Cow(d, t, h) => format("%t{} = cow {} [%t{}]", d, type_name(t), h)
         Inst.Append(d, h, c, stride) => format("%t{} = append [%t{}] %t{} {}", d, h, c, stride)
-        Inst.Pop(d, c, stride, p) => format("%t{} = pop %t{} {} @{}:{}", d, c, stride, p.line, p.col)
-        Inst.Check(v, kind, p) => format("check %t{} {} @{}:{}", v, kind, p.line, p.col)
+        Inst.Pop(d, c, stride, p) => format("%t{} = pop %t{} {} @{}", d, c, stride, place_text(p))
+        Inst.Check(v, kind, p) => format("check %t{} {} @{}", v, kind, place_text(p))
         Inst.SbAppend(h, v) => format("sbappend [%t{}] %t{}", h, v)
-        Inst.SbAppendRange(h, v, a, b, p) => format("sbappend [%t{}] %t{}[%t{}..%t{}] @{}:{}", h, v, a, b, p.line, p.col)
+        Inst.SbAppendRange(h, v, a, b, p) => format("sbappend [%t{}] %t{}[%t{}..%t{}] @{}", h, v, a, b, place_text(p))
         Inst.SbAppendByte(h, b) => format("sbappendbyte [%t{}] %t{}", h, b)
         Inst.SbBuild(d, c) => format("%t{} = sbbuild %t{}", d, c)
         Inst.Global(d, sym, w) => format("%t{} = global {} {}", d, sym, w)
         Inst.Exit(v) => format("exit %t{}", v)
         Inst.Moved(s) => format("moved ${}", s)
         Inst.Label(d, sym) => format("%t{} = label {}", d, sym)
-        Inst.Position(d, p) => format("%t{} = position @{}:{}", d, p.line, p.col)
+        Inst.Position(d, p) => format("%t{} = position @{}", d, place_text(p))
         Inst.CallInd(d, fv, args) => render_call(d, format("[%t{}]", fv), args)
         Inst.CallIndSret(fv, r, args) => render_call(-1, format("[%t{}]", fv), args) + format(" sret %t{}", r)
         Inst.Print(t, a) => format("print {} %t{}", type_name(t), a)
@@ -309,13 +320,13 @@ pub fun render_inst(inst: Inst) -> str {
     }
 }
 
-#test(3, "+", Type.TInt(32, true), Type.TInt(32, true), 1, 2, Pos { line: 0, col: 0 })["%t3 = + int32 %t1, %t2"] // no position, same types
-#test(3, "<<", Type.TInt(64, true), Type.TInt(32, true), 1, 2, Pos { line: 0, col: 0 })["%t3 = << int64 %t1, %t2 -> int32"] // the result's type differs
-#test(3, "%", Type.TInt(8, false), Type.TInt(8, false), 1, 2, Pos { line: 7, col: 12 })["%t3 = % uint8 %t1, %t2 @7:12"] // a trap's position
+#test(3, "+", Type.TInt(32, true), Type.TInt(32, true), 1, 2, Pos { line: 0, col: 0, file: 0 })["%t3 = + int32 %t1, %t2"] // no position, same types
+#test(3, "<<", Type.TInt(64, true), Type.TInt(32, true), 1, 2, Pos { line: 0, col: 0, file: 0 })["%t3 = << int64 %t1, %t2 -> int32"] // the result's type differs
+#test(3, "%", Type.TInt(8, false), Type.TInt(8, false), 1, 2, Pos { line: 7, col: 12, file: 0 })["%t3 = % uint8 %t1, %t2 @7:12"] // a trap's position
 fun render_bin(d: int32, op: str, t: Type, rt: Type, a: int32, b: int32, pos: Pos) -> str {
     var text = format("%t{} = {} {} %t{}, %t{}", d, op, type_name(t), a, b)
     if !type_eq_names(t, rt) { text = text + " -> " + type_name(rt) }
-    if pos.line > 0 { text = text + format(" @{}:{}", pos.line, pos.col) }
+    if pos.line > 0 { text = text + format(" @{}", place_text(pos)) }
     return text
 }
 
@@ -707,7 +718,7 @@ fun render_intr(d: int32, op: Intrinsic, args: [int32]) -> str {
 #test(Term.Ret(-1))["ret"]
 #test(Term.Become)["become"]
 #test(Term.Suspend(4))["suspend L4"]
-#test(Term.Panic(2, Pos { line: 3, col: 4 }))["panic %t2 @3:4"]
+#test(Term.Panic(2, Pos { line: 3, col: 4, file: 0 }))["panic %t2 @3:4"]
 #test(Term.PanicAt(2, 5))["panic %t2 at %t5"]
 pub fun render_term(t: Term) -> str {
     return match t {
@@ -719,8 +730,8 @@ pub fun render_term(t: Term) -> str {
             _ => format("ret %t{}", v)
         }
         Term.Become => "become"
-        Term.Trap(kind, p) => format("trap {} @{}:{}", kind, p.line, p.col)
-        Term.Panic(m, p) => format("panic %t{} @{}:{}", m, p.line, p.col)
+        Term.Trap(kind, p) => format("trap {} @{}", kind, place_text(p))
+        Term.Panic(m, p) => format("panic %t{} @{}", m, place_text(p))
         Term.PanicAt(m, p) => format("panic %t{} at %t{}", m, p)
         Term.Suspend(b) => format("suspend L{}", b)
     }
@@ -1576,7 +1587,7 @@ fun borrowed_slots(f: IrFunc) -> [bool] {
 
 #test([])[false]
 #test([Inst.Load(11, 2)])[false]
-#test([Inst.Loc(Pos { line: 31, col: 5 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)])[true]
+#test([Inst.Loc(Pos { line: 31, col: 5, file: 0 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)])[true]
 fun retains_and_drops(insts: [Inst]) -> bool {
     var retains = false
     var drops = false
@@ -1623,9 +1634,9 @@ fun retained_slot(f: IrFunc, insts: [Inst], at: int32) -> int32 {
 
 // The slot the temporary `t` was last set to the value of (`load $s`) before
 // `insts[at]`, in this block; -1 when it wasn't, or was set otherwise.
-#test([Inst.Loc(Pos { line: 31, col: 5 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)], 2, 20)[2]
-#test([Inst.Loc(Pos { line: 34, col: 5 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)], 2, 20)[2]
-#test([Inst.Loc(Pos { line: 45, col: 5 }), Inst.Load(20, 1), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 1)], 2, 20)[1]
+#test([Inst.Loc(Pos { line: 31, col: 5, file: 0 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)], 2, 20)[2]
+#test([Inst.Loc(Pos { line: 34, col: 5, file: 0 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)], 2, 20)[2]
+#test([Inst.Loc(Pos { line: 45, col: 5, file: 0 }), Inst.Load(20, 1), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 1)], 2, 20)[1]
 fun defining_load(insts: [Inst], at: int32, t: int32) -> int32 {
     var j = at - 1
     while j >= 0 {
@@ -1902,7 +1913,7 @@ fun prepend(x: int32, xs: [int32]) -> [int32] {
 #test([Inst.Load(1, 0)])["L0: read of $0 (s), which holds no value"]
 #test([Inst.Addr(1, 0), Inst.LoadAt(2, 1, 0, 8)])["L0: read of $0 (s), which holds no value"]
 #test([Inst.Load(1, 1)])[""]
-#test([Inst.Bin(2, "+", Type.TInt(64, false), Type.TInt(64, false), 2, 1, Pos { line: 0, col: 0 })])["L0: arithmetic on an address (%t2 = %t2 + %t1); only offset moves one"]
+#test([Inst.Bin(2, "+", Type.TInt(64, false), Type.TInt(64, false), 2, 1, Pos { line: 0, col: 0, file: 0 })])["L0: arithmetic on an address (%t2 = %t2 + %t1); only offset moves one"]
 #test([Inst.Intr(-1, Intrinsic.Cas64, [1, 1])])["L0: intr cas64 takes 3 arguments, given 2"]
 #test([Inst.Intr(1, Intrinsic.Pause, [])])["L0: intr pause gives no value, but writes %t1"]
 #test([Inst.Intr(1, Intrinsic.LoadAcq64, [0])])["L0: intr load_acq64 takes 64-bit words, given %t0 (str)"]

@@ -617,7 +617,7 @@ fun rn_all(xs: [int32], to: [int32]) -> [int32] {
 // `inst` with each temporary it reads renamed by `to` (`rn`); what it
 // writes keeps its name. Every instruction that reads one is here, as in
 // `inst_uses`.
-#test(Inst.Bin(1, "+", Type.TInt(32, true), Type.TInt(32, true), 1, 2, Pos { line: 0, col: 0 }), [-1, 0, 0])[Inst.Bin(1, "+", Type.TInt(32, true), Type.TInt(32, true), 0, 0, Pos { line: 0, col: 0 })] // the destination keeps its name
+#test(Inst.Bin(1, "+", Type.TInt(32, true), Type.TInt(32, true), 1, 2, Pos { line: 0, col: 0, file: 0 }), [-1, 0, 0])[Inst.Bin(1, "+", Type.TInt(32, true), Type.TInt(32, true), 0, 0, Pos { line: 0, col: 0, file: 0 })] // the destination keeps its name
 #test(Inst.Copy(1, 2, 16), [-1, 3, 4, -1, -1])[Inst.Copy(3, 4, 16)] // a copy's destination is read: its address
 #test(Inst.Load(1, 2), [-1, 0, 0])[Inst.Load(1, 2)]
 pub fun rename_uses(inst: Inst, to: [int32]) -> Inst {

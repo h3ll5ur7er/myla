@@ -81,6 +81,8 @@ SUITES = [
     "tests.burn.test_int_ops",
     # an `if` value that is its condition's 0 or 1 (MYLA-2351)
     "tests.burn.test_if_values",
+    # an error in a function copied from another module (MYLA-2392)
+    "tests.burn.test_inline_modules",
     "tests.burn.test_map_remove",
     # every standard library module's cases through the harness (MYLA-370:
     # on wasm32 too, every case run)

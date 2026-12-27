@@ -19,10 +19,10 @@ from .checker import tracks_caller
 from .builtins import code_of, is_mutating_method, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
-from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst
+from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst, Pos
 from .ssa import SsaStats, no_ssa_stats
 from .vector_values import by_value, settled_vectors
-from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
+from .inline import inlinable, inline_calls, may_inline, merge_blocks
 from .hoist import hoist_cows
 from .partmoves import part_moves
 from .loopchecks import loop_checks
@@ -220,12 +220,11 @@ pub struct CodeGen {
     // a float is made text somewhere (`__float_to_str` called)
     wants_ftoa: bool,
     // the small leaf functions copied into their callers (`inline.my`):
-    // their names and lowered bodies, and the names found not to be;
+    // the lowered bodies by name, and the names found not to be;
     // `inlining` off with `--no-inline` (and under -g: each function stays
     // one for the debugger)
     inlining: bool,
-    inl_names: [str],
-    inl_bodies: [IrFunc],
+    inl_bodies: [str: IrFunc],
     inl_no: [str: bool],
     // D123's prototype: the scalar slots promoted before each function is
     // emitted (`--ssa`), and what that did
@@ -486,7 +485,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         debug: false, line_files: [], cur_file: 0, last_loc: "",
         dbg_fn: false, dbg_lines: [], dbg_types: [:], dbg_pending: [], dbg_scopes: [],
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
-        keep_ir: false, wants_ftoa: false, inlining: true, inl_names: [], inl_bodies: [], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
+        keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
         temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
     }
@@ -585,12 +584,10 @@ impl CodeGen {
         return path
     }
 
-    // The module the node `id` is in, for the inliner, which copies a
-    // function only into its own module's functions (so that the positions
-    // its traps report, which name the caller's file, stay right: MYLA-162,
-    // MYLA-526): the index of the file's span, as `path_of` finds it (0
-    // without spans), or -1 for a node with no file of its own (the
-    // prelude's, or none).
+    // The module the node `id` is in, for the inliner, whose copies say
+    // which file their positions are in (`Pos.file`, MYLA-2392): the index of
+    // the file's span, as `path_of` finds it (0 without spans), or -1 for a
+    // node with no file of its own (the prelude's, or none).
     #test(codegen_on("[int]"), 3)[0]
     #test(codegen_on("[int]"), -1)[-1]
     fun module_of(self, id: int32) -> int32 {
@@ -608,23 +605,24 @@ impl CodeGen {
 
     // -- runtime-error positions (MYLA-65, MYLA-66) ------------------------
 
-    // Load the address of the record of position `line:col` in the current
-    // function's file into `reg` (0 without a position): `[file str:8]
-    // [line:4][col:4]`, one per distinct position, which `__panic` prints as
-    // `  --> file:line:col`.
-    fun load_position(var self, line: int32, col: int32, reg: str) {
-        if line <= 0 {
+    // Load the address of the record of the position `p` into `reg` (0
+    // without a position): `[file str:8][line:4][col:4]`, one per distinct
+    // position, which `__panic` prints as `  --> file:line:col`.
+    fun load_position(var self, p: Pos, reg: str) {
+        if p.line <= 0 {
             self.emit(format("movq $0, %{}", reg))
             return
         }
-        self.emit(format("leaq {}(%rip), %{}", self.position_label(line, col), reg))
+        self.emit(format("leaq {}(%rip), %{}", self.position_label(p), reg))
     }
 
-    // The label of the record of position `line:col` in the current file,
-    // made the first time (shared by the backends).
-    #test(codegen_on("fun main() {}"), 3, 9)[".Lpos0"] // the first position's record
-    fun position_label(var self, line: int32, col: int32) -> str {
-        let key = format("{}:{}:{}", self.cur_path, line, col)
+    // The label of the record of the position `p`, in the current function's
+    // file or, in a copy of another file's function, in that one; made the
+    // first time (shared by the backends).
+    #test(codegen_on("fun main() {}"), Pos { line: 3, col: 9, file: 0 })[".Lpos0"] // the first position's record
+    fun position_label(var self, p: Pos) -> str {
+        let path = if p.file == 0 { self.cur_path } else { self.line_spans[p.file - 1].path }
+        let key = format("{}:{}:{}", path, p.line, p.col)
         var lab = ""
         match self.pos_labels.get(key) {
             Some(l) => { lab = l },
@@ -636,26 +634,26 @@ impl CodeGen {
                     lab = format(".Lpos{}", self.pos_labels.len())
                 }
                 self.pos_labels[key] = lab
-                let file = self.string_label(self.cur_path)
+                let file = self.string_label(path)
                 self.posdata.push("\t.balign 8")
                 self.posdata.push(format("{}:", lab))
                 self.posdata.push(format("\t.quad {}", file))
-                self.posdata.push(format("\t.long {}, {}", line, col))
+                self.posdata.push(format("\t.long {}, {}", p.line, p.col))
             },
         }
         return lab
     }
 
     // Take the runtime-error entry `trap` when `jump` (`jz`, `jl`, ..., or
-    // `jmp`) would jump, reporting position `line:col` (the interpreter's for
+    // `jmp`) would jump, reporting the position `p` (the interpreter's for
     // the same error). The call leaves a return address for gdb's backtrace.
-    fun trap(var self, jump: str, trap: str, line: int32, col: int32) {
+    fun trap(var self, jump: str, trap: str, p: Pos) {
         var skip = ""
         if jump != "jmp" {
             skip = self.label()
             self.emit(format("{} {}", skip_trap(jump), skip))
         }
-        self.load_position(line, col, "rsi")
+        self.load_position(p, "rsi")
         self.emit(format("call {}", trap))
         if skip != "" { self.emit(format("{}:", skip)) }
     }
@@ -3045,12 +3043,9 @@ impl CodeGen {
     }
 
     // `f`, declared by the node `decl_id`, with its calls to small leaf
-    // functions of its own module replaced by their bodies (`inline.my`,
-    // MYLA-162), and with `methods` its calls to small methods, of other
-    // modules too (`inline_pick`, MYLA-947). The module is the declaration's
-    // file, not a part of the name: a method of a built-in type
-    // (`__list.first_bumped`) is named after its type, and inlines its
-    // module's functions as a struct's method does (MYLA-526).
+    // functions replaced by their bodies (`inline.my`, MYLA-162), and with
+    // `methods` its calls to small methods (`inline_pick`, MYLA-947),
+    // whatever file declares them (MYLA-2392).
     fun inline_small(var self, f: IrFunc, decl_id: int32, methods: bool) -> IrFunc {
         let home = self.module_of(decl_id)
         if home < 0 {
@@ -3058,6 +3053,7 @@ impl CodeGen {
         }
         var names: [str] = []
         var bodies: [IrFunc] = []
+        var files: [int32] = []
         for b in f.blocks {
             for i in b.insts {
                 let callee = match i {
@@ -3066,10 +3062,11 @@ impl CodeGen {
                     _ => "",
                 }
                 if callee != "" && !list_has_str(names, callee) {
-                    match self.inline_pick(f, home, callee, methods) {
+                    match self.inline_pick(f, callee, methods) {
                         Some(body) => {
                             names.push(callee)
                             bodies.push(body)
+                            files.push(self.module_of(self.decl_of(callee)) + 1)
                         },
                         None => {},
                     }
@@ -3079,31 +3076,19 @@ impl CodeGen {
         if names.len() == 0 {
             return f
         }
-        return inline_calls(f, names, bodies)
+        return inline_calls(f, home + 1, names, bodies, files)
     }
 
-    // The body of `name`, called by `f` (of the module `home`), when it may
-    // be copied there: a function or method of the same module, or a small
-    // method of another module whose copy reports no position (MYLA-947:
-    // std.bytes's readers, a call each for a few loads and stores through
-    // `self`). Without `methods`, functions only: a method's own copy keeps
-    // its calls of other methods (a reader's `refill`, its slow path, stays a
-    // call rather than make the copy too big to inline).
-    fun inline_pick(var self, f: IrFunc, home: int32, name: str, methods: bool) -> Option<IrFunc> {
-        if name == f.name { return None }
-        let id = self.decl_of(name)
-        if id < 0 { return None }
-        let here = self.module_of(id) == home
-        let method = self.is_method_fn(name)
-        // (one of vectors by their values goes wherever a function does)
-        let vectors = self.takes_vectors(name)
-        if method && !methods && !vectors { return None }
-        if !here && !method && !vectors { return None }
-        match self.inline_body(name) {
-            Some(body) => { if here || reports_no_position(body) { return Some(body) } },
-            None => {},
-        }
-        return None
+    // The body of `name`, called by `f`, when it may be copied there: a small
+    // function or method that a file declares. Without `methods`, functions
+    // only: a method's own copy keeps its calls of other methods (a reader's
+    // `refill`, its slow path, stays a call rather than make the copy too big
+    // to inline).
+    fun inline_pick(var self, f: IrFunc, name: str, methods: bool) -> Option<IrFunc> {
+        if name == f.name || self.module_of(self.decl_of(name)) < 0 { return None }
+        // (a method of vectors by their values goes wherever a function does)
+        if !methods && self.is_method_fn(name) && !self.takes_vectors(name) { return None }
+        return self.inline_body(name)
     }
 
     // Whether the function `name` is a method (has a receiver).
@@ -3121,12 +3106,8 @@ impl CodeGen {
         if self.inl_no.contains(name) {
             return None
         }
-        var c = 0
-        while c < self.inl_names.len() {
-            if self.inl_names[c] == name {
-                return Some(self.inl_bodies[c])
-            }
-            c += 1
+        if let Some(body) = self.inl_bodies.get(name) {
+            return Some(body)
         }
         if self.has_func(name) && self.inline_candidate(self.sig_of(name)) {
             let saved = self.subst
@@ -3138,19 +3119,16 @@ impl CodeGen {
                     var body = part_moves(self, moves(l.f))
                     let method = self.is_method_fn(name)
                     if method || self.takes_vectors(name) {
-                        // a method's copy goes into other modules too, and so
-                        // does one of vectors: its own module's leaf
-                        // functions in it first, as in the method itself
-                        // (MYLA-947); the name marked while that runs, so
-                        // that a cycle of calls ends
+                        // the leaf functions it calls in it first, as in the
+                        // method itself (MYLA-947); the name marked while
+                        // that runs, so that a cycle of calls ends
                         self.inl_no[name] = true
                         body = merge_blocks(self.inline_small(body, self.decl_of(name), false))
                         self.inl_no.remove(name)
                         if self.vectors { body = settled_vectors(by_value(body)) }
                     }
                     if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && inlinable(body, method) {
-                        self.inl_names.push(name)
-                        self.inl_bodies.push(body)
+                        self.inl_bodies[name] = body
                         return Some(body)
                     }
                 },
@@ -3283,11 +3261,11 @@ impl CodeGen {
     }
 
     // The integer operation `op` on %rax (left, of type `lt`) and %rcx (right),
-    // its result (of type `rt`) in %rax; `/` and `%` trap at line:col on a zero
+    // its result (of type `rt`) in %rax; `/` and `%` trap at `p` on a zero
     // divisor (shared with the IR backend, MYLA-103).
     // `op` on %rax and `src`, the second operand: %rcx, or for the operators
     // `takes_operand` names an immediate or a memory operand (MYLA-120).
-    fun emit_int_op(var self, op: str, lt: Type, rt: Type, line: int32, col: int32, src: str) {
+    fun emit_int_op(var self, op: str, lt: Type, rt: Type, p: Pos, src: str) {
         if op == "+" {
             self.emit(format("addq {}, %rax", src))
             self.wrap(rt)
@@ -3305,7 +3283,7 @@ impl CodeGen {
             if !same_int(lt, rt) { self.wrap(rt) }
         } else if op == "/" || op == "%" {
             self.emit("testq %rcx, %rcx")
-            if op == "/" { self.trap("jz", "__trap_div", line, col) } else { self.trap("jz", "__trap_mod", line, col) }
+            if op == "/" { self.trap("jz", "__trap_div", p) } else { self.trap("jz", "__trap_mod", p) }
             if int_signed(lt) {
                 // x / -1 is -x and x % -1 is 0; idiv would trap on the
                 // minimum (its quotient overflows), the language wraps (MYLA-5)
@@ -3662,9 +3640,9 @@ impl CodeGen {
 
     // The bytes str[start..end] for `__sb_append_bytes`: the string in %rsi,
     // start in %rdx and end in %rcx (sign-extended) become the address in %rsi
-    // and the count in %rdx, trapping at `line:col` unless 0 <= start <= end
+    // and the count in %rdx, trapping at `p` unless 0 <= start <= end
     // <= len (shared with the IR backend, MYLA-105).
-    fun emit_sb_range(var self, line: int32, col: int32) {
+    fun emit_sb_range(var self, p: Pos) {
         let bad = self.label()
         let good = self.label()
         self.emit("testq %rdx, %rdx")
@@ -3676,13 +3654,13 @@ impl CodeGen {
         self.emit(format("{}:", bad))
         // the range and the string's length reported (D183)
         let tr = self.want_trap("range")
-        if tr == "" { self.trap("jmp", "__trap_index", line, col) }
+        if tr == "" { self.trap("jmp", "__trap_index", p) }
         else {
             self.emit("movq %rcx, %r8")
             self.emit("movq (%rsi), %rcx")
             self.emit("movq %rdx, %rsi")
             self.emit("movq %r8, %rdx")
-            self.load_position(line, col, "rdi")
+            self.load_position(p, "rdi")
             self.emit(format("call {}", tr))
         }
         self.emit(format("{}:", good))

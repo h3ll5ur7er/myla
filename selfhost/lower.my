@@ -434,7 +434,7 @@ pub fun lower_lambda(cg: CodeGen, job: LamJob) -> Result<Lowered, str> {
             lw.block(cg, b)
         },
         ExprOrBlock.EB_Expr(ex) => {
-            lw.add(Inst.Loc(Pos { line: ex.line, col: ex.col }))
+            lw.add(Inst.Loc(Pos { line: ex.line, col: ex.col, file: 0 }))
             lw.begin_temps()
             match ret {
                 Some(t) => { lw.ret_value(cg, ex) },
@@ -1587,7 +1587,7 @@ impl Lower {
 
     fun stmt(var self, cg: CodeGen, s: Stmt) {
         if self.err != "" { return }
-        self.add(Inst.Loc(Pos { line: s.line, col: s.col }))
+        self.add(Inst.Loc(Pos { line: s.line, col: s.col, file: 0 }))
         self.begin_temps()
         self.cut = false
         var cut = false
@@ -1926,7 +1926,7 @@ impl Lower {
                                 self.add(Inst.Cast(ns, Type.TInt(32, true), Type.TInt(64, true), ms))
                                 let k = self.konst(Type.TInt(64, true), 1000000)
                                 let t = self.temp(Type.TInt(64, true))
-                                self.add(Inst.Bin(t, "*", Type.TInt(64, true), Type.TInt(64, true), ns, k, Pos { line: 0, col: 0 }))
+                                self.add(Inst.Bin(t, "*", Type.TInt(64, true), Type.TInt(64, true), ns, k, Pos { line: 0, col: 0, file: 0 }))
                                 self.rt_call(cg, -1, "__sleep_ns", [t])
                                 return
                             }
@@ -2893,7 +2893,7 @@ impl Lower {
                 let i = self.index_of(cg, cell, idx)
                 let d = self.temp(Type.TPtr)
                 let size = cg.elem_size(list_elem(lt))
-                self.add(Inst.Elem(d, cell, i, size, false, !self.in_bounds(base, idx), Pos { line: e.line, col: e.col }))
+                self.add(Inst.Elem(d, cell, i, size, false, !self.in_bounds(base, idx), Pos { line: e.line, col: e.col, file: 0 }))
                 self.mark_elem(d, size)
                 return d
             },
@@ -3016,7 +3016,7 @@ impl Lower {
         self.add(Inst.Load(x, lv))
         let one = self.konst(loop_t, 1)
         let y = self.temp(loop_t)
-        self.add(Inst.Bin(y, "+", loop_t, loop_t, x, one, Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(y, "+", loop_t, loop_t, x, one, Pos { line: 0, col: 0, file: 0 }))
         self.add(Inst.Store(lv, y))
         self.range_test(lv, fe, loop_t, body_b, done)
         self.start(done)
@@ -3192,7 +3192,7 @@ impl Lower {
         let p = self.temp(Type.TPtr)
         // below the length `list_test` compared it with, of a list nothing
         // resizes: the loop holds it (MYLA-251)
-        self.add(Inst.Elem(p, cell, i, stride, false, false, Pos { line: 0, col: 0 }))
+        self.add(Inst.Elem(p, cell, i, stride, false, false, Pos { line: 0, col: 0, file: 0 }))
         self.mark_elem(p, stride)
         if is_aggregate(et) {
             let dst = self.slot_addr(elem)
@@ -3216,7 +3216,7 @@ impl Lower {
         self.add(Inst.Load(i2, idx))
         let one = self.konst(Type.TInt(64, false), 1)
         let i3 = self.temp(Type.TInt(64, false))
-        self.add(Inst.Bin(i3, "+", Type.TInt(64, false), Type.TInt(64, false), i2, one, Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(i3, "+", Type.TInt(64, false), Type.TInt(64, false), i2, one, Pos { line: 0, col: 0, file: 0 }))
         self.add(Inst.Store(idx, i3))
         self.list_test(idx, held, lt, body_b, done)
         self.start(done)
@@ -3341,7 +3341,7 @@ impl Lower {
         self.add(Inst.Load(cell, held))
         // below the length `list_test` compared it with
         let p = self.temp(Type.TPtr)
-        self.add(Inst.Elem(p, cell, i, 1, true, false, Pos { line: 0, col: 0 }))
+        self.add(Inst.Elem(p, cell, i, 1, true, false, Pos { line: 0, col: 0, file: 0 }))
         let byte = self.temp(Type.TInt(8, false))
         self.add(Inst.Load8(byte, p))
         let is_ascii = self.temp(Type.TBool)
@@ -3352,7 +3352,7 @@ impl Lower {
         self.add(Inst.Cast(c1, Type.TInt(8, false), Type.TChar, byte))
         self.add(Inst.Store(elem, c1))
         let next1 = self.temp(u64)
-        self.add(Inst.Bin(next1, "+", u64, u64, i, self.konst(u64, 1), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(next1, "+", u64, u64, i, self.konst(u64, 1), Pos { line: 0, col: 0, file: 0 }))
         self.add(Inst.Store(idx, next1))
         self.finish(Term.Jmp(run))
         self.start(multi)
@@ -3360,14 +3360,14 @@ impl Lower {
         let r = self.temp(i64)
         self.add(Inst.Call(r, "std$rt$str_char_at", [cell, i]))
         let cp = self.temp(i64)
-        self.add(Inst.Bin(cp, "&", i64, i64, r, self.konst(i64, 0xFFFFFFFF), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(cp, "&", i64, i64, r, self.konst(i64, 0xFFFFFFFF), Pos { line: 0, col: 0, file: 0 }))
         let c2 = self.temp(Type.TChar)
         self.add(Inst.Cast(c2, i64, Type.TChar, cp))
         self.add(Inst.Store(elem, c2))
         let len = self.temp(i64)
-        self.add(Inst.Bin(len, ">>", i64, i64, r, self.konst(i64, 32), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(len, ">>", i64, i64, r, self.konst(i64, 32), Pos { line: 0, col: 0, file: 0 }))
         let next2 = self.temp(u64)
-        self.add(Inst.Bin(next2, "+", u64, u64, i, len, Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(next2, "+", u64, u64, i, len, Pos { line: 0, col: 0, file: 0 }))
         self.add(Inst.Store(idx, next2))
         self.finish(Term.Jmp(run))
         self.start(run)
@@ -3451,7 +3451,7 @@ impl Lower {
                     _ => {},
                 }
                 let a = self.expr(cg, x)
-                if self.checked && op == "-" { self.check_neg(t, a, Pos { line: e.line, col: e.col }) }
+                if self.checked && op == "-" { self.check_neg(t, a, Pos { line: e.line, col: e.col, file: 0 }) }
                 let d = self.temp(t)
                 self.add(Inst.Un(d, op, t, a))
                 return d
@@ -3461,7 +3461,7 @@ impl Lower {
                 let src = cg.type_of(x.id)
                 if !is_scalar(src) || !is_scalar(t) { return self.unsupported("a cast of a value that isn't a scalar") }
                 let a = self.expr(cg, x)
-                if char_cast_checked(src, t) { self.check_scalar(cg, a, Pos { line: e.line, col: e.col }) }
+                if char_cast_checked(src, t) { self.check_scalar(cg, a, Pos { line: e.line, col: e.col, file: 0 }) }
                 let d = self.temp(t)
                 self.add(Inst.Cast(d, src, t, a))
                 return d
@@ -3643,7 +3643,7 @@ impl Lower {
             Some(v) => { return self.konst(rt, v) },
             None => {},
         }
-        let pos = Pos { line: e.line, col: e.col }
+        let pos = Pos { line: e.line, col: e.col, file: 0 }
         if self.checked {
             let c = self.checked_arith(op, lt, rt, a, b, pos)
             if c >= 0 { return c }
@@ -3674,7 +3674,7 @@ impl Lower {
             Some(v) => { return self.konst(t, v) },
             None => {},
         }
-        self.add(Inst.Bin(d, op, t, t, a, b, Pos { line: e.line, col: e.col }))
+        self.add(Inst.Bin(d, op, t, t, a, b, Pos { line: e.line, col: e.col, file: 0 }))
         return d
     }
 
@@ -3802,7 +3802,7 @@ impl Lower {
             bi = self.temp(i32)
             self.add(Inst.Cast(bi, Type.TChar, i32, b))
         }
-        let pos = Pos { line: e.line, col: e.col }
+        let pos = Pos { line: e.line, col: e.col, file: 0 }
         let v = self.temp(i32)
         self.add(Inst.Bin(v, op, i32, i32, ai, bi, pos))
         if is_char_type(rt) { return v }
@@ -4236,7 +4236,7 @@ impl Lower {
                 if !cg.has_func(mname) {
                     if field == "eq" && args.len() == 1 && cg.derived_eq_routine(key) { return self.derived_eq(cg, mname, recv, args[0], tail) }
                     // `x.format(spec)` of a builtin `T: Format` (MYLA-544)
-                    if field == "format" && args.len() == 1 && !is_struct_or_enum_t(cg.type_of(recv.id)) { return self.builtin_format(cg, recv, args[0], Pos { line: e.line, col: e.col }) }
+                    if field == "format" && args.len() == 1 && !is_struct_or_enum_t(cg.type_of(recv.id)) { return self.builtin_format(cg, recv, args[0], Pos { line: e.line, col: e.col, file: 0 }) }
                     // a tuple's `hash` is the language's (D163)
                     let rt = cg.type_of(recv.id)
                     if field == "hash" && args.len() == 1 && (is_unit(rt) || is_compound_eq_t(rt)) && !is_list_t(rt) && !tail {
@@ -4700,7 +4700,7 @@ impl Lower {
         if fill_stride > 0 { vals.push(self.konst(Type.TInt(64, true), fill_stride as int64)) }
         if move_stride > 0 { vals.push(self.konst(Type.TInt(64, true), move_stride as int64)) }
         // a `#track_caller` function's hidden last argument (MYLA-435)
-        if sig.has_decl && tracks_caller(sig.decl) { vals.push(self.caller_position(Pos { line: e.line, col: e.col })) }
+        if sig.has_decl && tracks_caller(sig.decl) { vals.push(self.caller_position(Pos { line: e.line, col: e.col, file: 0 })) }
         if tail {
             // the checker counts a value of a type parameter as one word; an
             // instance passing more on the stack than it received is refused
@@ -4813,7 +4813,7 @@ impl Lower {
                 let n64 = self.temp(i64)
                 self.add(Inst.Cast(n64, cg.type_of(n.id), i64, nv))
                 let d = self.temp(i64)
-                self.add(Inst.Bin(d, "-", i64, i64, len, n64, Pos { line: idx.line, col: idx.col }))
+                self.add(Inst.Bin(d, "-", i64, i64, len, n64, Pos { line: idx.line, col: idx.col, file: 0 }))
                 return d
             },
             None => {},
@@ -4853,7 +4853,7 @@ impl Lower {
                 if !from_end {
                     let ok = self.temp(Type.TBool)
                     self.add(Inst.Cmp(ok, ">=", i64, x64, self.konst(i64, 0)))
-                    self.add(Inst.Check(ok, "index", Pos { line: e.line, col: e.col }))
+                    self.add(Inst.Check(ok, "index", Pos { line: e.line, col: e.col, file: 0 }))
                 }
                 vals.push(x64)
                 vals.push(self.konst(Type.TBool, 1))
@@ -4867,14 +4867,14 @@ impl Lower {
             self.add(Inst.Cast(step, cg.type_of(p.step.id), i64, sv))
             let nz = self.temp(Type.TBool)
             self.add(Inst.Cmp(nz, "!=", i64, step, self.konst(i64, 0)))
-            self.add(Inst.Check(nz, "step", Pos { line: e.line, col: e.col }))
+            self.add(Inst.Check(nz, "step", Pos { line: e.line, col: e.col, file: 0 }))
         }
         vals.push(step)
         if is_tstr(bt) {
             if !cg.has_func("std$slice$str_whole") { return self.unsupported("a slice without std.slice") }
             let ok = self.temp(Type.TBool)
             self.add(Inst.Call(ok, "std$slice$str_whole", vals))
-            self.add(Inst.Check(ok, "boundary", Pos { line: e.line, col: e.col }))
+            self.add(Inst.Check(ok, "boundary", Pos { line: e.line, col: e.col, file: 0 }))
             return self.call_owning(cg, "std$slice$take_str", vals)
         }
         if !cg.has_func("std$slice$take") { return self.unsupported("a slice without std.slice") }
@@ -4909,7 +4909,7 @@ impl Lower {
         var stride = 1
         if is_list_t(bt) { stride = cg.elem_size(list_elem(bt)) }
         let d = self.temp(Type.TPtr)
-        self.add(Inst.Elem(d, cell, i, stride, is_tstr(bt), !self.in_bounds(base, idx), Pos { line: e.line, col: e.col }))
+        self.add(Inst.Elem(d, cell, i, stride, is_tstr(bt), !self.in_bounds(base, idx), Pos { line: e.line, col: e.col, file: 0 }))
         if is_list_t(bt) { self.mark_elem(d, stride) }
         return d
     }
@@ -4950,7 +4950,7 @@ impl Lower {
         self.add(Inst.Cow(cell, lt, h))
         let p = self.temp(Type.TPtr)
         let size = cg.elem_size(et)
-        self.add(Inst.Pop(p, cell, size, Pos { line: e.line, col: e.col }))
+        self.add(Inst.Pop(p, cell, size, Pos { line: e.line, col: e.col, file: 0 }))
         self.mark_elem(p, size)
         if cg.is_boxed(et) {
             // the list held a box: the value copied out with references of
@@ -5053,7 +5053,7 @@ impl Lower {
             self.start(bad)
             let m = self.temp(Type.TStr)
             self.add(Inst.Str(m, "cannot hash NaN"))
-            self.finish(self.panic_term(m, Pos { line: k.line, col: k.col }))
+            self.finish(self.panic_term(m, Pos { line: k.line, col: k.col, file: 0 }))
             self.start(ok)
             return
         }
@@ -5086,7 +5086,7 @@ impl Lower {
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), Type.TMap(Type.TStr, Type.TInt(32, true)), 9, 10)[3]
     fun map_value(var self, cg: CodeGen, e: Expr, mt: Type, cell: int32, key: int32) -> int32 {
         let slot = self.map_lookup(cg, mt, cell, key)
-        let pos = Pos { line: e.line, col: e.col }
+        let pos = Pos { line: e.line, col: e.col, file: 0 }
         if cg.has_func("std$rt$key_text") {
             // the interpreter's text, with the key (D183), out of the way
             let found = self.temp(Type.TBool)
@@ -5292,7 +5292,7 @@ impl Lower {
             let is_str = self.int_const(cg.map_is_str(mt))
             self.add(Inst.Call(r, "std$rt$map_put_slot", [holder, key, size, is_str]))
         }
-        let pos = Pos { line: 0, col: 0 }
+        let pos = Pos { line: 0, col: 0, file: 0 }
         let masked = self.temp(i64)
         self.add(Inst.Bin(masked, "&", i64, i64, r, self.int_const(-2), pos))
         self.add(Inst.Mov(slot, masked))
@@ -5436,7 +5436,7 @@ impl Lower {
         let n = self.temp(i64)
         self.add(Inst.LoadAt(n, cell, 0, 8))
         let n1 = self.temp(i64)
-        self.add(Inst.Bin(n1, "-", i64, i64, n, self.konst(i64, 1), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(n1, "-", i64, i64, n, self.konst(i64, 1), Pos { line: 0, col: 0, file: 0 }))
         self.add(Inst.StoreAt(cell, 0, n1, 8))
         for kv in [(cg.map_key_off(mt), map_key(mt)), (cg.map_val_off(mt), map_val(mt))] {
             let ft = kv.1
@@ -5455,7 +5455,7 @@ impl Lower {
             let cap = self.temp(i64)
             self.add(Inst.LoadAt(cap, cell, 8, 8))
             let n8 = self.temp(i64)
-            self.add(Inst.Bin(n8, "<<", i64, i64, n, self.konst(i64, 3), Pos { line: 0, col: 0 }))
+            self.add(Inst.Bin(n8, "<<", i64, i64, n, self.konst(i64, 3), Pos { line: 0, col: 0, file: 0 }))
             let few = self.temp(Type.TBool)
             self.add(Inst.Cmp(few, "<", i64, n8, cap))
             let compact = self.new_block()
@@ -5522,7 +5522,7 @@ impl Lower {
         } else if args.len() == 4 {
             let a = self.expr(cg, args[2])
             let b = self.expr(cg, args[3])
-            self.add(Inst.SbAppendRange(h, v, a, b, Pos { line: e.line, col: e.col }))
+            self.add(Inst.SbAppendRange(h, v, a, b, Pos { line: e.line, col: e.col, file: 0 }))
         } else {
             // std.rt's `sb_append` where the program has it (MYLA-162)
             let f = myla_runtime_function(0, "__sb_append")
@@ -5833,7 +5833,7 @@ impl Lower {
     // unreachable.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "unreachable", [])[-1]
     fun intrinsic(var self, cg: CodeGen, e: Expr, nm: str, args: [Expr]) -> int32 {
-        let at = Pos { line: e.line, col: e.col }
+        let at = Pos { line: e.line, col: e.col, file: 0 }
         if nm == "panic" {
             let m = self.expr(cg, args[0])
             let t = self.panic_term(m, at)
@@ -5873,7 +5873,7 @@ impl Lower {
 
     // The runtime error with the message %m at `at`, or in a `#track_caller`
     // function at its caller's position (MYLA-435).
-    #test(lower_on(), 3, Pos { line: 2, col: 7 })[Term.Panic(3, Pos { line: 2, col: 7 })] // not in a #track_caller function
+    #test(lower_on(), 3, Pos { line: 2, col: 7, file: 0 })[Term.Panic(3, Pos { line: 2, col: 7, file: 0 })] // not in a #track_caller function
     fun panic_term(var self, m: int32, at: Pos) -> Term {
         if self.caller >= 0 { return Term.PanicAt(m, self.read_cell(self.caller)) }
         return Term.Panic(m, at)
@@ -5952,7 +5952,7 @@ impl Lower {
             // the out-of-memory error ends the block: nothing after it is
             // live across it
             if nm == "__trap_oom" {
-                self.leave(Term.Trap("oom", Pos { line: e.line, col: e.col }))
+                self.leave(Term.Trap("oom", Pos { line: e.line, col: e.col, file: 0 }))
                 return -1
             }
             var vals: [int32] = []
@@ -6167,7 +6167,7 @@ impl Lower {
             self.finish(Term.Jmp(fail))
             self.start(fail)
         }
-        self.finish(Term.Trap("match", Pos { line: e.line, col: e.col }))
+        self.finish(Term.Trap("match", Pos { line: e.line, col: e.col, file: 0 }))
         self.start(end)
         self.drop_owners(self.owners.len() - 1)
         self.owners.pop()
@@ -6236,7 +6236,7 @@ impl Lower {
     fun arm_body(var self, cg: CodeGen, body: ExprOrBlock, result: int32, rt: Type) {
         match body {
             ExprOrBlock.EB_Expr(ex) => {
-                self.add(Inst.Loc(Pos { line: ex.line, col: ex.col }))
+                self.add(Inst.Loc(Pos { line: ex.line, col: ex.col, file: 0 }))
                 self.begin_temps()
                 if result >= 0 && !diverges(ex) { self.store_result(cg, ex, result, rt) } else { self.discard(cg, ex) }
                 self.end_temps()
@@ -6299,7 +6299,7 @@ impl Lower {
         if !is_diverging_builtin(nm) || nm == "panic" || nm == "unreachable" { return }
         let m = self.temp(Type.TStr)
         self.add(Inst.Str(m, "reached unreachable code"))
-        let t = self.panic_term(m, Pos { line: ex.line, col: ex.col })
+        let t = self.panic_term(m, Pos { line: ex.line, col: ex.col, file: 0 })
         self.leave(t)
     }
 
@@ -6746,7 +6746,7 @@ pub fun compound_eq_ir(cg: CodeGen, t: Type, name: str) -> Routine {
     if is_list_t(t) {
         let et = list_elem(t)
         let i64 = Type.TInt(64, true)
-        let pos = Pos { line: 0, col: 0 }
+        let pos = Pos { line: 0, col: 0, file: 0 }
         let equal = lw.new_block()
         // one cell is equal to itself only where the elements' `==` is
         // built in and reflexive (M3): a NaN isn't, nor need a struct's `eq`
@@ -6954,7 +6954,7 @@ pub fun key_hash_ir(cg: CodeGen, kt: Type, name: str) -> Routine {
         let i2 = lw.temp(i64)
         lw.add(Inst.Load(i2, si))
         let i3 = lw.temp(i64)
-        lw.add(Inst.Bin(i3, "+", i64, i64, i2, lw.int_const(1), Pos { line: 0, col: 0 }))
+        lw.add(Inst.Bin(i3, "+", i64, i64, i2, lw.int_const(1), Pos { line: 0, col: 0, file: 0 }))
         lw.add(Inst.Store(si, i3))
         lw.count_test(si, sn, body, done)
         lw.start(done)
@@ -6965,9 +6965,9 @@ pub fun key_hash_ir(cg: CodeGen, kt: Type, name: str) -> Routine {
     let h = lw.read_cell(sh)
     let u64 = Type.TInt(64, false)
     let hi = lw.temp(i64)
-    lw.add(Inst.Bin(hi, ">>", u64, u64, h, lw.int_const(32), Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(hi, ">>", u64, u64, h, lw.int_const(32), Pos { line: 0, col: 0, file: 0 }))
     let r = lw.temp(i64)
-    lw.add(Inst.Bin(r, "^", i64, i64, lw.read_cell(sh), hi, Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(r, "^", i64, i64, lw.read_cell(sh), hi, Pos { line: 0, col: 0, file: 0 }))
     lw.finish(Term.Ret(r))
     return Routine { f: lw.f, wants: lw.wants }
 }
@@ -6978,7 +6978,7 @@ impl Lower {
     fun mix_word(var self, sh: int32, w: int32) {
         let i64 = Type.TInt(64, true)
         let u64 = Type.TInt(64, false)
-        let pos = Pos { line: 0, col: 0 }
+        let pos = Pos { line: 0, col: 0, file: 0 }
         let x = self.temp(i64)
         self.add(Inst.Bin(x, "^", i64, i64, self.read_cell(sh), w, pos))
         let m = self.temp(i64)
@@ -7007,7 +7007,7 @@ impl Lower {
         if is_list_t(ft) {
             // its own routine, from the word holding its cell
             let at = self.temp(i64)
-            self.add(Inst.Bin(at, "+", i64, i64, p, self.int_const(off), Pos { line: 0, col: 0 }))
+            self.add(Inst.Bin(at, "+", i64, i64, p, self.int_const(off), Pos { line: 0, col: 0, file: 0 }))
             let h = self.temp(i64)
             self.add(Inst.Call(h, self.want_key(9, ft), [at]))
             self.mix_word(sh, h)
@@ -7119,7 +7119,7 @@ impl Lower {
             self.add(Inst.LoadAt(recv, p, off, 8))
         } else {
             let at = self.temp(i64)
-            self.add(Inst.Bin(at, "+", i64, i64, p, self.int_const(off), Pos { line: 0, col: 0 }))
+            self.add(Inst.Bin(at, "+", i64, i64, p, self.int_const(off), Pos { line: 0, col: 0, file: 0 }))
             recv = self.temp(Type.TPtr)
             self.add(Inst.Mov(recv, at))
         }
@@ -7168,7 +7168,7 @@ pub fun map_find_ir(cg: CodeGen, kt: Type, name: str) -> Routine {
     lw.finish(Term.Br(none, missing, compare))
     lw.start(compare)
     let at = lw.temp(i64)
-    lw.add(Inst.Bin(at, "+", i64, i64, lw.read_cell(sl), lw.int_const(16), Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(at, "+", i64, i64, lw.read_cell(sl), lw.int_const(16), Pos { line: 0, col: 0, file: 0 }))
     let pa = lw.temp(Type.TPtr)
     lw.add(Inst.Mov(pa, at))
     let eq = lw.temp(Type.TBool)
@@ -7213,7 +7213,7 @@ pub fun map_put_ir(cg: CodeGen, kt: Type, name: str) -> Routine {
     lw.finish(Term.Br(had, was, make))
     lw.start(was)
     let tagged = lw.temp(i64)
-    lw.add(Inst.Bin(tagged, "+", i64, i64, slot, lw.int_const(1), Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(tagged, "+", i64, i64, slot, lw.int_const(1), Pos { line: 0, col: 0, file: 0 }))
     lw.finish(Term.Ret(tagged))
     lw.start(make)
     let made = lw.temp(i64)
@@ -7233,7 +7233,7 @@ pub fun map_put_ir(cg: CodeGen, kt: Type, name: str) -> Routine {
         lw.add(Inst.StoreAt(lw.read_cell(sm), 16, b, 8))
     } else if ks > 0 {
         let at = lw.temp(i64)
-        lw.add(Inst.Bin(at, "+", i64, i64, lw.read_cell(sm), lw.int_const(16), Pos { line: 0, col: 0 }))
+        lw.add(Inst.Bin(at, "+", i64, i64, lw.read_cell(sm), lw.int_const(16), Pos { line: 0, col: 0, file: 0 }))
         let dst = lw.temp(Type.TPtr)
         lw.add(Inst.Mov(dst, at))
         lw.add(Inst.Copy(dst, lw.read_ptr(sk), ks))
@@ -7324,7 +7324,7 @@ pub fun key_repr_ir(cg: CodeGen, t: Type, name: str) -> Routine {
             lw.finish(Term.Ret(lw.text("?")))
         },
         Type.TList(et) => {
-            let pos = Pos { line: 0, col: 0 }
+            let pos = Pos { line: 0, col: 0, file: 0 }
             let stride = cg.elem_size(et)
             let sacc = lw.new_slot("text", Type.TStr, 8, -1, false)
             let ssep = lw.new_slot("sep", Type.TStr, 8, -1, false)
@@ -7652,14 +7652,14 @@ pub fun list_drop_slow_ir(cg: CodeGen, et: Type, name: str, free: str, kind: int
         let i = lw.temp(i64)
         lw.add(Inst.Load(i, si))
         let scaled = lw.temp(i64)
-        lw.add(Inst.Bin(scaled, "*", i64, i64, i, lw.int_const(stride), Pos { line: 0, col: 0 }))
+        lw.add(Inst.Bin(scaled, "*", i64, i64, i, lw.int_const(stride), Pos { line: 0, col: 0, file: 0 }))
         let at = lw.temp(i64)
-        lw.add(Inst.Bin(at, "+", i64, i64, lw.read_cell(sp), scaled, Pos { line: 0, col: 0 }))
+        lw.add(Inst.Bin(at, "+", i64, i64, lw.read_cell(sp), scaled, Pos { line: 0, col: 0, file: 0 }))
         lw.drop_member(cg, at, 16, et)
         let i2 = lw.temp(i64)
         lw.add(Inst.Load(i2, si))
         let i3 = lw.temp(i64)
-        lw.add(Inst.Bin(i3, "+", i64, i64, i2, lw.int_const(1), Pos { line: 0, col: 0 }))
+        lw.add(Inst.Bin(i3, "+", i64, i64, i2, lw.int_const(1), Pos { line: 0, col: 0, file: 0 }))
         lw.add(Inst.Store(si, i3))
         lw.count_test(si, sn, body, done)
         lw.start(done)
@@ -7693,9 +7693,9 @@ pub fun map_drop_slow_ir(cg: CodeGen, mt: Type, name: str, free: str, kind: int3
         let i = lw.temp(i64)
         lw.add(Inst.Load(i, si))
         let scaled = lw.temp(i64)
-        lw.add(Inst.Bin(scaled, "*", i64, i64, i, lw.int_const(ss), Pos { line: 0, col: 0 }))
+        lw.add(Inst.Bin(scaled, "*", i64, i64, i, lw.int_const(ss), Pos { line: 0, col: 0, file: 0 }))
         let at = lw.temp(i64)
-        lw.add(Inst.Bin(at, "+", i64, i64, lw.read_cell(sp), scaled, Pos { line: 0, col: 0 }))
+        lw.add(Inst.Bin(at, "+", i64, i64, lw.read_cell(sp), scaled, Pos { line: 0, col: 0, file: 0 }))
         let state = lw.temp(i64)
         lw.add(Inst.LoadAt(state, at, 16, 8))
         let full = lw.temp(Type.TBool)
@@ -7709,9 +7709,9 @@ pub fun map_drop_slow_ir(cg: CodeGen, mt: Type, name: str, free: str, kind: int3
             let i4 = lw.temp(i64)
             lw.add(Inst.Load(i4, si))
             let sc4 = lw.temp(i64)
-            lw.add(Inst.Bin(sc4, "*", i64, i64, i4, lw.int_const(ss), Pos { line: 0, col: 0 }))
+            lw.add(Inst.Bin(sc4, "*", i64, i64, i4, lw.int_const(ss), Pos { line: 0, col: 0, file: 0 }))
             let at4 = lw.temp(i64)
-            lw.add(Inst.Bin(at4, "+", i64, i64, lw.read_cell(sp), sc4, Pos { line: 0, col: 0 }))
+            lw.add(Inst.Bin(at4, "+", i64, i64, lw.read_cell(sp), sc4, Pos { line: 0, col: 0, file: 0 }))
             lw.drop_member(cg, at4, 16 + cg.map_val_off(mt), vt)
         }
         lw.finish(Term.Jmp(next))
@@ -7719,7 +7719,7 @@ pub fun map_drop_slow_ir(cg: CodeGen, mt: Type, name: str, free: str, kind: int3
         let i2 = lw.temp(i64)
         lw.add(Inst.Load(i2, si))
         let i3 = lw.temp(i64)
-        lw.add(Inst.Bin(i3, "+", i64, i64, i2, lw.int_const(1), Pos { line: 0, col: 0 }))
+        lw.add(Inst.Bin(i3, "+", i64, i64, i2, lw.int_const(1), Pos { line: 0, col: 0, file: 0 }))
         lw.add(Inst.Store(si, i3))
         lw.count_test(si, sn, body, done)
         lw.start(done)
@@ -7799,19 +7799,19 @@ pub fun drop_drain_ir() -> IrFunc {
     lw.add(Inst.LoadAt(word, lw.read_cell(sc), -8, 8))
     // (a logical shift: an address may use the word's top bit)
     let next = lw.temp(i64)
-    lw.add(Inst.Bin(next, ">>", u64, u64, word, lw.int_const(16), Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(next, ">>", u64, u64, word, lw.int_const(16), Pos { line: 0, col: 0, file: 0 }))
     lw.store_rt_var("__drop_defer", next, 8)
     let kind = lw.temp(i64)
-    lw.add(Inst.Bin(kind, "&", i64, i64, word, lw.int_const(65535), Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(kind, "&", i64, i64, word, lw.int_const(65535), Pos { line: 0, col: 0, file: 0 }))
     // its count word as a dead cell's: 0
     lw.add(Inst.StoreAt(lw.read_cell(sc), -8, lw.int_const(0), 8))
     lw.store_rt_var("__drop_depth", lw.int_const(1), 8)
     let table = lw.temp(i64)
     lw.add(Inst.Intr(table, Intrinsic.RtAddr("__drop_routines"), []))
     let off = lw.temp(i64)
-    lw.add(Inst.Bin(off, "<<", i64, i64, kind, lw.int_const(3), Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(off, "<<", i64, i64, kind, lw.int_const(3), Pos { line: 0, col: 0, file: 0 }))
     let entry = lw.temp(i64)
-    lw.add(Inst.Bin(entry, "+", i64, i64, table, off, Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(entry, "+", i64, i64, table, off, Pos { line: 0, col: 0, file: 0 }))
     let code = lw.temp(i64)
     lw.add(Inst.LoadAt(code, entry, 0, 8))
     let r = lw.temp(i64)
@@ -7852,7 +7852,7 @@ impl Lower {
             self.add(Inst.DropVal(ft, v))
         } else if is_tfunc(ft) || cg.owns_heap(ft) {
             let p = self.temp(Type.TInt(64, true))
-            self.add(Inst.Bin(p, "+", Type.TInt(64, true), Type.TInt(64, true), at, self.int_const(off), Pos { line: 0, col: 0 }))
+            self.add(Inst.Bin(p, "+", Type.TInt(64, true), Type.TInt(64, true), at, self.int_const(off), Pos { line: 0, col: 0, file: 0 }))
             self.add(Inst.DropAt(ft, p))
         }
     }
@@ -7884,9 +7884,9 @@ impl Lower {
         let next = self.temp(i64)
         self.add(Inst.LoadAt(next, head, 0, 8))
         let up = self.temp(i64)
-        self.add(Inst.Bin(up, "<<", i64, i64, next, self.int_const(16), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(up, "<<", i64, i64, next, self.int_const(16), Pos { line: 0, col: 0, file: 0 }))
         let word = self.temp(i64)
-        self.add(Inst.Bin(word, "|", i64, i64, up, self.int_const(kind), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(word, "|", i64, i64, up, self.int_const(kind), Pos { line: 0, col: 0, file: 0 }))
         self.add(Inst.StoreAt(self.read_cell(sp), -8, word, 8))
         self.add(Inst.StoreAt(head, 0, self.read_cell(sp), 8))
         self.finish(Term.Ret(-1))
@@ -7903,7 +7903,7 @@ impl Lower {
         let d = self.temp(i64)
         self.add(Inst.LoadAt(d, at, 0, 8))
         let d1 = self.temp(i64)
-        self.add(Inst.Bin(d1, "+", i64, i64, d, self.int_const(n), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(d1, "+", i64, i64, d, self.int_const(n), Pos { line: 0, col: 0, file: 0 }))
         self.add(Inst.StoreAt(at, 0, d1, 8))
         return d1
     }
@@ -8030,7 +8030,7 @@ impl Lower {
         let i2 = self.temp(i64)
         self.add(Inst.Load(i2, si))
         let i3 = self.temp(i64)
-        self.add(Inst.Bin(i3, "+", i64, i64, i2, self.int_const(1), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(i3, "+", i64, i64, i2, self.int_const(1), Pos { line: 0, col: 0, file: 0 }))
         self.add(Inst.Store(si, i3))
         self.count_test(si, sn, body, done)
         self.start(done)
@@ -8042,9 +8042,9 @@ impl Lower {
         let i = self.temp(i64)
         self.add(Inst.Load(i, si))
         let scaled = self.temp(i64)
-        self.add(Inst.Bin(scaled, "*", i64, i64, i, self.int_const(stride), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(scaled, "*", i64, i64, i, self.int_const(stride), Pos { line: 0, col: 0, file: 0 }))
         let at = self.temp(i64)
-        self.add(Inst.Bin(at, "+", i64, i64, self.read_cell(sc), scaled, Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(at, "+", i64, i64, self.read_cell(sc), scaled, Pos { line: 0, col: 0, file: 0 }))
         return at
     }
 
@@ -8060,7 +8060,7 @@ impl Lower {
             self.add(Inst.RetainVal(ft, v))
         } else if is_tfunc(ft) || cg.owns_heap(ft) {
             let p = self.temp(Type.TInt(64, true))
-            self.add(Inst.Bin(p, "+", Type.TInt(64, true), Type.TInt(64, true), at, self.int_const(off), Pos { line: 0, col: 0 }))
+            self.add(Inst.Bin(p, "+", Type.TInt(64, true), Type.TInt(64, true), at, self.int_const(off), Pos { line: 0, col: 0, file: 0 }))
             self.add(Inst.Retain(ft, p))
         }
     }
@@ -8270,7 +8270,7 @@ impl Lower {
         let i2 = self.temp(i64)
         self.add(Inst.Load(i2, si))
         let i3 = self.temp(i64)
-        self.add(Inst.Bin(i3, "+", i64, i64, i2, self.int_const(1), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(i3, "+", i64, i64, i2, self.int_const(1), Pos { line: 0, col: 0, file: 0 }))
         self.add(Inst.Store(si, i3))
         self.count_test(si, sn, body, done)
         self.start(done)
@@ -8307,7 +8307,7 @@ impl Lower {
         } else if cg.owns_heap(ft) {
             self.wants.push(Want { kind: 1, t: ft, clone: clone })
             let p = self.temp(i64)
-            self.add(Inst.Bin(p, "+", i64, i64, self.read_cell(sp), self.int_const(off), Pos { line: 0, col: 0 }))
+            self.add(Inst.Bin(p, "+", i64, i64, self.read_cell(sp), self.int_const(off), Pos { line: 0, col: 0, file: 0 }))
             self.add(Inst.Rt(-1, cg.deep_walk_label(ft, clone, false), [p]))
         }
     }
@@ -8334,7 +8334,7 @@ pub fun env_drop_ir(cg: CodeGen, lifted: str, owned: [DropEntry], free: str, kin
             lw.add(Inst.Rt(-1, "__func_drop", [e]))
         } else if cg.owns_heap(d.ty) {
             let p = lw.temp(i64)
-            lw.add(Inst.Bin(p, "+", i64, i64, lw.read_cell(sp), lw.int_const(d.off), Pos { line: 0, col: 0 }))
+            lw.add(Inst.Bin(p, "+", i64, i64, lw.read_cell(sp), lw.int_const(d.off), Pos { line: 0, col: 0, file: 0 }))
             if cg.is_boxed(d.ty) {
                 lw.wants.push(Want { kind: 4, t: d.ty, clone: false })
                 lw.add(Inst.Rt(-1, cg.walk_label(d.ty, false), [p]))
@@ -8358,11 +8358,11 @@ pub fun compose_ir() -> Routine {
     let env = lw.read_cell(es)
     let x = lw.read_cell(xs)
     let a = lw.temp(i64)
-    lw.add(Inst.Bin(a, "+", i64, i64, env, lw.int_const(8), Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(a, "+", i64, i64, env, lw.int_const(8), Pos { line: 0, col: 0, file: 0 }))
     let ax = lw.temp(i64)
     lw.add(Inst.CallInd(ax, a, [x]))
     let b = lw.temp(i64)
-    lw.add(Inst.Bin(b, "+", i64, i64, env, lw.int_const(24), Pos { line: 0, col: 0 }))
+    lw.add(Inst.Bin(b, "+", i64, i64, env, lw.int_const(24), Pos { line: 0, col: 0, file: 0 }))
     lw.add(Inst.CallInd(-1, b, [ax]))
     lw.finish(Term.Become)
     return Routine { f: lw.f, wants: lw.wants }
@@ -8486,7 +8486,7 @@ pub fun frame_new_ir(cg: CodeGen, f: IrFunc, mangled: str) -> Routine {
             let v = lw.read_cell(params[i])
             if (is_aggregate(s.ty) && s.word >= 0) || cg.owns_heap(s.ty) {
                 let at = lw.temp(i64)
-                lw.add(Inst.Bin(at, "+", i64, i64, frame, lw.int_const(soff[i]), Pos { line: 0, col: 0 }))
+                lw.add(Inst.Bin(at, "+", i64, i64, frame, lw.int_const(soff[i]), Pos { line: 0, col: 0, file: 0 }))
                 if is_aggregate(s.ty) && s.word >= 0 {
                     lw.add(Inst.Copy(at, v, s.size))
                 } else {
@@ -8558,7 +8558,7 @@ pub fun partial_ir(cg: CodeGen, job: PartialJob) -> Routine {
             hi = hi + 1
         } else if job.aggs[pos] {
             v = lw.temp(i64)
-            lw.add(Inst.Bin(v, "+", i64, i64, env, lw.int_const(job.slots[pos]), Pos { line: 0, col: 0 }))
+            lw.add(Inst.Bin(v, "+", i64, i64, env, lw.int_const(job.slots[pos]), Pos { line: 0, col: 0, file: 0 }))
         } else {
             v = lw.temp(i64)
             lw.add(Inst.LoadAt(v, env, job.slots[pos], 8))
@@ -8586,7 +8586,7 @@ pub fun partial_ir(cg: CodeGen, job: PartialJob) -> Routine {
     var fv = -1
     if !named {
         fv = lw.temp(i64)
-        lw.add(Inst.Bin(fv, "+", i64, i64, env, lw.int_const(job.fn_off), Pos { line: 0, col: 0 }))
+        lw.add(Inst.Bin(fv, "+", i64, i64, env, lw.int_const(job.fn_off), Pos { line: 0, col: 0, file: 0 }))
     }
     var args: [int32] = []
     var k = first
@@ -8655,7 +8655,7 @@ pub fun env_deep_ir(cg: CodeGen, lifted: str, owned: [DropEntry], clone: bool) -
         lw.copy_cell(sp, sc)
         for d in owned {
             let p = lw.temp(i64)
-            lw.add(Inst.Bin(p, "+", i64, i64, lw.read_cell(sc), lw.int_const(d.off), Pos { line: 0, col: 0 }))
+            lw.add(Inst.Bin(p, "+", i64, i64, lw.read_cell(sc), lw.int_const(d.off), Pos { line: 0, col: 0, file: 0 }))
             lw.add(Inst.Retain(d.ty, p))
         }
         lw.add(Inst.Intr(-1, Intrinsic.RcDec, [lw.read_cell(sp)]))
@@ -8687,7 +8687,7 @@ pub fun env_deep_members_ir(cg: CodeGen, lifted: str, owned: [DropEntry], clone:
             let i64 = Type.TInt(64, true)
             lw.wants.push(Want { kind: 2, t: d.ty, clone: clone })
             let p = lw.temp(i64)
-            lw.add(Inst.Bin(p, "+", i64, i64, lw.read_cell(sc), lw.int_const(d.off), Pos { line: 0, col: 0 }))
+            lw.add(Inst.Bin(p, "+", i64, i64, lw.read_cell(sc), lw.int_const(d.off), Pos { line: 0, col: 0, file: 0 }))
             lw.add(Inst.Rt(-1, cg.deep_walk_label(d.ty, clone, true), [p]))
         } else {
             lw.deep_member(cg, sc, d.off, d.ty, clone)

@@ -12,7 +12,7 @@
 from .ast import FunData
 from .checker import Type
 from .codegen import CodeGen, codegen_on, reg32, CgBinding, list_has_str, int_signed, same_int, takes_operand, is_cmp, fold_load, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
-from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_dec, is_rc_atomic, is_cas, is_atomic_at, render_func, touches, use_counts, def_counts, inst_uses, term_uses, successors, ends_in_call, Pos, IrBlock, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
+from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_dec, is_rc_atomic, is_cas, is_atomic_at, render_func, touches, use_counts, def_counts, inst_uses, term_uses, successors, ends_in_call, Pos, place_text, IrBlock, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
 from .ir_util import reachable_blocks, wrapped, ordered_moves
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors_x86 as vectors_x86  // `emit_vec` and what it needs, methods of CodeGen
@@ -790,7 +790,7 @@ impl CodeGen {
                         // %rax and the order doesn't matter (MYLA-121)
                         if self.swap_operands(op, a, b) {
                             self.load_temp(b, "rax", temp_base)
-                            self.emit_int_op(op, t, rt, pos.line, pos.col, self.second_operand(op, a, temp_base))
+                            self.emit_int_op(op, t, rt, pos, self.second_operand(op, a, temp_base))
                         } else if (op == "/" || op == "%") && self.temp_imm[b] != "" && self.temp_imm[b] != "$0" && self.temp_imm[b] != "$-1" {
                             // a constant divisor: neither 0 nor -1 to test
                             // for; an unsigned power of two is a shift or a
@@ -820,7 +820,7 @@ impl CodeGen {
                                 if !same_int(t, rt) { self.wrap(rt) }
                             } else {
                                 self.load_temp(b, "rcx", temp_base)
-                                self.emit_int_op(op, t, rt, pos.line, pos.col, self.temp_imm[b])
+                                self.emit_int_op(op, t, rt, pos, self.temp_imm[b])
                             }
                         } else if (op == "<<" || op == ">>") && self.temp_imm[b] != "" {
                             // a constant count, masked to the width as the
@@ -835,7 +835,7 @@ impl CodeGen {
                             if op == "<<" || !same_int(t, rt) { self.wrap(rt) }
                         } else {
                             self.load_temp(a, "rax", temp_base)
-                            self.emit_int_op(op, t, rt, pos.line, pos.col, self.second_operand(op, b, temp_base))
+                            self.emit_int_op(op, t, rt, pos, self.second_operand(op, b, temp_base))
                         }
                     },
                 }
@@ -852,10 +852,10 @@ impl CodeGen {
                     _ => {
                         if self.swap_operands(op, a, b) {
                             self.load_temp(b, "rax", temp_base)
-                            self.emit_int_op(swapped_cmp(op), t, Type.TBool, 0, 0, self.second_operand(op, a, temp_base))
+                            self.emit_int_op(swapped_cmp(op), t, Type.TBool, Pos { line: 0, col: 0, file: 0 }, self.second_operand(op, a, temp_base))
                         } else {
                             self.load_temp(a, "rax", temp_base)
-                            self.emit_int_op(op, t, Type.TBool, 0, 0, self.second_operand(op, b, temp_base))
+                            self.emit_int_op(op, t, Type.TBool, Pos { line: 0, col: 0, file: 0 }, self.second_operand(op, b, temp_base))
                         }
                     },
                 }
@@ -953,7 +953,7 @@ impl CodeGen {
             Inst.Check(v, kind, p) => {
                 self.emit_test(v, temp_base)
                 if kind == "overflow" || kind == "shift" { self.cold_trap("z", kind, p) }
-                else { self.trap("jz", "__trap_" + kind, p.line, p.col) }
+                else { self.trap("jz", "__trap_" + kind, p) }
             },
             Inst.SbAppend(h, v) => {
                 // the string's length and bytes
@@ -970,7 +970,7 @@ impl CodeGen {
                 self.load_temp(a, "rdx", temp_base)
                 self.emit("movslq %edx, %rdx")
                 self.load_temp(v, "rsi", temp_base)
-                self.emit_sb_range(p.line, p.col)
+                self.emit_sb_range(p)
                 self.load_temp(h, "rdi", temp_base)
                 self.emit("call __sb_append_bytes")
             },
@@ -1051,7 +1051,7 @@ impl CodeGen {
                 self.load_temp(c, "rax", temp_base)
                 self.emit("movq (%rax), %rcx")
                 self.emit("testq %rcx, %rcx")
-                self.trap("jz", "__trap_pop", p.line, p.col)
+                self.trap("jz", "__trap_pop", p)
                 self.emit("decq %rcx")
                 self.emit("movq %rcx, (%rax)")
                 self.emit(format("imulq ${}, %rcx", stride))
@@ -1485,7 +1485,7 @@ impl CodeGen {
     // function's `ret` (`emit_cold_traps`); under -g it has the position's
     // line, so a backtrace from the trap shows it.
     fun cold_trap(var self, cond: str, kind: str, p: Pos) {
-        let key = format("{}:{}:{}", kind, p.line, p.col)
+        let key = format("{}:{}", kind, place_text(p))
         var lab = ""
         match self.cold_keys.get(key) {
             Some(l) => { lab = l },
@@ -1508,7 +1508,7 @@ impl CodeGen {
 
     // Its end: the position into `reg` and the call of `trap`.
     fun end_cold_trap(var self, p: Pos, reg: str, trap: str) {
-        if p.line != 0 { self.cold_traps.push(format("\tleaq {}(%rip), %{}", self.position_label(p.line, p.col), reg)) }
+        if p.line != 0 { self.cold_traps.push(format("\tleaq {}(%rip), %{}", self.position_label(p), reg)) }
         else { self.cold_traps.push(format("\tmovq $0, %{}", reg)) }
         self.cold_traps.push("\tcall " + trap)
     }
@@ -1563,10 +1563,10 @@ impl CodeGen {
             // the call before it is the jump (`emit_tail_call`)
             Term.Become => {},
             Term.Suspend(b) => { self.emit_suspend(b, labels) },
-            Term.Trap(kind, p) => { self.trap("jmp", "__trap_" + kind, p.line, p.col) },
+            Term.Trap(kind, p) => { self.trap("jmp", "__trap_" + kind, p) },
             Term.Panic(m, p) => {
                 self.load_temp(m, "rdi", temp_base)
-                self.load_position(p.line, p.col, "rsi")
+                self.load_position(p, "rsi")
                 self.emit("call __panic")
             },
             Term.PanicAt(m, p) => {
@@ -2272,7 +2272,7 @@ impl CodeGen {
             Inst.Str(d, text) => format("leaq {}(%rip), %", self.string_label(text))
             Inst.Addr(d, s) => self.slot_addr_text(slot_off[s])
             Inst.Label(d, sym) => format("leaq {}(%rip), %", sym)
-            Inst.Position(d, p) => format("leaq {}(%rip), %", self.position_label(p.line, p.col))
+            Inst.Position(d, p) => format("leaq {}(%rip), %", self.position_label(p))
             _ => ""
         }
     }
