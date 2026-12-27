@@ -223,7 +223,7 @@ Running out of the stack is `runtime error: stack overflow` with exit 1, as nati
 
 ### Which functions keep the dispatch loop
 
-- **A frame function that suspends** (an `async fun` that awaits something not there yet): it is entered again at each of its resume points, wherever they stand, in a loop too. An `async fun` that never suspends has nested loops. [[MYLA-2300]] is about the rest.
+- **A frame function that suspends** (an `async fun` that awaits something not there yet): it is entered again at each of its resume points, wherever they stand, in a loop too. An `async fun` that never suspends has nested loops. [[MYLA-2300]] is about the rest. A loop that computes there runs 1.7 to 3.7 times as long as in a plain function called from it; no program here has one, and Genbeya Lite spends 0.25 % of its time in such functions at most ([[MYLA-2300]]).
 - **A loop entered but through its first block**, in the order the blocks are laid out: `wasm_flow` gives `None`. The lowering makes no such loop, and no pass since: there is none in the compiler, the playground's module or any example.
 
 Counted 2026-12-26: none of the compiler's 4,238 functions built for wasm32 or of the playground's 3,402; in the 66 examples 766 of 40,777, 91 of the 3,765 of `ui_todo.my`, all of them functions that suspend.

@@ -24,6 +24,8 @@ internal = [
     "compress.*",
     "data.xml.*",
     "dbus.*",
+    "draw.*",
+    "image.imgproc.*",
     # std.image.jpeg's tables, decoder, encoder and cases
     "image.jpeg.*",
     # the window systems under std.window

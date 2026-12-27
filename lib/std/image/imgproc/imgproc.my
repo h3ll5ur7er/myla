@@ -1,0 +1,45 @@
+// std.image.imgproc: image processing over std.image's `Image<S>`: colour and
+// point operations, geometry, filters, morphology, edges and corners,
+// template matching, connected regions and quality measures; and tier B
+// (after `empty_images`): contours and shapes, Hough transforms, FAST and
+// ORB features, RANSAC estimation, optical flow, the bilateral filter, the
+// watershed and CLAHE.
+//
+// Free functions, image first, so they chain with `|>`:
+// `img |> imgproc.gray() |> imgproc.gaussian_blur(1.4f32) |> imgproc.canny(40.0f32, 120.0f32)`.
+// Integer images go in and come out unless the result is signed or
+// fractional (gradients, responses, distances), which is an `ImageF` in the
+// input's sample units (0 to 255 for an `Image8`). Point operations leave an
+// alpha channel as it is; filters treat every channel alike.
+//
+// Pixel (x, y) is a point at the integer coordinates (x, y) (OpenCV's
+// convention) for the warps; `resize` follows Pillow, whose pixels are
+// squares with their centres at (x + 0.5, y + 0.5), and gives Pillow's
+// pixels exactly for an `Image8`.
+//
+// Inside, the work is done in int32 or float64. Borders are handled by
+// padding once, so the inner loops have no tests.
+
+// This file passes on what is public. The parts are internal: `pixels` (the
+// shared types; samples, borders and the filters' inner loops), `color`,
+// `geometry`, `filters`, `morphology`, `edges` (corners and templates too),
+// `regions` (and contours and shapes), `quality`, `hough`, `features` (and
+// estimation), `motion` and `cases` (tests of sizes at the limits).
+
+pub from .pixels import Border, Filter, Threshold, Adaptive, Morph, Match, Kernel, Element, Region, Components, Extremes, Integral
+pub from .color import gray, to_rgb, to_hsv, from_hsv, to_linear, to_srgb, invert, lut, adjust, gamma, threshold, histogram, otsu, adaptive_threshold
+pub from .color import in_range, equalize, normalize, normalize_f, abs_diff, blend, apply_mask
+pub from .geometry import resize, thumbnail, warp_affine, warp_perspective, rotate, affine_from, perspective_from, pad, pyr_down, pyr_up
+pub from .filters import kernel, convolve, convolve_sep, box_blur, gaussian_blur
+pub from .median import median
+pub from .filters import sharpen, unsharp_mask, sobel, scharr, laplacian, gradients
+pub from .morphology import rect, cross, ellipse, erode, dilate, morph
+pub from .edges import canny, harris, good_features, integral, match_template, min_max
+pub from .regions import components, flood_fill, distance_transform
+pub from .quality import mse, psnr, ssim
+pub from .regions import RetrievalMode, Contour, RotatedRect, Moments, find_contours, contour_area, arc_length, bounding_rect, convex_hull
+pub from .regions import approx_poly, min_area_rect, moments, image_moments, hu_moments, point_in_polygon, polygon_distance
+pub from .hough import Line, Segment, Circle, hough_lines, hough_segments, hough_circles
+pub from .features import Keypoint, Feature, FeatureMatch, fast, orb, hamming, match_features, find_homography, find_affine
+pub from .motion import optical_flow
+pub from .filters import bilateral, watershed, clahe

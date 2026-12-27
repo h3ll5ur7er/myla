@@ -10,6 +10,8 @@ From [[Language/Standard-library/Draw]].
 
 **std.draw**
 
+The module is a folder ([[MYLA-2004]]): [[lib/std/draw/draw.my]] only passes on what is public; the parts are internal: `path` (paths and shapes), `raster` (the rasteriser and masks), `paint` (gradients and what a canvas draws with), `canvas` (with pixel art and the bitmap font), `stroke` and `cases` (the tests of the whole, which no program loads).
+
 - 2D vector drawing ([[MYLA-968]], D313): paths of lines and Bézier curves, a rasteriser that gives each pixel the exact share of it a path covers, strokes with joins, caps and dashes, and an RGBA canvas that fills, strokes and composites onto an `Image8` ([[Language/Standard-library/Image]]). It has a built-in bitmap font, so a program can write text with no font file; TrueType text goes through std.font, which hands this module its glyph outlines. The plan is [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.draw: 2D vector drawing (MYLA-968)]].
 
 **Rasterising**
@@ -163,6 +165,16 @@ The module's `#test` cases (on `sniff`, `format_of`, `info`, `decode`, `decode16
 From [[Language/Standard-library/Imgproc]].
 
 **std.image.imgproc**
+
+The module is a folder ([[MYLA-2004]]): [[lib/std/image/imgproc/imgproc.my]] only passes on what is public; the parts are internal: `pixels` (the public types, samples and borders, the filters' inner loops), `color` (with thresholds and histograms), `geometry` (resizing, warps, pyramids), `filters` (with the bilateral filter, the watershed and CLAHE), `median`, `rows` (float filters a row at a time), `morphology`, `edges` (corners and templates too), `regions` (components, contours, shapes), `quality`, `hough`, `features` (and the maps estimated from them), `motion` and `cases` (tests of sizes at the limits, which no program loads). A function of another file is never copied into a loop, so three small ones (`clampi`, `ifloor`, `f32r`) have a second copy where a loop calls them.
+
+**How the filters are computed** ([[MYLA-2249]], [[MYLA-2330]])
+
+- **Every sum keeps its order.** `add_row` and `add_four_rows` add a row times a weight to a row of sums, with vectors where there are some and a plain loop for the rest: each sum gets its products in the order of the weights, so the bits are the same everywhere.
+- **Rows, not pictures.** `Lines` ([[lib/std/image/imgproc/rows.my]]) keeps as many rows as a filter is tall. The rows a filter reads at once follow each other, so row `y` is in place `y % tall`; only `Border.Wrap` and a kernel taller than the picture keep every row. `Passes` is a filter in two passes on it. `sep_f` does the same with whole lists, for `adaptive_threshold` and `pyr_up`.
+- **`float64` to bytes.** std.simd has no such conversion. `put_floats_as_bytes` ([[lib/std/pixels.my]]) adds 1.5 · 2^52, which leaves the rounded number in the lowest bits, and takes 1 off where that was rounded up. Past 2^30 and for a NaN the plain loop does the whole row.
+- **`box_blur`** keeps the sums down the columns in int32, where the squares' sums fit (8 bits up to a radius of 1450, 16 bits up to 90), and divides by multiplying with a `float32` a little below 1 / d: the quotient is right or one too small, which what is left tells.
+- **`median`** of radius 1 and 2 sorts the columns of the square once for the row, then takes the median from the sorted ranks with a network of `min` and `max`. The network was found by a search; one case runs it on every five sorted columns of zeros and ones, which proves it for all numbers. Larger radii count the values (Huang's way), as the interpreter always does.
 
 - Image processing over std.image's `Image<S>` ([[Project/Standard-library-roadmap/Images-vision-and-fonts#std.imgproc (MYLA-967, MYLA-970)]]). Tier A ([[MYLA-967]]): colour and point operations, resizing and warps, filters and derivatives, morphology, Canny's edges, corners, template matching, connected components, the distance transform and quality measures. Tier B ([[MYLA-970]]): contours and shapes, Hough transforms, FAST and ORB features and their matching, robust homographies and affine maps (RANSAC), optical flow, and the bilateral filter, fast rectangle morphology, the watershed and CLAHE. The module imports std.image, std.linalg.vector32, std.linalg.matrix32, std.collections.unionfind, std.random, std.float, std.list, std.option and std.math.
 

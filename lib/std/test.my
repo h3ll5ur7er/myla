@@ -446,6 +446,7 @@ pub fun output_within(c: Command, secs: int32, mark: str, watch: int32 = -1) -> 
     var late = false
     var ended = false
     var turn = 0
+    var writes = false
     while !late && (ofd >= 0 || efd >= 0 || !ended) {
         if !ended {
             match child.try_wait() {
@@ -460,10 +461,17 @@ pub fun output_within(c: Command, secs: int32, mark: str, watch: int32 = -1) -> 
         if deadline > 0 && now_ns() >= deadline {
             late = true
         } else {
-            // the stream with bytes, else a little while on each in turn
+            // the stream with bytes, else a little while on the child's end,
+            // which wakes the runner at once: a case usually writes little
+            // and ends within a millisecond or two, and a pause of 10 ms for
+            // it was most of a run (MYLA-2388). One that writes is read
+            // again after a millisecond. Without a descriptor for the end
+            // (reaped, or a kernel without pidfds), a while on each stream
+            // in turn
             var fd = -1
             if ofd >= 0 && __poll(ofd, 0) != 0 { fd = ofd }
             else if efd >= 0 && __poll(efd, 0) != 0 { fd = efd }
+            else if child.exited >= 0 && __poll(child.exited, if writes { 1 } else { 10 }) >= 0 { writes = false }
             else if ofd < 0 && efd < 0 { __sleep_ns(10000000) }
             else {
                 let idle = if (turn % 2 == 0 && ofd >= 0) || efd < 0 { ofd } else { efd }
@@ -472,6 +480,7 @@ pub fun output_within(c: Command, secs: int32, mark: str, watch: int32 = -1) -> 
             }
             if fd >= 0 {
                 let chunk = __read(fd, 65536)
+                writes = chunk.len() > 0
                 if chunk.len() == 0 || __io_errno() != 0 {
                     __close(fd)
                     if fd == ofd { ofd = -1 } else { efd = -1 }

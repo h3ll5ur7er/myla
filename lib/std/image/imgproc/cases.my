@@ -1,0 +1,220 @@
+// std.image.imgproc.cases: tests of sizes past what an image can hold, of
+// radii past the picture and of pictures without pixels. No module imports
+// it, so no program loads it.
+
+import std.image as image
+from std.image import Image, Image8, ImageF, Layout
+import std.linalg.vector32 as v32
+from std.linalg.matrix32 import Mat3
+import std.linalg.matrix32 as m32
+import std.float as fl // `abs`
+import std.list as list_m
+from .pixels import Border, Filter, Morph, border_at
+from .color import gray, to_rgb, gaussian_kernel, adaptive_threshold
+from .geometry import resize, warp_affine, warp_perspective, rotate, pad, pyr_down
+from .filters import kernel, convolve, box_blur, box_wide, folded_gaussian, gaussian_blur, unsharp_mask, sobel, laplacian, bilateral
+from .median import median
+from .morphology import rect, ellipse, erode, morph
+from .edges import canny, harris, good_features, integral
+from .regions import components, distance_transform, find_contours, image_moments
+from .hough import hough_lines, hough_segments
+
+// --- sizes past what an image can hold (MYLA-1102) ---------------------------
+
+//
+// Each function that makes an image of a size its caller gives refuses one
+// of more than 2147483647 samples by name, as `image.new` does, where it
+// used to overflow an int (interpreted) or allocate the wrong list (natively).
+
+// `resize` of a 1x1 gray image to `w` by `h` with `filter`: the result's width.
+#test(3, 2, Filter.Nearest)[3]
+#test(65536, 65536, Filter.Nearest)[panic("resize: 65536 by 65536 pixels of 1 channels are more than 2147483647 samples")]
+#test(100000, 100000, Filter.Bilinear)[panic("resize: 100000 by 100000 pixels of 1 channels are more than 2147483647 samples")]
+#test(2147483647, 1, Filter.Bilinear)[panic("resize to 2147483647 pixels: 6442450941 filter weights are more than 2147483647")]
+fun resized_width(w: int, h: int, filter: Filter) -> int {
+    let a: Image8 = image.new(1, 1, Layout.Gray, 0u8)
+    return resize(a, w, h, filter).width
+}
+
+// `warp_affine` and `warp_perspective` to `w` by `h`: the result's width.
+#test(4, 3)[4]
+#test(65536, 65536)[panic("warp: 65536 by 65536 pixels of 3 channels are more than 2147483647 samples")]
+fun warped_width(w: int, h: int) -> int {
+    let a: Image8 = image.new(2, 2, Layout.Rgb, 0u8)
+    let m = Mat3.identity()
+    let b = warp_perspective(a, m, w, h)
+    return warp_affine(a, m, w, h).width + b.width - w
+}
+
+// `pad` of a 2x2 RGB image by `n` on every side: the result's width.
+#test(1)[4]
+#test(50000)[panic("pad: 100002 by 100002 pixels of 3 channels are more than 2147483647 samples")]
+#test(1073741824)[panic("pad: a side of 2147483650 pixels")]
+fun padded_width(n: int) -> int {
+    let a: Image8 = image.new(2, 2, Layout.Rgb, 0u8)
+    return pad(a, n, n, n, n).width
+}
+
+// `median` of a 4x3 image with radius `r`.
+#test(4)[4]
+#test(5)[panic("median: a radius of 5 for a 4 by 3 image (at most 4)")]
+#test(10000)[panic("median: a radius of 10000 for a 4 by 3 image (at most 4)")]
+fun median_width(r: int) -> int {
+    let a: Image8 = image.new(4, 3, Layout.Gray, 9u8)
+    return median(a, r).width
+}
+
+// The 4x4 gray image the radius cases below filter: (i * 37) % 251.
+fun radius_image() -> Image8 {
+    var a: Image8 = image.new(4, 4, Layout.Gray, 0u8)
+    for i in 0..16 {
+        a.data[i] = ((i * 37) % 251) as uint8
+    }
+    return a
+}
+
+// `box_blur` of `radius_image()` with radius `r`, its samples: a radius
+// wider than the image sums its windows in closed form (MYLA-1060). The
+// expected samples are exact means (a script's, in rationals), rounded.
+#test(1, Border.Reflect101)[[123u8, 136u8, 117u8, 129u8, 89u8, 101u8, 110u8, 123u8, 153u8, 138u8, 119u8, 103u8, 119u8, 103u8, 113u8, 97u8]]
+#test(10, Border.Reflect101)[[115u8, 116u8, 116u8, 117u8, 118u8, 118u8, 119u8, 120u8, 115u8, 115u8, 116u8, 116u8, 118u8, 118u8, 119u8, 119u8]]
+#test(10, Border.Replicate)[[85u8, 85u8, 85u8, 85u8, 89u8, 88u8, 88u8, 88u8, 93u8, 92u8, 91u8, 90u8, 97u8, 95u8, 94u8, 92u8]]
+#test(10, Border.Constant(7.0f32))[[11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8]]
+#test(7, Border.Wrap)[[109u8, 106u8, 108u8, 110u8, 103u8, 101u8, 103u8, 104u8, 106u8, 103u8, 105u8, 107u8, 105u8, 102u8, 103u8, 105u8]]
+#test(6, Border.Reflect)[[107u8, 108u8, 110u8, 114u8, 104u8, 104u8, 106u8, 111u8, 101u8, 100u8, 100u8, 103u8, 104u8, 101u8, 101u8, 104u8]]
+#test(1073741824, Border.Reflect101)[[117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8]]
+#test(2147483647, Border.Replicate)[[89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8]]
+#test(2147483647, Border.Constant(7.0f32))[[7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8]]
+fun box_blurred(r: int, b: Border) -> [uint8] {
+    return box_blur(radius_image(), r, b).data
+}
+
+// The closed forms agree with the running sums and the folded kernels with
+// the whole ones where both apply (a radius up to the image's side): box
+// sums exactly, for every border and sample type; Gaussian weights within
+// a float's rounding.
+#test
+fun wide_paths_agree() {
+    let a = radius_image()
+    var a16: Image<uint16> = image.new(4, 4, Layout.Gray, 0u16)
+    var af: ImageF = image.new(4, 4, Layout.Gray, 0.0f32)
+    for i in 0..16 {
+        a16.data[i] = (a.data[i] as uint16) * 251u16
+        af.data[i] = (a.data[i] as float32) / 255.0f32
+    }
+    for b in [Border.Reflect101, Border.Reflect, Border.Replicate, Border.Wrap, Border.Constant(7.0f32), Border.Constant(2.5f32)] {
+        for r in 1..5 {
+            assert(box_wide(a, r, b) == box_blur(a, r, b))
+            assert(box_wide(a16, r, b) == box_blur(a16, r, b))
+            let wf = box_wide(af, r, b)
+            let nf = box_blur(af, r, b)
+            for i in 0..16 {
+                assert((wf.data[i] - nf.data[i]).abs() < 1.0e-6f32)
+            }
+            for n in [1, 3, 4] {
+                let whole = gaussian_kernel(1.5, r)
+                let folded = folded_gaussian(1.5, r, n, b)
+                let x = [0.25, 1.0, 0.5, 0.75]
+                // one line filtered both ways: the sum of each kernel's weights at the samples it falls on
+                for at in 0..n {
+                    var s1 = 0.0
+                    for t in -r..r + 1 {
+                        let j = border_at(at + t, n, b)
+                        s1 += whole[t + r] * (if j < 0 { 7.0 } else { x[j] })
+                    }
+                    var s2 = 0.0
+                    let half = folded.len() / 2
+                    for t in -half..half + 1 {
+                        let j = border_at(at + t, n, b)
+                        s2 += folded[t + half] * (if j < 0 { 7.0 } else { x[j] })
+                    }
+                    assert((s1 - s2).abs() < 1.0e-12)
+                }
+            }
+        }
+    }
+}
+
+// `adaptive_threshold` of `radius_image()` with a block of `block`: a
+// block wider than the image sums in closed form too.
+#test(11, 2.0f32)[[0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8]]
+#test(11, -30.0f32)[[0u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 0u8, 0u8]]
+#test(1000000001, 2.0f32)[[0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8]]
+#test(2147483647, 2.0f32)[[0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8]]
+fun thresholded(block: int, c: float32) -> [uint8] {
+    return adaptive_threshold(radius_image(), block, c).data
+}
+
+// `gaussian_blur` of `radius_image()` with `sigma`: the largest distance
+// of a sample from the mean of its border's period, which a wide Gaussian
+// tends to (Reflect101: the samples of the edges once, the rest twice).
+#test(1.0e4f32)[0]
+#test(4.0e8f32)[panic("gaussian_blur: a sigma of 400000000 needs 2400000001 weights, more than 2147483647")]
+#test(1.0e9f32)[panic("gaussian_blur: a sigma of 1000000000 needs 6000000001 weights, more than 2147483647")]
+fun gaussian_spread(sigma: float32) -> int {
+    let a = radius_image()
+    let g = gaussian_blur(a, sigma)
+    var s = 0
+    for y in 0..4 {
+        for x in 0..4 {
+            let kx = if x == 0 || x == 3 { 1 } else { 2 }
+            let ky = if y == 0 || y == 3 { 1 } else { 2 }
+            s += kx * ky * (a.data[y * 4 + x] as int)
+        }
+    }
+    var most = 0
+    for v in g.data {
+        let d0 = (v as int) * 36 - s
+        let d = if d0 < 0 { -d0 } else { d0 }
+        most = if d > most { d } else { most }
+    }
+    return (most + 18) / 36
+}
+
+// `bilateral` of `radius_image()` with the diameter `d`.
+#test(5)[4]
+#test(1000000000)[panic("bilateral: a radius of 500000000 needs 1000000002000000001 weights a sample and 1000000008000000016 padded samples, more than 2147483647")]
+#test(-1)[4] // a radius from sigma_space
+fun bilateral_width(d: int) -> int {
+    return bilateral(radius_image(), d, 10.0f32, 10.0f32).width
+}
+
+// Images without pixels go through every kind of function.
+#test
+fun empty_images() {
+    let e: Image8 = image.new(0, 3, Layout.Rgb, 0u8)
+    assert(gray(e).data.len() == 0 && to_rgb(e).width == 0)
+    assert(median(e, 2).height == 3 && canny(e, 1.0f32, 2.0f32).width == 0)
+    assert(gaussian_blur(e, 1.0f32).data.len() == 0 && box_blur(e, 1).data.len() == 0)
+    assert(sobel(e, 1, 0).data.len() == 0 && erode(e, rect(3, 3)).data.len() == 0)
+    assert(components(e).count == 0 && distance_transform(e).data.len() == 0)
+    assert(pad(e, 1, 1, 1, 1, Border.Wrap).width == 2)
+    assert(warp_affine(e, m32.translation2d(v32.vec2(1.0f32, 0.0f32)), 2, 2, Filter.Bilinear, Border.Wrap).data == list_m.filled(12, 0u8))
+    assert(resize(e, 2, 2).data.len() == 12 && rotate(e, 30.0f32).width == 0)
+}
+
+// Images without pixels but with 2^31 - 1 rows or columns (which
+// `image.check_size` lets through): nothing loops over the rows or the
+// columns, and no size overflows.
+#test
+fun zero_by_huge_images() {
+    let big = 2147483647
+    let tall: Image8 = image.new(0, big, Layout.Gray, 0u8)
+    let wide: Image8 = image.new(big, 0, Layout.Rgb, 0u8)
+    for e in [tall, wide] {
+        let w = e.width
+        let h = e.height
+        assert(gaussian_blur(e, 1.0f32).data.len() == 0 && sobel(e, 1, 0).width == w)
+        assert(convolve(e, kernel(3, 3, list_m.filled(9, 1.0f32))).height == h && harris(e).width == w)
+        assert(laplacian(e).width == w && unsharp_mask(e, 1.0f32).height == h)
+        assert(adaptive_threshold(e, 3, 1.0f32).width == w && good_features(e, 3).len() == 0)
+        assert(erode(e, rect(3, 3)).height == h && morph(e, Morph.Open, ellipse(3, 3)).width == w)
+        assert(components(e).count == 0 && distance_transform(e).height == h)
+        assert(image_moments(e).m00 == 0.0 && find_contours(e).len() == 0)
+        assert(integral(e).sum(image.rect(0, 0, 5, 5)) == 0.0)
+        assert(rotate(e, 30.0f32).width == w && warp_affine(e, m32.translation2d(v32.vec2(1.0f32, 0.0f32)), w, h).height == h)
+        assert(hough_lines(e, 1.0f32, 0.1f32, 1).len() == 0 && hough_segments(e, 1.0f32, 0.1f32, 1, 1, 1).len() == 0)
+        let d = pyr_down(e)
+        assert(d.width == w / 2 + w % 2 && d.height == h / 2 + h % 2 && d.data.len() == 0)
+    }
+}

@@ -139,6 +139,7 @@ Built on 24 and 25 December, after steps 1 to 4 and [[MYLA-1021]] had landed. By
 - **One harness for many files** ([[MYLA-2057]]). `myla test a.my b.my … --native` builds the harnesses of all the files as the modules of one program, and runs it once for each file. The report of each is what its own run prints: compared on the UI's 124 files (1,175 cases) and on the 43 files of `examples/genbeya_lite` (standard error too), byte for byte. A file that doesn't compile fails alone.
 - **The interpreter's wasm module on one machine** ([[MYLA-2058]], D652). Every example on x86-64 Linux, eight on aarch64 and Windows, and a job `play-module` that holds their module to Linux's. The compiler writes the same 58 MB of assembly on the three; with the same clang the module is the same bytes too.
 - **The bootstrap jobs' examples four at once** ([[MYLA-2059]]).
+- **The documentation's examples in three suites** ([[MYLA-2385]], 27 December), and each checked once less, since the interpreter checks a program itself. The longest single test, 243 s on Linux and 519 on Windows, is now three of about a third of that.
 - **The shards by each machine's own times** ([[MYLA-2054]]). One table scaled for the three machines no longer fitted. A shard's length also counts its longest suite and what must run alone.
 
 Processor time here on x86-64, before and after, the same tests:
@@ -162,6 +163,16 @@ The burn jobs' longest shard, in seconds of tests. The second column is the repl
 With their set-up of up to 90 s a pull request would take about 14 minutes, set by Linux, and half a minute more for the `play-module` job, which waits for the others.
 
 **Next, a decision:** Linux in three shards (578, 534, 488 s predicted) and aarch64 in two (434, 436) are one job fewer and about 12 minutes, set by Windows. D649 has the numbers of shards as they are.
+
+**On 27 December** (run 52128990657, 14.4 minutes) Windows set the length: `test_std_modules` alone took 810 s there, a shard's whole time ([[MYLA-2386]]). The schedule replayed with that run's times and [[MYLA-2385]], the longest shard's tests in seconds:
+
+| | 2 shards | 3 | 4 | 3, `test_std_modules` halved | 4, halved |
+| --- | --: | --: | --: | --: | --: |
+| Linux | 720 | 480 | 468 | 480 | 360 |
+| aarch64 | 415 | 282 | 261 | 277 | 208 |
+| Windows | 998 | 822 | 810 | 665 | 499 |
+
+Linux is the longest in other runs: 986 s of tests in 52138865097, on slower runners, where three shards would have taken 540. So Linux in three and aarch64 in two, as proposed (D707), are worth it now. The last two columns are how it is since [[MYLA-2386]], built the same day; Windows in four as well then gives about 10 minutes, with the nine burn jobs there are today (D864).
 
 ### Considered and not recommended
 
