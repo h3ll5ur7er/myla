@@ -125,6 +125,10 @@ def scalar_ops(t: Vec) -> list[tuple[str, str, str, str]]:
     for name, o in compares:
         op(f"select {name}", f"a.select(a.{name}(b), b)", f"if x {o} y {{ x }} else {{ y }}")
         op(f"select {name} of others", f"b.select(c.{name}(a), c)", f"if xs[j + i % 3 + k] {o} x {{ y }} else {{ xs[j + i % 3 + k] }}")
+    first, second = compares[len(compares) // 2], compares[-1]      # (lt and le, or eq twice)
+    for name, o in (("bitand", "&&"), ("bitor", "||"), ("bitxor", "!=")):
+        both = f"(x {first[1]} y) {o} (y {second[1]} xs[j + i % 3 + k])"
+        op(f"masks' {name}", f"a.select(a.{first[0]}(b).{name}(b.{second[0]}(c)), a.reversed())", f"if {both} {{ x }} else {{ xs[i + {n - 1} - k] }}")
     op("zip_low", "a.zip_low(b)", "if k % 2 == 0 { xs[i + k / 2] } else { ys[j + k / 2] }")
     op("zip_high", "a.zip_high(b)", f"if k % 2 == 0 {{ xs[i + {h} + k / 2] }} else {{ ys[j + {h} + k / 2] }}")
     if n > 2:
@@ -408,7 +412,11 @@ class SimdPrograms:
         t = r.choice(self.types)
         ops = ["eq"] + (["lt", "le"] if t.kind == "float" or t.bits <= 32 else [])
         a, b = self.vector(t, depth), self.vector(t, depth)
-        return f"{a}.{r.choice(ops)}({b}).{r.choice(['all', 'any'])}()"
+        mask = f"{a}.{r.choice(ops)}({b})"
+        if r.random() < 0.4:        # two masks of one width
+            u = r.choice([u for u in self.types if u.bits == t.bits])
+            mask += f".{r.choice(['bitand', 'bitor', 'bitxor'])}({self.vector(u, 0)}.eq({self.vector(u, 0)}))"
+        return f"{mask}.{r.choice(['all', 'any'])}()"
 
     def vector(self, t: Vec, depth: int) -> str:
         r = self.r
