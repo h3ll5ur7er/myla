@@ -5,7 +5,7 @@ import std.image as image
 from std.image import Image, Image8, ImageF, Layout, Sample
 import std.float as fl // `abs`, `atan2`, `ceil`, `exp` …
 import std.list as list_m
-from std.simd import float64x2, native
+from std.simd import float32x4, float64x2, int32x4, native
 from .pixels import Border, Kernel, clampi, iabs, ifloor, round_even, clamp_u8, color_channels, border_at, samples, border_value, border_table
 from .pixels import integer_samples, bytes_samples, to_f64, to_i32, from_f64, from_i32, image8, pad_f, widen, pad_i, sep_i
 from .pixels import sep_wide, sums_fit, quantize, div_round_i, i64_image_f, as_ints
@@ -55,7 +55,13 @@ pub fun box_blur<S: Sample>(img: Image<S>, r: int, border: Border = Border.Refle
     let rw = w * c
     // the row sums in int32 while they fit (a radius past 16383 for 16
     // bits goes the exact float64 way)
-    if integer_samples<S>() && (S.max_value().to_f32() as float64) * (n as float64) <= 2147483647.0 {
+    let most = S.max_value().to_f32() as float64
+    let edge = border_value(border)
+    if integer_samples<S>() && most * (n as float64) * (n as float64 + 1.0) <= 2147483647.0 && edge >= 0.0 && edge <= most {
+        // so do the squares' sums, and half a square more to round them
+        return box_means(img, r, border)
+    }
+    if integer_samples<S>() && most * (n as float64) <= 2147483647.0 {
         let sums = box_sums_i(to_i32(img), w, h, c, r, border)
         let mx = S.max_value().to_f32() as int
         return from_i32(div_round_i(sums, (n as int64) * (n as int64), mx), w, h, img.layout)
@@ -340,6 +346,111 @@ fun box_sums_i(src: [int32], w: int, h: int, c: int, r: int, border: Border) -> 
         }
     }
     return out
+}
+
+// `box_blur` of integer samples whose squares sum to less than 2^31, the
+// border's among them: the sums down the columns kept from row to row, and a
+// running sum of them along each row.
+fun box_means<S: Sample>(img: Image<S>, r: int, border: Border) -> Image<S> {
+    let (w, h, c) = (img.width, img.height, img.layout.channels())
+    let rw = w * c
+    let n = 2 * r + 1
+    let past = round_even(border_value(border))
+    let (down, along) = (border_table(h, r, r, border), border_table(w, r, r, border))
+    // a row of samples, and one past a constant border
+    var row = list_m.filled(rw, 0)
+    let beyond = list_m.filled(rw, past)
+    // the sums of the rows around row y but its last, with their border
+    var sums = list_m.filled(along.len() * c, past * n)
+    for i in r * c..r * c + rw {
+        sums[i] = 0
+    }
+    for y in 0..n - 1 {
+        if down[y] < 0 {
+            sums.add_ints(r * c, beyond, 0, 1, rw)
+        } else {
+            row.take_samples(0, img.data, down[y] * rw, rw)
+            sums.add_ints(r * c, row, 0, 1, rw)
+        }
+    }
+    var means = list_m.filled(rw, 0)
+    var out = img
+    for y in 0..h {
+        for (at, k) in [(y + n - 1, 1), (y - 1, -1)] {
+            if at < 0 {
+                continue
+            }
+            if down[at] < 0 {
+                sums.add_ints(r * c, beyond, 0, k, rw)
+            } else {
+                row.take_samples(0, img.data, down[at] * rw, rw)
+                sums.add_ints(r * c, row, 0, k, rw)
+            }
+        }
+        for i in 0..2 * r {
+            // left of the picture, then right of it
+            let px = if i < r { i } else { i + w }
+            if along[px] >= 0 {
+                for ch in 0..c {
+                    sums[px * c + ch] = sums[(r + along[px]) * c + ch]
+                }
+            }
+        }
+        for ch in 0..c {
+            var s = 0
+            for t in 0..n {
+                s += sums[t * c + ch]
+            }
+            means[ch] = s
+        }
+        for i in 0..rw - c {
+            means[i + c] = means[i] + sums[i + n * c] - sums[i]
+        }
+        means.divide(n * n)
+        out.data.put_samples(y * rw, means)
+    }
+    return out
+}
+
+impl [int32] {
+    // Each number, 0 or more, divided by the odd `d` and rounded, for quotients
+    // below 2^16.
+    priv fun divide(var self, d: int) {
+        var done = 0
+        if native() {
+            let (half, ds, one) = (int32x4.splat(d / 2), int32x4.splat(d), int32x4.splat(1))
+            // a little less than 1 / d, so that the quotient is right or one
+            // too small, which what is left tells
+            let part = float32x4.splat((0.9999995 / (d as float64)) as float32)
+            for q in 0..self.len() / 4 {
+                let x = int32x4.load(self, 4 * q) + half
+                let a = (x.to_float32x4() * part).to_int32x4()
+                self.store(4 * q, (a + one).select(ds.le(x - a * ds), a))
+            }
+            done = self.len() / 4 * 4
+        }
+        for i in done..self.len() {
+            self[i] = (self[i] + d / 2) / d
+        }
+    }
+}
+
+#test
+fun quotients_are_rounded() {
+    for d in [1, 9, 25, 169, 8649, 8421] {
+        let most = if d < 32768 { 65535 * d } else { 2147483647 - d }
+        var xs: [int32] = [for i in 0..400 { ((i as int64) * 1299709i64 % (most as int64)) as int32 }]
+        for k in [0, 1, 254, 255, 256, 65534] {
+            // both sides of each half
+            xs.push(k * d + d / 2)
+            xs.push(k * d + d / 2 + 1)
+        }
+        var got = xs
+        got.divide(d)
+        for i in 0..xs.len() {
+            assert(got[i] == (xs[i] + d / 2) / d)
+        }
+    }
 }
 
 // The radius of a Gaussian of `sigma`: ceil(3 sigma), at least 1.
