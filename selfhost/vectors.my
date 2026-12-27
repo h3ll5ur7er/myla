@@ -208,7 +208,7 @@ impl Lower {
         let more = lane_count(lanes) - 1
         if let Some(k) = self.last_constant(i) { return self.konst(int, ((k as int32).wrapping_add(more)) as int64) }
         let d = self.temp(int)
-        self.add(Inst.Bin(d, "+", int, int, i, self.konst(int, more as int64), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(d, "+", int, int, i, self.konst(int, more as int64), Pos { line: 0, col: 0, file: 0 }))
         return d
     }
 
@@ -235,7 +235,7 @@ impl Lower {
         }
         let cell = self.operand(cg, args[0], [args[1]])
         let i = self.expr(cg, args[1])
-        let p = self.vec_place(cg, cell, i, lanes, Pos { line: e.line, col: e.col })
+        let p = self.vec_place(cg, cell, i, lanes, Pos { line: e.line, col: e.col, file: 0 })
         self.add(Inst.LoadAt(d, p, 0, VECTOR_BYTES))
         return d
     }
@@ -255,7 +255,7 @@ impl Lower {
         if late { holder = self.place(cg, recv) }
         let cell = self.temp(Type.TPtr)
         self.add(Inst.Cow(cell, cg.type_of(args[0].id), holder))
-        let p = self.vec_place(cg, cell, i, lanes, Pos { line: e.line, col: e.col })
+        let p = self.vec_place(cg, cell, i, lanes, Pos { line: e.line, col: e.col, file: 0 })
         self.add(Inst.StoreAt(p, 0, v, VECTOR_BYTES))
         return -1
     }

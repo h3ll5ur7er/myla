@@ -166,7 +166,7 @@ From [[Language/Standard-library/Imgproc]].
 
 **std.image.imgproc**
 
-The module is a folder ([[MYLA-2004]]): [[lib/std/image/imgproc/imgproc.my]] only passes on what is public; the parts are internal: `pixels` (the public types, samples and borders, the filters' inner loops), `color` (with thresholds and histograms), `geometry` (resizing, warps, pyramids), `filters` (with the bilateral filter, the watershed and CLAHE), `median`, `rows` (float filters a row at a time), `morphology`, `edges` (corners and templates too), `regions` (components, contours, shapes), `quality`, `hough`, `features` (and the maps estimated from them), `motion` and `cases` (tests of sizes at the limits, which no program loads). A function of another file is never copied into a loop, so three small ones (`clampi`, `ifloor`, `f32r`) have a second copy where a loop calls them.
+The module is a folder ([[MYLA-2004]]): [[lib/std/image/imgproc/imgproc.my]] only passes on what is public; the parts are internal: `pixels` (the public types, samples and borders, the filters' inner loops), `color` (with thresholds and histograms), `geometry` (resizing, warps, pyramids), `filters` (with the bilateral filter, the watershed and CLAHE), `median`, `rows` (float filters a row at a time), `morphology`, `edges` (corners and templates too), `regions` (components, contours, shapes), `quality`, `hough`, `features` (and the maps estimated from them), `motion` and `cases` (tests of sizes at the limits, which no program loads). The small functions that loops of several parts call (`clampi`, `ifloor`, `f32r`) are in `pixels` alone: the compiler copies them into the loops ([[MYLA-2392]]).
 
 **How the filters are computed** ([[MYLA-2249]], [[MYLA-2330]])
 

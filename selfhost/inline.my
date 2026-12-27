@@ -2,19 +2,21 @@
 // (MYLA-162; wiki: Architecture/IR).
 //
 // A function whose lowered body is small, calls nothing, takes and gives
-// scalars only and owns nothing is copied into each of its callers in the
-// same module (so the source positions its traps report stay right): the
-// file that declares both, which the code generator's `inline_small` reads
-// from the declarations, not the names (a built-in type's method is named
-// after its type, not its module: MYLA-526). The
-// call's block ends with a store of each argument into a slot of its own (the
-// callee's parameter, a local of the caller now) and a jump into the copy,
-// each `ret` of the copy moves its value into the call's result and jumps to
-// a new block holding what followed the call. The copy's temporaries, slots
-// and blocks come after the caller's; its debug instructions go (what it
-// does is the caller's line). The runtime's helpers (`std.rt`) are the
-// first users: the executor's queues call a few one-line functions on every
-// frame they schedule.
+// scalars only and owns nothing is copied into each of its callers, of its
+// own file or another (MYLA-2392). What a copy's traps report is a line and
+// column of the file that declares the callee, so a position copied into
+// another file's function names that file from then on (`placed`,
+// `Pos.file`). The files are the declarations' (`CodeGen.module_of`), not
+// read from the names: a built-in type's method is named after its type, not
+// its module (MYLA-526). The call's block ends with a store of each argument
+// into a slot of its own (the callee's parameter, a local of the caller now)
+// and a jump into the copy, each `ret` of the copy moves its value into the
+// call's result and jumps to a new block holding what followed the call. The
+// copy's temporaries, slots and blocks come after the caller's; its debug
+// instructions go (what it does is the caller's line; under -g, whose line
+// tables would need them, nothing is copied). The runtime's helpers (`std.rt`)
+// are the first users: the executor's queues call a few one-line functions on
+// every frame they schedule.
 //
 // A vector of std.simd is a scalar in this: the copied body is one that
 // `by_value` (vector_values.my, MYLA-2281) has given its vectors as values, so
@@ -75,7 +77,7 @@ pub fun may_inline(params: [Type], ret: Option<Type>, lines: int32, vectors: boo
 
 // Whether `i` may be in a body copied into a caller: it names only
 // temporaries and slots (no function, no string, nothing owned).
-#test(Inst.Bin(2, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 1, Pos { line: 0, col: 0 }))[true]
+#test(Inst.Bin(2, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 1, Pos { line: 0, col: 0, file: 0 }))[true]
 #test(Inst.Str(0, "x"))[false] // a string's cell
 #test(Inst.Call(0, "f", []))[false] // a function's name
 fun copyable(i: Inst) -> bool {
@@ -120,7 +122,7 @@ fun debug_only(i: Inst) -> bool {
 // result, by address (a parameter word holding a pointer: its slot is 8
 // bytes, not the value inline) and call other functions; a function takes
 // and gives scalars and calls nothing.
-#test(ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Load(0, 0), Inst.Bin(1, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 0, col: 0 })], term: Term.Ret(1) }]), false)[true]
+#test(ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Load(0, 0), Inst.Bin(1, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 0, col: 0, file: 0 })], term: Term.Ret(1) }]), false)[true]
 #test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "g", [])], term: Term.Ret(0) }]), false)[false] // a function calls nothing
 #test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "g", [])], term: Term.Ret(0) }]), true)[true] // a method may (MYLA-947)
 #test(ir_func_of([Slot { name: "s", ty: Type.TStr, size: 8, word: 0, owns: true, inline: false, scope: -1 }], [], [IrBlock { insts: [], term: Term.Ret(-1) }]), true)[false] // a slot that owns
@@ -189,38 +191,6 @@ fun sret_slot(f: IrFunc) -> bool {
     return f.slots.len() > 0 && f.slots[0].word == 0 && f.slots[0].name == RESULT_SLOT
 }
 
-// Whether the copyable body `f` has nothing that reports a position: no
-// check (a checked build's of an overflow is one too), trap or division (by
-// zero). A copy in another module's function would report its own file with
-// the callee's line (MYLA-947). A block no path reaches, such as the `trap
-// match` after an `if` that gives a value, makes no code and counts for
-// nothing (MYLA-2350).
-#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]))[true]
-#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [Inst.Check(0, "overflow", Pos { line: 3, col: 1 })], term: Term.Ret(-1) }]))[false]
-#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "/", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]))[false] // a division by zero
-#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]))[false]
-#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]))[true] // no path to the trap
-#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [Inst.Const(0, Type.TBool, 1)], term: Term.Br(0, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]))[false] // one path to it
-pub fun reports_no_position(f: IrFunc) -> bool {
-    let reach = reachable_blocks(f)
-    for k in 0..f.blocks.len() {
-        if !reach[k] { continue }
-        let b = f.blocks[k]
-        for i in b.insts {
-            match i {
-                Inst.Check(v, kind, pos) => { return false },
-                Inst.Bin(d, op, lt, rt, a, b2, pos) => { if op == "/" || op == "%" { return false } },
-                _ => {},
-            }
-        }
-        match b.term {
-            Term.Trap(kind, pos) => { return false },
-            _ => {},
-        }
-    }
-    return true
-}
-
 // A temporary of the callee as the caller's (-1, none, stays): the
 // argument it reads when `sub` names one, else moved by `off`.
 #test(-1, 10, [])[-1] // no temporary stays none
@@ -265,11 +235,25 @@ fun read_only_params(f: IrFunc) -> [int32] {
     return ro
 }
 
+// The position `p` of a function of the file `own`, copied into one of the
+// file `into` (numbered from 1, as `Pos.file` does): 0 is the caller's own
+// file now, and a position the callee has from a third file stays that one's.
+#test(Pos { line: 3, col: 9, file: 0 }, 2, 5)[Pos { line: 3, col: 9, file: 2 }]
+#test(Pos { line: 3, col: 9, file: 0 }, 5, 5)[Pos { line: 3, col: 9, file: 0 }]
+#test(Pos { line: 3, col: 9, file: 7 }, 2, 5)[Pos { line: 3, col: 9, file: 7 }]
+#test(Pos { line: 3, col: 9, file: 5 }, 2, 5)[Pos { line: 3, col: 9, file: 0 }] // copied out of the caller's file and back
+fun placed(p: Pos, own: int32, into: int32) -> Pos {
+    let file = if p.file == 0 { own } else { p.file }
+    return Pos { line: p.line, col: p.col, file: if file == into { 0 } else { file } }
+}
+
 // The callee's instruction `i` (copyable, not debug only) as the caller's:
-// temporaries moved by `to` (or replaced, `sub`), slots by `so`.
-#test(Inst.Store(1, 0), 10, 3, [-1])[Inst.Store(4, 10)]
-#test(Inst.Cmp(2, "<", Type.TInt(64, true), 0, 1), 10, 3, [5, -1, -1])[Inst.Cmp(12, "<", Type.TInt(64, true), 5, 11)] // %t0 read the argument %t5
-fun moved(i: Inst, to: int32, so: int32, sub: [int32]) -> Inst {
+// temporaries moved by `to` (or replaced, `sub`), slots by `so`; its
+// position as `placed` has it.
+#test(Inst.Store(1, 0), 10, 3, [-1], 1, 1)[Inst.Store(4, 10)]
+#test(Inst.Cmp(2, "<", Type.TInt(64, true), 0, 1), 10, 3, [5, -1, -1], 1, 1)[Inst.Cmp(12, "<", Type.TInt(64, true), 5, 11)] // %t0 read the argument %t5
+#test(Inst.Check(0, "shift", Pos { line: 3, col: 9, file: 0 }), 10, 3, [-1], 2, 1)[Inst.Check(10, "shift", Pos { line: 3, col: 9, file: 2 })]
+fun moved(i: Inst, to: int32, so: int32, sub: [int32], own: int32, into: int32) -> Inst {
     return match i {
         Inst.Const(d, t, v) => Inst.Const(tmp(d, to, sub), t, v),
         Inst.Load(d, s) => Inst.Load(tmp(d, to, sub), s + so),
@@ -279,14 +263,14 @@ fun moved(i: Inst, to: int32, so: int32, sub: [int32]) -> Inst {
         Inst.LoadAt(d, p, off, w) => Inst.LoadAt(tmp(d, to, sub), tmp(p, to, sub), off, w),
         Inst.StoreAt(p, off, v, w) => Inst.StoreAt(tmp(p, to, sub), off, tmp(v, to, sub), w),
         Inst.Mov(d, v) => Inst.Mov(tmp(d, to, sub), tmp(v, to, sub)),
-        Inst.Bin(d, op, lt, rt, a, b, pos) => Inst.Bin(tmp(d, to, sub), op, lt, rt, tmp(a, to, sub), tmp(b, to, sub), pos),
+        Inst.Bin(d, op, lt, rt, a, b, pos) => Inst.Bin(tmp(d, to, sub), op, lt, rt, tmp(a, to, sub), tmp(b, to, sub), placed(pos, own, into)),
         Inst.Cmp(d, op, t, a, b) => Inst.Cmp(tmp(d, to, sub), op, t, tmp(a, to, sub), tmp(b, to, sub)),
         Inst.Un(d, op, t, a) => Inst.Un(tmp(d, to, sub), op, t, tmp(a, to, sub)),
         Inst.Cast(d, from_t, to_t, a) => Inst.Cast(tmp(d, to, sub), from_t, to_t, tmp(a, to, sub)),
         Inst.Rt(d, name, args) => Inst.Rt(tmp(d, to, sub), name, tmps(args, to, sub)),
         Inst.Intr(d, op, args) => Inst.Intr(tmp(d, to, sub), op, tmps(args, to, sub)),
         Inst.Global(d, sym, w) => Inst.Global(tmp(d, to, sub), sym, w),
-        Inst.Check(v, kind, pos) => Inst.Check(tmp(v, to, sub), kind, pos),
+        Inst.Check(v, kind, pos) => Inst.Check(tmp(v, to, sub), kind, placed(pos, own, into)),
         Inst.Call(d, name, args) => Inst.Call(tmp(d, to, sub), name, tmps(args, to, sub)),
         _ => i,
     }
@@ -311,11 +295,12 @@ fun addr_slot(f: IrFunc, t: int32) -> int32 {
     return -1
 }
 
-// `f` with each call to one of `names` (whose lowered bodies are `bodies`,
-// each inlinable) replaced by a copy of the body.
-#test(ir_func_of([], [Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 4), Inst.Call(1, "inc", [0])], term: Term.Ret(1) }]), ["inc"], [ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Load(0, 0), Inst.Const(1, Type.TInt(64, true), 1), Inst.Bin(2, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 1, Pos { line: 0, col: 0 })], term: Term.Ret(2) }])])[ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: -1, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 4)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Const(3, Type.TInt(64, true), 1), Inst.Bin(4, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 3, Pos { line: 0, col: 0 }), Inst.Mov(1, 4)], term: Term.Jmp(2) }, IrBlock { insts: [], term: Term.Ret(1) }])] // the read-only parameter is the argument itself
-#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "inc", [])], term: Term.Become }]), ["inc"], [ir_func_of([], [], [IrBlock { insts: [], term: Term.Ret(-1) }])])[ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "inc", [])], term: Term.Become }])] // a become's call stays (MYLA-263)
-pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
+// `f`, a function of the file `into`, with each call to one of `names` (whose
+// lowered bodies are `bodies`, each inlinable, of the files `files`) replaced
+// by a copy of the body.
+#test(ir_func_of([], [Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 4), Inst.Call(1, "inc", [0])], term: Term.Ret(1) }]), 1, ["inc"], [ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Load(0, 0), Inst.Const(1, Type.TInt(64, true), 1), Inst.Bin(2, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 1, Pos { line: 0, col: 0, file: 0 })], term: Term.Ret(2) }])], [1])[ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: -1, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 4)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Const(3, Type.TInt(64, true), 1), Inst.Bin(4, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 3, Pos { line: 0, col: 0, file: 0 }), Inst.Mov(1, 4)], term: Term.Jmp(2) }, IrBlock { insts: [], term: Term.Ret(1) }])] // the read-only parameter is the argument itself
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "inc", [])], term: Term.Become }]), 1, ["inc"], [ir_func_of([], [], [IrBlock { insts: [], term: Term.Ret(-1) }])], [1])[ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "inc", [])], term: Term.Become }])] // a become's call stays (MYLA-263)
+pub fun inline_calls(f: IrFunc, into: int32, names: [str], bodies: [IrFunc], files: [int32]) -> IrFunc {
     var g = f
     var order: [int32] = []
     // the blocks in emission order, each looked at once; a block holding
@@ -466,7 +451,7 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
                     _ => debug_only(i),
                 }
                 if !gone {
-                    insts.push(moved(i, to, so, sub))
+                    insts.push(moved(i, to, so, sub, files[which], into))
                 }
             }
             let term = match cb.term {
@@ -479,6 +464,7 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
                     if v >= 0 && gives_vector(callee) { insts.push(Inst.StoreAt(sret, 0, tmp(v, to, sub), VECTOR_BYTES)) }
                     Term.Jmp(cont)
                 },
+                Term.Trap(kind, pos) => Term.Trap(kind, placed(pos, files[which], into)),
                 _ => cb.term,
             }
             g.blocks.push(IrBlock { insts: insts, term: term })

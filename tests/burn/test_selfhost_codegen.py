@@ -1327,9 +1327,8 @@ class SelfHostedCodegenParity(unittest.TestCase):
         # MYLA-947: a small `var self` method of a struct in another module
         # (its receiver and its `Option` result by address, a call of a
         # method on its slow path) is copied into its caller, as a reader's
-        # `bits` in a decoder's loop; one whose copy would report a position
-        # (a division) stays a call, so its trap still names its own file. The
-        # trap an `if` value leaves behind, on no path, isn't one (MYLA-2350)
+        # `bits` in a decoder's loop; so is one that divides, and the error
+        # in its copy still names its own file (MYLA-2392)
         module = (
             "pub struct Bits {\n"
             "    acc: uint64,\n"
@@ -1401,9 +1400,8 @@ class SelfHostedCodegenParity(unittest.TestCase):
         body = self._whole_function_asm(asm, "main")
         self.assertNotIn("call myla_pkg$m$Bits.take", body)
         self.assertIn("call myla_pkg$m$Bits.refill", body)
-        self.assertIn("call myla_pkg$m$Bits.per\n", body)
-        self.assertNotIn("call myla_pkg$m$Bits.most", body)
-        self.assertIn("call myla_pkg$m$Bits.per_most", body)
+        for name in ("per", "most", "per_most"):
+            self.assertNotIn(f"call myla_pkg$m$Bits.{name}", body)
 
     def test_plain_fills_and_slices_copy_blocks(self) -> None:
         # MYLA-949, MYLA-951: `list.filled` and a slice of elements that hold

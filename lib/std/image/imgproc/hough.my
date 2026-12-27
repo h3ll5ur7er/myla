@@ -7,7 +7,7 @@ from std.linalg.vector32 import Vec2
 import std.float as fl
 import std.list as list_m
 import std.random as random
-from .pixels import Border, clampi, iabs, round_even
+from .pixels import Border, clampi, f32r, iabs, ifloor, round_even
 from .color import gray
 from .geometry import solve
 from .filters import sobel
@@ -38,25 +38,6 @@ pub struct Circle {
     center: Vec2,
     radius: float32,
     votes: int,
-}
-
-// `x` rounded to float32, kept as float64. (`filters` has its own: only a
-// function of the same file is copied into a loop.)
-fun f32r(x: float64) -> float64 {
-    return (x as float32) as float64
-}
-
-// `pixels`' function of this name, here because only a function of the same file
-// is copied into a loop.
-fun ifloor(x: float64) -> int {
-    if !(x > -1073741824.0) {
-        return if x != x { 0 } else { -1073741824 }
-    }
-    if x > 1073741824.0 {
-        return 1073741824
-    }
-    let i = x as int
-    return if (i as float64) > x { i - 1 } else { i }
 }
 
 // `v` (well within ±2^30) rounded to the nearest integer, halves to even,

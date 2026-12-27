@@ -53,7 +53,7 @@ impl Lower {
                 n = self.konst(int, (if name == "rotate_left" { k } else { -k }) & (bits - 1) as int64)
             } else if name == "rotate_right" {
                 let back = self.temp(int)
-                self.add(Inst.Bin(back, "-", int, int, self.konst(int, 0), n, Pos { line: 0, col: 0 }))
+                self.add(Inst.Bin(back, "-", int, int, self.konst(int, 0), n, Pos { line: 0, col: 0, file: 0 }))
                 n = back
             }
             x = self.int_intr(unsigned, Intrinsic.Rotl(bits), [x, n])
@@ -72,7 +72,7 @@ impl Lower {
             // (a bit above the number's own ends the count for 0)
             if bits < 32 {
                 let above = self.temp(int)
-                self.add(Inst.Bin(above, "|", int, int, x, self.konst(int, 1i64 << bits as int64), Pos { line: 0, col: 0 }))
+                self.add(Inst.Bin(above, "|", int, int, x, self.konst(int, 1i64 << bits as int64), Pos { line: 0, col: 0, file: 0 }))
                 x = above
             }
             return self.int_intr(int, Intrinsic.TrailingZeros(wide), [x])
@@ -80,7 +80,7 @@ impl Lower {
         let zeros = self.int_intr(int, Intrinsic.LeadingZeros(wide), [x])
         if bits >= 32 { return zeros }
         let own = self.temp(int)
-        self.add(Inst.Bin(own, "-", int, int, zeros, self.konst(int, (32 - bits) as int64), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(own, "-", int, int, zeros, self.konst(int, (32 - bits) as int64), Pos { line: 0, col: 0, file: 0 }))
         return own
     }
 

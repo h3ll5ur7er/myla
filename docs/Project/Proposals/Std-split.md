@@ -389,7 +389,7 @@ All 124 cases run as before, 10 of them in `cases`.
 
 As in the table; `rect_morph` and the two passes under it went to `morphology`, which leaves one circle less. The tests of sizes past the limits are `cases`. 46 of 147 private declarations became `pub` in an internal part.
 
-Only a function of the caller's own file is copied into a loop. Cut plainly, `clahe` took 31% more instructions, `canny` 19%, `optical_flow` 18% and `hough_circles` 9%, for the calls of `clampi`, `ifloor` and `f32r`. A second copy of these stands where such a loop is, and `canny` and `flood_fill` take std.int's `abs`, a method, which is copied. Then every function takes the instructions it took, but for `clahe` (+3.2%). The parts `rows` and `median` came later the same day, with [[MYLA-2330]]'s faster filters.
+Only a function of the caller's own file is copied into a loop. Cut plainly, `clahe` took 31% more instructions, `canny` 19%, `optical_flow` 18% and `hough_circles` 9%, for the calls of `clampi`, `ifloor` and `f32r`. A second copy of these stands where such a loop is, and `canny` and `flood_fill` take std.int's `abs`, a method, which is copied. Then every function takes the instructions it took, but for `clahe` (+3.2%). The parts `rows` and `median` came later the same day, with [[MYLA-2330]]'s faster filters. Since [[MYLA-2392]] a small function is copied from any file, and the second copies are gone.
 
 | File | Lines |
 | --- | --: |
