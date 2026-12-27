@@ -229,7 +229,7 @@ class Helpers(unittest.TestCase):
                     self.assertEqual(run(build(self.PATH, os.path.join(tmp, "prog"), *flags)), want)
 
     def test_a_helper_of_another_module(self) -> None:
-        # copied too, but not one that could report a line of its own file
+        # copied too, one that divides as well, whose error names its own file (MYLA-2392)
         with tempfile.TemporaryDirectory() as tmp:
             write_program(tmp, "from std.simd import Vector, int32x4\n"
                           "pub fun plus(a: int32x4, k: int) -> int32x4 { return a + int32x4.splat(k) }\n"
@@ -237,7 +237,7 @@ class Helpers(unittest.TestCase):
             path = write_program(tmp, "from std.simd import Vector, int32x4\nfrom std.process import args\nfrom .helpers import plus, over\n"
                                  "fun main() {\n    let a = plus(int32x4.splat(3), 4)\n    print(a.sum())\n    print(over(a, args().len() - 1).sum())\n}\n")
             called = set(re.findall(r"\t(?:call|bl) myla_(helpers\S+)", assembly(path)))
-            self.assertEqual(called, {"helpers$over"})
+            self.assertEqual(called, set())
             binary = build(path, os.path.join(tmp, "prog"))
             self.assertEqual(run(binary, "x", "y"), selfhost_run(path, ["x", "y"]))
             self.assertRegex(run(binary)[1], r"(?s)division by zero.*helpers\.my:3:")

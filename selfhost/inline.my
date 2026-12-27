@@ -8,15 +8,15 @@
 // another file's function names that file from then on (`placed`,
 // `Pos.file`). The files are the declarations' (`CodeGen.module_of`), not
 // read from the names: a built-in type's method is named after its type, not
-// its module (MYLA-526). The call's block ends with a store of each argument into a slot of its own (the
-// callee's parameter, a local of the caller now) and a jump into the copy,
-// each `ret` of the copy moves its value into the call's result and jumps to
-// a new block holding what followed the call. The copy's temporaries, slots
-// and blocks come after the caller's; its debug instructions go (what it
-// does is the caller's line; under -g, whose line tables would need them,
-// nothing is copied). The runtime's helpers (`std.rt`) are the
-// first users: the executor's queues call a few one-line functions on every
-// frame they schedule.
+// its module (MYLA-526). The call's block ends with a store of each argument
+// into a slot of its own (the callee's parameter, a local of the caller now)
+// and a jump into the copy, each `ret` of the copy moves its value into the
+// call's result and jumps to a new block holding what followed the call. The
+// copy's temporaries, slots and blocks come after the caller's; its debug
+// instructions go (what it does is the caller's line; under -g, whose line
+// tables would need them, nothing is copied). The runtime's helpers (`std.rt`)
+// are the first users: the executor's queues call a few one-line functions on
+// every frame they schedule.
 //
 // A vector of std.simd is a scalar in this: the copied body is one that
 // `by_value` (vector_values.my, MYLA-2281) has given its vectors as values, so
@@ -236,8 +236,8 @@ fun read_only_params(f: IrFunc) -> [int32] {
 }
 
 // The position `p` of a function of the file `own`, copied into one of the
-// file `into` (numbered from 1, as `Pos.file` does): 0 is the caller's own now, and a
-// position the callee has from a third file stays that one's.
+// file `into` (numbered from 1, as `Pos.file` does): 0 is the caller's own
+// file now, and a position the callee has from a third file stays that one's.
 #test(Pos { line: 3, col: 9, file: 0 }, 2, 5)[Pos { line: 3, col: 9, file: 2 }]
 #test(Pos { line: 3, col: 9, file: 0 }, 5, 5)[Pos { line: 3, col: 9, file: 0 }]
 #test(Pos { line: 3, col: 9, file: 7 }, 2, 5)[Pos { line: 3, col: 9, file: 7 }]
