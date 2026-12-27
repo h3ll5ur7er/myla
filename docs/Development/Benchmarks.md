@@ -513,6 +513,40 @@ The predictions are the same to the last digit everywhere. The fill's kernel sit
 
 **What it costs.** The compiler compiling its sources of `d673ec9a` runs 0.25 % more instructions (15,064 to 15,101 M), `examples/regressions.my` 0.08 %. `build/myla` grows by 196 kB (1.5 %), 89 kB of it std.simd's text.
 
+### Pictures
+
+[[MYLA-2249]] and [[MYLA-1402]], measured 2026-12-27, before at `743be966`: the fastest of 14 runs, before and after in turn. A picture is a megapixel of `probes.py images`, in ms. The pixels are the same.
+
+| [[lib/std/image/imgproc.my]] | Before | After | Under Node, before | after |
+| --- | --: | --: | --: | --: |
+| `gaussian_blur`, sigma 2, RGB | 92.2 | 17.3 | 94.6 | 21.0 |
+| the same, grey | 17.6 | 5.2 | 28.8 | 6.2 |
+| the same, grey of 16 bits (the row pass only) | 23.0 | 16.5 | 36.3 | 26.2 |
+| the same, RGB of `float32` | 104 | 70.8 | 139 | 82.9 |
+| `resize` to 400 x 400, RGB | 13.3 | 6.5 | 21.2 | 7.4 |
+| `resize` to 1500 x 1500, Lanczos, RGB | 88.6 | 40.2 | 118 | 44.5 |
+| `resize` to 400 x 400, RGB of `float32` | 19.1 | 21.2 | 32.4 | 28.9 |
+| `sobel`, grey | 5.6 | 2.5 | | |
+| `harris`, grey | 94.5 | 63.3 | | |
+| `ssim`, grey | 164 | 123 | | |
+| `unsharp_mask`, RGB | 140 | 102 | | |
+| `pyr_down`, RGB | 78.6 | 54.4 | | |
+
+Much of the blur's gain is memory: it keeps one list of whole numbers as large as the picture where it had five. The row pass of a float `resize` stays plain: two rows at once, a lane each, took as long.
+
+| [[lib/std/draw.my]], 512 x 512 pixels, ns a pixel | Before | After |
+| --- | --: | --: |
+| a translucent fill over translucent pixels | 9.7 | 4.1 |
+| `draw_image`, opaque RGBA | 15.3 | 0.55 |
+| the same with opacity 0.5 | 17.6 | 2.3 |
+| RGB; grey | 13.8; 12.9 | 2.0 |
+| RGBA under a clip path | 17.0 | 6.9 |
+| RGBA with alphas over translucent pixels | 21.3 | 5.8 |
+| `end_layer`, an empty layer over an opaque picture | 0.78 | 0.30 |
+| `end_layer`, a translucent one | 5.8 | 2.6 |
+
+What leads in imgproc now, a megapixel in ms: `ssim` 123, `unsharp_mask` 102, `median` 92, `box_blur` RGB 69, `rotate` 68, `harris` 63, `convolve` 3 x 3 RGB 58, `blend` RGB 56 ([[MYLA-2330]]).
+
 ### Under Node
 
 [[MYLA-2244]] and [[MYLA-2295]]: the same loops built for wasm32, run by Node 22 on the same machine (`probes.py simd_wasm`, `benchmarks/results/2026-12-26-simd-wasm.json`; the other columns in turn the same day). The *bodies* are what `std.simd` was on wasm32 before. *Vectors in locals* keeps the dispatch loop of D125; `std.simd` has the loops of [[selfhost/wasm_flow.my]] too. The last column is the plain loops since every function has those loops and locals ([[MYLA-2296]], below).
