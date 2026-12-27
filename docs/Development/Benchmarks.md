@@ -303,7 +303,7 @@ At 4096 points Myla runs 5.1 times C's instructions (callgrind, the two-list ver
 `benchmarks/kernels/` holds nine inner loops (a dot product, a matrix product and a 3x3 convolution in both widths of float, a blur and a blend of bytes, a hash) in Myla and in C, and `run.py`, which builds the C with and without vectors and prints nanoseconds and instructions a step. `probes.py` repeats the other measurements of [[Project/Proposals/Hardware-acceleration]], where the results are read: rewritten assembly, C's loops inside a training, a 4K frame and its conversion for the screen, tasks, an OpenGL ES call.
 
     python3 benchmarks/kernels/run.py [--rounds N] [--json FILE]
-    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|simd|simd_wasm|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|images|simd|simd_wasm|gl
 
 Myla's scalar code took 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`, from before [[MYLA-2033]].
 
@@ -532,6 +532,40 @@ The predictions are those of x86-64, to the last digit.
 The predictions are the same to the last digit everywhere. The fill's kernel sits in a method of lists; its checks leave its loops since [[MYLA-2305]] (1.31 ns a pixel before that). A program with nn is 3 to 7 KB larger, one with lib/ui between 3 KB smaller and 1 KB larger.
 
 **What it costs.** The compiler compiling its sources of `d673ec9a` runs 0.25 % more instructions (15,064 to 15,101 M), `examples/regressions.my` 0.08 %. `build/myla` grows by 196 kB (1.5 %), 89 kB of it std.simd's text.
+
+### Pictures
+
+[[MYLA-2249]] and [[MYLA-1402]], measured 2026-12-27, before at `743be966`: the fastest of 14 runs (15 of the drawing), before and after in turn. A picture is a megapixel of `probes.py images`, in ms. The pixels are the same.
+
+| [[lib/std/image/imgproc.my]] | Before | After | Under Node, before | after |
+| --- | --: | --: | --: | --: |
+| `gaussian_blur`, sigma 2, RGB | 92.2 | 17.3 | 94.6 | 21.0 |
+| the same, grey | 17.6 | 5.2 | 28.8 | 6.2 |
+| the same, grey of 16 bits (the row pass only) | 23.0 | 16.5 | 36.3 | 26.2 |
+| the same, RGB of `float32` | 104 | 70.8 | 139 | 82.9 |
+| `resize` to 400 x 400, RGB | 13.3 | 6.5 | 21.2 | 7.4 |
+| `resize` to 1500 x 1500, Lanczos, RGB | 88.6 | 40.2 | 118 | 44.5 |
+| `resize` to 400 x 400, RGB of `float32` | 19.1 | 21.2 | 32.4 | 28.9 |
+| `sobel`, grey | 5.6 | 2.5 | | |
+| `harris`, grey | 94.5 | 63.3 | | |
+| `ssim`, grey | 164 | 123 | | |
+| `unsharp_mask`, RGB | 140 | 102 | | |
+| `pyr_down`, RGB | 78.6 | 54.4 | | |
+
+Much of the blur's gain is memory: it keeps one list of whole numbers as large as the picture where it had six. The row pass of a float `resize` stays plain: two rows at once, a lane each, took as long.
+
+| [[lib/std/draw.my]], 512 x 512 pixels, ns a pixel | Before | After |
+| --- | --: | --: |
+| a translucent fill over translucent pixels | 9.7 | 4.1 |
+| `draw_image`, opaque RGBA | 15.3 | 0.55 |
+| the same with opacity 0.5 | 17.6 | 2.3 |
+| RGB; grey | 13.8; 12.9 | 2.0 |
+| RGBA under a clip path | 17.0 | 6.9 |
+| RGBA with alphas over translucent pixels | 21.3 | 5.8 |
+| `end_layer`, an empty layer over an opaque picture | 0.78 | 0.30 |
+| `end_layer`, a translucent one | 5.8 | 2.6 |
+
+What leads in imgproc now, a megapixel in ms: `ssim` 123, `unsharp_mask` 102, `median` 92, `box_blur` RGB 69, `rotate` 68, `harris` 63, `convolve` 3 x 3 RGB 58, `blend` RGB 56 ([[MYLA-2330]]).
 
 ### Under Node
 

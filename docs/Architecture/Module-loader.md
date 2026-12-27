@@ -44,7 +44,7 @@ The library root holds two libraries ([[MYLA-1181]], D350 as proposed): `std/` a
 | --- | --- |
 | `std.rt` | the runtime, which the loader adds to a native program itself |
 | `std.platform.linux_calls`, `path_style`, `memory`, and the copies for a target `linux_calls_aarch64`, `path_style_windows`, `platform_wasm`, `platform_windows`; `std.system_error_windows` | the platform layer; a copy is read for the module it replaces (`for_target`) |
-| `std.pixels` | samples moved in blocks and pixels converted a machine word at a time, for std.image (`to_bgra`, crops, pastes, flips), std.window and Windows' std.platform ([[MYLA-2032]], [[MYLA-2071]]) |
+| `std.pixels` | samples moved in blocks and pixels converted a machine word at a time, for std.image (`to_bgra`, crops, pastes, flips), std.window and Windows' std.platform ([[MYLA-2032]], [[MYLA-2071]]); with vectors, colours and pictures laid over pixels for std.draw (`blend_opaque`, `blend_any`, `blend_over`) and bytes to numbers and back for imgproc ([[MYLA-2246]], [[MYLA-1402]], [[MYLA-2249]]) |
 | `std.window.x11`, `x11_wm`, `wayland`, `xkb`, `keys`, `cursor`, `windows`, `page` | the window systems under std.window |
 | `std.regex.syntax`, `program`, `dfa`, `pike`, `cases` | std.regex's parser, instructions, engines and tests ([[MYLA-2004]]) |
 | `std.image.jpeg.tables`, `decoder`, `encoder`, `cases` | std.image.jpeg's two directions, what they share, and the tests ([[MYLA-2004]]) |
