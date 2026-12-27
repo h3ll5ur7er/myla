@@ -187,6 +187,13 @@ pub fun ifloor(x: float64) -> int {
     return if (i as float64) > x { i - 1 } else { i }
 }
 
+// `x` rounded to float32, kept as float64.
+#test(0.5)[0.5]
+#test(16777217.0)[16777216.0]
+pub fun f32r(x: float64) -> float64 {
+    return (x as float32) as float64
+}
+
 // `x` rounded to the nearest integer, halves to even (as OpenCV's cvRound).
 #test(2.5)[2]
 #test(3.5)[4]

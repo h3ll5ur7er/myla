@@ -6,23 +6,11 @@ from std.linalg.vector32 import Vec2
 import std.float as fl // `abs`, `exp`, `sqrt`
 import std.list as list_m
 import std.option as option_m // `expect`
-from .pixels import Border, ifloor, clamp_u8, border_table, image8
+from .pixels import Border, clampi, ifloor, clamp_u8, border_table, image8
 from .color import gray
 from .geometry import pyr_down
 
 // ---- motion ----
-
-// `v` held to `lo` to `hi`: `pixels` has it for the others, but only a function
-// of the same file is copied into a loop.
-fun clampi(v: int, lo: int, hi: int) -> int {
-    if v < lo {
-        return lo
-    }
-    if v > hi {
-        return hi
-    }
-    return v
-}
 
 // The samples of `img` (w by h, 0 to 255) at the `n` by `n` window whose
 // top left is (x, y), bilinear, the border replicated, scaled to 0 to 1.

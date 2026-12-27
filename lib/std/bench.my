@@ -42,8 +42,8 @@ const BUDGET_NS: int64 = 1000000000
 const MIN_RUNS: int = 5
 const MAX_RUNS: int = 1000
 
-// `v`, through a call the compiler doesn't see through: it doesn't inline a
-// function of another module, so code whose result goes here isn't dead.
+// `v`, through a call the compiler doesn't see through: it never inlines a
+// generic function, so code whose result goes here isn't dead.
 pub fun black_box<T>(v: T) -> T {
     return v
 }
