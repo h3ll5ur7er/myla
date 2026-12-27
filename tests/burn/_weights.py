@@ -10,19 +10,22 @@ but for the suites that changed after them (MYLA-2057, MYLA-2058), whose
 times are worked out from those: test_genbeya_lite, test_std_modules,
 test_ui_native, test_harness_set, test_run_examples, and test_wasm_page on
 aarch64 and Windows; and test_doc_blocks, _b and _c, a third each of what the
-one suite took, less the eighth it no longer does twice (MYLA-2385)."""
+one suite took, less the eighth it no longer does twice (MYLA-2385); and
+test_std_modules and _b, half each of the one suite's in the runs 52128990657
+and 52138865097 of 2026-12-27 (MYLA-2386)."""
 
 DEFAULT = 3
 
 WEIGHTS = {
     "aarch64-linux": {
-        "test_std_modules": 214,
         "test_lsp": 200,
         "test_wasm": 186,
         "test_ui": 168,
         "test_ui_b": 166,
         "test_genbeya_lite": 156,
         "test_ui_c": 136,
+        "test_std_modules": 128,
+        "test_std_modules_b": 128,
         "test_std_cache": 126,
         "test_test_native": 123,
         "test_ui_native": 116,
@@ -89,7 +92,6 @@ WEIGHTS = {
     },
     "x86_64-linux": {
         "test_wasm_page": 462,
-        "test_std_modules": 434,
         "test_ui": 293,
         "test_lsp": 270,
         "test_aarch64": 266,
@@ -97,6 +99,8 @@ WEIGHTS = {
         "test_ui_b": 232,
         "test_wasm": 226,
         "test_windows": 198,
+        "test_std_modules": 190,
+        "test_std_modules_b": 190,
         "test_genbeya_lite": 178,
         "test_ui_native": 171,
         "test_test_native": 159,
@@ -176,7 +180,8 @@ WEIGHTS = {
         "test_stdio": 5,
     },
     "x86_64-windows": {
-        "test_std_modules": 607,
+        "test_std_modules": 385,
+        "test_std_modules_b": 385,
         "test_std_cache": 295,
         "test_lsp": 294,
         "test_ui_b": 279,
