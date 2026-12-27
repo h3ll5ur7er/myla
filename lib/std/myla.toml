@@ -21,6 +21,7 @@ internal = [
     "http.*",
     "font.*",
     "i18n.*",
+    "compress.*",
     # std.image.jpeg's tables, decoder, encoder and cases
     "image.jpeg.*",
     # the window systems under std.window (all but `com` and `mirror`, which

@@ -13,7 +13,6 @@ from .message import Request, Response, response
 from .server import WRITE_STEP, Link
 
 // --- routing (D202, MYLA-613) ------------------------------------------------
-
 //
 // A route answers the requests of a method ("*" for any) whose path matches
 // its pattern, with its handler; a router holds its routes under a base path

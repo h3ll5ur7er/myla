@@ -1,0 +1,82 @@
+// std.compress.sums: the checksums of gzip and zlib. Internal to std.compress.
+
+import std.bytes as bytes_m
+
+// --- The checksums ------------------------------------------------------------------
+//
+// CRC-32 and Adler-32 as std.checksum computes them (`crc32_update_bytes`,
+// `adler32_update_bytes`), over a part of the bytes, with the CRC's tables
+// kept in the decoder: std.checksum's take a whole list and make the tables at
+// each call, and the decoder sums its output a part at a time. Slicing the
+// part out for them took `gunzip` of 100 MB from 526 to 802 ms (MYLA-376),
+// and of 36 MB from 253 to 372 ms (MYLA-428).
+
+// CRC-32's eight tables of slicing by 8: entry k * 256 + x is the register
+// after the byte x and k zero bytes (the first, k = 0, every CRC-32 has).
+pub fun crc_tables() -> [uint32] {
+    var t: [uint32] = []
+    for x in 0..256 {
+        var c = x as uint32
+        for i in 0..8 {
+            if (c & 1u32) != 0u32 { c = 0xEDB88320u32 ^ (c >> 1u32) } else { c = c >> 1u32 }
+        }
+        t.push(c)
+    }
+    var k = 256
+    while k < 2048 {
+        let prev = t[k - 256]
+        t.push((prev >> 8u32) ^ t[(prev & 0xFFu32) as int])
+        k += 1
+    }
+    return t
+}
+
+// The CRC-32 (CRC-32/ISO-HDLC, as zlib, gzip and PNG compute it) of the
+// bytes behind `crc` followed by b[from:to]; `t`: `crc_tables()`.
+#test(crc_tables(), 0u32, bytes_m.from_str("123456789"), 0, 9)[0xCBF43926u32]
+#test(crc_tables(), 0u32, bytes_m.from_str("x123456789y"), 1, 10)[0xCBF43926u32]
+#test(crc_tables(), crc32_part(crc_tables(), 0u32, bytes_m.from_str("1234"), 0, 4), bytes_m.from_str("56789"), 0, 5)[0xCBF43926u32]
+#test(crc_tables(), 0u32, bytes_m.from_str("The quick brown fox jumps over the lazy dog"), 0, 43)[0x414FA339u32]
+#test(crc_tables(), 0u32, bytes_m.from_str(""), 0, 0)[0u32]
+pub fun crc32_part(t: [uint32], crc: uint32, b: [uint8], from_i: int32, to: int32) -> uint32 {
+    var c = crc ^ 0xFFFFFFFFu32
+    var i = from_i
+    while i + 8 <= to {
+        c = c ^ ((b[i] as uint32) | ((b[i + 1] as uint32) << 8u32) | ((b[i + 2] as uint32) << 16u32) |
+            ((b[i + 3] as uint32) << 24u32))
+        c = t[1792 + (c & 0xFFu32) as int] ^ t[1536 + ((c >> 8u32) & 0xFFu32) as int] ^
+            t[1280 + ((c >> 16u32) & 0xFFu32) as int] ^ t[1024 + (c >> 24u32) as int] ^
+            t[768 + b[i + 4] as int] ^ t[512 + b[i + 5] as int] ^ t[256 + b[i + 6] as int] ^ t[b[i + 7] as int]
+        i += 8
+    }
+    while i < to {
+        c = t[((c ^ (b[i] as uint32)) & 0xFFu32) as int] ^ (c >> 8u32)
+        i += 1
+    }
+    return c ^ 0xFFFFFFFFu32
+}
+
+// The Adler-32 (RFC 1950) of the bytes behind `adler` followed by
+// b[from:to]: start from 1. The sums are reduced once every 5552 bytes, the
+// most after which they still fit 32 bits.
+#test(1u32, bytes_m.from_str("Wikipedia"), 0, 9)[0x11E60398u32]
+#test(adler32_part(1u32, bytes_m.from_str("Wiki"), 0, 4), bytes_m.from_str("Wikipedia"), 4, 9)[0x11E60398u32]
+#test(1u32, bytes_m.from_str("123456789"), 0, 9)[0x091E01DEu32]
+#test(1u32, bytes_m.from_str(""), 0, 0)[1u32]
+pub fun adler32_part(adler: uint32, bytes: [uint8], from_i: int32, to: int32) -> uint32 {
+    var a = adler & 0xFFFFu32
+    var b = adler >> 16u32
+    var i = from_i
+    while i < to {
+        var end = i + 5552
+        if end > to { end = to }
+        while i < end {
+            a += bytes[i] as uint32
+            b += a
+            i += 1
+        }
+        a = a % 65521u32
+        b = b % 65521u32
+    }
+    return (b << 16u32) | a
+}

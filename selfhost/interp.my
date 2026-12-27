@@ -6173,7 +6173,7 @@ impl Interp {
             // compiled into the interpreter (MYLA-1786): 10 µs a byte of
             // output interpreted, 2 s for a font lib/ui carries. What it
             // refuses is interpreted, for the error and its place.
-            if nm == "std$compress$inflate" && argv.len() == 2 && !self.stop() {
+            if nm == "std$compress$inflate$inflate" && argv.len() == 2 && !self.stop() {
                 if let Some(v) = inflated_value(argv[0], argv[1]) { return v }
             }
             self.bind_next(fi, e.id, None)

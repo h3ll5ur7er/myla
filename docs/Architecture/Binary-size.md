@@ -50,7 +50,7 @@ Both sides are still checked, on every target. Only the condition itself is look
 prints the code and the constants by module, the largest functions and constants, and what is in the program though nothing reaches it. Two options answer the questions that follow:
 
     python3 scripts/size_report.py examples/ui_todo.my --without 'ui\$atspi\$|std\$dbus\$'
-    python3 scripts/size_report.py examples/ui_todo.my --why 'std$compress$deflate'
+    python3 scripts/size_report.py examples/ui_todo.my --why 'std$compress$deflate$deflate'
 
 `--without` is what a feature costs: the functions that match and all that only they reach. `--why` is the shortest chain of calls from the start. It needs `build/stage3` (`scripts/bootstrap.sh`), clang, `llvm-nm`, `llvm-size` and, for wasm32, `wasm-ld`.
 

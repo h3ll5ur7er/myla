@@ -70,7 +70,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1: std.checksum: FNV-1a, CRC-32 and Adler-32 (MYLA-327, MYLA-359).
 - line 7: They were std.hash's, which every program has (D166); a program imports this module. Every operation has a `str` form and a `[uint8]` form (`_bytes`), equal on equal bytes. The integers wrap (D4), which these algorithms rely on.
 
-## lib/std/compress.my
+## lib/std/compress/compress.my
 
 - line 1: std.compress: DEFLATE decompression (MYLA-344) and compression (MYLA-352), and the gzip and zlib formats around it; LZW and PackBits (MYLA-958).
 - line 21: Beside DEFLATE, the codecs of GIF and TIFF (MYLA-958): LZW in GIF's form (LSB-first, no early change) and TIFF's (MSB-first, early change, and the old LSB-first form libtiff still reads), and PackBits.

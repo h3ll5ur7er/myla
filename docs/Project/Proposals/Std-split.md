@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font` and `i18n` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n` and `compress` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -254,7 +254,7 @@ From 27 December 2026. The cuts are the tables' above, by section. The public ty
 | `wire.my` | 285 |
 | `client.my` | 469 |
 | `server.my` | 1,659 |
-| `routes.my` | 715 |
+| `routes.my` | 714 |
 | `cases.my` | 495 |
 
 All 318 cases run as before, 69 of them in `cases`.
@@ -314,6 +314,28 @@ All 100 cases run as before, 21 of them in `cases`.
 | `myla build` | 934.3 | 930.7 | −0.4% |
 | numbers, dates, messages | 139.1 | 139.2 | +0.1% |
 | Binary, bytes | 217,960 | 217,704 | −256 |
+
+### compress
+
+The cases of three parts take `unhex`, which went to `inflate`; `noise` and `samples` went to `lzw`. The interpreter knows `inflate` by its new name, `std$compress$inflate$inflate`; `tests/burn/test_selfhost_interp.py` checks that the functions it runs natively are where it looks for them. 15 of 103 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `compress.my` | 31 |
+| `inflate.my` | 1,206 |
+| `sums.my` | 82 |
+| `deflate.my` | 1,120 |
+| `lzw.my` | 472 |
+| `cases.my` | 414 |
+
+All 209 cases run as before, 9 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 129.5 | 132.5 | +2.3% |
+| `myla build` | 690.7 | 691.2 | +0.1% |
+| every format there and back | 217.5 | 217.7 | +0.1% |
+| Binary, bytes | 97,032 | 96,888 | −144 |
 
 ## Tests that reach lib/ui's inside
 
