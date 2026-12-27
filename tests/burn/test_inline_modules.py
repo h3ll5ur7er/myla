@@ -9,7 +9,7 @@ import re
 import tempfile
 import unittest
 
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON, selfhost_run, write_program
+from ._native import CAN_BUILD_NATIVE, SKIP_REASON, TEST_TARGET, selfhost_run, write_program
 from .test_simd import assembly, build, run
 
 TARGETS = ("x86_64-linux", "aarch64-linux", "wasm32-wasi")
@@ -104,7 +104,8 @@ class Errors(unittest.TestCase):
             path = written(tmp, MAIN, deep=DEEP, shapes=SHAPES)
             exes = {name: build(path, os.path.join(tmp, name), *flags)
                     for name, flags in (("plain", []), ("checked", ["--checked"]), ("calls", ["--no-inline"]), ("bodies", ["--bodies"]),
-                                        ("debug", ["-g"]))}
+                                        # -g is x86-64's alone
+                                        *([("debug", ["-g"])] if TEST_TARGET.startswith("x86_64") else []))}
             for which, (module, checked) in ERRORS.items():
                 want = interpreted(path, str(which))
                 self.assertEqual(want[2], 1, want)
@@ -170,7 +171,7 @@ class Code(unittest.TestCase):
         # a line table names one file a function, so under -g a call stays
         with tempfile.TemporaryDirectory() as tmp:
             path = written(tmp, MAIN, deep=DEEP, shapes=SHAPES)
-            self.assertRegex(assembly(path, "-g"), r"myla_pkg\W?\$deep\W?\$held")
+            self.assertRegex(assembly(path, "-g", target=["--target", "x86_64-linux"]), r"myla_pkg\W?\$deep\W?\$held")
 
 
 if __name__ == "__main__":
