@@ -747,6 +747,16 @@ class TypeScenarios(LspRequestHelpers):
         self.assertEqual(self.hover(uri, 15, 8), "let p: P")
         self.assertEqual(self.hover(uri, 17, 8), "let ps: [P]")
 
+    def test_a_method_named_as_another_package_s_priv_one(self):
+        # std.collections.heap has a `priv fun sift_down` on `Heap`: the
+        # program's own is the one a call here means (MYLA-2391)
+        lib = self.write("lib.my", "from std.collections.heap import Heap\nimpl<T: Ord> Heap<T> {\n"
+                                   "    fun sift_down(self) -> int {\n        return 1\n    }\n}\npub fun one() -> int { return 1 }\n")
+        uri = self.open("import std.collections.heap as heap\nfrom .lib import one\nfun main() {\n"
+                        "    let h = heap.of([one()])\n    print(h.sift_down())\n}\n")
+        self.assertEqual(self.defn(uri, 4, 14), {"uri": _uri(lib), "range": rng(2, 8, 17)})
+        self.assertEqual(self.hover(uri, 4, 14), "fun sift_down(self) -> int")
+
     def test_references_to_a_field_skip_other_types(self):
         uri = self.open(TYPED)
         found = self.at("textDocument/references", uri, 0, 11, context={"includeDeclaration": False})
