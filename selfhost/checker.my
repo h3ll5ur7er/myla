@@ -1252,6 +1252,28 @@ fun written_method(m: str) -> str {
     return m
 }
 
+// The name of the `priv` method `m` of the package `pkg` (`package_of_decl`)
+// beside another package's method of its name on the same type (MYLA-2391):
+// no operator method's (`mul$float64`), whose `$` is a single one.
+#test("add_ints", "std")["add_ints$$std"]
+#test("add_ints", "pkg:geo")["add_ints$$pkg_geo"]
+#test("add_ints", "")["add_ints$$"] // a program without a name
+fun apart_name(m: str, pkg: str) -> str {
+    return m + "$$" + pkg.replace(":", "_")
+}
+
+// A method's checked name (`__list.add_ints$$std`) without what tells it
+// from another package's method of its name (`apart_name`), as messages and
+// reports write it.
+#test("__list.add_ints$$std")["__list.add_ints"]
+#test("V.mul$float64")["V.mul$float64"]
+#test("ui$$view$View.show")["ui$$view$View.show"] // a module's `$$` is before the dot
+#test("ui$$view$show")["ui$$view$show"]
+pub fun without_apart(name: str) -> str {
+    let dot = match name.rfind(".") { Some(at) => at, None => { return name } }
+    return match name.find_from("$$", dot) { Some(at) => name[:at], None => name }
+}
+
 // `written_method` of each of `ms`.
 #test(["mul$float64", "neg"])[["mul", "neg"]]
 fun written_methods(ms: [str]) -> [str] {
@@ -2877,6 +2899,7 @@ pub struct Checker {
     lazy_bodies: LazyBodies,        // the bodies the loader left unparsed (MYLA-359)
     read_bodies: [int64: Block],    // those read so far, by `body_key`
     read_ids: [int32: bool],        // and their declarations
+    privs_apart: bool,              // some `priv` method has a name of its own (`apart_name`) beside another package's (MYLA-2391)
     std_impls: [int32: DeclOrigin], // the standard library's impls by node id (the loader's): their methods are its code (MYLA-320); and an entry std module's functions (MYLA-388)
     mutating_calls: [int32: bool],  // the calls of a `var self` method in an actor's methods, by node id: D95 counts one on a field of `self` as a change of it (MYLA-394)
     renames: [int32: str],          // a callee's node id -> the name it stands for, put in by `fill_in`: `cancel` inside std.task is `std$task$cancel` (MYLA-388)
@@ -2976,7 +2999,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), privs_apart: false, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
@@ -3191,6 +3214,86 @@ impl Checker {
         let i = index_in(self.method_map, key + "\t" + name)
         if i < 0 { return None }
         return Some(self.methods[i].sig)
+    }
+
+    // The method `name` of the type `key` that the code being checked means:
+    // its package's own `priv` one where another package has a method of the
+    // name too (MYLA-2391), else the only one.
+    #test(checker_on("[int]"), "int32", "half")[None]
+    fun reached_method(self, key: str, name: str) -> Option<FuncSig> {
+        if self.privs_apart {
+            match self.method_sig(key, apart_name(name, self.package_of_decl(self.cur_decl))) {
+                Some(s) => { return Some(s) },
+                None => {},
+            }
+        }
+        return self.method_sig(key, name)
+    }
+
+    // The checked name of the method `name` that the impl `id` declares on
+    // the type `key`, which the harness finds its cases' functions by.
+    #test(checker_on("impl int { fun half(self) -> int { return self / 2 } }"), "int32", "half", 0)["int32.half"]
+    fun declared_method_name(self, key: str, name: str, id: int32) -> str {
+        if self.privs_apart {
+            let apart = apart_name(name, self.package_of_decl(id))
+            match self.method_sig(key, apart) { Some(s) => { return s.name }, None => {} }
+        }
+        return format("{}.{}", key, name)
+    }
+
+    // The method `x.field` at the node `callee` means is `sig`: the callee is
+    // written with `sig`'s name where that is another (`apart_name`), as what
+    // runs after the checker finds a method by its type and name.
+    fun name_apart(var self, callee: int32, key: str, field: str, sig: FuncSig) {
+        if !self.privs_apart { return }
+        let name = sig.name[key.len() + 1:]
+        if name == field { return }
+        self.renames[callee] = name
+        self.fill_decls[self.cur_decl] = true
+    }
+
+    // Where the method `m` of the type `key`, of the declaration `id`, goes
+    // beside the methods there (MYLA-2391). A `priv` method is compared with
+    // its own package's only: beside another package's of its name, a `priv`
+    // one has a name of its own (`apart_name`), so that the public one (a
+    // trait's, which a bound's call finds by its name) keeps the plain one.
+    // The name `m` is registered with, or the method it repeats.
+    fun place_method(var self, key: str, m: FunData, id: int32) -> Result<str, FuncSig> {
+        let there = self.method_sig(key, m.name)
+        if !self.privs_apart && match there { Some(x) => false, None => true } { return Ok(m.name) }
+        let pkg = self.package_of_decl(id)
+        let apart = apart_name(m.name, pkg)
+        match self.method_sig(key, apart) { Some(own) => { return Err(own) }, None => {} }
+        let first = match there { Some(x) => x, None => { return Ok(m.name) } }
+        let theirs = self.package_of_decl(first.decl_id)
+        if theirs == pkg || !(m.is_priv || first.decl.is_priv) { return Err(first) }
+        self.privs_apart = true
+        if !first.decl.is_priv { return Ok(apart) }
+        self.set_apart(key, m.name, apart_name(m.name, theirs))
+        return Ok(m.name)
+    }
+
+    // The registered `priv` method `name` of the type `key` renamed to
+    // `apart`, in every table that names it.
+    fun set_apart(var self, key: str, name: str, apart: str) {
+        let old = format("{}.{}", key, name)
+        let new = format("{}.{}", key, apart)
+        let mi = self.method_map[key + "\t" + name]
+        self.method_map.remove(key + "\t" + name)
+        self.method_map[key + "\t" + apart] = mi
+        self.methods[mi].name = apart
+        self.methods[mi].sig.name = new
+        self.methods[mi].sig.decl.name = new
+        let id = self.methods[mi].sig.decl_id
+        let fi = self.func_map[old]
+        self.func_map.remove(old)
+        self.func_map[new] = fi
+        self.functions[fi].name = new
+        self.functions[fi].decl.name = new
+        for i in 0..self.method_decls.len() {
+            if self.method_decl_ids[i] == id && self.method_decls[i].name == old { self.method_decls[i].name = new }
+        }
+        self.rename_impl_method(id, name, apart)
     }
     #test(checker_on("[int]"), Type.TInt(32, true))[Some("int32")]
     fun type_key(self, t: Type) -> Option<str> {
@@ -3523,12 +3626,17 @@ impl Checker {
         for tp in self.type_params { out.push(tp) }
         return out
     }
-    // The methods of the type with key `key`.
+    // The methods of the type with key `key` that the code being checked
+    // reaches, as a program writes them.
     #test(checker_on("[int]"), Some("P"))[[]]
     fun method_names(self, key: Option<str>) -> [str] {
         var out: [str] = []
         match key {
-            Some(k) => { for m in self.methods { if m.key == k { out.push(m.name) } } },
+            Some(k) => {
+                for m in self.methods {
+                    if m.key == k && (!m.sig.decl.is_priv || self.reaches_priv(m.sig.decl_id)) { out.push(without_apart(m.sig.name)[k.len() + 1:]) }
+                }
+            },
             None => {},
         }
         return out
@@ -4435,11 +4543,15 @@ impl Checker {
         for m in ms {
             // a method that can't be added is left out, body and all
             var bad: Option<CheckErr> = None
-            match self.method_sig(key, m.name) { Some(x) => { bad = Some(self.duplicate_method(m, key, x)) }, None => {} }
-            match bad {
-                Some(x) => {},
-                None => { if contains_str(fun_fields, m.name) { bad = Some(with_notes(terr_at(m.line, m.col, m.sp, format("method '{}' has the name of a field of '{}' that holds a function: a call '.{}(…)' would mean either", m.name, key, m.name)), [Note { label: "help", msg: "rename the method or the field; a field that holds no function may share a method's name", line: 0, col: 0, sp: no_span() }])) } },
+            var name = m.name
+            match self.place_method(key, m, decl.id) {
+                Ok(n) => { name = n },
+                Err(x) => {
+                    self.report_duplicate(m, key, x)?
+                    continue
+                },
             }
+            if contains_str(fun_fields, m.name) { bad = Some(with_notes(terr_at(m.line, m.col, m.sp, format("method '{}' has the name of a field of '{}' that holds a function: a call '.{}(…)' would mean either", m.name, key, m.name)), [Note { label: "help", msg: "rename the method or the field; a field that holds no function may share a method's name", line: 0, col: 0, sp: no_span() }])) }
             // a function without `self` (D172) is a trait's: called as
             // `P.f()`, which a variant's name would take
             let no_self = match m.receiver { Some(r) => false, None => true }
@@ -4459,7 +4571,16 @@ impl Checker {
             }
             match bad {
                 Some(e) => { self.record(e)? },
-                None => { self.register_method(target_te, key, tps, m, decl.id)? },
+                None => {
+                    if name == m.name {
+                        self.register_method(target_te, key, tps, m, decl.id)?
+                        continue
+                    }
+                    var apart = m
+                    apart.name = name
+                    self.register_method(target_te, key, tps, apart, decl.id)?
+                    self.rename_impl_method(decl.id, m.name, name)
+                },
             }
         }
         if have_trait {
@@ -4600,6 +4721,42 @@ impl Checker {
             }
             i += 1
         }
+    }
+
+    // The method `name` of the impl `id` named `to` where the declarations
+    // are kept (`rename_impl_methods`).
+    fun rename_impl_method(var self, id: int32, name: str, to: str) {
+        for d in self.decls {
+            if d.id != id { continue }
+            match d.kind {
+                DeclKind.ImplDecl(t, ms, tps, tr, targs, attrs) => {
+                    var out = ms
+                    for i in 0..out.len() { if out[i].name == name { out[i].name = to } }
+                    self.rename_impl_methods(id, out)
+                },
+                _ => {},
+            }
+            return
+        }
+    }
+
+    // The method `m` of the impl being resolved, which repeats `first` of the
+    // type `key`: reported at the program's of the two, as a repeated impl
+    // is (`dup_impl`), for a program's modules may be read before the
+    // library's (MYLA-2391).
+    fun report_duplicate(var self, m: FunData, key: str, first: FuncSig) -> Result<int32, CheckErr> {
+        let here = self.cur_decl
+        let ours = match self.std_impls.get(here) {
+            Some(o) if !self.std_impls.contains(first.decl_id) => o,
+            _ => { return self.record(self.duplicate_method(m, key, first)) },
+        }
+        let at = first.decl
+        let e = terr_at(at.line, at.col, at.sp, format("duplicate method '{}' for type '{}'", m.name, key))
+        let note = note_at(format("'{}' for '{}' is also defined in {} at {}:{}:{}", m.name, key, self.public_module(ours.module), ours.path, m.line, m.col), 0, 0, no_span())
+        self.cur_decl = first.decl_id
+        let r = self.record(with_notes(e, [note]))
+        self.cur_decl = here
+        return r
     }
 
     // The error of a method `m` that `key` has already, as `first`: with a
@@ -8851,7 +9008,7 @@ impl Checker {
         if self.reaches_priv(owner) { return Ok(0) }
         let shown = type_name(Type.TStruct(sname, []))
         var notes = [self.priv_note(field, owner, fl, fc)]
-        match self.method_sig(sname, field) {
+        match self.reached_method(sname, field) {
             Some(sig) => {
                 let reads = sig.params.len() == 1 && match sig.decl.receiver { Some(r) => true, None => false }
                 if reads && (!sig.decl.is_priv || self.reaches_priv(sig.decl_id)) {
@@ -14180,7 +14337,7 @@ impl Checker {
                         }
                         if !ok || !type_list_eq(have, want) {
                             // a module's trait and function as a program writes them (`FromJson`, not `std$data$json$FromJson`)
-                            var msg = format("type '{}' does not satisfy the bound '{}: {}' required by '{}'", type_name(concrete), b.tp, generic_name(self.trait_text(tr), want), unqualified(sig.decl.name))
+                            var msg = format("type '{}' does not satisfy the bound '{}: {}' required by '{}'", type_name(concrete), b.tp, generic_name(self.trait_text(tr), want), unqualified(without_apart(sig.decl.name)))
                             if ok { msg = format("{}: it implements '{}'", msg, generic_name(self.trait_text(tr), have)) }
                             // its generic impl's bound unmet: the argument that isn't (MYLA-379)
                             var lacking = concrete
@@ -14237,7 +14394,7 @@ impl Checker {
         }
         let key_opt = self.type_key(recv_type)
         var sig_opt: Option<FuncSig> = None
-        match key_opt { Some(k) => { sig_opt = self.method_sig(k, field) }, None => {} }
+        match key_opt { Some(k) => { sig_opt = self.reached_method(k, field) }, None => {} }
         match sig_opt {
             None => {
                 // fallback: a struct field holding a function value
@@ -14272,6 +14429,7 @@ impl Checker {
                 self.called[sig.name] = true
                 let recv = match sig.decl.receiver { Some(r) => r, None => "" }
                 let mkey = match key_opt { Some(k) => k, None => "" }
+                self.name_apart(callee.id, mkey, field, sig)
                 if recv == "" { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is a function of '{}' without 'self': call it on the type, '{}.{}(…)', not on a value", field, type_name(recv_type), type_name(bare_type(recv_type)), field))) }
                 // an actor's handle needn't be mutable: its methods change the actor (D89)
                 if recv == "var self" && !self.is_actor(mkey) {
@@ -14859,7 +15017,18 @@ impl Checker {
         let recv = self.expect_value(target, None)?
         match self.method_partial(recv, field, e)? {
             Some(pt) => {
-                match self.type_key(recv) { Some(k) => { self.called[format("{}.{}", k, field)] = true }, None => {} }
+                match self.type_key(recv) {
+                    Some(k) => {
+                        match self.reached_method(k, field) {
+                            Some(sig) => {
+                                self.called[sig.name] = true
+                                self.name_apart(callee.id, k, field, sig)
+                            },
+                            None => {},
+                        }
+                    },
+                    None => {},
+                }
                 return Ok(pt)
             },
             None => {},
@@ -14886,7 +15055,7 @@ impl Checker {
     fun method_partial(self, recv: Type, field: str, e: Expr) -> Result<Option<PartialTgt>, CheckErr> {
         match self.type_key(recv) {
             Some(k) => {
-                match self.method_sig(k, field) {
+                match self.reached_method(k, field) {
                     Some(sig) => {
                         self.check_priv_method(sig, field, recv, e)?
                         if sig.type_params.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("cannot partially apply the generic method '{}'", field))) }
@@ -15707,6 +15876,7 @@ fun unmangled(msg: str) -> str {
 #test("type 'std$http$message$Headers.get'", ["std$http$message$Headers": "std$http$Headers"], false)["type 'http.Headers.get'"]
 #test("duplicate method 'map' for type '__list', not '__map' or '__lists'", [:], false)["duplicate method 'map' for type '[T]', not '[K: V]' or '__lists'"]
 #test("method '__list.sorted'", [:], false)["method '[T].sorted'"]
+#test("method '__list.add_ints$$std'", [:], false)["method '[T].add_ints'"]
 fun unmangled_in(msg: str, known: [str: str], all: bool) -> str {
     var has = false
     var i0 = 0
@@ -15728,7 +15898,12 @@ fun unmangled_in(msg: str, known: [str: str], all: bool) -> str {
         // segment is a name
         var j = i
         while j < n && (is_name_byte(msg[j]) || msg[j] == '$') { j += 1 }
-        let run = msg[i:j]
+        var run = msg[i:j]
+        // a method's name without what tells it from another package's
+        // (`apart_name`, MYLA-2391)
+        if i > 0 && msg[i - 1] == '.' {
+            match run.find("$$") { Some(at) => { run = run[:at] }, None => {} }
+        }
         if run == "__list" || run == "__map" {
             sb.append(if run == "__list" { "[T]" } else { "[K: V]" })
             i = j
@@ -15942,7 +16117,7 @@ pub fun fd_expr(e: Expr, t: Fills) -> Expr {
             }
             ExprKind.Call(fd_expr(c, t), all, targs)
         },
-        ExprKind.GetField(a, f) => ExprKind.GetField(fd_expr(a, t), f),
+        ExprKind.GetField(a, f) => ExprKind.GetField(fd_expr(a, t), t.renames.get_or(e.id, f)),
         ExprKind.StructLit(n, fs) => {
             var fs2: [FieldInit] = []
             for f in fs { fs2.push(FieldInit { line: f.line, col: f.col, sp: f.sp, name: f.name, value: fd_expr(f.value, t) }) }

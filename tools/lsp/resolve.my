@@ -1569,11 +1569,34 @@ impl Resolver {
             },
             None => {},
         }
-        match self.methods.get(method_key(name)) {
-            Some(ms) => { for m in ms { out.push(m) } },
+        for m in self.methods_of(method_key(name), "") { out.push(m) }
+        return out
+    }
+
+    // The methods of the type `key`, those named `only` ("": all). Packages
+    // may each have a method of one name on one type where they are `priv`
+    // (MYLA-2391): the first of a name is the one a call here means, as the
+    // checker's `reached_method` finds it: the file's package's own `priv`
+    // one, then the public one, then another package's, which it can't call.
+    fun methods_of(self, key: str, only: str) -> [Def] {
+        var own: [Def] = []
+        var public: [Def] = []
+        var others: [Def] = []
+        match self.methods.get(key) {
+            Some(ms) => {
+                for m in ms {
+                    if only != "" && m.name != only { continue }
+                    if !is_priv_detail(m.detail) { public.push(m) }
+                    else if reaches_member(m.detail, m.path, self.path, self.opts) { own.push(m) }
+                    else { others.push(m) }
+                }
+            },
             None => {},
         }
-        return out
+        if own.len() == 0 && others.len() == 0 { return public }
+        own.extend(public)
+        own.extend(others)
+        return own
     }
 
     // The members of a value of type `t0`: a struct's fields (their types with
@@ -1612,14 +1635,7 @@ impl Resolver {
         // (a module's type's methods are its impls', by the type's own name)
         let key = method_key(unqualified(t))
         if b == "" {                                  // a list, map, tuple or function: its kind's methods
-            match self.methods.get(key) {
-                Some(ms) => {
-                    for m in ms {
-                        if only == "" || m.name == only { out.push(m) }
-                    }
-                },
-                None => {},
-            }
+            for m in self.methods_of(key, only) { out.push(m) }
             return Some(out)
         }
         match self.global_of_type(b) {
@@ -1643,14 +1659,7 @@ impl Resolver {
                 if !is_builtin_type(b) && !self.methods.contains(key) { return None }
             },
         }
-        match self.methods.get(key) {
-            Some(ms) => {
-                for m in ms {
-                    if only == "" || m.name == only { out.push(m) }
-                }
-            },
-            None => {},
-        }
+        for m in self.methods_of(key, only) { out.push(m) }
         return Some(out)
     }
 

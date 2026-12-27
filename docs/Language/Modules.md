@@ -114,6 +114,7 @@ pub fun new_stack<T>() -> Stack<T> {
 
 - Outside the package, a `priv` field can't be read, changed or named in a pattern, a `priv` method can't be called, and the struct can't be built with a literal. Offer a function that builds it.
 - Inside one program, all files are one package, so `priv` has no effect there.
+- A `priv` method doesn't take its name from other packages. If a library has a private `total` on `[int]`, your program can have its own `total` there: each package calls its own.
 - `#derive` still covers private fields.
 - `priv` doesn't go on top-level declarations (they are private without `pub`), on a trait's methods, or on an actor's fields.
 
