@@ -147,6 +147,7 @@ The contract each backend implements, the same on every target ([[MYLA-264]]). T
 | `f64_bits`, `f64_from_bits` | the 64 bits, unchanged | none |
 | `rotl bits` | (x, n) → the low 32 or 64 bits of x rotated left by n modulo `bits`, as an unsigned number ([[#stdints-bit-operations]]) | none |
 | `swap_bytes bits` | x → the bytes of its low 32 or 64 bits in the opposite order, as an unsigned number; not for wasm32 | none |
+| `select` | (cond, a, b) → a where the bool cond is 1, else b: a number or a char, its word as it is ([[#stdints-bit-operations]]) | none |
 | `leading_zeros bits`, `trailing_zeros bits` | x → the zeros at either end of its low 32 or 64 bits, `bits` for 0 | none |
 | `count_ones` | x → how many of its 64 bits are set; not for x86-64 | none |
 | `mul_high int64`, `mul_high uint64` | (a, b) of the type → the high 64 bits of their product; not for wasm32 | none |
@@ -226,7 +227,9 @@ What the passes know of it: `is_arithmetic` (a loop with vectors is hoisted from
 | `leading_zeros`, `trailing_zeros` | `bsr`, `bsf` and a `cmov` for 0 | `clz`, after `rbit` for the trailing ones | `clz`, `ctz` |
 | `count_ones` | the body: `popcnt` isn't on every x86-64 (D641) | `cnt` and `addv` | `popcnt` |
 | `add_carry`, `sub_borrow` | the body | the body | the body |
+| `select`, of floats and chars too | `cmov`; for floats `minsd`, `maxsd` or a mask | `csel`, `fcsel` | `select` |
 
+- **`select`** ([[MYLA-2400]]) is a method of floats and chars too (std.float, std.char; `is_selectable`); the compiler makes none by itself (D874). A comparison that only it reads, with nothing but values read in place between the two (`select_by`), sets the flags for it. On x86-64 that is `cmp` and `cmov`, in the register that holds one of the two values where that is the result's; a chosen float is one `minsd` or `maxsd` where the two compared are the two chosen from (they give the second operand for a NaN and for equal ones, as the `if` does), else a mask (`cmpsd`, `andpd`, `andnpd`, `orpd`) in the %xmm registers, or a `cmov` where neither value is in one. On aarch64 it is `cmp` and `csel`, `fcmp` and `fcsel`; on wasm32 `i64.select`, which V8 makes a `cmov` or a branch as it sees fit.
 - **Narrow numbers** (8 and 16 bits) are counted in 32: the sign's copies above them cleared, a bit set above them for `trailing_zeros`, the difference taken off for `leading_zeros`. Their rotations are the bodies.
 - **The bodies are copied into their callers** as any small method's ([[MYLA-947]]), in a `--checked` build too since they report no position: `reports_no_position` looks at the blocks the entry reaches, not at the `trap match` that a `match` leaves on no path ([[MYLA-2350]]), and what a checked build traps on is a `check` of its own. So `add_carry` is a few additions and comparisons in the caller; `adc` would need an instruction with two results, which no intrinsic has.
 - **The interpreter** runs the bodies, but for the rotations, which it computes itself (`eval_rotate`), as it does the `wrapping_*` methods: hashes make many.

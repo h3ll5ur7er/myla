@@ -202,6 +202,8 @@ def cases_for(w: Width, method: str) -> list[str]:
                 for v in unary(w)]
     if method == "signum":
         return [case(w, [v], lit(w, (v > 0) - (v < 0))) for v in unary(w)]
+    if method == "select":
+        return [f"    #test({lit(w, a, receiver=True)}, {str(c).lower()}, {b})[{lit(w, a if c else b)}]" for c, a, b in ((True, 3, 4), (False, 3, 4), (True, w.min, w.max), (False, w.max, w.min))]
     if method in ("min", "max"):
         f = min if method == "min" else max
         return [case(w, [a, b], lit(w, f(a, b))) for a, b in pairs(w, MINMAX_SPEC)]
@@ -410,6 +412,9 @@ def methods(w: Width) -> list[tuple[str, str, str]]:
                f"        panic(f\"clamp: the minimum {{lo}} is above the maximum {{hi}}\")\n"
                f"    }}\n"
                f"    return if self < lo {{ lo }} else if self > hi {{ hi }} else {{ self }}\n}}")
+    add_method("select", "The number itself where `cond` is true, else `other`: computed without a\n"
+               "branch in a built program. Both are computed whatever `cond` is.",
+               f"fun select(self, cond: bool, other: {T}) -> {T} {{\n    return if cond {{ self }} else {{ other }}\n}}")
     add_method("pow", "The number to the power `exp`, multiplied as `*` does: past the width\n"
                "it overflows.",
                pow_code(T, "pow", "acc * base", "base * base", f"{T}"))
@@ -710,8 +715,8 @@ HEADER = """\
 // the same methods (`int` is `int32`); the cases are computed by the
 // generator's exact integers.
 //
-// - `abs` and `signum` (signed widths), `min`, `max`, `clamp`, `pow`, `gcd`,
-//   `lcm`, `div_euclid` and `rem_euclid` (never negative);
+// - `abs` and `signum` (signed widths), `min`, `max`, `clamp`, `select`, `pow`,
+//   `gcd`, `lcm`, `div_euclid` and `rem_euclid` (never negative);
 // - `count_ones`, `leading_zeros` and `trailing_zeros`, of the bits;
 //   `rotate_left`, `rotate_right` and `swap_bytes` (16 bits and more);
 // - `mul_high` (64 bits), `add_carry` and `sub_borrow` (uint64), for numbers

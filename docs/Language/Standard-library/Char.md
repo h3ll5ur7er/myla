@@ -26,6 +26,7 @@ fun main() {
 | `c.is_upper()`, `c.is_lower()` | capital; small letter |
 | `c.is_space()` | space, tab, line break |
 | `c.to_upper()`, `c.to_lower()` | the letter in the other case; other characters unchanged |
+| `c.select(cond: bool, other: char)` | `c` if `cond` is true, else `other`, without a branch; both are always computed ([[Language/Standard-library/Int#choosing-without-a-branch]]) |
 | `c.to_digit(radix: int) -> Option<int>` | the value of a digit, letters counting from 10: `'f'.to_digit(16)` is `Some(15)` |
 | `from_digit(d: int, radix: int) -> Option<char>` | the character of a digit; needs `from std.char import from_digit` |
 

@@ -1034,7 +1034,7 @@ fun library_words(name: str) -> str {
 // loaded without std.float and the std.math it imports, which would cost
 // its check 4.2 M instructions (D258, `Loader.without_unused_float`).
 pub fun float_method_names() -> [str] {
-    return ["abs", "acos", "approx_eq", "asin", "atan", "atan2", "cbrt", "ceil", "clamp", "copysign", "cos", "cosh", "exp", "floor", "fract", "hypot", "is_finite", "is_infinite", "is_nan", "lerp", "ln", "log", "log10", "log2", "max", "min", "pow", "powi", "round", "signum", "sin", "sinh", "sqrt", "tan", "tanh", "to_bits", "to_degrees", "to_radians", "total_cmp", "trunc"]
+    return ["abs", "acos", "approx_eq", "asin", "atan", "atan2", "cbrt", "ceil", "clamp", "copysign", "cos", "cosh", "exp", "floor", "fract", "hypot", "is_finite", "is_infinite", "is_nan", "lerp", "ln", "log", "log10", "log2", "max", "min", "pow", "powi", "round", "select", "signum", "sin", "sinh", "sqrt", "tan", "tanh", "to_bits", "to_degrees", "to_radians", "total_cmp", "trunc"]
 }
 
 // Whether `b` may be in an identifier: an ASCII letter, a digit, `_`, or a

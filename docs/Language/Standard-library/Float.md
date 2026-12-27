@@ -26,6 +26,7 @@ fun main() {
 | Rounding | `floor()` down, `ceil()` up, `round()` to the nearest (halves away from zero), `trunc()` toward zero, `fract()` the part after the point |
 | Sign | `abs()`, `signum()` (1.0 or -1.0), `copysign(s)` (this size with the sign of `s`) |
 | Comparing | `min(o)`, `max(o)`, `clamp(lo, hi)`, `approx_eq(o, eps)` (at most `eps` apart), `total_cmp(o)` (-1, 0 or 1, for sorting; NaN last) |
+| Choosing | `select(cond, o)`: this if `cond` is true, else `o`, without a branch; both are always computed ([[Language/Standard-library/Int#choosing-without-a-branch]]) |
 | Powers and roots | `sqrt()`, `cbrt()`, `hypot(o)` (√(a² + b²)), `pow(y)`, `powi(n)` (whole exponent), `exp()`, `ln()`, `log2()`, `log10()`, `log(base)` |
 | Angles, in radians | `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `y.atan2(x)`, `sinh()`, `cosh()`, `tanh()`, `to_degrees()`, `to_radians()` |
 | Other | `lerp(b, t)` (from this to `b`: 0.0 is this, 1.0 is `b`), `is_nan()`, `is_infinite()`, `is_finite()`, `to_bits()` |

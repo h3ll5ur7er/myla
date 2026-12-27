@@ -1460,6 +1460,14 @@ impl CodeGen {
             Intrinsic.CountOnes => { self.wasm_bits(w, d, "popcnt", 64, args) },
             Intrinsic.SwapBytes(bits) => { panic("internal error: wasm32 has no instruction that swaps bytes") },
             Intrinsic.MulHigh(signed) => { panic("internal error: wasm32 has no instruction for the high half of a product") },
+            Intrinsic.Select => {
+                self.wasm_get(w, args[1])
+                self.wasm_get(w, args[2])
+                self.wasm_get(w, args[0])
+                self.emit("i32.wrap_i64")
+                self.emit("i64.select")
+                self.wasm_set(w, d)
+            },
             Intrinsic.Fits(o, signed) => {
                 self.wasm_fits(w, o, signed, args[0], args[1])
                 self.wasm_set(w, d)

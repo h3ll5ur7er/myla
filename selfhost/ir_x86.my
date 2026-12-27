@@ -12,7 +12,7 @@
 from .ast import FunData
 from .checker import Type
 from .codegen import CodeGen, codegen_on, reg32, CgBinding, list_has_str, int_signed, same_int, takes_operand, is_cmp, fold_load, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
-from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_dec, is_rc_atomic, is_cas, is_atomic_at, render_func, touches, use_counts, def_counts, inst_uses, term_uses, successors, ends_in_call, Pos, IrBlock, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
+from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_dec, is_rc_atomic, is_cas, is_select, is_atomic_at, render_func, touches, use_counts, def_counts, inst_uses, term_uses, successors, ends_in_call, Pos, IrBlock, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
 from .ir_util import reachable_blocks, wrapped, ordered_moves
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors_x86 as vectors_x86  // `emit_vec` and what it needs, methods of CodeGen
@@ -264,6 +264,7 @@ impl CodeGen {
                 if !shift && i + 2 < stop && i + 2 != fused { checked = self.emit_checked_op(insts, i, if i + 3 != fused { stop } else { i + 3 }, temp_base) }
                 if checked > 0 { i = i + checked }
                 else if shift && i + 2 < stop && i + 2 != fused && self.emit_scaled(f, insts[i], insts[i + 1], insts[i + 2], temp_base) { i = i + 3 }
+                else if self.emit_compared_select(f, insts, i, stop, temp_base) { i = self.select_by(insts, i, stop) + 1 }
                 else if i + 1 < stop && i + 1 != fused && self.emit_pair(f, insts[i], insts[i + 1], temp_base) { i = i + 2 }
                 else {
                     if i != fused { self.emit_inst(f, insts[i], slot_off, temp_base) }
@@ -465,7 +466,7 @@ impl CodeGen {
     // the atomics but `cas64`, `rc_inc`, `rc_dec` and `bsr64` %rax; `cas64`
     // %rax and %rdx; `rt_waddr`, `rotl`, `leading_zeros`, `trailing_zeros` and
     // `fits` %rax and %rcx (and %rdx, `fits` of an unsigned `*`); `swap_bytes`
-    // %rax; `mul_high` all three; `unique` %rcx and
+    // %rax; `mul_high` all three; `select` %rax and %rcx; `unique` %rcx and
     // its clone's call; `run_frame` %rax, %rdi and %r11 and the call;
     // `call_code` %rdi and %r11 and the call. None of %rax, %rcx, %rdx and
     // %xmm0 is one the allocator hands out (`alloc_regs`), and the three
@@ -664,6 +665,11 @@ impl CodeGen {
                 self.store_temp(d, temp_base)
             },
             Intrinsic.CountOnes => { panic("internal error: no instruction counts ones on every x86-64") },
+            Intrinsic.Select => {
+                if self.temp_uses[d] == 0 { return }
+                self.emit_test(args[0], temp_base)
+                self.emit_select(d, "ne", args[1], args[2], temp_base)
+            },
             Intrinsic.MulHigh(signed) => {
                 self.load_temp(args[0], "rax", temp_base)
                 self.load_temp(args[1], "rcx", temp_base)
@@ -1122,6 +1128,117 @@ impl CodeGen {
         }
     }
 
+    // The index of the `select` that alone reads the comparison `insts[i]`,
+    // with nothing in between but values read where they are used; -1 when
+    // there is none before `stop` (MYLA-2400).
+    fun select_by(self, insts: [Inst], i: int32, stop: int32) -> int32 {
+        let Inst.Cmp(c, op, t, x, y) = insts[i] else { return -1 }
+        if self.temp_uses[c] != 1 { return -1 }
+        for j in i + 1..stop {
+            match insts[j] {
+                Inst.Const(d, ct, v) => { if self.temp_remat[d] == "" { return -1 } },
+                Inst.Load(d, s) => { if self.temp_remat[d] == "" { return -1 } },
+                Inst.Intr(d, op, args) => { return if is_select(op) && args[0] == c && self.temp_uses[d] > 0 { j } else { -1 } },
+                _ => { return -1 },
+            }
+        }
+        return -1
+    }
+
+    // The comparison `insts[i]` and the `select` that `select_by` finds for
+    // it, the values between them read where they are used: a compare and a
+    // `cmov`. A float chosen by comparing two of its type stays in the %xmm
+    // registers where it can (`emit_float_select`). False, nothing emitted,
+    // when there is none, or by a float `==` or `!=`, which needs two flags.
+    fun emit_compared_select(var self, f: IrFunc, insts: [Inst], i: int32, stop: int32, temp_base: int32) -> bool {
+        let at = self.select_by(insts, i, stop)
+        if at < 0 { return false }
+        let Inst.Cmp(c, op, t, x, y) = insts[i] else { return false }
+        let Inst.Intr(d, sel, args) = insts[at] else { return false }
+        if is_float(t) {
+            if is_float(f.temps[d]) && is_tfloat32(f.temps[d]) == is_tfloat32(t) && self.emit_float_select(d, op, t, x, y, args[1], args[2], temp_base) { return true }
+            if op == "==" || op == "!=" { return false }
+            self.emit_select(d, self.emit_float_order(op, t, x, y, temp_base), args[1], args[2], temp_base)
+            return true
+        }
+        self.emit_select(d, self.emit_int_compare(op, t, x, y, temp_base), args[1], args[2], temp_base)
+        return true
+    }
+
+    // `d` = the word `a` where the flags hold `cond`, else `b`: in the
+    // register of `d`, which may be that of one of them, or through %rax.
+    // (No move or load changes the flags.)
+    fun emit_select(var self, d: int32, cond: str, a: int32, b: int32, temp_base: int32) {
+        let home = "%" + self.temp_reg[d]
+        let at = if home != "%" && !text_has_xmm(home) { home } else { "%rax" }
+        if self.reg_of(a) == at { self.emit(format("cmov{} {}, {}", negated_cond(cond), self.word_operand(b, temp_base), at)) }
+        else {
+            self.load_temp(b, at[1:], temp_base)
+            self.emit(format("cmov{} {}, {}", cond, self.word_operand(a, temp_base), at))
+        }
+        if at != home { self.store_temp(d, temp_base) }
+    }
+
+    // The temporary `t`, not held back in %rax, as the source of a `cmov`:
+    // its general register or its memory, else %rcx, loaded.
+    fun word_operand(var self, t: int32, temp_base: int32) -> str {
+        let r = self.reg_of(t)
+        if r != "" && !text_has_xmm(r) { return r }
+        if r == "" {
+            if self.temp_src[t] != "" { return self.temp_src[t] }
+            if self.temp_remat[t] == "" { return format("{}(%rbp)", self.temp_off[t]) }
+        }
+        self.load_temp(t, "rcx", temp_base)
+        return "%rcx"
+    }
+
+    // `d` = the float `a` where `x op y`, else `b`, all of type `t`: one
+    // `minsd` or `maxsd` where `a` and `b` are what is compared, which give
+    // their second operand (`b`) unless the first is smaller or larger, for
+    // equal ones and for a NaN too. Else the comparison as a mask over the
+    // bits of `a`, the opposite one over `b`'s; one of the two has to be in an
+    // %xmm register then: false, nothing emitted, when neither is. A NaN
+    // compares as it does in the language: only `!=` holds.
+    fun emit_float_select(var self, d: int32, op: str, t: Type, x: int32, y: int32, a: int32, b: int32, temp_base: int32) -> bool {
+        let w = if is_tfloat32(t) { "ss" } else { "sd" }
+        if op == "<" || op == ">" {
+            let turned = self.same_value(x, b) && self.same_value(y, a)
+            if turned || (self.same_value(x, a) && self.same_value(y, b)) {
+                self.uses_float = true
+                let home = self.xmm_home(d)
+                let at = if home == "" || self.reg_of(b) == home { "%xmm0" } else { home }
+                let (ra, rb) = self.float_operands(a, b, at, temp_base)
+                if ra != at { self.emit(format("movapd {}, {}", ra, at)) }
+                self.emit(format("{}{} {}, {}", if (op == "<") != turned { "min" } else { "max" }, w, rb, at))
+                if at != home { self.xmm_result(d, temp_base) }
+                return true
+            }
+        }
+        // by the comparison turned over where only `a` is in a register
+        let over = !text_has_xmm(self.reg_of(b))
+        let (put, masked) = if over { (b, a) } else { (a, b) }
+        if !text_has_xmm(self.reg_of(masked)) { return false }
+        self.uses_float = true
+        let greater = op == ">" || op == ">="
+        let (rx, ry) = if greater { self.float_operands(y, x, "%xmm0", temp_base) } else { self.float_operands(x, y, "%xmm0", temp_base) }
+        if rx != "%xmm0" { self.emit(format("movapd {}, %xmm0", rx)) }
+        let holds = if op == "==" { "eq" } else if op == "!=" { "neq" } else if op == "<" || op == ">" { "lt" } else { "le" }
+        let what = if !over { holds } else if op == "!=" { "eq" } else if op == "==" { "neq" } else { "n" + holds }
+        self.emit(format("cmp{}{} {}, %xmm0", what, w, ry))
+        self.move_float(put, "%xmm1", temp_base)
+        self.emit("andpd %xmm0, %xmm1")
+        self.emit(format("andnpd {}, %xmm0", self.reg_of(masked)))
+        self.emit("orpd %xmm1, %xmm0")
+        self.xmm_result(d, temp_base)
+        return true
+    }
+
+    // Whether the temporaries `a` and `b`, read by one instruction, are the
+    // same value: one temporary, or one variable or constant read twice.
+    fun same_value(self, a: int32, b: int32) -> bool {
+        return a == b || (self.temp_remat[a] != "" && self.temp_remat[a] == self.temp_remat[b])
+    }
+
     // The call `c`, whose result the function `f` returns at once, as a
     // jump reusing this frame (MYLA-126; `become`'s, D87): its words passed
     // as a call passes them (D119), those on the stack moved into the words
@@ -1240,23 +1357,7 @@ impl CodeGen {
                 return
             },
             Inst.Cmp(d, op, t, x, y) => {
-                match t {
-                    Type.TFloat(w) => {
-                        // `ucomisd b, a` gives a's order against b in the
-                        // unsigned flags; unordered (NaN) sets CF and ZF, so
-                        // `ja`/`jae` are false for it and their negations
-                        // true, as the comparison is false (MYLA-249)
-                        self.uses_float = true
-                        let gt = op == ">" || op == ">="
-                        let (ra, rb) = if gt { self.float_operands(x, y, "%xmm0", temp_base) } else { self.float_operands(y, x, "%xmm0", temp_base) }
-                        self.emit(format("{} {}, {}", float_cmp_insn(t), rb, ra))
-                        let cond = if op == ">" || op == "<" { "a" } else { "ae" }
-                        self.jump_on(cond, term, labels, next)
-                        return
-                    },
-                    _ => {},
-                }
-                let cond = self.emit_int_compare(op, t, x, y, temp_base)
+                let cond = if is_float(t) { self.emit_float_order(op, t, x, y, temp_base) } else { self.emit_int_compare(op, t, x, y, temp_base) }
                 self.jump_on(cond, term, labels, next)
             },
             _ => {},
@@ -1278,6 +1379,19 @@ impl CodeGen {
             },
             _ => {},
         }
+    }
+
+    // The `ucomisd` of the float comparison `x op y` (`<`, `<=`, `>` or `>=`);
+    // the condition of the jump taken when it holds. `ucomisd b, a` gives a's
+    // order against b in the unsigned flags; unordered (NaN) sets CF and ZF,
+    // so `ja`/`jae` are false for it and their negations true, as the
+    // comparison is false (MYLA-249).
+    fun emit_float_order(var self, op: str, t: Type, x: int32, y: int32, temp_base: int32) -> str {
+        self.uses_float = true
+        let gt = op == ">" || op == ">="
+        let (ra, rb) = if gt { self.float_operands(x, y, "%xmm0", temp_base) } else { self.float_operands(y, x, "%xmm0", temp_base) }
+        self.emit(format("{} {}, {}", float_cmp_insn(t), rb, ra))
+        return if op == ">" || op == "<" { "a" } else { "ae" }
     }
 
     // The `cmpq` of the integer comparison `x op t y`; the condition of the
@@ -3931,6 +4045,7 @@ fun writes_no_slot(inst: Inst) -> bool {
             Intrinsic.Bsr64 | Intrinsic.Sqrt | Intrinsic.F64Bits | Intrinsic.F64FromBits | Intrinsic.F64Round | Intrinsic.CountOnes => true
             Intrinsic.Rotl(bits) | Intrinsic.SwapBytes(bits) | Intrinsic.LeadingZeros(bits) | Intrinsic.TrailingZeros(bits) => true
             Intrinsic.MulHigh(signed) => true
+            Intrinsic.Select => true
             Intrinsic.RtAddr(sym) | Intrinsic.RtWaddr(sym) => true
             Intrinsic.Fits(o, signed) => true
             Intrinsic.Vec(o, lanes, n) => true
