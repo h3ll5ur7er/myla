@@ -3,7 +3,7 @@ id: MYLA-262
 title: "A target description and one backend interface"
 type: improvement
 status: backlog
-priority: high
+priority: low
 labels: [backend, platforms, architecture]
 ---
 Found by [[Project/Reflection-2026-11]]. The target is chosen today by:
@@ -28,3 +28,7 @@ Found by [[Project/Reflection-2026-11]]. The target is chosen today by:
 - [ ] The x86-64 code out of `codegen.my` into `ir_x86.my` (or an `x86` module), so `codegen.my` is the target-neutral monomorphizer and pools; behaviour unchanged, the bootstrap's fixed point the proof
 - [x] A missing tool (clang, ld.lld, wasm-ld) named in the error, not left to `/usr/bin/env`; [[Getting started]] listing each target's tools ([[MYLA-700]])
 - [x] How a non-x86-64 host bootstraps (D101: cross-compiling, or a seed of its own): a seed of its own, D127, [[MYLA-276]]; the default target is the host's (`std.platform.TARGET`)
+
+## What is left (2026-12-27)
+
+The Windows port built the target record and named each target's tools ([[MYLA-700]]). Open are the two unticked steps above, neither of which blocks a target: hence low priority.
