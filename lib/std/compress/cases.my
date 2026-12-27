@@ -1,0 +1,414 @@
+// std.compress.cases: tests of the whole. No module imports it, so no program
+// loads it.
+
+from std.io import Read, Write, from_bytes, memory_stream, MemoryStream
+from std.ioerror import IoError
+import std.bytes as bytes_m
+import std.option as option_m // `unwrap_or`
+from .inflate import CompressError, io_code, reversed, inflate, gunzip, zlib_decompress, Decoder, inflate_reader, gzip_reader, zlib_reader, unhex
+from .sums import crc_tables, crc32_part, adler32_part
+from .deflate import deflate, gzip, zlib_compress, Encoder, deflate_writer, gzip_writer, zlib_writer
+from .lzw import noise, samples
+
+// --- Test helpers ---------------------------------------------------------------
+
+// The input in pieces of 1 to `most` bytes, or a failure once `fail_at`
+// bytes are read (-1: never).
+struct Trickle {
+    data: [uint8],
+    pos: int,
+    step: int,
+    most: int,
+    fail_at: int,
+}
+
+fun trickle(b: [uint8], most: int) -> Trickle {
+    return Trickle { data: b, pos: 0, step: 0, most: most, fail_at: -1 }
+}
+
+impl Read for Trickle {
+    fun read(var self, n: int) -> Result<[uint8], IoError> {
+        if self.fail_at >= 0 && self.pos >= self.fail_at { return Err(IoError.BrokenPipe) }
+        self.step = self.step % self.most + 1
+        var end = self.pos + self.step
+        if end > self.pos + n { end = self.pos + n }
+        if end > self.data.len() { end = self.data.len() }
+        let out = self.data[self.pos:end]
+        self.pos = end
+        return Ok(out)
+    }
+}
+
+// Everything `d` gives, in reads of 1 to `most` bytes; None on an error or
+// a read that gives more than it was asked for.
+fun read_pieces<R: Read>(d: Decoder<R>, most: int) -> Option<[uint8]> {
+    var r = d
+    var all: [uint8] = []
+    var k = 0
+    while true {
+        k = k % most + 1
+        match r.read(k) {
+            Ok(b) => {
+                if b.len() == 0 { return Some(all) }
+                if b.len() > k { return None }
+                for x in b { all.push(x) }
+            }
+            Err(_) => { return None }
+        }
+    }
+    unreachable()
+}
+
+// The `IoError` a read of `d` ends with as its errno, and the code of the
+// error `error()` gives then; (0, 0) if the stream ends well.
+fun read_error<R: Read>(d: Decoder<R>) -> (int32, int32) {
+    var r = d
+    while true {
+        match r.read(1000) {
+            Ok(b) => { if b.len() == 0 { return (0, 0) } }
+            Err(e) => {
+                let why = match r.error() {
+                    Some(c) => c.code()
+                    None => 0
+                }
+                return (io_code(e), why)
+            }
+        }
+    }
+    unreachable()
+}
+
+// Whether a function's output and a stream's are the same bytes.
+fun agree(a: Result<[uint8], CompressError>, b: Option<[uint8]>) -> bool {
+    return match (a, b) {
+        (Ok(x), Some(y)) => x == y
+        _ => false
+    }
+}
+
+// Streams read in pieces, from an inner stream that gives pieces, give what
+// the functions give.
+#test
+fun reads_in_pieces() {
+    let gz = unhex("1f8b08000000000002ffcbcf4b5500004961ac23040000001f8b08000000000002ff2b29cf0700668aca1103000000")
+    let raw = unhex("358ccb0d80300cc55679dc117b708701821a91a8a5416da0627b3e12371f6c4f4d734cdcc37f48ea9e18d5a9f4106b18d12c072e68428ecb0e50e10ef30e5aec64b8f0639414500da2abbc8fc82004a5ed49a1f9936abc861b")
+    let zl = unhex("7801cb48cdc9c9d751c840a200442806d5")
+    let fields = unhex("1f8b081e0000000000ff040061620100612e747874006e6f746500e1f9cb48cdc9c9e7020020303a3606000000")
+    for most in [1, 2, 7, 100] {
+        assert(agree(gunzip(gz), read_pieces(gzip_reader(trickle(gz, most)), most)), f"gzip in pieces of {most}")
+        assert(agree(gunzip(fields), read_pieces(gzip_reader(trickle(fields, most)), most)), f"a gzip header in pieces of {most}")
+        assert(agree(inflate(raw), read_pieces(inflate_reader(trickle(raw, most)), most)), f"inflate in pieces of {most}")
+        assert(agree(zlib_decompress(zl), read_pieces(zlib_reader(trickle(zl, most)), most)), f"zlib in pieces of {most}")
+    }
+    var d = gzip_reader(from_bytes(gz))
+    assert(d.read_to_end() == Ok(bytes_m.from_str("one two")), "read_to_end")
+    assert(d.read_to_end() == Ok([]), "read_to_end at the end")
+    var s = zlib_reader(from_bytes(zl))
+    let five = match s.read(5) {
+        Ok(t) => bytes_m.to_str(t)
+        Err(_) => "<error>"
+    }
+    assert(five == "hello", "a read of five")
+}
+
+// A raw stream ends where DEFLATE's stream ends, before what follows it.
+#test
+fun raw_stream_ends() {
+    var b = unhex("cb48cdc9c90700")
+    for x in bytes_m.from_str(" and more") { b.push(x) }
+    assert(read_pieces(inflate_reader(from_bytes(b)), 3) == Some(bytes_m.from_str("hello")), "inflate_reader")
+    assert(inflate(b) == Err(CompressError.TrailingData), "inflate")
+}
+
+// A corrupt stream is `InvalidInput` (22), and `error()` says why; a
+// failure of the inner stream is its own (BrokenPipe, 32).
+#test
+fun reader_errors() {
+    let bad_crc = unhex("1f8b08000000000002ffcb48cdc9c9e7020020303a3706000000")
+    assert(read_error(gzip_reader(from_bytes(bad_crc))) == (22, CompressError.ChecksumMismatch.code()), "checksum")
+    let cut = unhex("cb48cdc9c9")
+    assert(read_error(inflate_reader(trickle(cut, 2))) == (22, CompressError.Truncated.code()), "truncated")
+    let far = unhex("030200")
+    assert(read_error(inflate_reader(from_bytes(far))) == (22, CompressError.DistanceTooFar.code()), "distance")
+    let header = unhex("789d030000000001")
+    assert(read_error(zlib_reader(from_bytes(header))) == (22, CompressError.BadHeader.code()), "a header")
+    let gz = unhex("1f8b08000000000002ffcb48cdc9c9e7020020303a3606000000")
+    var failing = trickle(gz, 3)
+    failing.fail_at = 12
+    assert(read_error(gzip_reader(failing)) == (32, 32), "an inner failure")
+    var r = gzip_reader(from_bytes(bad_crc))
+    let first = r.read(100)
+    let failed = match first {
+        Err(IoError.InvalidInput) => true
+        _ => false
+    }
+    assert(failed, "the checksum")
+    let again = r.read(100)
+    let stays = match again {
+        Err(IoError.InvalidInput) => true
+        _ => false
+    }
+    assert(stays, "the error stays")
+    assert(r.read_to_end() == Err(CompressError.ChecksumMismatch), "read_to_end gives it")
+}
+
+// A DEFLATE stream written bit by bit, as RFC 1951 3.1.1 packs it.
+struct BitWriter {
+    out: [uint8],
+    acc: uint64,
+    n: int,
+}
+
+fun bit_writer() -> BitWriter {
+    return BitWriter { out: [], acc: 0, n: 0 }
+}
+
+impl BitWriter {
+    // The low `k` bits of `v`, the lowest first.
+    fun put(var self, v: int, k: int) {
+        self.acc = self.acc | ((v as uint64) << (self.n as uint64))
+        self.n += k
+        while self.n >= 8 {
+            self.out.push((self.acc & 255u64) as uint8)
+            self.acc = self.acc >> 8u64
+            self.n -= 8
+        }
+    }
+
+    // A Huffman code of `k` bits, its highest bit first.
+    fun code(var self, c: int, k: int) {
+        self.put(reversed(c, k), k)
+    }
+
+    // A literal/length symbol of the fixed code.
+    fun fixed(var self, s: int) {
+        if s < 144 {
+            self.code(0x30 + s, 8)
+        } else if s < 256 {
+            self.code(0x190 + s - 144, 9)
+        } else if s < 280 {
+            self.code(s - 256, 7)
+        } else {
+            self.code(0xC0 + s - 280, 8)
+        }
+    }
+
+    // The header of a block of fixed codes.
+    fun fixed_block(var self, last: bool) {
+        self.put(if last { 1 } else { 0 }, 1)
+        self.put(1, 2)
+    }
+
+    // A stored block of `b`, its lengths from the next byte boundary.
+    fun stored(var self, b: [uint8], last: bool) {
+        self.put(if last { 1 } else { 0 }, 1)
+        self.put(0, 2)
+        if self.n > 0 { self.put(0, 8 - self.n) }
+        self.put(b.len() & 0xFFFF, 16)
+        self.put(b.len() ^ 0xFFFF, 16)
+        for x in b { self.out.push(x) }
+    }
+
+    fun done(self) -> [uint8] {
+        var b = self.out
+        if self.n > 0 { b.push((self.acc & 255u64) as uint8) }
+        return b
+    }
+}
+
+// Back references across the reads of a stream: the window is kept when
+// the output is handed out (in `ring`, and in `prev` once a run gave at
+// least 32 KiB), and a distance of 32768 reaches as far back as DEFLATE
+// allows.
+#test
+fun window_across_reads() {
+    var data: [uint8] = []
+    for i in 0..33000 { data.push(((i * 7 + i / 251) & 255) as uint8) }
+    var w = bit_writer()
+    w.stored(data, false)
+    var more: [uint8] = []
+    for i in 0..1000 { more.push((i & 255) as uint8) }
+    w.stored(more, false)
+    for x in more { data.push(x) }
+    w.fixed_block(true)
+    for k in 0..300 {
+        w.fixed(285)            // length 258
+        w.code(29, 5)           // distance 24577 + 8191 = 32768
+        w.put(8191, 13)
+    }
+    w.fixed(65)
+    w.fixed(257)                // length 3, distance 1
+    w.code(0, 5)
+    w.fixed(256)
+    for k in 0..300 * 258 { data.push(data[data.len() - 32768]) }
+    for k in 0..4 { data.push(65) }
+    let stream = w.done()
+    assert(read_pieces(inflate_reader(from_bytes(stream)), 5000) == Some(data), "reads of up to 5000 bytes")
+    assert(read_pieces(inflate_reader(trickle(stream, 5000)), 70000) == Some(data), "reads of up to 70000 bytes, from pieces of up to 5000")
+    // a distance one past the start of the output, and one that reaches it
+    for d in [1001, 1000] {
+        var far = bit_writer()
+        far.stored(more, false)
+        far.fixed_block(true)
+        far.fixed(257)
+        far.code(19, 5)         // distance 769 + 8 extra bits
+        far.put(d - 769, 8)
+        far.fixed(256)
+        let got = inflate(far.done())
+        if d > 1000 {
+            assert(got == Err(CompressError.DistanceTooFar), "too far")
+        } else {
+            var want = more
+            for k in 0..3 { want.push(more[k]) }
+            assert(got == Ok(want), "as far as the start")
+        }
+    }
+}
+
+// The trailer of a stream longer than the lookahead, read in small pieces:
+// the bytes the bit buffer holds at the end of the last block came partly
+// from earlier pieces, and go back in front of the input.
+#test
+fun trailer_after_pieces() {
+    var data: [uint8] = []
+    for i in 0..2000 { data.push(((i * 13) & 255) as uint8) }
+    var w = bit_writer()
+    w.stored(data, false)
+    w.fixed_block(true)
+    for k in 0..1500 {          // the last block longer than the lookahead
+        let c = (k * 7) & 255
+        w.fixed(c)
+        data.push(c as uint8)
+    }
+    for k in 0..20 {
+        w.fixed(285)            // length 258
+        w.code(21, 5)           // distance 1537 + 463 = 2000
+        w.put(463, 9)
+    }
+    w.fixed(256)
+    for k in 0..20 * 258 { data.push(data[data.len() - 2000]) }
+    let body = w.done()
+    let n = data.len()
+    var z: [uint8] = [0x78u8, 0x01u8]
+    for x in body { z.push(x) }
+    let adler = adler32_part(1, data, 0, n)
+    for sh in [24u32, 16u32, 8u32, 0u32] { z.push(((adler >> sh) & 255u32) as uint8) }
+    var g = unhex("1f8b08000000000000ff")
+    for x in body { g.push(x) }
+    let crc = crc32_part(crc_tables(), 0, data, 0, n)
+    for sh in [0u32, 8u32, 16u32, 24u32] { g.push(((crc >> sh) & 255u32) as uint8) }
+    for sh in [0u32, 8u32, 16u32, 24u32] { g.push((((n as uint32) >> sh) & 255u32) as uint8) }
+    assert(zlib_decompress(z) == Ok(data), "zlib_decompress")
+    assert(gunzip(g) == Ok(data), "gunzip")
+    for most in [1, 5, 13] {
+        assert(read_pieces(zlib_reader(trickle(z, most)), 4000) == Some(data), f"zlib in pieces of {most}")
+        assert(read_pieces(gzip_reader(trickle(g, most)), 4000) == Some(data), f"gzip in pieces of {most}")
+    }
+}
+
+// Every kind of input at levels of each kind comes back from the
+// decompressor, in each container.
+#test
+fun compresses_and_back() {
+    let inputs = samples()
+    for i in 0..inputs.len() {
+        let b = inputs[i]
+        for level in [0, 2, 4, 9] {
+            assert(inflate(deflate(b, level)) == Ok(b), f"deflate of input {i} at level {level}")
+        }
+        if b.len() < 10000 {
+            assert(gunzip(gzip(b, 1)) == Ok(b), f"gzip of input {i}")
+            assert(zlib_decompress(zlib_compress(b, 6)) == Ok(b), f"zlib of input {i}")
+        }
+    }
+}
+
+// The levels trade speed for size, noise is stored rather than coded, and
+// text shrinks.
+#test
+fun sizes() {
+    let inputs = samples()
+    let prose = inputs[2]
+    let mixed = inputs[5]
+    let fast = deflate(mixed, 1).len()
+    let small = deflate(mixed, 9).len()
+    assert(small <= deflate(mixed, 6).len() && deflate(mixed, 6).len() <= fast, "level 9 <= 6 <= 1")
+    assert(fast < mixed.len() / 2, f"mixed input at level 1: {fast} of {mixed.len()}")
+    assert(deflate(prose, 6).len() < prose.len() / 4, "text at level 6")
+    let n = noise(20000, 3)
+    assert(deflate(n, 6).len() <= n.len() + 10, "noise is stored")
+    assert(deflate(n, 0).len() == n.len() + 5, "level 0: one stored block")
+    let big = noise(70000, 5)
+    assert(deflate(big, 0).len() == big.len() + 10, "level 0: blocks of 65535 bytes")
+    assert(gzip(prose) == gzip(prose, 6) && deflate(prose, -1) == deflate(prose, 6), "the default level, 6")
+    assert(deflate(prose, 12) == deflate(prose, 9), "above 9: 9")
+}
+
+// The bytes `data` written to an `Encoder` in pieces of 1 to `most` bytes,
+// then finished: what the inner stream got.
+fun written<W: Write>(e: Encoder<W>, data: [uint8], most: int) -> Result<W, IoError> {
+    var w = e
+    var p = 0
+    var k = 0
+    while p < data.len() {
+        k = k % most + 1
+        var end = p + k
+        if end > data.len() { end = data.len() }
+        w.write(data[p:end])?
+        p = end
+    }
+    return w.finish()
+}
+
+// Bytes from a memory stream, or none.
+fun stream_bytes(r: Result<MemoryStream, IoError>) -> Option<[uint8]> {
+    return match r {
+        Ok(m) => Some(m.bytes())
+        Err(_) => None
+    }
+}
+
+// What a writer writes, whatever the pieces it is given, is what the
+// functions make, and decompresses to its input.
+#test
+fun writes_as_a_stream() {
+    let inputs = samples()
+    let mixed = inputs[5]
+    for level in [0, 1, 6] {
+        for most in [1000, 70000] {
+            let gz = stream_bytes(written(gzip_writer(memory_stream(), level), mixed, most))
+            assert(gz == Some(gzip(mixed, level)), f"gzip_writer at level {level}, pieces of {most}")
+            assert(gunzip(gz.unwrap_or([])) == Ok(mixed), f"gunzip at level {level}")
+        }
+    }
+    let zl = stream_bytes(written(zlib_writer(memory_stream(), 9), inputs[2], 100)).unwrap_or([])
+    assert(zlib_decompress(zl) == Ok(inputs[2]), "zlib_writer")
+    let raw = stream_bytes(written(deflate_writer(memory_stream(), 4), inputs[4], 7)).unwrap_or([])
+    assert(inflate(raw) == Ok(inputs[4]), "deflate_writer")
+    let none = stream_bytes(written(gzip_writer(memory_stream(), 6), [], 5)).unwrap_or([])
+    assert(none == gzip([], 6), "nothing written")
+}
+
+// A flush passes on everything written so far, ending on a byte: with a
+// final block after it, it decodes to all of that.
+#test
+fun flushes() {
+    let inputs = samples()
+    let mixed = inputs[5]
+    for level in [0, 3, 6] {
+        var e = deflate_writer(memory_stream(), level)
+        let r1 = e.write(mixed[:30000])
+        let f1 = e.flush()
+        var so_far = e.sink[0].bytes()
+        let n1 = so_far.len()
+        assert(n1 > 4 && so_far[n1 - 4:] == [0u8, 0u8, 255u8, 255u8], "an empty stored block ends it")
+        so_far.push(3)
+        so_far.push(0)
+        assert(inflate(so_far) == Ok(mixed[:30000]), f"the output at the flush, at level {level}")
+        let r2 = e.write(mixed[30000:])
+        let f2 = e.flush()
+        let f3 = e.flush()
+        let all = stream_bytes(e.finish()).unwrap_or([])
+        assert(inflate(all) == Ok(mixed), f"the whole stream, at level {level}")
+    }
+}

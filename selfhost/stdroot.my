@@ -47,12 +47,10 @@ fun embedded_rel(path: str) -> str {
 #test("<myla>/std/nope.my")[false]
 #test("<myla>/std")[false]
 pub fun is_embedded(path: str) -> bool {
+    // no file it has is empty; `embedded_paths()` would make a list of them
+    // all for each question
     let rel = embedded_rel(path)
-    if rel == "" { return false }
-    for p in embedded_paths() {
-        if p == rel { return true }
-    }
-    return false
+    return rel != "" && embedded_file(rel) != ""
 }
 
 // The text of the embedded file `path` (`<myla>/std/io.my`), or None.

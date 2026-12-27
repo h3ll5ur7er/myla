@@ -1,0 +1,493 @@
+// std.http.text: the error, the limits, and the tokens, numbers and bytes the
+// other parts read and write. Internal to std.http.
+
+from std.ioerror import IoError, io_error_name
+import std.url as url_m
+from std.compress import CompressError
+import std.str as str_m // `split`, `to_lower`
+
+// --- errors --------------------------------------------------------------------------
+
+// Why a request or response couldn't be sent, read or served.
+pub enum HttpError {
+    // A URL that doesn't parse, or has no host: the text
+    InvalidUrl(str),
+    // What isn't possible: `https`, another scheme or HTTP version, or no
+    // network (WebAssembly)
+    Unsupported(str),
+    // The connection failed: its cause
+    Io(IoError),
+    // The time given ran out
+    TimedOut,
+    // The peer closed the connection before a message began
+    Closed,
+    // The connection ended inside a message
+    Truncated,
+    // A request line or status line that isn't one
+    BadStartLine,
+    // A header line without a colon or with a bad name; a header to send
+    // whose name isn't a token or whose value holds CR, LF or NUL
+    BadHeader,
+    // A Content-Length that isn't a number, or two that differ
+    BadLength,
+    // A chunked body whose size lines or chunk ends are wrong
+    BadChunk,
+    // The head (or the trailers) past the limit
+    HeadersTooLarge,
+    // The body past the limit
+    BodyTooLarge,
+    // More redirects than the request allows
+    TooManyRedirects,
+    // A gzip or deflate body that doesn't decompress
+    Decode(CompressError),
+}
+
+impl HttpError {
+    // The reason in words.
+    #test(HttpError.TimedOut)["timed out"]
+    #test(HttpError.Unsupported("https"))["unsupported: https"]
+    #test(HttpError.Io(IoError.ConnectionRefused))["connection failed: ConnectionRefused"]
+    #test(HttpError.Decode(CompressError.Truncated))["body doesn't decompress: compressed data ends too early"]
+    #test(HttpError.InvalidUrl("x y"))["invalid URL: x y"]
+    fun message(self) -> str {
+        return match self {
+            InvalidUrl(u) => f"invalid URL: {u}"
+            Unsupported(what) => f"unsupported: {what}"
+            Io(e) => f"connection failed: {io_error_name(e)}"
+            TimedOut => "timed out"
+            Closed => "connection closed"
+            Truncated => "connection closed inside a message"
+            BadStartLine => "malformed request or status line"
+            BadHeader => "malformed header"
+            BadLength => "invalid Content-Length"
+            BadChunk => "malformed chunked body"
+            HeadersTooLarge => "headers too large"
+            BodyTooLarge => "body too large"
+            TooManyRedirects => "too many redirects"
+            Decode(e) => f"body doesn't decompress: {e.message()}"
+        }
+    }
+}
+
+// Two errors are equal when they say the same (`IoError` has no `Eq`).
+impl Eq for HttpError {
+    fun eq(self, other: HttpError) -> bool {
+        return self.message() == other.message()
+    }
+}
+
+impl Format for HttpError {
+    // The message; the spec is ignored.
+    #test(HttpError.BodyTooLarge, "")["body too large"]
+    fun format(self, spec: str) -> str {
+        return self.message()
+    }
+}
+
+// A socket's failure as an `HttpError`: a timeout is `TimedOut`, a target
+// without sockets `Unsupported("sockets")`.
+pub fun io_error(e: IoError) -> HttpError {
+    return match e {
+        TimedOut => HttpError.TimedOut
+        Unsupported => HttpError.Unsupported("sockets")
+        _ => HttpError.Io(e)
+    }
+}
+
+// --- bytes and text ------------------------------------------------------------------
+
+pub const CR: uint8 = 13
+pub const LF: uint8 = 10
+pub const SP: uint8 = 32
+pub const HT: uint8 = 9
+
+// The first position of the byte `b` in `s` at or after `start`, or -1. Not
+// std.str's `find_from`: it took parsing a request 8 % more instructions.
+#test("ab\ncd\n", 10u8, 0)[2]
+#test("ab\ncd\n", 10u8, 3)[5]
+#test("abc", 10u8, 0)[-1]
+pub fun find_byte(s: str, b: uint8, start: int) -> int {
+    let n = s.len()
+    var i = start
+    while i < n {
+        if s[i] == b {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+// The bytes of `s` from `a` to `b`: a builder copies them, so a bound
+// inside a UTF-8 character is no error (MYLA-390).
+#test("hello", 1, 3)["el"]
+#test("hello", 0, 5)["hello"]
+#test("hello", 2, 2)[""]
+pub fun part(s: str, a: int, b: int) -> str {
+    if a == 0 && b == s.len() {
+        return s
+    }
+    var sb = StringBuilder()
+    sb.append(s, a, b)
+    return sb.build()
+}
+
+// `s` without the spaces and tabs (HTTP's optional whitespace) at its ends.
+#test("  a b \t")["a b"]
+#test("\t")[""]
+#test("x")["x"]
+pub fun trim_ows(s: str) -> str {
+    var a = 0
+    var b = s.len()
+    while a < b && (s[a] == SP || s[a] == HT) {
+        a += 1
+    }
+    while b > a && (s[b - 1] == SP || s[b - 1] == HT) {
+        b -= 1
+    }
+    return part(s, a, b)
+}
+
+// The ASCII lower case of the byte `b`.
+fun lower_byte(b: uint8) -> uint8 {
+    if b >= 65 && b <= 90 {
+        return b + 32
+    }
+    return b
+}
+
+// Whether `a` and `b` are the same but for ASCII case: how header names,
+// and the tokens of `Connection` and `Transfer-Encoding`, compare.
+#test("Content-Length", "content-length")[true]
+#test("Host", "Hosts")[false]
+#test("a", "b")[false]
+pub fun same_name(a: str, b: str) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    var i = 0
+    while i < a.len() {
+        if lower_byte(a[i]) != lower_byte(b[i]) {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+// Whether `b` may stand in a token (RFC 9110, section 5.6.2): a method, a
+// header's name.
+fun token_byte(b: uint8) -> bool {
+    if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) {
+        return true
+    }
+    return find_byte("!#$%&'*+-.^_`|~", b, 0) >= 0
+}
+
+// Whether `s` is a token: not empty, token bytes only.
+#test("GET")[true]
+#test("X-Custom_1")[true]
+#test("")[false]
+#test("Bad Name")[false]
+#test("a:b")[false]
+pub fun is_token(s: str) -> bool {
+    if s.len() == 0 {
+        return false
+    }
+    var i = 0
+    while i < s.len() {
+        if !token_byte(s[i]) {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+// Whether `s` may be sent as a header's value: no CR, LF or NUL.
+#test("text/plain; charset=utf-8")[true]
+#test("a\r\nX-Injected: 1")[false]
+#test("")[true]
+pub fun is_value(s: str) -> bool {
+    var i = 0
+    while i < s.len() {
+        let b = s[i]
+        if b == CR || b == LF || b == 0 {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+// The decimal number `s`, digits only: -1 if it isn't one, -2 if it is
+// past the largest `int`.
+#test("0")[0]
+#test("1234")[1234]
+#test("")[-1]
+#test("12a")[-1]
+#test("-1")[-1]
+#test("99999999999")[-2]
+pub fun parse_decimal(s: str) -> int {
+    if s.len() == 0 {
+        return -1
+    }
+    var v: int64 = 0
+    var i = 0
+    while i < s.len() {
+        let b = s[i]
+        if b < 48 || b > 57 {
+            return -1
+        }
+        v = v * 10 + (b - 48) as int64
+        if v > 2147483647 {
+            return -2
+        }
+        i += 1
+    }
+    return v as int
+}
+
+// The hexadecimal number `s`: -1 if it isn't one, -2 if it is past the
+// largest `int`.
+#test("ff")[255]
+#test("1A")[26]
+#test("0")[0]
+#test("")[-1]
+#test("g")[-1]
+#test("100000000")[-2]
+pub fun parse_hex(s: str) -> int {
+    if s.len() == 0 {
+        return -1
+    }
+    var v: int64 = 0
+    var i = 0
+    while i < s.len() {
+        let b = lower_byte(s[i])
+        var d: int64 = 0
+        if b >= 48 && b <= 57 {
+            d = (b - 48) as int64
+        } else if b >= 97 && b <= 102 {
+            d = (b - 87) as int64
+        } else {
+            return -1
+        }
+        v = v * 16 + d
+        if v > 2147483647 {
+            return -2
+        }
+        i += 1
+    }
+    return v as int
+}
+
+// Whether what follows a chunk's size in `line`, from `at`, is a list of
+// chunk extensions (RFC 9112, section 7.1.1): each a `;` and a token,
+// perhaps `=` and a token or a quoted string, spaces and tabs between.
+#test("5", 1)[true]
+#test("5 ; a ;b=c; d = \"x\\\"y\"", 1)[true]
+#test("5 junk", 1)[false]
+#test("5;", 1)[false]
+#test("5;a=", 1)[false]
+#test("5;a=\"b", 1)[false]
+#test("5;a\rb", 1)[false]
+pub fun chunk_extensions(line: str, at: int) -> bool {
+    let n = line.len()
+    var i = at
+    while true {
+        i = skip_ows(line, i)
+        if i == n {
+            return true
+        }
+        if line[i] != 59 {
+            return false
+        }
+        i = skip_ows(line, i + 1)
+        let name = i
+        while i < n && token_byte(line[i]) {
+            i += 1
+        }
+        if i == name {
+            return false
+        }
+        let after = skip_ows(line, i)
+        if after < n && line[after] == 61 {
+            i = skip_ows(line, after + 1)
+            if i < n && line[i] == 34 {
+                i = quoted_end(line, i)
+                if i < 0 {
+                    return false
+                }
+            } else {
+                let v = i
+                while i < n && token_byte(line[i]) {
+                    i += 1
+                }
+                if i == v {
+                    return false
+                }
+            }
+        }
+    }
+    unreachable()
+}
+
+// The position after the spaces and tabs of `s` from `i`.
+#test(" \tx", 0)[2]
+#test("x", 1)[1]
+fun skip_ows(s: str, i: int) -> int {
+    var j = i
+    while j < s.len() && (s[j] == SP || s[j] == HT) {
+        j += 1
+    }
+    return j
+}
+
+// The position after the quoted string that begins at `i` in `s` (RFC
+// 9110, section 5.6.4), or -1 if it doesn't end or holds a control byte.
+#test("\"ab\"c", 0)[4]
+#test("\"a\\\"b\"", 0)[6]
+#test("\"ab", 0)[-1]
+#test("\"a\0\"", 0)[-1]
+fun quoted_end(s: str, i: int) -> int {
+    var j = i + 1
+    while j < s.len() {
+        let b = s[j]
+        if b == 34 {
+            return j + 1
+        }
+        if b == 92 {
+            j += 1
+            if j == s.len() {
+                return -1
+            }
+        }
+        let c = s[j]
+        if (c < 32 && c != HT) || c == 127 {
+            return -1
+        }
+        j += 1
+    }
+    return -1
+}
+
+// Whether `v`, a `Host` field's value, is a host and perhaps a port (RFC
+// 9110, section 7.2), or empty.
+#test("example.com")[true]
+#test("example.com:8080")[true]
+#test("[::1]:80")[true]
+#test("")[true]
+#test("a b")[false]
+#test("a/b")[false]
+#test("u@h")[false]
+#test("h:x")[false]
+pub fun is_host(v: str) -> bool {
+    if v.len() == 0 {
+        return true
+    }
+    return match url_m.parse("//" + v) {
+        Ok(u) => u.path == "" && u.user_info == None && u.query == None && u.fragment == None
+        Err(_) => false
+    }
+}
+
+// The pieces of a comma-separated header value (or of several), trimmed
+// and in lower case, the empty ones left out: `Connection`'s,
+// `Transfer-Encoding`'s, `Content-Encoding`'s.
+#test(["keep-alive, Upgrade", "close"])[["keep-alive", "upgrade", "close"]]
+#test([" , gzip ,"])[["gzip"]]
+#test([])[[]]
+pub fun tokens(values: [str]) -> [str] {
+    var out: [str] = []
+    for v in values {
+        for piece in v.split(",") {
+            let t = trim_ows(piece)
+            if t.len() > 0 {
+                out.push(t.to_lower())
+            }
+        }
+    }
+    return out
+}
+
+// `s` as UTF-8: each byte that doesn't begin a valid sequence (a shortest
+// form, no surrogate, nothing past U+10FFFF) becomes U+FFFD. Valid text is
+// given back as it is.
+#test("héllo")["héllo"]
+#test("\u{FF}")["ÿ"] // U+00FF is two valid bytes
+#test("")[""]
+pub fun lossy_utf8(s: str) -> str {
+    let n = s.len()
+    var i = 0
+    while i < n {
+        let k = utf8_length(s, i)
+        if k == 0 {
+            break
+        }
+        i += k
+    }
+    if i == n {
+        return s
+    }
+    var sb = StringBuilder()
+    sb.append(s, 0, i)
+    while i < n {
+        let k = utf8_length(s, i)
+        if k == 0 {
+            sb.append("\u{FFFD}")
+            i += 1
+        } else {
+            sb.append(s, i, i + k)
+            i += k
+        }
+    }
+    return sb.build()
+}
+
+// The length of the valid UTF-8 sequence at `i` in `s`, or 0.
+#test("a", 0)[1]
+#test("é", 0)[2]
+#test("\u{1F600}", 0)[4]
+fun utf8_length(s: str, i: int) -> int {
+    let n = s.len()
+    let b = s[i]
+    if b < 128 {
+        return 1
+    }
+    var k = 0
+    var lo: uint8 = 128
+    var hi: uint8 = 191
+    if b >= 194 && b <= 223 {
+        k = 2
+    } else if b >= 224 && b <= 239 {
+        k = 3
+        if b == 224 {
+            lo = 160
+        } else if b == 237 {
+            hi = 159
+        }
+    } else if b >= 240 && b <= 244 {
+        k = 4
+        if b == 240 {
+            lo = 144
+        } else if b == 244 {
+            hi = 143
+        }
+    } else {
+        return 0
+    }
+    if i + k > n {
+        return 0
+    }
+    if s[i + 1] < lo || s[i + 1] > hi {
+        return 0
+    }
+    var j = 2
+    while j < k {
+        if s[i + j] < 128 || s[i + j] > 191 {
+            return 0
+        }
+        j += 1
+    }
+    return k
+}

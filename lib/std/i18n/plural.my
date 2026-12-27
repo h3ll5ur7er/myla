@@ -1,0 +1,333 @@
+// std.i18n.plural: plural categories and rules. Internal to std.i18n.
+
+import std.str as str_m // `contains`, `find`, `replace`, `split` …
+import std.list as list_m // `contains`, `join`
+import std.option as option_m // `unwrap_or`
+
+// --- Plural categories and rules ------------------------------------------------------
+
+// CLDR's plural categories.
+#derive(Eq, Hash)
+pub enum Plural {
+    Zero
+    One
+    Two
+    Few
+    Many
+    Other
+}
+
+impl Plural {
+    // Its name in rules and catalogs: `one`.
+    #test(Plural.Few)["few"]
+    fun key(self) -> str {
+        return match self {
+            Zero => "zero"
+            One => "one"
+            Two => "two"
+            Few => "few"
+            Many => "many"
+            Other => "other"
+        }
+    }
+}
+
+impl Format for Plural {
+    fun format(self, spec: str) -> str {
+        return self.key()
+    }
+}
+
+// The category of a name, if it is one.
+#test("few")[Some(Plural.Few)]
+#test("three")[None]
+pub fun plural_of_key(k: str) -> Option<Plural> {
+    return match k {
+        "zero" => Some(Plural.Zero)
+        "one" => Some(Plural.One)
+        "two" => Some(Plural.Two)
+        "few" => Some(Plural.Few)
+        "many" => Some(Plural.Many)
+        "other" => Some(Plural.Other)
+        _ => None
+    }
+}
+
+// The digits of a number as the plural rules see them: `i` those before the
+// point, `v` how many after it, `f` those after it, `w` and `t` the same
+// without zeros at the end. `e` is 0.
+#derive(Eq)
+pub struct Operands {
+    i: int64,
+    v: int,
+    w: int,
+    f: int64,
+    t: int64,
+    e: int,
+}
+
+// The operands of an integer.
+#test(-3i64)[Operands { i: 3, v: 0, w: 0, f: 0, t: 0, e: 0 }]
+pub fun operands_of_int(x: int64) -> Operands {
+    var i = x
+    if i < 0 {
+        // (the least int64 has no positive twin; its last digit decides
+        // every rule, and 8 is as good as 9223372036854775808)
+        i = if i == -9223372036854775807 - 1 { 9223372036854775807 - 7 } else { -i }
+    }
+    return Operands { i: i, v: 0, w: 0, f: 0, t: 0, e: 0 }
+}
+
+// The operands of a number written in decimal (`"1.50"`, `"-3"`); digits
+// past the 18th are left out of `i` and `f`.
+#test("1.50")[Operands { i: 1, v: 2, w: 1, f: 50, t: 5, e: 0 }]
+#test("-0.0")[Operands { i: 0, v: 1, w: 0, f: 0, t: 0, e: 0 }]
+#test("12")[Operands { i: 12, v: 0, w: 0, f: 0, t: 0, e: 0 }]
+pub fun operands(s: str) -> Operands {
+    var i: int64 = 0
+    var f: int64 = 0
+    var v = 0
+    var frac = false
+    var idigits = 0
+    var fdigits = ""
+    for c in s {
+        if c == '.' {
+            frac = true
+        } else if c >= '0' && c <= '9' {
+            let d = (c - '0') as int64
+            if frac {
+                v += 1
+                if v <= 18 {
+                    f = f * 10 + d
+                    fdigits = fdigits + f"{c}"
+                }
+            } else if idigits < 18 {
+                i = i * 10 + d
+                if i > 0 {
+                    idigits += 1
+                }
+            } else {
+                // keep the last 18 digits: the rules look at i % 10^k
+                i = (i % 100000000000000000) * 10 + d
+            }
+        }
+    }
+    var t = f
+    var w = fdigits.len()
+    while w > 0 && t % 10 == 0 {
+        t = t / 10
+        w -= 1
+    }
+    return Operands { i: i, v: v, w: w, f: f, t: t, e: 0 }
+}
+
+// One relation of a rule: `i % 10 = 2..4`, `v != 0`, `n = 0,1`.
+#derive(Eq)
+struct Relation {
+    operand: uint8,
+    modulo: int64,
+    negate: bool,
+    ranges: [(int64, int64)],
+}
+
+// The plural rules of a language, made by `parse_rules`.
+#derive(Eq)
+pub struct Rules {
+    priv text: str,
+    priv rules: [(Plural, [[Relation]])],
+}
+
+// Reads plural rules in the notation of the Unicode CLDR, such as `one: i = 1
+// and v = 0; few: …`.
+#test("")[Ok(Rules { text: "", rules: [] })]
+#test("one: i == 1")[Err("plural rule 'one': '==' is no relation; write '=' or '!='")]
+#test("uno: i = 1")[Err("plural rule 'uno': no plural category (zero, one, two, few, many, other)")]
+#test("one: q = 1")[Err("plural rule 'one': 'q' is no operand (n, i, v, w, f, t, e, c)")]
+#test("one: i = 1..")[Err("plural rule 'one': '1..' is no range; write a, a..b or a list of them")]
+pub fun parse_rules(text: str) -> Result<Rules, str> {
+    var out: [(Plural, [[Relation]])] = []
+    for part in text.split(";") {
+        var rule = part
+        let at = rule.find("@")
+        match at {
+            Some(k) => { rule = rule[:k] }
+            None => {}
+        }
+        if rule.trim().len() == 0 {
+            continue
+        }
+        let kv = rule.splitn(":", 2)
+        let name = kv[0].trim()
+        if kv.len() != 2 {
+            return Err(f"plural rule '{name}': expected 'category: condition'")
+        }
+        let cat = match plural_of_key(name) {
+            Some(c) => c
+            None => { return Err(f"plural rule '{name}': no plural category (zero, one, two, few, many, other)") }
+        }
+        var ors: [[Relation]] = []
+        for alt in split_words(kv[1], "or") {
+            var ands: [Relation] = []
+            for rel in split_words(alt, "and") {
+                ands.push(parse_relation(name, rel)?)
+            }
+            ors.push(ands)
+        }
+        if cat != Plural.Other {
+            out.push((cat, ors))
+        }
+    }
+    return Ok(Rules { text: text, rules: out })
+}
+
+// `s` split at the word `w` standing alone.
+fun split_words(s: str, w: str) -> [str] {
+    var out: [str] = []
+    var cur: [str] = []
+    for word in s.words() {
+        if word == w {
+            out.push(cur.join(" "))
+            cur = []
+        } else {
+            cur.push(word)
+        }
+    }
+    out.push(cur.join(" "))
+    return out
+}
+
+fun parse_relation(rule: str, rel: str) -> Result<Relation, str> {
+    // the words, with `%`, `=` and `!=` made words of their own
+    let spaced = rel.replace("!=", " ! ").replace("%", " % ").replace("=", " = ").replace(" !  =  ", " != ")
+    var t = spaced.replace(" ! ", " != ").words()
+    if t.len() == 0 {
+        return Err(f"plural rule '{rule}': an empty condition")
+    }
+    let name = t[0]
+    if name.len() != 1 || !"nivwftec".contains(name) {
+        return Err(f"plural rule '{rule}': '{name}' is no operand (n, i, v, w, f, t, e, c)")
+    }
+    var k = 1
+    var m: int64 = 0
+    if k < t.len() && t[k] == "%" {
+        if k + 1 >= t.len() {
+            return Err(f"plural rule '{rule}': '%' needs a number after it")
+        }
+        m = match digits_value(t[k + 1]) {
+            Some(x) => x
+            None => { return Err(f"plural rule '{rule}': '{t[k + 1]}' is no modulus") }
+        }
+        if m == 0 {
+            return Err(f"plural rule '{rule}': '% 0'")
+        }
+        k += 2
+    }
+    if k >= t.len() {
+        return Err(f"plural rule '{rule}': '{rel.trim()}' has no '=' or '!='")
+    }
+    let op = t[k]
+    if op == "=" && k + 1 < t.len() && t[k + 1] == "=" {
+        return Err(f"plural rule '{rule}': '==' is no relation; write '=' or '!='")
+    }
+    if op != "=" && op != "!=" {
+        return Err(f"plural rule '{rule}': '{op}' is no relation; write '=' or '!='")
+    }
+    if k + 2 != t.len() {
+        return Err(f"plural rule '{rule}': expected one list of ranges after '{op}' in '{rel.trim()}'")
+    }
+    var ranges: [(int64, int64)] = []
+    for r in t[k + 1].split(",") {
+        let ab = r.split("..")
+        let lo = digits_value(ab[0])
+        let hi = if ab.len() == 2 { digits_value(ab[1]) } else { lo }
+        if ab.len() > 2 || lo == None || hi == None {
+            return Err(f"plural rule '{rule}': '{r}' is no range; write a, a..b or a list of them")
+        }
+        ranges.push((lo.unwrap_or(0), hi.unwrap_or(0)))
+    }
+    return Ok(Relation { operand: name[0], modulo: m, negate: op == "!=", ranges: ranges })
+}
+
+// The value of a string of 1 to 18 decimal digits.
+#test("120")[Some(120i64)]
+#test("")[None]
+#test("1x")[None]
+pub fun digits_value(s: str) -> Option<int64> {
+    if s.len() == 0 || s.len() > 18 {
+        return None
+    }
+    var x: int64 = 0
+    for c in s {
+        if c < '0' || c > '9' {
+            return None
+        }
+        x = x * 10 + (c - '0') as int64
+    }
+    return Some(x)
+}
+
+impl Rules {
+    // The category of the number with the operands `o`.
+    priv fun select(self, o: Operands) -> Plural {
+        for (cat, ors) in self.rules {
+            for ands in ors {
+                var all = true
+                for r in ands {
+                    if all && !holds(r, o) {
+                        all = false
+                    }
+                }
+                if all {
+                    return cat
+                }
+            }
+        }
+        return Plural.Other
+    }
+
+    // The categories the rules can give, `other` last.
+    fun categories(self) -> [Plural] {
+        var out: [Plural] = []
+        for (cat, ors) in self.rules {
+            if !out.contains(cat) {
+                out.push(cat)
+            }
+        }
+        out.push(Plural.Other)
+        return out
+    }
+}
+
+fun holds(r: Relation, o: Operands) -> bool {
+    var x: int64 = 0
+    var whole = true
+    let c = r.operand
+    if c == 'n' {
+        x = o.i
+        whole = o.f == 0
+    } else if c == 'i' {
+        x = o.i
+    } else if c == 'v' {
+        x = o.v as int64
+    } else if c == 'w' {
+        x = o.w as int64
+    } else if c == 'f' {
+        x = o.f
+    } else if c == 't' {
+        x = o.t
+    } else if c == 'e' || c == 'c' {
+        x = o.e as int64
+    }
+    if r.modulo > 0 {
+        x = x % r.modulo
+    }
+    var hit = false
+    if whole {
+        for (lo, hi) in r.ranges {
+            if x >= lo && x <= hi {
+                hit = true
+            }
+        }
+    }
+    return if r.negate { !hit } else { hit }
+}

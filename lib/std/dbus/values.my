@@ -1,0 +1,733 @@
+// std.dbus.values: the limits, the errors, values, signatures and names.
+// Internal to std.dbus.
+
+from ..ioerror import IoError
+import ..fs as fs
+import ..num as num
+import ..str as str_m // `replace`, `split`
+import ..list as list_m // `join`
+
+// --- limits (the specification's) ------------------------------------------------
+
+// The longest message, header and body: 128 MiB.
+pub const MAX_MESSAGE: int = 134217728
+// The longest array, in bytes: 64 MiB.
+pub const MAX_ARRAY: int = 67108864
+// How deeply values may nest: 32 arrays and 32 structs in a signature, and
+// at most 64 containers (variants included) in a value read.
+pub const MAX_DEPTH: int = 64
+const MAX_ARRAYS: int = 32
+const MAX_STRUCTS: int = 32
+// The longest signature and the longest name (bus, interface, member).
+const MAX_SIGNATURE: int = 255
+const MAX_NAME: int = 255
+// The longest line of the authentication.
+pub const MAX_AUTH_LINE: int = 16384
+// How much one read of the socket asks for.
+pub const READ_CHUNK: int = 65536
+// How many signals a subscription holds before it drops the next ones.
+pub const SUB_QUEUE: int = 1024
+// How many encoded messages wait for the writer.
+pub const OUT_QUEUE: int = 64
+
+// How long a call waits for its reply by default, in milliseconds: 25 s,
+// libdbus's default.
+pub const DEFAULT_TIMEOUT_MS: int = 25000
+
+// The bus itself: its name, its object and its interface.
+pub const BUS_NAME: str = "org.freedesktop.DBus"
+pub const BUS_PATH: str = "/org/freedesktop/DBus"
+pub const BUS_INTERFACE: str = "org.freedesktop.DBus"
+
+// The standard interfaces every object has.
+pub const PEER: str = "org.freedesktop.DBus.Peer"
+pub const INTROSPECTABLE: str = "org.freedesktop.DBus.Introspectable"
+pub const PROPERTIES: str = "org.freedesktop.DBus.Properties"
+
+// The standard errors' names.
+pub const ERROR_FAILED: str = "org.freedesktop.DBus.Error.Failed"
+pub const ERROR_UNKNOWN_METHOD: str = "org.freedesktop.DBus.Error.UnknownMethod"
+pub const ERROR_UNKNOWN_OBJECT: str = "org.freedesktop.DBus.Error.UnknownObject"
+pub const ERROR_UNKNOWN_INTERFACE: str = "org.freedesktop.DBus.Error.UnknownInterface"
+pub const ERROR_UNKNOWN_PROPERTY: str = "org.freedesktop.DBus.Error.UnknownProperty"
+pub const ERROR_PROPERTY_READ_ONLY: str = "org.freedesktop.DBus.Error.PropertyReadOnly"
+pub const ERROR_INVALID_ARGS: str = "org.freedesktop.DBus.Error.InvalidArgs"
+
+// A message's flags.
+pub const NO_REPLY_EXPECTED: uint8 = 1
+pub const NO_AUTO_START: uint8 = 2
+pub const ALLOW_INTERACTIVE_AUTHORIZATION: uint8 = 4
+
+// `request_name`'s flags.
+pub const NAME_ALLOW_REPLACEMENT: uint32 = 1
+pub const NAME_REPLACE_EXISTING: uint32 = 2
+pub const NAME_DO_NOT_QUEUE: uint32 = 4
+
+// --- errors ----------------------------------------------------------------------
+
+// Why something D-Bus failed.
+#derive(Eq)
+pub enum DbusError {
+    // an address that names no bus this module can reach
+    Address(str)
+    // the socket's
+    Io(IoError)
+    // the bus refused the authentication, or answered what isn't the
+    // protocol
+    Auth(str)
+    // bytes that are no D-Bus message: a length past the limits, a value
+    // cut short, an invalid signature, nesting too deep
+    Malformed(str)
+    // a message that can't be sent as it is: an invalid name, path or
+    // signature, a value that doesn't match its array's signature
+    Invalid(str)
+    // the error a peer replied: its name and its text
+    Remote(str, str)
+    // no reply in the time given
+    TimedOut
+    // the connection has ended
+    Closed
+    // a target without Unix sockets
+    Unsupported(str)
+}
+
+impl DbusError {
+    // The reason in words.
+    #test(DbusError.Remote("org.example.Error.Nope", "no"))["org.example.Error.Nope: no"]
+    #test(DbusError.Malformed("cut short"))["malformed message: cut short"]
+    #test(DbusError.TimedOut)["no reply in time"]
+    fun message(self) -> str {
+        return match self {
+            Address(s) => f"no usable bus address: {s}"
+            Io(e) => f"{e}"
+            Auth(s) => f"authentication failed: {s}"
+            Malformed(s) => f"malformed message: {s}"
+            Invalid(s) => f"can't be sent: {s}"
+            Remote(name, text) => remote_text(name, text)
+            TimedOut => "no reply in time"
+            Closed => "the connection has ended"
+            Unsupported(s) => f"unsupported: {s}"
+        }
+    }
+
+    // A remote error's name (`org.freedesktop.DBus.Error.UnknownMethod`),
+    // "" for the others.
+    #test(DbusError.Remote("org.example.Error.Nope", "no"))["org.example.Error.Nope"]
+    #test(DbusError.Closed)[""]
+    fun name(self) -> str {
+        return match self {
+            Remote(name, _) => name
+            _ => ""
+        }
+    }
+}
+
+impl Format for DbusError {
+    fun format(self, spec: str) -> str {
+        return self.message()
+    }
+}
+
+fun remote_text(name: str, text: str) -> str {
+    if text.len() == 0 {
+        return name
+    }
+    return f"{name}: {text}"
+}
+
+// --- values ------------------------------------------------------------------------
+
+// One D-Bus value. An array and a dictionary carry their elements'
+// signatures, so an empty one has a type; `ay` is read as `Bytes`, and
+// either form is written as `ay`.
+#derive(Eq)
+pub enum Value {
+    Byte(uint8)
+    Bool(bool)
+    Int16(int16)
+    Uint16(uint16)
+    Int32(int32)
+    Uint32(uint32)
+    Int64(int64)
+    Uint64(uint64)
+    Double(float64)
+    Str(str)
+    // an object path (`o`)
+    Path(str)
+    // a signature (`g`)
+    Signature(str)
+    // the number of an open file in the message (`h`); the file itself can't
+    // be sent
+    Fd(uint32)
+    // `ay`
+    Bytes([uint8])
+    // `a<t>`: the elements' signature, the elements
+    Array(str, [Value])
+    // `a{kv}`: the keys' signature, the values', the entries
+    Dict(str, str, [(Value, Value)])
+    // `(…)`: the fields, one at least
+    Struct([Value])
+    // `v`
+    Variant(Value)
+}
+
+impl Value {
+    // Its signature: `s`, `as`, `a{sv}`, `(iiii)`, `v`.
+    #test(Value.Str("x"))["s"]
+    #test(Value.Array("(so)", []))["a(so)"]
+    #test(Value.Dict("s", "v", []))["a{sv}"]
+    #test(Value.Struct([Value.Int32(1), Value.Str("a")]))["(is)"]
+    #test(Value.Variant(Value.Byte(1u8)))["v"]
+    #test(Value.Bytes([]))["ay"]
+    fun signature(self) -> str {
+        return match self {
+            Byte(_) => "y"
+            Bool(_) => "b"
+            Int16(_) => "n"
+            Uint16(_) => "q"
+            Int32(_) => "i"
+            Uint32(_) => "u"
+            Int64(_) => "x"
+            Uint64(_) => "t"
+            Double(_) => "d"
+            Str(_) => "s"
+            Path(_) => "o"
+            Signature(_) => "g"
+            Fd(_) => "h"
+            Bytes(_) => "ay"
+            Array(e, _) => "a" + e
+            Dict(k, v, _) => "a{" + k + v + "}"
+            Struct(xs) => struct_signature(xs)
+            Variant(_) => "v"
+        }
+    }
+
+    // A variant's content (a variant's in a variant too), the value
+    // itself otherwise: what the readers below look through.
+    #test(Value.Variant(Value.Variant(Value.Int32(3))))[Value.Int32(3)]
+    #test(Value.Int32(3))[Value.Int32(3)]
+    fun inner(self) -> Value {
+        var v = self
+        while true {
+            match v {
+                Variant(x) => { v = x }
+                _ => { return v }
+            }
+        }
+        unreachable()
+    }
+
+    // A string's, an object path's or a signature's text.
+    #test(Value.Variant(Value.Str("hi")))[Some("hi")]
+    #test(Value.Path("/a"))[Some("/a")]
+    #test(Value.Int32(1))[None]
+    fun as_str(self) -> Option<str> {
+        return match self.inner() {
+            Str(s) => Some(s)
+            Path(s) => Some(s)
+            Signature(s) => Some(s)
+            _ => None
+        }
+    }
+
+    #test(Value.Bool(true))[Some(true)]
+    #test(Value.Int32(1))[None]
+    fun as_bool(self) -> Option<bool> {
+        return match self.inner() {
+            Bool(b) => Some(b)
+            _ => None
+        }
+    }
+
+    // An integer of any width as an `int64`; a `uint64` past its range is
+    // `None`.
+    #test(Value.Uint32(4000000000u32))[Some(4000000000i64)]
+    #test(Value.Int16(-3i16))[Some(-3i64)]
+    #test(Value.Uint64(18446744073709551615u64))[None]
+    #test(Value.Str("1"))[None]
+    fun as_int(self) -> Option<int64> {
+        return match self.inner() {
+            Byte(x) => Some(x as int64)
+            Int16(x) => Some(x as int64)
+            Uint16(x) => Some(x as int64)
+            Int32(x) => Some(x as int64)
+            Uint32(x) => Some(x as int64)
+            Int64(x) => Some(x)
+            Uint64(x) => if x > 9223372036854775807u64 { None } else { Some(x as int64) }
+            Fd(x) => Some(x as int64)
+            _ => None
+        }
+    }
+
+    #test(Value.Double(1.5))[Some(1.5)]
+    #test(Value.Int32(1))[None]
+    fun as_double(self) -> Option<float64> {
+        return match self.inner() {
+            Double(x) => Some(x)
+            _ => None
+        }
+    }
+
+    // An array's elements (`ay`'s as `Byte`s) or a struct's fields.
+    #test(Value.Struct([Value.Int32(1)]))[Some([Value.Int32(1)])]
+    #test(Value.Bytes([7u8]))[Some([Value.Byte(7u8)])]
+    #test(Value.Str("x"))[None]
+    fun items(self) -> Option<[Value]> {
+        return match self.inner() {
+            Array(_, xs) => Some(xs)
+            Struct(xs) => Some(xs)
+            Bytes(b) => Some(byte_values(b))
+            _ => None
+        }
+    }
+
+    // A dictionary's entries.
+    fun entries(self) -> Option<[(Value, Value)]> {
+        return match self.inner() {
+            Dict(_, _, es) => Some(es)
+            _ => None
+        }
+    }
+
+    // The value of a dictionary with string keys (`a{sv}`, `a{ss}`) under
+    // `key`, a variant's content: `None` without such an entry.
+    #test(dict_sv([("Name", Value.Str("a")), ("N", Value.Int32(2))]), "N")[Some(Value.Int32(2))]
+    #test(dict_sv([]), "N")[None]
+    fun get(self, key: str) -> Option<Value> {
+        let Some(es) = self.entries() else { return None }
+        for (k, v) in es {
+            if k.as_str() == Some(key) {
+                return Some(v.inner())
+            }
+        }
+        return None
+    }
+
+    // `ay`'s bytes.
+    #test(Value.Bytes([1u8]))[Some([1u8])]
+    #test(Value.Array("y", [Value.Byte(2u8)]))[Some([2u8])]
+    fun as_bytes(self) -> Option<[uint8]> {
+        return match self.inner() {
+            Bytes(b) => Some(b)
+            Array(e, xs) => if e == "y" { values_bytes(xs) } else { None }
+            _ => None
+        }
+    }
+
+    // An array's strings (`as`, `ao`): `None` if an element isn't one.
+    #test(strs(["a", "b"]))[Some(["a", "b"])]
+    #test(Value.Int32(1))[None]
+    fun as_strs(self) -> Option<[str]> {
+        let Some(xs) = self.items() else { return None }
+        var out: [str] = []
+        for x in xs {
+            let Some(s) = x.as_str() else { return None }
+            out.push(s)
+        }
+        return Some(out)
+    }
+
+    // `a(so)`'s pairs: a bus name and an object path each (AT-SPI's
+    // references to objects).
+    #test(refs([(":1.2", "/a")]))[Some([(":1.2", "/a")])]
+    #test(strs(["a"]))[None]
+    fun as_refs(self) -> Option<[(str, str)]> {
+        let Some(xs) = self.items() else { return None }
+        var out: [(str, str)] = []
+        for x in xs {
+            let Some(fs) = x.items() else { return None }
+            if fs.len() != 2 {
+                return None
+            }
+            let Some(name) = fs[0].as_str() else { return None }
+            let Some(path) = fs[1].as_str() else { return None }
+            out.push((name, path))
+        }
+        return Some(out)
+    }
+
+    // A struct's or an array's integers (`(iiii)`, `au`): `None` if one
+    // isn't.
+    #test(ints([1, -2, 3, 4]))[Some([1i64, -2i64, 3i64, 4i64])]
+    #test(Value.Struct([Value.Str("x")]))[None]
+    fun as_ints(self) -> Option<[int64]> {
+        let Some(xs) = self.items() else { return None }
+        var out: [int64] = []
+        for x in xs {
+            let Some(n) = x.as_int() else { return None }
+            out.push(n)
+        }
+        return Some(out)
+    }
+}
+
+impl Format for Value {
+    // A text form close to GVariant's: `'text'`, `uint32 7`, `[1, 2]`,
+    // `{'a': <1>}`, `(1, 'x')`, `<'v'>`, `@as []`; the spec is ignored.
+    #test(Value.Struct([Value.Int32(1), Value.Str("it's")]), "")["(1, 'it\\'s')"]
+    #test(dict_sv([("a", Value.Uint32(7u32))]), "")["{'a': <uint32 7>}"]
+    #test(Value.Array("s", []), "")["@as []"]
+    #test(Value.Struct([Value.Path("/a")]), "")["(objectpath '/a',)"]
+    fun format(self, spec: str) -> str {
+        return value_text(self)
+    }
+}
+
+fun value_text(v: Value) -> str {
+    return match v {
+        Byte(x) => f"byte {x}"
+        Bool(b) => if b { "true" } else { "false" }
+        Int16(x) => f"int16 {x}"
+        Uint16(x) => f"uint16 {x}"
+        Int32(x) => f"{x}"
+        Uint32(x) => f"uint32 {x}"
+        Int64(x) => f"int64 {x}"
+        Uint64(x) => f"uint64 {x}"
+        Double(x) => num.format_float(x)
+        Str(s) => quoted(s)
+        Path(s) => "objectpath " + quoted(s)
+        Signature(s) => "signature " + quoted(s)
+        Fd(x) => f"handle {x}"
+        Bytes(b) => if b.len() == 0 { "@ay []" } else { list_text(byte_values(b)) }
+        Array(e, xs) => if xs.len() == 0 { "@a" + e + " []" } else { list_text(xs) }
+        Dict(k, w, es) => if es.len() == 0 { "@a{" + k + w + "} {}" } else { dict_text(es) }
+        Struct(xs) => struct_text(xs)
+        Variant(x) => "<" + value_text(x) + ">"
+    }
+}
+
+fun list_text(xs: [Value]) -> str {
+    var parts: [str] = []
+    for x in xs {
+        parts.push(value_text(x))
+    }
+    return "[" + parts.join(", ") + "]"
+}
+
+fun dict_text(es: [(Value, Value)]) -> str {
+    var parts: [str] = []
+    for (k, v) in es {
+        parts.push(value_text(k) + ": " + value_text(v))
+    }
+    return "{" + parts.join(", ") + "}"
+}
+
+fun struct_text(xs: [Value]) -> str {
+    var parts: [str] = []
+    for x in xs {
+        parts.push(value_text(x))
+    }
+    if parts.len() == 1 {
+        return "(" + parts[0] + ",)"
+    }
+    return "(" + parts.join(", ") + ")"
+}
+
+// `s` in single quotes, a quote and a backslash escaped.
+#test("it's")["'it\\'s'"]
+fun quoted(s: str) -> str {
+    return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+}
+
+pub fun struct_signature(xs: [Value]) -> str {
+    var sb = StringBuilder()
+    sb.append("(", 0, 1)
+    for x in xs {
+        let s = x.signature()
+        sb.append(s, 0, s.len())
+    }
+    sb.append(")", 0, 1)
+    return sb.build()
+}
+
+fun byte_values(b: [uint8]) -> [Value] {
+    var out: [Value] = []
+    for x in b {
+        out.push(Value.Byte(x))
+    }
+    return out
+}
+
+fun values_bytes(xs: [Value]) -> Option<[uint8]> {
+    var out: [uint8] = []
+    for x in xs {
+        match x {
+            Byte(b) => out.push(b)
+            _ => { return None }
+        }
+    }
+    return Some(out)
+}
+
+// The signature of `vs` one after another: a body's.
+#test([Value.Str("a"), Value.Uint32(1u32)])["su"]
+#test([])[""]
+pub fun signature_of(vs: [Value]) -> str {
+    var sb = StringBuilder()
+    for v in vs {
+        let s = v.signature()
+        sb.append(s, 0, s.len())
+    }
+    return sb.build()
+}
+
+// --- building values ---------------------------------------------------------------
+
+// `as`: an array of strings.
+#test(["a"])[Value.Array("s", [Value.Str("a")])]
+pub fun strs(xs: [str]) -> Value {
+    var out: [Value] = []
+    for x in xs {
+        out.push(Value.Str(x))
+    }
+    return Value.Array("s", out)
+}
+
+// `a{sv}`, the usual dictionary of properties and options: each value
+// wrapped in a variant.
+#test([("a", Value.Int32(1))])[Value.Dict("s", "v", [(Value.Str("a"), Value.Variant(Value.Int32(1)))])]
+pub fun dict_sv(entries: [(str, Value)]) -> Value {
+    var out: [(Value, Value)] = []
+    for (k, v) in entries {
+        out.push((Value.Str(k), Value.Variant(v)))
+    }
+    return Value.Dict("s", "v", out)
+}
+
+// `a(so)`: pairs of a bus name and an object path (AT-SPI's references to
+// objects).
+#test([(":1.1", "/x")])[Value.Array("(so)", [Value.Struct([Value.Str(":1.1"), Value.Path("/x")])])]
+pub fun refs(xs: [(str, str)]) -> Value {
+    var out: [Value] = []
+    for (name, path) in xs {
+        out.push(Value.Struct([Value.Str(name), Value.Path(path)]))
+    }
+    return Value.Array("(so)", out)
+}
+
+// A struct of `int32`s: `ints([x, y, w, h])` is a box's `(iiii)`.
+#test([1, 2])[Value.Struct([Value.Int32(1), Value.Int32(2)])]
+pub fun ints(xs: [int]) -> Value {
+    var out: [Value] = []
+    for x in xs {
+        out.push(Value.Int32(x))
+    }
+    return Value.Struct(out)
+}
+
+// --- signatures and names --------------------------------------------------------
+
+// Whether `c` is a basic type's code.
+fun is_basic(c: uint8) -> bool {
+    return c == 'y' || c == 'b' || c == 'n' || c == 'q' || c == 'i' || c == 'u' || c == 'x' || c == 't' || c == 'd' || c == 's' || c == 'o' || c == 'g' || c == 'h'
+}
+
+// Where a value of the type of code `c` is aligned to.
+#test('y' as uint8)[1]
+#test('n' as uint8)[2]
+#test('s' as uint8)[4]
+#test('(' as uint8)[8]
+pub fun align_of(c: uint8) -> int {
+    if c == 'y' || c == 'g' || c == 'v' {
+        return 1
+    }
+    if c == 'n' || c == 'q' {
+        return 2
+    }
+    if c == 'x' || c == 't' || c == 'd' || c == '(' || c == '{' {
+        return 8
+    }
+    return 4
+}
+
+// The end of the single complete type that starts at `s[i]`, inside
+// `arrays` arrays and `structs` structs (dictionary entries count as
+// structs); -1 if none starts there or it nests too deeply.
+#test("a{sv}i", 0, 0, 0)[5]
+#test("(ii", 0, 0, 0)[-1]
+#test("()", 0, 0, 0)[-1]
+#test("{sv}", 0, 0, 0)[-1]
+#test("a{vs}", 0, 0, 0)[-1]
+pub fun type_end(s: str, i: int, arrays: int, structs: int) -> int {
+    if i >= s.len() {
+        return -1
+    }
+    let c = s[i]
+    if is_basic(c) || c == 'v' {
+        return i + 1
+    }
+    if c == 'a' {
+        if arrays >= MAX_ARRAYS {
+            return -1
+        }
+        if i + 1 < s.len() && s[i + 1] == '{' {
+            if structs >= MAX_STRUCTS || i + 2 >= s.len() || !is_basic(s[i + 2]) {
+                return -1
+            }
+            let v = type_end(s, i + 3, arrays + 1, structs + 1)
+            if v < 0 || v >= s.len() || s[v] != '}' {
+                return -1
+            }
+            return v + 1
+        }
+        return type_end(s, i + 1, arrays + 1, structs)
+    }
+    if c == '(' {
+        if structs >= MAX_STRUCTS || i + 1 >= s.len() || s[i + 1] == ')' {
+            return -1
+        }
+        var j = i + 1
+        while j < s.len() && s[j] != ')' {
+            j = type_end(s, j, arrays, structs + 1)
+            if j < 0 {
+                return -1
+            }
+        }
+        if j >= s.len() {
+            return -1
+        }
+        return j + 1
+    }
+    return -1
+}
+
+// Whether `s` is a signature: complete types one after another, at most 255
+// bytes, 32 arrays and 32 structs deep.
+#test("")[true]
+#test("a{sv}(iiii)as")[true]
+#test("a")[false]
+#test("(")[false]
+#test("r")[false]
+#test("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaay")[true] // 32 arrays
+#test("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaay")[false] // 33
+pub fun valid_signature(s: str) -> bool {
+    if s.len() > MAX_SIGNATURE {
+        return false
+    }
+    var i = 0
+    while i < s.len() {
+        i = type_end(s, i, 0, 0)
+        if i < 0 {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether `s` is one complete type (a variant's signature, an array's
+// element).
+#test("a{sv}")[true]
+#test("ii")[false]
+#test("")[false]
+pub fun single_type(s: str) -> bool {
+    return s.len() > 0 && s.len() <= MAX_SIGNATURE && type_end(s, 0, 0, 0) == s.len()
+}
+
+fun is_name_char(c: uint8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+fun is_digit(c: uint8) -> bool {
+    return c >= '0' && c <= '9'
+}
+
+// Whether `p` is an object path: `/`, or `/` and elements of letters,
+// digits and `_` joined by `/`, none empty.
+#test("/")[true]
+#test("/org/a11y/atspi/accessible/root")[true]
+#test("/a/")[false]
+#test("a/b")[false]
+#test("/a//b")[false]
+#test("/a-b")[false]
+pub fun valid_path(p: str) -> bool {
+    if p.len() == 0 || p[0] != '/' {
+        return false
+    }
+    if p.len() == 1 {
+        return true
+    }
+    if p[p.len() - 1] == '/' {
+        return false
+    }
+    for i in 1..p.len() {
+        let c = p[i]
+        if c == '/' {
+            if p[i - 1] == '/' {
+                return false
+            }
+        } else if !is_name_char(c) {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether `s` is a member's name: letters, digits and `_`, not starting
+// with a digit.
+#test("GetRole")[true]
+#test("1x")[false]
+#test("a.b")[false]
+pub fun valid_member(s: str) -> bool {
+    if s.len() == 0 || s.len() > MAX_NAME || is_digit(s[0]) {
+        return false
+    }
+    for i in 0..s.len() {
+        if !is_name_char(s[i]) {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether `s` is an interface's or an error's name: two elements at least,
+// joined by `.`, each of letters, digits and `_`, not starting with a digit.
+#test("org.a11y.atspi.Accessible")[true]
+#test("org")[false]
+#test("org..x")[false]
+#test("org.1x")[false]
+pub fun valid_interface(s: str) -> bool {
+    if s.len() == 0 || s.len() > MAX_NAME {
+        return false
+    }
+    let parts = s.split(".")
+    if parts.len() < 2 {
+        return false
+    }
+    for p in parts {
+        if !valid_member(p) {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether `s` is a bus name: a unique one (`:1.42`) or a well-known one
+// (`org.a11y.Bus`; `-` allowed, no element starting with a digit).
+#test(":1.42")[true]
+#test("org.a11y.Bus")[true]
+#test("org.my-app.x")[true]
+#test("org")[false]
+#test("org.2x")[false]
+#test(":")[false]
+pub fun valid_bus_name(s: str) -> bool {
+    if s.len() == 0 || s.len() > MAX_NAME {
+        return false
+    }
+    let unique = s[0] == ':'
+    let body = if unique { s[1:] } else { s }
+    let parts = body.split(".")
+    if parts.len() < 2 {
+        return false
+    }
+    for p in parts {
+        if p.len() == 0 || (!unique && is_digit(p[0])) {
+            return false
+        }
+        for i in 0..p.len() {
+            if !is_name_char(p[i]) && p[i] != '-' {
+                return false
+            }
+        }
+    }
+    return true
+}

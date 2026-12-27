@@ -1,0 +1,31 @@
+// std.compress: DEFLATE decompression and compression, and the gzip and zlib
+// formats around it; LZW and PackBits.
+//
+// Inflate is RFC 1951: stored blocks, and blocks of fixed and of dynamic
+// Huffman codes, with a window of 32 KiB. gzip (RFC 1952) and zlib
+// (RFC 1950) are the containers: a header, the DEFLATE stream, and a
+// trailer whose checksum (CRC-32, Adler-32) and length are checked. Corrupt
+// input of every kind is an error, never a panic or a hang.
+//
+// One decoder, `Inflate`, does the work: it is given compressed bytes
+// (`feed`) and decodes as far as they go (`run`). The functions `inflate`,
+// `gunzip` and `zlib_decompress` give it all of their input at once; the
+// streams `inflate_reader`, `gzip_reader` and `zlib_reader` give it what
+// their inner stream reads, chunk by chunk.
+//
+// The compressor, `Deflate`, is given its input whole (`deflate`, `gzip`,
+// `zlib_compress`) or in pieces, through the stream `Encoder` that
+// `deflate_writer`, `gzip_writer` and `zlib_writer` make.
+//
+// Beside DEFLATE, the codecs of GIF and TIFF: LZW in GIF's form (LSB-first,
+// no early change) and TIFF's (MSB-first, early change, and the old
+// LSB-first form libtiff still reads), and PackBits.
+
+// This file passes on what is public. The parts are internal: `inflate` (the
+// decoder and its streams), `sums` (CRC-32, Adler-32), `deflate` (the
+// compressor and its streams), `lzw` (and PackBits) and `cases` (the tests
+// of the whole).
+
+pub from .inflate import CompressError, inflate, gunzip, zlib_decompress, Decoder, inflate_reader, gzip_reader, zlib_reader
+pub from .deflate import deflate, gzip, zlib_compress, Encoder, deflate_writer, gzip_writer, zlib_writer
+pub from .lzw import lzw_decode_gif, lzw_encode_gif, lzw_decode_tiff, lzw_encode_tiff, packbits_decode, packbits_encode

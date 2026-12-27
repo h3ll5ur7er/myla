@@ -1,0 +1,469 @@
+// std.http.client: requests sent and their responses read, redirects, a
+// connection kept. Internal to std.http.
+
+import std.url as url_m
+import std.task as task
+import std.str as str_m // `starts_with`
+from .text import HttpError, find_byte, part, same_name
+from .message import Request, request, Response, Target, target_of, request_text, decode_body
+from .parser import Parser, parser
+from .wire import Wire, wire, deadline_of, persistent, dial, dial_async, ONE_WRITE
+
+// --- the client ----------------------------------------------------------------------
+
+// A client: the connection of its last request, kept open for the next
+// one to the same host and port while the server allows (keep-alive).
+// `close` closes it.
+pub struct Client {
+    priv conn: Option<Wire>,
+    priv host: str,
+    priv port: int,
+    priv keep_alive: bool,
+}
+
+// A client that keeps its connections open between requests.
+pub fun client() -> Client {
+    return Client { conn: None, host: "", port: 0, keep_alive: true }
+}
+
+// The request after a redirect `resp` to `r` (from the URL `from`): the
+// `Location` resolved against `from`, with `from`'s fragment when it has
+// none; a 303, or a 301 or 302 to a `POST`, becomes a `GET` without a
+// body; another host doesn't get `Authorization`, `Proxy-Authorization`
+// and `Cookie`. `None` when `resp` isn't a redirect.
+pub fun redirected(r: Request, resp: Response) -> Option<Request> {
+    let s = resp.status
+    if s != 301 && s != 302 && s != 303 && s != 307 && s != 308 {
+        return None
+    }
+    let loc = match resp.headers.get("Location") {
+        Some(l) => l
+        None => { return None }
+    }
+    var next = r
+    next.url = resolve(r.url, loc)
+    // a Location without a fragment inherits the request's (RFC 9110,
+    // section 10.2.2)
+    let hash = find_byte(r.url, 35, 0)
+    if hash >= 0 && find_byte(next.url, 35, 0) < 0 {
+        next.url = next.url + part(r.url, hash, r.url.len())
+    }
+    if (s == 303 && !same_name(r.method, "HEAD")) || ((s == 301 || s == 302) && same_name(r.method, "POST")) {
+        next.method = "GET"
+        next.body = ""
+        next.headers.remove("Content-Length")
+        next.headers.remove("Content-Type")
+        next.headers.remove("Transfer-Encoding")
+    }
+    next.headers.remove("Host")
+    if authority(next.url) != authority(r.url) {
+        next.headers.remove("Authorization")
+        next.headers.remove("Proxy-Authorization")
+        next.headers.remove("Cookie")
+    }
+    return Some(next)
+}
+
+// The scheme and authority of the URL `u`, `http://host:port`, "" for a
+// relative one.
+#test("http://a.example:81/x?y")["http://a.example:81"]
+#test("http://a.example")["http://a.example"]
+#test("/x")[""]
+fun authority(u: str) -> str {
+    let s = find_byte(u, 58, 0)
+    if s <= 0 || !u.starts_with(part(u, 0, s) + "://") {
+        return ""
+    }
+    var i = s + 3
+    while i < u.len() && u[i] != 47 && u[i] != 63 && u[i] != 35 {
+        i += 1
+    }
+    return part(u, 0, i)
+}
+
+// The reference `loc` (a redirect's `Location`) resolved against the URL
+// `base` by `url.resolve` (RFC 3986, section 5.2, dot segments removed): an
+// absolute URL, `//host/p` with `base`'s scheme, `/p` on `base`'s
+// authority, `p` beside `base`'s last segment, `?q` on `base`'s path. One
+// that doesn't parse is given back as it is (and isn't a URL to send to).
+#test("http://h/a/b?x", "http://o/z")["http://o/z"]
+#test("http://h:8/a/b?x", "/c")["http://h:8/c"]
+#test("http://h/a/b?x", "c")["http://h/a/c"]
+#test("http://h", "c")["http://h/c"]
+#test("http://h/a/b?x", "?y")["http://h/a/b?y"]
+#test("http://h/a", "//o/p")["http://o/p"]
+#test("http://h/a/b/c", "../d")["http://h/a/d"] // dot segments (MYLA-422)
+#test("http://h/a/b", "./x/../y")["http://h/a/y"]
+#test("http://h/a", "/../../etc/passwd")["http://h/etc/passwd"]
+#test("http://h/a", "a b")["a b"]
+fun resolve(base: str, loc: str) -> str {
+    return match url_m.resolve(base, loc) {
+        Ok(t) => t
+        Err(_) => loc
+    }
+}
+
+impl Client {
+    // Sends the request and gives the response, after following redirects and
+    // unpacking a compressed body. The connection is kept for the next
+    // request.
+    fun send(var self, r: Request) -> Result<Response, HttpError> {
+        let deadline = deadline_of(r.timeout_ms)
+        var req = r
+        var hops = 0
+        while true {
+            let t = target_of(req.url)?
+            let resp = self.exchange(req, t, deadline)?
+            if req.max_redirects > 0 {
+                match redirected(req, resp) {
+                    Some(next) => {
+                        if hops >= req.max_redirects {
+                            return Err(HttpError.TooManyRedirects)
+                        }
+                        hops += 1
+                        req = next
+                        continue
+                    }
+                    None => {}
+                }
+            }
+            return Ok(resp)
+        }
+        unreachable()
+    }
+
+    // `send`, the task waiting; a time limit is `task.timeout`'s.
+    async fun send_async(var self, r: Request) -> Result<Response, HttpError> {
+        if r.timeout_ms < 0 {
+            return await self.follow_async(r)
+        }
+        let me = self
+        let f: async () -> (Client, Result<Response, HttpError>) = async () => {
+            var c = me
+            let res = await c.follow_async(r)
+            return (c, res)
+        }
+        match await task.timeout(r.timeout_ms, f) {
+            Some(done) => {
+                self.conn = done.0.conn
+                self.host = done.0.host
+                self.port = done.0.port
+                return done.1
+            }
+            None => {
+                // the child closed its connection when it stopped
+                self.conn = None
+                return Err(HttpError.TimedOut)
+            }
+        }
+    }
+
+    // `send`'s redirects, the task waiting.
+    priv async fun follow_async(var self, r: Request) -> Result<Response, HttpError> {
+        var req = r
+        var hops = 0
+        while true {
+            let t = target_of(req.url)?
+            let got = await self.exchange_async(req, t)
+            let resp = got?
+            if req.max_redirects > 0 {
+                match redirected(req, resp) {
+                    Some(next) => {
+                        if hops >= req.max_redirects {
+                            return Err(HttpError.TooManyRedirects)
+                        }
+                        hops += 1
+                        req = next
+                        continue
+                    }
+                    None => {}
+                }
+            }
+            return Ok(resp)
+        }
+        unreachable()
+    }
+
+    // `GET url`.
+    fun get(var self, url: str) -> Result<Response, HttpError> {
+        return self.send(request("GET", url))
+    }
+
+    // `POST url` with the body `body`.
+    fun post(var self, url: str, body: str) -> Result<Response, HttpError> {
+        return self.send(request("POST", url).with_body(body))
+    }
+
+    // `get`, the task waiting.
+    async fun get_async(var self, url: str) -> Result<Response, HttpError> {
+        return await self.send_async(request("GET", url))
+    }
+
+    // `post`, the task waiting.
+    async fun post_async(var self, url: str, body: str) -> Result<Response, HttpError> {
+        return await self.send_async(request("POST", url).with_body(body))
+    }
+
+    // The kept connection closed, if there is one.
+    fun close(var self) {
+        match self.conn {
+            Some(w) => {
+                var c = w
+                c.close()
+            }
+            None => {}
+        }
+        self.conn = None
+    }
+
+    // The kept connection for a request to `t` that may (`again`) or may
+    // not be sent twice: for one that may not, a connection the server
+    // closed meanwhile is seen before the request goes, and closed.
+    priv fun reusable(var self, t: Target, again: bool) -> Option<Wire> {
+        return match self.kept(t) {
+            Some(c) => {
+                var w = c
+                if !again && w.stale() {
+                    w.close()
+                    None
+                } else {
+                    Some(w)
+                }
+            }
+            None => None
+        }
+    }
+
+    // The kept connection if it goes to `t` (closed if it goes elsewhere),
+    // and whether there was one.
+    priv fun kept(var self, t: Target) -> Option<Wire> {
+        let w = self.conn
+        self.conn = None
+        match w {
+            Some(c) => {
+                if self.host == t.host && self.port == t.port {
+                    return Some(c)
+                }
+                var old = c
+                old.close()
+            }
+            None => {}
+        }
+        return None
+    }
+
+    // What follows a response read with `p` for `r`: the connection kept
+    // or closed, the response made and decoded.
+    priv fun finish(var self, w: Wire, p: Parser, r: Request, t: Target) -> Result<Response, HttpError> {
+        var resp = p.to_response()
+        var c = w
+        let reusable = !p.until_close && !p.close_after && resp.status != 101 && !r.headers.has_token("Connection", "close")
+        if self.keep_alive && reusable && persistent(resp.version, resp.headers) {
+            self.conn = Some(c)
+            self.host = t.host
+            self.port = t.port
+        } else {
+            c.close()
+        }
+        resp.url = r.url
+        if r.decompress {
+            let d = decode_body(resp.headers, resp.body, r.max_body_bytes)?
+            resp.headers = d.0
+            resp.body = d.1
+        }
+        return Ok(resp)
+    }
+
+    // One request and its response (the 1xx responses before it skipped),
+    // over the kept connection or a new one. A kept connection that the
+    // server closed under the request is tried again on a new one only for
+    // an idempotent method (RFC 9112, section 9.3.1): the server may have
+    // acted on the request before it closed.
+    priv fun exchange(var self, r: Request, t: Target, deadline: int64) -> Result<Response, HttpError> {
+        let text = request_text(r, t, self.keep_alive)?
+        let again = idempotent(r.method)
+        var reused = false
+        var w = match self.reusable(t, again) {
+            Some(c) => {
+                reused = true
+                c
+            }
+            None => wire(dial(t, deadline)?)
+        }
+        while true {
+            match w.round_trip(text, r, deadline) {
+                Ok(p) => { return self.finish(w, p, r, t) }
+                Err(e) => {
+                    w.close()
+                    if !reused || !again || !retryable(e) {
+                        return Err(e)
+                    }
+                    reused = false
+                    w = wire(dial(t, deadline)?)
+                }
+            }
+        }
+        unreachable()
+    }
+
+    // `exchange`, the task waiting.
+    priv async fun exchange_async(var self, r: Request, t: Target) -> Result<Response, HttpError> {
+        let text = request_text(r, t, self.keep_alive)?
+        let again = idempotent(r.method)
+        var reused = false
+        var w = match self.reusable(t, again) {
+            Some(c) => {
+                reused = true
+                c
+            }
+            None => {
+                let s = await dial_async(t)
+                wire(s?)
+            }
+        }
+        while true {
+            match await w.round_trip_async(text, r) {
+                Ok(p) => { return self.finish(w, p, r, t) }
+                Err(e) => {
+                    w.close()
+                    if !reused || !again || !retryable(e) {
+                        return Err(e)
+                    }
+                    reused = false
+                    let s = await dial_async(t)
+                    w = wire(s?)
+                }
+            }
+        }
+        unreachable()
+    }
+}
+
+// Whether a request with the method `method` may be sent twice (RFC 9110,
+// section 9.2.2: the idempotent methods, as written there).
+#test("GET")[true]
+#test("PUT")[true]
+#test("DELETE")[true]
+#test("POST")[false]
+#test("PATCH")[false]
+#test("get")[false]
+fun idempotent(method: str) -> bool {
+    return method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "TRACE" || method == "PUT" || method == "DELETE"
+}
+
+// Whether a request over a kept connection that failed so is sent again on
+// a new one: the server had closed it (nothing of a response came).
+fun retryable(e: HttpError) -> bool {
+    return match e {
+        Closed => true
+        Io(c) => {
+            match c {
+                ConnectionReset => true
+                BrokenPipe => true
+                ConnectionAborted => true
+                _ => false
+            }
+        }
+        _ => false
+    }
+}
+
+// The room left for the head of a response under its limit `room`, after
+// an informational response whose head took `seen` bytes (MYLA-549): the
+// heads of 1xx responses count against it, so a server can't send them
+// without end. `HeadersTooLarge` when none is left.
+#test(100, 25)[Ok(75)]
+#test(25, 25)[Err(HttpError.HeadersTooLarge)]
+fun after_informational(room: int, seen: int) -> Result<int, HttpError> {
+    let left = room - seen
+    if left <= 0 {
+        return Err(HttpError.HeadersTooLarge)
+    }
+    return Ok(left)
+}
+
+impl Wire {
+    // The request's head and body (`text`) sent and the response to `r`
+    // read, the informational (1xx but 101) responses before it skipped,
+    // their heads counted against the head's limit (`after_informational`).
+    fun round_trip(var self, text: (str, str), r: Request, deadline: int64) -> Result<Parser, HttpError> {
+        if text.1.len() <= ONE_WRITE {
+            self.send(text.0 + text.1, deadline)?
+        } else {
+            self.send(text.0, deadline)?
+            self.send(text.1, deadline)?
+        }
+        var room = r.max_header_bytes
+        while true {
+            let p = self.read_message(parser(false, r.method, room, r.max_body_bytes), deadline)?
+            if p.status >= 200 || p.status == 101 {
+                return Ok(p)
+            }
+            room = after_informational(room, p.seen)?
+        }
+        unreachable()
+    }
+
+    // `round_trip`, the task waiting.
+    async fun round_trip_async(var self, text: (str, str), r: Request) -> Result<Parser, HttpError> {
+        let sent = await self.send_parts_async(text)
+        sent?
+        var room = r.max_header_bytes
+        while true {
+            let got = await self.read_message_async(parser(false, r.method, room, r.max_body_bytes))
+            let p = got?
+            if p.status >= 200 || p.status == 101 {
+                return Ok(p)
+            }
+            room = after_informational(room, p.seen)?
+        }
+        unreachable()
+    }
+}
+
+// The response to `r`, over a connection of its own, closed after it
+// (`Connection: close`).
+pub fun send(r: Request) -> Result<Response, HttpError> {
+    var c = Client { conn: None, host: "", port: 0, keep_alive: false }
+    let res = c.send(r)
+    c.close()
+    return res
+}
+
+// `send`, the task waiting.
+pub async fun send_async(r: Request) -> Result<Response, HttpError> {
+    var c = Client { conn: None, host: "", port: 0, keep_alive: false }
+    let res = await c.send_async(r)
+    c.close()
+    return res
+}
+
+// `GET url`, over a connection of its own; `fetch` is the same.
+pub fun get(url: str) -> Result<Response, HttpError> {
+    return send(request("GET", url))
+}
+
+// `GET url`: `get` by its older name.
+pub fun fetch(url: str) -> Result<Response, HttpError> {
+    return send(request("GET", url))
+}
+
+// `POST url` with the body `body`.
+pub fun post(url: str, body: str) -> Result<Response, HttpError> {
+    return send(request("POST", url).with_body(body))
+}
+
+// `fetch`, the task waiting.
+pub async fun fetch_async(url: str) -> Result<Response, HttpError> {
+    return await send_async(request("GET", url))
+}
+
+// `get`, the task waiting.
+pub async fun get_async(url: str) -> Result<Response, HttpError> {
+    return await send_async(request("GET", url))
+}
+
+// `post`, the task waiting.
+pub async fun post_async(url: str, body: str) -> Result<Response, HttpError> {
+    return await send_async(request("POST", url).with_body(body))
+}

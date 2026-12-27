@@ -1,0 +1,336 @@
+// std.font.find: font sets, styles and the fonts the system has. Internal to
+// std.font.
+
+import std.option as option_m // `unwrap_or`
+import std.str as str_m // `ends_with`, `to_lower`
+import std.fs as fs
+import std.process as process
+from std.io import SeekFrom
+from std.platform import TARGET
+from .sfnt import Font, u16at, u32at, tag_at, face_style, name_string
+from .layout import LayoutOptions, layout_options, TextLayout, layout_faces
+
+// --- font sets, styles and the system's fonts -----------------------------------
+
+// Several fonts, tried in turn: each character comes from the first that has
+// it. The first font decides the height of the lines.
+pub struct FontSet {
+    faces: [Font],
+}
+
+// A set of `faces`, tried in this order.
+pub fun font_set(faces: [Font]) -> FontSet {
+    return FontSet { faces: faces }
+}
+
+impl FontSet {
+    // The index of the first face with a glyph for `c`; 0 (whose `.notdef`
+    // shows it) when none has.
+    fun face_for(self, c: char) -> int {
+        for i in 0..self.faces.len() {
+            if self.faces[i].glyph(c) != 0 {
+                return i
+            }
+        }
+        return 0
+    }
+
+    // `text` laid out as `layout` does it, each character's glyph from the
+    // first face that has it; kerning applies between glyphs of one face.
+    // A set without faces lays nothing out.
+    fun layout(self, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {
+        let faces = if self.faces.len() > 0 { self.faces } else { [empty_font()] }
+        return layout_faces(faces, text, px, opts)
+    }
+
+    // The size the set's `layout` gives `text` with the default options.
+    fun measure(self, text: str, px: float32) -> (float32, float32) {
+        let l = self.layout(text, px, layout_options())
+        return (l.width, l.height)
+    }
+}
+
+// A face of no glyphs, the stand-in for an empty set's first face.
+pub fun empty_font() -> Font {
+    return Font { family: "", style: "", units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, glyph_count: 0,
+        weight: 400, italic: false, data: [], loca: 0, long_loca: false, glyf: 0, glyf_end: 0, hmtx: 0, hmtx_end: 0,
+        hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0, gsub: 0, gsub_end: 0, lookups: [],
+        starts: [] }
+}
+
+// How far weight `w` is from the weight `want` asked for, as CSS chooses
+// (smaller is nearer): from 400 to 500, the weights up to 500 first, then
+// the lighter ones, then the heavier; below 400 the lighter first; above
+// 500 the heavier first.
+#test(400, 500)[100]
+#test(400, 300)[1100]
+#test(400, 600)[2200]
+#test(700, 400)[1300]
+pub fun weight_rank(want: int, w: int) -> int {
+    if want >= 400 && want <= 500 {
+        if w >= want && w <= 500 {
+            return w - want
+        }
+        return if w < want { 1000 + (want - w) } else { 2000 + (w - want) }
+    }
+    if want < 400 {
+        return if w <= want { want - w } else { 1000 + (w - want) }
+    }
+    return if w >= want { w - want } else { 1000 + (want - w) }
+}
+
+// The index of the style nearest `weight` and `italic` among `styles`
+// (weight, italic): the slope first (an italic face for italic, else an
+// upright one), then the weight by `weight_rank`, the first of equals; -1
+// for none.
+#test([(400, false), (700, false), (400, true)], 700, true)[2]
+#test([(400, false), (700, false)], 600, false)[1]
+#test([], 400, false)[-1]
+fun nearest_style(styles: [(int, bool)], weight: int, italic: bool) -> int {
+    var best = -1
+    var rank = 0
+    for i in 0..styles.len() {
+        let (w, it) = styles[i]
+        let r = weight_rank(weight, w) + (if it == italic { 0 } else { 100000 })
+        if best < 0 || r < rank {
+            best = i
+            rank = r
+        }
+    }
+    return best
+}
+
+// The font of a family nearest to the weight (400 regular, 700 bold) and slant
+// you want. `None` for an empty list.
+#test([], 400, false)[None]
+pub fun choose(faces: [Font], weight: int, italic: bool) -> Option<Font> {
+    var styles: [(int, bool)] = []
+    for f in faces {
+        styles.push((f.weight, f.italic))
+    }
+    let i = nearest_style(styles, weight, italic)
+    return if i < 0 { None } else { Some(faces[i]) }
+}
+
+// A face of a font file the system has: its path, its index in a
+// collection (0 for a `.ttf`), its names and its style.
+#derive(Eq)
+pub struct FaceInfo {
+    path: str,
+    index: int,
+    family: str,
+    style: str,
+    weight: int,
+    italic: bool,
+}
+
+// The folders where the system keeps fonts, for `scan`. None on WebAssembly.
+pub fun system_dirs() -> [str] {
+    if TARGET == "wasm32-wasi" {
+        return []
+    }
+    if TARGET == "x86_64-windows" {
+        var dirs: [str] = []
+        let win = process.env("WINDIR").unwrap_or(process.env("SystemRoot").unwrap_or("C:\\Windows"))
+        dirs.push(f"{win}\\Fonts")
+        if let Some(local) = process.env("LOCALAPPDATA") {
+            dirs.push(f"{local}\\Microsoft\\Windows\\Fonts")
+        }
+        return dirs
+    }
+    var dirs = ["/usr/share/fonts", "/usr/local/share/fonts"]
+    let home = process.env("HOME").unwrap_or("")
+    if home.len() > 0 {
+        dirs.push(f"{home}/.fonts")
+    }
+    let data = process.env("XDG_DATA_HOME").unwrap_or("")
+    if data.len() > 0 {
+        dirs.push(f"{data}/fonts")
+    } else if home.len() > 0 {
+        dirs.push(f"{home}/.local/share/fonts")
+    }
+    return dirs
+}
+
+// The families tried, in order, for the system's sans serif: what Linux
+// desktops and Windows install; none on wasm32.
+pub fun default_families() -> [str] {
+    if TARGET == "wasm32-wasi" {
+        return []
+    }
+    if TARGET == "x86_64-windows" {
+        return ["Segoe UI", "Arial", "Tahoma", "Verdana"]
+    }
+    return ["DejaVu Sans", "Liberation Sans", "Noto Sans", "Cantarell", "Ubuntu", "FreeSans", "Arial"]
+}
+
+// A font file read a part at a time.
+struct FontFile {
+    f: fs.File,
+    size: int,
+}
+
+impl FontFile {
+    // `n` bytes from `at`; `None` past the end or on an error.
+    fun read_at(var self, at: int, n: int) -> Option<[uint8]> {
+        if at < 0 || n < 0 || at + n > self.size {
+            return None
+        }
+        match self.f.seek(SeekFrom.Start(at as int64)) {
+            Ok(_) => {}
+            Err(_) => { return None }
+        }
+        var out: [uint8] = []
+        while out.len() < n {
+            let Ok(part) = self.f.read(n - out.len()) else {
+                return None
+            }
+            if part.len() == 0 {
+                return None
+            }
+            for v in part {
+                out.push(v)
+            }
+        }
+        return Some(out)
+    }
+
+    // The face whose table directory is at `dir`: its names from `name`,
+    // its style from `OS/2` and `head`; only those tables are read. `None`
+    // for no TrueType face.
+    fun face(var self, dir: int, path: str, index: int) -> Option<FaceInfo> {
+        let hdr = self.read_at(dir, 12)?
+        if u32at(hdr, 0) != 0x00010000i64 && !tag_at(hdr, 0, "true") {
+            return None
+        }
+        let count = u16at(hdr, 4)
+        let recs = self.read_at(dir + 12, 16 * count)?
+        var family = ""
+        var style = ""
+        var os2: [uint8] = []
+        var mac = 0
+        for i in 0..count {
+            let r = 16 * i
+            let off = u32at(recs, r + 8) as int
+            let len = u32at(recs, r + 12) as int
+            if tag_at(recs, r, "name") && len <= 1048576 {
+                let b = self.read_at(off, len)?
+                family = name_string(b, 0, len, 16)
+                if family.len() == 0 {
+                    family = name_string(b, 0, len, 1)
+                }
+                style = name_string(b, 0, len, 17)
+                if style.len() == 0 {
+                    style = name_string(b, 0, len, 2)
+                }
+            } else if tag_at(recs, r, "OS/2") && len >= 6 {
+                os2 = self.read_at(off, if len > 64 { 64 } else { len })?
+            } else if tag_at(recs, r, "head") && len >= 54 {
+                let h = self.read_at(off + 44, 2)?
+                mac = u16at(h, 0)
+            }
+        }
+        let (weight, italic) = face_style(os2, if os2.len() > 0 { 0 } else { -1 }, os2.len(), mac)
+        return Some(FaceInfo { path: path, index: index, family: family, style: style, weight: weight, italic: italic })
+    }
+}
+
+// The faces of the font file at `path` (a `.ttf`, or each of a `.ttc`'s);
+// none for a file that isn't one or can't be read.
+fun scan_file(path: str) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    let Ok(md) = fs.metadata(path) else {
+        return out
+    }
+    let Ok(f) = fs.open(path) else {
+        return out
+    }
+    var file = FontFile { f: f, size: md.size as int }
+    if let Some(hdr) = file.read_at(0, 12) {
+        if tag_at(hdr, 0, "ttcf") {
+            let n = u32at(hdr, 8) as int
+            if n > 0 && n <= 256 {
+                if let Some(offs) = file.read_at(12, 4 * n) {
+                    for i in 0..n {
+                        if let Some(info) = file.face(u32at(offs, 4 * i) as int, path, i) {
+                            out.push(info)
+                        }
+                    }
+                }
+            }
+        } else if let Some(info) = file.face(0, path, 0) {
+            out.push(info)
+        }
+    }
+    let closed = file.f.close()
+    return out
+}
+
+// All fonts in these folders and the ones below. It reads every file, so keep
+// the result.
+pub fun scan(dirs: [str]) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    for d in dirs {
+        for info in scan_dir(d, 0) {
+            out.push(info)
+        }
+    }
+    return out
+}
+
+// The faces `scan` finds in `dir`, `depth` below a directory it was given.
+fun scan_dir(dir: str, depth: int) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    let Ok(names) = fs.list_dir(dir) else {
+        return out
+    }
+    let sep = if TARGET == "x86_64-windows" { "\\" } else { "/" }
+    for name in names {
+        let path = f"{dir}{sep}{name}"
+        if fs.is_dir(path) {
+            if depth < 8 {
+                for info in scan_dir(path, depth + 1) {
+                    out.push(info)
+                }
+            }
+            continue
+        }
+        let lower = name.to_lower()
+        if lower.ends_with(".ttf") || lower.ends_with(".ttc") {
+            for info in scan_file(path) {
+                out.push(info)
+            }
+        }
+    }
+    return out
+}
+
+// The font of this family in a list from `scan`, nearest to the weight and
+// slant you want. `""` stands for the system's usual font. `None` if the
+// family isn't there.
+pub fun find_in(faces: [FaceInfo], family: str, weight: int, italic: bool) -> Option<FaceInfo> {
+    let wanted = if family.len() > 0 { [family] } else { default_families() }
+    for fam in wanted {
+        let key = fam.to_lower()
+        var of: [FaceInfo] = []
+        var styles: [(int, bool)] = []
+        for info in faces {
+            if info.family.to_lower() == key {
+                of.push(info)
+                styles.push((info.weight, info.italic))
+            }
+        }
+        let i = nearest_style(styles, weight, italic)
+        if i >= 0 {
+            return Some(of[i])
+        }
+    }
+    return None
+}
+
+// An installed font of this family, nearest to the weight and slant you want;
+// `""` for the system's usual one. It searches the disk each time. Load the
+// font with `parse(fs.read_bytes(info.path)?, info.index)`.
+pub fun find(family: str, weight: int, italic: bool) -> Option<FaceInfo> {
+    return find_in(scan(system_dirs()), family, weight, italic)
+}

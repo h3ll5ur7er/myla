@@ -31,6 +31,7 @@ from __future__ import annotations
 import glob
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -931,6 +932,25 @@ fun main() {
     if whole.len() == 0 { panic("empty") }
 }
 """
+
+
+class NativeFunctions(unittest.TestCase):
+    """The functions of the standard library that the interpreter runs
+    natively, by their qualified names (MYLA-949, MYLA-1786). One that moved
+    to another module (MYLA-2004) would be interpreted: the same result, only
+    thousands of times slower."""
+
+    def test_they_are_where_the_interpreter_looks(self) -> None:
+        with open(os.path.join(os.path.dirname(STDLIB_ROOT), "selfhost", "interp.my"), encoding="utf-8") as fh:
+            names = re.findall(r'nm == "((?:\w+\$)+\w+)"', fh.read())
+        self.assertIn("std$list$filled", names)
+        for name in names:
+            with self.subTest(function=name):
+                *module, function = name.split("$")
+                path = os.path.join(STDLIB_ROOT, *module)
+                path = path + ".my" if os.path.exists(path + ".my") else os.path.join(path, module[-1] + ".my")
+                with open(path, encoding="utf-8") as fh:
+                    self.assertRegex(fh.read(), rf"(?m)^pub fun {function}\b")
 
 
 if __name__ == "__main__":

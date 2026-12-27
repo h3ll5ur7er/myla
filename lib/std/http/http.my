@@ -1,0 +1,48 @@
+// std.http: an HTTP/1.1 client and server over std.net.
+//
+// - A `Request` and a `Response` are values: a start line's parts, `Headers`
+//   (their names compared without case, kept in order, repeats allowed), a
+//   body and the trailers of a chunked one. A body is a `str` of bytes,
+//   any bytes; `text()` gives it as UTF-8, `bytes()` as `[uint8]`.
+// - The client: `fetch(url)` (a GET: the prelude's `get` takes that name),
+//   `post(url, body)`, `send(request(method,
+//   url).with_header(…).with_body(…).with_timeout(ms))`, and a `Client`
+//   that keeps its connection open between requests (keep-alive). Every one
+//   has an async twin on the reactor (`fetch_async`, `send_async`, …).
+//   Redirects are followed, five by default; a gzip or deflate body is
+//   decoded through std.compress, and `Accept-Encoding: gzip, deflate` is
+//   sent unless the request says otherwise.
+// - The server: `serve(addr, handler)`, `handler` a function from a
+//   `Request` to a `Response`; `serve_with` takes a listener, options and
+//   an async handler, and stops after a number of requests or when its task
+//   is cancelled. A pool of `workers` tasks serves the requests, with
+//   keep-alive: a connection between its requests waits on the reactor,
+//   holding no task.
+// - The router: `router(base)` with routes by method and
+//   path pattern (`/users/{id:int}`), sub-routers, static files and
+//   middleware, itself a handler (`r.handler()`); `json` and `json_body`
+//   make handlers of typed endpoints.
+// - Only plain HTTP: `https` is `Unsupported` until TLS. A failure is an
+//   `HttpError`; on wasm32, which has no sockets, every exchange is
+//   `Unsupported("sockets")`.
+//
+// HTTP's line end is CRLF: it is always written, and a bare LF is accepted
+// when reading. Everything goes through std.net and std.rt's socket
+// primitives (a server's parked connections), nothing through the platform.
+// The parsing is one incremental `Parser`, which the functions that read a
+// whole message (`parse_request`, `parse_response`) and the connections
+// (sync and async) share.
+
+// This file passes on what is public. The parts are internal: `text` (errors,
+// tokens, bytes), `message` (headers, requests, responses, writing them, the
+// content coding), `parser`, `wire` (a connection), `client`, `server`,
+// `routes` (the router, files, typed endpoints) and `cases` (tests of the
+// pure parts).
+
+pub from .text import HttpError
+pub from .message import Headers, headers, reason, Request, request, Response, response
+pub from .parser import parse_request, parse_response
+pub from .message import format_request, format_response
+pub from .client import Client, client, send, send_async, get, fetch, post, fetch_async, get_async, post_async
+pub from .server import ServerOptions, server_options, serve_with, serve, serve_n
+pub from .routes import Route, Router, router, content_type, json_response, json_error, json, json_body
