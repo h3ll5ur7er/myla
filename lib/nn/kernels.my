@@ -11,8 +11,15 @@
 // Every kernel is handed tensors whose sizes its caller has checked, and none
 // allocates. The compiler checks before a loop, not in it, that a
 // destination's list is held once and that a row's indexes are in bounds.
+//
+// The loops of the products and the optimizers compute with vectors
+// (std.simd), several numbers at once, and end with a plain loop over what is
+// left of the row. In the interpreter, which has no vectors, the plain loop
+// does all of it. Both add in the same order, so the numbers are the same to
+// the last bit.
 
-from .tensor import Tensor, Real, tensor
+from std.simd import Vector, float32x4, float64x2, native
+from .tensor import Tensor, Real, Reals, tensor
 
 // How the elements of a matrix lie in a tensor's flat data: element [i, j] is
 // at `start + i * down + j * across`. A row-major matrix of `cols` columns
@@ -73,6 +80,53 @@ fun inside(places: int, stride: int, shift: int, n: int) -> (int, int) {
     return (lo, hi)
 }
 
+// Four dot products at once: a row of `xs` with four rows of `ys` that follow
+// each other, `n` numbers each, as many of these as fill vectors.
+trait FourDots {
+    fun four_dots(xs: [Self], x: int, ys: [Self], y: int, n: int) -> (Self, Self, Self, Self)
+}
+
+// Each lane is the sum of one row, which so adds up in its own order; the
+// rows' numbers are turned to lie that way, a square at a time.
+impl FourDots for float32 {
+    fun four_dots(xs: [float32], x: int, ys: [float32], y: int, n: int) -> (float32, float32, float32, float32) {
+        let (y1, y2, y3) = (y + n, y + 2 * n, y + 3 * n)
+        var sums = float32x4.splat(0.0)
+        for q in 0..n / 4 {
+            let p = 4 * q
+            let (a, b) = (float32x4.load(ys, y + p), float32x4.load(ys, y1 + p))
+            let (c, d) = (float32x4.load(ys, y2 + p), float32x4.load(ys, y3 + p))
+            let (ab, cd) = (a.zip_low(b), c.zip_low(d))
+            let (ab2, cd2) = (a.zip_high(b), c.zip_high(d))
+            let v = float32x4.load(xs, x + p)
+            sums = sums + v.splat_lane(0) * ab.low_halves(cd)
+            sums = sums + v.splat_lane(1) * ab.high_halves(cd)
+            sums = sums + v.splat_lane(2) * ab2.low_halves(cd2)
+            sums = sums + v.splat_lane(3) * ab2.high_halves(cd2)
+        }
+        return (sums.lane(0), sums.lane(1), sums.lane(2), sums.lane(3))
+    }
+}
+
+impl FourDots for float64 {
+    fun four_dots(xs: [float64], x: int, ys: [float64], y: int, n: int) -> (float64, float64, float64, float64) {
+        let (y1, y2, y3) = (y + n, y + 2 * n, y + 3 * n)
+        var ab = float64x2.splat(0.0)
+        var cd = float64x2.splat(0.0)
+        for q in 0..n / 2 {
+            let p = 2 * q
+            let (a, b) = (float64x2.load(ys, y + p), float64x2.load(ys, y1 + p))
+            let (c, d) = (float64x2.load(ys, y2 + p), float64x2.load(ys, y3 + p))
+            let v = float64x2.load(xs, x + p)
+            ab = ab + v.splat_lane(0) * a.zip_low(b)
+            cd = cd + v.splat_lane(0) * c.zip_low(d)
+            ab = ab + v.splat_lane(1) * a.zip_high(b)
+            cd = cd + v.splat_lane(1) * c.zip_high(d)
+        }
+        return (ab.lane(0), ab.lane(1), cd.lane(0), cd.lane(1))
+    }
+}
+
 impl Tensor {
     // Every number becomes `value`.
     fun fill(var self, value: Real) {
@@ -91,7 +145,18 @@ impl Tensor {
 
     // self += k * a
     fun add_scaled(var self, a: Tensor, k: Real) {
-        for i in 0..self.data.len() { self.data[i] += k * a.data[i] }
+        let n = self.data.len()
+        var done = 0
+        if native() {
+            let lanes = Reals.width()
+            let ks = Reals.splat(k)
+            for q in 0..n / lanes {
+                let i = q * lanes
+                self.data.store(i, Reals.load(self.data, i) + ks * Reals.load(a.data, i))
+            }
+            done = n / lanes * lanes
+        }
+        for i in done..n { self.data[i] += k * a.data[i] }
     }
 
     // self = k * a + c
@@ -106,17 +171,52 @@ impl Tensor {
 
     // self = keep * self + k * a: a running average, or a sum that fades
     fun fade_and_add(var self, keep: Real, a: Tensor, k: Real) {
-        for i in 0..self.data.len() { self.data[i] = keep * self.data[i] + k * a.data[i] }
+        let n = self.data.len()
+        var done = 0
+        if native() {
+            let lanes = Reals.width()
+            let (keeps, ks) = (Reals.splat(keep), Reals.splat(k))
+            for q in 0..n / lanes {
+                let i = q * lanes
+                self.data.store(i, keeps * Reals.load(self.data, i) + ks * Reals.load(a.data, i))
+            }
+            done = n / lanes * lanes
+        }
+        for i in done..n { self.data[i] = keep * self.data[i] + k * a.data[i] }
     }
 
     // self = keep * self + k * a * a, number by number
     fun fade_and_add_squares(var self, keep: Real, a: Tensor, k: Real) {
-        for i in 0..self.data.len() { self.data[i] = keep * self.data[i] + k * a.data[i] * a.data[i] }
+        let n = self.data.len()
+        var done = 0
+        if native() {
+            let lanes = Reals.width()
+            let (keeps, ks) = (Reals.splat(keep), Reals.splat(k))
+            for q in 0..n / lanes {
+                let i = q * lanes
+                let x = Reals.load(a.data, i)
+                self.data.store(i, keeps * Reals.load(self.data, i) + ks * x * x)
+            }
+            done = n / lanes * lanes
+        }
+        for i in done..n { self.data[i] = keep * self.data[i] + k * a.data[i] * a.data[i] }
     }
 
     // self -= rate * a / (sqrt(share * squares) + epsilon), number by number
     fun step_down(var self, rate: Real, a: Tensor, squares: Tensor, share: Real, epsilon: Real) {
-        for i in 0..self.data.len() { self.data[i] -= rate * a.data[i] / ((share * squares.data[i]).sqrt() + epsilon) }
+        let n = self.data.len()
+        var done = 0
+        if native() {
+            let lanes = Reals.width()
+            let (rates, shares, epsilons) = (Reals.splat(rate), Reals.splat(share), Reals.splat(epsilon))
+            for q in 0..n / lanes {
+                let i = q * lanes
+                let root = (shares * Reals.load(squares.data, i)).sqrt()
+                self.data.store(i, Reals.load(self.data, i) - rates * Reals.load(a.data, i) / (root + epsilons))
+            }
+            done = n / lanes * lanes
+        }
+        for i in done..n { self.data[i] -= rate * a.data[i] / ((share * squares.data[i]).sqrt() + epsilon) }
     }
 
     // The matrix product: self += A B, where A is `n` x `inner` (laid out in
@@ -130,6 +230,8 @@ impl Tensor {
     fun add_product(var self, start: int, a: Tensor, at: Matrix, b: Tensor, b_start: int, n: int, inner: int, m: int) {
         let xs = a.data
         let ys = b.data
+        let quick = native()
+        let done = if quick { m / Reals.width() * Reals.width() } else { 0 }
         for i in 0..n {
             let row = start + i * m
             let src = at.start + i * at.down
@@ -145,7 +247,16 @@ impl Tensor {
                 let r3 = r2 + m
                 p += 4
                 if k0 == 0.0 && k1 == 0.0 && k2 == 0.0 && k3 == 0.0 { continue }
-                for j in 0..m {
+                if quick {
+                    let lanes = Reals.width()
+                    let (v0, v1, v2, v3) = (Reals.splat(k0), Reals.splat(k1), Reals.splat(k2), Reals.splat(k3))
+                    for q in 0..m / lanes {
+                        let j = q * lanes
+                        let sum = v0 * Reals.load(ys, r0 + j) + v1 * Reals.load(ys, r1 + j) + v2 * Reals.load(ys, r2 + j) + v3 * Reals.load(ys, r3 + j)
+                        self.data.store(row + j, Reals.load(self.data, row + j) + sum)
+                    }
+                }
+                for j in done..m {
                     self.data[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
                 }
             }
@@ -154,7 +265,15 @@ impl Tensor {
                 let r = b_start + p * m
                 p += 1
                 if k == 0.0 { continue }
-                for j in 0..m { self.data[row + j] += k * ys[r + j] }
+                if quick {
+                    let lanes = Reals.width()
+                    let ks = Reals.splat(k)
+                    for q in 0..m / lanes {
+                        let j = q * lanes
+                        self.data.store(row + j, Reals.load(self.data, row + j) + ks * Reals.load(ys, r + j))
+                    }
+                }
+                for j in done..m { self.data[row + j] += k * ys[r + j] }
             }
         }
     }
@@ -168,6 +287,8 @@ impl Tensor {
     fun add_product_transposed(var self, start: int, a: Tensor, a_start: int, b: Tensor, b_start: int, n: int, inner: int, m: int) {
         let xs = a.data
         let ys = b.data
+        let quick = native()
+        let done = if quick { inner / Reals.width() * Reals.width() } else { 0 }
         for i in 0..n {
             let row = start + i * m
             let src = a_start + i * inner
@@ -181,7 +302,14 @@ impl Tensor {
                 var s1: Real = 0.0
                 var s2: Real = 0.0
                 var s3: Real = 0.0
-                for p in 0..inner {
+                if quick {
+                    let (d0, d1, d2, d3) = Real.four_dots(xs, src, ys, r0, inner)
+                    s0 = d0
+                    s1 = d1
+                    s2 = d2
+                    s3 = d3
+                }
+                for p in done..inner {
                     let x = xs[src + p]
                     s0 += x * ys[r0 + p]
                     s1 += x * ys[r1 + p]

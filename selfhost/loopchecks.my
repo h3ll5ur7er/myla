@@ -34,6 +34,7 @@
 from .checker import Type, subst_type, type_name
 from .codegen import CodeGen, codegen_on
 from .ir import IrFunc, IrBlock, Inst, Term, Pos, Intrinsic, successors, inst_uses, term_uses, plain_scalar, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
+from .hoist import by_address
 from .ir_util import reachable_blocks, int_in
 from .vector_ops import VECTOR_BYTES
 from .ssa import rename_uses, rename_term
@@ -716,7 +717,7 @@ impl Loop {
                 // a new element
                 Inst.Append(d, h, c, stride) => { return true },
                 Inst.Load(d, s) => {
-                    if !self.by_address(s) || self.changes(s) { return false }
+                    if !by_address(self.f.slots[s]) || self.changes(s) { return false }
                     self.param_writes.push((at, at + size))
                     return true
                 },
@@ -724,18 +725,6 @@ impl Loop {
             }
         }
         return false
-    }
-
-    // Whether the slot `s` is a parameter that holds the address of the
-    // caller's struct or tuple.
-    fun by_address(self, s: int32) -> bool {
-        let sl = self.f.slots[s]
-        if sl.word < 0 || sl.inline { return false }
-        return match sl.ty {
-            Type.TStruct(n, args) => true
-            Type.TTuple(es) => true
-            _ => false
-        }
     }
 
     // Whether the loop writes the slot `s` at all.
@@ -1010,7 +999,7 @@ impl Loop {
         let ty = self.f.slots[s].ty
         if self.f.slots[s].size == 8 && int_type(ty) != None { return Val.Int(one(self.expr(Expr.Slot(s), ty))) }
         if is_cell(ty) { return Val.Ref(self.expr(Expr.Slot(s), ty)) }
-        if self.by_address(s) { return Val.Ref(self.expr(Expr.Slot(s), Type.TPtr)) }
+        if by_address(self.f.slots[s]) { return Val.Ref(self.expr(Expr.Slot(s), Type.TPtr)) }
         return Val.Unknown
     }
 
@@ -1173,7 +1162,7 @@ impl Loop {
             Expr.Addr(s) => !self.changes(s) && fixed_shape(cg, self.f.slots[s].ty)
             Expr.Slot(s) => {
                 for w in self.param_writes { if at < w.1 && w.0 < at + width { return false } }
-                self.by_address(s) && fixed_shape(cg, self.f.slots[s].ty)
+                by_address(self.f.slots[s]) && fixed_shape(cg, self.f.slots[s].ty)
             }
             // a list in a list, which only a store of a list changes
             Expr.Elem(c, f, stride) => !self.elem_refs && is_cell(t) && match self.types[c] {

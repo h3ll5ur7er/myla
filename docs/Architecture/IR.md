@@ -45,11 +45,12 @@ Since D85 the IR is stable: the instruction set, the terminators, the model of s
 | [[selfhost/ir_x86.my]] | `impl CodeGen`: `IrFunc` → assembly, with the frame layout, through the code generator's `emit`, pools and debug information |
 | [[selfhost/inline.my]] | Calls to small leaf functions replaced by copies of their bodies (`inline_calls`), and blocks only one jump reaches joined to it (`merge_blocks`) |
 | [[selfhost/partmoves.my]] | A part of a value (a field, an enum's payload) read for the last time moved instead of copied (`part_moves`, [[MYLA-2070]]) |
-| [[selfhost/hoist.my]] | A loop's copy-on-write checks of a list made once, before it (`hoist_cows`, [[MYLA-251]]; of a list behind `var self` too, [[MYLA-1919]]) |
+| [[selfhost/hoist.my]] | A loop's copy-on-write checks of a list made once, before it (`hoist_cows`, [[MYLA-251]]; of a list behind `var self` too, [[MYLA-1919]], or that is `self`, [[MYLA-2305]]) |
 | [[selfhost/loopchecks.my]] | A second version of a loop without its element checks, chosen before it (`loop_checks`, [[MYLA-1919]]) |
 | [[selfhost/ranges.my]] | A counter's `+ 1` that can't overflow (`i < x` held for an int32 `x`) retyped int64, so no backend re-extends it (`widen_counters`, [[MYLA-251]]) |
 | [[selfhost/vector_ops.my]], [[selfhost/vectors.my]], [[selfhost/vectors_x86.my]], [[selfhost/vectors_a64.my]] | std.simd ([[MYLA-2242]], [[MYLA-2243]]): the methods the compiler knows, their calls in the lowering, and SSE2's and NEON's instructions for them |
 | [[selfhost/vectors_wasm.my]], [[selfhost/wasm_flow.my]] | simd128's instructions for them ([[MYLA-2244]]), and a wasm function's blocks as nested loops ([[MYLA-2295]], [[MYLA-2296]]) |
+| [[selfhost/int_ops.my]] | std.int's methods that are an instruction ([[MYLA-2240]], [[#stdints-bit-operations]]) |
 | [[selfhost/runtime_x86.my]] | `impl CodeGen`: the runtime's x86-64 Linux assembly, the part not in `std.rt` ([[MYLA-162]], D108) |
 | [[selfhost/ir_a64.my]], [[selfhost/runtime_a64.my]] | The aarch64 Linux backend and its runtime ([[MYLA-163]]) |
 | [[selfhost/ir_wasm.my]], [[selfhost/runtime_wasm.my]] | The wasm32 backend and its runtime, and the module's text for clang ([[MYLA-158]], D125) |
@@ -143,7 +144,11 @@ The contract each backend implements, the same on every target ([[MYLA-264]]). T
 | `sqrt` | a float64 → its square root, correctly rounded | none |
 | `f64_round` | a float64 → the nearest int64, ties to even | none |
 | `f64_bits`, `f64_from_bits` | the 64 bits, unchanged | none |
-| `rotl` | (x, n) → x rotated left by n mod 64 | none |
+| `rotl bits` | (x, n) → the low 32 or 64 bits of x rotated left by n modulo `bits`, as an unsigned number ([[#stdints-bit-operations]]) | none |
+| `swap_bytes bits` | x → the bytes of its low 32 or 64 bits in the opposite order, as an unsigned number; not for wasm32 | none |
+| `leading_zeros bits`, `trailing_zeros bits` | x → the zeros at either end of its low 32 or 64 bits, `bits` for 0 | none |
+| `count_ones` | x → how many of its 64 bits are set; not for x86-64 | none |
+| `mul_high int64`, `mul_high uint64` | (a, b) of the type → the high 64 bits of their product; not for wasm32 | none |
 | `bsr64` | x other than 0 → the place of its highest set bit | none |
 | `cas64` | (p, old, new) → whether the word at p held old, now new | full barrier |
 | `xchg64` | (p, v) → the word at p before, now v | full barrier |
@@ -168,7 +173,7 @@ A *full barrier* lets no load or store move across it either way; an *acquire* l
 
 ### Vectors
 
-A vector of std.simd ([[MYLA-2241]], [[MYLA-2242]], D775, D780) is an ordinary struct, and each method has a body in Myla: that body is the contract. The checker, the interpreter, a program built with `gen_main --no-vectors` and every backend without instructions of its own know nothing more, but for one thing: **a vector is 16 bytes wherever it is stored, on every target**, its lanes side by side as a list's elements are (`struct_size`, `field_offset`). So the two ways meet at memory, and any method may take either.
+A vector of std.simd ([[MYLA-2241]], [[MYLA-2242]], D775, D780) is an ordinary struct, and each method has a body in Myla: that body is the contract. The checker, the interpreter, a program built with `gen_main --bodies` and every backend without instructions of its own know nothing more, but for one thing: **a vector is 16 bytes wherever it is stored, on every target**, its lanes side by side as a list's elements are (`struct_size`, `field_offset`). So the two ways meet at memory, and any method may take either.
 
 Where `CodeGen.vectors` is on (x86-64, aarch64, wasm32), the lowering ([[selfhost/vectors.my]]) keeps a vector in one temporary, whose type is the struct's:
 
@@ -195,7 +200,26 @@ Where `CodeGen.vectors` is on (x86-64, aarch64, wasm32), the lowering ([[selfhos
 
 A name the compiler knows is std.simd's method only where std.simd declares it (`is_simds`): a program may have its own `abs` of `int32x4`.
 
+`std.simd.native()`, false in its body, is a constant `true` where the instructions are, so what a program keeps for the interpreter goes with the branch not taken. std.platform.vectors ([[lib/std/platform/vectors.my]]), internal, has a load and a store at an address for modules that work on raw memory (`LOAD_BYTES`, `STORE_BYTES`): std.pixels' conversion for a window ([[MYLA-2246]]).
+
 What the passes know of it: `is_arithmetic` (a loop with vectors is hoisted from and gets its unchecked version), `plain_scalar` (a vector owns nothing), and in [[selfhost/loopchecks.my]] a counter's step of 16 bytes or more, shifted once a turn for all rows (`vector_step`).
+
+### std.int's bit operations
+
+[[MYLA-2240]], D779, D780: the same idea for integers, in a file of its own ([[selfhost/int_ops.my]]), as an integer needs no type or place of its own. `has_instruction` says which methods of which width the target has an instruction for, `int_op` puts the intrinsic in the place of the call, and everything else calls the body in [[lib/std/int.my]]. `gen_main --bodies` calls the bodies of both, std.int's and std.simd's; `test_int_ops` holds the two ways together on each target.
+
+| Method | x86-64 | aarch64 | wasm32 |
+|---|---|---|---|
+| `rotate_left`, `rotate_right` (32 and 64 bits) | `rol` | `ror` | `rotl` |
+| `swap_bytes` (32 and 64 bits) | `bswap` | `rev` | the body |
+| `mul_high` | `mul`, `imul` | `umulh`, `smulh` | the body |
+| `leading_zeros`, `trailing_zeros` | `bsr`, `bsf` and a `cmov` for 0 | `clz`, after `rbit` for the trailing ones | `clz`, `ctz` |
+| `count_ones` | the body: `popcnt` isn't on every x86-64 (D641) | `cnt` and `addv` | `popcnt` |
+| `add_carry`, `sub_borrow` | the body | the body | the body |
+
+- **Narrow numbers** (8 and 16 bits) are counted in 32: the sign's copies above them cleared, a bit set above them for `trailing_zeros`, the difference taken off for `leading_zeros`. Their rotations are the bodies.
+- **The bodies are copied into their callers** as any small method's ([[MYLA-947]]), in a `--checked` build too since `count_ones` and `trailing_zeros` report no position. So `add_carry` is a few additions and comparisons in the caller; `adc` would need an instruction with two results, which no intrinsic has.
+- **The interpreter** runs the bodies, but for the rotations, which it computes itself (`eval_rotate`), as it does the `wrapping_*` methods: hashes make many.
 
 ### Ownership in the IR
 

@@ -2,13 +2,14 @@
 counters from and to anything, of every integer type; indexes that are the
 counter, sums and products with it, or another list's elements; lists that are
 read, written, grown, replaced and shared in the loop, in variables, behind
-`var self` and in lists; branches, `break`, `continue` and `return`. Whether
+`var self` (a struct's or the list's own) and in lists; branches, `break`, `continue` and `return`. Whether
 such a program traps, where, and what it printed before depends on every index
 being tested where it is used. The first argument picks a case (one function
 and its arguments), as a trap ends the program."""
 from __future__ import annotations
 
 import random
+import re
 
 HEAD = """import std.process as process
 
@@ -86,6 +87,7 @@ class LoopPrograms:
         self.functions, self.calls = functions, calls
         self.names = 0
         self.method = False
+        self.of_list = False            # a method of `[int]`, whose list `self` is
         self.places: list[str] = []
         self.olds: list[str] = []       # names for what a list was before a loop
         self.cases = 0
@@ -240,7 +242,8 @@ class LoopPrograms:
     def function(self, k: int) -> list[str]:
         r = self.r
         self.method = r.random() < 0.35
-        head = "var self, " if self.method else ""
+        self.of_list = not self.method and r.random() < 0.3
+        head = "var self, " if self.method or self.of_list else ""
         self.places = ["self"] if self.method else []
         local = r.random() < 0.4
         if local:
@@ -253,6 +256,10 @@ class LoopPrograms:
             lines += ["    " + line for line in self.loop([], r.choice([0, 1, 1, 2]))]
         lines += ["    print(h)", "    print(sum(out))", "    print(sums(g))", "    print(byte_sum(bs))", "    print(float_sum(ds))", "    print(pair_sum(ps))",
                   *(["    print(sum(own.data))", "    print(sums(own.rows))", "    print(own.at)"] if local else []), "    return mix(h, at)", "}"]
+        if self.of_list:
+            # `out` is the caller's list
+            lines = [re.sub(r"\bout\b", "self", line) for line in lines if not line.startswith("    var out = ")]
+            return ["impl [int] {", *("    " + line for line in lines), "}"]
         return ["impl Box {", *("    " + line for line in lines), "}"] if self.method else lines
 
     def program(self) -> str:
@@ -265,11 +272,15 @@ class LoopPrograms:
                 n = r.choice([0, 1, 2, 3, 5, 8, 8, 9])
                 m = r.choice([n, n, n + 1, max(0, n - 1), 2 * n + 4, 20, 40, 40])
                 far = r.choice(FAR)
-                args = (f"ints({m}, 2), ints({r.choice([n, n + 1, 4, 40])}, 1), box({r.choice([n, n + 2, 3, 40, 40])}, 1), \"{'aé~z' * 4}\", "
+                xs = f"b{self.cases}" if self.of_list and r.random() < 0.3 else f"ints({m}, 2)"
+                args = (f"{xs}, ints({r.choice([n, n + 1, 4, 40])}, 1), box({r.choice([n, n + 2, 3, 40, 40])}, 1), \"{'aé~z' * 4}\", "
                         f"{r.choice([0, 0, 0, 1, 1, 2, -1, 3])}, {r.choice([0, 1, 1, 2, 2, 3, n])}, {n}, {-far if far > -2147483648 else 0}, {far}")
-                call = f"b{self.cases}.f{k}({args})" if self.method else f"f{k}({args})"
+                call = f"b{self.cases}.f{k}({args})" if self.method or self.of_list else f"f{k}({args})"
                 first = f"var b{self.cases} = box({r.choice([n, n + 1, 4, 40])}, 4); let before = b{self.cases}.data; " if self.method else ""
                 last = f"; print(sum(b{self.cases}.data)); print(sums(b{self.cases}.rows)); print(byte_sum(b{self.cases}.small)); print(sum(before))" if self.method else ""
+                if self.of_list:
+                    first = f"var b{self.cases} = ints({r.choice([n, n + 1, 3 * n + 5, 40])}, 3); let before = b{self.cases}; "
+                    last = f"; print(sum(b{self.cases})); print(sum(before))"
                 calls.append(f"    if case == \"{self.cases}\" {{ {first}let r = {call}; print(r){last} }}")
                 self.cases += 1
         return "\n".join([*out, "fun main() {", "    let case = process.args()[1]", *calls, "}", ""])

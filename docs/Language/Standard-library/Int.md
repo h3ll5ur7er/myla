@@ -35,6 +35,32 @@ fun main() {
 | `div_euclid(other)`, `rem_euclid(other)` | division whose remainder is never negative: `(-7).rem_euclid(3)` is 2, where `-7 % 3` is -1 |
 | `count_ones()`, `leading_zeros()`, `trailing_zeros()` | bits set; zero bits at the top; at the bottom |
 
+## Bits and longer numbers
+
+| Method | Gives |
+| --- | --- |
+| `rotate_left(n)`, `rotate_right(n)` | the bits moved `n` places, those pushed out coming in at the other end; `n` counts modulo the type's bits |
+| `swap_bytes()` | the bytes in the opposite order (types of 16 bits and more) |
+| `mul_high(other)` | the high 64 bits of the 128-bit product (`int64`, `uint64`); `wrapping_mul` gives the low ones |
+| `add_carry(other, carry)`, `sub_borrow(other, borrow)` | the sum or difference with one more or one less for `true`, wrapped, and whether it didn't fit: `(uint64, bool)` (`uint64`) |
+
+The last three calculate with numbers longer than 64 bits, piece by piece from the lowest:
+
+```myla
+// two numbers of 128 bits, the low half first
+fun main() {
+    let (low, carry) = 0xffffffffffffffffu64.add_carry(2, false)
+    let (high, _) = 5u64.add_carry(7, carry)
+    print(f"{high} {low}")
+    print(f"{0x12345678u32.rotate_left(8):#x} {0x12345678u32.swap_bytes():#x}")
+}
+// output:
+// 13 1
+// 0x34567812 0x78563412
+```
+
+Rotations, bit counts, `swap_bytes` and `mul_high` are one processor instruction or a few in a built program, where the processor has them.
+
 ## When the result doesn't fit
 
 An ordinary `+` that overflows is a runtime error (or wraps in a plain `myla build`, see [[Language/Expressions-and-operators#overflow]]). These say what you want instead:

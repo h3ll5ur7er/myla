@@ -1,6 +1,8 @@
 // The two matrix products of nn.kernels against the plain definition, for
 // every size around their groups of four, and the patches of a convolution
-// against looking each pixel up. (MYLA-1911)
+// against looking each pixel up. (MYLA-1911) The kernels that compute with
+// vectors against the plain loops they must equal to the last bit, for rows
+// around a vector's length. (MYLA-2246)
 
 import std.random as random
 import std.test as t
@@ -101,5 +103,110 @@ fun patches() {
                 if (left - right).abs() > 0.00001 { t.fail(f"size {size}, stride {stride}, padding {padding}: {left} gathered, {right} scattered") }
             }
         }
+    }
+}
+
+// Numbers of either sign and very different sizes, zeros of both signs among
+// them: a sum in another order rounds differently.
+fun awkward(seed: uint64, size: int) -> Tensor {
+    var rng = random.seeded(seed)
+    var x = zeros([size])
+    for i in 0..size {
+        let v = (rng.float() - 0.5) as Real
+        x.data[i] = match rng.below(8) { 0 => 0.0, 1 => -0.0, 2 => v * 1000000.0, 3 => v / 1000000.0, _ => v }
+    }
+    return x
+}
+
+fun same_bits(a: Tensor, b: Tensor, what: str) {
+    for i in 0..a.data.len() {
+        if a.data[i].to_bits() != b.data[i].to_bits() { t.fail(f"{what}, number {i}: {a.data[i]}, by the plain loop {b.data[i]}") }
+    }
+}
+
+// `add_product` as its plain loops have it: four rows a pass, unless their
+// four numbers are 0.
+fun plain_product(c0: Tensor, a: Tensor, b: Tensor, n: int, inner: int, m: int) -> Tensor {
+    var c = c0
+    for i in 0..n {
+        var p = 0
+        while p + 4 <= inner {
+            let (k0, k1, k2, k3) = (a.data[2 + i * inner + p], a.data[3 + i * inner + p], a.data[4 + i * inner + p], a.data[5 + i * inner + p])
+            let r = 3 + p * m
+            p += 4
+            if k0 == 0.0 && k1 == 0.0 && k2 == 0.0 && k3 == 0.0 { continue }
+            for j in 0..m { c.data[1 + i * m + j] += k0 * b.data[r + j] + k1 * b.data[r + m + j] + k2 * b.data[r + 2 * m + j] + k3 * b.data[r + 3 * m + j] }
+        }
+        for q in p..inner {
+            let k = a.data[2 + i * inner + q]
+            if k == 0.0 { continue }
+            for j in 0..m { c.data[1 + i * m + j] += k * b.data[3 + q * m + j] }
+        }
+    }
+    return c
+}
+
+#test
+fun products_to_the_last_bit() {
+    for wide in 0..19 {
+        for n in 1..3 {
+            for k in 1..7 {
+                // wide rows of B, few of them
+                let a = awkward(1, n * k + 2)
+                let b = awkward(2, k * wide + 3)
+                let start = awkward(3, n * wide + 1)
+                var c = start
+                c.add_product(1, a, rows_of(k, 2), b, 3, n, k, wide)
+                same_bits(c, plain_product(start, a, b, n, k, wide), f"{n} x {k} by {k} x {wide}")
+                // and dot products of wide rows: each sum from its first
+                // number to its last
+                let xs = awkward(4, n * wide + 2)
+                let ys = awkward(5, k * wide + 3)
+                let before = awkward(6, n * k + 1)
+                var d = before
+                d.add_product_transposed(1, xs, 2, ys, 3, n, wide, k)
+                var want = before
+                for i in 0..n {
+                    for j in 0..k {
+                        var s: Real = 0.0
+                        for p in 0..wide { s += xs.data[2 + i * wide + p] * ys.data[3 + j * wide + p] }
+                        want.data[1 + i * k + j] += s
+                    }
+                }
+                same_bits(d, want, f"{n} x {wide} by the transpose of {k} x {wide}")
+            }
+        }
+    }
+}
+
+#test
+fun optimizer_loops_to_the_last_bit() {
+    for n in 0..19 {
+        let a = awkward(7, n)
+        let start = awkward(8, n)
+        let (keep, k): (Real, Real) = (0.9, 0.1)
+        var got = start
+        var want = start
+        got.add_scaled(a, k)
+        for i in 0..n { want.data[i] += k * a.data[i] }
+        same_bits(got, want, f"add_scaled of {n}")
+        got = start
+        want = start
+        got.fade_and_add(keep, a, k)
+        for i in 0..n { want.data[i] = keep * want.data[i] + k * a.data[i] }
+        same_bits(got, want, f"fade_and_add of {n}")
+        got = start
+        want = start
+        got.fade_and_add_squares(keep, a, k)
+        for i in 0..n { want.data[i] = keep * want.data[i] + k * a.data[i] * a.data[i] }
+        same_bits(got, want, f"fade_and_add_squares of {n}")
+        // what `fade_and_add_squares` leaves of zeros isn't below 0
+        var squares = zeros([n])
+        squares.fade_and_add_squares(keep, a, k)
+        got = start
+        want = start
+        got.step_down(keep, a, squares, 1.3, 0.0000001)
+        for i in 0..n { want.data[i] -= keep * a.data[i] / ((1.3 * squares.data[i]).sqrt() + 0.0000001) }
+        same_bits(got, want, f"step_down of {n}")
     }
 }

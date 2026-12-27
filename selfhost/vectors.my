@@ -14,7 +14,7 @@ from .checker import Type, subst_type
 from .codegen import CodeGen, is_list_t, place_root, args_have_hole
 from .ir import Inst, Intrinsic, Pos, plain_scalar
 from .lower import Lower, args_before_place
-from .vector_ops import SIMD, VECTOR_BYTES, is_vector, is_simd_name, is_known, lanes_of, lane_bits, lane_count, vector_type, vector_op, is_view, kind_type
+from .vector_ops import SIMD, LOAD_BYTES, STORE_BYTES, VECTOR_BYTES, is_vector, is_simd_name, is_known, lanes_of, lane_bits, lane_count, vector_type, vector_op, is_view, kind_type
 
 // A call of std.simd's method or function `op` on the vectors `lanes`, by
 // its operands; `op` is "" for any other expression.
@@ -38,8 +38,13 @@ impl Lower {
             ExprKind.Call(callee, args, targs) => {
                 if args_have_hole(args) { return no_call() }
                 match callee.kind {
-                    // `float32x4_of(a, b, c, d)`
-                    ExprKind.Name(n) => { if is_simd_name(n) && n.ends_with("_of") { return VecCall { op: "of", lanes: n[9:^3], args: args } } },
+                    ExprKind.Name(n) => {
+                        // `float32x4_of(a, b, c, d)`
+                        if is_simd_name(n) && n.ends_with("_of") { return VecCall { op: "of", lanes: n[9:^3], args: args } }
+                        if n == SIMD + "native" { return VecCall { op: "native", lanes: "", args: args } }
+                        if n == LOAD_BYTES { return VecCall { op: "load_at", lanes: "uint8x16", args: args } }
+                        if n == STORE_BYTES { return VecCall { op: "store_at", lanes: "uint8x16", args: args } }
+                    },
                     ExprKind.GetField(recv, field) => {
                         // `float32x4.load(xs, i)`, on a type parameter too
                         match cg.static_calls.get(e.id) {
@@ -127,6 +132,7 @@ impl Lower {
     fun vec_call(var self, cg: CodeGen, e: Expr, c: VecCall) -> int32 {
         let (op, lanes) = (c.op, c.lanes)
         if op == "width" { return self.konst(Type.TInt(32, true), lane_count(lanes) as int64) }
+        if op == "native" { return self.konst(Type.TBool, 1) }
         if op == "load" { return self.vec_load(cg, lanes, c.args) }
         if op == "store" { return self.vec_store(cg, e, lanes, c.args) }
         if op == "of" { return self.vec_of(cg, lanes, c.args) }
@@ -136,6 +142,15 @@ impl Lower {
             let d = self.temp(cg.type_of(e.id))
             self.add(Inst.Mov(d, vals[0]))
             return d
+        }
+        if op == "load_at" {
+            let d = self.temp(vector_type(lanes))
+            self.add(Inst.LoadAt(d, vals[0], 0, VECTOR_BYTES))
+            return d
+        }
+        if op == "store_at" {
+            self.add(Inst.StoreAt(vals[0], 0, vals[1], VECTOR_BYTES))
+            return -1
         }
         match vector_op(lanes, op) {
             Some(sig) => {

@@ -116,6 +116,9 @@ pub const B_RAW: int32 = 87
 pub const B_TEST_FILE: int32 = 88
 pub const B_PLAIN_SIZE: int32 = 89
 pub const B_HEAP_TRIM: int32 = 90
+// not a builtin: std.int's rotations, which the interpreter computes itself (MYLA-2240)
+pub const B_ROTATE_LEFT: int32 = 91
+pub const B_ROTATE_RIGHT: int32 = 92
 
 // Each builtin's name and its code: the one list of the builtins.
 pub fun builtin_codes() -> [str: int32] {
@@ -389,9 +392,10 @@ fun interp_codes_take_cancel() -> bool {
 }
 
 // `codes` with std.task's `cancel`, std.platform's `uid`, `shared_memory`
-// and `locale_names`, and std.platform.memory's `raw`, which the interpreter runs
-// itself.
-#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL, "std$platform$uid": B_UID, "std$platform$shared_memory": B_SHARED_MEMORY, "std$platform$locale_names": B_LOCALE_NAMES, "std$platform$memory$raw": B_RAW]]
+// and `locale_names`, std.platform.memory's `raw`, std.simd's `native` (its
+// body says false too, only slower) and std.int's rotations, which the
+// interpreter runs itself.
+#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL, "std$platform$uid": B_UID, "std$platform$shared_memory": B_SHARED_MEMORY, "std$platform$locale_names": B_LOCALE_NAMES, "std$platform$memory$raw": B_RAW, "std$simd$native": B_RAW, "rotate_left": B_ROTATE_LEFT, "rotate_right": B_ROTATE_RIGHT]]
 pub fun interp_codes(codes: [str: int32]) -> [str: int32] {
     var m = codes
     m["std$task$cancel"] = B_TASK_CANCEL
@@ -399,6 +403,9 @@ pub fun interp_codes(codes: [str: int32]) -> [str: int32] {
     m["std$platform$shared_memory"] = B_SHARED_MEMORY
     m["std$platform$locale_names"] = B_LOCALE_NAMES
     m["std$platform$memory$raw"] = B_RAW
+    m["std$simd$native"] = B_RAW
+    m["rotate_left"] = B_ROTATE_LEFT
+    m["rotate_right"] = B_ROTATE_RIGHT
     return m
 }
 

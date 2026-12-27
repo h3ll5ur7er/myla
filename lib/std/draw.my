@@ -22,6 +22,8 @@ from std.linalg.algebra import Identity
 import std.float as fl // floor, ceil, sqrt, sin, cos, tan, acos, atan2, PI
 import std.list as list_m // filled, extend, reversed, truncate
 import std.option as option_m // unwrap_or
+import std.pixels as pixels // blend_opaque
+from std.simd import native
 
 // The default flattening tolerance: a curve's line segments stay within a
 // quarter of a pixel of it.
@@ -1650,6 +1652,7 @@ impl Canvas {
         // a solid colour without a clip path writes the list taken out of
         // the canvas; the other cases blend through it
         let direct = solid && !masked
+        let quick = native()
         var dd: [uint8] = []
         if direct {
             dd = self.image.data
@@ -1725,7 +1728,10 @@ impl Canvas {
                         span_lo = x
                         span_hi = stop
                     } else if a != 0 {
-                        for xs in x..stop {
+                        // what is left of an opaque span, or all of it
+                        var rest = x
+                        if quick { rest += dd.blend_opaque(out + x * 4, stop - x, ra, ga, ba, na) }
+                        for xs in rest..stop {
                             let i = out + xs * 4
                             let da = dd[i + 3] as int
                             if da == 255 {

@@ -24,6 +24,8 @@
 // - `shuffled` is Fisher and Yates's shuffle (Durstenfeld's form); each
 //   order is as likely as any other.
 
+import std.int as int_m // `rotate_left`, `mul_high`
+
 // The generator: xoshiro256**'s four words of state, never all zero.
 #derive(Eq)
 pub struct Rng {
@@ -91,23 +93,6 @@ pub fun from_os() -> Rng {
     return Rng { s0: w[0], s1: w[1], s2: w[2], s3: w[3] }
 }
 
-// The high 64 bits of the 128-bit product of `a` and `b`.
-#test(0xffffffffffffffffu64, 0xffffffffffffffffu64)[0xfffffffffffffffeu64]
-#test(0x100000000u64, 0x100000000u64)[1u64]
-#test(12345u64, 67890u64)[0u64]
-#test(0x123456789abcdef0u64, 0xfedcba9876543210u64)[0x121fa00ad77d7422u64]
-fun mul_hi(a: uint64, b: uint64) -> uint64 {
-    let a_lo = a & 0xffffffff
-    let a_hi = a >> 32
-    let b_lo = b & 0xffffffff
-    let b_hi = b >> 32
-    let ll = a_lo * b_lo
-    let lh = a_lo * b_hi
-    let hl = a_hi * b_lo
-    let mid = (ll >> 32) + (lh & 0xffffffff) + (hl & 0xffffffff)
-    return a_hi * b_hi + (lh >> 32) + (hl >> 32) + (mid >> 32)
-}
-
 impl Rng {
     // The next 64 random bits. xoshiro256**'s reference outputs for the
     // state 1, 2, 3, 4 (`firsts` has ten of them):
@@ -115,14 +100,14 @@ impl Rng {
     #test(seeded(42))[1546998764402558742u64]
     fun next_u64(var self) -> uint64 {
         let x = self.s1.wrapping_mul(5)
-        let result = ((x << 7) | (x >> 57)).wrapping_mul(9)
+        let result = x.rotate_left(7).wrapping_mul(9)
         let t = self.s1 << 17
         self.s2 ^= self.s0
         self.s3 ^= self.s1
         self.s1 ^= self.s2
         self.s0 ^= self.s3
         self.s2 ^= t
-        self.s3 = (self.s3 << 45) | (self.s3 >> 19)
+        self.s3 = self.s3.rotate_left(45)
         return result
     }
 
@@ -150,7 +135,7 @@ impl Rng {
                 x = self.next_u64()
             }
         }
-        return mul_hi(x, n)
+        return x.mul_high(n)
     }
 
     // A number in lo..hi (`hi` not included, as in a `for` loop's range),
