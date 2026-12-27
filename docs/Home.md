@@ -37,6 +37,7 @@ fun main() {
 | find a function, for text, files, dates, the network, … | [[Language/Standard-library]] |
 | make a program with a window | [[Tutorial/Building-a-user-interface]], then [[Language/UI-library]] |
 | train a neural network | [[Tutorial/Training-a-network]], then [[Language/Neural-networks]] |
+| make a loop over many numbers faster | [[Tutorial/Making-a-loop-faster]], then [[Language/Standard-library/Simd]] |
 | know what a word means | [[Language/Glossary]] |
 
 The website has the same pages, with examples you can change and run in the browser, and a course with exercises.

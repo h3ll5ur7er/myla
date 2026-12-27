@@ -156,4 +156,4 @@ The file holds the weights, not the layers. To use it, make the same network and
 
 [[Language/Neural-networks]] has every layer, loss and optimizer. The repository's `examples/neural_networks` has larger programs: a network that reads drawn digits, one that learns a rhyme letter by letter, and one for the handwritten digits of MNIST.
 
-This was the last lesson. From here: the [[Language]] reference, the [[Language/Standard-library]], and the example programs listed in [[Getting started#the-examples-in-reading-order]].
+Next: [[Tutorial/Making-a-loop-faster]].
