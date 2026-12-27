@@ -296,7 +296,8 @@ class LoopPrograms:
     def near(self, i: str, xs: str) -> str:
         """An index about where the loop is."""
         return self.r.choice([i, i, i, i, f"{i} + 1", f"{i} - 1", f"{i} + a", f"{i} - a", f"{i} - b", f"a + {i} - b", f"2 * {i}", f"n - {i}", f"n - 1 - {i}",
-                              f"{xs}.len() - 1 - {i}", f"{i} * a + b", f"{i} * 3 - b"])
+                              f"{xs}.len() - 1 - {i}", f"{i} * a + b", f"{i} * 3 - b",
+                              f"{i} * b", f"a + {i} * b", f"{i} * (a + 1) - a", f"({i} - 1) * b + b", f"{i} * a * 2 + 1", f"{i} * b + {i}", f"{i} * (2 - a) + b"])
 
     def reads(self, i: str) -> list[str]:
         """What a turn does before or behind the counter's step."""

@@ -161,6 +161,16 @@ fun ahead(xs: [int]) -> int {
     for i in 0..xs.len() { if i + 1 < xs.len() { s += xs[i + 1] } }
     return s
 }
+fun column(xs: [float64], src: int, across: int, n: int) -> float64 {
+    var s = 0.0
+    for p in 0..n { s += xs[src + p * across] }
+    return s
+}
+fun transposed(given: [float64], xs: [float64], down: int, across: int, n: int) -> [float64] {
+    var out = given
+    for i in 0..n { out[i * down + 1] += xs[i * across * 2] }
+    return out
+}
 fun late(xs: [int], a: int, n: int) -> int {
     var i = a
     while xs[i] != 0 && i < n { i += 1 }
@@ -169,6 +179,7 @@ fun late(xs: [int], a: int, n: int) -> int {
 fun main() {
     if strides(4)[1] { print(1) }
     print(scan([1, 0], 0, 2) + blanks(" a", 0) + down([1, 2], 2) + down_to_0([1, 2], 2) + lagged([1, 2], 1) + ahead([1, 2]) + late([1, 0], 0, 1))
+    print(column([1.0, 2.0], 0, 1, 2) + transposed([1.0, 2.0], [1.0], 1, 1, 1)[0])
     var r = Row { data: [1.0], n: 1, other: [] }
     r.through_self(1.0)
     r.counted(r, 0)
@@ -231,7 +242,7 @@ class Shape(unittest.TestCase):
         got = self.loops()
         # the unchecked version, then the one that was there
         for name, checks in (("Row.through_self", 1), ("Row.counted", 2), ("__list.of_a_list", 1), ("reversed", 2), ("rows", 4), ("own_counter", 1), ("bytes_of", 1),
-                             ("strides", 1), ("scan", 1), ("blanks", 2), ("down", 1), ("down_to_0", 1), ("below", 1), ("lagged", 1), ("ahead", 1), ("late", 1)):
+                             ("strides", 1), ("scan", 1), ("blanks", 2), ("down", 1), ("down_to_0", 1), ("below", 1), ("lagged", 1), ("ahead", 1), ("late", 1), ("column", 1), ("transposed", 2)):
             with self.subTest(name):
                 self.assertEqual([lp[0] for lp in got[name]], [0, checks])
         self.assertEqual([lp[0] for lp in got["of_elements"]], [1, 2])
@@ -239,6 +250,17 @@ class Shape(unittest.TestCase):
         for name in ("grows", "calls"):
             with self.subTest(name):
                 self.assertEqual([lp[0] for lp in got[name]], [1])
+
+    def test_a_variable_stride(self) -> None:
+        """The place goes up by the stride, with no product in the loop."""
+        for flags in ((), ("--checked",)):
+            with tempfile.TemporaryDirectory() as tmp:
+                got = functions(write_program(tmp, LOOPS), *flags)
+            for name in ("column", "transposed"):
+                with self.subTest(name, flags=flags):
+                    fast, slow = innermost(got[name])
+                    self.assertEqual((len(re.findall(r" = \* int", fast)), counts(fast)[0]), (0, 0))
+                    self.assertIn(" = * int", slow)
 
     def test_copy_on_write(self) -> None:
         got = self.loops()
@@ -787,6 +809,67 @@ fun itself(a: int, n: int) -> int {
     if n > 4 { for i in 0..4 { if i == a { s = s * 3 + xs[i - 1] } } }
     return s
 }""", "one_off([1, 2, 3, 4], a, b)", [(5, 10), (1, 10), (9, 9), (1, 9), (9, 8), (9, 7), (0, 7), (9, 6), (9, 5), (0, 5), (3, 5)]),
+    # a stride that is a variable: none, back, so long that the sum wraps
+    "by_stride": ("""fun by_stride(xs: [int], by: int, n: int) -> int {
+    var s = 0
+    for p in 0..n { s = (s * 3 + xs[1 + p * by]) % 1000003 }
+    return s
+}""", "by_stride(up_to(20), a, b)", [(1, 19), (1, 20), (3, 7), (3, 6), (0, 5), (0, 0), (-1, 1), (-1, 2), (-1, 3), (19, 1), (19, 2), (1073741824, 2), (2147483647, 1), (2147483647, 2), (65536, 3)]),
+    "strides_wrap": ("""fun strides_wrap(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    for p in 0..n { s = (s * 3 + xs[p.wrapping_mul(a)]) % 1000003 }
+    for p in 0..n { s = (s * 3 + xs[(p.wrapping_mul(a)).wrapping_add(p * 2)]) % 1000003 }
+    for p in 0u32..(n as uint32) { s = (s * 3 + xs[p.wrapping_mul(a as uint32)]) % 1000003 }
+    return s
+}""", "strides_wrap(up_to(20), a, b)", [(-2147483648, 3), (1073741824, 5), (1073741824, 4), (2147483647, 3), (-1, 1), (-1, 3), (6, 3), (6, 4)]),
+    "two_strides": ("""fun two_strides(given: [int], xs: [int], a: int, n: int) -> int {
+    var out = given
+    let b = a + 1
+    var i = 1
+    while i < n {
+        out[i * a + 2] += xs[i * b] + xs[i * a * 2 + 1] + xs[i * a + i * b]
+        i += 2
+    }
+    i = n
+    while i > 0 {
+        i -= 1
+        out[i * b + 1] += out[i * b] * 3 + xs[a + i * b - i]
+    }
+    var s = 0
+    for v in out { s = (s * 31 + v) % 1000003 }
+    return s
+}""", "two_strides(up_to(20), up_to(30), a, b)", [(1, 4), (2, 5), (2, 6), (3, 5), (3, 6), (4, 4), (-1, 3), (0, 9), (0, 20), (5, 4), (0, 0)]),
+    # strides behind tests, and one that the loop changes
+    "strides_guarded": ("""fun strides_guarded(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    for i in 0..n { if i > 0 { s = (s * 3 + xs[(i - 1) * a]) % 1000003 } }
+    for i in 0..n { if i * a < xs.len() { s = (s * 3 + xs[i * a]) % 1000003 } }
+    for i in 0..n { if i >= a { s = (s * 5 + xs[i * a - a * a]) % 1000003 } }
+    var by = a
+    for i in 0..n {
+        s = (s * 3 + xs[i * by]) % 1000003
+        if s % 7 == 3 { by = 1 }
+    }
+    var i = 1
+    while i < i * a {
+        s = (s * 3 + xs[i]) % 1000003
+        i += 3
+    }
+    return s
+}""", "strides_guarded(up_to(20), a, b)", [(1, 9), (3, 7), (3, 8), (3, 9), (2, 13), (-1, 1), (-1, 2), (0, 9), (65536, 2)]),
+    # five times this product is 2^64 + 4: the last turn's index, on 64 bits
+    "strides_far": ("""fun strides_far(xs: [int], a: int, b: int, n: int) -> int {
+    var s = 0
+    for p in 0..n { s = (s * 3 + xs[p.wrapping_mul(a.wrapping_mul(b))]) % 1000003 }
+    return s
+}""", "strides_far(up_to(20), a, if b == 6 { 1718039348 } else { 2 }, b)", [(2147418113, 6), (2147418113, 1), (2, 5), (2, 6), (1, 9)]),
+    "strides_wide": ("""fun strides_wide(xs: [int], a: int64, n: int64) -> int {
+    var s = 0
+    for i in 0i64..n { s = (s * 3 + xs[i.wrapping_mul(a)]) % 1000003 }
+    for i in 0..(n as int) { s = (s * 3 + xs[(i as int64).wrapping_mul(a)]) % 1000003 }
+    return s
+}""", "strides_wide(up_to(20), if a == 9 { -9223372036854775807i64 - 1i64 } else if a == 8 { 4611686018427387904i64 } else { a as int64 }, if b == 47 { 140737488355329i64 } else { b as int64 })",
+        [(131072, 47), (2, 9), (2, 11), (9, 1), (9, 2), (9, 3), (8, 5), (8, 3), (-1, 2), (4, 5)]),
     "sides_unsigned": ("""fun sides_unsigned(xs: [int], a: uint64, n: uint64, b: uint64) -> int {
     var s = 0
     for i in 0u64..n.wrapping_sub(b) { if i < a { s = s * 3 + xs[5u64.wrapping_sub(i)] } }

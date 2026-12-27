@@ -473,6 +473,10 @@ Real programs gain little, as their scanning loops are short and most call somet
 
 PNG's half percent is `longest_match`, whose loop over equal bytes ends after a few on a noisy picture; the tests before it take 24 instructions, and a turn saves 8.
 
+### Strides that are variables (2026-12-27)
+
+[[MYLA-2191]]: `for p in 0..n { s += xs[src + p * across] }` over `float64` takes 5 instructions a turn, not 11, in x86-64 code. nn's convolutional epoch (`networks cnn`, 60 images) runs 302.3 to 292.7 M instructions, −3.2 %, from `gather_patches` and `scatter_patches`; its time doesn't change measurably (110.6 and 110.3 ms for 300 images, the fastest of 25 runs in turn on a machine with other work). The dense epoch, the compiler and std's codecs run the same instructions: the four-row products of [[lib/nn/kernels.my]] read their column in a loop around another, which isn't one of those that get a second version.
+
 ## Loops over std.simd's vectors (2026-12-26)
 
 [[MYLA-2242]] and [[MYLA-2245]]: the kernels of [[Project/Proposals/Low-level-Myla]] as they stand there (the blend chooses by a mask instead of a branch), `benchmarks/kernels/probes/simd_kernels.my`, beside plain loops (`probes.py simd`, `benchmarks/results/2026-12-26-simd.json`). In turn on the same machine and day: lane K1's hand-written SSE2 loops (branch `claude/k1-nn-float32`, not merged, D781) and C, the fastest of 5 rounds of 15 runs. "The form" is that page's forecast: C with one intrinsic an operation.
