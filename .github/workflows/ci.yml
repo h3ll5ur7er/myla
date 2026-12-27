@@ -168,8 +168,8 @@ jobs:
           MYLA_REQUIRE_TARGETS: "1"
           MYLA_PLAY_RECORD: build/play-module
         run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/3
-      # the module test_wasm_page built here, for the play-module job; only the
-      # shard that ran the suite has it
+      # the module test_wasm_page and test_wasm_page_b built here, for the
+      # play-module job; only the shards that ran them have a record
       - uses: actions/upload-artifact@v7
         with:
           name: play-module-linux-${{ matrix.shard }}

@@ -17,10 +17,13 @@ script = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(script)
 
 
+EXAMPLES = [f"e{n}.my" for n in range(66)]
+
+
 def record(machine: str, **changed: object) -> dict:
-    ran = 66 if machine == script.RUNS_ALL else 5
+    ran = EXAMPLES if machine == script.RUNS_ALL else EXAMPLES[:5]
     return {"machine": machine, "assembly": "a1", "module": "m1", "tools": ["clang 18", "LLD 18"],
-            "ran": ran, "examples": 66} | changed
+            "ran": ran, "examples": EXAMPLES} | changed
 
 
 class Compared(unittest.TestCase):
@@ -51,11 +54,24 @@ class Compared(unittest.TestCase):
 
     def test_linux_ran_every_example(self):
         records = self.three()
-        records[0]["ran"] = 5
-        self.assertIn("x86_64-linux ran 5 of 66 examples", self.problems(*records)[0])
+        records[0]["ran"] = EXAMPLES[:-2]
+        self.assertIn("x86_64-linux ran 64 of 66 examples, without e64.my, e65.my", self.problems(*records)[0])
         for r in records:
-            r["ran"] = r["examples"] = 0
+            r["ran"] = r["examples"] = []
         self.assertIn("x86_64-linux ran 0 of 0 examples", self.problems(*records)[0])
+
+    def test_linux_ran_them_in_two_suites(self):
+        def halves(first: dict, second: dict) -> list[str]:
+            return self.problems(record("x86_64-linux", ran=EXAMPLES[::2], **first),
+                                 record("x86_64-linux", ran=EXAMPLES[1::2], **second), *self.three()[1:])
+        self.assertEqual(halves({}, {}), [])
+        # one suite's record alone, or an example in both
+        self.assertIn("ran 33 of 66 examples, without e1.my",
+                      self.problems(record("x86_64-linux", ran=EXAMPLES[::2]), *self.three()[1:])[0])
+        self.assertIn("ran 132 of 66 examples", self.problems(record("x86_64-linux"), *self.three())[0])
+        for other in ({"module": "m2"}, {"assembly": "a2"}, {"examples": EXAMPLES[1::2]}):
+            with self.subTest(other):
+                self.assertIn("the suites of x86_64-linux ran other modules", halves({}, other)[0])
 
     def test_the_command(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,14 +81,16 @@ class Compared(unittest.TestCase):
                     fh.write(path[-2:])
             # (each in a directory of its own, as CI's artifacts are unpacked)
             for machine in script.MACHINES:
-                script.write(os.path.join(tmp, "records", machine), machine, wasm, 3, 3)
+                script.write(os.path.join(tmp, "records", machine), machine, wasm, ["a.my"], ["a.my", "b.my"])
+            # (Linux's second suite, whose shard may be the same)
+            script.write(os.path.join(tmp, "records", script.RUNS_ALL), script.RUNS_ALL, wasm, ["b.my"], ["a.my", "b.my"], "b")
             run = [sys.executable, _PATH, os.path.join(tmp, "records")]
             p = subprocess.run(run, capture_output=True, text=True)
             self.assertEqual((p.returncode, p.stderr), (0, ""), p.stdout)
             self.assertIn("one module", p.stdout)
             with open(wasm + ".s", "a", encoding="utf-8") as fh:
                 fh.write("more")
-            script.write(os.path.join(tmp, "records", "aarch64-linux"), "aarch64-linux", wasm, 3, 3)
+            script.write(os.path.join(tmp, "records", "aarch64-linux"), "aarch64-linux", wasm, ["a.my"], ["a.my", "b.my"])
             p = subprocess.run(run, capture_output=True, text=True)
             self.assertEqual(p.returncode, 1, p.stdout)
             self.assertIn("aarch64-linux: the compiler wrote other assembly", p.stdout)
