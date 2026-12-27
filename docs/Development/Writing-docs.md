@@ -62,7 +62,7 @@ The website shows the `//` comment above each public item of `lib/std/` next to 
 ## Checking
 
 ```bash
-python3 -m unittest tests.burn.test_doc_blocks     # every code block
+python3 scripts/test-target.py host test_doc_blocks test_doc_blocks_b test_doc_blocks_c    # every code block, a third in each
 python3 -m unittest tests.burn.test_website        # coverage, the course
 python3 scripts/check_tasks.py                     # links between pages and tasks
 cd website && npm run build                        # the site's links

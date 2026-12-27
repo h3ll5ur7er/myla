@@ -145,6 +145,12 @@ class Workflow(unittest.TestCase):
                 with self.subTest(job=name, suite=m):
                     self.assertIn("tests.burn." + m, EVERY)
 
+    def test_a_change_of_texts_checks_every_block_of_the_documentation(self):
+        # one of the three suites alone is a third of the blocks (MYLA-2385)
+        parts = {m.removeprefix("tests.burn.") for m in EVERY if m.startswith("tests.burn.test_doc_blocks")}
+        self.assertEqual(len(parts), 3)
+        self.assertLessEqual(parts, set(re.findall(r"\btest_\w+", jobs()["burn-texts"])))
+
     def test_the_machines_modules_are_compared(self):
         # each burn job keeps the record test_wasm_page writes, and the job
         # that compares them waits for all three (MYLA-2058)
