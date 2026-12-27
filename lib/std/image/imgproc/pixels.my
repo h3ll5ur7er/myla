@@ -368,8 +368,10 @@ impl [float64] {
                 self[to + i] = (xs[at + i].to_unorm8() as int32) as float64
             }
         } else {
-            // (a `Sample` of two bytes is a uint16, one of four a float32)
-            for i in self.take_shorts_as_floats(to, xs, at, n).max(self.take_singles(to, xs, at, n))..n {
+            // (a `Sample` of two bytes is a uint16, one of four a float32, and
+            // each of the two leaves the other's alone)
+            let done = self.take_shorts_as_floats(to, xs, at, n) + self.take_singles(to, xs, at, n)
+            for i in done..n {
                 self[to + i] = xs[at + i].to_f32() as float64
             }
         }

@@ -2,7 +2,8 @@
 (MYLA-2240, D780): `rotate_left`, `leading_zeros` and the others of
 selfhost/int_ops.my. Their cases in lib/std/int.my hold the bodies to exact
 integers; here the instructions are held to the bodies, on every target, and
-the code is read for them."""
+the code is read for them. `select`, which floats and chars have too, is held
+to the `if` value it stands for (MYLA-2400)."""
 from __future__ import annotations
 
 import os
