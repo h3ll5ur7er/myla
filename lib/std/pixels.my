@@ -9,7 +9,7 @@
 
 from .platform.memory import raw
 from .platform.vectors import load_bytes, store_bytes
-from .simd import Vector, uint8x16, uint16x8, uint16x8_of, uint32x4, int16x8, int32x4, float32x4, native
+from .simd import Vector, uint8x16, uint16x8, uint16x8_of, uint32x4, uint64x2, int16x8, int32x4, float32x4, float64x2, native
 from .list import filled
 
 // The order of a pixel's four bytes, whose RGBA it is made from.
@@ -339,6 +339,76 @@ impl<T> [T] {
     }
 }
 
+impl [float64] {
+    // self[to + i] = xs[at + i] for numbers of a byte each, eight at once: how
+    // many of the `n` it did, all but the last few, or none.
+    fun take_bytes_as_floats<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
+        if !native() || __plain_size(xs) != 1 || !inside(xs.len(), at, 0, n, 1) { return 0 }
+        let src = __list_addr(xs) + 16 + at as int64
+        // the bits of 2^52: a whole number in their lowest makes 2^52 more
+        let (bias, base) = (uint64x2.splat(0x4330000000000000u64), float64x2.splat(4503599627370496.0))
+        for q in 0..n / 16 {
+            let i = to + 16 * q
+            let v = load_bytes(src + (16 * q) as int64)
+            let (a, b) = (v.low(), v.high())
+            let (c, d) = (a.low(), a.high())
+            self.store(i, c.low().bitor(bias).floats() - base)
+            self.store(i + 2, c.high().bitor(bias).floats() - base)
+            self.store(i + 4, d.low().bitor(bias).floats() - base)
+            self.store(i + 6, d.high().bitor(bias).floats() - base)
+            let (e, f) = (b.low(), b.high())
+            self.store(i + 8, e.low().bitor(bias).floats() - base)
+            self.store(i + 10, e.high().bitor(bias).floats() - base)
+            self.store(i + 12, f.low().bitor(bias).floats() - base)
+            self.store(i + 14, f.high().bitor(bias).floats() - base)
+        }
+        return n / 16 * 16
+    }
+}
+
+// Each number and a half, rounded down: as the lowest 32 bits of each lane,
+// for numbers from -2^30 to 2^30. (Adding 1.5 * 2^52 rounds to a whole number
+// and leaves it in the lowest bits.)
+fun half_up(x: float64x2) -> uint32x4 {
+    let base = float64x2.splat(6755399441055744.0)
+    let y = x + float64x2.splat(0.5)
+    let t = y + base
+    return t.select((t - base).le(y), t - float64x2.splat(1.0)).bits().words()
+}
+
+// The lowest 32 bits of the lanes of `a`, then of `b`'s.
+fun lowest(a: uint32x4, b: uint32x4) -> int32x4 {
+    return a.zip_low(b).zip_low(a.zip_high(b)).signed()
+}
+
+impl<T> [T] {
+    // self[to + i] = the number xs[i] rounded, halves up, and the nearest from
+    // 0 to 255: how many it did, all but the last few, or none (also where a
+    // number is past 2^30 or isn't one).
+    fun put_floats_as_bytes(var self, to: int, xs: [float64]) -> int {
+        let n = xs.len()
+        if !native() || __plain_size(self) != 1 || n < 16 || !inside(self.len(), to, 0, n, 1) { return 0 }
+        // a write through the list makes it unshared first
+        self[to] = self[to]
+        let dst = __list_addr(self) + 16 + to as int64
+        let (far, least) = (float64x2.splat(1073741824.0), int16x8.splat(0))
+        var near = far.eq(far)
+        for q in 0..n / 16 {
+            let i = 16 * q
+            let (a, b) = (float64x2.load(xs, i), float64x2.load(xs, i + 2))
+            let (c, d) = (float64x2.load(xs, i + 4), float64x2.load(xs, i + 6))
+            near = near.bitand(a.abs().le(far)).bitand(b.abs().le(far)).bitand(c.abs().le(far)).bitand(d.abs().le(far))
+            let first = lowest(half_up(a), half_up(b)).narrow(lowest(half_up(c), half_up(d)))
+            let (e, f) = (float64x2.load(xs, i + 8), float64x2.load(xs, i + 10))
+            let (g, h) = (float64x2.load(xs, i + 12), float64x2.load(xs, i + 14))
+            near = near.bitand(e.abs().le(far)).bitand(f.abs().le(far)).bitand(g.abs().le(far)).bitand(h.abs().le(far))
+            let second = lowest(half_up(e), half_up(f)).narrow(lowest(half_up(g), half_up(h)))
+            store_bytes(dst + i as int64, first.max(least).bits().narrow(second.max(least).bits()))
+        }
+        return if near.all() { n / 16 * 16 } else { 0 }
+    }
+}
+
 // Whether `rows` runs of `n` elements, the first at `start` and each `step`
 // after the one before, lie in a list of `len`.
 #test(10, 0, 5, 5, 2)[true]
@@ -491,6 +561,39 @@ fun bytes_and_numbers() {
             for i in 0..n { assert(back[i] == (if i >= at && i < at + all { xs[i] } else { 9u8 }) && kept[i] == 9u8) }
             var wide = filled(n, 9u16)
             assert(ns.take_bytes(0, wide, 0, n) == 0 && wide.put_bytes(0, ns) == 0)
+        }
+    }
+}
+
+// Bytes as float64 and back, lists of every length, and numbers beside every
+// half, far out and none at all, against the plain rounding.
+#test
+fun bytes_and_floats() {
+    let xs: [uint8] = [for i in 0..80 { (i * 37) as uint8 }]
+    for n in [0, 5, 15, 16, 17, 40, 63] {
+        let at = n % 7
+        var a = filled(n + 2, 0.5)
+        let done = a.take_bytes_as_floats(1, xs, at, n)
+        for i in 0..n + 2 {
+            assert(a[i] == (if i >= 1 && i <= done { xs[at + i - 1] as float64 } else { 0.5 }))
+        }
+        assert(done == (if native() { n / 16 * 16 } else { 0 }))
+    }
+    // each half and its neighbours, a little under and over a byte
+    var fs: [float64] = [0.0, -0.0, -0.5, 1.0e9, -1.0e9, 0.49999999999999994, 1.0e-300, -1.0e-300]
+    for k in -3..260 {
+        let h = k as float64 + 0.5
+        for x in [h, h * (1.0 - 1.2e-16), h * (1.0 + 2.3e-16), h - 0.25] { fs.push(x) }
+    }
+    while fs.len() % 16 != 0 { fs.push(3.0) }
+    for odd in [1.0, 5.0e9, -1.0e300, 1.0 / 0.0, 0.0 / 0.0] {
+        fs[77] = odd
+        var out = filled(fs.len() + 1, 9u8)
+        let done = out.put_floats_as_bytes(1, fs)
+        assert(done == (if native() && odd == 1.0 { fs.len() } else { 0 }))
+        for i in 0..done {
+            let x = fs[i]
+            assert(out[i + 1] == (if !(x > 0.0) { 0u8 } else if x >= 255.0 { 255u8 } else { (x + 0.5) as uint8 }))
         }
     }
 }

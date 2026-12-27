@@ -8,7 +8,8 @@ import std.float as fl // `abs`, `sqrt`
 import std.list as list_m
 import std.int as int_m // `abs`
 import std.option as option_m // `expect`
-from .pixels import Border, Match, Extremes, Integral, to_f64, image8, sep_f
+from .pixels import Border, Match, Extremes, Integral, to_f64, image8, products
+from .rows import Passes, passes
 from .color import gray
 from .filters import deriv_kernel
 
@@ -148,45 +149,73 @@ fun canny_thresholds_either_way() {
     assert(n == 8)
 }
 
-// The structure tensor of the first channel: the sums over `block` by
-// `block` of gx², gx·gy and gy², the derivatives Sobel's divided by 8 and
-// by the sample maximum (so a step of full scale is 1).
-fun structure<S: Sample>(img: Image<S>, block: int, border: Border) -> ([float64], [float64], [float64]) {
-    let w = img.width
-    let h = img.height
-    let c = img.layout.channels()
-    var src = list_m.filled(w * h, 0.0)
-    for i in 0..w * h {
-        src[i] = img.data[i * c].to_f32() as float64
-    }
-    let scale = 1.0 / (8.0 * (S.max_value().to_f32() as float64))
+// The structure tensor of a picture's first channel, summed over `block` by
+// `block`, a row at a time: the products of Sobel's derivatives.
+struct Structure {
+    gx: Passes,
+    gy: Passes,
+    // the sums of gx * gx, of gx * gy and of gy * gy
+    sums: [Passes],
+    // what makes a step of full scale 1, for each number of a row
+    scale: [float64],
+}
+
+fun structure<S: Sample>(img: Image<S>, block: int, border: Border) -> Structure {
+    let (w, h) = (img.width, img.height)
     let d = deriv_kernel(1, 3)
     let s = deriv_kernel(0, 3)
-    let gx = sep_f(src, w, h, 1, d, s, border)
-    let gy = sep_f(src, w, h, 1, s, d, border)
-    var xx = list_m.filled(w * h, 0.0)
-    var xy = list_m.filled(w * h, 0.0)
-    var yy = list_m.filled(w * h, 0.0)
-    for i in 0..w * h {
-        let a = gx[i] * scale
-        let b = gy[i] * scale
-        xx[i] = a * a
-        xy[i] = a * b
-        yy[i] = b * b
-    }
     let ones = list_m.filled(block, 1.0)
-    return (sep_f(xx, w, h, 1, ones, ones, border), sep_f(xy, w, h, 1, ones, ones, border), sep_f(yy, w, h, 1, ones, ones, border))
+    let sum = passes(w, h, 1, ones, ones, border)
+    return Structure { gx: passes(w, h, 1, d, s, border), gy: passes(w, h, 1, s, d, border), sums: [sum, sum, sum],
+        scale: list_m.filled(w, 1.0 / (8.0 * (S.max_value().to_f32() as float64))) }
+}
+
+impl Structure {
+    // Row `y` of the three sums, from the top down.
+    fun row<S: Sample>(var self, img: Image<S>, y: int) -> [[float64]] {
+        let w = img.width
+        let c = img.layout.channels()
+        while self.sums[0].lines.wants(y) {
+            let at = self.sums[0].lines.count
+            while self.gx.lines.wants(at) {
+                var line = list_m.filled(w, 0.0)
+                let first = self.gx.lines.count * w * c
+                if c == 1 {
+                    line.take_floats(0, img.data, first, w)
+                } else {
+                    for x in 0..w {
+                        line[x] = img.data[first + x * c].to_f32() as float64
+                    }
+                }
+                self.gx.lines.put(line)
+                self.gy.lines.put(line)
+            }
+            let gx = products(self.gx.row(at), self.scale)
+            let gy = products(self.gy.row(at), self.scale)
+            self.sums[0].lines.put(products(gx, gx))
+            self.sums[1].lines.put(products(gx, gy))
+            self.sums[2].lines.put(products(gy, gy))
+        }
+        return [for s in self.sums { s.row(y) }]
+    }
 }
 
 // Harris's corner response of the first channel, det(M) - k·trace(M)²
 // with M the structure tensor summed over `block` by `block`.
 pub fun harris<S: Sample>(img: Image<S>, block: int = 3, k: float32 = 0.04f32, border: Border = Border.Reflect101) -> ImageF {
-    let (a, b, c) = structure(img, block, border)
+    let w = img.width
     let kk = k as float64
-    var r = list_m.filled(a.len(), 0.0f32)
-    for i in 0..a.len() {
-        let t = a[i] + c[i]
-        r[i] = (a[i] * c[i] - b[i] * b[i] - kk * t * t) as float32
+    var r = list_m.filled(w * img.height, 0.0f32)
+    if r.len() > 0 {
+        var st = structure(img, block, border)
+        for y in 0..img.height {
+            let abc = st.row(img, y)
+            let (a, b, c) = (abc[0], abc[1], abc[2])
+            for x in 0..w {
+                let t = a[x] + c[x]
+                r[y * w + x] = (a[x] * c[x] - b[x] * b[x] - kk * t * t) as float32
+            }
+        }
     }
     return Image { width: img.width, height: img.height, layout: Layout.Gray, data: r }
 }
@@ -200,15 +229,20 @@ pub fun good_features<S: Sample>(img: Image<S>, max_corners: int, quality: float
     if w == 0 || h == 0 {
         return []
     }
-    let (a, b, c) = structure(img, block, Border.Reflect101)
-    var e = list_m.filled(a.len(), 0.0)
+    var st = structure(img, block, Border.Reflect101)
+    var e = list_m.filled(w * h, 0.0)
     var best = 0.0
-    for i in 0..a.len() {
-        let m = (a[i] + c[i]) * 0.5
-        let d = (a[i] - c[i]) * 0.5
-        e[i] = m - (d * d + b[i] * b[i]).sqrt()
-        if e[i] > best {
-            best = e[i]
+    for y in 0..h {
+        let abc = st.row(img, y)
+        let (a, b, c) = (abc[0], abc[1], abc[2])
+        for x in 0..w {
+            let m = (a[x] + c[x]) * 0.5
+            let d = (a[x] - c[x]) * 0.5
+            let v = m - (d * d + b[x] * b[x]).sqrt()
+            e[y * w + x] = v
+            if v > best {
+                best = v
+            }
         }
     }
     let thr = best * (quality as float64)

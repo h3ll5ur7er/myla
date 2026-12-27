@@ -7,7 +7,7 @@ from std.image import Image, Image8, ImageF, Layout, Color, Rect, Sample, ImageE
 from std.linalg.vector32 import Vec2
 import std.float as fl // `abs`
 import std.list as list_m
-import std.pixels as pixels // `copy_runs`, `put_bytes`, `take_bytes`
+import std.pixels as pixels // `copy_runs`, `put_bytes`, `take_bytes` …
 from std.simd import int32x4, float64x2, native
 
 // What a filter takes for the pixels beyond the edge. For a row `abcdefgh`:
@@ -355,18 +355,24 @@ pub fun bytes_samples<S: Sample>() -> bool {
 
 // The samples of `img` as float64.
 pub fun to_f64<S: Sample>(img: Image<S>) -> [float64] {
-    let n = img.data.len()
-    var out = list_m.filled(n, 0.0)
-    if bytes_samples<S>() {
-        for i in 0..n {
-            out[i] = (img.data[i].to_unorm8() as int32) as float64
-        }
-    } else {
-        for i in 0..n {
-            out[i] = img.data[i].to_f32() as float64
+    var out = list_m.filled(img.data.len(), 0.0)
+    out.take_floats(0, img.data, 0, out.len())
+    return out
+}
+
+impl [float64] {
+    // self[to + i] = xs[at + i] for `n` samples.
+    priv fun take_floats<S: Sample>(var self, to: int, xs: [S], at: int, n: int) {
+        if bytes_samples<S>() {
+            for i in self.take_bytes_as_floats(to, xs, at, n)..n {
+                self[to + i] = (xs[at + i].to_unorm8() as int32) as float64
+            }
+        } else {
+            for i in 0..n {
+                self[to + i] = xs[at + i].to_f32() as float64
+            }
         }
     }
-    return out
 }
 
 // The samples of an integer image as int32.
@@ -394,23 +400,8 @@ impl [int32] {
 // The image of float64 samples, rounded (halves up) and clamped for an
 // integer type.
 pub fun from_f64<S: Sample>(xs: [float64], w: int, h: int, layout: Layout) -> Image<S> {
-    let mx = S.max_value().to_f32() as float64
     var data = list_m.filled(xs.len(), S.from_unorm8(0u8))
-    if mx == 255.0 {
-        for i in 0..xs.len() {
-            data[i] = S.from_unorm8(clamp_u8(xs[i]))
-        }
-    } else if mx > 1.0 {
-        for i in 0..xs.len() {
-            let x = xs[i]
-            let v = if !(x > 0.0) { 0.0 } else if x >= mx { mx } else { ((x + 0.5) as int64) as float64 }
-            data[i] = S.from_f32(v as float32)
-        }
-    } else {
-        for i in 0..xs.len() {
-            data[i] = S.from_f32(xs[i] as float32)
-        }
-    }
+    data.put_floats(0, xs)
     return Image { width: w, height: h, layout: layout, data: data }
 }
 
@@ -422,6 +413,27 @@ pub fun from_i32<S: Sample>(xs: [int32], w: int, h: int, layout: Layout) -> Imag
 }
 
 impl<S: Sample> [S] {
+    // self[to + i] = xs[i], rounded (halves up) and clamped for an integer
+    // type.
+    priv fun put_floats(var self, to: int, xs: [float64]) {
+        let mx = S.max_value().to_f32() as float64
+        if mx == 255.0 {
+            for i in self.put_floats_as_bytes(to, xs)..xs.len() {
+                self[to + i] = S.from_unorm8(clamp_u8(xs[i]))
+            }
+        } else if mx > 1.0 {
+            for i in 0..xs.len() {
+                let x = xs[i]
+                let v = if !(x > 0.0) { 0.0 } else if x >= mx { mx } else { ((x + 0.5) as int64) as float64 }
+                self[to + i] = S.from_f32(v as float32)
+            }
+        } else {
+            for i in 0..xs.len() {
+                self[to + i] = S.from_f32(xs[i] as float32)
+            }
+        }
+    }
+
     // self[to + i] = xs[i], numbers in the range of the integer type.
     priv fun put_samples(var self, to: int, xs: [int32]) {
         if bytes_samples<S>() {
@@ -442,15 +454,6 @@ impl<S: Sample> [S] {
             self[to + i] = S.from_unorm8(clampi((xs[i] >> by) + (add as int32), 0, 255) as uint8)
         }
     }
-}
-
-// float64 samples as an ImageF, unscaled.
-pub fun to_image_f(xs: [float64], w: int, h: int, layout: Layout) -> ImageF {
-    var data = list_m.filled(xs.len(), 0.0f32)
-    for i in 0..xs.len() {
-        data[i] = xs[i] as float32
-    }
-    return Image { width: w, height: h, layout: layout, data: data }
 }
 
 // An Image8 of `layout` from its data.
@@ -527,6 +530,37 @@ impl [float64] {
         }
         for i in done..n {
             self[to + i] += xs[at + i] * k
+        }
+    }
+
+    // The same for four rows, one after the other, in one pass: the sums in
+    // the same order.
+    priv fun add_four_rows(var self, to: int, xs: [float64], a: int, b: int, c: int, d: int, ka: float64, kb: float64, kc: float64, kd: float64, n: int) {
+        var done = 0
+        if native() {
+            let (va, vb) = (float64x2.splat(ka), float64x2.splat(kb))
+            let (vc, vd) = (float64x2.splat(kc), float64x2.splat(kd))
+            for q in 0..n / 2 {
+                let i = 2 * q
+                let two = float64x2.load(self, to + i) + float64x2.load(xs, a + i) * va + float64x2.load(xs, b + i) * vb
+                self.store(to + i, two + float64x2.load(xs, c + i) * vc + float64x2.load(xs, d + i) * vd)
+            }
+            done = n / 2 * 2
+        }
+        for i in done..n {
+            self[to + i] = self[to + i] + xs[a + i] * ka + xs[b + i] * kb + xs[c + i] * kc + xs[d + i] * kd
+        }
+    }
+
+    // The same for the rows that begin at `ats`, each times its number of
+    // `ks`.
+    priv fun add_taps(var self, to: int, xs: [float64], ats: [int], ks: [float64], n: int) {
+        for q in 0..ks.len() / 4 {
+            let t = 4 * q
+            self.add_four_rows(to, xs, ats[t], ats[t + 1], ats[t + 2], ats[t + 3], ks[t], ks[t + 1], ks[t + 2], ks[t + 3], n)
+        }
+        for t in ks.len() / 4 * 4..ks.len() {
+            self.add_row(to, xs, ats[t], ks[t], n)
         }
     }
 }
@@ -629,6 +663,20 @@ impl [int32] {
     }
 }
 
+// Each number of `xs` times its one of `ys`, a list as long.
+#test([2.0, 3.0, 4.0], [0.5, 1.0, 2.0])[[1.0, 3.0, 8.0]]
+pub fun products(xs: [float64], ys: [float64]) -> [float64] {
+    var out = xs
+    let done = if native() { xs.len() / 2 } else { 0 }
+    for q in 0..done {
+        out.store(2 * q, float64x2.load(xs, 2 * q) * float64x2.load(ys, 2 * q))
+    }
+    for i in 2 * done..xs.len() {
+        out[i] = xs[i] * ys[i]
+    }
+    return out
+}
+
 // Rows of every length, beginning anywhere, against a sum at a time; and four
 // rows turned and back.
 #test
@@ -645,6 +693,8 @@ fun rows_are_their_sums() {
         b.add_int_rows(1, xs, at, 40 - n, -9, n)
         c.add_weighted(1, xs, [0, at, 20, 40], 1, [3, 0, 5], 0, n)
         f.add_row(1, fs, at, 0.7, n)
+        var g = f
+        g.add_taps(1, fs, [0, 9, 30, at, 7, 50], [0.5, -2.0, 0.1, 0.3, 1.0, 0.7], n)
         for i in 0..n + 2 {
             let k = i - 1
             let inside = k >= 0 && k < n
@@ -652,6 +702,12 @@ fun rows_are_their_sums() {
             assert(b[i] == (if inside { 5 - 9 * (xs[at + k] + xs[40 - n + k]) } else { 5 }))
             assert(c[i] == (if inside { 5 + 3 * xs[at + k] + 5 * xs[40 + k] } else { 5 }))
             assert(f[i] == (if inside { 0.1 + fs[at + k] * 0.7 } else { 0.1 }))
+            if inside {
+                let four = f[i] + fs[k] * 0.5 + fs[9 + k] * -2.0 + fs[30 + k] * 0.1 + fs[at + k] * 0.3
+                assert(g[i] == four + fs[7 + k] + fs[50 + k] * 0.7)
+            } else {
+                assert(g[i] == 0.1)
+            }
         }
         let rows = xs[:4 * n]
         var turned = list_m.filled(4 * n, 0)
@@ -670,17 +726,12 @@ fun rows_are_their_sums() {
 pub fun corr_h(p: [float64], w: int, h: int, c: int, k: [float64]) -> [float64] {
     let pw = w + k.len() - 1
     let rw = w * c
+    let (ats, ks) = taps_of(k, c)
     var out = list_m.filled(rw * h, 0.0)
     for y in 0..h {
         let pb = y * pw * c
         let ob = y * rw
-        for t in 0..k.len() {
-            let kt = k[t]
-            if kt == 0.0 {
-                continue
-            }
-            out.add_row(ob, p, pb + t * c, kt, rw)
-        }
+        out.add_taps(ob, p, [for at in ats { pb + at }], ks, rw)
     }
     return out
 }
@@ -688,22 +739,16 @@ pub fun corr_h(p: [float64], w: int, h: int, c: int, k: [float64]) -> [float64] 
 // Each column of `p` (padded by k.len() - 1 rows) correlated with `k`.
 pub fun corr_v(p: [float64], w: int, h: int, c: int, k: [float64]) -> [float64] {
     let rw = w * c
+    let (ats, ks) = taps_of(k, rw)
     var out = list_m.filled(rw * h, 0.0)
     for y in 0..h {
-        let ob = y * rw
-        for t in 0..k.len() {
-            let kt = k[t]
-            if kt == 0.0 {
-                continue
-            }
-            out.add_row(ob, p, (y + t) * rw, kt, rw)
-        }
+        out.add_taps(y * rw, p, [for at in ats { y * rw + at }], ks, rw)
     }
     return out
 }
 
 #test([1.0, 2.0, -3.0])[0.0]
-fun sum_f(xs: [float64]) -> float64 {
+pub fun sum_f(xs: [float64]) -> float64 {
     var s = 0.0
     for x in xs {
         s += x
@@ -718,6 +763,7 @@ fun corr_rows(src: [float64], w: int, h: int, c: int, k: [float64], b: Border) -
     let xt = border_table(w, rx, k.len() - 1 - rx, b)
     // one row with its border
     var p = list_m.filled(xt.len() * c, border_value(b))
+    let (ats, ks) = taps_of(k, c)
     var out = list_m.filled(rw * h, 0.0)
     for y in 0..h {
         p.copy_runs(rx * c, 0, src, y * rw, 0, rw, 1)
@@ -730,13 +776,23 @@ fun corr_rows(src: [float64], w: int, h: int, c: int, k: [float64], b: Border) -
                 }
             }
         }
-        for t in 0..k.len() {
-            if k[t] != 0.0 {
-                out.add_row(y * rw, p, t * c, k[t], rw)
-            }
-        }
+        out.add_taps(y * rw, p, ats, ks, rw)
     }
     return out
+}
+
+// The weights of `k` that aren't 0, after where each begins, `step` from one
+// to the next.
+pub fun taps_of(k: [float64], step: int) -> ([int], [float64]) {
+    var ats: [int] = []
+    var ks: [float64] = []
+    for t in 0..k.len() {
+        if k[t] != 0.0 {
+            ats.push(t * step)
+            ks.push(k[t])
+        }
+    }
+    return (ats, ks)
 }
 
 // Each column of `src` correlated with `k`, anchored at its middle.
@@ -745,16 +801,20 @@ fun corr_columns(src: [float64], w: int, h: int, c: int, k: [float64], b: Border
     let yt = border_table(h, k.len() / 2, k.len() - 1 - k.len() / 2, b)
     // a row past a constant border
     let past = list_m.filled(rw, border_value(b))
+    let (rows, ks) = taps_of(k, 1)
     var out = list_m.filled(rw * h, 0.0)
     for y in 0..h {
-        for t in 0..k.len() {
-            if k[t] == 0.0 {
-                continue
-            }
-            if yt[y + t] < 0 {
-                out.add_row(y * rw, past, 0, k[t], rw)
+        let at = [for t in rows { yt[y + t] * rw }]
+        if y >= k.len() / 2 && y + k.len() / 2 < h {
+            // no border
+            out.add_taps(y * rw, src, at, ks, rw)
+            continue
+        }
+        for t in 0..ks.len() {
+            if at[t] < 0 {
+                out.add_row(y * rw, past, 0, ks[t], rw)
             } else {
-                out.add_row(y * rw, src, yt[y + t] * rw, k[t], rw)
+                out.add_row(y * rw, src, at[t], ks[t], rw)
             }
         }
     }
@@ -782,32 +842,6 @@ pub fun sep_f(src: [float64], w: int, h: int, c: int, kx: [float64], ky: [float6
         cur = corr_columns(cur, w, h, c, ky, b2)
     }
     return cur
-}
-
-// `src` correlated with the 2D kernel `k`, anchored at its middle.
-pub fun corr2d(src: [float64], w: int, h: int, c: int, k: Kernel, b: Border) -> [float64] {
-    if w == 0 || h == 0 {
-        return []
-    }
-    let ax = k.w / 2
-    let ay = k.h / 2
-    let p = pad_f(src, w, h, c, ay, k.w - 1 - ax, k.h - 1 - ay, ax, b)
-    let pw = w + k.w - 1
-    let rw = w * c
-    var out = list_m.filled(rw * h, 0.0)
-    for y in 0..h {
-        let ob = y * rw
-        for ty in 0..k.h {
-            for tx in 0..k.w {
-                let kt = k.data[ty * k.w + tx] as float64
-                if kt == 0.0 {
-                    continue
-                }
-                out.add_row(ob, p, ((y + ty) * pw + tx) * c, kt, rw)
-            }
-        }
-    }
-    return out
 }
 
 // float32 weights as float64.

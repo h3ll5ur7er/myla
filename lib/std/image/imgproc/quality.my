@@ -4,8 +4,11 @@
 import std.image as image
 from std.image import Image, Image8, Layout, Sample, ImageError
 import std.float as fl
+import std.list as list_m
+import std.pixels as pixels // `copy_runs`
 import std.option as option_m // `expect`
-from .pixels import Border, to_f64, same_shape, sep_f
+from std.simd import float64x2, native
+from .pixels import same_shape, products
 from .color import gaussian_kernel
 
 // ---- quality ----
@@ -49,38 +52,65 @@ pub fun ssim<S: Sample>(a: Image<S>, b: Image<S>) -> Result<float64, ImageError>
     let c1 = (0.01 * l) * (0.01 * l)
     let c2 = (0.03 * l) * (0.03 * l)
     let k = gaussian_kernel(1.5, 5)
-    let fa = to_f64(a)
-    let fb = to_f64(b)
-    var aa = fa
-    var bb = fb
-    var ab = fa
-    for i in 0..fa.len() {
-        aa[i] = fa[i] * fa[i]
-        bb[i] = fb[i] * fb[i]
-        ab[i] = fa[i] * fb[i]
-    }
-    let ma = sep_f(fa, w, h, c, k, k, Border.Reflect101)
-    let mb = sep_f(fb, w, h, c, k, k, Border.Reflect101)
-    let saa = sep_f(aa, w, h, c, k, k, Border.Reflect101)
-    let sbb = sep_f(bb, w, h, c, k, k, Border.Reflect101)
-    let sab = sep_f(ab, w, h, c, k, k, Border.Reflect101)
+    // only windows inside the picture count, so no pixel past it is read: a row
+    // of the windows' centres
+    let rw = w * c
+    let n = rw - 10 * c
+    let taps = [for t in 0..11 { t * c }]
+    // the last eleven rows of a, of b, of a * a, of b * b and of a * b, filtered
+    // along the row
+    var kept = list_m.filled(5 * 11 * n, 0.0)
+    var ra = list_m.filled(rw, 0.0)
+    var rb = ra
     var total = 0.0
-    var n = 0
-    for y in 5..h - 5 {
-        for x in 5..w - 5 {
-            for ch in 0..c {
-                let i = (y * w + x) * c + ch
-                let mua = ma[i]
-                let mub = mb[i]
-                let va = saa[i] - mua * mua
-                let vb = sbb[i] - mub * mub
-                let cov = sab[i] - mua * mub
-                total += ((2.0 * mua * mub + c1) * (2.0 * cov + c2)) / ((mua * mua + mub * mub + c1) * (va + vb + c2))
-                n += 1
+    for y in 0..h {
+        ra.take_floats(0, a.data, y * rw, rw)
+        rb.take_floats(0, b.data, y * rw, rw)
+        let rows = [ra, rb, products(ra, ra), products(rb, rb), products(ra, rb)]
+        var means = list_m.filled(5 * n, 0.0)
+        for m in 0..5 {
+            var line = list_m.filled(n, 0.0)
+            line.add_taps(0, rows[m], taps, k, n)
+            kept.copy_runs((11 * m + y % 11) * n, 0, line, 0, 0, n, 1)
+            if y >= 10 {
+                means.add_taps(m * n, kept, [for t in 0..11 { (11 * m + (y - 10 + t) % 11) * n }], k, n)
             }
         }
+        if y >= 10 {
+            total = add_likeness(total, means, n, c1, c2)
+        }
     }
-    return Ok(total / (n as float64))
+    return Ok(total / ((n * (h - 10)) as float64))
+}
+
+// `total` and the likeness of each of `n` windows, in their order: `ms` has the
+// windows' means of a, of b, of a * a, of b * b and of a * b.
+fun add_likeness(total: float64, ms: [float64], n: int, c1: float64, c2: float64) -> float64 {
+    var sum = total
+    var done = 0
+    if native() {
+        let (one, two) = (float64x2.splat(c1), float64x2.splat(c2))
+        for q in 0..n / 2 {
+            let i = 2 * q
+            let (a, b) = (float64x2.load(ms, i), float64x2.load(ms, n + i))
+            let va = float64x2.load(ms, 2 * n + i) - a * a
+            let vb = float64x2.load(ms, 3 * n + i) - b * b
+            let cov = float64x2.load(ms, 4 * n + i) - a * b
+            let above = ((a + a) * b + one) * (cov + cov + two)
+            let s = above / ((a * a + b * b + one) * (va + vb + two))
+            sum = sum + s.lane(0) + s.lane(1)
+        }
+        done = n / 2 * 2
+    }
+    for i in done..n {
+        let mua = ms[i]
+        let mub = ms[n + i]
+        let va = ms[2 * n + i] - mua * mua
+        let vb = ms[3 * n + i] - mub * mub
+        let cov = ms[4 * n + i] - mua * mub
+        sum += ((2.0 * mua * mub + c1) * (2.0 * cov + c2)) / ((mua * mua + mub * mub + c1) * (va + vb + c2))
+    }
+    return sum
 }
 
 #test

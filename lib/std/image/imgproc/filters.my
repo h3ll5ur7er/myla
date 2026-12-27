@@ -5,9 +5,11 @@ import std.image as image
 from std.image import Image, Image8, ImageF, Layout, Sample
 import std.float as fl // `abs`, `atan2`, `ceil`, `exp` …
 import std.list as list_m
+from std.simd import float64x2, native
 from .pixels import Border, Kernel, clampi, iabs, ifloor, round_even, clamp_u8, color_channels, border_at, samples, border_value, border_table
-from .pixels import integer_samples, bytes_samples, to_f64, to_i32, from_f64, from_i32, to_image_f, image8, pad_f, sep_f, corr2d, widen, pad_i, sep_i
+from .pixels import integer_samples, bytes_samples, to_f64, to_i32, from_f64, from_i32, image8, pad_f, widen, pad_i, sep_i
 from .pixels import sep_wide, sums_fit, quantize, div_round_i, i64_image_f, as_ints
+from .rows import passes, correlated, correlated_twice
 from .color import gaussian_kernel
 from .morphology import rect, morph_runs, rect_morph
 
@@ -28,15 +30,13 @@ pub fun kernel(w: int, h: int, data: [float32]) -> Kernel {
 // The picture filtered with the weights `k`: each pixel becomes the weighted
 // sum of its surroundings.
 pub fun convolve<S: Sample>(img: Image<S>, k: Kernel, border: Border = Border.Reflect101) -> Image<S> {
-    let f = corr2d(to_f64(img), img.width, img.height, img.layout.channels(), k, border)
-    return from_f64(f, img.width, img.height, img.layout)
+    return correlated(img, k, border)
 }
 
 // The image correlated with `kx` along the rows and `ky` along the
 // columns: the kernel `ky * kx` in two passes.
 pub fun convolve_sep<S: Sample>(img: Image<S>, kx: [float32], ky: [float32], border: Border = Border.Reflect101) -> Image<S> {
-    let f = sep_f(to_f64(img), img.width, img.height, img.layout.channels(), widen(kx), widen(ky), border)
-    return from_f64(f, img.width, img.height, img.layout)
+    return correlated_twice(img, widen(kx), widen(ky), border)
 }
 
 // The mean of each (2r + 1) by (2r + 1) square, by running sums: the same
@@ -386,8 +386,7 @@ pub fun gaussian_blur<S: Sample>(img: Image<S>, sigma: float32, border: Border =
         let mx = S.max_value().to_f32() as int
         return from_i32(div_round_i(acc, 16777216i64, mx), w, h, img.layout)
     }
-    let f = sep_f(to_f64(img), w, h, img.layout.channels(), kx, ky, border)
-    return from_f64(f, w, h, img.layout)
+    return correlated_twice(img, kx, ky, border)
 }
 
 // Each pixel replaced by the middle value of a square of `2r + 1` pixels.
@@ -478,19 +477,43 @@ pub fun sharpen<S: Sample>(img: Image<S>, amount: float32 = 1.0f32, border: Bord
 // An unsharp mask: `v + amount * (v - blurred)` where |v - blurred| is at
 // least `threshold` (in sample units), the blur a Gaussian of `sigma`.
 pub fun unsharp_mask<S: Sample>(img: Image<S>, sigma: float32, amount: float32 = 1.0f32, threshold: float32 = 0.0f32) -> Image<S> {
-    let src = to_f64(img)
     let k = gaussian_kernel(sigma as float64, gaussian_radius(sigma))
-    let bl = sep_f(src, img.width, img.height, img.layout.channels(), k, k, Border.Reflect101)
-    let am = amount as float64
-    let th = threshold as float64
-    var out = src
-    for i in 0..src.len() {
-        let d = src[i] - bl[i]
-        if d.abs() >= th {
-            out[i] = src[i] + am * d
+    var out = img
+    if img.data.len() > 0 {
+        let rw = img.width * img.layout.channels()
+        var blurred = passes(img.width, img.height, img.layout.channels(), k, k, Border.Reflect101)
+        var row = list_m.filled(rw, 0.0)
+        for y in 0..img.height {
+            blurred.lines.read(img.data, y)
+            row.take_floats(0, img.data, y * rw, rw)
+            row.away_from(blurred.row(y), amount as float64, threshold as float64)
+            out.data.put_floats(y * rw, row)
         }
     }
-    return from_f64(out, img.width, img.height, img.layout)
+    return out
+}
+
+impl [float64] {
+    // Each number moved away from its one of `ys`, by `k` times their distance
+    // where that is at least `least`.
+    priv fun away_from(var self, ys: [float64], k: float64, least: float64) {
+        var done = 0
+        if native() {
+            let (ks, leasts) = (float64x2.splat(k), float64x2.splat(least))
+            for q in 0..self.len() / 2 {
+                let x = float64x2.load(self, 2 * q)
+                let d = x - float64x2.load(ys, 2 * q)
+                self.store(2 * q, (x + ks * d).select(leasts.le(d.abs()), x))
+            }
+            done = self.len() / 2 * 2
+        }
+        for i in done..self.len() {
+            let d = self[i] - ys[i]
+            if d.abs() >= least {
+                self[i] = self[i] + k * d
+            }
+        }
+    }
 }
 
 // The 1D Sobel kernel of a derivative of `order` and `size` taps: the
@@ -551,8 +574,7 @@ fun deriv<S: Sample>(img: Image<S>, kx: [float64], ky: [float64], border: Border
         }
         return Image { width: img.width, height: img.height, layout: img.layout, data: data }
     }
-    let f = sep_f(to_f64(img), img.width, img.height, c, kx, ky, border)
-    return to_image_f(f, img.width, img.height, img.layout)
+    return correlated_twice(img, kx, ky, border)
 }
 
 // How fast the brightness changes to the right (`dx` 1, `dy` 0) or downwards
@@ -585,7 +607,7 @@ pub fun laplacian<S: Sample>(img: Image<S>, size: int = 1, border: Border = Bord
     if size == 1 {
         let k = Kernel { w: 3, h: 3, data: [0.0f32, 1.0f32, 0.0f32, 1.0f32, -4.0f32, 1.0f32, 0.0f32, 1.0f32, 0.0f32] }
         let c = img.layout.channels()
-        return to_image_f(corr2d(to_f64(img), img.width, img.height, c, k, border), img.width, img.height, img.layout)
+        return correlated(img, k, border)
     }
     let gxx = sobel(img, 2, 0, size, border)
     let gyy = sobel(img, 0, 2, size, border)

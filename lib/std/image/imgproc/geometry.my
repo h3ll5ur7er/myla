@@ -12,6 +12,7 @@ import std.list as list_m
 import std.math as math
 from std.simd import int32x4, native
 from .pixels import Border, Filter, clampi, ifloor, color_samples, border_at, side, samples, border_value, bytes_samples, to_f64, to_i32, from_f64
+from .rows import passes
 from .pixels import pad_f, corr_h, corr_v, sep_f
 
 // ---- geometry ----
@@ -287,10 +288,7 @@ fun resample_v_float(src: [float64], w: int, c: int, oh: int, co: Coeffs) -> [fl
         let ymin = co.bounds[2 * yy]
         let n = co.bounds[2 * yy + 1]
         let kb = yy * co.ksize
-        let ob = yy * rw
-        for t in 0..n {
-            out.add_row(ob, src, (ymin + t) * rw, co.weights[kb + t], rw)
-        }
+        out.add_taps(yy * rw, src, [for t in 0..n { (ymin + t) * rw }], co.weights[kb:kb + n], rw)
     }
     return out
 }
@@ -747,18 +745,20 @@ pub fun pyr_down<S: Sample>(img: Image<S>, border: Border = Border.Reflect101) -
     if ow == 0 || oh == 0 {
         return Image { width: ow, height: oh, layout: img.layout, data: [] }
     }
-    let f = sep_f(to_f64(img), img.width, img.height, c, k, k, border)
-    var out = list_m.filled(samples(ow, oh, c, "pyr_down"), 0.0)
+    var out = list_m.filled(samples(ow, oh, c, "pyr_down"), S.from_unorm8(0u8))
+    var smooth = passes(img.width, img.height, c, k, k, border)
+    var half = list_m.filled(ow * c, 0.0)
     for y in 0..oh {
+        smooth.lines.read(img.data, 2 * y)
+        let row = smooth.row(2 * y)
         for x in 0..ow {
-            let s = ((2 * y) * img.width + 2 * x) * c
-            let o = (y * ow + x) * c
             for ch in 0..c {
-                out[o + ch] = f[s + ch]
+                half[x * c + ch] = row[2 * x * c + ch]
             }
         }
+        out.put_floats(y * ow * c, half)
     }
-    return from_f64(out, ow, oh, img.layout)
+    return Image { width: ow, height: oh, layout: img.layout, data: out }
 }
 
 // The picture in double size, smoothed.

@@ -5,8 +5,9 @@ import std.image as image
 from std.image import Image, Image8, ImageF, Layout, Color, Sample, ImageError
 import std.float as fl // `clamp`, `exp`, `max`, `min` …
 import std.list as list_m
+from std.simd import float64x2, native
 import std.option as option_m // `expect`
-from .pixels import Border, Threshold, Adaptive, ifloor, clamp_u8, alpha_index, color_channels, color_samples, to_f64, from_f64, image8, same_shape
+from .pixels import Border, Threshold, Adaptive, ifloor, clamp_u8, alpha_index, color_channels, color_samples, to_f64, image8, same_shape
 from .pixels import sep_f
 from .filters import line_window_sums, folded_gaussian
 
@@ -558,14 +559,45 @@ pub fun abs_diff<S: Sample>(a: Image<S>, b: Image<S>) -> Result<Image<S>, ImageE
 // `b`.
 pub fun blend<S: Sample>(a: Image<S>, b: Image<S>, alpha: float32) -> Result<Image<S>, ImageError> {
     same_shape(a, b, "blend")?
-    let k = alpha as float64
-    let fa = to_f64(a)
-    let fb = to_f64(b)
-    var out = list_m.filled(fa.len(), 0.0)
-    for i in 0..fa.len() {
-        out[i] = fa[i] + (fb[i] - fa[i]) * k
+    var out = a
+    // a stretch at a time: whole pictures of float64 take longer to clear than
+    // to blend
+    let n = a.data.len()
+    var xs = list_m.filled(if n < 4096 { n } else { 4096 }, 0.0)
+    var at = 0
+    while at < n {
+        if n - at < xs.len() {
+            xs.truncate(n - at)
+        }
+        xs.take_floats(0, a.data, at, xs.len())
+        xs.move_to(b.data, at, alpha as float64)
+        out.data.put_floats(at, xs)
+        at += xs.len()
     }
-    return Ok(from_f64(out, a.width, a.height, a.layout))
+    return Ok(out)
+}
+
+impl [float64] {
+    // Each number moved towards its sample of `ys`, from `at` on, by `k` of the
+    // way.
+    priv fun move_to<S: Sample>(var self, ys: [S], at: int, k: float64) {
+        if !native() {
+            for i in 0..self.len() {
+                self[i] = self[i] + ((ys[at + i].to_f32() as float64) - self[i]) * k
+            }
+            return
+        }
+        var to = self
+        to.take_floats(0, ys, at, to.len())
+        let ks = float64x2.splat(k)
+        for q in 0..self.len() / 2 {
+            let x = float64x2.load(self, 2 * q)
+            self.store(2 * q, x + (float64x2.load(to, 2 * q) - x) * ks)
+        }
+        for i in self.len() / 2 * 2..self.len() {
+            self[i] = self[i] + (to[i] - self[i]) * k
+        }
+    }
 }
 
 // The pixels of `img` where `mask` (its first channel) isn't 0, the
