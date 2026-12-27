@@ -759,19 +759,24 @@ fun sqr_school(a: [uint64]) -> [uint64] {
     var top: uint64 = 0
     var carry: uint64 = 0
     for i in 0..n {
-        let x = a[i]
         let u = out[2 * i]
         let w = out[2 * i + 1]
-        let u2 = (u << 1) | top
-        let w2 = (w << 1) | (u >> 63)
+        let lo = (u << 1) | top
+        let hi = (w << 1) | (u >> 63)
         top = w >> 63
-        let lo = x.wrapping_mul(x)
-        let hi = x.mul_high(x)
-        let t = u2.wrapping_add(lo).wrapping_add(carry)
-        out[2 * i] = t
-        let r = w2.wrapping_add(hi).wrapping_add(carry_of(u2, lo, t))
-        out[2 * i + 1] = r
-        carry = carry_of(w2, hi, r)
+        // the square of a limb by halves, x1 * x0 twice
+        let x0 = a[i] & HALF
+        let x1 = a[i] >> 32
+        let p = x0 * x0
+        let q = x0 * x1
+        let r = x1 * x1
+        let t0 = (lo & HALF) + (p & HALF) + carry
+        let t1 = (lo >> 32) + (p >> 32) + ((q << 1) & HALF) + (t0 >> 32)
+        let t2 = (hi & HALF) + (r & HALF) + ((q >> 31) & HALF) + (t1 >> 32)
+        let t3 = (hi >> 32) + (r >> 32) + (q >> 63) + (t2 >> 32)
+        out[2 * i] = (t1 << 32) | (t0 & HALF)
+        out[2 * i + 1] = (t3 << 32) | (t2 & HALF)
+        carry = t3 >> 32
     }
     return mag_norm(out)
 }
