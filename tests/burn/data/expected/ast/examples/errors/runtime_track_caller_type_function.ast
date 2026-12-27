@@ -1,0 +1,5 @@
+(trait "Checked" [(fun "checked" [(param "n" (tref "int" []))] (tref "Self" []) nil [] [] nil false)] [] false)
+(struct "Percent" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "Percent" []) [(fun "checked" [(param "n" (tref "int" []))] (tref "Percent" []) (block [(exprstmt (call (name "assert") [(binary "&&" (binary ">=" (name "n") (int 0 nil false)) (binary "<=" (name "n") (int 100 nil false))) (call (name "format") [(str "a percentage is 0 to 100, not {}") (name "n")])])) (return (structlit "Percent" [(finit "n" (name "n"))]))]) [(attr "track_caller" [] nil)] [] nil false)] [] "Checked" [])
+(fun "too_much" [] (tref "T" []) (block [(return (call (getfield (name "T") "checked") [(int 140 nil false)]))]) [] [(tp "T" ["Checked"])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(getfield (call (getfield (name "Percent") "checked") [(int 40 nil false)]) "n")])) (exprstmt (call (name "print") [(getfield (call (name "too_much") [] [(tref "Percent" [])]) "n")]))]) [] [] nil false)
