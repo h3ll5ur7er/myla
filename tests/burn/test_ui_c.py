@@ -1,4 +1,4 @@
-"""The UI framework's own tests, interpreted: the last third of the files (see `test_ui`)."""
+"""The UI framework's own tests, interpreted: the third quarter of the files (see `test_ui`)."""
 from __future__ import annotations
 
 import unittest
@@ -7,7 +7,7 @@ from . import test_ui
 
 
 class UiCases(test_ui.Part, unittest.TestCase):
-    PART, OF = 2, 3
+    PART, OF = 2, 4
 
     def test_interpreted(self) -> None:
         self.interpreted()

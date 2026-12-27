@@ -1,9 +1,8 @@
 """The language server's answers by resolution across files (MYLA-1260,
 MYLA-1261, MYLA-1262): references from the workspace index, definition and
 hover without a guess by name, rename with its refusals, workspace symbols.
-Mixed in with unittest.TestCase by tests/burn/test_lsp.py, which runs each
-class against both builds of the server (`stdlib()` names the library root
-the server is given)."""
+Mixed in with unittest.TestCase by tests/burn/test_lsp.py (`stdlib()` names
+the library root the server is given)."""
 import os
 
 from ._lsp_scenarios import LspRequestHelpers, _uri, rng

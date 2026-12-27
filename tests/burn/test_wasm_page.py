@@ -11,6 +11,13 @@ to say, from the record each machine writes where MYLA_PLAY_RECORD names a
 directory (CI's job `play-module`). `MYLA_EVERY_EXAMPLE=1` runs them all
 anywhere.
 
+The examples are two suites there, which `scripts/test-target.py` runs side by
+side (MYLA-2412): `test_wasm_page` and `test_wasm_page_b`, every other example
+each (`Part` in this module, which they share). Each writes its own record.
+Both are every example:
+
+    python3 scripts/test-target.py host test_wasm_page test_wasm_page_b
+
 Skipped where node, clang (with its wasm32 target) or wasm-ld is missing.
 """
 from __future__ import annotations
@@ -37,14 +44,22 @@ EVERY_EXAMPLE = HOST_TARGET == play_module.RUNS_ALL or os.environ.get("MYLA_EVER
 # What an engine may do its own way: floats, text, closures (indirect calls),
 # tasks and their clock, the heap growing; and a program that paints.
 FEW = ["closures.my", "concurrency.my", "draw_chart.my", "floats.my", "hello.my", "maps.my", "regressions.my", "unicode.my"]
+# every single-file example (but those reading input or files)
+EXAMPLES = [os.path.basename(path) for path in sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")))]
 
 
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-@unittest.skipUnless(HAVE_WASM, WASM_SKIP)
-class WasmPage(unittest.TestCase):
-    """The page API (tools/wasm/myla.mjs over selfhost/play_main.my built for
-    wasm, its files in memory) against the native CLI (`myla check`, `myla
-    run`, `myla test`)."""
+def part_of(part: int, of: int) -> list[str]:
+    """Every `of`th of the examples, from the `part`th (from 0): the longest,
+    those with a window, follow one another by name, so each part has as many."""
+    return EXAMPLES[part::of]
+
+
+class Part:
+    """What the two suites share: the page API (tools/wasm/myla.mjs over
+    selfhost/play_main.my built for wasm, its files in memory) and the native
+    CLI, and their part of the examples run in both."""
+
+    PART, OF = 0, 2
 
     @classmethod
     def setUpClass(cls):
@@ -77,6 +92,49 @@ class WasmPage(unittest.TestCase):
                                input=stdin, timeout=120)
             return p.stdout, p.stderr, p.returncode
 
+    def runs_and_tests(self, names: list[str], suite: str = "") -> None:
+        """The examples `names`, and their #test cases, against `myla interp`
+        and `myla test`; then the machine's record, as `suite`'s."""
+        cases = []
+        for name in names:
+            with open(os.path.join(_REPO, "examples", name), encoding="utf-8") as fh:
+                cases.append((name, fh.read()))
+        # (two processes of Node, each with a time limit of its own: one for
+        # all the runs took past 600 s on CI's Windows machine beside the
+        # other long suites, MYLA-2054)
+        got = [res for op in ("run", "test") for res in self.page([{"op": op, "files": t} for _, t in cases])]
+        right = []
+        for i, (name, text) in enumerate(cases):
+            with self.subTest(example=name):
+                out, err, code = self.native("interp", text)
+                self.assertEqual((got[i]["stdout"], got[i]["stderr"], got[i]["exitCode"]), (out, err, code))
+                out, err, code = self.native("test", text)
+                t = got[len(cases) + i]
+                self.assertEqual((t["stdout"], t["stderr"], t["exitCode"]), (out, err, code))
+                right.append(name)
+        self.assertGreaterEqual(len(right), len(FEW))
+        if os.environ.get("MYLA_PLAY_RECORD") and right == names:
+            play_module.write(os.environ["MYLA_PLAY_RECORD"], HOST_TARGET, self.play, right, EXAMPLES, suite)
+
+
+class Parts(unittest.TestCase):
+    def test_the_suites_have_every_example_once(self):
+        from tests.burn import test_wasm_page_b
+        suites = [WasmPage, test_wasm_page_b.WasmPage]
+        self.assertEqual([(s.PART, s.OF) for s in suites], [(k, len(suites)) for k in range(len(suites))])
+        self.assertEqual(sorted(name for s in suites for name in part_of(s.PART, s.OF)), EXAMPLES)
+        self.assertLessEqual(set(FEW), set(EXAMPLES))
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(HAVE_WASM, WASM_SKIP)
+class WasmPage(Part, unittest.TestCase):
+    PART = 0
+
+    def test_run_gives_what_the_interpreter_gives(self):
+        # on a machine that isn't x86-64 Linux, FEW
+        self.runs_and_tests(part_of(self.PART, self.OF) if EVERY_EXAMPLE else FEW)
+
     def test_check_reports_the_error_corpus(self):
         # each file's errors: their kind, message and position, as `myla
         # check` reports them
@@ -97,37 +155,6 @@ class WasmPage(unittest.TestCase):
                 self.assertEqual([(d["kind"], d["message"], d["line"], d["col"]) for d in errors], want)
                 self.assertEqual(res["ok"], code == 0)
         self.assertGreater(len(files), 150)
-
-    def test_run_gives_what_the_interpreter_gives(self):
-        # every single-file example (but those reading input or files), and
-        # its #test cases; on a machine that isn't x86-64 Linux, FEW
-        cases = []
-        every = sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")))
-        for path in every:
-            if not EVERY_EXAMPLE and os.path.basename(path) not in FEW:
-                continue
-            with open(path, encoding="utf-8") as fh:
-                cases.append((os.path.basename(path), fh.read()))
-        # (four processes of Node, each with a time limit of its own: one for
-        # all the runs took past 600 s on CI's Windows machine beside the
-        # other long suites, MYLA-2054)
-        half = len(cases) // 2
-        got = []
-        for op in ("run", "test"):
-            for part in (cases[:half], cases[half:]):
-                got += self.page([{"op": op, "files": t} for _, t in part])
-        right = 0
-        for i, (name, text) in enumerate(cases):
-            with self.subTest(example=name):
-                out, err, code = self.native("interp", text)
-                self.assertEqual((got[i]["stdout"], got[i]["stderr"], got[i]["exitCode"]), (out, err, code))
-                out, err, code = self.native("test", text)
-                t = got[len(cases) + i]
-                self.assertEqual((t["stdout"], t["stderr"], t["exitCode"]), (out, err, code))
-                right += 1
-        self.assertGreaterEqual(right, len(FEW))
-        if os.environ.get("MYLA_PLAY_RECORD") and right == len(cases):
-            play_module.write(os.environ["MYLA_PLAY_RECORD"], HOST_TARGET, self.play, right, len(every))
 
     def test_input_arguments_modules_and_files(self):
         echo = ("import std.io as io\nfrom std.process import args\nimport std.fs as fs\n\nfun main() {\n"

@@ -3,10 +3,9 @@
 It runs the shared scenarios (tests/burn/_lsp_scenarios.py, once also run
 against the retired Python server, MYLA-83), plus what only it promises: a
 malformed message gets a parse error, a burst of changes is checked once (the
-debounce), and its memory stays flat over hundreds of checks. Two builds run
-them: the cached tool build and one by the self-hosted `gen_main` (as
-scripts/bootstrap.sh builds build/myla-lsp). The first was built by the Python
-backend until MYLA-219, and that build leaked where the self-hosted one didn't.
+debounce), and its memory stays flat over hundreds of checks. They run against
+the cached tool build; `TestOneServer` holds the one scripts/bootstrap.sh
+makes (build/myla-lsp, by `gen_main`) to the same code (MYLA-2411).
 
 Where a test compares the server with the Python lexer or checker, their answers
 are recorded (`tests/burn/_golden.py`, MYLA-219).
@@ -25,28 +24,13 @@ from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
 from ._golden import answered_or_recorded, golden, recorded_examples
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON, assemble, linux_only, shown
+from ._native import CAN_BUILD_NATIVE, SKIP_REASON, linux_only, shown
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
-from ._tools import EXE, STDLIB_ROOT, myla_tool, selfhost_tool
+from ._tools import STDLIB_ROOT, myla_tool, native_compiler, selfhost_tool
 from ._lsp_scenarios import (LspScenarios, LspRequestHelpers, LspRequestScenarios, ProjectScenarios,
                              WorkspaceScanScenarios, _Client, _uri, rng)
 from ._lsp_index_scenarios import IndexScenarios, RenameScenarios, WorkspaceSymbolScenarios
-
-
-_TMP = tempfile.TemporaryDirectory()
-
-
-def _self_hosted_build() -> str:
-    """The server compiled by the self-hosted compiler (once per run)."""
-    binary = os.path.join(_TMP.name, "myla-lsp" + EXE)
-    if not os.path.exists(binary):
-        asm = subprocess.run([selfhost_tool("gen_main"), os.path.join(_REPO, "tools", "lsp", "main.my"),
-                              STDLIB_ROOT], capture_output=True, text=True, check=True)
-        with open(binary + ".s", "w", encoding="utf-8") as fh:
-            fh.write(asm.stdout)
-        assemble(binary + ".s", binary)
-    return binary
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -130,15 +114,6 @@ class TestMylaLsp(LspScenarios, unittest.TestCase):
         self.assertLess(after - before, 256, f"RSS grew from {before} kB to {after} kB")
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspSelfHosted(TestMylaLsp):
-    """The same server compiled by the self-hosted compiler."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestMylaLspRequests(LspRequestScenarios, unittest.TestCase):
     """Symbols, definition, references, hover and completion (step 2)."""
 
@@ -148,13 +123,6 @@ class TestMylaLspRequests(LspRequestScenarios, unittest.TestCase):
 
     def server_command(self) -> list[str]:
         return [self.binary, "--stdlib", STDLIB_ROOT]
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspRequestsSelfHosted(TestMylaLspRequests):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 class RobustnessScenarios(LspRequestHelpers):
@@ -224,13 +192,6 @@ class TestMylaLspRobustness(RobustnessScenarios, unittest.TestCase):
 
     def server_command(self) -> list[str]:
         return [self.binary, "--stdlib", STDLIB_ROOT]
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspRobustnessSelfHosted(TestMylaLspRobustness):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -429,13 +390,6 @@ class TestMylaLspProjects(ProjectScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspProjectsSelfHosted(TestMylaLspProjects):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestMylaLspWorkspaceScan(WorkspaceScanScenarios, unittest.TestCase):
     """The workspace's files, listed with std.fs (MYLA-97)."""
 
@@ -445,13 +399,6 @@ class TestMylaLspWorkspaceScan(WorkspaceScanScenarios, unittest.TestCase):
 
     def server_command(self) -> list[str]:
         return [self.binary, "--stdlib", STDLIB_ROOT]
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspWorkspaceScanSelfHosted(TestMylaLspWorkspaceScan):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 SCOPES = ("fun total(xs: [int]) -> int {\n"     # 0
@@ -682,13 +629,6 @@ class TestMylaLspScopes(ScopeScenarios, unittest.TestCase):
         return [self.binary, "--stdlib", STDLIB_ROOT]
 
 
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspScopesSelfHosted(TestMylaLspScopes):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
 TYPED = ("struct P { x: int, y: int }\n"                       # 0
          "impl P {\n"                                           # 1
          "    fun norm(self) -> int {\n"                        # 2
@@ -879,13 +819,6 @@ class TestMylaLspTypes(TypeScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspTypesSelfHosted(TestMylaLspTypes):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestMylaLspIndex(IndexScenarios, unittest.TestCase):
     """References by declaration across files (MYLA-1260)."""
 
@@ -898,13 +831,6 @@ class TestMylaLspIndex(IndexScenarios, unittest.TestCase):
 
     def stdlib(self) -> str:
         return STDLIB_ROOT
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspIndexSelfHosted(TestMylaLspIndex):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -923,13 +849,6 @@ class TestMylaLspRename(RenameScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspRenameSelfHosted(TestMylaLspRename):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestMylaLspWorkspaceSymbols(WorkspaceSymbolScenarios, unittest.TestCase):
     """workspace/symbol (MYLA-1262)."""
 
@@ -942,13 +861,6 @@ class TestMylaLspWorkspaceSymbols(WorkspaceSymbolScenarios, unittest.TestCase):
 
     def stdlib(self) -> str:
         return STDLIB_ROOT
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspWorkspaceSymbolsSelfHosted(TestMylaLspWorkspaceSymbols):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 def _corpus() -> list[str]:
@@ -1083,7 +995,7 @@ class TestResolutionCorpus(unittest.TestCase):
     """`lsp --resolve` over every source in the repository: each name used
     outside a member access that the file declares (as a global, local,
     parameter or type parameter) resolves, a local only after its
-    declaration, and no position twice; both builds print the same."""
+    declaration, and no position twice."""
 
     def test_a_compound_assignment_is_one_use(self) -> None:
         # `n += 2` is parsed as `n = n + 2`, one `n` walked as the place and as
@@ -1251,14 +1163,6 @@ class TestResolutionCorpus(unittest.TestCase):
         self.assertGreater(checked, 60)
         self.assertGreater(resolved, checked * 0.9, f"{resolved} of {checked} resolved")
         print(f"members: {resolved} of {checked} resolved", file=sys.stderr)
-
-    def test_both_builds_agree(self) -> None:
-        argv = ["--stdlib", STDLIB_ROOT, "--resolve", *_corpus()]
-        by_tool = subprocess.run([myla_tool("tools/lsp/main.my", "lsp"), *argv], capture_output=True, text=True,
-                                 check=True).stdout
-        by_selfhost = subprocess.run([_self_hosted_build(), *argv], capture_output=True, text=True, check=True).stdout
-        self.assertGreater(len(by_tool.splitlines()), 30000)
-        self.assertEqual(by_selfhost, by_tool)
 
 
 LEGEND_TYPES = ["namespace", "type", "enum", "interface", "struct", "typeParameter", "parameter", "variable",
@@ -1446,13 +1350,6 @@ class TestSemanticTokens(SemanticTokenScenarios, unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.binary = myla_tool("tools/lsp/main.my", "lsp")
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestSemanticTokensSelfHosted(TestSemanticTokens):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 def _node_strips_types() -> bool:
@@ -1762,10 +1659,17 @@ class TestMylaLspRenameAcid(RenameAcidScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspRenameAcidSelfHosted(TestMylaLspRenameAcid):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
+class TestOneServer(unittest.TestCase):
+    def test_the_compiler_and_the_one_it_builds_write_the_same_server(self) -> None:
+        """The scenarios run once, against the cached tool build: the server
+        that `gen_main` compiles, as scripts/bootstrap.sh does, is the same
+        code. (Until MYLA-2411 every scenario ran against both, from when
+        the first was the Python backend's.)"""
+        by_tool, by_gen_main = (subprocess.run([compiler, "tools/lsp/main.my", STDLIB_ROOT], capture_output=True,
+                                               check=True, cwd=_REPO).stdout
+                                for compiler in (native_compiler(), selfhost_tool("gen_main")))
+        self.assertGreater(len(by_tool), 1_000_000)
+        self.assertTrue(by_gen_main == by_tool, "the assembly differs")
 
 
 class TestOwnTests(unittest.TestCase):
