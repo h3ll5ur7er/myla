@@ -277,8 +277,13 @@ class Generator:
                 name, params, _ = r.choice(usable)
                 return f"{name}({', '.join(self.expr(p, names, min(depth - 1, 1)) for p in params)})"
         a, b = self.expr(t, names, depth - 1), self.expr(t, names, depth - 1)
-        if kind < 0.4:
+        if kind < 0.35:
             return f"(if {self.condition(names)} {{ {a} }} else {{ {b} }})"
+        if kind < 0.42 and not t.startswith("float"):
+            # a condition's own 0 or 1 (MYLA-2351), a side of another at times
+            yes, no = r.choice([("1", "0"), ("0", "1"), *([] if t.startswith("u") else [("-1", "0"), ("0", "-1")])])
+            flag = f"if {self.condition(names)} {{ {yes}{self.SUFFIX[t]} }} else {{ {no}{self.SUFFIX[t]} }}"
+            return f"({flag})" if r.random() < 0.6 else f"(if {self.condition(names)} {{ {flag} }} else {{ {a} }})"
         if t.startswith("float"):
             return f"({a} {r.choice(['+', '-', '*', '/'])} {b})"
         op = r.choice(["add", "sub", "mul", "&", "|", "^", ">>", "<<", "%", "/"])
@@ -295,6 +300,10 @@ class Generator:
 
     def condition(self, names: dict[str, str]) -> str:
         t = self.r.choice(self.TYPES)
+        if t.startswith("float") and self.r.random() < 0.15:
+            # a NaN on one side
+            c = f"((0.0 / 0.0) as {t}) {self.r.choice(['<', '<=', '>', '>=', '==', '!='])} {self.expr(t, names, 1)}"
+            return f"!({c})" if self.r.random() < 0.5 else f"({c})"
         c = f"{self.expr(t, names, 1)} {self.r.choice(['<', '<=', '>', '>=', '==', '!='])} {self.expr(t, names, 1)}"
         return f"!({c})" if self.r.random() < 0.2 else f"({c})"
 
