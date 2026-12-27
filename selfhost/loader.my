@@ -2408,8 +2408,9 @@ impl Loader {
     // first loaded; an item that none passes on isn't there. Beside them,
     // each internal module's id with that of the nearest public one above it.
     // The entry's own package keeps its modules' names: there they are
-    // imported. `exports` are the modules' by their ids. For messages only,
-    // as it reads the packages' manifests.
+    // imported. `exports` are the modules' by their ids. For messages and a
+    // native test harness (MYLA-2355) only, as it reads the packages'
+    // manifests.
     fun public_names(self, exports: [str: [str: Binding]]) -> [str: str] {
         var out: [str: str] = [:]
         let own = self.package_of(self.entry)
