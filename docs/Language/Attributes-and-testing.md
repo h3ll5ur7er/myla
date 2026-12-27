@@ -303,7 +303,7 @@ fun main() {
 // 0.4
 ```
 
-With `percent(140)`, the error names the line of that call, not the line of the `assert`. Only `assert`, `panic` and `unreachable` are affected. It can't go on async functions, actors' methods or trait implementations, and such a function can't be used as a value.
+With `percent(140)`, the error names the line of that call, not the line of the `assert`. Only `assert`, `panic` and `unreachable` are affected. It can't go on async functions, actors' methods or a trait's methods, and such a function can't be used as a value. A trait's function without `self` may have it, as each call names its type.
 
 ## #preview
 
