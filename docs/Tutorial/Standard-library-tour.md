@@ -151,6 +151,7 @@ fun main() {
 | test and measure | [[Language/Standard-library/Test]], [[Language/Standard-library/Bench]], [[Language/Standard-library/Log]] |
 | make a window with buttons | [[Language/UI-library]] |
 | train a neural network | [[Language/Neural-networks]] |
+| speed up a loop over many numbers | [[Language/Standard-library/Simd]] |
 
 ## Try it
 
