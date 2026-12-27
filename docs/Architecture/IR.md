@@ -49,7 +49,7 @@ Since D85 the IR is stable: the instruction set, the terminators, the model of s
 | [[selfhost/loopchecks.my]] | A second version of a loop without its element checks, chosen before it (`loop_checks`, [[MYLA-1919]]) |
 | [[selfhost/ranges.my]] | A counter's `+ 1` that can't overflow (`i < x` held for an int32 `x`) retyped int64, so no backend re-extends it (`widen_counters`, [[MYLA-251]]) |
 | [[selfhost/vector_ops.my]], [[selfhost/vectors.my]], [[selfhost/vectors_x86.my]], [[selfhost/vectors_a64.my]] | std.simd ([[MYLA-2242]], [[MYLA-2243]]): the methods the compiler knows, their calls in the lowering, and SSE2's and NEON's instructions for them |
-| [[selfhost/vectors_wasm.my]], [[selfhost/wasm_flow.my]] | simd128's instructions for them ([[MYLA-2244]]), and the nested loops of a wasm function with vectors ([[MYLA-2295]]) |
+| [[selfhost/vectors_wasm.my]], [[selfhost/wasm_flow.my]] | simd128's instructions for them ([[MYLA-2244]]), and a wasm function's blocks as nested loops ([[MYLA-2295]], [[MYLA-2296]]) |
 | [[selfhost/int_ops.my]] | std.int's methods that are an instruction ([[MYLA-2240]], [[#stdints-bit-operations]]) |
 | [[selfhost/runtime_x86.my]] | `impl CodeGen`: the runtime's x86-64 Linux assembly, the part not in `std.rt` ([[MYLA-162]], D108) |
 | [[selfhost/ir_a64.my]], [[selfhost/runtime_a64.my]] | The aarch64 Linux backend and its runtime ([[MYLA-163]]) |
@@ -191,7 +191,7 @@ Where `CodeGen.vectors` is on (x86-64, aarch64, wasm32), the lowering ([[selfhos
 - `joined_vecs` goes over a function first: the copies that a view of the same bits is go, a `splat_lane` that only a `mul` reads becomes the lane operand of that `mul` (`mul_lane`), and a narrowing of lanes shifted down by 8 or more takes every other byte (`narrow_halves`, `uzp1`). No lowering makes these two and no method has such a name.
 - A row is read at `[base, q, lsl #4]`, the counter itself: no shift of it, but for loops of more than one vector a turn (`vector_step`).
 
-**On wasm32** ([[selfhost/vectors_wasm.my]], [[MYLA-2244]]): a vector is a local of type `v128`, a temporary's (`wasm_locals` shares those among themselves) or a variable's (`wasm_homes`), and the engine puts locals into registers; a sequence reads an operand's local again where x86-64 copies a register. In such a function the plain variables whose address nothing takes are locals too, and its blocks are nested loops ([[MYLA-2295]], [[Architecture/Native-backend#wasm32-on-wasi]]). Most of `vector_op`'s table is one instruction. More than one:
+**On wasm32** ([[selfhost/vectors_wasm.my]], [[MYLA-2244]]): a vector is a local of type `v128`, a temporary's (`wasm_locals` shares those among themselves) or a variable's (`wasm_homes`), and the engine puts locals into registers; a sequence reads an operand's local again where x86-64 copies a register. The plain variables whose address nothing takes are locals too, and the blocks nested loops, in every function ([[MYLA-2296]], [[Architecture/Native-backend#wasm32-on-wasi]]). Most of `vector_op`'s table is one instruction. More than one:
 
 - *`min` and `max` of floats:* `pmin(b, a)`, which is a where a < b, else b, then a `bitselect` for a `b` that is a NaN. `f32x4.min` won't do: it gives NaN for a NaN on either side.
 - *`narrow` of unsigned lanes:* the instruction reads signed ones, so `min_u` first.
