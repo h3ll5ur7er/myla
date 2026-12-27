@@ -240,7 +240,7 @@ HEADER = """\
 // a built program has an instruction in its place where the target's back end
 // knows one (selfhost/vectors.my), with the same bits. A mask's lane is 0 or
 // -1, all bits of it alike, as the instructions make it.
-import std.float as float
+import .float as float
 
 // Whether this program computes with the processor's vectors. The interpreter
 // doesn't: there a method takes longer than the plain loop over its lanes, so
