@@ -843,9 +843,9 @@ Add a row at the top with the next number (D823, …; D811 to D813 and D815 to D
 
 *2026-12-26*
 
-**Decision.** Not built.
+**Decision.** Built by [[MYLA-2310]] for the four mask types.
 
-**Rationale.** A mask has only `all()`, `any()` and its use in `select` today ([[Language/Standard-library/Simd]]).
+**Rationale.** Two comparisons combine into one mask for `select`; a mask had only `all()`, `any()` and its use in `select` before ([[Language/Standard-library/Simd]]).
 
 <a id="d801"></a>
 ### D801: A vector is 16 packed bytes wherever it is stored, on every target
