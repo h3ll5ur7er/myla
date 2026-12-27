@@ -12264,8 +12264,7 @@ impl Checker {
     // name it goes by: itself, or a public module's for what that passes on
     // from an internal one (MYLA-2140); only when there is a message.
     fun known_names(self) -> [str: str] {
-        let public_names = self.lazy_bodies.public_names
-        let public = public_names()
+        let public = self.public_names()
         var out: [str: str] = [:]
         var names: [str] = []
         for k in self.func_map.keys() { names.push(k) }
@@ -12285,13 +12284,20 @@ impl Checker {
         return out
     }
 
+    // What a program calls the items of its packages' internal modules
+    // (`Loader.public_names`, MYLA-2140); it reads the packages' manifests.
+    #test(checker_on(""))[[:]]
+    fun public_names(self) -> [str: str] {
+        let names = self.lazy_bodies.public_names
+        return names()
+    }
+
     // `name`, a declaration's qualified name, as a program reaches it: by
     // the public module that passes it on, if its own is internal
     // (MYLA-2140); for a message.
     #test(checker_on(""), "std$json$Json")["std$json$Json"]
     fun public_name(self, name: str) -> str {
-        let public_names = self.lazy_bodies.public_names
-        return public_names().get_or(name, name)
+        return self.public_names().get_or(name, name)
     }
 
     // The same for a module of the standard library as a program imports it:
