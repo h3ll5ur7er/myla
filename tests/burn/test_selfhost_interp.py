@@ -40,6 +40,7 @@ import unittest
 from ._golden import NoGolden, answered_or_recorded, golden, recorded_examples
 from ._native import CAN_BUILD_NATIVE, HOST_TARGET, ON_WINDOWS, linux_only, shown
 from ._tools import STDLIB_ROOT, peak_memory, selfhost_tool, log_figures
+from .test_check_cost import COUNTER, instructions
 
 _REPO = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
@@ -648,6 +649,34 @@ class SelfHostedInterpParity(unittest.TestCase):
                     self.assertGreater(reads, 10)
                     self.assertLess(reads, 5000)
 
+    @unittest.skipUnless(COUNTER, "no instruction counter (valgrind or perf) here")
+    def test_a_stop_costs_a_step_a_waiting_task(self) -> None:
+        """Stopping tasks that wait for input, by `task.cancel` or the
+        entry's `exit`, costs each about the same however many wait: from
+        800 tasks to 1,600 the program runs twice the instructions it does
+        from 400 to 800 (MYLA-2213: 2.5 and 2.6 times, as each stop copied
+        the list of all waits)."""
+        if self._binary is None:
+            self.skipTest("the count is the natively built interpreter's")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "stops.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(STOPS)
+            for mode in ("cancel", "exit"):
+                with self.subTest(mode=mode):
+                    ran = [self._count_waiting(path, str(n), mode) for n in (400, 800, 1600)]
+                    self.assertLess((ran[2] - ran[1]) / (ran[1] - ran[0]), 2.2, ran)
+
+    def _count_waiting(self, path: str, *argv: str) -> int:
+        """The instructions of `myla interp path argv`, its standard input a
+        pipe that stays empty and open."""
+        r, w = os.pipe()
+        try:
+            return instructions([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path, *argv], os.path.dirname(path), r)
+        finally:
+            os.close(r)
+            os.close(w)
+
     def test_exit_ends_the_tasks_that_wait(self) -> None:
         """The entry's `exit` ends the program at once while its children
         sleep or wait for input, as natively (MYLA-620: it waited for the
@@ -746,7 +775,41 @@ async fun main() {
 }
 """
 
-# The same, each task waiting for a connection to a listener of its own.
+# N tasks wait for the standard input, then all are stopped: asked to, or by
+# the program's end (test_a_stop_costs_a_step_a_waiting_task).
+STOPS = """\
+import std.task as task
+from std.io import stdin
+from std.process import args, exit
+from std.num import parse_int
+
+async fun reader() -> int {
+    var r = stdin()
+    return match await r.read_line_async() {
+        Ok(Some(l)) => l.len()
+        _ => 1
+    }
+}
+
+#main
+async fun main() {
+    let n = match parse_int(args()[1]) { Some(v) => v as int, None => 0 }
+    var fs: [async () -> int] = []
+    for k in 0..n { fs.push(async () => await reader()) }
+    async let all = task.all(fs)
+    for i in 0..3 { await task.yield() }
+    if args()[2] == "cancel" {
+        task.cancel(all)
+        let ends = await all
+        var stopped = 0
+        for x in ends { stopped += x }
+        print(stopped)
+    }
+    exit(0)
+}
+"""
+
+# The same as WAITERS, each task waiting for a connection to a listener of its own.
 LISTENERS = WAITERS.replace("""\
     var r = stdin()
     return match await r.read_line_async() {

@@ -48,17 +48,17 @@ def counter() -> str:
 COUNTER = counter()
 
 
-def instructions(argv: list[str], cwd: str) -> int:
+def instructions(argv: list[str], cwd: str, stdin: int | None = None) -> int:
     """The instructions `argv` runs, as COUNTER counts them."""
     env = dict(os.environ, MYLA_THREADS="1")
     env.pop("MYLA_STDLIB", None)
     if COUNTER == "valgrind":
         proc = subprocess.run(["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null", *argv],
-                              capture_output=True, text=True, cwd=cwd, env=env, timeout=600)
+                              capture_output=True, text=True, cwd=cwd, env=env, stdin=stdin, timeout=600)
         m = re.search(r"Collected : (\d+)", proc.stderr)
     else:
         proc = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u", *argv],
-                              capture_output=True, text=True, cwd=cwd, env=env, timeout=600)
+                              capture_output=True, text=True, cwd=cwd, env=env, stdin=stdin, timeout=600)
         m = re.search(r"^(\d+),", proc.stderr, re.M)
     if proc.returncode != 0 or not m:
         raise AssertionError(f"{' '.join(argv)} under {COUNTER} failed:\n{proc.stdout[-1000:]}{proc.stderr[-2000:]}")
