@@ -41,7 +41,7 @@ fun main() {
 - `self` is the value the method is called on, read-only. It is always the first parameter.
 - With `var self`, the method can change the value it was called on, which must then be a `var` (or a part of one).
 - There are no constructors or static methods. Write a function that builds the value, such as `new_counter()`.
-- A type can have several `impl` blocks, in any file. Each method name exists once per type; there is no overloading.
+- A type can have several `impl` blocks, in any file. Each method name exists once per type; there is no overloading. (Another package's `priv` method doesn't count.)
 - A generic type names its parameters: `impl<T> Box<T> { … }`.
 - A method may have the same name as a field: `c.count` is the field, `c.count()` the method.
 - Methods can't be kept as values. Wrap the call in a lambda: `() => c.doubled()`.

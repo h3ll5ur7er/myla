@@ -83,7 +83,7 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
                     None => "",
                 }
                 for m in methods {
-                    var name = format("{}.{}", key, m.name)
+                    var name = g.ch.declared_method_name(key, m.name, d.id)
                     // an operator method beside others of its trait, renamed
                     // for its right operand's type (D200)
                     for oi in g.ch.op_impls {
