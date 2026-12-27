@@ -1,0 +1,45 @@
+// std.dbus — D-Bus, a client and a peer in plain Myla over std.net's Unix
+// sockets: no libdbus, no libc.
+//
+// - The wire format: a `Value` is one D-Bus value of any type (the basic
+//   types, strings, object paths, signatures, arrays, dictionaries,
+//   structs, variants); `encode` and `decode` turn a `Message` (a method
+//   call, a return, an error or a signal, with its header fields) into the
+//   bytes of the protocol and back, little-endian written, both byte orders
+//   read, every length read checked against what is there and against the
+//   specification's limits, so a broken or hostile peer gives
+//   `DbusError.Malformed`, never a runtime error or a hang.
+// - A connection: `await dbus.session()`, `await dbus.system()` or `await
+//   dbus.connect(address)` authenticate (`AUTH EXTERNAL` with the uid) and
+//   say `Hello`; `bus.run()` is the connection's task, which reads every
+//   message, hands each reply to the call waiting for it, each signal to
+//   the subscriptions it matches and each method call to the object
+//   exported at its path, in a task of its own. `bus.call` waits for its
+//   reply with the calling task suspended, at most a timeout; nothing here
+//   blocks a worker.
+// - Serving objects: `bus.export(path, interfaces, handler)` (or
+//   `export_tree` for every path below a prefix) answers method calls and
+//   properties through one async handler; `org.freedesktop.DBus.Peer`,
+//   `Introspectable` (from the interfaces' descriptions) and `Properties`
+//   are answered here, and a call nobody serves gets the standard error.
+//
+// On Windows and wasm32 (no Unix sockets) a connection is `Unsupported`;
+// the wire format works on every target. [[Language/Standard-library/Dbus]]
+// has the whole API with examples.
+
+// This file passes on what is public. The parts are internal: `values` (the
+// limits, errors, values and signatures), `wire` (their bytes), `message`,
+// `address`, `objects` (what is served: interfaces, signals, introspection),
+// `bus` (the connection) and `cases` (the wire format's tests).
+
+pub from .values import MAX_MESSAGE, MAX_ARRAY, MAX_DEPTH, DEFAULT_TIMEOUT_MS, BUS_NAME, BUS_PATH, BUS_INTERFACE, PEER, INTROSPECTABLE, PROPERTIES
+pub from .values import ERROR_FAILED, ERROR_UNKNOWN_METHOD, ERROR_UNKNOWN_OBJECT, ERROR_UNKNOWN_INTERFACE, ERROR_UNKNOWN_PROPERTY
+pub from .values import ERROR_PROPERTY_READ_ONLY, ERROR_INVALID_ARGS, NO_REPLY_EXPECTED, NO_AUTO_START, ALLOW_INTERACTIVE_AUTHORIZATION
+pub from .values import NAME_ALLOW_REPLACEMENT, NAME_REPLACE_EXISTING, NAME_DO_NOT_QUEUE, DbusError, Value, signature_of, strs, dict_sv, refs, ints
+pub from .values import valid_signature, single_type, valid_path, valid_member, valid_interface, valid_bus_name
+pub from .wire import marshal, unmarshal
+pub from .message import MessageKind, Message, method_call, signal, encode, message_length, decode
+pub from .address import BusAddress, parse_address, session_address, system_address
+pub from .objects import MethodInfo, PropertyInfo, SignalInfo, Interface, interface, Request, Reply, failed, Rule, rule, Subscription
+pub from .bus import NameReply, Bus, connect, session, system
+pub from .objects import introspection_xml

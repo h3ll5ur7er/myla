@@ -565,6 +565,8 @@ From [[Language/Standard-library/Dbus]].
 
 **std.dbus**
 
+The module is a folder ([[MYLA-2004]]): [[lib/std/dbus/dbus.my]] only passes on what is public; the parts are internal: `values` (the limits, errors, values and signatures), `wire` (their bytes), `message`, `address`, `objects` (what is served: interfaces, signals, introspection), `bus` (the connection) and `cases` (the wire format's tests, which no program loads).
+
 - D-Bus in plain Myla ([[MYLA-1584]], D453): a client and a peer that serves objects, over `std.net`'s Unix sockets, without libdbus or libc. It is what the AT-SPI2 bridge of [[Project/Proposals/Accessibility]] speaks, and serves desktop notifications and the XDG portals as well. The wire format works on every target; a connection needs Unix sockets, so on Windows and wasm32 `connect`, `session` and `system` are `Unsupported`.
 
 **Serving objects**

@@ -83,7 +83,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 364: whether the record has ended in them (M17)
 - line 441: however few bytes each read gives (M17).
 
-## lib/std/dbus.my
+## lib/std/dbus/dbus.my
 
 - line 2: sockets (MYLA-1584, D453): no libdbus, no libc.
 

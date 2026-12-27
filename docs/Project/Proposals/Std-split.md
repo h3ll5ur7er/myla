@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n`, `compress` and `xml` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n`, `compress`, `xml` and `dbus` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -360,6 +360,30 @@ All 118 cases run as before, 19 of them in `cases`.
 | `myla build` | 618.4 | 617.4 | −0.2% |
 | reading and writing | 535.7 | 535.7 |  |
 | Binary, bytes | 86,488 | 86,368 | −120 |
+
+### dbus
+
+As in the table. 15 of 73 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `dbus.my` | 45 |
+| `values.my` | 733 |
+| `wire.my` | 494 |
+| `message.my` | 316 |
+| `address.my` | 135 |
+| `objects.my` | 384 |
+| `bus.my` | 926 |
+| `cases.my` | 259 |
+
+All 124 cases run as before, 10 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 170.2 | 173.6 | +2.0% |
+| `myla build` | 699.6 | 702.2 | +0.4% |
+| encoding and decoding | 414.6 | 414.6 |  |
+| Binary, bytes | 100,256 | 100,000 | −256 |
 
 ## Tests that reach lib/ui's inside
 

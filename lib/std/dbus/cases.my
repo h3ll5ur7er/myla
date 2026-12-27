@@ -1,0 +1,259 @@
+// std.dbus.cases: the wire format's cases. No module imports it, so no program
+// loads it.
+
+import ..str as str_m // `contains`
+import ..list as list_m // `extend`
+from .values import BUS_NAME, BUS_PATH, BUS_INTERFACE, ERROR_UNKNOWN_METHOD, NO_REPLY_EXPECTED, DbusError, Value, strs, dict_sv, refs, ints
+from .wire import Wire, marshal
+from .message import MessageKind, Message, method_call, signal, encode, decode
+from .objects import interface, introspection_xml
+from .bus import reply_result
+
+// --- the wire format's cases (MYLA-1584) -------------------------------------------------
+
+// The golden bytes: GLib's (`Gio.DBusMessage.to_blob`, GLib 2.80) read, and
+// this module's own, which GLib reads back (`new_from_blob`); a broken or
+// hostile peer's bytes are errors, never a runtime error.
+
+// GLib's `Hello`, little-endian (its fields in another order than ours).
+fun glib_hello() -> [uint8] {
+    return [108u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 110u8, 0u8, 0u8, 0u8, 1u8, 1u8, 111u8, 0u8, 21u8, 0u8, 0u8, 0u8, 47u8, 111u8, 114u8, 103u8, 47u8, 102u8, 114u8, 101u8, 101u8, 100u8, 101u8, 115u8, 107u8, 116u8, 111u8, 112u8, 47u8, 68u8, 66u8, 117u8, 115u8, 0u8, 0u8, 0u8, 2u8, 1u8, 115u8, 0u8, 20u8, 0u8, 0u8, 0u8, 111u8, 114u8, 103u8, 46u8, 102u8, 114u8, 101u8, 101u8, 100u8, 101u8, 115u8, 107u8, 116u8, 111u8, 112u8, 46u8, 68u8, 66u8, 117u8, 115u8, 0u8, 0u8, 0u8, 0u8, 6u8, 1u8, 115u8, 0u8, 20u8, 0u8, 0u8, 0u8, 111u8, 114u8, 103u8, 46u8, 102u8, 114u8, 101u8, 101u8, 100u8, 101u8, 115u8, 107u8, 116u8, 111u8, 112u8, 46u8, 68u8, 66u8, 117u8, 115u8, 0u8, 0u8, 0u8, 0u8, 3u8, 1u8, 115u8, 0u8, 5u8, 0u8, 0u8, 0u8, 72u8, 101u8, 108u8, 108u8, 111u8, 0u8, 0u8, 0u8]
+}
+
+// GLib's signal `(sa{sv}(iiii)ay)`, big-endian, with NO_REPLY_EXPECTED.
+fun glib_signal_big() -> [uint8] {
+    return [66u8, 4u8, 1u8, 1u8, 0u8, 0u8, 0u8, 54u8, 0u8, 0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 88u8, 1u8, 1u8, 111u8, 0u8, 0u8, 0u8, 0u8, 4u8, 47u8, 97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 2u8, 1u8, 115u8, 0u8, 0u8, 0u8, 0u8, 17u8, 111u8, 114u8, 103u8, 46u8, 101u8, 120u8, 97u8, 109u8, 112u8, 108u8, 101u8, 46u8, 73u8, 102u8, 97u8, 99u8, 101u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 8u8, 1u8, 103u8, 0u8, 14u8, 115u8, 97u8, 123u8, 115u8, 118u8, 125u8, 40u8, 105u8, 105u8, 105u8, 105u8, 41u8, 97u8, 121u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u8, 1u8, 115u8, 0u8, 0u8, 0u8, 0u8, 7u8, 67u8, 104u8, 97u8, 110u8, 103u8, 101u8, 100u8, 0u8, 0u8, 0u8, 0u8, 1u8, 120u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 107u8, 0u8, 1u8, 117u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 7u8, 0u8, 0u8, 0u8, 1u8, 255u8, 255u8, 255u8, 254u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 2u8, 104u8, 105u8]
+}
+
+fun sample_signal() -> Message {
+    var s = signal("/a/b", "org.example.Iface", "Changed",
+                   [Value.Str("x"), dict_sv([("k", Value.Uint32(7u32))]), ints([1, -2, 3, 4]), Value.Bytes([104u8, 105u8])])
+    s.serial = 5u32
+    return s
+}
+
+#test
+fun reads_glibs_hello() -> Result<(), DbusError> {
+    let m = decode(glib_hello())?
+    assert(m.kind == MessageKind.Call && m.serial == 1u32 && m.flags == 0u8)
+    assert(m.path == BUS_PATH && m.interface == BUS_INTERFACE && m.member == "Hello")
+    assert(m.destination == BUS_NAME && m.signature == "" && m.body.len() == 0)
+    return Ok(())
+}
+
+#test
+fun writes_hello_as_glib_reads_it() -> Result<(), DbusError> {
+    var m = method_call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "Hello", [])
+    m.serial = 1u32
+    let b = encode(m)?
+    // the fixed header: little-endian, a call, no flags, version 1, no body,
+    // serial 1, 109 bytes of fields
+    assert(b[:16] == [108u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 109u8, 0u8, 0u8, 0u8])
+    // GLib's fields, ours in the order of their codes: path and interface,
+    // member (padded to 8), destination, the header padded to 8
+    let g = glib_hello()
+    assert(b[16:80] == g[16:80])
+    var member = g[112:126]
+    member.extend([0u8, 0u8])
+    assert(b[80:96] == member)
+    assert(b[96:125] == g[80:109])
+    assert(b.len() == 128)
+    assert(decode(b)? == m)
+    return Ok(())
+}
+
+#test
+fun reads_a_big_endian_signal() -> Result<(), DbusError> {
+    let m = decode(glib_signal_big())?
+    var want = sample_signal()
+    want.flags = NO_REPLY_EXPECTED
+    assert(m == want)
+    assert(f"{m.body[1]}" == "{'k': <uint32 7>}")
+    assert(m.body[2].as_ints() == Some([1i64, -2i64, 3i64, 4i64]))
+    assert(m.body[1].get("k") == Some(Value.Uint32(7u32)))
+    let mine = encode(want)?
+    assert(decode(mine)? == want)
+    return Ok(())
+}
+
+#test
+fun round_trips_every_type() -> Result<(), DbusError> {
+    let vs = [Value.Byte(255u8), Value.Bool(true), Value.Int16(-32768i16), Value.Uint16(65535u16), Value.Int32(-1),
+              Value.Uint32(4294967295u32), Value.Int64(-9223372036854775807i64), Value.Uint64(18446744073709551615u64),
+              Value.Double(-0.5), Value.Str("é\u{1F600}"), Value.Path("/"), Value.Signature("a{sv}"), Value.Fd(3u32),
+              Value.Bytes([]), Value.Array("s", []), Value.Array("ai", [Value.Array("i", [Value.Int32(1)])]),
+              Value.Dict("u", "as", [(Value.Uint32(1u32), strs(["a", "b"]))]), refs([(":1.1", "/x/y")]),
+              Value.Struct([Value.Byte(1u8), Value.Struct([Value.Int64(2i64)])]), Value.Variant(Value.Variant(Value.Str("v")))]
+    var m = method_call(":1.7", "/obj", "org.example.All", "Take", vs)
+    m.serial = 9u32
+    m.sender = ":1.8"
+    let back = decode(encode(m)?)?
+    assert(back == m)
+    assert(back.signature == "ybnqiuxtdsoghayasaaia{uas}a(so)(y(x))v")
+    return Ok(())
+}
+
+// `msg` with the 4 bytes at `at` (a length) set to `v`, little-endian.
+fun with_u32(msg: [uint8], at: int, v: uint32) -> [uint8] {
+    var b = msg
+    b[at] = v as uint8
+    b[at + 1] = (v >> 8) as uint8
+    b[at + 2] = (v >> 16) as uint8
+    b[at + 3] = (v >> 24) as uint8
+    return b
+}
+
+// A method call with the body `body` of the signature `sig`, marshalled by
+// hand: what a broken peer may send.
+fun call_with_body(sig: str, body: [uint8]) -> [uint8] {
+    var w = Wire { out: [] }
+    w.u8('l' as uint8)
+    w.u8(1u8)
+    w.u8(0u8)
+    w.u8(1u8)
+    w.u32(body.len() as uint32)
+    w.u32(2u32)
+    w.u32(0u32)
+    w.field(1, Value.Path("/a"))
+    w.field(3, Value.Str("M"))
+    w.pad(8)
+    w.u8(8u8)
+    w.sig("g")
+    w.sig(sig)
+    w.set_u32(12, (w.out.len() - 16) as uint32)
+    w.pad(8)
+    w.out.extend(body)
+    return w.out
+}
+
+fun malformed_why(b: [uint8]) -> str {
+    return match decode(b) {
+        Ok(_) => "decoded"
+        Err(e) => match e {
+            Malformed(why) => why
+            _ => f"{e}"
+        }
+    }
+}
+
+#test
+fun rejects_what_isnt_a_message() {
+    let h = glib_hello()
+    // cut short, or with bytes after it
+    assert(malformed_why(h[:100]) == "cut short")
+    assert(malformed_why(h[:10]) == "cut short")
+    var longer = h
+    longer.push(0u8)
+    assert(malformed_why(longer) == "1 bytes past the message")
+    // the type 0 and the version 2
+    var t = h
+    t[1] = 0u8
+    assert(malformed_why(t) == "the message type 0")
+    t = h
+    t[3] = 2u8
+    assert(malformed_why(t) == "the protocol version 2")
+    // a serial of 0
+    assert(malformed_why(with_u32(h, 8, 0u32)) == "a serial of 0")
+    // a body length past the limit, and fields past theirs
+    assert(malformed_why(with_u32(h, 4, 4294967295u32)) == "a message of 4294967423 bytes, past the limit of 134217728")
+    assert(malformed_why(with_u32(h, 12, 67108865u32)) == "header fields of 67108865 bytes")
+    // a path's length past the fields
+    assert(malformed_why(with_u32(h, 20, 1000u32)) == "cut short")
+    // the path field as a string
+    t = h
+    t[18] = 's' as uint8
+    assert(malformed_why(t) == "the header field 1 of type 's'")
+    // a method call without its member: the member field's code made unknown
+    t = h
+    t[112] = 200u8
+    assert(malformed_why(t) == "a method call without its path or member")
+}
+
+#test
+fun rejects_broken_bodies() {
+    // a boolean of 2, a string without its NUL, one with a NUL in it, one
+    // that isn't UTF-8, padding that isn't zero
+    assert(malformed_why(call_with_body("b", [2u8, 0u8, 0u8, 0u8])) == "a boolean of 2")
+    assert(malformed_why(call_with_body("s", [1u8, 0u8, 0u8, 0u8, 97u8, 98u8])) == "a string without its NUL")
+    assert(malformed_why(call_with_body("s", [3u8, 0u8, 0u8, 0u8, 97u8, 0u8, 98u8, 0u8])) == "a string with a NUL")
+    assert(malformed_why(call_with_body("s", [1u8, 0u8, 0u8, 0u8, 255u8, 0u8])) == "a string that isn't UTF-8 (at byte 0)")
+    assert(malformed_why(call_with_body("yu", [1u8, 9u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8])) == "padding that isn't zero")
+    // an invalid signature in the header
+    assert(malformed_why(call_with_body("a", [])) == "an invalid signature")
+    // an array's length past the body, and elements that overrun it
+    assert(malformed_why(call_with_body("ai", [8u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8])) == "cut short")
+    assert(malformed_why(call_with_body("ai", [2u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8])) == "cut short")
+    // an array longer than 64 MiB
+    assert(malformed_why(call_with_body("ay", [1u8, 0u8, 0u8, 8u8])) == "a length of 134217729 bytes, past the limit of 67108864")
+    // a variant whose signature is two types, and an invalid object path
+    assert(malformed_why(call_with_body("v", [2u8, 105u8, 105u8, 0u8])) == "a variant of 'ii'")
+    assert(malformed_why(call_with_body("o", [2u8, 0u8, 0u8, 0u8, 47u8, 47u8, 0u8])) == "an invalid object path")
+    // values left over past the signature
+    assert(malformed_why(call_with_body("y", [1u8, 2u8])) == "1 bytes past the values")
+}
+
+#test
+fun bounds_the_nesting_of_variants() {
+    // 63 variants in one another hold a byte; 64 are one too many
+    var ok: [uint8] = []
+    for i in 0..63 {
+        ok.extend([1u8, 118u8, 0u8])
+    }
+    var bomb = ok
+    bomb.extend([1u8, 118u8, 0u8])
+    ok.extend([1u8, 121u8, 0u8, 7u8])
+    bomb.extend([1u8, 121u8, 0u8, 7u8])
+    assert(malformed_why(call_with_body("v", ok)) == "decoded")
+    assert(malformed_why(call_with_body("v", bomb)) == "values nested too deeply")
+    // nor can one be written
+    var v = Value.Byte(1u8)
+    for i in 0..70 {
+        v = Value.Variant(v)
+    }
+    assert(marshal([v]) == Err(DbusError.Invalid("values nested too deeply")))
+}
+
+#test
+fun refuses_to_write_what_the_bus_would_reject() {
+    var m = method_call("org.example", "/a/", "org.example.I", "M", [])
+    m.serial = 1u32
+    assert(encode(m) == Err(DbusError.Invalid("'/a/' is no object path")))
+    m.path = "/a"
+    m.member = "a.b"
+    assert(encode(m) == Err(DbusError.Invalid("'a.b' is no member name")))
+    m.member = "M"
+    m.interface = "nodots"
+    assert(encode(m) == Err(DbusError.Invalid("'nodots' is no interface name")))
+    m.interface = "org.example.I"
+    m.serial = 0u32
+    assert(encode(m) == Err(DbusError.Invalid("a serial of 0")))
+    m.serial = 1u32
+    m.body = [Value.Str("a\0b")]
+    assert(encode(m) == Err(DbusError.Invalid("a string with a NUL")))
+    m.body = [Value.Struct([])]
+    assert(encode(m) == Err(DbusError.Invalid("a body of signature '()'")))
+    m.body = [Value.Dict("as", "s", [])]
+    assert(encode(m) == Err(DbusError.Invalid("a body of signature 'a{ass}'")))
+}
+
+#test
+fun answers_a_reply_and_an_error() {
+    var call = method_call("org.example", "/a", "org.example.I", "M", [Value.Int32(1)])
+    call.serial = 7u32
+    call.sender = ":1.3"
+    let r = call.reply([Value.Str("ok")])
+    assert(r.kind == MessageKind.Return && r.reply_serial == 7u32 && r.destination == ":1.3" && r.signature == "s")
+    let e = call.error(ERROR_UNKNOWN_METHOD, "no")
+    assert(e.kind == MessageKind.Error && e.error_name == ERROR_UNKNOWN_METHOD && e.error_text() == "no")
+    assert(reply_result(e) == Err(DbusError.Remote(ERROR_UNKNOWN_METHOD, "no")))
+    assert(call.expects_reply())
+}
+
+#test
+fun writes_introspection() {
+    let x = introspection_xml([interface("org.example.I").property("Name", "s").signal("Changed", "as")], ["b", "c"])
+    assert(x.contains("<interface name=\"org.freedesktop.DBus.Peer\">"))
+    assert(x.contains("    <property name=\"Name\" type=\"s\" access=\"read\"/>\n"))
+    assert(x.contains("    <signal name=\"Changed\">\n      <arg type=\"as\"/>\n    </signal>\n"))
+    assert(x.contains("  <node name=\"b\"/>\n  <node name=\"c\"/>\n</node>\n"))
+}
