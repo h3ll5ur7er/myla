@@ -63,7 +63,7 @@ fun one_insn(op: str, lanes: str) -> str {
 // Whether `a op b` is `b op a`, bit for bit but for a NaN's (D128).
 #test("add")[true]
 #test("sub")[false]
-fun commutes(op: str) -> bool {
+pub fun commutes(op: str) -> bool {
     return op == "add" || op == "mul" || op == "bitand" || op == "bitor" || op == "bitxor" || op == "add_saturating" || op == "eq"
 }
 
@@ -135,6 +135,8 @@ impl CodeGen {
     // `d = vec op lanes n (args)`; `target`: the register of the variable
     // that alone takes it, "" for none.
     fun emit_vec(var self, d: int32, op: str, lanes: str, n: int32, args: [int32], target: str, temp_base: int32) {
+        // (read by nothing, it has no place)
+        if self.temp_uses[d] == 0 { return }
         let bits = lane_bits(lanes)
         let insn = one_insn(op, lanes)
         if insn != "" { return self.vec_pair(d, insn, commutes(op), args[0], args[1], target) }

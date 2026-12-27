@@ -1,0 +1,179 @@
+// Small functions of std.simd's vectors, copied into their callers (MYLA-2281,
+// test_simd.py): `plain_*` and `split_*` are one kernel, written in one piece
+// and with helpers, whose loops must be the same instructions; the rest are
+// helpers of every shape, which must give the bits of the interpreter.
+from std.simd import Vector, float32x4, uint8x16, uint16x8, uint32x4, int32x4, bool32x4
+
+fun lerp(a: float32x4, b: float32x4, t: float32x4) -> float32x4 { return a + (b - a) * t }
+
+fun plain_lerp(xs0: [float32], ys: [float32], t: float32) -> [float32] {
+    var xs = xs0
+    let ts = float32x4.splat(t)
+    for q in 0..xs.len() / 4 {
+        let a = float32x4.load(xs, 4 * q)
+        let b = float32x4.load(ys, 4 * q)
+        xs.store(4 * q, a + (b - a) * ts)
+    }
+    return xs
+}
+
+fun split_lerp(xs0: [float32], ys: [float32], t: float32) -> [float32] {
+    var xs = xs0
+    let ts = float32x4.splat(t)
+    for q in 0..xs.len() / 4 { xs.store(4 * q, lerp(float32x4.load(xs, 4 * q), float32x4.load(ys, 4 * q), ts)) }
+    return xs
+}
+
+// x / 255, rounded, of lanes up to 255 * 255 + 128: a helper with a variable
+fun over_255(x: uint16x8) -> uint16x8 {
+    let more = x + x.shr(8)
+    return more.shr(8)
+}
+
+// and one that calls two others
+fun faded(px: uint8x16, keep: uint16x8, add: uint16x8) -> uint8x16 {
+    return over_255(px.low() * keep + add).narrow(over_255(px.high() * keep + add))
+}
+
+fun plain_fade(xs0: [uint8], k: int) -> [uint8] {
+    var xs = xs0
+    let (keep, add) = (uint16x8.splat(k as uint16), uint16x8.splat(128))
+    for q in 0..xs.len() / 16 {
+        let px = uint8x16.load(xs, 16 * q)
+        let low = px.low() * keep + add
+        let high = px.high() * keep + add
+        let (a, b) = (low + low.shr(8), high + high.shr(8))
+        xs.store(16 * q, a.shr(8).narrow(b.shr(8)))
+    }
+    return xs
+}
+
+fun split_fade(xs0: [uint8], k: int) -> [uint8] {
+    var xs = xs0
+    let (keep, add) = (uint16x8.splat(k as uint16), uint16x8.splat(128))
+    for q in 0..xs.len() / 16 { xs.store(16 * q, faded(uint8x16.load(xs, 16 * q), keep, add)) }
+    return xs
+}
+
+// a method on a vector, and a sum in a variable
+impl float32x4 {
+    fun squared(self) -> float32x4 { return self * self }
+    fun plus_squared(self, d: float32x4) -> float32x4 { return self + d.squared() }
+}
+
+fun plain_squares(xs: [float32], ys: [float32]) -> float32 {
+    var s = float32x4.splat(0.0)
+    for q in 0..xs.len() / 4 {
+        let d = float32x4.load(xs, 4 * q) - float32x4.load(ys, 4 * q)
+        s = s + d * d
+    }
+    return s.sum()
+}
+
+fun split_squares(xs: [float32], ys: [float32]) -> float32 {
+    var s = float32x4.splat(0.0)
+    for q in 0..xs.len() / 4 { s = s.plus_squared(float32x4.load(xs, 4 * q) - float32x4.load(ys, 4 * q)) }
+    return s.sum()
+}
+
+// The other shapes ----------------------------------------------------------
+
+fun both(a: float32x4) -> float32x4 { return a }
+fun number(a: int32x4) -> int { return a.sum() }
+fun repeated(k: int) -> int32x4 { return int32x4.splat(k + 1) }
+fun below(a: int32x4, b: int32x4) -> bool32x4 { return a.lt(b) }
+
+// two results, a parameter read after a branch
+fun chosen(a: int32x4, b: int32x4, k: int) -> int32x4 {
+    if k > 2 { return a }
+    let c = if k == 1 { b } else { a + b }
+    return c - a
+}
+
+// a loop of its own, a variable written in it
+fun doubled(a: int32x4, n: int) -> int32x4 {
+    var x = a
+    for _ in 0..n { x = x + x }
+    return x
+}
+
+// a lane whose number is no constant reads the vector's memory
+fun lane_at(a: int32x4, k: int) -> int { return a.lane(k) }
+
+struct Pair { a: int32x4, b: int32x4 }
+
+impl Pair {
+    fun total(self) -> int { return number(self.a) + number(self.b) }
+    fun turn(var self, d: int32x4) {
+        let old = self.a
+        self.a = self.b + d
+        self.b = old
+    }
+    fun first(self) -> int32x4 { return self.a }
+}
+
+fun shown(a: int32x4) -> str { return f"{a.lane(0)} {a.lane(1)} {a.lane(2)} {a.lane(3)}" }
+
+// too long a function to copy: called
+fun long(a: int32x4, b: int32x4) -> int32x4 {
+    var x = a
+    x = x + b
+    x = x * a
+    x = x - b
+    x = x.bitxor(a)
+    x = x + b
+    x = x * a
+    x = x - b
+    x = x.bitxor(a)
+    x = x + b
+    x = x * a
+    x = x - b
+    x = x.bitxor(a)
+    x = x + b
+    x = x * a
+    x = x - b
+    x = x.bitxor(a)
+    return x
+}
+
+fun shapes() {
+    let a = int32x4.load([1, 2, 3, 4], 0)
+    let b = int32x4.load([10, -20, 30, -40], 0)
+    for k in 0..4 { print(shown(chosen(a, b, k))) }
+    print(shown(doubled(b, 3)))
+    print(shown(repeated(6)))
+    print(shown(a.select(below(a, b), b)))
+    for k in 0..4 { print(lane_at(b, k)) }
+    // a variable that is an argument and gets the result
+    var x = a
+    x = chosen(x, x, 1)
+    x = chosen(b, x, 0)
+    print(shown(x))
+    // fields, elements and what the call itself changes
+    var p = Pair { a: a, b: b }
+    p.a = chosen(p.b, p.a, 1)
+    p.turn(p.a)
+    p.turn(p.first())
+    print(f"{shown(p.a)}, {shown(p.b)}, {p.total()}")
+    var list = [a, b]
+    list[0] = chosen(list[1], list[0], 1)
+    list[1] = doubled(list[0], 1)
+    print(f"{shown(list[0])}, {shown(list[1])}")
+    print(shown(long(a, b)))
+    let f = (v: int32x4) => chosen(v, b, 0)
+    print(shown(f(a)))
+    print(both(float32x4.splat(1.5)).sum())
+}
+
+fun main() {
+    let xs: [float32] = [for i in 0..64 { (i as float32) * 0.37 - 9.0 }]
+    let ys: [float32] = [for i in 0..64 { ((i * 7 % 64) as float32) * 0.11 }]
+    print(plain_lerp(xs, ys, 0.3) == split_lerp(xs, ys, 0.3))
+    let px: [uint8] = [for i in 0..256 { (i * 77 % 256) as uint8 }]
+    print(plain_fade(px, 178) == split_fade(px, 178))
+    print(plain_squares(xs, ys) == split_squares(xs, ys))
+    print(split_squares(xs, ys))
+    print(split_lerp(xs, ys, 0.3)[17])
+    print(split_fade(px, 178)[29])
+    shapes()
+}
