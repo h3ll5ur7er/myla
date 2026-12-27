@@ -17,7 +17,14 @@ deliberately wrong are marked `myla error` and must fail to check. A block
 using what the host lacks (`_HOST_LACKS`: Unix-domain sockets on Windows) is
 checked there but not run. The
 convention is on the wiki page Development/Conventions. The skill's two copies
-(`.claude/skills/myla/` and `.agents/skills/myla/`) must be identical."""
+(`.claude/skills/myla/` and `.agents/skills/myla/`) must be identical.
+
+It is three suites, which `scripts/test-target.py` runs side by side
+(MYLA-2385): `test_doc_blocks`, `test_doc_blocks_b` and `test_doc_blocks_c`,
+each with a third of the blocks (`Part` in this module, which they share). All
+three are every block:
+
+    python3 scripts/test-target.py host test_doc_blocks test_doc_blocks_b test_doc_blocks_c"""
 import filecmp
 import glob
 import os
@@ -88,49 +95,91 @@ def expected_output(source: str) -> str | None:
     return None
 
 
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class DocBlocks(unittest.TestCase):
-    def setUp(self) -> None:
-        self.myla = selfhost_tool("main")
+def part_of(part: int, of: int) -> list[tuple[str, int, str, str]]:
+    """Every `of`th of the blocks to check (all but the fragments), from the
+    `part`th (from 0): a page's blocks, which cost about the same, are spread
+    over the parts."""
+    return [b for b in blocks() if b[2] != "fragment"][part::of]
+
+
+class Part:
+    """What the three suites share: their part of the blocks, each checked,
+    run and compared."""
+
+    PART, OF = 0, 3
 
     def run_myla(self, *args: str, cwd: str) -> subprocess.CompletedProcess:
-        return subprocess.run([self.myla, *args, "--stdlib", STDLIB_ROOT], capture_output=True,
+        return subprocess.run([selfhost_tool("main"), *args, "--stdlib", STDLIB_ROOT], capture_output=True,
                               text=True, cwd=cwd, stdin=subprocess.DEVNULL, timeout=60)
+
+    def every_block_of_the_part(self) -> None:
+        for path, line, kind, source in part_of(self.PART, self.OF):
+            with self.subTest(block=f"{path}:{line}"), tempfile.TemporaryDirectory() as tmp:
+                file = os.path.join(tmp, "main.my")
+                with open(file, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                if kind == "error":
+                    self.is_refused(file, tmp, has_main=_MAIN.search(source) is not None)
+                else:
+                    self.is_right(file, tmp, source)
+
+    def is_refused(self, file: str, tmp: str, has_main: bool) -> None:
+        checked = self.run_myla("check", file, cwd=tmp)
+        self.assertNotEqual(checked.returncode, 0, "a `myla error` block checks")
+        # `interp` and `build` check a program as `check` does before they run
+        # or build it, which `is_right` relies on
+        if has_main:
+            for argv in (["interp", file], ["build", file, "-o", os.path.join(tmp, "prog")]):
+                other = self.run_myla(*argv, cwd=tmp)
+                self.assertEqual((other.returncode, other.stdout, other.stderr),
+                                 (checked.returncode, "", checked.stderr), argv[0])
+
+    def is_right(self, file: str, tmp: str, source: str) -> None:
+        want = expected_output(source)
+        has_main = _MAIN.search(source) is not None
+        if not has_main:
+            self.assertIsNone(want, "an output section without a main")
+        if not has_main or any(lacking and uses.search(source) for uses, lacking, _ in _HOST_LACKS):
+            checked = self.run_myla("check", file, cwd=tmp)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            return
+        # `interp` type-checks the program first, by the call `check` makes
+        # (selfhost/driver.my's `load_for_host`), and runs nothing that has an
+        # error: a `check` before it would do the same work twice (MYLA-2385)
+        ran = self.run_myla("interp", file, cwd=tmp)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        if want is not None:
+            self.assertEqual(ran.stdout, want)
+        exe = os.path.join(tmp, "prog")
+        built = self.run_myla("build", file, "-o", exe, cwd=tmp)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        native = subprocess.run([exe], capture_output=True, text=True, cwd=tmp,
+                                stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class DocBlocks(Part, unittest.TestCase):
+    PART = 0
+
+    def test_every_block_checks_runs_and_prints_its_output(self) -> None:
+        self.every_block_of_the_part()
+
+
+class Blocks(unittest.TestCase):
+    """The blocks found, and how they are read."""
 
     def test_the_docs_have_blocks(self) -> None:
         found = blocks()
         self.assertGreater(len(found), 40)
         self.assertGreater(sum(1 for b in found if _MAIN.search(b[3]) and b[2] == "myla"), 30)
 
-    def test_every_block_checks_runs_and_prints_its_output(self) -> None:
-        for path, line, kind, source in blocks():
-            if kind == "fragment":
-                continue
-            with self.subTest(block=f"{path}:{line}"), tempfile.TemporaryDirectory() as tmp:
-                file = os.path.join(tmp, "main.my")
-                with open(file, "w", encoding="utf-8") as fh:
-                    fh.write(source)
-                checked = self.run_myla("check", file, cwd=tmp)
-                if kind == "error":
-                    self.assertNotEqual(checked.returncode, 0, "a `myla error` block checks")
-                    continue
-                self.assertEqual(checked.returncode, 0, checked.stderr)
-                want = expected_output(source)
-                if not _MAIN.search(source):
-                    self.assertIsNone(want, "an output section without a main")
-                    continue
-                if any(lacking and uses.search(source) for uses, lacking, _ in _HOST_LACKS):
-                    continue
-                ran = self.run_myla("interp", file, cwd=tmp)
-                self.assertEqual(ran.returncode, 0, ran.stderr)
-                if want is not None:
-                    self.assertEqual(ran.stdout, want)
-                exe = os.path.join(tmp, "prog")
-                built = self.run_myla("build", file, "-o", exe, cwd=tmp)
-                self.assertEqual(built.returncode, 0, built.stderr)
-                native = subprocess.run([exe], capture_output=True, text=True, cwd=tmp,
-                                        stdin=subprocess.DEVNULL, timeout=60)
-                self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
+    def test_the_suites_have_every_block_once(self) -> None:
+        from tests.burn import test_doc_blocks_b, test_doc_blocks_c
+        suites = [DocBlocks, test_doc_blocks_b.DocBlocks, test_doc_blocks_c.DocBlocks]
+        self.assertEqual({s.OF for s in suites}, {len(suites)})
+        self.assertEqual(sorted(b for s in suites for b in part_of(s.PART, s.OF)),
+                         sorted(b for b in blocks() if b[2] != "fragment"))
 
     def test_the_skill_has_blocks(self) -> None:
         self.assertGreater(sum(1 for b in blocks() if b[0].startswith(".claude")), 3)

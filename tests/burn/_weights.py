@@ -9,7 +9,8 @@ These are the medians of the runs 51687756402 and 51690215611 of 2026-12-24,
 but for the suites that changed after them (MYLA-2057, MYLA-2058), whose
 times are worked out from those: test_genbeya_lite, test_std_modules,
 test_ui_native, test_harness_set, test_run_examples, and test_wasm_page on
-aarch64 and Windows."""
+aarch64 and Windows; and test_doc_blocks, _b and _c, a third each of what the
+one suite took, less the eighth it no longer does twice (MYLA-2385)."""
 
 DEFAULT = 3
 
@@ -18,7 +19,6 @@ WEIGHTS = {
         "test_std_modules": 214,
         "test_lsp": 200,
         "test_wasm": 186,
-        "test_doc_blocks": 175,
         "test_ui": 168,
         "test_ui_b": 166,
         "test_genbeya_lite": 156,
@@ -33,6 +33,9 @@ WEIGHTS = {
         "test_font": 62,
         "test_wasm_page": 60,
         "test_preview": 52,
+        "test_doc_blocks": 51,
+        "test_doc_blocks_b": 51,
+        "test_doc_blocks_c": 51,
         "test_examples_run": 36,
         "test_harness_set": 35,
         "test_archive": 32,
@@ -92,7 +95,6 @@ WEIGHTS = {
         "test_aarch64": 266,
         "test_ui_c": 258,
         "test_ui_b": 232,
-        "test_doc_blocks": 226,
         "test_wasm": 226,
         "test_windows": 198,
         "test_genbeya_lite": 178,
@@ -106,6 +108,9 @@ WEIGHTS = {
         "test_http": 88,
         "test_font": 72,
         "test_preview": 72,
+        "test_doc_blocks": 66,
+        "test_doc_blocks_b": 66,
+        "test_doc_blocks_c": 66,
         "test_window_uia": 64,
         "test_selfhost_parser": 57,
         "test_nn": 55,
@@ -172,7 +177,6 @@ WEIGHTS = {
     },
     "x86_64-windows": {
         "test_std_modules": 607,
-        "test_doc_blocks": 454,
         "test_std_cache": 295,
         "test_lsp": 294,
         "test_ui_b": 279,
@@ -186,6 +190,9 @@ WEIGHTS = {
         "test_genbeya_lite": 188,
         "test_windows": 165,
         "test_concurrency_stress": 133,
+        "test_doc_blocks": 132,
+        "test_doc_blocks_b": 132,
+        "test_doc_blocks_c": 132,
         "test_http": 113,
         "test_examples_run": 102,
         "test_selfhost_codegen": 100,
