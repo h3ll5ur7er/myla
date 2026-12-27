@@ -535,7 +535,7 @@ The predictions are the same to the last digit everywhere. The fill's kernel sit
 
 ### Pictures
 
-[[MYLA-2249]] and [[MYLA-1402]], measured 2026-12-27, before at `743be966`: the fastest of 14 runs, before and after in turn. A picture is a megapixel of `probes.py images`, in ms. The pixels are the same.
+[[MYLA-2249]] and [[MYLA-1402]], measured 2026-12-27, before at `743be966`: the fastest of 14 runs (15 of the drawing), before and after in turn. A picture is a megapixel of `probes.py images`, in ms. The pixels are the same.
 
 | [[lib/std/image/imgproc.my]] | Before | After | Under Node, before | after |
 | --- | --: | --: | --: | --: |
@@ -552,7 +552,7 @@ The predictions are the same to the last digit everywhere. The fill's kernel sit
 | `unsharp_mask`, RGB | 140 | 102 | | |
 | `pyr_down`, RGB | 78.6 | 54.4 | | |
 
-Much of the blur's gain is memory: it keeps one list of whole numbers as large as the picture where it had five. The row pass of a float `resize` stays plain: two rows at once, a lane each, took as long.
+Much of the blur's gain is memory: it keeps one list of whole numbers as large as the picture where it had six. The row pass of a float `resize` stays plain: two rows at once, a lane each, took as long.
 
 | [[lib/std/draw.my]], 512 x 512 pixels, ns a pixel | Before | After |
 | --- | --: | --: |
