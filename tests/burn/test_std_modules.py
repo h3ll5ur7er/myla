@@ -16,6 +16,13 @@ with aarch64's std.platform.linux_calls, MYLA-758), which is its `std.platform`,
 built as that module (MYLA-397). Interpreted,
 every platform module runs (MYLA-418: the 36 cases of the foreign two ran
 nowhere, MYLA-325).
+
+It is two suites, which `scripts/test-target.py` runs side by side
+(MYLA-2386): `test_std_modules` and `test_std_modules_b`, each with about half
+of the cases (`Part` in this module, which they share). A module's runs are in
+one suite, so its two reports are compared there. Both are every module:
+
+    python3 scripts/test-target.py host test_std_modules test_std_modules_b
 """
 from __future__ import annotations
 
@@ -81,28 +88,33 @@ def _test(name: str, *flags: str) -> subprocess.CompletedProcess:
     return _myla_test(_path(name), *flags)
 
 
+def part_of(part: int, of: int) -> list[str]:
+    """The modules of the `part`th (from 0) of `of` parts of every module with
+    cases, in order: each module, the one with the most cases first, goes to
+    the part with the fewest so far, since natively a case is a process."""
+    parts: list[list[str]] = [[] for _ in range(of)]
+    for name in sorted(_COUNTS, key=lambda name: (-_COUNTS[name], name)):
+        min(parts, key=lambda p: sum(_COUNTS[n] for n in p)).append(name)
+    return sorted(parts[part])
+
+
 @functools.cache
-def _together(*flags: str) -> tuple[dict[str, str], subprocess.CompletedProcess]:
-    """The modules `_batch` names tested in one run, which builds what they
+def _together(names: tuple[str, ...], *flags: str) -> tuple[dict[str, str], subprocess.CompletedProcess]:
+    """The modules `names` tested in one run, which builds what they
     share once (MYLA-2057): each one's report, as its own run prints it
     (test_harness_set), and the run."""
-    names = _batch()
     proc = _myla_test(*map(_path, names), *flags, timeout=1400)
     blocks = report_blocks(proc.stdout)
     return {name: blocks[_path(name)] for name in names if _path(name) in blocks}, proc
-
-
-def _batch() -> list[str]:
-    """The modules run natively together: all of the target's but the
-    platform ones, each a program of its own, and those excused there."""
-    return [name for name in _modules() if name not in NOT_NATIVE | PLATFORMS and not _excuse(name)]
 
 
 def _excuse(name: str) -> str | None:
     return program_excuse("std." + name.replace("/", "."))
 
 
-class StdModuleCases(unittest.TestCase):
+class Modules(unittest.TestCase):
+    """The modules found, and which suite has them."""
+
     def test_modules_are_found(self) -> None:
         names = _modules()
         for expected in ("data/json", "num", "fmt", "test", "window/window", "window/x11"):
@@ -119,24 +131,54 @@ class StdModuleCases(unittest.TestCase):
 
         self.assertEqual(len(_modules(None)), len(_modules()) + len(PLATFORMS) - 1)
 
+    def test_the_suites_have_every_module_once(self) -> None:
+        from tests.burn import test_std_modules_b
+        suites = [StdModuleCases, test_std_modules_b.StdModuleCases]
+        self.assertEqual([(s.PART, s.OF) for s in suites], [(k, len(suites)) for k in range(len(suites))])
+        parts = [part_of(s.PART, s.OF) for s in suites]
+        self.assertEqual(sorted(name for p in parts for name in p), _modules(None))
+        # and halves of the cases, whatever modules there are
+        cases = [sum(_COUNTS[name] for name in p) for p in parts]
+        self.assertLess(max(cases) - min(cases), sum(cases) // 20, cases)
+
+
+TARGETS_REPORT = "the native report is the host's: a target's is held to every case passed"
+
+
+class Part:
+    """What the two suites share: their part of the modules, interpreted and
+    natively, and the two reports of each."""
+
+    PART, OF = 0, 2
+
+    def _modules(self, target: str | None = BUILD_TARGET) -> list[str]:
+        """The part's modules among `_modules(target)`."""
+        mine = part_of(self.PART, self.OF)
+        return [name for name in _modules(target) if name in mine]
+
+    def _batch(self) -> tuple[str, ...]:
+        """The part's modules run natively together: all of the target's but
+        the platform ones, each a program of its own, and those excused
+        there."""
+        return tuple(name for name in self._modules() if name not in NOT_NATIVE | PLATFORMS and not _excuse(name))
+
     def _passes_all(self, proc: subprocess.CompletedProcess, name: str) -> None:
         n = _COUNTS[name]
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue(proc.stdout.endswith(f"\n{n}/{n} passed.\n"), proc.stdout[-2000:])
 
-    def test_interpreted(self) -> None:
+    def interpreted(self) -> None:
         # the platform modules of the other targets too: the interpreter
         # runs their cases on this machine (MYLA-325)
-        for name in _modules(None):
+        for name in self._modules(None):
             with self.subTest(module=name):
                 self._passes_all(_test(name), name)
 
-    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-    def test_native(self) -> None:
+    def natively(self) -> None:
         # on the target MYLA_TEST_TARGET names, the native report is the
         # host's, every case run (on wasm32 too, MYLA-370)
         flags = target_flags() or ["--native"]
-        for name in _modules():
+        for name in self._modules():
             if name in NOT_NATIVE:
                 continue
             with self.subTest(module=name):
@@ -147,23 +189,21 @@ class StdModuleCases(unittest.TestCase):
                 if name in PLATFORMS:
                     self._passes_all(_test(name, *flags), name)
                     continue
-                blocks, proc = _together(*flags)
+                blocks, proc = _together(self._batch(), *flags)
                 n, got = _COUNTS[name], blocks.get(name, "no block in the report\n" + proc.stderr[-2000:])
                 self.assertTrue(got.endswith(f"\n{n}/{n} passed.\n"), got[-2000:])
-        self.assertEqual(_together(*flags)[1].returncode, 0)
+        self.assertEqual(_together(self._batch(), *flags)[1].returncode, 0)
 
-    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-    @unittest.skipIf(TEST_TARGET, "the native report is the host's: a target's is held to every case passed")
-    def test_the_native_report_is_the_interpreters(self) -> None:
+    def the_reports_are_the_same(self) -> None:
         # line for line, every platform module's too (MYLA-307; the examples'
         # in test_test_native): the runs of the two tests above, read again
-        for name in _modules(None):
+        for name in self._modules(None):
             if name in NOT_NATIVE:
                 continue
             with self.subTest(module=name):
                 interp = _test(name)
                 if name not in PLATFORMS:
-                    self.assertEqual((_together("--native")[0].get(name), 0), (interp.stdout, interp.returncode))
+                    self.assertEqual((_together(self._batch(), "--native")[0].get(name), 0), (interp.stdout, interp.returncode))
                     continue
                 native = _test(name, "--native")
                 if ON_WINDOWS and name == "platform/platform":
@@ -175,8 +215,24 @@ class StdModuleCases(unittest.TestCase):
                 self.assertEqual((native.stdout, native.stderr, native.returncode),
                                  (interp.stdout, interp.stderr, interp.returncode))
         # what their cases write on stderr, one module after the other
-        native = _together("--native")[1]
-        self.assertEqual((native.stderr, native.returncode), ("".join(_test(name).stderr for name in _batch()), 0))
+        native = _together(self._batch(), "--native")[1]
+        self.assertEqual((native.stderr, native.returncode), ("".join(_test(name).stderr for name in self._batch()), 0))
+
+
+class StdModuleCases(Part, unittest.TestCase):
+    PART = 0
+
+    def test_interpreted(self) -> None:
+        self.interpreted()
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_native(self) -> None:
+        self.natively()
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    @unittest.skipIf(TEST_TARGET, TARGETS_REPORT)
+    def test_the_native_report_is_the_interpreters(self) -> None:
+        self.the_reports_are_the_same()
 
 
 class RootSpellings(unittest.TestCase):
