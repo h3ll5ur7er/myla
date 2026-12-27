@@ -423,8 +423,11 @@ fun warp_core<S: Sample>(img: Image<S>, inv: [float64], perspective: bool, ow: i
     let c = img.layout.channels()
     let w = img.width
     let h = img.height
-    var out = list_m.filled(samples(ow, oh, c, "warp"), 0.0)
+    var out = list_m.filled(samples(ow, oh, c, "warp"), S.from_unorm8(0u8))
     let src = to_f64(img)
+    var row = list_m.filled(ow * c, 0.0)
+    // the first pixels of a square inside the image lie below these
+    let (right, bottom) = ((w - 1) as float64, (h - 1) as float64)
     let n = warp_taps(filter)
     let half = n / 2
     var wx = list_m.filled(n, 0.0)
@@ -433,55 +436,54 @@ fun warp_core<S: Sample>(img: Image<S>, inv: [float64], perspective: bool, ow: i
     var iy = list_m.filled(n, 0)
     var acc = list_m.filled(c, 0.0)
     for oy in 0..oh {
+        let fy = oy as float64
+        let (xy, yy) = (inv[1] * fy, inv[4] * fy)
         for ox in 0..ow {
             let fx = ox as float64
-            let fy = oy as float64
-            var sx = inv[0] * fx + inv[1] * fy + inv[2]
-            var sy = inv[3] * fx + inv[4] * fy + inv[5]
-            let o = (oy * ow + ox) * c
+            var sx = inv[0] * fx + xy + inv[2]
+            var sy = inv[3] * fx + yy + inv[5]
+            let o = ox * c
             if perspective {
                 let sw = inv[6] * fx + inv[7] * fy + inv[8]
                 if sw == 0.0 {
                     for k in 0..c {
-                        out[o + k] = fill[k]
+                        row[o + k] = fill[k]
                     }
                     continue
                 }
                 sx = sx / sw
                 sy = sy / sw
             }
+            if n == 2 && sx >= 0.0 && sy >= 0.0 && sx < right && sy < bottom {
+                // bilinear inside the image: the four pixels directly
+                let (x0, y0) = (sx as int, sy as int)
+                let (dx, dy) = (sx - (x0 as float64), sy - (y0 as float64))
+                let s00 = (y0 * w + x0) * c
+                let s01 = s00 + w * c
+                for k in 0..c {
+                    let top = src[s00 + k] + (src[s00 + c + k] - src[s00 + k]) * dx
+                    let below = src[s01 + k] + (src[s01 + c + k] - src[s01 + k]) * dx
+                    row[o + k] = top + (below - top) * dy
+                }
+                continue
+            }
             if n == 1 {
                 let px = border_at(ifloor(sx + 0.5), w, border)
                 let py = border_at(ifloor(sy + 0.5), h, border)
                 if px < 0 || py < 0 {
                     for k in 0..c {
-                        out[o + k] = fill[k]
+                        row[o + k] = fill[k]
                     }
                 } else {
                     let s = (py * w + px) * c
                     for k in 0..c {
-                        out[o + k] = src[s + k]
+                        row[o + k] = src[s + k]
                     }
                 }
                 continue
             }
             let x0 = ifloor(sx) - half + 1
             let y0 = ifloor(sy) - half + 1
-            if n == 2 && x0 >= 0 && y0 >= 0 && x0 + 1 < w && y0 + 1 < h {
-                // bilinear inside the image: the four pixels directly
-                let fx = sx - (x0 as float64)
-                let fy = sy - (y0 as float64)
-                let s00 = (y0 * w + x0) * c
-                let s10 = s00 + c
-                let s01 = s00 + w * c
-                let s11 = s01 + c
-                for k in 0..c {
-                    let top = src[s00 + k] + (src[s10 + k] - src[s00 + k]) * fx
-                    let bottom = src[s01 + k] + (src[s11 + k] - src[s01 + k]) * fx
-                    out[o + k] = top + (bottom - top) * fy
-                }
-                continue
-            }
             var sumx = 0.0
             var sumy = 0.0
             for t in 0..n {
@@ -520,11 +522,12 @@ fun warp_core<S: Sample>(img: Image<S>, inv: [float64], perspective: bool, ow: i
                 }
             }
             for k in 0..c {
-                out[o + k] = acc[k]
+                row[o + k] = acc[k]
             }
         }
+        out.put_floats(oy * ow * c, row)
     }
-    return from_f64(out, ow, oh, img.layout)
+    return Image { width: ow, height: oh, layout: img.layout, data: out }
 }
 
 // The rows of a Mat3 as nine float64s, row by row.
