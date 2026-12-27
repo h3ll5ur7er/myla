@@ -96,8 +96,8 @@ jobs:
           cd editor/tree-sitter-myla/node_modules/tree-sitter-cli && node install.js
       - name: The suites
         run: >-
-          python3 scripts/test-target.py host test_doc_blocks test_decisions_page test_check_tasks test_website
-          test_genbeya_lite test_grammar test_lsp test_nn test_vscode_debugger test_vscode_preview test_windows_runner
+          python3 scripts/test-target.py host test_doc_blocks test_doc_blocks_b test_doc_blocks_c
+          test_decisions_page test_check_tasks test_website test_genbeya_lite test_grammar test_lsp test_nn test_vscode_debugger test_vscode_preview test_windows_runner
 
   burn:
     name: Burn tests (native builds, error corpus, self-hosting gates), ${{ matrix.shard }} of 2
