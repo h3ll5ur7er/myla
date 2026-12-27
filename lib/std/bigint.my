@@ -1339,9 +1339,13 @@ fun ident(x: BigInt) -> str {
     return f"{s.len()}:{s[:15]}..{s[tail:]}"
 }
 
-// The number in `s`, which must be one.
+// The number in `s`, which must be one, in decimal or in `radix`.
 fun num(s: str) -> BigInt {
-    return match parse(s) {
+    return num_in(s, 10)
+}
+
+fun num_in(s: str, radix: int) -> BigInt {
+    return match parse_radix(s, radix) {
         Ok(v) => v
         Err(e) => { panic(f"not a number: {s}") }
     }
@@ -1361,16 +1365,87 @@ fun num(s: str) -> BigInt {
 #test("euclid", "435355118626403680848632174616728948506874335151900", "-461298321065076967689245393264661987")["-943760466375048 12777548012503002184070143444251524"]
 #test("cmp", "44660197776421328802992157998496682158558193593", "-2934899592960364253554366603")["1"]
 fun calc(op: str, a: str, b: str) -> str {
-    let x = num(a)
-    let y = num(b)
-    if op == "add" { return f"{x + y}" }
-    if op == "sub" { return f"{x - y}" }
-    if op == "mul" { return f"{x * y}" }
+    return calc_in(10, op, a, b)
+}
+
+// `calc` with the numbers and the result written in `radix`; and "shl" and
+// "shr" by `b` bits.
+fun calc_in(radix: int, op: str, a: str, b: str) -> str {
+    let x = num_in(a, radix)
+    let y = num_in(b, radix)
+    let text = (v: BigInt) => v.to_str_radix(radix)
+    if op == "add" { return text(x + y) }
+    if op == "sub" { return text(x - y) }
+    if op == "mul" { return text(x * y) }
     if op == "cmp" { return f"{x.cmp(y)}" }
-    if op == "div" { return f"{x / y} {x % y}" }
-    if op == "floor" { return f"{x.div_floor(y)} {x.mod_floor(y)}" }
-    if op == "euclid" { return f"{x.div_euclid(y)} {x.rem_euclid(y)}" }
+    if op == "div" { return text(x / y) + " " + text(x % y) }
+    if op == "floor" { return text(x.div_floor(y)) + " " + text(x.mod_floor(y)) }
+    if op == "euclid" { return text(x.div_euclid(y)) + " " + text(x.rem_euclid(y)) }
+    let n = y.mag_u64() as int
+    if op == "shl" { return text(x.shl(n)) }
+    if op == "shr" { return text(x.shr(n)) }
     panic(f"no operation {op}")
+}
+
+// The same in hexadecimal, where a limb's edge shows: carries and borrows
+// through limbs of all ones, and quotient limbs whose estimate is too large.
+#test("add", "ffffffffffffffff", "1")["10000000000000000"] // a carry out of 64 bits
+#test("add", "ffffffffffffffffffffffffffffffff", "1")["100000000000000000000000000000000"] // through two words
+#test("add", "ffffffffffffffffffffffffffffffff", "ffffffffffffffff")["10000000000000000fffffffffffffffe"]
+#test("add", "ffffffff", "1")["100000000"] // out of 32
+#test("add", "ffffffffffffffffffffffffffffffffffffffffffffffff", "10000000000000000")["100000000000000000000000000000000ffffffffffffffff"] // into the second word and on
+#test("sub", "10000000000000000", "1")["ffffffffffffffff"] // a borrow
+#test("sub", "1000000000000000000000000000000000000000000000000", "1")["ffffffffffffffffffffffffffffffffffffffffffffffff"] // through three words
+#test("sub", "100000000000000000000000000000000", "ffffffffffffffff")["ffffffffffffffff0000000000000001"]
+#test("sub", "100000000000000000000000000000000ffffffffffffffff", "10000000000000000")["ffffffffffffffffffffffffffffffffffffffffffffffff"]
+#test("sub", "ffffffffffffffffffffffffffffffff", "ffffffffffffffffffffffffffffffff")["0"]
+#test("mul", "ffffffffffffffff", "ffffffffffffffff")["fffffffffffffffe0000000000000001"] // the largest carry
+#test("mul", "ffffffffffffffffffffffffffffffff", "ffffffffffffffff")["fffffffffffffffeffffffffffffffff0000000000000001"]
+#test("mul", "ffffffffffffffffffffffffffffffff", "ffffffffffffffffffffffffffffffff")["fffffffffffffffffffffffffffffffe00000000000000000000000000000001"]
+#test("mul", "10000000000000000", "10000000000000000")["100000000000000000000000000000000"]
+#test("mul", "ffffffff00000001", "ffffffff")["fffffffe00000001ffffffff"] // carries between the halves
+#test("shl", "ffffffffffffffff", "1")["1fffffffffffffffe"]
+#test("shl", "3", "3f")["18000000000000000"]
+#test("shl", "3", "40")["30000000000000000"]
+#test("shl", "3", "41")["60000000000000000"]
+#test("shr", "ffffffffffffffffffffffffffffffff", "3f")["1ffffffffffffffff"]
+#test("shr", "ffffffffffffffffffffffffffffffff", "40")["ffffffffffffffff"]
+#test("shr", "ffffffffffffffffffffffffffffffff", "41")["7fffffffffffffff"]
+#test("shr", "-100000000000000000000000000000000", "41")["-8000000000000000"]
+#test("shr", "-ffffffffffffffffffffffffffffffff", "40")["-10000000000000000"] // rounded down
+#test("div", "ffffffffffffffffffffffffffffffff", "ffffffffffffffff")["10000000000000001 0"] // no remainder
+#test("div", "100000000000000000000000000000000", "ffffffffffffffff")["10000000000000001 1"]
+#test("div", "fffffffffffffffffffffffffffffffe", "ffffffffffffffff")["10000000000000000 fffffffffffffffe"] // next to it
+#test("div", "10000000000000000", "ffffffff")["100000001 1"]
+#test("div", "ffffffffffffffffffffffffffffffff", "1")["ffffffffffffffffffffffffffffffff 0"]
+#test("div", "7fffffff0000000000000000", "10000000000000001")["7ffffffe ffffffff80000002"] // added back, 32-bit limbs
+#test("div", "7fffffff0000000000000000", "100000001")["7ffffffe80000001 7fffffff"] // corrected by two
+#test("div", "10000000000000000", "100000001")["ffffffff 1"] // an estimate of a whole limb
+#test("div", "7fffffff7fffffff7fffffff000000000000000000000001", "800000008000000080000000000000007fffffff")["fffffffd 80000000800000007fffffff800000027ffffffe"] // added back, 64-bit limbs
+#test("div", "7fffffff00000001800000007fffffff7fffffff", "80000000fffffffeffffffff")["fffffffc0000000c 7ffffff1800000078000000b"] // corrected by two
+#test("div", "7fffffff0000000080000000000000007fffffff", "7fffffff00000000ffffffff")["ffffffffffffffff 17ffffffe"] // an estimate of a whole limb
+#test("div", "100000000000000000000000000000000", "10000000000000001")["ffffffffffffffff 1"]
+#test("div", "ffffffffffffffffffffffffffffffffffffffffffffffff", "ffffffffffffffffffffffffffffffff")["10000000000000000 ffffffffffffffff"]
+#test("div", "ffffffffffffffffffffffffffffffffffffffffffffffff0000000000000000", "ffffffffffffffff8000000000000000")["100000000000000008000000000000000 3fffffffffffffff0000000000000000"]
+fun limb_edge(op: str, a: str, b: str) -> str {
+    return calc_in(16, op, a, b)
+}
+
+// 10^k and 10^k - 1 written and read back, for the k around the digits that
+// fit a limb and its multiples.
+#test
+fun powers_of_ten() {
+    var zeros = ""
+    var nines = ""
+    for k in 1..60 {
+        zeros = zeros + "0"
+        nines = nines + "9"
+        let p = from_int(10).pow(k as uint32)
+        assert(f"{p}" == "1" + zeros, f"10^{k} written")
+        assert(f"{p - from_int(1)}" == nines, f"10^{k} - 1 written")
+        assert(num("1" + zeros) == p, f"10^{k} read")
+        assert(num(nines) + from_int(1) == p, f"10^{k} - 1 read")
+    }
 }
 
 // The product of base^exp + add and base2^exp2 + add2 in short (see
