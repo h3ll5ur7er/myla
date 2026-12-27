@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n` and `compress` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n`, `compress` and `xml` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -336,6 +336,30 @@ All 209 cases run as before, 9 of them in `cases`.
 | `myla build` | 690.7 | 691.2 | +0.1% |
 | every format there and back | 217.5 | 217.7 | +0.1% |
 | Binary, bytes | 97,032 | 96,888 | −144 |
+
+### xml
+
+As in the table. 20 of 91 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `xml.my` | 33 |
+| `tree.my` | 233 |
+| `parse.my` | 166 |
+| `reader.my` | 994 |
+| `stream.my` | 331 |
+| `text.my` | 314 |
+| `write.my` | 226 |
+| `cases.my` | 699 |
+
+All 118 cases run as before, 19 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 108.2 | 109.7 | +1.4% |
+| `myla build` | 618.4 | 617.4 | −0.2% |
+| reading and writing | 535.7 | 535.7 |  |
+| Binary, bytes | 86,488 | 86,368 | −120 |
 
 ## Tests that reach lib/ui's inside
 

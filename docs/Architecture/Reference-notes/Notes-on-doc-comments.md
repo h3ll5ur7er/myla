@@ -622,7 +622,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1604: The selections' events answered (MYLA-1042): a client's SelectionRequest for a selection this one owns, a requestor's deletion of the property an INCR transfer waits for, the loss of a selection. Whether the event was one of them.
 - line 1741: which some window managers read (MYLA-1432).
 
-## lib/std/data/xml.my
+## lib/std/data/xml/xml.my
 
 - line 1: std.data.xml: a non-validating XML 1.0 parser and writer (MYLA-348, D164).
 - line 16: name US-ASCII or ISO-8859-1, which is converted. Strings are bytes (D164), but the parser checks that the text is well-formed UTF-8 and holds only XML's characters.

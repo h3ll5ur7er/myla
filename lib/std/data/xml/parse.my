@@ -1,0 +1,166 @@
+// std.data.xml.parse: a text to a tree. Internal to std.data.xml.
+
+from std.io import Read
+from .tree import XmlErrorKind, XmlError, Node, Element, Declaration, Document
+from .reader import Event, reader
+from .stream import stream_reader
+
+// --- Parsing to a tree ----------------------------------------------------------
+
+// The root element of the document `text`. Comments and processing
+// instructions outside it, the declaration and the DOCTYPE are dropped.
+#test("<a x=\"1\">hi<b/></a>")[Ok(Element { name: "a", attrs: [("x", "1")], children: [Node.Text("hi"), Node.Element(Element { name: "b", attrs: [], children: [] })] })]
+#test("<a>&lt;&amp;&#65;&#x42;&quot;&apos;&gt;</a>")[Ok(Element { name: "a", attrs: [], children: [Node.Text("<&AB\"'>")] })]
+#test("<a>x<![CDATA[<y>&amp;]]>z</a>")[Ok(Element { name: "a", attrs: [], children: [Node.Text("x<y>&amp;z")] })] // CDATA joins the text
+#test("<a>1\r\n2\r3</a>")[Ok(Element { name: "a", attrs: [], children: [Node.Text("1\n2\n3")] })] // line ends
+#test("<a x='a\tb\nc\r\nd&#10;'/>")[Ok(Element { name: "a", attrs: [("x", "a b c d\n")], children: [] })] // attribute values
+#test("<?xml version=\"1.0\"?>\n<!-- c --><r><!--in--><?pi data?></r>\n<?after?>")[Ok(Element { name: "r", attrs: [], children: [Node.Comment("in"), Node.Pi("pi", "data")] })]
+#test("<!DOCTYPE r [ <!ELEMENT r (#PCDATA)> <!ATTLIST r a CDATA \"]>\"> ]><r/>")[Ok(Element { name: "r", attrs: [], children: [] })] // the subset is skipped
+#test("<!DOCTYPE r [<!ENTITY e \"\u{FFFF}\">]><r/>")[Err(XmlError { kind: XmlErrorKind.InvalidChar, line: 1, col: 26 })] // but its characters are checked
+#test("\u{FEFF}<é:ü a-b.c='&#x10FFFF;'>λ</é:ü>")[Ok(Element { name: "é:ü", attrs: [("a-b.c", "\u{10FFFF}")], children: [Node.Text("λ")] })] // a BOM, names in any script
+#test("<a><![CDATA[]]></a>")[Ok(Element { name: "a", attrs: [], children: [] })] // an empty CDATA section is no text
+#test("")[Err(XmlError { kind: XmlErrorKind.NoRoot, line: 1, col: 1 })]
+#test("<a><b></a>")[Err(XmlError { kind: XmlErrorKind.MismatchedTag, line: 1, col: 7 })]
+#test("<a>\n  <b>&nbsp;</b></a>")[Err(XmlError { kind: XmlErrorKind.UndefinedEntity, line: 2, col: 6 })]
+#test("<a x='1' x='2'/>")[Err(XmlError { kind: XmlErrorKind.DuplicateAttribute, line: 1, col: 10 })]
+#test("<a x='1'y='2'/>")[Err(XmlError { kind: XmlErrorKind.Expected("whitespace"), line: 1, col: 9 })]
+#test("<a x=1/>")[Err(XmlError { kind: XmlErrorKind.Expected("a quote"), line: 1, col: 6 })]
+#test("<a x='<'/>")[Err(XmlError { kind: XmlErrorKind.LtInAttribute, line: 1, col: 7 })]
+#test("<a>]]></a>")[Err(XmlError { kind: XmlErrorKind.CDataEndInText, line: 1, col: 4 })]
+#test("<a>&#0;</a>")[Err(XmlError { kind: XmlErrorKind.InvalidReference, line: 1, col: 4 })]
+#test("<a>& b</a>")[Err(XmlError { kind: XmlErrorKind.InvalidReference, line: 1, col: 4 })]
+#test("<a>\u{1}</a>")[Err(XmlError { kind: XmlErrorKind.InvalidChar, line: 1, col: 4 })]
+#test("<a><!-- a -- b --></a>")[Err(XmlError { kind: XmlErrorKind.InvalidComment, line: 1, col: 11 })]
+#test("<a/><b/>")[Err(XmlError { kind: XmlErrorKind.MultipleRoots, line: 1, col: 5 })]
+#test("<a/>text")[Err(XmlError { kind: XmlErrorKind.TextOutsideRoot, line: 1, col: 5 })]
+#test(" <?xml version='1.0'?><a/>")[Err(XmlError { kind: XmlErrorKind.MisplacedDeclaration, line: 1, col: 2 })]
+#test("<?xml encoding='UTF-8'?><a/>")[Err(XmlError { kind: XmlErrorKind.InvalidDeclaration, line: 1, col: 7 })]
+#test("<?xml version='1.0' encoding='EBCDIC'?><a/>")[Err(XmlError { kind: XmlErrorKind.UnsupportedEncoding, line: 1, col: 31 })]
+#test("<a><b>")[Err(XmlError { kind: XmlErrorKind.UnexpectedEnd, line: 1, col: 7 })]
+#test("<a></a")[Err(XmlError { kind: XmlErrorKind.UnexpectedEnd, line: 1, col: 7 })]
+#test("<a>é<![CDATA[x</a>")[Err(XmlError { kind: XmlErrorKind.UnexpectedEnd, line: 1, col: 19 })] // at the end; the column counts characters
+pub fun parse(text: str) -> Result<Element, XmlError> {
+    return Ok(parse_document(text)?.root)
+}
+
+// The document `text`, with its declaration, DOCTYPE, and the comments and
+// processing instructions outside the root.
+pub fun parse_document(text: str) -> Result<Document, XmlError> {
+    var r = reader(text)
+    var b = new_builder()
+    while !b.add(r.read_event()?) {}
+    return Ok(b.document())
+}
+
+// The document the stream `r` holds, read in chunks as `stream_reader` reads
+// it.
+pub fun parse_stream<R: Read>(r: R) -> Result<Document, XmlError> {
+    var sr = stream_reader(r)
+    var b = new_builder()
+    while !b.add(sr.read_event()?) {}
+    return Ok(b.document())
+}
+
+// Builds a document from the events of a reader.
+struct Builder {
+    decl: Option<Declaration>,
+    doctype: Option<str>,
+    prolog: [Node],
+    epilog: [Node],
+    stack: [Element],
+    root: [Element],    // the root once it has ended
+    // the texts and CDATA sections since the last other event: the first,
+    // and the others
+    has_text: bool,
+    text: str,
+    more: [str],
+}
+
+fun new_builder() -> Builder {
+    return Builder { decl: None, doctype: None, prolog: [], epilog: [], stack: [], root: [], has_text: false, text: "", more: [] }
+}
+
+impl Builder {
+    // Takes one event; whether it was the last (`Eof`).
+    fun add(var self, ev: Event) -> bool {
+        match ev {
+            Text(t) => {
+                self.take(t)
+                return false
+            }
+            CData(t) => {
+                self.take(t)
+                return false
+            }
+            _ => {
+                if self.has_text {
+                    self.flush()
+                }
+            }
+        }
+        match ev {
+            Start(name, attrs) => self.stack.push(Element { name: name, attrs: attrs, children: [] })
+            End(_) => {
+                let e = self.stack.pop()
+                if self.stack.len() == 0 {
+                    self.root.push(e)
+                } else {
+                    self.stack[^1].children.push(Node.Element(e))
+                }
+            }
+            Comment(t) => self.misc(Node.Comment(t))
+            Pi(target, data) => self.misc(Node.Pi(target, data))
+            Declaration(d) => { self.decl = Some(d) }
+            Doctype(t) => { self.doctype = Some(t) }
+            Eof => { return true }
+            _ => {}
+        }
+        return false
+    }
+
+    // The texts since the last markup as one `Text` of the open element
+    // (none if they are empty: an empty CDATA section is no text).
+    fun flush(var self) {
+        var t = self.text
+        if self.more.len() > 0 {
+            var sb = StringBuilder()
+            sb.append(t)
+            for piece in self.more {
+                sb.append(piece)
+            }
+            t = sb.build()
+            self.more = []
+        }
+        self.has_text = false
+        self.text = ""
+        if t.len() > 0 {
+            self.stack[^1].children.push(Node.Text(t))
+        }
+    }
+
+    fun take(var self, t: str) {
+        if self.has_text {
+            self.more.push(t)
+        } else {
+            self.text = t
+            self.has_text = true
+        }
+    }
+
+    // A comment or processing instruction, in the open element or outside
+    // the root.
+    fun misc(var self, n: Node) {
+        if self.stack.len() > 0 {
+            self.stack[^1].children.push(n)
+        } else if self.root.len() > 0 {
+            self.epilog.push(n)
+        } else {
+            self.prolog.push(n)
+        }
+    }
+
+    // The document (after `Eof`, which comes only after the root).
+    fun document(self) -> Document {
+        return Document { declaration: self.decl, doctype: self.doctype, prolog: self.prolog, root: self.root[0], epilog: self.epilog }
+    }
+}

@@ -1,0 +1,226 @@
+// std.data.xml.write: a tree written back, escaped. Internal to std.data.xml.
+
+from .tree import Node, Element
+from .text import skip_space
+
+// --- Writing ------------------------------------------------------------------
+
+// The element as text on one line, with `<`, `&` and quotes escaped.
+#test(Element { name: "a", attrs: [("x", "1 < 2 & \"3\"")], children: [Node.Text("a<b&c>"), Node.Element(Element { name: "b", attrs: [], children: [] }), Node.Comment(" c "), Node.Pi("p", "d"), Node.Pi("q", "")] })["<a x=\"1 &lt; 2 &amp; &quot;3&quot;\">a&lt;b&amp;c&gt;<b/><!-- c --><?p d?><?q?></a>"]
+pub fun to_string(e: Element) -> str {
+    var w = new_writer()
+    w.tree(e, false, 0)
+    return w.sb.build()
+}
+
+// The element as text with each child on its own line, `indent` spaces deeper.
+// Elements that contain text stay on one line.
+#test(Element { name: "a", attrs: [], children: [Node.Text("\n "), Node.Element(Element { name: "b", attrs: [("k", "v")], children: [Node.Text("x "), Node.Element(Element { name: "i", attrs: [], children: [Node.Text("y")] })] }), Node.Comment("c"), Node.Element(Element { name: "c", attrs: [], children: [Node.Element(Element { name: "d", attrs: [], children: [] })] }), Node.Element(Element { name: "e", attrs: [], children: [Node.Text("  ")] })] }, 2)["<a>\n  <b k=\"v\">x <i>y</i></b>\n  <!--c-->\n  <c>\n    <d/>\n  </c>\n  <e/>\n</a>"]
+#test(Element { name: "a", attrs: [], children: [Node.Element(Element { name: "b", attrs: [], children: [] })] }, 0)["<a>\n<b/>\n</a>"]
+pub fun pretty(e: Element, indent: int = 2) -> str {
+    var w = new_writer()
+    w.tree(e, true, if indent > 0 { indent } else { 0 })
+    return w.sb.build()
+}
+
+// `s` as element text: `&`, `<` and `>` as references, and a CR as `&#13;`
+// (which would be read as a line end).
+#test("a<b & c>d")["a&lt;b &amp; c&gt;d"]
+#test("x\r\ny")["x&#13;\ny"]
+#test("plain")["plain"]
+pub fun escape_text(s: str) -> str {
+    var w = new_writer()
+    w.escaped(s, false)
+    return w.sb.build()
+}
+
+// `s` as an attribute value in double quotes: `&`, `<`, `>` and `"` as
+// references, and a tab, LF or CR as a character reference (which would be
+// read as a space).
+#test("say \"hi\" & <go>")["say &quot;hi&quot; &amp; &lt;go&gt;"]
+#test("a\tb\nc\rd 'e'")["a&#9;b&#10;c&#13;d 'e'"]
+pub fun escape_attr(s: str) -> str {
+    var w = new_writer()
+    w.escaped(s, true)
+    return w.sb.build()
+}
+
+const SPACES: str = "                                                                "
+
+// Writes text; `tree`'s stack of the open elements, the index of each one's
+// next child, and whether each is written as `to_string` writes it.
+struct Writer {
+    sb: StringBuilder,
+    open: [Element],
+    next: [int],
+    inline: [bool],
+}
+
+fun new_writer() -> Writer {
+    return Writer { sb: StringBuilder(), open: [], next: [], inline: [] }
+}
+
+impl Writer {
+    // `s` escaped for text or, with `attr`, an attribute value.
+    fun escaped(var self, s: str, attr: bool) {
+        var run = 0
+        var i = 0
+        let n = s.len()
+        while i < n {
+            let c = s[i]
+            if c > '>' || (c >= ' ' && c != '"' && c != '&' && c != '<' && c != '>') {
+                i += 1      // nothing to escape
+                continue
+            }
+            var r = ""
+            if c == '&' {
+                r = "&amp;"
+            } else if c == '<' {
+                r = "&lt;"
+            } else if c == '>' {
+                r = "&gt;"
+            } else if c == '\r' {
+                r = "&#13;"
+            } else if attr && c == '"' {
+                r = "&quot;"
+            } else if attr && c == '\t' {
+                r = "&#9;"
+            } else if attr && c == '\n' {
+                r = "&#10;"
+            }
+            if r != "" {
+                self.sb.append(s, run, i)
+                self.sb.append(r)
+                run = i + 1
+            }
+            i += 1
+        }
+        self.sb.append(s, run, n)
+    }
+
+    // The start tag of `e` up to its `>` (not written).
+    fun open_tag(var self, e: Element) {
+        self.sb.append_byte('<')
+        self.sb.append(e.name)
+        for a in e.attrs {
+            self.sb.append_byte(' ')
+            self.sb.append(a.0)
+            self.sb.append("=\"")
+            self.escaped(a.1, true)
+            self.sb.append_byte('"')
+        }
+    }
+
+    fun close_tag(var self, e: Element) {
+        self.sb.append("</")
+        self.sb.append(e.name)
+        self.sb.append_byte('>')
+    }
+
+    // A comment or processing instruction (an element or text isn't one).
+    fun misc(var self, n: Node) {
+        match n {
+            Comment(t) => {
+                self.sb.append("<!--")
+                self.sb.append(t)
+                self.sb.append("-->")
+            }
+            Pi(target, data) => {
+                self.sb.append("<?")
+                self.sb.append(target)
+                if data != "" {
+                    self.sb.append_byte(' ')
+                    self.sb.append(data)
+                }
+                self.sb.append("?>")
+            }
+            _ => {}
+        }
+    }
+
+    // A line end and the indentation of `depth`.
+    fun line(var self, depth: int, indent: int) {
+        self.sb.append_byte('\n')
+        var k = depth * indent
+        while k > 0 {
+            let m = if k < SPACES.len() { k } else { SPACES.len() }
+            self.sb.append(SPACES, 0, m)
+            k -= m
+        }
+    }
+
+    // The tree `root`, as `to_string` writes it or, with `pretty`, as
+    // `pretty` writes it: a loop over the stack of the open elements, not a
+    // recursion, so that any depth can be written.
+    fun tree(var self, root: Element, pretty: bool, indent: int) {
+        self.start(root, !pretty)
+        while self.open.len() > 0 {
+            let k = self.open.len() - 1
+            let e = self.open[k]
+            let j = self.next[k]
+            let flat = self.inline[k]
+            if j >= e.children.len() {
+                if !flat {
+                    self.line(k, indent)
+                }
+                self.close_tag(e)
+                let a = self.open.pop()
+                let b = self.next.pop()
+                let c = self.inline.pop()
+                continue
+            }
+            self.next[k] = j + 1
+            match e.children[j] {
+                Element(child) => {
+                    if !flat {
+                        self.line(k + 1, indent)
+                    }
+                    self.start(child, flat)
+                }
+                Text(t) => {
+                    if flat {
+                        self.escaped(t, false)
+                    }
+                }
+                other => {
+                    if !flat {
+                        self.line(k + 1, indent)
+                    }
+                    self.misc(other)
+                }
+            }
+        }
+    }
+
+    // The start tag of `e`, and `e` on the stack if it has content to
+    // write; `flat` if its parent is written flat. In a pretty element,
+    // text other than whitespace makes it flat, and whitespace isn't written.
+    fun start(var self, e: Element, flat: bool) {
+        self.open_tag(e)
+        var shown = 0
+        var is_flat = flat
+        for c in e.children {
+            match c {
+                Text(t) => {
+                    if !is_blank(t) {
+                        is_flat = true
+                    }
+                }
+                _ => { shown += 1 }
+            }
+        }
+        if e.children.len() == 0 || (!is_flat && shown == 0) {
+            self.sb.append("/>")
+            return
+        }
+        self.sb.append_byte('>')
+        self.open.push(e)
+        self.next.push(0)
+        self.inline.push(is_flat)
+    }
+}
+
+// Whether `s` is only whitespace.
+fun is_blank(s: str) -> bool {
+    return skip_space(s, 0) == s.len()
+}

@@ -221,6 +221,8 @@ From [[Language/Standard-library/Xml]].
 
 **std.data.xml**
 
+The module is a folder ([[MYLA-2004]]): [[lib/std/data/xml/xml.my]] only passes on what is public; the parts are internal: `tree` (the errors and the tree), `parse` (a text to a tree), `reader` (the pull reader), `stream` (the reader over a stream), `text` (characters and names), `write` and `cases` (the tests of the whole, which no program loads).
+
 - A non-validating XML 1.0 parser, to a tree and as a pull reader, and a writer ([[MYLA-348]]). It checks that a document is well-formed; it reads no DTD and knows no namespaces.
 
 **What it reads**

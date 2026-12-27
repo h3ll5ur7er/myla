@@ -52,6 +52,7 @@ The library root holds two libraries ([[MYLA-1181]], D350 as proposed): `std/` a
 | `std.font.sfnt`, `outline`, `shape`, `layout`, `find`, `cache`, `sample`, `cases` | std.font's parts, as std.http's; `sample` is the small font the cases use ([[MYLA-2004]]) |
 | `std.i18n.plural`, `tags`, `format`, `syntax`, `catalog`, `checks`, `cases` | std.i18n's parts, as std.http's ([[MYLA-2004]]) |
 | `std.compress.inflate`, `sums`, `deflate`, `lzw`, `cases` | std.compress's parts, as std.http's; the interpreter runs `inflate` natively by its name there (`std$compress$inflate$inflate`, [[selfhost/interp.my]]) ([[MYLA-2004]]) |
+| `std.data.xml.tree`, `parse`, `reader`, `stream`, `text`, `write`, `cases` | std.data.xml's parts, as std.http's ([[MYLA-2004]]) |
 | `ui.automation`, `ui.heights`, `ui.ibus` | lib/ui's own |
 
 These look internal and are public:
