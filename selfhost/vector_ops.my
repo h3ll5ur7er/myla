@@ -117,6 +117,8 @@ fun resized(lanes: str, bits: int32) -> str {
 #test("float32x4", "add")[Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Same, imm: false })]
 #test("uint8x16", "lt")[Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Lanes("bool8x16"), imm: false })]
 #test("bool64x2", "bitor")[Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Same, imm: false })]
+#test("float32x4", "to_int32x4")[Some(VecSig { args: [VecKind.Same], gives: VecKind.Lanes("int32x4"), imm: false })]
+#test("float64x2", "to_int32x4")[Some(VecSig { args: [VecKind.Same, VecKind.Same], gives: VecKind.Lanes("int32x4"), imm: false })]
 #test("uint8x16", "load")[None]
 pub fun vector_op(lanes: str, op: str) -> Option<VecSig> {
     if op == "add" || op == "sub" || op == "mul" || op == "div" || op == "min" || op == "max" { return binary(VecKind.Same) }
@@ -128,8 +130,9 @@ pub fun vector_op(lanes: str, op: str) -> Option<VecSig> {
     if op == "narrow_clear" { return binary(VecKind.Lanes(resized(lanes, lane_bits(lanes) / 2))) }
     if op == "neg" || op == "sqrt" || op == "abs" || op == "reversed" { return unary(VecKind.Same) }
     if op == "low" || op == "high" { return unary(VecKind.Lanes(resized(lanes, lane_bits(lanes) * 2))) }
-    if op == "to_int32x4" { return unary(VecKind.Lanes("int32x4")) }
-    if op == "to_float32x4" { return unary(VecKind.Lanes("float32x4")) }
+    // (two lanes of 64 bits and two more give four)
+    if op == "to_int32x4" || op == "to_float32x4" { return if lanes == "float64x2" { binary(VecKind.Lanes(op[3:])) } else { unary(VecKind.Lanes(op[3:])) } }
+    if op == "low_to_float64x2" || op == "high_to_float64x2" { return unary(VecKind.Lanes("float64x2")) }
     // (a NaN's bits are always the same ones)
     if op == "bits" && lanes[0] == 'f' { return unary(VecKind.Lanes(f"uint{lane_bits(lanes)}x{lane_count(lanes)}")) }
     if op == "sum" { return unary(if lane_bits(lanes) < 32 { VecKind.Int } else { VecKind.Lane }) }

@@ -112,7 +112,7 @@ class Operations(unittest.TestCase):
     def test_every_nan(self) -> None:
         path = write_program(self.tmp, NANS)
         want = selfhost_run(path)
-        self.assertEqual((len(want[0].splitlines()), want[2]), (11 * 11 * 7 + 8 * 8 * 5, 0), want[1])
+        self.assertEqual((len(want[0].splitlines()), want[2]), (11 * 11 * 8 + 8 * 8 * 7, 0), want[1])
         nans = {w for w in re.findall(r"\b[0-9a-f]{8}\b", want[0]) if int(w, 16) & 0x7FFFFFFF > 0x7F800000}
         self.assertEqual(nans, {"7fc00000"})
         for name, flags in (("built", []), ("bodies", ["--bodies"])):

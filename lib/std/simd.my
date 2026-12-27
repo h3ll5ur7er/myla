@@ -99,6 +99,10 @@ impl float32x4 {
     // Each lane as an `int32`, as `as int32` gives it: without its fraction, too large the
     // largest, too small the smallest, NaN 0.
     fun to_int32x4(self) -> int32x4 { return int32x4 { l0: self.l0 as int32, l1: self.l1 as int32, l2: self.l2 as int32, l3: self.l3 as int32 } }
+    // The first two lanes as `float64`, which holds each exactly.
+    fun low_to_float64x2(self) -> float64x2 { return float64x2 { l0: self.l0 as float64, l1: self.l1 as float64 } }
+    // The last two lanes as `float64`, which holds each exactly.
+    fun high_to_float64x2(self) -> float64x2 { return float64x2 { l0: self.l2 as float64, l1: self.l3 as float64 } }
     // The same bits as `uint32` lanes, a NaN always those of the one quiet NaN.
     fun bits(self) -> uint32x4 { return uint32x4 { l0: self.l0.to_bits(), l1: self.l1.to_bits(), l2: self.l2.to_bits(), l3: self.l3.to_bits() } }
 }
@@ -149,6 +153,11 @@ impl float64x2 {
     fun reversed(self) -> float64x2 { return float64x2 { l0: self.l1, l1: self.l0 } }
     // All lanes added up, neighbours first: l0 + l1.
     fun sum(self) -> float64 { return self.l0 + self.l1 }
+    // Its lanes, then `high`'s, each as an `int32`, as `as int32` gives it: without its
+    // fraction, too large the largest, too small the smallest, NaN 0.
+    fun to_int32x4(self, high: float64x2) -> int32x4 { return int32x4 { l0: self.l0 as int32, l1: self.l1 as int32, l2: high.l0 as int32, l3: high.l1 as int32 } }
+    // Its lanes, then `high`'s, each as the nearest `float32`; one too large for it is infinite.
+    fun to_float32x4(self, high: float64x2) -> float32x4 { return float32x4 { l0: self.l0 as float32, l1: self.l1 as float32, l2: high.l0 as float32, l3: high.l1 as float32 } }
     // The same bits as `uint64` lanes, a NaN always those of the one quiet NaN.
     fun bits(self) -> uint64x2 { return uint64x2 { l0: self.l0.to_bits(), l1: self.l1.to_bits() } }
 }
@@ -348,6 +357,10 @@ impl int32x4 {
     fun narrow(self, high: int32x4) -> int16x8 { return int16x8 { l0: to_int16(self.l0), l1: to_int16(self.l1), l2: to_int16(self.l2), l3: to_int16(self.l3), l4: to_int16(high.l0), l5: to_int16(high.l1), l6: to_int16(high.l2), l7: to_int16(high.l3) } }
     // Each lane as the nearest `float32`.
     fun to_float32x4(self) -> float32x4 { return float32x4 { l0: self.l0 as float32, l1: self.l1 as float32, l2: self.l2 as float32, l3: self.l3 as float32 } }
+    // The first two lanes as `float64`, which holds each exactly.
+    fun low_to_float64x2(self) -> float64x2 { return float64x2 { l0: self.l0 as float64, l1: self.l1 as float64 } }
+    // The last two lanes as `float64`, which holds each exactly.
+    fun high_to_float64x2(self) -> float64x2 { return float64x2 { l0: self.l2 as float64, l1: self.l3 as float64 } }
     // The same bits as `uint32` lanes.
     fun bits(self) -> uint32x4 { return uint32x4 { l0: self.l0 as uint32, l1: self.l1 as uint32, l2: self.l2 as uint32, l3: self.l3 as uint32 } }
 }
