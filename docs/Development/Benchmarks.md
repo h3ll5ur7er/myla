@@ -501,8 +501,8 @@ The predictions are those of x86-64, to the last digit.
 | nn, 300 images, convolutional, x86-64, ms | 163.3 | 120.6 | −26 % |
 | nn, dense, 300 images, aarch64, M instructions | 268.6 | 151.5 | −44 % |
 | nn, convolutional, 30 images, aarch64, M instructions | 222.3 | 142.4 | −36 % |
-| nn, dense, under Node, ms | 854 | 228 | −73 % |
-| nn, convolutional, under Node, ms | 903 | 405 | −55 % |
+| nn, dense, under Node, ms (before with [[MYLA-2296]]'s nested loops; 854 without) | 405 | 100 | −75 % |
+| nn, convolutional, under Node, ms (903 without) | 450 | 199 | −56 % |
 | `fill` of 400 x 300 with alpha 77 over opaque pixels, ns a pixel | 5.50 | 1.10 | −80 % |
 | the same over translucent ones, which stay plain | 10.5 | 10.8 | +3 % |
 | a picture of 1280 x 800 for X11, Windows, Wayland (`probes.py present`), ms | 0.62 | 0.31 | −50 % |
