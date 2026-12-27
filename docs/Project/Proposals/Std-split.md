@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http` and `font` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -265,6 +265,31 @@ All 318 cases run as before, 69 of them in `cases`.
 | `myla build` | 908.4 | 922.3 | +1.5% |
 | parsing, writing, routing | 224.4 | 224.4 | |
 | Binary, bytes | 121,208 | 120,912 | −296 |
+
+### font
+
+Two things aren't in the table. The canvas's text methods (`impl Canvas`) stay in the root: the reference lists an `impl` of another module's type only where it stands, so in a part it went missing. And the small font that the cases of `sfnt`, `shape` and `layout` take has a part of its own, `sample`, so that no part a program loads imports `cases`; a program loads it as it loaded those lines before, because a part imports what its cases name. 22 of 82 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `font.my` | 50 |
+| `sfnt.my` | 685 |
+| `outline.my` | 433 |
+| `shape.my` | 745 |
+| `layout.my` | 1,073 |
+| `find.my` | 336 |
+| `cache.my` | 182 |
+| `sample.my` | 244 |
+| `cases.my` | 651 |
+
+All 127 cases run as before, 19 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 391.1 | 385.7 | −1.4% |
+| `myla build` | 1,268.4 | 1,247.1 | −1.7% |
+| parsing, layout, masks | 140.8 | 140.8 |  |
+| Binary, bytes | 206,520 | 206,160 | −360 |
 
 ## Tests that reach lib/ui's inside
 

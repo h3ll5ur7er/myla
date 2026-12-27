@@ -123,7 +123,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 103: time is reported at the call, as the interpreter does (D183, MYLA-565).
 - line 117: error, as a hole's is a type error (the 2026-11-17 review's follow-up of MYLA-565; it was ignored). `spec_error` stays for the seeds' code.
 
-## lib/std/font.my
+## lib/std/font/font.my
 
 - line 1: std.font: TrueType fonts (D313, MYLA-969). Parsing of `.ttf` files and `.ttc` collections, glyph outlines as std.draw paths, glyph masks rasterised unhinted at a quarter of a pixel, and a simple text layout: characters to glyphs through `cmap`, advances, `kern` pairs, lines broken within a width at Unicode's line-break opportunities and at `\n`, carets at grapheme clusters (std.unicode, MYLA-1050), left, centred or right aligned.
 - line 45: Why a font couldn't be read (D168: a bare enum with `message()`).
