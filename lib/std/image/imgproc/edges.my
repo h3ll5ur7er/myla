@@ -1,0 +1,534 @@
+// std.image.imgproc.edges: Canny, corners, sums over rectangles and template
+// matching. Internal to std.image.imgproc.
+
+import std.image as image
+from std.image import Image, Image8, ImageF, Layout, Sample, ImageError
+from std.linalg.vector32 import Vec2
+import std.float as fl // `abs`, `sqrt`
+import std.list as list_m
+import std.int as int_m // `abs`
+from std.simd import float64x2, native
+import std.option as option_m // `expect`
+from .pixels import Border, Match, Extremes, Integral, to_f64, image8
+from .rows import Passes, passes
+from .color import gray
+from .filters import deriv_kernel
+
+// ---- edges, corners, matching ----
+
+// `v` held to `lo` to `hi`: `pixels` has it for the others, but only a function
+// of the same file is copied into a loop.
+fun clampi(v: int, lo: int, hi: int) -> int {
+    if v < lo {
+        return lo
+    }
+    if v > hi {
+        return hi
+    }
+    return v
+}
+
+// The edges of the picture as thin white lines on black: where the brightness
+// changes by more than `high`, and what is connected to that and changes by
+// more than `low`. Blur the picture first.
+#test(Image { width: 4, height: 3, layout: Layout.Gray, data: [0u8, 0u8, 200u8, 200u8, 0u8, 0u8, 200u8, 200u8, 0u8, 0u8, 200u8, 200u8] }, 100.0f32, 300.0f32)[Image { width: 4, height: 3, layout: Layout.Gray, data: [0u8, 255u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8] }]
+pub fun canny(img: Image8, low: float32, high: float32) -> Image8 {
+    let g = gray(img)
+    let w = g.width
+    let h = g.height
+    if w == 0 || h == 0 {
+        return g
+    }
+    // the gray padded by one pixel, replicated
+    let pw = w + 2
+    var p = list_m.filled(pw * (h + 2), 0)
+    for py in 0..h + 2 {
+        let sy = clampi(py - 1, 0, h - 1)
+        for px in 0..pw {
+            let sx = clampi(px - 1, 0, w - 1)
+            p[py * pw + px] = g.data[sy * w + sx] as int
+        }
+    }
+    // derivatives, and the squared magnitude with a zero frame
+    var gx = list_m.filled(w * h, 0)
+    var gy = list_m.filled(w * h, 0)
+    var mag = list_m.filled(pw * (h + 2), 0)
+    for y in 0..h {
+        let a = y * pw
+        let b = a + pw
+        let c = b + pw
+        for x in 0..w {
+            let dx = (p[a + x + 2] + 2 * p[b + x + 2] + p[c + x + 2]) - (p[a + x] + 2 * p[b + x] + p[c + x])
+            let dy = (p[c + x] + 2 * p[c + x + 1] + p[c + x + 2]) - (p[a + x] + 2 * p[a + x + 1] + p[a + x + 2])
+            gx[y * w + x] = dx
+            gy[y * w + x] = dy
+            mag[b + x + 1] = dx * dx + dy * dy
+        }
+    }
+    // either way round, as OpenCV: linked through the smaller
+    let (low1, high1) = if low > high { (high, low) } else { (low, high) }
+    let lo = if low1 > 0.0f32 { (low1 as float64) * (low1 as float64) } else { low1 as float64 }
+    let hi = if high1 > 0.0f32 { (high1 as float64) * (high1 as float64) } else { high1 as float64 }
+    // 0 a candidate, 1 none, 2 an edge; a frame of 1
+    var map = list_m.filled(pw * (h + 2), 1)
+    var stack: [int] = []
+    for y in 0..h {
+        for x in 0..w {
+            let j = (y + 1) * pw + x + 1
+            let m = mag[j]
+            let mf = m as float64
+            if !(mf > lo) {
+                continue
+            }
+            let xs = gx[y * w + x]
+            let ys = gy[y * w + x]
+            let ax = xs.abs()
+            let ay = ys.abs() << 15
+            let tg22x = ax * 13573
+            var is_max = false
+            if ay < tg22x {
+                is_max = m > mag[j - 1] && m >= mag[j + 1]
+            } else {
+                let tg67x = tg22x + (ax << 16)
+                if ay > tg67x {
+                    is_max = m > mag[j - pw] && m >= mag[j + pw]
+                } else {
+                    let s = if (xs < 0) != (ys < 0) { -1 } else { 1 }
+                    is_max = m > mag[j - pw - s] && m > mag[j + pw + s]
+                }
+            }
+            if is_max {
+                if mf > hi {
+                    map[j] = 2
+                    stack.push(j)
+                } else {
+                    map[j] = 0
+                }
+            }
+        }
+    }
+    let nb = [-pw - 1, -pw, -pw + 1, -1, 1, pw - 1, pw, pw + 1]
+    while stack.len() > 0 {
+        let j = stack.pop()
+        for d in nb {
+            if map[j + d] == 0 {
+                map[j + d] = 2
+                stack.push(j + d)
+            }
+        }
+    }
+    var out = list_m.filled(w * h, 0u8)
+    for y in 0..h {
+        for x in 0..w {
+            if map[(y + 1) * pw + x + 1] == 2 {
+                out[y * w + x] = 255u8
+            }
+        }
+    }
+    return image8(w, h, Layout.Gray, out)
+}
+
+// The thresholds given either way round are the same (as OpenCV's,
+// which links through the smaller and starts from the larger).
+#test
+fun canny_thresholds_either_way() {
+    var img: Image8 = image.new(6, 6, Layout.Gray, 0u8)
+    for y in 0..6 {
+        for x in 3..6 {
+            img[(x, y, 0)] = if y < 2 { 200u8 } else { 60u8 }
+        }
+    }
+    let e = canny(img, 100.0f32, 300.0f32)
+    assert(canny(img, 300.0f32, 100.0f32) == e)
+    // the weak rows are linked to the strong ones
+    var n = 0
+    for v in e.data {
+        if v > 0u8 {
+            n += 1
+        }
+    }
+    assert(n == 8)
+}
+
+// The structure tensor of a picture's first channel, summed over `block` by
+// `block`, a row at a time: the products of Sobel's derivatives.
+struct Structure {
+    gx: Passes,
+    gy: Passes,
+    // the sums of gx * gx, of gx * gy and of gy * gy
+    sums: [Passes],
+    // what makes a step of full scale 1
+    scale: float64,
+}
+
+fun structure<S: Sample>(img: Image<S>, block: int, border: Border) -> Structure {
+    let (w, h) = (img.width, img.height)
+    let d = deriv_kernel(1, 3)
+    let s = deriv_kernel(0, 3)
+    let ones = list_m.filled(block, 1.0)
+    let sum = passes(w, h, 1, ones, ones, border)
+    return Structure { gx: passes(w, h, 1, d, s, border), gy: passes(w, h, 1, s, d, border), sums: [sum, sum, sum],
+        scale: 1.0 / (8.0 * (S.max_value().to_f32() as float64)) }
+}
+
+// The products xx, xy and yy of each x of `gx` and y of `gy`, both times `k`.
+#test([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], 2.0)[[[4.0, 16.0, 36.0], [16.0, 40.0, 72.0], [64.0, 100.0, 144.0]]]
+fun tensors(gx: [float64], gy: [float64], k: float64) -> [[float64]] {
+    var xx = gx
+    var xy = gx
+    var yy = gx
+    let done = if native() { gx.len() / 2 } else { 0 }
+    let ks = float64x2.splat(k)
+    for q in 0..done {
+        let a = float64x2.load(gx, 2 * q) * ks
+        let b = float64x2.load(gy, 2 * q) * ks
+        xx.store(2 * q, a * a)
+        xy.store(2 * q, a * b)
+        yy.store(2 * q, b * b)
+    }
+    for i in 2 * done..gx.len() {
+        let a = gx[i] * k
+        let b = gy[i] * k
+        xx[i] = a * a
+        xy[i] = a * b
+        yy[i] = b * b
+    }
+    return [xx, xy, yy]
+}
+
+impl Structure {
+    // Row `y` of the three sums, from the top down.
+    fun row<S: Sample>(var self, img: Image<S>, y: int) -> [[float64]] {
+        let w = img.width
+        let c = img.layout.channels()
+        while self.sums[0].lines.wants(y) {
+            let at = self.sums[0].lines.count
+            while self.gx.lines.wants(at) {
+                var line = list_m.filled(w, 0.0)
+                let first = self.gx.lines.count * w * c
+                if c == 1 {
+                    line.take_floats(0, img.data, first, w)
+                } else {
+                    for x in 0..w {
+                        line[x] = img.data[first + x * c].to_f32() as float64
+                    }
+                }
+                self.gx.lines.put(line)
+                self.gy.lines.put(line)
+            }
+            let three = tensors(self.gx.row(at), self.gy.row(at), self.scale)
+            for i in 0..3 {
+                self.sums[i].lines.put(three[i])
+            }
+        }
+        return [for s in self.sums { s.row(y) }]
+    }
+}
+
+// Harris's corner response of the first channel, det(M) - k·trace(M)²
+// with M the structure tensor summed over `block` by `block`.
+pub fun harris<S: Sample>(img: Image<S>, block: int = 3, k: float32 = 0.04f32, border: Border = Border.Reflect101) -> ImageF {
+    let w = img.width
+    let kk = k as float64
+    var r = list_m.filled(w * img.height, 0.0f32)
+    if r.len() > 0 {
+        var st = structure(img, block, border)
+        for y in 0..img.height {
+            let abc = st.row(img, y)
+            let (a, b, c) = (abc[0], abc[1], abc[2])
+            for x in 0..w {
+                let t = a[x] + c[x]
+                r[y * w + x] = (a[x] * c[x] - b[x] * b[x] - kk * t * t) as float32
+            }
+        }
+    }
+    return Image { width: img.width, height: img.height, layout: Layout.Gray, data: r }
+}
+
+// The clearest corners, strongest first, at most `max_corners` (all for 0) and
+// at least `min_distance` pixels apart. `quality` is how weak a corner may be,
+// compared with the strongest.
+pub fun good_features<S: Sample>(img: Image<S>, max_corners: int, quality: float32 = 0.01f32, min_distance: float32 = 10.0f32, block: int = 3) -> [Vec2] {
+    let w = img.width
+    let h = img.height
+    if w == 0 || h == 0 {
+        return []
+    }
+    var st = structure(img, block, Border.Reflect101)
+    var e = list_m.filled(w * h, 0.0)
+    var best = 0.0
+    for y in 0..h {
+        let abc = st.row(img, y)
+        let (a, b, c) = (abc[0], abc[1], abc[2])
+        for x in 0..w {
+            let m = (a[x] + c[x]) * 0.5
+            let d = (a[x] - c[x]) * 0.5
+            let v = m - (d * d + b[x] * b[x]).sqrt()
+            e[y * w + x] = v
+            if v > best {
+                best = v
+            }
+        }
+    }
+    let thr = best * (quality as float64)
+    var cands: [(float64, int)] = []
+    for y in 0..h {
+        for x in 0..w {
+            let v = e[y * w + x]
+            if !(v > thr) || v <= 0.0 {
+                continue
+            }
+            var is_max = true
+            for dy in -1..2 {
+                for dx in -1..2 {
+                    let xx = x + dx
+                    let yy = y + dy
+                    if xx >= 0 && yy >= 0 && xx < w && yy < h && e[yy * w + xx] > v {
+                        is_max = false
+                    }
+                }
+            }
+            if is_max {
+                cands.push((v, y * w + x))
+            }
+        }
+    }
+    cands.sort_by((p: (float64, int), q: (float64, int)) => p.0 > q.0)
+    let md = (min_distance as float64) * (min_distance as float64)
+    var out: [Vec2] = []
+    for (_, i) in cands {
+        let x = (i % w) as float64
+        let y = (i / w) as float64
+        var ok = true
+        for p in out {
+            let dx = (p.x as float64) - x
+            let dy = (p.y as float64) - y
+            if dx * dx + dy * dy < md {
+                ok = false
+                break
+            }
+        }
+        if ok {
+            out.push(Vec2 { x: x as float32, y: y as float32 })
+            if max_corners > 0 && out.len() >= max_corners {
+                break
+            }
+        }
+    }
+    return out
+}
+
+// The summed-area table of channel `channel`.
+#track_caller
+pub fun integral<S: Sample>(img: Image<S>, channel: int = 0) -> Integral {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    if channel < 0 || channel >= c {
+        panic(f"channel {channel} of a {img.layout} image")
+    }
+    if w == 0 || h == 0 {
+        // every sum is 0, and (w + 1) · (h + 1) may not fit
+        return Integral { width: w, height: h, sums: [] }
+    }
+    let s = w + 1
+    var sums = list_m.filled(s * (h + 1), 0.0)
+    for y in 0..h {
+        var row = 0.0
+        for x in 0..w {
+            row += img.data[(y * w + x) * c + channel].to_f32() as float64
+            sums[(y + 1) * s + x + 1] = sums[y * s + x + 1] + row
+        }
+    }
+    return Integral { width: w, height: h, sums: sums }
+}
+
+// The sums over each window of `tw` by `th` of `v` (one value a pixel,
+// w by h), from its summed-area table: (w - tw + 1) by (h - th + 1).
+fun window_sums(v: [float64], w: int, h: int, tw: int, th: int) -> [float64] {
+    let s = w + 1
+    var t = list_m.filled(s * (h + 1), 0.0)
+    for y in 0..h {
+        var row = 0.0
+        for x in 0..w {
+            row += v[y * w + x]
+            t[(y + 1) * s + x + 1] = t[y * s + x + 1] + row
+        }
+    }
+    let ow = w - tw + 1
+    let oh = h - th + 1
+    var out = list_m.filled(ow * oh, 0.0)
+    for y in 0..oh {
+        for x in 0..ow {
+            out[y * ow + x] = t[(y + th) * s + x + tw] - t[y * s + x + tw] - t[(y + th) * s + x] + t[y * s + x]
+        }
+    }
+    return out
+}
+
+// How well the small picture `t` fits at each position of `img`. `min_max`
+// finds the best place. A template larger than the picture is `Mismatch`.
+pub fun match_template<S: Sample>(img: Image<S>, t: Image<S>, method: Match = Match.Zncc) -> Result<ImageF, ImageError> {
+    if t.layout != img.layout || t.width > img.width || t.height > img.height || t.width == 0 || t.height == 0 {
+        return Err(ImageError.Mismatch(f"match_template: a {t.width}x{t.height} {t.layout} template in a {img.width}x{img.height} {img.layout} image"))
+    }
+    let c = img.layout.channels()
+    let w = img.width
+    let h = img.height
+    let tw = t.width
+    let th = t.height
+    let ow = w - tw + 1
+    let oh = h - th + 1
+    let src = to_f64(img)
+    let tf = to_f64(t)
+    var tsum = 0.0
+    var tsq = 0.0
+    for v in tf {
+        tsum += v
+        tsq += v * v
+    }
+    // per-pixel sums over the channels, for the window sums
+    var ps = list_m.filled(w * h, 0.0)
+    var pq = list_m.filled(w * h, 0.0)
+    for i in 0..w * h {
+        for k in 0..c {
+            let v = src[i * c + k]
+            ps[i] += v
+            pq[i] += v * v
+        }
+    }
+    let ws = window_sums(ps, w, h, tw, th)
+    let wq = window_sums(pq, w, h, tw, th)
+    // `Zncc` takes each channel's own mean off (as OpenCV): the window
+    // sums and the template's sum of each channel (gray's are the above)
+    let area = (tw * th) as float64
+    var wsc = [ws]
+    var tsc = [tsum]
+    if method == Match.Zncc && c > 1 {
+        wsc = []
+        tsc = list_m.filled(c, 0.0)
+        var plane = list_m.filled(w * h, 0.0)
+        for k in 0..c {
+            for i in 0..w * h {
+                plane[i] = src[i * c + k]
+            }
+            wsc.push(window_sums(plane, w, h, tw, th))
+        }
+        for i in 0..tf.len() {
+            tsc[i % c] += tf[i]
+        }
+    }
+    var tmean2 = 0.0
+    for k in 0..tsc.len() {
+        tmean2 += tsc[k] * tsc[k] / area
+    }
+    var out = list_m.filled(ow * oh, 0.0f32)
+    let rw = tw * c
+    for y in 0..oh {
+        for x in 0..ow {
+            var cross = 0.0
+            for ty in 0..th {
+                let sb = ((y + ty) * w + x) * c
+                let tb = ty * rw
+                for i in 0..rw {
+                    cross += src[sb + i] * tf[tb + i]
+                }
+            }
+            let o = y * ow + x
+            let iq = wq[o]
+            let score = match method {
+                Ssd => iq - 2.0 * cross + tsq
+                Ncc => {
+                    let d = (iq * tsq).sqrt()
+                    if d > 0.0 { cross / d } else { 0.0 }
+                }
+                Zncc => {
+                    var num = cross
+                    var vi = iq
+                    for k in 0..wsc.len() {
+                        let sk = wsc[k][o]
+                        num -= sk * tsc[k] / area
+                        vi -= sk * sk / area
+                    }
+                    let vt = tsq - tmean2
+                    if vi > 0.0 && vt > 0.0 { num / (vi * vt).sqrt() } else { 0.0 }
+                }
+            }
+            out[o] = score as float32
+        }
+    }
+    return Ok(Image { width: ow, height: oh, layout: Layout.Gray, data: out })
+}
+
+// The smallest and largest value of channel `channel` and where each is
+// first (row by row).
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [2.0f32, -1.0f32, 5.0f32] }, 0)[Extremes { min: -1.0f32, max: 5.0f32, min_x: 1, min_y: 0, max_x: 2, max_y: 0 }]
+#track_caller
+pub fun min_max(f: ImageF, channel: int = 0) -> Extremes {
+    let c = f.layout.channels()
+    if f.width == 0 || f.height == 0 || channel < 0 || channel >= c {
+        panic(f"min_max of channel {channel} of a {f.width}x{f.height} {f.layout} image")
+    }
+    var mn = f.data[channel]
+    var mx = mn
+    var mi = 0
+    var xi = 0
+    for i in 1..f.width * f.height {
+        let v = f.data[i * c + channel]
+        if v < mn {
+            mn = v
+            mi = i
+        }
+        if v > mx {
+            mx = v
+            xi = i
+        }
+    }
+    return Extremes { min: mn, max: mx, min_x: mi % f.width, min_y: mi / f.width, max_x: xi % f.width, max_y: xi / f.width }
+}
+
+#test
+fun corners_and_matching() {
+    // a bright square on black: its corners are the strongest responses
+    var img: Image8 = image.new(12, 12, Layout.Gray, 0u8)
+    for y in 3..9 {
+        for x in 3..9 {
+            img[(x, y, 0)] = 255u8
+        }
+    }
+    let r = harris(img)
+    let e = min_max(r)
+    assert(e.max > 0.0f32 && e.min < 0.0f32)
+    let pts = good_features(img, 4, 0.1f32, 3.0f32)
+    assert(pts.len() == 4)
+    for p in pts {
+        assert((p.x == 3.0f32 || p.x == 8.0f32) && (p.y == 3.0f32 || p.y == 8.0f32))
+    }
+    let t: Image8 = Image { width: 2, height: 2, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 255u8] }
+    let m = match_template(img, t).expect("fits")
+    assert(m.width == 11 && m.height == 11)
+    let best = min_max(m)
+    assert(best.max_x == 2 && best.max_y == 2 && best.max > 0.999f32)
+    let ssd = match_template(img, t, Match.Ssd).expect("fits")
+    let low = min_max(ssd)
+    assert(low.min == 0.0f32 && low.min_x == 2 && low.min_y == 2)
+    let ncc = match_template(img, t, Match.Ncc).expect("fits")
+    assert(ncc.data[0] == 0.0f32)
+    let ii = integral(img)
+    assert(ii.sum(image.rect(0, 0, 12, 12)) == 36.0 * 255.0)
+    assert(ii.sum(image.rect(2, 2, 2, 2)) == 255.0)
+    assert(ii.sum(image.rect(-5, -5, 3, 3)) == 0.0)
+    match match_template(t, img) {
+        Ok(_) => assert(false)
+        Err(_) => {}
+    }
+    // colour: each channel's mean off (numpy, after OpenCV's
+    // TM_CCOEFF_NORMED: 0.9992026, -0.98272586, 0.7835006)
+    let ci: Image8 = Image { width: 4, height: 1, layout: Layout.Rgb, data: [10u8, 200u8, 30u8, 40u8, 50u8, 90u8, 20u8, 220u8, 60u8, 0u8, 0u8, 0u8] }
+    let ct: Image8 = Image { width: 2, height: 1, layout: Layout.Rgb, data: [10u8, 200u8, 30u8, 40u8, 60u8, 80u8] }
+    let cz = match_template(ci, ct).expect("fits")
+    let want = [0.9992026f32, -0.98272586f32, 0.7835006f32]
+    for i in 0..3 {
+        assert((cz.data[i] - want[i]).abs() < 0.000001f32)
+    }
+}

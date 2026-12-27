@@ -1,0 +1,235 @@
+// std.draw.paint: colours, gradients and pictures as what a canvas draws with.
+// Internal to std.draw.
+
+import std.image as image
+from std.image import Image, Image8, Color, Layout
+from std.linalg.vector32 import Vec2, vec2
+from std.linalg.matrix32 import Mat3
+import std.float as fl // `clamp`, `floor`, `sqrt`
+import std.list as list_m
+import std.option as option_m // `unwrap_or`
+
+// --- paints ------------------------------------------------------------------
+
+// A gradient's colour at `offset` (0 to 1).
+#derive(Eq)
+pub struct Stop {
+    offset: float32,
+    color: Color,
+}
+
+// The colour at `offset` of a gradient.
+#test(0.5f32, image.rgb(1u8, 2u8, 3u8))[Stop { offset: 0.5f32, color: image.rgb(1u8, 2u8, 3u8) }]
+pub fun stop(offset: float32, color: Color) -> Stop {
+    return Stop { offset: offset, color: color }
+}
+
+// A change of colour along a line from `start` to `end`, or from `start`
+// outwards to `radius`. Made by `linear_gradient` and `radial_gradient`.
+#derive(Eq)
+pub struct Gradient {
+    start: Vec2,
+    end: Vec2,
+    radius: float32,
+    stops: [Stop],
+}
+
+// What a shape is filled with: one colour, a gradient, or an image repeated
+// in both directions from the user space's origin.
+#derive(Eq)
+pub enum Paint {
+    Solid(Color)
+    Linear(Gradient)
+    Radial(Gradient)
+    Pattern(Image8)
+}
+
+// The linear gradient from `(x0, y0)` to `(x1, y1)` through `stops`.
+#test(1.0f32, 2.0f32, 3.0f32, 4.0f32, [])[Paint.Linear(Gradient { start: vec2(1.0, 2.0), end: vec2(3.0, 4.0), radius: 0.0f32, stops: [] })]
+pub fun linear_gradient(x0: float32, y0: float32, x1: float32, y1: float32, stops: [Stop]) -> Paint {
+    return Paint.Linear(Gradient { start: vec2(x0, y0), end: vec2(x1, y1), radius: 0.0, stops: stops })
+}
+
+// The radial gradient around `(cx, cy)` out to `r` through `stops`.
+#test(1.0f32, 2.0f32, 3.0f32, [])[Paint.Radial(Gradient { start: vec2(1.0, 2.0), end: vec2(1.0, 2.0), radius: 3.0f32, stops: [] })]
+pub fun radial_gradient(cx: float32, cy: float32, r: float32, stops: [Stop]) -> Paint {
+    return Paint.Radial(Gradient { start: vec2(cx, cy), end: vec2(cx, cy), radius: r, stops: stops })
+}
+
+// The gradient's colours at 256 offsets, straight alpha, interpolated
+// premultiplied between the stops.
+fun gradient_table(stops: [Stop]) -> [Color] {
+    var out: [Color] = []
+    if stops.len() == 0 {
+        return list_m.filled(256, Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 })
+    }
+    // offsets clamped to 0..1 and made non-decreasing
+    var offs: [float32] = []
+    var prev: float32 = 0.0
+    for s in stops {
+        var o = s.offset.clamp(0.0, 1.0)
+        if o < prev {
+            o = prev
+        }
+        offs.push(o)
+        prev = o
+    }
+    var k = 0
+    for i in 0..256 {
+        let t = (i as float32) / 255.0f32
+        while k < stops.len() && offs[k] < t {
+            k += 1
+        }
+        if k == 0 {
+            out.push(stops[0].color)
+        } else if k == stops.len() {
+            out.push(stops[^1].color)
+        } else {
+            let a = stops[k - 1].color
+            let b = stops[k].color
+            let span = offs[k] - offs[k - 1]
+            let f = if span > 0.0f32 { (t - offs[k - 1]) / span } else { 1.0f32 }
+            out.push(mix_premultiplied(a, b, f))
+        }
+    }
+    return out
+}
+
+// `a` to `b` by `f`, interpolated premultiplied, back to straight alpha.
+#test(image.rgba(255u8, 0u8, 0u8, 255u8), image.rgba(0u8, 0u8, 255u8, 0u8), 0.5f32)[image.rgba(255u8, 0u8, 0u8, 128u8)]
+#test(image.rgb(0u8, 0u8, 0u8), image.rgb(255u8, 255u8, 255u8), 0.25f32)[image.rgb(64u8, 64u8, 64u8)]
+fun mix_premultiplied(a: Color, b: Color, f: float32) -> Color {
+    let fa = (a.a as float32) * (1.0f32 - f)
+    let fb = (b.a as float32) * f
+    let alpha = fa + fb
+    if alpha <= 0.0f32 {
+        return Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
+    }
+    let r = ((a.r as float32) * fa + (b.r as float32) * fb) / alpha
+    let g = ((a.g as float32) * fa + (b.g as float32) * fb) / alpha
+    let bl = ((a.b as float32) * fa + (b.b as float32) * fb) / alpha
+    return Color { r: unorm(r), g: unorm(g), b: unorm(bl), a: unorm(alpha) }
+}
+
+// A float of 0 to 255 rounded to a uint8.
+#test(127.5f32)[128u8]
+#test(-3.0f32)[0u8]
+#test(300.0f32)[255u8]
+pub fun unorm(v: float32) -> uint8 {
+    if !(v > 0.0f32) {
+        return 0u8
+    }
+    if v >= 255.0f32 {
+        return 255u8
+    }
+    return (v + 0.5f32) as uint8
+}
+
+// A paint ready for pixels: the gradient's table, and the inverse of the
+// transform that takes user space to the canvas.
+struct Shader {
+    kind: int, // 0 solid, 1 linear, 2 radial, 3 pattern
+    solid: Color,
+    table: [Color],
+    // the inverse transform's rows: user x = m00 x + m01 y + m02, user y = m10 x + m11 y + m12
+    m00: float32,
+    m01: float32,
+    m02: float32,
+    m10: float32,
+    m11: float32,
+    m12: float32,
+    // linear: t = (p - start) · axis; radial: t = |p - start| / radius
+    sx: float32,
+    sy: float32,
+    ax: float32,
+    ay: float32,
+    inv_r: float32,
+    pattern: Image8,
+}
+
+pub fun shader(paint: Paint, m: Mat3) -> Shader {
+    let inv = m.inverse().unwrap_or(Mat3.identity())
+    let none: [uint8] = []
+    let empty = Image { width: 0, height: 0, layout: Layout.Rgba, data: none }
+    var s = Shader { kind: 0, solid: Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }, table: [], m00: inv.x_axis.x,
+        m01: inv.y_axis.x, m02: inv.z_axis.x, m10: inv.x_axis.y, m11: inv.y_axis.y, m12: inv.z_axis.y, sx: 0.0,
+        sy: 0.0, ax: 0.0, ay: 0.0, inv_r: 0.0, pattern: empty }
+    match paint {
+        Solid(c) => {
+            s.solid = c
+        }
+        Linear(g) => {
+            s.kind = 1
+            s.table = gradient_table(g.stops)
+            s.sx = g.start.x
+            s.sy = g.start.y
+            let d = g.end - g.start
+            let l2 = d.length_squared()
+            if l2 > 0.0f32 {
+                s.ax = d.x / l2
+                s.ay = d.y / l2
+            }
+        }
+        Radial(g) => {
+            s.kind = 2
+            s.table = gradient_table(g.stops)
+            s.sx = g.start.x
+            s.sy = g.start.y
+            if g.radius > 0.0f32 {
+                s.inv_r = 1.0f32 / g.radius
+            }
+        }
+        Pattern(img) => {
+            s.kind = 3
+            s.pattern = img
+            if img.width == 0 || img.height == 0 {
+                s.kind = 0
+            }
+        }
+    }
+    return s
+}
+
+impl Shader {
+    // The paint's colour at the centre of the canvas pixel `(x, y)`.
+    fun at(self, x: int, y: int) -> Color {
+        let px = (x as float32) + 0.5f32
+        let py = (y as float32) + 0.5f32
+        let ux = self.m00 * px + self.m01 * py + self.m02
+        let uy = self.m10 * px + self.m11 * py + self.m12
+        if self.kind == 1 {
+            let t = (ux - self.sx) * self.ax + (uy - self.sy) * self.ay
+            return self.table[table_index(t)]
+        }
+        if self.kind == 2 {
+            let dx = ux - self.sx
+            let dy = uy - self.sy
+            return self.table[table_index((dx * dx + dy * dy).sqrt() * self.inv_r)]
+        }
+        let w = self.pattern.width
+        let h = self.pattern.height
+        var ix = (ux.floor()) as int64 % (w as int64)
+        var iy = (uy.floor()) as int64 % (h as int64)
+        if ix < 0 {
+            ix += w as int64
+        }
+        if iy < 0 {
+            iy += h as int64
+        }
+        return self.pattern.color_at(ix as int, iy as int)
+    }
+}
+
+// The entry of a 256-colour table for `t` of 0 to 1, clamped.
+#test(-1.0f32)[0]
+#test(0.5f32)[128]
+#test(2.0f32)[255]
+pub fun table_index(t: float32) -> int {
+    if !(t > 0.0f32) {
+        return 0
+    }
+    if t >= 1.0f32 {
+        return 255
+    }
+    return (t * 255.0f32 + 0.5f32) as int
+}

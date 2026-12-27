@@ -26,7 +26,7 @@ The dense network gains more than from K1's loops because the optimizer's three 
 ## What exists
 
 - **K1's loops** (MYLA-2034, MYLA-2231 and MYLA-2232 on the branch `claude/k1-nn-float32`, not merged): eight loops in `selfhost/runtime_vectors.my`, 708 lines that write assembly for SSE2, NEON and simd128, as primitives only std may call. They reach C's speed. Each new loop would be another 60 to 100 lines in three instruction sets.
-- **D645** put vector types off until three loops are on record that somebody needed and K1's set doesn't cover. They are now: the three of nn's optimizer (`fade_and_add`, `fade_and_add_squares`, `step_down` in [[lib/nn/kernels.my]]). The passes of `gaussian_blur` and `resize` in [[lib/std/image/imgproc.my]] are candidates besides.
+- **D645** put vector types off until three loops are on record that somebody needed and K1's set doesn't cover. They are now: the three of nn's optimizer (`fade_and_add`, `fade_and_add_squares`, `step_down` in [[lib/nn/kernels.my]]). The passes of `gaussian_blur` and `resize` in [[lib/std/image/imgproc/imgproc.my]] are candidates besides.
 - **Functions the compiler knows by name** exist: `list.filled` has a body in [[lib/std/list.my]], and the lowering and the interpreter replace a call of it. The proposal is that mechanism, for more functions.
 - **Floats live in registers** on x86-64 (`%xmm2` to `%xmm15`) and aarch64. When [[Project/Proposals/Hardware-acceleration]] estimated vector types at 3,000 to 5,000 lines, the aarch64 half of that was missing. Vectors use the same registers.
 - **Element checks leave loops** ([[MYLA-1919]]). The pass already takes an index of the form `start + 4 * q`: for `for q in 0..n / 4 { let j = q * 4; s += xs[y + j] * xs[y + j + 3] }` today's compiler makes one test before the loop and none in it.
@@ -437,7 +437,7 @@ fun main() {
 | [[lib/std/digest.my]], SHA-256, 224 times in the unrolled rounds | the word doubled to 64 bits, then shifted | two or three rotations |
 | the same, MD5 and SHA-1 | `t = a >> 25u32; a = (a << 7u32) \| t` | `a.rotate_left(7)` |
 | [[lib/std/random.my]] | `(x << 7) \| (x >> 57)`, and a `mul_hi` of its own | `x.rotate_left(7)`, `x.mul_high(n)` |
-| [[lib/std/image/imgproc.my]] | its own `popcount64` | `count_ones`, which `std.int` has |
+| [[lib/std/image/imgproc/imgproc.my]] | its own `popcount64` | `count_ones`, which `std.int` has |
 | [[lib/std/bigint.my]] | 32-bit limbs in `uint64` sums, seven loops | 64-bit limbs with `add_carry` and `mul_high`: a rewrite, a task of its own |
 | [[lib/std/rt.my]] | the primitives `__rotl`, `__bsr64` | stay: the seed compiles them |
 

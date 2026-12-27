@@ -1,0 +1,907 @@
+// std.image.imgproc.features: FAST and ORB features, their matches, and the
+// maps estimated from them. Internal to std.image.imgproc.
+
+import std.image as image
+from std.image import Image, Image8, Layout
+from std.linalg.vector32 import Vec2
+from std.linalg.matrix32 import Mat3
+import std.float as fl
+import std.list as list_m
+import std.option as option_m // `expect`
+import std.int as int_m // `count_ones`
+import std.random as random
+from .pixels import Border, Filter, clampi, iabs, ifloor, round_even, border_at, quantize
+from .color import gray, gaussian_kernel
+from .geometry import resize, mat_rows, solve, mat_of_rows
+
+// ---- features ----
+
+// A place that can be recognized: where it is, how clear (`score`), its
+// direction in degrees, and at which size it was found (`octave`).
+#derive(Eq)
+pub struct Keypoint {
+    pt: Vec2,
+    score: float32,
+    angle: float32,
+    octave: int,
+}
+
+// A place that can be recognized, and a description (`descriptor`) to compare
+// it by.
+#derive(Eq)
+pub struct Feature {
+    keypoint: Keypoint,
+    descriptor: [uint64],
+}
+
+// Feature `a` of the first list belongs to feature `b` of the second. The
+// smaller `distance`, the more alike they are.
+#derive(Eq)
+pub struct FeatureMatch {
+    a: int,
+    b: int,
+    distance: int,
+}
+
+// The 16 pixels of FAST's circle of radius 3, in order around it.
+fun fast_circle() -> [(int, int)] {
+    return [(0, 3), (1, 3), (2, 2), (3, 1), (3, 0), (3, -1), (2, -2), (1, -3),
+        (0, -3), (-1, -3), (-2, -2), (-3, -1), (-3, 0), (-3, 1), (-2, 2), (-1, 3)]
+}
+
+// FAST-9's score of a pixel whose circle differs by `d` (the pixel minus
+// each circle pixel): the largest `t` at which nine contiguous pixels are
+// all brighter or all darker by more than `t`, at least `threshold - 1`
+// (OpenCV's `cornerScore`).
+fun fast_score(d: [int], threshold: int) -> int {
+    var best = threshold
+    for k in 0..16 {
+        var lo = d[k]
+        var hi = d[k]
+        for j in 1..9 {
+            let v = d[(k + j) % 16]
+            if v < lo {
+                lo = v
+            }
+            if v > hi {
+                hi = v
+            }
+        }
+        if lo > best {
+            best = lo
+        }
+        if -hi > best {
+            best = -hi
+        }
+    }
+    return best - 1
+}
+
+// Corners, found very quickly: pixels where a part of the circle around them
+// is brighter or darker by more than `threshold`. With `nms` only the best of
+// neighbours.
+#test(Image { width: 7, height: 7, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 200u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] }, 50, true)[[Keypoint { pt: Vec2 { x: 3.0, y: 3.0 }, score: 199.0, angle: 0.0, octave: 0 }]]
+pub fun fast(img: Image8, threshold: int, nms: bool = true) -> [Keypoint] {
+    let g = gray(img)
+    let w = g.width
+    let h = g.height
+    var out: [Keypoint] = []
+    if w < 7 || h < 7 {
+        return out
+    }
+    let t = clampi(threshold, 0, 255)
+    var offs = list_m.filled(16, 0)
+    let circle = fast_circle()
+    for k in 0..16 {
+        let (dx, dy) = circle[k]
+        offs[k] = dy * w + dx
+    }
+    let px = g.data
+    var score = list_m.filled(w * h, 0)
+    var d = list_m.filled(16, 0)
+    var corners: [int] = []
+    for y in 3..h - 3 {
+        for x in 3..w - 3 {
+            let p = y * w + x
+            let v = px[p] as int
+            // the quick test: of the pixels 0, 4, 8 and 12, two contiguous
+            // ones must differ by more than t
+            let hi = v + t
+            let lo = v - t
+            // nine contiguous pixels hold pixel 0 or 8
+            let a0 = px[p + offs[0]] as int
+            let a8 = px[p + offs[8]] as int
+            if a0 <= hi && a0 >= lo && a8 <= hi && a8 >= lo {
+                continue
+            }
+            let a4 = px[p + offs[4]] as int
+            let a12 = px[p + offs[12]] as int
+            let b = (if a0 > hi { 1 } else { 0 }) + (if a4 > hi { 1 } else { 0 }) + (if a8 > hi { 1 } else { 0 }) + (if a12 > hi { 1 } else { 0 })
+            let k = (if a0 < lo { 1 } else { 0 }) + (if a4 < lo { 1 } else { 0 }) + (if a8 < lo { 1 } else { 0 }) + (if a12 < lo { 1 } else { 0 })
+            if b < 2 && k < 2 {
+                continue
+            }
+            for j in 0..16 {
+                d[j] = v - px[p + offs[j]] as int
+            }
+            // nine contiguous above t, or below -t
+            var run_hi = 0
+            var run_lo = 0
+            var corner = false
+            for j in 0..25 {
+                let e = d[j % 16]
+                run_hi = if e < -t { run_hi + 1 } else { 0 }
+                run_lo = if e > t { run_lo + 1 } else { 0 }
+                if run_hi >= 9 || run_lo >= 9 {
+                    corner = true
+                    break
+                }
+            }
+            if corner {
+                score[p] = fast_score(d, t)
+                corners.push(p)
+            }
+        }
+    }
+    for p in corners {
+        let s = score[p]
+        if nms {
+            if !(s > score[p - w - 1] && s > score[p - w] && s > score[p - w + 1] && s > score[p - 1] && s > score[p + 1] && s > score[p + w - 1] && s > score[p + w] && s > score[p + w + 1]) {
+                continue
+            }
+        }
+        out.push(Keypoint { pt: Vec2 { x: (p % w) as float32, y: (p / w) as float32 }, score: s as float32, angle: 0.0f32, octave: 0 })
+    }
+    return out
+}
+
+// ORB's 256 tests: pairs of points (x1, y1, x2, y2) in a patch centred on
+// the keypoint, each coordinate drawn from a normal distribution of σ 6.2
+// (a fifth of the 31-pixel patch, as Calonder et al.'s BRIEF draws them),
+// rounded and held to -13..13, by Box and Muller's method over the
+// generator `random.seeded(0x4F5242)` ("ORB"): so the pattern is fixed,
+// but not OpenCV's learnt table (which isn't reproduced here).
+fun orb_pattern() -> [int] {
+    var rng = random.seeded(0x4F5242u64)
+    var out = list_m.filled(1024, 0)
+    var k = 0
+    while k < 1024 {
+        let u1 = 1.0 - rng.float()
+        let u2 = rng.float()
+        let r = (-2.0 * u1.ln()).sqrt() * 6.2
+        for z in [r * (fl.TAU * u2).cos(), r * (fl.TAU * u2).sin()] {
+            out[k] = clampi(round_even(z), -13, 13)
+            k += 1
+        }
+    }
+    return out
+}
+
+// The patch radius of ORB's orientation and the border it keeps clear.
+const ORB_RADIUS: int = 15
+const ORB_EDGE: int = 20
+
+// How far a turned test point reaches from the keypoint: round(13·√2).
+const ORB_REACH: int = 18
+
+// The level `px` (w by h) blurred by the 7 by 7 Gaussian `k` (integer
+// weights of 4096 in all, the border `Reflect101`) in the square of
+// ORB_REACH around (x, y), row by row, unnormalised (4096² times).
+fun orb_patch(px: [uint8], w: int, h: int, x: int, y: int, k: [int32]) -> [int64] {
+    let pr = ORB_REACH
+    let side = 2 * pr + 1
+    let rows = side + 6
+    // the rows filtered first, 3 more above and below
+    var t = list_m.filled(rows * side, 0)
+    var cols = list_m.filled(rows, 0)
+    for i in 0..rows {
+        cols[i] = border_at(x - pr - 3 + i, w, Border.Reflect101)
+    }
+    let k0 = k[0] as int
+    let k1 = k[1] as int
+    let k2 = k[2] as int
+    let k3 = k[3] as int
+    for j in 0..rows {
+        let r = border_at(y - pr - 3 + j, h, Border.Reflect101) * w
+        for i in 0..side {
+            // the kernel is symmetric: k[6 - d] = k[d]
+            t[j * side + i] = k0 * ((px[r + cols[i]] as int) + (px[r + cols[i + 6]] as int)) + k1 * ((px[r + cols[i + 1]] as int) + (px[r + cols[i + 5]] as int)) +
+                k2 * ((px[r + cols[i + 2]] as int) + (px[r + cols[i + 4]] as int)) + k3 * (px[r + cols[i + 3]] as int)
+        }
+    }
+    var out = list_m.filled(side * side, 0i64)
+    for j in 0..side {
+        for i in 0..side {
+            var acc: int64 = 0
+            for d in 0..7 {
+                acc += (k[d] as int64) * (t[(j + d) * side + i] as int64)
+            }
+            out[j * side + i] = acc
+        }
+    }
+    return out
+}
+
+// The intensity centroid's angle in degrees, 0 to 360, of the disc of
+// radius 15 around (x, y).
+fun orb_angle(px: [uint8], w: int, x: int, y: int) -> float32 {
+    var m10: int64 = 0
+    var m01: int64 = 0
+    let r = ORB_RADIUS
+    for v in -r..r + 1 {
+        let u = ifloor(((r * r - v * v) as float64).sqrt())
+        let row = (y + v) * w + x
+        for uu in -u..u + 1 {
+            let p = (px[row + uu] as int) as int64
+            m10 += (uu as int64) * p
+            m01 += (v as int64) * p
+        }
+    }
+    var a = (m01 as float64).atan2(m10 as float64).to_degrees()
+    if a < 0.0 {
+        a += 360.0
+    }
+    if a >= 360.0 {
+        a = 0.0
+    }
+    return a as float32
+}
+
+// Harris's response at (x, y) over the 7 by 7 block around it, of the
+// 3 by 3 Sobel derivatives (k 0.04, in units of 0 to 1).
+fun orb_harris(px: [uint8], w: int, x: int, y: int) -> float64 {
+    var a = 0.0
+    var b = 0.0
+    var c = 0.0
+    for dy in -3..4 {
+        for dx in -3..4 {
+            let p = (y + dy) * w + x + dx
+            let gx = ((px[p - w + 1] as int) + 2 * (px[p + 1] as int) + (px[p + w + 1] as int) - (px[p - w - 1] as int) - 2 * (px[p - 1] as int) - (px[p + w - 1] as int)) as float64
+            let gy = ((px[p + w - 1] as int) + 2 * (px[p + w] as int) + (px[p + w + 1] as int) - (px[p - w - 1] as int) - 2 * (px[p - w] as int) - (px[p - w + 1] as int)) as float64
+            a += gx * gx
+            b += gy * gy
+            c += gx * gy
+        }
+    }
+    let s = 1.0 / (8.0 * 255.0 * 49.0)
+    let s4 = s * s * s * s
+    return (a * b - c * c) * s4 - 0.04 * (a + b) * (a + b) * s4
+}
+
+// The best `n` of `ks` by score (ties in their order).
+fun best_keypoints(ks: [Keypoint], n: int) -> [Keypoint] {
+    if ks.len() <= n {
+        return ks
+    }
+    var s = ks.sorted_by((p: Keypoint, q: Keypoint) => p.score > q.score)
+    s.truncate(n)
+    return s
+}
+
+// Up to `n` features of the picture: corners at several sizes, each with a
+// description to compare it by.
+pub fun orb(img: Image8, n: int = 500) -> [Feature] {
+    let base = gray(img)
+    let levels = 8
+    let factor = 1.0 / 1.2
+    var out: [Feature] = []
+    if n <= 0 {
+        return out
+    }
+    let pattern = orb_pattern()
+    let gk = quantize(gaussian_kernel(2.0, 3), 4096)
+    // the features each level is given: geometric in the area
+    var per_level = list_m.filled(levels, 0)
+    let first = (n as float64) * (1.0 - factor) / (1.0 - factor.powi(levels))
+    var given = 0
+    for l in 0..levels - 1 {
+        per_level[l] = round_even(first * factor.powi(l))
+        given += per_level[l]
+    }
+    per_level[levels - 1] = if n > given { n - given } else { 0 }
+    var scale = 1.0
+    var level = base
+    for l in 0..levels {
+        let lw = round_even((base.width as float64) / scale)
+        let lh = round_even((base.height as float64) / scale)
+        if lw < 2 * ORB_EDGE + 1 || lh < 2 * ORB_EDGE + 1 {
+            break
+        }
+        if l > 0 {
+            level = resize(level, lw, lh, Filter.Bilinear)
+        }
+        let px = level.data
+        var ks: [Keypoint] = []
+        for k in fast(level, 20, true) {
+            let x = k.pt.x as int
+            let y = k.pt.y as int
+            if x >= ORB_EDGE && y >= ORB_EDGE && x < lw - ORB_EDGE && y < lh - ORB_EDGE {
+                ks.push(k)
+            }
+        }
+        ks = best_keypoints(ks, 2 * per_level[l])
+        var hs: [Keypoint] = []
+        for k in ks {
+            let x = k.pt.x as int
+            let y = k.pt.y as int
+            hs.push(Keypoint { pt: k.pt, score: orb_harris(px, lw, x, y) as float32, angle: 0.0f32, octave: l })
+        }
+        hs = best_keypoints(hs, per_level[l])
+        if hs.len() > 0 {
+            let pr = ORB_REACH
+            let side = 2 * pr + 1
+            for k in hs {
+                let x = k.pt.x as int
+                let y = k.pt.y as int
+                let ang = orb_angle(px, lw, x, y)
+                let rad = (ang as float64).to_radians()
+                let ca = rad.cos()
+                let sa = rad.sin()
+                var desc = [0u64, 0u64, 0u64, 0u64]
+                let blurred = orb_patch(px, lw, lh, x, y, gk)
+                let centre = pr * side + pr
+                for t in 0..256 {
+                    let x1 = pattern[4 * t] as float64
+                    let y1 = pattern[4 * t + 1] as float64
+                    let x2 = pattern[4 * t + 2] as float64
+                    let y2 = pattern[4 * t + 3] as float64
+                    let p1 = centre + round_even(x1 * sa + y1 * ca) * side + round_even(x1 * ca - y1 * sa)
+                    let p2 = centre + round_even(x2 * sa + y2 * ca) * side + round_even(x2 * ca - y2 * sa)
+                    if blurred[p1] < blurred[p2] {
+                        desc[t / 64] = desc[t / 64] | (1u64 << ((t % 64) as uint64))
+                    }
+                }
+                let kp = Keypoint {
+                    pt: Vec2 { x: ((x as float64) * scale) as float32, y: ((y as float64) * scale) as float32 },
+                    score: k.score,
+                    angle: ang,
+                    octave: l,
+                }
+                out.push(Feature { keypoint: kp, descriptor: desc })
+            }
+        }
+        scale *= 1.2
+    }
+    return out
+}
+
+// How different two descriptors are: 0 for equal ones, at most 256.
+#test([1u64, 0u64, 0u64, 3u64], [0u64, 0u64, 0u64, 1u64])[2]
+pub fun hamming(a: [uint64], b: [uint64]) -> int {
+    var d = 0
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for k in 0..n {
+        d += (a[k] ^ b[k]).count_ones()
+    }
+    return d
+}
+
+// For each feature of `a` the most similar one of `b`. With `cross_check` only
+// pairs that choose each other.
+pub fun match_features(a: [Feature], b: [Feature], cross_check: bool = true) -> [FeatureMatch] {
+    var out: [FeatureMatch] = []
+    if a.len() == 0 || b.len() == 0 {
+        return out
+    }
+    let na = a.len()
+    let nb = b.len()
+    // the descriptors flat, four words each
+    var da = list_m.filled(4 * na, 0u64)
+    var db = list_m.filled(4 * nb, 0u64)
+    for i in 0..na {
+        for k in 0..4 {
+            da[4 * i + k] = a[i].descriptor[k]
+        }
+    }
+    for j in 0..nb {
+        for k in 0..4 {
+            db[4 * j + k] = b[j].descriptor[k]
+        }
+    }
+    var best_a = list_m.filled(na, -1)
+    var dist_a = list_m.filled(na, 257)
+    var best_b = list_m.filled(nb, -1)
+    var dist_b = list_m.filled(nb, 257)
+    for i in 0..na {
+        let a0 = da[4 * i]
+        let a1 = da[4 * i + 1]
+        let a2 = da[4 * i + 2]
+        let a3 = da[4 * i + 3]
+        for j in 0..nb {
+            let d = (a0 ^ db[4 * j]).count_ones() + (a1 ^ db[4 * j + 1]).count_ones() + (a2 ^ db[4 * j + 2]).count_ones() + (a3 ^ db[4 * j + 3]).count_ones()
+            if d < dist_a[i] {
+                dist_a[i] = d
+                best_a[i] = j
+            }
+            if d < dist_b[j] {
+                dist_b[j] = d
+                best_b[j] = i
+            }
+        }
+    }
+    for i in 0..na {
+        let j = best_a[i]
+        if cross_check && best_b[j] != i {
+            continue
+        }
+        out.push(FeatureMatch { a: i, b: j, distance: dist_a[i] })
+    }
+    return out
+}
+
+#test
+fun features() {
+    // a bright square: FAST finds its four corners
+    var img: Image8 = image.new(16, 16, Layout.Gray, 10u8)
+    for y in 5..11 {
+        for x in 5..11 {
+            img[(x, y, 0)] = 200u8
+        }
+    }
+    // (its corners' neighbours score as high, so suppression leaves none)
+    let ks = fast(img, 40, false)
+    assert(ks.len() >= 4 && fast(img, 40, true).len() == 0)
+    for k in ks {
+        let x = k.pt.x as int
+        let y = k.pt.y as int
+        assert((iabs(x - 5) <= 2 || iabs(x - 10) <= 2) && (iabs(y - 5) <= 2 || iabs(y - 10) <= 2))
+        assert(k.score == 189.0f32)
+    }
+    let pat = orb_pattern()
+    assert(pat.len() == 1024 && pat.all((v: int) => v >= -13 && v <= 13))
+    let f1 = Feature { keypoint: ks[0], descriptor: [1u64, 2u64, 3u64, 4u64] }
+    let f2 = Feature { keypoint: ks[1], descriptor: [1u64, 2u64, 3u64, 5u64] }
+    let f3 = Feature { keypoint: ks[2], descriptor: [0u64, 0u64, 0u64, 0u64] }
+    let ms = match_features([f1, f3], [f3, f2])
+    assert(ms == [FeatureMatch { a: 0, b: 1, distance: 1 }, FeatureMatch { a: 1, b: 0, distance: 0 }])
+    let one = match_features([f1, f2], [f2])
+    assert(one == [FeatureMatch { a: 1, b: 0, distance: 0 }])
+    assert(match_features([f1, f2], [f2], false).len() == 2)
+    // too small for ORB's border
+    assert(orb(img).len() == 0)
+}
+
+// ---- geometry estimation ----
+
+// The eigenvector of the smallest eigenvalue of the symmetric n by n `a`
+// (row by row), by cyclic Jacobi rotations.
+fun smallest_eigenvector(a0: [float64], n: int) -> [float64] {
+    var a = a0
+    var v = list_m.filled(n * n, 0.0)
+    for i in 0..n {
+        v[i * n + i] = 1.0
+    }
+    var scale = 0.0
+    for i in 0..n * n {
+        scale += a[i] * a[i]
+    }
+    for _ in 0..60 {
+        var off = 0.0
+        for p in 0..n {
+            for q in p + 1..n {
+                off += a[p * n + q] * a[p * n + q]
+            }
+        }
+        if !(off > scale * 0.000000000000000000000000000001) {
+            break
+        }
+        for p in 0..n {
+            for q in p + 1..n {
+                let apq = a[p * n + q]
+                if apq == 0.0 {
+                    continue
+                }
+                let theta = (a[q * n + q] - a[p * n + p]) / (2.0 * apq)
+                let t = (if theta < 0.0 { -1.0 } else { 1.0 }) / (theta.abs() + (theta * theta + 1.0).sqrt())
+                let c = 1.0 / (t * t + 1.0).sqrt()
+                let s = t * c
+                for k in 0..n {
+                    let akp = a[k * n + p]
+                    let akq = a[k * n + q]
+                    a[k * n + p] = c * akp - s * akq
+                    a[k * n + q] = s * akp + c * akq
+                }
+                for k in 0..n {
+                    let apk = a[p * n + k]
+                    let aqk = a[q * n + k]
+                    a[p * n + k] = c * apk - s * aqk
+                    a[q * n + k] = s * apk + c * aqk
+                }
+                for k in 0..n {
+                    let vkp = v[k * n + p]
+                    let vkq = v[k * n + q]
+                    v[k * n + p] = c * vkp - s * vkq
+                    v[k * n + q] = s * vkp + c * vkq
+                }
+            }
+        }
+    }
+    var m = 0
+    for i in 1..n {
+        if a[i * n + i] < a[m * n + m] {
+            m = i
+        }
+    }
+    var out = list_m.filled(n, 0.0)
+    for k in 0..n {
+        out[k] = v[k * n + m]
+    }
+    return out
+}
+
+// Hartley's normalisation of the points `idx` of (xs, ys): the centroid
+// to the origin and the mean distance √2, as (cx, cy, s).
+fun normalisation(xs: [float64], ys: [float64], idx: [int]) -> (float64, float64, float64) {
+    var cx = 0.0
+    var cy = 0.0
+    for i in idx {
+        cx += xs[i]
+        cy += ys[i]
+    }
+    let n = idx.len() as float64
+    cx /= n
+    cy /= n
+    var d = 0.0
+    for i in idx {
+        let dx = xs[i] - cx
+        let dy = ys[i] - cy
+        d += (dx * dx + dy * dy).sqrt()
+    }
+    d /= n
+    let s = if d > 0.0 { fl.SQRT2 / d } else { 1.0 }
+    return (cx, cy, s)
+}
+
+// The homography (row by row, its last element 1) that best takes the
+// points `idx` of (sx, sy) to (dx, dy): the normalised direct linear
+// transform, the least-squares solution of the 2n equations by the
+// smallest eigenvector of AᵀA. None if it is degenerate.
+fun dlt_homography(sx: [float64], sy: [float64], dx: [float64], dy: [float64], idx: [int]) -> Option<[float64]> {
+    let (scx, scy, ss) = normalisation(sx, sy, idx)
+    let (dcx, dcy, ds) = normalisation(dx, dy, idx)
+    var ata = list_m.filled(81, 0.0)
+    var r1 = list_m.filled(9, 0.0)
+    var r2 = list_m.filled(9, 0.0)
+    for i in idx {
+        let x = (sx[i] - scx) * ss
+        let y = (sy[i] - scy) * ss
+        let u = (dx[i] - dcx) * ds
+        let v = (dy[i] - dcy) * ds
+        r1[0] = 0.0
+        r1[1] = 0.0
+        r1[2] = 0.0
+        r1[3] = -x
+        r1[4] = -y
+        r1[5] = -1.0
+        r1[6] = v * x
+        r1[7] = v * y
+        r1[8] = v
+        r2[0] = x
+        r2[1] = y
+        r2[2] = 1.0
+        r2[3] = 0.0
+        r2[4] = 0.0
+        r2[5] = 0.0
+        r2[6] = -u * x
+        r2[7] = -u * y
+        r2[8] = -u
+        for a in 0..9 {
+            for b in a..9 {
+                ata[a * 9 + b] += r1[a] * r1[b] + r2[a] * r2[b]
+            }
+        }
+    }
+    for a in 0..9 {
+        for b in 0..a {
+            ata[a * 9 + b] = ata[b * 9 + a]
+        }
+    }
+    let hn = smallest_eigenvector(ata, 9)
+    // H = Td⁻¹ · Hn · Ts
+    let ts = [ss, 0.0, -ss * scx, 0.0, ss, -ss * scy, 0.0, 0.0, 1.0]
+    let tdi = [1.0 / ds, 0.0, dcx, 0.0, 1.0 / ds, dcy, 0.0, 0.0, 1.0]
+    let hm = mul3(tdi, mul3(hn, ts))
+    if !(hm[8].abs() > 0.000000000001) {
+        return None
+    }
+    var out = hm
+    for k in 0..9 {
+        out[k] = hm[k] / hm[8]
+        if !out[k].is_finite() {
+            return None
+        }
+    }
+    return Some(out)
+}
+
+// The product of two 3 by 3 matrices given row by row.
+fun mul3(a: [float64], b: [float64]) -> [float64] {
+    var out = list_m.filled(9, 0.0)
+    for r in 0..3 {
+        for c in 0..3 {
+            out[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c]
+        }
+    }
+    return out
+}
+
+// Whether three of the four points `idx` of (xs, ys) are (nearly) on a
+// line.
+fun collinear4(xs: [float64], ys: [float64], idx: [int]) -> bool {
+    for a in 0..4 {
+        for b in a + 1..4 {
+            for c in b + 1..4 {
+                let i = idx[a]
+                let j = idx[b]
+                let k = idx[c]
+                let cr = (xs[j] - xs[i]) * (ys[k] - ys[i]) - (ys[j] - ys[i]) * (xs[k] - xs[i])
+                let l1 = (xs[j] - xs[i]).abs() + (ys[j] - ys[i]).abs()
+                let l2 = (xs[k] - xs[i]).abs() + (ys[k] - ys[i]).abs()
+                if cr.abs() <= 0.000001 * l1 * l2 {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
+// `count` distinct indices below n, drawn from `rng`.
+fun sample_indices(start: random.Rng, n: int, count: int) -> ([int], random.Rng) {
+    var rng = start
+    var out: [int] = []
+    while out.len() < count {
+        let k = rng.int_in(0, n)
+        if !out.contains(k) {
+            out.push(k)
+        }
+    }
+    return (out, rng)
+}
+
+// The points of (sx, sy) that `m` (3 by 3 row by row; affine or
+// projective) takes within `thr2` (squared) of (dx, dy).
+fun inliers_of(m: [float64], sx: [float64], sy: [float64], dx: [float64], dy: [float64], thr2: float64) -> [bool] {
+    let n = sx.len()
+    var out = list_m.filled(n, false)
+    for i in 0..n {
+        let x = sx[i]
+        let y = sy[i]
+        let z = m[6] * x + m[7] * y + m[8]
+        if z == 0.0 {
+            continue
+        }
+        let u = (m[0] * x + m[1] * y + m[2]) / z - dx[i]
+        let v = (m[3] * x + m[4] * y + m[5]) / z - dy[i]
+        out[i] = u * u + v * v <= thr2
+    }
+    return out
+}
+
+// The indices where `mask` is true.
+fun true_indices(mask: [bool]) -> [int] {
+    var out: [int] = []
+    for i in 0..mask.len() {
+        if mask[i] {
+            out.push(i)
+        }
+    }
+    return out
+}
+
+// The iterations RANSAC still needs for a 0.995 confidence when a
+// fraction `w` of the points are inliers and a sample takes `k`.
+fun ransac_iterations(w: float64, k: int, most: int) -> int {
+    let p = w.powi(k)
+    if p >= 1.0 {
+        return 1
+    }
+    if p <= 0.0 {
+        return most
+    }
+    let it = (1.0 - 0.995).ln() / (1.0 - p).ln()
+    if !(it < (most as float64)) {
+        return most
+    }
+    let k_it = it.ceil() as int
+    return if k_it < 1 { 1 } else { k_it }
+}
+
+// The float64 coordinates of points.
+fun coords(ps: [Vec2]) -> ([float64], [float64]) {
+    var xs = list_m.filled(ps.len(), 0.0)
+    var ys = list_m.filled(ps.len(), 0.0)
+    for i in 0..ps.len() {
+        xs[i] = ps[i].x as float64
+        ys[i] = ps[i].y as float64
+    }
+    return (xs, ys)
+}
+
+// The change that takes the points `src` to `dst`, ignoring pairs that don't
+// fit, and which pairs were good (at most `threshold` pixels off). `None` if
+// there is none, or for fewer than four pairs.
+pub fun find_homography(src: [Vec2], dst: [Vec2], threshold: float32 = 3.0f32, seed: uint64 = 1u64, max_iters: int = 2000) -> Option<(Mat3, [bool])> {
+    let n = src.len()
+    if n < 4 || dst.len() != n {
+        return None
+    }
+    let (sx, sy) = coords(src)
+    let (dx, dy) = coords(dst)
+    let thr2 = (threshold as float64) * (threshold as float64)
+    var rng = random.seeded(seed)
+    var best_mask = list_m.filled(n, false)
+    var best_count = 0
+    var iters = max_iters
+    var it = 0
+    while it < iters {
+        it += 1
+        let (idx, r2) = sample_indices(rng, n, 4)
+        rng = r2
+        if collinear4(sx, sy, idx) || collinear4(dx, dy, idx) {
+            continue
+        }
+        let Some(hm) = dlt_homography(sx, sy, dx, dy, idx) else {
+            continue
+        }
+        let mask = inliers_of(hm, sx, sy, dx, dy, thr2)
+        let count = mask.count((b: bool) => b)
+        if count > best_count {
+            best_count = count
+            best_mask = mask
+            let need = ransac_iterations((count as float64) / (n as float64), 4, max_iters)
+            if need < iters {
+                iters = need
+            }
+        }
+    }
+    if best_count < 4 {
+        return None
+    }
+    var mask = best_mask
+    var hm: [float64] = []
+    for _ in 0..5 {
+        let Some(fit) = dlt_homography(sx, sy, dx, dy, true_indices(mask)) else {
+            break
+        }
+        let next = inliers_of(fit, sx, sy, dx, dy, thr2)
+        if next.count((b: bool) => b) < 4 {
+            break
+        }
+        hm = fit
+        if next == mask {
+            break
+        }
+        mask = next
+    }
+    if hm.len() == 0 {
+        return None
+    }
+    return Some((mat_of_rows(hm), inliers_of(hm, sx, sy, dx, dy, thr2)))
+}
+
+// The affine map that best takes the points `idx` of (sx, sy) to (dx, dy)
+// by least squares, row by row; None if they are collinear.
+fun lsq_affine(sx: [float64], sy: [float64], dx: [float64], dy: [float64], idx: [int]) -> Option<[float64]> {
+    // relative to the source centroid, for the conditioning
+    var cx = 0.0
+    var cy = 0.0
+    for i in idx {
+        cx += sx[i]
+        cy += sy[i]
+    }
+    cx /= idx.len() as float64
+    cy /= idx.len() as float64
+    var ata = list_m.filled(9, 0.0)
+    var bu = list_m.filled(3, 0.0)
+    var bv = list_m.filled(3, 0.0)
+    for i in idx {
+        let row = [sx[i] - cx, sy[i] - cy, 1.0]
+        for a in 0..3 {
+            for b in 0..3 {
+                ata[a * 3 + b] += row[a] * row[b]
+            }
+            bu[a] += row[a] * dx[i]
+            bv[a] += row[a] * dy[i]
+        }
+    }
+    let u = solve(ata, bu, 3)?
+    let v = solve(ata, bv, 3)?
+    return Some([u[0], u[1], u[2] - u[0] * cx - u[1] * cy, v[0], v[1], v[2] - v[0] * cx - v[1] * cy, 0.0, 0.0, 1.0])
+}
+
+// The affine map that takes `src` to `dst` despite outliers: as
+// `find_homography`, with samples of three and a least-squares refit.
+pub fun find_affine(src: [Vec2], dst: [Vec2], threshold: float32 = 3.0f32, seed: uint64 = 1u64, max_iters: int = 2000) -> Option<(Mat3, [bool])> {
+    let n = src.len()
+    if n < 3 || dst.len() != n {
+        return None
+    }
+    let (sx, sy) = coords(src)
+    let (dx, dy) = coords(dst)
+    let thr2 = (threshold as float64) * (threshold as float64)
+    var rng = random.seeded(seed)
+    var best_mask = list_m.filled(n, false)
+    var best_count = 0
+    var iters = max_iters
+    var it = 0
+    while it < iters {
+        it += 1
+        let (idx, r2) = sample_indices(rng, n, 3)
+        rng = r2
+        let Some(am) = lsq_affine(sx, sy, dx, dy, idx) else {
+            continue
+        }
+        let mask = inliers_of(am, sx, sy, dx, dy, thr2)
+        let count = mask.count((b: bool) => b)
+        if count > best_count {
+            best_count = count
+            best_mask = mask
+            let need = ransac_iterations((count as float64) / (n as float64), 3, max_iters)
+            if need < iters {
+                iters = need
+            }
+        }
+    }
+    if best_count < 3 {
+        return None
+    }
+    var mask = best_mask
+    var am: [float64] = []
+    for _ in 0..5 {
+        let Some(fit) = lsq_affine(sx, sy, dx, dy, true_indices(mask)) else {
+            break
+        }
+        let next = inliers_of(fit, sx, sy, dx, dy, thr2)
+        if next.count((b: bool) => b) < 3 {
+            break
+        }
+        am = fit
+        if next == mask {
+            break
+        }
+        mask = next
+    }
+    if am.len() == 0 {
+        return None
+    }
+    return Some((mat_of_rows(am), inliers_of(am, sx, sy, dx, dy, thr2)))
+}
+
+#test
+fun estimation() {
+    // a known homography, eight points and two outliers
+    let h = [1.2, 0.1, 5.0, -0.05, 0.9, 3.0, 0.001, 0.0005, 1.0]
+    var src: [Vec2] = []
+    var dst: [Vec2] = []
+    for (x, y) in [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0), (20.0, 10.0), (7.0, 22.0), (33.0, 5.0), (15.0, 15.0), (25.0, 25.0), (5.0, 8.0)] {
+        let z = h[6] * x + h[7] * y + h[8]
+        src.push(Vec2 { x: x as float32, y: y as float32 })
+        dst.push(Vec2 { x: ((h[0] * x + h[1] * y + h[2]) / z) as float32, y: ((h[3] * x + h[4] * y + h[5]) / z) as float32 })
+    }
+    dst[4] = Vec2 { x: 90.0f32, y: -20.0f32 }
+    dst[8] = Vec2 { x: 0.0f32, y: 0.0f32 }
+    let (m, mask) = find_homography(src, dst, 1.0f32).expect("a homography")
+    assert(mask == [true, true, true, true, false, true, true, true, false, true])
+    let r = mat_rows(m)
+    for k in 0..9 {
+        assert((r[k] - h[k]).abs() < 0.0001)
+    }
+    assert(find_homography(src[0:3], dst[0:3]) == None)
+    // an affine map
+    let a = [0.8, -0.3, 10.0, 0.2, 1.1, -4.0]
+    var adst: [Vec2] = []
+    for p in src {
+        let x = p.x as float64
+        let y = p.y as float64
+        adst.push(Vec2 { x: (a[0] * x + a[1] * y + a[2]) as float32, y: (a[3] * x + a[4] * y + a[5]) as float32 })
+    }
+    adst[2] = Vec2 { x: 0.0f32, y: 100.0f32 }
+    let (am, amask) = find_affine(src, adst, 0.5f32).expect("an affine map")
+    assert(amask.count((b: bool) => b) == 9 && !amask[2])
+    let ar = mat_rows(am)
+    for k in 0..6 {
+        assert((ar[k] - a[k]).abs() < 0.0001)
+    }
+    assert(ar[6] == 0.0 && ar[7] == 0.0 && ar[8] == 1.0)
+}

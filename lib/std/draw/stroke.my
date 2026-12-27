@@ -1,0 +1,390 @@
+// std.draw.stroke: strokes, their joins, caps and dashes, as paths to fill.
+// Internal to std.draw.
+
+from std.linalg.vector32 import Vec2, vec2
+import std.float as fl // `abs`, `acos`, `atan2`, `ceil` …
+import std.list as list_m // `extend`, `reversed`, `truncate`
+from .path import TOLERANCE, Path, path, FillRule, Poly, polygon
+from .paint import Paint
+from .canvas import Canvas
+
+// --- strokes -----------------------------------------------------------------
+
+// How two segments of a stroke meet.
+#derive(Eq, Hash)
+pub enum Join {
+    Miter
+    Round
+    Bevel
+}
+
+// How an open stroke ends.
+#derive(Eq, Hash)
+pub enum Cap {
+    Butt
+    Round
+    Square
+}
+
+// How a line looks: its width, corners (`join`; pointed ones up to
+// `miter_limit` times the width), ends (`cap`), and dashes (`dash`: lengths of
+// line and gap in turn, starting at `dash_offset`).
+#derive(Eq)
+pub struct Stroke {
+    width: float32,
+    join: Join,
+    cap: Cap,
+    miter_limit: float32,
+    dash: [float32],
+    dash_offset: float32,
+}
+
+// A stroke `width` wide with miter joins (limit 4), butt caps and no
+// dashes, as SVG's defaults.
+#test(2.0f32)[Stroke { width: 2.0f32, join: Join.Miter, cap: Cap.Butt, miter_limit: 4.0f32, dash: [], dash_offset: 0.0f32 }]
+pub fun stroke_style(width: float32) -> Stroke {
+    return Stroke { width: width, join: Join.Miter, cap: Cap.Butt, miter_limit: 4.0, dash: [], dash_offset: 0.0 }
+}
+
+impl Stroke {
+    // The style with `join`.
+    #test(stroke_style(1.0f32), Join.Round)[Stroke { width: 1.0f32, join: Join.Round, cap: Cap.Butt, miter_limit: 4.0f32, dash: [], dash_offset: 0.0f32 }]
+    fun with_join(self, join: Join) -> Stroke {
+        var s = self
+        s.join = join
+        return s
+    }
+
+    // The style with `cap`.
+    #test(stroke_style(1.0f32), Cap.Square)[Stroke { width: 1.0f32, join: Join.Miter, cap: Cap.Square, miter_limit: 4.0f32, dash: [], dash_offset: 0.0f32 }]
+    fun with_cap(self, cap: Cap) -> Stroke {
+        var s = self
+        s.cap = cap
+        return s
+    }
+
+    // The style with the dash pattern `dash`, begun `offset` into it.
+    #test(stroke_style(1.0f32), [2.0f32, 1.0f32], 0.5f32)[Stroke { width: 1.0f32, join: Join.Miter, cap: Cap.Butt, miter_limit: 4.0f32, dash: [2.0f32, 1.0f32], dash_offset: 0.5f32 }]
+    fun with_dash(self, dash: [float32], offset: float32 = 0.0) -> Stroke {
+        var s = self
+        s.dash = dash
+        s.dash_offset = offset
+        return s
+    }
+}
+
+// The points of an arc around `c` from `c + v` turning by `sweep` radians,
+// the first left out, the last at `c + v` turned by `sweep`: steps small
+// enough that the chords stay within `tol` of a radius of `|v|`.
+fun arc_points(c: Vec2, v: Vec2, sweep: float32, tol: float32) -> [Vec2] {
+    let r = v.length()
+    var step: float32 = 1.5707964
+    if r > tol {
+        step = 2.0f32 * (1.0f32 - tol / r).acos()
+    }
+    if !(step > 0.01f32) {
+        step = 0.01
+    }
+    var n = ((sweep.abs() / step).ceil()) as int
+    if n < 1 {
+        n = 1
+    }
+    if n > 1000 {
+        n = 1000
+    }
+    var out: [Vec2] = []
+    for i in 1..n + 1 {
+        let a = sweep * (i as float32) / (n as float32)
+        let ca = a.cos()
+        let sa = a.sin()
+        out.push(c + vec2(v.x * ca - v.y * sa, v.x * sa + v.y * ca))
+    }
+    return out
+}
+
+// The outer side of a join at `p`, from `p + a` to `p + b` (both offsets
+// `hw` long), turning by `sweep` (signed): the points after `p + a`, ending
+// at `p + b`.
+fun join_points(p: Vec2, a: Vec2, b: Vec2, sweep: float32, st: Stroke, hw: float32, tol: float32) -> [Vec2] {
+    if st.join == Join.Round {
+        return arc_points(p, a, sweep, tol)
+    }
+    if st.join == Join.Miter {
+        let m = a + b
+        let md = m.dot(b)
+        if md > 0.000001f32 * hw * hw {
+            let tip = m * (hw * hw / md)
+            if tip.length() <= st.miter_limit * hw {
+                return [p + tip, p + b]
+            }
+        }
+    }
+    return [p + b]
+}
+
+// A cap at `p`, from `p + n` round the end facing `d` (unit) to `p - n`:
+// the points after `p + n`, ending at `p - n`.
+fun cap_points(p: Vec2, n: Vec2, d: Vec2, st: Stroke, hw: float32, tol: float32) -> [Vec2] {
+    if st.cap == Cap.Round {
+        // n is d turned by a quarter towards +y: back to it is a negative turn
+        return arc_points(p, n, -3.14159265f32, tol)
+    }
+    if st.cap == Cap.Square {
+        let e = d * hw
+        return [p + n + e, p - n + e, p - n]
+    }
+    return [p - n]
+}
+
+// The points without repeats in a row (and, closed, the last one that is
+// the first again).
+fun dedup_points(pts: [Vec2], closed: bool) -> [Vec2] {
+    var out: [Vec2] = []
+    for p in pts {
+        if out.len() == 0 || out[^1].distance_squared(p) > 1.0e-12f32 {
+            out.push(p)
+        }
+    }
+    if closed && out.len() > 1 && out[^1].distance_squared(out[0]) <= 1.0e-12f32 {
+        out.truncate(out.len() - 1)
+    }
+    return out
+}
+
+// The inner side of a join at `p` between segments of directions `d0` and
+// `d1` and lengths `len0` and `len1`, whose offsets there are `a` and `b`:
+// the point where the two offset edges cross, if it lies along both
+// segments; else the outline goes through `p` itself, and the loop it makes
+// lies inside the stroke, where the non-zero rule fills it (as Skia's
+// stroker does).
+fun inner_join(p: Vec2, a: Vec2, b: Vec2, d0: Vec2, d1: Vec2, len0: float32, len1: float32, hw: float32) -> [Vec2] {
+    let m = a + b
+    let md = m.dot(b)
+    if md > 0.000001f32 * hw * hw {
+        let x = m * (hw * hw / md)
+        let back = x.dot(d0)
+        let on = x.dot(d1)
+        if back <= 0.0f32 && back >= -len0 && on >= 0.0f32 && on <= len1 {
+            return [p + x]
+        }
+    }
+    return [p + a, p, p + b]
+}
+
+// The outline of one stroked polyline, as the polygons to fill non-zero:
+// for an open one, its left side forward, the end cap, its right side back
+// and the start cap; for a closed one, the left side and the right side
+// reversed. On a turn's outer side the join's points go in; on its inner
+// side the offset edges meet (`inner_join`).
+fun stroke_poly(poly: Poly, st: Stroke, tol: float32) -> [[Vec2]] {
+    let hw = st.width * 0.5f32
+    let pts = dedup_points(poly.pts, poly.closed)
+    let n = pts.len()
+    if n == 0 {
+        return []
+    }
+    if n == 1 {
+        // a zero-length subpath: a dot for round and square caps
+        let p = pts[0]
+        if st.cap == Cap.Round {
+            var c = [p + vec2(hw, 0.0)]
+            c.extend(arc_points(p, vec2(hw, 0.0), 6.2831853f32, tol))
+            return [c]
+        }
+        if st.cap == Cap.Square {
+            return [[p + vec2(-hw, -hw), p + vec2(hw, -hw), p + vec2(hw, hw), p + vec2(-hw, hw)]]
+        }
+        return []
+    }
+    let closed = poly.closed && n > 2
+    let segs = if closed { n } else { n - 1 }
+    var dirs: [Vec2] = []
+    var lens: [float32] = []
+    for i in 0..segs {
+        let v = pts[(i + 1) % n] - pts[i]
+        lens.push(v.length())
+        dirs.push(v.normalized())
+    }
+    var left: [Vec2] = []
+    var right: [Vec2] = []
+    // the vertices with a join: every one of a closed polyline, the inner
+    // ones of an open one
+    let first = if closed { 0 } else { 1 }
+    let last = if closed { n } else { n - 1 }
+    if !closed {
+        let n0 = dirs[0].perp() * hw
+        left.push(pts[0] + n0)
+        right.push(pts[0] - n0)
+    }
+    for i in first..last {
+        let p = pts[i]
+        let d0 = dirs[(i + segs - 1) % segs]
+        let d1 = dirs[i % segs]
+        let n0 = d0.perp() * hw
+        let n1 = d1.perp() * hw
+        let cross = d0.perp_dot(d1)
+        let dot = d0.dot(d1)
+        let turn = cross.abs().atan2(dot)
+        if cross.abs() < 0.0001f32 && dot > 0.0f32 {
+            left.push(p + n1)
+            right.push(p - n1)
+        } else if cross > 0.0f32 {
+            // turning towards the left side: the right side is outer
+            left.extend(inner_join(p, n0, n1, d0, d1, lens[(i + segs - 1) % segs], lens[i % segs], hw))
+            right.push(p - n0)
+            right.extend(join_points(p, -n0, -n1, turn, st, hw, tol))
+        } else {
+            left.push(p + n0)
+            left.extend(join_points(p, n0, n1, -turn, st, hw, tol))
+            right.extend(inner_join(p, -n0, -n1, d0, d1, lens[(i + segs - 1) % segs], lens[i % segs], hw))
+        }
+    }
+    if closed {
+        return [left, right.reversed()]
+    }
+    let pe = pts[n - 1]
+    let de = dirs[segs - 1]
+    let ne = de.perp() * hw
+    left.push(pe + ne)
+    left.extend(cap_points(pe, ne, de, st, hw, tol))
+    // `cap_points` ended at pe - ne, where the right side goes back
+    var outline = left
+    var k = right.len() - 1
+    while k >= 0 {
+        outline.push(right[k])
+        k -= 1
+    }
+    let d0 = dirs[0]
+    let n0 = d0.perp() * hw
+    outline.extend(cap_points(pts[0], -n0, -d0, st, hw, tol))
+    return [outline]
+}
+
+// The polylines cut into the dashes of `dash`, begun `offset` into the
+// pattern; each dash an open polyline. A pattern that is empty, negative or
+// adds up to nothing leaves them whole.
+fun dash_polys(polys: [Poly], dash: [float32], offset: float32) -> [Poly] {
+    var pattern = dash
+    if dash.len() % 2 == 1 {
+        pattern.extend(dash)
+    }
+    var total: float32 = 0.0
+    for d in pattern {
+        if !(d >= 0.0f32) {
+            return polys
+        }
+        total += d
+    }
+    if !(total > 0.0f32) || pattern.len() == 0 {
+        return polys
+    }
+    var out: [Poly] = []
+    // a pattern of tiny dashes over a long path: past a million dashes the
+    // path is drawn whole, as SVG allows
+    var budget = 1000000
+    for poly in polys {
+        var pts = poly.pts
+        if poly.closed {
+            pts.push(poly.pts[0])
+        }
+        // where in the pattern the polyline starts; a remainder float32
+        // can't take (an offset far past the pattern's length, or not
+        // finite) starts it at its beginning
+        var pos = offset - total * ((offset / total).floor())
+        if !(pos >= 0.0f32 && pos < total) {
+            pos = 0.0
+        }
+        var k = 0
+        while pos >= pattern[k] {
+            pos -= pattern[k]
+            k = (k + 1) % pattern.len()
+        }
+        var left = pattern[k] - pos
+        var on = k % 2 == 0
+        var cur: [Vec2] = []
+        if on {
+            cur.push(pts[0])
+        }
+        for i in 0..pts.len() - 1 {
+            var a = pts[i]
+            let b = pts[i + 1]
+            var seg = a.distance(b)
+            while seg > left {
+                budget -= 1
+                if budget < 0 {
+                    return polys
+                }
+                let p = a.lerp(b, left / seg)
+                if on {
+                    cur.push(p)
+                    out.push(Poly { pts: cur, closed: false })
+                    cur = []
+                } else {
+                    cur = [p]
+                }
+                on = !on
+                seg -= left
+                a = p
+                k = (k + 1) % pattern.len()
+                left = pattern[k]
+            }
+            left -= seg
+            if on {
+                cur.push(b)
+            }
+        }
+        if on && cur.len() > 1 {
+            out.push(Poly { pts: cur, closed: false })
+        }
+    }
+    return out
+}
+
+impl Path {
+    // The outline of this path stroked with `style`, as a path to fill by
+    // the non-zero rule: each subpath flattened within `tolerance`, dashed,
+    // and widened with its joins and caps.
+    fun stroked(self, style: Stroke, tolerance: float32 = TOLERANCE) -> Path {
+        var out = path()
+        if !(style.width > 0.0f32) {
+            return out
+        }
+        var tol = tolerance
+        if !(tol > 0.001f32) {
+            tol = 0.001f32
+        }
+        var polys = self.polys(tol)
+        if style.dash.len() > 0 {
+            polys = dash_polys(polys, style.dash, style.dash_offset)
+        }
+        for p in polys {
+            for outline in stroke_poly(p, style, tol) {
+                if outline.len() > 0 {
+                    out.append(polygon(outline))
+                }
+            }
+        }
+        return out
+    }
+}
+
+impl Canvas {
+    // Strokes `path` (in user space) with `style` and `paint`: its outline,
+    // made within a quarter pixel after the transform, filled non-zero.
+    fun stroke(var self, path: Path, style: Stroke, paint: Paint) {
+        // the transform's largest scale (its matrix's larger singular
+        // value), so the flattening is fine enough on the canvas in every
+        // direction; a transform that flattens the plane draws nothing
+        let a = self.transform.x_axis.x as float64
+        let b = self.transform.x_axis.y as float64
+        let c = self.transform.y_axis.x as float64
+        let d = self.transform.y_axis.y as float64
+        let det = a * d - b * c
+        if !(det.abs().sqrt() > 0.000001) {
+            return
+        }
+        let f = a * a + b * b + c * c + d * d
+        let scale = ((f + (f * f - 4.0 * det * det).max(0.0).sqrt()) * 0.5).sqrt()
+        self.fill(path.stroked(style, ((TOLERANCE as float64) / scale) as float32), paint, FillRule.NonZero)
+    }
+}

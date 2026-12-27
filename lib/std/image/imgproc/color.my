@@ -1,0 +1,643 @@
+// std.image.imgproc.color: colour and point operations, thresholds and
+// histograms. Internal to std.image.imgproc.
+
+import std.image as image
+from std.image import Image, Image8, ImageF, Layout, Color, Sample, ImageError
+import std.float as fl // `clamp`, `exp`, `max`, `min` …
+import std.list as list_m
+from std.simd import float64x2, native
+import std.option as option_m // `expect`
+from .pixels import Border, Threshold, Adaptive, ifloor, clamp_u8, alpha_index, color_channels, color_samples, to_f64, image8, same_shape
+from .pixels import sep_f
+from .filters import line_window_sums, folded_gaussian
+
+// ---- colour and point operations ----
+
+// The picture in shades of gray, by brightness as the eye sees it. Opacity is
+// left out.
+#test(Image { width: 2, height: 1, layout: Layout.Rgb, data: [255u8, 0u8, 0u8, 10u8, 20u8, 30u8] })[Image { width: 2, height: 1, layout: Layout.Gray, data: [76u8, 18u8] }]
+#test(Image { width: 1, height: 1, layout: Layout.GrayAlpha, data: [7u8, 9u8] })[Image { width: 1, height: 1, layout: Layout.Gray, data: [7u8] }]
+#test(Image { width: 1, height: 1, layout: Layout.Rgba, data: [255u8, 255u8, 255u8, 0u8] })[Image { width: 1, height: 1, layout: Layout.Gray, data: [255u8] }]
+pub fun gray(img: Image8) -> Image8 {
+    let n = img.width * img.height
+    let c = img.layout.channels()
+    if c == 1 {
+        return img
+    }
+    var out = list_m.filled(n, 0u8)
+    if c == 2 {
+        for i in 0..n {
+            out[i] = img.data[2 * i]
+        }
+    } else {
+        var j = 0
+        for i in 0..n {
+            let r = img.data[j] as int32
+            let g = img.data[j + 1] as int32
+            let b = img.data[j + 2] as int32
+            out[i] = ((r * 19595 + g * 38470 + b * 7471 + 0x8000) >> 16) as uint8
+            j += c
+        }
+    }
+    return image8(img.width, img.height, Layout.Gray, out)
+}
+
+// The image in RGB: gray repeated in the three channels; alpha is dropped.
+#test(Image { width: 1, height: 1, layout: Layout.GrayAlpha, data: [7u8, 9u8] })[Image { width: 1, height: 1, layout: Layout.Rgb, data: [7u8, 7u8, 7u8] }]
+#test(Image { width: 1, height: 1, layout: Layout.Rgba, data: [1u8, 2u8, 3u8, 4u8] })[Image { width: 1, height: 1, layout: Layout.Rgb, data: [1u8, 2u8, 3u8] }]
+pub fun to_rgb(img: Image8) -> Image8 {
+    let n = img.width * img.height
+    let c = img.layout.channels()
+    if c == 3 {
+        return img
+    }
+    var out = list_m.filled(n * 3, 0u8)
+    for i in 0..n {
+        let s = i * c
+        if c <= 2 {
+            let v = img.data[s]
+            out[3 * i] = v
+            out[3 * i + 1] = v
+            out[3 * i + 2] = v
+        } else {
+            out[3 * i] = img.data[s]
+            out[3 * i + 1] = img.data[s + 1]
+            out[3 * i + 2] = img.data[s + 2]
+        }
+    }
+    return image8(img.width, img.height, Layout.Rgb, out)
+}
+
+// The picture as hue (0 to 360 degrees), saturation and value (0 to 1).
+// Transparency is left out.
+#test(Image { width: 2, height: 1, layout: Layout.Rgb, data: [255u8, 0u8, 0u8, 0u8, 0u8, 255u8] })[Image { width: 2, height: 1, layout: Layout.Rgb, data: [0.0f32, 1.0f32, 1.0f32, 240.0f32, 1.0f32, 1.0f32] }]
+pub fun to_hsv(img: Image8) -> ImageF {
+    let src = to_rgb(img)
+    let n = src.width * src.height
+    var out = list_m.filled(n * 3, 0.0f32)
+    for i in 0..n {
+        let r = (src.data[3 * i] as float64) / 255.0
+        let g = (src.data[3 * i + 1] as float64) / 255.0
+        let b = (src.data[3 * i + 2] as float64) / 255.0
+        let mx = r.max(g).max(b)
+        let mn = r.min(g).min(b)
+        out[3 * i + 2] = mx as float32
+        if mx == mn {
+            continue
+        }
+        let d = mx - mn
+        out[3 * i + 1] = (d / mx) as float32
+        let rc = (mx - r) / d
+        let gc = (mx - g) / d
+        let bc = (mx - b) / d
+        var hh = if r == mx { bc - gc } else if g == mx { 2.0 + rc - bc } else { 4.0 + gc - rc }
+        hh = hh / 6.0
+        if hh < 0.0 {
+            hh += 1.0
+        }
+        out[3 * i] = (hh * 360.0) as float32
+    }
+    return Image { width: src.width, height: src.height, layout: Layout.Rgb, data: out }
+}
+
+// The RGB image of hue (degrees), saturation and value, the first three
+// channels of `f`; rounded to 0 to 255.
+#test(Image { width: 2, height: 1, layout: Layout.Rgb, data: [120.0f32, 1.0f32, 1.0f32, 30.0f32, 0.5f32, 0.8f32] })[Image { width: 2, height: 1, layout: Layout.Rgb, data: [0u8, 255u8, 0u8, 204u8, 153u8, 102u8] }]
+#track_caller
+pub fun from_hsv(f: ImageF) -> Image8 {
+    let n = f.width * f.height
+    let c = f.layout.channels()
+    if c < 3 {
+        panic(f"from_hsv needs three channels, not {f.layout}")
+    }
+    var out = list_m.filled(n * 3, 0u8)
+    for i in 0..n {
+        var hh = (f.data[i * c] as float64) / 360.0
+        let s = (f.data[i * c + 1] as float64).clamp(0.0, 1.0)
+        let v = (f.data[i * c + 2] as float64).clamp(0.0, 1.0)
+        var r = v
+        var g = v
+        var b = v
+        if s > 0.0 {
+            hh = hh - (ifloor(hh) as float64)
+            let h6 = hh * 6.0
+            var k = ifloor(h6)
+            let fr = h6 - (k as float64)
+            k = k % 6
+            let p = v * (1.0 - s)
+            let q = v * (1.0 - s * fr)
+            let t = v * (1.0 - s * (1.0 - fr))
+            if k == 0 {
+                r = v
+                g = t
+                b = p
+            } else if k == 1 {
+                r = q
+                g = v
+                b = p
+            } else if k == 2 {
+                r = p
+                g = v
+                b = t
+            } else if k == 3 {
+                r = p
+                g = q
+                b = v
+            } else if k == 4 {
+                r = t
+                g = p
+                b = v
+            } else {
+                r = v
+                g = p
+                b = q
+            }
+        }
+        out[3 * i] = clamp_u8(r * 255.0)
+        out[3 * i + 1] = clamp_u8(g * 255.0)
+        out[3 * i + 2] = clamp_u8(b * 255.0)
+    }
+    return image8(f.width, f.height, Layout.Rgb, out)
+}
+
+// The sRGB transfer function undone: each colour channel as linear light
+// (0 to 1), alpha divided by 255.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 10u8, 255u8] })[Image { width: 3, height: 1, layout: Layout.Gray, data: [0.0f32, 0.003035270f32, 1.0f32] }]
+pub fun to_linear(img: Image8) -> ImageF {
+    var table = list_m.filled(256, 0.0f32)
+    for v in 0..256 {
+        let s = (v as float64) / 255.0
+        let l = if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).pow(2.4) }
+        table[v] = l as float32
+    }
+    let ai = alpha_index(img.layout)
+    let c = img.layout.channels()
+    var out = list_m.filled(img.data.len(), 0.0f32)
+    for i in 0..img.data.len() {
+        if ai >= 0 && i % c == ai {
+            out[i] = ((img.data[i] as float64) / 255.0) as float32
+        } else {
+            out[i] = table[img.data[i] as int]
+        }
+    }
+    return Image { width: img.width, height: img.height, layout: img.layout, data: out }
+}
+
+// Linear light (0 to 1) back to sRGB, rounded to 0 to 255; alpha times 255.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [0.0f32, 0.003035270f32, 1.0f32] })[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 10u8, 255u8] }]
+pub fun to_srgb(f: ImageF) -> Image8 {
+    let ai = alpha_index(f.layout)
+    let c = f.layout.channels()
+    var out = list_m.filled(f.data.len(), 0u8)
+    for i in 0..f.data.len() {
+        let l = (f.data[i] as float64).clamp(0.0, 1.0)
+        if ai >= 0 && i % c == ai {
+            out[i] = clamp_u8(l * 255.0)
+        } else {
+            let s = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.pow(1.0 / 2.4) - 0.055 }
+            out[i] = clamp_u8(s * 255.0)
+        }
+    }
+    return image8(f.width, f.height, f.layout, out)
+}
+
+// Each colour sample `v` as `max - v` (255 - v for an Image8, 1 - v for
+// an ImageF); alpha stays.
+pub fun invert<S: Sample>(img: Image<S>) -> Image<S> {
+    let mx = S.max_value().to_f32()
+    let ai = alpha_index(img.layout)
+    let c = img.layout.channels()
+    var out = img
+    for i in 0..out.data.len() {
+        if ai < 0 || i % c != ai {
+            out.data[i] = S.from_f32(mx - img.data[i].to_f32())
+        }
+    }
+    return out
+}
+
+// Each colour sample `v` as `table[v]` (a value past the table's end
+// stays); alpha stays. A table has 256 entries.
+#test(Image { width: 2, height: 1, layout: Layout.GrayAlpha, data: [3u8, 3u8, 9u8, 1u8] }, [9u8, 8u8, 7u8, 6u8])[Image { width: 2, height: 1, layout: Layout.GrayAlpha, data: [6u8, 3u8, 9u8, 1u8] }]
+pub fun lut(img: Image8, table: [uint8]) -> Image8 {
+    let ai = alpha_index(img.layout)
+    let c = img.layout.channels()
+    let n = table.len()
+    var out = img
+    for i in 0..out.data.len() {
+        if ai < 0 || i % c != ai {
+            let v = img.data[i] as int
+            if v < n {
+                out.data[i] = table[v]
+            }
+        }
+    }
+    return out
+}
+
+// A table through `f`, rounded and clamped.
+fun table_of(f: (float64) -> float64) -> [uint8] {
+    var t = list_m.filled(256, 0u8)
+    for v in 0..256 {
+        t[v] = clamp_u8(f(v as float64))
+    }
+    return t
+}
+
+// Brightness and contrast: `(v - 127.5) * contrast + 127.5 + brightness`,
+// `brightness` in sample units (-255 to 255); alpha stays.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 100u8, 255u8] }, 10.0f32, 1.0f32)[Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 110u8, 255u8] }]
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 100u8, 255u8] }, 0.0f32, 2.0f32)[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 73u8, 255u8] }]
+#test(Image { width: 2, height: 1, layout: Layout.Gray, data: [0u8, 55u8] }, 0.0f32, -1.0f32)[Image { width: 2, height: 1, layout: Layout.Gray, data: [255u8, 200u8] }]
+pub fun adjust(img: Image8, brightness: float32, contrast: float32 = 1.0f32) -> Image8 {
+    let b = brightness as float64
+    let k = contrast as float64
+    return lut(img, table_of((v: float64) => (v - 127.5) * k + 127.5 + b))
+}
+
+// A power law, `255 * (v / 255)^g`: `g` above 1 darkens, below 1
+// brightens; alpha stays.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 64u8, 255u8] }, 2.0f32)[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 16u8, 255u8] }]
+#test(Image { width: 2, height: 1, layout: Layout.Gray, data: [64u8, 128u8] }, 0.5f32)[Image { width: 2, height: 1, layout: Layout.Gray, data: [128u8, 181u8] }]
+pub fun gamma(img: Image8, g: float32) -> Image8 {
+    let e = g as float64
+    return lut(img, table_of((v: float64) => 255.0 * (v / 255.0).pow(e)))
+}
+
+// Each colour sample against `t` (see `Threshold`); alpha stays.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 100u8, 101u8] }, 100u8, Threshold.Binary, 255u8)[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 0u8, 255u8] }]
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 100u8, 101u8] }, 100u8, Threshold.BinaryInv, 7u8)[Image { width: 3, height: 1, layout: Layout.Gray, data: [7u8, 7u8, 0u8] }]
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 100u8, 200u8] }, 100u8, Threshold.Trunc, 255u8)[Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 100u8, 100u8] }]
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 100u8, 200u8] }, 100u8, Threshold.ToZero, 255u8)[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 0u8, 200u8] }]
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 100u8, 200u8] }, 100u8, Threshold.ToZeroInv, 255u8)[Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 100u8, 0u8] }]
+pub fun threshold(img: Image8, t: uint8, mode: Threshold = Threshold.Binary, max: uint8 = 255u8) -> Image8 {
+    var table = list_m.filled(256, 0u8)
+    for v in 0..256 {
+        let above = v > (t as int)
+        table[v] = match mode {
+            Binary => if above { max } else { 0u8 }
+            BinaryInv => if above { 0u8 } else { max }
+            Trunc => if above { t } else { v as uint8 }
+            ToZero => if above { v as uint8 } else { 0u8 }
+            ToZeroInv => if above { 0u8 } else { v as uint8 }
+        }
+    }
+    return lut(img, table)
+}
+
+// The 256 bins of channel `channel`: how many pixels have each value.
+#track_caller
+pub fun histogram(img: Image8, channel: int = 0) -> [int] {
+    let c = img.layout.channels()
+    if channel < 0 || channel >= c {
+        panic(f"channel {channel} of a {img.layout} image")
+    }
+    var h = list_m.filled(256, 0)
+    var i = channel
+    while i < img.data.len() {
+        h[img.data[i] as int] += 1
+        i += c
+    }
+    return h
+}
+
+// Otsu's threshold of the image's gray: the `t` that maximises the
+// variance between the classes `v <= t` and `v > t` (the first such `t`),
+// for `threshold(img, t)`.
+#test(Image { width: 4, height: 1, layout: Layout.Gray, data: [10u8, 12u8, 200u8, 202u8] })[12u8]
+#test(Image { width: 2, height: 1, layout: Layout.Gray, data: [9u8, 9u8] })[0u8]
+pub fun otsu(img: Image8) -> uint8 {
+    let h = histogram(gray(img))
+    var total = 0.0
+    var sum = 0.0
+    for v in 0..256 {
+        total += h[v] as float64
+        sum += (v as float64) * (h[v] as float64)
+    }
+    var wb = 0.0
+    var sb = 0.0
+    var best = -1.0
+    var t = 0
+    for v in 0..256 {
+        wb += h[v] as float64
+        if wb == 0.0 {
+            continue
+        }
+        let wf = total - wb
+        if wf == 0.0 {
+            break
+        }
+        sb += (v as float64) * (h[v] as float64)
+        let mb = sb / wb
+        let mf = (sum - sb) / wf
+        let between = wb * wf * (mb - mf) * (mb - mf)
+        if between > best {
+            best = between
+            t = v
+        }
+    }
+    return t as uint8
+}
+
+// The Gaussian weights of `sigma` from -radius to radius, normalised.
+pub fun gaussian_kernel(sigma: float64, radius: int) -> [float64] {
+    var k = list_m.filled(2 * radius + 1, 0.0)
+    var s = 0.0
+    for i in 0..k.len() {
+        let x = (i - radius) as float64
+        k[i] = (-(x * x) / (2.0 * sigma * sigma)).exp()
+        s += k[i]
+    }
+    for i in 0..k.len() {
+        k[i] = k[i] / s
+    }
+    return k
+}
+
+// White where a pixel is brighter than the average of its surroundings,
+// `block` pixels wide (odd, at least 3), minus `c`; else black. For pictures
+// with uneven light.
+#test(Image { width: 3, height: 3, layout: Layout.Gray, data: [10u8, 10u8, 10u8, 10u8, 50u8, 10u8, 10u8, 10u8, 10u8] }, 3, 0.0f32, Adaptive.Mean)[Image { width: 3, height: 3, layout: Layout.Gray, data: [0u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8, 0u8] }]
+#test(Image { width: 2, height: 1, layout: Layout.Gray, data: [10u8, 10u8] }, 3, 1.0f32, Adaptive.Mean)[Image { width: 2, height: 1, layout: Layout.Gray, data: [255u8, 255u8] }]
+#track_caller
+pub fun adaptive_threshold(img: Image8, block: int, c: float32, method: Adaptive = Adaptive.Mean) -> Image8 {
+    if block < 3 || block % 2 == 0 {
+        panic(f"adaptive_threshold needs an odd block of at least 3, not {block}")
+    }
+    let g = gray(img)
+    let src = to_f64(g)
+    let r = block / 2
+    let cc = c as float64
+    var out = list_m.filled(src.len(), 0u8)
+    // a block wider than the image: the sums in closed form, the Gaussian
+    // folded onto the image (MYLA-1060)
+    let wide = src.len() > 0 && (r > g.width || r > g.height)
+    match method {
+        Mean => {
+            // exact integer sums: v + c > sum / n² is (v + c) * n² > sum
+            // (exact while the sums fit a float64, a block below 2^22)
+            var sums: [float64] = []
+            if wide {
+                var rows = list_m.filled(src.len(), 0.0)
+                for y in 0..g.height {
+                    let line = line_window_sums(src, y * g.width, 1, g.width, r as int64, Border.Replicate, 0.0)
+                    for x in 0..g.width {
+                        rows[y * g.width + x] = line[x]
+                    }
+                }
+                sums = list_m.filled(src.len(), 0.0)
+                for x in 0..g.width {
+                    let line = line_window_sums(rows, x, g.width, g.height, r as int64, Border.Replicate, 0.0)
+                    for y in 0..g.height {
+                        sums[y * g.width + x] = line[y]
+                    }
+                }
+            } else {
+                let ones = list_m.filled(block, 1.0)
+                sums = sep_f(src, g.width, g.height, 1, ones, ones, Border.Replicate)
+            }
+            let nn = (block as float64) * (block as float64)
+            for i in 0..src.len() {
+                if (src[i] + cc) * nn > sums[i] {
+                    out[i] = 255u8
+                }
+            }
+        }
+        Gaussian => {
+            let sigma = 0.3 * ((block - 1) as float64 * 0.5 - 1.0) + 0.8
+            let k = if wide { [1.0] } else { gaussian_kernel(sigma, r) }
+            let kx = if r > g.width { folded_gaussian(sigma, r, g.width, Border.Replicate) } else { k }
+            let ky = if r <= g.height { k } else if g.height == g.width { kx } else { folded_gaussian(sigma, r, g.height, Border.Replicate) }
+            let means = sep_f(src, g.width, g.height, 1, kx, ky, Border.Replicate)
+            for i in 0..src.len() {
+                if src[i] > means[i] - cc {
+                    out[i] = 255u8
+                }
+            }
+        }
+    }
+    return image8(g.width, g.height, Layout.Gray, out)
+}
+
+// A mask: 255 where every channel of the pixel lies within `lo` to `hi`
+// (inclusive; gray against `r`, and alpha against `a` where there is one),
+// else 0.
+#test(Image { width: 3, height: 1, layout: Layout.Rgb, data: [10u8, 20u8, 30u8, 10u8, 99u8, 30u8, 0u8, 0u8, 0u8] }, Color { r: 5u8, g: 15u8, b: 25u8, a: 0u8 }, Color { r: 15u8, g: 25u8, b: 35u8, a: 255u8 })[Image { width: 3, height: 1, layout: Layout.Gray, data: [255u8, 0u8, 0u8] }]
+pub fun in_range(img: Image8, lo: Color, hi: Color) -> Image8 {
+    let c = img.layout.channels()
+    let los = color_samples(lo, img.layout)
+    let his = color_samples(hi, img.layout)
+    let n = img.width * img.height
+    var out = list_m.filled(n, 0u8)
+    for i in 0..n {
+        var ok = true
+        for k in 0..c {
+            let v = img.data[i * c + k] as float64
+            if v < los[k] || v > his[k] {
+                ok = false
+                break
+            }
+        }
+        if ok {
+            out[i] = 255u8
+        }
+    }
+    return image8(img.width, img.height, Layout.Gray, out)
+}
+
+// The picture with all brightnesses used about equally often, which shows
+// details in a flat picture.
+#test(Image { width: 4, height: 1, layout: Layout.Gray, data: [50u8, 50u8, 60u8, 70u8] })[Image { width: 4, height: 1, layout: Layout.Gray, data: [0u8, 0u8, 128u8, 255u8] }]
+#test(Image { width: 2, height: 1, layout: Layout.Gray, data: [9u8, 9u8] })[Image { width: 2, height: 1, layout: Layout.Gray, data: [9u8, 9u8] }]
+pub fun equalize(img: Image8) -> Image8 {
+    var out = img
+    let c = img.layout.channels()
+    let n = img.width * img.height
+    for ch in 0..color_channels(img.layout) {
+        let h = histogram(img, ch)
+        var cmin = 0
+        for v in 0..256 {
+            if h[v] > 0 {
+                cmin = h[v]
+                break
+            }
+        }
+        let den = n - cmin
+        if den <= 0 {
+            continue
+        }
+        var table = list_m.filled(256, 0u8)
+        var cdf = 0
+        for v in 0..256 {
+            cdf += h[v]
+            if cdf >= cmin {
+                let num = ((cdf - cmin) as int64) * 255
+                table[v] = ((2 * num + (den as int64)) / (2 * (den as int64))) as uint8
+            }
+        }
+        var i = ch
+        while i < out.data.len() {
+            out.data[i] = table[img.data[i] as int]
+            i += c
+        }
+    }
+    return out
+}
+
+// The colour samples stretched linearly so that the smallest is `lo` and
+// the largest `hi` (rounded); a flat image becomes `lo`. Alpha stays.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [50u8, 75u8, 100u8] }, 0u8, 255u8)[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 128u8, 255u8] }]
+#test(Image { width: 2, height: 1, layout: Layout.Gray, data: [0u8, 255u8] }, 10u8, 20u8)[Image { width: 2, height: 1, layout: Layout.Gray, data: [10u8, 20u8] }]
+pub fun normalize(img: Image8, lo: uint8 = 0u8, hi: uint8 = 255u8) -> Image8 {
+    let ai = alpha_index(img.layout)
+    let c = img.layout.channels()
+    var mn = 255
+    var mx = 0
+    for i in 0..img.data.len() {
+        if ai < 0 || i % c != ai {
+            let v = img.data[i] as int
+            if v < mn {
+                mn = v
+            }
+            if v > mx {
+                mx = v
+            }
+        }
+    }
+    let l = lo as int
+    let span = (hi as int) - l
+    var table = list_m.filled(256, lo)
+    if mx > mn {
+        for v in mn..mx + 1 {
+            let num = (v - mn) * span
+            let d = mx - mn
+            // rounded halves up, for a negative span too
+            let q = if num >= 0 { (2 * num + d) / (2 * d) } else { -((-2 * num + d - 1) / (2 * d)) }
+            table[v] = (l + q) as uint8
+        }
+    }
+    return lut(img, table)
+}
+
+// A float image (a gradient, a response) for display: its smallest value
+// 0, its largest 255, rounded; a flat image is 0.
+#test(Image { width: 3, height: 1, layout: Layout.Gray, data: [-1.0f32, 0.0f32, 1.0f32] })[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 128u8, 255u8] }]
+pub fun normalize_f(f: ImageF) -> Image8 {
+    var mn = 0.0
+    var mx = 0.0
+    for i in 0..f.data.len() {
+        let v = f.data[i] as float64
+        if i == 0 || v < mn {
+            mn = v
+        }
+        if i == 0 || v > mx {
+            mx = v
+        }
+    }
+    var out = list_m.filled(f.data.len(), 0u8)
+    if mx > mn {
+        let k = 255.0 / (mx - mn)
+        for i in 0..f.data.len() {
+            out[i] = clamp_u8(((f.data[i] as float64) - mn) * k)
+        }
+    }
+    return image8(f.width, f.height, f.layout, out)
+}
+
+// |a - b| sample by sample (alpha too).
+pub fun abs_diff<S: Sample>(a: Image<S>, b: Image<S>) -> Result<Image<S>, ImageError> {
+    same_shape(a, b, "abs_diff")?
+    var out = a
+    for i in 0..a.data.len() {
+        let d = a.data[i].to_f32() - b.data[i].to_f32()
+        out.data[i] = S.from_f32(if d < 0.0f32 { -d } else { d })
+    }
+    return Ok(out)
+}
+
+// `a + (b - a) * alpha` sample by sample, rounded: `alpha` 0 is `a`, 1 is
+// `b`.
+pub fun blend<S: Sample>(a: Image<S>, b: Image<S>, alpha: float32) -> Result<Image<S>, ImageError> {
+    same_shape(a, b, "blend")?
+    var out = a
+    // a stretch at a time: whole pictures of float64 take longer to clear than
+    // to blend
+    let n = a.data.len()
+    var xs = list_m.filled(if n < 4096 { n } else { 4096 }, 0.0)
+    var at = 0
+    while at < n {
+        if n - at < xs.len() {
+            xs.truncate(n - at)
+        }
+        xs.take_floats(0, a.data, at, xs.len())
+        xs.move_to(b.data, at, alpha as float64)
+        out.data.put_floats(at, xs)
+        at += xs.len()
+    }
+    return Ok(out)
+}
+
+impl [float64] {
+    // Each number moved towards its sample of `ys`, from `at` on, by `k` of the
+    // way.
+    priv fun move_to<S: Sample>(var self, ys: [S], at: int, k: float64) {
+        if !native() {
+            for i in 0..self.len() {
+                self[i] = self[i] + ((ys[at + i].to_f32() as float64) - self[i]) * k
+            }
+            return
+        }
+        var to = self
+        to.take_floats(0, ys, at, to.len())
+        let ks = float64x2.splat(k)
+        for q in 0..self.len() / 2 {
+            let x = float64x2.load(self, 2 * q)
+            self.store(2 * q, x + (float64x2.load(to, 2 * q) - x) * ks)
+        }
+        for i in self.len() / 2 * 2..self.len() {
+            self[i] = self[i] + (to[i] - self[i]) * k
+        }
+    }
+}
+
+// The pixels of `img` where `mask` (its first channel) isn't 0, the
+// others 0 in every channel.
+pub fun apply_mask<S: Sample>(img: Image<S>, mask: Image8) -> Result<Image<S>, ImageError> {
+    if img.width != mask.width || img.height != mask.height {
+        return Err(ImageError.Mismatch(f"apply_mask: {img.width}x{img.height} and a {mask.width}x{mask.height} mask"))
+    }
+    let c = img.layout.channels()
+    let mc = mask.layout.channels()
+    let zero = S.from_f32(0.0f32)
+    var out = img
+    for i in 0..img.width * img.height {
+        if mask.data[i * mc] == 0u8 {
+            for k in 0..c {
+                out.data[i * c + k] = zero
+            }
+        }
+    }
+    return Ok(out)
+}
+
+#test
+fun point_generic() {
+    let a: Image8 = Image { width: 2, height: 1, layout: Layout.GrayAlpha, data: [10u8, 20u8, 200u8, 40u8] }
+    let inv = invert(a)
+    assert(inv.data == [245u8, 20u8, 55u8, 40u8])
+    let f: ImageF = Image { width: 1, height: 1, layout: Layout.Gray, data: [0.25f32] }
+    assert(invert(f).data == [0.75f32])
+    let b: Image8 = Image { width: 2, height: 1, layout: Layout.GrayAlpha, data: [20u8, 10u8, 100u8, 40u8] }
+    assert(abs_diff(a, b).expect("same shape").data == [10u8, 10u8, 100u8, 0u8])
+    assert(blend(a, b, 0.5f32).expect("same shape").data == [15u8, 15u8, 150u8, 40u8])
+    let m: Image8 = Image { width: 2, height: 1, layout: Layout.Gray, data: [0u8, 1u8] }
+    assert(apply_mask(a, m).expect("same size").data == [0u8, 0u8, 200u8, 40u8])
+    let hist = histogram(Image { width: 2, height: 2, layout: Layout.Gray, data: [0u8, 2u8, 2u8, 255u8] })
+    assert(hist.len() == 256 && hist[0] == 1 && hist[1] == 0 && hist[2] == 2 && hist[255] == 1)
+    assert(histogram(a, 1)[40] == 1 && histogram(a, 1)[20] == 1)
+    let small: Image8 = image.new(1, 1, Layout.GrayAlpha, 0u8)
+    match abs_diff(a, small) {
+        Ok(_) => assert(false)
+        Err(e) => assert(e == ImageError.Mismatch("abs_diff: 2x1 gray+alpha and 1x1 gray+alpha"))
+    }
+}

@@ -98,7 +98,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 
 - line 1: std.digest — message digests: MD5, SHA-1, SHA-2 and HMAC (MYLA-328).
 
-## lib/std/draw.my
+## lib/std/draw/draw.my
 
 - line 1: std.draw: 2D vector drawing (D313, MYLA-968). Paths of lines and Bézier curves, a rasteriser that gives each pixel the exact area of it a path covers (as FreeType's "smooth" renderer and font-rs compute it), by the non-zero or the even-odd rule, and an RGBA canvas that fills, strokes and composites onto an `Image8`.
 - line 1549: only, so work done is reused (MYLA-1218): a row whose coverage and pixels are the row above's (as they were) is that row's result; a run of one coverage over pixels all alike is its first pixel's. Shadows and large shapes are mostly such rows and runs.
@@ -223,7 +223,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 2: knows (MYLA-966), the module most programs import. A file's format is found by its contents (`sniff`, the magic bytes), never by its name, when it is read; by its name's extension (`format_of`) when it is written.
 - line 93: A format in an f-string's hole is its name (MYLA-953); the spec is ignored.
 
-## lib/std/image/imgproc.my
+## lib/std/image/imgproc/imgproc.my
 
 - line 1: std.image.imgproc: image processing over std.image's `Image<S>` (D313, MYLA-967): colour and point operations, geometry, filters, morphology, edges and corners, template matching, connected regions and quality measures; and tier B (MYLA-970, after `empty_images`): contours and shapes, Hough transforms, FAST and ORB features, RANSAC estimation, optical flow, the bilateral filter, the watershed and CLAHE.
 - line 2523: work for any `r` (a square wider than the image by sums in closed form, MYLA-1060).

@@ -1,0 +1,337 @@
+// std.image.imgproc.median: the median of a square of pixels. Internal to
+// std.image.imgproc.
+
+from std.image import Image, Image8, Layout
+import std.list as list_m
+import std.pixels as pixels // `copy_runs`
+from std.simd import uint8x16, native
+from .pixels import Border, border_table, border_value, clamp_u8, pad_f, samples, to_f64
+
+// Each pixel replaced by the middle value of a square of `2r + 1` pixels.
+// Removes single wrong pixels and keeps edges.
+#test(Image { width: 3, height: 3, layout: Layout.Gray, data: [1u8, 2u8, 3u8, 4u8, 200u8, 6u8, 7u8, 8u8, 9u8] }, 1, Border.Replicate)[Image { width: 3, height: 3, layout: Layout.Gray, data: [2u8, 3u8, 3u8, 4u8, 6u8, 6u8, 7u8, 8u8, 9u8] }]
+pub fun median(img: Image8, r: int, border: Border = Border.Replicate) -> Image8 {
+    if r <= 0 || img.width == 0 || img.height == 0 {
+        return img
+    }
+    let w = img.width
+    let h = img.height
+    let most = if w > h { w } else { h }
+    if r > most {
+        panic(f"median: a radius of {r} for a {w} by {h} image (at most {most})")
+    }
+    let c = img.layout.channels()
+    let _ = samples(w + 2 * r, h + 2 * r, c, "median")
+    if native() && r <= 2 && w * c >= 16 {
+        return by_ranks(img, r, border)
+    }
+    return by_counts(img, r, border)
+}
+
+// `median` of any radius: the counts of the values in the square, kept as it
+// moves along a row.
+fun by_counts(img: Image8, r: int, border: Border) -> Image8 {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    let n = 2 * r + 1
+    let th = n * n / 2
+    let pw = w + 2 * r
+    let ph = h + 2 * r
+    let b = match border {
+        Constant(v) => Border.Constant(clamp_u8(v as float64) as float32)
+        _ => border
+    }
+    let p = pad_f(to_f64(img), w, h, c, r, r, r, r, b)
+    var plane = list_m.filled(pw * ph, 0)
+    var hist = list_m.filled(256, 0)
+    var out = img
+    for ch in 0..c {
+        for i in 0..pw * ph {
+            plane[i] = p[i * c + ch] as int
+        }
+        for y in 0..h {
+            for v in 0..256 {
+                hist[v] = 0
+            }
+            for dy in 0..n {
+                let rb = (y + dy) * pw
+                for dx in 0..n {
+                    hist[plane[rb + dx]] += 1
+                }
+            }
+            var m = 0
+            var lt = 0
+            while lt + hist[m] <= th {
+                lt += hist[m]
+                m += 1
+            }
+            out.data[(y * w) * c + ch] = m as uint8
+            for x in 1..w {
+                for dy in 0..n {
+                    let rb = (y + dy) * pw
+                    let a = plane[rb + x - 1]
+                    hist[a] -= 1
+                    if a < m {
+                        lt -= 1
+                    }
+                    let bb = plane[rb + x + n - 1]
+                    hist[bb] += 1
+                    if bb < m {
+                        lt += 1
+                    }
+                }
+                while lt > th {
+                    m -= 1
+                    lt -= hist[m]
+                }
+                while lt + hist[m] <= th {
+                    lt += hist[m]
+                    m += 1
+                }
+                out.data[(y * w + x) * c + ch] = m as uint8
+            }
+        }
+    }
+    return out
+}
+
+// `median` for a radius of 1 or 2, sixteen samples at once. For each row of the
+// result, the columns of its square are sorted first: `ranks` has the row of the
+// smallest samples, of the second smallest and so on, with their border. The
+// median is then found among a square of ranks, whose columns are in order.
+fun by_ranks(img: Image8, r: int, border: Border) -> Image8 {
+    let (w, h, c) = (img.width, img.height, img.layout.channels())
+    let rw = w * c
+    let n = 2 * r + 1
+    let (down, along) = (border_table(h, r, r, border), border_table(w, r, r, border))
+    let past = clamp_u8(border_value(border))
+    let beyond = list_m.filled(rw, past)
+    let step = rw + 2 * r * c
+    var ranks = list_m.filled(n * step, past)
+    // the rows of the square, one after the other
+    var rows = list_m.filled(n * rw, 0u8)
+    var out = img
+    for y in 0..h {
+        for t in 0..n {
+            if down[y + t] < 0 {
+                rows.copy_runs(t * rw, 0, beyond, 0, 0, rw, 1)
+            } else {
+                rows.copy_runs(t * rw, 0, img.data, down[y + t] * rw, 0, rw, 1)
+            }
+        }
+        if r == 1 {
+            ranks.sort_three(rows, rw, r * c, step)
+        } else {
+            ranks.sort_five(rows, rw, r * c, step)
+        }
+        for i in 0..2 * r {
+            // left of the picture, then right of it
+            let px = if i < r { i } else { i + w }
+            if along[px] >= 0 {
+                for at in 0..n {
+                    for ch in 0..c {
+                        ranks[at * step + px * c + ch] = ranks[at * step + (r + along[px]) * c + ch]
+                    }
+                }
+            }
+        }
+        if r == 1 {
+            out.data.median_of_nine(y * rw, ranks, rw, c, step)
+        } else {
+            out.data.median_of_25(y * rw, ranks, rw, c, step)
+        }
+    }
+    return out
+}
+
+// Each does `n` samples, 16 or more, the last sixteen perhaps a second time. A
+// pair of `min` and `max` puts two in order.
+impl [uint8] {
+    // The three samples of each column of `rows`, `n` wide, in order: the
+    // smallest from `to` on, the others `step` after each other.
+    priv fun sort_three(var self, rows: [uint8], n: int, to: int, step: int) {
+        for q in 0..(n + 15) / 16 {
+            let i = if 16 * q + 16 <= n { 16 * q } else { n - 16 }
+            let (a, b, c) = (uint8x16.load(rows, i), uint8x16.load(rows, i + n), uint8x16.load(rows, i + 2 * n))
+            let (low, high) = (a.min(b), a.max(b))
+            self.store(to + i, low.min(c))
+            self.store(to + i + step, low.max(high.min(c)))
+            self.store(to + i + 2 * step, high.max(c))
+        }
+    }
+
+    // The same for five.
+    priv fun sort_five(var self, rows: [uint8], n: int, to: int, step: int) {
+        for q in 0..(n + 15) / 16 {
+            let i = if 16 * q + 16 <= n { 16 * q } else { n - 16 }
+            let (a, b, c) = (uint8x16.load(rows, i), uint8x16.load(rows, i + n), uint8x16.load(rows, i + 2 * n))
+            let (d, e) = (uint8x16.load(rows, i + 3 * n), uint8x16.load(rows, i + 4 * n))
+            let (a1, b1) = (a.min(b), a.max(b))
+            let (d1, e1) = (d.min(e), d.max(e))
+            let (c1, e2) = (c.min(e1), c.max(e1))
+            let (c2, d2) = (c1.min(d1), c1.max(d1))
+            let (b2, e3) = (b1.min(e2), b1.max(e2))
+            let (a2, d3) = (a1.min(d2), a1.max(d2))
+            let (a3, c3) = (a2.min(c2), a2.max(c2))
+            let (b3, d4) = (b2.min(d3), b2.max(d3))
+            self.store(to + i, a3)
+            self.store(to + i + step, b3.min(c3))
+            self.store(to + i + 2 * step, b3.max(c3))
+            self.store(to + i + 3 * step, d4)
+            self.store(to + i + 4 * step, e3)
+        }
+    }
+
+    // The medians of three columns in order each, `c` samples apart: the middle
+    // one of the largest of the smallest, the middle one of the middles and the
+    // smallest of the largest.
+    priv fun median_of_nine(var self, to: int, ranks: [uint8], n: int, c: int, step: int) {
+        for q in 0..(n + 15) / 16 {
+            let i = if 16 * q + 16 <= n { 16 * q } else { n - 16 }
+            let (at1, at2) = (i + step, i + 2 * step)
+            let low = uint8x16.load(ranks, i).max(uint8x16.load(ranks, i + c)).max(uint8x16.load(ranks, i + 2 * c))
+            let (d, e, f) = (uint8x16.load(ranks, at1), uint8x16.load(ranks, at1 + c), uint8x16.load(ranks, at1 + 2 * c))
+            let mid = d.min(e).max(d.max(e).min(f))
+            let high = uint8x16.load(ranks, at2).min(uint8x16.load(ranks, at2 + c)).min(uint8x16.load(ranks, at2 + 2 * c))
+            self.store(to + i, low.min(mid).max(low.max(mid).min(high)))
+        }
+    }
+
+    // The medians of five columns in order each. The pairs were found by a
+    // search, from a sorting network without what the median doesn't need; that
+    // they are right for every column of zeros and ones in order proves them
+    // right for all numbers (`squares_of_zeros_and_ones`).
+    priv fun median_of_25(var self, to: int, ranks: [uint8], width: int, gap: int, step: int) {
+        for q in 0..(width + 15) / 16 {
+            let at0 = if 16 * q + 16 <= width { 16 * q } else { width - 16 }
+            let (at1, at2) = (at0 + step, at0 + 2 * step)
+            let (at3, at4) = (at0 + 3 * step, at0 + 4 * step)
+            // rank 0, of five columns
+            let (a, b, c) = (uint8x16.load(ranks, at0), uint8x16.load(ranks, at0 + gap), uint8x16.load(ranks, at0 + 2 * gap))
+            let (d, e) = (uint8x16.load(ranks, at0 + 3 * gap), uint8x16.load(ranks, at0 + 4 * gap))
+            let (a1, b1) = (a.min(b), a.max(b))
+            let (d1, e1) = (d.min(e), d.max(e))
+            let (c1, e2) = (c.min(e1), c.max(e1))
+            let d2 = c1.max(d1)
+            let (b2, e3) = (b1.min(e2), b1.max(e2))
+            let d3 = a1.max(d2)
+            let d4 = b2.max(d3)
+            // rank 1, of five columns
+            let (f, g, h) = (uint8x16.load(ranks, at1), uint8x16.load(ranks, at1 + gap), uint8x16.load(ranks, at1 + 2 * gap))
+            let (j, k) = (uint8x16.load(ranks, at1 + 3 * gap), uint8x16.load(ranks, at1 + 4 * gap))
+            let (f1, g1) = (f.min(g), f.max(g))
+            let (j1, k1) = (j.min(k), j.max(k))
+            let (h1, k2) = (h.min(k1), h.max(k1))
+            let (h2, j2) = (h1.min(j1), h1.max(j1))
+            let (g2, k3) = (g1.min(k2), g1.max(k2))
+            let j3 = f1.max(j2)
+            let h3 = g2.max(h2)
+            // rank 2, of five columns
+            let (l, m, n) = (uint8x16.load(ranks, at2), uint8x16.load(ranks, at2 + gap), uint8x16.load(ranks, at2 + 2 * gap))
+            let (o, p) = (uint8x16.load(ranks, at2 + 3 * gap), uint8x16.load(ranks, at2 + 4 * gap))
+            let (l1, m1) = (l.min(m), l.max(m))
+            let (o1, p1) = (o.min(p), o.max(p))
+            let (n1, p2) = (n.min(p1), n.max(p1))
+            let m2 = m1.min(p2)
+            let (l2, o2) = (l1.min(o1), l1.max(o1))
+            let n2 = l2.max(n1)
+            // rank 3, of five columns
+            let (r, s, t) = (uint8x16.load(ranks, at3), uint8x16.load(ranks, at3 + gap), uint8x16.load(ranks, at3 + 2 * gap))
+            let (u, v) = (uint8x16.load(ranks, at3 + 3 * gap), uint8x16.load(ranks, at3 + 4 * gap))
+            let (r1, s1) = (r.min(s), r.max(s))
+            let (u1, v1) = (u.min(v), u.max(v))
+            let (t1, u2) = (t.min(u1), t.max(u1))
+            let s2 = s1.min(v1)
+            let (r2, u3) = (r1.min(u2), r1.max(u2))
+            let (r3, t2) = (r2.min(t1), r2.max(t1))
+            let s3 = s2.min(u3)
+            let (s4, t3) = (s3.min(t2), s3.max(t2))
+            // rank 4, of five columns
+            let (w, x, y) = (uint8x16.load(ranks, at4), uint8x16.load(ranks, at4 + gap), uint8x16.load(ranks, at4 + 2 * gap))
+            let (z, zz) = (uint8x16.load(ranks, at4 + 3 * gap), uint8x16.load(ranks, at4 + 4 * gap))
+            let (z1, zz1) = (z.min(zz), z.max(zz))
+            let (y1, z2) = (y.min(z1), y.max(z1))
+            let x1 = x.min(zz1)
+            let w1 = w.min(z2)
+            let (w2, y2) = (w1.min(y1), w1.max(y1))
+            let x2 = x1.min(y2)
+            let (h4, j4) = (h3.min(j3), h3.max(j3))
+            let h5 = d4.max(h4)
+            let (e4, j5) = (e3.min(j4), e3.max(j4))
+            let (e5, h6) = (e4.min(h5), e4.max(h5))
+            let (k4, m3) = (k3.min(m2), k3.max(m2))
+            let (n3, o3) = (n2.min(o2), n2.max(o2))
+            let (k5, n4) = (k4.min(n3), k4.max(n3))
+            let m4 = m3.min(o3)
+            let (m5, n5) = (m4.min(n4), m4.max(n4))
+            let (h7, k6) = (h6.min(k5), h6.max(k5))
+            let (e6, m6) = (e5.min(m5), e5.max(m5))
+            let (j6, m7) = (j5.min(m6), j5.max(m6))
+            let h8 = e6.max(h7)
+            let (j7, k7) = (j6.min(k6), j6.max(k6))
+            let (m8, n6) = (m7.min(n5), m7.max(n5))
+            let (t4, w3) = (t3.min(w2), t3.max(w2))
+            let (t5, x3) = (t4.min(x2), t4.max(x2))
+            let (s5, t6) = (s4.min(t5), s4.max(t5))
+            let w4 = w3.min(x3)
+            let r4 = k7.max(r3)
+            let t7 = h8.max(t6)
+            let n7 = n6.min(t7)
+            let n8 = n7.min(r4)
+            let m9 = m8.min(s5)
+            let j8 = j7.min(w4)
+            let m10 = j8.max(m9)
+            let n9 = m10.max(n8)
+            self.store(to + at0, n9)
+        }
+    }
+}
+
+// The network of 25 on every five columns of zeros and ones in order.
+#test
+fun squares_of_zeros_and_ones() {
+    // the ones in each column are the digits of a number below 6^5
+    let n = 7776
+    let step = 5 * n
+    var ranks = list_m.filled(5 * step, 0u8)
+    var want = list_m.filled(n, 0u8)
+    for k in 0..n {
+        var left = k
+        var ones = 0
+        for col in 0..5 {
+            for rank in 5 - left % 6..5 {
+                ranks[rank * step + col * n + k] = 1
+            }
+            ones += left % 6
+            left = left / 6
+        }
+        want[k] = if ones >= 13 { 1u8 } else { 0u8 }
+    }
+    var got = list_m.filled(n, 9u8)
+    got.median_of_25(0, ranks, n, n, step)
+    assert(got == want)
+}
+
+// Pictures of every size and border: both ways give the same.
+#test
+fun ranks_are_the_counts() {
+    // the interpreter would take half a minute over all of them
+    let all = native()
+    var x = 7u32
+    for (w, layout) in [(16, Layout.Gray), (17, Layout.Gray), (40, Layout.Gray), (8, Layout.GrayAlpha), (6, Layout.Rgb), (21, Layout.Rgb), (5, Layout.Rgba)] {
+        for h in [1, 2, 3, 9] {
+            if !all && !(w == 17 && h == 3) {
+                continue
+            }
+            var a = Image { width: w, height: h, layout: layout, data: list_m.filled(w * h * layout.channels(), 0u8) }
+            for i in 0..a.data.len() {
+                x = x.wrapping_mul(1103515245).wrapping_add(12345)
+                a.data[i] = if h == 9 { (x >> 16) as uint8 } else { ((x >> 16) & 1) as uint8 * 200u8 }
+            }
+            for b in [Border.Replicate, Border.Reflect, Border.Reflect101, Border.Wrap, Border.Constant(99.5f32), Border.Constant(-1.0f32)] {
+                assert(by_ranks(a, 1, b) == by_counts(a, 1, b) && by_ranks(a, 2, b) == by_counts(a, 2, b))
+            }
+        }
+    }
+}

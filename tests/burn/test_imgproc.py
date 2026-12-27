@@ -795,7 +795,7 @@ class ImgprocTest(unittest.TestCase):
 # ---- the references (only for --vendor: they need numpy and Pillow) -------
 #
 # Written from the definitions (OpenCV's and Pillow's documentation, the
-# papers), not from lib/std/image/imgproc.my. numpy is `np`, bound by `vendor`.
+# papers), not from lib/std/image/imgproc/. numpy is `np`, bound by `vendor`.
 
 np = None
 PIL = None

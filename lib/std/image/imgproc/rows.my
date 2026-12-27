@@ -1,0 +1,244 @@
+// std.image.imgproc.rows: a picture filtered in float64 a row at a time, which
+// keeps as many rows as the filter is tall, not whole pictures of numbers.
+// Internal to std.image.imgproc.
+
+from std.image import Image, Sample
+import std.list as list_m // `copy_within`
+import std.pixels as pixels // `copy_runs`
+from .pixels import Border, Kernel, border_table, border_value, samples, sep_f, sum_f, taps_of, widen
+
+// The rows that a filter `tall` rows high reads, each with its border and, for
+// one in two passes, already filtered along the row. The rows of the picture
+// are put in one after the other, as many as the filter `wants`; row `y` is in
+// place `y % places`. Two rows after the places hold zeros and what lies past a
+// constant border.
+pub struct Lines {
+    tall: int,
+    places: int,
+    // samples a row kept, and a row of the picture
+    kept: int,
+    rw: int,
+    ring: [float64],
+    // how many rows were put in
+    count: int,
+    // the picture's row and pixel at each place down and along, -1 past the
+    // border
+    down: [int],
+    along: [int],
+    // the first sample of a row after its border, and the samples a pixel
+    left: int,
+    c: int,
+    // one row with its border, and the weights along it with where each begins
+    line: [float64],
+    weights: [float64],
+    starts: [int],
+}
+
+// For rows of `w` pixels of `c` samples, `h` of them, with `left` and `right`
+// more pixels, and a filter `tall` rows high whose middle is row `tall / 2`.
+fun lines_of(w: int, h: int, c: int, tall: int, left: int, right: int, b: Border) -> Lines {
+    let kept = (w + left + right) * c
+    // the rows a filter reads at once follow each other, unless they wrap
+    let places = if tall > h || b == Border.Wrap { h } else { tall }
+    var ring = list_m.filled(samples(w + left + right, places + 2, c, "filter"), border_value(b))
+    for i in places * kept..(places + 1) * kept {
+        ring[i] = 0.0
+    }
+    return Lines { tall: tall, places: places, kept: kept, rw: w * c, ring: ring, count: 0,
+        down: border_table(h, tall / 2, tall - 1 - tall / 2, b), along: border_table(w, left, right, b), left: left * c, c: c,
+        line: [], weights: [], starts: [] }
+}
+
+impl Lines {
+    // Whether the filter needs one more row of the picture for its row `y`.
+    fun wants(self, y: int) -> bool {
+        for t in y..y + self.tall {
+            if self.down[t] >= self.count {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Puts in the next row of the picture: `rw` numbers.
+    fun put(var self, row: [float64]) {
+        if self.line.len() == 0 {
+            self.ring.copy_runs(self.start(self.count) + self.left, 0, row, 0, 0, self.rw, 1)
+        } else {
+            self.line.copy_runs(self.left, 0, row, 0, 0, self.rw, 1)
+        }
+        self.finish_row()
+    }
+
+    // Puts in the rows of the samples `data` that the filter needs for its row
+    // `y`.
+    fun read<S: Sample>(var self, data: [S], y: int) {
+        while self.wants(y) {
+            let first = self.count * self.rw
+            if self.line.len() == 0 {
+                self.ring.take_floats(self.start(self.count) + self.left, data, first, self.rw)
+            } else {
+                self.line.take_floats(self.left, data, first, self.rw)
+            }
+            self.finish_row()
+        }
+    }
+
+    // The border of the row just written, and the pass along it.
+    priv fun finish_row(var self) {
+        let at = self.start(self.count)
+        let w = self.rw / self.c
+        if self.line.len() == 0 {
+            self.ring.add_border(at, self.along, self.left, self.c, w)
+        } else {
+            self.line.add_border(0, self.along, self.left, self.c, w)
+            self.ring.copy_within(at, self.places * self.kept, self.kept)
+            self.ring.add_taps(at, self.line, self.starts, self.weights, self.kept)
+        }
+        self.count += 1
+    }
+
+    // Where the picture's row `row` is kept.
+    fun start(self, row: int) -> int {
+        return row % self.places * self.kept
+    }
+
+    // Where the row begins that weight `t` of the filter reads for row `y`.
+    fun at(self, y: int, t: int) -> int {
+        let row = self.down[y + t]
+        return if row < 0 { (self.places + 1) * self.kept } else { self.start(row) }
+    }
+}
+
+impl [float64] {
+    // The pixels of `c` numbers left and right of a row of `w`, which begins at
+    // `at + left`: `along` has the row's pixel for each place. A constant
+    // border must be there already.
+    priv fun add_border(var self, at: int, along: [int], left: int, c: int, w: int) {
+        for i in 0..along.len() - w {
+            // left of the picture, then right of it
+            let px = if i * c < left { i } else { i + w }
+            if along[px] >= 0 {
+                for ch in 0..c {
+                    self[at + px * c + ch] = self[at + left + along[px] * c + ch]
+                }
+            }
+        }
+    }
+}
+
+// Whether a pass with the weights `k` leaves the numbers as they are.
+#test([1.0])[true]
+#test([1.0, 0.0])[false]
+fun changes_nothing(k: [float64]) -> bool {
+    return k.len() == 0 || (k.len() == 1 && k[0] == 1.0)
+}
+
+// Rows correlated with one kernel along them and one down their columns, each
+// anchored at its middle: put in with `lines.put` or `lines.read`, taken out
+// with `row`.
+pub struct Passes {
+    lines: Lines,
+    // whether the columns stay as they are, else their weights that aren't 0
+    // and which row each is for
+    plain: bool,
+    weights: [float64],
+    rows: [int],
+}
+
+// For `h` rows of `w` pixels of `c` numbers.
+pub fun passes(w: int, h: int, c: int, kx: [float64], ky: [float64], b: Border) -> Passes {
+    let plain = changes_nothing(ky)
+    var l = lines_of(w, h, c, if plain { 1 } else { ky.len() }, 0, 0, b)
+    if !changes_nothing(kx) {
+        let left = kx.len() / 2
+        l.left = left * c
+        l.along = border_table(w, left, kx.len() - 1 - left, b)
+        l.line = list_m.filled(l.along.len() * c, border_value(b))
+        let (starts, weights) = taps_of(kx, c)
+        l.starts = starts
+        l.weights = weights
+    }
+    if let Constant(v) = b {
+        // past the edge, a constant border was filtered along the rows too
+        let beyond = (((v as float64) * sum_f(kx)) as float32) as float64
+        for i in (l.places + 1) * l.kept..l.ring.len() {
+            l.ring[i] = beyond
+        }
+    }
+    let (rows, weights) = taps_of(ky, 1)
+    return Passes { lines: l, plain: plain, weights: weights, rows: rows }
+}
+
+impl Passes {
+    // Row `y`, once it wants no more.
+    fun row(self, y: int) -> [float64] {
+        let n = self.lines.kept
+        var out = list_m.filled(n, 0.0)
+        if self.plain {
+            out.copy_runs(0, 0, self.lines.ring, self.lines.at(y, 0), 0, n, 1)
+            return out
+        }
+        out.add_taps(0, self.lines.ring, [for t in self.rows { self.lines.at(y, t) }], self.weights, n)
+        return out
+    }
+}
+
+// `img` correlated with `kx` along its rows, then `ky` down its columns, each
+// anchored at its middle, as samples of `T`, unscaled.
+pub fun correlated_twice<S: Sample, T: Sample>(img: Image<S>, kx: [float64], ky: [float64], b: Border) -> Image<T> {
+    let (w, h, c) = (img.width, img.height, img.layout.channels())
+    var out = list_m.filled(img.data.len(), T.from_unorm8(0u8))
+    if out.len() > 0 {
+        var p = passes(w, h, c, kx, ky, b)
+        for y in 0..h {
+            p.lines.read(img.data, y)
+            out.put_floats(y * w * c, p.row(y))
+        }
+    }
+    return Image { width: w, height: h, layout: img.layout, data: out }
+}
+
+// `img` correlated with the kernel `k`, anchored at its middle, likewise.
+pub fun correlated<S: Sample, T: Sample>(img: Image<S>, k: Kernel, b: Border) -> Image<T> {
+    let (w, h, c) = (img.width, img.height, img.layout.channels())
+    var out = list_m.filled(img.data.len(), T.from_unorm8(0u8))
+    if out.len() > 0 {
+        let rw = w * c
+        var l = lines_of(w, h, c, k.h, k.w / 2, k.w - 1 - k.w / 2, b)
+        // the weights that aren't 0, and the row and the first number of each
+        let (cells, weights) = taps_of(widen(k.data), 1)
+        for y in 0..h {
+            l.read(img.data, y)
+            var sums = list_m.filled(rw, 0.0)
+            sums.add_taps(0, l.ring, [for i in cells { l.at(y, i / k.w) + i % k.w * c }], weights, rw)
+            out.put_floats(y * rw, sums)
+        }
+    }
+    return Image { width: w, height: h, layout: img.layout, data: out }
+}
+
+// Rows put in one after the other give what whole pictures of numbers do: for
+// kernels up to twice as large as the picture, and every border.
+#test
+fun rows_are_the_whole_picture() {
+    let ks = [[1.0], [0.5, 0.0, -0.25], [0.25, 0.75], [0.1, 0.2, 0.3, 0.2, 0.1, 0.05, 0.05], [0.0, 1.0, 0.0, 2.0, 0.0]]
+    for (w, h, c) in [(4, 3, 1), (3, 5, 3), (1, 1, 2)] {
+        let xs: [float64] = [for i in 0..w * h * c { ((i * 37 % 101) as float64) / 7.0 }]
+        for b in [Border.Reflect101, Border.Reflect, Border.Replicate, Border.Wrap, Border.Constant(2.5f32)] {
+            for kx in ks {
+                for ky in ks {
+                    let want = sep_f(xs, w, h, c, kx, ky, b)
+                    var p = passes(w, h, c, kx, ky, b)
+                    for y in 0..h {
+                        while p.lines.wants(y) {
+                            let at = p.lines.count * w * c
+                            p.lines.put(xs[at:at + w * c])
+                        }
+                        assert(p.row(y) == want[y * w * c:(y + 1) * w * c])
+                    }
+                }
+            }
+        }
+    }
+}

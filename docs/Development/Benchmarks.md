@@ -563,7 +563,7 @@ The predictions are the same to the last digit everywhere. The fill's kernel sit
 
 [[MYLA-2249]] and [[MYLA-1402]], measured 2026-12-27, before at `743be966`: the fastest of 14 runs (15 of the drawing), before and after in turn. A picture is a megapixel of `probes.py images`, in ms. The pixels are the same.
 
-| [[lib/std/image/imgproc.my]] | Before | After | Under Node, before | after |
+| [[lib/std/image/imgproc/imgproc.my]] | Before | After | Under Node, before | after |
 | --- | --: | --: | --: | --: |
 | `gaussian_blur`, sigma 2, RGB | 92.2 | 17.3 | 94.6 | 21.0 |
 | the same, grey | 17.6 | 5.2 | 28.8 | 6.2 |
@@ -580,7 +580,7 @@ The predictions are the same to the last digit everywhere. The fill's kernel sit
 
 Much of the blur's gain is memory: it keeps one list of whole numbers as large as the picture where it had six. The row pass of a float `resize` stays plain: two rows at once, a lane each, took as long.
 
-| [[lib/std/draw.my]], 512 x 512 pixels, ns a pixel | Before | After |
+| [[lib/std/draw/draw.my]], 512 x 512 pixels, ns a pixel | Before | After |
 | --- | --: | --: |
 | a translucent fill over translucent pixels | 9.7 | 4.1 |
 | `draw_image`, opaque RGBA | 15.3 | 0.55 |
@@ -591,7 +591,27 @@ Much of the blur's gain is memory: it keeps one list of whole numbers as large a
 | `end_layer`, an empty layer over an opaque picture | 0.78 | 0.30 |
 | `end_layer`, a translucent one | 5.8 | 2.6 |
 
-What leads in imgproc now, a megapixel in ms: `ssim` 123, `unsharp_mask` 102, `median` 92, `box_blur` RGB 69, `rotate` 68, `harris` 63, `convolve` 3 x 3 RGB 58, `blend` RGB 56 ([[MYLA-2330]]).
+**The filters that led after that** ([[MYLA-2330]], measured 2026-12-27, before at `be42abe9`): the fastest of 49 runs (14 of the median), before and after in turn, under Node of 7. The pixels are the same.
+
+| A megapixel, ms | Before | After | Under Node, before | after |
+| --- | --: | --: | --: | --: |
+| `median`, radius 2, grey | 81.8 | 2.6 | 90.3 | 5.1 |
+| the same, RGB | 252 | 8.1 | | |
+| `box_blur`, radius 2, RGB | 67.5 | 9.5 | 52.6 | 10.5 |
+| `blend`, RGB | 55.0 | 7.9 | 43.6 | 8.3 |
+| `convolve` 3 x 3, RGB | 57.7 | 8.5 | 51.4 | 12.2 |
+| `pyr_down`, RGB | 55.4 | 8.5 | 49.9 | 12.7 |
+| `unsharp_mask`, RGB | 101 | 22.5 | 104 | 34.9 |
+| `harris`, grey | 66.6 | 16.6 | 55.7 | 29.2 |
+| `ssim`, grey | 125 | 32.2 | 127 | 52.8 |
+| `gaussian_blur`, RGB of `float32` | 74.1 | 25.0 | 88.0 | 41.3 |
+| `sobel`, RGB of `float32` | 45.1 | 15.8 | | |
+| `rotate` by 30°, RGB | 68.4 | 37.6 | 98.3 | 80.8 |
+| `box_blur`, grey of 16 bits | 16.2 | 13.0 | | |
+
+Most of it is memory: a filter keeps the rows it reads, not two to ten pictures of `float64`. The rest is four weights a pass over a row, `float64` to bytes with vectors, a division as a multiplication, and a sorting network for the median.
+
+What leads in imgproc now, a megapixel in ms: `clahe` 38, `distance_transform` 44, `rotate` 38, `bilateral` 34, `ssim` 32, `to_hsv` RGB 27, `adaptive_threshold` 23, `unsharp_mask` 22.
 
 ### Under Node
 
