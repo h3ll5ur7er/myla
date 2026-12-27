@@ -9,7 +9,7 @@
 
 from .platform.memory import raw
 from .platform.vectors import load_bytes, store_bytes
-from .simd import Vector, uint8x16, uint16x8, uint16x8_of, uint32x4
+from .simd import Vector, uint8x16, uint16x8, uint16x8_of, uint32x4, int16x8, int32x4, native
 from .list import filled
 
 // The order of a pixel's four bytes, whose RGBA it is made from.
@@ -185,6 +185,48 @@ impl [uint8] {
     }
 }
 
+impl [int32] {
+    // self[to + i] = xs[at + i] for `n` numbers, sixteen at once, where the
+    // elements of `xs` are samples of one byte; how many it did: all but the
+    // last few, or none.
+    fun take_bytes<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
+        if !native() || __plain_size(xs) != 1 || !inside(xs.len(), at, 0, n, 1) { return 0 }
+        let src = __list_addr(xs) + 16 + at as int64
+        for q in 0..n / 16 {
+            let i = 16 * q
+            let v = load_bytes(src + i as int64)
+            let (a, b) = (v.low(), v.high())
+            self.store(to + i, a.low().signed())
+            self.store(to + i + 4, a.high().signed())
+            self.store(to + i + 8, b.low().signed())
+            self.store(to + i + 12, b.high().signed())
+        }
+        return n / 16 * 16
+    }
+}
+
+impl<T> [T] {
+    // The other way round: self[to + i] is `xs[i] >> by`, plus `add`, or the
+    // nearest from 0 to 255.
+    fun put_bytes(var self, to: int, xs: [int32], by: int = 0, add: int16 = 0) -> int {
+        let n = xs.len()
+        if !native() || __plain_size(self) != 1 || n < 16 || !inside(self.len(), to, 0, n, 1) { return 0 }
+        // a write through the list makes it unshared first
+        self[to] = self[to]
+        let dst = __list_addr(self) + 16 + to as int64
+        // held to 16 bits first, whose sums stop at the limits too
+        let (adds, least) = (int16x8.splat(add), int16x8.splat(0))
+        for q in 0..n / 16 {
+            let i = 16 * q
+            let a = int32x4.load(xs, i).shr(by).narrow(int32x4.load(xs, i + 4).shr(by))
+            let b = int32x4.load(xs, i + 8).shr(by).narrow(int32x4.load(xs, i + 12).shr(by))
+            let (c, d) = (a.add_saturating(adds).max(least), b.add_saturating(adds).max(least))
+            store_bytes(dst + i as int64, c.bits().narrow(d.bits()))
+        }
+        return n / 16 * 16
+    }
+}
+
 // Whether `rows` runs of `n` elements, the first at `start` and each `step`
 // after the one before, lie in a list of `len`.
 #test(10, 0, 5, 5, 2)[true]
@@ -316,6 +358,44 @@ fun converted_and_copied() {
         }
     }
     assert(rgba == kept)
+}
+
+// Samples of one byte as numbers and back, lists of every length; others are
+// left alone.
+#test
+fun bytes_and_numbers() {
+    for n in 0..40 {
+        let xs: [uint8] = [for i in 0..n { (i * 53 + 200) as uint8 }]
+        // all of them, and without the first two
+        for at in [0, 2] {
+            let m = if n < at { 0 } else { n - at }
+            let all = if native() { m / 16 * 16 } else { 0 }
+            var ns = filled(m + 2, -7)
+            assert(ns.take_bytes(1, xs, at, m) == all)
+            for i in 0..m + 2 { assert(ns[i] == (if i > 0 && i <= all { xs[at + i - 1] as int } else { -7 })) }
+            var back = filled(n, 9u8)
+            let kept = back
+            assert(back.put_bytes(at, [for i in 0..m { xs[at + i] as int }]) == all)
+            for i in 0..n { assert(back[i] == (if i >= at && i < at + all { xs[i] } else { 9u8 }) && kept[i] == 9u8) }
+            var wide = filled(n, 9u16)
+            assert(ns.take_bytes(0, wide, 0, n) == 0 && wide.put_bytes(0, ns) == 0)
+        }
+    }
+}
+
+// Numbers of any size, shifted and added to, against the plain sum.
+#test
+fun bytes_of_any_number() {
+    if !native() { return }
+    let xs: [int32] = [for i in 0..64 { (i - 32) * 67108863 + i }]
+    for (by, add) in [(0, 0i16), (3, -200i16), (22, 0i16), (24, 128i16), (31, 9i16)] {
+        var out = filled(64, 9u8)
+        assert(out.put_bytes(0, xs, by, add) == 64)
+        for i in 0..64 {
+            let v = ((xs[i] >> by) as int64) + (add as int64)
+            assert(out[i] == (if v < 0 { 0u8 } else if v > 255 { 255u8 } else { v as uint8 }))
+        }
+    }
 }
 
 // Spans of every length over opaque pixels with one that isn't, against the

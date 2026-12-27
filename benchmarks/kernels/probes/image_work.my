@@ -1,0 +1,72 @@
+// std.image.imgproc's functions one by one over a photo of 1024 x 1024, RGB
+// or grey: the fastest of a few runs of each, in ms, with a check of the
+// result. For probes.py's `images`.
+import std.process as process
+import std.time as time
+import std.random as random
+import std.image as image
+import std.image.imgproc as g
+from std.image import Image, Image8, ImageF, Layout
+from std.image.imgproc import Border, Filter, Morph
+
+fun photo(l: Layout) -> Image8 {
+    var rng = random.seeded(1)
+    let ch = l.channels()
+    var img: Image8 = image.new(1024, 1024, l, 0u8)
+    for y in 0..1024 { for x in 0..1024 { for c in 0..ch {
+        img.data[(y * 1024 + x) * ch + c] = ((x * 200 / 1024 + y * 55 / 1024 + c * 17 + rng.int_in(0, 16)) & 255) as uint8
+    } } }
+    return img
+}
+
+fun some<S: image.Sample>(a: Image<S>) -> float { return a.data[a.data.len() / 3].to_f32() as float }
+
+fun show(name: str, runs: int, work: () -> float) {
+    var best = 0i64
+    var got = 0.0
+    for i in 0..runs {
+        let t0 = time.now_ns()
+        got = work()
+        let t = time.now_ns() - t0
+        if i == 0 || t < best { best = t }
+    }
+    print(f"{name:<34} {(best as float) / 1000000.0:>9.2}   {got:.4}")
+}
+
+fun main() {
+    let runs = 7
+    let a = photo(Layout.Rgb)
+    let y = photo(Layout.Gray)
+    let f = a.to_f32()
+    let y16 = y.to_u16()
+    show("gaussian_blur 2, RGB", runs, () => some(g.gaussian_blur(a, 2.0f32)))
+    show("gaussian_blur 2, grey", runs, () => some(g.gaussian_blur(y, 2.0f32)))
+    show("gaussian_blur 2, grey 16", runs, () => some(g.gaussian_blur(y16, 2.0f32)))
+    show("gaussian_blur 2, RGB float", runs, () => some(g.gaussian_blur(f, 2.0f32)))
+    show("resize to 400, RGB", runs, () => some(g.resize(a, 400, 400)))
+    show("resize to 400, grey", runs, () => some(g.resize(y, 400, 400)))
+    show("resize to 1500 Lanczos, RGB", runs, () => some(g.resize(a, 1500, 1500, Filter.Lanczos3)))
+    show("resize to 400, RGB float", runs, () => some(g.resize(f, 400, 400)))
+    show("convolve 3x3 (sharpen), RGB", runs, () => some(g.sharpen(a)))
+    show("unsharp_mask 2, RGB", runs, () => some(g.unsharp_mask(a, 2.0f32)))
+    show("box_blur 2, RGB", runs, () => some(g.box_blur(a, 2)))
+    show("median 2, grey", 2, () => some(g.median(y, 2)))
+    show("sobel, grey", runs, () => some(g.sobel(y, 1, 0)))
+    show("canny, grey", runs, () => some(g.canny(y, 40.0f32, 120.0f32)))
+    show("harris, grey", runs, () => some(g.harris(y)))
+    show("ssim, grey", runs, () => g.ssim(y, g.invert(y)).expect("the same shape"))
+    show("pyr_down, RGB", runs, () => some(g.pyr_down(a)))
+    show("dilate 5x5, grey", runs, () => some(g.dilate(y, g.rect(5, 5))))
+    show("gray, RGB", runs, () => some(g.gray(a)))
+    show("to_hsv, RGB", runs, () => some(g.to_hsv(a)))
+    show("invert, RGB", runs, () => some(g.invert(a)))
+    show("adjust, RGB", runs, () => some(g.adjust(a, 10.0f32, 1.2f32)))
+    show("blend, RGB", runs, () => some(g.blend(a, a, 0.3f32).expect("the same shape")))
+    show("threshold, grey", runs, () => some(g.threshold(y, 100u8)))
+    show("adaptive_threshold 15, grey", runs, () => some(g.adaptive_threshold(y, 15, 3.0f32)))
+    show("equalize, grey", runs, () => some(g.equalize(y)))
+    show("rotate 30, RGB", runs, () => some(g.rotate(a, 30.0f32)))
+    show("bilateral 5, grey", 2, () => some(g.bilateral(y, 5, 20.0f32, 3.0f32)))
+    show("distance_transform, grey", runs, () => some(g.distance_transform(g.threshold(y, 100u8))))
+    show("clahe, grey", runs, () => some(g.clahe(y)))
+}
