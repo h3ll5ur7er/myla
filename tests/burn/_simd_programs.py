@@ -359,6 +359,12 @@ ERROR_CASES = [(which, at, n)
 
 HELPERS = """struct Pair { v: {A}, n: int, w: {B} }
 fun mix_{A}(a: {A}, b: {A}) -> {A} { return a.select(a.eq(b), b) + a }
+fun bend_{A}(a: {A}, b: {A}, k: int) -> {A} {
+    if k == 2 { return b }
+    var x = mix_{A}(b, a)
+    if k > 0 { x = x - b }
+    return x + a
+}
 fun halves<V: Vector<{a}>>(xs: [{a}], i: int, s: V) -> {a} { return V.load(xs, i).lane(V.width() / 2) }
 """
 
@@ -424,7 +430,7 @@ class SimdPrograms:
         if t.kind == "float":
             ops += ["*", "/", "neg", "abs", "min", "max", "sqrt"]
         else:
-            ops += ["bitand", "bitor", "bitxor", "shl", "shr", "shl", "shr"]
+            ops += ["bitand", "bitor", "bitxor", "shl", "shr", "shl", "shr", "turn", "add_shr"]
             if t.bits in (16, 32):
                 ops += ["*"]
             if t.bits <= 32:
@@ -434,7 +440,7 @@ class SimdPrograms:
         for u in self.types:        # from another type
             ops += [(u, c) for c in self.conversions(u, t)] * 3
         if t.name == self.types[0].name:
-            ops += ["mix", "field"]
+            ops += ["mix", "bend", "field"]
         op = r.choice(ops)
         if isinstance(op, tuple):
             x = self.vector(op[0], depth - 1)
@@ -464,6 +470,19 @@ class SimdPrograms:
             return f"(match base {{ 0 => {a()}, 1 => {b()}, _ => {a()} }})"
         if op == "mix":
             return f"mix_{t.name}({a()}, {b()})"
+        if op == "bend":
+            return f"bend_{t.name}({a()}, {b()}, {r.choice(['base', 'n', '1'])})"
+        if op in ("turn", "add_shr"):
+            # what aarch64 has an instruction for, and what looks like it
+            v = r.choice(names) if names else f"{t.name}.splat({self.number(t)})"
+            k = r.randrange(1, t.bits)
+            if op == "add_shr":
+                w = r.choice([v, a()])
+                return r.choice([f"({w} + {v}.shr({k}))", f"({v}.shr({k}) + {w})"])
+            k = r.choice([k, t.bits // 2])
+            up, down = f"{v}.shl({k})", f"{v}.shr({r.choice([t.bits - k] * 4 + [k])})"
+            join = r.choice(["{}.bitor({})", "{}.bitxor({})", "({} + {})"])
+            return join.format(*r.sample([up, down], 2))
         if op == "field":
             return "held.v"
         return f"{a()}.{op}({b()})"

@@ -1,0 +1,131 @@
+// Loops that read a row at more than one place, or take several vectors a turn,
+// and shifts put together (MYLA-2290, test_simd.py): what aarch64 has fewer
+// instructions for. The interpreter's numbers are the ones to give.
+from std.simd import Vector, float32x4, uint8x16, uint16x8, uint32x4, uint64x2, int8x16, int16x8, int32x4, int64x2
+
+// two vectors a turn
+fun two(xs0: [float32], ys: [float32], k: float32) -> [float32] {
+    var xs = xs0
+    let ks = float32x4.splat(k)
+    for q in 0..xs.len() / 8 {
+        let i = 8 * q
+        xs.store(i, float32x4.load(xs, i) + ks * float32x4.load(ys, i))
+        xs.store(i + 4, float32x4.load(xs, i + 4) + ks * float32x4.load(ys, i + 4))
+    }
+    return xs
+}
+
+// four a turn, only read
+fun dot(xs: [float32], ys: [float32]) -> float32 {
+    var (a, b, c, d) = (float32x4.splat(0.0), float32x4.splat(0.0), float32x4.splat(0.0), float32x4.splat(0.0))
+    for q in 0..xs.len() / 16 {
+        let i = 16 * q
+        a = a + float32x4.load(xs, i) * float32x4.load(ys, i)
+        b = b + float32x4.load(xs, i + 4) * float32x4.load(ys, i + 4)
+        c = c + float32x4.load(xs, i + 8) * float32x4.load(ys, i + 8)
+        d = d + float32x4.load(xs, i + 12) * float32x4.load(ys, i + 12)
+    }
+    return ((a + b) + (c + d)).sum()
+}
+
+// a row beside itself: one vector a turn, read at three places
+fun three(xs: [float32], out0: [float32]) -> [float32] {
+    var out = out0
+    for q in 0..(xs.len() - 8) / 4 {
+        let i = 4 * q
+        out.store(i, float32x4.load(xs, i) + float32x4.load(xs, i + 4) + float32x4.load(xs, i + 8))
+    }
+    return out
+}
+
+// a pixel's neighbours in a row of bytes
+fun soft(xs: [uint8], out0: [uint8]) -> [uint8] {
+    var out = out0
+    for q in 0..xs.len() / 16 - 2 {
+        let i = 16 * q
+        let (a, b, c) = (uint8x16.load(xs, i), uint8x16.load(xs, i + 4), uint8x16.load(xs, i + 8))
+        let low = a.low() + b.low().shl(1) + c.low()
+        let high = a.high() + b.high().shl(1) + c.high()
+        out.store(i + 4, low.shr(2).narrow(high.shr(2)))
+    }
+    return out
+}
+
+// one place read and written with a constant
+fun later(xs0: [float32], k: float32) -> [float32] {
+    var xs = xs0
+    let ks = float32x4.splat(k)
+    for q in 0..(xs.len() - 4) / 4 { xs.store(4 * q + 4, float32x4.load(xs, 4 * q + 4) * ks) }
+    return xs
+}
+
+// rotations, as a hash makes them
+fun turned(xs0: [uint8]) -> [uint8] {
+    var xs = xs0
+    for q in 0..xs.len() / 16 {
+        let v = uint8x16.load(xs, 16 * q).words()
+        let w = v.shl(7).bitor(v.shr(25))
+        xs.store(16 * q, w.shl(16).bitxor(w.shr(16)).bytes())
+    }
+    return xs
+}
+
+fun one32(v: uint32x4) -> uint64 { return v.lane(0) as uint64 * 3 + v.lane(3) as uint64 }
+
+// each kind of lanes: turned, and the sum with itself or another shifted down,
+// the operands read again or not
+fun shifts(v: uint32x4, w: uint32x4) -> uint64 {
+    var h = one32(v.shl(16).bitor(v.shr(16))) ^ one32(v.shr(16) + v.shl(16)) ^ one32(v.shl(1).bitxor(v.shr(31)))
+    h = h * 7 + one32(v.shl(8).bitor(v.shr(23))) + one32(v.shl(8).bitor(w.shr(24)))
+    h = h * 7 + one32(v + v.shr(9)) + one32(w.shr(32 - 1) + v) + one32(v.shr(3) + w.shr(5))
+    let down = w.shr(4)
+    h = h * 7 + one32(down + v) + one32(down)
+    let (b, c) = (v.bytes(), w.bytes())
+    h = h * 7 + one32(b.shl(4).bitor(b.shr(4)).words()) + one32(b.shl(3).bitor(b.shr(5)).words()) + one32((b + c.shr(1)).words())
+    let d = v.bytes().low()
+    let e = d * uint16x8.splat(771)
+    h = h * 7 + one32(e.shl(8).bitor(e.shr(8)).words()) + one32(e.shl(5).bitor(e.shr(11)).words()) + one32((e + e.shr(8)).words())
+    let long = v.low() + uint64x2.splat(0x8000000100000000)
+    let wide = w.high()
+    h = h * 7 + one32(long.shl(32).bitor(long.shr(32)).words()) + one32(long.shl(63).bitor(long.shr(1)).words()) + one32((wide + long.shr(63)).words())
+    return h
+}
+
+// signed: the sign comes down, so two shifts are no rotation
+fun signed_shifts(a: int32x4, b: int32x4) -> int64 {
+    let s = a + b.shr(3)
+    let t = a.shr(16).bitor(a.shl(16))
+    let u = a.shr(31) + b
+    return s.lane(1) as int64 * 5 + t.lane(1) as int64 * 3 + u.lane(2) as int64 + small_shifts(int8x16.splat(-7), int16x8.splat(-30000), int64x2.splat(-5000000000))
+}
+
+fun small_shifts(a: int8x16, b: int16x8, c: int64x2) -> int64 {
+    return (a + a.shr(1)).lane(3) as int64 + (b + b.shr(7)).lane(5) as int64 + (c + c.shr(33)).lane(1)
+}
+
+fun main() {
+    let n = 80
+    let xs: [float32] = [for i in 0..n { (i % 17) as float32 }]
+    let ys: [float32] = [for i in 0..n { (i % 13) as float32 }]
+    let px: [uint8] = [for i in 0..4 * n { (i * 77 % 256) as uint8 }]
+    let want = [for i in 0..n { xs[i] + ys[i] * 0.5 }]
+    let whole = two(xs, ys, 0.5) == want
+    let threes = three(xs, ys)
+    var same = true
+    for i in 0..n - 8 { same = same && threes[i] == xs[i] + xs[i + 4] + xs[i + 8] }
+    let scaled = later(xs, 0.25)
+    for i in 0..n { same = same && scaled[i] == (if i < 4 { xs[i] } else { xs[i] * 0.25 }) }
+    var sum = 0.0f32
+    for i in 0..n { sum += xs[i] * ys[i] }
+    same = same && whole && dot(xs, ys) == sum
+    var h: uint64 = 0
+    for b in soft(px, px) { h = h.wrapping_mul(31).wrapping_add(b as uint64) }
+    for b in turned(px) { h = h.wrapping_mul(31).wrapping_add(b as uint64) }
+    print(h)
+    for q in 0..8 {
+        let (v, w) = (uint8x16.load(px, 16 * q).words(), uint8x16.load(px, 16 * q + 9).words())
+        print(shifts(v.shr(1), w))
+        print(signed_shifts(int32x4.splat(-70000 * (q + 1)), int32x4.splat(-9 - q)))
+    }
+    print(if same { "same" } else { "different" })
+}

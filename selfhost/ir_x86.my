@@ -3696,6 +3696,11 @@ fun vec_pairs(f: IrFunc) -> [int32: (int32, int32, int32)] {
                 Inst.Intr(d, op, args) => match op {
                     Intrinsic.Vec(name, lanes, n) => {
                         let second = if args.len() == 2 { args[1] } else { -1 }
+                        // (aarch64's, two instructions that read it: not there)
+                        if name == "rotl" {
+                            out[d] = (-1, -1, args[0])
+                            continue
+                        }
                         out[d] = (args[0], if commutes(name) { second } else { -1 }, second)
                     },
                     _ => {},

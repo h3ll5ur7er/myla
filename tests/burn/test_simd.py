@@ -7,7 +7,8 @@ methods' bodies in Myla say what they mean (D775, D780).
   the bodies called, `--bodies`): the same bits, messages and positions.
 - `Generated`: programs of all of them from seeds (`SimdPrograms`), the same.
 - `Places`: tests/burn/data/simd_places.my, vectors wherever a value can be.
-- `Calls`: tests/burn/data/simd_calls.my, vectors that live across a call.
+- `Calls`: tests/burn/data/simd_calls.my, vectors that live across a call, and
+  simd_rows.my, rows read beside each other and shifts put together (MYLA-2290).
 - `Helpers`: tests/burn/data/simd_helpers.my, small functions of vectors, and
   that a kernel written with some has the loop of one without (MYLA-2281).
 - `Kernels`: benchmarks/kernels/probes/simd_kernels.my against plain loops.
@@ -194,6 +195,15 @@ class Places(unittest.TestCase):
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class Calls(unittest.TestCase):
+    def test_rows_and_shifts(self) -> None:
+        path = os.path.join(ROOT, "tests", "burn", "data", "simd_rows.my")
+        want = selfhost_run(path)
+        self.assertEqual((want[0].splitlines()[-1], want[2]), ("same", 0), want[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            for flags in ([], ["--checked"], ["--bodies"], ["--no-inline"]):
+                with self.subTest(flags=flags):
+                    self.assertEqual(run(build(path, os.path.join(tmp, "prog"), *flags)), want)
+
     def test_vectors_that_live_across_one(self) -> None:
         path = os.path.join(ROOT, "tests", "burn", "data", "simd_calls.my")
         want = selfhost_run(path)
@@ -354,8 +364,8 @@ class InstructionsA64(unittest.TestCase):
                 ("Tensor.fade_and_add", {"fmul": 2, "fadd": 1, "ldr": 2, "str": 1}, 9),
                 ("Tensor.step_down", {"fmul": 2, "fsqrt": 1, "fadd": 1, "fdiv": 1, "fsub": 1, "ldr": 3, "str": 1}, 13),
                 ("Tensor.add_dots", {"fmul": 4, "fadd": 4, "ldr": 5, "zip1": 4, "zip2": 4, "dup": 0}, 24),
-                ("Pixels.blend", {"mul": 2, "uxtl": 1, "uxtl2": 1, "uzp1": 1, "cmeq": 1, "ldr": 1, "str": 1}, 22),
-                ("Pixels.set_swapped", {"shl": 1, "ushr": 1, "ldr": 1, "str": 1}, 13)):
+                ("Pixels.blend", {"mul": 2, "uxtl": 1, "uxtl2": 1, "usra": 2, "ushr": 2, "uzp1": 1, "cmeq": 1, "ldr": 1, "str": 1}, 19),
+                ("Pixels.set_swapped", {"rev32": 1, "shl": 0, "ushr": 0, "ldr": 1, "str": 1}, 11)):
             with self.subTest(name):
                 fast = next(lp for lp in loops(asm, "simd_kernels$" + name) if any(re.match(r"ldr q", line) for line in lp))
                 text = "\n".join(fast)
@@ -383,6 +393,16 @@ class InstructionsA64(unittest.TestCase):
         self.assertEqual(re.findall(r"ld[rp] (q\d+.*, \[sp, #\d+\])", copy.group(2)), saved)
         down, up = re.search(r"sub sp, sp, #(\d+)", copy.group(1)), re.search(r"add sp, sp, #(\d+)", copy.group(2))
         self.assertEqual(down.group(1), up.group(1))
+
+    def test_rows_beside_each_other(self) -> None:
+        # a row read at `i + 4` starts there before the loop: no turn adds it
+        asm = assembly(os.path.join(ROOT, "tests", "burn", "data", "simd_rows.my"), *self.A64)
+        for name, accesses, most in (("two", 6, 14), ("dot", 8, 20), ("three", 4, 9), ("later", 2, 6), ("turned", 2, 8)):
+            with self.subTest(name):
+                fast = min((lp for lp in loops(asm, name) if any(re.match(r"ldr q", line) for line in lp)), key=len)
+                text = "\n".join(fast)
+                self.assertEqual(len([line for line in fast if re.match(r"(ldr|str) q\d+, \[x\d+, x\d+(, lsl #4)?\]$", line)]), accesses, text)
+                self.assertLessEqual(len(fast), most, text)
 
     def test_no_vector_in_what_a_call_keeps_half_of(self) -> None:
         # d8 to d15: only their low halves survive a call, so a vector there
