@@ -172,7 +172,7 @@ With their set-up of up to 90 s a pull request would take about 14 minutes, set 
 | aarch64 | 415 | 282 | 261 | 277 | 208 |
 | Windows | 998 | 822 | 810 | 665 | 499 |
 
-Linux is the longest in other runs: 986 s of tests in 52138865097, on slower runners, where three shards would have taken 540. So Linux in three and aarch64 in two, as proposed (D707), are worth it now. A run gets below 14 minutes on a day like this one only with [[MYLA-2386]]; Windows in four as well then gives about 10 minutes, with the nine burn jobs there are today.
+Linux is the longest in other runs: 986 s of tests in 52138865097, on slower runners, where three shards would have taken 540. So Linux in three and aarch64 in two, as proposed (D707), are worth it now. The last two columns are how it is since [[MYLA-2386]], built the same day; Windows in four as well then gives about 10 minutes, with the nine burn jobs there are today (D864).
 
 ### Considered and not recommended
 

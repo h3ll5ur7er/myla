@@ -85,6 +85,7 @@ SUITES = [
     # every standard library module's cases through the harness (MYLA-370:
     # on wasm32 too, every case run)
     "tests.burn.test_std_modules",
+    "tests.burn.test_std_modules_b",
     # std.data.toml against tomllib and the toml-test suite, its drivers built for
     # the target (MYLA-424)
     "tests.burn.test_toml",
@@ -129,12 +130,15 @@ _WIN_SIGNALS = ("a Unix signal is Wine's (SIGINT a Ctrl-C, the rest end Wine), a
 
 _PAGE = "std.window in a page is wasm32's: the suite builds for wasm32 itself (scripts/test-target.py wasm32-wasi runs it)"
 
+# the two halves of std's modules (MYLA-2386)
+_STD_MODULES = ["test_std_modules", "test_std_modules_b"]
+
 _BOTH = {
     **{t: _X86_CODE for t in _X86_TESTS},
     "test_nn.Interpreted": "the interpreter's runs are the host's",
     "test_nn.Documented": "it reads a page",
     "test_nn.NotCarried": "it runs the host's interpreter",
-    "test_std_modules.StdModuleCases.test_interpreted": "the interpreter's runs are the host's",
+    **{f"{m}.StdModuleCases.test_interpreted": "the interpreter's runs are the host's" for m in _STD_MODULES},
     "test_float_print.FloatPrint.test_random_floats_print_in_few_instructions":
         "it counts the host's instructions (an emulator's aren't the program's)",
 }
@@ -144,7 +148,8 @@ SKIP: dict[str, dict[str, str]] = {
         **_BOTH,
         "test_window_page": _PAGE,
         # a qemu-aarch64 process per case: std.int's 1826 take too long
-        "test_std_modules.StdModuleCases.test_native": "a qemu process per case (std.int's 1826 cases take too long)",
+        **{f"{m}.StdModuleCases.test_native": "a qemu process per case (std.int's 1826 cases take too long)"
+           for m in _STD_MODULES},
     },
     "wasm32-wasi": {
         **_BOTH,
@@ -269,7 +274,7 @@ WINE_ONLY = {
     "test_stdio.TestStdioParity.test_args_round_trip",
     # on Windows itself the interpreter is Windows' (MYLA-780: every module's
     # cases pass interpreted by a Windows-built myla.exe under Wine)
-    "test_std_modules.StdModuleCases.test_interpreted",
+    *(f"{m}.StdModuleCases.test_interpreted" for m in _STD_MODULES),
     "test_nn.Interpreted", "test_nn.Documented", "test_nn.NotCarried",
 }
 
