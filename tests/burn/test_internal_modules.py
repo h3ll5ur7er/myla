@@ -797,7 +797,7 @@ class Carried(_Tree):
     def test_the_parts_of_a_module_of_std(self) -> None:
         # MYLA-2004: a folder's parts, also of a folder in a folder, whose
         # root and neighbours are public
-        for part in ("std.regex.dfa", "std.image.jpeg.tables"):
+        for part in ("std.regex.dfa", "std.image.jpeg.tables", "std.http.wire"):
             path = self.program("part.my", f"import {part} as part\n\nfun main() {{ }}\n")
             for flags in ([], ["--stdlib", STDLIB_ROOT]):
                 with self.subTest(part=part, flags=flags):
@@ -805,7 +805,7 @@ class Carried(_Tree):
                     self.assertEqual((proc.stdout, proc.returncode), ("", 1))
                     self.assertTrue(proc.stderr.startswith(
                         f"module error: cannot import '{part}': the module is internal to the standard library\n"), proc.stderr)
-        path = self.program("whole.my", "import std.regex\nimport std.image.jpeg\nimport std.image.png\nimport std.image\n\nfun main() { }\n")
+        path = self.program("whole.my", "import std.regex\nimport std.http\nimport std.image.jpeg\nimport std.image.png\nimport std.image\n\nfun main() { }\n")
         proc = self.run_myla("check", path, "--stdlib", STDLIB_ROOT)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("ok\n", "", 0))
 

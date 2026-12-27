@@ -1,0 +1,495 @@
+// std.http.cases: tests of the pure parts. No module imports it, so no program
+// loads it.
+
+import std.compress as compress
+from std.compress import CompressError
+import std.bytes as bytes_m
+import std.str as str_m // `repeat`
+import std.option as option_m // `unwrap_or`
+from .text import HttpError, part, lossy_utf8
+from .message import Headers, headers, MAX_HEAD, CLIENT_MAX_BODY, Request, request, Response, response, format_request, response_parts
+from .message import format_response, decode_body
+from .parser import parser, parse_request, parse_response
+from .client import redirected
+from .server import server_options
+
+// --- tests of the pure parts ---------------------------------------------------------
+
+// A test helper: a request's parts in one line, or its error.
+fun shown_request(text: str) -> str {
+    return match parse_request(text) {
+        Ok(r) => {
+            var sb = StringBuilder()
+            sb.append(f"{r.method} {r.url} {r.version}")
+            for kv in r.headers.items {
+                sb.append(f" [{kv.0}={kv.1}]")
+            }
+            sb.append(f" body={r.body}")
+            for kv in r.trailers.items {
+                sb.append(f" trailer[{kv.0}={kv.1}]")
+            }
+            sb.build()
+        }
+        Err(e) => f"error: {e}"
+    }
+}
+
+// A test helper: a response's parts in one line, or its error.
+fun shown_response(text: str, method: str) -> str {
+    return match parse_response(text, method) {
+        Ok(r) => {
+            var sb = StringBuilder()
+            sb.append(f"{r.version} {r.status} {r.reason}")
+            for kv in r.headers.items {
+                sb.append(f" [{kv.0}={kv.1}]")
+            }
+            sb.append(f" body={r.body}")
+            for kv in r.trailers.items {
+                sb.append(f" trailer[{kv.0}={kv.1}]")
+            }
+            sb.build()
+        }
+        Err(e) => f"error: {e}"
+    }
+}
+
+#test("GET / HTTP/1.1\r\nHost: a\r\n\r\n")["GET / HTTP/1.1 [Host=a] body="]
+#test("GET /x?y=1 HTTP/1.0\nHost:  a \nAccept: */*\n\n")["GET /x?y=1 HTTP/1.0 [Host=a] [Accept=*/*] body="] // bare LF, spaces trimmed
+#test("\r\n\r\nGET / HTTP/1.1\r\n\r\n")["GET / HTTP/1.1 body="] // empty lines before it
+#test("POST /p HTTP/1.1\r\nContent-Length: 5\r\n\r\nhelloEXTRA")["POST /p HTTP/1.1 [Content-Length=5] body=hello"]
+#test("POST /p HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-Sum: 11\r\n\r\n")["POST /p HTTP/1.1 [Transfer-Encoding=chunked] body=hello world trailer[X-Sum=11]"]
+#test("GET / HTTP/1.1\r\nX-Long: a\r\n  b\r\n\r\n")["GET / HTTP/1.1 [X-Long=a b] body="] // obsolete folding
+#test("GET / HTTP/1.1\r\nSet: 1\r\nset: 2\r\n\r\n")["GET / HTTP/1.1 [Set=1] [set=2] body="] // repeats kept in order
+#test("GET /HTTP/1.1\r\n\r\n")["error: malformed request or status line"]
+#test("GET  / HTTP/1.1\r\n\r\n")["error: malformed request or status line"]
+#test("GET / HTTP/2.0\r\n\r\n")["error: unsupported: HTTP/2.0"]
+#test("GET / HTTX/1.1\r\n\r\n")["error: malformed request or status line"]
+#test("G(T / HTTP/1.1\r\n\r\n")["error: malformed request or status line"]
+#test("GET / HTTP/1.1\r\nNo colon\r\n\r\n")["error: malformed header"]
+#test("GET / HTTP/1.1\r\nBad Name: 1\r\n\r\n")["error: malformed header"]
+#test("GET / HTTP/1.1\r\nName : 1\r\n\r\n")["error: malformed header"] // a space before the colon
+#test("GET / HTTP/1.1\r\n  folded\r\n\r\n")["error: malformed header"]
+#test("POST / HTTP/1.1\r\nContent-Length: 1x\r\n\r\n")["error: invalid Content-Length"]
+#test("POST / HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nabc")["error: invalid Content-Length"]
+#test("POST / HTTP/1.1\r\nContent-Length: 3, 3\r\n\r\nabc")["POST / HTTP/1.1 [Content-Length=3, 3] body=abc"]
+#test("POST / HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n")["error: body too large"]
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n")["error: malformed chunked body"]
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcX\r\n0\r\n\r\n")["error: malformed chunked body"]
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n")["error: unsupported: transfer coding gzip"]
+#test("POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\nshort")["error: connection closed inside a message"]
+#test("GET / HTTP/1.1\r\nHost: a\r\n")["error: connection closed inside a message"]
+#test("")["error: connection closed"]
+#test("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n7fffffff\r\nyyyy")["error: body too large"] // H7: body_len + size past int32
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5 ; a=b ;c=\"q\\\"d\"\r\nhello\r\n0\r\n\r\n")["POST / HTTP/1.1 [Transfer-Encoding=chunked] body=hello"] // extensions, spaces before them
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5 junk\r\nhello\r\n0\r\n\r\n")["error: malformed chunked body"] // no `;` before an extension
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;a\0b\r\nhello\r\n0\r\n\r\n")["error: malformed chunked body"] // a NUL in an extension
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;a=\"b\r\nhello\r\n0\r\n\r\n")["error: malformed chunked body"] // a quoted value without its end
+#test("GET / HTTP/1.1\r\nHost: a\r\nhost: b\r\n\r\n")["error: malformed header"] // two Host fields
+#test("GET / HTTP/1.1\r\nHost: a b\r\n\r\n")["error: malformed header"] // a Host that isn't one
+#test("GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n")["GET / HTTP/1.1 [Host=[::1]:8080] body="]
+#test("GET / HTTP/1.1\r\nHost:\r\n\r\n")["GET / HTTP/1.1 [Host=] body="] // an empty one is allowed
+#test("GET / HTTP/1.1\r\nX: a\0b\r\n\r\n")["error: malformed header"] // a NUL in a value
+#test("GET / HTTP/1.1\r\nX: a\rb\r\n\r\n")["error: malformed header"] // a bare CR in a value
+#test("GET / HTTP/1.1\r\nX: a\r\n \rb\r\n\r\n")["error: malformed header"] // a bare CR in a folded line
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nT: \0\r\n\r\n")["error: malformed header"] // a NUL in a trailer
+fun request_cases(text: str) -> str {
+    return shown_request(text)
+}
+
+#test("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", "GET")["HTTP/1.1 200 OK [Content-Length=2] body=hi"]
+#test("HTTP/1.1 404 Not Found\r\n\r\nuntil the end", "GET")["HTTP/1.1 404 Not Found body=until the end"] // no length: the end
+#test("HTTP/1.0 200\r\n\r\n", "GET")["HTTP/1.0 200  body="] // no reason
+#test("HTTP/1.1 200 \r\n\r\n", "GET")["HTTP/1.1 200  body="]
+#test("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n", "HEAD")["HTTP/1.1 200 OK [Content-Length=2] body="] // HEAD: no body
+#test("HTTP/1.1 204 No Content\r\n\r\nX", "GET")["HTTP/1.1 204 No Content body="]
+#test("HTTP/1.1 304 Not Modified\r\nContent-Length: 9\r\n\r\n", "GET")["HTTP/1.1 304 Not Modified [Content-Length=9] body="]
+#test("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5\r\npedia\r\nE\r\n in\r\n\r\nchunks.\r\n0\r\n\r\n", "GET")["HTTP/1.1 200 OK [Transfer-Encoding=chunked] body=Wikipedia in\r\n\r\nchunks."]
+#test("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n3\nabc\n0\nExpires: never\n\n", "GET")["HTTP/1.1 200 OK [Transfer-Encoding=chunked] body=abc trailer[Expires=never]"] // bare LF
+#test("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nab", "GET")["error: connection closed inside a message"]
+#test("HTTP/1.1 2000 OK\r\n\r\n", "GET")["error: malformed request or status line"]
+#test("HTTP/1.1 20 OK\r\n\r\n", "GET")["error: malformed request or status line"]
+#test("HTTP/1.1 099 OK\r\n\r\n", "GET")["error: malformed request or status line"]
+#test("HTTP/1.1 200OK\r\n\r\n", "GET")["error: malformed request or status line"]
+#test("SSH-2.0-OpenSSH\r\n", "GET")["error: malformed request or status line"]
+#test("HTTP/3.0 200 OK\r\n\r\n", "GET")["error: unsupported: HTTP/3.0"]
+#test("garbage", "GET")["error: connection closed inside a message"]
+#test("HTTP/1.1 200 O\0K\r\n\r\n", "GET")["error: malformed request or status line"] // a NUL in the reason
+#test("HTTP/1.1 200 O\rK\r\n\r\n", "GET")["error: malformed request or status line"] // a bare CR in the reason
+#test("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7ffffff0\r\n", "GET")["error: body too large"]
+fun response_cases(text: str, method: str) -> str {
+    return shown_response(text, method)
+}
+
+// A test helper: `format_request`'s text, or its error.
+fun formatted_request(r: Request) -> str {
+    return match format_request(r) {
+        Ok(s) => s
+        Err(e) => f"error: {e}"
+    }
+}
+
+#test
+fun requests_formatted() {
+    let get = request("GET", "http://example.com:8080/a?b=1").with_decompress(false)
+    assert(formatted_request(get) == "GET /a?b=1 HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", "a GET")
+    let post = request("POST", "http://h/p").with_header("Content-Type", "text/plain").with_body("hi")
+    assert(formatted_request(post) == "POST /p HTTP/1.1\r\nHost: h\r\nContent-Type: text/plain\r\nAccept-Encoding: gzip, deflate\r\nContent-Length: 2\r\n\r\nhi", "a POST")
+    let empty = request("PUT", "http://h/p").with_decompress(false)
+    assert(formatted_request(empty) == "PUT /p HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n", "an empty PUT")
+    let own_host = request("GET", "http://h/").with_header("host", "other").with_decompress(false)
+    assert(formatted_request(own_host) == "GET / HTTP/1.1\r\nhost: other\r\n\r\n", "a Host of its own")
+    var chunk = request("POST", "http://h/").with_header("Transfer-Encoding", "chunked").with_body("abc").with_decompress(false)
+    chunk.trailers.add("X-T", "1")
+    assert(formatted_request(chunk) == "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\nX-T: 1\r\n\r\n", "chunked")
+    let bad = request("GET", "http://h/").with_header("X", "a\r\nInjected: 1")
+    assert(formatted_request(bad) == "error: malformed header", "CRLF in a value")
+    var bad_trailer = chunk
+    bad_trailer.trailers.add("Y", "1\r\n\r\nGET /smuggled HTTP/1.1")
+    assert(formatted_request(bad_trailer) == "error: malformed header", "CRLF in a trailer")
+    assert(formatted_request(request("GET", "http://h/").with_header("Bad Name", "1")) == "error: malformed header", "a bad name")
+    assert(formatted_request(request("GE T", "http://h/")) == "error: malformed request or status line", "a bad method")
+    assert(formatted_request(request("GET", "https://h/")) == "error: unsupported: https", "https")
+    let origin = request("GET", "/only/a/path").with_decompress(false)
+    assert(formatted_request(origin) == "GET /only/a/path HTTP/1.1\r\nHost: \r\n\r\n", "a target as it is")
+    // the framing is the body's, and one Host (MYLA-549): two of the
+    // caller's are refused as the server refuses them, a length of the
+    // caller's that isn't the body's is replaced, and one beside chunked
+    // left out (RFC 9112, section 6.2)
+    let hosts = request("GET", "http://h/").with_header("Host", "a").with_header("Host", "b")
+    assert(formatted_request(hosts) == "error: malformed header", "two Host fields")
+    assert(formatted_request(request("GET", "http://h/").with_header("Host", "a b")) == "error: malformed header", "a Host that isn't one")
+    let own_length = request("POST", "http://h/").with_header("Content-Length", "1").with_header("X", "y").with_body("abc").with_decompress(false)
+    assert(formatted_request(own_length) == "POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nX: y\r\n\r\nabc", "a length of its own replaced")
+    let no_body = request("GET", "http://h/").with_header("Content-Length", "5").with_decompress(false)
+    assert(formatted_request(no_body) == "GET / HTTP/1.1\r\nHost: h\r\n\r\n", "a length without a body left out")
+    let both = request("POST", "http://h/").with_header("Content-Length", "3").with_header("Transfer-Encoding", "chunked").with_body("abc").with_decompress(false)
+    assert(formatted_request(both) == "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", "a length beside chunked left out")
+    let twice = request("POST", "http://h/").with_header("Transfer-Encoding", "chunked").with_header("transfer-encoding", "chunked").with_body("abc").with_decompress(false)
+    assert(formatted_request(twice) == "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", "chunked once")
+    assert(formatted_request(request("POST", "http://h/").with_header("Transfer-Encoding", "gzip, chunked").with_body("abc")) == "error: unsupported: transfer coding gzip", "a coding it doesn't apply")
+    let no_coding = request("POST", "http://h/").with_header("Transfer-Encoding", "").with_body("abc").with_decompress(false)
+    assert(formatted_request(no_coding) == "POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabc", "an empty coding")
+    // and back: what is formatted parses to the same request
+    match parse_request(formatted_request(post)) {
+        Ok(back) => {
+            assert(back.method == "POST" && back.url == "/p" && back.body == "hi", "parsed back")
+            assert(back.headers.get("content-type").unwrap_or("") == "text/plain", "its header")
+        }
+        Err(e) => assert(false, f"parsed back: {e}")
+    }
+}
+
+// A test helper: `format_response`'s text, or its error.
+fun formatted_response(r: Response) -> str {
+    return match format_response(r) {
+        Ok(s) => s
+        Err(e) => f"error: {e}"
+    }
+}
+
+#test
+fun responses_formatted() {
+    assert(formatted_response(response(200, "hi")) == "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", "200")
+    let typed = response(404, "no").with_header("Content-Type", "text/plain").with_header("Content-Length", "99")
+    assert(formatted_response(typed) == "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nno", "the length is the body's")
+    assert(formatted_response(response(204, "ignored")) == "HTTP/1.1 204 No Content\r\n\r\n", "204 has no body")
+    var odd = response(299, "")
+    assert(formatted_response(odd) == "HTTP/1.1 299\r\nContent-Length: 0\r\n\r\n", "no reason phrase")
+    odd.reason = "Fine"
+    assert(formatted_response(odd) == "HTTP/1.1 299 Fine\r\nContent-Length: 0\r\n\r\n", "a reason of its own")
+    let trailed = response(200, "data").with_trailer("X-Checksum", "abc")
+    assert(formatted_response(trailed) == "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ndata\r\n0\r\nX-Checksum: abc\r\n\r\n", "trailers: chunked")
+    assert(formatted_response(response(200, "").with_header("X", "a\nb")) == "error: malformed header", "LF in a value")
+    assert(formatted_response(response(42, "")) == "error: malformed request or status line", "a bad status")
+    // the server's forms: HEAD, close, keep-alive for HTTP/1.0, trailers to HTTP/1.0
+    match response_parts(response(200, "body"), true, true, false, true) {
+        Ok(p) => assert(p.0 == "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 4\r\n\r\n" && p.1 == "", "HEAD and close")
+        Err(e) => assert(false, "HEAD")
+    }
+    match response_parts(trailed, false, false, true, false) {
+        Ok(p) => assert(p.0 == "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Length: 4\r\n\r\n" && p.1 == "data", "HTTP/1.0 kept, no chunks")
+        Err(e) => assert(false, "HTTP/1.0")
+    }
+    // and back
+    match parse_response(formatted_response(trailed)) {
+        Ok(back) => {
+            assert(back.status == 200 && back.body == "data", "parsed back")
+            assert(back.trailers.get("x-checksum").unwrap_or("") == "abc", "its trailer")
+        }
+        Err(e) => assert(false, f"parsed back: {e}")
+    }
+}
+
+// The parser fed a message a few bytes at a time gives what it gives
+// whole: lines cut anywhere, chunk sizes and CRLFs too.
+#test
+fun parsed_in_pieces() {
+    let texts = [
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-A: 1\r\n\r\n4\r\nWiki\r\n5;x=y\r\npedia\r\n0\r\nT: 2\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nhello world",
+        "HTTP/1.0 200 OK\nServer: x\n\nuntil the end",
+    ]
+    for text in texts {
+        let whole = shown_response(text, "GET")
+        for size in [1, 2, 3, 7, 64] {
+            var p = parser(false, "GET", MAX_HEAD, CLIENT_MAX_BODY)
+            var buf = ""
+            var at = 0
+            var fed = 0
+            while !p.done() && !p.failed {
+                if fed >= text.len() {
+                    p.at_end()
+                    break
+                }
+                var end = fed + size
+                if end > text.len() {
+                    end = text.len()
+                }
+                // what is left, then the next piece, as a wire keeps them
+                buf = part(buf, at, buf.len()) + part(text, fed, end)
+                at = 0
+                fed = end
+                at = p.advance(buf, at)
+            }
+            assert(!p.failed, f"pieces of {size}: {p.err}")
+            let r = p.to_response()
+            assert(r.body == parse_response(text).unwrap_or(response(0, "")).body, f"the body in pieces of {size}")
+            assert(r.trailers == parse_response(text).unwrap_or(response(0, "")).trailers, f"the trailers in pieces of {size}")
+            assert(whole.len() > 0, "shown")
+        }
+    }
+}
+
+// Headers changed in place: added at the end, set where the first was,
+// removed, all without case.
+#test
+fun headers_changed() {
+    var h = headers()
+    assert(h.len() == 0 && h == Headers { items: [] }, "none")
+    h.add("Accept", "a")
+    h.add("X-A", "1")
+    h.add("accept", "b")
+    h.set("ACCEPT", "c")
+    assert(h == Headers { items: [("Accept", "c"), ("X-A", "1")] }, "set where the first was")
+    h.set("Host", "h")
+    assert(h.items[^1] == ("Host", "h"), "set at the end when new")
+    h.remove("x-a")
+    assert(h == Headers { items: [("Accept", "c"), ("Host", "h")] }, "removed")
+}
+
+// A request's defaults and its builder; the server's defaults.
+#test
+fun builders() {
+    let r = request("PUT", "http://h/x")
+    assert(r.method == "PUT" && r.url == "http://h/x" && r.version == "HTTP/1.1" && r.body == "", "the parts")
+    assert(r.headers.len() == 0 && r.trailers.len() == 0, "no headers")
+    assert(r.timeout_ms == -1 && r.max_redirects == 5 && r.decompress, "the client's defaults")
+    assert(r.max_header_bytes == 65536 && r.max_body_bytes == 1073741824, "the limits")
+    let b = r.with_header("A", "1").with_header("a", "2").with_body("data").with_timeout(250).with_redirects(0).with_decompress(false).with_limits(100, 200)
+    assert(b.headers == Headers { items: [("A", "1"), ("a", "2")] } && b.header("A").unwrap_or("") == "1", "headers")
+    assert(b.body == "data" && b.timeout_ms == 250 && b.max_redirects == 0 && !b.decompress, "body, time, redirects")
+    assert(b.max_header_bytes == 100 && b.max_body_bytes == 200, "limits")
+    assert(r.body == "" && r.headers.len() == 0, "the original unchanged")
+    let o = server_options()
+    assert(o.workers == 64 && o.max_requests == -1 && o.keep_alive_ms == 60000, "the server's defaults")
+    assert(o.idle_ms == 5000 && o.read_ms == 20000 && o.write_ms == 30000, "the server's times")
+    assert(o.max_header_bytes == 65536 && o.max_body_bytes == 16777216, "the server's limits")
+    let resp = response(201, "made").with_header("Location", "/x").with_trailer("T", "1")
+    assert(resp.header("location").unwrap_or("") == "/x" && resp.trailers.len() == 1 && resp.reason == "Created", "a response built")
+    match parse_request("GET /p?q=1 HTTP/1.1\r\nHost: h\r\n\r\n") {
+        Ok(p) => assert(p.method == "GET" && p.path() == "/p" && p.query() == [("q", "1")] && p.header("host").unwrap_or("") == "h", "parsed")
+        Err(e) => assert(false, f"parse_request: {e}")
+    }
+}
+
+// Bytes that aren't UTF-8 become U+FFFD, one each; valid ones stay.
+#test
+fun lossy_text() {
+    assert(lossy_utf8(bytes_m.to_str([97u8, 255u8, 98u8])) == "a\u{FFFD}b", "0xFF")
+    assert(lossy_utf8(bytes_m.to_str([195u8])) == "\u{FFFD}", "cut short")
+    assert(lossy_utf8(bytes_m.to_str([192u8, 128u8])) == "\u{FFFD}\u{FFFD}", "an overlong NUL")
+    assert(lossy_utf8(bytes_m.to_str([237u8, 160u8, 128u8, 104u8])) == "\u{FFFD}\u{FFFD}\u{FFFD}h", "a surrogate")
+    assert(lossy_utf8(bytes_m.to_str([240u8, 159u8, 152u8, 128u8])) == "\u{1F600}", "four bytes")
+    assert(lossy_utf8(bytes_m.to_str([244u8, 144u8, 128u8, 128u8])) == "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}", "past U+10FFFF")
+    let r = response(200, bytes_m.to_str([104u8, 105u8, 255u8]))
+    assert(r.text() == "hi\u{FFFD}" && r.bytes() == [104u8, 105u8, 255u8], "a response's text and bytes")
+}
+
+// The limits: a head past `max_head` (even one that never ends a line), a
+// body past `max_body` (by its length, by its chunks, until the end).
+#test
+fun limits() {
+    var p = parser(true, "", 32, 100)
+    let at = p.advance("GET / HTTP/1.1\r\nX-Big: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n", 0)
+    assert(p.failed && p.err == HttpError.HeadersTooLarge, "a head too large")
+    var q = parser(true, "", 32, 100)
+    let at2 = q.advance("GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0)
+    assert(q.failed && q.err == HttpError.HeadersTooLarge, "a line that doesn't end")
+    var r = parser(true, "", 1000, 4)
+    let at3 = r.advance("POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello", 0)
+    assert(r.failed && r.err == HttpError.BodyTooLarge, "a length too large")
+    var s = parser(true, "", 1000, 4)
+    let at4 = s.advance("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", 0)
+    assert(s.failed && s.err == HttpError.BodyTooLarge, "chunks too large")
+    var t = parser(false, "GET", 1000, 4)
+    let at5 = t.advance("HTTP/1.1 200 OK\r\n\r\nhello", 0)
+    assert(t.failed && t.err == HttpError.BodyTooLarge, "until the end, too large")
+    var u = parser(true, "", 1000, 4)
+    let at6 = u.advance("POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd", 0)
+    assert(u.done() && !u.failed, "at the limit")
+    // H7 (D184): sizes near the largest `int` are refused, never summed
+    // past it, with any limit
+    var v = parser(true, "", 1000, 2147483647)
+    let at7 = v.advance("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n7fffffff\r\n", 0)
+    assert(v.failed && v.err == HttpError.BodyTooLarge, "a chunk past the largest int")
+    var w = parser(true, "", 1000, 2147483647)
+    let at8 = w.advance("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n7ffffffe\r\n", 0)
+    assert(!w.failed && w.left == 2147483646, "a chunk up to the largest int")
+    // a body is an `int` of bytes at most, whatever the limit (MYLA-549)
+    var y = parser(false, "GET", 1000, 2147483647)
+    let at10 = y.advance("HTTP/1.1 200 OK\r\nContent-Length: 3000000000\r\n\r\n", 0)
+    assert(y.failed && y.err == HttpError.BodyTooLarge, "a length past the largest int")
+    var x = parser(true, "", 1000, 100)
+    let at9 = x.advance("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1;" + "a".repeat(5000) + "\r\n", 0)
+    assert(x.failed && x.err == HttpError.BadChunk, "a chunk line past its limit")
+}
+
+// The framing's corner cases: pipelined requests, a length beside
+// chunked, `Expect: 100-continue`.
+#test
+fun framing() {
+    let two = "GET /1 HTTP/1.1\r\nHost: a\r\n\r\nGET /2 HTTP/1.1\r\nHost: a\r\n\r\n"
+    var p = parser(true, "", MAX_HEAD, 100)
+    let at = p.advance(two, 0)
+    assert(p.done() && p.to_request().url == "/1" && at == 28, "the first of two")
+    var q = parser(true, "", MAX_HEAD, 100)
+    let end = q.advance(two, at)
+    assert(q.done() && q.to_request().url == "/2" && end == two.len(), "the second")
+    var both = parser(true, "", MAX_HEAD, 100)
+    let x = both.advance("POST / HTTP/1.1\r\nContent-Length: 99\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n\r\n", 0)
+    assert(both.done() && both.close_after && both.to_request().body == "a", "chunked wins, and the connection closes")
+    // the length beside it must still be one (MYLA-549): a request whose
+    // framing can't be read whole is refused
+    var bad_both = parser(true, "", MAX_HEAD, 100)
+    let w = bad_both.advance("POST / HTTP/1.1\r\nContent-Length: zz\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n\r\n", 0)
+    assert(bad_both.failed && bad_both.err == HttpError.BadLength, "a malformed length beside chunked")
+    var odd_both = parser(true, "", MAX_HEAD, 100)
+    let v = odd_both.advance("POST / HTTP/1.1\r\nContent-Length: 1, 2\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n\r\n", 0)
+    assert(odd_both.failed && odd_both.err == HttpError.BadLength, "two lengths beside chunked")
+    var resp_both = parser(false, "GET", MAX_HEAD, 100)
+    let u = resp_both.advance("HTTP/1.1 200 OK\r\nContent-Length: zz\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n\r\n", 0)
+    assert(resp_both.done() && resp_both.close_after && resp_both.to_response().body == "a", "a response's is ignored")
+    var ask = parser(true, "", MAX_HEAD, 100)
+    let y = ask.advance("PUT / HTTP/1.1\r\nExpect: 100-Continue\r\nContent-Length: 2\r\n\r\n", 0)
+    assert(ask.expect_continue && !ask.done(), "100-continue asked")
+    var resp = parser(false, "GET", MAX_HEAD, 100)
+    let z = resp.advance("HTTP/1.1 200 OK\r\nTransfer-Encoding: identity\r\n\r\nrest", 0)
+    resp.at_end()
+    assert(resp.done() && resp.until_close && resp.to_response().body == "rest", "a coding without chunked: until the end")
+}
+
+// Bodies decoded by their `Content-Encoding`.
+#test
+fun content_codings() {
+    let text = "hello hello hello hello"
+    let gz = bytes_m.to_str(compress.gzip(bytes_m.from_str(text)))
+    let zl = bytes_m.to_str(compress.zlib_compress(bytes_m.from_str(text)))
+    let raw = bytes_m.to_str(compress.deflate(bytes_m.from_str(text)))
+    let cases = [("gzip", gz), ("x-gzip", gz), ("deflate", zl), ("Deflate", raw)]
+    for c in cases {
+        let h = Headers { items: [("Content-Encoding", c.0), ("Content-Length", "1"), ("X", "y")] }
+        match decode_body(h, c.1, 1000) {
+            Ok(d) => {
+                assert(d.1 == text, f"{c.0} decoded")
+                assert(d.0 == Headers { items: [("X", "y")] }, f"{c.0}: the coding's headers gone")
+            }
+            Err(e) => assert(false, f"{c.0}: {e}")
+        }
+    }
+    let twice = bytes_m.to_str(compress.gzip(bytes_m.from_str(zl)))
+    match decode_body(Headers { items: [("Content-Encoding", "deflate, gzip")] }, twice, 1000) {
+        Ok(d) => assert(d.1 == text, "two codings, in reverse")
+        Err(e) => assert(false, f"two codings: {e}")
+    }
+    match decode_body(Headers { items: [("Content-Encoding", "br")] }, "xyz", 1000) {
+        Ok(d) => assert(d.1 == "xyz" && d.0.has("Content-Encoding"), "an unknown coding: as it is")
+        Err(e) => assert(false, "br")
+    }
+    match decode_body(Headers { items: [("Content-Encoding", "gzip")] }, "not gzip", 1000) {
+        Ok(d) => assert(false, "corrupt gzip")
+        Err(e) => assert(e == HttpError.Decode(CompressError.BadHeader), f"corrupt gzip: {e}")
+    }
+    // a decompression bomb (MYLA-472): 64 KiB of zeros in a few hundred
+    // bytes, past a limit of 4 KiB, by each coding, and by the inner of two
+    var zeros: [uint8] = []
+    for i in 0..65536 {
+        zeros.push(0u8)
+    }
+    let gz_bomb = compress.gzip(zeros)
+    let bombs = [("gzip", gz_bomb), ("deflate", compress.zlib_compress(zeros)), ("deflate", compress.deflate(zeros)), ("gzip, gzip", compress.gzip(gz_bomb))]
+    for c in bombs {
+        let h = Headers { items: [("Content-Encoding", c.0)] }
+        assert(c.1.len() < 4096, f"{c.0}: a bomb")
+        match decode_body(h, bytes_m.to_str(c.1), 4096) {
+            Ok(d) => assert(false, f"{c.0}: {d.1.len()} bytes decoded past the limit")
+            Err(e) => assert(e == HttpError.BodyTooLarge, f"{c.0}: {e}")
+        }
+        match decode_body(h, bytes_m.to_str(c.1), 65536) {
+            Ok(d) => assert(d.1.len() == 65536, f"{c.0}: at the limit")
+            Err(e) => assert(false, f"{c.0} at the limit: {e}")
+        }
+    }
+}
+
+// Redirects: which statuses, the method and body after each, the headers
+// that don't go to another host.
+#test
+fun redirects() {
+    let post = request("POST", "http://a/form").with_body("x=1").with_header("Content-Type", "text/plain").with_header("Authorization", "secret")
+    let cases = [(301, "GET", ""), (302, "GET", ""), (303, "GET", ""), (307, "POST", "x=1"), (308, "POST", "x=1")]
+    for c in cases {
+        let resp = response(c.0, "").with_header("Location", "/done")
+        match redirected(post, resp) {
+            Some(next) => {
+                assert(next.url == "http://a/done", f"{c.0}: where")
+                assert(next.method == c.1 && next.body == c.2, f"{c.0}: the method and body")
+                assert(next.headers.has("Authorization"), f"{c.0}: the same host keeps Authorization")
+            }
+            None => assert(false, f"{c.0}: a redirect")
+        }
+    }
+    match redirected(request("GET", "http://a/").with_header("Authorization", "s").with_header("Proxy-Authorization", "p").with_header("Cookie", "c"), response(302, "").with_header("Location", "http://b/")) {
+        Some(next) => {
+            assert(!next.headers.has("Authorization") && next.url == "http://b/", "another host")
+            // the credentials of every kind stay with their host (MYLA-549)
+            assert(!next.headers.has("Proxy-Authorization") && !next.headers.has("Cookie"), "another host's credentials")
+        }
+        None => assert(false, "another host")
+    }
+    // a Location without a fragment inherits the request's (RFC 9110,
+    // section 10.2.2; MYLA-549); one with its own keeps it
+    match redirected(request("GET", "http://a/x#top"), response(302, "").with_header("Location", "/y")) {
+        Some(next) => assert(next.url == "http://a/y#top", f"the fragment inherited: {next.url}")
+        None => assert(false, "the fragment inherited")
+    }
+    match redirected(request("GET", "http://a/x#top"), response(302, "").with_header("Location", "http://b/y?q#end")) {
+        Some(next) => assert(next.url == "http://b/y?q#end", f"a fragment of its own: {next.url}")
+        None => assert(false, "a fragment of its own")
+    }
+    match redirected(request("GET", "http://a/x"), response(302, "").with_header("Location", "/y?z")) {
+        Some(next) => assert(next.url == "http://a/y?z", f"no fragment: {next.url}")
+        None => assert(false, "no fragment")
+    }
+    match redirected(post, response(200, "").with_header("Location", "/x")) {
+        Some(_) => assert(false, "200 isn't a redirect")
+        None => {}
+    }
+    match redirected(post, response(302, "")) {
+        Some(_) => assert(false, "no Location")
+        None => {}
+    }
+    match redirected(request("GET", "http://a/x/y/z"), response(302, "").with_header("Location", "../w/./v")) {
+        Some(next) => assert(next.url == "http://a/x/w/v", f"dot segments: {next.url}")
+        None => assert(false, "dot segments")
+    }
+}

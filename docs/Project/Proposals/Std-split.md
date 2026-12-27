@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -236,6 +236,35 @@ All 89 cases run as before (18 of them in `cases`), and the reference has the sa
 | Binary, bytes | 111,784 | 112,320 | +536 |
 
 Decoding (4:2:0, 4:2:2, 4:4:4, gray, progressive, CMYK, YCCK) and encoding (4:2:0, 4:2:2, 4:4:4, gray) take the same number of instructions as before.
+
+## The later ones as they were split
+
+From 27 December 2026. The cuts are the tables' above, by section. The public types and functions live in the parts ([[Project/Decisions#d740]]), and the root only passes them on, in the order the module had them, so the reference lists the same items with the same text. The run is a program that keeps the module busy, counted in instructions too.
+
+### http
+
+`ONE_WRITE`, how much one write takes, went to `wire` instead of `client`: three parts use it. 43 of 161 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `http.my` | 48 |
+| `text.my` | 493 |
+| `message.my` | 743 |
+| `parser.my` | 531 |
+| `wire.my` | 285 |
+| `client.my` | 469 |
+| `server.my` | 1,659 |
+| `routes.my` | 715 |
+| `cases.my` | 495 |
+
+All 318 cases run as before, 69 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 254.6 | 261.1 | +2.5% |
+| `myla build` | 908.4 | 922.3 | +1.5% |
+| parsing, writing, routing | 224.4 | 224.4 | |
+| Binary, bytes | 121,208 | 120,912 | −296 |
 
 ## Tests that reach lib/ui's inside
 

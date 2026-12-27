@@ -16,6 +16,9 @@ internal = [
     "pixels",
     # std.regex's engines and its cases
     "regex.*",
+    # the parts of modules that are one topic each, whose roots pass on what
+    # is public (MYLA-2004)
+    "http.*",
     # std.image.jpeg's tables, decoder, encoder and cases
     "image.jpeg.*",
     # the window systems under std.window (all but `com` and `mirror`, which

@@ -1,0 +1,743 @@
+// std.http.message: headers, requests and responses, their bytes as they are
+// sent, and the coding of a body. Internal to std.http.
+
+from std.net import SocketAddr
+import std.url as url_m
+import std.compress as compress
+from std.compress import CompressError
+import std.bytes as bytes_m
+import std.str as str_m // `starts_with`, `to_lower`
+import std.option as option_m // `unwrap_or`
+import std.fs as fs_m
+import std.num as num_m
+from .text import HttpError, find_byte, part, same_name, is_token, is_value, is_host, tokens, lossy_utf8
+from .parser import chunked, header_lines
+
+// --- headers -------------------------------------------------------------------------
+
+// A message's header fields, in the order they came or were added; a name
+// may repeat. Names are compared without ASCII case and kept as written.
+#derive(Eq)
+pub struct Headers {
+    items: [(str, str)],
+}
+
+// No headers.
+pub fun headers() -> Headers {
+    return Headers { items: [] }
+}
+
+impl Headers {
+    // The value of the first field named `name`.
+    #test(Headers { items: [("Content-Type", "text/html"), ("X-A", "1"), ("x-a", "2")] }, "x-A")[Some("1")]
+    #test(Headers { items: [("Content-Type", "text/html")] }, "Host")[None]
+    fun get(self, name: str) -> Option<str> {
+        for kv in self.items {
+            if same_name(kv.0, name) {
+                return Some(kv.1)
+            }
+        }
+        return None
+    }
+
+    // The values of every field named `name`, in order.
+    #test(Headers { items: [("Set-Cookie", "a=1"), ("Host", "h"), ("set-cookie", "b=2")] }, "SET-COOKIE")[["a=1", "b=2"]]
+    #test(Headers { items: [("Host", "h")] }, "Accept")[[]]
+    fun get_all(self, name: str) -> [str] {
+        var out: [str] = []
+        for kv in self.items {
+            if same_name(kv.0, name) {
+                out.push(kv.1)
+            }
+        }
+        return out
+    }
+
+    // Whether a field is named `name`.
+    #test(Headers { items: [("Host", "h")] }, "host")[true]
+    #test(Headers { items: [("Host", "h")] }, "Hos")[false]
+    fun has(self, name: str) -> bool {
+        for kv in self.items {
+            if same_name(kv.0, name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Whether the comma-separated values of the fields named `name` hold
+    // `token`, without case: `has_token("Connection", "close")`.
+    #test(Headers { items: [("Connection", "keep-alive, Close")] }, "connection", "close")[true]
+    #test(Headers { items: [("Connection", "closed")] }, "Connection", "close")[false]
+    #test(Headers { items: [("TE", "trailers"), ("Transfer-Encoding", "gzip"), ("transfer-encoding", "chunked")] }, "Transfer-Encoding", "chunked")[true]
+    fun has_token(self, name: str, token: str) -> bool {
+        for t in tokens(self.get_all(name)) {
+            if same_name(t, token) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // A field added at the end.
+    fun add(var self, name: str, value: str) {
+        self.items.push((name, value))
+    }
+
+    // The fields named `name` replaced by one with `value`, where the first
+    // of them was (at the end if there was none).
+    fun set(var self, name: str, value: str) {
+        var out: [(str, str)] = []
+        var done = false
+        for kv in self.items {
+            if same_name(kv.0, name) {
+                if !done {
+                    out.push((kv.0, value))
+                    done = true
+                }
+            } else {
+                out.push(kv)
+            }
+        }
+        if !done {
+            out.push((name, value))
+        }
+        self.items = out
+    }
+
+    // Every field named `name` taken out.
+    fun remove(var self, name: str) {
+        var out: [(str, str)] = []
+        for kv in self.items {
+            if !same_name(kv.0, name) {
+                out.push(kv)
+            }
+        }
+        self.items = out
+    }
+
+    // How many fields there are.
+    #test(Headers { items: [("A", "1"), ("a", "2")] })[2]
+    fun len(self) -> int {
+        return self.items.len()
+    }
+}
+
+// The headers `a` and the ones of `b` after them.
+fun joined(a: Headers, b: Headers) -> Headers {
+    var h = a
+    for kv in b.items {
+        h.items.push(kv)
+    }
+    return h
+}
+
+// The usual words for a status, such as `Not Found` for 404; "" for one
+// without.
+#test(200)["OK"]
+#test(404)["Not Found"]
+#test(431)["Request Header Fields Too Large"]
+#test(299)[""]
+pub fun reason(status: int) -> str {
+    return match status {
+        100 => "Continue"
+        101 => "Switching Protocols"
+        200 => "OK"
+        201 => "Created"
+        202 => "Accepted"
+        203 => "Non-Authoritative Information"
+        204 => "No Content"
+        205 => "Reset Content"
+        206 => "Partial Content"
+        300 => "Multiple Choices"
+        301 => "Moved Permanently"
+        302 => "Found"
+        303 => "See Other"
+        304 => "Not Modified"
+        307 => "Temporary Redirect"
+        308 => "Permanent Redirect"
+        400 => "Bad Request"
+        401 => "Unauthorized"
+        403 => "Forbidden"
+        404 => "Not Found"
+        405 => "Method Not Allowed"
+        406 => "Not Acceptable"
+        408 => "Request Timeout"
+        409 => "Conflict"
+        410 => "Gone"
+        411 => "Length Required"
+        412 => "Precondition Failed"
+        413 => "Content Too Large"
+        414 => "URI Too Long"
+        415 => "Unsupported Media Type"
+        416 => "Range Not Satisfiable"
+        417 => "Expectation Failed"
+        422 => "Unprocessable Content"
+        426 => "Upgrade Required"
+        428 => "Precondition Required"
+        429 => "Too Many Requests"
+        431 => "Request Header Fields Too Large"
+        500 => "Internal Server Error"
+        501 => "Not Implemented"
+        502 => "Bad Gateway"
+        503 => "Service Unavailable"
+        504 => "Gateway Timeout"
+        505 => "HTTP Version Not Supported"
+        _ => ""
+    }
+}
+
+// --- requests and responses ----------------------------------------------------------
+
+// The default limits: a head (or trailers) of 64 KiB; a body of 1 GiB for
+// the client, 16 MiB for the server.
+pub const MAX_HEAD: int = 65536
+pub const CLIENT_MAX_BODY: int = 1073741824
+pub const SERVER_MAX_BODY: int = 16777216
+
+// A request. A client makes one with `request(method, url)`; a handler of a
+// server gets one, with `url` as it was sent (`/path?query`) and the client's
+// address in `peer`.
+pub struct Request {
+    method: str,
+    url: str,
+    version: str,
+    headers: Headers,
+    body: str,
+    trailers: Headers,
+    peer: Option<SocketAddr>,
+    timeout_ms: int,
+    max_redirects: int,
+    decompress: bool,
+    max_header_bytes: int,
+    max_body_bytes: int,
+    params: [(str, str)],
+}
+
+// A request for `url` with the method `GET`, `POST` or another. It follows up
+// to 5 redirects and has no time limit; change that with its `with_` methods.
+pub fun request(method: str, url: str) -> Request {
+    return Request {
+        method: method,
+        url: url,
+        version: "HTTP/1.1",
+        headers: headers(),
+        body: "",
+        trailers: headers(),
+        peer: None,
+        timeout_ms: -1,
+        max_redirects: 5,
+        decompress: true,
+        max_header_bytes: MAX_HEAD,
+        max_body_bytes: CLIENT_MAX_BODY,
+        params: [],
+    }
+}
+
+impl Request {
+    // The request with a header field added.
+    fun with_header(self, name: str, value: str) -> Request {
+        var r = self
+        r.headers.add(name, value)
+        return r
+    }
+
+    // The request with the body `body`.
+    fun with_body(self, body: str) -> Request {
+        var r = self
+        r.body = body
+        return r
+    }
+
+    // The request with a time limit for the whole exchange, redirects
+    // included, in milliseconds (negative: none).
+    fun with_timeout(self, ms: int) -> Request {
+        var r = self
+        r.timeout_ms = ms
+        return r
+    }
+
+    // The request following at most `n` redirects (0: none).
+    fun with_redirects(self, n: int) -> Request {
+        var r = self
+        r.max_redirects = n
+        return r
+    }
+
+    // The request asking for compressed bodies and decoding them (`true`,
+    // the default), or neither.
+    fun with_decompress(self, on: bool) -> Request {
+        var r = self
+        r.decompress = on
+        return r
+    }
+
+    // Limits the size of the answer: the headers, and the body as it is
+    // received. A larger one is `HeadersTooLarge` or `BodyTooLarge`. A
+    // negative limit stops the program.
+    #test(request("GET", "/"), -1, 5)[panic("with_limits: header_bytes -1 is negative")]
+    #test(request("GET", "/"), 5, -2)[panic("with_limits: body_bytes -2 is negative")]
+    #track_caller
+    fun with_limits(self, header_bytes: int, body_bytes: int) -> Request {
+        if header_bytes < 0 {
+            panic(f"with_limits: header_bytes {header_bytes} is negative")
+        }
+        if body_bytes < 0 {
+            panic(f"with_limits: body_bytes {body_bytes} is negative")
+        }
+        var r = self
+        r.max_header_bytes = header_bytes
+        r.max_body_bytes = body_bytes
+        return r
+    }
+
+    // The first value of the header field `name`.
+    fun header(self, name: str) -> Option<str> {
+        return self.headers.get(name)
+    }
+
+    // The path of the URL or target, without its query: `/a/b` of
+    // `/a/b?c=1`; `/` for none.
+    #test(request("GET", "/a/b?c=1"))["/a/b"]
+    #test(request("GET", "http://example.com"))["/"]
+    #test(request("GET", "http://example.com/x%20y?q"))["/x%20y"]
+    #test(request("OPTIONS", "*"))["*"]
+    fun path(self) -> str {
+        let t = self.url
+        if t.starts_with("/") {
+            let q = find_byte(t, 63, 0)
+            return if q < 0 { t } else { part(t, 0, q) }
+        }
+        return match url_m.parse(t) {
+            Ok(u) => if u.path == "" { "/" } else { u.path }
+            Err(_) => t
+        }
+    }
+
+    // The query's pairs, decoded (`+` a space, `%XX` its byte); none when
+    // there is no query or it doesn't decode.
+    #test(request("GET", "/s?q=a+b&n=1"))[[("q", "a b"), ("n", "1")]]
+    #test(request("GET", "/s"))[[]]
+    fun query(self) -> [(str, str)] {
+        let t = self.url
+        let q = find_byte(t, 63, 0)
+        if q < 0 {
+            return []
+        }
+        var end = find_byte(t, 35, q)
+        if end < 0 {
+            end = t.len()
+        }
+        return match url_m.query_decode(part(t, q + 1, end)) {
+            Ok(pairs) => pairs
+            Err(_) => []
+        }
+    }
+
+    // The body as UTF-8 text (`lossy_utf8`).
+    fun text(self) -> str {
+        return lossy_utf8(self.body)
+    }
+
+    // The body's bytes.
+    fun bytes(self) -> [uint8] {
+        return bytes_m.from_str(self.body)
+    }
+
+    // The path parameter `name` a router matched (`{id}` in `/users/{id}`),
+    // decoded.
+    fun param(self, name: str) -> Option<str> {
+        for kv in self.params {
+            if kv.0 == name { return Some(kv.1) }
+        }
+        return None
+    }
+
+    // The path parameter `name` as an integer: a `{name:int}` one's.
+    fun param_int(self, name: str) -> Option<int> {
+        return match self.param(name) {
+            Some(v) => match num_m.parse_int32(v) {
+                Ok(n) => Some(n),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    }
+
+    // The value of the query parameter `name`, decoded: the first one.
+    fun query_param(self, name: str) -> Option<str> {
+        for kv in self.query() {
+            if kv.0 == name { return Some(kv.1) }
+        }
+        return None
+    }
+}
+
+// An answer. `url` is where it came from after the redirects. If `file` isn't
+// empty, the body is the content of that file; `text()` and `bytes()` read it.
+#derive(Eq)
+pub struct Response {
+    status: int,
+    reason: str,
+    version: str,
+    headers: Headers,
+    body: str,
+    trailers: Headers,
+    url: str,
+    file: str,
+}
+
+// A response with the status `status`, its standard reason phrase, and
+// the body `body`; the server adds the framing (`Content-Length`).
+#test(200, "hi")[Response { status: 200, reason: "OK", version: "HTTP/1.1", headers: Headers { items: [] }, body: "hi", trailers: Headers { items: [] }, url: "", file: "" }]
+pub fun response(status: int, body: str) -> Response {
+    return Response {
+        status: status,
+        reason: reason(status),
+        version: "HTTP/1.1",
+        headers: headers(),
+        body: body,
+        trailers: headers(),
+        url: "",
+        file: "",
+    }
+}
+
+impl Response {
+    // The response with a header field added.
+    fun with_header(self, name: str, value: str) -> Response {
+        var r = self
+        r.headers.add(name, value)
+        return r
+    }
+
+    // The response with a trailer field added: it is sent chunked then, to
+    // an HTTP/1.1 client.
+    fun with_trailer(self, name: str, value: str) -> Response {
+        var r = self
+        r.trailers.add(name, value)
+        return r
+    }
+
+    // The first value of the header field `name`.
+    fun header(self, name: str) -> Option<str> {
+        return self.headers.get(name)
+    }
+
+    // Whether the status is a success, 200 to 299.
+    #test(response(204, ""))[true]
+    #test(response(404, ""))[false]
+    fun is_success(self) -> bool {
+        return self.status >= 200 && self.status < 300
+    }
+
+    // The body as UTF-8 text: valid text as it is, each byte that isn't
+    // valid UTF-8 replaced by U+FFFD. A file's is read (none when it can't
+    // be).
+    #test(response(200, "caf\u{E9}"))["café"]
+    fun text(self) -> str {
+        return lossy_utf8(read_in(self).body)
+    }
+
+    // The body's bytes, a file's read.
+    #test(response(200, "hi"))[[104u8, 105u8]]
+    fun bytes(self) -> [uint8] {
+        return bytes_m.from_str(read_in(self).body)
+    }
+}
+
+// `r` with the file its body is sent from (`r.file`) read into `body`, ""
+// when it can't be read.
+fun read_in(r: Response) -> Response {
+    if r.file == "" {
+        return r
+    }
+    var c = r
+    c.body = match fs_m.read_bytes(r.file) {
+        Ok(b) => bytes_m.to_str(b),
+        Err(_) => "",
+    }
+    c.file = ""
+    return c
+}
+
+// --- writing messages ----------------------------------------------------------------
+
+// Where a request goes: the host to connect to, its port, the request
+// target (origin form, `/path?query`) and the `Host` header's value.
+pub struct Target {
+    host: str,
+    port: int,
+    path: str,
+    host_header: str,
+}
+
+// The target of the URL `u`: an `http` URL, or `InvalidUrl`, or
+// `Unsupported` for `https` and every other scheme.
+pub fun target_of(u: str) -> Result<Target, HttpError> {
+    let parsed = match url_m.parse(u) {
+        Ok(p) => p
+        Err(_) => { return Err(HttpError.InvalidUrl(u)) }
+    }
+    let scheme = parsed.scheme.to_lower()
+    if scheme == "https" {
+        return Err(HttpError.Unsupported("https"))
+    }
+    if scheme == "" {
+        return Err(HttpError.InvalidUrl(u))
+    }
+    if scheme != "http" {
+        return Err(HttpError.Unsupported(f"the scheme {scheme}"))
+    }
+    let host = parsed.host.unwrap_or("")
+    if host == "" {
+        return Err(HttpError.InvalidUrl(u))
+    }
+    let port = parsed.port.unwrap_or(80)
+    var path = if parsed.path == "" { "/" } else { parsed.path }
+    match parsed.query {
+        Some(q) => { path = path + "?" + q }
+        None => {}
+    }
+    var hh = if find_byte(host, 58, 0) >= 0 { "[" + host + "]" } else { host }
+    match parsed.port {
+        Some(p) => {
+            if p != 80 {
+                hh = f"{hh}:{p}"
+            }
+        }
+        None => {}
+    }
+    return Ok(Target { host: host, port: port, path: path, host_header: hh })
+}
+
+// A test helper: the target's parts in one line.
+fun shown_target(u: str) -> str {
+    return match target_of(u) {
+        Ok(t) => f"{t.host} {t.port} {t.path} {t.host_header}"
+        Err(e) => e.message()
+    }
+}
+
+#test
+fun targets() {
+    assert(shown_target("http://example.com") == "example.com 80 / example.com", "no path")
+    assert(shown_target("http://Example.com:8080/a/b?x=1#frag") == "Example.com 8080 /a/b?x=1 Example.com:8080", "a port, a query, a fragment")
+    assert(shown_target("HTTP://h:80/") == "h 80 / h", "port 80 isn't in Host")
+    assert(shown_target("http://[::1]:9000/p") == "::1 9000 /p [::1]:9000", "IPv6")
+    assert(shown_target("https://example.com/") == "unsupported: https", "https")
+    assert(shown_target("ftp://example.com/") == "unsupported: the scheme ftp", "ftp")
+    assert(shown_target("/relative") == "invalid URL: /relative", "relative")
+    assert(shown_target("http:///nohost") == "invalid URL: http:///nohost", "no host")
+    assert(shown_target("http://exa mple.com/") == "invalid URL: http://exa mple.com/", "a space")
+}
+
+// Whether a request with the method `method` carries a body even when
+// empty (a `Content-Length: 0`).
+fun method_has_body(method: str) -> bool {
+    return same_name(method, "POST") || same_name(method, "PUT") || same_name(method, "PATCH")
+}
+
+// The request `r` as it is sent to `t`, its head and its body apart (a
+// large body isn't copied after the head): the request line, `Host` first
+// unless `r` has one (two, or one that isn't a host and port, are
+// `BadHeader`, as the server refuses them), `Accept-Encoding` if it
+// decompresses, `Connection: close` unless `keep`, the framing, which is
+// the body's (MYLA-549: a `Content-Length` of `r`'s own is replaced by the
+// body's, and left out beside chunked, RFC 9112 section 6.2), and the body
+// (chunked if `r` says `Transfer-Encoding: chunked`, with its trailers;
+// another transfer coding is `Unsupported`, as it isn't applied).
+pub fun request_text(r: Request, t: Target, keep: bool) -> Result<(str, str), HttpError> {
+    if !is_token(r.method) {
+        return Err(HttpError.BadStartLine)
+    }
+    var h = headers()
+    if r.headers.has("Host") {
+        let hosts = r.headers.get_all("Host")
+        if hosts.len() > 1 || !is_host(hosts[0]) {
+            return Err(HttpError.BadHeader)
+        }
+    } else {
+        h.add("Host", t.host_header)
+    }
+    h = joined(h, r.headers)
+    if r.decompress && !h.has("Accept-Encoding") {
+        h.add("Accept-Encoding", "gzip, deflate")
+    }
+    if !keep && !h.has("Connection") {
+        h.add("Connection", "close")
+    }
+    // the fields looked at, and the list rebuilt, only when the request has
+    // a framing of its own
+    var chunk = false
+    if h.has("Transfer-Encoding") {
+        for c in tokens(h.get_all("Transfer-Encoding")) {
+            if c != "chunked" {
+                return Err(HttpError.Unsupported(f"transfer coding {c}"))
+            }
+            chunk = true
+        }
+        if chunk {
+            h.set("Transfer-Encoding", "chunked")
+        } else {
+            // an empty `Transfer-Encoding` names no coding
+            h.remove("Transfer-Encoding")
+        }
+    }
+    let own_length = h.has("Content-Length")
+    if !chunk && (r.body.len() > 0 || method_has_body(r.method)) {
+        if own_length {
+            h.set("Content-Length", f"{r.body.len()}")
+        } else {
+            h.add("Content-Length", f"{r.body.len()}")
+        }
+    } else if own_length {
+        h.remove("Content-Length")
+    }
+    var sb = StringBuilder()
+    sb.append(r.method)
+    sb.append(" ")
+    sb.append(t.path)
+    sb.append(" HTTP/1.1\r\n")
+    sb = header_lines(sb, h)?
+    sb.append("\r\n")
+    if chunk {
+        let checked = header_lines(StringBuilder(), r.trailers)?
+        return Ok((sb.build(), chunked(r.body, r.trailers)))
+    }
+    return Ok((sb.build(), r.body))
+}
+
+// The text of a request as a client sends it, with `Host`, `Accept-Encoding`
+// and `Content-Length` added where they are missing.
+pub fun format_request(r: Request) -> Result<str, HttpError> {
+    let t = if r.url.starts_with("/") || r.url == "*" {
+        Target { host: "", port: 80, path: r.url, host_header: "" }
+    } else {
+        target_of(r.url)?
+    }
+    let p = request_text(r, t, true)?
+    return Ok(p.0 + p.1)
+}
+
+// Whether the status `s` has no body: 1xx, 204, 304.
+pub fun no_body_status(s: int) -> bool {
+    return (s >= 100 && s < 200) || s == 204 || s == 304
+}
+
+// The head of the response `r` as the server sends it, and its body: the
+// status line (version 1.1), `r`'s headers but its framing, then
+// `Content-Length`, or `Transfer-Encoding: chunked` when it has trailers
+// and `chunk_ok` (an HTTP/1.1 client); `Connection: close` if `close`,
+// `Connection: keep-alive` if `keep_10` (an HTTP/1.0 client kept). To a
+// `HEAD` (`head_only`) the head alone, with the body's length unless `r`
+// gives one.
+pub fun response_parts(r: Response, head_only: bool, close: bool, keep_10: bool, chunk_ok: bool) -> Result<(str, str), HttpError> {
+    if r.status < 100 || r.status > 999 || !is_value(r.reason) {
+        return Err(HttpError.BadStartLine)
+    }
+    let quiet = no_body_status(r.status)
+    // a file's body is sent after the head, `opened_file` its length
+    let from_file = r.file != ""
+    let chunk = !quiet && !head_only && chunk_ok && r.trailers.len() > 0 && !from_file
+    var h = r.headers
+    if !((head_only || from_file) && h.has("Content-Length")) {
+        h.remove("Content-Length")
+    }
+    h.remove("Transfer-Encoding")
+    if close {
+        if !h.has_token("Connection", "close") {
+            h.remove("Connection")
+            h.add("Connection", "close")
+        }
+    } else if keep_10 && !h.has("Connection") {
+        h.add("Connection", "keep-alive")
+    }
+    if chunk {
+        h.add("Transfer-Encoding", "chunked")
+    } else if !quiet && !h.has("Content-Length") {
+        h.add("Content-Length", f"{r.body.len()}")
+    }
+    var sb = StringBuilder()
+    sb.append(f"HTTP/1.1 {r.status}")
+    let why = if r.reason == "" { reason(r.status) } else { r.reason }
+    if why != "" {
+        sb.append(" ")
+        sb.append(why)
+    }
+    sb.append("\r\n")
+    sb = header_lines(sb, h)?
+    sb.append("\r\n")
+    if chunk {
+        let checked = header_lines(StringBuilder(), r.trailers)?
+        return Ok((sb.build(), chunked(r.body, r.trailers)))
+    }
+    if quiet || head_only {
+        return Ok((sb.build(), ""))
+    }
+    return Ok((sb.build(), r.body))
+}
+
+// The text of a response as a server sends it, with `Content-Length` added. A
+// response with trailers is sent in chunks.
+pub fun format_response(r: Response) -> Result<str, HttpError> {
+    let p = response_parts(read_in(r), false, false, false, true)?
+    return Ok(p.0 + p.1)
+}
+
+// --- the body's content coding -------------------------------------------------------
+
+// The body `body` decoded by the `Content-Encoding` of `h` (gzip, x-gzip,
+// deflate as zlib or raw, identity), the codings taken off in reverse;
+// with an unknown one it is left as it is. The headers lose
+// `Content-Encoding` and `Content-Length` once it is decoded. Each step
+// gives at most `max` bytes, the body's limit: past it, `BodyTooLarge` (a
+// few kilobytes may stand for gigabytes, MYLA-472).
+pub fun decode_body(h: Headers, body: str, max: int) -> Result<(Headers, str), HttpError> {
+    let codings = tokens(h.get_all("Content-Encoding"))
+    if codings.len() == 0 || body.len() == 0 {
+        return Ok((h, body))
+    }
+    for c in codings {
+        if c != "gzip" && c != "x-gzip" && c != "deflate" && c != "identity" {
+            return Ok((h, body))
+        }
+    }
+    var b = bytes_m.from_str(body)
+    var i = codings.len() - 1
+    while i >= 0 {
+        let c = codings[i]
+        if c == "gzip" || c == "x-gzip" {
+            b = match compress.gunzip(b, max) {
+                Ok(out) => out
+                Err(e) => { return Err(decode_error(e)) }
+            }
+        } else if c == "deflate" {
+            b = match compress.zlib_decompress(b, max) {
+                Ok(out) => out
+                Err(e) => {
+                    if e == CompressError.TooLarge {
+                        return Err(HttpError.BodyTooLarge)
+                    }
+                    // some servers send raw DEFLATE
+                    match compress.inflate(b, max) {
+                        Ok(out) => out
+                        Err(raw) => { return Err(if raw == CompressError.TooLarge { HttpError.BodyTooLarge } else { HttpError.Decode(e) }) }
+                    }
+                }
+            }
+        }
+        i -= 1
+    }
+    var out = h
+    out.remove("Content-Encoding")
+    out.remove("Content-Length")
+    return Ok((out, bytes_m.to_str(b)))
+}
+
+// A decoder's error as the body's: past the limit, `BodyTooLarge`.
+#test(CompressError.TooLarge)[HttpError.BodyTooLarge]
+#test(CompressError.Truncated)[HttpError.Decode(CompressError.Truncated)]
+fun decode_error(e: CompressError) -> HttpError {
+    return if e == CompressError.TooLarge { HttpError.BodyTooLarge } else { HttpError.Decode(e) }
+}

@@ -1,0 +1,285 @@
+// std.http.wire: one connection, its reads and writes, sync and async.
+// Internal to std.http.
+
+import std.net as net
+from std.net import TcpStream, IpAddr
+from std.ioerror import IoError, from_cause, WOULD_BLOCK
+import std.bytes as bytes_m
+import std.time as time
+from .text import HttpError, io_error
+from .message import Headers, Target
+from .parser import Parser
+
+// --- connections ---------------------------------------------------------------------
+
+// How much one read asks for.
+const READ_SIZE: int = 65536
+
+// A connection and what has been read from it but not taken yet.
+pub struct Wire {
+    stream: TcpStream,
+    buf: str,
+    pos: int,
+}
+
+// A wire over `s`, nothing read yet.
+pub fun wire(s: TcpStream) -> Wire {
+    return Wire { stream: s, buf: "", pos: 0 }
+}
+
+// The milliseconds left until `deadline` (from `time.now_ms`; negative:
+// none, -1), `TimedOut` once it has passed.
+fun left_until(deadline: int64) -> Result<int, HttpError> {
+    if deadline < 0 {
+        return Ok(-1)
+    }
+    let left = deadline - time.now_ms()
+    if left <= 0 {
+        return Err(HttpError.TimedOut)
+    }
+    return Ok(left as int)
+}
+
+// The deadline of a time limit of `ms` milliseconds from now (negative:
+// none).
+pub fun deadline_of(ms: int) -> int64 {
+    if ms < 0 {
+        return -1
+    }
+    return time.now_ms() + ms as int64
+}
+
+impl Wire {
+    // Whether bytes are waiting that no message took yet.
+    fun buffered(self) -> bool {
+        return self.pos < self.buf.len()
+    }
+
+    // `chunk` kept after what is left of the buffer.
+    fun keep(var self, chunk: str) {
+        if self.pos >= self.buf.len() {
+            self.buf = chunk
+        } else {
+            var sb = StringBuilder()
+            sb.append(self.buf, self.pos, self.buf.len())
+            sb.append(chunk)
+            self.buf = sb.build()
+        }
+        self.pos = 0
+    }
+
+    // More bytes read, by `deadline`: false at the end of the stream.
+    fun fill(var self, deadline: int64) -> Result<bool, HttpError> {
+        let ms = left_until(deadline)?
+        self.stream.set_read_timeout(ms)
+        let chunk = match self.stream.read(READ_SIZE) {
+            Ok(c) => bytes_m.to_str(c)
+            Err(e) => { return Err(io_error(e)) }
+        }
+        if chunk.len() == 0 {
+            return Ok(false)
+        }
+        self.keep(chunk)
+        return Ok(true)
+    }
+
+    // `fill`, the task waiting.
+    async fun fill_async(var self) -> Result<bool, HttpError> {
+        return match await self.stream.read_async(READ_SIZE) {
+            Ok(c) => self.took(c)
+            Err(e) => Err(io_error(e))
+        }
+    }
+
+    // The bytes `b` a read gave kept: false when there are none (the end of
+    // the stream).
+    fun took(var self, b: [uint8]) -> Result<bool, HttpError> {
+        if b.len() == 0 {
+            return Ok(false)
+        }
+        self.keep(bytes_m.to_str(b))
+        return Ok(true)
+    }
+
+    // The bytes there now read, without waiting: 1 when some came, 0 when
+    // none is there yet, -1 at the end of the stream.
+    fun try_fill(var self) -> Result<int, HttpError> {
+        let chunk = __sock_recv(self.stream.handle, READ_SIZE)
+        let err = __io_errno()
+        if err == WOULD_BLOCK {
+            return Ok(0)
+        }
+        if err != 0 {
+            return Err(io_error(from_cause(err)))
+        }
+        if chunk.len() == 0 {
+            return Ok(-1)
+        }
+        self.keep(chunk)
+        return Ok(1)
+    }
+
+    // Every byte of `s` sent, by `deadline`.
+    fun send(var self, s: str, deadline: int64) -> Result<(), HttpError> {
+        let ms = left_until(deadline)?
+        self.stream.set_write_timeout(ms)
+        return match self.stream.write(bytes_m.from_str(s)) {
+            Ok(_) => Ok(())
+            Err(e) => Err(io_error(e))
+        }
+    }
+
+    // `send`, the task waiting.
+    async fun send_async(var self, s: str) -> Result<(), HttpError> {
+        return match await self.stream.write_async(bytes_m.from_str(s)) {
+            Ok(_) => Ok(())
+            Err(e) => Err(io_error(e))
+        }
+    }
+
+    // A head and a body sent, the task waiting: together when the body is
+    // small, else one after the other (not copied after the head).
+    async fun send_parts_async(var self, parts: (str, str)) -> Result<(), HttpError> {
+        if parts.1.len() <= ONE_WRITE {
+            return await self.send_async(parts.0 + parts.1)
+        }
+        let head = await self.send_async(parts.0)
+        head?
+        return await self.send_async(parts.1)
+    }
+
+    // A message read with `p`, by `deadline`.
+    fun read_message(var self, p: Parser, deadline: int64) -> Result<Parser, HttpError> {
+        var q = p
+        while true {
+            self.pos = q.advance(self.buf, self.pos)
+            if q.failed {
+                return Err(q.err)
+            }
+            if q.done() {
+                return Ok(q)
+            }
+            if !self.fill(deadline)? {
+                q.at_end()
+                if q.failed {
+                    return Err(q.err)
+                }
+                return Ok(q)
+            }
+        }
+        unreachable()
+    }
+
+    // `read_message`, the task waiting (the server reads its requests with
+    // `Link.read_request`).
+    async fun read_message_async(var self, p: Parser) -> Result<Parser, HttpError> {
+        var q = p
+        while true {
+            self.pos = q.advance(self.buf, self.pos)
+            if q.failed {
+                return Err(q.err)
+            }
+            if q.done() {
+                return Ok(q)
+            }
+            let more = await self.fill_async()
+            if !more? {
+                q.at_end()
+                if q.failed {
+                    return Err(q.err)
+                }
+                return Ok(q)
+            }
+        }
+        unreachable()
+    }
+
+    // Whether a kept connection can't be used: the server closed it, or sent
+    // bytes nobody asked for, while it waited. Looked at without waiting.
+    fun stale(var self) -> bool {
+        if self.buffered() {
+            return true
+        }
+        self.stream.set_read_timeout(0)
+        return match self.stream.read(1) {
+            Ok(_) => true
+            Err(e) => {
+                match e {
+                    TimedOut => false
+                    _ => true
+                }
+            }
+        }
+    }
+
+    // The connection closed.
+    fun close(var self) {
+        let c = self.stream.close()
+    }
+}
+
+// Whether a connection may be used again after a message of the version
+// `version` with the headers `h` (HTTP/1.1 unless `Connection: close`,
+// HTTP/1.0 only with `Connection: keep-alive`).
+#test("HTTP/1.1", Headers { items: [] })[true]
+#test("HTTP/1.1", Headers { items: [("Connection", "Close")] })[false]
+#test("HTTP/1.0", Headers { items: [] })[false]
+#test("HTTP/1.0", Headers { items: [("Connection", "keep-alive")] })[true]
+pub fun persistent(version: str, h: Headers) -> bool {
+    if h.has_token("Connection", "close") {
+        return false
+    }
+    if version == "HTTP/1.0" {
+        return h.has_token("Connection", "keep-alive")
+    }
+    return true
+}
+
+// The addresses of `host`: itself if it is one, else `net.lookup`'s.
+fun addresses(host: str) -> Result<[IpAddr], HttpError> {
+    return match net.parse_ip(host) {
+        Ok(ip) => Ok([ip])
+        Err(_) => {
+            match net.lookup(host) {
+                Ok(ips) => Ok(ips)
+                Err(e) => Err(io_error(e))
+            }
+        }
+    }
+}
+
+// A connection to `t`, each address tried in turn, by `deadline`.
+pub fun dial(t: Target, deadline: int64) -> Result<TcpStream, HttpError> {
+    let ips = addresses(t.host)?
+    var last = HttpError.Io(IoError.NotFound)
+    for ip in ips {
+        let ms = left_until(deadline)?
+        match net.connect_timeout(net.addr(ip, t.port), ms) {
+            Ok(s) => {
+                let nd = s.set_nodelay(true)
+                return Ok(s)
+            }
+            Err(e) => { last = io_error(e) }
+        }
+    }
+    return Err(last)
+}
+
+// `dial`, the task waiting.
+pub async fun dial_async(t: Target) -> Result<TcpStream, HttpError> {
+    let ips = addresses(t.host)?
+    var last = HttpError.Io(IoError.NotFound)
+    for ip in ips {
+        match await net.connect_async(net.addr(ip, t.port)) {
+            Ok(s) => {
+                let nd = s.set_nodelay(true)
+                return Ok(s)
+            }
+            Err(e) => { last = io_error(e) }
+        }
+    }
+    return Err(last)
+}
+
+// The bytes of a body up to which it is sent with its head in one write.
+pub const ONE_WRITE: int = 16384

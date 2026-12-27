@@ -48,6 +48,7 @@ The library root holds two libraries ([[MYLA-1181]], D350 as proposed): `std/` a
 | `std.window.x11`, `x11_wm`, `wayland`, `xkb`, `keys`, `cursor`, `windows`, `page` | the window systems under std.window |
 | `std.regex.syntax`, `program`, `dfa`, `pike`, `cases` | std.regex's parser, instructions, engines and tests ([[MYLA-2004]]) |
 | `std.image.jpeg.tables`, `decoder`, `encoder`, `cases` | std.image.jpeg's two directions, what they share, and the tests ([[MYLA-2004]]) |
+| `std.http.text`, `message`, `parser`, `wire`, `client`, `server`, `routes`, `cases` | std.http's parts, whose public items its root passes on ([[MYLA-2004]]) |
 | `ui.automation`, `ui.heights`, `ui.ibus` | lib/ui's own |
 
 These look internal and are public:

@@ -186,7 +186,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 20: A constructor needs an expected type, which fixes `T` (MYLA-315): `var h: Heap<int> = heap.new()`, a field, a parameter or a return type.
 - line 116: An iterator over the elements in the order `pop` gives them (D171): `for x in h.iter()`, or a pipeline of `std.iter`. It pops a copy of the heap as it is now, O(log n) a step, so `h.iter() |> iter.take(k)` gives the `k` least without sorting the rest; `h` stays as it is.
 
-## lib/std/http.my
+## lib/std/http/http.my
 
 - line 1: std.http: an HTTP/1.1 client and server over std.net (MYLA-347).
 - line 6: any bytes (D164); `text()` gives it as UTF-8, `bytes()` as `[uint8]`.
