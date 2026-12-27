@@ -21,6 +21,11 @@ test's own (the real lib/ui marks nothing until MYLA-1481):
 - a program reaching a `priv` member of each package is refused, by
   `myla check`, with the message the error corpus pins;
 - inside a program, `priv` protects nothing (the program is one package);
+- a `priv` method on a built-in type is its package's own (MYLA-2391): a
+  program's, a package's and std's of one name on one type run side by side,
+  each module calling its own, a bound calling the trait's, the cases of
+  `myla test` finding theirs; a method of the same package, or two public
+  ones, still repeat each other;
 - a failing `#test` case whose result holds a package's `priv` field reports
   the same value under `myla test` and `myla test --native` (the harness's
   generated code reads it, as the interpreter's report does);
@@ -44,9 +49,49 @@ from ._tools import STDLIB_ROOT, selfhost_tool
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 SHAPES = os.path.join(_REPO, "examples", "errors", "packages", "shapes")
 
-# Two modules added to the standard library: a type with `priv` members, and
-# another module of std that reaches them (D395: std is one package).
+# Modules added to the standard library: a type with `priv` members, another
+# module of std that reaches them (D395: std is one package), and one with
+# `priv` and public methods on built-in types (MYLA-2391).
 STD_FILES = {
+    "privlists.my": """\
+impl [int] {
+    priv fun add_ints(var self, k: int, twice: bool = false) {
+        for i in 0..self.len() { self[i] += if twice { 2 * k } else { k } }
+    }
+}
+
+impl<T> [T] {
+    priv fun ends<S: Eq>(self, s: S) -> int {
+        return if s == s { self.len() as int } else { 0 }
+    }
+
+    fun stored(self) -> str {
+        return "std's stored"
+    }
+}
+
+impl str {
+    priv fun shout(self, mark: str) -> str {
+        return self + mark
+    }
+}
+
+pub fun raised(xs: [int]) -> [int] {
+    var ys = xs
+    ys.add_ints(100)
+    ys.add_ints(k: 1000, twice: true)
+    let add = ys.ends("a")
+    ys.push(add)
+    let louder = "std".shout(_)
+    print(louder("!"))
+    print("std".shout("?"))
+    return ys
+}
+
+pub fun list_stored() -> str {
+    return [1].stored()
+}
+""",
     "privdemo.my": """\
 pub struct Meter {
     label: str,
@@ -253,6 +298,137 @@ pub fun counter() -> Counter {
 }
 """
 
+# Methods named as std's `priv` ones (`privlists`) and the package's, on the
+# same types (MYLA-2391). `stored` is the other way round: std's is public,
+# the program's own is `priv`.
+SAME_NAMES = """\
+import std.privlists as lists
+import shapes.words as words
+
+trait Raise {
+    fun add_ints(self, k: int) -> int
+}
+
+impl Raise for [int] {
+    fun add_ints(self, k: int) -> int {
+        var sum = k
+        for x in self { sum += x }
+        return sum
+    }
+}
+
+impl<T> [T] {
+    fun ends(self) -> str {
+        return f"{self.len()} of the program's"
+    }
+}
+
+impl [int] {
+    #test([1, 2])["2 stored"]
+    #test([7])["1 stored"]
+    priv fun stored(self) -> str {
+        return f"{self.len()} stored"
+    }
+}
+
+impl str {
+    #test("a", 2)["aa"]
+    fun shout(self, times: int) -> str {
+        var out = ""
+        for _ in 0..times { out += self }
+        return out
+    }
+}
+
+fun through<T: Raise>(x: T) -> int {
+    return x.add_ints(5)
+}
+
+fun main() {
+    for x in lists.raised([1, 2]) { print(x) }
+    print([1, 2].add_ints(10))
+    print(through([1, 2]))
+    print(["a"].ends())
+    print("ab".shout(2))
+    print(words.loud("ab"))
+    print([1, 2, 3].stored())
+    print(lists.list_stored())
+}
+"""
+
+SAME_NAMES_OUT = ("std!\nstd?\n2101\n2102\n2\n13\n8\n1 of the program's\nabab\n<ab>\n"
+                  "3 stored\nstd's stored\n")
+
+# The package's module of them.
+WORDS = """\
+impl str {
+    priv fun shout(self) -> str {
+        return "<" + self + ">"
+    }
+}
+
+pub fun loud(s: str) -> str {
+    return s.shout()
+}
+"""
+
+# The program of MYLA-2391: its method has the name of one of
+# std.image.imgproc's helpers.
+IMGPROC = """\
+import std.image as image
+import std.image.imgproc as imgproc
+
+impl [int32] {
+    fun add_ints(self) -> int {
+        var sum = 0
+        for x in self { sum += x }
+        return sum
+    }
+}
+
+fun main() {
+    print([1, 2, 3].add_ints())
+}
+"""
+
+# The same on a type of std: `pop` calls std's own `sift_down`.
+HEAP = """\
+import std.collections.heap as heap
+from std.collections.heap import Heap
+
+impl<T: Ord> Heap<T> {
+    fun sift_down(self) -> str {
+        return f"the program's, of {self.len()}"
+    }
+}
+
+fun main() {
+    var h = heap.of([3, 1, 2])
+    print(h.sift_down())
+    print(h.pop().unwrap_or(0))
+    print(h.pop().unwrap_or(0))
+}
+"""
+
+# Names that still collide, and what a `priv` method still refuses.
+STILL_REFUSED = {
+    "two_public": ("import std.privlists as lists\nimpl [int] {\n    fun stored(self) -> int { return 1 }\n}\nfun main() { }\n",
+                   "duplicate method 'stored' for type '[T]'\n"),
+    "one_package": ("impl str {\n    priv fun loud(self) -> int { return 1 }\n    fun loud(self) -> int { return 2 }\n}\nfun main() { }\n",
+                    "duplicate method 'loud' for type 'str'\n"),
+    "one_package_beside_std": ("import std.privlists as lists\nimpl [int] {\n    priv fun stored(self) -> int { return 1 }\n"
+                               "    fun stored(self) -> int { return 2 }\n}\nfun main() { }\n",
+                               "duplicate method 'stored' for type '[T]'\n"),
+    "std_s_own": ("import std.privlists as lists\nfun main() {\n    print(\"a\".shout(\"!\"))\n}\n",
+                  "method 'shout' of 'str' is private to the standard library\n"),
+    "the_program_s_arguments": ("import std.privlists as lists\nimpl str {\n    fun shout(self, n: int) { print(n) }\n}\n"
+                                "fun main() {\n    \"a\".shout(\"!\")\n}\n",
+                                "argument type mismatch in call to 'shout': expected 'int32', found 'str'\n"),
+    "a_priv_bound": ("import std.privlists as lists\nstruct P { }\nimpl<T> [T] {\n    priv fun stored<S: Eq>(self, s: S) { }\n}\n"
+                     "fun main() {\n    [1].stored(P { })\n}\n",
+                     "type 'P' does not satisfy the bound 'S: Eq' required by '[T].stored'"),
+}
+
 # A failing case whose result holds a `priv` field of the package: the
 # report shows it, interpreted and natively alike.
 TESTED = """\
@@ -286,7 +462,7 @@ class PrivMembers(unittest.TestCase):
         for name in os.listdir(SHAPES):
             with open(os.path.join(SHAPES, name), encoding="utf-8") as fh:
                 cls._write(cls.shapes, {name: fh.read()})
-        cls._write(cls.shapes, {"derived.my": DERIVED})
+        cls._write(cls.shapes, {"derived.my": DERIVED, "words.my": WORDS})
         cls.app = os.path.join(tmp, "app")
         os.makedirs(cls.app)
 
@@ -354,6 +530,53 @@ class PrivMembers(unittest.TestCase):
         own = os.path.join(self.app, "own")
         self._write(own, {"main.my": OWN_MAIN, "counter.my": OWN_COUNTER})
         self.assertEqual(self.run_both(os.path.join(own, "main.my")), ("11\n1\n", "", 0))
+
+    # --- methods on built-in types (MYLA-2391) ----------------------------------
+
+    def test_a_priv_method_is_its_package_s_own(self):
+        path = self.program("same_names.my", SAME_NAMES)
+        self.assertEqual(self.run_both(path), (SAME_NAMES_OUT, "", 0))
+
+    def test_the_cases_of_a_method_beside_std_s(self):
+        path = self.program("same_names_tested.my", SAME_NAMES.replace("[\"1 stored\"]", "[\"one\"]"))
+        interp = self.myla_cmd("test", path)
+        native = self.myla_cmd("test", path, "--native")
+        self.assertIn("FAIL  [int32].stored #2: expected 'one', got '1 stored'", interp.stdout + interp.stderr)
+        self.assertIn("2/3 passed.", interp.stdout + interp.stderr)
+        self.assertEqual((native.stdout, native.returncode), (interp.stdout, interp.returncode), native.stderr)
+
+    def test_a_program_s_method_named_as_a_helper_of_imgproc(self):
+        path = self.program("imgproc.my", IMGPROC)
+        self.assertEqual(self.run_both(path), ("6\n", "", 0))
+
+    def test_a_program_s_method_named_as_a_helper_of_the_heap(self):
+        path = self.program("heap.my", HEAP)
+        self.assertEqual(self.run_both(path), ("the program's, of 3\n1\n2\n", "", 0))
+
+    def test_methods_that_still_collide(self):
+        for name, (source, message) in STILL_REFUSED.items():
+            with self.subTest(program=name):
+                proc = self.myla_cmd("check", self.program("collide_" + name + ".my", source))
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertTrue(proc.stderr.startswith("type error: " + message), proc.stderr)
+                self.assertNotIn("$", proc.stderr)
+
+    def test_two_public_ones_are_reported_at_the_program_s(self):
+        # its modules may be read before the library's
+        path = self.program("two_public.my", STILL_REFUSED["two_public"][0])
+        proc = self.myla_cmd("check", path)
+        self.assertIn(f"  --> {shown(path)}:3:5\n", proc.stderr)
+        self.assertIn("note: 'stored' for '[T]' is also defined in std.privlists at ", proc.stderr)
+        self.assertNotIn("  --> " + shown(self.lib), proc.stderr)
+
+    def test_a_priv_method_isn_t_suggested_outside_its_package(self):
+        source = "import std.privlists as lists\nfun main() {\n    print(\"a\".shuot(1))\n}\n"
+        proc = self.myla_cmd("check", self.program("suggest.my", source))
+        self.assertTrue(proc.stderr.startswith("type error: type 'str' has no method 'shuot'\n"), proc.stderr)
+        self.assertNotIn("did you mean", proc.stderr)
+        own = source.replace("fun main", "impl str {\n    fun shout(self, n: int) -> int { return n }\n}\nfun main")
+        proc = self.myla_cmd("check", self.program("suggest_own.my", own))
+        self.assertIn("help: did you mean 'shout'?\n", proc.stderr)
 
     # --- a package's name (D400 as the owner revised it, MYLA-1503) -------------
 
