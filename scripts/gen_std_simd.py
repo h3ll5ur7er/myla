@@ -225,9 +225,12 @@ def vector(t: Lanes) -> list[str]:
 def mask(t: Lanes) -> list[str]:
     alls = " && ".join(f"self.{f} != 0" for f in t.fields)
     anys = " || ".join(f"self.{f} != 0" for f in t.fields)
-    return ["", f"// What comparing {t.n} lanes of {t.bits} bits gives: true or false for each.", struct(t),
-            f"impl {t.name} {{"] + method("Whether every lane is true.", "all(self) -> bool", alls) \
-        + method("Whether a lane is true.", "any(self) -> bool", anys) + ["}"]
+    out = ["", f"// What comparing {t.n} lanes of {t.bits} bits gives: true or false for each.", struct(t), f"impl {t.name} {{"]
+    out += method("Whether every lane is true.", "all(self) -> bool", alls)
+    out += method("Whether a lane is true.", "any(self) -> bool", anys)
+    for name, op, what in (("bitand", "&", "both masks are"), ("bitor", "|", "one of the two masks is, or both are"), ("bitxor", "^", "exactly one of the two masks is")):
+        out += method(f"True where {what}.", f"{name}(self, o: {t.name}) -> {t.name}", each(t, lambda f, op=op: f"self.{f} {op} o.{f}"))
+    return out + ["}"]
 
 
 HEADER = """\

@@ -104,6 +104,13 @@ The reference is the wiki, starting at [Language](docs/Language.md); the reasons
 
 You need Linux on x86-64 or aarch64 (a Raspberry Pi 4 or 5 with a 64-bit OS works) and GNU binutils (`as`, `ld`), or x86-64 Windows with Git Bash and LLVM (clang, llvm-dlltool, lld-link); for another target (`--target aarch64-linux`, `x86_64-linux`, `wasm32-wasi` or `x86_64-windows`) also clang and lld, and llvm-dlltool for Windows (and qemu-user, Node or Wine to run what they build there). gdb is optional, for debugging; Python 3.12 or later only runs the tests.
 
+The whole history is 332 MB. Two cheaper ways to clone:
+
+```bash
+git clone --filter=blob:none https://github.com/h3ll5ur7er/myla   # 33 MB: every commit, old files fetched when asked for
+git clone --depth 1 https://github.com/h3ll5ur7er/myla            # 29 MB: the last commit alone, enough to build Myla
+```
+
 `scripts/bootstrap.sh` (or `just bootstrap`) builds the compiler from the committed seed for the machine (`bootstrap/seed.s` on x86-64, `bootstrap/seed-aarch64.s` on aarch64: its own assembly; only `as` and `ld` needed; on Windows, under Git Bash, `bootstrap/seed-windows.s` with LLVM's tools, and the programs are `.exe`), checks the fixed point, and builds `build/myla`, the command-line tool, and `build/myla-lsp`, the language server:
 
 ```bash

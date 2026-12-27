@@ -652,6 +652,12 @@ impl bool8x16 {
     fun all(self) -> bool { return self.l0 != 0 && self.l1 != 0 && self.l2 != 0 && self.l3 != 0 && self.l4 != 0 && self.l5 != 0 && self.l6 != 0 && self.l7 != 0 && self.l8 != 0 && self.l9 != 0 && self.l10 != 0 && self.l11 != 0 && self.l12 != 0 && self.l13 != 0 && self.l14 != 0 && self.l15 != 0 }
     // Whether a lane is true.
     fun any(self) -> bool { return self.l0 != 0 || self.l1 != 0 || self.l2 != 0 || self.l3 != 0 || self.l4 != 0 || self.l5 != 0 || self.l6 != 0 || self.l7 != 0 || self.l8 != 0 || self.l9 != 0 || self.l10 != 0 || self.l11 != 0 || self.l12 != 0 || self.l13 != 0 || self.l14 != 0 || self.l15 != 0 }
+    // True where both masks are.
+    fun bitand(self, o: bool8x16) -> bool8x16 { return bool8x16 { l0: self.l0 & o.l0, l1: self.l1 & o.l1, l2: self.l2 & o.l2, l3: self.l3 & o.l3, l4: self.l4 & o.l4, l5: self.l5 & o.l5, l6: self.l6 & o.l6, l7: self.l7 & o.l7, l8: self.l8 & o.l8, l9: self.l9 & o.l9, l10: self.l10 & o.l10, l11: self.l11 & o.l11, l12: self.l12 & o.l12, l13: self.l13 & o.l13, l14: self.l14 & o.l14, l15: self.l15 & o.l15 } }
+    // True where one of the two masks is, or both are.
+    fun bitor(self, o: bool8x16) -> bool8x16 { return bool8x16 { l0: self.l0 | o.l0, l1: self.l1 | o.l1, l2: self.l2 | o.l2, l3: self.l3 | o.l3, l4: self.l4 | o.l4, l5: self.l5 | o.l5, l6: self.l6 | o.l6, l7: self.l7 | o.l7, l8: self.l8 | o.l8, l9: self.l9 | o.l9, l10: self.l10 | o.l10, l11: self.l11 | o.l11, l12: self.l12 | o.l12, l13: self.l13 | o.l13, l14: self.l14 | o.l14, l15: self.l15 | o.l15 } }
+    // True where exactly one of the two masks is.
+    fun bitxor(self, o: bool8x16) -> bool8x16 { return bool8x16 { l0: self.l0 ^ o.l0, l1: self.l1 ^ o.l1, l2: self.l2 ^ o.l2, l3: self.l3 ^ o.l3, l4: self.l4 ^ o.l4, l5: self.l5 ^ o.l5, l6: self.l6 ^ o.l6, l7: self.l7 ^ o.l7, l8: self.l8 ^ o.l8, l9: self.l9 ^ o.l9, l10: self.l10 ^ o.l10, l11: self.l11 ^ o.l11, l12: self.l12 ^ o.l12, l13: self.l13 ^ o.l13, l14: self.l14 ^ o.l14, l15: self.l15 ^ o.l15 } }
 }
 
 // What comparing 8 lanes of 16 bits gives: true or false for each.
@@ -661,6 +667,12 @@ impl bool16x8 {
     fun all(self) -> bool { return self.l0 != 0 && self.l1 != 0 && self.l2 != 0 && self.l3 != 0 && self.l4 != 0 && self.l5 != 0 && self.l6 != 0 && self.l7 != 0 }
     // Whether a lane is true.
     fun any(self) -> bool { return self.l0 != 0 || self.l1 != 0 || self.l2 != 0 || self.l3 != 0 || self.l4 != 0 || self.l5 != 0 || self.l6 != 0 || self.l7 != 0 }
+    // True where both masks are.
+    fun bitand(self, o: bool16x8) -> bool16x8 { return bool16x8 { l0: self.l0 & o.l0, l1: self.l1 & o.l1, l2: self.l2 & o.l2, l3: self.l3 & o.l3, l4: self.l4 & o.l4, l5: self.l5 & o.l5, l6: self.l6 & o.l6, l7: self.l7 & o.l7 } }
+    // True where one of the two masks is, or both are.
+    fun bitor(self, o: bool16x8) -> bool16x8 { return bool16x8 { l0: self.l0 | o.l0, l1: self.l1 | o.l1, l2: self.l2 | o.l2, l3: self.l3 | o.l3, l4: self.l4 | o.l4, l5: self.l5 | o.l5, l6: self.l6 | o.l6, l7: self.l7 | o.l7 } }
+    // True where exactly one of the two masks is.
+    fun bitxor(self, o: bool16x8) -> bool16x8 { return bool16x8 { l0: self.l0 ^ o.l0, l1: self.l1 ^ o.l1, l2: self.l2 ^ o.l2, l3: self.l3 ^ o.l3, l4: self.l4 ^ o.l4, l5: self.l5 ^ o.l5, l6: self.l6 ^ o.l6, l7: self.l7 ^ o.l7 } }
 }
 
 // What comparing 4 lanes of 32 bits gives: true or false for each.
@@ -670,6 +682,12 @@ impl bool32x4 {
     fun all(self) -> bool { return self.l0 != 0 && self.l1 != 0 && self.l2 != 0 && self.l3 != 0 }
     // Whether a lane is true.
     fun any(self) -> bool { return self.l0 != 0 || self.l1 != 0 || self.l2 != 0 || self.l3 != 0 }
+    // True where both masks are.
+    fun bitand(self, o: bool32x4) -> bool32x4 { return bool32x4 { l0: self.l0 & o.l0, l1: self.l1 & o.l1, l2: self.l2 & o.l2, l3: self.l3 & o.l3 } }
+    // True where one of the two masks is, or both are.
+    fun bitor(self, o: bool32x4) -> bool32x4 { return bool32x4 { l0: self.l0 | o.l0, l1: self.l1 | o.l1, l2: self.l2 | o.l2, l3: self.l3 | o.l3 } }
+    // True where exactly one of the two masks is.
+    fun bitxor(self, o: bool32x4) -> bool32x4 { return bool32x4 { l0: self.l0 ^ o.l0, l1: self.l1 ^ o.l1, l2: self.l2 ^ o.l2, l3: self.l3 ^ o.l3 } }
 }
 
 // What comparing 2 lanes of 64 bits gives: true or false for each.
@@ -679,6 +697,12 @@ impl bool64x2 {
     fun all(self) -> bool { return self.l0 != 0 && self.l1 != 0 }
     // Whether a lane is true.
     fun any(self) -> bool { return self.l0 != 0 || self.l1 != 0 }
+    // True where both masks are.
+    fun bitand(self, o: bool64x2) -> bool64x2 { return bool64x2 { l0: self.l0 & o.l0, l1: self.l1 & o.l1 } }
+    // True where one of the two masks is, or both are.
+    fun bitor(self, o: bool64x2) -> bool64x2 { return bool64x2 { l0: self.l0 | o.l0, l1: self.l1 | o.l1 } }
+    // True where exactly one of the two masks is.
+    fun bitxor(self, o: bool64x2) -> bool64x2 { return bool64x2 { l0: self.l0 ^ o.l0, l1: self.l1 ^ o.l1 } }
 }
 
 // --- one lane -----------------------------------------------------------------
