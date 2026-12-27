@@ -146,17 +146,16 @@ fun mag_sub(a: [uint32], b: [uint32]) -> [uint32] {
     var borrow: uint64 = 0
     let nb = b.len()
     for i in 0..nb {
-        let x = a[i] as uint64
-        let y = b[i] as uint64 + borrow
-        out.push(x.wrapping_sub(y) as uint32)
-        borrow = if x < y { 1 } else { 0 }
+        let d = (a[i] as uint64).wrapping_sub(b[i] as uint64 + borrow)
+        out.push(d as uint32)
+        borrow = d >> 63
     }
     var i = nb
     let na = a.len()
     while i < na {
-        let x = a[i] as uint64
-        out.push(x.wrapping_sub(borrow) as uint32)
-        borrow = if x < borrow { 1 } else { 0 }
+        let d = (a[i] as uint64).wrapping_sub(borrow)
+        out.push(d as uint32)
+        borrow = d >> 63
         i += 1
     }
     return mag_norm(out)
@@ -417,19 +416,16 @@ fun div_knuth(u: [uint32], v: [uint32]) -> ([uint32], [uint32]) {
         }
         // un[j .. j + n] -= qhat * vn
         var carry: uint64 = 0
-        var borrow: uint64 = 0
         for i in 0..nv {
             let p = qhat * (vn[i] as uint64) + carry
-            carry = p >> 32
-            let x = un[i + j] as uint64
-            let y = (p & MASK) + borrow
-            un[i + j] = x.wrapping_sub(y) as uint32
-            borrow = if x < y { 1 } else { 0 }
+            let d = (un[i + j] as uint64).wrapping_sub(p & MASK)
+            un[i + j] = d as uint32
+            // the borrow by a shift: a branch on it can't be foreseen
+            carry = (p >> 32) + (d >> 63)
         }
         let x = un[j + n] as uint64
-        let y = carry + borrow
-        un[j + n] = x.wrapping_sub(y) as uint32
-        if x < y {
+        un[j + n] = x.wrapping_sub(carry) as uint32
+        if x < carry {
             // qhat was one too large: add vn back
             qhat -= 1
             var c: uint64 = 0
