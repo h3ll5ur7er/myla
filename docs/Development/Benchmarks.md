@@ -451,6 +451,28 @@ With C's scalar loops in its two products nn takes 137 and 151 ms (`probes.py nn
 
 **What it costs.** The compiler compiling its sources of `b6f9b6db` runs 1.3 % more instructions (14,331 to 14,517 M), `examples/regressions.my` 0.1 %. `build/myla` grows by 128 kB (1.0 %), 8 kB of it the second versions of its own 77 loops, the rest the pass.
 
+### Tests of two parts, counters that go down (2026-12-27)
+
+[[MYLA-2190]] does the same for loops whose elements are read behind a test of the counter, and for counters that go down. Before is `4144f968`; instructions, callgrind's.
+
+| Instructions a turn, x86-64 | Before | After |
+| --- | --: | --: |
+| `while i < n && xs[i] != 0 { i += 1 }` | 8 | 6 |
+| `while i < s.len() && (s[i] == '\t' \|\| s[i] == ' ') { i += 1 }` on spaces | 13 | 9 |
+| `while i > 0 { i -= 1; s = s ^ xs[i] }` | 8 | 6 |
+| `for i in 0..xs.len() { if i >= a { s = s ^ xs[i] ^ xs[i - a] } }` | 15 | 10 |
+
+Real programs gain little, as their scanning loops are short and most call something. The compiler compiling its sources of `4144f968`, built by each: 15,980 to 15,877 M (−0.6 %), nearly all of it `ascii_symbols`, which looks through each function's assembly for a byte above 127; its binary grows by 4 kB. The codecs of std on small documents and a 300x200 picture:
+
+| | Change | | Change |
+| --- | --: | --- | --: |
+| ini | −0.6 % | json | −0.2 % |
+| inflate | −0.4 % | xml | +0.1 % |
+| gif | −0.3 % | std.text and std.unicode | +0.3 % |
+| png | +0.5 % | toml, yaml, csv, deflate, jpeg, qoi, std.regex, digests, base64 | 0.1 % at most |
+
+PNG's half percent is `longest_match`, whose loop over equal bytes ends after a few on a noisy picture; the tests before it take 24 instructions, and a turn saves 8.
+
 ## Loops over std.simd's vectors (2026-12-26)
 
 [[MYLA-2242]] and [[MYLA-2245]]: the kernels of [[Project/Proposals/Low-level-Myla]] as they stand there (the blend chooses by a mask instead of a branch), `benchmarks/kernels/probes/simd_kernels.my`, beside plain loops (`probes.py simd`, `benchmarks/results/2026-12-26-simd.json`). In turn on the same machine and day: lane K1's hand-written SSE2 loops (branch `claude/k1-nn-float32`, not merged, D781) and C, the fastest of 5 rounds of 15 runs. "The form" is that page's forecast: C with one intrinsic an operation.

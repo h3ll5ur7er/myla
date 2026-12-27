@@ -123,8 +123,52 @@ fun strides(n: int) -> [bool] {
     }
     return out
 }
+fun scan(xs: [int], a: int, n: int) -> int {
+    var i = a
+    while i < n && xs[i] != 0 { i += 1 }
+    return i
+}
+fun blanks(s: str, a: int) -> int {
+    var i = a
+    while i < s.len() && (s[i] == ' ' || s[i] == '\\t') { i += 1 }
+    return i
+}
+fun down(xs: [int], n: int) -> int {
+    var s = 0
+    var i = n
+    while i > 0 {
+        i -= 1
+        s = s * 3 + xs[i]
+    }
+    return s
+}
+fun down_to_0(xs: [int], n: int) -> int {
+    var s = 0
+    var i = n - 1
+    while i >= 0 {
+        s = s * 3 + xs[i]
+        i -= 1
+    }
+    return s
+}
+fun lagged(xs: [int], a: int) -> int {
+    var s = 0
+    for i in 0..xs.len() { if i >= a { s += xs[i - a] } }
+    return s
+}
+fun ahead(xs: [int]) -> int {
+    var s = 0
+    for i in 0..xs.len() { if i + 1 < xs.len() { s += xs[i + 1] } }
+    return s
+}
+fun late(xs: [int], a: int, n: int) -> int {
+    var i = a
+    while xs[i] != 0 && i < n { i += 1 }
+    return i
+}
 fun main() {
     if strides(4)[1] { print(1) }
+    print(scan([1, 0], 0, 2) + blanks(" a", 0) + down([1, 2], 2) + down_to_0([1, 2], 2) + lagged([1, 2], 1) + ahead([1, 2]) + late([1, 0], 0, 1))
     var r = Row { data: [1.0], n: 1, other: [] }
     r.through_self(1.0)
     r.counted(r, 0)
@@ -145,13 +189,16 @@ def functions(path: str, *flags: str) -> dict[str, str]:
 
 def innermost(body: str) -> list[str]:
     """The innermost loops of a function's IR, in order: the text from a block
-    to the one that jumps back to it."""
+    to the last one that jumps back to it."""
     blocks = re.findall(r"^(L\d+):\n(.*?)(?=^L\d+:|\Z)", body, re.M | re.S)
     at = {name: k for k, (name, _) in enumerate(blocks)}
-    loops = [(at[to], k) for k, (_, text) in enumerate(blocks)
-             for to in re.findall(r"L\d+", text.rstrip().splitlines()[-1]) if at.get(to, k + 1) <= k]
-    return ["".join(text for _, text in blocks[a:b + 1]) for a, b in sorted(loops)
-            if sum(a <= c and d <= b for c, d in loops) == 1]
+    loops: dict[int, int] = {}
+    for k, (_, text) in enumerate(blocks):
+        for to in re.findall(r"L\d+", text.rstrip().splitlines()[-1]):
+            if at.get(to, k + 1) <= k:
+                loops[at[to]] = k
+    return ["".join(text for _, text in blocks[a:b + 1]) for a, b in sorted(loops.items())
+            if sum(a <= c and d <= b for c, d in loops.items()) == 1]
 
 
 def counts(loop: str) -> tuple[int, int, int]:
@@ -184,12 +231,12 @@ class Shape(unittest.TestCase):
         got = self.loops()
         # the unchecked version, then the one that was there
         for name, checks in (("Row.through_self", 1), ("Row.counted", 2), ("__list.of_a_list", 1), ("reversed", 2), ("rows", 4), ("own_counter", 1), ("bytes_of", 1),
-                             ("strides", 1)):
+                             ("strides", 1), ("scan", 1), ("blanks", 2), ("down", 1), ("down_to_0", 1), ("below", 1), ("lagged", 1), ("ahead", 1), ("late", 1)):
             with self.subTest(name):
                 self.assertEqual([lp[0] for lp in got[name]], [0, checks])
         self.assertEqual([lp[0] for lp in got["of_elements"]], [1, 2])
         # what it can't know, or knows to fail
-        for name in ("grows", "calls", "below"):
+        for name in ("grows", "calls"):
             with self.subTest(name):
                 self.assertEqual([lp[0] for lp in got[name]], [1])
 
@@ -288,7 +335,7 @@ CASES = {
         if xs[i] > 2 { at += 1 }
     }
     return s * 100 + at
-}""", "sometimes([1, 5, 1, 5, 5, 5], [7, 8, 9][0:a], b)", [(3, 5), (3, 6), (2, 4), (2, 5)]),
+}""", "sometimes([1, 5, 1, 5, 5, 5], [7, 8, 9, 10, 11, 12][0:a], b)", [(3, 5), (3, 6), (2, 4), (2, 5), (6, 5)]),
     # sums that wrap, back into the list among others
     "wraps": ("""fun wraps(xs: [int], f: int, n: int) -> int {
     var s = 0
@@ -521,6 +568,255 @@ fun itself(a: int, n: int) -> int {
     for i in 0..n { h = (h * 31 + (s[a + i] as int)) % 1000003 }
     return h
 }""", 'strings("héllo", a, b)', [(0, 6), (0, 7), (1, 5), (1, 6), (-1, 2)]),
+    # tests of two parts, the second reading an element the first allows
+    "scans": ("""fun scans(xs: [int], a: int, n: int) -> int {
+    var i = a
+    while i < n && xs[i] != 0 { i += 1 }
+    var s = i
+    while i < n && xs[i] != 7 {
+        s = s * 3 + xs[i]
+        i += 2
+    }
+    return s * 100 + i
+}""", "scans([1, 2, 3, 0, 5, 6], a, b)", [(0, 6), (0, 3), (0, 9), (4, 6), (4, 7), (-1, 6), (6, 6), (7, 6), (7, 9), (-3, -3), (2147483647, 2147483647), (2147483645, 2147483647)]),
+    # the other way round: the end is read before it is known to be one
+    "reads_first": ("""fun reads_first(xs: [int], a: int, n: int) -> int {
+    var i = a
+    while xs[i] != 0 && i < n { i += 1 }
+    return i
+}""", "reads_first([1, 2, 3, 4], a, b)", [(0, 3), (0, 4), (0, 5), (4, 0), (-1, 0)]),
+    "blanks": ("""fun blanks(s: str, a: int) -> int {
+    var i = a
+    while i < s.len() && (s[i] == ' ' || s[i] == '\\t') { i += 1 }
+    var j = i
+    while j < s.len() && !(s[j] == ' ') && s[j + 1] != 'z' { j += 1 }
+    return i * 100 + j
+}""", 'blanks(if b > 0 { "  \\t ab z" } else { "\\t  \\tab" }, a)', [(0, 0), (0, 1), (3, 0), (6, 1), (-1, 0), (5, 1), (4, 1), (9, 1)]),
+    # reads in the body too, before the step and after it
+    "scan_body": ("""fun scan_body(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    var i = a
+    while i < n && xs[i] != 0 {
+        s = s * 3 + xs[i] + xs[i + 1]
+        i += 1
+        s = s * 5 + xs[i]
+    }
+    return s
+}""", "scan_body([1, 2, 3, 4], a, b)", [(0, 3), (0, 4), (1, 9), (3, 4), (4, 4), (-1, 2)]),
+    # one end, then another, and the end that moves
+    "two_ends": ("""fun two_ends(xs: [int], ys: [int], n: int) -> int {
+    var s = 0
+    var i = 0
+    while i < n && i < ys.len() {
+        s = s * 3 + xs[i] * ys[i]
+        i += 1
+    }
+    var m = n
+    i = 0
+    while i < m && xs[i] != 9 {
+        if xs[i] == 2 { m += 1 }
+        i += 1
+    }
+    return s * 100 + i
+}""", "two_ends([1, 2, 3, 4], [1, 1, 1, 1, 1, 1][0:a], b)", [(4, 4), (4, 9), (3, 9), (6, 5), (6, 3), (0, 3), (2, 0)]),
+    # counters that go down
+    "downs": ("""fun downs(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    var i = n
+    while i > a {
+        i -= 1
+        s = (s * 3 + xs[i]) % 1000003
+    }
+    i = n - 1
+    while i >= a {
+        s = (s * 3 + xs[i]) % 1000003
+        i -= 1
+    }
+    return s * 100 + i
+}""", "downs([1, 2, 3, 4], a, b)", [(0, 4), (0, 5), (-1, 4), (1, 3), (4, 4), (5, 4), (0, 0), (9, 0), (-2147483648, 2), (-2147483648, -2147483648)]),
+    "downs_by": ("""fun downs_by(xs: [int], by: int, n: int) -> int {
+    var s = 0
+    var i = n
+    while i > 0 {
+        s = (s * 3 + xs[i]) % 1000003
+        i -= by
+    }
+    i = n
+    while i - 2 >= 0 {
+        s = (s * 5 + xs[i] * 10 + xs[i - 1]) % 1000003
+        i -= 2
+    }
+    var at = 0
+    i = n
+    while i > 0 {
+        i -= 1
+        s = (s * 7 + xs[at] + xs[n - i]) % 1000003
+        at += 2
+    }
+    return s * 100 + i
+}""", "downs_by([1, 2, 3, 4, 5, 6, 7, 8, 9], a, b)", [(1, 4), (3, 4), (3, 5), (2, 8), (2, 9), (9, 3), (-1, 3), (2147483647, 2), (1, 0), (0, -5)]),
+    # past the smallest number of its type and round again
+    "down8": ("""fun down8(xs: [int], a: int8, n: int8) -> int {
+    var s = 0
+    var turns = 0
+    var i = a
+    while i >= n {
+        s = (s * 3 + xs[(i as int) + 128]) % 1000003
+        i = i.wrapping_sub(1i8)
+        turns += 1
+        if turns > 400 { return s }
+    }
+    return s * 100 + turns
+}""", "down8(up_to(if a > 100 { 256 } else { 200 }), a as int8, b as int8)", [(5, -127), (5, -128), (-128, -128), (101, 0), (101, -128), (71, -127), (72, 0)]),
+    "down_unsigned": ("""fun down_unsigned(xs: [int], a: uint64, n: uint64) -> int {
+    var s = 0
+    var i = a
+    while i >= n {
+        s = (s * 3 + xs[i]) % 1000003
+        i = i.wrapping_sub(1u64)
+    }
+    var j = a as uint8
+    while j.wrapping_sub(4u8) > 3u8 {
+        s = (s * 3 + xs[j]) % 1000003
+        j = j.wrapping_sub(3u8)
+    }
+    return s
+}""", "down_unsigned(up_to(250), a as uint64, b as uint64)", [(3, 1), (3, 0), (0, 1), (250, 249), (40, 2), (-1, 3), (10, 1), (12, 1)]),
+    "down_kept": ("""fun down_kept(a: int, n: int) -> int {
+    var xs = [1, 2, 3, 4]
+    let old = xs
+    var i = n
+    while i > 0 {
+        i -= 1
+        xs[i] = xs[i - a] + old[i]
+    }
+    var s = old[0]
+    for v in xs { s = s * 31 + v }
+    return s
+}""", "down_kept(a, b)", [(0, 4), (0, 5), (1, 4), (-1, 3), (-1, 4), (1, 0)]),
+    # behind tests that say where the counter is
+    "sides": ("""fun sides(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    for i in 0..n {
+        if i > 0 { s = s * 3 + xs[i - 1] }
+        if i != 0 { s += xs[i - 1] }
+        if i == 0 { s += 1 } else { s = (s * 5 + xs[i - 1]) % 1000003 }
+        if i >= a { s = (s * 3 + xs[i - a]) % 1000003 }
+        if a > i { s += 2 } else { s = (s * 7 + xs[i - a]) % 1000003 }
+        if i + 2 < xs.len() { s = (s + xs[i + 2]) % 1000003 }
+        if i < 2 { s += xs[i + 2] }
+    }
+    return s
+}""", "sides([1, 2, 3, 4], a, b)", [(0, 4), (2, 4), (3, 5), (1, 5), (1, 6), (-1, 3), (-1, 4), (9, 5), (2147483647, 5), (0, 0)]),
+    "down_ahead": ("""fun down_ahead(xs: [int], a: int8, n: int8) -> int {
+    var s = 0
+    var i = a
+    while i.wrapping_sub(3i8) >= n {
+        s = (s * 3 + xs[(i as int) + 128]) % 1000003
+        i = i.wrapping_sub(1i8)
+    }
+    return s
+}""", "down_ahead(up_to(200), a as int8, b as int8)", [(5, -100), (5, -128), (5, -125), (71, 0), (72, 0)]),
+    # beside a counter that goes down, one that does too and one that goes up
+    "beside_down": ("""fun beside_down(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    var at = a
+    var i = n
+    while i > 0 {
+        s = (s * 3 + xs[at]) % 1000003
+        at -= 1
+        i -= 1
+    }
+    var up = a
+    i = n
+    while i > 0 {
+        i -= 1
+        s = (s * 5 + xs[up + 1]) % 1000003
+        up += 1
+    }
+    return s * 100 + at
+}""", "beside_down([1, 2, 3, 4, 5, 6, 7, 8], a, b)", [(3, 4), (2, 4), (4, 3), (4, 4), (0, 1), (-1, 0)]),
+    # a first turn that no test allowed, behind a test of something else
+    "at_least_once": ("""fun at_least_once(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    if s < n {
+        var i = a
+        while true {
+            s = s * 3 + xs[i]
+            i += 1
+            if i >= n { break }
+        }
+        i = a
+        while true {
+            s = (s * 3 + xs[i]) % 1000003
+            i -= 1
+            if i <= 1 { break }
+        }
+    }
+    return s
+}""", "at_least_once([1, 2, 3, 4], a, b)", [(0, 4), (0, 5), (3, 2), (4, 2), (9, 4), (-3, 1), (0, 0), (0, 1)]),
+    # turns that go round without the test
+    "skips_test": ("""fun skips_test(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    var i = 0
+    while true {
+        s = s * 3 + xs[i]
+        i += 1
+        if i == a { continue }
+        if i >= n { break }
+        s += 1
+    }
+    return s
+}""", "skips_test([1, 2, 3, 4], a, b)", [(9, 4), (4, 4), (3, 3), (5, 5), (0, 0)]),
+    # a test whose sum wrapped, and is so where the numbers say it isn't
+    "wrapped_test": ("""fun wrapped_test(xs: [int], f: int, g: int64) -> int {
+    var s = 0
+    for i in -3..3 { if i.wrapping_add(f) > 0 { s = s * 3 + xs[i] } }
+    for i in 0..5 { if i.wrapping_add(f) < 3 { s = s * 3 + xs[3 - i] } }
+    for i in 0i64..5i64 { if i.wrapping_add(g) < 3i64 { s = s * 3 + xs[3i64 - i] } }
+    return s
+}""", "wrapped_test([1, 2, 3, 4], a, if b > 0 { 9223372036854775805i64 } else { 0i64 })", [(0, 0), (-2147483648, 0), (2147483645, 0), (-9, 0), (9, 0), (2147483647, 0), (-1, 1), (0, 1)]),
+    # an element one further than the test says
+    "one_off": ("""fun one_off(xs: [int], a: int, n: int) -> int {
+    var s = 0
+    if n > 9 { for i in 0..4 { if i >= a { s = s * 3 + xs[i - a - 1] } } }
+    if n > 8 { for i in 0..4 { if i <= a { s = s * 3 + xs[a - i - 1] } } }
+    if n > 7 { for i in 0..4 { if i != 2 { s = s * 3 + xs[i - 3] } } }
+    if n > 6 { for i in 0..4 { if 3 - i > a { s = s * 3 + xs[i - 1] } } }
+    if n > 5 { for i in 0..xs.len() { if i + 2 <= xs.len() { s = s * 3 + xs[i + 2] } } }
+    if n > 4 { for i in 0..4 { if i == a { s = s * 3 + xs[i - 1] } } }
+    return s
+}""", "one_off([1, 2, 3, 4], a, b)", [(5, 10), (1, 10), (9, 9), (1, 9), (9, 8), (9, 7), (0, 7), (9, 6), (9, 5), (0, 5), (3, 5)]),
+    "sides_unsigned": ("""fun sides_unsigned(xs: [int], a: uint64, n: uint64, b: uint64) -> int {
+    var s = 0
+    for i in 0u64..n.wrapping_sub(b) { if i < a { s = s * 3 + xs[5u64.wrapping_sub(i)] } }
+    for i in 0u64..n { if i > a { s = s * 3 + xs[i - a] } }
+    return s
+}""", "sides_unsigned([1, 2, 3, 4, 5, 6], a as uint64, b as uint64, 1u64)", [(3, 4), (7, 6), (7, 7), (7, 8), (-1, 8), (-1, 6), (0, 6), (1, 7)]),
+    # one that says nothing, or what isn't so: past the step, of a sum that
+    # wrapped, of a number that changes
+    "no_sides": ("""fun no_sides(xs: [int], f: int, n: int) -> int {
+    var s = 0
+    var i = 0
+    while i < n {
+        if i > 0 { s += 1 }
+        s = s * 3 + xs[i]
+        if i + 1 < n {
+            i += 1
+            s += xs[i]
+        } else { i += 1 }
+    }
+    for i in 0..n {
+        if f.wrapping_add(i) > 0 { s = (s * 3 + xs[f.wrapping_add(i).wrapping_sub(1)]) % 1000003 }
+        if i.wrapping_add(f) < 3 { s = (s * 5 + xs[(i.wrapping_add(f)) & 3]) % 1000003 }
+    }
+    var at = 0
+    for i in 0..n {
+        if i >= at { s = (s * 3 + xs[i - at]) % 1000003 }
+        at += s & 1
+    }
+    return s
+}""", "no_sides([1, 2, 3, 4], a, b)", [(0, 4), (1, 4), (2, 4), (2147483645, 4), (2147483647, 3), (-2147483648, 2), (-1, 4), (0, 5)]),
     # a variable whose scope closed before the loop, whose cell the loop's own
     # may have, among more than there are registers for
     "closed": ("""struct Two { x: int, y: int }
