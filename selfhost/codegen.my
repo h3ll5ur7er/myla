@@ -19,7 +19,7 @@ from .checker import tracks_caller
 from .builtins import code_of, is_mutating_method, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
-from .ir import render_func, verify, verify_scopes, moves, IrFunc, Inst
+from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst
 from .ssa import SsaStats, no_ssa_stats
 from .vector_values import by_value, settled_vectors
 from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
@@ -3006,7 +3006,8 @@ impl CodeGen {
         if !self.debug && self.inlining { f = loop_checks(self, f) }
         // a counting loop's step without the int32 re-extension (MYLA-251)
         f = widen_counters(f)
-        let problem = verify(f)
+        var problem = verify(f)
+        if problem == "" { problem = verify_cells(f) }
         // with `--ssa`, the text shows each function after promotion instead
         if self.keep_ir && !self.ssa { self.ir_texts.push(render_func(f)) }
         if problem != "" { panic(format("internal error: {}: IR verifier: {}", mangled, problem)) }

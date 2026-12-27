@@ -24,7 +24,7 @@ source .my
        gen_any_function / gen_any_lambda
          anf Norm.block            (only async fns when the program has tasks: g.frames)
          lower.lower_function / lower_lambda → Lowered{f: IrFunc, lams, partials, fnvals, refused, wants}
-       take_ir:  ir.verify_scopes → ir.moves → inline.inline_small+merge_blocks → hoist.hoist_cows → loopchecks.loop_checks → ranges.widen_counters → ir.verify
+       take_ir:  ir.verify_scopes → ir.moves → inline.inline_small+merge_blocks → hoist.hoist_cows → loopchecks.loop_checks → ranges.widen_counters → ir.verify → ir.verify_cells
                  (queues instances, called fns, lambdas, partials, fn values, per-type routines)
        emit_ir_at (ir_x86.my):  ssa.promote (--ssa only) → hoist_tail_drops → ownership.expand_ownership
                  → emit_wasm (ir_wasm) | emit_a64 (ir_a64) | x86 selection + register allocation (ir_x86)
@@ -64,7 +64,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `vector_values.my` | 333 | Vectors out of memory again (MYLA-2281): a copied body's as values (`by_value`), what a call left in its caller (`settled_vectors`) |
 | `partmoves.my` | 949 | A part of a value (field, payload, place behind `var self`) moved at its last use (`part_moves`, MYLA-2070) |
 | `hoist.my` | 557 | A loop's list copy-on-write check made once before it (`hoist_cows`, MYLA-251), a list behind `var self` too (MYLA-1919), or a list method's `self` (MYLA-2305) |
-| `loopchecks.my` | 2012 | A second version of an innermost loop without its element checks (a checked build's overflow checks too), chosen by tests of the first and last index before it (`loop_checks`, `Form`, `Expr`; MYLA-1919); the checked loop stays for every other case |
+| `loopchecks.my` | 2463 | A second version of an innermost loop without its element checks (a checked build's overflow checks too), chosen by tests of the least and largest index before it (`loop_checks`, `Form`, `Expr`; `Guard` for what the loop's own tests say, `paced` for a stride that is a variable; MYLA-1919, MYLA-2190, MYLA-2191); the checked loop stays for every other case |
 | `vector_ops.my`, `vectors.my`, `vectors_x86.my`, `vectors_a64.my` | 191, 316, 607, 487 | std.simd (MYLA-2242, MYLA-2243): the methods the compiler knows and their types (`vector_op`); in the lowering a vector as one temporary of 16 bytes (`Lower.vec`, `vec_call`), only where `CodeGen.vectors` (x86-64, aarch64, wasm32; `--bodies` turns it off); `emit_vec`, SSE2 for `Intrinsic.Vec`, and `a64_vec`, NEON |
 | `vectors_wasm.my`, `wasm_flow.my` | 205, 112 | `wasm_vec`, simd128 for `Intrinsic.Vec` (MYLA-2244); a function's blocks as nested loops and blocks (`wasm_flow`, MYLA-2296) |
 | `int_ops.my` | 95 | std.int's methods with an instruction (`has_instruction`, `Lower.int_op`): rotations, `swap_bytes`, `mul_high`, bit counts; `gen_main --bodies` calls their bodies and std.simd's (MYLA-2240) |

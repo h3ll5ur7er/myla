@@ -1012,6 +1012,197 @@ fun scoped_func(insts: [Inst]) -> IrFunc {
     }
 }
 
+// Where `f`, after every pass, may read a slot whose cell another slot's
+// store wrote last, "" if nowhere (MYLA-2192). Two slots of scopes never open
+// at once may share a cell (`cell_positions`), whether or not they do on this
+// target. `verify_scopes` holds the lowering to that by the `scope`
+// instructions, which the passes move and drop; this one follows the stores
+// along every path, so it finds a pass that reads a variable after its scope
+// closed (`loop_checks` did, MYLA-1919). A slot's address counts as the slot,
+// as far as `offset` and `mov` take it; a write of a part counts as one of
+// the whole.
+#test(scoped_func([Inst.Store(0, 0), Inst.Load(1, 0), Inst.Store(1, 0), Inst.Load(1, 1)]))[""]
+#test(scoped_func([Inst.Store(0, 0), Inst.Store(1, 0), Inst.Load(1, 0)]))["L0: $0 (a) read after another slot's store into its cell: %t1 = load $0"]
+#test(scoped_func([Inst.Store(0, 0), Inst.Store(1, 0), Inst.Store(0, 0), Inst.Load(1, 0)]))[""] // written again
+#test(scoped_func([Inst.Store(0, 0), Inst.Addr(0, 1), Inst.StoreAt(0, 0, 1, 8), Inst.Addr(2, 0), Inst.LoadAt(1, 2, 0, 8)]))["L0: $0 (a) read after another slot's store into its cell: %t1 = load [%t2 + 0]"] // both through addresses
+#test(two_paths([Inst.Store(1, 0)]))["L3: $0 (a) read after another slot's store into its cell: %t1 = load $0"] // on one of two paths
+#test(two_paths([Inst.Load(1, 0)]))[""]
+pub fun verify_cells(f: IrFunc) -> str {
+    let rivals = rival_slots(f)
+    if rivals.len() == 0 { return "" }
+    let at = addressed_slots(f)
+    let words = rivals[0].len()
+    var none: [uint64] = []
+    for w in 0..words { none.push(0) }
+    // the slots whose cell another's store may have written, at each block's entry
+    var known: [bool] = []
+    var entry: [[uint64]] = []
+    for b in f.blocks {
+        known.push(false)
+        entry.push(none)
+    }
+    known[0] = true
+    var work = [0]
+    while work.len() > 0 {
+        let b = work.pop()
+        var lost = entry[b]
+        for inst in f.blocks[b].insts {
+            let r = slot_read(inst, at)
+            if r >= 0 && has_bit(lost, r) { return format("L{}: ${} ({}) read after another slot's store into its cell: {}", b, r, f.slots[r].name, render_inst(inst)) }
+            let s = slot_written(inst, at)
+            if s >= 0 && f.slots[s].scope > 0 {
+                let scope = f.slots[s].scope
+                for w in 0..words { lost[w] = lost[w] | rivals[scope][w] }
+                lost[s / 64] = lost[s / 64] & ~(1u64 << ((s % 64) as uint64))
+            }
+        }
+        for s in successors(f.blocks[b].term) {
+            var again = !known[s]
+            for w in 0..words {
+                let both = entry[s][w] | lost[w]
+                if both != entry[s][w] {
+                    entry[s][w] = both
+                    again = true
+                }
+            }
+            known[s] = true
+            if again { work.push(s) }
+        }
+    }
+    return ""
+}
+
+// For each scope of `f`, the slots of the scopes never open at the same time,
+// one bit each; no scopes at all when there is no such slot.
+#test(scoped_func([]))[[[0], [2], [1]]]
+#test(test_func([]))[[]]
+fun rival_slots(f: IrFunc) -> [[uint64]] {
+    let n = f.scope_parent.len()
+    if n < 3 { return [] }
+    var used: [bool] = []
+    for i in 0..n { used.push(false) }
+    for s in f.slots { if s.scope > 0 { used[s.scope] = true } }
+    var out: [[uint64]] = []
+    var some = false
+    for i in 0..n {
+        var bits: [uint64] = []
+        for w in 0..(f.slots.len() + 63) / 64 { bits.push(0) }
+        if used[i] {
+            let near = around_or_in(f, i)
+            for k in 0..f.slots.len() {
+                let other = f.slots[k].scope
+                if other > 0 && !near[other] {
+                    bits[k / 64] = bits[k / 64] | (1u64 << ((k % 64) as uint64))
+                    some = true
+                }
+            }
+        }
+        out.push(bits)
+    }
+    return if some { out } else { [] }
+}
+
+// Which scopes of `f` are open together with `scope`: it, those around it and
+// those in it (an inner scope's index is greater than its parent's).
+#test(scoped_func([]), 1)[[true, true, false]]
+#test(scoped_func([]), 0)[[true, true, true]]
+fun around_or_in(f: IrFunc, scope: int32) -> [bool] {
+    var out: [bool] = []
+    for i in 0..f.scope_parent.len() { out.push(i == scope || (i > scope && out[f.scope_parent[i]])) }
+    var at = f.scope_parent[scope]
+    while at >= 0 {
+        out[at] = true
+        at = f.scope_parent[at]
+    }
+    return out
+}
+
+// The slot each temporary holds the address of, or of a part, or -1.
+#test(scoped_func([Inst.Addr(2, 1), Inst.Offset(0, 2, 8)]))[[1, -1, 1]]
+fun addressed_slots(f: IrFunc) -> [int32] {
+    var out: [int32] = []
+    for t in f.temps { out.push(-1) }
+    for b in f.order {
+        for inst in f.blocks[b].insts {
+            match inst {
+                Inst.Addr(d, s) => { out[d] = s },
+                Inst.Offset(d, p, off) => { out[d] = out[p] },
+                Inst.Mov(d, a) => { if out[a] >= 0 { out[d] = out[a] } },
+                _ => {},
+            }
+        }
+    }
+    return out
+}
+
+// The slot `inst` reads, itself or at its address (`at`), or -1.
+#test(Inst.Load(1, 3), [-1, -1])[3]
+#test(Inst.LoadAt(1, 0, 8, 8), [2, -1])[2]
+#test(Inst.StoreAt(0, 8, 1, 8), [2, -1])[-1]
+#test(Inst.Copy(1, 0, 0), [2, -1])[-1] // of a `()`
+#test(Inst.Call(-1, "f", [1, 0]), [2, -1])[2]
+fun slot_read(inst: Inst, at: [int32]) -> int32 {
+    return match inst {
+        Inst.Load(d, s) => s
+        Inst.DropSlot(t, s) => s
+        Inst.Moved(s) => s
+        Inst.LoadAt(d, p, off, width) => at[p]
+        Inst.Load8(d, p) => at[p]
+        Inst.Copy(d, src, size) => if size > 0 { at[src] } else { -1 }
+        Inst.Retain(t, p) => at[p]
+        Inst.DropAt(t, p) => at[p]
+        Inst.Cow(d, t, h) => at[h]
+        Inst.Append(d, h, c, stride) => at[h]
+        Inst.Call(d, name, args) => addressed_in(args, at)
+        Inst.CallSret(name, r, args) => addressed_in(args, at)
+        Inst.CallInd(d, fv, args) => addressed_in(args, at)
+        Inst.CallIndSret(fv, r, args) => addressed_in(args, at)
+        Inst.Rt(d, name, args) => addressed_in(args, at)
+        Inst.Intr(d, op, args) => addressed_in(args, at)
+        _ => -1
+    }
+}
+
+// The first slot that one of `ts` holds the address of, or -1.
+#test([0, 1], [-1, 4])[4]
+#test([], [-1, 4])[-1]
+fun addressed_in(ts: [int32], at: [int32]) -> int32 {
+    for t in ts { if at[t] >= 0 { return at[t] } }
+    return -1
+}
+
+// The slot `inst` writes, itself or at its address, or -1.
+#test(Inst.Store(3, 1), [-1, -1])[3]
+#test(Inst.CallSret("f", 0, [1]), [2, -1])[2]
+#test(Inst.Load(1, 3), [-1, -1])[-1]
+fun slot_written(inst: Inst, at: [int32]) -> int32 {
+    return match inst {
+        Inst.Store(s, v) => s
+        Inst.Init(s) => s
+        Inst.StoreAt(p, off, v, width) => at[p]
+        Inst.Copy(d, src, size) => if size > 0 { at[d] } else { -1 }
+        Inst.CallSret(name, r, args) => at[r]
+        Inst.CallIndSret(fv, r, args) => at[r]
+        _ => -1
+    }
+}
+
+#test([0, 4], 66)[true]
+#test([0, 4], 2)[false]
+fun has_bit(bits: [uint64], k: int32) -> bool { return bits[k / 64] >> ((k % 64) as uint64) & 1 == 1 }
+
+// `scoped_func` with a branch: slot $0 written, then on one of two paths
+// `insts`, then $0 read.
+fun two_paths(insts: [Inst]) -> IrFunc {
+    var f = scoped_func([Inst.Store(0, 0)])
+    f.blocks[0].term = Term.Br(0, 1, 2)
+    f.blocks.push(IrBlock { insts: insts, term: Term.Jmp(3) })
+    f.blocks.push(IrBlock { insts: [], term: Term.Jmp(3) })
+    f.blocks.push(IrBlock { insts: [Inst.Load(1, 0)], term: Term.Ret(-1) })
+    f.order = [0, 1, 2, 3]
+    return f
+}
+
 // What is wrong with reading slot `s` (a load, or a load, copy or retain of
 // what is at its address), "" if nothing: an owning slot is read only while
 // it holds a value or was moved (its taker reads the bits after `moved`),
