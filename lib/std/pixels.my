@@ -340,8 +340,8 @@ impl<T> [T] {
 }
 
 impl [float64] {
-    // self[to + i] = xs[at + i] for numbers of a byte each, eight at once: how
-    // many of the `n` it did, all but the last few, or none.
+    // self[to + i] = xs[at + i] for numbers of a byte each, sixteen at once:
+    // how many of the `n` it did, all but the last few, or none.
     fun take_bytes_as_floats<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
         if !native() || __plain_size(xs) != 1 || !inside(xs.len(), at, 0, n, 1) { return 0 }
         let src = __list_addr(xs) + 16 + at as int64

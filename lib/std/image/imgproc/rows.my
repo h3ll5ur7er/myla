@@ -62,33 +62,51 @@ impl Lines {
 
     // Puts in the next row of the picture: `rw` numbers.
     fun put(var self, row: [float64]) {
-        let at = self.count % self.places * self.kept
-        self.count += 1
         if self.line.len() == 0 {
-            self.ring.copy_runs(at + self.left, 0, row, 0, 0, self.rw, 1)
-            self.ring.add_border(at, self.along, self.left, self.c, self.rw / self.c)
-            return
+            self.ring.copy_runs(self.start(self.count) + self.left, 0, row, 0, 0, self.rw, 1)
+        } else {
+            self.line.copy_runs(self.left, 0, row, 0, 0, self.rw, 1)
         }
-        self.line.copy_runs(self.left, 0, row, 0, 0, self.rw, 1)
-        self.line.add_border(0, self.along, self.left, self.c, self.rw / self.c)
-        self.ring.copy_within(at, self.places * self.kept, self.kept)
-        self.ring.add_taps(at, self.line, self.starts, self.weights, self.kept)
+        self.finish_row()
     }
 
     // Puts in the rows of the samples `data` that the filter needs for its row
     // `y`.
     fun read<S: Sample>(var self, data: [S], y: int) {
         while self.wants(y) {
-            var row = list_m.filled(self.rw, 0.0)
-            row.take_floats(0, data, self.count * self.rw, self.rw)
-            self.put(row)
+            let first = self.count * self.rw
+            if self.line.len() == 0 {
+                self.ring.take_floats(self.start(self.count) + self.left, data, first, self.rw)
+            } else {
+                self.line.take_floats(self.left, data, first, self.rw)
+            }
+            self.finish_row()
         }
+    }
+
+    // The border of the row just written, and the pass along it.
+    priv fun finish_row(var self) {
+        let at = self.start(self.count)
+        let w = self.rw / self.c
+        if self.line.len() == 0 {
+            self.ring.add_border(at, self.along, self.left, self.c, w)
+        } else {
+            self.line.add_border(0, self.along, self.left, self.c, w)
+            self.ring.copy_within(at, self.places * self.kept, self.kept)
+            self.ring.add_taps(at, self.line, self.starts, self.weights, self.kept)
+        }
+        self.count += 1
+    }
+
+    // Where the picture's row `row` is kept.
+    fun start(self, row: int) -> int {
+        return row % self.places * self.kept
     }
 
     // Where the row begins that weight `t` of the filter reads for row `y`.
     fun at(self, y: int, t: int) -> int {
         let row = self.down[y + t]
-        return (if row < 0 { self.places + 1 } else { row % self.places }) * self.kept
+        return if row < 0 { (self.places + 1) * self.kept } else { self.start(row) }
     }
 }
 
@@ -117,8 +135,8 @@ fun changes_nothing(k: [float64]) -> bool {
 }
 
 // Rows correlated with one kernel along them and one down their columns, each
-// anchored at its middle: put in with
-// `lines.put` or `lines.read`, taken out with `row`.
+// anchored at its middle: put in with `lines.put` or `lines.read`, taken out
+// with `row`.
 pub struct Passes {
     lines: Lines,
     // whether the columns stay as they are, else their weights that aren't 0

@@ -7,8 +7,9 @@ from std.linalg.vector32 import Vec2
 import std.float as fl // `abs`, `sqrt`
 import std.list as list_m
 import std.int as int_m // `abs`
+from std.simd import float64x2, native
 import std.option as option_m // `expect`
-from .pixels import Border, Match, Extremes, Integral, to_f64, image8, products
+from .pixels import Border, Match, Extremes, Integral, to_f64, image8
 from .rows import Passes, passes
 from .color import gray
 from .filters import deriv_kernel
@@ -156,8 +157,8 @@ struct Structure {
     gy: Passes,
     // the sums of gx * gx, of gx * gy and of gy * gy
     sums: [Passes],
-    // what makes a step of full scale 1, for each number of a row
-    scale: [float64],
+    // what makes a step of full scale 1
+    scale: float64,
 }
 
 fun structure<S: Sample>(img: Image<S>, block: int, border: Border) -> Structure {
@@ -167,7 +168,32 @@ fun structure<S: Sample>(img: Image<S>, block: int, border: Border) -> Structure
     let ones = list_m.filled(block, 1.0)
     let sum = passes(w, h, 1, ones, ones, border)
     return Structure { gx: passes(w, h, 1, d, s, border), gy: passes(w, h, 1, s, d, border), sums: [sum, sum, sum],
-        scale: list_m.filled(w, 1.0 / (8.0 * (S.max_value().to_f32() as float64))) }
+        scale: 1.0 / (8.0 * (S.max_value().to_f32() as float64)) }
+}
+
+// The products xx, xy and yy of each x of `gx` and y of `gy`, both times `k`.
+#test([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], 2.0)[[[4.0, 16.0, 36.0], [16.0, 40.0, 72.0], [64.0, 100.0, 144.0]]]
+fun tensors(gx: [float64], gy: [float64], k: float64) -> [[float64]] {
+    var xx = gx
+    var xy = gx
+    var yy = gx
+    let done = if native() { gx.len() / 2 } else { 0 }
+    let ks = float64x2.splat(k)
+    for q in 0..done {
+        let a = float64x2.load(gx, 2 * q) * ks
+        let b = float64x2.load(gy, 2 * q) * ks
+        xx.store(2 * q, a * a)
+        xy.store(2 * q, a * b)
+        yy.store(2 * q, b * b)
+    }
+    for i in 2 * done..gx.len() {
+        let a = gx[i] * k
+        let b = gy[i] * k
+        xx[i] = a * a
+        xy[i] = a * b
+        yy[i] = b * b
+    }
+    return [xx, xy, yy]
 }
 
 impl Structure {
@@ -190,11 +216,10 @@ impl Structure {
                 self.gx.lines.put(line)
                 self.gy.lines.put(line)
             }
-            let gx = products(self.gx.row(at), self.scale)
-            let gy = products(self.gy.row(at), self.scale)
-            self.sums[0].lines.put(products(gx, gx))
-            self.sums[1].lines.put(products(gx, gy))
-            self.sums[2].lines.put(products(gy, gy))
+            let three = tensors(self.gx.row(at), self.gy.row(at), self.scale)
+            for i in 0..3 {
+                self.sums[i].lines.put(three[i])
+            }
         }
         return [for s in self.sums { s.row(y) }]
     }
