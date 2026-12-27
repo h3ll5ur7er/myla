@@ -115,6 +115,8 @@ class LoopPrograms:
     def index(self, counters: list[str]) -> str:
         r = self.r
         text = self.term(r.choice(counters[-2:]))
+        if r.random() < 0.05:
+            text = f"{text} + (if h % 2 == 0 {{ 1 }} else {{ 0 }})"
         kind = r.random()
         if kind < 0.08:
             return f"({text}) as int64"
@@ -135,6 +137,9 @@ class LoopPrograms:
                 f"(it.small[{x}] as int)", f"it.rows[{r.choice(['0', 'b'])}][{x}]", "xs.len()", r.choice(counters)]
         for p in self.places:
             here += [f"{p}.data[{x}]", f"{p}.data[{x}]", f"{p}.data[{x}]", f"({p}.small[{x}] as int)", f"{p}.rows[1][{x}]", f"{p}.n", f"{p}.at"]
+        # a condition's own 0 or 1 (MYLA-2351), the counter's among them
+        here += [f"(if {i} {r.choice(['<', '>=', '=='])} {r.choice(['a', 'b', 'n', '2'])} {{ {yes} }} else {{ {no} }})"
+                 for i, (yes, no) in [(r.choice(counters), r.choice([("1", "0"), ("0", "1"), ("-1", "0")]))]]
         # sums that overflow, but where it doesn't get there
         here += [f"(f + {self.term(counters[-1])})", f"({x} - {r.choice('ef')})" if " as " not in x and "xs" not in x else "h"]
         return r.choice(here)

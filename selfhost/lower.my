@@ -6109,18 +6109,11 @@ impl Lower {
         let sst = cg.type_of(scrut.id)
         if !lowerable(cg, sst) { return self.unsupported("a match on a value of that type") }
         let rt = cg.type_of(e.id)
+        if arms.len() == 2 && is_else_arm(arms[1]) { return self.if_value(cg, scrut, arms, rt, want) }
         var result = -1
         if want {
             if !lowerable(cg, rt) { return self.unsupported("a match whose value has that type") }
             result = self.value_slot(cg, "__match", rt, true)
-        }
-        // an `if` used as a value whose condition is `known`: its side alone
-        if arms.len() == 2 && is_else_arm(arms[1]) {
-            let k = self.known(cg, scrut)
-            if k >= 0 {
-                self.arm_body(cg, arms[1 - k].body, result, rt)
-                return self.match_value(result, rt)
-            }
         }
         let root_var = place_root(scrut)
         // the copy owns references of its own when an arm may write the
@@ -6179,6 +6172,51 @@ impl Lower {
         self.drop_owners(self.owners.len() - 1)
         self.owners.pop()
         return self.match_value(result, rt)
+    }
+
+    // `if c { … } else { … }` used as a value, whose `match` has the two
+    // `arms` (the parser's `if_match`): its `known` side alone, the 0 or 1
+    // that `c` is (`flag`), or a branch on `c` itself (`branch`).
+    fun if_value(var self, cg: CodeGen, c: Expr, arms: [MatchArm], t: Type, want: bool) -> int32 {
+        let k = self.known(cg, c)
+        if want && k < 0 {
+            if let Some((yes, no)) = flag_sides(t, arms) { return self.flag(cg, c, t, yes, no) }
+        }
+        var result = -1
+        if want {
+            if !lowerable(cg, t) { return self.unsupported("an 'if' whose value has that type") }
+            result = self.value_slot(cg, "__match", t, true)
+        }
+        if k >= 0 {
+            self.arm_body(cg, arms[1 - k].body, result, t)
+            return self.match_value(result, t)
+        }
+        let yes = self.new_block()
+        let no = self.new_block()
+        let end = self.new_block()
+        self.branch(cg, c, yes, no)
+        self.start(yes)
+        self.arm_body(cg, arms[0].body, result, t)
+        self.finish(Term.Jmp(end))
+        self.start(no)
+        self.arm_body(cg, arms[1].body, result, t)
+        self.finish(Term.Jmp(end))
+        self.start(end)
+        return self.match_value(result, t)
+    }
+
+    // `if c { yes } else { no }` of type `t` whose sides are `flag_sides`: the
+    // 0 or 1 that `c` is, turned over where `yes` is the 0, negated for a -1
+    // (MYLA-2351). No branch, which the processor would foresee half the time
+    // where `c` is a carry.
+    fun flag(var self, cg: CodeGen, c: Expr, t: Type, yes: int64, no: int64) -> int32 {
+        let v = self.cond(cg, c)
+        let d = self.temp(t)
+        if yes == 0 { self.add(Inst.Un(d, "!", Type.TBool, v)) } else { self.add(Inst.Mov(d, v)) }
+        if yes + no > 0 { return d }
+        let n = self.temp(t)
+        self.add(Inst.Un(n, "-", t, d))
+        return n
     }
 
     // The value of a match in its slot `result` (-1: none wanted), which
@@ -6434,6 +6472,56 @@ fun is_else_arm(a: MatchArm) -> bool {
     return match a.pattern.kind {
         PatternKind.PBind(n) => n == "%else"
         _ => false
+    }
+}
+
+// The sides of an `if` used as a value of type `t`, its `arms`, where they are
+// 1 and 0 or, of a signed type, -1 and 0, either first (`true` and `false`:
+// 1 and 0).
+fun flag_sides(t: Type, arms: [MatchArm]) -> Option<(int64, int64)> {
+    let whole = match t {
+        Type.TInt(w, sg) => true
+        Type.TBool => true
+        _ => false
+    }
+    if !whole { return None }
+    let yes = side_number(arms[0].body)?
+    let no = side_number(arms[1].body)?
+    let one = if yes == 0 { no } else { yes }
+    let flag = (yes == 0 || no == 0) && (one == 1 || one == -1)
+    return if flag { Some((yes, no)) } else { None }
+}
+
+// The number that a side of an `if` used as a value is, a literal of an
+// integer (or a `bool`: 0 or 1) and nothing else.
+fun side_number(body: ExprOrBlock) -> Option<int64> {
+    let e = match body {
+        ExprOrBlock.EB_Expr(x) => x
+        ExprOrBlock.EB_Block(b) => {
+            if b.stmts.len() != 1 { return None }
+            match b.stmts[0].kind {
+                StmtKind.ExprStmt(x) => x
+                _ => { return None }
+            }
+        }
+    }
+    return literal_number(e)
+}
+
+#test(expr_of("1"))[Some(1)]
+#test(expr_of("-1"))[Some(-1)]
+#test(expr_of("true"))[Some(1)]
+#test(expr_of("n"))[None]
+#test(expr_of("1.0"))[None]
+fun literal_number(e: Expr) -> Option<int64> {
+    return match e.kind {
+        ExprKind.IntLit(v, suf, isc, big) => Some(v)
+        ExprKind.BoolLit(b) => Some(truth(b) as int64)
+        ExprKind.Unary(op, x) => match x.kind {
+            ExprKind.IntLit(v, suf, isc, big) => if op == "-" { Some(v.wrapping_neg()) } else { None }
+            _ => None
+        }
+        _ => None
     }
 }
 
