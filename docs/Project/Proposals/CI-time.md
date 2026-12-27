@@ -174,6 +174,26 @@ With their set-up of up to 90 s a pull request would take about 14 minutes, set 
 
 Linux is the longest in other runs: 986 s of tests in 52138865097, on slower runners, where three shards would have taken 540. So Linux in three and aarch64 in two, as proposed (D707), are worth it now. The last two columns are how it is since [[MYLA-2386]], built the same day; Windows in four as well then gives about 10 minutes, with the nine burn jobs there are today (D864).
 
+### The longest suites, replayed
+
+On 27 December, with Linux in three shards, aarch64 in two and Windows in four, two runs took 12 and 13 minutes ([[MYLA-2410]]). The longest suites were `test_wasm_page` (424 and 310 s on Linux) and `test_ui` (301 and 458 on Linux, 407 and 458 on Windows). The longest shard's tests in seconds, computed from both runs after taking out how fast each runner was:
+
+| | Linux | aarch64 | Windows |
+| --- | --: | --: | --: |
+| Shards today | 3 | 2 | 4 |
+| Before | 512 | 372 | 492 |
+| `test_wasm_page` in two, the UI's in four even suites ([[MYLA-2412]], [[MYLA-2413]]) | 514 | 372 | 494 |
+| and `test_lsp` without its second run ([[MYLA-2411]]) | **503** | **363** | **485** |
+| One shard more, before | 444 | 249 | 463 |
+| One shard more, after | **383** | **243** | **407** |
+
+- **No suite bounded a shard:** the work of each shard was more than its longest suite. The splits alone gain nothing with today's shards. They are what makes one more worth it: a fourth shard for Linux gains 68 s without the changes and 120 with them, a fifth for Windows 29 and 78.
+- **Less work is what counts now.** `test_lsp` ran every scenario against two builds of the server that are the same code. That was 107 of its 233 s of processor time here.
+- **The rest is the runner.** In both runs one Linux shard ran on a machine about 1.27 times as slow as the run's middle: 633 and 711 s, the others 415 to 468.
+- **`test_http` runs alone** for 80 to 130 s while three processors wait: about 20 s of each Linux shard, if it could be shared.
+
+**A decision for later:** Linux in four shards, and Windows in five, about 2 minutes and 80 s less of their tests, for one job more each. A run gets shorter only with both: they take about as long as each other.
+
 ### Considered and not recommended
 
 - **A fast tier on each push, Windows and aarch64 only before the merge.** In 6 of the last 11 runs with failing tests the Linux burn job was green, and Windows or aarch64 found the problem. A slow tier would tell us that later, and with shards it isn't needed for the time.
@@ -187,7 +207,7 @@ Linux is the longest in other runs: 986 s of tests in 52138865097, on slower run
 ```bash
 python3 scripts/ci_times.py --last 5                          # each job's queue, set-up, bootstrap and tests
 python3 scripts/ci_times.py --suites 51433458152              # the burn jobs' suites
-python3 scripts/ci_times.py --shards 4 --job "aarch64 (native" 51433458152
+python3 scripts/ci_times.py --shards 4 --job "aarch64 (native" 51433458152    # a job's shards together, cut into 4
 python3 scripts/ci_times.py --last 5 --weights                 # tests/burn/_weights.py, a table a machine
 ```
 

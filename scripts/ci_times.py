@@ -7,8 +7,8 @@ the wait for a runner, the set-up (checkout, packages, caches), the bootstrap,
 the tests and when it ended. With `--suites`, each burn job's suites from its
 log (scripts/test-target.py's lines): when each ran, for how long, and how
 much of the job's four processors the schedule used. With `--shards N`, what
-each burn job would take cut into N jobs (scripts/test-target.py's split and
-order) with the seconds its suites took; `--as SUITE=SECONDS` puts another
+each burn job, its shards' suites together, would take cut into N jobs
+(scripts/test-target.py's split and order) with the seconds its suites took; `--as SUITE=SECONDS` puts another
 time in a suite's place, or a new suite. With `--weights`, the tables of
 tests/burn/_weights.py from the median of the runs. `--job TEXT` keeps to the
 jobs with TEXT in their names.
@@ -159,17 +159,22 @@ def show_shards(gh: GitHub, run: int, n: int, instead: dict[str, float]) -> None
     spec = importlib.util.spec_from_file_location("test_target", os.path.join(os.path.dirname(__file__), "test-target.py"))
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
+    # (a job that runs in shards already, `…, 2 of 3`, is one again: a suite
+    # that moves to another shard keeps the seconds its own runner took)
+    whole: dict[str, list[dict]] = {}
     for j in gh.jobs(run):
-        rows = suites(gh.log(j["id"]))
-        if not rows:
+        whole.setdefault(re.sub(r", \d+ of \d+$", "", j["name"]), []).append(j)
+    for name, jobs in whole.items():
+        shards = [rows for rows in (suites(gh.log(j["id"])) for j in jobs) if rows]
+        if not shards:
             continue
-        secs = {"tests.burn." + name: end - start for name, start, end in rows}
-        script.WEIGHTS = script._weights.on(machine(j))
-        now = schedule(sorted(secs), secs, script.QUIET)
+        secs = {"tests.burn." + suite: end - start for rows in shards for suite, start, end in rows}
+        script.WEIGHTS = script._weights.on(machine(jobs[0]))
+        took = max(end for rows in shards for *_, end in rows)
         secs.update(instead)
         walls = [schedule(script.longest_first(script.shard(list(secs), k, n)), secs, script.QUIET)
                  for k in range(1, n + 1)]
-        print(f"{j['name'][:60]:60} took {max(end for *_, end in rows):5.0f} s (by name, computed: {now:5.0f} s); "
+        print(f"{name[:60]:60} took {took:5.0f} s in {len(shards)}; "
               f"in {n}: {', '.join(f'{w:.0f}' for w in walls)} s; longest suite {max(secs.values()):.0f} s")
 
 

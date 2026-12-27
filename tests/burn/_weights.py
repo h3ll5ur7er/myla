@@ -8,25 +8,29 @@ stale number costs balance, never a test. Taken again from CI's logs with
 These are the times of the run 52173935864 of 2026-12-27, the first with
 Linux in 3 shards, aarch64 in 2 and Windows in 4 (D707, D864), with the
 documentation's blocks in three suites and std's modules in two (MYLA-2385,
-MYLA-2386)."""
+MYLA-2386). Worked out from them until the next run: `test_lsp`, whose
+scenarios run once now (MYLA-2411), and the suites `test_wasm_page` and
+`test_ui` were cut into (MYLA-2412, MYLA-2413), each machine's seconds times
+the share of processor time measured on one machine."""
 
 DEFAULT = 3
 
 WEIGHTS = {
     "aarch64-linux": {
-        "test_ui_c": 147,
-        "test_lsp": 134,
-        "test_ui": 132,
         "test_std_modules_b": 123,
         "test_wasm": 117,
         "test_std_cache": 115,
+        "test_ui_b": 109,
         "test_genbeya_lite": 100,
         "test_std_modules": 99,
-        "test_ui_b": 97,
         "test_ui_native": 96,
         "test_test_native": 95,
+        "test_ui_c": 94,
+        "test_ui_d": 91,
         "test_http": 86,
+        "test_ui": 82,
         "test_compiler_parity": 76,
+        "test_lsp": 72,
         "test_concurrency_stress": 61,
         "test_preview": 51,
         "test_doc_blocks_c": 49,
@@ -90,20 +94,22 @@ WEIGHTS = {
         "test_window_pixels": 5,
     },
     "x86_64-linux": {
-        "test_wasm_page": 424,
-        "test_ui": 301,
         "test_aarch64": 228,
-        "test_lsp": 227,
-        "test_ui_b": 225,
-        "test_ui_c": 222,
+        "test_wasm_page": 222,
+        "test_wasm_page_b": 222,
+        "test_ui_b": 217,
         "test_genbeya_lite": 193,
         "test_std_modules_b": 193,
+        "test_ui_c": 187,
         "test_wasm": 186,
+        "test_ui_d": 181,
         "test_windows": 180,
         "test_ui_native": 164,
+        "test_ui": 163,
         "test_std_modules": 150,
         "test_std_cache": 141,
         "test_test_native": 138,
+        "test_lsp": 123,
         "test_doc_blocks_b": 104,
         "test_preview": 103,
         "test_doc_blocks": 102,
@@ -188,19 +194,20 @@ WEIGHTS = {
     },
     "x86_64-windows": {
         "test_std_modules_b": 430,
-        "test_ui": 407,
         "test_std_modules": 404,
-        "test_lsp": 354,
         "test_wasm": 330,
         "test_genbeya_lite": 329,
         "test_ui_native": 279,
         "test_test_native": 275,
         "test_std_cache": 270,
-        "test_ui_b": 250,
+        "test_ui_b": 251,
         "test_compiler_parity": 219,
-        "test_ui_c": 209,
+        "test_ui_c": 217,
+        "test_ui_d": 209,
         "test_windows": 196,
         "test_doc_blocks_c": 194,
+        "test_lsp": 191,
+        "test_ui": 189,
         "test_concurrency_stress": 186,
         "test_images": 184,
         "test_doc_blocks_b": 173,
