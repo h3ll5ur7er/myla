@@ -11962,7 +11962,18 @@ class TestCompilerParity(unittest.TestCase):
                    "        assert(y < 10, \"big\")\n        return y\n    }\n    return f(x)\n}\n"
                    "struct Box<T> {\n    v: Option<T>,\n}\n"
                    "impl<T> Box<T> {\n    #track_caller\n    fun get(self) -> T {\n        return self.v.expect(\"an empty box\")\n    }\n}\n"
-                   "#track_caller\nfun pick<T>(xs: [T], i: int) -> T {\n    assert(i < xs.len(), f\"no {i}\")\n    return xs[i]\n}\n")
+                   "#track_caller\nfun pick<T>(xs: [T], i: int) -> T {\n    assert(i < xs.len(), f\"no {i}\")\n    return xs[i]\n}\n"
+                   # a trait's functions without `self` (D799, MYLA-2280): a
+                   # scalar's, an aggregate's and a generic impl's; `Pair`'s
+                   # impl passes on what its caller's is
+                   "trait Make {\n    fun make(n: int) -> Self\n    fun size(n: int) -> int\n}\n"
+                   "impl Make for int {\n    #track_caller\n    fun make(n: int) -> int {\n        if n < -9 { unreachable() }\n        assert(n > 0, f\"int {n}\")\n        return n\n    }\n"
+                   "    fun size(n: int) -> int {\n        assert(n > 0, f\"size {n}\")\n        return n\n    }\n}\n"
+                   "struct Pair<T> {\n    a: T,\n    s: str,\n}\n"
+                   "impl<T: Make> Make for Pair<T> {\n    #track_caller\n    fun make(n: int) -> Pair<T> {\n        return Pair { a: T.make(n), s: f\"{n}\" }\n    }\n"
+                   "    fun size(n: int) -> int { return T.size(n) }\n}\n"
+                   "fun made<T: Make>(n: int) -> T {\n    return T.make( n)\n}\n"
+                   "#track_caller\nfun made_for<T: Make>(n: int) -> T {\n    return T.make(n)\n}\n")
         lib = "#track_caller\npub fun checked_half(n: int) -> int {\n    assert(n % 2 == 0, \"odd\")\n    return n / 2\n}\n"
         main = "from .lib import checked_half\n" + tracked + "fun main() {\n    print(1)\n    {body}\n}\n"
         cases = {
@@ -11975,6 +11986,12 @@ class TestCompilerParity(unittest.TestCase):
             "a_method_of_a_generic_type": ("let b: Box<str> = Box { v: None }\n    print(b.get())", "get())", "an empty box"),
             "a_generic_function": ("print(pick([\"a\"], 3))", "pick([\"a\"]", "no 3"),
             "a_module_of_its_own": ("print(checked_half(4))\n    print(checked_half(7))", "checked_half(7)", "odd"),
+            "a_type_s_function": ("print(int.make(1))\n    print(int.make(-1))", "make(-1)", "int -1"),
+            "a_type_s_function_of_a_generic_impl": ("let p: Pair<int> = Pair.make(-2)\n    print(p.a)", "make(-2)", "int -2"),
+            "a_type_s_function_unreachable": ("print(int.make(-10))", "make(-10)", "reached unreachable code"),
+            "a_type_parameter_s_function": ("print(made<Pair<int>>(3).s)\n    print(made<int>(-4))", "make( n)", "int -4"),
+            "a_type_parameter_s_function_passed_on": ("print(made_for<Pair<int>>(-5).s)", "made_for<Pair<int>>(-5)", "int -5"),
+            "a_type_s_function_that_does_not_track": ("print(int.size(0))", "assert(n > 0, f\"size", "size 0"),
             # an index's error is the function's own, and a lambda's
             # failure its own position
             "an_index": ("let xs: [int] = []\n    print(first(xs))", "xs[0]", "list index 0 out of bounds (len 0)"),

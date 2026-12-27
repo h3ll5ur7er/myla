@@ -141,7 +141,10 @@ class Declarations(unittest.TestCase):
         self.assertFalse(re.search(r"os\.E[A-Z]+|__set_io_errno\([1-9]", rt), "std.rt sets a number of its own")
         for name in ("fs.my", "glob.my"):
             self.assertFalse("S_IFMT" in _read(name), name)
-        for name in ("fs.my", "io.my", "process.my", "net.my", "http.my", "term.my", "signal.my"):
+        # (std.http is a folder of parts, MYLA-2004)
+        parts = sorted("http/" + f for f in os.listdir(os.path.join(STD, "http")) if f.endswith(".my"))
+        self.assertIn("http/http.my", parts)
+        for name in ("fs.my", "io.my", "process.my", "net.my", *parts, "term.my", "signal.my"):
             self.assertFalse(re.search(r"from_errno\(|const E[A-Z]+: int", _read(name)), name)
 
     def test_the_poller_in_myla_terms(self):

@@ -303,7 +303,7 @@ At 4096 points Myla runs 5.1 times C's instructions (callgrind, the two-list ver
 `benchmarks/kernels/` holds nine inner loops (a dot product, a matrix product and a 3x3 convolution in both widths of float, a blur and a blend of bytes, a hash) in Myla and in C, and `run.py`, which builds the C with and without vectors and prints nanoseconds and instructions a step. `probes.py` repeats the other measurements of [[Project/Proposals/Hardware-acceleration]], where the results are read: rewritten assembly, C's loops inside a training, a 4K frame and its conversion for the screen, tasks, an OpenGL ES call.
 
     python3 benchmarks/kernels/run.py [--rounds N] [--json FILE]
-    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|images|simd|simd_wasm|gl
 
 Myla's scalar code took 1.6 to 4 times C's time without vectors, 7 to 11 times in float32 ([[MYLA-1020]]); the run is `benchmarks/results/2026-12-24-kernels.json`, from before [[MYLA-2033]].
 
@@ -450,6 +450,217 @@ A dot product waits for its additions, so fewer instructions change nothing ther
 With C's scalar loops in its two products nn takes 137 and 151 ms (`probes.py nn`). The other benchmarks run the same instructions to 0.3 %.
 
 **What it costs.** The compiler compiling its sources of `b6f9b6db` runs 1.3 % more instructions (14,331 to 14,517 M), `examples/regressions.my` 0.1 %. `build/myla` grows by 128 kB (1.0 %), 8 kB of it the second versions of its own 77 loops, the rest the pass.
+
+### Tests of two parts, counters that go down (2026-12-27)
+
+[[MYLA-2190]] does the same for loops whose elements are read behind a test of the counter, and for counters that go down. Before is `4144f968`; instructions, callgrind's.
+
+| Instructions a turn, x86-64 | Before | After |
+| --- | --: | --: |
+| `while i < n && xs[i] != 0 { i += 1 }` | 8 | 6 |
+| `while i < s.len() && (s[i] == '\t' \|\| s[i] == ' ') { i += 1 }` on spaces | 13 | 9 |
+| `while i > 0 { i -= 1; s = s ^ xs[i] }` | 8 | 6 |
+| `for i in 0..xs.len() { if i >= a { s = s ^ xs[i] ^ xs[i - a] } }` | 15 | 10 |
+
+Real programs gain little, as their scanning loops are short and most call something. The compiler compiling its sources of `4144f968`, built by each: 15,980 to 15,877 M (−0.6 %), nearly all of it `ascii_symbols`, which looks through each function's assembly for a byte above 127; its binary grows by 4 kB. The codecs of std on small documents and a 300x200 picture:
+
+| | Change | | Change |
+| --- | --: | --- | --: |
+| ini | −0.6 % | json | −0.2 % |
+| inflate | −0.4 % | xml | +0.1 % |
+| gif | −0.3 % | std.text and std.unicode | +0.3 % |
+| png | +0.5 % | toml, yaml, csv, deflate, jpeg, qoi, std.regex, digests, base64 | 0.1 % at most |
+
+PNG's half percent is `longest_match`, whose loop over equal bytes ends after a few on a noisy picture; the tests before it take 24 instructions, and a turn saves 8.
+
+### Strides that are variables (2026-12-27)
+
+[[MYLA-2191]]: `for p in 0..n { s += xs[src + p * across] }` over `float64` takes 5 instructions a turn, not 11, in x86-64 code. nn's convolutional epoch (`networks cnn`, 60 images) runs 302.3 to 292.7 M instructions, −3.2 %, from `gather_patches` and `scatter_patches`; its time doesn't change measurably (110.6 and 110.3 ms for 300 images, the fastest of 25 runs in turn on a machine with other work). The dense epoch, the compiler and std's codecs run the same instructions: the four-row products of [[lib/nn/kernels.my]] read their column in a loop around another, which isn't one of those that get a second version.
+
+## Loops over std.simd's vectors (2026-12-26)
+
+[[MYLA-2242]] and [[MYLA-2245]]: the kernels of [[Project/Proposals/Low-level-Myla]] as they stand there (the blend chooses by a mask instead of a branch), `benchmarks/kernels/probes/simd_kernels.my`, beside plain loops (`probes.py simd`, `benchmarks/results/2026-12-26-simd.json`). In turn on the same machine and day: lane K1's hand-written SSE2 loops (branch `claude/k1-nn-float32`, not merged, D781) and C, the fastest of 5 rounds of 15 runs. "The form" is that page's forecast: C with one intrinsic an operation.
+
+| x86-64, nanoseconds a step | Plain Myla | `std.simd` | The form | K1's loops | gcc `-O2`, no vectors | gcc `-O3` |
+| --- | --: | --: | --: | --: | --: | --: |
+| a row added, `float32` | 0.466 | 0.182 | | | | |
+| four rows added | 0.357 | 0.089 | 0.071 | 0.064 | 0.230 | 0.060 |
+| dot products, eight rows | 0.247 | 0.178 | 0.173 | 0.173 | 0.244 | 0.345 |
+| blend of a pixel | 3.58 | 0.620 | 0.598 | 0.541 | 1.476 | 1.453 |
+| RGBA to BGRX | 0.619 | 0.307 | 0.303 | 0.246 | 0.847 | 0.257 |
+| `fade_and_add` | 0.698 | 0.181 | 0.176 | | | |
+| `fade_and_add_squares` | 0.812 | 0.185 | 0.175 | | | |
+| `step_down` | 3.43 | 0.526 | 0.517 | | | |
+
+| An epoch of nn in `float32`, ms, the fastest of 15 | Plain loops | K1's loops | `std.simd` |
+| --- | --: | --: | --: |
+| dense | 146.9 | 103.1 | **66.9** |
+| convolutional | 161.3 | 110.9 | 117.8 |
+
+The epochs run nn of `cc1e05fb` with these kernels in a scratch copy (lib/nn itself has them since [[MYLA-2246]], below); all variants predict the same number to the last digit. Four rows take 19 instructions a turn of 16 steps.
+
+**aarch64** ([[MYLA-2243]]), instructions counted under qemu (`benchmarks/qemu_count.py`), the kernels called as above: no aarch64 machine was at hand, so there are no times. "The loop" is a turn of the unchecked loop alone, its instructions by its steps, beside K1's hand-written loop, counted in their text; the counted ones have the calls' own checks and beginnings with them, which weigh most in short rows. A step is a multiply-add, a number or a pixel.
+
+| aarch64, instructions a step | Plain Myla | `std.simd` | The loop | K1's loop | The bodies called |
+| --- | --: | --: | --: | --: | --: |
+| a row added, `float32` | 8.14 | 2.22 | 8 / 4 = 2.00 | 7 / 4 = 1.75 | 107 |
+| four rows added | 4.50 | 1.41 | 17 / 16 = 1.06 | 16 / 16 = 1.00 | 48 |
+| dot products, eight rows | 5.06 | 1.58 | 24 / 16 = 1.50 | 43 / 32 = 1.34 | 54 |
+| blend of a pixel | 64.1 | 5.65 | 22 / 4 = 5.50 | 19 / 4 = 4.75 | 548 |
+| RGBA to BGRX | | 3.34 | 13 / 4 = 3.25 | 9 / 4 = 2.25 | 356 |
+| `fade_and_add` | 9.02 | 2.28 | 9 / 4 = 2.25 | | 110 |
+| `fade_and_add_squares` | 11.0 | 2.53 | 10 / 4 = 2.50 | | 114 |
+| `step_down` | 46.0 | 3.28 | 13 / 4 = 3.25 | | 163 |
+
+| aarch64, an epoch of nn in `float32`, M instructions | Plain loops | K1's loops | `std.simd` |
+| --- | --: | --: | --: |
+| dense, 300 images | 268.6 | 207.4 | **153.9** |
+| convolutional, 30 images | 222.3 | 136.1 | 143.1 |
+
+The predictions are those of x86-64, to the last digit.
+
+[[MYLA-2290]] took instructions out of these loops (before at `743be966`, counted the same way; still no times). The other loops of the table are as they were; the lower ones are those of `tests/burn/data/simd_rows.my`.
+
+| aarch64, instructions a turn | Before | After | By |
+| --- | --: | --: | --- |
+| blend of 4 pixels (5.64 → 4.89 a pixel in all) | 22 | 19 | `usra`; one fewer from [[MYLA-2281]] |
+| RGBA to BGRX, 4 pixels (3.34 → 2.84) | 13 | 11 | `rev32` |
+| two rotations of `uint32x4` | 11 | 8 | `rev32`, `shl` and `sri` |
+| a row added to itself 4 and 8 places on | 11 | 9 | addresses before the loop |
+| a row written where it is read, at `i + 4` | 8 | 6 | the same |
+| two rows, two vectors a turn | 17 | 14 | the same |
+| a dot product, four vectors a turn | 26 | 20 | the same |
+
+**Kernels with helpers** ([[MYLA-2281]], x86-64, the fastest of 25 runs, a machine with other work, before at `743be966`): `tests/burn/data/simd_helpers.my`'s loops over 16 KiB, 200 times, in µs.
+
+| | In one piece | With helpers, before | With helpers, after |
+| --- | --: | --: | --: |
+| a lerp of two rows | 275 | 769 | 282 |
+| a fade of bytes, a helper that calls another | 415 | 1427 | 417 |
+| squared differences added up, methods | 125 | 1254 | 125 |
+
+**In the library** ([[MYLA-2246]], measured 2026-12-26, before at `fdfab051`): lib/nn's products, `add_scaled` and optimizer loops, std.pixels' conversion for a window, std.draw's translucent spans.
+
+| | Before | After | |
+| --- | --: | --: | --: |
+| nn, an epoch of 3,000 images, dense, x86-64, ms | 148.9 | 68.3 | −54 % |
+| nn, 300 images, convolutional, x86-64, ms | 163.3 | 120.6 | −26 % |
+| nn, dense, 300 images, aarch64, M instructions | 268.6 | 151.5 | −44 % |
+| nn, convolutional, 30 images, aarch64, M instructions | 222.3 | 142.4 | −36 % |
+| nn, dense, under Node, ms (before with [[MYLA-2296]]'s nested loops; 854 without) | 405 | 100 | −75 % |
+| nn, convolutional, under Node, ms (903 without) | 450 | 199 | −56 % |
+| `fill` of 400 x 300 with alpha 77 over opaque pixels, ns a pixel | 5.50 | 1.10 | −80 % |
+| the same over translucent ones, which stay plain | 10.5 | 10.8 | +3 % |
+| a picture of 1280 x 800 for X11, Windows, Wayland (`probes.py present`), ms | 0.62 | 0.31 | −50 % |
+| one of 3840 x 2160 in X11's pieces, ms | 5.06 | 2.13 | −58 % |
+| one of 3840 x 2160 for Wayland, ms (the memory's speed) | 6.05 | 4.59 | −24 % |
+
+The predictions are the same to the last digit everywhere. The fill's kernel sits in a method of lists; its checks leave its loops since [[MYLA-2305]] (1.31 ns a pixel before that). A program with nn is 3 to 7 KB larger, one with lib/ui between 3 KB smaller and 1 KB larger.
+
+**What it costs.** The compiler compiling its sources of `d673ec9a` runs 0.25 % more instructions (15,064 to 15,101 M), `examples/regressions.my` 0.08 %. `build/myla` grows by 196 kB (1.5 %), 89 kB of it std.simd's text.
+
+### Pictures
+
+[[MYLA-2249]] and [[MYLA-1402]], measured 2026-12-27, before at `743be966`: the fastest of 14 runs (15 of the drawing), before and after in turn. A picture is a megapixel of `probes.py images`, in ms. The pixels are the same.
+
+| [[lib/std/image/imgproc.my]] | Before | After | Under Node, before | after |
+| --- | --: | --: | --: | --: |
+| `gaussian_blur`, sigma 2, RGB | 92.2 | 17.3 | 94.6 | 21.0 |
+| the same, grey | 17.6 | 5.2 | 28.8 | 6.2 |
+| the same, grey of 16 bits (the row pass only) | 23.0 | 16.5 | 36.3 | 26.2 |
+| the same, RGB of `float32` | 104 | 70.8 | 139 | 82.9 |
+| `resize` to 400 x 400, RGB | 13.3 | 6.5 | 21.2 | 7.4 |
+| `resize` to 1500 x 1500, Lanczos, RGB | 88.6 | 40.2 | 118 | 44.5 |
+| `resize` to 400 x 400, RGB of `float32` | 19.1 | 21.2 | 32.4 | 28.9 |
+| `sobel`, grey | 5.6 | 2.5 | | |
+| `harris`, grey | 94.5 | 63.3 | | |
+| `ssim`, grey | 164 | 123 | | |
+| `unsharp_mask`, RGB | 140 | 102 | | |
+| `pyr_down`, RGB | 78.6 | 54.4 | | |
+
+Much of the blur's gain is memory: it keeps one list of whole numbers as large as the picture where it had six. The row pass of a float `resize` stays plain: two rows at once, a lane each, took as long.
+
+| [[lib/std/draw.my]], 512 x 512 pixels, ns a pixel | Before | After |
+| --- | --: | --: |
+| a translucent fill over translucent pixels | 9.7 | 4.1 |
+| `draw_image`, opaque RGBA | 15.3 | 0.55 |
+| the same with opacity 0.5 | 17.6 | 2.3 |
+| RGB; grey | 13.8; 12.9 | 2.0 |
+| RGBA under a clip path | 17.0 | 6.9 |
+| RGBA with alphas over translucent pixels | 21.3 | 5.8 |
+| `end_layer`, an empty layer over an opaque picture | 0.78 | 0.30 |
+| `end_layer`, a translucent one | 5.8 | 2.6 |
+
+What leads in imgproc now, a megapixel in ms: `ssim` 123, `unsharp_mask` 102, `median` 92, `box_blur` RGB 69, `rotate` 68, `harris` 63, `convolve` 3 x 3 RGB 58, `blend` RGB 56 ([[MYLA-2330]]).
+
+### Under Node
+
+[[MYLA-2244]] and [[MYLA-2295]]: the same loops built for wasm32, run by Node 22 on the same machine (`probes.py simd_wasm`, `benchmarks/results/2026-12-26-simd-wasm.json`; the other columns in turn the same day). The *bodies* are what `std.simd` was on wasm32 before. *Vectors in locals* keeps the dispatch loop of D125; `std.simd` has the loops of [[selfhost/wasm_flow.my]] too. The last column is the plain loops since every function has those loops and locals ([[MYLA-2296]], below).
+
+| wasm32, nanoseconds a step | Plain Myla | The bodies | Vectors in locals | `std.simd` | x86-64's `std.simd` | Plain, since [[MYLA-2296]] |
+| --- | --: | --: | --: | --: | --: | --: |
+| a row added, `float32` | 3.70 | 23.3 | 0.964 | 0.281 | 0.182 | 1.42 |
+| four rows added | 1.77 | 10.3 | 0.346 | 0.141 | 0.089 | 1.15 |
+| dot products, eight rows | 1.93 | 15.4 | 0.310 | 0.183 | 0.178 | 1.14 |
+| blend of a pixel | 8.60 | 153 | 1.052 | 0.631 | 0.615 | 3.88 |
+| RGBA to BGRX | | 93.9 | 0.947 | 0.421 | 0.305 | |
+| `fade_and_add` | 3.94 | 23.6 | 0.928 | 0.306 | 0.181 | 1.76 |
+| `fade_and_add_squares` | 4.32 | 25.1 | 0.920 | 0.320 | 0.185 | 2.46 |
+| `step_down` | 11.8 | 36.1 | 0.751 | 0.555 | 0.526 | 7.02 |
+
+The module is 176,080 bytes, 197,798 with the bodies.
+
+#### Nested loops and locals for every function
+
+[[MYLA-2296]], against `fdfab051` (2026-12-26, Node 22, both in turn on a machine that other work loaded, the fastest of 4; `benchmarks/results/2026-12-26-wasm-flow.json`). The programs of this page at `bench.json`'s `size`, seconds with Node's own start:
+
+| wasm32 | Dispatch loop, cells | Nested loops, locals | |
+| --- | --: | --: | --: |
+| ackermann | 3.17 | 1.81 | 0.57 |
+| binary_trees | 11.12 | 6.41 | 0.58 |
+| closures | 2.44 | 1.30 | 0.53 |
+| fannkuch | 2.93 | 1.39 | 0.47 |
+| fib | 0.54 | 0.28 | 0.52 |
+| game_of_life | 3.99 | 2.11 | 0.53 |
+| mandelbrot | 2.02 | 1.17 | 0.58 |
+| map_remove | 0.27 | 0.20 | 0.74 |
+| n_body | 0.65 | 0.43 | 0.65 |
+| quicksort | 1.70 | 0.91 | 0.54 |
+| sieve | 2.19 | 1.28 | 0.58 |
+| string_build | 1.59 | 1.04 | 0.66 |
+| word_freq | 4.57 | 2.31 | 0.50 |
+
+| | Before | After | |
+| --- | --: | --: | --: |
+| The compiler in wasm, `examples/regressions.my`, s with Node's start | 1.44 | 0.69 | 0.48 |
+| The same, its own sources, s | 13.4 | 7.6 | 0.57 |
+| The compiler's module, bytes | 13,595,483 | 12,555,742 | 0.92 |
+| The playground's, bytes | 11,698,015 | 10,993,427 | 0.94 |
+| `ui_todo.my` / hello, `myla build`, bytes | 3,519,998 / 22,528 | 2,831,144 / 15,365 | 0.80 / 0.68 |
+| The playground checks `jpeg_decode.my`, ms | 164 | 78 | 0.48 |
+| … runs it | 738 | 258 | 0.35 |
+| … runs `nn_xor.my` | 2,225 | 744 | 0.33 |
+| Depth of a recursion before `stack overflow`, Node's default stack | 7,324 | 8,300 | 1.13 |
+
+`WebAssembly.validate` of the playground's module takes the same 13 to 20 ms; compiling all of it with V8's optimizing compiler took 5.1 to 5.4 s and takes 3.2 to 4.1. Our compiler runs 0.5 % fewer instructions for `regressions.my` to wasm32. What came in steps: the loops and locals alone take the compiler to 0.77 s for `regressions.my`; no frame for a function with nothing in memory, and only the locals a function names, to 0.69. Without the last a recursion went less deep than before (6,543).
+
+## std.int's bit operations (2026-12-26)
+
+[[MYLA-2240]], [[MYLA-2248]]: std.int's rotations, wide products and bit counts as instructions, and the library's hand-written ones replaced by them. x86-64, the fastest of 5 rounds of 9, before at `fdfab051`.
+
+| | Before | After | |
+| --- | --: | --: | --: |
+| SHA-256, ms a MiB | 7.24 | 5.77 | −20 % |
+| SHA-512, ms a MiB | 5.97 | 3.42 | −43 % |
+| SHA-1, ms a MiB | 4.19 | 2.83 | −33 % |
+| MD5, ms a MiB | 4.66 | 4.19 | −10 % |
+| `Rng.next_u64`, ns | 3.95 | 3.52 | −11 % |
+| `Rng.below`, ns | 8.48 | 5.97 | −30 % |
+| `leading_zeros` and `trailing_zeros` of a word, ns | 6.42 | 1.11 | −83 % |
+| `count_ones` of a word, ns (the body, copied into the loop) | 1.94 | 1.92 | |
+| CRC-32, ms a MiB; 200 increments of a map's entries, ns each | 0.92; 57 | 0.92; 58 | |
+
+CRC-32 goes by tables, and a map's hash rotated with a primitive already (`__rotl`). Interpreted, the four digests of 6,000 bytes take 0.47 s, 0.64 before: the interpreter rotates by itself. With the bodies it was 0.94.
 
 ## How the first round went
 

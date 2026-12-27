@@ -50,6 +50,18 @@ export const ERRNO = {
 ERRNO.EWOULDBLOCK = ERRNO.EAGAIN;
 ERRNO.EOPNOTSUPP = ERRNO.ENOTSUP;
 
+// A function that makes a vector and drops it.
+const VECTOR = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 9, 1, 7, 0, 65, 0, 253, 15, 26, 11]);
+
+// What a program's host says of `e`, the engine's refusal to compile its
+// module. A program that uses std.simd's vectors needs simd128: every engine
+// with the tail calls that every program needs has it, but V8 not on an
+// x86-64 processor without SSE4.1 (MYLA-2244).
+export function compileError(e) {
+  if (!(e instanceof WebAssembly.CompileError) || WebAssembly.validate(VECTOR)) return e;
+  return new WebAssembly.CompileError(`this engine has no WebAssembly SIMD, which a program with std.simd's vectors needs (${e.message})`, { cause: e });
+}
+
 // An error's code as WASI's errno.
 function errnoOf(e) {
   return ERRNO[e && e.code] ?? ERRNO.EIO;

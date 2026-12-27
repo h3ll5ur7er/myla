@@ -11,9 +11,12 @@
 
 from .ast import FunData
 from .checker import Type
-from .codegen import CodeGen, codegen_on, CgBinding, list_has_str, int_signed, same_int, takes_operand, is_cmp, fold_load, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
+from .codegen import CodeGen, codegen_on, reg32, CgBinding, list_has_str, int_signed, same_int, takes_operand, is_cmp, fold_load, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
 from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_dec, is_rc_atomic, is_cas, is_atomic_at, render_func, touches, use_counts, def_counts, inst_uses, term_uses, successors, ends_in_call, Pos, IrBlock, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
 from .ir_util import reachable_blocks, wrapped, ordered_moves
+from .vector_ops import is_vector, VECTOR_BYTES
+import .vectors_x86 as vectors_x86  // `emit_vec` and what it needs, methods of CodeGen
+from .vectors_x86 import commutes
 from .ssa import promote, add_ssa_stats
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 
@@ -115,6 +118,8 @@ impl CodeGen {
         let tc = touches(f)
         self.temp_uses = use_counts(f, tc)
         self.ret_type = f.ret
+        self.vec_temps = []
+        if self.vectors { for t in f.temps { self.vec_temps.push(is_vector(t)) } }
         let reach = reachable_blocks(f)
         // the frame: the temporaries' cells next to %rbp (the most used, so
         // the most reached with 1-byte offsets), then each slot that isn't an
@@ -138,7 +143,7 @@ impl CodeGen {
         }
         let defs = def_counts(f, tc)
         self.temp_remat = self.remat_texts(f, slots_at(f, 0, []), defs)
-        self.alloc_regs(f, reach, tc, x86_registers(f.frame))
+        self.alloc_regs(f, reach, tc, x86_registers(f.frame, contains_bool(self.vec_temps, true)))
         if f.frame { self.saved_regs.push("r15") }
         let cells = self.alloc_temps(f, tc)
         // a slot living in a register all its life has no cell
@@ -303,6 +308,10 @@ impl CodeGen {
     // register) at `dst` (D120); a `float32` element is an %xmm register's
     // low 4 (MYLA-1020).
     fun emit_store(var self, width: int32, v: str, dst: str) {
+        if width == VECTOR_BYTES {
+            self.emit(format("movups {}, {}", v, dst))
+            return
+        }
         if width == 4 && text_has_xmm(v) {
             self.uses_float = true
             self.emit(format("movss {}, {}", v, dst))
@@ -454,8 +463,9 @@ impl CodeGen {
     // The registers each uses besides its operands' (MYLA-294): `sqrt`,
     // `f64_round` %rax and %xmm0; `f64_bits`, `f64_from_bits`, `rt_addr`,
     // the atomics but `cas64`, `rc_inc`, `rc_dec` and `bsr64` %rax; `cas64`
-    // %rax and %rdx; `rt_waddr`, `rotl` and `fits` %rax and %rcx (and %rdx,
-    // `fits` of an unsigned `*`); `unique` %rcx and
+    // %rax and %rdx; `rt_waddr`, `rotl`, `leading_zeros`, `trailing_zeros` and
+    // `fits` %rax and %rcx (and %rdx, `fits` of an unsigned `*`); `swap_bytes`
+    // %rax; `mul_high` all three; `unique` %rcx and
     // its clone's call; `run_frame` %rax, %rdi and %r11 and the call;
     // `call_code` %rdi and %r11 and the call. None of %rax, %rcx, %rdx and
     // %xmm0 is one the allocator hands out (`alloc_regs`), and the three
@@ -465,6 +475,7 @@ impl CodeGen {
     // be added to `clobber_kind`.
     fun emit_intr(var self, d: int32, op: Intrinsic, args: [int32], temp_base: int32) {
         match op {
+            Intrinsic.Vec(o, lanes, n) => { self.emit_vec(d, o, lanes, n, args, "", temp_base) },
             // std.math's primitives inline (MYLA-249): no call
             Intrinsic.Sqrt => {
                 self.uses_float = true
@@ -609,20 +620,55 @@ impl CodeGen {
             },
             // a rotation (MYLA-162): one `rol`, by an immediate when the
             // count is a constant
-            Intrinsic.Rotl => {
+            Intrinsic.Rotl(bits) => {
+                let rol = if bits == 64 { "rolq" } else { "roll" }
                 // in place when the result's register holds the value
                 if self.temp_imm[args[1]] != "" && d >= 0 && self.temp_reg[d] != "" && self.temp_uses[d] > 0 && self.reg_of(args[0]) == "%" + self.temp_reg[d] && !text_has_xmm("%" + self.temp_reg[d]) {
-                    self.emit(format("rolq {}, %{}", self.temp_imm[args[1]], self.temp_reg[d]))
+                    let r = "%" + self.temp_reg[d]
+                    self.emit(format("{} {}, {}", rol, self.temp_imm[args[1]], if bits == 64 { r } else { reg32(r) }))
                     return
                 }
+                let rax = if bits == 64 { "%rax" } else { "%eax" }
                 if self.temp_imm[args[1]] != "" {
                     self.load_temp(args[0], "rax", temp_base)
-                    self.emit(format("rolq {}, %rax", self.temp_imm[args[1]]))
+                    self.emit(format("{} {}, {}", rol, self.temp_imm[args[1]], rax))
                 } else {
                     self.load_temp(args[1], "rcx", temp_base)
                     self.load_temp(args[0], "rax", temp_base)
-                    self.emit("rolq %cl, %rax")
+                    self.emit(format("{} %cl, {}", rol, rax))
                 }
+                self.store_temp(d, temp_base)
+            },
+            // std.int's others (MYLA-2240)
+            Intrinsic.SwapBytes(bits) => {
+                self.load_temp(args[0], "rax", temp_base)
+                self.emit(if bits == 64 { "bswapq %rax" } else { "bswapl %eax" })
+                self.store_temp(d, temp_base)
+            },
+            Intrinsic.LeadingZeros(bits) => {
+                // the place of the highest bit, from the other end; for 0,
+                // where `bsr` leaves its result open, a place beyond
+                let last = bits - 1
+                self.load_temp(args[0], "rax", temp_base)
+                self.emit(format("movl ${}, %ecx", last + bits))
+                self.emit(if bits == 64 { "bsrq %rax, %rax" } else { "bsrl %eax, %eax" })
+                self.emit("cmovzl %ecx, %eax")
+                self.emit(format("xorl ${}, %eax", last))
+                self.store_temp(d, temp_base)
+            },
+            Intrinsic.TrailingZeros(bits) => {
+                self.load_temp(args[0], "rax", temp_base)
+                self.emit(format("movl ${}, %ecx", bits))
+                self.emit(if bits == 64 { "bsfq %rax, %rax" } else { "bsfl %eax, %eax" })
+                self.emit("cmovzl %ecx, %eax")
+                self.store_temp(d, temp_base)
+            },
+            Intrinsic.CountOnes => { panic("internal error: no instruction counts ones on every x86-64") },
+            Intrinsic.MulHigh(signed) => {
+                self.load_temp(args[0], "rax", temp_base)
+                self.load_temp(args[1], "rcx", temp_base)
+                self.emit(if signed { "imulq %rcx" } else { "mulq %rcx" })
+                self.emit("movq %rdx, %rax")
                 self.store_temp(d, temp_base)
             },
         }
@@ -636,7 +682,13 @@ impl CodeGen {
             Inst.Str(d, text) => { self.def_into_temp(inst, d, slot_off, temp_base) },
             Inst.Load(d, s) => {
                 // read where it is used instead (`remat_texts`)
-                if self.temp_remat[d] == "" {
+                if self.temp_remat[d] == "" && self.is_vec(d) {
+                    if self.temp_uses[d] == 0 { return }
+                    let at = self.vec_target(d, "")
+                    let from_ = if self.slot_reg[s] != "" { "%" + self.slot_reg[s] } else { format("{}({})", slot_off[s], if self.in_frame { "%r15" } else { "%rbp" }) }
+                    if from_ != at { self.emit(format("{} {}, {}", if self.slot_reg[s] != "" { "movaps" } else { "movups" }, from_, at)) }
+                    self.vec_done(d, at, "")
+                } else if self.temp_remat[d] == "" {
                     // from one register into another (MYLA-257): one move,
                     // none when they are the same
                     let sr = self.slot_reg[s]
@@ -654,7 +706,11 @@ impl CodeGen {
             },
             Inst.Store(s, v) => {
                 let sr = self.slot_reg[s]
-                if text_has_xmm("%" + sr) { self.move_float(v, "%" + sr, temp_base) }
+                if self.is_vec(v) {
+                    if sr != "" { self.vec_into(v, "%" + sr) }
+                    else { self.emit_store(VECTOR_BYTES, self.vec_in(v, "%xmm0"), format("{}({})", slot_off[s], if self.in_frame { "%r15" } else { "%rbp" })) }
+                }
+                else if text_has_xmm("%" + sr) { self.move_float(v, "%" + sr, temp_base) }
                 else if sr != "" { self.load_temp(v, sr, temp_base) }
                 else if self.in_frame { self.emit(format("movq {}, {}(%r15)", self.value_operand(v, temp_base), slot_off[s])) }
                 else { self.emit(format("movq {}, {}(%rbp)", self.value_operand(v, temp_base), slot_off[s])) }
@@ -729,6 +785,7 @@ impl CodeGen {
                         // the result's register an operand's already: in
                         // place, without going through %rax
                         if self.emit_bin_in_reg(d, op, rt, a, b, temp_base) { return }
+                        if self.emit_shift_in_reg(d, op, rt, a, b) { return }
                         // the operands swapped when the second is still in
                         // %rax and the order doesn't matter (MYLA-121)
                         if self.swap_operands(op, a, b) {
@@ -809,6 +866,12 @@ impl CodeGen {
                 // one move between two registers, else through %rax, which
                 // the held-back store folds into a move between the homes
                 if self.temp_uses[d] == 0 { return }
+                if self.is_vec(d) {
+                    let at = self.vec_target(d, "")
+                    self.vec_into(a, at)
+                    self.vec_done(d, at, "")
+                    return
+                }
                 if text_has_xmm("%" + self.temp_reg[d]) {
                     self.move_float(a, "%" + self.temp_reg[d], temp_base)
                     return
@@ -946,6 +1009,8 @@ impl CodeGen {
             },
             Inst.Elem(d, c, i, stride, is_str, checked, p) => {
                 let at = self.elem_at(c, i, stride, is_str, checked, p, f.temps[i], 0, temp_base)
+                // (the last of a vector's elements is only checked)
+                if self.temp_uses[d] == 0 { return }
                 self.emit(format("leaq {}, %rax", at))
                 self.store_temp(d, temp_base)
             },
@@ -1035,7 +1100,7 @@ impl CodeGen {
             Term.Br(c, a, b) => match insts[last] {
                 // a compare-and-swap only the branch reads: its flag (MYLA-162)
                 Inst.Intr(d, op, args) => {
-                    if d != c || self.temp_uses[d] != 1 || !(is_rc_dec(op) || is_cas(op)) { return -1 }
+                    if d != c || self.temp_uses[d] != 1 || !(is_rc_dec(op) || is_cas(op) || is_mask_test(op)) { return -1 }
                     last
                 },
                 // a negated flag only the branch reads: the inverted jump (MYLA-251)
@@ -1150,6 +1215,15 @@ impl CodeGen {
                     let rc = self.rc_dec(is_rc_atomic(op), args[0], temp_base)
                     self.jump_on("e", term, labels, next)
                     return
+                }
+                // a mask's bits, compared with all or none
+                match op {
+                    Intrinsic.Vec(name, lanes, n) => {
+                        self.vec_mask_test(name, args[0])
+                        self.jump_on(if name == "all" { "e" } else { "ne" }, term, labels, next)
+                        return
+                    },
+                    _ => {},
                 }
                 // `lock cmpxchg` sets ZF when it swapped
                 let at = self.atomic_at(args[0], temp_base)
@@ -1434,7 +1508,7 @@ impl CodeGen {
 
     // Its end: the position into `reg` and the call of `trap`.
     fun end_cold_trap(var self, p: Pos, reg: str, trap: str) {
-        if p.line > 0 { self.cold_traps.push(format("\tleaq {}(%rip), %{}", self.position_label(p.line, p.col), reg)) }
+        if p.line != 0 { self.cold_traps.push(format("\tleaq {}(%rip), %{}", self.position_label(p.line, p.col), reg)) }
         else { self.cold_traps.push(format("\tmovq $0, %{}", reg)) }
         self.cold_traps.push("\tcall " + trap)
     }
@@ -1667,6 +1741,19 @@ impl CodeGen {
         return true
     }
 
+    // `d = a << k` (64-bit, a constant `k`) from a register into another, in
+    // `d`'s: the step of a loop over vectors (`shift_counter`). False for
+    // anything else, and in a program without vectors.
+    fun emit_shift_in_reg(var self, d: int32, op: str, rt: Type, a: int32, b: int32) -> bool {
+        if self.vec_temps.len() == 0 || op != "<<" || !is_wide(rt) || self.temp_imm[b] == "" || self.temp_reg[d] == "" || self.temp_uses[d] == 0 { return false }
+        let rd = "%" + self.temp_reg[d]
+        let ra = self.reg_of(a)
+        if ra == "" || text_has_xmm(ra) || text_has_xmm(rd) { return false }
+        if ra != rd { self.emit(format("movq {}, {}", ra, rd)) }
+        self.emit(format("shlq ${}, {}", imm_int(self.temp_imm[b]) & 63, rd))
+        return true
+    }
+
     // Two instructions emitted as one where a pattern allows (an element's
     // or a sum's address folded into the load after it, `x = x op y` in
     // place); false when none does. One match of `a` picks the candidates.
@@ -1675,7 +1762,7 @@ impl CodeGen {
             Inst.Elem(e, c, i, stride, is_str, checked, p) => self.emit_elem_access(f, a, b, temp_base),
             Inst.Bin(d, op, lt, rt, x, y, pos) => self.emit_add_load(f, a, b, temp_base) || self.emit_in_place(a, b, temp_base),
             Inst.Cmp(d, op, t, x, y) => self.emit_compare_check(a, b, temp_base),
-            Inst.Intr(d, op, args) => self.emit_fits_check(a, b, temp_base),
+            Inst.Intr(d, op, args) => self.emit_fits_check(a, b, temp_base) || (self.vec_temps.len() > 0 && self.emit_vec_store(a, b, temp_base)),
             _ => false,
         }
     }
@@ -1853,7 +1940,7 @@ impl CodeGen {
                         // the value where it is (still in %rax, when nothing
                         // was loaded for the address), else through %rdx: the
                         // address may be reading %rax and %rcx
-                        if self.temp_imm[v] == "" && self.reg_of(v) == "" && !self.held(v) {
+                        if self.temp_imm[v] == "" && self.reg_of(v) == "" && !self.held(v) && !self.is_vec(v) {
                             self.load_temp(v, "rdx", temp_base)
                             self.emit_store(width, "%rdx", at)
                         } else { self.emit_store(width, self.value_operand(v, temp_base), at) }
@@ -1922,6 +2009,13 @@ impl CodeGen {
     // by way of %rax, which the held-back store folds into a load of `d`'s
     // register or into the instruction reading it.
     fun load_into(var self, d: int32, width: int32, t: Type, at: str, temp_base: int32) {
+        if width == VECTOR_BYTES {
+            if self.temp_uses[d] == 0 { return }
+            let xmm = self.vec_target(d, "")
+            self.emit(format("movups {}, {}", at, xmm))
+            self.vec_done(d, xmm, "")
+            return
+        }
         self.emit(load_insn(width, t, at))
         self.store_temp(d, temp_base)
     }
@@ -2148,7 +2242,7 @@ impl CodeGen {
                     Inst.Load(d, s) => {
                         if defs[d] == 1 && reads_before_writes(b.insts, b.term, i, d, self.temp_uses[d]) {
                             if self.slot_reg[s] != "" { src[d] = "%" + self.slot_reg[s] } else if self.in_frame { src[d] = format("{}(%r15)", slot_off[s]) } else { src[d] = format("{}(%rbp)", slot_off[s]) }
-                            out[d] = format("movq {}, %", src[d])
+                            out[d] = if self.is_vec(d) { format("movups {}, %", src[d]) } else { format("movq {}, %", src[d]) }
                         }
                     },
                     _ => {},
@@ -2205,7 +2299,7 @@ impl CodeGen {
     // write to its last read (freed only after the instruction of that read,
     // which may still write its own result), by a linear scan in emission
     // order; one living in several blocks keeps a cell of its own. Returns
-    // the number of cells.
+    // the number of cells of 8 bytes, a vector's two of them.
     fun alloc_temps(var self, f: IrFunc, tc: Touches) -> int32 {
         let n = f.temps.len()
         var home: [int32] = []
@@ -2248,16 +2342,24 @@ impl CodeGen {
             pos = pos + 1
         }
         var cells = 0
+        // (the vectors' of 16 bytes, numbered by themselves)
+        var vecs = 0
         i = 0
         while i < n {
             if cross[i] && self.temp_remat[i] == "" && self.temp_uses[i] > 0 && self.temp_reg[i] == "" {
-                cell[i] = cells
-                cells = cells + 1
+                if self.is_vec(i) {
+                    cell[i] = vecs
+                    vecs += 1
+                } else {
+                    cell[i] = cells
+                    cells = cells + 1
+                }
             }
             i = i + 1
         }
         // the others, block by block
         var free: [int32] = []
+        var free_vecs: [int32] = []
         var active: [int32] = []
         pos = 0
         for b in f.order {
@@ -2272,7 +2374,7 @@ impl CodeGen {
                 if ended {
                     var still: [int32] = []
                     for t in active {
-                        if last[t] < pos { free.push(cell[t]) } else { still.push(t) }
+                        if last[t] >= pos { still.push(t) } else if self.is_vec(t) { free_vecs.push(cell[t]) } else { free.push(cell[t]) }
                     }
                     active = still
                 }
@@ -2280,7 +2382,12 @@ impl CodeGen {
                 while k < tc.wat[i + 1] {
                     let t = tc.writes[k]
                     if !cross[t] && cell[t] < 0 && self.temp_remat[t] == "" && self.temp_uses[t] > 0 && self.temp_reg[t] == "" {
-                        if free.len() > 0 { cell[t] = free.pop() } else {
+                        if self.is_vec(t) {
+                            if free_vecs.len() > 0 { cell[t] = free_vecs.pop() } else {
+                                cell[t] = vecs
+                                vecs += 1
+                            }
+                        } else if free.len() > 0 { cell[t] = free.pop() } else {
                             cell[t] = cells
                             cells = cells + 1
                         }
@@ -2294,9 +2401,9 @@ impl CodeGen {
             pos = pos + 1
         }
         var off: [int32] = []
-        for c in cell { off.push(-8 * (c + 1)) }
+        for t in 0..n { off.push(if self.is_vec(t) { -8 * cells - 16 * (cell[t] + 1) } else { -8 * (cell[t] + 1) }) }
         self.temp_off = off
-        return cells
+        return cells + 2 * vecs
     }
 
     // No temporary or slot in a register (yet).
@@ -2307,6 +2414,7 @@ impl CodeGen {
         for s in f.slots { sreg.push("") }
         self.temp_reg = treg
         self.slot_reg = sreg
+        self.kept_xmm = []
         self.saved_regs = []
     }
 
@@ -2333,7 +2441,7 @@ impl CodeGen {
             i = i + 1
         }
         // a frame function's slots are in its frame, never in a register
-        for sl in f.slots { cand.push(sl.size == 8 && !sl.owns && !f.frame) }
+        for sl in f.slots { cand.push(!sl.owns && !f.frame && (sl.size == 8 || (self.vectors && sl.size == VECTOR_BYTES && sl.word < 0 && is_vector(sl.ty)))) }
         for b in f.blocks {
             var ii = 0
             for inst in b.insts {
@@ -2382,6 +2490,10 @@ impl CodeGen {
         var cpre: [int32] = [0]
         // the same with the copies, whose `rep movs` uses %rsi and %rdi too
         var spre: [int32] = [0]
+        // and without the lists made unique, in a function with vectors: the
+        // copy keeps the %xmm registers (`kept_xmm`)
+        let keeps = contains_bool(self.vec_temps, true)
+        var xpre: [int32] = [0]
         // per position, whether it is a call reading all its operands before
         // it clobbers anything (`reads_then_calls`), and the instruction
         var callpos: [bool] = []
@@ -2402,6 +2514,9 @@ impl CodeGen {
                 w = w * 10
                 d = d + 1
             }
+            // a loop over vectors before the one over what is left of a row,
+            // and before its own checked version (`loop_checks`)
+            if keeps && depth[b] > 0 && has_vectors(f.blocks[b].insts) { w = w * 8 }
             var ii = tc.at[b]
             for inst in f.blocks[b].insts {
                 tat.push(tv.len())
@@ -2414,6 +2529,7 @@ impl CodeGen {
                 } else if kind == 1 { sc = sc + 1 }
                 cpre.push(c)
                 spre.push(sc)
+                if keeps { xpre.push(xpre[xpre.len() - 1] + if kind == 2 && !is_unique(inst) { 1 } else { 0 }) }
                 callpos.push(reads_then_calls(inst))
                 callinst.push(inst)
                 // a variable read where it is used is read there (`temp_src`)
@@ -2448,6 +2564,7 @@ impl CodeGen {
             tat.push(tv.len())
             cpre.push(cpre[cpre.len() - 1])
             spre.push(spre[spre.len() - 1])
+            if keeps { xpre.push(xpre[xpre.len() - 1]) }
             callpos.push(false)
             callinst.push(Inst.Init(-1))
             for u in term_uses(f.blocks[b].term) {
@@ -2505,11 +2622,16 @@ impl CodeGen {
         // float temporaries whose interval holds no call (nothing clobbers
         // there) live in %xmm2..%xmm15, which need no save (MYLA-249); the
         // rest go through the scan below like any other value
-        self.alloc_xmm(f, nt, cand, first, last, weight, cpre, pos, tv, tat, rf.floats, false)
+        self.alloc_xmm(f, nt, cand, first, last, weight, if keeps { xpre } else { cpre }, pos, tv, tat, rf.floats, false)
+        if keeps {
+            for r in rf.floats { if list_has_str(self.temp_reg, r) || list_has_str(self.slot_reg, r) { self.kept_xmm.push(r) } }
+        }
         if rf.saved_floats.len() > 0 { self.alloc_xmm(f, nt, cand, first, last, weight, cpre, pos, tv, tat, rf.saved_floats, true) }
         i = 0
         while i < nv {
             if (i < nt && self.temp_reg[i] != "") || (i >= nt && self.slot_reg[i - nt] != "") { cand[i] = false }
+            // a vector in none stays in the frame
+            if self.vectors && (if i < nt { self.is_vec(i) } else { f.slots[i - nt].size == VECTOR_BYTES }) { cand[i] = false }
             i = i + 1
         }
 
@@ -2757,10 +2879,15 @@ impl CodeGen {
         while i < nv {
             link.push(-1)
             let ty = if i < nt { f.temps[i] } else { f.slots[i - nt].ty }
-            let float = match ty { Type.TFloat(w) => true, _ => false }
+            // or a vector; any other struct's type is that of its address: a
+            // parameter's slot, a temporary it was promoted to (`--ssa`)
+            let vector = if i < nt { self.is_vec(i) } else { f.slots[i - nt].size == VECTOR_BYTES && is_vector(ty) }
+            let float = vector || match ty { Type.TFloat(w) => true, _ => false }
             // (a second pass, for the saved ones: what the first left)
             let homed = if i < nt { self.temp_reg[i] != "" } else { self.slot_reg[i - nt] != "" }
-            if cand[i] && float && first[i] >= 0 && !homed && (saved || cpre[last[i] + 1] - cpre[first[i]] == 0) {
+            // (a call keeps the low half of aarch64's saved ones, no vector)
+            let kept = saved && !is_vector(ty)
+            if cand[i] && float && first[i] >= 0 && !homed && (kept || cpre[last[i] + 1] - cpre[first[i]] == 0) {
                 link[i] = head[first[i]]
                 head[first[i]] = i
             }
@@ -2771,6 +2898,7 @@ impl CodeGen {
         var reg: [int32] = []
         while owner.len() < nr { owner.push(-1) }
         while reg.len() < nv { reg.push(-1) }
+        let pairs = if contains_bool(self.vec_temps, true) { vec_pairs(f) } else { [:] }
         var p = 0
         while p < pos {
             var v = head[p]
@@ -2781,6 +2909,19 @@ impl CodeGen {
                     r = r + 1
                 }
                 var pick = -1
+                // an operation on two vectors: in the first one's register
+                // when it is free, not in the second's, which would have to
+                // move out of the way (MYLA-2281)
+                var avoid = -1
+                if let Some(ab) = pairs.get(v) {
+                    for t in [ab.0, ab.1] { if t >= 0 && pick < 0 && reg[t] >= 0 && owner[reg[t]] < 0 { pick = reg[t] } }
+                    if ab.1 < 0 && ab.2 >= 0 { avoid = reg[ab.2] }
+                }
+                r = 0
+                while r < nr && pick < 0 {
+                    if owner[r] < 0 && r != avoid { pick = r }
+                    r = r + 1
+                }
                 r = 0
                 while r < nr && pick < 0 {
                     if owner[r] < 0 { pick = r }
@@ -3189,6 +3330,7 @@ impl CodeGen {
     // %rax.
     fun value_operand(var self, t: int32, temp_base: int32) -> str {
         if self.temp_imm[t] != "" { return self.temp_imm[t] }
+        if self.is_vec(t) { return self.vec_in(t, "%xmm0") }
         let r = self.reg_of(t)
         if r != "" { return r }
         if self.held_in_xmm0(t) {
@@ -3220,9 +3362,10 @@ impl CodeGen {
 // "" where they differ.
 pub struct Registers { names: [str], ncallee: int32, copied: [str], early: [str], words: [str], floats: [str], saved_floats: [str], first: str }
 
-// x86-64's: %r15 holds a frame function's frame (D90).
-#test(true)[Registers { names: ["rbx", "r12", "r13", "r14", "rsi", "rdi", "r8", "r9", "r10", "r11"], ncallee: 4, copied: ["rsi", "rdi"], early: ["rsi", "rdi", "r8", "r9"], words: ["rdi", "rsi", "rdx", "rcx", "r8", "r9"], floats: ["xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"], saved_floats: [], first: "" }]
-fun x86_registers(frame: bool) -> Registers {
+// x86-64's: %r15 holds a frame function's frame (D90); `vectors`: the
+// function has some, whose sequences take %xmm2 and %xmm3 as well.
+#test(true, false)[Registers { names: ["rbx", "r12", "r13", "r14", "rsi", "rdi", "r8", "r9", "r10", "r11"], ncallee: 4, copied: ["rsi", "rdi"], early: ["rsi", "rdi", "r8", "r9"], words: ["rdi", "rsi", "rdx", "rcx", "r8", "r9"], floats: ["xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"], saved_floats: [], first: "" }]
+fun x86_registers(frame: bool, vectors: bool) -> Registers {
     var names = ["rbx", "r12", "r13", "r14"]
     if !frame { names.push("r15") }
     let ncallee = names.len() as int32
@@ -3230,7 +3373,7 @@ fun x86_registers(frame: bool) -> Registers {
     var words: [str] = []
     for k in 0..REG_WORDS { words.push(arg_reg(k)) }
     var floats: [str] = []
-    for k in 2..16 { floats.push(format("xmm{}", k)) }
+    for k in (if vectors { 4 } else { 2 })..16 { floats.push(format("xmm{}", k)) }
     return Registers { names: names, ncallee: ncallee, copied: ["rsi", "rdi"], early: ["rsi", "rdi", "r8", "r9"], words: words, floats: floats, saved_floats: [], first: "" }
 }
 
@@ -3542,6 +3685,76 @@ fun is_float(t: Type) -> bool {
     }
 }
 
+// By the result of each operation on two vectors: its first operand, then its
+// second where they may change places (else -1), and its second.
+#test(ir_func_of([], [], [IrBlock { insts: [Inst.Intr(2, Intrinsic.Vec("add", "float32x4", 0), [0, 1]), Inst.Intr(3, Intrinsic.Vec("sub", "float32x4", 0), [2, 1]), Inst.Intr(4, Intrinsic.Vec("sqrt", "float32x4", 0), [3])], term: Term.Ret(-1) }]))[[2: (0, 1, 1), 3: (2, -1, 1), 4: (3, -1, -1)]]
+fun vec_pairs(f: IrFunc) -> [int32: (int32, int32, int32)] {
+    var out: [int32: (int32, int32, int32)] = [:]
+    for b in f.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.Intr(d, op, args) => match op {
+                    Intrinsic.Vec(name, lanes, n) => {
+                        let second = if args.len() == 2 { args[1] } else { -1 }
+                        // (aarch64's, two instructions that read it: not there)
+                        if name == "rotl" {
+                            out[d] = (-1, -1, args[0])
+                            continue
+                        }
+                        out[d] = (args[0], if commutes(name) { second } else { -1 }, second)
+                    },
+                    _ => {},
+                },
+                _ => {},
+            }
+        }
+    }
+    return out
+}
+
+// Whether one of `insts` is an operation on vectors, and none checks an
+// element.
+#test([Inst.Intr(1, Intrinsic.Vec("add", "int32x4", 0), [2, 3])])[true]
+#test([Inst.Intr(1, Intrinsic.Sqrt, [2])])[false]
+fun has_vectors(insts: [Inst]) -> bool {
+    var some = false
+    for inst in insts {
+        match inst {
+            Inst.Intr(d, op, args) => { match op { Intrinsic.Vec(name, lanes, n) => { some = true }, _ => {} } },
+            Inst.Elem(d, c, i, stride, is_str, checked, pos) => { if checked { return false } },
+            _ => {},
+        }
+    }
+    return some
+}
+
+// Whether `op` tells whether all or any lanes of a mask are true.
+#test(Intrinsic.Vec("all", "bool32x4", 0))[true]
+#test(Intrinsic.Vec("sum", "int32x4", 0))[false]
+pub fun is_mask_test(op: Intrinsic) -> bool {
+    return match op {
+        Intrinsic.Vec(name, lanes, n) => name == "all" || name == "any"
+        _ => false
+    }
+}
+
+// Whether `inst` makes a list unique, which calls only its copy.
+#test(Inst.Intr(1, Intrinsic.Unique("__clone_list_.i32"), [2]))[true]
+#test(Inst.Intr(1, Intrinsic.RunFrame, [2]))[false]
+fun is_unique(inst: Inst) -> bool {
+    return match inst {
+        Inst.Intr(d, op, args) => match op { Intrinsic.Unique(clone) => true, _ => false }
+        _ => false
+    }
+}
+
+#test([false, true], true)[true]
+#test([], true)[false]
+pub fun contains_bool(xs: [bool], x: bool) -> bool {
+    for y in xs { if y == x { return true } }
+    return false
+}
+
 #test([1, 2], 2)[true]
 #test([1, 2], 3)[false]
 fun contains_int(xs: [int32], x: int32) -> bool {
@@ -3594,7 +3807,7 @@ pub fun frame_addresses(f: IrFunc) -> [bool] {
 #test("$32")[32]
 #test("$-12")[-12]
 #test("$0")[0]
-fun imm_int(imm: str) -> int64 {
+pub fun imm_int(imm: str) -> int64 {
     var v: int64 = 0
     var i = 1
     var neg = false
@@ -3715,9 +3928,12 @@ fun writes_no_slot(inst: Inst) -> bool {
         Inst.Scope(open) => true
         // the intrinsics that compute a value and write nothing
         Inst.Intr(d, op, args) => match op {
-            Intrinsic.Rotl | Intrinsic.Bsr64 | Intrinsic.Sqrt | Intrinsic.F64Bits | Intrinsic.F64FromBits | Intrinsic.F64Round => true
+            Intrinsic.Bsr64 | Intrinsic.Sqrt | Intrinsic.F64Bits | Intrinsic.F64FromBits | Intrinsic.F64Round | Intrinsic.CountOnes => true
+            Intrinsic.Rotl(bits) | Intrinsic.SwapBytes(bits) | Intrinsic.LeadingZeros(bits) | Intrinsic.TrailingZeros(bits) => true
+            Intrinsic.MulHigh(signed) => true
             Intrinsic.RtAddr(sym) | Intrinsic.RtWaddr(sym) => true
             Intrinsic.Fits(o, signed) => true
+            Intrinsic.Vec(o, lanes, n) => true
             _ => false
         }
         _ => false

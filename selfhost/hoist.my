@@ -15,7 +15,8 @@
 // before a loop that runs no turn copies a shared list nobody writes, which
 // no program can see. A list in the struct behind a `var self` (`self.xs[i] =
 // v`) is one such place too (MYLA-1919): the slot holds the struct's address,
-// and the place is so many bytes from it (`through`).
+// and the place is so many bytes from it (`through`); so is the list of a
+// `var self` method of lists (MYLA-2305).
 
 from .ir import IrFunc, IrBlock, Inst, Term, successors, inst_uses, term_uses, is_arithmetic, Pos, Slot, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
 from .checker import Type
@@ -95,14 +96,18 @@ fun addr_slots(f: IrFunc) -> [int32] {
 }
 
 // Whether the slot `s` is a parameter holding the address of a struct or
-// tuple of the caller's.
+// tuple of the caller's, or of the caller's list (or another built-in
+// value), which is the `var self` of its method.
 #test(Slot { name: "self", ty: Type.TStruct("P", []), size: 8, word: 0, owns: false, inline: false, scope: -1 })[true]
+#test(Slot { name: "self", ty: Type.TPtr, size: 8, word: 0, owns: false, inline: false, scope: -1 })[true]
+#test(Slot { name: "__sret", ty: Type.TPtr, size: 8, word: 0, owns: false, inline: false, scope: -1 })[false]
 #test(test_slot(Type.TStruct("P", []), 8))[false] // a local, which holds it itself
-fun by_address(s: Slot) -> bool {
+pub fun by_address(s: Slot) -> bool {
     if s.word < 0 || s.inline { return false }
     return match s.ty {
         Type.TStruct(n, args) => true
         Type.TTuple(es) => true
+        Type.TPtr => s.name == "self"
         _ => false
     }
 }

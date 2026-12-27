@@ -31,6 +31,7 @@ from __future__ import annotations
 import glob
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -40,6 +41,7 @@ import unittest
 from ._golden import NoGolden, answered_or_recorded, golden, recorded_examples
 from ._native import CAN_BUILD_NATIVE, HOST_TARGET, ON_WINDOWS, linux_only, shown
 from ._tools import STDLIB_ROOT, peak_memory, selfhost_tool, log_figures
+from .test_check_cost import COUNTER, instructions
 
 _REPO = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
@@ -571,18 +573,22 @@ class SelfHostedInterpParity(unittest.TestCase):
         """While tasks are ready, the tasks waiting for input are looked at
         now and then, not at every turn: 20,000 turns take about as long
         with 400 tasks waiting for the standard input as with none
-        (MYLA-604: a poll a waiting task a turn, 2,321 ms against 151 ms)."""
+        (MYLA-604: a poll a waiting task a turn, 2,321 ms against 151 ms).
+        The best of three runs each, in turn: one interruption of the
+        process would count as the turns' (D760)."""
         if self._binary is None:
             self.skipTest("timing needs the natively built interpreter")
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "waiters.my")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(WAITERS)
-            ms = {}
-            for n in (0, 400):
-                out, err, code, _ = self._run_waiting(path, str(n))
-                self.assertEqual((err, code), ("", 0))
-                ms[n] = int(out.split()[-2])
+            runs: dict[int, list[int]] = {0: [], 400: []}
+            for _ in range(3):
+                for n, took in runs.items():
+                    out, err, code, _ = self._run_waiting(path, str(n))
+                    self.assertEqual((err, code), ("", 0))
+                    took.append(int(out.split()[-2]))
+            ms = {n: min(took) for n, took in runs.items()}
             # where the time goes, for a slow run's figures: what the turns
             # cost once anything waits, and starting the 400 alone (one turn)
             one = int(self._run_waiting(path, "1")[0].split()[-2])
@@ -592,7 +598,7 @@ class SelfHostedInterpParity(unittest.TestCase):
         # had no passing run's figures beside them)
         log_figures(f"Turns: {ms[400]} ms for 20,000 turns beside 400 tasks waiting for input, {ms[0]} ms beside none; "
                     f"limit {2 * ms[0] + 100} ms")
-        self.assertLess(ms[400], 2 * ms[0] + 100, ms)
+        self.assertLess(ms[400], 2 * ms[0] + 100, runs)
 
     @unittest.skipUnless(HOST_TARGET == "x86_64-linux" and shutil.which("strace"),
                          "strace's delays and counts, on x86-64 Linux")
@@ -643,6 +649,34 @@ class SelfHostedInterpParity(unittest.TestCase):
                         reads = sum("clock_gettime(" in line for line in fh)
                     self.assertGreater(reads, 10)
                     self.assertLess(reads, 5000)
+
+    @unittest.skipUnless(COUNTER, "no instruction counter (valgrind or perf) here")
+    def test_a_stop_costs_a_step_a_waiting_task(self) -> None:
+        """Stopping tasks that wait for input, by `task.cancel` or the
+        entry's `exit`, costs each about the same however many wait: from
+        800 tasks to 1,600 the program runs twice the instructions it does
+        from 400 to 800 (MYLA-2213: 2.5 and 2.6 times, as each stop copied
+        the list of all waits)."""
+        if self._binary is None:
+            self.skipTest("the count is the natively built interpreter's")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "stops.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(STOPS)
+            for mode in ("cancel", "exit"):
+                with self.subTest(mode=mode):
+                    ran = [self._count_waiting(path, str(n), mode) for n in (400, 800, 1600)]
+                    self.assertLess((ran[2] - ran[1]) / (ran[1] - ran[0]), 2.2, ran)
+
+    def _count_waiting(self, path: str, *argv: str) -> int:
+        """The instructions of `myla interp path argv`, its standard input a
+        pipe that stays empty and open."""
+        r, w = os.pipe()
+        try:
+            return instructions([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path, *argv], os.path.dirname(path), r)
+        finally:
+            os.close(r)
+            os.close(w)
 
     def test_exit_ends_the_tasks_that_wait(self) -> None:
         """The entry's `exit` ends the program at once while its children
@@ -742,7 +776,41 @@ async fun main() {
 }
 """
 
-# The same, each task waiting for a connection to a listener of its own.
+# N tasks wait for the standard input, then all are stopped: asked to, or by
+# the program's end (test_a_stop_costs_a_step_a_waiting_task).
+STOPS = """\
+import std.task as task
+from std.io import stdin
+from std.process import args, exit
+from std.num import parse_int
+
+async fun reader() -> int {
+    var r = stdin()
+    return match await r.read_line_async() {
+        Ok(Some(l)) => l.len()
+        _ => 1
+    }
+}
+
+#main
+async fun main() {
+    let n = match parse_int(args()[1]) { Some(v) => v as int, None => 0 }
+    var fs: [async () -> int] = []
+    for k in 0..n { fs.push(async () => await reader()) }
+    async let all = task.all(fs)
+    for i in 0..3 { await task.yield() }
+    if args()[2] == "cancel" {
+        task.cancel(all)
+        let ends = await all
+        var stopped = 0
+        for x in ends { stopped += x }
+        print(stopped)
+    }
+    exit(0)
+}
+"""
+
+# The same as WAITERS, each task waiting for a connection to a listener of its own.
 LISTENERS = WAITERS.replace("""\
     var r = stdin()
     return match await r.read_line_async() {
@@ -927,6 +995,25 @@ fun main() {
     if whole.len() == 0 { panic("empty") }
 }
 """
+
+
+class NativeFunctions(unittest.TestCase):
+    """The functions of the standard library that the interpreter runs
+    natively, by their qualified names (MYLA-949, MYLA-1786). One that moved
+    to another module (MYLA-2004) would be interpreted: the same result, only
+    thousands of times slower."""
+
+    def test_they_are_where_the_interpreter_looks(self) -> None:
+        with open(os.path.join(os.path.dirname(STDLIB_ROOT), "selfhost", "interp.my"), encoding="utf-8") as fh:
+            names = re.findall(r'nm == "((?:\w+\$)+\w+)"', fh.read())
+        self.assertIn("std$list$filled", names)
+        for name in names:
+            with self.subTest(function=name):
+                *module, function = name.split("$")
+                path = os.path.join(STDLIB_ROOT, *module)
+                path = path + ".my" if os.path.exists(path + ".my") else os.path.join(path, module[-1] + ".my")
+                with open(path, encoding="utf-8") as fh:
+                    self.assertRegex(fh.read(), rf"(?m)^pub fun {function}\b")
 
 
 if __name__ == "__main__":

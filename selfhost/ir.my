@@ -2,7 +2,8 @@
 // (MYLA-67, D79; wiki: Architecture/IR): three-address code on basic blocks.
 //
 // A function has slots (frame memory: locals, and the argument words of its
-// parameters), temporaries (8-byte scalars, assigned by any number of
+// parameters), temporaries (8-byte scalars, or 16-byte vectors of std.simd
+// where the back end has them, MYLA-2242; assigned by any number of
 // instructions: not SSA) and blocks, block 0 the entry. Each block ends in one
 // terminator. Scalars are 8-byte values in the backend's canonical form, and
 // every instruction that computes one carries the Myla type it has, so the
@@ -10,6 +11,7 @@
 // `render_func` prints the text form (`gen_main --emit-ir`).
 
 from .checker import Type, type_name
+from .vector_ops import is_vector, vector_op, fits_kind, kind_type, VecSig, VECTOR_BYTES
 
 // A source position: of a statement (`Loc`), or where a runtime error is
 // reported (a division's divisor).
@@ -33,7 +35,8 @@ pub enum Inst {
     Offset(int32, int32, int32),
     // %dst = load [%ptr + off]: the scalar there, of the width (1, 2, 4 or
     // 8 bytes; a narrower one zero- or sign-extended as the type of %dst
-    // says, D120); the text form names a width other than 8 (`load.1`)
+    // says, D120); the text form names a width other than 8 (`load.1`).
+    // 16 bytes is a vector (MYLA-2242), at any address
     LoadAt(int32, int32, int32, int32),
     // store [%ptr + off], %src: of the width (the low bytes of %src)
     StoreAt(int32, int32, int32, int32),
@@ -382,8 +385,23 @@ pub enum Intrinsic {
     F64Bits,
     // f64_from_bits(n): the float64 whose bits are the int64 n's, unchanged
     F64FromBits,
-    // rotl(x, n): the 64 bits of x rotated left by n mod 64
-    Rotl,
+    // rotl bits(x, n): the low `bits` (32 or 64) bits of x rotated left by n
+    // modulo `bits`, as an unsigned number (MYLA-2240)
+    Rotl(int32),
+    // swap_bytes bits(x): the bytes of the low `bits` (32 or 64) bits of x in
+    // the opposite order, as an unsigned number. Not for wasm32
+    SwapBytes(int32),
+    // leading_zeros bits(x), trailing_zeros bits(x): the zeros above the
+    // highest and below the lowest bit set of the low `bits` (32 or 64) bits
+    // of x; `bits` for 0
+    LeadingZeros(int32),
+    TrailingZeros(int32),
+    // count_ones(x): the bits set of the 64 of x. Not for x86-64, where
+    // `popcnt` isn't always there
+    CountOnes,
+    // mul_high signed(a, b): the high 64 bits of the product of two 64-bit
+    // integers, both signed or both not. Not for wasm32
+    MulHigh(bool),
     // bsr64(x): the place of x's highest set bit, 0 to 63, for an x other
     // than 0 (std.rt passes none)
     Bsr64,
@@ -441,6 +459,12 @@ pub enum Intrinsic {
     // a `bin` after it). A checked build's 64-bit check (D175, MYLA-430):
     // x86-64's and aarch64's overflow or carry flag, no division
     Fits(str, bool),
+    // vec op lanes n (args): std.simd's method `op` on vectors of `lanes`
+    // (`add float32x4`), whose body in Myla says what it computes, bit for
+    // bit; `n` the constant a shift, `lane` or `splat_lane` takes
+    // (`VecSig.imm`), else 0. Its arguments and result: `vector_op`. Only
+    // for a back end that has it (`CodeGen.vectors`, MYLA-2242)
+    Vec(str, str, int32),
 }
 
 // The intrinsic a primitive of the language's runtime code names (`__cas64`
@@ -452,7 +476,7 @@ pub fun primitive_intrinsic(name: str) -> Option<Intrinsic> {
     if name == "__f64_round" { return Some(Intrinsic.F64Round) }
     if name == "__f64_bits" { return Some(Intrinsic.F64Bits) }
     if name == "__f64_from_bits" { return Some(Intrinsic.F64FromBits) }
-    if name == "__rotl" { return Some(Intrinsic.Rotl) }
+    if name == "__rotl" { return Some(Intrinsic.Rotl(64)) }
     if name == "__bsr64" { return Some(Intrinsic.Bsr64) }
     if name == "__cas64" { return Some(Intrinsic.Cas64) }
     if name == "__xchg64" { return Some(Intrinsic.Xchg64) }
@@ -469,13 +493,22 @@ pub fun primitive_intrinsic(name: str) -> Option<Intrinsic> {
 #test(Intrinsic.FetchAdd64)["fetch_add64"]
 #test(Intrinsic.Unique("__clone_list_.str"))["unique __clone_list_.str"]
 #test(Intrinsic.Fits("*", false))["fits * uint64"]
+#test(Intrinsic.Rotl(32))["rotl 32"]
+#test(Intrinsic.MulHigh(true))["mul_high int64"]
+#test(Intrinsic.Vec("add", "float32x4", 0))["vec add float32x4"]
+#test(Intrinsic.Vec("shl", "uint16x8", 3))["vec shl uint16x8 3"]
 pub fun intrinsic_name(op: Intrinsic) -> str {
     return match op {
         Intrinsic.Sqrt => "sqrt"
         Intrinsic.F64Round => "f64_round"
         Intrinsic.F64Bits => "f64_bits"
         Intrinsic.F64FromBits => "f64_from_bits"
-        Intrinsic.Rotl => "rotl"
+        Intrinsic.Rotl(bits) => f"rotl {bits}"
+        Intrinsic.SwapBytes(bits) => f"swap_bytes {bits}"
+        Intrinsic.LeadingZeros(bits) => f"leading_zeros {bits}"
+        Intrinsic.TrailingZeros(bits) => f"trailing_zeros {bits}"
+        Intrinsic.CountOnes => "count_ones"
+        Intrinsic.MulHigh(signed) => "mul_high " + (if signed { "int64" } else { "uint64" })
         Intrinsic.Bsr64 => "bsr64"
         Intrinsic.Cas64 => "cas64"
         Intrinsic.Xchg64 => "xchg64"
@@ -493,6 +526,10 @@ pub fun intrinsic_name(op: Intrinsic) -> str {
         Intrinsic.RunFrame => "run_frame"
         Intrinsic.CallCode => "call_code"
         Intrinsic.Fits(op, signed) => "fits " + op + (if signed { " int64" } else { " uint64" })
+        Intrinsic.Vec(op, lanes, n) => match vector_op(lanes, op) {
+            Some(sig) => if sig.imm { f"vec {op} {lanes} {n}" } else { f"vec {op} {lanes}" }
+            None => f"vec {op} {lanes}"
+        }
     }
 }
 
@@ -503,13 +540,15 @@ pub fun intrinsic_arity(op: Intrinsic) -> int32 {
     return match op {
         Intrinsic.Pause => 0
         Intrinsic.RtAddr(sym) => 0
-        Intrinsic.Rotl => 2
+        Intrinsic.Rotl(bits) => 2
+        Intrinsic.MulHigh(signed) => 2
         Intrinsic.Xchg64 => 2
         Intrinsic.FetchAdd64 => 2
         Intrinsic.StoreRel64 => 2
         Intrinsic.CallCode => 2
         Intrinsic.Fits(op, signed) => 2
         Intrinsic.Cas64 => 3
+        Intrinsic.Vec(op, lanes, n) => match vector_op(lanes, op) { Some(sig) => sig.args.len(), None => -1 }
         _ => 1
     }
 }
@@ -579,7 +618,7 @@ pub fun is_xchg(op: Intrinsic) -> bool {
 
 // Whether `op` is a `fits` (MYLA-430): it only computes, as a `bin` does.
 #test(Intrinsic.Fits("+", true))[true]
-#test(Intrinsic.Rotl)[false]
+#test(Intrinsic.Rotl(64))[false]
 pub fun is_fits(op: Intrinsic) -> bool {
     return match op {
         Intrinsic.Fits(o, signed) => true
@@ -598,9 +637,12 @@ pub fun is_arithmetic(op: Intrinsic) -> bool {
         Intrinsic.F64Round => true
         Intrinsic.F64Bits => true
         Intrinsic.F64FromBits => true
-        Intrinsic.Rotl => true
+        Intrinsic.Rotl(bits) | Intrinsic.SwapBytes(bits) | Intrinsic.LeadingZeros(bits) | Intrinsic.TrailingZeros(bits) => true
+        Intrinsic.CountOnes => true
+        Intrinsic.MulHigh(signed) => true
         Intrinsic.Bsr64 => true
         Intrinsic.Fits(o, signed) => true
+        Intrinsic.Vec(o, lanes, n) => true
         _ => false
     }
 }
@@ -756,9 +798,20 @@ pub fun verify(f: IrFunc) -> str {
                                 if !is_int64_of(f.temps[a], signed) { return format("L{}: intr {} takes {}, given %t{} ({})", bi, intrinsic_name(op), type_name(Type.TInt(64, signed)), a, type_name(f.temps[a])) }
                             }
                         },
+                        // and a `vec` the vectors and numbers of its operation
+                        Intrinsic.Vec(o, lanes, n) => {
+                            let sig = vector_op(lanes, o).expect("a vec no arity knows")
+                            for k in 0..args.len() {
+                                if !fits_kind(sig.args[k], lanes, f.temps[args[k]]) { return format("L{}: intr {} takes {}, given %t{} ({})", bi, intrinsic_name(op), type_name(kind_type(sig.args[k], lanes)), args[k], type_name(f.temps[args[k]])) }
+                            }
+                            if !fits_kind(sig.gives, lanes, f.temps[d]) { return format("L{}: intr {} gives {}, but writes %t{} ({})", bi, intrinsic_name(op), type_name(kind_type(sig.gives, lanes)), d, type_name(f.temps[d])) }
+                        },
                         _ => {},
                     }
                 },
+                // a vector is loaded and stored whole, and nothing else is
+                Inst.LoadAt(d, p, off, width) => { if (width == VECTOR_BYTES) != is_vector(f.temps[d]) { return format("L{}: a load of {} bytes into %t{} ({})", bi, width, d, type_name(f.temps[d])) } },
+                Inst.StoreAt(p, off, v, width) => { if (width == VECTOR_BYTES) != is_vector(f.temps[v]) { return format("L{}: a store of {} bytes from %t{} ({})", bi, width, v, type_name(f.temps[v])) } },
                 _ => {},
             }
         }
@@ -957,6 +1010,197 @@ fun scoped_func(insts: [Inst]) -> IrFunc {
         name: "f", ret: None, slots: [a, b], temps: [i64, i64, Type.TPtr],
         blocks: [IrBlock { insts: insts, term: Term.Ret(-1) }], order: [0], instances: [], frame: false, scope_parent: [-1, 0, 0],
     }
+}
+
+// Where `f`, after every pass, may read a slot whose cell another slot's
+// store wrote last, "" if nowhere (MYLA-2192). Two slots of scopes never open
+// at once may share a cell (`cell_positions`), whether or not they do on this
+// target. `verify_scopes` holds the lowering to that by the `scope`
+// instructions, which the passes move and drop; this one follows the stores
+// along every path, so it finds a pass that reads a variable after its scope
+// closed (`loop_checks` did, MYLA-1919). A slot's address counts as the slot,
+// as far as `offset` and `mov` take it; a write of a part counts as one of
+// the whole.
+#test(scoped_func([Inst.Store(0, 0), Inst.Load(1, 0), Inst.Store(1, 0), Inst.Load(1, 1)]))[""]
+#test(scoped_func([Inst.Store(0, 0), Inst.Store(1, 0), Inst.Load(1, 0)]))["L0: $0 (a) read after another slot's store into its cell: %t1 = load $0"]
+#test(scoped_func([Inst.Store(0, 0), Inst.Store(1, 0), Inst.Store(0, 0), Inst.Load(1, 0)]))[""] // written again
+#test(scoped_func([Inst.Store(0, 0), Inst.Addr(0, 1), Inst.StoreAt(0, 0, 1, 8), Inst.Addr(2, 0), Inst.LoadAt(1, 2, 0, 8)]))["L0: $0 (a) read after another slot's store into its cell: %t1 = load [%t2 + 0]"] // both through addresses
+#test(two_paths([Inst.Store(1, 0)]))["L3: $0 (a) read after another slot's store into its cell: %t1 = load $0"] // on one of two paths
+#test(two_paths([Inst.Load(1, 0)]))[""]
+pub fun verify_cells(f: IrFunc) -> str {
+    let rivals = rival_slots(f)
+    if rivals.len() == 0 { return "" }
+    let at = addressed_slots(f)
+    let words = rivals[0].len()
+    var none: [uint64] = []
+    for w in 0..words { none.push(0) }
+    // the slots whose cell another's store may have written, at each block's entry
+    var known: [bool] = []
+    var entry: [[uint64]] = []
+    for b in f.blocks {
+        known.push(false)
+        entry.push(none)
+    }
+    known[0] = true
+    var work = [0]
+    while work.len() > 0 {
+        let b = work.pop()
+        var lost = entry[b]
+        for inst in f.blocks[b].insts {
+            let r = slot_read(inst, at)
+            if r >= 0 && has_bit(lost, r) { return format("L{}: ${} ({}) read after another slot's store into its cell: {}", b, r, f.slots[r].name, render_inst(inst)) }
+            let s = slot_written(inst, at)
+            if s >= 0 && f.slots[s].scope > 0 {
+                let scope = f.slots[s].scope
+                for w in 0..words { lost[w] = lost[w] | rivals[scope][w] }
+                lost[s / 64] = lost[s / 64] & ~(1u64 << ((s % 64) as uint64))
+            }
+        }
+        for s in successors(f.blocks[b].term) {
+            var again = !known[s]
+            for w in 0..words {
+                let both = entry[s][w] | lost[w]
+                if both != entry[s][w] {
+                    entry[s][w] = both
+                    again = true
+                }
+            }
+            known[s] = true
+            if again { work.push(s) }
+        }
+    }
+    return ""
+}
+
+// For each scope of `f`, the slots of the scopes never open at the same time,
+// one bit each; no scopes at all when there is no such slot.
+#test(scoped_func([]))[[[0], [2], [1]]]
+#test(test_func([]))[[]]
+fun rival_slots(f: IrFunc) -> [[uint64]] {
+    let n = f.scope_parent.len()
+    if n < 3 { return [] }
+    var used: [bool] = []
+    for i in 0..n { used.push(false) }
+    for s in f.slots { if s.scope > 0 { used[s.scope] = true } }
+    var out: [[uint64]] = []
+    var some = false
+    for i in 0..n {
+        var bits: [uint64] = []
+        for w in 0..(f.slots.len() + 63) / 64 { bits.push(0) }
+        if used[i] {
+            let near = around_or_in(f, i)
+            for k in 0..f.slots.len() {
+                let other = f.slots[k].scope
+                if other > 0 && !near[other] {
+                    bits[k / 64] = bits[k / 64] | (1u64 << ((k % 64) as uint64))
+                    some = true
+                }
+            }
+        }
+        out.push(bits)
+    }
+    return if some { out } else { [] }
+}
+
+// Which scopes of `f` are open together with `scope`: it, those around it and
+// those in it (an inner scope's index is greater than its parent's).
+#test(scoped_func([]), 1)[[true, true, false]]
+#test(scoped_func([]), 0)[[true, true, true]]
+fun around_or_in(f: IrFunc, scope: int32) -> [bool] {
+    var out: [bool] = []
+    for i in 0..f.scope_parent.len() { out.push(i == scope || (i > scope && out[f.scope_parent[i]])) }
+    var at = f.scope_parent[scope]
+    while at >= 0 {
+        out[at] = true
+        at = f.scope_parent[at]
+    }
+    return out
+}
+
+// The slot each temporary holds the address of, or of a part, or -1.
+#test(scoped_func([Inst.Addr(2, 1), Inst.Offset(0, 2, 8)]))[[1, -1, 1]]
+fun addressed_slots(f: IrFunc) -> [int32] {
+    var out: [int32] = []
+    for t in f.temps { out.push(-1) }
+    for b in f.order {
+        for inst in f.blocks[b].insts {
+            match inst {
+                Inst.Addr(d, s) => { out[d] = s },
+                Inst.Offset(d, p, off) => { out[d] = out[p] },
+                Inst.Mov(d, a) => { if out[a] >= 0 { out[d] = out[a] } },
+                _ => {},
+            }
+        }
+    }
+    return out
+}
+
+// The slot `inst` reads, itself or at its address (`at`), or -1.
+#test(Inst.Load(1, 3), [-1, -1])[3]
+#test(Inst.LoadAt(1, 0, 8, 8), [2, -1])[2]
+#test(Inst.StoreAt(0, 8, 1, 8), [2, -1])[-1]
+#test(Inst.Copy(1, 0, 0), [2, -1])[-1] // of a `()`
+#test(Inst.Call(-1, "f", [1, 0]), [2, -1])[2]
+fun slot_read(inst: Inst, at: [int32]) -> int32 {
+    return match inst {
+        Inst.Load(d, s) => s
+        Inst.DropSlot(t, s) => s
+        Inst.Moved(s) => s
+        Inst.LoadAt(d, p, off, width) => at[p]
+        Inst.Load8(d, p) => at[p]
+        Inst.Copy(d, src, size) => if size > 0 { at[src] } else { -1 }
+        Inst.Retain(t, p) => at[p]
+        Inst.DropAt(t, p) => at[p]
+        Inst.Cow(d, t, h) => at[h]
+        Inst.Append(d, h, c, stride) => at[h]
+        Inst.Call(d, name, args) => addressed_in(args, at)
+        Inst.CallSret(name, r, args) => addressed_in(args, at)
+        Inst.CallInd(d, fv, args) => addressed_in(args, at)
+        Inst.CallIndSret(fv, r, args) => addressed_in(args, at)
+        Inst.Rt(d, name, args) => addressed_in(args, at)
+        Inst.Intr(d, op, args) => addressed_in(args, at)
+        _ => -1
+    }
+}
+
+// The first slot that one of `ts` holds the address of, or -1.
+#test([0, 1], [-1, 4])[4]
+#test([], [-1, 4])[-1]
+fun addressed_in(ts: [int32], at: [int32]) -> int32 {
+    for t in ts { if at[t] >= 0 { return at[t] } }
+    return -1
+}
+
+// The slot `inst` writes, itself or at its address, or -1.
+#test(Inst.Store(3, 1), [-1, -1])[3]
+#test(Inst.CallSret("f", 0, [1]), [2, -1])[2]
+#test(Inst.Load(1, 3), [-1, -1])[-1]
+fun slot_written(inst: Inst, at: [int32]) -> int32 {
+    return match inst {
+        Inst.Store(s, v) => s
+        Inst.Init(s) => s
+        Inst.StoreAt(p, off, v, width) => at[p]
+        Inst.Copy(d, src, size) => if size > 0 { at[d] } else { -1 }
+        Inst.CallSret(name, r, args) => at[r]
+        Inst.CallIndSret(fv, r, args) => at[r]
+        _ => -1
+    }
+}
+
+#test([0, 4], 66)[true]
+#test([0, 4], 2)[false]
+fun has_bit(bits: [uint64], k: int32) -> bool { return bits[k / 64] >> ((k % 64) as uint64) & 1 == 1 }
+
+// `scoped_func` with a branch: slot $0 written, then on one of two paths
+// `insts`, then $0 read.
+fun two_paths(insts: [Inst]) -> IrFunc {
+    var f = scoped_func([Inst.Store(0, 0)])
+    f.blocks[0].term = Term.Br(0, 1, 2)
+    f.blocks.push(IrBlock { insts: insts, term: Term.Jmp(3) })
+    f.blocks.push(IrBlock { insts: [], term: Term.Jmp(3) })
+    f.blocks.push(IrBlock { insts: [Inst.Load(1, 0)], term: Term.Ret(-1) })
+    f.order = [0, 1, 2, 3]
+    return f
 }
 
 // What is wrong with reading slot `s` (a load, or a load, copy or retain of
@@ -1514,7 +1758,7 @@ fun move_drop(f: IrFunc, insts: [Inst], term: Term, at: int32, s: int32) -> int3
 }
 
 // Whether a temporary of type `t` is a plain value: an integer (but a
-// `uint64`, which may be an address), a float, a bool or a char.
+// `uint64`, which may be an address), a float, a bool, a char or a vector.
 #test(Type.TInt(32, true))[true]
 #test(Type.TInt(64, false))[false]
 #test(Type.TStr)[false]
@@ -1524,7 +1768,7 @@ pub fun plain_scalar(t: Type) -> bool {
         Type.TFloat(w) => true
         Type.TBool => true
         Type.TChar => true
-        _ => false
+        _ => is_vector(t)
     }
 }
 
@@ -1665,6 +1909,9 @@ fun prepend(x: int32, xs: [int32]) -> [int32] {
 #test([Inst.Intr(-1, Intrinsic.StoreRel64, [2, 2])])[""]
 #test([Inst.Intr(-1, Intrinsic.RcDec, [1])])[""]
 #test([Inst.Intr(1, Intrinsic.Fits("+", true), [2, 2])])["L0: intr fits + int64 takes int64, given %t2 (ptr)"]
+#test([Inst.Intr(1, Intrinsic.Vec("add", "float32x4", 0), [2, 2])])["L0: intr vec add float32x4 takes std$simd$float32x4, given %t2 (ptr)"]
+#test([Inst.Intr(1, Intrinsic.Vec("widen", "float32x4", 0), [2, 2])])["L0: intr vec widen float32x4 takes -1 arguments, given 2"]
+#test([Inst.LoadAt(1, 2, 0, 16)])["L0: a load of 16 bytes into %t1 (bool)"]
 #test([Inst.Intr(1, Intrinsic.Fits("/", true), [2, 2])])["L0: intr fits of the operator /"]
 fun verify_block(insts: [Inst]) -> str {
     return verify(test_func([IrBlock { insts: insts, term: Term.Ret(-1) }]))

@@ -30,7 +30,7 @@
 // elements then take the keys, the text and the focus, else a hidden
 // <textarea> does.
 
-import { Wasi } from "./wasi.mjs";
+import { compileError, Wasi } from "./wasi.mjs";
 import { MemFs } from "./mem_fs.mjs";
 import { WindowImports, KIND, keyCode, mods, ENOTSUP } from "./canvas.mjs";
 import { PageMirror } from "./mirror.mjs";
@@ -461,8 +461,12 @@ export async function runWindowProgram(canvas, source, { args = [], files = {}, 
   mirror = true, stdout = () => {}, stderr = () => {} } = {}) {
   if (!canRunWindows()) throw new Error("this browser can't run a window program: it has no WebAssembly JSPI");
   let module = await source;
-  if (typeof Response !== "undefined" && module instanceof Response) module = await WebAssembly.compileStreaming(module);
-  else if (!(module instanceof WebAssembly.Module)) module = await WebAssembly.compile(module);
+  try {
+    if (typeof Response !== "undefined" && module instanceof Response) module = await WebAssembly.compileStreaming(module);
+    else if (!(module instanceof WebAssembly.Module)) module = await WebAssembly.compile(module);
+  } catch (e) {
+    throw compileError(e);
+  }
   const dec = new TextDecoder();
   const wasi = new Wasi({ args: ["program", ...args], env: { PWD: "/", ...motionWanted(), ...env }, fs: new MemFs(files), jspi: true,
     stdin: () => 0, stdout: (u8) => stdout(dec.decode(u8)), stderr: (u8) => stderr(dec.decode(u8)) });

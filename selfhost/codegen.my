@@ -19,13 +19,15 @@ from .checker import tracks_caller
 from .builtins import code_of, is_mutating_method, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
-from .ir import render_func, verify, verify_scopes, moves, IrFunc, Inst
+from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst
 from .ssa import SsaStats, no_ssa_stats
+from .vector_values import by_value, settled_vectors
 from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
 from .hoist import hoist_cows
 from .partmoves import part_moves
 from .loopchecks import loop_checks
 from .ranges import widen_counters
+from .vector_ops import is_vector, is_simd_name, SIMD
 from .anf import Norm, new_norm
 from .lower import async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
 import .ir_x86 as ir_x86
@@ -301,6 +303,21 @@ pub struct CodeGen {
     handed: [str: [int32]],
     passed_on: [str: [int32]],
     tag_enums: [str: bool],         // MYLA-133: the enums whose `==` compares tags only
+    // MYLA-2242: whether the back end keeps std.simd's vectors in registers
+    // and has instructions for their methods (`vectors.my`), in a program
+    // that has any; `bodies`: their bodies are called all the same, and those
+    // of std.int's methods with an instruction (`int_ops.my`) too
+    // (`--bodies`, for the tests that hold the two to the same bits);
+    // `simd_path`: std.simd's file, by which its own names are known
+    vectors: bool,
+    bodies: bool,
+    simd_path: str,
+    // per temporary of the function being emitted, whether it is a vector ([]
+    // in a program without), the %xmm (aarch64: v) registers that live across a list's
+    // copy there (`cow_unique_at_rcx`), and the pool's labels of 16 bytes
+    vec_temps: [bool],
+    kept_xmm: [str],
+    vconst_labels: [int64: str],
     a64: bool,                      // MYLA-163: the target is aarch64 Linux (`ir_a64.my`), else x86-64
     // MYLA-158: the target is wasm32 on WASI (`ir_wasm.my`); each function's
     // words, and those its calls pass (-1: two different counts)
@@ -471,7 +488,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
         keep_ir: false, wants_ftoa: false, inlining: true, inl_names: [], inl_bodies: [], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
     }
 }
 
@@ -992,12 +1009,14 @@ impl CodeGen {
             Type.TStruct(n, a) => {
                 let info = self.struct_info(n)
                 let sub = self.type_subst(info.type_params, a)
+                let packed = is_simd_name(n)
                 for f in info.fields {
                     let ft = subst_type(f.ty, sub)
+                    let width = if packed { self.elem_size(ft) } else { self.stored_size(ft) }
                     members.push(f.name)
-                    types.push(self.dbg_element(ft))
+                    types.push(if packed { self.dbg_base(ft, width) } else { self.dbg_element(ft) })
                     offs.push(off)
-                    off = off + self.stored_size(ft)
+                    off = off + width
                 }
             },
             Type.TTuple(es) => {
@@ -2082,6 +2101,7 @@ impl CodeGen {
 
     #test(codegen_on("struct P { x: int, y: int }"), "Name", [])[16]
     fun struct_size(self, name: str, args: [Type]) -> int32 {
+        if is_simd_name(name) { return 16 }
         let info = self.struct_info(name)
         let sub = self.type_subst(info.type_params, args)
         var total = 0
@@ -2113,11 +2133,12 @@ impl CodeGen {
     fun field_offset(self, st: Type, field: str) -> int32 {
         let name = struct_name_of(st)
         let info = self.struct_info(name)
+        let packed = is_simd_name(name)
         let sub = self.type_subst(info.type_params, type_args_of(st))
         var off = 0
         for f in info.fields {
             if f.name == field { return off }
-            off = off + self.stored_size(subst_type(f.ty, sub))
+            off = off + if packed { self.elem_size(f.ty) } else { self.stored_size(subst_type(f.ty, sub)) }
         }
         return off
     }
@@ -2285,6 +2306,8 @@ impl CodeGen {
             self.refused.push(CheckErr { line: 0, col: 0, sp: no_span(), msg: "error: no entry point: define '#main' or a function named 'main'", decl: -1, notes: [] })
             return ""
         }
+        self.vectors = !self.bodies && self.struct_ix.contains(SIMD + "float32x4")
+        if self.vectors { self.simd_path = self.path_of(self.sig_of(SIMD + "float32x4.load").decl_id) }
         if self.wasm { self.emit_runtime_prelude_wasm(en) } else if self.a64 { self.emit_runtime_prelude_a64(en) } else { self.emit_runtime_prelude(en) }
         // Start from the entry point: every function is emitted once a function
         // emitted calls it, makes it a value or applies it partially (MYLA-108;
@@ -2972,13 +2995,16 @@ impl CodeGen {
             // the copies' blocks joined to their neighbours
             if f.blocks.len() != n { f = merge_blocks(f) }
         }
+        // the vectors a call or a statement put into memory (MYLA-2281)
+        if self.vectors && !self.debug { f = settled_vectors(f) }
         // a loop's copy-on-write checks made before it (MYLA-251)
         if !self.debug { f = hoist_cows(f) }
         // and its element checks (MYLA-1919), the loop as it was kept beside
         if !self.debug && self.inlining { f = loop_checks(self, f) }
         // a counting loop's step without the int32 re-extension (MYLA-251)
         f = widen_counters(f)
-        let problem = verify(f)
+        var problem = verify(f)
+        if problem == "" { problem = verify_cells(f) }
         // with `--ssa`, the text shows each function after promotion instead
         if self.keep_ir && !self.ssa { self.ir_texts.push(render_func(f)) }
         if problem != "" { panic(format("internal error: {}: IR verifier: {}", mangled, problem)) }
@@ -3069,10 +3095,12 @@ impl CodeGen {
         if id < 0 { return None }
         let here = self.module_of(id) == home
         let method = self.is_method_fn(name)
-        if method && !methods { return None }
-        if !here && !method { return None }
+        // (one of vectors by their values goes wherever a function does)
+        let vectors = self.takes_vectors(name)
+        if method && !methods && !vectors { return None }
+        if !here && !method && !vectors { return None }
         match self.inline_body(name) {
-            Some(body) => { if here || reports_no_position(body, self.checked) { return Some(body) } },
+            Some(body) => { if here || reports_no_position(body) { return Some(body) } },
             None => {},
         }
         return None
@@ -3109,14 +3137,16 @@ impl CodeGen {
                 Ok(l) => {
                     var body = part_moves(self, moves(l.f))
                     let method = self.is_method_fn(name)
-                    if method {
-                        // a method's copy goes into other modules too: its
-                        // own module's leaf functions in it first, as in the
-                        // method itself (MYLA-947); the name marked while
-                        // that runs, so that a cycle of calls ends
+                    if method || self.takes_vectors(name) {
+                        // a method's copy goes into other modules too, and so
+                        // does one of vectors: its own module's leaf
+                        // functions in it first, as in the method itself
+                        // (MYLA-947); the name marked while that runs, so
+                        // that a cycle of calls ends
                         self.inl_no[name] = true
                         body = merge_blocks(self.inline_small(body, self.decl_of(name), false))
                         self.inl_no.remove(name)
+                        if self.vectors { body = settled_vectors(by_value(body)) }
                     }
                     if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && inlinable(body, method) {
                         self.inl_names.push(name)
@@ -3142,11 +3172,21 @@ impl CodeGen {
         match fd.receiver {
             Some(r) => {
                 if tracks_caller(fd) || sig.params.len() == 0 { return false }
-                return match sig.params[0] { Type.TActor(n, a) => false, _ => may_inline([], None, lines) }
+                return match sig.params[0] { Type.TActor(n, a) => false, _ => may_inline([], None, lines, self.vectors) }
             },
             None => {},
         }
-        return may_inline(sig.params, sig.ret, lines)
+        return may_inline(sig.params, sig.ret, lines, self.vectors)
+    }
+
+    // Whether the function `name` takes or gives a vector of std.simd by
+    // itself, and the back end keeps those in registers (MYLA-2281).
+    #test(codegen_on("fun f(x: int) -> int { return x }"), "f")[false]
+    fun takes_vectors(self, name: str) -> bool {
+        if !self.vectors || !self.has_func(name) { return false }
+        let sig = self.sig_of(name)
+        for t in sig.params { if is_vector(t) { return true } }
+        return match sig.ret { Some(t) => is_vector(t), None => false }
     }
 
     // Queue the non-generic function `name` (a generic instance is named by
@@ -3537,7 +3577,13 @@ impl CodeGen {
         self.emit("cmpq $1, -8(%rdi)")
         self.emit(format("jbe {}", skip))
         self.emit("pushq %rcx")
+        // (the vectors of a loop, whose lists are made unique before it)
+        let n = self.kept_xmm.len()
+        if n > 0 { self.emit(format("subq ${}, %rsp", 16 * n)) }
+        for k in 0..n { self.emit(format("movups %{}, {}(%rsp)", self.kept_xmm[k], 16 * k)) }
         self.emit("call " + clone)
+        for k in 0..n { self.emit(format("movups {}(%rsp), %{}", 16 * k, self.kept_xmm[k])) }
+        if n > 0 { self.emit(format("addq ${}, %rsp", 16 * n)) }
         self.emit("popq %rcx")
         self.emit("movq %rax, (%rcx)")
         self.emit("movq %rax, %rdi")
@@ -5483,7 +5529,7 @@ fun reg64(r32: str) -> str {
 #test("%r12")["%r12d"]
 #test("%xmm1")[""]
 #test("%rsp")[""]
-fun reg32(reg: str) -> str {
+pub fun reg32(reg: str) -> str {
     if reg == "%rbx" || reg == "%rcx" || reg == "%rdx" || reg == "%rsi" || reg == "%rdi" {
         var sb = StringBuilder()
         sb.append("%e")

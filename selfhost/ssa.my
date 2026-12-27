@@ -17,6 +17,7 @@
 // before any store reads 0.
 
 from .checker import Type
+from .vector_ops import is_vector
 from .ir import IrFunc, IrBlock, Inst, Term, ENV_WORD, successors, inst_defs, Slot, Pos, ir_func_of, test_slot  // the last four: IR for #test cases (MYLA-184)
 
 // What promoting a function did: its slots, those promoted, the loads and
@@ -38,6 +39,12 @@ pub fun add_ssa_stats(a: SsaStats, b: SsaStats) -> SsaStats {
 // No value yet (a value read before any store is a temporary of the entry
 // block, a parameter's or 0, made when first needed: `entry_value`).
 const NO_VALUE: int32 = -1
+
+// The type of what the slot of 8 bytes holds: the address of a parameter
+// that is a vector (a temporary of its type is the vector, MYLA-2242).
+#test(test_slot(Type.TBool, 8))[Type.TBool]
+#test(test_slot(Type.TStruct("std$simd$int32x4", []), 8))[Type.TPtr]
+fun held_type(s: Slot) -> Type { return if is_vector(s.ty) { Type.TPtr } else { s.ty } }
 
 struct Builder {
     f: IrFunc,
@@ -204,7 +211,7 @@ impl Builder {
     fun entry_value(var self, s: int32) -> int32 {
         if self.entry_val[s] >= 0 { return self.entry_val[s] }
         let slot = self.f.slots[s]
-        self.f.temps.push(slot.ty)
+        self.f.temps.push(held_type(slot))
         let t = self.f.temps.len() - 1
         if slot.word >= 0 || slot.word == ENV_WORD { self.entry_insts.push(Inst.Load(t, s)) }
         else { self.entry_insts.push(Inst.Const(t, slot.ty, 0)) }
@@ -378,7 +385,7 @@ pub fun promote(f0: IrFunc, depth: [int32]) -> (IrFunc, SsaStats) {
     var k = 0
     while k < nj {
         if bd.jrepl[k] == -1 {
-            bd.f.temps.push(bd.f.slots[bd.jslot[k]].ty)
+            bd.f.temps.push(held_type(bd.f.slots[bd.jslot[k]]))
             jtemp.push(bd.f.temps.len() - 1)
             stats.joins = stats.joins + 1
         } else { jtemp.push(-1) }

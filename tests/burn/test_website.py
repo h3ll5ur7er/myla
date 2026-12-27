@@ -240,7 +240,8 @@ class Reference(unittest.TestCase):
         std = os.path.join(_REPO, "lib", "std")
         modules = sorted(glob.glob(os.path.join(std, "**", "*.my"), recursive=True))
         with open(os.path.join(std, "myla.toml"), "rb") as fh:
-            patterns = tomllib.load(fh)["modules"]["internal"]
+            listed = tomllib.load(fh)["modules"]
+        patterns, excepted = listed["internal"], listed.get("except", [])
 
         def named(path: str) -> str:
             parts = os.path.relpath(path, std)[:-3].split(os.sep)
@@ -250,7 +251,10 @@ class Reference(unittest.TestCase):
 
         def hidden(name: str) -> bool:
             # an exact path, or `x.*` for what is below `x`
-            return any(name.startswith(p[:-1]) if p.endswith(".*") else name == p for p in patterns)
+            # (but for the `except`ions, MYLA-2042)
+            def among(ps: list) -> bool:
+                return any(name.startswith(p[:-1]) if p.endswith(".*") else name == p for p in ps)
+            return among(patterns) and not among(excepted)
 
         internal = {"std." + named(m) for m in modules if hidden(named(m))}
         self.assertGreater(len(internal), len(patterns))

@@ -3,7 +3,7 @@ id: MYLA-265
 title: "The platform interface in Myla's terms, and one Linux layer"
 type: improvement
 status: backlog
-priority: high
+priority: low
 labels: [platforms, runtime, stdlib, design]
 ---
 Found by [[Project/Reflection-2026-11]].
@@ -38,3 +38,7 @@ macOS and Windows would do the same again.
 - [ ] One Linux layer with each architecture's system-call numbers in a table
 - [x] A test that every platform module offers the same functions with the same types ([[MYLA-701]]: `tests/burn/test_platform_interface.py`)
 - [ ] Choosing the module per target through [[MYLA-245]]'s code per target, replacing the loader's text substitution (`for_target`)
+
+## What is left (2026-12-27)
+
+The Windows port put the interface in Myla's terms and tests that every platform module offers the same functions ([[MYLA-701]]). Open are the unticked steps above, none of which blocks a target: hence low priority.

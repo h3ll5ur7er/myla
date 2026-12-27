@@ -1,0 +1,994 @@
+// std.data.xml.reader: the pull reader, one event at a time. Internal to
+// std.data.xml.
+
+import std.str as str_m // `to_lower`, `trim`
+import std.option as option_m // `unwrap_or`
+import std.char as char_m // `to_digit`
+from .tree import XmlErrorKind, XmlError, Declaration
+from .text import is_space, skip_space, past_cr, starts_at, is_cut, same_bytes, predefined, is_xml_char, char_len, char_cut, latin1_to_utf8, name_end
+from .text import is_pubid_char, version_ok, enc_name_ok
+
+// --- The pull reader --------------------------------------------------------------
+
+// What a reader finds next. `<a/>` gives a `Start` and an `End`. After the
+// end, `Eof` comes again and again.
+pub enum Event {
+    Declaration(Declaration),
+    Doctype(str),
+    Start(str, [(str, str)]),
+    End(str),
+    Text(str),
+    CData(str),
+    Comment(str),
+    Pi(str, str),
+    Eof,
+}
+
+// Up to this many attributes, a tag's names are compared with each other as
+// they come; past them, the rest by a map at the end of the tag.
+const MANY_ATTRS: int = 32
+
+// The index of the first attribute whose name an attribute before it has,
+// or -1: past the first MANY_ATTRS (whose names differ).
+fun repeated(attrs: [(str, str)]) -> int {
+    var seen: [str: bool] = [:]
+    var k = 0
+    while k < attrs.len() {
+        if seen.contains(attrs[k].0) {
+            return k
+        }
+        seen[attrs[k].0] = true
+        k += 1
+    }
+    return -1
+}
+
+// Where the reader is.
+pub const BEGIN: int = 0      // nothing read: a byte order mark may come
+const START: int = 1      // at the start: the declaration may come
+const PROLOG: int = 2     // before the root element
+const IN_ROOT: int = 3    // inside the root element
+const AFTER: int = 4      // after the root element
+pub const DONE: int = 5       // `Eof` given (or, as an iterator, an error)
+
+// Reads a text piece by piece. Use it in a `for` loop, or call `read_event()`.
+pub struct XmlReader {
+    priv s: str,
+    priv i: int,
+    // `s` holds the rest of the document; false while a stream reader feeds
+    // it, and then an error may only mean that more bytes are needed
+    priv whole: bool,
+    // the position of `s[0]`, and whether the byte before it was a CR
+    priv base_line: int,
+    priv base_col: int,
+    priv base_cr: bool,
+    priv state: int,
+    priv stack: [str],
+    priv pending_end: bool,  // the last `Start` was an empty element's
+    priv seen_doctype: bool,
+    priv latin1: bool,       // the declaration named ISO-8859-1
+}
+
+// A pull reader at the start of `text`.
+pub fun reader(text: str) -> XmlReader {
+    return XmlReader { s: text, i: 0, whole: true, base_line: 1, base_col: 1, base_cr: false, state: BEGIN, stack: [], pending_end: false, seen_doctype: false, latin1: false }
+}
+
+impl XmlReader {
+    // The next event, or why the text isn't well-formed.
+    #test(reader("<a k='v'>t</a>"))[Ok(Event.Start("a", [("k", "v")]))]
+    #test(reader("x"))[Err(XmlError { kind: XmlErrorKind.TextOutsideRoot, line: 1, col: 1 })]
+    fun read_event(var self) -> Result<Event, XmlError> {
+        if self.pending_end {
+            self.pending_end = false
+            return Ok(self.close())
+        }
+        if self.state == DONE {
+            return Ok(Event.Eof)
+        }
+        if self.state == BEGIN {
+            self.begin()?
+        }
+        let s = self.s
+        let n = s.len()
+        var i = self.i
+        if self.state != IN_ROOT {
+            i = skip_space(s, i)
+            if i > self.i {
+                self.i = i
+                if self.state == START {
+                    self.state = PROLOG
+                }
+            }
+            if i >= n {
+                if !self.whole {
+                    return Err(self.error(XmlErrorKind.UnexpectedEnd, i))
+                }
+                if self.state == AFTER {
+                    self.state = DONE
+                    return Ok(Event.Eof)
+                }
+                return Err(self.error(XmlErrorKind.NoRoot, i))
+            }
+            if s[i] != '<' {
+                return Err(self.error(XmlErrorKind.TextOutsideRoot, i))
+            }
+        } else if i >= n {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, i))
+        } else if s[i] != '<' {
+            return self.text(i)
+        }
+        let r = self.markup(i)
+        if self.state == START {
+            match r {
+                Ok(_) => { self.state = PROLOG }
+                Err(_) => {}
+            }
+        }
+        return r
+    }
+
+    // The byte order mark, and UTF-16, which isn't read.
+    priv fun begin(var self) -> Result<(), XmlError> {
+        let s = self.s
+        let i = self.i
+        if starts_at(s, i, "\u{FEFF}") {
+            self.i = i + 3
+        } else if i + 1 < s.len() {
+            let a = s[i]
+            let b = s[i + 1]
+            if (a == 0xFEu8 && b == 0xFFu8) || (a == 0xFFu8 && b == 0xFEu8) || (a == 0u8 && b == '<') || (a == '<' && b == 0u8) {
+                return Err(self.error(XmlErrorKind.UnsupportedEncoding, i))
+            }
+        }
+        self.state = START
+        return Ok(())
+    }
+
+    // The markup at `at` (a `<`).
+    priv fun markup(var self, at: int) -> Result<Event, XmlError> {
+        let s = self.s
+        if at + 1 >= s.len() {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, at + 1))
+        }
+        let c = s[at + 1]
+        if c == '?' {
+            return self.pi(at)
+        }
+        if c == '!' {
+            if starts_at(s, at, "<!--") {
+                let r = self.scan_comment(at)?
+                self.i = r.1
+                return Ok(Event.Comment(r.0))
+            }
+            if starts_at(s, at, "<![CDATA[") {
+                if self.state != IN_ROOT {
+                    return Err(self.error(XmlErrorKind.MisplacedMarkup, at))
+                }
+                return self.cdata(at)
+            }
+            if starts_at(s, at, "<!DOCTYPE") {
+                if (self.state != START && self.state != PROLOG) || self.seen_doctype {
+                    return Err(self.error(XmlErrorKind.MisplacedMarkup, at))
+                }
+                return self.doctype(at)
+            }
+            if is_cut(s, at, "<!--") || is_cut(s, at, "<![CDATA[") || is_cut(s, at, "<!DOCTYPE") {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, s.len()))
+            }
+            return Err(self.error(XmlErrorKind.Expected("a comment, CDATA or DOCTYPE"), at))
+        }
+        if c == '/' {
+            return self.end_tag(at)
+        }
+        return self.start_tag(at)
+    }
+
+    // A start tag at `at`.
+    priv fun start_tag(var self, at: int) -> Result<Event, XmlError> {
+        if self.state == AFTER {
+            return Err(self.error(XmlErrorKind.MultipleRoots, at))
+        }
+        let s = self.s
+        let n = s.len()
+        let ns = at + 1
+        var i = name_end(s, ns)
+        if i == ns {
+            return Err(self.name_error(ns))
+        }
+        let name = s[ns:i]
+        var attrs: [(str, str)] = []
+        var far: [int] = []     // the offsets of the names past the first MANY_ATTRS
+        var empty = false
+        while true {
+            let ws = i
+            i = skip_space(s, i)
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, i))
+            }
+            let c = s[i]
+            if c == '>' {
+                i += 1
+                break
+            }
+            if c == '/' {
+                if i + 1 >= n {
+                    return Err(self.error(XmlErrorKind.UnexpectedEnd, i + 1))
+                }
+                if s[i + 1] != '>' {
+                    return Err(self.error(XmlErrorKind.Expected("'>'"), i + 1))
+                }
+                empty = true
+                i += 2
+                break
+            }
+            if i == ws {
+                return Err(self.error(XmlErrorKind.Expected("whitespace"), i))
+            }
+            let an = i
+            i = name_end(s, i)
+            if i == an {
+                return Err(self.name_error(an))
+            }
+            let aname = s[an:i]
+            i = skip_space(s, i)
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, i))
+            }
+            if s[i] != '=' {
+                return Err(self.error(XmlErrorKind.Expected("'='"), i))
+            }
+            i = skip_space(s, i + 1)
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, i))
+            }
+            if s[i] != '"' && s[i] != '\'' {
+                return Err(self.error(XmlErrorKind.Expected("a quote"), i))
+            }
+            let v = self.attr_value(i)?
+            if attrs.len() < MANY_ATTRS {
+                for a in attrs {
+                    if a.0 == aname {
+                        return Err(self.error(XmlErrorKind.DuplicateAttribute, an))
+                    }
+                }
+            } else {
+                far.push(an)
+            }
+            attrs.push((aname, v.0))
+            i = v.1
+        }
+        if far.len() > 0 {
+            let k = repeated(attrs)
+            if k >= 0 {
+                return Err(self.error(XmlErrorKind.DuplicateAttribute, far[k - MANY_ATTRS]))
+            }
+        }
+        self.i = i
+        self.stack.push(name)
+        self.state = IN_ROOT
+        self.pending_end = empty
+        return Ok(Event.Start(name, attrs))
+    }
+
+    // The value of the attribute whose quote is at `at`, and the offset
+    // after its closing quote.
+    priv fun attr_value(self, at: int) -> Result<(str, int), XmlError> {
+        let s = self.s
+        let n = s.len()
+        let q = s[at]
+        var i = at + 1
+        var run = i
+        var sb = StringBuilder()
+        var built = false
+        while true {
+            while i < n {
+                let c = s[i]
+                if c < 0x20u8 || c >= 0x80u8 || c == q || c == '<' || c == '&' {
+                    break
+                }
+                i += 1
+            }
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, i))
+            }
+            let c = s[i]
+            if c == q {
+                break
+            }
+            if c == '<' {
+                return Err(self.error(XmlErrorKind.LtInAttribute, i))
+            }
+            if c == '&' {
+                sb.append(s, run, i)
+                built = true
+                let r = self.reference(i)?
+                sb.append(r.0)
+                i = r.1
+                run = i
+            } else if c == '\t' || c == '\n' || c == '\r' {
+                sb.append(s, run, i)
+                sb.append_byte(' ')
+                built = true
+                if c == '\r' && i + 1 < n && s[i + 1] == '\n' {
+                    i += 2
+                } else {
+                    i += 1
+                }
+                run = i
+            } else if c < 0x80u8 {
+                return Err(self.error(XmlErrorKind.InvalidChar, i))
+            } else {
+                let k = char_len(s, i)
+                if k == 0 {
+                    return Err(self.error(XmlErrorKind.InvalidChar, i))
+                }
+                i += k
+            }
+        }
+        if built {
+            sb.append(s, run, i)
+            return Ok((sb.build(), i + 1))
+        }
+        return Ok((s[at + 1:i], i + 1))
+    }
+
+    // An end tag at `at`.
+    priv fun end_tag(var self, at: int) -> Result<Event, XmlError> {
+        if self.state != IN_ROOT {
+            return Err(self.error(XmlErrorKind.MismatchedTag, at))
+        }
+        let s = self.s
+        let n = s.len()
+        let ns = at + 2
+        var i = name_end(s, ns)
+        if i == ns {
+            return Err(self.name_error(ns))
+        }
+        let ne = i
+        i = skip_space(s, i)
+        if i >= n {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, i))
+        }
+        if s[i] != '>' {
+            return Err(self.error(XmlErrorKind.Expected("'>'"), i))
+        }
+        if !same_bytes(s, ns, ne, self.stack[^1]) {
+            return Err(self.error(XmlErrorKind.MismatchedTag, at))
+        }
+        self.i = i + 1
+        return Ok(self.close())
+    }
+
+    // The `End` of the open element.
+    priv fun close(var self) -> Event {
+        let name = self.stack.pop()
+        if self.stack.len() == 0 {
+            self.state = AFTER
+        }
+        return Event.End(name)
+    }
+
+    // A step of `read_event`.
+    fun text(var self, start: int) -> Result<Event, XmlError> {
+        let s = self.s
+        let n = s.len()
+        var i = start
+        var run = start         // the bytes from `run` to `i` are taken as they are
+        var sb = StringBuilder()
+        var built = false       // `sb` holds the text up to `run`
+        var cut = -1            // where text that may go on stops (a stream's)
+        while i < n {
+            var c = s[i]
+            while c >= 0x20u8 && c < 0x80u8 && c != '<' && c != '&' && c != ']' {
+                i += 1
+                if i >= n {
+                    break
+                }
+                c = s[i]
+            }
+            if i >= n || c == '<' {
+                break
+            }
+            if c == '&' {
+                match self.reference(i) {
+                    Ok(r) => {
+                        sb.append(s, run, i)
+                        built = true
+                        sb.append(r.0)
+                        i = r.1
+                        run = i
+                    }
+                    Err(e) => {
+                        if self.whole {
+                            return Err(e)
+                        }
+                        cut = i
+                        break
+                    }
+                }
+            } else if c == ']' {
+                if i + 2 < n {
+                    if s[i + 1] == ']' && s[i + 2] == '>' {
+                        return Err(self.error(XmlErrorKind.CDataEndInText, i))
+                    }
+                } else if !self.whole && (i + 1 >= n || s[i + 1] == ']') {
+                    cut = i
+                    break
+                }
+                i += 1
+            } else if c == '\r' {
+                if i + 1 >= n && !self.whole {
+                    cut = i
+                    break
+                }
+                sb.append(s, run, i)
+                sb.append_byte('\n')
+                built = true
+                i += 1
+                if i < n && s[i] == '\n' {
+                    i += 1
+                }
+                run = i
+            } else if c == '\t' || c == '\n' {
+                i += 1
+            } else if c < 0x80u8 {
+                return Err(self.error(XmlErrorKind.InvalidChar, i))
+            } else {
+                let k = char_len(s, i)
+                if k == 0 {
+                    if !self.whole && char_cut(s, i) {
+                        cut = i
+                        break
+                    }
+                    return Err(self.error(XmlErrorKind.InvalidChar, i))
+                }
+                i += k
+            }
+        }
+        var end = i
+        if cut >= 0 {
+            end = cut
+        } else if i >= n && !self.whole {
+            end = n
+        }
+        if end == start {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, end))
+        }
+        self.i = end
+        if built {
+            sb.append(s, run, end)
+            return Ok(Event.Text(sb.build()))
+        }
+        return Ok(Event.Text(s[start:end]))
+    }
+
+    // What the reference at `at` (its `&`) stands for, and the offset after
+    // its `;`.
+    priv fun reference(self, at: int) -> Result<(str, int), XmlError> {
+        let s = self.s
+        let n = s.len()
+        var i = at + 1
+        if i < n && s[i] == '#' {
+            i += 1
+            var hex = false
+            if i < n && s[i] == 'x' {
+                hex = true
+                i += 1
+            }
+            let digits = i
+            var v = 0
+            while i < n {
+                let d = (s[i] as char).to_digit(if hex { 16 } else { 10 }).unwrap_or(-1)
+                if d < 0 {
+                    break
+                }
+                if v < 0x110000 {
+                    v = v * (if hex { 16 } else { 10 }) + d
+                }
+                i += 1
+            }
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, i))
+            }
+            if i == digits || s[i] != ';' || !is_xml_char(v) {
+                return Err(self.error(XmlErrorKind.InvalidReference, at))
+            }
+            return Ok((f"{v as char}", i + 1))
+        }
+        let end = name_end(s, i)
+        if end >= n {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, end))
+        }
+        if end == i || s[end] != ';' {
+            return Err(self.error(XmlErrorKind.InvalidReference, at))
+        }
+        let t = predefined(s, i, end)
+        if t == "" {
+            return Err(self.error(XmlErrorKind.UndefinedEntity, at))
+        }
+        return Ok((t, end + 1))
+    }
+
+    // A comment at `at`: its text and the offset after its `-->`.
+    priv fun scan_comment(self, at: int) -> Result<(str, int), XmlError> {
+        let s = self.s
+        let n = s.len()
+        var i = at + 4
+        let start = i
+        var run = i
+        var sb = StringBuilder()
+        var built = false
+        while true {
+            while i < n {
+                let c = s[i]
+                if c < 0x20u8 || c >= 0x80u8 || c == '-' {
+                    break
+                }
+                i += 1
+            }
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+            }
+            let c = s[i]
+            if c == '-' {
+                if i + 1 >= n {
+                    return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+                }
+                if s[i + 1] == '-' {
+                    if i + 2 >= n {
+                        return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+                    }
+                    if s[i + 2] == '>' {
+                        break
+                    }
+                    return Err(self.error(XmlErrorKind.InvalidComment, i))
+                }
+                i += 1
+            } else {
+                let k = self.special_char(i)?
+                if k == 0 {
+                    // a CR
+                    sb.append(s, run, i)
+                    sb.append_byte('\n')
+                    built = true
+                    i = past_cr(s, i)
+                    run = i
+                } else {
+                    i += k
+                }
+            }
+        }
+        var t = s[start:i]
+        if built {
+            sb.append(s, run, i)
+            t = sb.build()
+        }
+        return Ok((t, i + 3))
+    }
+
+    // The length of the character at `i`, a control character or one past
+    // ASCII, or 0 for a CR (which the caller turns into LF); an error if XML
+    // doesn't allow it.
+    priv fun special_char(self, i: int) -> Result<int, XmlError> {
+        let c = self.s[i]
+        if c == '\r' {
+            return Ok(0)
+        }
+        if c == '\t' || c == '\n' || (c >= 0x20u8 && c < 0x80u8) {
+            return Ok(1)
+        }
+        if c < 0x80u8 {
+            return Err(self.error(XmlErrorKind.InvalidChar, i))
+        }
+        let k = char_len(self.s, i)
+        if k == 0 {
+            return Err(self.error(XmlErrorKind.InvalidChar, i))
+        }
+        return Ok(k)
+    }
+
+    // The characters from `start` up to `term`, with line ends made LF, and
+    // the offset after `term`.
+    priv fun scan_until(self, start: int, term: str) -> Result<(str, int), XmlError> {
+        let s = self.s
+        let n = s.len()
+        let t0 = term[0]
+        var i = start
+        var run = i
+        var sb = StringBuilder()
+        var built = false
+        while true {
+            while i < n {
+                let c = s[i]
+                if c < 0x20u8 || c >= 0x80u8 || c == t0 {
+                    break
+                }
+                i += 1
+            }
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+            }
+            if s[i] == t0 {
+                if starts_at(s, i, term) {
+                    break
+                }
+                if is_cut(s, i, term) {
+                    return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+                }
+                i += 1
+            } else {
+                let k = self.special_char(i)?
+                if k == 0 {
+                    sb.append(s, run, i)
+                    sb.append_byte('\n')
+                    built = true
+                    i = past_cr(s, i)
+                    run = i
+                } else {
+                    i += k
+                }
+            }
+        }
+        if built {
+            sb.append(s, run, i)
+            return Ok((sb.build(), i + term.len()))
+        }
+        return Ok((s[start:i], i + term.len()))
+    }
+
+    // A CDATA section at `at`.
+    priv fun cdata(var self, at: int) -> Result<Event, XmlError> {
+        let r = self.scan_until(at + 9, "]]>")?
+        self.i = r.1
+        return Ok(Event.CData(r.0))
+    }
+
+    // A processing instruction, or the XML declaration, at `at`.
+    priv fun pi(var self, at: int) -> Result<Event, XmlError> {
+        let r = self.scan_pi(at)?
+        if r.2 < 0 {
+            return self.declaration(at, -r.2)
+        }
+        self.i = r.2
+        return Ok(Event.Pi(r.0, r.1))
+    }
+
+    // A processing instruction at `at`: its target, its data and the offset
+    // after its `?>`; for the XML declaration, where it may stand, the
+    // offset after `<?xml`, negated.
+    priv fun scan_pi(self, at: int) -> Result<(str, str, int), XmlError> {
+        let s = self.s
+        let n = s.len()
+        let ts = at + 2
+        var i = name_end(s, ts)
+        if i == ts {
+            return Err(self.name_error(ts))
+        }
+        let target = s[ts:i]
+        if target.len() == 3 && target.to_lower() == "xml" {
+            if self.state == START && target == "xml" {
+                return Ok(("", "", -i))
+            }
+            return Err(self.error(XmlErrorKind.MisplacedDeclaration, at))
+        }
+        if i >= n {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+        }
+        if starts_at(s, i, "?>") {
+            return Ok((target, "", i + 2))
+        }
+        if !is_space(s[i]) {
+            if is_cut(s, i, "?>") {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+            }
+            return Err(self.error(XmlErrorKind.Expected("whitespace or '?>'"), i))
+        }
+        i = skip_space(s, i)
+        let r = self.scan_until(i, "?>")?
+        return Ok((target, r.0, r.1))
+    }
+
+    // The XML declaration whose `<?xml` is at `at`, from `after` on.
+    priv fun declaration(var self, at: int, after: int) -> Result<Event, XmlError> {
+        let s = self.s
+        let n = s.len()
+        var i = after
+        var d = Declaration { version: "", encoding: "", standalone: "" }
+        var seen = 0                // 1: version, 2: encoding, 3: standalone
+        var enc_at = 0
+        while true {
+            let ws = i
+            i = skip_space(s, i)
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+            }
+            if s[i] == '?' {
+                if i + 1 >= n {
+                    return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+                }
+                if s[i + 1] != '>' {
+                    return Err(self.error(XmlErrorKind.Expected("'?>'"), i))
+                }
+                i += 2
+                break
+            }
+            if i == ws {
+                return Err(self.error(XmlErrorKind.Expected("whitespace"), i))
+            }
+            let ns = i
+            i = name_end(s, i)
+            let name = s[ns:i]
+            i = skip_space(s, i)
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+            }
+            if s[i] != '=' {
+                return Err(self.error(XmlErrorKind.Expected("'='"), i))
+            }
+            i = skip_space(s, i + 1)
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+            }
+            let q = s[i]
+            if q != '"' && q != '\'' {
+                return Err(self.error(XmlErrorKind.Expected("a quote"), i))
+            }
+            let vs = i + 1
+            i = vs
+            while i < n && s[i] != q {
+                i += 1
+            }
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+            }
+            let value = s[vs:i]
+            i += 1
+            if name == "version" && seen == 0 && version_ok(value) {
+                d.version = value
+                seen = 1
+            } else if name == "encoding" && seen == 1 && enc_name_ok(value) {
+                d.encoding = value
+                enc_at = vs
+                seen = 2
+            } else if name == "standalone" && (seen == 1 || seen == 2) && (value == "yes" || value == "no") {
+                d.standalone = value
+                seen = 3
+            } else {
+                return Err(self.error(XmlErrorKind.InvalidDeclaration, ns))
+            }
+        }
+        if seen == 0 {
+            return Err(self.error(XmlErrorKind.InvalidDeclaration, after))
+        }
+        if d.encoding != "" {
+            let e = d.encoding.to_lower()
+            if e == "iso-8859-1" || e == "latin1" || e == "latin-1" || e == "iso_8859-1" || e == "l1" {
+                self.s = s[0:i] + latin1_to_utf8(s[i:])
+                self.latin1 = true
+            } else if e != "utf-8" && e != "utf8" && e != "us-ascii" && e != "ascii" {
+                return Err(self.error(XmlErrorKind.UnsupportedEncoding, enc_at))
+            }
+        }
+        self.i = i
+        self.state = PROLOG
+        return Ok(Event.Declaration(d))
+    }
+
+    // A DOCTYPE at `at`, its internal subset skipped.
+    fun doctype(var self, at: int) -> Result<Event, XmlError> {
+        let s = self.s
+        let n = s.len()
+        var i = at + 9
+        if i >= n {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+        }
+        if !is_space(s[i]) {
+            return Err(self.error(XmlErrorKind.Expected("whitespace"), i))
+        }
+        i = skip_space(s, i)
+        let ns = i
+        i = name_end(s, i)
+        if i == ns {
+            return Err(self.name_error(ns))
+        }
+        let ws = i
+        i = skip_space(s, i)
+        if i > ws && (starts_at(s, i, "SYSTEM") || starts_at(s, i, "PUBLIC")) {
+            let public = s[i] == 'P'
+            i += 6
+            if public {
+                i = self.literal(i, true)?
+            }
+            i = self.literal(i, false)?
+            i = skip_space(s, i)
+        }
+        if i < n && s[i] == '[' {
+            i = self.subset(i + 1)?
+            i = skip_space(s, i)
+        }
+        if i >= n {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+        }
+        if s[i] != '>' {
+            return Err(self.error(XmlErrorKind.Expected("'>'"), i))
+        }
+        self.i = i + 1
+        self.seen_doctype = true
+        return Ok(Event.Doctype(s[at + 9:i].trim()))
+    }
+
+    // A quoted literal after whitespace from `at` on (a public id's
+    // characters if `pubid`); the offset after its closing quote.
+    priv fun literal(self, at: int, pubid: bool) -> Result<int, XmlError> {
+        let s = self.s
+        let n = s.len()
+        var i = skip_space(s, at)
+        if i >= n {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+        }
+        if i == at {
+            return Err(self.error(XmlErrorKind.Expected("whitespace"), i))
+        }
+        let q = s[i]
+        if q != '"' && q != '\'' {
+            return Err(self.error(XmlErrorKind.Expected("a quote"), i))
+        }
+        i += 1
+        while i < n && s[i] != q {
+            if pubid && !is_pubid_char(s[i]) {
+                return Err(self.error(XmlErrorKind.InvalidChar, i))
+            }
+            let k = self.special_char(i)?
+            i += if k == 0 { 1 } else { k }
+        }
+        if i >= n {
+            return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+        }
+        return Ok(i + 1)
+    }
+
+    // An internal subset from `at` on, skipped: its declarations, comments,
+    // processing instructions and parameter-entity references. The offset
+    // after its `]`.
+    priv fun subset(self, at: int) -> Result<int, XmlError> {
+        let s = self.s
+        let n = s.len()
+        var i = at
+        while true {
+            i = skip_space(s, i)
+            if i >= n {
+                return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+            }
+            let c = s[i]
+            if c == ']' {
+                return Ok(i + 1)
+            }
+            if starts_at(s, i, "<!--") {
+                i = self.scan_comment(i)?.1
+            } else if starts_at(s, i, "<?") {
+                let r = self.scan_pi(i)?
+                if r.2 < 0 {
+                    return Err(self.error(XmlErrorKind.MisplacedDeclaration, i))
+                }
+                i = r.2
+            } else if starts_at(s, i, "<!") {
+                // a declaration, up to the `>` outside its quotes
+                i += 2
+                while i < n && s[i] != '>' {
+                    if s[i] == '"' || s[i] == '\'' {
+                        let q = s[i]
+                        i += 1
+                        while i < n && s[i] != q {
+                            let k = self.special_char(i)?
+                            i += if k == 0 { 1 } else { k }
+                        }
+                        if i >= n {
+                            return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+                        }
+                    }
+                    let k = self.special_char(i)?
+                    i += if k == 0 { 1 } else { k }
+                }
+                if i >= n {
+                    return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+                }
+                i += 1
+            } else if c == '%' {
+                let e = name_end(s, i + 1)
+                if e >= n {
+                    return Err(self.error(XmlErrorKind.UnexpectedEnd, n))
+                }
+                if e == i + 1 || s[e] != ';' {
+                    return Err(self.error(XmlErrorKind.InvalidReference, i))
+                }
+                i = e + 1
+            } else {
+                return Err(self.error(XmlErrorKind.Expected("a markup declaration"), i))
+            }
+        }
+        unreachable()
+    }
+
+    // The error for a missing name at `at`: the end, a character XML
+    // doesn't allow, or another one.
+    priv fun name_error(self, at: int) -> XmlError {
+        let s = self.s
+        if at >= s.len() {
+            return self.error(XmlErrorKind.UnexpectedEnd, at)
+        }
+        if s[at] >= 0x80u8 && char_len(s, at) == 0 {
+            return self.error(XmlErrorKind.InvalidChar, at)
+        }
+        return self.error(XmlErrorKind.InvalidName, at)
+    }
+
+    // An error at byte offset `at`: its line and column counted from the
+    // start, as an error is rare. While a stream feeds the reader, a
+    // position isn't needed yet.
+    priv fun error(self, kind: XmlErrorKind, at: int) -> XmlError {
+        if !self.whole {
+            return XmlError { kind: kind, line: 0, col: 0 }
+        }
+        let p = advance(self.s, at, Pos { line: self.base_line, col: self.base_col, cr: self.base_cr })
+        return XmlError { kind: kind, line: p.line, col: p.col }
+    }
+}
+
+impl Iterator<Result<Event, XmlError>> for XmlReader {
+    // The next event; none after the root and after an error.
+    fun next(var self) -> Option<Result<Event, XmlError>> {
+        if self.state == DONE {
+            return None
+        }
+        let r = self.read_event()
+        match r {
+            Ok(ev) => {
+                match ev {
+                    Eof => { return None }
+                    _ => { return Some(Ok(ev)) }
+                }
+            }
+            Err(e) => {
+                self.state = DONE
+                return Some(Err(e))
+            }
+        }
+    }
+}
+
+// A line, a column and whether the last byte was a CR.
+pub struct Pos {
+    line: int,
+    col: int,
+    cr: bool,
+}
+
+// `p` moved over the bytes of `s` up to `end`.
+pub fun advance(s: str, end: int, p: Pos) -> Pos {
+    var line = p.line
+    var col = p.col
+    var cr = p.cr
+    var k = 0
+    while k < end && k < s.len() {
+        let c = s[k]
+        if c == '\n' {
+            if !cr {
+                line += 1
+                col = 1
+            }
+            cr = false
+        } else if c == '\r' {
+            line += 1
+            col = 1
+            cr = true
+        } else {
+            if c < 0x80u8 || c >= 0xC0u8 {
+                col += 1    // not a UTF-8 continuation byte
+            }
+            cr = false
+        }
+        k += 1
+    }
+    return Pos { line: line, col: col, cr: cr }
+}

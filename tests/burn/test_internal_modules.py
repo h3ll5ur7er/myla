@@ -699,6 +699,29 @@ class PassedOn(_Tree):
         self.assertEqual(self.told('import mail\n\nfun main() {\n    mail.letter("a").nope()\n}\n'),
                          "type error: type 'mail.Letter' has no method 'nope'")
 
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_a_native_case_takes_the_public_module_s_type(self) -> None:
+        # MYLA-2355: the harness imports the types of a case's value, from
+        # where a program can
+        box = "import mail.box as box\n\n#test()[box.Stamp.Blue]\nfun stamp() -> box.Stamp { return box.Stamp.Blue }\n"
+        mail = """import mail
+from mail import Mark
+
+#test("a")[mail.letter("a")]
+#test("a")[mail.letter("b")]
+fun a_letter(text: str) -> mail.Letter { return mail.letter(text) }
+
+#test(true)[Some(Mark.Red)]
+#test(false)[None]
+fun mark(red: bool) -> Option<Mark> { return if red { Some(Mark.Red) } else { None } }
+"""
+        for name, source, passed in (("by_the_box.my", box, "1/1"), ("by_the_root.my", mail, "3/4")):
+            with self.subTest(program=name):
+                path = self.program(name, source)
+                interp, native = (self.run_myla("test", path, "--package", f"mail={self.mail}", *flags) for flags in ([], ["--native"]))
+                self.assertIn(f"{passed} passed.", interp.stdout, interp.stderr)
+                self.assertEqual((native.stdout, native.stderr, native.returncode), (interp.stdout, interp.stderr, interp.returncode))
+
     def test_inside_the_package_a_part_has_its_own_name(self) -> None:
         path = os.path.join(self.tmp, "inside", "mail.my")
         _write(os.path.dirname(path), {**MAIL_FILES, "mail.my": "from .message import letter\n\nfun f() -> int {\n    return letter(\"a\")\n}\n"})
@@ -797,7 +820,8 @@ class Carried(_Tree):
     def test_the_parts_of_a_module_of_std(self) -> None:
         # MYLA-2004: a folder's parts, also of a folder in a folder, whose
         # root and neighbours are public
-        for part in ("std.regex.dfa", "std.image.jpeg.tables"):
+        for part in ("std.regex.dfa", "std.image.jpeg.tables", "std.http.wire", "std.font.sfnt", "std.i18n.plural",
+                     "std.compress.inflate", "std.data.xml.reader", "std.dbus.bus"):
             path = self.program("part.my", f"import {part} as part\n\nfun main() {{ }}\n")
             for flags in ([], ["--stdlib", STDLIB_ROOT]):
                 with self.subTest(part=part, flags=flags):
@@ -805,9 +829,43 @@ class Carried(_Tree):
                     self.assertEqual((proc.stdout, proc.returncode), ("", 1))
                     self.assertTrue(proc.stderr.startswith(
                         f"module error: cannot import '{part}': the module is internal to the standard library\n"), proc.stderr)
-        path = self.program("whole.my", "import std.regex\nimport std.image.jpeg\nimport std.image.png\nimport std.image\n\nfun main() { }\n")
+        path = self.program("whole.my", "import std.regex\nimport std.http\nimport std.font\nimport std.i18n\nimport std.compress\nimport std.data.xml\nimport std.dbus\nimport std.image.jpeg\nimport std.image.png\nimport std.image\n\nfun main() { }\n")
         proc = self.run_myla("check", path, "--stdlib", STDLIB_ROOT)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("ok\n", "", 0))
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_native_cases_with_the_types_of_split_modules(self) -> None:
+        # MYLA-2355: each of these types lives in an internal part
+        path = self.program("split.my", """import std.http as http
+import std.font as font
+import std.i18n as i18n
+import std.compress as compress
+import std.data.xml as xml
+import std.dbus as dbus
+
+#test("")[http.HttpError.TimedOut]
+fun a(s: str) -> http.HttpError { return http.HttpError.TimedOut }
+
+#test([])[Some(font.FontError.Truncated)]
+fun b(f: [uint8]) -> Option<font.FontError> { return match font.parse(f) { Ok(x) => None, Err(e) => Some(e) } }
+
+#test("n")[i18n.message("", "n").with_int("k", 1)]
+fun c(key: str) -> i18n.Message { return i18n.message("", key).with_int("k", 1) }
+
+#test([])[Err(compress.CompressError.Truncated)]
+fun d(z: [uint8]) -> Result<[uint8], compress.CompressError> { return compress.inflate(z) }
+
+#test("<a>b</a>")[Some(xml.element("a", [], [xml.Node.Text("b")]))]
+fun e(s: str) -> Option<xml.Element> { return match xml.parse(s) { Ok(x) => Some(x), Err(e) => None } }
+
+#test("b")[dbus.Value.Str("b")]
+fun f(s: str) -> dbus.Value { return dbus.Value.Str(s) }
+""")
+        for flags in ([], ["--stdlib", STDLIB_ROOT]):          # carried, and from disk
+            with self.subTest(flags=flags):
+                interp, native = (self.run_myla("test", path, *flags, *more) for more in ([], ["--native"]))
+                self.assertIn("6/6 passed.", interp.stdout, interp.stderr)
+                self.assertEqual((native.stdout, native.stderr, native.returncode), (interp.stdout, interp.stderr, interp.returncode))
 
 
 def _documented(package: str, *flags: str) -> list[str]:

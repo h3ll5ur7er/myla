@@ -1,0 +1,699 @@
+// std.data.xml.cases: the tests. No module imports it, so no program loads it.
+
+from std.io import Read
+from std.ioerror import IoError
+import std.bytes as bytes_m
+import std.str as str_m // `ends_with`, `repeat`, `split`, `starts_with`
+import std.list as list_m // `join`
+import std.option as option_m // `unwrap_or`
+from .tree import XmlErrorKind, Node, element
+from .parse import parse, parse_document, parse_stream
+from .reader import Event, reader
+from .stream import stream_reader
+from .text import utf8_len
+from .write import to_string, pretty
+
+// --- Test functions ---------------------------------------------------------------
+
+// The events of `text` written as one line each, or the error.
+fun events_of(text: str) -> [str] {
+    var out: [str] = []
+    var r = reader(text)
+    while true {
+        match r.read_event() {
+            Ok(ev) => {
+                out.push(show(ev))
+                match ev {
+                    Eof => { return out }
+                    _ => {}
+                }
+            }
+            Err(e) => {
+                out.push(f"error {e}")
+                return out
+            }
+        }
+    }
+    unreachable()
+}
+
+// An event as a line of text.
+fun show(ev: Event) -> str {
+    return match ev {
+        Declaration(d) => f"decl {d.version} {d.encoding} {d.standalone}"
+        Doctype(t) => f"doctype {t}"
+        Start(name, attrs) => {
+            var sb = StringBuilder()
+            sb.append("start ")
+            sb.append(name)
+            for a in attrs {
+                sb.append(f" {a.0}={a.1}")
+            }
+            sb.build()
+        }
+        End(name) => f"end {name}"
+        Text(t) => f"text {t}"
+        CData(t) => f"cdata {t}"
+        Comment(t) => f"comment {t}"
+        Pi(t, d) => f"pi {t} {d}"
+        Eof => "eof"
+    }
+}
+
+#test
+fun pull_events() {
+    let got = events_of("<?xml version='1.0' encoding='utf-8' standalone='yes'?>\n<!DOCTYPE r SYSTEM 'r.dtd'>\n<!--c--><r a='1'><e/>t&amp;<![CDATA[<x>]]></r> <?p q?>\n")
+    let want = ["decl 1.0 utf-8 yes", "doctype r SYSTEM 'r.dtd'", "comment c", "start r a=1", "start e", "end e", "text t&", "cdata <x>", "end r", "pi p q", "eof"]
+    assert(got == want, got.join("|"))
+    assert(events_of("<a>") == ["start a", "error 1:4: the text ends inside markup or with an element open"], "an element left open")
+}
+
+#test
+fun iterator() {
+    var names: [str] = []
+    var errors = 0
+    for ev in reader("<a><b/><c>x</c></a>") {
+        match ev {
+            Ok(Start(name, _)) => names.push(name)
+            Ok(_) => {}
+            Err(_) => { errors += 1 }
+        }
+    }
+    assert(names == ["a", "b", "c"] && errors == 0, names.join(" "))
+    var n = 0
+    for ev in reader("<a></b>") {
+        n += 1
+    }
+    assert(n == 2, "an error ends the iterator") // the start, then the error
+}
+
+#test
+fun documents() {
+    match parse_document("<?xml version=\"1.0\"?><!DOCTYPE r><!--a--><r/><?z?><!--b-->") {
+        Ok(d) => {
+            match d.declaration {
+                Some(decl) => assert(decl.version == "1.0" && decl.encoding == "", "the declaration")
+                None => assert(false, "no declaration")
+            }
+            assert(d.doctype.unwrap_or("") == "r", "the doctype")
+            assert(d.prolog == [Node.Comment("a")], "the prolog")
+            assert(d.epilog == [Node.Pi("z", ""), Node.Comment("b")], "the epilog")
+            assert(d.root.name == "r", "the root")
+        }
+        Err(e) => assert(false, f"{e}")
+    }
+}
+
+#test
+fun latin1() {
+    var sb = StringBuilder()
+    sb.append("<?xml version='1.0' encoding='ISO-8859-1'?><a b='\"")
+    sb.append_byte(0xE9u8)
+    sb.append("\"'>caf")
+    sb.append_byte(0xE9u8)
+    sb.append("</a>")
+    match parse(sb.build()) {
+        Ok(e) => assert(to_string(e) == "<a b=\"&quot;é&quot;\">café</a>", to_string(e))
+        Err(e) => assert(false, f"{e}")
+    }
+    // without the declaration, the byte isn't UTF-8
+    var bad = StringBuilder()
+    bad.append("<a>")
+    bad.append_byte(0xE9u8)
+    bad.append("</a>")
+    match parse(bad.build()) {
+        Ok(_) => assert(false, "a byte that isn't UTF-8")
+        Err(e) => assert(e.kind == XmlErrorKind.InvalidChar && e.col == 4, f"{e}")
+    }
+    // a lone continuation byte right after a name, which a slice ends beside
+    // (D174; the module copied the name through a builder before)
+    for head in ["<a", "<a b", "<?p", "<?xml version"] {
+        var sb2 = StringBuilder()
+        sb2.append(head)
+        sb2.append_byte(0xA9u8)
+        sb2.append("='1'?><a/>")
+        match parse(sb2.build()) {
+            Ok(_) => assert(false, head)
+            Err(e) => {}
+        }
+    }
+}
+
+// What `to_string` writes, `parse` reads back as it was.
+#test
+fun round_trip() {
+    let e = element("r", [("a", "x \"y\" & 'z' <\t\n\r>")], [
+        Node.Text("t <&> ]]> \r\n end"),
+        Node.Element(element("é", [], [Node.Pi("p", "d"), Node.Comment(" c ")])),
+        Node.Text("\u{10FFFF}"),
+    ])
+    let text = to_string(e)
+    match parse(text) {
+        Ok(back) => assert(back == e, to_string(back))
+        Err(err) => assert(false, f"{err}: {text}")
+    }
+    match parse(pretty(e)) {
+        Ok(back) => assert(back == e, "mixed content stays as it is")
+        Err(err) => assert(false, f"{err}")
+    }
+}
+
+// A stream that gives its bytes in pieces of 1 to `most` bytes, or fails
+// once `fail_at` bytes are given (-1: never).
+struct Trickle {
+    data: str,
+    pos: int,
+    step: int,
+    most: int,
+    fail_at: int,
+}
+
+impl Read for Trickle {
+    fun read(var self, n: int) -> Result<[uint8], IoError> {
+        if self.fail_at >= 0 && self.pos >= self.fail_at {
+            return Err(IoError.BrokenPipe)
+        }
+        self.step = self.step % self.most + 1
+        var end = self.pos + self.step
+        if end > self.pos + n {
+            end = self.pos + n
+        }
+        if end > self.data.len() {
+            end = self.data.len()
+        }
+        if self.fail_at >= 0 && end > self.fail_at {
+            end = self.fail_at
+        }
+        var out = StringBuilder()
+        out.append(self.data, self.pos, end)
+        self.pos = end
+        return Ok(bytes_m.from_str(out.build()))
+    }
+}
+
+// The events a stream reader gives for `text` in pieces of 1 to `most`
+// bytes, texts that follow each other joined.
+fun stream_events(text: str, most: int) -> [str] {
+    return stream_events_until(text, most, -1)
+}
+
+// The same of a stream that fails once `fail_at` bytes are given.
+fun stream_events_until(text: str, most: int, fail_at: int) -> [str] {
+    var out: [str] = []
+    var r = stream_reader(Trickle { data: text, pos: 0, step: 0, most: most, fail_at: fail_at })
+    var pending = ""
+    while true {
+        match r.read_event() {
+            Ok(ev) => {
+                match ev {
+                    Text(t) => { pending = pending + t }
+                    _ => {
+                        if pending != "" {
+                            out.push(show(Event.Text(pending)))
+                            pending = ""
+                        }
+                        out.push(show(ev))
+                        match ev {
+                            Eof => { return out }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                if pending != "" {
+                    out.push(show(Event.Text(pending)))
+                }
+                out.push(f"error {e}")
+                return out
+            }
+        }
+    }
+    unreachable()
+}
+
+#test
+fun streams() {
+    let texts = [
+        "\u{FEFF}<?xml version='1.0'?>\r\n<!DOCTYPE r [<!ENTITY x 'y'>]><r a='1&#x20AC;\r\n'>t\r\nü€😀 &lt;&amp;]] ]> <![CDATA[x]]]]><e/><!--c\r--><?p d\r\n?></r>\r\n",
+        "<a>\r\n\r\n]]]</a>",
+        "<a>&#1234567;</a>",
+        "<a>x</a><b/>",
+        "<?xml version='1.0' encoding='latin1'?><a>x</a>",
+        "\n\n  <a>\n<b>&bad;</b></a>",
+        "<a>]]></a>",
+        "<a>",
+        "",
+    ]
+    // ISO-8859-1, its bytes past ASCII held back where a chunk cuts them
+    for pad in 0..8 {
+        var sb = StringBuilder()
+        sb.append("<?xml version='1.0' encoding='ISO-8859-1'")
+        sb.append(" ".repeat(pad))
+        sb.append("?><a>")
+        for k in 0..12 {
+            sb.append_byte(0xC3u8)
+            sb.append_byte(0xA9u8)
+        }
+        sb.append("</a>")
+        let latin = sb.build()
+        for most in 1..24 {
+            assert(stream_events(latin, most) == events_of(latin), f"ISO-8859-1 in pieces of {most}")
+        }
+    }
+    for t in texts {
+        let want = events_of(t)
+        for most in [1, 2, 3, 7, 64] {
+            let got = stream_events(t, most)
+            assert(got == want, f"{most}: {got.join("|")} for {want.join("|")}")
+        }
+    }
+    // a text split by the chunks is one `Text` in the tree
+    let doc = "<a>a long text, &amp; <![CDATA[more]]> of it<b/></a>"
+    match parse_stream(Trickle { data: doc, pos: 0, step: 0, most: 3, fail_at: -1 }) {
+        Ok(d) => assert(d.root.children == [Node.Text("a long text, & more of it"), Node.Element(element("b", [], []))], to_string(d.root))
+        Err(e) => assert(false, f"{e}")
+    }
+}
+
+// A long event over short reads is read again a logarithmic number of
+// times, not once a read (MYLA-460): 250,000 bytes in reads of 1 to 16.
+#test
+fun stream_long_event() {
+    var sb = StringBuilder()
+    sb.append("<a v=\"")
+    var k = 0
+    while k < 250000 {
+        sb.append_byte('q')
+        k += 1
+    }
+    sb.append("\">")
+    sb.append("t".repeat(1000))
+    sb.append("</a>")
+    var r = stream_reader(Trickle { data: sb.build(), pos: 0, step: 0, most: 16, fail_at: -1 })
+    var texts = 0
+    while true {
+        match r.read_event() {
+            Ok(Start(name, attrs)) => assert(name == "a" && attrs.len() == 1 && attrs[0].1.len() == 250000, "the attribute")
+            Ok(Text(t)) => { texts += t.len() }
+            Ok(Eof) => {
+                assert(texts == 1000, f"{texts}")
+                return
+            }
+            Ok(_) => {}
+            Err(e) => {
+                assert(false, f"{e}")
+                return
+            }
+        }
+    }
+}
+
+// An event whole in the bytes read is given before the next read, which
+// may block (a pipe whose sender waits for an answer): here the stream fails
+// after the first part of each document, which holds `k` events whole
+// (MYLA-460, the review's B4).
+#test
+fun stream_gives_whole_events() {
+    let docs = [
+        ("<s><m v=\"0000000000\"/>", "</s>", 3),
+        ("<s>", "</s>", 1),
+        ("<?xml version='1.0'?>", "<s/>", 1),
+        ("<!DOCTYPE s [<!ENTITY x 'y>'> <!-- ]> -->]>", "<s/>", 1),
+        ("<s a='>' b=\"'>\">", "</s>", 1),
+        ("<s><!-- c -> d - -->", "</s>", 2),
+        ("<s><!---->", "</s>", 2),
+        ("<s><?p a>b??>", "</s>", 2),
+        ("<s><![CDATA[x]>]]]]>", "</s>", 2),
+        ("<s><t>u&amp;</t>", "</s>", 4),
+        ("<s>\r\n<t/>", "</s>", 4),
+        ("<s>é]<t/>", "</s>", 4),
+        ("\u{FEFF}<s>", "</s>", 1),
+        ("<s></s>", "", 2),
+    ]
+    for d in docs {
+        let want = events_of(d.0 + d.1)
+        for most in [1, 2, 3, 7, 64] {
+            let got = stream_events_until(d.0 + d.1, most, d.0.len())
+            assert(got.len() == d.2 + 1 && got[:d.2] == want[:d.2] && got[d.2].ends_with("the stream failed"), f"{d.0} in pieces of {most}: {got.join("|")}")
+        }
+    }
+}
+
+#test
+fun stream_failure() {
+    var r = stream_reader(Trickle { data: "<a>\n<b>xyz</b></a>", pos: 0, step: 0, most: 1, fail_at: 6 })
+    while true {
+        match r.read_event() {
+            Ok(_) => {}
+            Err(e) => {
+                assert(e.kind == XmlErrorKind.Io && e.line == 2, f"{e}")
+                match r.io_error() {
+                    Some(IoError.BrokenPipe) => {}
+                    _ => assert(false, "the cause")
+                }
+                return
+            }
+        }
+    }
+}
+
+// A stream that gives `data` in parts, which end at the offsets `cuts` (the
+// last at the end), and fails once after each part, as a read that would
+// block does on a stream that doesn't wait; the read after a failure goes on.
+struct Pieces {
+    data: str,
+    cuts: [int],
+    next: int,      // the part being given
+    pos: int,       // the bytes given
+    failures: int,
+}
+
+impl Read for Pieces {
+    fun read(var self, n: int) -> Result<[uint8], IoError> {
+        if self.failures < self.next {
+            self.failures += 1
+            return Err(IoError.Other(11))
+        }
+        if self.next >= self.cuts.len() {
+            return Ok([])
+        }
+        var end = self.cuts[self.next]
+        if end - self.pos > n {
+            end = self.pos + n
+        }
+        var out = StringBuilder()
+        out.append(self.data, self.pos, end)
+        self.pos = end
+        while self.next < self.cuts.len() && self.cuts[self.next] <= self.pos {
+            self.next += 1
+        }
+        return Ok(bytes_m.from_str(out.build()))
+    }
+}
+
+// The events of the whole `text`, each with the offsets it starts and ends at.
+fun event_spans(text: str) -> [(str, int, int)] {
+    var out: [(str, int, int)] = []
+    var r = reader(text)
+    while true {
+        let a = r.i
+        match r.read_event() {
+            Ok(ev) => {
+                out.push((show(ev), a, r.i))
+                match ev {
+                    Eof => { return out }
+                    _ => {}
+                }
+            }
+            Err(e) => {
+                out.push((f"error {e}", a, r.i))
+                return out
+            }
+        }
+    }
+    unreachable()
+}
+
+// Up to where the text that starts at `a` is sure when the bytes end at `k`:
+// before a reference without its `;` yet, a `]` or `]]` at the end (which may
+// start `]]>`), a CR at the end (which may start a CRLF), or a character the
+// end cuts.
+#test("<a>x]]", 3, 6)[4]
+#test("<a>x]y", 3, 6)[6]
+#test("<a>x&amp;y&l", 3, 12)[10]
+#test("<a>x\r", 3, 5)[4]
+#test("<a>x\u{f6}", 3, 5)[4]
+#test("<a>x\u{f6}", 3, 6)[6]
+fun text_held(s: str, a: int, k: int) -> int {
+    var amp = -1
+    var i = a
+    while i < k {
+        if s[i] == '&' {
+            amp = i
+        } else if s[i] == ';' {
+            amp = -1
+        }
+        i += 1
+    }
+    if amp >= 0 {
+        return amp
+    }
+    if k - a >= 2 && s[k - 1] == ']' && s[k - 2] == ']' {
+        return k - 2
+    }
+    if k > a && (s[k - 1] == ']' || s[k - 1] == '\r') {
+        return k - 1
+    }
+    var j = k - 1
+    while j > a && s[j] >= 0x80u8 && s[j] < 0xC0u8 {
+        j -= 1
+    }
+    if j >= a && s[j] >= 0xC0u8 && j + utf8_len(s[j]) > k {
+        return j
+    }
+    return k
+}
+
+// What a stream reader must have given of `text` (its events `spans`) once
+// it has read `k` bytes: every event they hold, and of a text they cut what
+// is sure (`text_held`), texts that follow each other joined.
+fun events_by(text: str, spans: [(str, int, int)], k: int) -> [str] {
+    var out: [str] = []
+    for sp in spans {
+        if sp.0.starts_with("text ") && sp.2 >= k {
+            let e = text_held(text, sp.1, k)
+            if e > sp.1 {
+                var sb = StringBuilder()
+                sb.append("<r>")
+                sb.append(text, sp.1, e)
+                sb.append("</r>")
+                match parse(sb.build()) {
+                    Ok(root) => out.push(show(Event.Text(root.text())))
+                    Err(err) => out.push(f"error {err}")
+                }
+            }
+            return out
+        }
+        if sp.2 > k || sp.0 == "eof" {
+            return out
+        }
+        out.push(sp.0)
+    }
+    return out
+}
+
+// Whether a stream reader gives the events of `text` in the parts that end at
+// `cuts` as the text reader does, and before each failure of the stream
+// after a part every event the bytes so far hold: an empty text, or what it
+// gave.
+fun stream_check(text: str, cuts: [int]) -> str {
+    let spans = event_spans(text)
+    var out: [str] = []
+    var pending = ""
+    var r = stream_reader(Pieces { data: text, cuts: cuts, next: 0, pos: 0, failures: 0 })
+    while true {
+        match r.read_event() {
+            Ok(Text(t)) => { pending = pending + t }
+            Ok(ev) => {
+                if pending != "" {
+                    out.push(show(Event.Text(pending)))
+                    pending = ""
+                }
+                out.push(show(ev))
+                match ev {
+                    Eof => {
+                        var want: [str] = []
+                        for sp in spans {
+                            want.push(sp.0)
+                        }
+                        if out != want {
+                            return f"in the end {out.join("|")}"
+                        }
+                        return ""
+                    }
+                    _ => {}
+                }
+            }
+            Err(e) => {
+                if e.kind != XmlErrorKind.Io {
+                    return f"error {e}"
+                }
+                let k = r.src[0].pos
+                var got = out
+                if pending != "" {
+                    got.push(show(Event.Text(pending)))
+                }
+                let want = events_by(text, spans, k)
+                if got != want {
+                    return f"after {k} bytes {got.join("|")}, not {want.join("|")}"
+                }
+            }
+        }
+    }
+    unreachable()
+}
+
+// The stream reader gives an event as soon as the bytes read hold it
+// (MYLA-797), and loses nothing to a failed read (a read that would block,
+// MYLA-857): each document cut in two at every byte, and in pieces of
+// every size, with a failure after each part.
+#test
+fun stream_every_cut() {
+    let docs = [
+        "\u{FEFF}<?xml version='1.0'?>\r\n<!DOCTYPE r [<!ENTITY x 'y'>]><r a='1&#x20AC;\r\n'>t\r\nü€😀 &lt;&amp;]] ]> <![CDATA[x]]]]><e/><!--c\r--><?p d\r\n?></r>\r\n",
+        "<s>Gruesse aus K\u{f6}ln<m/></s>",
+        "<log>value [1]\n</log>",
+        "<a>\r\n\r\n]]]x]<b/>]]</a>",
+        "<s><m v=\"0000000000\"/><t>u&amp;&#x1F600;</t>\r\n<é a='ü'>€😀</é></s>",
+        "<!DOCTYPE s PUBLIC \"-//a//b\" 'u>[v' [<!ENTITY % p \"q>]\"> %p; <?pi ]>?> <!-- ]>'\" --> <!ATTLIST s a CDATA '>]'>]><s a='>' b=\"'>\"/>",
+        "<s><!-- c -> d - --><!----><?p a>b??><![CDATA[x]>]]]]></s>",
+    ]
+    for d in docs {
+        let n = d.len()
+        for k in 1..n {
+            let got = stream_check(d, [k, n])
+            assert(got == "", f"{d} cut at {k}: {got}")
+        }
+        for m in 1..n + 1 {
+            var cuts: [int] = []
+            var k = m
+            while k < n {
+                cuts.push(k)
+                k += m
+            }
+            cuts.push(n)
+            let got = stream_check(d, cuts)
+            assert(got == "", f"{d} in pieces of {m}: {got}")
+        }
+    }
+}
+
+// A document long in each kind of event the reader may wait for the end of.
+fun long_doc(kind: str, n: int) -> str {
+    var sb = StringBuilder()
+    if kind == "attr" {
+        sb.append("<a v=\"")
+        sb.append("q".repeat(n))
+        sb.append("\"/>")
+    } else if kind == "comment" {
+        sb.append("<a><!--")
+        sb.append("> ".repeat(n / 2))
+        sb.append("--></a>")
+    } else if kind == "cdata" {
+        sb.append("<a><![CDATA[")
+        sb.append("]>".repeat(n / 2))
+        sb.append("]]></a>")
+    } else if kind == "pi" {
+        sb.append("<a><?p ")
+        sb.append("> ".repeat(n / 2))
+        sb.append("?></a>")
+    } else if kind == "doctype" {
+        sb.append("<!DOCTYPE a [")
+        sb.append("<!ENTITY e 'v'>".repeat(n / 15))
+        sb.append("]><a/>")
+    } else if kind == "tagquotes" {
+        sb.append("<a")
+        var i = 0
+        while i < n / 8 {
+            sb.append(f" a{i}='>'")
+            i += 1
+        }
+        sb.append("/>")
+    } else if kind == "text" {
+        sb.append("<a>")
+        sb.append("\u{e9}]&amp;\r\n".repeat(n / 10))
+        sb.append("</a>")
+    } else {
+        sb.append("<a>&#")
+        sb.append("0".repeat(n))
+        sb.append("65;</a>")
+    }
+    return sb.build()
+}
+
+// However short the reads, the reader's work is linear (MYLA-460,
+// MYLA-797): the bytes it gathers and lexes again stay below four times the
+// document's (once read in one piece; the doubling reads make it at most
+// three), a measure the machine's load doesn't change. Before, a DOCTYPE was
+// lexed again at each of its declarations: 4,000 bytes in reads of 1 byte
+// gathered 540,166.
+#test
+fun stream_work_is_linear() {
+    for kind in ["attr", "comment", "cdata", "pi", "doctype", "tagquotes", "text", "ref"] {
+        let d = long_doc(kind, 4000)
+        for most in [1, 16] {
+            var r = stream_reader(Trickle { data: d, pos: 0, step: 0, most: most, fail_at: -1 })
+            while true {
+                match r.read_event() {
+                    Ok(Eof) => { break }
+                    Ok(_) => {}
+                    Err(e) => {
+                        assert(false, f"{kind}: {e}")
+                        break
+                    }
+                }
+            }
+            assert(r.work < 4 * d.len(), f"{kind} in reads of 1 to {most}: {r.work} bytes lexed for {d.len()}")
+        }
+    }
+}
+
+// Nesting has no limit: the reader, the tree builder and the writer loop
+// over stacks, not recursions (natively a million levels work, and the
+// release of such a tree runs in a bounded stack on every target since
+// MYLA-389). 1000 here: interpreted, 100,000 levels take a minute.
+#test
+fun deep() {
+    let text = nested(1000)
+    match parse(text) {
+        Ok(e) => {
+            assert(to_string(e) == text, "written back")
+            assert(e.text() == "x", "the text")
+        }
+        Err(e) => assert(false, f"{e}")
+    }
+    match parse(nested(100)) {
+        Ok(e) => {
+            let lines = pretty(e, 1).split("\n")
+            // three lines a level, but one for the innermost, which holds text
+            assert(lines.len() == 3 * 99 + 1 && lines[2 * 98 + 1] == " ".repeat(99) + "<b/>", "indented")
+            assert(lines[99 * 2] == " ".repeat(99) + "<a><b/>x</a>", "flat")
+        }
+        Err(e) => assert(false, f"{e}")
+    }
+}
+
+// `n` elements `a`, each in the one before, each starting with `<b/>`, and
+// the innermost holding the text "x".
+fun nested(n: int) -> str {
+    var sb = StringBuilder()
+    for k in 0..n {
+        sb.append("<a><b/>")
+    }
+    sb.append("x")
+    for k in 0..n {
+        sb.append("</a>")
+    }
+    return sb.build()
+}
+
+// Past MANY_ATTRS attributes, a repeated name is found by a map.
+#test
+fun many_attributes() {
+    var sb = StringBuilder()
+    sb.append("<a")
+    for k in 0..40 {
+        sb.append(f" n{k}='{k}'")
+    }
+    let fine = sb.build() + "/>"
+    match parse(fine) {
+        Ok(e) => assert(e.attrs.len() == 40 && e.attr("n39").unwrap_or("") == "39", "40 attributes")
+        Err(e) => assert(false, f"{e}")
+    }
+    sb.append(" n3='again'/>")
+    match parse(sb.build()) {
+        Ok(_) => assert(false, "a repeated name")
+        Err(e) => assert(e.kind == XmlErrorKind.DuplicateAttribute && e.col == fine.len(), f"{e}")
+    }
+}

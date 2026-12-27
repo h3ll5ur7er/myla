@@ -317,6 +317,13 @@ fun read_back(framed: bool, width: int, height: int) {
                 i += 1
             }
             print(f"framed {framed}: {s.width}x{s.height}, {differ} samples differ, in {rows} rows")
+            if differ > 0 {
+                // what was read where the picture has (50, 100, 255, 255) and
+                // its last pixel: a failure's log says by them whether the
+                // window wasn't painted or its samples are in another order
+                let end = p.data.len() - 4
+                print(f"read {s.data[0]}, {s.data[1]}, {s.data[2]}, {s.data[3]} first and {s.data[end]}, {s.data[end + 1]}, {s.data[end + 2]}, {s.data[end + 3]} last, shown {p.data[end]}, {p.data[end + 1]}, {p.data[end + 2]}, {p.data[end + 3]}")
+            }
         }
         Err(e) => print(f"screenshot: {e}")
     }

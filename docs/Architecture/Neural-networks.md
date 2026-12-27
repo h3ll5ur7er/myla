@@ -1,6 +1,6 @@
 # Neural networks
 
-How `lib/nn` is built ([[MYLA-1910]]): classic networks (MLP, CNN, RNN) trained on the CPU. What a program uses is on [[Language/Neural-networks]]. The aims, in this order: clear code, right gradients, and a small layer of kernels that SIMD or a GPU can replace later.
+How `lib/nn` is built ([[MYLA-1910]]): classic networks (MLP, CNN, RNN) trained on the CPU. What a program uses is on [[Language/Neural-networks]]. The aims, in this order: clear code, right gradients, and a small layer of kernels, which compute with vectors and which a GPU could replace later.
 
 [TOC]
 
@@ -30,10 +30,12 @@ A project's `[dependencies]` can't name it yet: a path dependency's modules are 
 
 ## Numbers
 
-A `Tensor` is a shape (`[int]`) and a flat, row-major list of `Real`, and `Real` is one `typealias` in [[lib/nn/tensor.my]], `float64` today.
+A `Tensor` is a shape (`[int]`) and a flat, row-major list of `Real`, and `Real` is a `typealias` in [[lib/nn/tensor.my]]: `float32` ([[MYLA-2034]], D643), `float64` until December 2026. `Reals` beside it is the vector of them that the kernels compute with, `float32x4`.
 
-- **Why float64.** Native code computed float32 in double precision when this was chosen, at twice the time. Since [[MYLA-1020]] the two take about the same (`benchmarks/kernels/probes/networks.my`, a copy of the module in float32: 175 ms an epoch against 182, convolutional 177 against 222), and [[MYLA-2034]]'s vectors are what would make float32 the better choice. Finite differences also check a gradient to six digits instead of two.
-- **Why an alias, not `Tensor<T>`.** Generics cost nothing at run time, but every type and function here would carry `<T: Real>`, and a program has no use for two widths at once. Changing the line is tested: `tests.burn.test_nn` runs all cases on a copy with `float32`. When SIMD comes, float32 has twice the lanes and becomes the better choice.
+- **Why float32.** Half the memory for the same time or less since native code computes it in single precision ([[MYLA-1020]]; the times are on [[Development/Benchmarks]], "Loops over std.simd's vectors"), and four numbers in a vector register, not two. Accuracy is no reason against it: the trainings of the tests and the examples reach what they reached.
+- **What float64 is still for.** Finite differences check a gradient to six digits in float64 and to two in float32. So `tests.burn.test_nn` runs every case natively a second time, on a copy of the library with the two lines changed back.
+- **Why an alias, not `Tensor<T>`.** Generics cost nothing at run time, but every type and function here would carry `<T: Real>`, and a program has no use for two widths at once. Another width is a change of two lines, which that same test holds.
+- **What a program sees of it.** `std.random` and `std.num` give `float64`, so numbers of its own need `as nn.Real`. A file of weights says each tensor's type, and both load.
 
 ## Gradients: a tape
 
@@ -66,15 +68,21 @@ Copy-on-write decides whether a write is in place, so:
 - `add_product`: `C += A B`, with A row-major or transposed (`Matrix`), four rows of B a pass. Skips four zeros in A.
 - `add_product_transposed`: `C += A Bᵀ`, four rows of B a pass.
 
+**Vectors** ([[MYLA-2246]], std.simd). Both products, `add_scaled` and the optimizers' `fade_and_add`, `fade_and_add_squares` and `step_down` compute four numbers at once and end with the plain loop over the rest of the row. Built, the dense epoch of [[Development/Benchmarks]] takes less than half the time.
+
+- **The same order.** A row added number by number has no order to keep. A dot product has: so `four_dots` keeps the sums of four *different* rows in one vector, each of which adds up from its first number to its last, and turns the rows' numbers four by four to lie that way. It is the one kernel that depends on the number of lanes, so there is one for each width, behind the trait `FourDots`.
+- **The interpreter** computes a vector lane by lane, far slower than the plain loop. There `simd.native()` is false and the rest loop, which starts at 0 then, does the whole row. So each loop has its plain twin without a second function, and `kernels_test.my` holds both to plain loops to the last bit, interpreted and built.
+- **No helpers that take vectors**: one passed to a function goes through memory ([[MYLA-2281]]). The kernels take lists and numbers.
+
 A dense layer is one forward and both backward. A convolution is the same: `gather_patches` writes what the window sees at each place as the columns of a matrix, and the product with the kernels' matrix is the convolution. The patches are kept for one image, not for the batch, and gathered again on the way back.
 
-A backend for SIMD or a GPU replaces this file. A GPU would keep `Tensor.data` on its side, so the few loops over `data` elsewhere (the activations, softmax, `batch_norm` and the losses in `graph`) would have to become kernels as well.
+A backend for a GPU replaces this file. A GPU would keep `Tensor.data` on its side, so the few loops over `data` elsewhere (the activations, softmax, `batch_norm` and the losses in `graph`) would have to become kernels as well.
 
 ## The same bits everywhere
 
 The random numbers are `std.random`'s, the functions (`exp`, `ln`, `tanh`, `cos`) `std.math`'s, both written in Myla, and no backend fuses a multiplication with an addition. So the interpreter and native code for x86-64 Linux, aarch64 Linux, wasm32 and Windows train the same network to the last bit. `tests/nn/same_bits.my` compares a checksum of the weights of an MLP, a CNN, an LSTM and a GRU; `tests.burn.test_nn` runs it for each target.
 
-This ends with a kernel that adds in another order. SIMD with a fixed number of lanes keeps the bits equal between machines with as many lanes; a GPU doesn't. float32 and float64 give different networks.
+This ends with a kernel that adds in another order. The vectors add in the plain loops' order ([[#kernels]]); a GPU wouldn't. float32 and float64 give different networks.
 
 ## Weight files
 
@@ -103,7 +111,7 @@ Training on all of MNIST takes 444 MB, nearly all of it the images as float64.
 
 `myla run` builds with overflow checks, which cost next to nothing in these loops: they are made before them. The interpreter takes about a thousand times as long (`same_bits.my`: 4.4 s and 4 ms), so the suite interprets only tiny trainings.
 
-A program is about 190 KB larger than an empty one: `nn_xor.my` 207 KB, `digits.my` 215 KB, `mnist.my`, with decompression, PNG and JSON, 327 KB.
+A program is about 190 KB larger than an empty one (7 KB more since [[MYLA-2246]]): `nn_xor.my` 207 KB, `digits.my` 215 KB, `mnist.my`, with decompression, PNG and JSON, 327 KB.
 
 Where the time of the MNIST trainings goes (instructions, callgrind, 1,000 images, without reading the files):
 
@@ -123,7 +131,7 @@ In the order of what they give:
 
 1. **float32 in single precision**: done ([[MYLA-1020]]). float32 is as fast as float64, with half the memory.
 2. **One bounds check for a run of indices**: done ([[MYLA-1919]]). `xs[r + j]` for `j` in `0..m` is checked before the loop. What is left there: `xs[src + p * across]` with a stride that isn't a constant.
-3. **SIMD values**, such as `f64x2`, `f32x4`, `f32x8`: load and store at an index of a list, `+`, `*`, a value in all lanes, the sum of the lanes, perhaps a fused multiply-add. `Simd<T, N>` with a lane count the target picks would keep one source.
+3. **Vectors**: done (std.simd, [[MYLA-2246]]).
 4. **A view of part of a list** that doesn't copy, to hand a kernel one row. Today it gets the list and an offset.
 5. **Threads over one buffer.** Tasks get deep copies of what they are given, so splitting a product between cores copies its inputs. Splitting a batch works today: a copy of the network for each task, the gradients added up; worth it for large batches only.
 

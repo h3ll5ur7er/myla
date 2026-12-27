@@ -59,10 +59,14 @@ SUITES = [
     "tests.burn.test_ir_contract",
     # what a register allocator can get wrong (MYLA-1021)
     "tests.burn.test_registers",
+    # loops, matches, `defer`, `?` and tail calls in one another (MYLA-2296)
+    "tests.burn.test_control_flow",
     # slots of scopes never open at once, which share cells (MYLA-2090)
     "tests.burn.test_slot_scopes",
     # float32 results to the last bit (MYLA-1020)
     "tests.burn.test_float32",
+    # the primitives of the standard library that touch no raw memory (MYLA-2270)
+    "tests.burn.test_std_primitives",
     # the big cells the workers keep (MYLA-2161)
     "tests.burn.test_big_cells",
     # integer overflow, checked and plain (D175)
@@ -71,6 +75,10 @@ SUITES = [
     "tests.burn.test_element_checks",
     # and those made before a loop (MYLA-1919)
     "tests.burn.test_loop_checks",
+    # std.simd's operations, each target's own instructions or the bodies (MYLA-2241)
+    "tests.burn.test_simd",
+    # and std.int's: rotations, bit counts, the high half of a product (MYLA-2240)
+    "tests.burn.test_int_ops",
     "tests.burn.test_map_remove",
     # every standard library module's cases through the harness (MYLA-370:
     # on wasm32 too, every case run)

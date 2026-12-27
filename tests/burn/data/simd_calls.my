@@ -1,0 +1,170 @@
+import std.simd as simd
+from std.simd import Vector, float32x4, int32x4, uint8x16
+
+// Vectors that live across a call (test_simd.py): a call keeps the low halves
+// of aarch64's d8 to d15 and no whole vector register anywhere, so each must
+// be in the frame while it runs. `stir` uses every float register.
+
+fun stir(x: float, n: int) -> float {
+    if n == 0 { return x }
+    let (a, b, c, d) = (x + 1.0, x + 2.0, x + 3.0, x + 4.0)
+    let (e, f, g, h) = (x * 1.5, x * 2.5, x * 3.5, x * 4.5)
+    let (i, j) = (x - 1.0, x - 2.0)
+    let r = stir(a * b - c, n - 1)
+    let (p, q, s, t, u, v, w, y) = (r + a, r + b, r + c, r + d, r + e, r + f, r + g, r + h)
+    let (p2, q2, s2, t2, u2, v2, w2, y2) = (r * a, r * b, r * c, r * d, r * e, r * f, r * g, r * h)
+    let (p3, q3, s3, t3, u3, v3, w3, y3) = (r - a, r - b, r - c, r - d, r - e, r - f, r - g, r - h)
+    return (a + b + c + d + e + f + g + h + i + j + p * q3 + s * t3 + u * v3 + w * y3 + p2 * q + s2 * t + u2 * v + w2 * y + p3 * q2 + s3 * t2 + u3 * v2 + w3 * y2) / 1.0e9
+}
+
+fun shown(v: int32x4) -> str { return f"{v.lane(0)} {v.lane(1)} {v.lane(2)} {v.lane(3)}" }
+
+// more vectors than registers
+fun crowd(v: int32x4, n: int) -> int32x4 {
+    let v0 = v + int32x4.splat(n)
+    let v1 = v0.zip_low(v) + int32x4.splat(n + 1)
+    let v2 = v1.zip_low(v) + int32x4.splat(n + 2)
+    let v3 = v2.zip_low(v) + int32x4.splat(n + 3)
+    let v4 = v3.zip_low(v) + int32x4.splat(n + 4)
+    let v5 = v4.zip_low(v) + int32x4.splat(n + 5)
+    let v6 = v5.zip_low(v) + int32x4.splat(n + 6)
+    let v7 = v6.zip_low(v) + int32x4.splat(n + 7)
+    let v8 = v7.zip_low(v) + int32x4.splat(n + 8)
+    let v9 = v8.zip_low(v) + int32x4.splat(n + 9)
+    let v10 = v9.zip_low(v) + int32x4.splat(n + 10)
+    let v11 = v10.zip_low(v) + int32x4.splat(n + 11)
+    let v12 = v11.zip_low(v) + int32x4.splat(n + 12)
+    let v13 = v12.zip_low(v) + int32x4.splat(n + 13)
+    let v14 = v13.zip_low(v) + int32x4.splat(n + 14)
+    let v15 = v14.zip_low(v) + int32x4.splat(n + 15)
+    let v16 = v15.zip_low(v) + int32x4.splat(n + 16)
+    let v17 = v16.zip_low(v) + int32x4.splat(n + 17)
+    let v18 = v17.zip_low(v) + int32x4.splat(n + 18)
+    let v19 = v18.zip_low(v) + int32x4.splat(n + 19)
+    let v20 = v19.zip_low(v) + int32x4.splat(n + 20)
+    let v21 = v20.zip_low(v) + int32x4.splat(n + 21)
+    let v22 = v21.zip_low(v) + int32x4.splat(n + 22)
+    let v23 = v22.zip_low(v) + int32x4.splat(n + 23)
+    let v24 = v23.zip_low(v) + int32x4.splat(n + 24)
+    let v25 = v24.zip_low(v) + int32x4.splat(n + 25)
+    let v26 = v25.zip_low(v) + int32x4.splat(n + 26)
+    let v27 = v26.zip_low(v) + int32x4.splat(n + 27)
+    let v28 = v27.zip_low(v) + int32x4.splat(n + 28)
+    let v29 = v28.zip_low(v) + int32x4.splat(n + 29)
+    let v30 = v29.zip_low(v) + int32x4.splat(n + 30)
+    let v31 = v30.zip_low(v) + int32x4.splat(n + 31)
+    let v32 = v31.zip_low(v) + int32x4.splat(n + 32)
+    let v33 = v32.zip_low(v) + int32x4.splat(n + 33)
+    let z = stir(n as float, 3)
+    var sum = int32x4.splat(z as int)
+    for k in 0..n {
+        sum = sum.reversed() + v0
+        sum = sum.reversed() + v1
+        sum = sum.reversed() + v2
+        sum = sum.reversed() + v3
+        sum = sum.reversed() + v4
+        sum = sum.reversed() + v5
+        sum = sum.reversed() + v6
+        sum = sum.reversed() + v7
+        sum = sum.reversed() + v8
+        sum = sum.reversed() + v9
+        sum = sum.reversed() + v10
+        sum = sum.reversed() + v11
+        sum = sum.reversed() + v12
+        sum = sum.reversed() + v13
+        sum = sum.reversed() + v14
+        sum = sum.reversed() + v15
+        sum = sum.reversed() + v16
+        sum = sum.reversed() + v17
+        sum = sum.reversed() + v18
+        sum = sum.reversed() + v19
+        sum = sum.reversed() + v20
+        sum = sum.reversed() + v21
+        sum = sum.reversed() + v22
+        sum = sum.reversed() + v23
+        sum = sum.reversed() + v24
+        sum = sum.reversed() + v25
+        sum = sum.reversed() + v26
+        sum = sum.reversed() + v27
+        sum = sum.reversed() + v28
+        sum = sum.reversed() + v29
+        sum = sum.reversed() + v30
+        sum = sum.reversed() + v31
+        sum = sum.reversed() + v32
+        sum = sum.reversed() + v33
+        sum = sum + int32x4.splat(stir(k as float, 1) as int)
+    }
+    return sum
+}
+
+// in a loop, beside floats that a call keeps
+fun turns(xs: [float32], k: float32, n: int) -> str {
+    var (sums, most) = (float32x4.splat(0.0), float32x4.splat(k))
+    let ks = float32x4.splat(k)
+    var (x, y) = (1.0, 2.0)
+    for q in 0..n {
+        let v = float32x4.load(xs, q) * ks
+        x += stir(y, 2)
+        sums = sums + v * most
+        y = y * 0.5 + x
+        most = most.max(v).min(sums.abs())
+    }
+    return f"{sums.lane(0)} {sums.lane(1)} {sums.lane(2)} {sums.lane(3)} {most.sum()} {x} {y}"
+}
+
+// the bytes a branch chose, across a call that a mask decides
+fun chosen(v: uint8x16, n: int) -> int {
+    var (a, b) = (v, v.reversed())
+    for i in 0..n {
+        let m = a.lt(b)
+        if m.any() && stir(i as float, 1) != 0.5 { a = a.select(m, b).add_saturating(v) } else { b = a.bitxor(b) }
+    }
+    return a.sum() * 10000 + b.sum()
+}
+
+// a list shared with another is copied while the loop's vectors are held
+fun stored(ys: [int32], n: int) -> [int32] {
+    var xs = ys
+    let (a, b, c, d) = (int32x4.splat(3), int32x4.splat(5), int32x4.splat(7), int32x4.splat(9))
+    let (k, l) = (0.25, 1.5)
+    var s = a.zip_low(b)
+    var kept: [[int32]] = []
+    for i in 0..n {
+        let held = s * c + d
+        kept.push(xs)
+        xs.store(i, int32x4.load(xs, i) * a + held)
+        s = held.bitxor(b) + int32x4.splat(((i as float) * k + l) as int)
+    }
+    return xs
+}
+
+async fun nap(i: int) -> int { return i + (stir(i as float, 1) as int) }
+
+// in a task's frame, across an `await` and a call
+async fun waited(v: int32x4, n: int) -> int32x4 {
+    var (a, b) = (v, v.shl(2))
+    let c = v.reversed()
+    for i in 0..n {
+        let held = a + c
+        let k = await nap(i)
+        a = held.zip_high(b) + int32x4.splat(k)
+        let z = stir(i as float, 2)
+        b = b.bitxor(held) + int32x4.splat(z as int)
+    }
+    return a + b
+}
+
+async fun main() {
+    let v = simd.int32x4_of(1, -2, 30, 400)
+    print(shown(crowd(v, 3)))
+    var xs: [float32] = []
+    for i in 0..40 { xs.push((i * 37 % 11) as float32 * 0.375f32) }
+    print(turns(xs, 0.5, 33))
+    print(chosen(uint8x16.load([1u8, 200u8, 3u8, 90u8, 5u8, 60u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 130u8, 14u8, 15u8, 16u8], 0), 9))
+    let ys = stored([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 9)
+    for y in ys { print(y) }
+    async let p = waited(v, 5)
+    async let q = waited(v + v, 4)
+    print(shown(await p))
+    print(shown(await q))
+}

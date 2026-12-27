@@ -1,0 +1,135 @@
+// std.dbus.address: where a bus listens. Internal to std.dbus.
+
+import ..bytes as bytes_m
+import ..process as process
+import ..fs as fs
+import ..str as str_m // `contains`, `find`, `split`
+from .values import DbusError
+
+// --- addresses -----------------------------------------------------------------------
+
+// A bus's socket: a path in the file system, or Linux's abstract name
+// (a path starting with NUL, as std.net takes it), and the server's GUID
+// if the address names one.
+#derive(Eq)
+pub struct BusAddress {
+    path: str,
+    guid: str,
+}
+
+// The sockets in a bus address, in the order to try them. Kinds of connections
+// this module can't use are left out; `Address` if none is left.
+#test("unix:path=/run/user/1000/bus")[Ok([BusAddress { path: "/run/user/1000/bus", guid: "" }])]
+#test("unix:abstract=/tmp/dbus-x,guid=0123;tcp:host=h")[Ok([BusAddress { path: "\0/tmp/dbus-x", guid: "0123" }])]
+#test("unix:path=/a%20b")[Ok([BusAddress { path: "/a b", guid: "" }])]
+#test("tcp:host=localhost,port=1")[Err(DbusError.Address("no unix:path or unix:abstract in 'tcp:host=localhost,port=1'"))]
+#test("unix:path=/a%2")[Err(DbusError.Address("no unix:path or unix:abstract in 'unix:path=/a%2'"))]
+pub fun parse_address(s: str) -> Result<[BusAddress], DbusError> {
+    var out: [BusAddress] = []
+    for one in s.split(";") {
+        let Some(colon) = one.find(":") else { continue }
+        if one[:colon] != "unix" {
+            continue
+        }
+        var path = ""
+        var guid = ""
+        var good = true
+        for kv in one[colon + 1:].split(",") {
+            let Some(eq) = kv.find("=") else {
+                good = false
+                continue
+            }
+            let Some(value) = unescape(kv[eq + 1:]) else {
+                good = false
+                continue
+            }
+            let key = kv[:eq]
+            if key == "path" {
+                path = value
+            } else if key == "abstract" {
+                path = "\0" + value
+            } else if key == "guid" {
+                guid = value
+            }
+        }
+        if good && path.len() > 0 {
+            out.push(BusAddress { path: path, guid: guid })
+        }
+    }
+    if out.len() == 0 {
+        return Err(DbusError.Address(f"no unix:path or unix:abstract in '{s}'"))
+    }
+    return Ok(out)
+}
+
+// An address's value with its `%xx` escapes decoded; `None` for a broken
+// escape. (std.url's `percent_decode` reads `+` too, which D-Bus doesn't
+// mean.)
+#test("a%2fb")[Some("a/b")]
+#test("a%2")[None]
+fun unescape(s: str) -> Option<str> {
+    if !s.contains("%") {
+        return Some(s)
+    }
+    var out: [uint8] = []
+    var i = 0
+    while i < s.len() {
+        if s[i] == '%' {
+            if i + 2 >= s.len() {
+                return None
+            }
+            let hi = hex_digit(s[i + 1])
+            let lo = hex_digit(s[i + 2])
+            if hi < 0 || lo < 0 {
+                return None
+            }
+            out.push((hi * 16 + lo) as uint8)
+            i += 3
+        } else {
+            out.push(s[i])
+            i += 1
+        }
+    }
+    return Some(bytes_m.to_str(out))
+}
+
+fun hex_digit(c: uint8) -> int {
+    if c >= '0' && c <= '9' {
+        return (c - '0') as int
+    }
+    if c >= 'a' && c <= 'f' {
+        return (c - 'a') as int + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return (c - 'A') as int + 10
+    }
+    return -1
+}
+
+// The session bus's address: `DBUS_SESSION_BUS_ADDRESS`, else the bus at
+// `$XDG_RUNTIME_DIR/bus` (where systemd's user session puts it).
+pub fun session_address() -> Result<str, DbusError> {
+    match process.env("DBUS_SESSION_BUS_ADDRESS") {
+        Some(a) => { if a.len() > 0 { return Ok(a) } }
+        None => {}
+    }
+    match process.env("XDG_RUNTIME_DIR") {
+        Some(d) => {
+            if d.len() > 0 && fs.exists(d + "/bus") {
+                return Ok("unix:path=" + d + "/bus")
+            }
+        }
+        None => {}
+    }
+    return Err(DbusError.Address("DBUS_SESSION_BUS_ADDRESS is not set and there is no $XDG_RUNTIME_DIR/bus"))
+}
+
+// The system bus's address: `DBUS_SYSTEM_BUS_ADDRESS`, else the standard
+// socket.
+pub fun system_address() -> str {
+    match process.env("DBUS_SYSTEM_BUS_ADDRESS") {
+        Some(a) => { if a.len() > 0 { return a } }
+        None => {}
+    }
+    return "unix:path=/var/run/dbus/system_bus_socket"
+}

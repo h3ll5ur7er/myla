@@ -221,6 +221,8 @@ From [[Language/Standard-library/Xml]].
 
 **std.data.xml**
 
+The module is a folder ([[MYLA-2004]]): [[lib/std/data/xml/xml.my]] only passes on what is public; the parts are internal: `tree` (the errors and the tree), `parse` (a text to a tree), `reader` (the pull reader), `stream` (the reader over a stream), `text` (characters and names), `write` and `cases` (the tests of the whole, which no program loads).
+
 - A non-validating XML 1.0 parser, to a tree and as a pull reader, and a writer ([[MYLA-348]]). It checks that a document is well-formed; it reads no DTD and knows no namespaces.
 
 **What it reads**
@@ -339,6 +341,8 @@ Measured natively on x86-64, best of five runs: a million `g.v4().to_str()` take
 From [[Language/Standard-library/I18n]].
 
 **std.i18n**
+
+The module is a folder ([[MYLA-2004]]): [[lib/std/i18n/i18n.my]] only passes on what is public; the parts are internal: `plural` (categories and rules), `tags` (locale tags, the system's locales), `format` (a locale's data; numbers, dates, lists), `syntax` (messages, the catalogs' language), `catalog` (and the pseudo-locale), `checks` (what `myla i18n check` finds) and `cases` (the tests of the whole, which no program loads).
 
 - Messages as values, catalogs in a strict subset of Fluent's syntax, CLDR's plural rules, locale tags and formatting by a locale's data: what a program needs to speak more than one language, a command-line tool as much as a window ([[Project/Proposals/Internationalization]], D480 to D488; [[MYLA-1631]], [[MYLA-1633]], [[MYLA-1638]]). A program's messages are usually made by the module `myla i18n gen` writes from its catalogs ([[Architecture/Project-tool#message-catalogs-myla-i18n]], the walk-through in [[Tutorial/Translating-a-program]]); this page is the library under it. The data of each locale is a module of its own, `std.locale.en_gb` and its siblings ([[Language/Standard-library/Locale]]), so a program carries only the locales it ships. The module imports `std.num`, `std.time` and `std.process`; a program that doesn't import it pays nothing.
 

@@ -58,7 +58,7 @@ pub struct Harness { source: str, cases: [Case], is_async: bool }
 // (its declarations `decls`): None when no case of it is selected by
 // `only`.
 pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Option<Harness> {
-    var g = Gen { ch: ch, text: text, line_starts: line_starts(text), out: StringBuilder(), imports: [], type_keys: [], type_imports: [], has_async: false, cases: [], case_async: [], case_code: StringBuilder(), next_alias: 0, shown_done: [], op_tr: "" }
+    var g = Gen { ch: ch, text: text, line_starts: line_starts(text), out: StringBuilder(), imports: [], type_keys: [], type_imports: [], public: None, has_async: false, cases: [], case_async: [], case_code: StringBuilder(), next_alias: 0, shown_done: [], op_tr: "" }
     var blanked: [SrcSpan] = []
     var k = 0
     for d in decls {
@@ -194,6 +194,7 @@ struct Gen {
     imports: [str],
     type_keys: [str],
     type_imports: [(str, str)],   // a qualified type name -> its alias here
+    public: Option<[str: str]>,   // the checker's `public_names`, once a type is imported
     has_async: bool,
     cases: [Case],
     case_async: [bool],
@@ -206,7 +207,7 @@ struct Gen {
 // written nothing yet: the receiver of `Gen`'s `#test` cases (MYLA-184). A
 // builder has no `==`, so it has no case of its own.
 fun gen_on(text: str) -> Gen {
-    return Gen { ch: checker_on(text), text: text, line_starts: line_starts(text), out: StringBuilder(), imports: [], type_keys: [], type_imports: [], has_async: false, cases: [], case_async: [], case_code: StringBuilder(), next_alias: 0, shown_done: [], op_tr: "" }
+    return Gen { ch: checker_on(text), text: text, line_starts: line_starts(text), out: StringBuilder(), imports: [], type_keys: [], type_imports: [], public: None, has_async: false, cases: [], case_async: [], case_code: StringBuilder(), next_alias: 0, shown_done: [], op_tr: "" }
 }
 
 impl Gen {
@@ -475,7 +476,11 @@ impl Gen {
         for pair in self.type_imports { if pair.0 == qualified { return pair.1 } }
         self.next_alias = self.next_alias + 1
         let alias = format("__myla_t{}", self.next_alias)
-        let (module, name) = split_qualified(qualified)
+        // from where this file can import it: the public module that passes
+        // on what an internal one of its package has (MYLA-2355)
+        let public = self.public.unwrap_or_else(() => self.ch.public_names())
+        self.public = Some(public)
+        let (module, name) = split_qualified(public.get_or(qualified, qualified))
         self.imports.push(format("from {} import {} as {}\n", module, name, alias))
         self.type_imports.push((qualified, alias))
         return alias

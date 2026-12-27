@@ -1,0 +1,33 @@
+// std.data.xml: a non-validating XML 1.0 parser and writer.
+//
+// The parser checks that a document is well-formed: elements nest and close,
+// attributes are unique, names and characters are those XML allows, and
+// references are to a character or to one of the five predefined entities
+// (`lt`, `gt`, `amp`, `apos`, `quot`). It reads text, CDATA sections,
+// comments, processing instructions and the XML declaration. A DOCTYPE is
+// read and skipped, its internal subset included, but not used: there are no
+// declared entities and no default attributes, so a reference to an entity
+// the subset declares is an error. There are no namespaces either: a prefix
+// stays part of the name (`svg:rect`). Before parsing, CRLF and a lone CR
+// become LF, as XML asks (2.11), and in an attribute value a literal tab, LF
+// or CR becomes a space (3.3.3).
+//
+// The text is UTF-8 (a byte order mark is skipped); a declaration may also
+// name US-ASCII or ISO-8859-1, which is converted. Strings are bytes, but
+// the parser checks that the text is well-formed UTF-8 and holds only XML's
+// characters.
+//
+// The pull reader (`reader`, `stream_reader`) gives one `Event` at a time;
+// `parse` and `parse_document` build a tree of `Element`s from its events.
+// `to_string` and `pretty` write a tree back, escaped.
+
+// This file passes on what is public. The parts are internal: `tree` (errors
+// and the tree), `parse` (a text to a tree), `reader` (the pull reader),
+// `stream` (the reader over a stream), `text` (characters and names),
+// `write` and `cases` (the tests).
+
+pub from .tree import XmlErrorKind, XmlError, Node, Element, Declaration, Document, element
+pub from .parse import parse, parse_document, parse_stream
+pub from .reader import Event, XmlReader, reader
+pub from .stream import XmlStreamReader, stream_reader
+pub from .write import to_string, pretty, escape_text, escape_attr

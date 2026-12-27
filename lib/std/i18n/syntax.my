@@ -1,0 +1,982 @@
+// std.i18n.syntax: messages, and the catalogs' language read. Internal to
+// std.i18n.
+
+import std.str as str_m // `count`, `find_from`, `repeat`, `replace` …
+import std.list as list_m // `contains`, `join`
+from std.time import DateTime
+from .plural import digits_value
+from .tags import all_letters
+from .format import NumberOptions, number_options, style_of
+
+// --- Messages -------------------------------------------------------------------------
+
+// A message's argument: an integer, a float, a text, or a time (Unix
+// seconds, shown in UTC).
+#derive(Eq, Hash)
+pub enum Arg {
+    Int(int64)
+    Float(float)
+    Str(str)
+    Time(int64)
+}
+
+// A text to be shown, by its name and its arguments. It becomes words when a
+// catalog is asked: `cat.text(m)`.
+#derive(Eq, Hash)
+pub struct Message {
+    domain: str,
+    key: str,
+    args: [(str, Arg)],
+}
+
+// A message of `domain` without arguments; `with_int`, `with_str`, … add
+// them (the generated functions write the struct whole).
+pub fun message(domain: str, key: str) -> Message {
+    return Message { domain: domain, key: key, args: [] }
+}
+
+impl Message {
+    fun with_int(self, name: str, v: int64) -> Message {
+        var m = self
+        m.args.push((name, Arg.Int(v)))
+        return m
+    }
+
+    fun with_float(self, name: str, v: float) -> Message {
+        var m = self
+        m.args.push((name, Arg.Float(v)))
+        return m
+    }
+
+    fun with_str(self, name: str, v: str) -> Message {
+        var m = self
+        m.args.push((name, Arg.Str(v)))
+        return m
+    }
+
+    fun with_time(self, name: str, t: DateTime) -> Message {
+        var m = self
+        m.args.push((name, Arg.Time(t.to_unix())))
+        return m
+    }
+
+    // The argument `name`, if the message has it.
+    priv fun arg(self, name: str) -> Option<Arg> {
+        for (k, v) in self.args {
+            if k == name {
+                return Some(v)
+            }
+        }
+        return None
+    }
+}
+
+// --- The catalog syntax ---------------------------------------------------------------
+
+// The options of `NUMBER(…)` and `DATETIME(…)` in a catalog.
+#derive(Eq)
+pub struct Call {
+    number: bool,
+    options: NumberOptions,
+    date_style: str,
+    time_style: str,
+}
+
+// A selector: a variable, or `NUMBER($v, …)` (whose options set the
+// operands and the plural kind).
+#derive(Eq)
+pub struct Selector {
+    name: str,
+    call: Call,
+    line: int,
+}
+
+// A variant of a select: its key (`one`, `0`, `female`), whether it is the
+// default (`*[…]`), its pattern.
+#derive(Eq)
+pub struct Variant {
+    key: str,
+    default: bool,
+    pattern: [Part],
+    line: int,
+}
+
+// A piece of a pattern: text, a variable, a reference to a message (and its
+// attribute) or a term, a number literal, a call, a select.
+#derive(Eq)
+pub enum Part {
+    Text(str)
+    Var(str, int)
+    MessageRef(str, str, int)
+    TermRef(str, int)
+    Literal(str)
+    Fun(str, Call, int)
+    Select(Selector, [Variant])
+}
+
+// An attribute: `.placeholder = …`.
+#derive(Eq)
+pub struct Attribute {
+    name: str,
+    pattern: [Part],
+    line: int,
+}
+
+// One text of a catalog file, with its attributes, its line and the comment
+// above it. `term` is true for a `-name`.
+#derive(Eq)
+pub struct Entry {
+    id: str,
+    term: bool,
+    has_value: bool,
+    value: [Part],
+    attributes: [Attribute],
+    line: int,
+    comment: str,
+}
+
+// A catalog file's error: where (line and column, from 1), what, how to fix
+// it.
+#derive(Eq)
+pub struct CatalogError {
+    line: int,
+    col: int,
+    text: str,
+}
+
+impl CatalogError {
+    fun message(self) -> str {
+        return f"{self.line}:{self.col}: {self.text}"
+    }
+}
+
+impl Format for CatalogError {
+    fun format(self, spec: str) -> str {
+        return self.message()
+    }
+}
+
+// The deepest nesting of placeables and selects a catalog may have.
+pub const MAX_DEPTH: int = 12
+
+// The parser's state: the source, where it is, how deep.
+struct Parser {
+    s: str,
+    i: int,
+    depth: int,
+    starts: [int],
+}
+
+// A failure inside an entry, at a byte offset.
+struct Fail {
+    at: int,
+    text: str,
+}
+
+fun is_id_start(c: uint8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+fun is_id_char(c: uint8) -> bool {
+    return is_id_start(c) || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+// The byte offset `at` of `s` as a line and a column (in characters), from 1.
+fun line_col(s: str, at: int) -> (int, int) {
+    var line = 1
+    var start = 0
+    let end = if at < s.len() { at } else { s.len() }
+    for k in 0..end {
+        if s[k] == '\n' {
+            line += 1
+            start = k + 1
+        }
+    }
+    var col = 1
+    for k in start..end {
+        // count characters, not bytes: skip UTF-8 continuation bytes
+        if (s[k] & 192) != 128 {
+            col += 1
+        }
+    }
+    return (line, col)
+}
+
+// The offsets where the lines of `s` start.
+#test("a\nbc\n")[[0, 2, 5]]
+fun line_starts(s: str) -> [int] {
+    var out = [0]
+    for k in 0..s.len() {
+        if s[k] == '\n' {
+            out.push(k + 1)
+        }
+    }
+    return out
+}
+
+impl Parser {
+    // the line (from 1) of the byte offset `at`
+    fun line_at(self, at: int) -> int {
+        var lo = 0
+        var hi = self.starts.len()
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2
+            if self.starts[mid] <= at {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        return lo + 1
+    }
+
+    fun peek(self) -> uint8 {
+        return if self.i < self.s.len() { self.s[self.i] } else { 0u8 }
+    }
+
+    fun peek_at(self, k: int) -> uint8 {
+        return if k < self.s.len() { self.s[k] } else { 0u8 }
+    }
+
+    fun at_end(self) -> bool {
+        return self.i >= self.s.len()
+    }
+
+    fun fail(self, text: str) -> Fail {
+        return Fail { at: self.i, text: text }
+    }
+
+    // spaces on this line
+    fun skip_inline(var self) -> int {
+        let start = self.i
+        while self.peek() == ' ' {
+            self.i += 1
+        }
+        return self.i - start
+    }
+
+    // spaces and line ends
+    fun skip_blank(var self) {
+        while self.peek() == ' ' || self.peek() == '\n' {
+            self.i += 1
+        }
+    }
+
+    fun identifier(var self) -> Result<str, Fail> {
+        if !is_id_start(self.peek()) {
+            let c = self.peek()
+            let shown = if c == 0 { "the end" } else if c == '\n' { "the line's end" } else { f"'{self.char_here()}'" }
+            return Err(self.fail(f"expected a name (a letter, then letters, digits, '_' or '-'), found {shown}"))
+        }
+        let start = self.i
+        while is_id_char(self.peek()) {
+            self.i += 1
+        }
+        return Ok(self.s[start:self.i])
+    }
+
+    // the character at the cursor, as text
+    fun char_here(self) -> str {
+        var j = self.i + 1
+        while j < self.s.len() && (self.s[j] & 192) == 128 {
+            j += 1
+        }
+        return self.s[self.i:j]
+    }
+
+    // After a line end at `self.i`: whether the next non-blank line goes on
+    // with the pattern (it is indented and doesn't start with `[`, `*`, `.`
+    // or `}`, or it starts with `{`); and where that line starts.
+    fun continuation(self) -> (bool, int) {
+        var j = self.i
+        var line_start = j
+        while j < self.s.len() {
+            if self.s[j] == '\n' {
+                j += 1
+                line_start = j
+                continue
+            }
+            if self.s[j] == ' ' {
+                j += 1
+                continue
+            }
+            break
+        }
+        if j >= self.s.len() {
+            return (false, line_start)
+        }
+        let c = self.s[j]
+        if c == '{' {
+            return (true, line_start)
+        }
+        if j == line_start {
+            return (false, line_start)
+        }
+        if c == '[' || c == '*' || c == '.' || c == '}' {
+            return (false, line_start)
+        }
+        return (true, line_start)
+    }
+
+    // A pattern: inline text after `= ` or `] `, or a block on the next
+    // indented lines; the common indentation of its lines goes, as does
+    // whitespace at its end (Fluent's rules).
+    fun pattern(var self) -> Result<[Part], Fail> {
+        self.skip_inline()
+        var block = false
+        if self.peek() == '\n' || self.at_end() {
+            let (goes_on, line_start) = self.continuation()
+            if !goes_on {
+                return Ok([])
+            }
+            block = true
+            self.i = line_start
+        }
+        // pieces: text, indents (a line end and spaces) and placeables
+        var parts: [Part] = []
+        var indents: [int] = []
+        var common = 1000000
+        if block {
+            let n = self.skip_inline()
+            common = n
+            parts.push(Part.Text(" ".repeat(n)))
+            indents.push(parts.len() - 1)
+        }
+        while !self.at_end() {
+            let c = self.peek()
+            if c == '\n' {
+                let (goes_on, line_start) = self.continuation()
+                if !goes_on {
+                    break
+                }
+                // the blank lines in between, then this line's indentation
+                var newlines = 0
+                for k in self.i..line_start {
+                    if self.s[k] == '\n' {
+                        newlines += 1
+                    }
+                }
+                self.i = line_start
+                let n = self.skip_inline()
+                if self.peek() != '{' || n > 0 {
+                    if n < common {
+                        common = n
+                    }
+                }
+                parts.push(Part.Text("\n".repeat(newlines) + " ".repeat(n)))
+                indents.push(parts.len() - 1)
+                continue
+            }
+            if c == '{' {
+                parts.push(self.placeable()?)
+                continue
+            }
+            if c == '}' {
+                return Err(self.fail("a '}' that closes nothing; write { \"}\" } for the character"))
+            }
+            // (a text's bytes read directly: the loop that most of a
+            // catalog's bytes go through)
+            let start = self.i
+            let src = self.s
+            let n = src.len()
+            var j = start
+            while j < n && src[j] != '{' && src[j] != '}' && src[j] != '\n' {
+                j += 1
+            }
+            self.i = j
+            parts.push(Part.Text(src[start:j]))
+        }
+        if common == 1000000 {
+            common = 0
+        }
+        // dedent, join adjacent texts, trim the end
+        var out: [Part] = []
+        for k in 0..parts.len() {
+            var p = parts[k]
+            if indents.contains(k) {
+                match p {
+                    Text(t) => {
+                        let cut = if common < t.len() { t.len() - common } else { 0 }
+                        // (an indentation's spaces follow its line ends)
+                        let nl = t.count("\n")
+                        let keep = if cut < nl { nl } else { cut }
+                        p = Part.Text(t[:keep])
+                    }
+                    _ => {}
+                }
+                if k == 0 && block {
+                    // the block's first line starts the value
+                    p = Part.Text("")
+                }
+            }
+            match p {
+                Text(t) => {
+                    if t.len() == 0 {
+                        continue
+                    }
+                    if out.len() > 0 {
+                        match out[out.len() - 1] {
+                            Text(prev) => {
+                                out[out.len() - 1] = Part.Text(prev + t)
+                                continue
+                            }
+                            _ => {}
+                        }
+                    }
+                    out.push(p)
+                }
+                _ => out.push(p)
+            }
+        }
+        if out.len() > 0 {
+            match out[out.len() - 1] {
+                Text(t) => {
+                    var n = t.len()
+                    while n > 0 && (t[n - 1] == ' ' || t[n - 1] == '\n') {
+                        n -= 1
+                    }
+                    if n == 0 {
+                        out.pop()
+                    } else {
+                        out[out.len() - 1] = Part.Text(t[:n])
+                    }
+                }
+                _ => {}
+            }
+        }
+        return Ok(out)
+    }
+
+    // `{ … }`: an expression or a select.
+    fun placeable(var self) -> Result<Part, Fail> {
+        let open = self.i
+        self.i += 1
+        self.depth += 1
+        if self.depth > MAX_DEPTH {
+            return Err(Fail { at: open, text: f"placeables nested deeper than {MAX_DEPTH}; split the message" })
+        }
+        self.skip_blank()
+        let expr_at = self.i
+        let e = self.expression()?
+        self.skip_blank()
+        if self.peek() == '-' && self.peek_at(self.i + 1) == '>' {
+            self.i += 2
+            let sel = match e {
+                Var(v, line) => Selector { name: v, call: variable_call(), line: line }
+                Fun(name, call, line) => {
+                    if !call.number {
+                        return Err(Fail { at: expr_at, text: "a select on DATETIME(…); select on a variable or NUMBER(…)" })
+                    }
+                    Selector { name: name, call: call, line: line }
+                }
+                _ => { return Err(Fail { at: expr_at, text: "only a variable ($n) or NUMBER($n, …) can select; a message, term or literal can't" }) }
+            }
+            let variants = self.variants(open)?
+            self.skip_blank()
+            if self.peek() != '}' {
+                return Err(self.fail("a select without its closing '}'; put it on a line of its own after the variants"))
+            }
+            self.i += 1
+            self.depth -= 1
+            return Ok(Part.Select(sel, variants))
+        }
+        if self.peek() != '}' {
+            let what = if self.at_end() { "the end of the file" } else if self.peek() == '\n' { "the line's end" } else { f"'{self.char_here()}'" }
+            let (ol, oc) = line_col(self.s, open)
+            let (hl, _) = line_col(self.s, self.i)
+            if hl > ol {
+                // (a placeable may span lines; the one left open is the mistake)
+                return Err(Fail { at: open, text: f"this placeable isn't closed: expected '}}', found {what} at line {hl}" })
+            }
+            return Err(self.fail(f"expected '}}' to close the placeable opened at column {oc}, found {what}"))
+        }
+        self.i += 1
+        self.depth -= 1
+        return Ok(e)
+    }
+
+    // the variants of a select, after `->`
+    fun variants(var self, open: int) -> Result<[Variant], Fail> {
+        var out: [Variant] = []
+        var defaults = 0
+        while true {
+            self.skip_blank()
+            let c = self.peek()
+            let is_default = c == '*'
+            if c != '[' && !is_default {
+                break
+            }
+            let at = self.i
+            if is_default {
+                self.i += 1
+                if self.peek() != '[' {
+                    return Err(self.fail("expected '[' after '*': a default variant is *[key]"))
+                }
+                defaults += 1
+            }
+            self.i += 1
+            self.skip_blank()
+            let key = self.variant_key()?
+            self.skip_blank()
+            if self.peek() != ']' {
+                return Err(self.fail(f"expected ']' after the variant key '{key}'"))
+            }
+            self.i += 1
+            let p = self.pattern()?
+            for v in out {
+                if v.key == key {
+                    return Err(Fail { at: at, text: f"the variant [{key}] twice in one select" })
+                }
+            }
+            out.push(Variant { key: key, default: is_default, pattern: p, line: self.line_at(at) })
+        }
+        if out.len() == 0 {
+            return Err(self.fail("a select needs variants after '->', one a line: [one] …, *[other] …"))
+        }
+        if defaults != 1 {
+            let n = if defaults == 0 { "none" } else { f"{defaults}" }
+            return Err(Fail { at: open, text: f"a select needs exactly one default variant, *[other] …; it has {n}" })
+        }
+        return Ok(out)
+    }
+
+    fun variant_key(var self) -> Result<str, Fail> {
+        let c = self.peek()
+        if (c >= '0' && c <= '9') || c == '-' {
+            return self.number_literal()
+        }
+        return self.identifier()
+    }
+
+    fun number_literal(var self) -> Result<str, Fail> {
+        let start = self.i
+        if self.peek() == '-' {
+            self.i += 1
+        }
+        let digits_at = self.i
+        while self.peek() >= '0' && self.peek() <= '9' {
+            self.i += 1
+        }
+        if self.i == digits_at {
+            return Err(self.fail("expected a digit"))
+        }
+        if self.peek() == '.' {
+            self.i += 1
+            let frac_at = self.i
+            while self.peek() >= '0' && self.peek() <= '9' {
+                self.i += 1
+            }
+            if self.i == frac_at {
+                return Err(self.fail("expected a digit after '.'"))
+            }
+        }
+        return Ok(self.s[start:self.i])
+    }
+
+    fun expression(var self) -> Result<Part, Fail> {
+        let c = self.peek()
+        let line = self.line_at(self.i)
+        if c == '"' {
+            return Ok(Part.Text(self.string_literal()?))
+        }
+        if c == '$' {
+            self.i += 1
+            return Ok(Part.Var(self.identifier()?, line))
+        }
+        if (c >= '0' && c <= '9') || (c == '-' && self.peek_at(self.i + 1) >= '0' && self.peek_at(self.i + 1) <= '9') {
+            return Ok(Part.Literal(self.number_literal()?))
+        }
+        if c == '-' {
+            self.i += 1
+            let id = self.identifier()?
+            if self.peek() == '.' {
+                return Err(self.fail(f"a term's attribute (-{id}.…) can't be shown or select here; use a message's attribute or a term of its own"))
+            }
+            self.skip_inline()
+            if self.peek() == '(' {
+                return Err(self.fail(f"terms take no arguments here (-{id}(…)); write a term for each case"))
+            }
+            return Ok(Part.TermRef(id, line))
+        }
+        if c == '{' {
+            return Err(self.fail("a placeable inside a placeable ({ { … } }); write one pair of braces"))
+        }
+        if is_id_start(c) {
+            let start = self.i
+            let id = self.identifier()?
+            let after_id = self.i
+            self.skip_inline()
+            if self.peek() == '(' {
+                return self.call(id, start, line)
+            }
+            self.i = after_id
+            if self.peek() == '.' {
+                self.i += 1
+                let attr = self.identifier()?
+                return Ok(Part.MessageRef(id, attr, line))
+            }
+            return Ok(Part.MessageRef(id, "", line))
+        }
+        if c == '}' {
+            return Err(self.fail("an empty placeable { }; write { $variable }, { message } or { \"text\" }"))
+        }
+        let what = if self.at_end() { "the end of the file" } else if c == '\n' { "the line's end" } else { f"'{self.char_here()}'" }
+        return Err(self.fail(f"expected a variable ($name), a message, a term (-name), a string or NUMBER(…)/DATETIME(…), found {what}"))
+    }
+
+    fun string_literal(var self) -> Result<str, Fail> {
+        self.i += 1
+        var sb = StringBuilder()
+        while true {
+            if self.at_end() || self.peek() == '\n' {
+                return Err(self.fail("a string without its closing '\"' on this line"))
+            }
+            let c = self.peek()
+            if c == '"' {
+                self.i += 1
+                break
+            }
+            if c == '\\' {
+                let e = self.peek_at(self.i + 1)
+                if e == '\\' || e == '"' {
+                    sb.append(self.s, self.i + 1, self.i + 2)
+                    self.i += 2
+                    continue
+                }
+                if e == 'u' || e == 'U' {
+                    let n = if e == 'u' { 4 } else { 6 }
+                    let hex = if self.i + 2 + n <= self.s.len() { self.s[self.i + 2:self.i + 2 + n] } else { "" }
+                    match hex_value(hex, n) {
+                        Some(v) => {
+                            if (v >= 55296 && v <= 57343) || v > 1114111 {
+                                return Err(self.fail(f"'\\{e as char}{hex}' is no Unicode scalar value"))
+                            }
+                            sb.append(f"{(v as uint32) as char}")
+                            self.i += 2 + n
+                            continue
+                        }
+                        None => { return Err(self.fail(f"'\\{e as char}' needs {n} hex digits")) }
+                    }
+                }
+                return Err(self.fail("unknown escape in a string; the escapes are \\\\, \\\", \\uXXXX and \\UXXXXXX"))
+            }
+            let start = self.i
+            self.i += 1
+            while !self.at_end() && (self.s[self.i] & 192) == 128 {
+                self.i += 1
+            }
+            sb.append(self.s, start, self.i)
+        }
+        return Ok(sb.build())
+    }
+
+    // `NUMBER(…)` or `DATETIME(…)`
+    fun call(var self, name: str, start: int, line: int) -> Result<Part, Fail> {
+        if name != "NUMBER" && name != "DATETIME" {
+            return Err(Fail { at: start, text: f"'{name}(…)' is no function of the catalogs; only NUMBER(…) and DATETIME(…) are" })
+        }
+        self.i += 1
+        self.skip_blank()
+        if self.peek() != '$' {
+            return Err(self.fail(f"{name} takes a variable first: {name}($name, …)"))
+        }
+        self.i += 1
+        let v = self.identifier()?
+        var c = plain_call()
+        c.number = name == "NUMBER"
+        while true {
+            self.skip_blank()
+            if self.peek() == ')' {
+                self.i += 1
+                break
+            }
+            if self.peek() != ',' {
+                return Err(self.fail(f"expected ',' or ')' in {name}(…)"))
+            }
+            self.i += 1
+            self.skip_blank()
+            let opt_at = self.i
+            let opt = self.identifier()?
+            self.skip_blank()
+            if self.peek() != ':' {
+                return Err(self.fail(f"expected ':' after the option {opt}"))
+            }
+            self.i += 1
+            self.skip_blank()
+            let value = if self.peek() == '"' { self.string_literal()? } else { self.number_literal()? }
+            match set_option(c, opt, value) {
+                Ok(n) => { c = n }
+                Err(e) => { return Err(Fail { at: opt_at, text: e }) }
+            }
+        }
+        if c.number && (c.date_style.len() > 0 || c.time_style.len() > 0) {
+            return Err(Fail { at: start, text: "NUMBER takes no dateStyle or timeStyle" })
+        }
+        return Ok(Part.Fun(v, c, line))
+    }
+}
+
+pub fun plain_call() -> Call {
+    return Call { number: true, options: number_options(), date_style: "", time_style: "" }
+}
+
+// A select on a variable itself: NUMBER's defaults where it is a number,
+// but no NUMBER call (`number` false tells the check so).
+fun variable_call() -> Call {
+    var c = plain_call()
+    c.number = false
+    return c
+}
+
+// A digit count option's value, 0 to 20.
+fun digit_option(opt: str, value: str) -> Result<int, str> {
+    return match digits_value(value) {
+        Some(x) => {
+            if x > 20 {
+                Err(f"{opt}: {value} is more than 20 digits")
+            } else {
+                Ok(x as int)
+            }
+        }
+        None => Err(f"{opt}: expected a count of digits, 0 to 20, not '{value}'")
+    }
+}
+
+#test(plain_call(), "style", "percent")[Ok(Call { number: true, options: NumberOptions { min_int: 1, min_frac: 0, max_frac: 3, grouping: true, percent: true, currency: "", ordinal: false }, date_style: "", time_style: "" })]
+#test(plain_call(), "maximumFractionDigits", "99")[Err("maximumFractionDigits: 99 is more than 20 digits")]
+#test(plain_call(), "colour", "red")[Err("'colour' is no option of NUMBER or DATETIME here; NUMBER has minimumIntegerDigits, minimumFractionDigits, maximumFractionDigits, useGrouping, style, currency and type, DATETIME dateStyle and timeStyle")]
+fun set_option(c: Call, opt: str, value: str) -> Result<Call, str> {
+    var out = c
+    if opt == "minimumIntegerDigits" {
+        out.options.min_int = digit_option(opt, value)?
+    } else if opt == "minimumFractionDigits" {
+        out.options.min_frac = digit_option(opt, value)?
+        if out.options.max_frac < out.options.min_frac {
+            out.options.max_frac = out.options.min_frac
+        }
+    } else if opt == "maximumFractionDigits" {
+        out.options.max_frac = digit_option(opt, value)?
+    } else if opt == "useGrouping" {
+        if value == "false" || value == "0" {
+            out.options.grouping = false
+        } else if value == "true" || value == "1" {
+            out.options.grouping = true
+        } else {
+            return Err(f"useGrouping: \"true\" or \"false\", not '{value}'")
+        }
+    } else if opt == "style" {
+        if value == "percent" {
+            out.options.percent = true
+        } else if value == "currency" {
+            if out.options.currency.len() == 0 {
+                out.options.currency = "?"
+            }
+        } else if value != "decimal" {
+            return Err(f"style: \"decimal\", \"percent\" or \"currency\", not '{value}'")
+        }
+    } else if opt == "currency" {
+        if value.len() != 3 || !all_letters(value) {
+            return Err(f"currency: an ISO 4217 code of three letters (\"EUR\"), not '{value}'")
+        }
+        out.options.currency = value.to_upper()
+    } else if opt == "type" {
+        if value == "ordinal" {
+            out.options.ordinal = true
+        } else if value != "cardinal" {
+            return Err(f"type: \"cardinal\" or \"ordinal\", not '{value}'")
+        }
+    } else if opt == "dateStyle" || opt == "timeStyle" {
+        if style_of(value) == None {
+            return Err(f"{opt}: \"full\", \"long\", \"medium\" or \"short\", not '{value}'")
+        }
+        if opt == "dateStyle" {
+            out.date_style = value
+        } else {
+            out.time_style = value
+        }
+    } else {
+        return Err(f"'{opt}' is no option of NUMBER or DATETIME here; NUMBER has minimumIntegerDigits, minimumFractionDigits, maximumFractionDigits, useGrouping, style, currency and type, DATETIME dateStyle and timeStyle")
+    }
+    return Ok(out)
+}
+
+fun hex_value(s: str, n: int) -> Option<int> {
+    if s.len() != n {
+        return None
+    }
+    var v = 0
+    for c in s {
+        var d = 0
+        if c >= '0' && c <= '9' {
+            d = c - '0'
+        } else if c >= 'a' && c <= 'f' {
+            d = c - 'a' + 10
+        } else if c >= 'A' && c <= 'F' {
+            d = c - 'A' + 10
+        } else {
+            return None
+        }
+        v = v * 16 + d
+    }
+    return Some(v)
+}
+
+// Reads a catalog file. Gives its texts and its mistakes, each with its line
+// and how to fix it. A text with a mistake is left out.
+pub fun parse_catalog(source: str) -> ([Entry], [CatalogError]) {
+    let s = source.replace("\r\n", "\n")
+    var p = Parser { s: s, i: 0, depth: 0, starts: line_starts(s) }
+    var entries: [Entry] = []
+    var errors: [CatalogError] = []
+    var comment: [str] = []
+    while !p.at_end() {
+        let c = p.peek()
+        if c == '\n' {
+            // a blank line ends a comment's hold on the next entry
+            comment = []
+            p.i += 1
+            continue
+        }
+        let entry_at = p.i
+        var failed: Option<Fail> = None
+        if c == '#' {
+            var level = 0
+            while p.peek() == '#' {
+                level += 1
+                p.i += 1
+            }
+            if level > 3 {
+                failed = Some(Fail { at: entry_at, text: "a comment starts with #, ## or ###, not more" })
+            } else if p.peek() != ' ' && p.peek() != '\n' && !p.at_end() {
+                failed = Some(Fail { at: p.i, text: "a comment needs a space after its '#': # text" })
+            } else {
+                if p.peek() == ' ' {
+                    p.i += 1
+                }
+                let start = p.i
+                let end = match s.find_from("\n", start) {
+                    Some(k) => k
+                    None => s.len()
+                }
+                p.i = end
+                if level == 1 {
+                    comment.push(s[start:p.i])
+                } else {
+                    comment = []
+                }
+                p.i += 1
+                continue
+            }
+        } else if c == ' ' {
+            // a blank line of spaces, or text that belongs to no entry
+            var j = p.i
+            while p.peek_at(j) == ' ' {
+                j += 1
+            }
+            if j >= s.len() || s[j] == '\n' {
+                p.i = j
+                continue
+            }
+            failed = Some(Fail { at: j, text: "an indented line outside a message; indent only a message's further lines, after its 'id = …' line" })
+        } else if c == '-' || is_id_start(c) {
+            match entry(p, comment) {
+                Ok((e, q)) => {
+                    entries.push(e)
+                    p = q
+                }
+                Err(f) => { failed = Some(f) }
+            }
+            comment = []
+        } else {
+            failed = Some(Fail { at: p.i, text: f"expected a message (id = text), a term (-id = text) or a comment (# text), found '{p.char_here()}'" })
+        }
+        match failed {
+            Some(f) => {
+                let (line, col) = line_col(s, f.at)
+                errors.push(CatalogError { line: line, col: col, text: f.text })
+                comment = []
+                // skip to the next line that can start an entry
+                p.i = if f.at > entry_at { f.at } else { entry_at }
+                while !p.at_end() {
+                    if p.peek() == '\n' {
+                        let n = p.peek_at(p.i + 1)
+                        if n == '#' || n == '-' || is_id_start(n) {
+                            p.i += 1
+                            break
+                        }
+                    }
+                    p.i += 1
+                }
+                p.depth = 0
+            }
+            None => {}
+        }
+    }
+    return (entries, errors)
+}
+
+// One message or term at the cursor, and the parser after it.
+fun entry(start: Parser, comment: [str]) -> Result<(Entry, Parser), Fail> {
+    var p = start
+    let at = p.i
+    let term = p.peek() == '-'
+    if term {
+        p.i += 1
+    }
+    let id = p.identifier()?
+    p.skip_inline()
+    if p.peek() != '=' {
+        let found = if p.at_end() || p.peek() == '\n' { "the line's end" } else { f"'{p.char_here()}'" }
+        return Err(p.fail(f"expected '=' after '{if term { "-" } else { "" }}{id}', found {found}"))
+    }
+    p.i += 1
+    let value = p.pattern()?
+    var attrs: [Attribute] = []
+    while true {
+        // an attribute: a line end, spaces, `.name = …`
+        var j = p.i
+        while p.peek_at(j) == '\n' || p.peek_at(j) == ' ' {
+            j += 1
+        }
+        if p.peek_at(j) != '.' || j == p.i {
+            break
+        }
+        // the `.` must be indented
+        if p.peek_at(j - 1) == '\n' {
+            return Err(Fail { at: j, text: "an attribute's line must be indented: '    .name = …'" })
+        }
+        p.i = j + 1
+        let attr_at = j
+        let name = p.identifier()?
+        p.skip_inline()
+        if p.peek() != '=' {
+            return Err(p.fail(f"expected '=' after the attribute '.{name}'"))
+        }
+        p.i += 1
+        let ap = p.pattern()?
+        if ap.len() == 0 {
+            return Err(Fail { at: attr_at, text: f"the attribute '.{name}' has no text" })
+        }
+        for a in attrs {
+            if a.name == name {
+                return Err(Fail { at: attr_at, text: f"the attribute '.{name}' twice" })
+            }
+        }
+        attrs.push(Attribute { name: name, pattern: ap, line: p.line_at(attr_at) })
+    }
+    if value.len() == 0 {
+        if term {
+            return Err(Fail { at: at, text: f"the term '-{id}' has no value; write -{id} = text" })
+        }
+        if attrs.len() == 0 {
+            return Err(Fail { at: at, text: f"the message '{id}' has no text; write {id} = text, or remove it" })
+        }
+    }
+    // the rest of the line must be empty
+    p.skip_inline()
+    if !p.at_end() && p.peek() != '\n' {
+        return Err(p.fail(f"unexpected '{p.char_here()}' after the end of '{id}'"))
+    }
+    let e = Entry { id: id, term: term, has_value: value.len() > 0, value: value, attributes: attrs, line: p.line_at(at), comment: comment.join("\n") }
+    return Ok((e, p))
+}

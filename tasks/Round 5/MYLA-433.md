@@ -2,7 +2,7 @@
 id: MYLA-433
 title: "Private fields and methods of a pub type"
 type: feature
-status: backlog
+status: review
 priority: medium
 labels: [language, design, visibility]
 ---
@@ -11,4 +11,8 @@ Decision 2 of [[Project/Review-2026-11-09]] §4, for its own design (the owner's
 Proposal: [[Project/Proposals/Private-fields-and-methods]] (2026-12-02). The GUI's view-local state round ([[Project/Proposals/View-local-state#private-fields]], 2026-12-06) found that no design of a view's own state needs them, that lib/ui's internals do, and proposes building option D first and independently with one amendment: each library root (std, ui) is a package (D395 proposed; the compiler's side is [[MYLA-1480]]).
 
 - [x] A proposal with the alternatives (a `pub` per field and method, Rust's rule; module-private by default; a `priv` marker) and the migration of `lib/std/`
-- [ ] The owner's decision, then the build
+- [x] The owner's decision, then the build (decided; built as [[MYLA-1480]], used by lib/ui in [[MYLA-1481]])
+
+## Evidence
+
+`priv` fields and methods are in the compiler ([[MYLA-1480]], with its tests) and in use in lib/ui ([[MYLA-1481]]) and in `selfhost/`.

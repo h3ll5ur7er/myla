@@ -1,0 +1,35 @@
+// std.i18n: messages as values, catalogs in a subset of Fluent, plural
+// rules, locale tags and formatting by a locale's data.
+//
+// - A `Message` is a domain, a key and typed arguments, made by the
+//   functions `myla i18n gen` writes (`msg.files_deleted(n)`); it is a
+//   value, compared and kept like any other, and becomes text only where a
+//   `Catalog` resolves it: `cat.text(m)`.
+// - A `Catalog` is a domain's layers: the locale's catalog, those along its
+//   tag (`de-CH`, then `de`) and the reference locale's last, each with its
+//   locale's data. A message comes from the first layer that has it.
+// - Catalogs are files in a strict subset of Fluent's syntax:
+//   messages, terms, attributes, comments, selects on plural categories and
+//   exact numbers, `NUMBER` and `DATETIME`; `parse` reads one and gives every
+//   error with its line, what is wrong and how to fix it.
+// - A `Locale` is the data of one locale (CLDR's, from the `std.locale.*`
+//   modules that `scripts/gen_std_cldr.py` writes) with its plural rules
+//   parsed once: `i18n.number(x, loc)`, `date`, `time`, `list`, `relative`,
+//   `currency`, `percent` format by it, the same bytes on every target.
+// - `qps` is the pseudo-locale: the reference's text with accented
+//   letters, about 40 % longer, each message in brackets.
+
+// This file passes on what is public. The parts are internal: `plural`,
+// `tags` (locale tags, the system's locales), `format` (a locale's data;
+// numbers, dates, lists), `syntax` (messages, the catalogs' language),
+// `catalog` (and the pseudo-locale), `checks` (`myla i18n check`'s) and
+// `cases` (the tests' locales).
+
+pub from .plural import Plural, plural_of_key, Operands, operands_of_int, operands, Rules, parse_rules
+pub from .tags import Tag, parse_tag, canonical, fallbacks, negotiate
+pub from .format import Currency, LocaleData, Locale, locale_of, NumberOptions, number_options, number, integer, number_with, percent, currency, Style
+pub from .format import style_of, date, time_of_day, date_time, list, list_or, Unit, relative
+pub from .tags import system_locales
+pub from .syntax import Arg, Message, message, Call, Selector, Variant, Part, Attribute, Entry, CatalogError, parse_catalog
+pub from .catalog import Layer, layer, Catalog, Source, catalog_of, single, pseudo_text, pseudo_layer
+pub from .checks import Param, Signature, Finding, param_type, signatures, function_name_error, check_locale, untranslated, select_findings

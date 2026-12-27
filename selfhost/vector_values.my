@@ -1,0 +1,333 @@
+// vector_values.my: std.simd's vectors out of memory again (MYLA-2281), on the
+// IR and for every back end that keeps them in registers (`CodeGen.vectors`).
+//
+// A function takes a vector, and gives one, by address, as any struct. A copy
+// of its body (inline.my) needs none of that: `by_value` makes the body's
+// parameters and its result slots that hold the vector itself, and
+// `settled_vectors` then takes away what the call left in its caller, the
+// memory each argument and the result was put into, and the variables that
+// only hand a temporary on. So a loop written with such a function is the
+// loop written without.
+
+from .checker import Type
+from .ir import IrFunc, IrBlock, Inst, Intrinsic, Term, Slot, inst_uses, inst_defs, term_uses, def_counts, use_counts, touches, ir_func_of  // the last: IR for #test cases
+from .ssa import rename_uses, rename_term
+from .vector_ops import is_vector, vector_type, VECTOR_BYTES
+
+pub const RESULT_SLOT: str = "__sret"
+
+// A slot holding a vector, or as a parameter the address of one, for #test
+// cases.
+#test("a", 0, 8)[Slot { name: "a", ty: vector_type("float32x4"), size: 8, word: 0, owns: false, inline: false, scope: -1 }]
+fun vector_slot(name: str, word: int32, size: int32) -> Slot { return Slot { name: name, ty: vector_type("float32x4"), size: size, word: word, owns: false, inline: false, scope: -1 } }
+
+// `f`, a body to copy, with its parameters and its result that are vectors
+// as values: a slot of 16 bytes, still the argument word it came in, or for
+// the result (`gives_vector`) none. One whose address goes elsewhere (a call's
+// argument) or that is written through stays an address.
+#test(ir_func_of([vector_slot("__sret", 0, 8), vector_slot("a", 1, 8)], [ptr(), vec(), ptr(), ptr()], [IrBlock { insts: [Inst.Load(0, 1), Inst.LoadAt(1, 0, 0, 16), Inst.Load(2, 0), Inst.StoreAt(2, 0, 1, 16), Inst.Load(3, 0)], term: Term.Ret(3) }]))[ir_func_of([vector_slot("__sret", -1, 16), vector_slot("a", 1, 16)], [ptr(), vec(), ptr(), ptr(), vec()], [IrBlock { insts: [Inst.Load(1, 1), Inst.Store(0, 1), Inst.Load(4, 0)], term: Term.Ret(4) }])]
+#test(ir_func_of([vector_slot("a", 0, 8)], [ptr()], [IrBlock { insts: [Inst.Load(0, 0), Inst.Call(-1, "f", [0])], term: Term.Ret(-1) }]))[ir_func_of([vector_slot("a", 0, 8)], [ptr()], [IrBlock { insts: [Inst.Load(0, 0), Inst.Call(-1, "f", [0])], term: Term.Ret(-1) }])] // passed on by address
+pub fun by_value(f0: IrFunc) -> IrFunc {
+    var turned: [bool] = []
+    var some = false
+    for s in f0.slots {
+        let is = is_vector(s.ty) && s.size == 8 && s.word >= 0 && !s.owns && !s.inline
+        turned.push(is)
+        some = some || is
+    }
+    if !some { return f0 }
+    let defs = def_counts(f0, touches(f0))
+    // by temporary: the slot whose address in it was loaded, or -1
+    var from_slot: [int32] = []
+    for t in f0.temps { from_slot.push(-1) }
+    for b in f0.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.Load(d, s) => { if turned[s] { if defs[d] == 1 { from_slot[d] = s } else { turned[s] = false } } },
+                Inst.Store(s, v) => { turned[s] = false },
+                Inst.Addr(d, s) => { turned[s] = false },
+                _ => {},
+            }
+        }
+    }
+    for b in f0.blocks {
+        for inst in b.insts {
+            let through = whole_access(inst)
+            for t in inst_uses(inst) {
+                let s = from_slot[t]
+                if s < 0 { continue }
+                let fine = t == through && match inst {
+                    Inst.StoreAt(p, off, v, w) => is_result(f0, s) && v != t
+                    _ => !is_result(f0, s)
+                }
+                if !fine { turned[s] = false }
+            }
+        }
+        for t in term_uses(b.term) {
+            let s = from_slot[t]
+            if s >= 0 && !(is_result(f0, s) && match b.term { Term.Ret(v) => true, _ => false }) { turned[s] = false }
+        }
+    }
+    var f = f0
+    for s in 0..f.slots.len() {
+        if turned[s] {
+            f.slots[s].size = VECTOR_BYTES
+            if is_result(f0, s) { f.slots[s].word = -1 }
+        }
+    }
+    for b in 0..f.blocks.len() {
+        var out: [Inst] = []
+        for inst in f0.blocks[b].insts {
+            let s = held(from_slot, turned, whole_access(inst))
+            match inst {
+                Inst.Load(d, sl) => { if !turned[sl] { out.push(inst) } },
+                Inst.LoadAt(d, p, off, w) => { out.push(if s >= 0 { Inst.Load(d, s) } else { inst }) },
+                Inst.StoreAt(p, off, v, w) => { out.push(if s >= 0 { Inst.Store(s, v) } else { inst }) },
+                _ => { out.push(inst) },
+            }
+        }
+        match f0.blocks[b].term {
+            Term.Ret(v) => {
+                let s = held(from_slot, turned, v)
+                if s >= 0 {
+                    f.temps.push(f.slots[s].ty)
+                    out.push(Inst.Load(f.temps.len() - 1, s))
+                    f.blocks[b].term = Term.Ret(f.temps.len() - 1)
+                }
+            },
+            _ => {},
+        }
+        f.blocks[b].insts = out
+    }
+    return f
+}
+
+fun is_result(f: IrFunc, s: int32) -> bool { return s == 0 && f.slots[0].name == RESULT_SLOT }
+
+// Whether the body `f` gives a vector as `by_value` left it.
+#test(ir_func_of([vector_slot("__sret", -1, 16)], [], []))[true]
+#test(ir_func_of([vector_slot("__sret", 0, 8)], [], []))[false]
+#test(ir_func_of([], [], []))[false]
+pub fun gives_vector(f: IrFunc) -> bool { return f.slots.len() > 0 && is_result(f, 0) && f.slots[0].word < 0 }
+
+// Whether the slot `s` holds a vector itself.
+#test(vector_slot("a", 1, 16))[true]
+#test(vector_slot("a", 1, 8))[false]
+pub fun holds_whole(s: Slot) -> bool { return is_vector(s.ty) && s.size == VECTOR_BYTES && !s.inline && !s.owns }
+
+// The slot, if turned, whose address the temporary `t` holds, else -1.
+#test([2, -1], [false, false, true], 0)[2]
+#test([2, -1], [false, false, false], 0)[-1]
+#test([2, -1], [false, false, true], -1)[-1]
+fun held(from_slot: [int32], turned: [bool], t: int32) -> int32 { return if t >= 0 && from_slot[t] >= 0 && turned[from_slot[t]] { from_slot[t] } else { -1 } }
+
+// The address that `inst` loads or stores a whole vector at, else -1.
+#test(Inst.LoadAt(1, 4, 0, 16))[4]
+#test(Inst.LoadAt(1, 4, 8, 16))[-1]
+#test(Inst.StoreAt(4, 0, 1, 4))[-1]
+fun whole_access(inst: Inst) -> int32 {
+    return match inst {
+        Inst.LoadAt(d, p, off, w) => if off == 0 && w == VECTOR_BYTES { p } else { -1 }
+        Inst.StoreAt(p, off, v, w) => if off == 0 && w == VECTOR_BYTES { p } else { -1 }
+        _ => -1
+    }
+}
+
+// `f` with its vectors in temporaries where they can be: a slot whose address
+// is only loaded and stored at is read and written as a variable, one
+// written once is the temporary written to it for the reads after it in that
+// block, what nothing reads is gone, and a `narrow` of lanes shifted down is a `narrow_clear`.
+#test(ir_func_of([vector_slot("v", -1, 16), vector_slot("a", 0, 16)], [vec(), ptr(), ptr(), vec()], [IrBlock { insts: [Inst.Load(0, 1), Inst.Addr(1, 0), Inst.StoreAt(1, 0, 0, 16), Inst.Addr(2, 0), Inst.LoadAt(3, 2, 0, 16), Inst.Store(1, 3)], term: Term.Ret(-1) }]))[ir_func_of([vector_slot("v", -1, 0), vector_slot("a", 0, 16)], [vec(), ptr(), ptr(), vec()], [IrBlock { insts: [Inst.Load(0, 1), Inst.Store(1, 0)], term: Term.Ret(-1) }])]
+pub fun settled_vectors(f0: IrFunc) -> IrFunc {
+    var some = false
+    for t in f0.temps { some = some || is_vector(t) }
+    if !some || f0.frame { return f0 }
+    return cleared_narrows(without_unread(forwarded(in_variables(f0))))
+}
+
+fun ptr() -> Type { return Type.TPtr }
+fun vec() -> Type { return vector_type("float32x4") }
+
+fun in_variables(f0: IrFunc) -> IrFunc {
+    let defs = def_counts(f0, touches(f0))
+    var free: [bool] = []
+    for s in f0.slots { free.push(holds_whole(s) && s.word < 0) }
+    var at: [int32] = []
+    for t in f0.temps { at.push(-1) }
+    var some = false
+    for b in f0.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.Addr(d, s) => {
+                    if free[s] && defs[d] == 1 {
+                        at[d] = s
+                        some = true
+                    } else { free[s] = false }
+                },
+                _ => {},
+            }
+        }
+    }
+    if !some { return f0 }
+    for b in f0.blocks {
+        for inst in b.insts {
+            let through = whole_access(inst)
+            for t in inst_uses(inst) {
+                let stored = match inst { Inst.StoreAt(p, off, v, w) => v == t, _ => false }
+                if at[t] >= 0 && (t != through || stored) { free[at[t]] = false }
+            }
+        }
+        for t in term_uses(b.term) { if at[t] >= 0 { free[at[t]] = false } }
+    }
+    var f = f0
+    for b in 0..f.blocks.len() {
+        var out: [Inst] = []
+        for inst in f0.blocks[b].insts {
+            let s = held(at, free, whole_access(inst))
+            match inst {
+                Inst.Addr(d, sl) => { if !free[sl] { out.push(inst) } },
+                Inst.Init(sl) => { if !free[sl] { out.push(inst) } },
+                Inst.LoadAt(d, p, off, w) => { out.push(if s >= 0 { Inst.Load(d, s) } else { inst }) },
+                Inst.StoreAt(p, off, v, w) => { out.push(if s >= 0 { Inst.Store(s, v) } else { inst }) },
+                _ => { out.push(inst) },
+            }
+        }
+        f.blocks[b].insts = out
+    }
+    return f
+}
+
+fun forwarded(f0: IrFunc) -> IrFunc {
+    let defs = def_counts(f0, touches(f0))
+    // how often a slot is written; its reads, and those that `to` replaces;
+    // one with another use has a write too many
+    var writes: [int32] = []
+    var reads: [int32] = []
+    var replaced: [int32] = []
+    for s in f0.slots {
+        writes.push(if holds_whole(s) && s.word < 0 { 0 } else { 2 })
+        reads.push(0)
+        replaced.push(0)
+    }
+    for b in f0.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.Store(s, v) => { writes[s] += 1 },
+                Inst.Load(d, s) => { reads[s] += 1 },
+                Inst.Addr(d, s) => { writes[s] = 2 },
+                Inst.Init(s) => { writes[s] = 2 },
+                _ => {},
+            }
+        }
+    }
+    // by temporary, the one its reads read instead
+    var to: [int32] = []
+    for t in f0.temps { to.push(-1) }
+    for b in f0.blocks {
+        var holds: [int32: int32] = [:]
+        for inst in b.insts {
+            match inst {
+                Inst.Store(s, v) => { if writes[s] == 1 && defs[v] == 1 { holds[s] = if to[v] >= 0 { to[v] } else { v } } },
+                Inst.Load(d, s) => {
+                    if defs[d] == 1 && holds.contains(s) {
+                        to[d] = holds[s]
+                        replaced[s] += 1
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    var f = f0
+    // a slot that nothing reads takes no room
+    for s in 0..f.slots.len() { if writes[s] <= 1 && reads[s] == replaced[s] { f.slots[s].size = 0 } }
+    // (the one it reads may be replaced by a block looked at later)
+    for t in 0..to.len() { while to[t] >= 0 && to[to[t]] >= 0 { to[t] = to[to[t]] } }
+    for b in 0..f.blocks.len() {
+        var out: [Inst] = []
+        for inst in f0.blocks[b].insts {
+            let gone = match inst {
+                Inst.Load(d, s) => to[d] >= 0
+                Inst.Store(s, v) => writes[s] <= 1 && f.slots[s].size == 0
+                _ => false
+            }
+            if !gone { out.push(rename_uses(inst, to)) }
+        }
+        f.blocks[b].insts = out
+        f.blocks[b].term = rename_term(f.blocks[b].term, to)
+    }
+    return f
+}
+
+// Without the vectors that nothing reads, nor those only they read.
+#test(ir_func_of([vector_slot("a", -1, 16)], [vec(), vec()], [IrBlock { insts: [Inst.Load(0, 0), Inst.Intr(1, Intrinsic.Vec("neg", "float32x4", 0), [0])], term: Term.Ret(-1) }]))[ir_func_of([vector_slot("a", -1, 16)], [vec(), vec()], [IrBlock { insts: [], term: Term.Ret(-1) }])]
+fun without_unread(f0: IrFunc) -> IrFunc {
+    var uses = use_counts(f0, touches(f0))
+    var unread: [int32: bool] = [:]
+    var again = true
+    while again {
+        again = false
+        for b in f0.blocks {
+            for inst in b.insts {
+                let d = match inst {
+                    Inst.Load(d, s) => d
+                    Inst.LoadAt(d, p, off, w) => d
+                    Inst.Mov(d, a) => d
+                    Inst.Intr(d, op, args) => match op { Intrinsic.Vec(name, lanes, n) => d, _ => -1 }
+                    _ => -1
+                }
+                if d < 0 || uses[d] > 0 || !is_vector(f0.temps[d]) { continue }
+                if !unread.contains(d) {
+                    unread[d] = true
+                    for t in inst_uses(inst) { uses[t] -= 1 }
+                    again = true
+                }
+            }
+        }
+    }
+    if unread.len() == 0 { return f0 }
+    var f = f0
+    for b in 0..f.blocks.len() {
+        var out: [Inst] = []
+        for inst in f0.blocks[b].insts {
+            let ds = inst_defs(inst)
+            if ds.len() != 1 || !unread.contains(ds[0]) { out.push(inst) }
+        }
+        f.blocks[b].insts = out
+    }
+    return f
+}
+
+fun cleared_narrows(f0: IrFunc) -> IrFunc {
+    let defs = def_counts(f0, touches(f0))
+    var clear: [int32: bool] = [:]
+    for b in f0.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.Intr(d, op, args) => match op {
+                    Intrinsic.Vec(name, lanes, n) => { if name == "shr" && lanes == "uint16x8" && n > 0 && defs[d] == 1 { clear[d] = true } },
+                    _ => {},
+                },
+                _ => {},
+            }
+        }
+    }
+    if clear.len() == 0 { return f0 }
+    var f = f0
+    for b in 0..f.blocks.len() {
+        for k in 0..f.blocks[b].insts.len() {
+            match f.blocks[b].insts[k] {
+                Inst.Intr(d, op, args) => match op {
+                    Intrinsic.Vec(name, lanes, n) => {
+                        if name == "narrow" && lanes == "uint16x8" && clear.contains(args[0]) && clear.contains(args[1]) {
+                            f.blocks[b].insts[k] = Inst.Intr(d, Intrinsic.Vec("narrow_clear", lanes, 0), args)
+                        }
+                    },
+                    _ => {},
+                },
+                _ => {},
+            }
+        }
+    }
+    return f
+}

@@ -1,0 +1,233 @@
+// std.data.xml.tree: the errors, and the tree of a document. Internal to
+// std.data.xml.
+
+// --- Errors -------------------------------------------------------------------
+
+// What is wrong with a text.
+#derive(Eq)
+pub enum XmlErrorKind {
+    // The text ends inside markup or with an element still open
+    UnexpectedEnd,
+    // Something else stands where the text says (`'='`, `'>'`, "a quote",
+    // "whitespace", …)
+    Expected(str),
+    // A character XML doesn't allow (a control character, U+FFFE, U+FFFF) or
+    // bytes that aren't UTF-8
+    InvalidChar,
+    // A name expected: a tag's, an attribute's, a target's
+    InvalidName,
+    // An end tag that doesn't match the open element, or one with none open
+    MismatchedTag,
+    // An attribute given twice in one tag
+    DuplicateAttribute,
+    // A `&` that doesn't start a reference, or a character reference to a
+    // character XML doesn't allow
+    InvalidReference,
+    // A reference to an entity other than the five predefined ones
+    UndefinedEntity,
+    // A `<` in an attribute value
+    LtInAttribute,
+    // A `--` inside a comment
+    InvalidComment,
+    // A `]]>` in text
+    CDataEndInText,
+    // An XML declaration (or a processing instruction named `xml` in any
+    // case) after the start of the text
+    MisplacedDeclaration,
+    // An XML declaration without a version, or a malformed one
+    InvalidDeclaration,
+    // An encoding other than UTF-8, US-ASCII and ISO-8859-1, or UTF-16
+    UnsupportedEncoding,
+    // Text before or after the root element
+    TextOutsideRoot,
+    // A second root element
+    MultipleRoots,
+    // A text without an element
+    NoRoot,
+    // A DOCTYPE after the start or a second one, or CDATA outside the root
+    MisplacedMarkup,
+    // The stream failed (`io_error()` of the stream reader says why)
+    Io,
+}
+
+// An error and where it is: line and column count from 1, the column in
+// characters, as for `std.data.json`'s and `std.data.csv`'s errors. A line ends at LF,
+// CRLF or a lone CR.
+#derive(Eq)
+pub struct XmlError {
+    kind: XmlErrorKind,
+    line: int,
+    col: int,
+}
+
+impl XmlError {
+    // The reason in words.
+    #test(XmlError { kind: XmlErrorKind.MismatchedTag, line: 1, col: 4 })["an end tag that doesn't match the open element"]
+    #test(XmlError { kind: XmlErrorKind.Expected("'='"), line: 2, col: 1 })["expected '='"]
+    fun message(self) -> str {
+        return match self.kind {
+            UnexpectedEnd => "the text ends inside markup or with an element open"
+            Expected(what) => f"expected {what}"
+            InvalidChar => "a character XML doesn't allow"
+            InvalidName => "a name expected"
+            MismatchedTag => "an end tag that doesn't match the open element"
+            DuplicateAttribute => "an attribute given twice"
+            InvalidReference => "a malformed reference, or one to a character XML doesn't allow"
+            UndefinedEntity => "a reference to an undefined entity"
+            LtInAttribute => "'<' in an attribute value"
+            InvalidComment => "'--' inside a comment"
+            CDataEndInText => "']]>' in text"
+            MisplacedDeclaration => "an XML declaration after the start of the text"
+            InvalidDeclaration => "a malformed XML declaration"
+            UnsupportedEncoding => "an encoding other than UTF-8, US-ASCII and ISO-8859-1"
+            TextOutsideRoot => "text outside the root element"
+            MultipleRoots => "a second root element"
+            NoRoot => "no root element"
+            MisplacedMarkup => "a DOCTYPE or CDATA section where it can't stand"
+            Io => "the stream failed"
+        }
+    }
+}
+
+impl Format for XmlError {
+    // `line:col: what`, e.g. `1:9: an end tag that doesn't match the open element`.
+    #test(XmlError { kind: XmlErrorKind.UndefinedEntity, line: 3, col: 7 }, "")["3:7: a reference to an undefined entity"]
+    fun format(self, spec: str) -> str {
+        return f"{self.line}:{self.col}: {self.message()}"
+    }
+}
+
+// --- The tree -----------------------------------------------------------------
+
+// A piece of an element's content: an element, text, a comment, or an
+// instruction with its target and data.
+#derive(Eq)
+pub enum Node {
+    Element(Element),
+    Text(str),
+    Comment(str),
+    // a processing instruction: its target and its data
+    Pi(str, str),
+}
+
+// An element: its name, its attributes in the order written, and its content.
+#derive(Eq)
+pub struct Element {
+    name: str,
+    attrs: [(str, str)],
+    children: [Node],
+}
+
+// The XML declaration's values: `encoding` and `standalone` are "" when it
+// doesn't give them.
+#derive(Eq)
+pub struct Declaration {
+    version: str,
+    encoding: str,
+    standalone: str,
+}
+
+// A whole document: the root element and what stands before and after it.
+pub struct Document {
+    declaration: Option<Declaration>,
+    doctype: Option<str>,
+    prolog: [Node],
+    root: Element,
+    epilog: [Node],
+}
+
+// An element made of its parts, for writing: `xml.Element { … }` can't be
+// written outside the module.
+#test("a", [("k", "v")], [Node.Text("t")])[Element { name: "a", attrs: [("k", "v")], children: [Node.Text("t")] }]
+#test("e", [], [])[Element { name: "e", attrs: [], children: [] }]
+pub fun element(name: str, attrs: [(str, str)], children: [Node]) -> Element {
+    return Element { name: name, attrs: attrs, children: children }
+}
+
+impl Element {
+    // The value of the attribute `name`.
+    #test(Element { name: "a", attrs: [("x", "1"), ("y", "2")], children: [] }, "y")[Some("2")]
+    #test(Element { name: "a", attrs: [("x", "1")], children: [] }, "z")[None]
+    fun attr(self, name: str) -> Option<str> {
+        for a in self.attrs {
+            if a.0 == name {
+                return Some(a.1)
+            }
+        }
+        return None
+    }
+
+    // The child elements, in order.
+    #test(Element { name: "a", attrs: [], children: [Node.Text("t"), Node.Element(Element { name: "b", attrs: [], children: [] })] })[[Element { name: "b", attrs: [], children: [] }]]
+    fun elements(self) -> [Element] {
+        var out: [Element] = []
+        for c in self.children {
+            match c {
+                Element(e) => out.push(e)
+                _ => {}
+            }
+        }
+        return out
+    }
+
+    // The first child element named `name`.
+    #test(Element { name: "a", attrs: [], children: [Node.Element(Element { name: "b", attrs: [("n", "1")], children: [] }), Node.Element(Element { name: "b", attrs: [("n", "2")], children: [] })] }, "b")[Some(Element { name: "b", attrs: [("n", "1")], children: [] })]
+    #test(Element { name: "a", attrs: [], children: [] }, "b")[None]
+    fun find(self, name: str) -> Option<Element> {
+        for c in self.children {
+            match c {
+                Element(e) => {
+                    if e.name == name {
+                        return Some(e)
+                    }
+                }
+                _ => {}
+            }
+        }
+        return None
+    }
+
+    // The child elements named `name`, in order.
+    #test(Element { name: "a", attrs: [], children: [Node.Element(Element { name: "b", attrs: [], children: [] }), Node.Element(Element { name: "c", attrs: [], children: [] }), Node.Element(Element { name: "b", attrs: [("n", "2")], children: [] })] }, "b")[[Element { name: "b", attrs: [], children: [] }, Element { name: "b", attrs: [("n", "2")], children: [] }]]
+    fun find_all(self, name: str) -> [Element] {
+        var out: [Element] = []
+        for c in self.children {
+            match c {
+                Element(e) => {
+                    if e.name == name {
+                        out.push(e)
+                    }
+                }
+                _ => {}
+            }
+        }
+        return out
+    }
+
+    // The text inside the element, its descendants' included, in order.
+    #test(Element { name: "a", attrs: [], children: [Node.Text("x "), Node.Element(Element { name: "b", attrs: [], children: [Node.Text("y")] }), Node.Comment("c"), Node.Text(" z")] })["x y z"]
+    fun text(self) -> str {
+        var sb = StringBuilder()
+        var stack: [[Node]] = [self.children]
+        var at: [int] = [0]
+        while stack.len() > 0 {
+            let k = stack.len() - 1
+            let j = at[k]
+            if j >= stack[k].len() {
+                let gone = stack.pop()
+                let gone_at = at.pop()
+                continue
+            }
+            at[k] = j + 1
+            match stack[k][j] {
+                Text(t) => sb.append(t)
+                Element(e) => {
+                    stack.push(e.children)
+                    at.push(0)
+                }
+                _ => {}
+            }
+        }
+        return sb.build()
+    }
+}

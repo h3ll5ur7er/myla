@@ -1,0 +1,244 @@
+// std.font.sample: a small font made in memory, for the cases of the other
+// parts. Internal to std.font.
+
+import std.option as option_m // `expect`
+from .sfnt import Font, parse
+
+struct Bytes {
+    b: [uint8],
+}
+
+impl Bytes {
+    fun u8(var self, v: int) {
+        self.b.push((v & 255) as uint8)
+    }
+
+    fun u16(var self, v: int) {
+        self.u8(v >> 8)
+        self.u8(v)
+    }
+
+    fun u32(var self, v: int) {
+        self.u16(v >> 16)
+        self.u16(v & 0xFFFF)
+    }
+
+    fun tag(var self, t: str) {
+        for i in 0..4 {
+            self.b.push(t[i])
+        }
+    }
+
+    fun add(var self, o: [uint8]) {
+        for v in o {
+            self.b.push(v)
+        }
+    }
+
+    // Zeros to a multiple of `n` bytes.
+    fun pad(var self, n: int) {
+        while self.b.len() % n != 0 {
+            self.b.push(0u8)
+        }
+    }
+}
+
+pub fun bytes_of() -> Bytes {
+    return Bytes { b: [] }
+}
+
+// The glyphs of the test font (1000 units to the em): 0 a rectangle, 1 a
+// space, 2 'A' a curve over a base line, 3 'B' a composite of 2 and of 0
+// scaled by a half, 4 'O' four off-curve points, 5 'C' a composite of 2
+// and of 0 placed by matching points.
+pub fun tiny_glyphs() -> [[uint8]] {
+    var rect = bytes_of()
+    for v in [1, 100, 0, 500, 700, 3, 0] {
+        rect.u16(v)
+    }
+    // on curve, repeated 3 more times
+    rect.u8(9)
+    rect.u8(3)
+    for v in [100, 0, 400, 0, 0, 700, 0, -700] {
+        rect.u16(v)
+    }
+    var a = bytes_of()
+    for v in [1, 0, 0, 1000, 1000, 2, 0] {
+        a.u16(v)
+    }
+    a.add([0x31u8, 0x00u8, 0x01u8])
+    for v in [500, 500, 1000, -1000] {
+        a.u16(v)
+    }
+    var b = bytes_of()
+    for v in [-1, 0, 0, 1000, 1000, 0x23, 2, 0, 0, 0x0A, 0] {
+        b.u16(v)
+    }
+    b.u8(25)
+    b.u8(10)
+    b.u16(0x2000)
+    var o = bytes_of()
+    for v in [1, 0, 0, 100, 100, 3, 0] {
+        o.u16(v)
+    }
+    // x: +50 +50 -50 -50 (short); y: 0, +50, +50, -50
+    o.add([0x32u8, 0x36u8, 0x26u8, 0x06u8, 50u8, 50u8, 50u8, 50u8, 50u8, 50u8, 50u8])
+    var c = bytes_of()
+    for v in [-1, 0, 0, 1400, 1000, 0x23, 2, 0, 0, 0x00, 0] {
+        c.u16(v)
+    }
+    c.u8(2)
+    c.u8(0)
+    return [rect.b, [], a.b, b.b, o.b, c.b]
+}
+
+// A sfnt of the test font whose tables are at `base` in its file: loca long
+// or short, a format 12 cmap beside the format 4 one, OS/2's typo metrics
+// in use, the names in Mac Roman only.
+pub fun tiny_sfnt(long_loca: bool, cmap12: bool, typo: bool, mac: bool, base: int) -> [uint8] {
+    let glyphs = tiny_glyphs()
+    var glyf = bytes_of()
+    var loca = bytes_of()
+    for g in glyphs {
+        if long_loca {
+            loca.u32(glyf.b.len())
+        } else {
+            loca.u16(glyf.b.len() / 2)
+        }
+        glyf.add(g)
+        glyf.pad(2)
+    }
+    if long_loca {
+        loca.u32(glyf.b.len())
+    } else {
+        loca.u16(glyf.b.len() / 2)
+    }
+    var head = bytes_of()
+    head.u32(0x00010000)
+    head.u32(0)
+    head.u32(0)
+    head.u32(0x5F0F3CF5)
+    head.u16(0)
+    head.u16(1000)
+    for i in 0..15 {
+        head.u16(0)
+    }
+    head.u16(if long_loca { 1 } else { 0 })
+    head.u16(0)
+    var hhea = bytes_of()
+    hhea.u32(0x00010000)
+    for v in [800, -200, 100, 1100, 0, 0, 1000, 1, 0, 0, 0, 0, 0, 0, 0, 5] {
+        hhea.u16(v)
+    }
+    var maxp = bytes_of()
+    maxp.u32(0x00005000)
+    maxp.u16(6)
+    var hmtx = bytes_of()
+    for v in [600, 100, 250, 0, 1000, 0, 1000, 0, 1000, 0, 7] {
+        hmtx.u16(v)
+    }
+    // cmap: ' ' by delta, 'A' to 'C' through the glyph array, 'O' by delta
+    var sub4 = bytes_of()
+    for v in [4, 54, 0, 8, 8, 2, 0, 32, 67, 79, 0xFFFF, 0, 32, 65, 79, 0xFFFF, (1 - 32) & 0xFFFF, 0, (4 - 79) & 0xFFFF, 1, 0, 6, 0, 0, 2, 3, 5] {
+        sub4.u16(v)
+    }
+    var cmap = bytes_of()
+    cmap.u16(0)
+    cmap.u16(if cmap12 { 2 } else { 1 })
+    let records = 4 + 8 * (if cmap12 { 2 } else { 1 })
+    cmap.u16(3)
+    cmap.u16(1)
+    cmap.u32(records)
+    if cmap12 {
+        cmap.u16(3)
+        cmap.u16(10)
+        cmap.u32(records + sub4.b.len())
+    }
+    cmap.add(sub4.b)
+    if cmap12 {
+        // U+0041 to U+0043 as 2 to 4, U+1F600 as 4
+        for v in [12, 0] {
+            cmap.u16(v)
+        }
+        cmap.u32(40)
+        cmap.u32(0)
+        cmap.u32(2)
+        for v in [0x41, 0x43, 2, 0x1F600, 0x1F600, 4] {
+            cmap.u32(v)
+        }
+    }
+    var kern = bytes_of()
+    for v in [0, 1, 0, 26, 1, 2, 12, 1, 0, 2, 3, -50, 3, 2, 20] {
+        kern.u16(v)
+    }
+    var name = bytes_of()
+    let family = if mac { "Tiny Mac" } else { "Tiny Sans" }
+    let style = "Regular"
+    name.u16(0)
+    name.u16(2)
+    name.u16(6 + 24)
+    var strings = bytes_of()
+    for (id, s) in [(1, family), (2, style)] {
+        let at = strings.b.len()
+        if mac {
+            for i in 0..s.len() {
+                strings.b.push(s[i])
+            }
+            if id == 1 {
+                strings.u8(0x8E)
+            }
+        } else {
+            for c in s {
+                strings.u16(c as int)
+            }
+        }
+        name.u16(if mac { 1 } else { 3 })
+        name.u16(if mac { 0 } else { 1 })
+        name.u16(if mac { 0 } else { 0x409 })
+        name.u16(id)
+        name.u16(strings.b.len() - at)
+        name.u16(at)
+    }
+    name.add(strings.b)
+    var os2 = bytes_of()
+    for i in 0..31 {
+        os2.u16(0)
+    }
+    os2.u16(if typo { 0x80 } else { 0 })
+    for v in [0, 0, 900, -300, 0, 1000, 300] {
+        os2.u16(v)
+    }
+    var tables: [(str, [uint8])] = [("OS/2", os2.b), ("cmap", cmap.b), ("glyf", glyf.b), ("head", head.b),
+        ("hhea", hhea.b), ("hmtx", hmtx.b), ("kern", kern.b), ("loca", loca.b), ("maxp", maxp.b),
+        ("name", name.b)]
+    var out = bytes_of()
+    out.u32(0x00010000)
+    out.u16(tables.len())
+    out.u16(128)
+    out.u16(3)
+    out.u16(32)
+    var at = base + 12 + 16 * tables.len()
+    for (tag, t) in tables {
+        out.tag(tag)
+        out.u32(0)
+        out.u32(at)
+        out.u32(t.len())
+        at += t.len()
+        while at % 4 != 0 {
+            at += 1
+        }
+    }
+    for (_, t) in tables {
+        out.add(t)
+        out.pad(4)
+    }
+    return out.b
+}
+
+pub fun tiny_bytes() -> [uint8] {
+    return tiny_sfnt(false, false, false, false, 0)
+}
+
+pub fun tiny() -> Font {
+    return parse(tiny_bytes(), 0).expect("the test font")
+}

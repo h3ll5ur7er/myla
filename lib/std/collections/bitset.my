@@ -14,7 +14,7 @@
 // sets are equal when they hold the same integers, two fixed ones when they
 // also have the same size; a fixed set never equals a growable one.
 
-import std.int as int_m     // `leading_zeros`, `trailing_zeros`
+import std.int as int_m     // `count_ones`, `leading_zeros`, `trailing_zeros`
 
 #derive(Eq, Hash)
 pub struct BitSet {
@@ -130,7 +130,7 @@ impl BitSet {
     fun popcount(self) -> int {
         var n = 0
         for w in self.words {
-            n += ones(w)
+            n += w.count_ones()
         }
         return n
     }
@@ -422,21 +422,6 @@ fun bits_of(words: int) -> int {
         return 2147483647
     }
     return words * 64
-}
-
-// The number of bits set in `w`: std.int's `count_ones`, which the native
-// backend doesn't inline from another module (MYLA-368), and this is
-// `popcount`'s whole loop: 2^26 words took 156 ms through a call to
-// `count_ones` and 125 ms with this inlined (MYLA-396).
-#test(0u64)[0]
-#test(0xffffffffffffffffu64)[64]
-#test(0x8000000000000001u64)[2]
-#test(0x5555u64)[8]
-fun ones(w: uint64) -> int {
-    var x = w - ((w >> 1) & 0x5555555555555555u64)
-    x = (x & 0x3333333333333333u64) + ((x >> 2) & 0x3333333333333333u64)
-    x = (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0fu64
-    return (x.wrapping_mul(0x0101010101010101u64) >> 56) as int
 }
 
 // --- tests -------------------------------------------------------------------

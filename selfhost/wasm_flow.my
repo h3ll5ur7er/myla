@@ -1,0 +1,112 @@
+// wasm_flow.my: a function's blocks as wasm's nested loops and blocks, where
+// their order allows it (MYLA-2295).
+//
+// One loop over a block number (D125 (3)), where each jump stores the number
+// and goes back to a `br_table`, does any function, but the engine sees no
+// loop of the program's in it. Here a jump back is a `br` to a `loop` that
+// opens at its target, a jump forward one out of a `block` that ends there,
+// and the next block is reached by falling into it. Every function has this
+// (MYLA-2296) but those it can't be done for: ir_wasm.my says which.
+
+// Which constructs a function takes, by the positions of its blocks: up to
+// which position each one's loop reaches (-1: no loop), the targets whose
+// blocks open before the first position and, for a loop, right inside it,
+// the farthest first.
+pub struct Flow { ends: [int32], first: [int32], inner: [[int32]] }
+
+// The constructs for blocks whose successors `succs` names, all by their
+// positions; `None` for a loop entered but through its first block.
+#test([[1], [2, 3], [1], []])[Some(Flow { ends: [-1, 2, -1, -1], first: [3], inner: [[], [], [], []] })] // while
+#test([[1, 2], [3], [3], []])[Some(Flow { ends: [-1, -1, -1, -1], first: [3, 2], inner: [[], [], [], []] })] // if and else
+#test([[2, 1], [2], [0]])[Some(Flow { ends: [2, -1, -1], first: [], inner: [[2], [], []] })] // continue
+#test([[1, 2], [2], [1]])[None]
+pub fun wasm_flow(succs: [[int32]]) -> Option<Flow> {
+    let n = succs.len()
+    var ends: [int32] = []
+    var inner: [[int32]] = []
+    for i in 0..n {
+        ends.push(-1)
+        inner.push([])
+    }
+    for i in 0..n { for s in succs[i] { if s <= i { ends[s] = i } } }
+    // a loop that another reaches out of holds all of it
+    for k in 0..n {
+        let h = n - 1 - k
+        var i = h + 1
+        while i <= ends[h] {
+            if ends[i] > ends[h] { ends[h] = ends[i] }
+            i += 1
+        }
+    }
+    // the innermost loop around each position, but for its own
+    var around: [int32] = []
+    var open: [int32] = []
+    for i in 0..n {
+        while open.len() > 0 && ends[open[^1]] < i { let gone = open.pop() }
+        around.push(if open.len() > 0 { open[^1] } else { -1 })
+        if ends[i] >= 0 { open.push(i) }
+    }
+    var wanted: [bool] = []
+    for i in 0..n { wanted.push(false) }
+    for i in 0..n {
+        for s in succs[i] {
+            if s <= i { continue }
+            if around[s] > i { return None }
+            if s > i + 1 { wanted[s] = true }
+        }
+    }
+    var first: [int32] = []
+    for k in 0..n {
+        let s = n - 1 - k
+        if !wanted[s] { continue }
+        if around[s] < 0 { first.push(s) } else { inner[around[s]].push(s) }
+    }
+    return Some(Flow { ends: ends, first: first, inner: inner })
+}
+
+// What is open while the blocks are laid out, the innermost last: a block by
+// its target, the loop at `h` as `-1 - h`.
+pub struct Open { of: [int32] }
+
+impl Open {
+    // The lines that come before the block at position `i`.
+    fun before(var self, f: Flow, i: int32) -> [str] {
+        var out: [str] = []
+        if i == 0 {
+            for s in f.first {
+                self.of.push(s)
+                out.push("block")
+            }
+        }
+        if self.of.len() > 0 && self.of[^1] == i {
+            let gone = self.of.pop()
+            out.push("end_block")
+        }
+        if f.ends[i] >= 0 {
+            self.of.push(-1 - i)
+            out.push("loop")
+            for s in f.inner[i] {
+                self.of.push(s)
+                out.push("block")
+            }
+        }
+        return out
+    }
+
+    // Those that come after it.
+    fun after(var self, f: Flow, i: int32) -> [str] {
+        var out: [str] = []
+        while self.of.len() > 0 && self.of[^1] < 0 && f.ends[-1 - self.of[^1]] == i {
+            let gone = self.of.pop()
+            out.push("end_loop")
+        }
+        return out
+    }
+
+    // How many constructs a jump from position `i` to position `s` leaves.
+    fun depth(self, i: int32, s: int32) -> int32 {
+        let want = if s <= i { -1 - s } else { s }
+        for k in 0..self.of.len() { if self.of[^(k + 1)] == want { return k } }
+        panic("internal error: wasm: a jump to a block that isn't open")
+    }
+}

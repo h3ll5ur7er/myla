@@ -1,0 +1,29 @@
+//~ runtime error: a percentage is 0 to 100, not 140
+//~ native: runtime error: a percentage is 0 to 100, not 140
+//~ span: T.checked(140)
+// A trait's function without `self` may stand under `#track_caller` (D799):
+// each call knows the function it takes, on a type parameter too.
+trait Checked {
+    fun checked(n: int) -> Self
+}
+
+struct Percent {
+    n: int,
+}
+
+impl Checked for Percent {
+    #track_caller
+    fun checked(n: int) -> Percent {
+        assert(n >= 0 && n <= 100, f"a percentage is 0 to 100, not {n}")
+        return Percent { n: n }
+    }
+}
+
+fun too_much<T: Checked>() -> T {
+    return T.checked(140)
+}
+
+fun main() {
+    print(Percent.checked(40).n)
+    print(too_much<Percent>().n)
+}

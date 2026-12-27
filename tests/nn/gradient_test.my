@@ -2,8 +2,8 @@
 // number is moved a little up and down, and the change of the loss is what
 // `backward` said it would be. (MYLA-1911)
 //
-// In float64 the two agree to six digits; in float32 (test_nn.py checks a
-// copy of lib/nn with that `Real`) to two, as the loss itself has only seven.
+// In float32 the two agree to two digits, as the loss itself has only seven;
+// in float64 (test_nn.py checks a copy of lib/nn with that `Real`) to six.
 
 import std.random as random
 import std.test as t

@@ -4,13 +4,17 @@
 // [rows, cols] is `data[i * cols + j]`.
 
 import std.list as list
+from std.simd import float32x4, float64x2
 
 // The number type of everything in nn: weights, gradients, data. Changing
-// this one line (and nothing else) makes the whole library compute in
-// float32.
-pub typealias Real = float64
+// this line and the next (and nothing else) makes the whole library compute
+// in float64.
+pub typealias Real = float32
 
-// How many bits a `Real` has: 64, or 32 when it is float32.
+// The vector of them that the kernels compute with: `float64x2` for float64.
+pub typealias Reals = float32x4
+
+// How many bits a `Real` has: 32, or 64 when it is float64.
 pub fun real_bits() -> int {
     // 2^-30 beside 1 is lost in float32
     let x: Real = 1.0 + 1.0 / 1073741824.0

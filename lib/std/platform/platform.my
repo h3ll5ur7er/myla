@@ -1634,6 +1634,7 @@ pub fun shared_memory(n: int64) -> int64 {
 // `write`, what is written there is seen by all who mapped it, else it is
 // only for reading.
 pub fun map_shared(fd: int64, n: int64, write: bool) -> int64 {
+    __heap_trim()
     if write {
         return sys5(SYS_MMAP, 0, n, 3, 1, fd)   // PROT_READ | PROT_WRITE, MAP_SHARED
     }
@@ -2314,6 +2315,16 @@ pub fun window_take(w: int64) -> [int64] {
 // `width` by `height` pixels, shown in the window `w` (which keeps what fits
 // when its picture's size changes): 0, or minus the cause.
 pub fun window_show(w: int64, data: int64, x: int64, y: int64, rw: int64, rh: int64, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+// The two halves of `window_show` where the caller writes the pixels, into
+// the window's own picture in memory: Windows' windows.
+pub fun window_lock(w: int64, x: int64, y: int64, rw: int64, rh: int64, width: int64, height: int64) -> (int64, bool) {
+    return (-UNSUPPORTED, false)
+}
+
+pub fun window_unlock(w: int64, x: int64, y: int64, rw: int64, rh: int64, whole: bool) -> int64 {
     return -UNSUPPORTED
 }
 

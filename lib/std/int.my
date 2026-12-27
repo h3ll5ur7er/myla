@@ -8,6 +8,9 @@
 // - `abs` and `signum` (signed widths), `min`, `max`, `clamp`, `pow`, `gcd`,
 //   `lcm`, `div_euclid` and `rem_euclid` (never negative);
 // - `count_ones`, `leading_zeros` and `trailing_zeros`, of the bits;
+//   `rotate_left`, `rotate_right` and `swap_bytes` (16 bits and more);
+// - `mul_high` (64 bits), `add_carry` and `sub_borrow` (uint64), for numbers
+//   longer than 64 bits;
 // - `checked_*` (an `Option`), `saturating_*` and `overflowing_*` (the result
 //   and whether it overflowed) of add, sub, mul and pow, `wrapping_pow`,
 //   `checked_div`, `checked_rem`, `checked_neg`, `checked_abs` and
@@ -201,10 +204,12 @@ impl int8 {
     fun count_ones(self) -> int {
         let v: uint64 = (self as uint64) & 0xFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -257,11 +262,37 @@ impl int8 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
+    }
+
+    // The bits moved `n` places up, those pushed out coming in at the other end.
+    // `n` counts modulo 8.
+    #test(-127i8, 1)[3]
+    #test(92i8, 3)[-30]
+    #test(92i8, 0)[92]
+    #test(1i8, 8)[1]
+    #test(1i8, -1)[-128]
+    #test(126i8, 15)[63]
+    fun rotate_left(self, n: int) -> int8 {
+        return (self as uint8).rotate_left(n) as int8
+    }
+
+    // The bits moved `n` places down, those pushed out coming in at the other end.
+    // `n` counts modulo 8.
+    #test(-127i8, 1)[-64]
+    #test(92i8, 3)[-117]
+    #test(92i8, 0)[92]
+    #test(1i8, 8)[1]
+    #test(1i8, -1)[2]
+    #test(126i8, 15)[-4]
+    fun rotate_right(self, n: int) -> int8 {
+        return (self as uint8).rotate_right(n) as int8
     }
 
     // `self + other`, or `None` if it doesn't fit.
@@ -810,10 +841,12 @@ impl int16 {
     fun count_ones(self) -> int {
         let v: uint64 = (self as uint64) & 0xFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -870,11 +903,47 @@ impl int16 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
+    }
+
+    // The bits moved `n` places up, those pushed out coming in at the other end.
+    // `n` counts modulo 16.
+    #test(-32767i16, 1)[3]
+    #test(92i16, 3)[736]
+    #test(92i16, 0)[92]
+    #test(1i16, 16)[1]
+    #test(1i16, -1)[-32768]
+    #test(32766i16, 31)[16383]
+    fun rotate_left(self, n: int) -> int16 {
+        return (self as uint16).rotate_left(n) as int16
+    }
+
+    // The bits moved `n` places down, those pushed out coming in at the other end.
+    // `n` counts modulo 16.
+    #test(-32767i16, 1)[-16384]
+    #test(92i16, 3)[-32757]
+    #test(92i16, 0)[92]
+    #test(1i16, 16)[1]
+    #test(1i16, -1)[2]
+    #test(32766i16, 31)[-4]
+    fun rotate_right(self, n: int) -> int16 {
+        return (self as uint16).rotate_right(n) as int16
+    }
+
+    // The bytes in the opposite order.
+    #test(19951i16)[-4275]
+    #test(1i16)[256]
+    #test(128i16)[-32768]
+    #test(32767i16)[-129] // MAX
+    #test(-32768i16)[128] // MIN
+    fun swap_bytes(self) -> int16 {
+        return (self as uint16).swap_bytes() as int16
     }
 
     // `self + other`, or `None` if it doesn't fit.
@@ -1425,10 +1494,12 @@ impl int32 {
     fun count_ones(self) -> int {
         let v: uint64 = (self as uint64) & 0xFFFFFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -1489,11 +1560,47 @@ impl int32 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFFFFFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
+    }
+
+    // The bits moved `n` places up, those pushed out coming in at the other end.
+    // `n` counts modulo 32.
+    #test(-2147483647i32, 1)[3]
+    #test(92i32, 3)[736]
+    #test(92i32, 0)[92]
+    #test(1i32, 32)[1]
+    #test(1i32, -1)[-2147483648]
+    #test(2147483646i32, 63)[1073741823]
+    fun rotate_left(self, n: int) -> int32 {
+        return (self as uint32).rotate_left(n) as int32
+    }
+
+    // The bits moved `n` places down, those pushed out coming in at the other end.
+    // `n` counts modulo 32.
+    #test(-2147483647i32, 1)[-1073741824]
+    #test(92i32, 3)[-2147483637]
+    #test(92i32, 0)[92]
+    #test(1i32, 32)[1]
+    #test(1i32, -1)[2]
+    #test(2147483646i32, 63)[-4]
+    fun rotate_right(self, n: int) -> int32 {
+        return (self as uint32).rotate_right(n) as int32
+    }
+
+    // The bytes in the opposite order.
+    #test(162254319i32)[-271734007]
+    #test(1i32)[16777216]
+    #test(128i32)[-2147483648]
+    #test(2147483647i32)[-129] // MAX
+    #test(-2147483648i32)[128] // MIN
+    fun swap_bytes(self) -> int32 {
+        return (self as uint32).swap_bytes() as int32
     }
 
     // `self + other`, or `None` if it doesn't fit.
@@ -2044,10 +2151,12 @@ impl int64 {
     fun count_ones(self) -> int {
         let v: uint64 = self as uint64
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -2112,11 +2221,65 @@ impl int64 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1)
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
+    }
+
+    // The bits moved `n` places up, those pushed out coming in at the other end.
+    // `n` counts modulo 64.
+    #test(-9223372036854775807i64, 1)[3]
+    #test(92i64, 3)[736]
+    #test(92i64, 0)[92]
+    #test(1i64, 64)[1]
+    #test(1i64, -1)[-9223372036854775808]
+    #test(9223372036854775806i64, 127)[4611686018427387903]
+    fun rotate_left(self, n: int) -> int64 {
+        return (self as uint64).rotate_left(n) as int64
+    }
+
+    // The bits moved `n` places down, those pushed out coming in at the other end.
+    // `n` counts modulo 64.
+    #test(-9223372036854775807i64, 1)[-4611686018427387904]
+    #test(92i64, 3)[-9223372036854775797]
+    #test(92i64, 0)[92]
+    #test(1i64, 64)[1]
+    #test(1i64, -1)[2]
+    #test(9223372036854775806i64, 127)[-4]
+    fun rotate_right(self, n: int) -> int64 {
+        return (self as uint64).rotate_right(n) as int64
+    }
+
+    // The bytes in the opposite order.
+    #test(81985529216486895i64)[-1167088121787636991]
+    #test(1i64)[72057594037927936]
+    #test(128i64)[-9223372036854775808]
+    #test(9223372036854775807i64)[-129] // MAX
+    #test(-9223372036854775808i64)[128] // MIN
+    fun swap_bytes(self) -> int64 {
+        return (self as uint64).swap_bytes() as int64
+    }
+
+    // The high 64 bits of the 128-bit product, its sign among them.
+    #test(3i64, 4)[0]
+    #test(-3i64, 4)[-1]
+    #test(-1i64, -1)[0]
+    #test(81985529216486895i64, 9141386507638288912)[40628384478392394]
+    #test(4294967296i64, 4294967296)[1]
+    #test(4294967295i64, 4294967297)[0]
+    #test(9223372036854775807i64, 9223372036854775807)[4611686018427387903] // MAX * MAX
+    #test(-9223372036854775808i64, -9223372036854775808)[4611686018427387904] // MIN * MIN
+    #test(-9223372036854775808i64, 9223372036854775807)[-4611686018427387904] // MIN * MAX
+    #test(9223372036854775807i64, 2)[0] // MAX * 2
+    fun mul_high(self, other: int64) -> int64 {
+        // the unsigned product, less 2^64 times the other for a negative one
+        let high = (self as uint64).mul_high(other as uint64) as int64
+        let less = if self < 0 { other } else { 0 }
+        return high.wrapping_sub(less).wrapping_sub(if other < 0 { self } else { 0 })
     }
 
     // `self + other`, or `None` if it doesn't fit.
@@ -2622,10 +2785,12 @@ impl uint8 {
     fun count_ones(self) -> int {
         let v: uint64 = self as uint64
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -2673,11 +2838,39 @@ impl uint8 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
+    }
+
+    // The bits moved `n` places up, those pushed out coming in at the other end.
+    // `n` counts modulo 8.
+    #test(129u8, 1)[3]
+    #test(92u8, 3)[226]
+    #test(92u8, 0)[92]
+    #test(1u8, 8)[1]
+    #test(1u8, -1)[128]
+    #test(254u8, 15)[127]
+    fun rotate_left(self, n: int) -> uint8 {
+        let k = (n & 7) as uint8
+        return (self << k) | (self >> ((8 - k) & 7))
+    }
+
+    // The bits moved `n` places down, those pushed out coming in at the other end.
+    // `n` counts modulo 8.
+    #test(129u8, 1)[192]
+    #test(92u8, 3)[139]
+    #test(92u8, 0)[92]
+    #test(1u8, 8)[1]
+    #test(1u8, -1)[2]
+    #test(254u8, 15)[253]
+    fun rotate_right(self, n: int) -> uint8 {
+        let k = (n & 7) as uint8
+        return (self >> k) | (self << ((8 - k) & 7))
     }
 
     // `self + other`, or `None` if it doesn't fit.
@@ -3100,10 +3293,12 @@ impl uint16 {
     fun count_ones(self) -> int {
         let v: uint64 = self as uint64
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -3155,11 +3350,49 @@ impl uint16 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
+    }
+
+    // The bits moved `n` places up, those pushed out coming in at the other end.
+    // `n` counts modulo 16.
+    #test(129u16, 1)[258]
+    #test(92u16, 3)[736]
+    #test(92u16, 0)[92]
+    #test(1u16, 16)[1]
+    #test(1u16, -1)[32768]
+    #test(65534u16, 31)[32767]
+    fun rotate_left(self, n: int) -> uint16 {
+        let k = (n & 15) as uint16
+        return (self << k) | (self >> ((16 - k) & 15))
+    }
+
+    // The bits moved `n` places down, those pushed out coming in at the other end.
+    // `n` counts modulo 16.
+    #test(129u16, 1)[32832]
+    #test(92u16, 3)[32779]
+    #test(92u16, 0)[92]
+    #test(1u16, 16)[1]
+    #test(1u16, -1)[2]
+    #test(65534u16, 31)[65533]
+    fun rotate_right(self, n: int) -> uint16 {
+        let k = (n & 15) as uint16
+        return (self >> k) | (self << ((16 - k) & 15))
+    }
+
+    // The bytes in the opposite order.
+    #test(52719u16)[61389]
+    #test(1u16)[256]
+    #test(128u16)[32768]
+    #test(65535u16)[65535] // MAX
+    #test(0u16)[0]
+    fun swap_bytes(self) -> uint16 {
+        return (self << 8) | (self >> 8)
     }
 
     // `self + other`, or `None` if it doesn't fit.
@@ -3584,10 +3817,12 @@ impl uint32 {
     fun count_ones(self) -> int {
         let v: uint64 = self as uint64
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -3643,11 +3878,50 @@ impl uint32 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1) & 0xFFFFFFFF
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
+    }
+
+    // The bits moved `n` places up, those pushed out coming in at the other end.
+    // `n` counts modulo 32.
+    #test(129u32, 1)[258]
+    #test(92u32, 3)[736]
+    #test(92u32, 0)[92]
+    #test(1u32, 32)[1]
+    #test(1u32, -1)[2147483648]
+    #test(4294967294u32, 63)[2147483647]
+    fun rotate_left(self, n: int) -> uint32 {
+        let k = (n & 31) as uint32
+        return (self << k) | (self >> ((32 - k) & 31))
+    }
+
+    // The bits moved `n` places down, those pushed out coming in at the other end.
+    // `n` counts modulo 32.
+    #test(129u32, 1)[2147483712]
+    #test(92u32, 3)[2147483659]
+    #test(92u32, 0)[92]
+    #test(1u32, 32)[1]
+    #test(1u32, -1)[2]
+    #test(4294967294u32, 63)[4294967293]
+    fun rotate_right(self, n: int) -> uint32 {
+        let k = (n & 31) as uint32
+        return (self >> k) | (self << ((32 - k) & 31))
+    }
+
+    // The bytes in the opposite order.
+    #test(2309737967u32)[4023233417]
+    #test(1u32)[16777216]
+    #test(128u32)[2147483648]
+    #test(4294967295u32)[4294967295] // MAX
+    #test(0u32)[0]
+    fun swap_bytes(self) -> uint32 {
+        let x = ((self & 0xFF00FF) << 8) | ((self >> 8) & 0xFF00FF)
+        return (x << 16) | (x >> 16)
     }
 
     // `self + other`, or `None` if it doesn't fit.
@@ -4072,10 +4346,12 @@ impl uint64 {
     fun count_ones(self) -> int {
         let v: uint64 = self
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
     }
 
@@ -4135,11 +4411,116 @@ impl uint64 {
         // `count_ones` counts them: written out, as a method isn't inlined
         let v = (b & b.wrapping_neg()).wrapping_sub(1)
         // SWAR: the counts of each 2, 4 and 8 bits side by side, then the
-        // bytes' added up by a multiplication into the top byte.
-        var x = v - ((v >> 1) & 0x5555555555555555)
-        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
-        x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
+        // bytes' added up by a multiplication into the top byte. (Nothing
+        // overflows; `wrapping_*` has no position to report, so that a
+        // `--checked` build copies the body into its callers too.)
+        var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)
+        x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)
+        x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F
         return (x.wrapping_mul(0x0101010101010101) >> 56) as int
+    }
+
+    // The bits moved `n` places up, those pushed out coming in at the other end.
+    // `n` counts modulo 64.
+    #test(129u64, 1)[258]
+    #test(92u64, 3)[736]
+    #test(92u64, 0)[92]
+    #test(1u64, 64)[1]
+    #test(1u64, -1)[9223372036854775808]
+    #test(18446744073709551614u64, 127)[9223372036854775807]
+    fun rotate_left(self, n: int) -> uint64 {
+        let k = (n & 63) as uint64
+        return (self << k) | (self >> ((64 - k) & 63))
+    }
+
+    // The bits moved `n` places down, those pushed out coming in at the other end.
+    // `n` counts modulo 64.
+    #test(129u64, 1)[9223372036854775872]
+    #test(92u64, 3)[9223372036854775819]
+    #test(92u64, 0)[92]
+    #test(1u64, 64)[1]
+    #test(1u64, -1)[2]
+    #test(18446744073709551614u64, 127)[18446744073709551613]
+    fun rotate_right(self, n: int) -> uint64 {
+        let k = (n & 63) as uint64
+        return (self >> k) | (self << ((64 - k) & 63))
+    }
+
+    // The bytes in the opposite order.
+    #test(81985529216486895u64)[17279655951921914625]
+    #test(1u64)[72057594037927936]
+    #test(128u64)[9223372036854775808]
+    #test(18446744073709551615u64)[18446744073709551615] // MAX
+    #test(0u64)[0]
+    fun swap_bytes(self) -> uint64 {
+        let x = ((self & 0xFF00FF00FF00FF) << 8) | ((self >> 8) & 0xFF00FF00FF00FF)
+        let y = ((x & 0xFFFF0000FFFF) << 16) | ((x >> 16) & 0xFFFF0000FFFF)
+        return (y << 32) | (y >> 32)
+    }
+
+    // The high 64 bits of the 128-bit product.
+    #test(3u64, 4)[0]
+    #test(81985529216486895u64, 9141386507638288912)[40628384478392394]
+    #test(4294967296u64, 4294967296)[1]
+    #test(4294967295u64, 4294967297)[0]
+    #test(18446744073709551615u64, 18446744073709551615)[18446744073709551614] // MAX * MAX
+    #test(0u64, 0)[0]
+    #test(0u64, 18446744073709551615)[0] // 0 * MAX
+    #test(18446744073709551615u64, 2)[1] // MAX * 2
+    fun mul_high(self, other: uint64) -> uint64 {
+        // schoolbook with 32-bit halves; no sum overflows
+        let (a, b) = (self & 0xFFFFFFFF, self >> 32)
+        let (c, d) = (other & 0xFFFFFFFF, other >> 32)
+        let mid = a * d + ((a * c) >> 32)
+        return b * d + (mid >> 32) + (((mid & 0xFFFFFFFF) + b * c) >> 32)
+    }
+
+    // `self + other`, and 1 more with `carry`: the sum wrapped to 64 bits, and
+    // whether it was too large, the carry of the next 64 bits of a longer number.
+    #test(2u64, 3, false)[(5, false)]
+    #test(2u64, 3, true)[(6, false)]
+    #test(3u64, 2, false)[(5, false)]
+    #test(3u64, 2, true)[(6, false)]
+    #test(5u64, 5, false)[(10, false)]
+    #test(5u64, 5, true)[(11, false)]
+    #test(18446744073709551615u64, 0, false)[(18446744073709551615, false)]
+    #test(18446744073709551615u64, 0, true)[(0, true)]
+    #test(0u64, 18446744073709551615, false)[(18446744073709551615, false)]
+    #test(0u64, 18446744073709551615, true)[(0, true)]
+    #test(18446744073709551615u64, 18446744073709551615, false)[(18446744073709551614, true)]
+    #test(18446744073709551615u64, 18446744073709551615, true)[(18446744073709551615, true)]
+    #test(18446744073709551615u64, 1, false)[(0, true)]
+    #test(18446744073709551615u64, 1, true)[(1, true)]
+    #test(0u64, 0, false)[(0, false)]
+    #test(0u64, 0, true)[(1, false)]
+    fun add_carry(self, other: uint64, carry: bool) -> (uint64, bool) {
+        let part = self.wrapping_add(other)
+        let sum = part.wrapping_add(if carry { 1 } else { 0 })
+        return (sum, part < self || sum < part)
+    }
+
+    // `self - other`, and 1 less with `borrow`: the difference wrapped to 64 bits,
+    // and whether it was below 0, the borrow of the next 64 bits.
+    #test(2u64, 3, false)[(18446744073709551615, true)]
+    #test(2u64, 3, true)[(18446744073709551614, true)]
+    #test(3u64, 2, false)[(1, false)]
+    #test(3u64, 2, true)[(0, false)]
+    #test(5u64, 5, false)[(0, false)]
+    #test(5u64, 5, true)[(18446744073709551615, true)]
+    #test(18446744073709551615u64, 0, false)[(18446744073709551615, false)]
+    #test(18446744073709551615u64, 0, true)[(18446744073709551614, false)]
+    #test(0u64, 18446744073709551615, false)[(1, true)]
+    #test(0u64, 18446744073709551615, true)[(0, true)]
+    #test(18446744073709551615u64, 18446744073709551615, false)[(0, false)]
+    #test(18446744073709551615u64, 18446744073709551615, true)[(18446744073709551615, true)]
+    #test(18446744073709551615u64, 1, false)[(18446744073709551614, false)]
+    #test(18446744073709551615u64, 1, true)[(18446744073709551613, false)]
+    #test(0u64, 0, false)[(0, false)]
+    #test(0u64, 0, true)[(18446744073709551615, true)]
+    fun sub_borrow(self, other: uint64, borrow: bool) -> (uint64, bool) {
+        let part = self.wrapping_sub(other)
+        let left = part.wrapping_sub(if borrow { 1 } else { 0 })
+        return (left, self < other || part < left)
     }
 
     // `self + other`, or `None` if it doesn't fit.

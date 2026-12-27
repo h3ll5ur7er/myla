@@ -19,7 +19,7 @@ fun points(n: int, seed: uint64) -> nn.Dataset {
     for i in 0..n {
         let x = rng.float() * 2.0 - 1.0
         let y = rng.float() * 2.0 - 1.0
-        places.push([x, y])
+        places.push([x as nn.Real, y as nn.Real])
         classes.push(if x * x + y * y < 0.4 { 1 } else { 0 })
     }
     return nn.classified(places, classes)
@@ -33,7 +33,7 @@ fun main() {
 // 100 points
 ```
 
-`classified` puts the questions (`places`, two numbers each) and the answers (`classes`) together.
+`classified` puts the questions (`places`, two numbers each) and the answers (`classes`) together. `nn.Real` is the number type of networks, a `float32`; `as nn.Real` makes one of the `float64` that `rng.float()` gives.
 
 ## The network
 
@@ -77,7 +77,7 @@ fun points(n: int, seed: uint64) -> nn.Dataset {
     for i in 0..n {
         let x = rng.float() * 2.0 - 1.0
         let y = rng.float() * 2.0 - 1.0
-        places.push([x, y])
+        places.push([x as nn.Real, y as nn.Real])
         classes.push(if x * x + y * y < 0.4 { 1 } else { 0 })
     }
     return nn.classified(places, classes)
@@ -156,4 +156,4 @@ The file holds the weights, not the layers. To use it, make the same network and
 
 [[Language/Neural-networks]] has every layer, loss and optimizer. The repository's `examples/neural_networks` has larger programs: a network that reads drawn digits, one that learns a rhyme letter by letter, and one for the handwritten digits of MNIST.
 
-This was the last lesson. From here: the [[Language]] reference, the [[Language/Standard-library]], and the example programs listed in [[Getting started#the-examples-in-reading-order]].
+Next: [[Tutorial/Making-a-loop-faster]].

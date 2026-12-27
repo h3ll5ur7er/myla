@@ -6,16 +6,70 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, in the accepts' test on Windows) is proposed and accepted once a run on CI confirms the counter for an ended process; D734, D735, D740 to D742, D752 to D754 and D759 were accepted by the owner on 2026-12-25; D746 to D749 (checks out of loops, lane H1) on 2026-12-26; D707 (CI's shard counts) is proposed and held until the times of a few runs are in; D686, D690, D691, D700 to D702, D708, D709, D714 to D717, D723 to D725, D728 and D729 were accepted by the owner on 2026-12-25 (D701 until a primitive replaces it at the next seed update); set aside for the lanes started on 2026-12-25: D734 to D739 (G1), D740 to D745 (G2), D746 to D751 (H1), D752 to D757 (H3), D758 to D762 (H4); set aside for the lanes of 2026-12-24's follow-up round: D728 to D733 (F2), D686 to D688 (B1), D690 to D699 (F1), D700 to D706 (F3), D707 to D713 (F4), D714 to D722 (F5), D723 to D727 (F6), D689 isn't used; D660 (a fast path on raw memory beside a plain loop: lane W1; 2026-12-24) was accepted by the owner on 2026-12-24, D661 to D665 aren't used, D666 (x86-64 may swap a float sum's or product's operands: lane X1; 2026-12-24) was accepted by the owner on 2026-12-24, D667 to D675 aren't used, D676 to D678 (aarch64's registers: lane X2; 2026-12-24) were accepted by the owner on 2026-12-24, D679 to D685 aren't used; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 on the same day after a question; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 on the same day after questions (nn stays a library beside std), D632 to D635 (the list of public modules; 2026-12-24) were accepted by the owner on 2026-12-24, D636 to D639 (`except`, [[MYLA-2041]]; 2026-12-24) were accepted by the owner on 2026-12-24, D648 to D653 (CI's time; 2026-12-24) were accepted by the owner on 2026-12-24, D654 to D659 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D863, …; D830 and D831 were accepted by the owner on 2026-12-27; D837, D838, D844, D845, D851 to D853, D856 and D857 were accepted by the owner on 2026-12-27; D823 to D862 are set aside for the round's lanes; D811 to D813 and D815 to D818 were accepted by the owner on 2026-12-27, D814 and D819 to D822 are unused; D758 was confirmed by the run of pull request 107 and is accepted; D734, D735, D740 to D742, D752 to D754 and D759 were accepted by the owner on 2026-12-25; D746 to D749 (checks out of loops, lane H1), D755, D760, D769, D770, D775 to D791 and D796 to D810 on 2026-12-26 (D781 in place of the proposals D767 and D768; D771 is dropped); D707 (CI's shard counts) is proposed and held until the times of a few runs are in; D686, D690, D691, D700 to D702, D708, D709, D714 to D717, D723 to D725, D728 and D729 were accepted by the owner on 2026-12-25 (D701 until D790's primitive takes its place); set aside for the lanes started on 2026-12-25: D734 to D739 (G1), D740 to D745 (G2), D746 to D751 (H1), D752 to D757 (H3), D758 to D762 (H4); set aside for the lanes of 2026-12-24's follow-up round: D728 to D733 (F2), D686 to D688 (B1), D690 to D699 (F1), D700 to D706 (F3), D707 to D713 (F4), D714 to D722 (F5), D723 to D727 (F6), D689 isn't used; D660 (a fast path on raw memory beside a plain loop: lane W1; 2026-12-24) was accepted by the owner on 2026-12-24, D661 to D665 aren't used, D666 (x86-64 may swap a float sum's or product's operands: lane X1; 2026-12-24) was accepted by the owner on 2026-12-24, D667 to D675 aren't used, D676 to D678 (aarch64's registers: lane X2; 2026-12-24) were accepted by the owner on 2026-12-24, D679 to D685 aren't used; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 on the same day after a question; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 on the same day after questions (nn stays a library beside std), D632 to D635 (the list of public modules; 2026-12-24) were accepted by the owner on 2026-12-24, D636 to D639 (`except`, [[MYLA-2041]]; 2026-12-24) were accepted by the owner on 2026-12-24, D648 to D653 (CI's time; 2026-12-24) were accepted by the owner on 2026-12-24, D654 to D659 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D857](#d857) | 2026-12-27 | A test helper that other parts' cases need lives in the part that needs it, or in a part of its own when several do, never in `cases` |  |
+| [D856](#d856) | 2026-12-27 | A split module's `impl` of another module's type stays in the root |  |
+| [D853](#d853) | 2026-12-27 | `if c { 1 } else { 0 }` compiles without a branch |  |
+| [D852](#d852) | 2026-12-27 | Two-result intrinsics wait until a module can ask whether `mul_high` is an instruction |  |
+| [D851](#d851) | 2026-12-27 | `std.bigint` has 64-bit limbs, multiplied by halves |  |
+| [D845](#d845) | 2026-12-27 | The loop shapes that real programs hardly gain from stay |  |
+| [D844](#d844) | 2026-12-27 | The IR verifier's check of cells runs in every build |  |
+| [D838](#d838) | 2026-12-27 | `blend_over` in std.pixels is the one place that lays a row of RGBA pixels over another |  |
+| [D837](#d837) | 2026-12-27 | std.image.imgproc's integer row sums may wrap in int32 where the final sum provably fits |  |
+| [D831](#d831) | 2026-12-27 | aarch64 makes the address of a row at a constant distance before the loop, and uses no `ldp`/`stp` |  |
+| [D830](#d830) | 2026-12-27 | Small functions of vectors are copied into their callers, their vectors as values |  |
+| [D818](#d818) | 2026-12-27 | One debugging flag, `gen_main --bodies`, for everything the compiler replaces |  |
+| [D817](#d817) | 2026-12-27 | `add_carry` and `sub_borrow` have a body only |  |
+| [D816](#d816) | 2026-12-27 | The interpreter may compute a std.int method itself |  |
+| [D815](#d815) | 2026-12-27 | `std.simd.native()` says whether vectors are instructions |  |
+| [D813](#d813) | 2026-12-26 | Async functions that suspend keep the dispatch on wasm32 |  |
+| [D812](#d812) | 2026-12-26 | A wasm32 function with nothing in memory has no frame |  |
+| [D811](#d811) | 2026-12-26 | On wasm32 every function has nested loops and locals |  |
+| [D810](#d810) | 2026-12-26 | On wasm32 the engine may choose a NaN's bits |  |
+| [D809](#d809) | 2026-12-26 | On wasm32 functions with vectors get nested loops and locals now |  |
+| [D808](#d808) | 2026-12-26 | An engine without simd128 gets a clear error |  |
+| [D807](#d807) | 2026-12-26 | Clang always gets `-msimd128` for wasm32 |  |
+| [D806](#d806) | 2026-12-26 | A name the compiler knows is std.simd's method only where std.simd declares it |  |
+| [D805](#d805) | 2026-12-26 | Float `min` and `max` of vectors take four instructions or more on aarch64 |  |
+| [D804](#d804) | 2026-12-26 | A back end may join operations into names only it knows |  |
+| [D803](#d803) | 2026-12-26 | On aarch64 a vector that lives across a call is in the frame |  |
+| [D802](#d802) | 2026-12-26 | Masks get `bitand`, `bitor` and `bitxor` |  |
+| [D801](#d801) | 2026-12-26 | A vector is 16 packed bytes wherever it is stored, on every target |  |
+| [D800](#d800) | 2026-12-26 | A vector's last element is checked first, and shift counts are taken modulo the lane's bits |  |
+| [D799](#d799) | 2026-12-26 | `#track_caller` may stand on a trait's function without `self` |  |
+| [D798](#d798) | 2026-12-26 | `sum()` of 8 and 16 bit lanes is an `int` |  |
+| [D797](#d797) | 2026-12-26 | No `lt`, `le`, `min` and `max` of 64-bit integer lanes |  |
+| [D796](#d796) | 2026-12-26 | Vectors have `signed()` and `floats()` beside `bits()` |  |
+| [D791](#d791) | 2026-12-26 | A primitive `__heap_trim()` gives the kept big cells back |  |
+| [D790](#d790) | 2026-12-26 | A primitive `__plain_size(xs)` gives the size of a list's element |  |
+| [D789](#d789) | 2026-12-26 | The documentation names the two cheap ways to clone |  |
+| [D788](#d788) | 2026-12-26 | One seed instead of three is looked at again at 100 MB or with macOS |  |
+| [D787](#d787) | 2026-12-26 | `Stage:` commits are collected |  |
+| [D786](#d786) | 2026-12-26 | A new target gets no seed |  |
+| [D785](#d785) | 2026-12-26 | The three seeds stay in the repository, as plain assembly |  |
+| [D784](#d784) | 2026-12-26 | No inline assembly and no inline IR |  |
+| [D783](#d783) | 2026-12-26 | Plain loops aren't vectorized yet |  |
+| [D782](#d782) | 2026-12-26 | Raw memory for packages comes with the C interface, not before |  |
+| [D781](#d781) | 2026-12-26 | nn in `float32` is merged, lane K1's vector loops are not |  |
+| [D780](#d780) | 2026-12-26 | A body first |  |
+| [D779](#d779) | 2026-12-26 | Bit operations are methods in `std.int` |  |
+| [D778](#d778) | 2026-12-26 | `+ - *` of integer vectors wrap in every build |  |
+| [D777](#d777) | 2026-12-26 | Vector operations are exact |  |
+| [D776](#d776) | 2026-12-26 | Vector types are named after their lanes |  |
+| [D775](#d775) | 2026-12-26 | Vector types in a public module `std.simd` |  |
+| [D770](#d770) | 2026-12-26 | `nn.Real` is `float32` now |  |
+| [D769](#d769) | 2026-12-26 | A `Stage:` commit is made only when the seeds can no longer bootstrap the sources |  |
+| [D760](#d760) | 2026-12-26 | The interpreter's test of waiting tasks takes the best of three samples a side |  |
 | [D759](#d759) | 2026-12-25 | The interpreter's gap between two looks at waiting tasks keeps its 50 ms cap |  |
 | [D758](#d758) | 2026-12-25 | On Windows the accepts' test measures cycles, not ticks |  |
+| [D755](#d755) | 2026-12-26 | A worker's first heap chunk gives no kept cell back |  |
 | [D754](#d754) | 2026-12-25 | One kept cell a worker, not two |  |
-| [D753](#d753) | 2026-12-25 | A kept cell goes back before anything else is mapped for the heap, or after a second unused |  |
+| [D753](#d753) | 2026-12-25 | A kept cell goes back before anything else is mapped for the heap, or after a second unused | D755 |
 | [D752](#d752) | 2026-12-25 | One freed big cell is kept per worker, of at most 64 MiB |  |
 | [D749](#d749) | 2026-12-26 | `-g`, `--no-inline` and async functions keep the plain loop |  |
 | [D748](#d748) | 2026-12-26 | Checked builds move the indexes' overflow checks out too |  |
@@ -32,14 +86,14 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 | [D724](#d724) | 2026-12-25 | `std.test` exposes `file()` |  |
 | [D723](#d723) | 2026-12-25 | A relative `expect_picture` path starts at the test file's folder |  |
 | [D717](#d717) | 2026-12-25 | Tests reach lib/ui's inside through a copy without the list |  |
-| [D716](#d716) | 2026-12-25 | A split module's public declarations stay in its root |  |
+| [D716](#d716) | 2026-12-25 | A split module's public declarations stay in its root | D740 |
 | [D715](#d715) | 2026-12-25 | `std.locale` is a folder without a root module |  |
 | [D714](#d714) | 2026-12-25 | A std module that moves keeps no second path |  |
 | [D709](#d709) | 2026-12-25 | The playground's module is compared between machines by a job, not a pinned digest |  |
 | [D708](#d708) | 2026-12-25 | `myla test` takes several files |  |
 | [D707](#d707) | 2026-12-25 | CI runs Linux x86-64 in 3 shards and aarch64 in 2 |  |
 | [D702](#d702) | 2026-12-25 | lib/ui's run loop alone paints |  |
-| [D701](#d701) | 2026-12-25 | A std module may read a plain element's size off a new list's capacity |  |
+| [D701](#d701) | 2026-12-25 | A std module may read a plain element's size off a new list's capacity | D790 |
 | [D700](#d700) | 2026-12-25 | X11 shares memory by descriptor only |  |
 | [D691](#d691) | 2026-12-25 | A 64-bit integer `as float32` is rounded once |  |
 | [D690](#d690) | 2026-12-25 | A `float32` temporary is its 32 bits in the low half of the word |  |
@@ -57,9 +111,9 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 | [D648](#d648) | 2026-12-24 | Every test stays on every push |  |
 | [D647](#d647) | 2026-12-24 | On Linux a GPU is reached by dynamic linking |  |
 | [D646](#d646) | 2026-12-24 | The GPU renderer is postponed |  |
-| [D645](#d645) | 2026-12-24 | No vector types yet |  |
+| [D645](#d645) | 2026-12-24 | No vector types yet | D775 |
 | [D644](#d644) | 2026-12-24 | A page's module may use simd128 without a flag |  |
-| [D643](#d643) | 2026-12-24 | `nn.Real` becomes `float32` |  |
+| [D643](#d643) | 2026-12-24 | `nn.Real` becomes `float32` | D770 |
 | [D642](#d642) | 2026-12-24 | Scalar code first |  |
 | [D641](#d641) | 2026-12-24 | 128 bits, no detection |  |
 | [D640](#d640) | 2026-12-24 | The same bits stay the rule |  |
@@ -454,7 +508,7 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 | [D206](#d206) | 2026-11-13 | Linear algebra in JSON is arrays |  |
 | [D205](#d205) | 2026-11-13 | Huge pages for the commands that check or compile |  |
 | [D204](#d204) | 2026-11-13 | Polymorphic recursion is a type error for every command |  |
-| [D203](#d203) | 2026-11-13 | `#track_caller` |  |
+| [D203](#d203) | 2026-11-13 | `#track_caller` | D799 |
 | [D202](#d202) | 2026-11-13 | std.http's router |  |
 | [D201](#d201) | 2026-11-13 | The linear algebra library's shape |  |
 | [D200](#d200) | 2026-11-13 | Operator traits take type arguments; `Neg`, `Index` and `IndexSet` |  |
@@ -532,7 +586,7 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 | [D128](#d128) | 2026-11-05 | NaNs are canonical where their bits can be seen |  |
 | [D127](#d127) | 2026-11-04 | The toolchain bootstraps on the machine it runs on: a seed per machine, the machine its default target |  |
 | [D126](#d126) | 2026-11-04 | wasm32 keeps 8-byte layouts for now; D122's 4-byte pointers deferred |  |
-| [D125](#d125) | 2026-11-04 | wasm32 on WASI preview 1, through clang and wasm-ld, a dispatch loop, one worker |  |
+| [D125](#d125) | 2026-11-04 | wasm32 on WASI preview 1, through clang and wasm-ld, a dispatch loop, one worker | D809 |
 | [D124](#d124) | 2026-11-04 | The reactor: idle workers poll; sleep, now and timeout first; cancelling wakes reactor waits |  |
 | [D123](#d123) | 2026-11-03 | SSA with block parameters in the IR, after a prototype |  |
 | [D122](#d122) | 2026-11-03 | Sizes per target, from a target description | D126 |
@@ -660,6 +714,483 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 
 ## December 2026
 
+<a id="d857"></a>
+### D857: A test helper that other parts' cases need lives in the part that needs it, or in a part of its own when several do, never in `cases`
+
+*2026-12-27*
+
+**Decision.** A test helper that other parts' cases need lives in the part that needs it, or in a part of its own when several do, never in `cases`.
+
+**Rationale.** Otherwise a program would load the tests ([[MYLA-2004]]).
+
+<a id="d856"></a>
+### D856: A split module's `impl` of another module's type stays in the root
+
+*2026-12-27*
+
+**Decision.** A split module's `impl` of another module's type stays in the root.
+
+**Rationale.** The reference lists such an impl only where it stands; in a part it dropped out (`impl Canvas` of std.font) ([[MYLA-2004]]).
+
+<a id="d853"></a>
+### D853: `if c { 1 } else { 0 }` compiles without a branch
+
+*2026-12-27*
+
+**Decision.** Not built ([[MYLA-2351]]).
+
+**Rationale.** It helps every carry and count: 294 µs against 91 with `setb` on a 200-limb product.
+
+<a id="d852"></a>
+### D852: Two-result intrinsics wait until a module can ask whether `mul_high` is an instruction
+
+*2026-12-27*
+
+**Decision.** As `std.simd.native()` does for vectors.
+
+**Rationale.** With `adc` a 200-limb product takes 45 µs against 146, but wasm32 has no such instruction and needs its own loop ([[MYLA-2352]]).
+
+<a id="d851"></a>
+### D851: `std.bigint` has 64-bit limbs, multiplied by halves
+
+*2026-12-27*
+
+**Decision.** Four 32-bit products a limb, no carry handling; `mul_high` only estimates a quotient's limb.
+
+**Rationale.** The only measured form that loses on no target: loops on `mul_high` are faster natively (1.3 to 1.5 times on products) but run at 0.57 to 0.75 of the old module's speed on wasm32 ([[MYLA-2306]]).
+
+<a id="d845"></a>
+### D845: The loop shapes that real programs hardly gain from stay
+
+*2026-12-27*
+
+**Decision.** Counters that go down and a test inside the body (`if i >= a { xs[i - a] }`).
+
+**Rationale.** They add little code to the mechanism the first shape needs; hand-written loops go from 8 to 6 and 15 to 10 instructions a turn, real programs gain under 1 % ([[MYLA-2190]]).
+
+<a id="d844"></a>
+### D844: The IR verifier's check of cells runs in every build
+
+*2026-12-27*
+
+**Decision.** `verify_cells` rejects a read of a slot after a slot of a scope never open with it was stored into its cell.
+
+**Rationale.** Such a fault silently gives wrong numbers ([[MYLA-2230]]), and the check costs 1.3 % of the self-compile ([[MYLA-2192]]).
+
+<a id="d838"></a>
+### D838: `blend_over` in std.pixels is the one place that lays a row of RGBA pixels over another
+
+*2026-12-27*
+
+**Decision.** Its exact quotients are `float32` divisions cut off.
+
+**Rationale.** A numerator below 2^24 and a divisor up to 65025 always give the integer division's result, and vectors have no integer division ([[MYLA-1402]]).
+
+<a id="d837"></a>
+### D837: std.image.imgproc's integer row sums may wrap in int32 where the final sum provably fits
+
+*2026-12-27*
+
+**Decision.** Otherwise they are int64.
+
+**Rationale.** Vectors wrap anyway, so the plain loop then gives the same bits, also under `--checked` ([[MYLA-2249]]).
+
+<a id="d831"></a>
+### D831: aarch64 makes the address of a row at a constant distance before the loop, and uses no `ldp`/`stp`
+
+*2026-12-27*
+
+**Decision.** One register for each such row.
+
+**Rationale.** The operand of a pair can't hold both the counter and the constant, so each turn would compute the address again; no loop of nn, std's codecs or the UI has two vectors side by side ([[MYLA-2290]]).
+
+<a id="d830"></a>
+### D830: Small functions of vectors are copied into their callers, their vectors as values
+
+*2026-12-27*
+
+**Decision.** There is still no calling convention for vectors: a longer function, or one with type parameters, takes and gives them through memory.
+
+**Rationale.** The copy already gives the loop of one piece (a lerp with helpers 769 µs before, 282 after, 275 in one piece), and a convention would touch every back end ([[MYLA-2281]]).
+
+<a id="d818"></a>
+### D818: One debugging flag, `gen_main --bodies`, for everything the compiler replaces
+
+*2026-12-27*
+
+**Decision.** It replaces `--no-vectors` and covers std.int's methods too.
+
+**Rationale.** One switch holds every replaced body to its instruction in the tests ([[MYLA-2240]]).
+
+<a id="d817"></a>
+### D817: `add_carry` and `sub_borrow` have a body only
+
+*2026-12-27*
+
+**Decision.** It is copied into the caller; no back end has an instruction for them.
+
+**Rationale.** An intrinsic has one result, and these give two ([[MYLA-2240]]).
+
+<a id="d816"></a>
+### D816: The interpreter may compute a std.int method itself
+
+*2026-12-27*
+
+**Decision.** Where hashing needs it: the rotations now, as `wrapping_*` already. The body stays the specification, held by its cases and by `--bodies`.
+
+**Rationale.** With the bodies four digests took 0.94 s interpreted instead of 0.64 ([[MYLA-2240]]).
+
+<a id="d815"></a>
+### D815: `std.simd.native()` says whether vectors are instructions
+
+*2026-12-27*
+
+**Decision.** Public; false in its body and in the interpreter, a constant true where the target has the instructions. A kernel that also runs interpreted keeps its plain loop beside the vector loop, and both give the same bits.
+
+**Rationale.** The interpreter computes a vector lane by lane, slower than the plain loop; nn can't ask std's raw-memory test ([[MYLA-2246]]).
+
+<a id="d813"></a>
+### D813: Async functions that suspend keep the dispatch on wasm32
+
+*2026-12-26*
+
+**Decision.** Until something measured needs otherwise.
+
+**Rationale.** They are entered again in the middle, which nested loops can't express without a second entry; 766 of 40,777 functions in the examples, none in the compiler ([[MYLA-2300]]).
+
+<a id="d812"></a>
+### D812: A wasm32 function with nothing in memory has no frame
+
+*2026-12-26*
+
+**Decision.** Its recursion ends at the engine's stack instead of the shadow stack, with the same message.
+
+**Rationale.** Without it a recursion went less deep than before once variables were locals (6,543 against 7,324 calls); with it 8,300 ([[MYLA-2296]]).
+
+<a id="d811"></a>
+### D811: On wasm32 every function has nested loops and locals
+
+*2026-12-26*
+
+**Decision.** A function's blocks are wasm's `loop`s and `block`s and its variables of 8 bytes whose address nothing takes are locals; the dispatch over a block number stays only for a function that resumes in the middle and for loops `wasm_flow` can't nest. Completes D809 and replaces D125 (3).
+
+**Rationale.** Programs take about half the time (0.47 to 0.74 of before on 13 benchmarks) and modules are 7 to 32 % smaller ([[MYLA-2296]]).
+
+<a id="d810"></a>
+### D810: On wasm32 the engine may choose a NaN's bits
+
+*2026-12-26*
+
+**Decision.** Only `bits` and `to_bits` show them, and they give the one quiet NaN.
+
+**Rationale.** wasm leaves a NaN's payload and sign to the engine, and the other operations only pass bits on (D128) ([[MYLA-2244]], [[Architecture/IR#vectors]]).
+
+<a id="d809"></a>
+### D809: On wasm32 functions with vectors get nested loops and locals now
+
+*2026-12-26*
+
+**Decision.** Every other function follows as [[MYLA-2296]]; until then it keeps D125's dispatch loop.
+
+**Rationale.** Four rows added take 0.141 ns a step, 0.346 with the locals alone. A module without vectors had to stay the same; with both everywhere the compiler built for wasm compiles `examples/regressions.my` in 0.33 s instead of 0.52 ([[MYLA-2295]]).
+
+<a id="d808"></a>
+### D808: An engine without simd128 gets a clear error
+
+*2026-12-26*
+
+**Decision.** `run.mjs` and a page's host say that the engine has no WebAssembly SIMD; no second version of the module is built. A program without vectors still runs.
+
+**Rationale.** Of the engines with the tail calls that every module needs only V8 on x86-64 without SSE4.1 lacks it ([[MYLA-2244]], [[Architecture/Native-backend#wasm32-on-wasi]]).
+
+<a id="d807"></a>
+### D807: Clang always gets `-msimd128` for wasm32
+
+*2026-12-26*
+
+**Decision.** No flag is asked of the user (D644).
+
+**Rationale.** It only lets the assembler take vectors: a module without them is the same with and without it ([[MYLA-2244]], [[Architecture/Native-backend#wasm32-on-wasi]]).
+
+<a id="d806"></a>
+### D806: A name the compiler knows is std.simd's method only where std.simd declares it
+
+*2026-12-26*
+
+**Decision.** A program may have its own `abs` of `int32x4` or `mul` of bytes, and it is called.
+
+**Rationale.** Such a method got the instruction, or an internal error, on x86-64 too ([[MYLA-2243]], [[Architecture/IR#vectors]]).
+
+<a id="d805"></a>
+### D805: Float `min` and `max` of vectors take four instructions or more on aarch64
+
+*2026-12-26*
+
+**Decision.** Not the single `fminnm` or `fmaxnm`.
+
+**Rationale.** `fminnm` orders -0.0 before 0.0, and the bodies don't (D777) ([[MYLA-2243]], [[Architecture/IR#vectors]]).
+
+<a id="d804"></a>
+### D804: A back end may join operations into names only it knows
+
+*2026-12-26*
+
+**Decision.** After the shared passes, as aarch64's `mul_lane` and `narrow_halves`; no lowering makes them and no method has such a name.
+
+**Rationale.** One instruction there does what another target has no name for ([[MYLA-2243]], [[MYLA-2290]], [[Architecture/IR#vectors]]).
+
+<a id="d803"></a>
+### D803: On aarch64 a vector that lives across a call is in the frame
+
+*2026-12-26*
+
+**Decision.** The other vectors have a whole `v` register.
+
+**Rationale.** A call keeps only the low halves of `d8` to `d15` (D677) ([[MYLA-2243]], [[Architecture/IR#vectors]]).
+
+<a id="d802"></a>
+### D802: Masks get `bitand`, `bitor` and `bitxor`
+
+*2026-12-26*
+
+**Decision.** Built by [[MYLA-2310]] for the four mask types.
+
+**Rationale.** Two comparisons combine into one mask for `select`; a mask had only `all()`, `any()` and its use in `select` before ([[Language/Standard-library/Simd]]).
+
+<a id="d801"></a>
+### D801: A vector is 16 packed bytes wherever it is stored, on every target
+
+*2026-12-26*
+
+**Decision.** Its lanes lie side by side as a list's elements do, also where the back end has no vectors.
+
+**Rationale.** So the bodies and the instructions meet at memory, and any method may take either way ([[MYLA-2242]], [[Architecture/IR#vectors]]).
+
+<a id="d800"></a>
+### D800: A vector's last element is checked first, and shift counts are taken modulo the lane's bits
+
+*2026-12-26*
+
+**Decision.** A load or store tests its last index, then its first; `shl` and `shr` never trap.
+
+**Rationale.** The bodies say so, and every back end must report and compute the same; the loop pass takes both tests out as one range ([[MYLA-2245]], [[Architecture/IR#vectors]]).
+
+<a id="d799"></a>
+### D799: `#track_caller` may stand on a trait's function without `self`
+
+*2026-12-26*
+
+**Decision.** Not built: a seed has to know it there before a module of std that it compiles calls `load`.
+
+**Rationale.** `float32x4.load` past the end reports a line of std.simd, a store its call's. D203's reason, a method called through a bound, doesn't hold without `self`: each call knows the function it takes ([[MYLA-2280]]).
+
+<a id="d798"></a>
+### D798: `sum()` of 8 and 16 bit lanes is an `int`
+
+*2026-12-26*
+
+**Decision.** Of 32 and 64 bits it has the lane's type, and it wraps.
+
+**Rationale.** An `int` holds every sum of the narrow lanes ([[MYLA-2241]], [[Language/Standard-library/Simd]]).
+
+<a id="d797"></a>
+### D797: No `lt`, `le`, `min` and `max` of 64-bit integer lanes
+
+*2026-12-26*
+
+**Decision.** Integers up to 32 bits and floats have them; `eq` is there for all.
+
+**Rationale.** SSE2 has no such comparison; D776 keeps to what every target does in a few instructions ([[MYLA-2241]], [[Language/Standard-library/Simd]]).
+
+<a id="d796"></a>
+### D796: Vectors have `signed()` and `floats()` beside `bits()`
+
+*2026-12-26*
+
+**Decision.** They read the same 128 bits as other lanes; `bits()` of floats gives every NaN as the one quiet NaN.
+
+**Rationale.** The accepted table had only the way to unsigned lanes. A NaN's bits are canonical where a program can see them, as for one number (D128) ([[MYLA-2241]], [[Language/Standard-library/Simd]]).
+
+<a id="d791"></a>
+### D791: A primitive `__heap_trim()` gives the kept big cells back
+
+*2026-12-26*
+
+**Decision.** Every worker's; it does nothing in the interpreter and on wasm32. Linux's `map_shared` is to call it first.
+
+**Rationale.** std.platform, which maps the memory a window shares, can't call std.rt, which imports it. `probes.py show` peaks at 95.5 MB on X11 with it, 127.1 without ([[MYLA-2271]]).
+
+<a id="d790"></a>
+### D790: A primitive `__plain_size(xs)` gives the size of a list's element
+
+*2026-12-26*
+
+**Decision.** The bytes an element takes in a list if it can be copied as bytes, else 0; always 0 in the interpreter. Replaces D701.
+
+**Rationale.** It is a constant of the list's type, so an empty list will do, and std.pixels can copy samples of 8 bytes in blocks too ([[MYLA-2270]]).
+
+<a id="d789"></a>
+### D789: The documentation names the two cheap ways to clone
+
+*2026-12-26*
+
+**Decision.** The README and [[Development/Bootstrap]]; the history isn't rewritten.
+
+**Rationale.** 4 to 6 s and 30 MB instead of 46 s and 332; nothing breaks. Alternative: a rewritten history ([[Project/Proposals/Seeds]], [[MYLA-2260]]).
+
+<a id="d788"></a>
+### D788: One seed instead of three is looked at again at 100 MB or with macOS
+
+*2026-12-26*
+
+**Decision.** When the seeds have grown by 100 MB since 16 November 2026, or when macOS has shown that D786 works.
+
+**Rationale.** Then the machinery exists and only two files have to go. Alternative: now, if a small repository matters more than a Raspberry Pi that builds Myla offline ([[Project/Proposals/Seeds]], [[MYLA-2262]]).
+
+<a id="d787"></a>
+### D787: `Stage:` commits are collected
+
+*2026-12-26*
+
+**Decision.** One at the beginning of a round, only the seeds that need it.
+
+**Rationale.** A commit costs the same for one reason as for five. Alternative: as each branch needs them ([[Project/Proposals/Seeds]], [[MYLA-2260]]).
+
+<a id="d786"></a>
+### D786: A new target gets no seed
+
+*2026-12-26*
+
+**Decision.** Its stage 1 is built on x86-64 Linux with `--target`, and its CI job takes it from there.
+
+**Rationale.** Proven for two targets; a fourth seed would add a third to every `Stage:` commit; there is no such machine's user yet to lose anything. Alternative: a seed for each target, as today ([[Project/Proposals/Seeds]], [[MYLA-2261]]).
+
+<a id="d785"></a>
+### D785: The three seeds stay in the repository, as plain assembly
+
+*2026-12-26*
+
+**Decision.** D207 stays as it is.
+
+**Rationale.** It is the only form in which each machine builds itself from a clone; the text is what Git stores best; growth is down by 97 %. Alternatives: one seed; a digest and a download; `xz` ([[Project/Proposals/Seeds]]).
+
+<a id="d784"></a>
+### D784: No inline assembly and no inline IR
+
+*2026-12-26*
+
+**Decision.** In any form.
+
+**Rationale.** Assembly isn't the same on every target; the IR's meaning last changed on 25 December; a safe subset is D775 and D779 in another notation. Alternative: the restricted form ([[Project/Proposals/Low-level-Myla]]).
+
+<a id="d783"></a>
+### D783: Plain loops aren't vectorized yet
+
+*2026-12-26*
+
+**Decision.** It comes back with three slow loops on record outside `imgproc` and nn.
+
+**Rationale.** It would reach 5 % of the library's loops, and no sum of floats. Alternative: directly after D775 ([[Project/Proposals/Low-level-Myla]], [[MYLA-2250]]).
+
+<a id="d782"></a>
+### D782: Raw memory for packages comes with the C interface, not before
+
+*2026-12-26*
+
+**Decision.** The page's shape: a module `std.raw`, a reason in the package's manifest, the consent in the program's.
+
+**Rationale.** No package needs it yet, and C needs the same gate. Alternatives: an attribute; a flag; never ([[Project/Proposals/Low-level-Myla]], [[MYLA-166]], [[MYLA-2251]]).
+
+<a id="d781"></a>
+### D781: nn in `float32` is merged, lane K1's vector loops are not
+
+*2026-12-26*
+
+**Decision.** The hand-written loops and `std.linalg.rows` serve as the yardstick until the kernels are rewritten.
+
+**Rationale.** No public module and no assembly to take back. Alternatives: merge now and replace; merge for good ([[Project/Proposals/Low-level-Myla]], [[MYLA-2246]]).
+
+<a id="d780"></a>
+### D780: A body first
+
+*2026-12-26*
+
+**Decision.** What a back end computes by an instruction of its own is a function with a body in Myla, and a test holds the two to the same bits.
+
+**Rationale.** An old seed compiles the body, so an optimization needs no `Stage:` commit; the interpreter needs no twin. Alternative: primitives without a body, as today ([[Project/Proposals/Low-level-Myla]]).
+
+<a id="d779"></a>
+### D779: Bit operations are methods in `std.int`
+
+*2026-12-26*
+
+**Decision.** `rotate_left`, `rotate_right`, `swap_bytes`, `mul_high`, `add_carry`, `sub_borrow` new; the instruction behind the ones that exist.
+
+**Rationale.** std writes them by hand in five modules. Alternatives: a module `std.bits`; recognising the pattern ([[Project/Proposals/Low-level-Myla]], [[MYLA-2240]]).
+
+<a id="d778"></a>
+### D778: `+ - *` of integer vectors wrap in every build
+
+*2026-12-26*
+
+**Decision.** Under `myla run` too, where an `int` traps.
+
+**Rationale.** A check in each lane costs more than the operation. Alternative: only `wrapping_add` and its siblings, no operators ([[Project/Proposals/Low-level-Myla]]).
+
+<a id="d777"></a>
+### D777: Vector operations are exact
+
+*2026-12-26*
+
+**Decision.** Every operation gives the same bits everywhere; `sum()` adds neighbours first; no fused multiply-add, no estimates; `min`, `max` and conversions as for one number.
+
+**Rationale.** D640; the source chooses the order, the compiler never does. Alternative: a "fast" mode, declined in D640 ([[Project/Proposals/Low-level-Myla]]).
+
+<a id="d776"></a>
+### D776: Vector types are named after their lanes
+
+*2026-12-26*
+
+**Decision.** `float32x4`, `uint8x16`, …, masks `bool32x4`, a trait `Vector<T>`; loads and stores by a list's index, checked; only the moves of lanes that every target does in an instruction or two.
+
+**Rationale.** Myla's own number names; no raw memory in a program's kernel. Alternatives: `F32x4`; a general `shuffle` that is slow on x86-64 ([[Project/Proposals/Low-level-Myla]]).
+
+<a id="d775"></a>
+### D775: Vector types in a public module `std.simd`
+
+*2026-12-26*
+
+**Decision.** 128-bit vectors as ordinary structs, each method with a body in Myla that defines it, and an instruction in its place in every back end. Ends D645's waiting.
+
+**Rationale.** Its condition is met; no change to checker, interpreter, grammar or seeds; within 0 to 23 % of hand-written loops. Alternatives: builtin types; more fixed loops; `Simd<T, N>` after number parameters ([[Project/Proposals/Low-level-Myla]]).
+
+<a id="d770"></a>
+### D770: `nn.Real` is `float32` now
+
+*2026-12-26*
+
+**Decision.** Before the vector kernels are in use; D643 waited for them.
+
+**Rationale.** A dense epoch takes 120 ms instead of 146 without them, with half the memory, and the change doesn't depend on them ([[MYLA-2034]], [[Project/Proposals/Low-level-Myla]]).
+
+<a id="d769"></a>
+### D769: A `Stage:` commit is made only when the seeds can no longer bootstrap the sources
+
+*2026-12-26*
+
+**Decision.** D207's rule, restated by the owner. A primitive used only in modules that no seed compiles needs none.
+
+**Rationale.** The owner: "a seed update every time the current change would lead to the old seed no longer bootstrapping the compiler". `bootstrap/seed.s` builds the compiler from a library that uses `__plain_size` and `__heap_trim`, as the compiler calls neither user ([[MYLA-2270]], [[MYLA-2271]]).
+
+<a id="d760"></a>
+### D760: The interpreter's test of waiting tasks takes the best of three samples a side
+
+*2026-12-26*
+
+**Decision.** `test_a_turn_costs_nothing_per_waiting_task` times both sides in turn; its bound is unchanged.
+
+**Rationale.** With one sample by the wall clock an interruption of 250 ms fails it: 486 ms beside 400 waiting tasks in one run on Windows, 195 in the next with the same interpreter. The other timings of the burn suites take the best of three too; the alternative was to run the suite alone ([[MYLA-2210]], [[MYLA-2212]]).
+
 <a id="d759"></a>
 ### D759: The interpreter's gap between two looks at waiting tasks keeps its 50 ms cap
 
@@ -674,9 +1205,18 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 
 *2026-12-25*
 
-**Decision.** *(proposed)* `QueryProcessCycleTime` instead of `GetProcessTimes` in `test_reactor_scaling`'s `Accepts`, the 1.5 times comparison unchanged; first confirmed on the runner for a process that has ended. Not built.
+**Decision.** `QueryProcessCycleTime` instead of `GetProcessTimes` in `test_reactor_scaling`'s `Accepts` on Windows, the 1.5 times comparison unchanged, with 50 M cycles (about one tick) of allowance. The counter answers for an ended process on windows-latest: pull request 107's run counted 357.5 M cycles for the connections beside 2,000 accepting tasks and 368.8 M beside 200, where the ticks said 0.094 s and 0.141 s.
 
 **Rationale.** CPU time there is counted in 15.6 ms ticks, and a run of 5 to 15 ticks fails by chance about 3 % of the time; the alternative is to rely on `AcceptWakes` there ([[MYLA-2131]]).
+
+<a id="d755"></a>
+### D755: A worker's first heap chunk gives no kept cell back
+
+*2026-12-26*
+
+**Decision.** Later chunks still do, and so does a big cell that no kept one fits (D753).
+
+**Rationale.** One task that made a big cell again and again had it mapped up to once more for each worker that ran it for the first time; now it is mapped once: 2,623 to 2,628 page faults instead of up to 7,871 (30 cells of 40 MB on 4 workers). The price is a higher peak, as a kept cell stays beside the first chunks: a cell of 60 MB freed, then small cells on 4 workers, peaks at 109 MB instead of 60, on 8 workers at 158 instead of 98 ([[MYLA-2272]], [[MYLA-2161]]).
 
 <a id="d754"></a>
 ### D754: One kept cell a worker, not two
@@ -692,7 +1232,7 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 
 *2026-12-25*
 
-**Decision.** The worker sees the second when it waits, and that wait is cut short once.
+**Decision.** *Changed by D755: a worker's first chunk gives nothing back.* The worker sees the second when it waits, and that wait is cut short once.
 
 **Rationale.** 100 ms loses the gain at 5 pictures a second, giving it back at the first wait loses it at every frame ([[MYLA-2161]]).
 
@@ -845,7 +1385,7 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 
 *2026-12-25*
 
-**Decision.** Until [[MYLA-2140]] is done, a std module split into internal parts keeps every public type and function in the root module.
+**Decision.** *Ended by D740: public types may live in an internal part.* Until [[MYLA-2140]] is done, a std module split into internal parts keeps every public type and function in the root module.
 
 **Rationale.** Otherwise type errors name the part (`message.Headers`) and `tools/doc` lists nothing for the module ([[MYLA-2004]]).
 
@@ -908,7 +1448,7 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 
 *2026-12-25*
 
-**Decision.** `std.pixels.sample_size` reads 1, 2 or 4 bytes off the capacity of a list `filled` just made; other sizes take the plain loop. To be replaced by a primitive at the next seed update.
+**Decision.** *Replaced by D790: the primitive `__plain_size`.* `std.pixels.sample_size` reads 1, 2 or 4 bytes off the capacity of a list `filled` just made; other sizes take the plain loop. To be replaced by a primitive at the next seed update.
 
 **Rationale.** Generic code doesn't know its sample's size, and a compiler primitive would need a `Stage:` commit; nothing that small holds a pointer ([[MYLA-2071]]).
 
@@ -1070,7 +1610,7 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 
 *2026-12-24*
 
-**Decision.** `std.simd` is designed when three loops are on record that somebody needed and B1's set doesn't cover. ([[Project/Proposals/Hardware-acceleration]], P6).
+**Decision.** *Ended by D775: `std.simd` is built.* `std.simd` is designed when three loops are on record that somebody needed and B1's set doesn't cover. ([[Project/Proposals/Hardware-acceleration]], P6).
 
 **Rationale.** Alternative: design it now, together with the other large changes. The IR's temporaries are a change that is cheaper before macOS adds a fourth back end's worth of code; that is the argument for not waiting too long.
 
@@ -1088,7 +1628,7 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 
 *2026-12-24*
 
-**Decision.** when A2 and B1 are in. Half the memory, twice the lanes; saved weights change their type and a seed gives other weights than before. ([[Project/Proposals/Hardware-acceleration]], P4).
+**Decision.** *Changed by D770: before the vector kernels (B1) are in use.* when A2 and B1 are in. Half the memory, twice the lanes; saved weights change their type and a seed gives other weights than before. ([[Project/Proposals/Hardware-acceleration]], P4).
 
 **Rationale.** Alternative: stay with `float64`.
 
@@ -4645,7 +5185,7 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 
 *2026-11-13*
 
-**Decision.** ([[MYLA-435]]). A function, or a method of a type's own `impl` (generic too), under `#track_caller` reports its caller's position: its `panic`, `assert` and `unreachable` fail at its call, and a call from one such function to another passes its own caller's position on; the other runtime errors in it (an index, a key, an overflow) keep their own position, and so does a lambda in it. Open to every program. Natively the position travels as a hidden last argument word, the address of the call's position record, so the attribute is refused on an async function, an actor's or a trait impl's method and the entry point, and such a function can only be called (no function value, partial application or `become`). std.option's `expect`s (an `Option`'s and a `Result`'s) and std.args' spec and name checks use it
+**Decision.** *Changed by D799: a trait's function without `self` may have it too.* ([[MYLA-435]]). A function, or a method of a type's own `impl` (generic too), under `#track_caller` reports its caller's position: its `panic`, `assert` and `unreachable` fail at its call, and a call from one such function to another passes its own caller's position on; the other runtime errors in it (an index, a key, an overflow) keep their own position, and so does a lambda in it. Open to every program. Natively the position travels as a hidden last argument word, the address of the call's position record, so the attribute is refused on an async function, an actor's or a trait impl's method and the entry point, and such a function can only be called (no function value, partial application or `become`). std.option's `expect`s (an `Option`'s and a `Result`'s) and std.args' spec and name checks use it
 
 **Rationale.** The owner's acceptance of the recommendation (2026-11-13). A failing `expect` pointed into `<myla>/std/option.my`, a bad spec into `args.my`: the mistake is the caller's. As Rust's `#[track_caller]`. A std-only attribute costs the same and helps less; a `Location` value with `caller()` can come on top of this; walking the stack needs unwind tables, which wasm32 hasn't; inlining `expect` still gives std's position. The cost: one `leaq` a call (the compiler's assembly 0.011 % larger)
 
@@ -5347,7 +5887,7 @@ Add a row at the top with the next number (D763, …; D758 (cycles, not ticks, i
 
 *2026-11-04*
 
-**Decision.** ([[MYLA-158]], with D122). (1) A program talks to its host through `wasi_snapshot_preview1` imports: `std.platform` for wasm over them (output, files, arguments, environment, the clock, `poll_oneoff` for timers and reads; no processes: `std.process.run` gives an error); it runs in wasmtime and Node unchanged and in a browser through a small shim of the calls used. (2) The backend writes LLVM's wasm assembly, which `clang --target=wasm32-wasi` assembles and `wasm-ld` links, as the native targets go through an assembler and a linker; a writer of the binary format in Myla comes when the toolchain itself must build wasm in a page. (3) Control flow: each function a loop over a block-number local with `br_table`, correct for any IR, replaced by a stackifier (Ramsey's "Beyond Relooper") when speed matters. (4) Tasks run on one worker (the order of `MYLA_THREADS=1`), frame functions and `become` through `return_call`; no shared memory, so a static host can serve it. (5) Addresses are 32-bit (D122: the lowering takes the target's pointer size); temporaries are wasm locals, so the engine allocates registers.
+**Decision.** *(3) changed by D809: functions with vectors get nested loops.* ([[MYLA-158]], with D122). (1) A program talks to its host through `wasi_snapshot_preview1` imports: `std.platform` for wasm over them (output, files, arguments, environment, the clock, `poll_oneoff` for timers and reads; no processes: `std.process.run` gives an error); it runs in wasmtime and Node unchanged and in a browser through a small shim of the calls used. (2) The backend writes LLVM's wasm assembly, which `clang --target=wasm32-wasi` assembles and `wasm-ld` links, as the native targets go through an assembler and a linker; a writer of the binary format in Myla comes when the toolchain itself must build wasm in a page. (3) Control flow: each function a loop over a block-number local with `br_table`, correct for any IR, replaced by a stackifier (Ramsey's "Beyond Relooper") when speed matters. (4) Tasks run on one worker (the order of `MYLA_THREADS=1`), frame functions and `become` through `return_call`; no shared memory, so a static host can serve it. (5) Addresses are 32-bit (D122: the lowering takes the target's pointer size); temporaries are wasm locals, so the engine allocates registers.
 
 **Rationale.** The owner's choice of the recommendations. WASI preview 1 is what runtimes and Node run today, and a browser needs only a shim; WASI 0.2's components need transpiling for browsers. The assembler and linker give symbols, relocations and the runtime linked in without a format writer first. The dispatch loop is the simple, cheap-to-replace start, as aarch64's allocation is (D117). Threads need cross-origin isolation in browsers. Checked first: a hand-written module with `fd_write`, a 10-million-deep `return_call` recursion and `proc_exit` ran under Node 22's WASI
 

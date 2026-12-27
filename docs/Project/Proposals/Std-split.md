@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n`, `compress`, `xml` and `dbus` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -236,6 +236,154 @@ All 89 cases run as before (18 of them in `cases`), and the reference has the sa
 | Binary, bytes | 111,784 | 112,320 | +536 |
 
 Decoding (4:2:0, 4:2:2, 4:4:4, gray, progressive, CMYK, YCCK) and encoding (4:2:0, 4:2:2, 4:4:4, gray) take the same number of instructions as before.
+
+## The later ones as they were split
+
+From 27 December 2026. The cuts are the tables' above, by section. The public types and functions live in the parts ([[Project/Decisions#d740]]), and the root only passes them on, in the order the module had them, so the reference lists the same items with the same text. The run is a program that keeps the module busy, counted in instructions too.
+
+### http
+
+`ONE_WRITE`, how much one write takes, went to `wire` instead of `client`: three parts use it. 43 of 161 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `http.my` | 48 |
+| `text.my` | 493 |
+| `message.my` | 743 |
+| `parser.my` | 531 |
+| `wire.my` | 285 |
+| `client.my` | 469 |
+| `server.my` | 1,659 |
+| `routes.my` | 714 |
+| `cases.my` | 495 |
+
+All 318 cases run as before, 69 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 254.6 | 261.1 | +2.5% |
+| `myla build` | 908.4 | 922.3 | +1.5% |
+| parsing, writing, routing | 224.4 | 224.4 | |
+| Binary, bytes | 121,208 | 120,912 | −296 |
+
+### font
+
+Two things aren't in the table. The canvas's text methods (`impl Canvas`) stay in the root: the reference lists an `impl` of another module's type only where it stands, so in a part it went missing. And the small font that the cases of `sfnt`, `shape` and `layout` take has a part of its own, `sample`, so that no part a program loads imports `cases`; a program loads it as it loaded those lines before, because a part imports what its cases name. 22 of 82 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `font.my` | 50 |
+| `sfnt.my` | 685 |
+| `outline.my` | 433 |
+| `shape.my` | 745 |
+| `layout.my` | 1,073 |
+| `find.my` | 336 |
+| `cache.my` | 182 |
+| `sample.my` | 244 |
+| `cases.my` | 651 |
+
+All 127 cases run as before, 19 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 391.1 | 385.7 | −1.4% |
+| `myla build` | 1,268.4 | 1,247.1 | −1.7% |
+| parsing, layout, masks | 140.8 | 140.8 |  |
+| Binary, bytes | 206,520 | 206,160 | −360 |
+
+### i18n
+
+The cases of `format` take `test_data`, which went there from the tests' section. 13 of 92 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `i18n.my` | 35 |
+| `plural.my` | 333 |
+| `tags.my` | 264 |
+| `format.my` | 666 |
+| `syntax.my` | 982 |
+| `catalog.my` | 470 |
+| `checks.my` | 680 |
+| `cases.my` | 209 |
+
+All 100 cases run as before, 21 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 187.4 | 191.5 | +2.2% |
+| `myla build` | 934.3 | 930.7 | −0.4% |
+| numbers, dates, messages | 139.1 | 139.2 | +0.1% |
+| Binary, bytes | 217,960 | 217,704 | −256 |
+
+### compress
+
+The cases of three parts take `unhex`, which went to `inflate`; `noise` and `samples` went to `lzw`. The interpreter knows `inflate` by its new name, `std$compress$inflate$inflate`; `tests/burn/test_selfhost_interp.py` checks that the functions it runs natively are where it looks for them. 15 of 103 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `compress.my` | 31 |
+| `inflate.my` | 1,206 |
+| `sums.my` | 82 |
+| `deflate.my` | 1,120 |
+| `lzw.my` | 472 |
+| `cases.my` | 414 |
+
+All 209 cases run as before, 9 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 129.5 | 132.5 | +2.3% |
+| `myla build` | 690.7 | 691.2 | +0.1% |
+| every format there and back | 217.5 | 217.7 | +0.1% |
+| Binary, bytes | 97,032 | 96,888 | −144 |
+
+### xml
+
+As in the table. 20 of 91 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `xml.my` | 33 |
+| `tree.my` | 233 |
+| `parse.my` | 166 |
+| `reader.my` | 994 |
+| `stream.my` | 331 |
+| `text.my` | 314 |
+| `write.my` | 226 |
+| `cases.my` | 699 |
+
+All 118 cases run as before, 19 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 108.2 | 109.7 | +1.4% |
+| `myla build` | 618.4 | 617.4 | −0.2% |
+| reading and writing | 535.7 | 535.7 |  |
+| Binary, bytes | 86,488 | 86,368 | −120 |
+
+### dbus
+
+As in the table. 15 of 73 private declarations became `pub` in an internal part.
+
+| File | Lines |
+| --- | --: |
+| `dbus.my` | 45 |
+| `values.my` | 733 |
+| `wire.my` | 494 |
+| `message.my` | 316 |
+| `address.my` | 135 |
+| `objects.my` | 384 |
+| `bus.my` | 926 |
+| `cases.my` | 259 |
+
+All 124 cases run as before, 10 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 170.2 | 173.6 | +2.0% |
+| `myla build` | 699.6 | 702.2 | +0.4% |
+| encoding and decoding | 414.6 | 414.6 |  |
+| Binary, bytes | 100,256 | 100,000 | −256 |
 
 ## Tests that reach lib/ui's inside
 

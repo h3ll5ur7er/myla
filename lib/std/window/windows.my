@@ -29,6 +29,7 @@
 from ..image import Image, Image8, Rect, Layout, Color
 import ..image as image
 import ..platform as os
+import ..pixels as pixels // `convert`
 from ..ioerror import IoError
 import ..ioerror as ioerror
 
@@ -456,8 +457,17 @@ impl Win {
         if c.is_empty() {
             return 0
         }
-        return os.window_show(self.rec, __list_addr(img.data) + 16, c.x as int64, c.y as int64, c.w as int64, c.h as int64,
-                              img.width as int64, img.height as int64)
+        let (x, y, w, h) = (c.x as int64, c.y as int64, c.w as int64, c.h as int64)
+        let width = img.width as int64
+        let src = __list_addr(img.data) + 16 + (y * width + x) * 4
+        let (to, resized) = os.window_lock(self.rec, x, y, w, h, width, img.height as int64)
+        if to < 0 {
+            return to
+        }
+        // only this under the lock: it allocates nothing, waits for nothing
+        // and has no failure
+        pixels.convert(src, width, to, width, w, h, pixels.Order.Bgra)
+        return os.window_unlock(self.rec, x, y, w, h, resized)
     }
 
     fun set_title(self, title: str) -> int64 {

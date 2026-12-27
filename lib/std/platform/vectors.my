@@ -1,0 +1,32 @@
+// std.platform.vectors — a vector of std.simd at an address, for the modules
+// that work on raw memory. The compiler puts one load or store in the place of
+// each call (selfhost/vectors.my); the address needn't be aligned.
+
+from ..simd import Vector, uint8x16, uint64x2_of
+from .memory import raw
+
+// The 16 bytes from the address `at` on.
+pub fun load_bytes(at: int64) -> uint8x16 {
+    return uint64x2_of(__load64(at) as uint64, __load64(at + 8) as uint64).bytes()
+}
+
+// Writes the 16 bytes of `v` from the address `at` on.
+pub fun store_bytes(at: int64, v: uint8x16) {
+    for k in 0..16 { __store8(at + k as int64, v.lane(k)) }
+}
+
+// Those bytes and no others, from any address.
+#test
+fun bytes_at_an_address() {
+    if !raw() { return }
+    let cell = __alloc(64)
+    for at in 1..17 {
+        for i in 0..64 { __store8(cell + i as int64, (i * 7) as uint8) }
+        store_bytes(cell + 24 + at as int64, load_bytes(cell + at as int64))
+        for i in 0..64 {
+            let k = if i >= 24 + at && i < 40 + at { i - 24 } else { i }
+            assert(__load8(cell + i as int64) == ((k * 7) as uint8))
+        }
+    }
+    __free(cell)
+}

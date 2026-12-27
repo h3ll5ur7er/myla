@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The other measurements of docs/Project/Proposals/Hardware-acceleration.md.
 
-    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|images|simd|simd_wasm|gl
 
 Each builds what it needs into a temporary directory from the working tree
 (build/myla and build/stage3 must exist: scripts/bootstrap.sh), changes
@@ -25,6 +25,9 @@ file, under the probe's name. x86-64 Linux only.
             and Wine on Xvfb, whichever are installed
 - tasks     a matrix product split over four tasks (mind the machine's load)
 - std       std's codecs, hashes, blur and regex (probes/std_work.my)
+- images    std.image.imgproc, function by function (probes/image_work.my)
+- simd      loops over std.simd's vectors beside plain ones (probes/simd_loops.my)
+- simd_wasm the same built for wasm32, under Node, and the module's size
 - gl        a Myla program linked dynamically that has OpenGL ES clear a
             texture; with a task, its workers' state is moved from %fs to %gs
 """
@@ -109,29 +112,31 @@ def nn(tmp, rounds):
     shutil.copytree(ROOT / "lib", lib)
     # only std reads raw memory
     algebra = lib / "std/linalg/algebra.my"
-    algebra.write_text(algebra.read_text() + "\npub fun address(xs: [float64]) -> int64 { return __list_addr(xs) + 16i64 }\n")
+    algebra.write_text(algebra.read_text() + "\npub fun address(xs: [float32]) -> int64 { return __list_addr(xs) + 16i64 }\n")
     kernels = lib / "nn/kernels.my"
     stub = "    var i: int64 = 0\n    while i < 9i64 { print({0}); i += 1i64 }\n    return i + {1}\n"
+    plain = kernels.read_text()
+    # the loops over four rows of the first product, vectors and rest
+    first = plain.index("                if quick {\n")
+    end = "k3 * ys[r3 + j]\n                }\n"
+    four_rows = plain[first:plain.index(end, first) + len(end)]
     text = edit(
-        kernels.read_text(),
+        plain,
         ("from .tensor import", "from std.linalg.algebra import address\nfrom .tensor import"),
         ("\nimpl Tensor {",
          "\nfun axpy4(d: int64, y: int64, m: int64, k: int64, across: int64) -> int64 {\n"
          + stub.replace("{0}", "d + y").replace("{1}", "m + k + across")
          + "}\n\nfun dot4(x: int64, y: int64, n: int64, d: int64) -> int64 {\n"
          + stub.replace("{0}", "x + y").replace("{1}", "n + d") + "}\n\nimpl Tensor {"),
-        ("""                for j in 0..m {
-                    self.data[row + j] += k0 * ys[r0 + j] + k1 * ys[r1 + j] + k2 * ys[r2 + j] + k3 * ys[r3 + j]
-                }
-""", "                calls += axpy4(address(self.data) + 8i64 * (row as int64), address(ys) + 8i64 * (r0 as int64), m as int64, "
-           "address(xs) + 8i64 * ((src + (p - 4) * at.across) as int64), at.across as int64)\n"),
+        (four_rows, "                calls += axpy4(address(self.data) + 4i64 * (row as int64), address(ys) + 4i64 * (r0 as int64), m as int64, "
+           "address(xs) + 4i64 * ((src + (p - 4) * at.across) as int64), at.across as int64)\n"),
         # the list unshared before its address is taken
         ("        for i in 0..n {\n            let row = start + i * m\n",
          "        if self.data.len() > 0 { self.data[0] = self.data[0] }\n        var calls: int64 = 0\n"
          "        for i in 0..n {\n            let row = start + i * m\n"))
     first, last = text.index("                var s0: Real = 0.0"), text.index("                j += 4\n")
-    text = (text[:first] + "                calls += dot4(address(xs) + 8i64 * (src as int64), address(ys) + 8i64 * (r0 as int64), "
-            "inner as int64, address(self.data) + 8i64 * ((row + j) as int64))\n" + text[last:])
+    text = (text[:first] + "                calls += dot4(address(xs) + 4i64 * (src as int64), address(ys) + 4i64 * (r0 as int64), "
+            "inner as int64, address(self.data) + 4i64 * ((row + j) as int64))\n" + text[last:])
     kernels.write_text(text)
     source = HERE / "probes/networks.my"
     asm = run("build/stage3", source, "lib")
@@ -255,6 +260,24 @@ def std(tmp, rounds):
         fastest(rounds, {"": [exe, w, 5]}, lambda out: [(w, float(out.split()[2]), "")])
 
 
+def images(tmp, rounds):
+    run("build/myla", "build", HERE / "probes/image_work.my", "-o", tmp / "images")
+    print("milliseconds for a megapixel")
+    fastest(rounds, {"": [tmp / "images"]}, lambda out: [(r[:34].strip(), float(r[34:].split()[0]), r[34:].split()[1]) for r in out.splitlines()])
+
+
+def simd(tmp, rounds, target=(), runner=()):
+    run("build/myla", "build", HERE / "probes/simd_loops.my", *target, "-o", tmp / "simd")
+    print("nanoseconds a step (a multiply-add, a number, a pixel)")
+    fastest(rounds, {"": [*runner, tmp / "simd"]}, lambda out: [(" ".join(r[:-2]), float(r[-2]), r[-1]) for r in map(str.split, out.splitlines())])
+
+
+def simd_wasm(tmp, rounds):
+    simd(tmp, rounds, ["--target", "wasm32-wasi"], ["node", ROOT / "tools/wasm/run.mjs"])
+    TAKEN["bytes"] = (tmp / "simd").stat().st_size
+    print(f"{TAKEN['bytes']:,} bytes")
+
+
 def gl(tmp, rounds):
     glue = tmp / "glue.o"
     run("gcc", "-O2", "-c", "-fPIC", HERE / "probes/gl_probe.c", "-o", glue)
@@ -270,7 +293,7 @@ def gl(tmp, rounds):
 
 
 def main():
-    probes = {f.__name__: f for f in (peephole, nn, frames, present, show, tasks, std, gl)}
+    probes = {f.__name__: f for f in (peephole, nn, frames, present, show, tasks, std, images, simd, simd_wasm, gl)}
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--json", type=Path, metavar="FILE")

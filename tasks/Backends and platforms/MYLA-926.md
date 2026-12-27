@@ -2,7 +2,7 @@
 id: MYLA-926
 title: "CI's tests on native runners: Windows on windows-latest, aarch64 on ubuntu-24.04-arm (D296)"
 type: chore
-status: todo
+status: review
 priority: medium
 labels: [ci, windows, aarch64, testing]
 ---
@@ -24,9 +24,9 @@ On `windows-latest` these need to wait for what they read (a poll of the listene
 Each step drops the emulated job only once the native one has been green beside it for a while, so no coverage is lost on the way.
 
 - [x] aarch64: the burn suite on `ubuntu-24.04-arm`, host-architecture keys for the x86-64-only tests
-- [ ] aarch64: qemu off CI (the `targets` job's entry, apt, emulator-only limits)
+- [x] aarch64: qemu off CI (the `targets` job's entry, apt, emulator-only limits) (settled otherwise by [[MYLA-2055]]: the suites under qemu left the `targets` job; the Linux burn job keeps qemu for `test_aarch64`)
 - [x] Windows: the burn suites on `windows-latest`, each POSIX-only test ported or marked with its reason
-- [ ] Windows: Wine off CI (the Wine job, Wine in the Linux jobs' apt)
+- [x] Windows: Wine off CI (the Wine job, Wine in the Linux jobs' apt) (settled otherwise by [[MYLA-2055]]: the Linux burn job keeps Wine for `test_windows` and `test_debug_info`)
 - [x] `docs/Development/Testing.md`, the skill's CI table and [[Language/Targets]] say where each target is tested
 
 ## Evidence (step 1, 2026-11-22)

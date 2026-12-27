@@ -4,6 +4,7 @@
 import std.test as t
 import std.fs as fs
 import nn as nn
+from std.bytes import writer
 
 fun xor() -> nn.Dataset {
     return nn.samples([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]], [[0.0], [1.0], [1.0], [0.0]])
@@ -86,6 +87,42 @@ fun files_that_are_not_its_weights() {
     t.expect(fs.write_bytes(path, [255, 255, 255, 255, 255, 255, 255, 255, 1]) == Ok(()))
     t.expect_eq(loaded(net, path), "not a file of weights: its header is longer than the file")
     t.expect_eq(loaded(net, path + "-not-there"), "not found (NotFound)")
+}
+
+// A safetensors file, written here by its description, with one tensor `w` of
+// two numbers in float64 and one `b` in float32.
+fun file_of_both_widths() -> [uint8] {
+    let header = "{\"w\":{\"dtype\":\"F64\",\"shape\":[1,2],\"data_offsets\":[0,16]},\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[16,20]}}"
+    var w = writer()
+    w.put_u64_le(header.len() as uint64)
+    w.put_str(header)
+    w.put_f64_le(0.1)
+    w.put_f64_le(-2.5)
+    w.put_f32_le(0.7)
+    return w.finish()
+}
+
+#test
+fun weights_of_either_width() {
+    // whichever width `Real` has, both load, each number rounded to it once
+    var g = nn.graph(1)
+    let w = g.param("w", nn.zeros([1, 2]))
+    let b = g.param("b", nn.zeros([1]))
+    match g.set_weights(file_of_both_widths()) {
+        Ok(()) => {}
+        Err(e) => { t.fail(e.message()) }
+    }
+    t.expect(g.value(w).data == [0.1f64 as nn.Real, -2.5])
+    t.expect(g.value(b).data == [0.7f32 as nn.Real])
+    // what is saved then has the graph's own width, and loads again
+    let saved = g.weights()
+    let numbers = 3 * nn.real_bits() / 8
+    t.expect_eq((saved.len() - 8 - saved[0] as int - 256 * saved[1] as int), numbers)
+    var other = nn.graph(1)
+    let w2 = other.param("w", nn.zeros([1, 2]))
+    let b2 = other.param("b", nn.zeros([1]))
+    t.expect(other.set_weights(saved).map((x) => true).unwrap_or(false))
+    t.expect(other.value(w2) == g.value(w) && other.value(b2) == g.value(b))
 }
 
 #test

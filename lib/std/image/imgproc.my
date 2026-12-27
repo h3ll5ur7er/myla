@@ -31,7 +31,10 @@ import std.float as fl
 import std.list as list_m
 import std.option as option_m // `expect` in the test functions
 import std.math as math
+import std.int as int_m // `count_ones`
 import std.random as random // RANSAC's samples, the probabilistic Hough transform
+import std.pixels as pixels // take_bytes, put_bytes, copy_runs
+from std.simd import Vector, int32x4, float64x2, native
 
 // What a filter takes for the pixels beyond the edge. For a row `abcdefgh`:
 // `Reflect101` goes on with `gfe`, `Reflect` with `hgf`, `Replicate` with
@@ -553,18 +556,24 @@ fun to_f64<S: Sample>(img: Image<S>) -> [float64] {
 
 // The samples of an integer image as int32.
 fun to_i32<S: Sample>(img: Image<S>) -> [int32] {
-    let n = img.data.len()
-    var out = list_m.filled(n, 0)
-    if bytes_samples<S>() {
-        for i in 0..n {
-            out[i] = img.data[i].to_unorm8() as int32
-        }
-    } else {
-        for i in 0..n {
-            out[i] = img.data[i].to_f32() as int32
+    var out = list_m.filled(img.data.len(), 0)
+    out.take_samples(0, img.data, 0, out.len())
+    return out
+}
+
+impl [int32] {
+    // self[to + i] = xs[at + i] for `n` samples of an integer type.
+    priv fun take_samples<S: Sample>(var self, to: int, xs: [S], at: int, n: int) {
+        if bytes_samples<S>() {
+            for i in self.take_bytes(to, xs, at, n)..n {
+                self[to + i] = xs[at + i].to_unorm8() as int32
+            }
+        } else {
+            for i in 0..n {
+                self[to + i] = xs[at + i].to_f32() as int32
+            }
         }
     }
-    return out
 }
 
 // The image of float64 samples, rounded (halves up) and clamped for an
@@ -593,16 +602,31 @@ fun from_f64<S: Sample>(xs: [float64], w: int, h: int, layout: Layout) -> Image<
 // The image of int32 samples, which are in range.
 fun from_i32<S: Sample>(xs: [int32], w: int, h: int, layout: Layout) -> Image<S> {
     var data = list_m.filled(xs.len(), S.from_unorm8(0u8))
-    if bytes_samples<S>() {
-        for i in 0..xs.len() {
-            data[i] = S.from_unorm8(xs[i] as uint8)
-        }
-    } else {
-        for i in 0..xs.len() {
-            data[i] = S.from_f32(xs[i] as float32)
+    data.put_samples(0, xs)
+    return Image { width: w, height: h, layout: layout, data: data }
+}
+
+impl<S: Sample> [S] {
+    // self[to + i] = xs[i], numbers in the range of the integer type.
+    priv fun put_samples(var self, to: int, xs: [int32]) {
+        if bytes_samples<S>() {
+            for i in self.put_bytes(to, xs)..xs.len() {
+                self[to + i] = S.from_unorm8(xs[i] as uint8)
+            }
+        } else {
+            for i in 0..xs.len() {
+                self[to + i] = S.from_f32(xs[i] as float32)
+            }
         }
     }
-    return Image { width: w, height: h, layout: layout, data: data }
+
+    // self[to + i] = `xs[i] >> by`, plus `add`, or the nearest from 0 to
+    // 255; for samples of 8 bits.
+    priv fun put_shifted(var self, to: int, xs: [int32], by: int, add: int16 = 0) {
+        for i in self.put_bytes(to, xs, by, add)..xs.len() {
+            self[to + i] = S.from_unorm8(clampi((xs[i] >> by) + (add as int32), 0, 255) as uint8)
+        }
+    }
 }
 
 // float64 samples as an ImageF, unscaled.
@@ -670,6 +694,162 @@ fun pad_f(src: [float64], w: int, h: int, c: int, top: int, right: int, bottom: 
     return out
 }
 
+// The inner loops of the filters and of `resize`: a row of samples times a
+// weight added to a row of sums, several at once with vectors, then one by one
+// what is left of the row (all of it in the interpreter). Each sum gets its
+// products in the order of the calls, so both ways give the same bits.
+impl [float64] {
+    // self[to + i] += xs[at + i] * k, for `n` numbers.
+    priv fun add_row(var self, to: int, xs: [float64], at: int, k: float64, n: int) {
+        var done = 0
+        if native() {
+            let ks = float64x2.splat(k)
+            for q in 0..n / 2 {
+                let i = 2 * q
+                self.store(to + i, float64x2.load(self, to + i) + float64x2.load(xs, at + i) * ks)
+            }
+            done = n / 2 * 2
+        }
+        for i in done..n {
+            self[to + i] += xs[at + i] * k
+        }
+    }
+}
+
+impl [int32] {
+    // self[to + i] += xs[at + i] * k, for `n` numbers. Products and sums wrap,
+    // as those of vectors do; what is left in the end is right if it fits.
+    priv fun add_ints(var self, to: int, xs: [int32], at: int, k: int32, n: int) {
+        var done = 0
+        if native() {
+            let ks = int32x4.splat(k)
+            for q in 0..n / 4 {
+                let i = 4 * q
+                self.store(to + i, int32x4.load(self, to + i) + int32x4.load(xs, at + i) * ks)
+            }
+            done = n / 4 * 4
+        }
+        for i in done..n {
+            self[to + i] = self[to + i].wrapping_add(xs[at + i].wrapping_mul(k))
+        }
+    }
+
+    // self[to + i] += (xs[a + i] + xs[b + i]) * k, likewise: two rows of one
+    // weight.
+    priv fun add_int_rows(var self, to: int, xs: [int32], a: int, b: int, k: int32, n: int) {
+        var done = 0
+        if native() {
+            let ks = int32x4.splat(k)
+            for q in 0..n / 4 {
+                let i = 4 * q
+                self.store(to + i, int32x4.load(self, to + i) + (int32x4.load(xs, a + i) + int32x4.load(xs, b + i)) * ks)
+            }
+            done = n / 4 * 4
+        }
+        for i in done..n {
+            self[to + i] = self[to + i].wrapping_add((xs[a + i] + xs[b + i]).wrapping_mul(k))
+        }
+    }
+
+    // The four rows that `src` holds, one after the other, side by side:
+    // number i of row r at 4 * i + r. This list is as long.
+    priv fun zip_rows(var self, src: [int32]) {
+        let n = self.len() / 4
+        for q in 0..n / 4 {
+            let i = 4 * q
+            let (a, b) = (int32x4.load(src, i), int32x4.load(src, i + n))
+            let (c, d) = (int32x4.load(src, i + 2 * n), int32x4.load(src, i + 3 * n))
+            let (ab, cd) = (a.zip_low(b), c.zip_low(d))
+            let (ab2, cd2) = (a.zip_high(b), c.zip_high(d))
+            self.store(16 * q, ab.low_halves(cd))
+            self.store(16 * q + 4, ab.high_halves(cd))
+            self.store(16 * q + 8, ab2.low_halves(cd2))
+            self.store(16 * q + 12, ab2.high_halves(cd2))
+        }
+        for i in n / 4 * 4..n {
+            for r in 0..4 {
+                self[4 * i + r] = src[r * n + i]
+            }
+        }
+    }
+
+    // The other way round: the four rows that `src` holds side by side, one
+    // after the other.
+    priv fun unzip_rows(var self, src: [int32]) {
+        let n = src.len() / 4
+        for q in 0..n / 4 {
+            let i = 4 * q
+            let (a, b) = (int32x4.load(src, 16 * q), int32x4.load(src, 16 * q + 4))
+            let (c, d) = (int32x4.load(src, 16 * q + 8), int32x4.load(src, 16 * q + 12))
+            let (ab, cd) = (a.zip_low(b), c.zip_low(d))
+            let (ab2, cd2) = (a.zip_high(b), c.zip_high(d))
+            self.store(i, ab.low_halves(cd))
+            self.store(i + n, ab.high_halves(cd))
+            self.store(i + 2 * n, ab2.low_halves(cd2))
+            self.store(i + 3 * n, ab2.high_halves(cd2))
+        }
+        for i in n / 4 * 4..n {
+            for r in 0..4 {
+                self[r * n + i] = src[4 * i + r]
+            }
+        }
+    }
+
+    // self[to + i] += the sum of xs[ats[first + t] + i] * k[t] over the
+    // weights `k`, for `n` numbers. `sym`: `symmetry(k)`.
+    priv fun add_weighted(var self, to: int, xs: [int32], ats: [int], first: int, k: [int32], sym: int, n: int) {
+        let last = k.len() - 1
+        // of a symmetric kernel the pairs, then the middle one
+        let pairs = if sym > 0 { k.len() / 2 } else { 0 }
+        for t in 0..pairs {
+            if k[t] != 0 {
+                self.add_int_rows(to, xs, ats[first + t], ats[first + last - t], k[t], n)
+            }
+        }
+        for t in pairs..k.len() - pairs {
+            if k[t] != 0 {
+                self.add_ints(to, xs, ats[first + t], k[t], n)
+            }
+        }
+    }
+}
+
+// Rows of every length, beginning anywhere, against a sum at a time; and four
+// rows turned and back.
+#test
+fun rows_are_their_sums() {
+    let xs: [int32] = [for i in 0..64 { (i * 7919 % 4001) - 2000 }]
+    let fs = xs.map((x: int32) => (x as float64) / 3.0)
+    for n in 0..14 {
+        let at = n % 5
+        var a = list_m.filled(n + 2, 5)
+        var b = a
+        var c = a
+        var f = list_m.filled(n + 2, 0.1)
+        a.add_ints(1, xs, at, 1048577, n)
+        b.add_int_rows(1, xs, at, 40 - n, -9, n)
+        c.add_weighted(1, xs, [0, at, 20, 40], 1, [3, 0, 5], 0, n)
+        f.add_row(1, fs, at, 0.7, n)
+        for i in 0..n + 2 {
+            let k = i - 1
+            let inside = k >= 0 && k < n
+            assert(a[i] == (if inside { 5 + xs[at + k] * 1048577 } else { 5 }))
+            assert(b[i] == (if inside { 5 - 9 * (xs[at + k] + xs[40 - n + k]) } else { 5 }))
+            assert(c[i] == (if inside { 5 + 3 * xs[at + k] + 5 * xs[40 + k] } else { 5 }))
+            assert(f[i] == (if inside { 0.1 + fs[at + k] * 0.7 } else { 0.1 }))
+        }
+        let rows = xs[:4 * n]
+        var turned = list_m.filled(4 * n, 0)
+        var back = turned
+        turned.zip_rows(rows)
+        back.unzip_rows(turned)
+        for i in 0..4 * n {
+            assert(turned[i] == rows[i % 4 * n + i / 4])
+        }
+        assert(back == rows)
+    }
+}
+
 // Each row of `p` (padded by k.len() - 1 columns) correlated with `k`:
 // w by h pixels.
 fun corr_h(p: [float64], w: int, h: int, c: int, k: [float64]) -> [float64] {
@@ -684,10 +864,7 @@ fun corr_h(p: [float64], w: int, h: int, c: int, k: [float64]) -> [float64] {
             if kt == 0.0 {
                 continue
             }
-            let pt = pb + t * c
-            for i in 0..rw {
-                out[ob + i] += p[pt + i] * kt
-            }
+            out.add_row(ob, p, pb + t * c, kt, rw)
         }
     }
     return out
@@ -704,10 +881,7 @@ fun corr_v(p: [float64], w: int, h: int, c: int, k: [float64]) -> [float64] {
             if kt == 0.0 {
                 continue
             }
-            let pt = (y + t) * rw
-            for i in 0..rw {
-                out[ob + i] += p[pt + i] * kt
-            }
+            out.add_row(ob, p, (y + t) * rw, kt, rw)
         }
     }
     return out
@@ -722,6 +896,56 @@ fun sum_f(xs: [float64]) -> float64 {
     return s
 }
 
+// Each row of `src` correlated with `k`, anchored at its middle.
+fun corr_rows(src: [float64], w: int, h: int, c: int, k: [float64], b: Border) -> [float64] {
+    let rw = w * c
+    let rx = k.len() / 2
+    let xt = border_table(w, rx, k.len() - 1 - rx, b)
+    // one row with its border
+    var p = list_m.filled(xt.len() * c, border_value(b))
+    var out = list_m.filled(rw * h, 0.0)
+    for y in 0..h {
+        p.copy_runs(rx * c, 0, src, y * rw, 0, rw, 1)
+        for px in 0..k.len() - 1 {
+            // left of the picture, then right of it
+            let at = if px < rx { px } else { px + w }
+            if xt[at] >= 0 {
+                for ch in 0..c {
+                    p[at * c + ch] = src[(y * w + xt[at]) * c + ch]
+                }
+            }
+        }
+        for t in 0..k.len() {
+            if k[t] != 0.0 {
+                out.add_row(y * rw, p, t * c, k[t], rw)
+            }
+        }
+    }
+    return out
+}
+
+// Each column of `src` correlated with `k`, anchored at its middle.
+fun corr_columns(src: [float64], w: int, h: int, c: int, k: [float64], b: Border) -> [float64] {
+    let rw = w * c
+    let yt = border_table(h, k.len() / 2, k.len() - 1 - k.len() / 2, b)
+    // a row past a constant border
+    let past = list_m.filled(rw, border_value(b))
+    var out = list_m.filled(rw * h, 0.0)
+    for y in 0..h {
+        for t in 0..k.len() {
+            if k[t] == 0.0 {
+                continue
+            }
+            if yt[y + t] < 0 {
+                out.add_row(y * rw, past, 0, k[t], rw)
+            } else {
+                out.add_row(y * rw, src, yt[y + t] * rw, k[t], rw)
+            }
+        }
+    }
+    return out
+}
+
 // `src` correlated with `kx` along the rows, then `ky` along the columns,
 // each anchored at its middle.
 fun sep_f(src: [float64], w: int, h: int, c: int, kx: [float64], ky: [float64], b: Border) -> [float64] {
@@ -732,9 +956,7 @@ fun sep_f(src: [float64], w: int, h: int, c: int, kx: [float64], ky: [float64], 
     }
     var cur = src
     if kx.len() > 1 || (kx.len() == 1 && kx[0] != 1.0) {
-        let rx = kx.len() / 2
-        let p = pad_f(cur, w, h, c, 0, kx.len() - 1 - rx, 0, rx, b)
-        cur = corr_h(p, w, h, c, kx)
+        cur = corr_rows(cur, w, h, c, kx, b)
     }
     if ky.len() > 1 || (ky.len() == 1 && ky[0] != 1.0) {
         // past the edge, a constant border was filtered along the rows too
@@ -742,9 +964,7 @@ fun sep_f(src: [float64], w: int, h: int, c: int, kx: [float64], ky: [float64], 
             Constant(v) => Border.Constant(((v as float64) * sum_f(kx)) as float32)
             _ => b
         }
-        let ry = ky.len() / 2
-        let p = pad_f(cur, w, h, c, ry, 0, ky.len() - 1 - ry, 0, b2)
-        cur = corr_v(p, w, h, c, ky)
+        cur = corr_columns(cur, w, h, c, ky, b2)
     }
     return cur
 }
@@ -768,10 +988,7 @@ fun corr2d(src: [float64], w: int, h: int, c: int, k: Kernel, b: Border) -> [flo
                 if kt == 0.0 {
                     continue
                 }
-                let pt = ((y + ty) * pw + tx) * c
-                for i in 0..rw {
-                    out[ob + i] += p[pt + i] * kt
-                }
+                out.add_row(ob, p, ((y + ty) * pw + tx) * c, kt, rw)
             }
         }
     }
@@ -858,115 +1075,127 @@ fun symmetry(k: [int32]) -> int {
     return if sym { 1 } else if anti { -1 } else { 0 }
 }
 
-// `src` correlated with the integer kernels `kx` along the rows and `ky`
-// along the columns, exactly: the row pass in int32 (so
-// |sample| · Σ|kx| must fit), the column pass in int64.
-fun sep_i(src: [int32], w: int, h: int, c: int, kx: [int32], ky: [int32], b: Border) -> [int64] {
-    if w == 0 || h == 0 {
-        return []
-    }
+// `img` correlated with the integer kernel `kx` along the rows, in int32 (so
+// |sample| times the sum of |kx| must fit), and one row more: what a row
+// past a constant border sums to.
+fun row_sums<S: Sample>(img: Image<S>, kx: [int32], b: Border) -> [int32] {
+    let (w, h, c) = (img.width, img.height, img.layout.channels())
     let rw = w * c
-    let nx = kx.len()
-    let rx = nx / 2
-    let p = pad_i(src, w, h, c, 0, nx - 1 - rx, 0, rx, b)
-    let pw = w + nx - 1
-    let symx = symmetry(kx)
-    var hs = list_m.filled(rw * h, 0)
+    let rx = kx.len() / 2
+    let sym = symmetry(kx)
+    let cv = round_even(border_value(b))
+    let xt = border_table(w, rx, kx.len() - 1 - rx, b)
+    // one row with its border
+    var p = list_m.filled(xt.len() * c, cv)
+    let ats = [for t in 0..kx.len() { t * c }]
+    var out = list_m.filled(rw * (h + 1), 0)
     for y in 0..h {
-        let pb = y * pw * c
-        let ob = y * rw
-        if symx == 0 {
-            for t in 0..nx {
-                let kt = kx[t]
-                if kt == 0 {
-                    continue
+        p.take_samples(rx * c, img.data, y * rw, rw)
+        for px in 0..kx.len() - 1 {
+            // left of the picture, then right of it
+            let at = if px < rx { px } else { px + w }
+            if xt[at] >= 0 {
+                for k in 0..c {
+                    p[at * c + k] = p[(rx + xt[at]) * c + k]
                 }
-                let pt = pb + t * c
-                for i in 0..rw {
-                    hs[ob + i] += p[pt + i] * kt
-                }
-            }
-            continue
-        }
-        let kc = kx[rx]
-        if kc != 0 {
-            let pt = pb + rx * c
-            for i in 0..rw {
-                hs[ob + i] = p[pt + i] * kc
             }
         }
-        for t in 0..rx {
-            let kt = kx[t]
-            if kt == 0 {
-                continue
-            }
-            let pa = pb + t * c
-            let pz = pb + (nx - 1 - t) * c
-            if symx > 0 {
-                for i in 0..rw {
-                    hs[ob + i] += (p[pa + i] + p[pz + i]) * kt
-                }
-            } else {
-                for i in 0..rw {
-                    hs[ob + i] += (p[pa + i] - p[pz + i]) * kt
-                }
-            }
+        out.add_weighted(y * rw, p, ats, 0, kx, sym, rw)
+    }
+    if let Constant(_) = b {
+        var sx = 0
+        for k in kx {
+            sx += k
+        }
+        let past = round_even(((cv * sx) as float32) as float64)
+        for i in rw * h..rw * (h + 1) {
+            out[i] = past
         }
     }
-    var sx = 0
-    for k in kx {
-        sx += k
+    return out
+}
+
+// Where in `row_sums` of a picture the rows from -before to h + after - 1
+// begin.
+#test(2, 3, 1, 1, Border.Wrap)[[3, 0, 3, 0]]
+#test(2, 3, 1, 1, Border.Constant(5.0f32))[[6, 0, 3, 6]]
+fun row_starts(h: int, rw: int, before: int, after: int, b: Border) -> [int] {
+    return [for y in border_table(h, before, after, b) { (if y < 0 { h } else { y }) * rw }]
+}
+
+// An integer image correlated with one kernel along its rows, and with `ky`
+// along its columns a row at a time (`row`).
+struct Separated {
+    sums: [int32],
+    starts: [int],
+    ky: [int32],
+    sym: int,
+    rw: int,
+}
+
+fun sep_i<S: Sample>(img: Image<S>, kx: [int32], ky: [int32], b: Border) -> Separated {
+    let rw = img.width * img.layout.channels()
+    let starts = row_starts(img.height, rw, ky.len() / 2, ky.len() - 1 - ky.len() / 2, b)
+    return Separated { sums: row_sums(img, kx, b), starts: starts, ky: ky, sym: symmetry(ky), rw: rw }
+}
+
+impl Separated {
+    // Row `y`, exactly, each number plus `start`; in int32, which must hold
+    // them (`sums_fit`).
+    fun row(self, y: int, start: int32 = 0) -> [int32] {
+        var out = list_m.filled(self.rw, start)
+        out.add_weighted(0, self.sums, self.starts, y, self.ky, self.sym, self.rw)
+        return out
     }
-    let b2 = match b {
-        Constant(v) => Border.Constant(((round_even(v as float64) * sx) as float64) as float32)
-        _ => b
-    }
-    let ny = ky.len()
-    let ry = ny / 2
-    let q = pad_i(hs, w, h, c, ry, 0, ny - 1 - ry, 0, b2)
-    let symy = symmetry(ky)
-    var out = list_m.filled(rw * h, 0i64)
-    for y in 0..h {
-        let ob = y * rw
-        if symy == 0 {
-            for t in 0..ny {
-                let kt = ky[t] as int64
-                if kt == 0 {
-                    continue
-                }
-                let qt = (y + t) * rw
-                for i in 0..rw {
-                    out[ob + i] += (q[qt + i] as int64) * kt
-                }
-            }
-            continue
-        }
-        let kc = ky[ry] as int64
-        if kc != 0 {
-            let qt = (y + ry) * rw
-            for i in 0..rw {
-                out[ob + i] = (q[qt + i] as int64) * kc
-            }
-        }
-        for t in 0..ry {
+}
+
+// The same with the column pass in int64, all rows.
+fun sep_wide<S: Sample>(img: Image<S>, kx: [int32], ky: [int32], b: Border) -> [int64] {
+    let s = sep_i(img, kx, ky, b)
+    let last = ky.len() - 1
+    let pairs = if s.sym > 0 { ky.len() / 2 } else { 0 }
+    var out = list_m.filled(img.data.len(), 0i64)
+    for y in 0..img.height {
+        let ob = y * s.rw
+        for t in 0..ky.len() - pairs {
             let kt = ky[t] as int64
             if kt == 0 {
                 continue
             }
-            let qa = (y + t) * rw
-            let qz = (y + ny - 1 - t) * rw
-            if symy > 0 {
-                for i in 0..rw {
-                    out[ob + i] += ((q[qa + i] + q[qz + i]) as int64) * kt
+            let qa = s.starts[y + t]
+            if t < pairs {
+                let qz = s.starts[y + last - t]
+                for i in 0..s.rw {
+                    out[ob + i] += ((s.sums[qa + i] + s.sums[qz + i]) as int64) * kt
                 }
             } else {
-                for i in 0..rw {
-                    out[ob + i] += ((q[qa + i] - q[qz + i]) as int64) * kt
+                for i in 0..s.rw {
+                    out[ob + i] += (s.sums[qa + i] as int64) * kt
                 }
             }
         }
     }
     return out
+}
+
+// Whether the sums of samples up to `hi` and the border's value under the
+// kernels `kx` and `ky` fit in int32.
+#test(255, [-1, 0, 1], [1, 2, 1], Border.Wrap)[true]
+#test(65535, [1024, 2048, 1024], [1024, 2048, 1024], Border.Wrap)[false]
+#test(255, [-1, 0, 1], [1, 2, 1], Border.Constant(-1.0e9f32))[false]
+fun sums_fit(hi: int, kx: [int32], ky: [int32], b: Border) -> bool {
+    var most = border_value(b).abs()
+    if most < (hi as float64) {
+        most = hi as float64
+    }
+    for k in [kx, ky] {
+        var s = 0.0
+        for x in k {
+            s += (x as float64).abs()
+        }
+        most *= s
+    }
+    return most < 2147483647.0
 }
 
 // Float weights in fixed point: each times `one`, rounded, the middle one
@@ -1635,7 +1864,7 @@ struct Coeffs {
     ksize: int,
     bounds: [int],
     weights: [float64],
-    fixed: [int64],
+    fixed: [int32],
 }
 
 // The half width of a filter's kernel, in input pixels at scale 1.
@@ -1686,11 +1915,11 @@ fun filter_weight(f: Filter, x: float64) -> float64 {
 
 // Pillow's `normalize_coeffs_8bpc`: a weight in 22-bit fixed point,
 // rounded away from zero.
-#test(0.5)[2097152i64]
-#test(-0.25)[-1048576i64]
-fun fixed22(w: float64) -> int64 {
+#test(0.5)[2097152]
+#test(-0.25)[-1048576]
+fun fixed22(w: float64) -> int32 {
     let s = w * 4194304.0
-    return if w < 0.0 { (s - 0.5) as int64 } else { (s + 0.5) as int64 }
+    return if w < 0.0 { (s - 0.5) as int32 } else { (s + 0.5) as int32 }
 }
 
 // The weights of a resize to `out_size` pixels, `ksize` a pixel: a
@@ -1780,58 +2009,76 @@ fun area_coeffs(in_size: int, out_size: int) -> Coeffs {
 }
 
 fun with_fixed(ksize: int, bounds: [int], weights: [float64]) -> Coeffs {
-    var fixed = list_m.filled(weights.len(), 0i64)
+    var fixed = list_m.filled(weights.len(), 0)
     for i in 0..weights.len() {
         fixed[i] = fixed22(weights[i])
     }
     return Coeffs { ksize: ksize, bounds: bounds, weights: weights, fixed: fixed }
 }
 
-// A 22-bit fixed-point sum back to 0..255, as Pillow's `clip8`.
-#test(4194304i64 * 300i64)[255]
-#test(-5i64)[0]
-fun clip8(ss: int64) -> int32 {
-    let v = ss >> 22
-    if v < 0 {
-        return 0
-    }
-    if v > 255 {
-        return 255
-    }
-    return v as int32
-}
-
 // One horizontal pass of 8-bit samples in fixed point, as Pillow's
 // `ImagingResampleHorizontal_8bpc`.
-fun resample_h_fixed(src: [int32], w: int, h: int, c: int, ow: int, co: Coeffs) -> [int32] {
-    var out = list_m.filled(ow * h * c, 0)
-    for y in 0..h {
-        let sb = y * w * c
+fun resample_h_fixed<S: Sample>(img: Image<S>, ow: int, co: Coeffs) -> Image<S> {
+    let (w, h, c) = (img.width, img.height, img.layout.channels())
+    var out = list_m.filled(ow * h * c, S.from_unorm8(0u8))
+    var done = 0
+    if native() && h >= 4 {
+        // four rows at once, a lane each
+        var rows = list_m.filled(w * c * 4, 0)
+        var four = list_m.filled(w * c * 4, 0)
+        var sums = list_m.filled(ow * c * 4, 0)
+        var turned = sums
+        let step = 4 * c
+        for g in 0..h / 4 {
+            rows.take_samples(0, img.data, g * rows.len(), rows.len())
+            four.zip_rows(rows)
+            for xx in 0..ow {
+                let first = co.bounds[2 * xx] * c
+                let n = co.bounds[2 * xx + 1]
+                let kb = xx * co.ksize
+                for ch in 0..c {
+                    var v = int32x4.splat(2097152)
+                    let at = 4 * (first + ch)
+                    for t in 0..n {
+                        v = v + int32x4.load(four, at + t * step) * int32x4.splat(co.fixed[kb + t])
+                    }
+                    sums.store(4 * (xx * c + ch), v)
+                }
+            }
+            turned.unzip_rows(sums)
+            out.put_shifted(g * turned.len(), turned, 22)
+        }
+        done = h / 4 * 4
+    }
+    var row = list_m.filled(w * c, 0)
+    for y in done..h {
+        row.take_samples(0, img.data, y * w * c, w * c)
         var o = y * ow * c
         for xx in 0..ow {
             let xmin = co.bounds[2 * xx]
             let n = co.bounds[2 * xx + 1]
             let kb = xx * co.ksize
             for ch in 0..c {
-                var ss: int64 = 2097152
-                var si = sb + xmin * c + ch
+                var ss = 2097152
+                var si = xmin * c + ch
                 for t in 0..n {
-                    ss += (src[si] as int64) * co.fixed[kb + t]
+                    ss += row[si] * co.fixed[kb + t]
                     si += c
                 }
-                out[o] = clip8(ss)
+                out[o] = S.from_unorm8(clampi(ss >> 22, 0, 255) as uint8)
                 o += 1
             }
         }
     }
-    return out
+    return Image { width: ow, height: h, layout: img.layout, data: out }
 }
 
 // One vertical pass of 8-bit samples in fixed point.
-fun resample_v_fixed(src: [int32], w: int, c: int, oh: int, co: Coeffs) -> [int32] {
-    let rw = w * c
-    var out = list_m.filled(rw * oh, 0)
-    var acc = list_m.filled(rw, 0i64)
+fun resample_v_fixed<S: Sample>(img: Image<S>, oh: int, co: Coeffs) -> Image<S> {
+    let src = to_i32(img)
+    let rw = img.width * img.layout.channels()
+    var out = list_m.filled(rw * oh, S.from_unorm8(0u8))
+    var acc = list_m.filled(rw, 0)
     for yy in 0..oh {
         let ymin = co.bounds[2 * yy]
         let n = co.bounds[2 * yy + 1]
@@ -1840,21 +2087,15 @@ fun resample_v_fixed(src: [int32], w: int, c: int, oh: int, co: Coeffs) -> [int3
             acc[i] = 2097152
         }
         for t in 0..n {
-            let k = co.fixed[kb + t]
-            let rb = (ymin + t) * rw
-            for i in 0..rw {
-                acc[i] += (src[rb + i] as int64) * k
-            }
+            acc.add_ints(0, src, (ymin + t) * rw, co.fixed[kb + t], rw)
         }
-        let ob = yy * rw
-        for i in 0..rw {
-            out[ob + i] = clip8(acc[i])
-        }
+        out.put_shifted(yy * rw, acc, 22)
     }
-    return out
+    return Image { width: img.width, height: oh, layout: img.layout, data: out }
 }
 
-// One horizontal pass in float64.
+// One horizontal pass in float64. Two rows at once with vectors, as
+// `resample_h_fixed` has four, take as long.
 fun resample_h_float(src: [float64], w: int, h: int, c: int, ow: int, co: Coeffs) -> [float64] {
     var out = list_m.filled(ow * h * c, 0.0)
     for y in 0..h {
@@ -1889,11 +2130,7 @@ fun resample_v_float(src: [float64], w: int, c: int, oh: int, co: Coeffs) -> [fl
         let kb = yy * co.ksize
         let ob = yy * rw
         for t in 0..n {
-            let k = co.weights[kb + t]
-            let rb = (ymin + t) * rw
-            for i in 0..rw {
-                out[ob + i] += src[rb + i] * k
-            }
+            out.add_row(ob, src, (ymin + t) * rw, co.weights[kb + t], rw)
         }
     }
     return out
@@ -1957,21 +2194,17 @@ pub fun resize<S: Sample>(img: Image<S>, w: int, h: int, filter: Filter = Filter
     let ch = coeffs_for(img.width, w, filter)
     let cv = coeffs_for(img.height, h, filter)
     if bytes_samples<S>() {
-        var cur = to_i32(img)
+        var cur = img
         if v_first {
-            cur = resample_v_fixed(cur, img.width, c, h, cv)
-            if w != img.width {
-                cur = resample_h_fixed(cur, img.width, h, c, w, ch)
-            }
-            return from_i32(cur, w, h, img.layout)
+            cur = resample_v_fixed(cur, h, cv)
         }
         if w != img.width {
-            cur = resample_h_fixed(cur, img.width, img.height, c, w, ch)
+            cur = resample_h_fixed(cur, w, ch)
         }
-        if h != img.height {
-            cur = resample_v_fixed(cur, w, c, h, cv)
+        if !v_first && h != img.height {
+            cur = resample_v_fixed(cur, h, cv)
         }
-        return from_i32(cur, w, h, img.layout)
+        return cur
     }
     var cur = to_f64(img)
     if v_first {
@@ -2822,7 +3055,19 @@ pub fun gaussian_blur<S: Sample>(img: Image<S>, sigma: float32, border: Border =
     let kx = if r > w { folded_gaussian(sigma as float64, r, w, border) } else { k }
     let ky = if r <= h { k } else if h == w { kx } else { folded_gaussian(sigma as float64, r, h, border) }
     if integer_samples<S>() {
-        let acc = sep_i(to_i32(img), w, h, img.layout.channels(), quantize(kx, 4096), quantize(ky, 4096), border)
+        let (ix, iy) = (quantize(kx, 4096), quantize(ky, 4096))
+        let edge = border_value(border)
+        if bytes_samples<S>() && edge >= 0.0 && edge <= 255.0 && ix.all((k: int32) => k >= 0) && iy.all((k: int32) => k >= 0) {
+            // sums from 0 to 255 * 2^24: they fit in int32 if they begin at
+            // its least, and at half of 2^24 more to be rounded
+            let sums = sep_i(img, ix, iy, border)
+            var out = list_m.filled(img.data.len(), S.from_unorm8(0u8))
+            for y in 0..h {
+                out.put_shifted(y * sums.rw, sums.row(y, -2147483647 - 1 + 8388608), 24, 128)
+            }
+            return Image { width: w, height: h, layout: img.layout, data: out }
+        }
+        let acc = sep_wide(img, ix, iy, border)
         let mx = S.max_value().to_f32() as int
         return from_i32(div_round_i(acc, 16777216i64, mx), w, h, img.layout)
     }
@@ -2973,8 +3218,23 @@ fun deriv_kernel(order: int, size: int) -> [float64] {
 fun deriv<S: Sample>(img: Image<S>, kx: [float64], ky: [float64], border: Border) -> ImageF {
     let c = img.layout.channels()
     if integer_samples<S>() {
-        let acc = sep_i(to_i32(img), img.width, img.height, c, as_ints(kx), as_ints(ky), border)
-        return i64_image_f(acc, img.width, img.height, img.layout)
+        if img.data.len() == 0 {
+            // the rows or columns of an image without pixels may number 2^31 - 1
+            return Image { width: img.width, height: img.height, layout: img.layout, data: [] }
+        }
+        let (ix, iy) = (as_ints(kx), as_ints(ky))
+        if !sums_fit(S.max_value().to_f32() as int, ix, iy, border) {
+            return i64_image_f(sep_wide(img, ix, iy, border), img.width, img.height, img.layout)
+        }
+        let sums = sep_i(img, ix, iy, border)
+        var data = list_m.filled(img.data.len(), 0.0f32)
+        for y in 0..img.height {
+            let row = sums.row(y)
+            for i in 0..row.len() {
+                data[y * sums.rw + i] = row[i] as float32
+            }
+        }
+        return Image { width: img.width, height: img.height, layout: img.layout, data: data }
     }
     let f = sep_f(to_f64(img), img.width, img.height, c, kx, ky, border)
     return to_image_f(f, img.width, img.height, img.layout)
@@ -5780,23 +6040,13 @@ pub fun orb(img: Image8, n: int = 500) -> [Feature] {
     return out
 }
 
-// The number of bits set in `v`.
-#test(0xF0F0u64)[8]
-#test(0xFFFFFFFFFFFFFFFFu64)[64]
-fun popcount64(v: uint64) -> int {
-    var x = v - ((v >> 1u64) & 0x5555555555555555u64)
-    x = (x & 0x3333333333333333u64) + ((x >> 2u64) & 0x3333333333333333u64)
-    x = (x + (x >> 4u64)) & 0x0F0F0F0F0F0F0F0Fu64
-    return (x.wrapping_mul(0x0101010101010101u64) >> 56u64) as int
-}
-
 // How different two descriptors are: 0 for equal ones, at most 256.
 #test([1u64, 0u64, 0u64, 3u64], [0u64, 0u64, 0u64, 1u64])[2]
 pub fun hamming(a: [uint64], b: [uint64]) -> int {
     var d = 0
     let n = if a.len() < b.len() { a.len() } else { b.len() }
     for k in 0..n {
-        d += popcount64(a[k] ^ b[k])
+        d += (a[k] ^ b[k]).count_ones()
     }
     return d
 }
@@ -5833,7 +6083,7 @@ pub fun match_features(a: [Feature], b: [Feature], cross_check: bool = true) -> 
         let a2 = da[4 * i + 2]
         let a3 = da[4 * i + 3]
         for j in 0..nb {
-            let d = popcount64(a0 ^ db[4 * j]) + popcount64(a1 ^ db[4 * j + 1]) + popcount64(a2 ^ db[4 * j + 2]) + popcount64(a3 ^ db[4 * j + 3])
+            let d = (a0 ^ db[4 * j]).count_ones() + (a1 ^ db[4 * j + 1]).count_ones() + (a2 ^ db[4 * j + 2]).count_ones() + (a3 ^ db[4 * j + 3]).count_ones()
             if d < dist_a[i] {
                 dist_a[i] = d
                 best_a[i] = j

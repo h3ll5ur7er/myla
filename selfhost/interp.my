@@ -12,7 +12,7 @@ from .tokens import SrcSpan, no_span
 from .diag import write_report
 from .checker import tracks_caller
 from .target import WINDOWS // the machine the interpreter runs on
-from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_TEST_FILE, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES, B_RAW
+from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_TEST_FILE, B_PLAIN_SIZE, B_HEAP_TRIM, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES, B_RAW, B_ROTATE_LEFT, B_ROTATE_RIGHT
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
 from .checker import Fills, fd_expr
 from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
@@ -153,7 +153,7 @@ struct AFrame { scopes: [RtFrame], conts: [Cont], place: Option<Place>, pend: Ct
 // (D94, D97), so it stops when it next runs (after a suspension); `kids`:
 // its child tasks, cancelled with it; `requested`: `task.cancel` asked it,
 // or a task above it, to stop (D96).
-struct Task { frames: [AFrame], state: int32, value: Value, failed: bool, err: Option<RtError>, code: int32, awaited: bool, waiters: [int32], cancelled: bool, kids: [int32], requested: bool }
+struct Task { frames: [AFrame], state: int32, value: Value, failed: bool, err: Option<RtError>, code: int32, awaited: bool, waiters: [int32], cancelled: bool, kids: [int32], requested: bool, fd_wait: int32 }
 
 // A task asleep (`std.task.sleep`, D124): until `at` on the interpreter's
 // clock (`Interp.now`), `seq` the order tasks went to sleep in; `wait` the
@@ -185,7 +185,8 @@ const NOTIF_BITS: int64 = 31
 // A task waiting for input on `fd` (D124, `std.io`'s async reads).
 // `events` 0: until `fd` (or `fd2`) is readable; else until the socket `fd`
 // is ready for them (`__wait_socket`, MYLA-346); -1: until `fd` has room
-// for a write (`__wait_writable`, MYLA-419)
+// for a write (`__wait_writable`, MYLA-419). `task` -1: the task was asked to
+// stop, and the wait goes when the list is next gone through (`tidy_waits`)
 struct FdWait { fd: int32, fd2: int32, task: int32, events: int32 }
 
 // A lot (MYLA-468, `__sock_lot`): sockets parked until they are readable,
@@ -348,7 +349,10 @@ pub struct Interp {
     sleepers: [Sleeper],
     deadlines: [Deadline],
     fired: [bool],
+    // those waiting for a descriptor, in the order they came (a task's
+    // `fd_wait` is its place here), and how many of them were stopped
     fd_waits: [FdWait],
+    fd_stopped: int32,
     // when the waits for a descriptor were last looked at while tasks were
     // ready, and the time until the next look (MYLA-604)
     fds_seen: int64,
@@ -746,7 +750,7 @@ pub fun new_interp(c: Checker, argv: [str]) -> Interp {
         failing: false, fail_err: None, fail_code: 0,
         on_failure: (r: RtError) => false, fail_reported: false,
         depth: 0,
-        sleepers: [], deadlines: [], fired: [], fd_waits: [], fds_seen: 0, fds_gap: LOOK_GAP_MIN, unread: 0, read_turns: 1, read_at: 0, notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], parked_waits: [], lots: [], sock_tags: [:], parked_socks: 0, lots_seen: 0, lots_gap: LOOK_GAP_MIN, fi_find_from: -1, fi_extend: -1, bcodes: interp_codes(c.bcodes), sleep_seq: 0, virtual_time: false, vclock: 0,
+        sleepers: [], deadlines: [], fired: [], fd_waits: [], fd_stopped: 0, fds_seen: 0, fds_gap: LOOK_GAP_MIN, unread: 0, read_turns: 1, read_at: 0, notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], parked_waits: [], lots: [], sock_tags: [:], parked_socks: 0, lots_seen: 0, lots_gap: LOOK_GAP_MIN, fi_find_from: -1, fi_extend: -1, bcodes: interp_codes(c.bcodes), sleep_seq: 0, virtual_time: false, vclock: 0,
         testing: false, test_timeout: 0, case_deadline: 0, timed_out: false, case_ticks: 0, case_children: [], run_stderr: None, defer_errs: [], captured: [], captured_io: false, print_errno: -1, test_root: "", test_program: "", test_file: "", checker: c,
         static_calls: c.static_calls, op_sites: c.op_sites, op_sets: c.op_sets, op_impls: c.op_impls, impl_selfs: c.static_selfs, call_types: c.call_types,
         tparams: [], envs: [], env_memo: [:], type_env_memo: [:], env_next: -1, env_fi: -1, env_tail: -1, env_tail_fi: -1,
@@ -2023,6 +2027,7 @@ impl Interp {
         self.deadlines = []
         self.fired = []
         self.fd_waits = []
+        self.fd_stopped = 0
         self.notifs = []
         self.free_notifs = []
         self.pwaits = []
@@ -2124,7 +2129,7 @@ impl Interp {
         var sc = scopes
         sc.push(RtFrame { names: [], vals: [], defers: [], env: -1, caller: -1 })
         let f = AFrame { scopes: sc, conts: [Cont.KScope, Cont.KStmts(body.stmts, 0)], place: None, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0 }
-        self.tasks.push(Task { frames: [f], state: 0, value: Value.VUnit, failed: false, err: None, code: 0, awaited: false, waiters: [], cancelled: false, kids: [], requested: false })
+        self.tasks.push(Task { frames: [f], state: 0, value: Value.VUnit, failed: false, err: None, code: 0, awaited: false, waiters: [], cancelled: false, kids: [], requested: false, fd_wait: -1 })
         let id = self.tasks.len() - 1
         self.ready(id)
         return id
@@ -2249,6 +2254,7 @@ impl Interp {
             now = __clock_ns()
             if now - self.fds_seen < self.fds_gap && now >= self.fds_seen { return woke }
         }
+        self.tidy_waits()
         // a look that finds none ready copies nothing; waits for the same
         // thing one after another (tasks accepting on one listener, reading
         // one input) take one poll
@@ -2281,12 +2287,35 @@ impl Interp {
                 self.ready(w.task)
                 hi = hi + 1
             } else {
+                self.tasks[w.task].fd_wait = rest.len()
                 rest.push(w)
             }
             k = k + 1
         }
         self.fd_waits = rest
         return true
+    }
+
+    // The running task waits for `fd` (or `fd2`), as `FdWait` says.
+    fun wait_for_fd(var self, fd: int32, fd2: int32, events: int32) {
+        self.tasks[self.cur].fd_wait = self.fd_waits.len()
+        self.fd_waits.push(FdWait { fd: fd, fd2: fd2, task: self.cur, events: events })
+        self.tasks[self.cur].state = 1
+        self.parked = true
+    }
+
+    // The waits of tasks that were asked to stop taken off the list, all at
+    // once: each on its own copied the list (MYLA-2213).
+    fun tidy_waits(var self) {
+        if self.fd_stopped == 0 { return }
+        var rest: [FdWait] = []
+        for w in self.fd_waits {
+            if w.task < 0 { continue }
+            self.tasks[w.task].fd_wait = rest.len()
+            rest.push(w)
+        }
+        self.fd_waits = rest
+        self.fd_stopped = 0
     }
 
     // The sockets parked on the lots that became ready (readable, or
@@ -2401,6 +2430,7 @@ impl Interp {
     // virtual clock moved to it), or a waiting task's input is there; false
     // when no task sleeps or waits.
     fun wait_for_sleeper(var self) -> bool {
+        self.tidy_waits()
         if self.fd_waits.len() > 0 || self.parked_socks > 0 {
             // a millisecond at a time, until input or the next sleeper's time
             // (the virtual clock moves only once no input came)
@@ -2787,17 +2817,12 @@ impl Interp {
             if self.sleepers[i].task == id { self.sleepers[i].at = -1 }
             i = i + 1
         }
-        if self.fd_waits.len() > 0 {
-            var rest: [FdWait] = []
-            for w in self.fd_waits {
-                if w.task == id {
-                    self.tasks[id].state = 0
-                    self.ready(id)
-                } else {
-                    rest.push(w)
-                }
-            }
-            self.fd_waits = rest
+        let at = self.tasks[id].fd_wait
+        if at >= 0 && at < self.fd_waits.len() && self.fd_waits[at].task == id {
+            self.fd_waits[at].task = -1
+            self.fd_stopped = self.fd_stopped + 1
+            self.tasks[id].state = 0
+            self.ready(id)
         }
         for wi in self.parked_waits {
             if self.pwaits[wi].task == id {
@@ -4042,6 +4067,18 @@ impl Interp {
         return Value.VInt(wrap_opt(res, self.typed_of(e.id)))
     }
 
+    // `recv` of `bits` bits rotated by `count`, as std.int's bodies do it.
+    #test(interp_on("[int]"), 32, true, true, expr_of("1"), expr_of("31"))[Value.VInt(-2147483648)]
+    #test(interp_on("[int]"), 8, false, false, expr_of("3"), expr_of("1"))[Value.VInt(129)]
+    fun eval_rotate(var self, bits: int32, signed: bool, left: bool, recv: Expr, count: Expr) -> Value {
+        let x = wrap_int_w(as_int(self.eval(recv)), bits, false) as uint64
+        let n = as_int(self.eval(count))
+        let k = (if left { n } else { -n }) & (bits - 1) as int64
+        // (a shift by 64 would be one by 0)
+        let low = if k == 0 { 0u64 } else { x >> (bits as int64 - k) as uint64 }
+        return Value.VInt(wrap_int_w((x << k as uint64 | low) as int64, bits, signed))
+    }
+
     #test(interp_on("[int]"), "<", Value.VInt(0), Value.VInt(3))[true]
     fun compare(self, op: str, lv: Value, rv: Value) -> bool {
         match lv {
@@ -4270,6 +4307,10 @@ impl Interp {
                 // many, and no impl can define the name on an integer
                 let bc = self.builtin_code(field)
                 if bc == G_WRAPPING && is_int_value_type(self.resolved_of(tgt.id)) { return self.eval_wrapping_on(e, field, tgt, args) }
+                // and `w.rotate_left(n)`, for the same reason (MYLA-2240)
+                if bc == B_ROTATE_LEFT || bc == B_ROTATE_RIGHT {
+                    if let Some(Type.TInt(bits, signed)) = self.resolved_of(tgt.id) { return self.eval_rotate(bits, signed, bc == B_ROTATE_LEFT, tgt, args[0]) }
+                }
                 // `T.zero()`, `int.zero()`: a function of the type (D172)
                 match self.static_calls.get(e.id) {
                     Some(st) => { return self.eval_static_call(e, st, field, args) },
@@ -5656,7 +5697,7 @@ impl Interp {
         // the thread in a blocking call (MYLA-548)
         if c == B_TASKS_WAITING {
             if self.cur < 0 || self.cur >= self.tasks.len() { return Value.VInt(-1) }
-            if self.qlen > 0 || self.sleepers.len() > 0 || self.fd_waits.len() > 0 { return Value.VInt(1) }
+            if self.qlen > 0 || self.sleepers.len() > 0 || self.fd_waits.len() > self.fd_stopped { return Value.VInt(1) }
             return Value.VInt(0)
         }
         // std.task's notifiers (MYLA-387)
@@ -5694,9 +5735,7 @@ impl Interp {
             if self.stop() { return Value.VUnit }
             // (a case's stdin is empty: ready at once, MYLA-547)
             if self.cur < 0 || self.cur >= self.tasks.len() || self.tasks[self.cur].requested || fd < 0 || (fd == 0 && self.testing) || __poll(fd, 0) != 0 { return Value.VUnit }
-            self.fd_waits.push(FdWait { fd: fd, fd2: -1, task: self.cur, events: 0 })
-            self.tasks[self.cur].state = 1
-            self.parked = true
+            self.wait_for_fd(fd, -1, 0)
             return Value.VUnit
         }
         // waiting for room to write to `fd` (a child's input, MYLA-419), as
@@ -5711,9 +5750,7 @@ impl Interp {
                 return Value.VUnit
             }
             if self.tasks[self.cur].requested || __poll_write(fd, 0) != 0 { return Value.VUnit }
-            self.fd_waits.push(FdWait { fd: fd, fd2: -1, task: self.cur, events: -1 })
-            self.tasks[self.cur].state = 1
-            self.parked = true
+            self.wait_for_fd(fd, -1, -1)
             return Value.VUnit
         }
         if c == B_POLL_WRITE {
@@ -5732,9 +5769,7 @@ impl Interp {
                 return Value.VUnit
             }
             if self.tasks[self.cur].requested || h < 0 || __sock_poll(h, ev, 0) != 0 { return Value.VUnit }
-            self.fd_waits.push(FdWait { fd: h, fd2: -1, task: self.cur, events: ev })
-            self.tasks[self.cur].state = 1
-            self.parked = true
+            self.wait_for_fd(h, -1, ev)
             return Value.VUnit
         }
         if c == B_WAIT_EITHER {
@@ -5743,9 +5778,7 @@ impl Interp {
             if self.stop() { return Value.VUnit }
             // (`fb` negative is "only `fa`", as natively)
             if self.cur < 0 || self.cur >= self.tasks.len() || self.tasks[self.cur].requested || fa < 0 || (fa == 0 && self.testing) || __poll(fa, 0) != 0 || (fb >= 0 && __poll(fb, 0) != 0) { return Value.VUnit }
-            self.fd_waits.push(FdWait { fd: fa, fd2: fb, task: self.cur, events: 0 })
-            self.tasks[self.cur].state = 1
-            self.parked = true
+            self.wait_for_fd(fa, fb, 0)
             return Value.VUnit
         }
         if c == B_SLEEP_NS {
@@ -5840,6 +5873,13 @@ impl Interp {
         }
         if c == B_TEST_PROGRAM { return Value.VStr(self.test_program) }
         if c == B_TEST_FILE { return Value.VStr(self.test_file) }
+        // no bytes here to copy an element by (MYLA-2270)
+        if c == B_PLAIN_SIZE {
+            let xs = self.eval(args[0])
+            return Value.VInt(0)
+        }
+        // the heap is the interpreter's own, which trims it by its own rule
+        if c == B_HEAP_TRIM { return Value.VUnit }
         if c == B_TEST_TOOL { return Value.VStr(program_path(process_m.args()[0], __getcwd())) }
         if c == B_GETENV { return Value.VStr(__getenv(as_str(self.eval(args[0])))) }
         if c == B_SQRT { return Value.VFloat(__sqrt(as_float(self.eval(args[0])))) }
@@ -6150,7 +6190,7 @@ impl Interp {
             // compiled into the interpreter (MYLA-1786): 10 µs a byte of
             // output interpreted, 2 s for a font lib/ui carries. What it
             // refuses is interpreted, for the error and its place.
-            if nm == "std$compress$inflate" && argv.len() == 2 && !self.stop() {
+            if nm == "std$compress$inflate$inflate" && argv.len() == 2 && !self.stop() {
                 if let Some(v) = inflated_value(argv[0], argv[1]) { return v }
             }
             self.bind_next(fi, e.id, None)

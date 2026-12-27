@@ -1,0 +1,680 @@
+// std.i18n.checks: a catalog held against the reference's. Internal to
+// std.i18n.
+
+import std.str as str_m // `find`, `replace`, `split`, `starts_with` …
+import std.list as list_m // `contains`, `join`
+import std.option as option_m // `unwrap_or`
+import std.map as map_m // `get`, `get_or`, `items`
+from std.time import DateTime
+from .plural import Plural, plural_of_key
+from .format import Locale
+from .syntax import Part, Entry
+from .catalog import split_key
+
+// --- Checking catalogs ----------------------------------------------------------------
+
+// A message's argument as the reference declares it: its name and its
+// type, one of `int`, `int64`, `float`, `str` and `DateTime`.
+#derive(Eq)
+pub struct Param {
+    name: str,
+    ty: str,
+}
+
+// A message of the reference with its arguments (those of the messages it
+// references included), for the generated function and the check of the
+// other locales.
+#derive(Eq)
+pub struct Signature {
+    key: str,
+    params: [Param],
+    line: int,
+    comment: str,
+}
+
+// What `check` found: an error or a warning, at a line of a file.
+#derive(Eq)
+pub struct Finding {
+    error: bool,
+    line: int,
+    text: str,
+}
+
+// The types a comment's `Variables:` lines may name, and the names of
+// Fluent's convention they stand for.
+#test("Number")["float"]
+#test("String")["str"]
+#test("int")["int"]
+#test("bool")[""]
+pub fun param_type(name: str) -> str {
+    return match name {
+        "int" => "int"
+        "int64" => "int64"
+        "float" => "float"
+        "str" => "str"
+        "DateTime" => "DateTime"
+        "String" => "str"
+        "Number" => "float"
+        "Date" => "DateTime"
+        _ => ""
+    }
+}
+
+// What the variables of a pattern are used for: names in their order,
+// the kind of each use (`plural` a select on numbers or plural categories,
+// `select` on other keys, `number`, `date`, `text`).
+struct Uses {
+    names: [str],
+    kinds: [str: [str]],
+    refs: [str],
+    terms: [str],
+}
+
+fun note_use(u: Uses, name: str, kind: str) -> Uses {
+    var out = u
+    if !out.names.contains(name) {
+        out.names.push(name)
+    }
+    var ks = out.kinds.get_or(name, [])
+    if !ks.contains(kind) {
+        ks.push(kind)
+    }
+    out.kinds[name] = ks
+    return out
+}
+
+fun uses_of(ps: [Part], acc: Uses) -> Uses {
+    var u = acc
+    for p in ps {
+        match p {
+            Var(v, line) => { u = note_use(u, v, "text") }
+            Fun(v, call, line) => { u = note_use(u, v, if call.number { "number" } else { "date" }) }
+            MessageRef(id, attr, line) => {
+                let key = if attr.len() > 0 { id + "." + attr } else { id }
+                if !u.refs.contains(key) {
+                    u.refs.push(key)
+                }
+            }
+            TermRef(id, line) => {
+                if !u.terms.contains(id) {
+                    u.terms.push(id)
+                }
+            }
+            Select(sel, vs) => {
+                // a NUMBER(…) selector, or keys that are numbers or categories
+                var numeric = sel.call.number
+                for v in vs {
+                    let c = v.key[0]
+                    if (c >= '0' && c <= '9') || c == '-' || (plural_of_key(v.key) != None && v.key != "other") {
+                        numeric = true
+                    }
+                }
+                u = note_use(u, sel.name, if numeric { "plural" } else { "select" })
+                for v in vs {
+                    u = uses_of(v.pattern, u)
+                }
+            }
+            _ => {}
+        }
+    }
+    return u
+}
+
+fun empty_uses() -> Uses {
+    return Uses { names: [], kinds: [:], refs: [], terms: [] }
+}
+
+// The patterns of an entry: its value's (`""`) and its attributes'.
+fun patterns_of(e: Entry) -> [(str, [Part])] {
+    var out: [(str, [Part])] = []
+    if e.has_value {
+        out.push(("", e.value))
+    }
+    for a in e.attributes {
+        out.push((a.name, a.pattern))
+    }
+    return out
+}
+
+// The types the comment declares, `$name (type) - text` lines after a
+// `Variables:` line.
+fun declared(comment: str) -> [(str, str)] {
+    var out: [(str, str)] = []
+    var on = false
+    for line in comment.split("\n") {
+        let l = line.trim()
+        if l == "Variables:" {
+            on = true
+            continue
+        }
+        if on && l.starts_with("$") {
+            let rest = l[1:]
+            match rest.find("(") {
+                Some(open) => {
+                    let name = rest[:open].trim()
+                    let close = rest.find(")").unwrap_or(rest.len())
+                    if close > open {
+                        out.push((name, rest[open + 1:close].trim()))
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    return out
+}
+
+// The type of a variable from its uses when the comment declares none:
+// `int` for a plural select, `float` for NUMBER, `DateTime` for DATETIME,
+// `str` otherwise; with "" when the uses conflict.
+fun inferred(kinds: [str]) -> str {
+    var ty = "str"
+    for k in kinds {
+        let t = if k == "plural" { "int" } else if k == "number" { "float" } else if k == "date" { "DateTime" } else { "" }
+        if t.len() > 0 {
+            if ty != "str" && ty != t && !(ty == "int" && t == "float") && !(ty == "float" && t == "int") {
+                return ""
+            }
+            if ty == "str" || t == "int" {
+                ty = t
+            }
+        }
+    }
+    return ty
+}
+
+// Whether a variable of type `ty` may be used so.
+fun fits(ty: str, kind: str) -> bool {
+    let numeric = ty == "int" || ty == "int64" || ty == "float"
+    if kind == "plural" || kind == "number" {
+        return numeric
+    }
+    if kind == "date" {
+        return ty == "DateTime"
+    }
+    if kind == "select" {
+        return ty == "str" || numeric
+    }
+    return true
+}
+
+// The texts of the reference file with their arguments, and the mistakes that
+// would keep a module from being generated.
+pub fun signatures(entries: [Entry], file: str) -> ([Signature], [Finding]) {
+    var findings: [Finding] = []
+    var by_key: [str: (Uses, int, str)] = [:]
+    var order: [str] = []
+    var terms: [str: Entry] = [:]
+    var messages: [str: Entry] = [:]
+    for e in entries {
+        if e.term {
+            if terms.contains(e.id) {
+                findings.push(Finding { error: true, line: e.line, text: f"the term '-{e.id}' twice; the first is at line {terms[e.id].line}" })
+            }
+            terms[e.id] = e
+        } else {
+            if messages.contains(e.id) {
+                findings.push(Finding { error: true, line: e.line, text: f"the message '{e.id}' twice; the first is at line {messages[e.id].line}" })
+            }
+            messages[e.id] = e
+        }
+    }
+    for e in entries {
+        if e.term {
+            continue
+        }
+        let problem = function_name_error(e.id)
+        if problem.len() > 0 {
+            findings.push(Finding { error: true, line: e.line, text: problem })
+        }
+        for (attr, ps) in patterns_of(e) {
+            let key = if attr.len() > 0 { e.id + "." + attr } else { e.id }
+            if attr.len() > 0 {
+                let fname = e.id + "_" + attr.replace("-", "_")
+                if messages.contains(fname) {
+                    findings.push(Finding { error: true, line: e.line, text: f"'{key}' would make the function {fname}, which the message '{fname}' makes too; rename one" })
+                }
+                let ap = function_name_error(attr)
+                if ap.len() > 0 {
+                    findings.push(Finding { error: true, line: e.line, text: f"attribute '.{attr}': " + ap })
+                }
+            }
+            if !order.contains(key) {
+                order.push(key)
+                by_key[key] = (uses_of(ps, empty_uses()), e.line, e.comment)
+            }
+        }
+    }
+    // the terms' patterns may not use variables (terms take no arguments)
+    for (id, t) in terms.items() {
+        var tu = empty_uses()
+        for (attr, ps) in patterns_of(t) {
+            tu = uses_of(ps, tu)
+        }
+        if tu.names.len() > 0 {
+            findings.push(Finding { error: true, line: t.line, text: f"the term '-{id}' uses ${tu.names[0]}; a term sees no arguments: move the text into the message" })
+        }
+    }
+    var out: [Signature] = []
+    for key in order {
+        let (u, line, comment) = by_key[key]
+        // the variables of this message and of those it references, in turn
+        var names = u.names
+        var kinds = u.kinds
+        var seen: [str] = [key]
+        var todo = u.refs
+        var all_terms = u.terms
+        while todo.len() > 0 {
+            let r = todo.pop()
+            if r == key {
+                findings.push(Finding { error: true, line: line, text: f"'{key}' references itself through other messages; break the cycle" })
+                continue
+            }
+            if seen.contains(r) {
+                continue
+            }
+            seen.push(r)
+            match by_key.get(r) {
+                Some((ru, rl, rc)) => {
+                    for n in ru.names {
+                        if !names.contains(n) {
+                            names.push(n)
+                        }
+                        var ks = kinds.get_or(n, [])
+                        for kk in ru.kinds.get_or(n, []) {
+                            if !ks.contains(kk) {
+                                ks.push(kk)
+                            }
+                        }
+                        kinds[n] = ks
+                    }
+                    for x in ru.refs {
+                        todo.push(x)
+                    }
+                    for x in ru.terms {
+                        if !all_terms.contains(x) {
+                            all_terms.push(x)
+                        }
+                    }
+                }
+                None => {
+                    // (reported where it is written, not by each message that reaches it)
+                    if u.refs.contains(r) {
+                        findings.push(Finding { error: true, line: line, text: f"'{key}' references '{r}', which isn't in {file}" })
+                    }
+                }
+            }
+        }
+        for t in all_terms {
+            if !terms.contains(t) {
+                findings.push(Finding { error: true, line: line, text: f"'{key}' references the term '-{t}', which isn't in {file}" })
+            }
+        }
+        // the declared types first, in the comment's order
+        let decl = declared(comment)
+        var params: [Param] = []
+        for (n, t) in decl {
+            if !names.contains(n) {
+                findings.push(Finding { error: true, line: line, text: f"'{key}': the comment declares ${n}, which the message doesn't use; remove the line or use it" })
+                continue
+            }
+            let ty = param_type(t)
+            if ty.len() == 0 {
+                findings.push(Finding { error: true, line: line, text: f"'{key}': ${n} ({t}) is no type of a message's argument; write int, int64, float, str or DateTime" })
+                continue
+            }
+            params.push(Param { name: n, ty: ty })
+        }
+        for n in names {
+            var has = false
+            for p in params {
+                if p.name == n {
+                    has = true
+                }
+            }
+            if !has {
+                var named = false
+                for (dn, dt) in decl {
+                    if dn == n {
+                        named = true
+                    }
+                }
+                if named {
+                    continue
+                }
+                let ty = inferred(kinds.get_or(n, []))
+                if ty.len() == 0 {
+                    findings.push(Finding { error: true, line: line, text: f"'{key}' uses ${n} as a number and as a date; declare its type in a '# Variables:' comment" })
+                    continue
+                }
+                params.push(Param { name: n, ty: ty })
+            }
+        }
+        for p in params {
+            let pname_problem = function_name_error(p.name)
+            if pname_problem.len() > 0 {
+                findings.push(Finding { error: true, line: line, text: f"'{key}': ${p.name}: " + pname_problem })
+            }
+            for k in kinds.get_or(p.name, []) {
+                if !fits(p.ty, k) {
+                    findings.push(Finding { error: true, line: line, text: f"'{key}' uses ${p.name} ({p.ty}) {kind_text(k)}; declare another type or use it otherwise" })
+                }
+            }
+        }
+        out.push(Signature { key: key, params: params, line: line, comment: comment })
+    }
+    return (out, findings)
+}
+
+fun kind_text(k: str) -> str {
+    return match k {
+        "plural" => "in a select on numbers"
+        "number" => "in NUMBER(…)"
+        "date" => "in DATETIME(…)"
+        _ => "so"
+    }
+}
+
+// Why `name` can't be a Myla function's name, or "".
+#test("files_deleted")[""]
+#test("files-deleted")["'files-deleted' can't be a Myla function's name; write files_deleted"]
+#test("Title")["'Title' can't be a Myla function's name; write title"]
+#test("match")["'match' is a Myla keyword; rename the message"]
+pub fun function_name_error(name: str) -> str {
+    let fixed = name.replace("-", "_").to_lower()
+    if fixed != name {
+        return f"'{name}' can't be a Myla function's name; write {fixed}"
+    }
+    let keywords = ["fun", "let", "var", "if", "else", "match", "for", "in", "while", "return", "break", "continue", "struct", "enum", "trait", "impl", "import", "from", "as", "pub", "true", "false", "const", "async", "await", "actor", "typealias", "become", "str", "bool", "self", "Self", "and", "or", "not", "defer", "catalog", "locales", "reference", "domain"]
+    if keywords.contains(name) {
+        return if name == "catalog" || name == "locales" || name == "reference" || name == "domain" { f"'{name}' is a name the generated module uses itself; rename the message" } else { f"'{name}' is a Myla keyword; rename the message" }
+    }
+    return ""
+}
+
+// What is wrong in a translation, compared with the reference: unknown texts
+// and arguments (errors), missing or useless plural forms (warnings).
+pub fun check_locale(entries: [Entry], sigs: [Signature], loc: Locale, ref_file: str) -> [Finding] {
+    var out: [Finding] = []
+    var by_key: [str: Signature] = [:]
+    for s in sigs {
+        by_key[s.key] = s
+    }
+    var messages: [str: Entry] = [:]
+    var terms: [str: Entry] = [:]
+    for e in entries {
+        if e.term {
+            if terms.contains(e.id) {
+                out.push(Finding { error: true, line: e.line, text: f"the term '-{e.id}' twice; the first is at line {terms[e.id].line}" })
+            }
+            terms[e.id] = e
+            continue
+        }
+        if messages.contains(e.id) {
+            out.push(Finding { error: true, line: e.line, text: f"the message '{e.id}' twice; the first is at line {messages[e.id].line}" })
+        }
+        messages[e.id] = e
+    }
+    let cats = loc.cardinal.categories()
+    let ords = loc.ordinal.categories()
+    for e in entries {
+        if e.term {
+            var tu = empty_uses()
+            for (attr, ps) in patterns_of(e) {
+                tu = uses_of(ps, tu)
+            }
+            if tu.names.len() > 0 {
+                out.push(Finding { error: true, line: e.line, text: f"the term '-{e.id}' uses ${tu.names[0]}; a term sees no arguments: move the text into the message" })
+            }
+            continue
+        }
+        for (attr, ps) in patterns_of(e) {
+            let key = if attr.len() > 0 { e.id + "." + attr } else { e.id }
+            var sig = Signature { key: key, params: [], line: 0, comment: "" }
+            match by_key.get(key) {
+                Some(s) => { sig = s }
+                None => {
+                    out.push(Finding { error: true, line: e.line, text: f"'{key}' is no message of the reference locale ({ref_file}); remove it or add it there" + near_miss(key, sigs) })
+                    continue
+                }
+            }
+            let u = uses_of(ps, empty_uses())
+            for n in u.names {
+                var ty = ""
+                for p in sig.params {
+                    if p.name == n {
+                        ty = p.ty
+                    }
+                }
+                if ty.len() == 0 {
+                    let has = if sig.params.len() == 0 { "it has none" } else { "it has " + params_text(sig.params) }
+                    out.push(Finding { error: true, line: e.line, text: f"'{key}' has no argument ${n} ({has})" })
+                    continue
+                }
+                for k in u.kinds.get_or(n, []) {
+                    if !fits(ty, k) {
+                        out.push(Finding { error: true, line: e.line, text: f"'{key}' uses ${n} ({ty}) {kind_text(k)}" })
+                    }
+                }
+            }
+            for r in u.refs {
+                if !by_key.contains(r) {
+                    out.push(Finding { error: true, line: e.line, text: f"'{key}' references '{r}', which the reference locale ({ref_file}) doesn't have" })
+                }
+            }
+            out = check_selects(ps, key, e.line, loc, cats, ords, numeric_params(sig), out)
+        }
+    }
+    for e in entries {
+        if e.term {
+            continue
+        }
+        for (attr, ps) in patterns_of(e) {
+            for t in uses_of(ps, empty_uses()).terms {
+                if !terms.contains(t) {
+                    out.push(Finding { error: true, line: e.line, text: f"'{e.id}' references the term '-{t}', which this catalog doesn't define; terms aren't taken from the reference" })
+                }
+            }
+        }
+    }
+    // cycles among this locale's own references
+    for (id, e) in messages.items() {
+        if reaches(messages, id, id, [], 0) {
+            out.push(Finding { error: true, line: e.line, text: f"'{id}' references itself through other messages; break the cycle" })
+        }
+    }
+    return out
+}
+
+// The names of the texts that a translation lacks.
+pub fun untranslated(entries: [Entry], sigs: [Signature]) -> [str] {
+    var out: [str] = []
+    for s in sigs {
+        let (id, attr) = split_key(s.key)
+        var found = false
+        for e in entries {
+            if e.term || e.id != id {
+                continue
+            }
+            if attr.len() == 0 {
+                found = found || e.has_value
+            } else {
+                for a in e.attributes {
+                    if a.name == attr {
+                        found = true
+                    }
+                }
+            }
+        }
+        if !found {
+            out.push(s.key)
+        }
+    }
+    return out
+}
+
+// The selects of the reference's own catalog checked against its locale, as
+// `check_locale` checks another's.
+pub fun select_findings(entries: [Entry], sigs: [Signature], loc: Locale) -> [Finding] {
+    var out: [Finding] = []
+    for e in entries {
+        if e.term {
+            continue
+        }
+        for (attr, ps) in patterns_of(e) {
+            let key = if attr.len() > 0 { e.id + "." + attr } else { e.id }
+            for s in sigs {
+                if s.key == key {
+                    out = check_selects(ps, key, e.line, loc, loc.cardinal.categories(), loc.ordinal.categories(), numeric_params(s), out)
+                }
+            }
+        }
+    }
+    return out
+}
+
+// The names of a signature's numeric arguments.
+fun numeric_params(s: Signature) -> [str] {
+    var out: [str] = []
+    for p in s.params {
+        if p.ty == "int" || p.ty == "int64" || p.ty == "float" {
+            out.push(p.name)
+        }
+    }
+    return out
+}
+
+fun params_text(ps: [Param]) -> str {
+    var names: [str] = []
+    for p in ps {
+        names.push("$" + p.name)
+    }
+    return names.join(", ")
+}
+
+// " (did you mean 'x'?)" for a key that differs from a signature's by a
+// letter or two, else "".
+fun near_miss(key: str, sigs: [Signature]) -> str {
+    for s in sigs {
+        if distance(key, s.key) <= 2 {
+            return f" (did you mean '{s.key}'?)"
+        }
+    }
+    return ""
+}
+
+// The edit distance of two short ASCII names (bytes), capped at 3.
+#test("titel", "title")[2]
+#test("cancel", "cancel")[0]
+fun distance(a: str, b: str) -> int {
+    if a.len() > 40 || b.len() > 40 {
+        return 3
+    }
+    var prev: [int] = []
+    for j in 0..b.len() + 1 {
+        prev.push(j)
+    }
+    for i in 1..a.len() + 1 {
+        var cur = [i]
+        for j in 1..b.len() + 1 {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 }
+            var best = prev[j - 1] + cost
+            if prev[j] + 1 < best {
+                best = prev[j] + 1
+            }
+            if cur[j - 1] + 1 < best {
+                best = cur[j - 1] + 1
+            }
+            cur.push(best)
+        }
+        prev = cur
+    }
+    let d = prev[b.len()]
+    return if d > 3 { 3 } else { d }
+}
+
+// Whether the message `id` reaches `target` through references (bounded).
+fun reaches(ms: [str: Entry], id: str, target: str, seen: [str], depth: int) -> bool {
+    if depth > 64 {
+        return false
+    }
+    let e = match ms.get(id) {
+        Some(e) => e
+        None => { return false }
+    }
+    var u = empty_uses()
+    for (attr, ps) in patterns_of(e) {
+        u = uses_of(ps, u)
+    }
+    var s = seen
+    for r in u.refs {
+        let (rid, ra) = split_key(r)
+        if rid == target {
+            return true
+        }
+        if s.contains(rid) {
+            continue
+        }
+        s.push(rid)
+        if reaches(ms, rid, target, s, depth + 1) {
+            return true
+        }
+    }
+    return false
+}
+
+// The selects of a pattern on a number (a variable among `numeric`, the
+// numeric arguments): a plural key the locale never chooses and categories
+// it chooses that the select lacks are warnings.
+fun check_selects(ps: [Part], key: str, line: int, loc: Locale, cats: [Plural], ords: [Plural], numeric: [str], acc: [Finding]) -> [Finding] {
+    var out = acc
+    for p in ps {
+        match p {
+            Select(sel, vs) => {
+                let rules = if sel.call.options.ordinal { ords } else { cats }
+                let on_number = numeric.contains(sel.name)
+                var keys: [str] = []
+                for v in vs {
+                    keys.push(v.key)
+                    match plural_of_key(v.key) {
+                        Some(c) => {
+                            if on_number && !rules.contains(c) {
+                                let kind = if sel.call.options.ordinal { "ordinal category" } else { "plural category" }
+                                out.push(Finding { error: false, line: v.line, text: f"'{key}': [{v.key}] is no {kind} of '{loc.data.tag}' and is never chosen" })
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                if on_number {
+                    var missing: [str] = []
+                    for c in rules {
+                        if !keys.contains(c.key()) {
+                            missing.push(c.key())
+                        }
+                    }
+                    var default_key = ""
+                    for v in vs {
+                        if v.default {
+                            default_key = v.key
+                        }
+                    }
+                    var lacking: [str] = []
+                    for m in missing {
+                        if m != default_key && m != "other" {
+                            lacking.push("[" + m + "]")
+                        }
+                    }
+                    if lacking.len() > 0 {
+                        out.push(Finding { error: false, line: line, text: f"'{key}': '{loc.data.tag}' chooses {lacking.join(", ")}, which the select lacks; those numbers show *[{default_key}]" })
+                    }
+                }
+                for v in vs {
+                    out = check_selects(v.pattern, key, line, loc, cats, ords, numeric, out)
+                }
+            }
+            _ => {}
+        }
+    }
+    return out
+}

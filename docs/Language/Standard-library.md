@@ -120,6 +120,7 @@ Types that are plain data are open: an `http.Request`, a `time.DateTime`, an `im
 | `std.linalg.matrix`, `std.linalg.matrix32` | [[Language/Standard-library/Matrix]] | Matrices and transformations |
 | `std.linalg.quaternion`, `std.linalg.quaternion32` | [[Language/Standard-library/Quaternion]] | Rotations in space |
 | `std.linalg.algebra` | [[Language/Standard-library/Algebra]] | Zero and one of any number type, for generic code |
+| `std.simd` | [[Language/Standard-library/Simd]] | Several numbers in one step, for the loops that count |
 | `std.task` | [[Language/Standard-library/Task]] | Several tasks at once, time limits, channels |
 | `std.net` | [[Language/Standard-library/Net]] | TCP and UDP connections, looking up names |
 | `std.http` | [[Language/Standard-library/Http]] | Web requests and web servers |

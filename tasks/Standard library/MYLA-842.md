@@ -19,7 +19,7 @@ Reproduction (a race, so a loop): serve a directory with `a.txt`; in another pro
 ## What changed
 
 - **`OpenOptions.nonblocking(on)` and `no_follow(on)`** ([[lib/std/fs.my]]), Myla's open bits 64 and 128 (D209), which [[lib/std/rt.my]] `open` takes now (another bit is still INVALID_INPUT): on Linux O_NONBLOCK and O_NOFOLLOW (`linux_open_flags`; O_NOFOLLOW's number is the architecture's, 0x20000 on x86-64 and 0x8000 on aarch64, in std.linux_calls); on WASI FDFLAGS_NONBLOCK and a lookup without SYMLINK_FOLLOW (`open_file`; the shim's `path_open` reads both, `node_fs.mjs` opens with O_NOFOLLOW and O_NONBLOCK); on Windows not waiting changes nothing (its file system has no FIFOs) and with no link at the end the reparse point is opened itself (FILE_FLAG_OPEN_REPARSE_POINT) and refused when it is a link, so a link at the end is ELOOP's `Other(40)` on every target. The interpreter's `__open` is the host's std.rt.
-- **`opened_file`** ([[lib/std/http.my]]) opens a response's file with both and keeps its check of what it opened (`f.metadata()`, an fstat of the descriptor): a FIFO swapped in after `file_response` looked opens at once and is 404, a link swapped in is 404. `file_response` hands the server a link's target (MYLA-841), so the path's end is no link; it keeps its walk for the directories, as the task says.
+- **`opened_file`** ([[lib/std/http/http.my]]) opens a response's file with both and keeps its check of what it opened (`f.metadata()`, an fstat of the descriptor): a FIFO swapped in after `file_response` looked opens at once and is 404, a link swapped in is 404. `file_response` hands the server a link's target (MYLA-841), so the path's end is no link; it keeps its walk for the directories, as the task says.
 
 ## Proposals
 

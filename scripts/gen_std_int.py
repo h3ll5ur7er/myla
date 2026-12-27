@@ -335,7 +335,31 @@ def cases_for(w: Width, method: str) -> list[str]:
                 r = w.bits if u == 0 else (u & -u).bit_length() - 1
             out.append(case(w, [v], str(r), named(w, v)))
         return out
+    if method in ("rotate_left", "rotate_right"):
+        out = []
+        for v, n in [(0x81 & w.max if not w.signed else 1 - (1 << (w.bits - 1)), 1), (0x5C & w.max, 3), (0x5C & w.max, 0), (1, w.bits), (1, -1),
+                     (w.max - 1, 2 * w.bits - 1)]:
+            u, k = v & ((1 << w.bits) - 1), (n if method == "rotate_left" else -n) % w.bits
+            out.append(case(w, [v, n], lit(w, w.wrap(u << k | u >> (w.bits - k)))))
+        return out
+    if method == "swap_bytes":
+        return [case(w, [v], lit(w, w.wrap(int.from_bytes((v & ((1 << w.bits) - 1)).to_bytes(w.bits // 8, "little"), "big"))), named(w, v))
+                for v in (0x0123456789ABCDEF & w.max, 1, 0x80, w.max, w.min) if w.fits(v)]
+    if method == "mul_high":
+        return [case(w, [a, b], lit(w, (a * b) >> w.bits), label2(w, a, "*", b))
+                for a, b in pairs(w, [*MUL_HIGH_SPEC, lambda lo, hi: (hi, hi), lambda lo, hi: (lo, lo), lambda lo, hi: (lo, hi), lambda lo, hi: (hi, 2)])]
+    if method in ("add_carry", "sub_borrow"):
+        out = []
+        for a, b in [(2, 3), (3, 2), (5, 5), (w.max, 0), (0, w.max), (w.max, w.max), (w.max, 1), (0, 0)]:
+            for c in (0, 1):
+                exact = a + b + c if method == "add_carry" else a - b - c
+                out.append(f"    #test({lit(w, a, receiver=True)}, {b}, {str(c == 1).lower()})[{pair(w, w.wrap(exact), not w.fits(exact))}]")
+        return out
     raise KeyError(method)
+
+
+MUL_HIGH_SPEC = [lambda lo, hi: (3, 4), lambda lo, hi: (-3, 4), lambda lo, hi: (-1, -1), lambda lo, hi: (0x123456789ABCDEF, 0x7EDCBA9876543210),
+                 lambda lo, hi: (0x100000000, 0x100000000), lambda lo, hi: (0xFFFFFFFF, 0x100000001)]
 
 
 def bit_values(w: Width) -> list[int]:
@@ -433,10 +457,12 @@ def methods(w: Width) -> list[tuple[str, str, str]]:
         bits64 = "self as uint64"
     neg_note = " (a negative number's are its two's complement's)" if S else ""
     swar = ("    // SWAR: the counts of each 2, 4 and 8 bits side by side, then the\n"
-            "    // bytes' added up by a multiplication into the top byte.\n"
-            "    var x = v - ((v >> 1) & 0x5555555555555555)\n"
-            "    x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)\n"
-            "    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F\n"
+            "    // bytes' added up by a multiplication into the top byte. (Nothing\n"
+            "    // overflows; `wrapping_*` has no position to report, so that a\n"
+            "    // `--checked` build copies the body into its callers too.)\n"
+            "    var x = v.wrapping_sub((v >> 1) & 0x5555555555555555)\n"
+            "    x = (x & 0x3333333333333333).wrapping_add((x >> 2) & 0x3333333333333333)\n"
+            "    x = x.wrapping_add(x >> 4) & 0x0F0F0F0F0F0F0F0F\n"
             "    return (x.wrapping_mul(0x0101010101010101) >> 56) as int\n}")
     add_method("count_ones", f"The number of bits set{neg_note}.",
                f"fun count_ones(self) -> int {{\n"
@@ -458,6 +484,51 @@ def methods(w: Width) -> list[tuple[str, str, str]]:
                f"    // the bits below the lowest one set (all of them for 0), counted as\n"
                f"    // `count_ones` counts them: written out, as a method isn't inlined\n"
                f"    let v = (b & b.wrapping_neg()).wrapping_sub(1){mask}\n" + swar)
+
+    # The compiler has an instruction for some of these and of the three above
+    # where the target has one (selfhost/int_ops.my); the bodies say what they
+    # compute.
+    U, last = f"uint{w.bits}", w.bits - 1
+    for way, there, back in (("left", "<<", ">>"), ("right", ">>", "<<")):
+        body = f"    return (self as {U}).rotate_{way}(n) as {T}\n}}" if S else (
+            f"    let k = (n & {last}) as {T}\n"
+            f"    return (self {there} k) | (self {back} (({w.bits} - k) & {last}))\n}}")
+        add_method(f"rotate_{way}", f"The bits moved `n` places {'up' if way == 'left' else 'down'}, those pushed out coming in at the other end.\n"
+                   f"`n` counts modulo {w.bits}.", f"fun rotate_{way}(self, n: int) -> {T} {{\n" + body)
+    if w.bits > 8:
+        steps = {16: "    return (self << 8) | (self >> 8)\n",
+                 32: "    let x = ((self & 0xFF00FF) << 8) | ((self >> 8) & 0xFF00FF)\n    return (x << 16) | (x >> 16)\n",
+                 64: "    let x = ((self & 0xFF00FF00FF00FF) << 8) | ((self >> 8) & 0xFF00FF00FF00FF)\n"
+                     "    let y = ((x & 0xFFFF0000FFFF) << 16) | ((x >> 16) & 0xFFFF0000FFFF)\n    return (y << 32) | (y >> 32)\n"}[w.bits]
+        add_method("swap_bytes", "The bytes in the opposite order.",
+                   f"fun swap_bytes(self) -> {T} {{\n" + (f"    return (self as {U}).swap_bytes() as {T}\n" if S else steps) + "}")
+    if T == "uint64":
+        add_method("mul_high", "The high 64 bits of the 128-bit product.",
+                   "fun mul_high(self, other: uint64) -> uint64 {\n"
+                   "    // schoolbook with 32-bit halves; no sum overflows\n"
+                   "    let (a, b) = (self & 0xFFFFFFFF, self >> 32)\n"
+                   "    let (c, d) = (other & 0xFFFFFFFF, other >> 32)\n"
+                   "    let mid = a * d + ((a * c) >> 32)\n"
+                   "    return b * d + (mid >> 32) + (((mid & 0xFFFFFFFF) + b * c) >> 32)\n}")
+        add_method("add_carry", "`self + other`, and 1 more with `carry`: the sum wrapped to 64 bits, and\n"
+                   "whether it was too large, the carry of the next 64 bits of a longer number.",
+                   "fun add_carry(self, other: uint64, carry: bool) -> (uint64, bool) {\n"
+                   "    let part = self.wrapping_add(other)\n"
+                   "    let sum = part.wrapping_add(if carry { 1 } else { 0 })\n"
+                   "    return (sum, part < self || sum < part)\n}")
+        add_method("sub_borrow", "`self - other`, and 1 less with `borrow`: the difference wrapped to 64 bits,\n"
+                   "and whether it was below 0, the borrow of the next 64 bits.",
+                   "fun sub_borrow(self, other: uint64, borrow: bool) -> (uint64, bool) {\n"
+                   "    let part = self.wrapping_sub(other)\n"
+                   "    let left = part.wrapping_sub(if borrow { 1 } else { 0 })\n"
+                   "    return (left, self < other || part < left)\n}")
+    elif T == "int64":
+        add_method("mul_high", "The high 64 bits of the 128-bit product, its sign among them.",
+                   "fun mul_high(self, other: int64) -> int64 {\n"
+                   "    // the unsigned product, less 2^64 times the other for a negative one\n"
+                   "    let high = (self as uint64).mul_high(other as uint64) as int64\n"
+                   "    let less = if self < 0 { other } else { 0 }\n"
+                   "    return high.wrapping_sub(less).wrapping_sub(if other < 0 { self } else { 0 })\n}")
 
     # checked
     for op, sym in (("add", "+"), ("sub", "-"), ("mul", "*")):
@@ -642,6 +713,9 @@ HEADER = """\
 // - `abs` and `signum` (signed widths), `min`, `max`, `clamp`, `pow`, `gcd`,
 //   `lcm`, `div_euclid` and `rem_euclid` (never negative);
 // - `count_ones`, `leading_zeros` and `trailing_zeros`, of the bits;
+//   `rotate_left`, `rotate_right` and `swap_bytes` (16 bits and more);
+// - `mul_high` (64 bits), `add_carry` and `sub_borrow` (uint64), for numbers
+//   longer than 64 bits;
 // - `checked_*` (an `Option`), `saturating_*` and `overflowing_*` (the result
 //   and whether it overflowed) of add, sub, mul and pow, `wrapping_pow`,
 //   `checked_div`, `checked_rem`, `checked_neg`, `checked_abs` and

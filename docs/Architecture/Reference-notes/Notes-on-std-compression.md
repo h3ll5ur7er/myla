@@ -10,6 +10,8 @@ From [[Language/Standard-library/Compress]].
 
 **std.compress**
 
+The module is a folder ([[MYLA-2004]]): [[lib/std/compress/compress.my]] only passes on what is public; the parts are internal: `inflate` (the decoder and its streams), `sums` (CRC-32, Adler-32), `deflate` (the compressor and its streams), `lzw` (and PackBits) and `cases` (the tests of the whole, which no program loads).
+
 - DEFLATE decompression ([[MYLA-344]]) and compression ([[MYLA-352]]), and the gzip and zlib formats around them; LZW and PackBits, the codecs of GIF and TIFF ([[MYLA-958]], [below](#lzw-and-packbits)). tar and zip archives are [[Language/Standard-library/Archive]].
 
 **Functions**

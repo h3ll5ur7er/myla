@@ -29,8 +29,8 @@ A design brainstorm (2026-11-18, brought up to date with master on 2026-11-27), 
 
 ## Done when
 
-- [ ] A design sketch (target platform, rendering approach, the view/state model in Myla syntax) on a wiki page
-- [ ] A first prototype target chosen
+- [x] A design sketch (target platform, rendering approach, the view/state model in Myla syntax) on a wiki page ([[UI]]; the library is lib/ui)
+- [x] A first prototype target chosen ([[UI]]; the library is lib/ui)
 
 ## Evidence
 

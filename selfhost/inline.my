@@ -15,9 +15,17 @@
 // does is the caller's line). The runtime's helpers (`std.rt`) are the
 // first users: the executor's queues call a few one-line functions on every
 // frame they schedule.
+//
+// A vector of std.simd is a scalar in this: the copied body is one that
+// `by_value` (vector_values.my, MYLA-2281) has given its vectors as values, so
+// the call's block loads each such argument from the address it passed, and a
+// `ret` stores the result at the one it named.
 
 from .checker import Type
+from .vector_ops import is_vector, VECTOR_BYTES
+from .vector_values import gives_vector, RESULT_SLOT
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, successors, Pos, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
+from .ir_util import reachable_blocks
 
 // The most instructions (debug ones aside) and blocks a body may have, of
 // those its entry reaches (a `return` leaves an unreachable block behind).
@@ -43,21 +51,24 @@ fun plain_scalar(t: Type) -> bool {
 }
 
 // Whether a function with these parameter and result types, its declaration
-// `lines` long, may be inlinable: a screen before lowering it.
-#test([Type.TInt(64, true)], Some(Type.TInt(64, true)), 4)[true]
-#test([Type.TStr], None, 4)[false]
-#test([], None, 40)[false]
-pub fun may_inline(params: [Type], ret: Option<Type>, lines: int32) -> bool {
+// `lines` long, may be inlinable: a screen before lowering it. `vectors`:
+// those of std.simd are values.
+#test([Type.TInt(64, true)], Some(Type.TInt(64, true)), 4, false)[true]
+#test([Type.TStr], None, 4, false)[false]
+#test([], None, 40, false)[false]
+#test([Type.TStruct("std$simd$float32x4", [])], None, 4, true)[true]
+#test([Type.TStruct("std$simd$float32x4", [])], None, 4, false)[false]
+pub fun may_inline(params: [Type], ret: Option<Type>, lines: int32, vectors: bool) -> bool {
     if lines > MAX_LINES {
         return false
     }
     for t in params {
-        if !plain_scalar(t) {
+        if !plain_scalar(t) && !(vectors && is_vector(t)) {
             return false
         }
     }
     return match ret {
-        Some(t) => plain_scalar(t),
+        Some(t) => plain_scalar(t) || (vectors && is_vector(t)),
         None => true,
     }
 }
@@ -119,34 +130,21 @@ pub fun inlinable(f: IrFunc, method: bool) -> bool {
         return false
     }
     match f.ret {
-        Some(t) => { if !plain_scalar(t) && !(method && sret_slot(f)) { return false } },
+        Some(t) => { if !plain_scalar(t) && !gives_vector(f) && !(method && sret_slot(f)) { return false } },
         None => {},
     }
     for s in f.slots {
         if s.owns || s.inline || s.word == ENV_WORD {
             return false
         }
-        if !plain_scalar(s.ty) && !(method && s.word >= 0 && s.size == 8) {
+        if !plain_scalar(s.ty) && !(is_vector(s.ty) && s.size != 8) && !(method && s.word >= 0 && s.size == 8) {
             return false
         }
     }
-    // the blocks the entry reaches
-    var reach: [bool] = []
-    for b in f.blocks {
-        reach.push(false)
-    }
-    var stack: [int32] = [f.order[0]]
-    reach[f.order[0]] = true
+    let reach = reachable_blocks(f)
     var nb = 0
-    while stack.len() > 0 {
-        let bi = stack.pop()
-        nb += 1
-        for c in successors(f.blocks[bi].term) {
-            if !reach[c] {
-                reach[c] = true
-                stack.push(c)
-            }
-        }
+    for r in reach {
+        if r { nb += 1 }
     }
     if nb > MAX_BLOCKS {
         return false
@@ -188,25 +186,30 @@ pub fun inlinable(f: IrFunc, method: bool) -> bool {
 #test(ir_func_of([Slot { name: "p", ty: Type.TPtr, size: 8, word: 0, owns: false, inline: false, scope: -1 }], [], []))[false]
 #test(ir_func_of([], [], []))[false]
 fun sret_slot(f: IrFunc) -> bool {
-    return f.slots.len() > 0 && f.slots[0].word == 0 && f.slots[0].name == "__sret"
+    return f.slots.len() > 0 && f.slots[0].word == 0 && f.slots[0].name == RESULT_SLOT
 }
 
 // Whether the copyable body `f` has nothing that reports a position: no
-// check, trap, division (by zero) or arithmetic checked for overflow
-// (`checked`). A copy in another module's function would report its own
-// file with the callee's line (MYLA-947).
-#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]), false)[true]
-#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]), true)[false] // checked for overflow
-#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "/", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]), false)[false] // a division by zero
-#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]), false)[false]
-pub fun reports_no_position(f: IrFunc, checked: bool) -> bool {
-    for b in f.blocks {
+// check (a checked build's of an overflow is one too), trap or division (by
+// zero). A copy in another module's function would report its own file with
+// the callee's line (MYLA-947). A block no path reaches, such as the `trap
+// match` after an `if` that gives a value, makes no code and counts for
+// nothing (MYLA-2350).
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]))[true]
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [Inst.Check(0, "overflow", Pos { line: 3, col: 1 })], term: Term.Ret(-1) }]))[false]
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "/", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]))[false] // a division by zero
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]))[false]
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]))[true] // no path to the trap
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [Inst.Const(0, Type.TBool, 1)], term: Term.Br(0, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]))[false] // one path to it
+pub fun reports_no_position(f: IrFunc) -> bool {
+    let reach = reachable_blocks(f)
+    for k in 0..f.blocks.len() {
+        if !reach[k] { continue }
+        let b = f.blocks[k]
         for i in b.insts {
             match i {
                 Inst.Check(v, kind, pos) => { return false },
-                Inst.Bin(d, op, lt, rt, a, b2, pos) => { if op == "/" || op == "%" || checked { return false } },
-                Inst.Un(d, op, t, a) => { if checked { return false } },
-                Inst.Cast(d, from_t, to_t, a) => { if checked { return false } },
+                Inst.Bin(d, op, lt, rt, a, b2, pos) => { if op == "/" || op == "%" { return false } },
                 _ => {},
             }
         }
@@ -387,6 +390,15 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
             },
             _ => {},
         }
+        // a vector it takes as its value, out of the memory the call names
+        var loads: [Inst] = []
+        for s in callee.slots {
+            if s.word >= 0 && is_vector(s.ty) && s.size == VECTOR_BYTES {
+                g.temps.push(s.ty)
+                loads.push(Inst.LoadAt(g.temps.len() - 1, args[s.word], 0, VECTOR_BYTES))
+                args[s.word] = g.temps.len() - 1
+            }
+        }
         let to = g.temps.len()
         let so = g.slots.len()
         let bo = g.blocks.len()
@@ -394,7 +406,7 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
             g.temps.push(t)
         }
         for s in callee.slots {
-            g.slots.push(Slot { name: s.name, ty: s.ty, size: s.size, word: -1, owns: false, inline: false, scope: -1 })
+            g.slots.push(Slot { name: if s.name == RESULT_SLOT { "__result" } else { s.name }, ty: s.ty, size: s.size, word: -1, owns: false, inline: false, scope: -1 })
         }
         // a parameter the callee only reads is the argument itself: each
         // load of it reads the argument's temporary
@@ -435,6 +447,7 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
             head.push(g.blocks[bi].insts[r])
             r += 1
         }
+        for l in loads { head.push(l) }
         var p = 0
         while p < callee.slots.len() {
             let w = callee.slots[p].word
@@ -463,6 +476,7 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
                     if d >= 0 && v >= 0 {
                         insts.push(Inst.Mov(d, tmp(v, to, sub)))
                     }
+                    if v >= 0 && gives_vector(callee) { insts.push(Inst.StoreAt(sret, 0, tmp(v, to, sub), VECTOR_BYTES)) }
                     Term.Jmp(cont)
                 },
                 _ => cb.term,

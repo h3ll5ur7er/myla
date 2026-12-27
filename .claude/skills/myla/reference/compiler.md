@@ -24,7 +24,7 @@ source .my
        gen_any_function / gen_any_lambda
          anf Norm.block            (only async fns when the program has tasks: g.frames)
          lower.lower_function / lower_lambda → Lowered{f: IrFunc, lams, partials, fnvals, refused, wants}
-       take_ir:  ir.verify_scopes → ir.moves → inline.inline_small+merge_blocks → hoist.hoist_cows → loopchecks.loop_checks → ranges.widen_counters → ir.verify
+       take_ir:  ir.verify_scopes → ir.moves → inline.inline_small+merge_blocks → hoist.hoist_cows → loopchecks.loop_checks → ranges.widen_counters → ir.verify → ir.verify_cells
                  (queues instances, called fns, lambdas, partials, fn values, per-type routines)
        emit_ir_at (ir_x86.my):  ssa.promote (--ssa only) → hoist_tail_drops → ownership.expand_ownership
                  → emit_wasm (ir_wasm) | emit_a64 (ir_a64) | x86 selection + register allocation (ir_x86)
@@ -60,16 +60,20 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `lower.my` | 8083 | Checked AST → `IrFunc` (`Lower` methods `stmt_body`, `expr`, `addr`, `call`, `direct_call`, `match_expr`, `pattern`, …); every per-type routine as IR (`derived_eq_ir`, `key_hash_ir`, `map_*_ir`, `walk_ir`, `clone_ir`, `deep_*_ir`, `env_*_ir`, `partial_ir`, `frame_new_ir`, `compose_ir`, `trap_value_ir`); `myla_runtime_function(code, name)` (a builtin's by the table, the lowering's own helpers by `is_rt_helper`) |
 | `ir.my` | 1556 | IR types (`Inst`, `Term`, `Intrinsic`, `Slot`, `IrFunc`), text form (`render_func`), ownership verifier (`verify`), slots used in their scopes (`verify_scopes`), `moves` (last use moves), use/def helpers |
 | `ir_util.my` | 60 | Backend helpers: `reachable_blocks`, `wrapped`, `int_in`, type tests |
-| `inline.my` | 433 | Small scalar leaf functions of the same module copied into callers (`inlinable`, `inline_calls`, `merge_blocks`) |
+| `inline.my` | 574 | Small leaf functions of scalars and std.simd's vectors copied into callers (`inlinable`, `inline_calls`, `merge_blocks`) |
+| `vector_values.my` | 333 | Vectors out of memory again (MYLA-2281): a copied body's as values (`by_value`), what a call left in its caller (`settled_vectors`) |
 | `partmoves.my` | 949 | A part of a value (field, payload, place behind `var self`) moved at its last use (`part_moves`, MYLA-2070) |
-| `hoist.my` | 557 | A loop's list copy-on-write check made once before it (`hoist_cows`, MYLA-251), a list behind `var self` too (MYLA-1919) |
-| `loopchecks.my` | 2012 | A second version of an innermost loop without its element checks (a checked build's overflow checks too), chosen by tests of the first and last index before it (`loop_checks`, `Form`, `Expr`; MYLA-1919); the checked loop stays for every other case |
+| `hoist.my` | 557 | A loop's list copy-on-write check made once before it (`hoist_cows`, MYLA-251), a list behind `var self` too (MYLA-1919), or a list method's `self` (MYLA-2305) |
+| `loopchecks.my` | 2463 | A second version of an innermost loop without its element checks (a checked build's overflow checks too), chosen by tests of the least and largest index before it (`loop_checks`, `Form`, `Expr`; `Guard` for what the loop's own tests say, `paced` for a stride that is a variable; MYLA-1919, MYLA-2190, MYLA-2191); the checked loop stays for every other case |
+| `vector_ops.my`, `vectors.my`, `vectors_x86.my`, `vectors_a64.my` | 191, 316, 607, 487 | std.simd (MYLA-2242, MYLA-2243): the methods the compiler knows and their types (`vector_op`); in the lowering a vector as one temporary of 16 bytes (`Lower.vec`, `vec_call`), only where `CodeGen.vectors` (x86-64, aarch64, wasm32; `--bodies` turns it off); `emit_vec`, SSE2 for `Intrinsic.Vec`, and `a64_vec`, NEON |
+| `vectors_wasm.my`, `wasm_flow.my` | 205, 112 | `wasm_vec`, simd128 for `Intrinsic.Vec` (MYLA-2244); a function's blocks as nested loops and blocks (`wasm_flow`, MYLA-2296) |
+| `int_ops.my` | 95 | std.int's methods with an instruction (`has_instruction`, `Lower.int_op`): rotations, `swap_bytes`, `mul_high`, bit counts; `gen_main --bodies` calls their bodies and std.simd's (MYLA-2240) |
 | `ranges.my` | 311 | Counter `+ 1` proven not to overflow retyped int64 (`widen_counters`, MYLA-251) |
 | `ssa.my` | 604 | D123 prototype: scalar slots promoted (Braun et al.), back to temps+movs; only with `--ssa` |
 | `ownership.my` | 209 | `expand_ownership`: retain/drop/cow/deep/clone → loads, `intr rc_inc/rc_dec`, calls of per-type routines |
 | `ir_x86.my` | 3936 | `impl CodeGen`: `emit_ir`/`emit_ir_at`, instruction selection, register allocation on live intervals, frame layout (`slots_at`, `frame_size`, `tail_call_at`, shared by the other backends) |
 | `ir_a64.my` | 1231 | `impl CodeGen`: `emit_a64`, every temp in a frame cell; `emit_fnval_thunk_a64` |
-| `ir_wasm.my` | 1499 | `impl CodeGen`: `emit_wasm`, LLVM wasm asm, locals, `br_table` dispatch loop, shadow stack |
+| `ir_wasm.my` | 1772 | `impl CodeGen`: `emit_wasm`, LLVM wasm asm; temporaries and the variables whose address nothing takes are locals (`wasm_homes`), the rest cells of the shadow stack; nested loops, a `br_table` dispatch only for an async function that suspends (MYLA-2296) |
 | `runtime_x86.my` | 608 | `emit_runtime_prelude`: `_start`, traps/`__panic`, `__syscall*`, `__copy_bytes`, workers, frame jumps, `__fmod` |
 | `runtime_a64.my` | 500 | `emit_runtime_prelude_a64`: same for aarch64 |
 | `runtime_wasm.my` | 530 | `emit_runtime_prelude_wasm`; the dispatcher `__syscall` (`emit_syscall_wasm`, emitted after the functions): the WASI imports numbered 1 to 21 by `wasi_calls()`, `memory.grow` 22, and module `myla_window`'s imports from 32 (`window_calls()`, D344, MYLA-1145) only when the program reaches std.platform's `window_open` (`wasm_window`); `wasm_module` (imports declared, aliases resolved, types declared, data sized). A new import is a line in one of the lists and a `W_` number in `lib/std/platform/platform_wasm.my`: no seed compiles that module (there is no wasm seed), so no staging |
@@ -135,6 +139,7 @@ What stage 0 (the old seed) compiles: `gen_main.my`'s closure — anf, ast, astc
 
 **Consequences (D207, which replaced D156's seed in every pull request):**
 - The code that implements a feature must compile with the previous seed: no use of the new syntax, builtin method, primitive or runtime variable in that closure until a seed knows it. An unknown primitive is `type error: unknown function '__nope64'` in the seed's checker; a runtime variable the seed's prelude doesn't define is `undefined reference to '__no_such_var'` at stage 1's link.
+- First see whether it needs a seed at all (D780): a function with a body in Myla that the back ends replace by an instruction (`int_ops.my`, `vector_ops.my`) doesn't, as an old seed compiles the body. What does is collected in one `Stage:` commit at the beginning of a round, with only the seeds that need it (D787).
 - So a feature the library or compiler wants to use goes in three commits: (1) the compiler side (checker, interpreter, lowering, backends, runtime labels; std.rt may define but not yet use it); (2) a **Stage:** commit that only runs `scripts/update-seed.sh` and commits the generated files (the three seeds, `selfhost/embedded_std.my`); (3) the use in `lib/std`/`selfhost`. Examples: ca34622 → 07cd9dc (runtime variable `__exit_hook`, D187) → 821f6c8; 8481483 → 809d8f8 (`__read_bytes`, `__write_bytes`, "so that std.io, std.fs and std.process, which the compiler imports, can call them"); 0d81ef3 → 3d31aca → 6875b42 (`wrapping_*` builtin methods; 0d81ef3: "use the plain operators until the seed knows the builtins").
 - Otherwise the seed stays: a seed older than the sources is fine as long as it bootstraps them (the fixed point proves what it built). Commit `selfhost/embedded_std.my` with a change to `lib/std/`.
 - A pure Myla addition to `lib/std` that uses only existing features needs no staging (it is source to the seed).
