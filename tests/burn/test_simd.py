@@ -8,6 +8,8 @@ methods' bodies in Myla say what they mean (D775, D780).
 - `Generated`: programs of all of them from seeds (`SimdPrograms`), the same.
 - `Places`: tests/burn/data/simd_places.my, vectors wherever a value can be.
 - `Calls`: tests/burn/data/simd_calls.my, vectors that live across a call.
+- `Helpers`: tests/burn/data/simd_helpers.my, small functions of vectors, and
+  that a kernel written with some has the loop of one without (MYLA-2281).
 - `Kernels`: benchmarks/kernels/probes/simd_kernels.my against plain loops.
 - `Instructions`: what those kernels' loops are on x86-64, and that no method
   is left to its body there but those listed.
@@ -203,6 +205,57 @@ class Calls(unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Helpers(unittest.TestCase):
+    maxDiff = 4000
+    PATH = os.path.join(ROOT, "tests", "burn", "data", "simd_helpers.my")
+
+    def test_every_shape(self) -> None:
+        want = selfhost_run(self.PATH)
+        self.assertEqual((want[0].splitlines()[:3], want[2]), (["true"] * 3, 0), want[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            for flags in ([], ["--checked"], ["--bodies"], ["--no-inline"], *([["-g"], ["--ssa"]] if READS_X86 else [])):
+                with self.subTest(flags=flags):
+                    self.assertEqual(run(build(self.PATH, os.path.join(tmp, "prog"), *flags)), want)
+
+    def test_a_helper_of_another_module(self) -> None:
+        # copied too, but not one that could report a line of its own file
+        with tempfile.TemporaryDirectory() as tmp:
+            write_program(tmp, "from std.simd import Vector, int32x4\n"
+                          "pub fun plus(a: int32x4, k: int) -> int32x4 { return a + int32x4.splat(k) }\n"
+                          "pub fun over(a: int32x4, k: int) -> int32x4 { return a + int32x4.splat(12 / k) }\n", "helpers.my")
+            path = write_program(tmp, "from std.simd import Vector, int32x4\nfrom std.process import args\nfrom .helpers import plus, over\n"
+                                 "fun main() {\n    let a = plus(int32x4.splat(3), 4)\n    print(a.sum())\n    print(over(a, args().len() - 1).sum())\n}\n")
+            called = set(re.findall(r"\t(?:call|bl) myla_(helpers\S+)", assembly(path)))
+            self.assertEqual(called, {"helpers$over"})
+            binary = build(path, os.path.join(tmp, "prog"))
+            self.assertEqual(run(binary, "x", "y"), selfhost_run(path, ["x", "y"]))
+            self.assertRegex(run(binary)[1], r"(?s)division by zero.*helpers\.my:3:")
+
+    def same_loops(self, asm: str, of, call: str) -> None:
+        # the instructions of the unchecked loop, in whichever order (a
+        # helper's arguments are computed before it); an engine puts wasm's
+        # locals into registers, so moving one is none
+        for name, vectors in (("lerp", r"addps|fadd|f32x4\.add"), ("fade", r"pmullw|mul v|i16x8\.mul"), ("squares", r"mulps|fmul|f32x4\.mul")):
+            with self.subTest(name):
+                plain, split = (min((lp for lp in of(asm, f"{kind}_{name}") if re.search(vectors, "\n".join(lp))), key=len) for kind in ("plain", "split"))
+                ops = [sorted(op for op in (line.split()[0] for line in lp) if not op.startswith("local.")) for lp in (plain, split)]
+                self.assertEqual(ops[1], ops[0], "\n".join(split))
+        called = set(re.findall(rf"\t{call} myla_(\S+)", asm))
+        self.assertIn("long", called)
+        self.assertEqual({c for c in called if re.match(r"(lerp|over_255|faded|chosen|number|repeated|below|both|doubled)$|std\$simd\$float32x4", c)}, set())
+
+    @unittest.skipUnless(READS_X86, X86_REASON)
+    def test_the_loops_of_one_piece(self) -> None:
+        self.same_loops(assembly(self.PATH), loops, "call")
+
+    def test_the_loops_of_one_piece_on_aarch64(self) -> None:
+        self.same_loops(assembly(self.PATH, target=["--target", "aarch64-linux"]), loops, "bl")
+
+    def test_the_loops_of_one_piece_on_wasm32(self) -> None:
+        self.same_loops(assembly(self.PATH, target=["--target", "wasm32-wasi"]), wasm_loops, "call")
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class Kernels(unittest.TestCase):
     def test_the_plain_loops_bits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -258,9 +311,9 @@ class Instructions(unittest.TestCase):
 
     def test_no_method_is_left_to_its_body(self) -> None:
         # (a lane whose number is no constant, D780: the body is right, only
-        # slower)
+        # slower; not copied here, so that a call shows it)
         with tempfile.TemporaryDirectory() as tmp:
-            asm = assembly(write_program(tmp, operations()))
+            asm = assembly(write_program(tmp, operations()), "--no-inline")
         called = {re.sub(r"^\w+\.", "", c) for c in re.findall(r"call myla_std\$simd\$(\S+)", asm)}
         self.assertEqual(called, {"lane", "splat_lane"})
         self.assertNotIn("call myla___list.store", asm)
@@ -317,7 +370,7 @@ class InstructionsA64(unittest.TestCase):
 
     def test_no_method_is_left_to_its_body(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            asm = assembly(write_program(tmp, operations()), *self.A64)
+            asm = assembly(write_program(tmp, operations()), "--no-inline", *self.A64)
         called = {re.sub(r"^\w+\.", "", c) for c in re.findall(r"bl myla_std\$simd\$(\S+)", asm)}
         self.assertEqual(called, {"lane", "splat_lane"})
         self.assertNotIn("bl myla___list.store", asm)
@@ -399,7 +452,7 @@ class WasmInstructions(unittest.TestCase):
                                      10 + 8 * (want["v128.load"] + want.get("v128.store", 0)) + (6 if name == "Pixels.blend" else 2), text)
 
     def test_no_method_is_left_to_its_body(self) -> None:
-        asm = assembly(write_program(self.tmp, operations()), target=WASM)
+        asm = assembly(write_program(self.tmp, operations()), "--no-inline", target=WASM)
         called = {re.sub(r"^\w+\.", "", c) for c in re.findall(r"call myla_std\$simd\$(\S+)", asm)}
         self.assertEqual(called, {"lane", "splat_lane"})
         self.assertNotIn("call myla___list.store", asm)

@@ -206,7 +206,7 @@ fun main() { print(scale([1.0, 2.0, 3.0, 4.0, 5.0], 3.0)[4]) }
 // 15
 ```
 
-- Vectors are fast while they stay in variables of one function. A vector passed to a function of yours, or returned from it, goes through memory.
+- A loop may be split into small functions of your own: one of a few lines that takes and gives vectors and numbers costs nothing, as if its lines stood in the loop. A longer function, or one with type parameters, is called, and its vectors go through memory.
 - Write the index as a multiple of the loop's counter, `4 * q`, and end the loop at `n / 4`. The index checks are then made once, before the loop.
 - `lane(k)` and `splat_lane(k)` are fast when `k` is a number in the source, not a variable.
 - A list has to be there: there is no pointer and no address. Nothing has to be aligned.

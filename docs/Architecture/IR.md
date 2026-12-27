@@ -44,6 +44,7 @@ Since D85 the IR is stable: the instruction set, the terminators, the model of s
 | [[selfhost/lower.my]] | The checked AST of one function or lambda → `IrFunc` (`lower_function`, `lower_lambda`), reading the code generator |
 | [[selfhost/ir_x86.my]] | `impl CodeGen`: `IrFunc` → assembly, with the frame layout, through the code generator's `emit`, pools and debug information |
 | [[selfhost/inline.my]] | Calls to small leaf functions replaced by copies of their bodies (`inline_calls`), and blocks only one jump reaches joined to it (`merge_blocks`) |
+| [[selfhost/vector_values.my]] | std.simd's vectors out of the memory a call or a statement put them into ([[MYLA-2281]]): `by_value` for a body to copy, `settled_vectors` for every function |
 | [[selfhost/partmoves.my]] | A part of a value (a field, an enum's payload) read for the last time moved instead of copied (`part_moves`, [[MYLA-2070]]) |
 | [[selfhost/hoist.my]] | A loop's copy-on-write checks of a list made once, before it (`hoist_cows`, [[MYLA-251]]; of a list behind `var self` too, [[MYLA-1919]], or that is `self`, [[MYLA-2305]]) |
 | [[selfhost/loopchecks.my]] | A second version of a loop without its element checks, chosen before it (`loop_checks`, [[MYLA-1919]]) |
@@ -178,9 +179,17 @@ A vector of std.simd ([[MYLA-2241]], [[MYLA-2242]], D775, D780) is an ordinary s
 Where `CodeGen.vectors` is on (x86-64, aarch64, wasm32), the lowering ([[selfhost/vectors.my]]) keeps a vector in one temporary, whose type is the struct's:
 
 - **Values.** `load $s` and `store $s` of a slot of 16 bytes, `load.16` and `store.16` at any address, `mov`. A variable's address is taken by nothing that only reads it (an argument is a copy), so it can live in a register.
-- **Operations.** `%d = intr vec add float32x4(%a, %b)`. `vector_op` ([[selfhost/vector_ops.my]]) says what each takes and gives, and the verifier holds it to that. A constant shift, `lane` or `splat_lane` has its number in the instruction (`vec shl uint16x8 8`); a shift by another count is `shl_by`, `shr_by`; `narrow_clear` is a `narrow` of lanes whose top bits are known to be 0. `lane` and `splat_lane` by no constant call their bodies.
+- **Operations.** `%d = intr vec add float32x4(%a, %b)`. `vector_op` ([[selfhost/vector_ops.my]]) says what each takes and gives, and the verifier holds it to that. A constant shift, `lane` or `splat_lane` has its number in the instruction (`vec shl uint16x8 8`); a shift by another count is `shl_by`, `shr_by`; `narrow_clear` is a `narrow` of lanes whose top bits are known to be 0, those of a `shr` (`cleared_narrows`). `lane` and `splat_lane` by no constant call their bodies.
 - **No operation:** `width()` is a constant, and a `let` of it too, so that `q * lanes` is a multiple of the counter; `signed`, `floats`, `bytes`, `words` and the `bits` of integers are a `mov`; `float32x4_of(…)` is four stores and a load.
 - **Loads and stores** check two `elem`s, the vector's last element and then its first, as the bodies do; the loop pass takes both out of a loop as one range. A load's index error stands in std.simd's file, where the body reports it, so the positions of the two agree: a `Pos` with a negative line is a line of that file.
+
+**Calls** ([[MYLA-2281]]). A function takes a vector and gives one by address, as any struct; there is no calling convention for them. A small one is copied into its caller instead ([[selfhost/inline.my]]), its vectors as values:
+
+- `may_inline` counts a vector as a scalar where the backend has vectors. Such a function may come from another module, as a small method may, when its copy reports no position, and it has the small functions it calls copied into it first.
+- `by_value` turns the body to copy: a parameter is a slot of 16 bytes holding the vector (`load.16` through its address becomes `load $s`), the result a slot without an argument word. The call's block loads each such argument from the address it was going to pass, and each `ret` stores the result at the address the call named. A vector whose address goes on to another call stays an address.
+- `settled_vectors` then runs over every function with vectors, helpers or not (not over a frame function, nor under `-g`). A slot whose address is only used to load and store it whole is read and written as a variable. A slot written once is replaced, for the reads after it in that block, by the temporary written. A vector nothing reads goes, and a slot nothing reads has no bytes. So the memory between a caller and the copy disappears, and `test_simd`'s `Helpers` holds a loop with helpers to the instructions of one without.
+
+A vector that is computed in the register of a `-`'s second operand costs x86-64 two moves, so `alloc_xmm` gives a result its first operand's register when that is free (`vec_pairs`).
 
 **A further backend that gets vectors** turns `CodeGen.vectors` on for its target (`generate`) and translates: loads, stores and `mov` of 16 bytes; `Intrinsic.Vec`, `vec_shift`'s and the others' sequences being SSE2's own trouble (NEON and simd128 have most of `vector_op`'s table as one instruction); spills of 16 bytes (`temp_off` gives a vector two cells); and an addressing of a row in `Loop.place` that suits it. The allocator hands float registers to vectors already. `test_simd` is listed for every target and needs no change.
 

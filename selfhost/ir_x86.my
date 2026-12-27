@@ -16,6 +16,7 @@ from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_de
 from .ir_util import reachable_blocks, wrapped, ordered_moves
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors_x86 as vectors_x86  // `emit_vec` and what it needs, methods of CodeGen
+from .vectors_x86 import commutes
 from .ssa import promote, add_ssa_stats
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 
@@ -2897,6 +2898,7 @@ impl CodeGen {
         var reg: [int32] = []
         while owner.len() < nr { owner.push(-1) }
         while reg.len() < nv { reg.push(-1) }
+        let pairs = if contains_bool(self.vec_temps, true) { vec_pairs(f) } else { [:] }
         var p = 0
         while p < pos {
             var v = head[p]
@@ -2907,6 +2909,19 @@ impl CodeGen {
                     r = r + 1
                 }
                 var pick = -1
+                // an operation on two vectors: in the first one's register
+                // when it is free, not in the second's, which would have to
+                // move out of the way (MYLA-2281)
+                var avoid = -1
+                if let Some(ab) = pairs.get(v) {
+                    for t in [ab.0, ab.1] { if t >= 0 && pick < 0 && reg[t] >= 0 && owner[reg[t]] < 0 { pick = reg[t] } }
+                    if ab.1 < 0 && ab.2 >= 0 { avoid = reg[ab.2] }
+                }
+                r = 0
+                while r < nr && pick < 0 {
+                    if owner[r] < 0 && r != avoid { pick = r }
+                    r = r + 1
+                }
                 r = 0
                 while r < nr && pick < 0 {
                     if owner[r] < 0 { pick = r }
@@ -3668,6 +3683,28 @@ fun is_float(t: Type) -> bool {
         Type.TFloat(w) => true,
         _ => false,
     }
+}
+
+// By the result of each operation on two vectors: its first operand, then its
+// second where they may change places (else -1), and its second.
+#test(ir_func_of([], [], [IrBlock { insts: [Inst.Intr(2, Intrinsic.Vec("add", "float32x4", 0), [0, 1]), Inst.Intr(3, Intrinsic.Vec("sub", "float32x4", 0), [2, 1]), Inst.Intr(4, Intrinsic.Vec("sqrt", "float32x4", 0), [3])], term: Term.Ret(-1) }]))[[2: (0, 1, 1), 3: (2, -1, 1), 4: (3, -1, -1)]]
+fun vec_pairs(f: IrFunc) -> [int32: (int32, int32, int32)] {
+    var out: [int32: (int32, int32, int32)] = [:]
+    for b in f.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.Intr(d, op, args) => match op {
+                    Intrinsic.Vec(name, lanes, n) => {
+                        let second = if args.len() == 2 { args[1] } else { -1 }
+                        out[d] = (args[0], if commutes(name) { second } else { -1 }, second)
+                    },
+                    _ => {},
+                },
+                _ => {},
+            }
+        }
+    }
+    return out
 }
 
 // Whether one of `insts` is an operation on vectors, and none checks an
