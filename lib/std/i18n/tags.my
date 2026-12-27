@@ -1,0 +1,264 @@
+// std.i18n.tags: locale tags, and the locales the system asks for. Internal to
+// std.i18n.
+
+import std.str as str_m // `find`, `replace`, `split`, `starts_with` …
+import std.list as list_m // `concat`, `contains`, `index_of`
+import std.option as option_m // `unwrap_or`
+import std.process as process
+import ..platform as os
+
+// --- Locale tags ----------------------------------------------------------------------
+
+// A BCP 47 tag's language, script and region (`de-CH`, `zh-Hant-TW`,
+// `sr-Latn`), with its variants; extensions (`-u-…`, `-x-…`) are dropped.
+#derive(Eq)
+pub struct Tag {
+    language: str,
+    script: str,
+    region: str,
+    variants: [str],
+}
+
+impl Tag {
+    // The tag in its canonical case: `de-CH`, `zh-Hant-TW`.
+    #test(Tag { language: "zh", script: "Hant", region: "TW", variants: [] })["zh-Hant-TW"]
+    fun to_str(self) -> str {
+        var s = self.language
+        if self.script.len() > 0 {
+            s = s + "-" + self.script
+        }
+        if self.region.len() > 0 {
+            s = s + "-" + self.region
+        }
+        for v in self.variants {
+            s = s + "-" + v
+        }
+        return s
+    }
+}
+
+impl Format for Tag {
+    fun format(self, spec: str) -> str {
+        return self.to_str()
+    }
+}
+
+// The tag in `s`, `-` or `_` between its parts, in any case (`de_ch`,
+// `DE-ch`); a POSIX locale's encoding and modifier (`de_CH.UTF-8@euro`) are
+// dropped. `und` is a language too.
+#test("de_CH.UTF-8")[Ok(Tag { language: "de", script: "", region: "CH", variants: [] })]
+#test("ZH-hant-tw")[Ok(Tag { language: "zh", script: "Hant", region: "TW", variants: [] })]
+#test("es-419")[Ok(Tag { language: "es", script: "", region: "419", variants: [] })]
+#test("de-CH-1996-u-co-phonebk")[Ok(Tag { language: "de", script: "", region: "CH", variants: ["1996"] })]
+#test("")[Err("'' is no language tag: it needs a language of 2 or 3 letters, as en or de-CH")]
+#test("german")[Err("'german' is no language tag: it needs a language of 2 or 3 letters, as en or de-CH")]
+#test("de-C")[Err("'de-C' is no language tag: 'C' is no script (4 letters), region (2 letters or 3 digits) or variant")]
+pub fun parse_tag(s: str) -> Result<Tag, str> {
+    var text = s
+    for cut in [".", "@"] {
+        match text.find(cut) {
+            Some(k) => { text = text[:k] }
+            None => {}
+        }
+    }
+    let parts = text.replace("_", "-").split("-")
+    let lang = parts[0].to_lower()
+    if lang.len() < 2 || lang.len() > 3 || !all_letters(lang) {
+        return Err(f"'{s}' is no language tag: it needs a language of 2 or 3 letters, as en or de-CH")
+    }
+    var tag = Tag { language: lang, script: "", region: "", variants: [] }
+    var k = 1
+    while k < parts.len() {
+        let p = parts[k]
+        if p.len() == 1 && k + 1 < parts.len() {
+            // an extension or a private use: the rest belongs to it
+            break
+        }
+        if p.len() == 4 && all_letters(p) && tag.script.len() == 0 && tag.region.len() == 0 && tag.variants.len() == 0 {
+            tag.script = p[:1].to_upper() + p[1:].to_lower()
+        } else if ((p.len() == 2 && all_letters(p)) || (p.len() == 3 && all_digits(p))) && tag.region.len() == 0 && tag.variants.len() == 0 {
+            tag.region = p.to_upper()
+        } else if (p.len() >= 5 && p.len() <= 8) || (p.len() == 4 && p[0] >= '0' && p[0] <= '9') {
+            tag.variants.push(p.to_lower())
+        } else {
+            return Err(f"'{s}' is no language tag: '{p}' is no script (4 letters), region (2 letters or 3 digits) or variant")
+        }
+        k += 1
+    }
+    return Ok(tag)
+}
+
+pub fun all_letters(s: str) -> bool {
+    for c in s {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            return false
+        }
+    }
+    return true
+}
+
+fun all_digits(s: str) -> bool {
+    for c in s {
+        if c < '0' || c > '9' {
+            return false
+        }
+    }
+    return true
+}
+
+// The tag in its canonical form, or `s` as it is when it is none.
+#test("en_gb")["en-GB"]
+#test("qps")["qps"]
+#test("C")["C"]
+pub fun canonical(s: str) -> str {
+    return match parse_tag(s) {
+        Ok(t) => t.to_str()
+        Err(e) => s
+    }
+}
+
+// The tags a locale falls back along, itself first: CLDR's truncation,
+// `de-Latn-CH` to `de-Latn` to `de` (a variant goes first).
+#test("de-CH")[["de-CH", "de"]]
+#test("zh-Hant-TW")[["zh-Hant-TW", "zh-Hant", "zh"]]
+#test("de-CH-1996")[["de-CH-1996", "de-CH", "de"]]
+#test("x")[["x"]]
+pub fun fallbacks(tag: str) -> [str] {
+    let t = match parse_tag(tag) {
+        Ok(t) => t
+        Err(e) => { return [tag] }
+    }
+    var out: [str] = []
+    var cur = t
+    while true {
+        out.push(cur.to_str())
+        if cur.variants.len() > 0 {
+            cur.variants.pop()
+        } else if cur.region.len() > 0 {
+            cur.region = ""
+        } else if cur.script.len() > 0 {
+            cur.script = ""
+        } else {
+            break
+        }
+    }
+    return out
+}
+
+// The best tag of `available` for a reader who wants `requested`, the
+// favourite first: the same one, a more general one (`de` for `de-CH`), or one
+// of the same language (`de-CH` for `de-AT`); else `default`.
+#test(["de-AT", "fr"], ["en-GB", "de-CH", "fr"], "en-GB")["fr"]
+#test(["de-AT"], ["en-GB", "de-CH", "fr"], "en-GB")["de-CH"]
+#test(["de_CH.UTF-8"], ["en-GB", "de", "de-CH"], "en-GB")["de-CH"]
+#test(["de-LI"], ["en-GB", "de", "de-CH"], "en-GB")["de"]
+#test(["pt", "es"], ["en-GB", "de-CH"], "en-GB")["en-GB"]
+#test(["en-US"], ["en-GB", "en-US"], "en-GB")["en-US"]
+#test(["en-AU"], ["en-GB", "en-US"], "en-GB")["en-GB"]
+pub fun negotiate(requested: [str], available: [str], default: str) -> str {
+    var avail: [str] = []
+    for a in available {
+        avail.push(canonical(a))
+    }
+    for r in requested {
+        for f in fallbacks(canonical(r)) {
+            let k = avail.index_of(f)
+            match k {
+                Some(i) => { return available[i] }
+                None => {}
+            }
+        }
+    }
+    for r in requested {
+        let lang = match parse_tag(r) {
+            Ok(t) => t.language
+            Err(e) => ""
+        }
+        if lang.len() == 0 {
+            continue
+        }
+        for k in 0..avail.len() {
+            match parse_tag(avail[k]) {
+                Ok(t) => {
+                    if t.language == lang {
+                        return available[k]
+                    }
+                }
+                Err(e) => {}
+            }
+        }
+    }
+    return default
+}
+
+// --- The system's locales -------------------------------------------------------------
+
+// The languages the user wants, the favourite first, from the system's
+// settings. `MYLA_LOCALE`, if set, replaces them. `[]` if nothing says.
+pub fun system_locales() -> [str] {
+    return locales_from(process.env, os.locale_names())
+}
+
+// `system_locales` of an environment `get` and the system's own `extra`.
+#test(env_of(["LANG=de_CH.UTF-8"]), [])[["de-CH"]]
+#test(env_of(["LANGUAGE=fr_CA:fr:en", "LANG=de_CH.UTF-8"]), [])[["fr-CA", "fr", "en", "de-CH"]]
+#test(env_of(["LANGUAGE=fr", "LC_ALL=C", "LANG=de_CH.UTF-8"]), [])[[]] // C ignores LANGUAGE
+#test(env_of(["LC_MESSAGES=it_IT@euro", "LANG=de_DE"]), ["vi-VN"])[["it-IT", "vi-VN"]]
+#test(env_of(["MYLA_LOCALE=qps", "LANG=de_DE"]), ["vi-VN"])[["qps"]]
+#test(env_of([]), ["en-US", "de-CH", "en-US"])[["en-US", "de-CH"]]
+fun locales_from(get: (str) -> Option<str>, extra: [str]) -> [str] {
+    let own = get("MYLA_LOCALE").unwrap_or("")
+    if own.len() > 0 {
+        return tags_in(own.split(":"), [])
+    }
+    var base = ""
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let v = get(name).unwrap_or("")
+        if base.len() == 0 && v.len() > 0 {
+            base = v
+        }
+    }
+    let posix = base == "C" || base == "POSIX" || base.starts_with("C.") || base.starts_with("POSIX.")
+    var names: [str] = []
+    if !posix {
+        for t in get("LANGUAGE").unwrap_or("").split(":") {
+            names.push(t)
+        }
+    }
+    names.push(base)
+    if posix {
+        return tags_in(names, [])
+    }
+    return tags_in(names, extra)
+}
+
+fun tags_in(names: [str], extra: [str]) -> [str] {
+    var out: [str] = []
+    for n in names.concat(extra) {
+        if n.len() == 0 || n == "C" || n == "POSIX" || n.starts_with("C.") {
+            continue
+        }
+        let t = if n == "qps" { n } else {
+            match parse_tag(n) {
+                Ok(tag) => tag.to_str()
+                Err(e) => ""
+            }
+        }
+        if t.len() > 0 && !out.contains(t) {
+            out.push(t)
+        }
+    }
+    return out
+}
+
+// An environment of `NAME=value` lines, for the cases.
+fun env_of(pairs: [str]) -> (str) -> Option<str> {
+    return (name: str) => {
+        for p in pairs {
+            if p.starts_with(name + "=") {
+                return Some(p[name.len() + 1:])
+            }
+        }
+        return None
+    }
+}

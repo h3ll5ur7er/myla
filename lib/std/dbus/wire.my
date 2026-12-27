@@ -1,0 +1,494 @@
+// std.dbus.wire: values to bytes and back, by their signature. Internal to
+// std.dbus.
+
+import ..bytes as bytes_m
+import ..float as float_m
+import ..str as str_m // `contains`
+import ..list as list_m // `extend`
+from .values import MAX_MESSAGE, MAX_ARRAY, MAX_DEPTH, DbusError, Value, struct_signature, align_of, type_end, valid_signature, single_type
+from .values import valid_path
+
+// --- the wire: writing -------------------------------------------------------------
+
+// Bytes written from a message's start, so that alignment is the message's.
+pub struct Wire {
+    out: [uint8],
+}
+
+impl Wire {
+    fun pad(var self, n: int) {
+        while self.out.len() % n != 0 {
+            self.out.push(0u8)
+        }
+    }
+
+    fun u8(var self, v: uint8) {
+        self.out.push(v)
+    }
+
+    fun u16(var self, v: uint16) {
+        self.pad(2)
+        self.out.push(v as uint8)
+        self.out.push((v >> 8) as uint8)
+    }
+
+    fun u32(var self, v: uint32) {
+        self.pad(4)
+        self.out.push(v as uint8)
+        self.out.push((v >> 8) as uint8)
+        self.out.push((v >> 16) as uint8)
+        self.out.push((v >> 24) as uint8)
+    }
+
+    fun u64(var self, v: uint64) {
+        self.pad(8)
+        self.out.push(v as uint8)
+        self.out.push((v >> 8) as uint8)
+        self.out.push((v >> 16) as uint8)
+        self.out.push((v >> 24) as uint8)
+        self.out.push((v >> 32) as uint8)
+        self.out.push((v >> 40) as uint8)
+        self.out.push((v >> 48) as uint8)
+        self.out.push((v >> 56) as uint8)
+    }
+
+    fun set_u32(var self, at: int, v: uint32) {
+        self.out[at] = v as uint8
+        self.out[at + 1] = (v >> 8) as uint8
+        self.out[at + 2] = (v >> 16) as uint8
+        self.out[at + 3] = (v >> 24) as uint8
+    }
+
+    // A string, a path's text: its length, its bytes, a NUL.
+    fun text(var self, s: str) {
+        self.u32(s.len() as uint32)
+        self.out.extend(bytes_m.from_str(s))
+        self.out.push(0u8)
+    }
+
+    // A signature: its length in a byte, its bytes, a NUL.
+    fun sig(var self, s: str) {
+        self.out.push(s.len() as uint8)
+        self.out.extend(bytes_m.from_str(s))
+        self.out.push(0u8)
+    }
+
+    // `v` marshalled, `depth` containers deep: an error for what the
+    // protocol can't carry.
+    fun value(var self, v: Value, depth: int) -> Result<(), str> {
+        if depth > MAX_DEPTH {
+            return Err("values nested too deeply")
+        }
+        match v {
+            Byte(x) => self.u8(x)
+            Bool(b) => self.u32(if b { 1u32 } else { 0u32 })
+            Int16(x) => self.u16(x as uint16)
+            Uint16(x) => self.u16(x)
+            Int32(x) => self.u32(x as uint32)
+            Uint32(x) => self.u32(x)
+            Int64(x) => self.u64(x as uint64)
+            Uint64(x) => self.u64(x)
+            Double(x) => self.u64(x.to_bits())
+            Str(s) => {
+                check_text(s)?
+                self.text(s)
+            }
+            Path(s) => {
+                if !valid_path(s) {
+                    return Err(f"'{s}' is no object path")
+                }
+                self.text(s)
+            }
+            Signature(s) => {
+                if !valid_signature(s) {
+                    return Err(f"'{s}' is no signature")
+                }
+                self.sig(s)
+            }
+            Fd(x) => self.u32(x)
+            Bytes(b) => {
+                if b.len() > MAX_ARRAY {
+                    return Err("an array longer than 64 MiB")
+                }
+                self.u32(b.len() as uint32)
+                self.out.extend(b)
+            }
+            Array(e, xs) => {
+                if !single_type(e) || type_end("a" + e, 0, 0, 0) != e.len() + 1 {
+                    return Err(f"'a{e}' is no array's signature")
+                }
+                self.u32(0u32)
+                let at = self.out.len() - 4
+                self.pad(align_of(e[0]))
+                let start = self.out.len()
+                for x in xs {
+                    let s = x.signature()
+                    if s != e {
+                        return Err(f"an element of signature '{s}' in an array of '{e}'")
+                    }
+                    self.value(x, depth + 1)?
+                }
+                self.array_end(at, start)?
+            }
+            Dict(k, w, es) => {
+                let whole = "a{" + k + w + "}"
+                if k.len() != 1 || !valid_signature(whole) {
+                    return Err(f"'{whole}' is no dictionary's signature")
+                }
+                self.u32(0u32)
+                let at = self.out.len() - 4
+                self.pad(8)
+                let start = self.out.len()
+                for (a, b) in es {
+                    if a.signature() != k || b.signature() != w {
+                        return Err(f"an entry of '{a.signature()}' to '{b.signature()}' in '{whole}'")
+                    }
+                    self.pad(8)
+                    self.value(a, depth + 1)?
+                    self.value(b, depth + 1)?
+                }
+                self.array_end(at, start)?
+            }
+            Struct(xs) => {
+                if xs.len() == 0 {
+                    return Err("an empty struct")
+                }
+                if !single_type(struct_signature(xs)) {
+                    return Err(f"'{struct_signature(xs)}' is no signature")
+                }
+                self.pad(8)
+                for x in xs {
+                    self.value(x, depth + 1)?
+                }
+            }
+            Variant(x) => {
+                let s = x.signature()
+                if !single_type(s) {
+                    return Err(f"a variant of '{s}'")
+                }
+                self.sig(s)
+                self.value(x, depth + 1)?
+            }
+        }
+        return Ok(())
+    }
+
+    // A header field: aligned to 8, its code, its value as a variant (a
+    // name or path checked before, so it can't fail).
+    fun field(var self, code: int, v: Value) {
+        self.pad(8)
+        self.u8(code as uint8)
+        self.sig(v.signature())
+        let r = self.value(v, 1)
+    }
+
+    // An array's length, now that its elements from `start` are written,
+    // put at `at`.
+    fun array_end(var self, at: int, start: int) -> Result<(), str> {
+        let n = self.out.len() - start
+        if n > MAX_ARRAY {
+            return Err("an array longer than 64 MiB")
+        }
+        self.set_u32(at, n as uint32)
+        return Ok(())
+    }
+}
+
+// A string the protocol can carry: UTF-8 without a NUL.
+fun check_text(s: str) -> Result<(), str> {
+    if s.contains("\0") {
+        return Err("a string with a NUL")
+    }
+    match bytes_m.utf8_error(bytes_m.from_str(s)) {
+        Some(i) => { return Err(f"a string that isn't UTF-8 (at byte {i})") }
+        None => {}
+    }
+    return Ok(())
+}
+
+// `vs` marshalled one after another, from offset 0 (a body's, aligned as
+// a body is).
+#test([Value.Byte(1u8), Value.Uint32(2u32)])[Ok([1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8])]
+#test([Value.Str("ab")])[Ok([2u8, 0u8, 0u8, 0u8, 97u8, 98u8, 0u8])]
+#test([Value.Array("i", [Value.Str("x")])])[Err(DbusError.Invalid("an element of signature 's' in an array of 'i'"))]
+pub fun marshal(vs: [Value]) -> Result<[uint8], DbusError> {
+    var w = Wire { out: [] }
+    for v in vs {
+        match w.value(v, 0) {
+            Ok(()) => {}
+            Err(why) => { return Err(DbusError.Invalid(why)) }
+        }
+    }
+    return Ok(w.out)
+}
+
+// --- the wire: reading -------------------------------------------------------------
+
+// A message's bytes read from its start: positions are the message's, so
+// alignment is too. Every read checks its bytes against `end`.
+pub struct Unwire {
+    b: [uint8],
+    at: int,
+    big: bool,
+}
+
+impl Unwire {
+    // To the next multiple of `n`, over padding that must be zeros.
+    fun align(var self, n: int, end: int) -> Result<(), str> {
+        let to = (self.at + n - 1) / n * n
+        if to > end {
+            return Err("cut short")
+        }
+        for i in self.at..to {
+            if self.b[i] != 0u8 {
+                return Err("padding that isn't zero")
+            }
+        }
+        self.at = to
+        return Ok(())
+    }
+
+    fun need(self, n: int, end: int) -> Result<(), str> {
+        if n < 0 || self.at > end - n {
+            return Err("cut short")
+        }
+        return Ok(())
+    }
+
+    fun u8(var self, end: int) -> Result<uint8, str> {
+        self.need(1, end)?
+        let v = self.b[self.at]
+        self.at += 1
+        return Ok(v)
+    }
+
+    fun u16(var self, end: int) -> Result<uint16, str> {
+        self.align(2, end)?
+        self.need(2, end)?
+        let p = self.at
+        self.at = p + 2
+        let lo = if self.big { self.b[p + 1] } else { self.b[p] }
+        let hi = if self.big { self.b[p] } else { self.b[p + 1] }
+        return Ok((lo as uint16) | ((hi as uint16) << 8))
+    }
+
+    fun u32(var self, end: int) -> Result<uint32, str> {
+        self.align(4, end)?
+        self.need(4, end)?
+        let p = self.at
+        self.at = p + 4
+        return Ok(u32_of(self.b, p, self.big))
+    }
+
+    fun u64(var self, end: int) -> Result<uint64, str> {
+        self.align(8, end)?
+        self.need(8, end)?
+        let p = self.at
+        self.at = p + 8
+        let first = u32_of(self.b, p, self.big) as uint64
+        let second = u32_of(self.b, p + 4, self.big) as uint64
+        if self.big {
+            return Ok((first << 32) | second)
+        }
+        return Ok((second << 32) | first)
+    }
+
+    // A length (an array's, a string's) of at most `most` bytes.
+    fun length(var self, end: int, most: int) -> Result<int, str> {
+        let n = self.u32(end)? as int64
+        if n > most as int64 {
+            return Err(f"a length of {n} bytes, past the limit of {most}")
+        }
+        return Ok(n as int)
+    }
+
+    // A string or an object path's text: UTF-8 without a NUL, NUL-ended.
+    fun text(var self, end: int) -> Result<str, str> {
+        let n = self.length(end, MAX_MESSAGE)?
+        self.need(n + 1, end)?
+        let p = self.at
+        if self.b[p + n] != 0u8 {
+            return Err("a string without its NUL")
+        }
+        let s = bytes_m.to_str(self.b[p:p + n])
+        check_text(s)?
+        self.at = p + n + 1
+        return Ok(s)
+    }
+
+    // A signature: a length byte, the bytes, a NUL; valid.
+    fun sig(var self, end: int) -> Result<str, str> {
+        let n = self.u8(end)? as int
+        self.need(n + 1, end)?
+        let p = self.at
+        if self.b[p + n] != 0u8 {
+            return Err("a signature without its NUL")
+        }
+        let s = bytes_m.to_str(self.b[p:p + n])
+        if !valid_signature(s) {
+            return Err("an invalid signature")
+        }
+        self.at = p + n + 1
+        return Ok(s)
+    }
+
+    // The value of the complete type at `s[i]` (a valid signature's), and
+    // where in `s` the next type starts; `depth` containers deep, the bytes
+    // before `end`.
+    fun value(var self, s: str, i: int, end: int, depth: int) -> Result<(Value, int), str> {
+        let c = s[i]
+        if c == 'y' {
+            return Ok((Value.Byte(self.u8(end)?), i + 1))
+        }
+        if c == 'b' {
+            let x = self.u32(end)?
+            if x > 1u32 {
+                return Err(f"a boolean of {x}")
+            }
+            return Ok((Value.Bool(x == 1u32), i + 1))
+        }
+        if c == 'n' {
+            return Ok((Value.Int16(self.u16(end)? as int16), i + 1))
+        }
+        if c == 'q' {
+            return Ok((Value.Uint16(self.u16(end)?), i + 1))
+        }
+        if c == 'i' {
+            return Ok((Value.Int32(self.u32(end)? as int32), i + 1))
+        }
+        if c == 'u' {
+            return Ok((Value.Uint32(self.u32(end)?), i + 1))
+        }
+        if c == 'h' {
+            return Ok((Value.Fd(self.u32(end)?), i + 1))
+        }
+        if c == 'x' {
+            return Ok((Value.Int64(self.u64(end)? as int64), i + 1))
+        }
+        if c == 't' {
+            return Ok((Value.Uint64(self.u64(end)?), i + 1))
+        }
+        if c == 'd' {
+            return Ok((Value.Double(float_m.from_bits(self.u64(end)?)), i + 1))
+        }
+        if c == 's' {
+            return Ok((Value.Str(self.text(end)?), i + 1))
+        }
+        if c == 'o' {
+            let p = self.text(end)?
+            if !valid_path(p) {
+                return Err("an invalid object path")
+            }
+            return Ok((Value.Path(p), i + 1))
+        }
+        if c == 'g' {
+            return Ok((Value.Signature(self.sig(end)?), i + 1))
+        }
+        if depth >= MAX_DEPTH {
+            return Err("values nested too deeply")
+        }
+        if c == 'v' {
+            let vs = self.sig(end)?
+            if !single_type(vs) {
+                return Err(f"a variant of '{vs}'")
+            }
+            let (x, _) = self.value(vs, 0, end, depth + 1)?
+            return Ok((Value.Variant(x), i + 1))
+        }
+        if c == '(' {
+            self.align(8, end)?
+            var fields: [Value] = []
+            var j = i + 1
+            while s[j] != ')' {
+                let (x, next) = self.value(s, j, end, depth + 1)?
+                fields.push(x)
+                j = next
+            }
+            return Ok((Value.Struct(fields), j + 1))
+        }
+        // an array
+        let n = self.length(end, MAX_ARRAY)?
+        let after = type_end(s, i, 0, 0)
+        if s[i + 1] == '{' {
+            self.align(8, end)?
+            let stop = self.at + n
+            if stop > end {
+                return Err("cut short")
+            }
+            let k = s[i + 2:i + 3]
+            let w = s[i + 3:after - 1]
+            var es: [(Value, Value)] = []
+            while self.at < stop {
+                self.align(8, stop)?
+                let (a, _) = self.value(s, i + 2, stop, depth + 1)?
+                let (b, _) = self.value(s, i + 3, stop, depth + 1)?
+                es.push((a, b))
+            }
+            return Ok((Value.Dict(k, w, es), after))
+        }
+        let e = s[i + 1:after]
+        self.align(align_of(s[i + 1]), end)?
+        let stop = self.at + n
+        if stop > end {
+            return Err("cut short")
+        }
+        if e == "y" {
+            let b = self.b[self.at:stop]
+            self.at = stop
+            return Ok((Value.Bytes(b), after))
+        }
+        var xs: [Value] = []
+        while self.at < stop {
+            let (x, _) = self.value(s, i + 1, stop, depth + 1)?
+            xs.push(x)
+        }
+        return Ok((Value.Array(e, xs), after))
+    }
+}
+
+// Four bytes at `p` of `b` as a `uint32` of the byte order.
+pub fun u32_of(b: [uint8], p: int, big: bool) -> uint32 {
+    if big {
+        return ((b[p] as uint32) << 24) | ((b[p + 1] as uint32) << 16) | ((b[p + 2] as uint32) << 8) | (b[p + 3] as uint32)
+    }
+    return (b[p] as uint32) | ((b[p + 1] as uint32) << 8) | ((b[p + 2] as uint32) << 16) | ((b[p + 3] as uint32) << 24)
+}
+
+// The values of the signature `sig` marshalled in `b` from its start, in the
+// byte order given (`big`: big-endian): `marshal`'s inverse. Every byte must
+// be read.
+#test("su", [2u8, 0u8, 0u8, 0u8, 97u8, 98u8, 0u8, 0u8, 7u8, 0u8, 0u8, 0u8], false)[Ok([Value.Str("ab"), Value.Uint32(7u32)])]
+#test("u", [0u8, 0u8, 0u8, 7u8], true)[Ok([Value.Uint32(7u32)])]
+#test("u", [0u8, 0u8, 7u8], false)[Err(DbusError.Malformed("cut short"))]
+#test("s", [255u8, 255u8, 255u8, 127u8, 97u8], false)[Err(DbusError.Malformed("a length of 2147483647 bytes, past the limit of 134217728"))]
+#test("b", [2u8, 0u8, 0u8, 0u8], false)[Err(DbusError.Malformed("a boolean of 2"))]
+#test("y", [1u8, 2u8], false)[Err(DbusError.Malformed("1 bytes past the values"))]
+#test("a", [], false)[Err(DbusError.Malformed("an invalid signature 'a'"))]
+pub fun unmarshal(sig: str, b: [uint8], big: bool) -> Result<[Value], DbusError> {
+    if !valid_signature(sig) {
+        return Err(DbusError.Malformed(f"an invalid signature '{sig}'"))
+    }
+    var r = Unwire { b: b, at: 0, big: big }
+    let vs = body_values(r, sig, b.len())?
+    return Ok(vs)
+}
+
+// The values of `sig` read by `r` up to `end`, which they must reach.
+pub fun body_values(r: Unwire, sig: str, end: int) -> Result<[Value], DbusError> {
+    var rd = r
+    var vs: [Value] = []
+    var i = 0
+    while i < sig.len() {
+        match rd.value(sig, i, end, 0) {
+            Ok((v, next)) => {
+                vs.push(v)
+                i = next
+            }
+            Err(why) => { return Err(DbusError.Malformed(why)) }
+        }
+    }
+    if rd.at != end {
+        return Err(DbusError.Malformed(f"{end - rd.at} bytes past the values"))
+    }
+    return Ok(vs)
+}

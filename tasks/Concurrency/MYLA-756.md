@@ -6,7 +6,7 @@ status: done
 priority: medium
 labels: [http, concurrency]
 ---
-Found by [[MYLA-753]]. The server parks an accepted connection until its request begins, for at most `idle_ms` (5 s), and its keeper closes the connections whose time ran out (`keeper`, `__sock_expired`, [[lib/std/http.my]]). It closes them unread, whether or not their request is there: when the wake-up for a parked socket comes late (a loaded program, [[MYLA-754]], [[MYLA-755]]), a request that came in time is reset. The client doesn't send a request again on a new connection (only on a kept one, `retryable`), so it fails with `connection failed: ConnectionReset`; in tests/burn/test_windows.py's `SOCKETS` the server (`serve_n(hl, 20, …)`) then waits for its 20th request for ever, which is CI's `net/sockets-and-children` hang (run 43830453264).
+Found by [[MYLA-753]]. The server parks an accepted connection until its request begins, for at most `idle_ms` (5 s), and its keeper closes the connections whose time ran out (`keeper`, `__sock_expired`, [[lib/std/http/http.my]]). It closes them unread, whether or not their request is there: when the wake-up for a parked socket comes late (a loaded program, [[MYLA-754]], [[MYLA-755]]), a request that came in time is reset. The client doesn't send a request again on a new connection (only on a kept one, `retryable`), so it fails with `connection failed: ConnectionReset`; in tests/burn/test_windows.py's `SOCKETS` the server (`serve_n(hl, 20, …)`) then waits for its 20th request for ever, which is CI's `net/sockets-and-children` hang (run 43830453264).
 
 Traced under Wine ([[MYLA-753]]): the client wrote its request at 4448675 ms, the server parked the connection at 4448767 and dropped it at 4454341.
 
@@ -15,7 +15,7 @@ Traced under Wine ([[MYLA-753]]): the client wrote its request at 4448675 ms, th
 
 ## What changed
 
-- **`keeper`** ([[lib/std/http.my]], every target): a connection whose time ran out is looked at first (`__sock_poll(h, 1, 0)`); one with input (or its end, or an error) is parked again with no time limit, so the poller makes it ready at once and a worker serves it as any other: a request begun ([[MYLA-549]]'s `BEGUN` tag) keeps its tag and its pending part, and its worker answers 408 itself when its time has passed. One with nothing is dropped as before.
+- **`keeper`** ([[lib/std/http/http.my]], every target): a connection whose time ran out is looked at first (`__sock_poll(h, 1, 0)`); one with input (or its end, or an error) is parked again with no time limit, so the poller makes it ready at once and a worker serves it as any other: a request begun ([[MYLA-549]]'s `BEGUN` tag) keeps its tag and its pending part, and its worker answers 408 itself when its time has passed. One with nothing is dropped as before.
 - **The tests' programs say what failed** (tests/burn/test_windows.py's `SOCKETS`, which scripts/windows-runner.py runs as `net/sockets-and-children`): each failed client, child and request on stderr with its error; a run whose tasks didn't all succeed ends with 1 instead of waiting for its servers; one still running after 200 s ends with 2 and names the tasks that hadn't ended (an actor of their ends); each server waits at most 200 s. tests/burn/test_http.py's `ONE_PROGRAM` (`net/http-one-program`) ends with 1 after printing its clients' lines when one of them failed. Their output when nothing fails is unchanged.
 
 ## Evidence

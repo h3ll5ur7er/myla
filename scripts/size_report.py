@@ -5,7 +5,7 @@ module, its largest functions, and why each of them is there.
     scripts/size_report.py examples/ui_todo.my
     scripts/size_report.py examples/i18n_cli/src/main.my --target wasm32-wasi
     scripts/size_report.py examples/ui_todo.my --without 'ui\\$atspi\\$'
-    scripts/size_report.py examples/ui_todo.my --why 'std$dbus$connect'
+    scripts/size_report.py examples/ui_todo.my --why 'std$dbus$bus$connect'
 
 The compiler (`build/stage3`, or $MYLA_COMPILER) writes the program's
 assembly, which names every function, routine and constant; the report takes

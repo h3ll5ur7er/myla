@@ -1,0 +1,209 @@
+// std.i18n.cases: the tests' locales and catalogs. No module imports it, so no
+// program loads it.
+
+import std.str as str_m // `contains`
+import std.list as list_m // `join`
+import std.option as option_m // `expect`
+import std.time as time
+from .plural import Plural
+from .format import Locale, locale_of, number, integer, percent, currency, Style, date, date_time, list, list_or, Unit, relative, test_data
+from .syntax import message, MAX_DEPTH, parse_catalog
+from .catalog import Source, catalog_of, single
+from .checks import signatures, check_locale, untranslated
+
+// --- Test data ------------------------------------------------------------------------
+
+fun test_locale() -> Locale {
+    return locale_of(test_data())
+}
+
+// Polish rules (CLDR's), for the cases of four categories.
+fun polish() -> Locale {
+    var d = test_data()
+    d.tag = "pl"
+    d.plural = "one: i = 1 and v = 0; few: v = 0 and i % 10 = 2..4 and i % 100 != 12..14; many: v = 0 and i != 1 and i % 10 = 0..1 or v = 0 and i % 10 = 5..9 or v = 0 and i % 100 = 12..14"
+    d.decimal = ","
+    d.currency_decimal = ","
+    d.group = "\u{a0}"
+    d.min_grouping = 2
+    return locale_of(d)
+}
+
+#test
+fun plural_rules_select() {
+    let pl = polish()
+    var got: [str] = []
+    for n in [0i64, 1, 2, 4, 5, 12, 14, 21, 22, 25, 102, 112, 1234] {
+        got.push(pl.plural(n).key())
+    }
+    expect(got.join(" ") == "many one few few many many many many few many few many few", got.join(" "))
+    expect(pl.plural_of(1.5, 1, 1) == Plural.Other, "1.5")
+    let en = test_locale()
+    expect(en.plural(1) == Plural.One && en.plural_of(1.0, 1, 1) == Plural.Other, "en 1 and 1.0")
+    expect(en.ordinal_of(22) == Plural.Two && en.ordinal_of(13) == Plural.Other && en.ordinal_of(103) == Plural.Few, "ordinals")
+}
+
+#test
+fun numbers_format() {
+    let en = test_locale()
+    expect(number(1234567.891, en) == "1,234,567.891", number(1234567.891, en))
+    expect(number(-0.0004, en) == "-0", number(-0.0004, en))
+    expect(number(1.005, en, 0, 2) == "1.01", "half away from zero on the shortest decimal")
+    expect(number(2.5, en, 2, 2) == "2.50", number(2.5, en, 2, 2))
+    expect(number(1e21, en) == "1,000,000,000,000,000,000,000", number(1e21, en))
+    expect(integer(-9223372036854775807 - 1, en) == "-9,223,372,036,854,775,808", "int64's least")
+    expect(percent(0.256, en) == "26%", percent(0.256, en))
+    expect(currency(-1234.5, "EUR", en) == "-€1,234.50", currency(-1234.5, "EUR", en))
+    expect(currency(1234.5, "JPY", en) == "¥1,235", currency(1234.5, "JPY", en))
+    expect(currency(3.0, "XYZ", en) == "XYZ\u{a0}3.00", currency(3.0, "XYZ", en))
+    let pl = polish()
+    expect(integer(1234, pl) == "1234" && integer(12345, pl) == "12\u{a0}345", "min grouping 2")
+}
+
+#test
+fun dates_lists_relative() {
+    let en = test_locale()
+    let t = time.datetime(2026, 12, 25, 21, 30, 0, 0).expect("a date")
+    expect(date(t, Style.Full, en) == "Friday, December 25, 2026", date(t, Style.Full, en))
+    expect(date_time(t, Style.Long, Style.Short, en) == "December 25, 2026 at 9:30 PM", date_time(t, Style.Long, Style.Short, en))
+    expect(list(["a", "b", "c", "d"], en) == "a, b, c, and d", list(["a", "b", "c", "d"], en))
+    expect(list(["a", "b"], en) == "a and b" && list([], en) == "" && list_or(["x", "y", "z"], en) == "x, y, or z", "lists")
+    expect(relative(-1, Unit.Day, en) == "yesterday" && relative(-3, Unit.Day, en) == "3 days ago" && relative(1000, Unit.Day, en) == "in 1,000 days", "relative")
+}
+
+// The probe's catalogs (the design round's), English as the reference.
+const EN: str = "# The button that closes a dialog.\ncancel = Cancel\n\n# Variables:\n#   $n (int) - how many files\nfiles_deleted = { $n ->\n    [0] No files deleted\n    [one] One file deleted\n   *[other] { $n } files deleted\n}\n\n# Variables:\n#   $name (str) - who invited\n#   $gender (str) - female, male or other\ninvited = { $gender ->\n    [female] { $name } invited you to her party\n    [male] { $name } invited you to his party\n   *[other] { $name } invited you to their party\n}\n\n-app = Genbeya Lite\nsearch = Search { -app }\n    .placeholder = Title, tag\n        or text\ntitle = Files\nshared = { $count ->\n    [one] { $name } shared a photo ({ NUMBER($size, maximumFractionDigits: 1) } MB)\n   *[other] { $name } shared { $count } photos ({ NUMBER($size, maximumFractionDigits: 1) } MB)\n}\nbraces = Write { \"{\" }name{ \"}\" } { \"\\u00E9\" }\npadded = { \"  \" }indented\nblock =\n    First line\n      second, indented\n\n    after a blank line\n"
+
+const PL: str = "cancel = Anuluj\nfiles_deleted = { $n ->\n    [0] Nie usunięto żadnych plików\n    [one] Usunięto jeden plik\n    [few] Usunięto { $n } pliki\n    [many] Usunięto { $n } plików\n   *[other] Usunięto { $n } pliku\n}\n-app = Genbeya Lite PL\nsearch = Szukaj w { -app }\n"
+
+fun en_cat() -> Source {
+    return Source { tag: "en", text: EN, locale: test_locale }
+}
+
+fun pl_cat() -> Source {
+    return Source { tag: "pl", text: PL, locale: polish }
+}
+
+#test
+fun catalogs_resolve() {
+    let (entries, errors) = parse_catalog(EN)
+    expect(errors.len() == 0, if errors.len() > 0 { errors[0].message() } else { "" })
+    let en = catalog_of("app", ["en-GB"], [en_cat(), pl_cat()], "en")
+    expect(en.text(message("app", "cancel")) == "Cancel", "cancel")
+    expect(en.text(message("app", "files_deleted").with_int("n", 0)) == "No files deleted", "0")
+    expect(en.text(message("app", "files_deleted").with_int("n", 1)) == "One file deleted", "1")
+    expect(en.text(message("app", "files_deleted").with_int("n", 1234)) == "1,234 files deleted", "1234")
+    expect(en.text(message("app", "invited").with_str("name", "Alex").with_str("gender", "female")) == "Alex invited you to her party", "female")
+    expect(en.text(message("app", "invited").with_str("name", "Sam").with_str("gender", "x")) == "Sam invited you to their party", "other")
+    expect(en.text(message("app", "search")) == "Search Genbeya Lite", en.text(message("app", "search")))
+    expect(en.text(message("app", "search.placeholder")) == "Title, tag\nor text", en.text(message("app", "search.placeholder")))
+    expect(en.text(message("app", "shared").with_int("count", 3).with_str("name", "Ann").with_float("size", 2.25)) == "Ann shared 3 photos (2.3 MB)", en.text(message("app", "shared").with_int("count", 3).with_str("name", "Ann").with_float("size", 2.25)))
+    expect(en.text(message("app", "braces")) == "Write {name} é", en.text(message("app", "braces")))
+    expect(en.text(message("app", "padded")) == "  indented", en.text(message("app", "padded")))
+    expect(en.text(message("app", "block")) == "First line\n  second, indented\n\nafter a blank line", en.text(message("app", "block")))
+    expect(en.text(message("app", "nothing")) == "{nothing}" && en.text(message("lib", "cancel")) == "{lib:cancel}", "missing")
+    let pl = catalog_of("app", ["pl-PL"], [en_cat(), pl_cat()], "en")
+    var got: [str] = []
+    for n in [0i64, 1, 2, 5, 22, 1234] {
+        got.push(pl.text(message("app", "files_deleted").with_int("n", n)))
+    }
+    expect(got.join("; ") == "Nie usunięto żadnych plików; Usunięto jeden plik; Usunięto 2 pliki; Usunięto 5 plików; Usunięto 22 pliki; Usunięto 1234 pliki", got.join("; "))
+    expect(pl.text(message("app", "title")) == "Files" && pl.text(message("app", "search")) == "Szukaj w Genbeya Lite PL", "fallback, own term")
+    let q = catalog_of("app", ["qps"], [en_cat(), pl_cat()], "en")
+    expect(q.text(message("app", "files_deleted").with_int("n", 4)) == "[4 fíĺéš ďéĺéťéď·····]", q.text(message("app", "files_deleted").with_int("n", 4)))
+    expect(message("app", "x").with_int("n", 3) == message("app", "x").with_int("n", 3), "messages are values")
+}
+
+// The first error's text of a catalog.
+fun first_error(src: str) -> str {
+    let (entries, errors) = parse_catalog(src)
+    return if errors.len() > 0 { errors[0].message() } else { "" }
+}
+
+#test("a = { $n ->\n    [one] x\n    [other] y\n}\n")["1:5: a select needs exactly one default variant, *[other] …; it has none"]
+#test("a = x }\n")["1:7: a '}' that closes nothing; write { \"}\" } for the character"]
+#test("a = { $n\n")["1:5: this placeable isn't closed: expected '}', found the end of the file at line 2"]
+#test("a = { $n b }\n")["1:10: expected '}' to close the placeable opened at column 5, found 'b'"]
+#test("#oops\na = b\n")["1:2: a comment needs a space after its '#': # text"]
+#test("a b\n")["1:3: expected '=' after 'a', found 'b'"]
+#test("a = { FOO($n) }\n")["1:7: 'FOO(…)' is no function of the catalogs; only NUMBER(…) and DATETIME(…) are"]
+#test("a = { -t(x: 1) }\n")["1:9: terms take no arguments here (-t(…)); write a term for each case"]
+#test("a = { DATETIME($d) ->\n *[other] x\n}\n")["1:7: a select on DATETIME(…); select on a variable or NUMBER(…)"]
+#test("a = { \"\\q\" }\n")["1:8: unknown escape in a string; the escapes are \\\\, \\\", \\uXXXX and \\UXXXXXX"]
+#test("a =\n")["1:1: the message 'a' has no text; write a = text, or remove it"]
+#test("a = { { { { { { { { { { { { { x } } } } } } } } } } } } }\n")["1:7: a placeable inside a placeable ({ { … } }); write one pair of braces"]
+#test("  x\n")["1:3: an indented line outside a message; indent only a message's further lines, after its 'id = …' line"]
+#test("a = { $n -> \n    [one] x\n   *[other] y\n    [one] z\n}\n")["4:5: the variant [one] twice in one select"]
+#test("a = { NUMBER($n, style: \"money\") }\n")["1:18: style: \"decimal\", \"percent\" or \"currency\", not 'money'"]
+fun parse_errors(src: str) -> str {
+    return first_error(src)
+}
+
+#test
+fun hostile_catalogs() {
+    // nested selects as deep as allowed, then deeper
+    var src = "a = "
+    for k in 0..MAX_DEPTH + 2 {
+        src = src + "{ $n ->\n *[other] "
+    }
+    src = src + "x"
+    for k in 0..MAX_DEPTH + 2 {
+        src = src + "\n}"
+    }
+    expect(first_error(src + "\n").contains("nested deeper than"), first_error(src + "\n"))
+    // a cycle and a tree of references resolve to a bounded text
+    let cyc = "a = { b }\nb = { a }\n"
+    var tree = "m0 = x\n"
+    for k in 1..40 {
+        tree = tree + f"m{k} = {{ m{k - 1} }}{{ m{k - 1} }}\n"
+    }
+    let loc = test_locale()
+    let c = single("d", cyc + tree, loc)
+    expect(c.text(message("d", "a")) == "{a}", c.text(message("d", "a")))
+    expect(c.text(message("d", "m39")).len() < 2000, "bounded")
+    // garbage parses to errors, not failures
+    let (es, errs) = parse_catalog("\u{0}{}}{-[*\n= = =\n-\n.x = y\n")
+    expect(errs.len() > 0 && es.len() == 0, "garbage")
+}
+
+#test
+fun signatures_and_check() {
+    let (ref_entries, e1) = parse_catalog(EN)
+    let (sigs, f1) = signatures(ref_entries, "en.ftl")
+    expect(f1.len() == 0, if f1.len() > 0 { f1[0].text } else { "" })
+    var shown: [str] = []
+    for s in sigs {
+        var ps: [str] = []
+        for p in s.params {
+            ps.push(p.name + ": " + p.ty)
+        }
+        shown.push(s.key + "(" + ps.join(", ") + ")")
+    }
+    expect(shown.join(" ") == "cancel() files_deleted(n: int) invited(name: str, gender: str) search() search.placeholder() title() shared(count: int, name: str, size: float) braces() padded() block()", shown.join(" "))
+    let broken = "cancel = { $count } abbrechen\n\nfiles_deleted = { $n ->\n    [one] Eine Datei gelöscht\n    [few] Ein paar\n   *[other] { $n } Dateien gelöscht\n}\n\ntitel = Dateien\n"
+    let (de, e2) = parse_catalog(broken)
+    var texts: [str] = []
+    for f in check_locale(de, sigs, test_locale(), "en.ftl") {
+        texts.push(f"{if f.error { "error" } else { "warning" }}:{f.line}: {f.text}")
+    }
+    let all = texts.join("\n")
+    expect(all.contains("error:1: 'cancel' has no argument $count (it has none)"), all)
+    expect(all.contains("warning:5: 'files_deleted': [few] is no plural category of 'en-US' and is never chosen"), all)
+    expect(all.contains("error:9: 'titel' is no message of the reference locale (en.ftl); remove it or add it there (did you mean 'title'?)"), all)
+    expect(untranslated(de, sigs).join(" ") == "invited search search.placeholder title shared braces padded block", untranslated(de, sigs).join(" "))
+    let (bad, e3) = parse_catalog("a-b = x\nc = { d }\nd = { $x ->\n *[other] { DATETIME($x) }\n [one] y\n}\n")
+    let (s2, f2) = signatures(bad, "en.ftl")
+    var t2: [str] = []
+    for f in f2 {
+        t2.push(f.text)
+    }
+    let all2 = t2.join("\n")
+    expect(all2.contains("'a-b' can't be a Myla function's name; write a_b"), all2)
+    expect(all2.contains("'d' uses $x as a number and as a date"), all2)
+}
+
+fun expect(cond: bool, what: str) {
+    if !cond {
+        panic(f"expected: {what}")
+    }
+}

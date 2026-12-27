@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The other measurements of docs/Project/Proposals/Hardware-acceleration.md.
 
-    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|simd|simd_wasm|gl
+    python3 benchmarks/kernels/probes.py [--rounds N] [--json FILE] peephole|nn|frames|present|show|tasks|std|images|simd|simd_wasm|gl
 
 Each builds what it needs into a temporary directory from the working tree
 (build/myla and build/stage3 must exist: scripts/bootstrap.sh), changes
@@ -25,6 +25,7 @@ file, under the probe's name. x86-64 Linux only.
             and Wine on Xvfb, whichever are installed
 - tasks     a matrix product split over four tasks (mind the machine's load)
 - std       std's codecs, hashes, blur and regex (probes/std_work.my)
+- images    std.image.imgproc, function by function (probes/image_work.my)
 - simd      loops over std.simd's vectors beside plain ones (probes/simd_loops.my)
 - simd_wasm the same built for wasm32, under Node, and the module's size
 - gl        a Myla program linked dynamically that has OpenGL ES clear a
@@ -259,6 +260,12 @@ def std(tmp, rounds):
         fastest(rounds, {"": [exe, w, 5]}, lambda out: [(w, float(out.split()[2]), "")])
 
 
+def images(tmp, rounds):
+    run("build/myla", "build", HERE / "probes/image_work.my", "-o", tmp / "images")
+    print("milliseconds for a megapixel")
+    fastest(rounds, {"": [tmp / "images"]}, lambda out: [(r[:34].strip(), float(r[34:].split()[0]), r[34:].split()[1]) for r in out.splitlines()])
+
+
 def simd(tmp, rounds, target=(), runner=()):
     run("build/myla", "build", HERE / "probes/simd_loops.my", *target, "-o", tmp / "simd")
     print("nanoseconds a step (a multiply-add, a number, a pixel)")
@@ -286,7 +293,7 @@ def gl(tmp, rounds):
 
 
 def main():
-    probes = {f.__name__: f for f in (peephole, nn, frames, present, show, tasks, std, simd, simd_wasm, gl)}
+    probes = {f.__name__: f for f in (peephole, nn, frames, present, show, tasks, std, images, simd, simd_wasm, gl)}
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--json", type=Path, metavar="FILE")

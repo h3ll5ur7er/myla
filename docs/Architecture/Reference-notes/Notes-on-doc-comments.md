@@ -70,7 +70,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1: std.checksum: FNV-1a, CRC-32 and Adler-32 (MYLA-327, MYLA-359).
 - line 7: They were std.hash's, which every program has (D166); a program imports this module. Every operation has a `str` form and a `[uint8]` form (`_bytes`), equal on equal bytes. The integers wrap (D4), which these algorithms rely on.
 
-## lib/std/compress.my
+## lib/std/compress/compress.my
 
 - line 1: std.compress: DEFLATE decompression (MYLA-344) and compression (MYLA-352), and the gzip and zlib formats around it; LZW and PackBits (MYLA-958).
 - line 21: Beside DEFLATE, the codecs of GIF and TIFF (MYLA-958): LZW in GIF's form (LSB-first, no early change) and TIFF's (MSB-first, early change, and the old LSB-first form libtiff still reads), and PackBits.
@@ -83,7 +83,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 364: whether the record has ended in them (M17)
 - line 441: however few bytes each read gives (M17).
 
-## lib/std/dbus.my
+## lib/std/dbus/dbus.my
 
 - line 2: sockets (MYLA-1584, D453): no libdbus, no libc.
 
@@ -123,7 +123,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 103: time is reported at the call, as the interpreter does (D183, MYLA-565).
 - line 117: error, as a hole's is a type error (the 2026-11-17 review's follow-up of MYLA-565; it was ignored). `spec_error` stays for the seeds' code.
 
-## lib/std/font.my
+## lib/std/font/font.my
 
 - line 1: std.font: TrueType fonts (D313, MYLA-969). Parsing of `.ttf` files and `.ttc` collections, glyph outlines as std.draw paths, glyph masks rasterised unhinted at a quarter of a pixel, and a simple text layout: characters to glyphs through `cmap`, advances, `kern` pairs, lines broken within a width at Unicode's line-break opportunities and at `\n`, carets at grapheme clusters (std.unicode, MYLA-1050), left, centred or right aligned.
 - line 45: Why a font couldn't be read (D168: a bare enum with `message()`).
@@ -186,7 +186,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 20: A constructor needs an expected type, which fixes `T` (MYLA-315): `var h: Heap<int> = heap.new()`, a field, a parameter or a return type.
 - line 116: An iterator over the elements in the order `pop` gives them (D171): `for x in h.iter()`, or a pipeline of `std.iter`. It pops a copy of the heap as it is now, O(log n) a step, so `h.iter() |> iter.take(k)` gives the `k` least without sorting the rest; `h` stays as it is.
 
-## lib/std/http.my
+## lib/std/http/http.my
 
 - line 1: std.http: an HTTP/1.1 client and server over std.net (MYLA-347).
 - line 6: any bytes (D164); `text()` gives it as UTF-8, `bytes()` as `[uint8]`.
@@ -202,7 +202,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 2581: doesn't, which parks it within twice that, MYLA-927); a
 - line 4316: the file as it is read (D260, MYLA-795). A symbolic link below `dir` is followed when where it leads stays under `dir` (MYLA-841). Anything else is 404: a path that leaves `dir`, a link that leads out of it, a directory, a FIFO or a device, a file that can't be read, a dot file's (`.env`, `.git/`) unless `dot_files`, a link's too, and on Windows a device's name (`nul`, `con.txt`), a name ending in a dot or a space, one with `:` and the like, or a short name's (`~1`); `served_segments` has the rules.
 
-## lib/std/i18n.my
+## lib/std/i18n/i18n.my
 
 - line 2: rules, locale tags and formatting by a locale's data (D480 to D488, MYLA-1631, MYLA-1633).
 - line 12: - Catalogs are files in a strict subset of Fluent's syntax (D481):
@@ -622,7 +622,7 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1604: The selections' events answered (MYLA-1042): a client's SelectionRequest for a selection this one owns, a requestor's deletion of the property an INCR transfer waits for, the loss of a selection. Whether the event was one of them.
 - line 1741: which some window managers read (MYLA-1432).
 
-## lib/std/data/xml.my
+## lib/std/data/xml/xml.my
 
 - line 1: std.data.xml: a non-validating XML 1.0 parser and writer (MYLA-348, D164).
 - line 16: name US-ASCII or ISO-8859-1, which is converted. Strings are bytes (D164), but the parser checks that the text is well-formed UTF-8 and holds only XML's characters.

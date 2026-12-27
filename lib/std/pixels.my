@@ -9,7 +9,7 @@
 
 from .platform.memory import raw
 from .platform.vectors import load_bytes, store_bytes
-from .simd import Vector, uint8x16, uint16x8, uint16x8_of, uint32x4
+from .simd import Vector, uint8x16, uint16x8, uint16x8_of, uint32x4, int16x8, int32x4, float32x4, native
 from .list import filled
 
 // The order of a pixel's four bytes, whose RGBA it is made from.
@@ -183,6 +183,160 @@ impl [uint8] {
         }
         return n / 4 * 4
     }
+
+    // The same over pixels of any alpha, for a colour that is neither opaque
+    // nor transparent. Each result is a quotient of whole numbers below 2^24,
+    // rounded down: a float32 holds them exactly, and its quotient reaches the
+    // next whole number only where the true one does.
+    fun blend_any(var self, at: int, n: int, ra: int, ga: int, ba: int, na: int) -> int {
+        let (byte, bias) = (uint32x4.splat(255u32), float32x4.splat(127.0f32))
+        let (all, keep) = (float32x4.splat(255.0f32), float32x4.splat(na as float32))
+        let (r, g, b) = (float32x4.splat((ra * 255) as float32), float32x4.splat((ga * 255) as float32), float32x4.splat((ba * 255) as float32))
+        let own = float32x4.splat(((255 - na) * 255) as float32)
+        for q in 0..n / 4 {
+            let i = at + 16 * q
+            let px = uint8x16.load(self, i).words()
+            // the pixels' weights, and the sums' weights: 255 times the alpha
+            let dw = px.shr(24).signed().to_float32x4() * keep
+            let oa = own + dw
+            let half = oa.to_int32x4().shr(1).to_float32x4()
+            let nr = (px.bitand(byte).signed().to_float32x4() * dw + r + half) / oa
+            let ng = (px.shr(8).bitand(byte).signed().to_float32x4() * dw + g + half) / oa
+            let nb = (px.shr(16).bitand(byte).signed().to_float32x4() * dw + b + half) / oa
+            let alpha = (oa + bias) / all
+            let rg = nr.to_int32x4().bits().bitor(ng.to_int32x4().bits().shl(8))
+            let ba2 = nb.to_int32x4().bits().shl(16).bitor(alpha.to_int32x4().bits().shl(24))
+            self.store(i, rg.bitor(ba2).bytes())
+        }
+        return n / 4 * 4
+    }
+
+    // Lays `n` RGBA pixels of `src`, from element `at` on, over the ones of
+    // this list from element `to` on, their alpha times `cov` of 255:
+    // source-over, each value rounded once from the exact result.
+    fun blend_over(var self, to: int, src: [uint8], at: int, n: int, cov: int) {
+        var done = 0
+        if native() {
+            let (colours, ones) = (uint32x4.splat(0x00ffffffu32), uint32x4.splat(0xffffffffu32))
+            let (byte, round) = (uint16x8.splat(255u16), uint16x8.splat(128u16))
+            let share = uint16x8.splat(cov as uint16)
+            let (low_byte, zeros) = (uint32x4.splat(255u32), uint32x4.splat(0u32))
+            let (bias, all) = (float32x4.splat(127.0f32), float32x4.splat(255.0f32))
+            for q in 0..n / 4 {
+                let px = uint8x16.load(src, at + 16 * q)
+                let sw = px.words()
+                if sw.shr(24).eq(zeros).all() { continue }
+                if cov == 255 && sw.bitor(colours).eq(ones).all() {
+                    self.store(to + 16 * q, px)
+                    continue
+                }
+                // each pixel's alpha in its four channels' places
+                let a1 = sw.shr(24)
+                let a2 = a1.bitor(a1.shl(8))
+                let alphas = a2.bitor(a2.shl(16)).bytes()
+                let (al, ah) = (alphas.low() * share + round, alphas.high() * share + round)
+                let (low, high) = ((al + al.shr(8)).shr(8), (ah + ah.shr(8)).shr(8))
+                let old = uint8x16.load(self, to + 16 * q)
+                let dw = old.words()
+                if dw.bitor(colours).eq(ones).all() {
+                    // over opaque ones: sums by 255, rounded, as in `blend_opaque`
+                    let l = px.low() * low + old.low() * (byte - low) + round
+                    let h = px.high() * high + old.high() * (byte - high) + round
+                    let mixed = (l + l.shr(8)).shr(8).narrow((h + h.shr(8)).shr(8))
+                    self.store(to + 16 * q, mixed.words().bitor(ones.shl(24)).bytes())
+                    continue
+                }
+                // over any: exact quotients, as in `blend_any`
+                let a = low.narrow(high).words().shr(24)
+                let sa = a.signed().to_float32x4()
+                let da = dw.shr(24).signed().to_float32x4() * (all - sa)
+                let own = sa * all
+                let oa = own + da
+                let half = oa.to_int32x4().shr(1).to_float32x4()
+                let r = (sw.bitand(low_byte).signed().to_float32x4() * own + dw.bitand(low_byte).signed().to_float32x4() * da + half) / oa
+                let g = (sw.shr(8).bitand(low_byte).signed().to_float32x4() * own + dw.shr(8).bitand(low_byte).signed().to_float32x4() * da + half) / oa
+                let b = (sw.shr(16).bitand(low_byte).signed().to_float32x4() * own + dw.shr(16).bitand(low_byte).signed().to_float32x4() * da + half) / oa
+                let rg = r.to_int32x4().bits().bitor(g.to_int32x4().bits().shl(8))
+                let ba = b.to_int32x4().bits().shl(16).bitor(((oa + bias) / all).to_int32x4().bits().shl(24))
+                // a transparent one leaves its pixel as it was
+                self.store(to + 16 * q, dw.select(a.eq(zeros), rg.bitor(ba)).bytes())
+            }
+            done = n / 4 * 4
+        }
+        var i = to + done * 4
+        var j = at + done * 4
+        for _ in done..n {
+            let sa = src[j + 3] as int
+            let a = if cov == 255 { sa } else { ((sa * cov + 128) * 257) >> 16 }
+            if a == 255 {
+                self[i] = src[j]
+                self[i + 1] = src[j + 1]
+                self[i + 2] = src[j + 2]
+                self[i + 3] = 255u8
+            } else if a != 0 {
+                let (r, g, b) = (src[j] as int, src[j + 1] as int, src[j + 2] as int)
+                let da = self[i + 3] as int
+                let na = 255 - a
+                if da == 255 {
+                    self[i] = ((((self[i] as int) * na + r * a + 128) * 257) >> 16) as uint8
+                    self[i + 1] = ((((self[i + 1] as int) * na + g * a + 128) * 257) >> 16) as uint8
+                    self[i + 2] = ((((self[i + 2] as int) * na + b * a + 128) * 257) >> 16) as uint8
+                } else {
+                    let oa = a * 255 + da * na
+                    let half = oa / 2
+                    let dw = da * na
+                    self[i] = ((r * a * 255 + (self[i] as int) * dw + half) / oa) as uint8
+                    self[i + 1] = ((g * a * 255 + (self[i + 1] as int) * dw + half) / oa) as uint8
+                    self[i + 2] = ((b * a * 255 + (self[i + 2] as int) * dw + half) / oa) as uint8
+                    self[i + 3] = ((oa + 127) / 255) as uint8
+                }
+            }
+            i += 4
+            j += 4
+        }
+    }
+}
+
+impl [int32] {
+    // self[to + i] = xs[at + i] for `n` numbers, sixteen at once, where the
+    // elements of `xs` are samples of one byte; how many it did: all but the
+    // last few, or none.
+    fun take_bytes<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
+        if !native() || __plain_size(xs) != 1 || !inside(xs.len(), at, 0, n, 1) { return 0 }
+        let src = __list_addr(xs) + 16 + at as int64
+        for q in 0..n / 16 {
+            let i = 16 * q
+            let v = load_bytes(src + i as int64)
+            let (a, b) = (v.low(), v.high())
+            self.store(to + i, a.low().signed())
+            self.store(to + i + 4, a.high().signed())
+            self.store(to + i + 8, b.low().signed())
+            self.store(to + i + 12, b.high().signed())
+        }
+        return n / 16 * 16
+    }
+}
+
+impl<T> [T] {
+    // The other way round: self[to + i] is `xs[i] >> by`, plus `add`, or the
+    // nearest from 0 to 255.
+    fun put_bytes(var self, to: int, xs: [int32], by: int = 0, add: int16 = 0) -> int {
+        let n = xs.len()
+        if !native() || __plain_size(self) != 1 || n < 16 || !inside(self.len(), to, 0, n, 1) { return 0 }
+        // a write through the list makes it unshared first
+        self[to] = self[to]
+        let dst = __list_addr(self) + 16 + to as int64
+        // held to 16 bits first, whose sums stop at the limits too
+        let (adds, least) = (int16x8.splat(add), int16x8.splat(0))
+        for q in 0..n / 16 {
+            let i = 16 * q
+            let a = int32x4.load(xs, i).shr(by).narrow(int32x4.load(xs, i + 4).shr(by))
+            let b = int32x4.load(xs, i + 8).shr(by).narrow(int32x4.load(xs, i + 12).shr(by))
+            let (c, d) = (a.add_saturating(adds).max(least), b.add_saturating(adds).max(least))
+            store_bytes(dst + i as int64, c.bits().narrow(d.bits()))
+        }
+        return n / 16 * 16
+    }
 }
 
 // Whether `rows` runs of `n` elements, the first at `start` and each `step`
@@ -318,6 +472,44 @@ fun converted_and_copied() {
     assert(rgba == kept)
 }
 
+// Samples of one byte as numbers and back, lists of every length; others are
+// left alone.
+#test
+fun bytes_and_numbers() {
+    for n in 0..40 {
+        let xs: [uint8] = [for i in 0..n { (i * 53 + 200) as uint8 }]
+        // all of them, and without the first two
+        for at in [0, 2] {
+            let m = if n < at { 0 } else { n - at }
+            let all = if native() { m / 16 * 16 } else { 0 }
+            var ns = filled(m + 2, -7)
+            assert(ns.take_bytes(1, xs, at, m) == all)
+            for i in 0..m + 2 { assert(ns[i] == (if i > 0 && i <= all { xs[at + i - 1] as int } else { -7 })) }
+            var back = filled(n, 9u8)
+            let kept = back
+            assert(back.put_bytes(at, [for i in 0..m { xs[at + i] as int }]) == all)
+            for i in 0..n { assert(back[i] == (if i >= at && i < at + all { xs[i] } else { 9u8 }) && kept[i] == 9u8) }
+            var wide = filled(n, 9u16)
+            assert(ns.take_bytes(0, wide, 0, n) == 0 && wide.put_bytes(0, ns) == 0)
+        }
+    }
+}
+
+// Numbers of any size, shifted and added to, against the plain sum.
+#test
+fun bytes_of_any_number() {
+    if !native() { return }
+    let xs: [int32] = [for i in 0..64 { (i - 32) * 67108863 + i }]
+    for (by, add) in [(0, 0i16), (3, -200i16), (22, 0i16), (24, 128i16), (31, 9i16)] {
+        var out = filled(64, 9u8)
+        assert(out.put_bytes(0, xs, by, add) == 64)
+        for i in 0..64 {
+            let v = ((xs[i] >> by) as int64) + (add as int64)
+            assert(out[i] == (if v < 0 { 0u8 } else if v > 255 { 255u8 } else { v as uint8 }))
+        }
+    }
+}
+
 // Spans of every length over opaque pixels with one that isn't, against the
 // division by 255 of each channel.
 #test
@@ -344,6 +536,53 @@ fun blended() {
             assert(d == want)
         }
     }
+}
+
+// Pictures over pictures and colours over pixels, of alphas and channels from
+// all over the range, against the exact quotients.
+#test
+fun blended_over() {
+    var s: uint32 = 7
+    var some: [uint8] = []
+    for i in 0..960 {
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223)
+        // stretches of opaque and of transparent pixels, and mixed ones
+        let kind = i / 48 % 5
+        some.push(if i % 4 != 3 || kind > 2 { (s >> 24) as uint8 } else if kind == 0 { 255u8 } else if kind == 1 { 0u8 } else { ((s >> 31) * 255u32) as uint8 })
+    }
+    for (n, at, to, cov) in [(230, 4, 24, 255), (229, 0, 40, 255), (227, 44, 0, 128), (231, 20, 8, 1), (3, 0, 4, 200), (0, 0, 0, 9)] {
+        var got = some.reversed()
+        let was = got[:]
+        got.blend_over(to, some, at, n, cov)
+        for p in 0..240 {
+            let k = p - to / 4
+            let new = if k < 0 || k >= n { was[4 * p:4 * p + 4] } else { over(was[4 * p:4 * p + 4], some[at + 4 * k:at + 4 * k + 4], cov) }
+            assert(got[4 * p:4 * p + 4] == new)
+        }
+    }
+    if !native() { return }
+    for a in [1, 77, 128, 254] {
+        let (r, g, b) = (255, a, 0)
+        var got = some
+        assert(got.blend_any(4, 237, r * a, g * a, b * a, 255 - a) == 236)
+        for p in 0..240 {
+            let was = some[4 * p:4 * p + 4]
+            assert(got[4 * p:4 * p + 4] == (if p < 1 || p > 236 { was } else { over(was, [r as uint8, g as uint8, b as uint8, a as uint8], 255) }))
+        }
+    }
+}
+
+// The pixel `s`, its alpha times `cov` of 255, over the pixel `d`.
+#test([10u8, 20u8, 30u8, 0u8], [1u8, 2u8, 3u8, 0u8], 255)[[10u8, 20u8, 30u8, 0u8]]
+#test([10u8, 20u8, 30u8, 255u8], [110u8, 20u8, 30u8, 51u8], 255)[[30u8, 20u8, 30u8, 255u8]]
+fun over(d: [uint8], s: [uint8], cov: int) -> [uint8] {
+    let a = ((s[3] as int) * cov + 127) / 255
+    if a == 0 { return d }
+    let da = (d[3] as int) * (255 - a)
+    let oa = a * 255 + da
+    var out = [for c in 0..3 { (((s[c] as int) * a * 255 + (d[c] as int) * da + oa / 2) / oa) as uint8 }]
+    out.push(((oa + 127) / 255) as uint8)
+    return out
 }
 
 // Runs forwards, backwards, whole and at a list's ends, and pixels turned

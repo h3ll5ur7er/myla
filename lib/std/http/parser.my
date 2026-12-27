@@ -1,0 +1,531 @@
+// std.http.parser: bytes to messages, as they arrive. Internal to std.http.
+
+import std.str as str_m // `split`, `starts_with`
+from .text import HttpError, CR, LF, SP, HT, find_byte, part, trim_ows, same_name, is_token, is_value, parse_decimal, parse_hex, chunk_extensions
+from .text import is_host, tokens
+from .message import Headers, headers, MAX_HEAD, CLIENT_MAX_BODY, Request, request, Response
+
+// --- the parser ----------------------------------------------------------------------
+
+// What the parser reads next.
+const S_START: int = 0
+const S_HEAD: int = 1
+pub const S_LENGTH: int = 2
+const S_CHUNK_SIZE: int = 3
+const S_CHUNK_DATA: int = 4
+const S_CHUNK_END: int = 5
+const S_TRAILER: int = 6
+const S_UNTIL_CLOSE: int = 7
+const S_DONE: int = 8
+
+// The longest chunk-size line (with its extensions) taken.
+const MAX_CHUNK_LINE: int = 4096
+
+// A message read as its bytes come: `advance` takes what has come and
+// gives how far it got. A line is taken whole, so a part of one is left to
+// the next call with more bytes after it; a body's bytes are taken as they
+// come.
+pub struct Parser {
+    request: bool,
+    // a response's: its request's method (a response to `HEAD` has no body)
+    method: str,
+    max_head: int,
+    max_body: int,
+    state: int,
+    // the bytes of the head so far (then of the trailers)
+    seen: int,
+    started: bool,
+    // the start line's three parts: method, target, version; or version,
+    // status, reason
+    first: str,
+    second: str,
+    third: str,
+    status: int,
+    headers: Headers,
+    trailers: Headers,
+    body: StringBuilder,
+    body_len: int,
+    left: int,
+    failed: bool,
+    err: HttpError,
+    // a request that asked for `100 Continue` before its body
+    expect_continue: bool,
+    // a message whose end is the connection's (a response without a length)
+    until_close: bool,
+    // a message after which the connection can't be used again
+    close_after: bool,
+}
+
+// A parser of a request (`request`) or of the response to a request with
+// the method `method`.
+pub fun parser(request: bool, method: str, max_head: int, max_body: int) -> Parser {
+    return Parser {
+        request: request,
+        method: method,
+        max_head: max_head,
+        max_body: max_body,
+        state: S_START,
+        seen: 0,
+        started: false,
+        first: "",
+        second: "",
+        third: "",
+        status: 0,
+        headers: headers(),
+        trailers: headers(),
+        body: StringBuilder(),
+        body_len: 0,
+        left: 0,
+        failed: false,
+        err: HttpError.Closed,
+        expect_continue: false,
+        until_close: false,
+        close_after: false,
+    }
+}
+
+impl Parser {
+    fun fail(var self, e: HttpError) {
+        if !self.failed {
+            self.failed = true
+            self.err = e
+        }
+    }
+
+    fun done(self) -> bool {
+        return self.state == S_DONE
+    }
+
+    // What of `data` from `start` on makes the message, taken: the position
+    // after it. Stops at the message's end, at a failure, or where only a
+    // part of a line is left.
+    fun advance(var self, data: str, start: int) -> int {
+        let n = data.len()
+        var at = start
+        while self.state != S_DONE && !self.failed {
+            let s = self.state
+            if s == S_LENGTH || s == S_CHUNK_DATA {
+                var k = n - at
+                if k > self.left {
+                    k = self.left
+                }
+                if k == 0 {
+                    return at
+                }
+                self.body.append(data, at, at + k)
+                self.body_len += k
+                self.left -= k
+                at += k
+                if self.left == 0 {
+                    self.state = if s == S_LENGTH { S_DONE } else { S_CHUNK_END }
+                }
+            } else if s == S_UNTIL_CLOSE {
+                let k = n - at
+                if k == 0 {
+                    return at
+                }
+                if k > self.max_body - self.body_len {
+                    self.fail(HttpError.BodyTooLarge)
+                    return at
+                }
+                self.body.append(data, at, n)
+                self.body_len += k
+                return n
+            } else {
+                let nl = find_byte(data, LF, at)
+                if nl < 0 {
+                    let partial = n - at
+                    if partial > 0 {
+                        self.started = true
+                    }
+                    if s == S_CHUNK_SIZE || s == S_CHUNK_END {
+                        if partial > MAX_CHUNK_LINE {
+                            self.fail(HttpError.BadChunk)
+                        }
+                    } else if partial > self.max_head - self.seen {
+                        self.fail(HttpError.HeadersTooLarge)
+                    }
+                    return at
+                }
+                self.started = true
+                var end = nl
+                if end > at && data[end - 1] == CR {
+                    end -= 1
+                }
+                let line = part(data, at, end)
+                let used = nl + 1 - at
+                at = nl + 1
+                self.line(line, used)
+            }
+        }
+        return at
+    }
+
+    // One line of the head, a chunk's size or end, or a trailer.
+    fun line(var self, line: str, used: int) {
+        let s = self.state
+        if s == S_START || s == S_HEAD || s == S_TRAILER {
+            if used > self.max_head - self.seen {
+                self.fail(HttpError.HeadersTooLarge)
+                return
+            }
+            self.seen += used
+        }
+        if s == S_START {
+            // empty lines before a message are skipped (RFC 9112, 2.2)
+            if line.len() > 0 {
+                self.start_line(line)
+                self.state = S_HEAD
+            }
+        } else if s == S_HEAD {
+            if line.len() == 0 {
+                self.framing()
+            } else {
+                self.field(line, false)
+            }
+        } else if s == S_CHUNK_SIZE {
+            var end = 0
+            while end < line.len() && line[end] != 59 && line[end] != SP && line[end] != HT {
+                end += 1
+            }
+            let size = parse_hex(part(line, 0, end))
+            // the body so far is within the limit, so the room left is
+            // `max_body - body_len`: a sum could pass the largest `int` (H7)
+            if size == -1 || line.len() > MAX_CHUNK_LINE || !chunk_extensions(line, end) {
+                self.fail(HttpError.BadChunk)
+            } else if size == -2 || size > self.max_body - self.body_len {
+                self.fail(HttpError.BodyTooLarge)
+            } else if size == 0 {
+                self.seen = 0
+                self.state = S_TRAILER
+            } else {
+                self.left = size
+                self.state = S_CHUNK_DATA
+            }
+        } else if s == S_CHUNK_END {
+            if line.len() == 0 {
+                self.state = S_CHUNK_SIZE
+            } else {
+                self.fail(HttpError.BadChunk)
+            }
+        } else if s == S_TRAILER {
+            if line.len() == 0 {
+                self.state = S_DONE
+            } else {
+                self.field(line, true)
+            }
+        }
+    }
+
+    // A request line (method, target, version) or a status line (version,
+    // status, reason).
+    fun start_line(var self, line: str) {
+        let a = find_byte(line, SP, 0)
+        if a <= 0 {
+            self.fail(HttpError.BadStartLine)
+            return
+        }
+        if self.request {
+            let b = find_byte(line, SP, a + 1)
+            if b < 0 || b == a + 1 || find_byte(line, SP, b + 1) >= 0 {
+                self.fail(HttpError.BadStartLine)
+                return
+            }
+            self.first = part(line, 0, a)
+            self.second = part(line, a + 1, b)
+            self.third = part(line, b + 1, line.len())
+            if !is_token(self.first) || !is_value(self.second) {
+                self.fail(HttpError.BadStartLine)
+                return
+            }
+            self.version(self.third)
+        } else {
+            self.first = part(line, 0, a)
+            if !self.version(self.first) {
+                return
+            }
+            let code = part(line, a + 1, if a + 4 < line.len() { a + 4 } else { line.len() })
+            let status = parse_decimal(code)
+            if code.len() != 3 || status < 100 {
+                self.fail(HttpError.BadStartLine)
+                return
+            }
+            if a + 4 < line.len() && line[a + 4] != SP {
+                self.fail(HttpError.BadStartLine)
+                return
+            }
+            self.second = code
+            self.status = status
+            self.third = if a + 5 <= line.len() { part(line, a + 5, line.len()) } else { "" }
+            if !is_value(self.third) {
+                self.fail(HttpError.BadStartLine)
+            }
+        }
+    }
+
+    // Whether `v` is `HTTP/1.x`: another `HTTP/d.d` is `Unsupported`,
+    // anything else `BadStartLine`.
+    fun version(var self, v: str) -> bool {
+        if v.len() != 8 || !v.starts_with("HTTP/") || v[6] != 46 || v[5] < 48 || v[5] > 57 || v[7] < 48 || v[7] > 57 {
+            self.fail(HttpError.BadStartLine)
+            return false
+        }
+        if v[5] != 49 {
+            self.fail(HttpError.Unsupported(v))
+            return false
+        }
+        return true
+    }
+
+    // A header (or trailer) line: `name: value`; a line that begins with a
+    // space or a tab goes on the previous one's value (obsolete folding).
+    fun field(var self, line: str, trailer: bool) {
+        if line[0] == SP || line[0] == HT {
+            var h = if trailer { self.trailers } else { self.headers }
+            if h.items.len() == 0 {
+                self.fail(HttpError.BadHeader)
+                return
+            }
+            let last = h.items[^1]
+            let more = trim_ows(line)
+            if !is_value(more) {
+                self.fail(HttpError.BadHeader)
+                return
+            }
+            h.items[h.items.len() - 1] = (last.0, if last.1.len() == 0 { more } else { last.1 + " " + more })
+            if trailer {
+                self.trailers = h
+            } else {
+                self.headers = h
+            }
+            return
+        }
+        let colon = find_byte(line, 58, 0)
+        if colon <= 0 {
+            self.fail(HttpError.BadHeader)
+            return
+        }
+        let name = part(line, 0, colon)
+        if !is_token(name) {
+            self.fail(HttpError.BadHeader)
+            return
+        }
+        let value = trim_ows(part(line, colon + 1, line.len()))
+        // a NUL, or a CR that doesn't end the line, is refused (RFC 9110,
+        // section 5.5): another parser could read it as a line's end
+        if !is_value(value) {
+            self.fail(HttpError.BadHeader)
+            return
+        }
+        if trailer {
+            self.trailers.items.push((name, value))
+        } else {
+            self.headers.items.push((name, value))
+        }
+    }
+
+    // The end of the head: how the body is framed (RFC 9112, section 6.3).
+    // A request with two `Host` fields, or one that isn't a host and port,
+    // is refused first (RFC 9112, section 3.2).
+    fun framing(var self) {
+        if self.request {
+            let hosts = self.headers.get_all("Host")
+            if hosts.len() > 1 || (hosts.len() == 1 && !is_host(hosts[0])) {
+                self.fail(HttpError.BadHeader)
+                return
+            }
+        }
+        if !self.request {
+            let st = self.status
+            if same_name(self.method, "HEAD") || (st >= 100 && st < 200) || st == 204 || st == 304 {
+                self.state = S_DONE
+                return
+            }
+        }
+        let codings = tokens(self.headers.get_all("Transfer-Encoding"))
+        if codings.len() > 0 {
+            for c in codings {
+                if c != "chunked" && c != "identity" {
+                    self.fail(HttpError.Unsupported(f"transfer coding {c}"))
+                    return
+                }
+            }
+            if self.headers.has("Content-Length") {
+                // both: the length is ignored, and the connection can't be
+                // trusted after the message; a request's must still be a
+                // length (MYLA-549)
+                self.close_after = true
+                if self.request && self.content_length() < -1 {
+                    return
+                }
+            }
+            if codings[^1] == "chunked" {
+                self.state = S_CHUNK_SIZE
+                self.continue_check()
+                return
+            }
+            if self.request {
+                self.fail(HttpError.BadHeader)
+                return
+            }
+            self.until_close = true
+            self.state = S_UNTIL_CLOSE
+            return
+        }
+        let n = self.content_length()
+        if n < -1 {
+            return
+        }
+        if n >= 0 {
+            if n > self.max_body {
+                self.fail(HttpError.BodyTooLarge)
+                return
+            }
+            self.left = n
+            self.state = if n == 0 { S_DONE } else { S_LENGTH }
+            self.continue_check()
+            return
+        }
+        if self.request {
+            self.state = S_DONE
+        } else {
+            self.until_close = true
+            self.state = S_UNTIL_CLOSE
+        }
+    }
+
+    // The length the `Content-Length` fields give (each the same, a list
+    // of the same one allowed): -1 when there is none, -2 when they don't
+    // give one (the parser failed: `BadLength`, or `BodyTooLarge` past the
+    // largest `int`).
+    fun content_length(var self) -> int {
+        var n = -1
+        for v in self.headers.get_all("Content-Length") {
+            for piece in v.split(",") {
+                let k = parse_decimal(trim_ows(piece))
+                if k == -2 {
+                    self.fail(HttpError.BodyTooLarge)
+                    return -2
+                }
+                if k < 0 || (n >= 0 && k != n) {
+                    self.fail(HttpError.BadLength)
+                    return -2
+                }
+                n = k
+            }
+        }
+        return n
+    }
+
+    // A request whose body is still to come and that asked for `100
+    // Continue` first.
+    fun continue_check(var self) {
+        if self.request && self.state != S_DONE {
+            match self.headers.get("Expect") {
+                Some(v) => {
+                    self.expect_continue = same_name(trim_ows(v), "100-continue")
+                }
+                None => {}
+            }
+        }
+    }
+
+    // The end of the input: the end of a body that lasts until it, else a
+    // message cut short (`Closed` if nothing of it had come).
+    fun at_end(var self) {
+        if self.state == S_UNTIL_CLOSE {
+            self.state = S_DONE
+        } else if self.state != S_DONE {
+            self.fail(if self.started { HttpError.Truncated } else { HttpError.Closed })
+        }
+    }
+
+    // The request read.
+    fun to_request(self) -> Request {
+        var r = request(self.first, self.second)
+        r.version = self.third
+        r.headers = self.headers
+        r.body = self.body.build()
+        r.trailers = self.trailers
+        return r
+    }
+
+    // The response read.
+    fun to_response(self) -> Response {
+        return Response {
+            status: self.status,
+            reason: self.third,
+            version: self.first,
+            headers: self.headers,
+            body: self.body.build(),
+            trailers: self.trailers,
+            url: "",
+            file: "",
+        }
+    }
+}
+
+// A whole message in `text`, read by `p`: what follows it is ignored.
+fun parse_whole(p: Parser, text: str) -> Result<Parser, HttpError> {
+    var q = p
+    let at = q.advance(text, 0)
+    if !q.failed && !q.done() {
+        q.at_end()
+    }
+    if q.failed {
+        return Err(q.err)
+    }
+    return Ok(q)
+}
+
+// Reads a request from text: the first line, the headers and the body.
+pub fun parse_request(text: str) -> Result<Request, HttpError> {
+    let p = parse_whole(parser(true, "", MAX_HEAD, CLIENT_MAX_BODY), text)?
+    return Ok(p.to_request())
+}
+
+// Reads the response to a request with this method from text. The response to
+// a `HEAD` has no body.
+pub fun parse_response(text: str, method: str = "GET") -> Result<Response, HttpError> {
+    let p = parse_whole(parser(false, method, MAX_HEAD, CLIENT_MAX_BODY), text)?
+    return Ok(p.to_response())
+}
+
+// The body `body` chunked (RFC 9112, section 7.1): chunks of at most 64
+// KiB, the last chunk, the trailers and the end.
+#test("hello", Headers { items: [] })["5\r\nhello\r\n0\r\n\r\n"]
+#test("", Headers { items: [("X-Sum", "0")] })["0\r\nX-Sum: 0\r\n\r\n"]
+pub fun chunked(body: str, trailers: Headers) -> str {
+    var sb = StringBuilder()
+    var at = 0
+    while at < body.len() {
+        let end = if body.len() - at > 65536 { at + 65536 } else { body.len() }
+        sb.append(f"{end - at:x}")
+        sb.append("\r\n")
+        sb.append(body, at, end)
+        sb.append("\r\n")
+        at = end
+    }
+    sb.append("0\r\n")
+    for kv in trailers.items {
+        sb.append(f"{kv.0}: {kv.1}\r\n")
+    }
+    sb.append("\r\n")
+    return sb.build()
+}
+
+// The header lines of `h`, checked: `BadHeader` for a name that isn't a
+// token or a value with CR, LF or NUL.
+pub fun header_lines(sb: StringBuilder, h: Headers) -> Result<StringBuilder, HttpError> {
+    var out = sb
+    for kv in h.items {
+        if !is_token(kv.0) || !is_value(kv.1) {
+            return Err(HttpError.BadHeader)
+        }
+        out.append(kv.0)
+        out.append(": ")
+        out.append(kv.1)
+        out.append("\r\n")
+    }
+    return Ok(out)
+}

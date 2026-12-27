@@ -1,0 +1,926 @@
+// std.dbus.bus: the connection: authentication, calls, subscriptions, exports.
+// Internal to std.dbus.
+
+import ..bytes as bytes_m
+import ..net as net
+from ..net import UnixStream, Shutdown
+import ..task as task
+import ..process as process
+import ..fs as fs
+import ..str as str_m // `find`, `starts_with`, `trim`
+import ..list as list_m // `contains`, `extend`, `sort`
+import ..option as option_m // `is_none`, `is_some`, `unwrap_or`
+import ..map as map_m // `get`, `items`
+from ..platform import TARGET
+from .values import MAX_AUTH_LINE, READ_CHUNK, SUB_QUEUE, OUT_QUEUE, BUS_NAME, BUS_PATH, BUS_INTERFACE, PEER, INTROSPECTABLE, PROPERTIES, ERROR_FAILED
+from .values import ERROR_UNKNOWN_METHOD, ERROR_UNKNOWN_OBJECT, ERROR_UNKNOWN_INTERFACE, ERROR_UNKNOWN_PROPERTY, ERROR_PROPERTY_READ_ONLY
+from .values import ERROR_INVALID_ARGS, DbusError, Value, signature_of, strs, dict_sv, valid_path
+from .message import MessageKind, Message, method_call, signal, encode, length_at, decode
+from .address import parse_address, session_address, system_address
+from .objects import Interface, Request, Reply, Exported, Rule, in_namespace, Subscription, introspection_xml
+
+// --- the connection ------------------------------------------------------------------
+
+// What `request_name` got.
+#derive(Eq)
+pub enum NameReply {
+    PrimaryOwner
+    InQueue
+    Exists
+    AlreadyOwner
+}
+
+// A subscription the connection task delivers to.
+struct Sub {
+    id: int,
+    rule: Rule,
+    owner: str,
+    queue: task.Channel<Message>,
+}
+
+// The connection's state, which its task and its callers share.
+actor Core {
+    serial: uint32,
+    pending: [uint32: task.Channel<Result<Message, DbusError>>],
+    objects: [Exported],
+    subs: [Sub],
+    next_sub: int,
+    closing: bool,
+    ended: bool,
+    // whether it ended because `close` asked
+    asked: bool,
+    why: DbusError,
+    dropped: int,
+}
+
+impl Core {
+    // A serial nobody used, never 0.
+    fun next_serial(var self) -> uint32 {
+        self.serial = self.serial.wrapping_add(1u32)
+        if self.serial == 0u32 {
+            self.serial = 1u32
+        }
+        return self.serial
+    }
+
+    // The reply to `serial` to go to `ch`: false once the connection ended.
+    fun expect(var self, serial: uint32, ch: task.Channel<Result<Message, DbusError>>) -> bool {
+        if self.ended {
+            return false
+        }
+        self.pending[serial] = ch
+        return true
+    }
+
+    // Where the reply to `serial` goes, taken out (a reply nobody waits for
+    // any more: none).
+    fun take(var self, serial: uint32) -> Option<task.Channel<Result<Message, DbusError>>> {
+        let ch = self.pending.get(serial)
+        if ch.is_some() {
+            self.pending.remove(serial)
+        }
+        return ch
+    }
+
+    fun export(var self, e: Exported) {
+        var kept: [Exported] = []
+        for o in self.objects {
+            if o.path != e.path {
+                kept.push(o)
+            }
+        }
+        kept.push(e)
+        self.objects = kept
+    }
+
+    fun unexport(var self, path: str) -> bool {
+        var kept: [Exported] = []
+        for o in self.objects {
+            if o.path != path {
+                kept.push(o)
+            }
+        }
+        let gone = kept.len() < self.objects.len()
+        self.objects = kept
+        return gone
+    }
+
+    // The object at `path`: exported there, or a tree's above it (the
+    // nearest).
+    fun object_at(self, path: str) -> Option<Exported> {
+        var best: Option<Exported> = None
+        var best_len = -1
+        for o in self.objects {
+            if o.path == path {
+                return Some(o)
+            }
+            if o.tree && in_namespace(path, o.path) && o.path.len() > best_len {
+                best = Some(o)
+                best_len = o.path.len()
+            }
+        }
+        return best
+    }
+
+    // The names of the nodes right below `path` that lead to an exported
+    // object, sorted.
+    fun children(self, path: str) -> [str] {
+        var names: [str] = []
+        let prefix = if path == "/" { "/" } else { path + "/" }
+        for o in self.objects {
+            if o.path.len() > prefix.len() && o.path.starts_with(prefix) {
+                let rest = o.path[prefix.len():]
+                let name = match rest.find("/") {
+                    Some(k) => rest[:k]
+                    None => rest
+                }
+                if !names.contains(name) {
+                    names.push(name)
+                }
+            }
+        }
+        names.sort()
+        return names
+    }
+
+    fun add_sub(var self, rule: Rule, owner: str, queue: task.Channel<Message>) -> int {
+        self.next_sub += 1
+        self.subs.push(Sub { id: self.next_sub, rule: rule, owner: owner, queue: queue })
+        return self.next_sub
+    }
+
+    fun drop_sub(var self, id: int) -> bool {
+        var kept: [Sub] = []
+        for s in self.subs {
+            if s.id != id {
+                kept.push(s)
+            }
+        }
+        let gone = kept.len() < self.subs.len()
+        self.subs = kept
+        return gone
+    }
+
+    // The queues of the subscriptions the signal `m` matches.
+    fun subscribers(self, m: Message) -> [task.Channel<Message>] {
+        var out: [task.Channel<Message>] = []
+        for s in self.subs {
+            if s.rule.matches(m, s.owner) {
+                out.push(s.queue)
+            }
+        }
+        return out
+    }
+
+    fun note_dropped(var self) {
+        self.dropped += 1
+    }
+
+    fun dropped_count(self) -> int {
+        return self.dropped
+    }
+
+    fun close_asked(var self) {
+        self.closing = true
+    }
+
+    // Whether the connection ended because `close` asked, rather than the
+    // peer or the bytes it sent.
+    fun ended_by_close(self) -> bool {
+        return self.asked
+    }
+
+    // Why the connection ended, or None while it runs.
+    fun ending(self) -> Option<DbusError> {
+        if self.ended {
+            return Some(self.why)
+        }
+        return None
+    }
+
+    // The connection ended for `why`: the calls waiting and the
+    // subscriptions, taken out, to be told.
+    fun end(var self, why: DbusError) -> ([task.Channel<Result<Message, DbusError>>], [task.Channel<Message>]) {
+        self.ended = true
+        self.asked = self.closing && why == DbusError.Closed
+        self.why = why
+        var calls: [task.Channel<Result<Message, DbusError>>] = []
+        for (_, ch) in self.pending.items() {
+            calls.push(ch)
+        }
+        self.pending = [:]
+        var queues: [task.Channel<Message>] = []
+        for s in self.subs {
+            queues.push(s.queue)
+        }
+        self.subs = []
+        return (calls, queues)
+    }
+}
+
+// A connection to a bus, made by `session`, `system` or `connect`. Nothing
+// arrives unless `run()` is running beside your code. Copies are the same
+// connection.
+pub struct Bus {
+    priv core: Core,
+    priv stream: UnixStream,
+    priv out: task.Channel<[uint8]>,
+    priv name: str,
+    priv guid: str,
+    // bytes read during `Hello` past its reply
+    priv rest: [uint8],
+}
+
+// Connects to the bus at `address`, such as `unix:path=/run/bus`; several,
+// separated by `;`, are tried in turn. `Unsupported` on Windows and
+// WebAssembly.
+pub async fun connect(address: str, timeout_ms: int = 25000) -> Result<Bus, DbusError> {
+    if TARGET == "x86_64-windows" || TARGET == "wasm32-wasi" {
+        return Err(DbusError.Unsupported(f"D-Bus on {TARGET} (no Unix sockets)"))
+    }
+    let addrs = parse_address(address)?
+    var last = DbusError.Address(address)
+    for a in addrs {
+        match await net.unix_connect_async(a.path) {
+            Ok(s) => { return await handshake(s, timeout_ms) }
+            Err(e) => { last = DbusError.Io(e) }
+        }
+    }
+    return Err(last)
+}
+
+// The session bus (`session_address`).
+pub async fun session(timeout_ms: int = 25000) -> Result<Bus, DbusError> {
+    if TARGET == "x86_64-windows" || TARGET == "wasm32-wasi" {
+        return Err(DbusError.Unsupported(f"D-Bus on {TARGET} (no Unix sockets)"))
+    }
+    let a = session_address()?
+    return await connect(a, timeout_ms)
+}
+
+// The system bus (`system_address`).
+pub async fun system(timeout_ms: int = 25000) -> Result<Bus, DbusError> {
+    return await connect(system_address(), timeout_ms)
+}
+
+// The authentication and `Hello` on `s`, within `ms`; the stream closed if
+// they fail.
+async fun handshake(s: UnixStream, ms: int) -> Result<Bus, DbusError> {
+    let got = await task.timeout(ms, async () => await greet(s))
+    let r = match got {
+        Some(r) => r
+        None => Err(DbusError.TimedOut)
+    }
+    match r {
+        Ok(b) => {}
+        Err(e) => {
+            var st = s
+            let c = st.close()
+        }
+    }
+    return r
+}
+
+// The digits of `s`'s bytes in hexadecimal, as `AUTH EXTERNAL` sends the uid.
+#test("1000")["31303030"]
+fun hex_text(s: str) -> str {
+    let digits = "0123456789abcdef"
+    var sb = StringBuilder()
+    for i in 0..s.len() {
+        let c = s[i] as int
+        sb.append(digits, c / 16, c / 16 + 1)
+        sb.append(digits, c % 16, c % 16 + 1)
+    }
+    return sb.build()
+}
+
+// A line of the authentication from `s`, after the bytes `buf` already
+// read: the line without its `\r\n`, and what was read past it.
+async fun auth_line(s: UnixStream, buf: [uint8]) -> Result<(str, [uint8]), DbusError> {
+    var st = s
+    var b = buf
+    while true {
+        let text = bytes_m.to_str(b)
+        match text.find("\r\n") {
+            Some(k) => { return Ok((text[:k], b[k + 2:])) }
+            None => {}
+        }
+        if b.len() > MAX_AUTH_LINE {
+            return Err(DbusError.Auth("a line longer than 16 KiB"))
+        }
+        let chunk = match await st.read_async(4096) {
+            Ok(c) => c
+            Err(e) => { return Err(DbusError.Io(e)) }
+        }
+        if chunk.len() == 0 {
+            return Err(DbusError.Auth("the bus closed the connection"))
+        }
+        b.extend(chunk)
+    }
+    unreachable()
+}
+
+async fun send_text(s: UnixStream, text: str) -> Result<(), DbusError> {
+    var st = s
+    return match await st.write_async(bytes_m.from_str(text)) {
+        Ok(_) => Ok(())
+        Err(e) => Err(DbusError.Io(e))
+    }
+}
+
+// `AUTH EXTERNAL` (with the uid, or without where there is none: the bus
+// then takes the socket's credentials), `BEGIN`, `Hello`.
+async fun greet(s: UnixStream) -> Result<Bus, DbusError> {
+    let auth = match process.uid() {
+        Some(u) => "AUTH EXTERNAL " + hex_text(f"{u}") + "\r\n"
+        None => "AUTH EXTERNAL\r\n"
+    }
+    (await send_text(s, "\0" + auth))?
+    var (line, rest) = (await auth_line(s, []))?
+    if line == "DATA" {
+        (await send_text(s, "DATA\r\n"))?
+        let (l2, r2) = (await auth_line(s, rest))?
+        line = l2
+        rest = r2
+    }
+    if !line.starts_with("OK ") {
+        return Err(DbusError.Auth(line))
+    }
+    let guid = line[3:]
+    let hello = method_call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "Hello", [])
+    var first = hello
+    first.serial = 1u32
+    var bytes = bytes_m.from_str("BEGIN\r\n")
+    bytes.extend(encode(first)?)
+    var st = s
+    match await st.write_async(bytes) {
+        Ok(_) => {}
+        Err(e) => { return Err(DbusError.Io(e)) }
+    }
+    // the reply to Hello: the messages before it (none, from a bus) dropped
+    var buf = rest
+    while true {
+        let n = length_at(buf, 0)?
+        if n > 0 && buf.len() >= n {
+            let m = decode(buf[:n])?
+            buf = buf[n:]
+            if m.reply_serial == 1u32 && m.kind == MessageKind.Return {
+                let name = match m.arg(0) {
+                    Some(v) => v.as_str().unwrap_or("")
+                    None => ""
+                }
+                let core = Core { serial: 1u32, pending: [:], objects: [], subs: [], next_sub: 0, closing: false,
+                                  ended: false, asked: false, why: DbusError.Closed, dropped: 0 }
+                let out: task.Channel<[uint8]> = task.channel(OUT_QUEUE)
+                return Ok(Bus { core: core, stream: s, out: out, name: name, guid: guid, rest: buf })
+            }
+            if m.reply_serial == 1u32 && m.kind == MessageKind.Error {
+                return Err(DbusError.Remote(m.error_name, m.error_text()))
+            }
+            continue
+        }
+        let chunk = match await st.read_async(READ_CHUNK) {
+            Ok(c) => c
+            Err(e) => { return Err(DbusError.Io(e)) }
+        }
+        if chunk.len() == 0 {
+            return Err(DbusError.Closed)
+        }
+        buf.extend(chunk)
+    }
+    unreachable()
+}
+
+impl Bus {
+    // The connection's unique name on the bus (`:1.42`).
+    fun unique_name(self) -> str {
+        return self.name
+    }
+
+    // Reads and hands out everything that arrives, until the connection ends.
+    // Run it beside your code: `async let connection = bus.run()`. `Ok` after
+    // `close()`, else the reason why the connection ended.
+    async fun run(self) -> Result<(), DbusError> {
+        async let writer = write_loop(self)
+        let why = await task.group_with(task.group_options().discard(), async (g: task.Group<()>) => await read_loop(self, g))
+        await self.out.close()
+        await writer
+        var st = self.stream
+        let c = st.close()
+        if await self.core.ended_by_close() {
+            return Ok(())
+        }
+        return Err(why)
+    }
+
+    // Ends the connection: answers what is being answered, sends what is
+    // waiting, then `run` returns.
+    async fun close(self) {
+        await self.core.close_asked()
+        let r = self.stream.shutdown(Shutdown.Read)
+    }
+
+    // Why the connection ended, or None while it runs.
+    async fun ended(self) -> Option<DbusError> {
+        return await self.core.ending()
+    }
+
+    // How many signals were dropped because their subscription held 1024
+    // not yet taken.
+    async fun dropped_signals(self) -> int {
+        return await self.core.dropped_count()
+    }
+
+    // Sends a message without waiting for an answer, and gives its serial
+    // number.
+    async fun send(self, m: Message) -> Result<uint32, DbusError> {
+        var msg = m
+        msg.serial = await self.core.next_serial()
+        let b = encode(msg)?
+        return match await self.out.send(b) {
+            Ok(()) => Ok(msg.serial)
+            Err(_) => Err(DbusError.Closed)
+        }
+    }
+
+    // Sends a call and waits for the whole answer, at most `timeout_ms`
+    // milliseconds (negative: without limit). An error from the other program
+    // is `Remote(name, text)`.
+    async fun call_message(self, m: Message, timeout_ms: int = 25000) -> Result<Message, DbusError> {
+        if m.kind != MessageKind.Call {
+            return Err(DbusError.Invalid("call_message sends method calls"))
+        }
+        var msg = m
+        msg.serial = await self.core.next_serial()
+        let b = encode(msg)?
+        let ch: task.Channel<Result<Message, DbusError>> = task.channel(1)
+        if !(await self.core.expect(msg.serial, ch)) {
+            return Err((await self.core.ending()).unwrap_or(DbusError.Closed))
+        }
+        match await self.out.send(b) {
+            Ok(()) => {}
+            Err(_) => {
+                let gone = await self.core.take(msg.serial)
+                return Err(DbusError.Closed)
+            }
+        }
+        let got = if timeout_ms < 0 {
+            match await ch.recv() {
+                Some(r) => Ok(r)
+                None => Err(task.ChannelError.Closed)
+            }
+        } else {
+            await ch.recv_timeout(timeout_ms)
+        }
+        return match got {
+            Ok(r) => match r {
+                Ok(reply) => reply_result(reply)
+                Err(e) => Err(e)
+            }
+            Err(e) => {
+                let gone = await self.core.take(msg.serial)
+                if e == task.ChannelError.TimedOut { Err(DbusError.TimedOut) } else { Err(DbusError.Closed) }
+            }
+        }
+    }
+
+    // `member` of `interface` called on `path` of `destination` with `args`:
+    // the reply's values.
+    async fun call(self, destination: str, path: str, interface: str, member: str, args: [Value],
+                   timeout_ms: int = 25000) -> Result<[Value], DbusError> {
+        let reply = await self.call_message(method_call(destination, path, interface, member, args), timeout_ms)
+        return match reply {
+            Ok(m) => Ok(m.body)
+            Err(e) => Err(e)
+        }
+    }
+
+    // The signal `member` of `interface` sent from `path` with `args`.
+    async fun emit(self, path: str, interface: str, member: str, args: [Value]) -> Result<(), DbusError> {
+        let sent = (await self.send(signal(path, interface, member, args)))?
+        return Ok(())
+    }
+
+    // `org.freedesktop.DBus.Properties.PropertiesChanged` from `path`:
+    // `changed` with their new values, `invalidated` without.
+    async fun emit_properties_changed(self, path: str, interface: str, changed: [(str, Value)],
+                                      invalidated: [str]) -> Result<(), DbusError> {
+        return await self.emit(path, PROPERTIES, "PropertiesChanged",
+                               [Value.Str(interface), dict_sv(changed), strs(invalidated)])
+    }
+
+    // The object at `path` served by `handler`, with `interfaces` (replacing
+    // what was exported there).
+    async fun export(self, path: str, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError> {
+        return await self.export_at(path, false, interfaces, handler)
+    }
+
+    // `export` for `prefix` and every path below it (one object per element
+    // of a tree, AT-SPI's): the handler reads the path from its request.
+    async fun export_tree(self, prefix: str, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError> {
+        return await self.export_at(prefix, true, interfaces, handler)
+    }
+
+    priv async fun export_at(self, path: str, tree: bool, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError> {
+        if !valid_path(path) {
+            return Err(DbusError.Invalid(f"'{path}' is no object path"))
+        }
+        for i in interfaces {
+            let p = i.problem()
+            if p != "" {
+                return Err(DbusError.Invalid(p))
+            }
+        }
+        await self.core.export(Exported { path: path, tree: tree, interfaces: interfaces, handler: handler })
+        return Ok(())
+    }
+
+    // The object at `path` no longer served: false if none was.
+    async fun unexport(self, path: str) -> bool {
+        return await self.core.unexport(path)
+    }
+
+    // Listens from now on to the signals that `r` describes; `next()` of the
+    // subscription gives them. Up to 1024 can wait; further ones are lost.
+    async fun subscribe(self, r: Rule) -> Result<Subscription, DbusError> {
+        var owner = r.sender
+        if owner != "" && !owner.starts_with(":") && owner != BUS_NAME {
+            owner = match await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "GetNameOwner", [Value.Str(r.sender)]) {
+                Ok(vs) => if vs.len() > 0 { vs[0].as_str().unwrap_or("") } else { "" }
+                Err(_) => ""
+            }
+        }
+        let queue: task.Channel<Message> = task.channel(SUB_QUEUE)
+        let id = await self.core.add_sub(r, owner, queue)
+        match await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "AddMatch", [Value.Str(r.text())]) {
+            Ok(_) => {}
+            Err(e) => {
+                let gone = await self.core.drop_sub(id)
+                await queue.close()
+                return Err(e)
+            }
+        }
+        return Ok(Subscription { id: id, rule: r, queue: queue })
+    }
+
+    // The subscription `s` dropped: its `next()` gives `None` once the
+    // signals it holds are taken, and the bus is told (`RemoveMatch`).
+    async fun unsubscribe(self, s: Subscription) -> Result<(), DbusError> {
+        let gone = await self.core.drop_sub(s.id)
+        await s.queue.close()
+        let r = (await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "RemoveMatch", [Value.Str(s.rule.text())]))?
+        return Ok(())
+    }
+
+    // The well-known name `name` asked for (`flags`: `NAME_ALLOW_REPLACEMENT`,
+    // `NAME_REPLACE_EXISTING`, `NAME_DO_NOT_QUEUE`).
+    async fun request_name(self, name: str, flags: uint32 = 0u32) -> Result<NameReply, DbusError> {
+        let vs = (await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "RequestName", [Value.Str(name), Value.Uint32(flags)]))?
+        let code = if vs.len() > 0 { vs[0].as_int().unwrap_or(0i64) } else { 0i64 }
+        return match code {
+            1i64 => Ok(NameReply.PrimaryOwner)
+            2i64 => Ok(NameReply.InQueue)
+            3i64 => Ok(NameReply.Exists)
+            4i64 => Ok(NameReply.AlreadyOwner)
+            _ => Err(DbusError.Malformed(f"RequestName replied {code}"))
+        }
+    }
+
+    // The well-known name `name` given up.
+    async fun release_name(self, name: str) -> Result<(), DbusError> {
+        let vs = (await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "ReleaseName", [Value.Str(name)]))?
+        return Ok(())
+    }
+
+    // The property `name` of `interface` of the object `path` of
+    // `destination` (`Properties.Get`), its variant opened.
+    async fun get_property(self, destination: str, path: str, interface: str, name: str) -> Result<Value, DbusError> {
+        let vs = (await self.call(destination, path, PROPERTIES, "Get", [Value.Str(interface), Value.Str(name)]))?
+        if vs.len() != 1 {
+            return Err(DbusError.Malformed(f"Properties.Get replied {vs.len()} values"))
+        }
+        return Ok(vs[0].inner())
+    }
+
+    // Every property of `interface` (`Properties.GetAll`): an `a{sv}`, whose
+    // `get(name)` reads one.
+    async fun get_all_properties(self, destination: str, path: str, interface: str) -> Result<Value, DbusError> {
+        let vs = (await self.call(destination, path, PROPERTIES, "GetAll", [Value.Str(interface)]))?
+        if vs.len() != 1 {
+            return Err(DbusError.Malformed(f"Properties.GetAll replied {vs.len()} values"))
+        }
+        return Ok(vs[0])
+    }
+
+    // The property `name` set to `v` (`Properties.Set`).
+    async fun set_property(self, destination: str, path: str, interface: str, name: str, v: Value) -> Result<(), DbusError> {
+        let vs = (await self.call(destination, path, PROPERTIES, "Set", [Value.Str(interface), Value.Str(name), Value.Variant(v)]))?
+        return Ok(())
+    }
+
+    // The object's introspection XML (`Introspectable.Introspect`).
+    async fun introspect(self, destination: str, path: str) -> Result<str, DbusError> {
+        let vs = (await self.call(destination, path, INTROSPECTABLE, "Introspect", []))?
+        if vs.len() != 1 {
+            return Err(DbusError.Malformed(f"Introspect replied {vs.len()} values"))
+        }
+        return Ok(vs[0].as_str().unwrap_or(""))
+    }
+
+    // `Peer.Ping`: whether `destination` answers.
+    async fun ping(self, destination: str) -> Result<(), DbusError> {
+        let vs = (await self.call(destination, "/", PEER, "Ping", []))?
+        return Ok(())
+    }
+}
+
+// A reply message as a call's result: an error reply is `Remote`.
+pub fun reply_result(reply: Message) -> Result<Message, DbusError> {
+    if reply.kind == MessageKind.Error {
+        return Err(DbusError.Remote(reply.error_name, reply.error_text()))
+    }
+    return Ok(reply)
+}
+
+// The connection's writer: the encoded messages of `out`, in order, until
+// it is closed; after a failed write the rest is dropped. Then the socket
+// is shut both ways, which ends the reader.
+async fun write_loop(bus: Bus) {
+    var st = bus.stream
+    var healthy = true
+    while true {
+        let Some(b) = await bus.out.recv() else { break }
+        if healthy {
+            match await st.write_async(b) {
+                Ok(_) => {}
+                Err(_) => { healthy = false }
+            }
+        }
+    }
+    let r = st.shutdown(Shutdown.Both)
+}
+
+// The connection's reader: messages taken from the socket and dispatched,
+// until it ends; then the calls waiting are told why and the subscriptions
+// closed. Gives why it ended.
+async fun read_loop(bus: Bus, g: task.Group<()>) -> DbusError {
+    var st = bus.stream
+    var buf = bus.rest
+    var why = DbusError.Closed
+    var going = true
+    while going {
+        var at = 0
+        while going {
+            match length_at(buf, at) {
+                Ok(n) => {
+                    if n == 0 || buf.len() - at < n {
+                        break
+                    }
+                    match decode(buf[at:at + n]) {
+                        Ok(m) => { await dispatch(bus, g, m) }
+                        Err(e) => {
+                            why = e
+                            going = false
+                        }
+                    }
+                    at += n
+                }
+                Err(e) => {
+                    why = e
+                    going = false
+                }
+            }
+        }
+        if !going {
+            break
+        }
+        if at > 0 {
+            buf = buf[at:]
+        }
+        match await st.read_async(READ_CHUNK) {
+            Ok(chunk) => {
+                if chunk.len() == 0 {
+                    going = false
+                } else {
+                    buf.extend(chunk)
+                }
+            }
+            Err(e) => {
+                why = DbusError.Io(e)
+                going = false
+            }
+        }
+    }
+    let (calls, queues) = await bus.core.end(why)
+    for ch in calls {
+        let r = await ch.try_send(Err(why))
+    }
+    for q in queues {
+        await q.close()
+    }
+    // the socket shut, so the bus sees the end even while the writer drains
+    let r = st.shutdown(Shutdown.Read)
+    return why
+}
+
+// One message read: a reply to its call, a signal to its subscriptions, a
+// method call to a task of the group that answers it.
+async fun dispatch(bus: Bus, g: task.Group<()>, m: Message) {
+    if m.kind == MessageKind.Return || m.kind == MessageKind.Error {
+        match await bus.core.take(m.reply_serial) {
+            Some(ch) => { let r = await ch.try_send(Ok(m)) }
+            None => {}
+        }
+        return
+    }
+    if m.kind == MessageKind.Signal {
+        let queues = await bus.core.subscribers(m)
+        for q in queues {
+            match await q.try_send(m) {
+                Ok(()) => {}
+                Err(_) => { await bus.core.note_dropped() }
+            }
+        }
+        return
+    }
+    let id = await g.spawn(async () => await answer(bus, m))
+}
+
+// The method call `m` answered, if its sender waits for a reply.
+async fun answer(bus: Bus, m: Message) {
+    let reply = await reply_to(bus, m)
+    if !m.expects_reply() {
+        return
+    }
+    match await bus.send(reply) {
+        Ok(_) => {}
+        Err(e) => {
+            // a reply the protocol can't carry (a handler's bad error name,
+            // values that don't fit): the caller gets Failed rather than
+            // waiting for its timeout
+            if e != DbusError.Closed {
+                let r = await bus.send(m.error(ERROR_FAILED, f"the reply couldn't be sent: {e}"))
+            }
+        }
+    }
+}
+
+// The reply to the method call `m`: the standard interfaces' answered here,
+// the rest by the object exported at its path.
+async fun reply_to(bus: Bus, m: Message) -> Message {
+    if m.interface == PEER {
+        if m.member == "Ping" && m.signature == "" {
+            return m.reply([])
+        }
+        if m.member == "GetMachineId" && m.signature == "" {
+            return match machine_id() {
+                Some(id) => m.reply([Value.Str(id)])
+                None => m.error(ERROR_FAILED, "no machine id")
+            }
+        }
+        return m.error(ERROR_UNKNOWN_METHOD, f"no method {m.member}({m.signature}) of {PEER}")
+    }
+    if m.interface == INTROSPECTABLE && m.member == "Introspect" && m.signature == "" {
+        let found = await bus.core.object_at(m.path)
+        let kids = await bus.core.children(m.path)
+        if found.is_none() && kids.len() == 0 && m.path != "/" {
+            return m.error(ERROR_UNKNOWN_OBJECT, f"no object at {m.path}")
+        }
+        let ifaces = match found {
+            Some(o) => o.interfaces
+            None => []
+        }
+        return m.reply([Value.Str(introspection_xml(ifaces, kids))])
+    }
+    let Some(obj) = await bus.core.object_at(m.path) else {
+        return m.error(ERROR_UNKNOWN_OBJECT, f"no object at {m.path}")
+    }
+    if m.interface == PROPERTIES {
+        return await properties(obj, m)
+    }
+    var iface: Option<Interface> = None
+    if m.interface != "" {
+        iface = obj.interface_named(m.interface)
+        if iface.is_none() {
+            return m.error(ERROR_UNKNOWN_INTERFACE, f"no interface {m.interface} at {m.path}")
+        }
+    } else {
+        for i in obj.interfaces {
+            if iface.is_none() && i.method_named(m.member).is_some() {
+                iface = Some(i)
+            }
+        }
+    }
+    let Some(i) = iface else {
+        return m.error(ERROR_UNKNOWN_METHOD, f"no method {m.member} at {m.path}")
+    }
+    let Some(info) = i.method_named(m.member) else {
+        return m.error(ERROR_UNKNOWN_METHOD, f"no method {m.member} of {i.name}")
+    }
+    if info.args != m.signature {
+        return m.error(ERROR_INVALID_ARGS, f"{i.name}.{m.member} takes ({info.args}), not ({m.signature})")
+    }
+    let answered = await obj.handler(Request.Call(m))
+    return match answered {
+        Return(vs) => {
+            let got = signature_of(vs)
+            if got != info.result {
+                m.error(ERROR_FAILED, f"{i.name}.{m.member} gives ({info.result}); its handler gave ({got})")
+            } else {
+                m.reply(vs)
+            }
+        }
+        Error(name, text) => m.error(name, text)
+    }
+}
+
+// `org.freedesktop.DBus.Properties`' answer, through the handler of `obj`.
+async fun properties(obj: Exported, m: Message) -> Message {
+    if m.member == "Get" && m.signature == "ss" {
+        let iname = m.body[0].as_str().unwrap_or("")
+        let pname = m.body[1].as_str().unwrap_or("")
+        return match await property_value(obj, m.path, iname, pname) {
+            Ok(v) => m.reply([Value.Variant(v)])
+            Err((name, text)) => m.error(name, text)
+        }
+    }
+    if m.member == "GetAll" && m.signature == "s" {
+        let iname = m.body[0].as_str().unwrap_or("")
+        var es: [(str, Value)] = []
+        var found = iname == ""
+        for i in obj.interfaces {
+            if iname == "" || i.name == iname {
+                found = true
+                for p in i.properties {
+                    match await property_value(obj, m.path, i.name, p.name) {
+                        Ok(v) => es.push((p.name, v))
+                        Err((name, text)) => { return m.error(name, text) }
+                    }
+                }
+            }
+        }
+        if !found {
+            return m.error(ERROR_UNKNOWN_INTERFACE, f"no interface {iname} at {m.path}")
+        }
+        return m.reply([dict_sv(es)])
+    }
+    if m.member == "Set" && m.signature == "ssv" {
+        let iname = m.body[0].as_str().unwrap_or("")
+        let pname = m.body[1].as_str().unwrap_or("")
+        let v = m.body[2].inner()
+        let Some(i) = obj.interface_named(iname) else {
+            return m.error(ERROR_UNKNOWN_INTERFACE, f"no interface {iname} at {m.path}")
+        }
+        let Some(p) = i.property_named(pname) else {
+            return m.error(ERROR_UNKNOWN_PROPERTY, f"no property {pname} of {iname}")
+        }
+        if !p.writable {
+            return m.error(ERROR_PROPERTY_READ_ONLY, f"{iname}.{pname} is read-only")
+        }
+        if v.signature() != p.signature {
+            return m.error(ERROR_INVALID_ARGS, f"{iname}.{pname} is '{p.signature}', not '{v.signature()}'")
+        }
+        return match await obj.handler(Request.Set(m.path, iname, pname, v)) {
+            Return(_) => m.reply([])
+            Error(name, text) => m.error(name, text)
+        }
+    }
+    return m.error(ERROR_UNKNOWN_METHOD, f"no method {m.member}({m.signature}) of {PROPERTIES}")
+}
+
+// The property `pname` of `iname` of `obj` at `path`, from its handler,
+// checked against its signature; the error to reply otherwise.
+async fun property_value(obj: Exported, path: str, iname: str, pname: str) -> Result<Value, (str, str)> {
+    let Some(i) = obj.interface_named(iname) else {
+        return Err((ERROR_UNKNOWN_INTERFACE, f"no interface {iname} at {path}"))
+    }
+    let Some(p) = i.property_named(pname) else {
+        return Err((ERROR_UNKNOWN_PROPERTY, f"no property {pname} of {iname}"))
+    }
+    return match await obj.handler(Request.Get(path, iname, pname)) {
+        Return(vs) => {
+            if vs.len() != 1 || vs[0].signature() != p.signature {
+                Err((ERROR_FAILED, f"{iname}.{pname} is '{p.signature}'; its handler gave ({signature_of(vs)})"))
+            } else {
+                Ok(vs[0])
+            }
+        }
+        Error(name, text) => Err((name, text))
+    }
+}
+
+// The machine's id, as `Peer.GetMachineId` gives it.
+fun machine_id() -> Option<str> {
+    for p in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+        match fs.read_to_string(p) {
+            Ok(t) => {
+                let id = t.trim()
+                if id.len() > 0 {
+                    return Some(id)
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    return None
+}

@@ -213,6 +213,9 @@ struct Loop {
     // the variables beside the counter that are so many times it, and the
     // temporary each goes up by in a turn
     paces: [(Form, int32, int32)],
+    // the addresses made from one of these (`moved_base`): from which, how many
+    // bytes on, its temporary
+    moved: [(int32, int32, int32)],
     // the counter shifted by so many bits, made as each turn begins
     shifted: [int32: int32],
     // the checked sums, whether their checks are to go, and those that do
@@ -399,7 +402,7 @@ fun loop_at(f: IrFunc, head: int32, latch: int32) -> Option<Loop> {
     return Some(Loop {
         f: f, defs: defs, head: head, latches: latches, entries: entries, way_in: way_in(f, reach, entries), blocks: blocks, inside: inside,
         stores: stores, store_at: store_at, clobbered: clobbered, steps: steps, param_writes: [], elem_refs: false, retains: false, elem_cows: false,
-        counter: -1, test_block: -1, up: true, ahead: 0, closed: false, guards: [], cuts: [], exprs: [], types: [], vals: vals, held: [:], early: [], addressed: addressed, made: [:], sums: [], bases: [], paces: [], shifted: [:], sums_checked: [:], trusting: false, dropped: [:], tested: [], indexes: [], fitting: [], short: [], hopeless: false,
+        counter: -1, test_block: -1, up: true, ahead: 0, closed: false, guards: [], cuts: [], exprs: [], types: [], vals: vals, held: [:], early: [], addressed: addressed, made: [:], sums: [], bases: [], paces: [], moved: [], shifted: [:], sums_checked: [:], trusting: false, dropped: [:], tested: [], indexes: [], fitting: [], short: [], hopeless: false,
         cur: -1, pre: [],
     })
 }
@@ -2085,11 +2088,18 @@ impl Loop {
         }
         p.scale = scale as int32
         p.shift = shift
+        // aarch64 adds the counter or an offset to a register, not both: a
+        // row of vectors read at `i + 4` starts there (MYLA-2290)
+        let moved = cg.a64 && (by_vector || shift > 0) && off != 0
+        if moved {
+            p.base = self.moved_base(p.base, p.off)
+            p.off = 0
+        }
         // (`elem` skips a list's head)
         if scale > 0 { p.off -= 16 }
         // one operand at each use on x86-64, on aarch64 when nothing has to
         // be added to it; else an address for all
-        let each = uses == 1 || shift > 0 || (addressed && !cg.wasm && (!cg.a64 || (rest.c == 0 && (by_vector || scale == a.stride as int64))))
+        let each = uses == 1 || shift > 0 || (addressed && !cg.wasm && (!cg.a64 || moved || (rest.c == 0 && (by_vector || scale == a.stride as int64))))
         p.use = if !plain { Use.Whole } else if scale == 0 || each { Use.Each } else { Use.Once }
         return p
     }
@@ -2129,6 +2139,15 @@ impl Loop {
         let t = self.temp(Type.TPtr)
         self.add(Inst.Elem(t, cell, x, stride, is_str, false, Pos { line: 0, col: 0 }))
         self.bases.push((e, form, stride, t))
+        return t
+    }
+
+    // The address `off` bytes from the temporary `base`, one for all rows there.
+    fun moved_base(var self, base: int32, off: int32) -> int32 {
+        for m in self.moved { if m.0 == base && m.1 == off { return m.2 } }
+        let t = self.temp(Type.TPtr)
+        self.add(Inst.Offset(t, base, off))
+        self.moved.push((base, off, t))
         return t
     }
 

@@ -333,11 +333,11 @@ From [[Language/Standard-library/Bigint]].
 
 **std.bigint**
 
-- Integers of any size ([[MYLA-345]]). A `BigInt` is a sign and a magnitude of 32-bit limbs. It has the operators `+ - * / %` and `< <= > >=`, `==`, a hash, so it can be a map key, and `Format`. It is read and written in any radix from 2 to 36, and big numbers are multiplied, divided, read and written faster than in quadratic time. The module imports [[Language/Standard-library/Fmt]], and std.list (`filled`, `extend`).
+- Integers of any size ([[MYLA-345]]). A `BigInt` is a sign and a magnitude of 64-bit limbs. It has the operators `+ - * / %` and `< <= > >=`, `==`, a hash, so it can be a map key, and `Format`. It is read and written in any radix from 2 to 36, and big numbers are multiplied, divided, read and written faster than in quadratic time. The module imports [[Language/Standard-library/Fmt]], and std.list (`filled`, `extend`).
 
 **Arithmetic**
 
-- A number holds at most 2^26 - 1 limbs of 32 bits (2,147,483,616 bits, 256 MiB), so its bit length, and the position of any of its bits, is an `int` ([[MYLA-550]]: `from_int(5i64).shl(2147483646).bit_len()` was -2147483647 in a plain build and an overflow checked). An operation whose result would be larger is a runtime error (D184): `shl` and `pow` say so before they compute, naming the shift or the exponent (`bigint.shl: a shift of 2147483646 makes more than 2147483616 bits`), a product of operands that are together too long is `bigint: a product of more than 2147483616 bits`, and any other result `bigint: a number of more than 2147483616 bits`.
+- A number holds at most 2,147,483,616 bits (2^31 - 32, 256 MiB), so its bit length, and the position of any of its bits, is an `int` ([[MYLA-550]]: `from_int(5i64).shl(2147483646).bit_len()` was -2147483647 in a plain build and an overflow checked). An operation whose result would be larger is a runtime error (D184): `shl` and `pow` say so before they compute, naming the shift or the exponent (`bigint.shl: a shift of 2147483646 makes more than 2147483616 bits`), a product of operands that are together too long is `bigint: a product of more than 2147483616 bits`, and any other result `bigint: a number of more than 2147483616 bits`.
 
 **Comparing, hashing, converting**
 
@@ -345,27 +345,28 @@ From [[Language/Standard-library/Bigint]].
 
 ### How it works
 
-The magnitude is a `[uint32]`, least significant limb first, with no high zero limbs; a product of two limbs and a carry fits a `uint64`. Zero is the empty list and never negative, so every value has exactly one form.
+The magnitude is a `[uint64]`, least significant limb first, with no high zero limbs. Zero is the empty list and never negative, so every value has exactly one form.
 
-- **Multiplication** is schoolbook while the shorter operand has fewer than 64 limbs, and Karatsuba's above; a square is schoolbook below 128 limbs, where the products of two different limbs are made once. An operand more than twice as long as the other is cut into pieces of the other's length.
-- **Division** is Knuth's algorithm D (TAOCP 4.3.1). When the divisor and the quotient both have 80 limbs or more it is Burnikel and Ziegler's recursive division ("Fast recursive division", 1998), which costs a small multiple of a multiplication.
-- **Text** is split by divide and conquer on the powers radix^(k·2^i), where radix^k is the largest power of the radix in a limb (10^9 for decimal). Writing divides a number by the power with about half its limbs and writes the quotient and the remainder; reading multiplies the value of the high digits by a power and adds the low ones'. Small pieces, below 40 limbs or 360 digits, are written by repeated division by radix^k and read by repeated multiplication. A radix that is a power of two is read off the bits.
+- **The limbs** had 32 bits until [[MYLA-2306]]. A row of limbs is multiplied by halves: four products a limb, whose sums need no carry. With `mul_high` and the carry from the sums' top bits (`carry_of`) a row is up to 1.5 times as fast on x86-64 and aarch64, but on wasm32, where `mul_high` is its body, a product took up to three times as long as with 32-bit limbs ([[MYLA-2352]]). Carries and borrows are computed without a branch: they are random, so half of the branches would be foreseen wrongly, which made the division of 32-bit limbs three times slower than it needed to be.
+- **Multiplication** is schoolbook while the shorter operand has fewer than 32 limbs, and Karatsuba's above; a square is schoolbook below 64 limbs, where the products of two different limbs are made once. An operand more than twice as long as the other is cut into pieces of the other's length.
+- **Division** is Knuth's algorithm D (TAOCP 4.3.1). A quotient limb is estimated by two multiplications with the reciprocal of the divisor's top limb (Möller and Granlund, "Improved division by invariant integers", 2011), as no processor's 128-bit division is at hand. When the divisor and the quotient both have 40 limbs or more it is Burnikel and Ziegler's recursive division ("Fast recursive division", 1998), which costs a small multiple of a multiplication.
+- **Text** is split by divide and conquer on the powers radix^(k·2^i), where radix^k is the largest power of the radix in a limb (10^19 for decimal). Writing divides a number by the power with about half its limbs and writes the quotient and the remainder; reading multiplies the value of the high digits by a power and adds the low ones'. Small pieces, below 20 limbs or 360 digits, are written by repeated division by radix^k and read by repeated multiplication. A radix that is a power of two is read off the bits.
 
-The results were checked against Python's integers on 9,600 random cases natively, 600 of them also interpreted and 3,300 on wasm32: sums, products, the three divisions, powers, comparison, radix conversion both ways and shifts, on operands of 1 to 6,000 digits (dividends of up to 12,000), with zero, both signs, limbs of all ones, divisors next to the dividend and quotients of limbs all ones. The same cases pass with the thresholds set to 2 to 4 limbs and 10 digits, which takes each recursion down to its smallest pieces. The module's cases pin a representative set.
+The results were checked against Python's integers on random cases: 5,000 natively, 2,000 on wasm32, 1,000 on aarch64 and 300 interpreted, each a sum, difference, product, square, division, two shifts and text in three radixes, on operands of up to 1,200 words of 32 bits (dividends of up to 2,400), with zero, both signs, limbs of all ones and divisors next to the dividend. The same cases pass with the thresholds set to 1 or 2 limbs and 19 digits, which takes each recursion down to its smallest pieces. The module's cases pin a representative set, and the edges of limbs of both 32 and 64 bits.
 
 ### Speed
 
-Natively, best of 5 runs, on a machine shared with other work (runs vary by about 15 %); Python 3.13 on the same machine for comparison:
+Natively on x86-64, best of 40 runs, on a machine shared with other work (runs vary by about 5 %); Python 3.13 on the same machine for comparison (2026-12-27, [[MYLA-2306]], which has more sizes and targets):
 
-| Operation | std.bigint | Python |
-| --- | --- | --- |
-| Multiplying two 10,000-digit numbers | 0.81 ms | 0.34 ms |
-| `pow(3, 100000)` | 3.4 ms | 1.2 ms |
-| Dividing a 20,000-digit number by a 10,000-digit one | 2.1 ms | 0.69 ms |
-| Reading 100,000 digits | 36 ms | 12 ms |
-| Writing 100,000 digits | 85 ms | 25 ms |
+| Operation | std.bigint | with 32-bit limbs, before | Python |
+| --- | --- | --- | --- |
+| Multiplying two 10,000-digit numbers | 0.35 ms | 0.41 ms | 0.38 ms |
+| `pow(3, 100000)` | 1.3 ms | 1.4 ms | 1.4 ms |
+| Dividing a 20,000-digit number by a 10,000-digit one | 0.70 ms | 1.3 ms | 0.79 ms |
+| Reading 100,000 digits | 15 ms | 17 ms | 12 ms |
+| Writing 100,000 digits | 29 ms | 49 ms | 27 ms |
 
-Writing by repeated division by 10^9 instead takes 700 ms for 100,000 digits, and reading by repeated multiplication 123 ms; with algorithm D in place of the recursive division, writing takes 355 ms. Karatsuba's threshold is high because each level of it makes several new lists, which cost more in Myla than in C: at 1,024 limbs a product takes 0.72 ms, against 1.63 ms by schoolbook alone.
+Karatsuba's threshold is high because each level of it makes several new lists, which cost more in Myla than in C.
 
 ## Random
 

@@ -11,7 +11,7 @@ Found by [[Project/Review-2026-11-12]] (the line on [[MYLA-554]]: the comments t
 - [[lib/std/task.my#L498-L502]], above `Fifo`: "(`std.deque` would do, but importing it costs every program that imports `std.task` about 2.5 ms of checking.)" (written with [[MYLA-351]])
 - [[lib/std/time.my#L28-L32]], above `pad`: "Not `std.fmt`'s own: importing it and `std.num` would cost every program that imports `std.time`, `std.test` among them, 16 ms of checking." (written with [[MYLA-334]])
 
-The comments of the same kind that [[MYLA-553]] wrote already give a figure measured with the lazy modules ([[lib/std/fs.my#L735-L738]], [[lib/std/net.my#L1727-L1730]], [[lib/std/archive.my#L1076-L1080]], [[lib/std/compress.my#L2402-L2406]]), and so does [[selfhost/checker.my#L4480-L4485]].
+The comments of the same kind that [[MYLA-553]] wrote already give a figure measured with the lazy modules ([[lib/std/fs.my#L735-L738]], [[lib/std/net.my#L1727-L1730]], [[lib/std/archive.my#L1076-L1080]], [[lib/std/compress/compress.my]]), and so does [[selfhost/checker.my#L4480-L4485]].
 
 Measured by [[MYLA-554]] on `2ceef83` (`valgrind --tool=callgrind`, `build/myla check` with the library the tool carries, instructions of the whole run):
 

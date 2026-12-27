@@ -1,0 +1,182 @@
+// std.font.cache: glyph masks kept between draws. Internal to std.font.
+
+import std.draw as draw
+from std.draw import Mask, Canvas, FillRule
+from std.linalg.vector32 import vec2
+from std.linalg.matrix32 import translation2d, scaling2d
+import std.float as fl // `floor`, `to_bits`
+import std.list as list_m // `sort_by`
+import std.map as map_m // `get`
+from .sfnt import Font
+from .layout import render_glyph, TextLayout
+from .find import FontSet, empty_font
+
+// --- the glyph cache -----------------------------------------------------------
+
+// Letters that were drawn already, to be used again. Made by `glyph_cache`.
+// Its fields are its own.
+pub struct GlyphCache {
+    priv font: Font,
+    priv fonts: [Font],
+    priv cache: [(int, int, uint32, int): Mask],
+    priv limit: int,
+    priv size: int,
+    priv tick: int64,
+    priv used: [(int, int, uint32, int): int64],
+}
+
+// An empty cache for `f`, unbounded.
+pub fun glyph_cache(f: Font) -> GlyphCache {
+    return GlyphCache { font: f, fonts: [f], cache: [:], limit: 0, size: 0, tick: 0, used: [:] }
+}
+
+// An empty cache for the faces of a font set (its first face must be
+// there: a set without faces is a set of no glyphs, whose cache gives
+// none).
+pub fun glyph_cache_for(set: FontSet) -> GlyphCache {
+    let first = if set.faces.len() > 0 { set.faces[0] } else { empty_font() }
+    return GlyphCache { font: first, fonts: set.faces, cache: [:], limit: 0, size: 0, tick: 0, used: [:] }
+}
+
+impl GlyphCache {
+    // A cache that keeps about this many bytes of letters at most and forgets
+    // those unused for longest; 0 for no limit.
+    fun with_limit(self, bytes: int) -> GlyphCache {
+        var c = self
+        c.limit = if bytes > 0 { bytes } else { 0 }
+        if c.limit == 0 {
+            c.used = [:]
+        } else {
+            // the masks already there count as used in no order
+            for k in c.cache.keys() {
+                if !c.used.contains(k) {
+                    c.tick += 1
+                    c.used[k] = c.tick
+                }
+            }
+            if c.size > c.limit {
+                c.evict((-1, -1, 0u32, -1))
+            }
+        }
+        return c
+    }
+
+    // The bytes of the masks the cache holds.
+    fun bytes(self) -> int {
+        return self.size
+    }
+
+    // Drops the least recently used masks but `keep` until the masks are
+    // within three quarters of the limit.
+    priv fun evict(var self, keep: (int, int, uint32, int)) {
+        let used = self.used
+        var keys = used.keys()
+        keys.sort_by((a, b) => used[a] < used[b])
+        let goal = self.limit - self.limit / 4
+        for k in keys {
+            if self.size <= goal {
+                break
+            }
+            if k == keep {
+                continue
+            }
+            self.size -= self.cache[k].image.data.len()
+            self.cache.remove(k)
+            self.used.remove(k)
+        }
+    }
+
+    // The mask of glyph `g` at `px` with its pen at `(x, y)` (pixels, the
+    // baseline): the pen's x rounded to a quarter pixel, its y to a pixel.
+    fun mask(var self, g: int, px: float32, x: float32, y: float32) -> Mask {
+        return self.face_mask(0, g, px, x, y)
+    }
+
+    // `mask` for glyph `g` of face `face` (an index of `fonts`).
+    priv fun face_mask(var self, face: int, g: int, px: float32, x: float32, y: float32) -> Mask {
+        let fx = (x as float64).floor()
+        var ix = fx as int
+        var q = (((x as float64) - fx) * 4.0 + 0.5).floor() as int
+        if q >= 4 {
+            q = 0
+            ix += 1
+        }
+        let iy = ((y as float64) + 0.5).floor() as int
+        let key = (face, g, px.to_bits(), q)
+        let m = match self.cache.get(key) {
+            Some(m) => m
+            None => {
+                let f = self.face(face)
+                let r = render_glyph(f, g, px, (q as float32) * 0.25f32)
+                self.cache[key] = r
+                self.size += r.image.data.len()
+                r
+            }
+        }
+        if self.limit > 0 {
+            self.tick += 1
+            self.used[key] = self.tick
+            if self.size > self.limit {
+                self.evict(key)
+            }
+        }
+        return Mask { image: m.image, x: m.x + ix, y: m.y + iy }
+    }
+
+    // The masks of a layout's glyphs with its top left corner at `(x, y)`,
+    // ready for `c.fill_mask(m, paint)`; glyphs without an outline left out.
+    fun masks(var self, l: TextLayout, x: float32, y: float32) -> [Mask] {
+        var out: [Mask] = []
+        for p in l.glyphs {
+            let m = self.face_mask(p.face, p.glyph, l.px, x + p.x, y + p.y)
+            if m.image.width > 0 {
+                out.push(m)
+            }
+        }
+        return out
+    }
+
+    // How many masks the cache holds.
+    fun count(self) -> int {
+        return self.cache.len()
+    }
+
+    // Face `i` of the cache's faces (the first for an index past them).
+    fun face(self, i: int) -> Font {
+        return if i >= 0 && i < self.fonts.len() { self.fonts[i] } else { self.font }
+    }
+
+    // The letters of a layout for the canvas `c`, with the top left corner at
+    // `(x, y)`. They follow the canvas when it is moved, scaled or turned.
+    fun masks_on(var self, c: Canvas, l: TextLayout, x: float32, y: float32) -> [Mask] {
+        let m = c.transform
+        let k = m.x_axis.x
+        if m.x_axis.y == 0.0f32 && m.y_axis.x == 0.0f32 && m.y_axis.y == k && k > 0.0f32 {
+            let tx = m.z_axis.x
+            let ty = m.z_axis.y
+            var out: [Mask] = []
+            for p in l.glyphs {
+                let r = self.face_mask(p.face, p.glyph, l.px * k, k * (x + p.x) + tx, k * (y + p.y) + ty)
+                if r.image.width > 0 {
+                    out.push(r)
+                }
+            }
+            return out
+        }
+        let clip = c.clip_bounds()
+        var out: [Mask] = []
+        for p in l.glyphs {
+            let f = self.face(p.face)
+            let Some(o) = f.outline(p.glyph) else {
+                continue
+            }
+            let s = f.scale(l.px)
+            let place = m * translation2d(vec2(x + p.x, y + p.y)) * scaling2d(vec2(s, -s))
+            let r = draw.rasterize_clipped(o.transformed(place), clip, FillRule.NonZero)
+            if r.image.width > 0 {
+                out.push(r)
+            }
+        }
+        return out
+    }
+}

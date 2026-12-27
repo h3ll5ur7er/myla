@@ -54,6 +54,8 @@ From [[Language/Standard-library/Font]].
 
 **std.font**
 
+The module is a folder ([[MYLA-2004]]): [[lib/std/font/font.my]] passes on what is public and has the text methods of a canvas (`fill_text`, `fill_masks`); the parts are internal: `sfnt` (the tables, the metrics, the character map), `outline`, `shape` (GSUB), `layout` (and masks), `find` (font sets, the system's fonts), `cache`, `sample` (a small font made in memory, which the cases of three parts and `cases` use) and `cases` (the tests of the whole, which no program loads).
+
 - TrueType fonts ([[MYLA-969]], D313): `.ttf` files and `.ttc` collections parsed, glyph outlines as std.draw paths ([[Language/Standard-library/Draw]]), glyphs rasterised unhinted into coverage masks at a quarter of a pixel, and a simple text layout: characters to glyphs through `cmap`, advances, `kern` pairs, lines broken within a width at Unicode's line-break opportunities and at `\n`, carets at grapheme clusters (both from [[Language/Standard-library/Unicode]]), left, centred or right aligned. That is enough for Latin, Greek and Cyrillic UI text. The plan is [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.font: TrueType and text (MYLA-969)]].
 
 **Fonts**

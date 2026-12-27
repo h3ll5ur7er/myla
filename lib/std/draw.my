@@ -22,7 +22,7 @@ from std.linalg.algebra import Identity
 import std.float as fl // floor, ceil, sqrt, sin, cos, tan, acos, atan2, PI
 import std.list as list_m // filled, extend, reversed, truncate
 import std.option as option_m // unwrap_or
-import std.pixels as pixels // blend_opaque
+import std.pixels as pixels // blend_opaque, blend_any, blend_over
 from std.simd import native
 
 // The default flattening tolerance: a curve's line segments stay within a
@@ -1728,9 +1728,15 @@ impl Canvas {
                         span_lo = x
                         span_hi = stop
                     } else if a != 0 {
-                        // what is left of an opaque span, or all of it
+                        // four pixels at once, then what is left of the span
+                        // (all of it in the interpreter)
                         var rest = x
-                        if quick { rest += dd.blend_opaque(out + x * 4, stop - x, ra, ga, ba, na) }
+                        if quick {
+                            rest += dd.blend_opaque(out + x * 4, stop - x, ra, ga, ba, na)
+                            if rest == x {
+                                rest += dd.blend_any(out + x * 4, stop - x, ra, ga, ba, na)
+                            }
+                        }
                         for xs in rest..stop {
                             let i = out + xs * 4
                             let da = dd[i + 3] as int
@@ -1822,13 +1828,27 @@ impl Canvas {
         if r.w == 0 || cov == 0 {
             return
         }
+        let plain = src.layout == Layout.Rgba && !self.masked
+        // a row in RGBA, its alpha times the clip's coverage
+        var row: [uint8] = if plain { [] } else { list_m.filled(r.w * 4, 0u8) }
+        var d = self.image.data
+        self.image.data = []
         for py in r.y..r.y + r.h {
-            for px in r.x..r.x + r.w {
-                let c = src.color_at(px - x, py - y)
-                let k = if self.masked { div255(cov * self.clip_at(px, py)) } else { cov }
-                self.blend(self.index(px, py), c.r as int, c.g as int, c.b as int, c.a as int, k)
+            let to = self.index(r.x, py)
+            let at = (py - y) * src.width + r.x - x
+            if plain {
+                d.blend_over(to, src.data, at * 4, r.w, cov)
+                continue
             }
+            row.take_rgba(src, at)
+            if self.masked {
+                for i in 0..r.w {
+                    row[4 * i + 3] = div255((row[4 * i + 3] as int) * div255(cov * self.clip_at(r.x + i, py))) as uint8
+                }
+            }
+            d.blend_over(to, row, 0, r.w, if self.masked { 255 } else { cov })
         }
+        self.image.data = d
     }
 
     // Draws the picture so that it fills the rectangle `dst`.
@@ -1895,49 +1915,11 @@ impl Canvas {
         if l.opacity == 0 {
             return
         }
-        // `blend` written out over the list taken out of the canvas (a
-        // call a pixel costs more than the blend)
-        let cov = l.opacity
-        let sd = src.data
-        let pw = self.image.width
         var d = self.image.data
         self.image.data = []
         for y in 0..src.height {
-            var j = y * src.width * 4
-            var i = ((sy + y - self.oy) * pw + sx - self.ox) * 4
-            for x in 0..src.width {
-                let sa = sd[j + 3] as int
-                if sa != 0 {
-                    let a = if cov == 255 { sa } else { ((sa * cov + 128) * 257) >> 16 }
-                    let r = sd[j] as int
-                    let g = sd[j + 1] as int
-                    let b = sd[j + 2] as int
-                    if a == 255 {
-                        d[i] = r as uint8
-                        d[i + 1] = g as uint8
-                        d[i + 2] = b as uint8
-                        d[i + 3] = 255u8
-                    } else if a != 0 {
-                        let da = d[i + 3] as int
-                        let na = 255 - a
-                        if da == 255 {
-                            d[i] = ((((d[i] as int) * na + r * a + 128) * 257) >> 16) as uint8
-                            d[i + 1] = ((((d[i + 1] as int) * na + g * a + 128) * 257) >> 16) as uint8
-                            d[i + 2] = ((((d[i + 2] as int) * na + b * a + 128) * 257) >> 16) as uint8
-                        } else {
-                            let oa = a * 255 + da * na
-                            let half = oa / 2
-                            let dw = da * na
-                            d[i] = ((r * a * 255 + (d[i] as int) * dw + half) / oa) as uint8
-                            d[i + 1] = ((g * a * 255 + (d[i + 1] as int) * dw + half) / oa) as uint8
-                            d[i + 2] = ((b * a * 255 + (d[i + 2] as int) * dw + half) / oa) as uint8
-                            d[i + 3] = ((oa + 127) / 255) as uint8
-                        }
-                    }
-                }
-                j += 4
-                i += 4
-            }
+            let to = ((sy + y - self.oy) * self.image.width + sx - self.ox) * 4
+            d.blend_over(to, src.data, y * src.width * 4, src.width, l.opacity)
         }
         self.image.data = d
     }
@@ -1977,6 +1959,24 @@ impl Canvas {
             return cov
         }
         return blurred(cov, blur, r, b)
+    }
+}
+
+impl [uint8] {
+    // Fills this list with the RGBA of the pixels of `src` from number `at` on.
+    priv fun take_rgba(var self, src: Image8, at: int) {
+        let ch = src.layout.channels()
+        // where green and blue stand after red, and alpha, if there is one
+        let step = if ch < 3 { 0 } else { 1 }
+        let alpha = ch % 2 == 0
+        var j = at * ch
+        for i in 0..self.len() / 4 {
+            self[4 * i] = src.data[j]
+            self[4 * i + 1] = src.data[j + step]
+            self[4 * i + 2] = src.data[j + 2 * step]
+            self[4 * i + 3] = if alpha { src.data[j + ch - 1] } else { 255u8 }
+            j += ch
+        }
     }
 }
 

@@ -1,0 +1,384 @@
+// std.dbus.objects: interfaces served, signals and what matches them,
+// introspection. Internal to std.dbus.
+
+import ..task as task
+import ..str as str_m // `replace`, `starts_with`
+import ..list as list_m // `extend`
+from .values import PEER, INTROSPECTABLE, PROPERTIES, ERROR_FAILED, Value, type_end, valid_signature, single_type, valid_member, valid_interface
+from .message import MessageKind, Message
+
+// --- serving objects -------------------------------------------------------------------
+
+// A method's description: its name, its arguments' signature, its result's.
+#derive(Eq)
+pub struct MethodInfo {
+    name: str,
+    args: str,
+    result: str,
+}
+
+// A property's description: its name, its signature, whether it may be set.
+#derive(Eq)
+pub struct PropertyInfo {
+    name: str,
+    signature: str,
+    writable: bool,
+}
+
+// A signal's description: its name and its values' signature.
+#derive(Eq)
+pub struct SignalInfo {
+    name: str,
+    signature: str,
+}
+
+// The description of what an object offers: methods, properties and signals.
+// Make one with `interface(name)`. Calls that don't fit it are refused.
+#derive(Eq)
+pub struct Interface {
+    name: str,
+    priv methods: [MethodInfo],
+    priv properties: [PropertyInfo],
+    priv signals: [SignalInfo],
+}
+
+// An interface without members yet: `interface("org.example.Counter")
+// .method("Add", "i", "i").property("Count", "i")`.
+pub fun interface(name: str) -> Interface {
+    return Interface { name: name, methods: [], properties: [], signals: [] }
+}
+
+impl Interface {
+    // With the method `name`, taking `args` and giving `result` (signatures).
+    fun method(self, name: str, args: str, result: str) -> Interface {
+        var i = self
+        i.methods.push(MethodInfo { name: name, args: args, result: result })
+        return i
+    }
+
+    // With the read-only property `name` of the signature `signature`.
+    fun property(self, name: str, signature: str) -> Interface {
+        var i = self
+        i.properties.push(PropertyInfo { name: name, signature: signature, writable: false })
+        return i
+    }
+
+    // With the property `name`, which `Properties.Set` may set.
+    fun writable_property(self, name: str, signature: str) -> Interface {
+        var i = self
+        i.properties.push(PropertyInfo { name: name, signature: signature, writable: true })
+        return i
+    }
+
+    // With the signal `name`, carrying values of `signature`.
+    fun signal(self, name: str, signature: str) -> Interface {
+        var i = self
+        i.signals.push(SignalInfo { name: name, signature: signature })
+        return i
+    }
+
+    priv fun method_named(self, name: str) -> Option<MethodInfo> {
+        for m in self.methods {
+            if m.name == name {
+                return Some(m)
+            }
+        }
+        return None
+    }
+
+    priv fun property_named(self, name: str) -> Option<PropertyInfo> {
+        for p in self.properties {
+            if p.name == name {
+                return Some(p)
+            }
+        }
+        return None
+    }
+
+    // What makes it no interface to export, or "".
+    priv fun problem(self) -> str {
+        if !valid_interface(self.name) {
+            return f"'{self.name}' is no interface name"
+        }
+        for m in self.methods {
+            if !valid_member(m.name) || !valid_signature(m.args) || !valid_signature(m.result) {
+                return f"the method '{m.name}' ({m.args}) -> ({m.result}) of {self.name}"
+            }
+        }
+        for p in self.properties {
+            if !valid_member(p.name) || !single_type(p.signature) {
+                return f"the property '{p.name}' of '{p.signature}' of {self.name}"
+            }
+        }
+        for s in self.signals {
+            if !valid_member(s.name) || !valid_signature(s.signature) {
+                return f"the signal '{s.name}' ({s.signature}) of {self.name}"
+            }
+        }
+        return ""
+    }
+}
+
+// What an exported object's handler is asked.
+pub enum Request {
+    // a method call of one of its interfaces, its arguments checked against
+    // the method's signature
+    Call(Message)
+    // a property's value: the object's path, the interface, the property
+    Get(str, str, str)
+    // a property set: the path, the interface, the property, the value (of
+    // the property's signature)
+    Set(str, str, str, Value)
+}
+
+// A handler's answer.
+pub enum Reply {
+    // the method's results (a `Get`'s: the property's value; a `Set`'s:
+    // none)
+    Return([Value])
+    // an error's name and its text
+    Error(str, str)
+}
+
+// The answer `org.freedesktop.DBus.Error.Failed` with the text `text`.
+pub fun failed(text: str) -> Reply {
+    return Reply.Error(ERROR_FAILED, text)
+}
+
+// An object a connection serves.
+pub struct Exported {
+    path: str,
+    // every path below `path` too
+    tree: bool,
+    interfaces: [Interface],
+    handler: async (Request) -> Reply,
+}
+
+impl Exported {
+    fun interface_named(self, name: str) -> Option<Interface> {
+        for i in self.interfaces {
+            if i.name == name {
+                return Some(i)
+            }
+        }
+        return None
+    }
+}
+
+// --- signals ---------------------------------------------------------------------------
+
+// Which signals a subscription takes: every field "" matches anything.
+// Built with `rule()` and its methods; its `text()` is the bus's match rule.
+#derive(Eq)
+pub struct Rule {
+    priv sender: str,
+    priv path: str,
+    priv path_namespace: str,
+    priv interface: str,
+    priv member: str,
+    priv arg0: str,
+}
+
+// Every signal.
+pub fun rule() -> Rule {
+    return Rule { sender: "", path: "", path_namespace: "", interface: "", member: "", arg0: "" }
+}
+
+impl Rule {
+    // From the bus name `s` (a well-known name is followed to its owner).
+    fun sender(self, s: str) -> Rule {
+        var r = self
+        r.sender = s
+        return r
+    }
+
+    // From the object `p`.
+    fun path(self, p: str) -> Rule {
+        var r = self
+        r.path = p
+        return r
+    }
+
+    // From `p` or an object below it.
+    fun path_namespace(self, p: str) -> Rule {
+        var r = self
+        r.path_namespace = p
+        return r
+    }
+
+    // Of the interface `i`.
+    fun interface(self, i: str) -> Rule {
+        var r = self
+        r.interface = i
+        return r
+    }
+
+    // Named `m`.
+    fun member(self, m: str) -> Rule {
+        var r = self
+        r.member = m
+        return r
+    }
+
+    // Whose first value is the string `s`.
+    fun arg0(self, s: str) -> Rule {
+        var r = self
+        r.arg0 = s
+        return r
+    }
+
+    // The bus's match rule: `type='signal',interface='…',…`.
+    #test(rule().interface("org.a11y.atspi.Event.Object").member("StateChanged"))["type='signal',interface='org.a11y.atspi.Event.Object',member='StateChanged'"]
+    #test(rule().arg0("it's"))["type='signal',arg0='it'\\''s'"]
+    fun text(self) -> str {
+        var t = "type='signal'"
+        t = t + rule_part("sender", self.sender)
+        t = t + rule_part("path", self.path)
+        t = t + rule_part("path_namespace", self.path_namespace)
+        t = t + rule_part("interface", self.interface)
+        t = t + rule_part("member", self.member)
+        t = t + rule_part("arg0", self.arg0)
+        return t
+    }
+
+    // Whether the signal `m` matches, its sender compared with `owner` (the
+    // unique name the rule's sender had when subscribed; "" not to compare).
+    priv fun matches(self, m: Message, owner: str) -> bool {
+        if m.kind != MessageKind.Signal {
+            return false
+        }
+        if owner != "" && m.sender != owner {
+            return false
+        }
+        if self.path != "" && m.path != self.path {
+            return false
+        }
+        if self.path_namespace != "" && !in_namespace(m.path, self.path_namespace) {
+            return false
+        }
+        if self.interface != "" && m.interface != self.interface {
+            return false
+        }
+        if self.member != "" && m.member != self.member {
+            return false
+        }
+        if self.arg0 != "" {
+            let first = match m.arg(0) {
+                Some(v) => match v {
+                    Str(s) => s
+                    _ => ""
+                }
+                None => ""
+            }
+            if first != self.arg0 {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+fun rule_part(key: str, value: str) -> str {
+    if value == "" {
+        return ""
+    }
+    return "," + key + "='" + value.replace("'", "'\\''") + "'"
+}
+
+// Whether `path` is `ns` or below it.
+#test("/a/b", "/a")[true]
+#test("/ab", "/a")[false]
+#test("/x", "/")[true]
+pub fun in_namespace(path: str, ns: str) -> bool {
+    if ns == "/" || path == ns {
+        return true
+    }
+    return path.starts_with(ns + "/")
+}
+
+// The signals a `subscribe` takes, as they come: `next()` waits for the
+// next one.
+pub struct Subscription {
+    priv id: int,
+    priv rule: Rule,
+    priv queue: task.Channel<Message>,
+}
+
+impl Subscription {
+    // The next signal, waiting for it; `None` once the connection ended or
+    // the subscription was dropped.
+    async fun next(self) -> Option<Message> {
+        return await self.queue.recv()
+    }
+
+    // `next`, waiting at most `ms` milliseconds.
+    async fun next_timeout(self, ms: int) -> Option<Message> {
+        return match await self.queue.recv_timeout(ms) {
+            Ok(m) => Some(m)
+            Err(_) => None
+        }
+    }
+}
+
+// --- introspection ---------------------------------------------------------------------
+
+// The introspection XML of an object with `ifaces` (and the standard ones)
+// and the child nodes `kids`.
+pub fun introspection_xml(ifaces: [Interface], kids: [str]) -> str {
+    var x = "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n"
+    x = x + " \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>\n"
+    var all = standard_interfaces()
+    all.extend(ifaces)
+    for i in all {
+        x = x + interface_xml(i)
+    }
+    for k in kids {
+        x = x + f"  <node name=\"{k}\"/>\n"
+    }
+    return x + "</node>\n"
+}
+
+fun standard_interfaces() -> [Interface] {
+    return [
+        interface(PEER).method("Ping", "", "").method("GetMachineId", "", "s"),
+        interface(INTROSPECTABLE).method("Introspect", "", "s"),
+        interface(PROPERTIES).method("Get", "ss", "v").method("GetAll", "s", "a{sv}").method("Set", "ssv", "").signal("PropertiesChanged", "sa{sv}as"),
+    ]
+}
+
+#test(interface("a.B").method("M", "s", "u"))["  <interface name=\"a.B\">\n    <method name=\"M\">\n      <arg type=\"s\" direction=\"in\"/>\n      <arg type=\"u\" direction=\"out\"/>\n    </method>\n  </interface>\n"]
+fun interface_xml(i: Interface) -> str {
+    var x = f"  <interface name=\"{i.name}\">\n"
+    for m in i.methods {
+        x = x + f"    <method name=\"{m.name}\">\n"
+        x = x + args_xml(m.args, " direction=\"in\"") + args_xml(m.result, " direction=\"out\"")
+        x = x + "    </method>\n"
+    }
+    for s in i.signals {
+        x = x + f"    <signal name=\"{s.name}\">\n" + args_xml(s.signature, "") + "    </signal>\n"
+    }
+    for p in i.properties {
+        let access = if p.writable { "readwrite" } else { "read" }
+        x = x + f"    <property name=\"{p.name}\" type=\"{xml_text(p.signature)}\" access=\"{access}\"/>\n"
+    }
+    return x + "  </interface>\n"
+}
+
+// An `<arg>` for each complete type of `sig`.
+fun args_xml(sig: str, direction: str) -> str {
+    var x = ""
+    var i = 0
+    while i < sig.len() {
+        let j = type_end(sig, i, 0, 0)
+        if j < 0 {
+            return x
+        }
+        x = x + f"      <arg type=\"{xml_text(sig[i:j])}\"{direction}/>\n"
+        i = j
+    }
+    return x
+}
+
+fun xml_text(s: str) -> str {
+    return s.replace("&", "&amp;").replace("\"", "&quot;")
+}

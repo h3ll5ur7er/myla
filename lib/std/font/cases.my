@@ -1,0 +1,651 @@
+// std.font.cases: the tests of the whole, on a small font. No module imports
+// it, so no program loads it.
+
+import ..font as font_m // the canvas's text methods
+import std.draw as draw
+from std.draw import Seg, Mask, Paint
+import std.image as image
+from std.linalg.vector32 import vec2
+import std.list as list_m // `extend`, `join`, `map`
+import std.option as option_m // `err`, `expect`, `is_none`, `is_ok` …
+import std.str as str_m // `replace`
+import std.fs as fs
+from std.platform import TARGET
+from .sfnt import FontError, Font, u16at, Tables, parse, face_count
+from .outline import Outline
+from .shape import substitute
+from .layout import render_glyph, Align, Truncation, layout_options, Placed, TextLine, CaretStop, TextRect, TextLayout, layout
+from .find import font_set, empty_font, weight_rank, choose, FaceInfo, system_dirs, default_families, scan, find_in
+from .cache import glyph_cache, glyph_cache_for
+from .sample import bytes_of, tiny_glyphs, tiny_sfnt, tiny_bytes, tiny
+
+// A collection of two faces: the test font, and the one with a format 12
+// cmap, long loca, typo metrics and Mac names.
+fun tiny_ttc() -> [uint8] {
+    let first = tiny_sfnt(false, false, false, false, 20)
+    var out = bytes_of()
+    out.tag("ttcf")
+    out.u32(0x00010000)
+    out.u32(2)
+    out.u32(20)
+    out.u32(20 + first.len())
+    out.add(first)
+    out.add(tiny_sfnt(true, true, true, true, 20 + first.len()))
+    return out.b
+}
+
+fun tiny12() -> Font {
+    return parse(tiny_ttc(), 1).expect("the collection's second face")
+}
+
+#test
+fun names_and_metrics() {
+    let f = tiny()
+    assert(f.family == "Tiny Sans" && f.style == "Regular")
+    assert(f.units_per_em == 1000 && f.glyph_count == 6)
+    assert(f.ascender == 800 && f.descender == -200 && f.line_gap == 100)
+    // the second face: Mac Roman names, OS/2's typo metrics, long loca
+    let g = tiny12()
+    assert(g.family == "Tiny Mac\u{E9}" && g.style == "Regular")
+    assert(g.ascender == 900 && g.descender == -300 && g.line_gap == 0)
+    assert(g.long_loca && !f.long_loca)
+    assert(face_count(tiny_ttc()) == 2 && face_count(tiny_bytes()) == 1)
+    assert(parse(tiny_ttc(), 2).err() == Some(FontError.NoFace(2)))
+    let first = parse(tiny_ttc(), 0).expect("first face")
+    assert(first.family == "Tiny Sans" && first.advance(2) == 1000)
+}
+
+#test
+fun character_maps() {
+    let f = tiny()
+    assert(f.glyph(' ') == 1 && f.glyph('A') == 2 && f.glyph('B') == 3 && f.glyph('C') == 5)
+    assert(f.glyph('O') == 4 && f.glyph('Z') == 0 && f.glyph('@') == 0 && f.glyph('\u{1F600}') == 0)
+    // format 12, chosen over format 4: the whole of Unicode
+    let g = tiny12()
+    assert(g.cmap_format == 12)
+    assert(g.glyph('A') == 2 && g.glyph('C') == 4 && g.glyph('\u{1F600}') == 4 && g.glyph(' ') == 0)
+    assert(g.glyph('D') == 0 && g.glyph('\u{1F601}') == 0)
+}
+
+#test
+fun metrics_and_kerning() {
+    let f = tiny()
+    assert(f.advance(0) == 600 && f.advance(1) == 250 && f.advance(4) == 1000)
+    // past numberOfHMetrics: the last advance, the trailing bearing
+    assert(f.advance(5) == 1000 && f.lsb(5) == 7 && f.lsb(0) == 100)
+    assert(f.advance(6) == 0 && f.advance(-1) == 0 && f.lsb(6) == 0)
+    assert(f.kerning(2, 3) == -50 && f.kerning(3, 2) == 20 && f.kerning(2, 2) == 0 && f.kerning(-1, 2) == 0)
+    assert(f.scale(20.0) == 0.02f32)
+}
+
+#test
+fun outlines() {
+    let f = tiny()
+    let a = f.outline(2).expect("A")
+    assert(a.segs == [Seg.Move(vec2(0.0, 0.0)), Seg.Quad(vec2(500.0, 1000.0), vec2(1000.0, 0.0)), Seg.Close])
+    // four off-curve points: on-curve points half way, the start between the last and the first
+    let o = f.outline(4).expect("O")
+    assert(o.segs == [Seg.Move(vec2(25.0, 25.0)), Seg.Quad(vec2(50.0, 0.0), vec2(75.0, 25.0)),
+        Seg.Quad(vec2(100.0, 50.0), vec2(75.0, 75.0)), Seg.Quad(vec2(50.0, 100.0), vec2(25.0, 75.0)),
+        Seg.Quad(vec2(0.0, 50.0), vec2(25.0, 25.0)), Seg.Close])
+    // a composite: glyph 2, and glyph 0 scaled by a half and moved by (25, 10)
+    let b = f.outline(3).expect("B")
+    assert(b.segs[3] == Seg.Move(vec2(75.0, 10.0)) && b.segs[4] == Seg.Line(vec2(75.0, 360.0)))
+    assert(b.segs[6] == Seg.Line(vec2(275.0, 10.0)) && b.segs.len() == 8)
+    // point matching: glyph 0's point 0 onto glyph 2's point 2
+    let c = f.outline(5).expect("C")
+    assert(c.segs[3] == Seg.Move(vec2(1000.0, 0.0)) && c.segs[5] == Seg.Line(vec2(1400.0, 700.0)))
+    assert(f.outline(1).is_none() && f.outline(6).is_none() && f.outline(-1).is_none())
+}
+
+// Components moved by offsets that are scaled (SCALED_COMPONENT_OFFSET)
+// through a 2 by 2 matrix: x by the length of the matrix's row (xx, xy), y
+// by that of (yx, yy), as FreeType does. FreeType 2.14 (through Pillow)
+// puts the first at (524, 100) to (1624, 800), the second at (400, 241) to
+// (800, 1341).
+#test
+fun scaled_component_offsets() {
+    var glyf = bytes_of()
+    // glyph 0, the rectangle from (100, 0) to (500, 700)
+    glyf.add(tiny_glyphs()[0])
+    glyf.pad(2)
+    var at = [0, glyf.b.len()]
+    // glyph 1: x' = x + y, moved by (300, 100); glyph 2: y' = x + y, the same
+    for m in [[0x4000, 0, 0x4000, 0x4000], [0x4000, 0x4000, 0, 0x4000]] {
+        for v in [-1, 0, 0, 0, 0, 0x883, 0, 300, 100] {
+            glyf.u16(v)
+        }
+        for v in m {
+            glyf.u16(v)
+        }
+        at.push(glyf.b.len())
+    }
+    let end = glyf.b.len()
+    for o in at {
+        glyf.u32(o)
+    }
+    let f = Font { family: "", style: "", units_per_em: 1000, ascender: 800, descender: -200, line_gap: 0,
+        glyph_count: 3, weight: 400, italic: false, data: glyf.b, loca: end, long_loca: true, glyf: 0, glyf_end: end, hmtx: 0, hmtx_end: 0,
+        hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0, gsub: 0, gsub_end: 0, lookups: [],
+        starts: [] }
+    let r2 = 1.41421356f32
+    let want = [(vec2(100.0 + 300.0 * r2, 100.0), vec2(1200.0 + 300.0 * r2, 800.0)),
+        (vec2(400.0, 100.0 * r2 + 100.0), vec2(800.0, 100.0 * r2 + 1200.0))]
+    for g in 1..3 {
+        let (lo, hi) = f.outline(g).expect("a composite").bounds().expect("points")
+        let (wlo, whi) = want[g - 1]
+        assert(lo.distance(wlo) < 0.01f32 && hi.distance(whi) < 0.01f32)
+    }
+}
+
+// A GSUB table (made with fontTools) over glyphs 1 to 12, f i hyphen greater
+// empty f_i hyphen_greater a b c A B: `liga` joins f and i (a ligature, type
+// 4); `ss01` joins a hyphen and a greater in an unchained context (type 5,
+// format 1), then splits the ligature into `empty` and itself (a multiple
+// substitution, type 2), as Monaspace makes its ligatures; `ss02` is a
+// context by classes (format 2), `ss03` one by coverages (format 3), `ss04`
+// makes three glyphs of c. The glyphs expected are HarfBuzz's where a
+// cluster ends with a glyph a character.
+fun gsub_face() -> Font {
+    let hex = "00010000000a00240012000144464c54003a00080036003e0046004e0056005e0066006e00056c696761006473733031007c73733032006a7373303300707373303400760064000000040000000100760001000000010068000400000001006e000500000001006e000200000001006e0005000000010076000500000001007a000200000001005e00000001000200000001000500000001000600000001000700000002000300040000ffff0005000000010002000300040001005400030001005c000100420001004e0001003e0001004c0001003a0001004a000100500001004e00010054000200580064000200000054000300020001004c00520001000100010056000100580001005a000100020008000900010001000100010001000300010001000700020005000700010001000a0003000a000a000a000100320001000100080001000100090001000800030001000200030007000200040006000200020002000100040000000000030002000200030000000100010001"
+    let digit = (c: uint8) => if c >= 'a' { (c - 'a') + 10u8 } else { c - '0' }
+    var b: [uint8] = []
+    for i in 0..hex.len() / 2 {
+        b.push(digit(hex[2 * i]) * 16u8 + digit(hex[2 * i + 1]))
+    }
+    var f = empty_font()
+    f.glyph_count = 13
+    f.data = b
+    f.gsub_end = b.len()
+    return f
+}
+
+#test
+fun substitutions_that_join_and_split_glyphs() {
+    // the table stands at 2, as 0 is a face without one
+    var f = gsub_face()
+    var b = [0u8, 0u8]
+    b.extend(f.data)
+    f.data = b
+    f.gsub = 2
+    f.gsub_end = b.len()
+    for (tags, gs, want) in [
+        (["ss01"], [8, 3, 4, 9], [8, 5, 7, 9]),
+        (["ss01"], [3, 4, 3, 4], [5, 7, 5, 7]),
+        (["ss01"], [3, 3, 4], [3, 5, 7]),
+        (["ss01"], [3, -1, 4], [3, -1, 4]),
+        (["ss02"], [8, 9, 10], [11, 12, 10]),
+        (["ss02"], [8, 9, 9], [8, 9, 9]),
+        (["ss03"], [8, 9], [8, 12]),
+        // one glyph for two characters, or three for one: the characters
+        // keep their own, and what comes after keeps its place
+        (["liga"], [1, 2], [1, 2]),
+        (["liga", "ss01"], [1, 2, 3, 4], [1, 2, 5, 7]),
+        (["ss01", "ss04"], [10, 3, 4], [10, 5, 7]),
+    ] {
+        let got = substitute(f.with_features(tags), gs)
+        assert(got == want, f"{tags.join("+")}")
+    }
+}
+
+#test
+fun rendered_glyphs() {
+    let f = tiny()
+    // the rectangle, 1 to 5 pixels right of the pen and 7 up
+    let m = render_glyph(f, 0, 10.0, 0.0)
+    assert(m.x == 1 && m.y == -7 && m.image.width == 4 && m.image.height == 7)
+    for v in m.image.data {
+        assert(v == 255u8)
+    }
+    // half a pixel to the right: half columns at both ends
+    let h = render_glyph(f, 0, 10.0, 0.5)
+    assert(h.x == 1 && h.image.width == 5)
+    assert(h.image.data[0:5] == [128u8, 255u8, 255u8, 255u8, 128u8])
+    // the curve of 'A' covers two thirds of its triangle: 2/3 × 50 pixels, within its flattening
+    let a = render_glyph(f, 2, 10.0, 0.0)
+    var total = 0
+    for v in a.image.data {
+        total += v as int
+    }
+    let area = (total as float64) / 255.0
+    assert(area > 33.0 && area < 33.6)
+    assert(render_glyph(f, 1, 10.0, 0.0).image.width == 0)
+    assert(render_glyph(f, 2, 0.0, 0.0).image.width == 0)
+    assert(render_glyph(f, 2, -3.0, 0.0).image.width == 0)
+}
+
+// Every glyph of a broken font `f` outlines, and every glyph the breakage
+// changed renders; the number rendered. A glyph with the unbroken font's
+// points (`base`) at its scale (`units_per_em`) renders as there, since
+// `render_glyph` reads nothing else: rasterizing those again took
+// `broken_fonts` past its time limit interpreted on aarch64 (70 s, 12 s on
+// x86-64; MYLA-929, MYLA-956).
+fun renders_broken(f: Font, base: [Option<Outline>], units_per_em: int) -> int {
+    var rendered = 0
+    for g in 0..f.glyph_count {
+        let o = f.points(g)
+        if f.units_per_em == units_per_em && g < base.len() {
+            if let (Some(a), Some(b)) = (o, base[g]) {
+                if a.xs == b.xs && a.ys == b.ys && a.on == b.on && a.ends == b.ends {
+                    continue
+                }
+            }
+        }
+        let m = render_glyph(f, g, 4.0, 0.25)
+        assert(m.image.data.len() == m.image.width * m.image.height)
+        rendered += 1
+    }
+    return rendered
+}
+
+// Every prefix of the test font, and every byte of it inverted, parses or
+// fails, and what parses outlines every glyph and renders those it changed.
+#test
+fun broken_fonts() {
+    let b = tiny_bytes()
+    let t = tiny()
+    var base: [Option<Outline>] = []
+    for g in 0..t.glyph_count {
+        base.push(t.points(g))
+        let m = render_glyph(t, g, 4.0, 0.25)
+        assert(m.image.data.len() == m.image.width * m.image.height)
+    }
+    var rendered = 0
+    for n in 0..b.len() {
+        if let Ok(f) = parse(b[:n], 0) {
+            rendered += renders_broken(f, base, t.units_per_em)
+        }
+    }
+    var flipped = 0
+    for i in 0..b.len() {
+        var c = b
+        c[i] = c[i] ^ 0xFFu8
+        if let Ok(f) = parse(c, 0) {
+            flipped += 1
+            rendered += renders_broken(f, base, t.units_per_em)
+            let l = layout(f, "AB C\tO\n A", 4.0, layout_options().with_max_width(5.0))
+            assert(l.lines >= 2)
+        }
+    }
+    assert(flipped > 0 && rendered > 0)
+}
+
+#test
+fun layouts() {
+    let f = tiny()
+    let opts = layout_options()
+    // centred within the width: 19.5 and 10 pixels wide lines in 25
+    let c = layout(f, "AB A", 10.0, opts.with_max_width(25.0).with_align(Align.Center))
+    assert(c.glyphs == [Placed { glyph: 2, x: 2.75, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 12.25, y: 8.0, offset: 1, face: 0 },
+        Placed { glyph: 2, x: 7.5, y: 19.0, offset: 3, face: 0 }])
+    let r = layout(f, "AB A", 10.0, opts.with_max_width(25.0).with_align(Align.Right))
+    assert(r.glyphs[0].x == 5.5 && r.glyphs[2].x == 15.0)
+    // a tab goes to the next stop, 4 spaces (10 pixels) apart; no kerning across it
+    let t = layout(f, "A\tB", 10.0, opts)
+    assert(t.glyphs[1] == Placed { glyph: 3, x: 20.0, y: 8.0, offset: 2, face: 0 } && t.width == 30.0f32)
+    // line breaks: a trailing one makes an empty line; nothing makes no line
+    let n = layout(f, "A\n", 10.0, opts.with_line_height(2.0))
+    assert(n.lines == 2 && n.height == 32.0f32 && n.width == 10.0f32)
+    let empty = layout(f, "", 10.0, opts)
+    assert(empty.glyphs.len() == 0 && empty.width == 0.0f32 && empty.height == 0.0f32 && empty.lines == 0 && empty.px == 10.0f32)
+    // spaces at a break are dropped, those that start a paragraph kept
+    let s = layout(f, "  A   A", 10.0, opts.with_max_width(16.0))
+    assert(s.glyphs == [Placed { glyph: 2, x: 5.0, y: 8.0, offset: 2, face: 0 }, Placed { glyph: 2, x: 0.0, y: 19.0, offset: 6, face: 0 }])
+    assert(s.width == 15.0f32)
+    // a word longer than the width stays whole
+    let w = layout(f, "AAA", 10.0, opts.with_max_width(5.0))
+    assert(w.lines == 1 && w.width == 30.0f32)
+    // without kerning
+    let k = layout(f, "AB", 10.0, opts.with_kerning(false))
+    assert(k.glyphs[1].x == 10.0f32)
+    // control characters are left out, missing ones are .notdef
+    let z = layout(f, "A\rZ", 10.0, opts)
+    assert(z.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 0, x: 10.0, y: 8.0, offset: 2, face: 0 }])
+}
+
+#test
+fun glyph_caches() {
+    let f = tiny()
+    var cache = glyph_cache(f)
+    let l = layout(f, "AA A", 10.0, layout_options())
+    let ms = cache.masks(l, 0.3, 0.0)
+    // three placements of one glyph at one quarter offset (0.3 and 10.3 and 22.8 round to .25, .25 and .75)
+    assert(ms.len() == 3 && cache.count() == 2)
+    // the curve's top is half way to its control point: 5 pixels above the baseline at 8
+    assert(ms[1].x == ms[0].x + 10 && ms[0].y == 3 && ms[2].x == ms[0].x + 22)
+    assert(ms[0].image == render_glyph(f, 2, 10.0, 0.25).image)
+    assert(ms[2].image == render_glyph(f, 2, 10.0, 0.75).image)
+    // a pen 0.9 past a pixel is the next pixel's
+    let m = cache.mask(2, 10.0, 3.9, 5.6)
+    assert(m.x == render_glyph(f, 2, 10.0, 0.0).x + 4 && m.y == -5 + 6 && cache.count() == 3)
+}
+
+#test
+fun drawn_text() {
+    let f = tiny()
+    let white = image.rgb(255u8, 255u8, 255u8)
+    var c = draw.blank(40, 12, white)
+    c.fill_text(f, "A", 1.0, 0.0, 10.0, Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    // inside the curve near its base, and outside the glyph
+    assert(c.image.color_at(6, 7) == image.rgb(0u8, 0u8, 0u8))
+    assert(c.image.color_at(30, 5) == white && c.image.color_at(1, 0) == white)
+    var d = draw.blank(40, 12, white)
+    var cache = glyph_cache(f)
+    d.fill_masks(cache.masks(layout(f, "A", 10.0, layout_options()), 1.0, 0.0), Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    assert(d.image == c.image)
+}
+
+// Where every character is (MYLA-976): the glyphs' byte offsets, the
+// lines' byte ranges and edges, a caret for every offset, the offset under
+// a point, and a selection's rectangles.
+#test
+fun carets_and_selections() {
+    let f = tiny()
+    let opts = layout_options()
+    // "AB A" wrapped at 25: "AB " and "A"; the space stays on the first line
+    let w = layout(f, "AB A", 10.0, opts.with_max_width(25.0))
+    assert(w.glyphs[0].offset == 0 && w.glyphs[1].offset == 1 && w.glyphs[2].offset == 3)
+    assert(w.text_lines == [TextLine { start: 0, end: 3, baseline: 8.0, x: 0.0, advance: 22.0 },
+        TextLine { start: 3, end: 4, baseline: 19.0, x: 0.0, advance: 10.0 }])
+    assert(w.caret(0) == (0.0f32, 0.0f32, 10.0f32) && w.caret(2) == (19.5f32, 0.0f32, 10.0f32))
+    // a wrapped line's start is the next line's, the text's end after its last character
+    assert(w.caret(3) == (0.0f32, 11.0f32, 10.0f32) && w.caret(4) == (10.0f32, 11.0f32, 10.0f32))
+    assert(w.caret(99) == w.caret(4) && w.caret(-1) == w.caret(0))
+    // a click: the nearer side of the character under it; above and below clamp to a line
+    assert(w.offset_at(9.0, 2.0) == 1 && w.offset_at(4.0, 2.0) == 0 && w.offset_at(100.0, -5.0) == 2)
+    assert(w.offset_at(6.0, 50.0) == 4 && w.offset_at(-3.0, 12.0) == 3)
+    assert(w.selection_rects(1, 4) == [TextRect { x: 9.5, y: 0.0, w: 12.5, h: 10.0 }, TextRect { x: 0.0, y: 11.0, w: 10.0, h: 10.0 }])
+    assert(w.selection_rects(4, 1) == w.selection_rects(1, 4) && w.selection_rects(2, 2).len() == 0)
+    // a line ended by `\n`: the caret stands at its end, then at the next line's start
+    let n = layout(f, "A \n", 10.0, opts)
+    assert(n.text_lines == [TextLine { start: 0, end: 2, baseline: 8.0, x: 0.0, advance: 12.5 },
+        TextLine { start: 3, end: 3, baseline: 19.0, x: 0.0, advance: 0.0 }])
+    assert(n.caret(2) == (12.5f32, 0.0f32, 10.0f32) && n.caret(3) == (0.0f32, 11.0f32, 10.0f32))
+    assert(n.offset_at(50.0, 5.0) == 2 && n.offset_at(50.0, 15.0) == 3 && n.width == 10.0f32)
+    // an empty text still has a line for its caret, placed by the alignment
+    let e = layout(f, "", 10.0, opts.with_max_width(20.0).with_align(Align.Center))
+    assert(e.lines == 0 && e.caret(0) == (10.0f32, 0.0f32, 10.0f32) && e.offset_at(3.0, 3.0) == 0)
+    // offsets are bytes at character boundaries: 'é' (two bytes, .notdef here) and a tab
+    let u = layout(f, "A\u{E9}\tB", 10.0, opts)
+    assert(u.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 } && u.glyphs[2].offset == 4)
+    assert(u.caret(2) == u.caret(1) && u.caret(3) == (16.0f32, 0.0f32, 10.0f32) && u.caret(4) == (20.0f32, 0.0f32, 10.0f32))
+    assert(u.offset_at(17.0, 5.0) == 3 && u.offset_at(19.0, 5.0) == 4)
+    // centred lines: carets and rectangles move with them
+    let c = layout(f, "AB A", 10.0, opts.with_max_width(25.0).with_align(Align.Center))
+    assert(c.text_lines[0].x == 2.75f32 && c.text_lines[1].x == 7.5f32 && c.caret(0).0 == 2.75f32 && c.caret(4).0 == 17.5f32)
+    assert(c.selection_rects(0, 2) == [TextRect { x: 2.75, y: 0.0, w: 19.5, h: 10.0 }])
+}
+
+// Truncation, a line limit and words broken inside (MYLA-977). The test
+// font has no '…' and no '.', so the ellipsis is three .notdef glyphs (6
+// pixels each at 10 px).
+#test
+fun truncated_layouts() {
+    let f = tiny()
+    let opts = layout_options().with_max_width(40.0)
+    // "AB A B" wraps after "AB A "; one line, cut at the end: "AB" and the ellipsis (trailing spaces trimmed)
+    let e = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.End))
+    assert(e.truncated && e.lines == 1 && e.width == 37.5f32 && e.height == 10.0f32)
+    assert(e.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5, y: 8.0, offset: 1, face: 0 },
+        Placed { glyph: 0, x: 19.5, y: 8.0, offset: 2, face: 0 }, Placed { glyph: 0, x: 25.5, y: 8.0, offset: 2, face: 0 },
+        Placed { glyph: 0, x: 31.5, y: 8.0, offset: 2, face: 0 }])
+    assert(e.text_lines == [TextLine { start: 0, end: 6, baseline: 8.0, x: 0.0, advance: 37.5 }])
+    // the cut characters' carets stand before the ellipsis, the end after it
+    assert(e.caret(4) == (19.5f32, 0.0f32, 10.0f32) && e.caret(6) == (37.5f32, 0.0f32, 10.0f32))
+    assert(e.offset_at(24.0, 5.0) == 2 && e.offset_at(40.0, 5.0) == 6)
+    // at the start: the ellipsis, then as much of the end as fits
+    let s = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.Start))
+    assert(s.glyphs == [Placed { glyph: 0, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 0, x: 6.0, y: 8.0, offset: 0, face: 0 },
+        Placed { glyph: 0, x: 12.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 18.0, y: 8.0, offset: 5, face: 0 }])
+    assert(s.caret(0).0 == 0.0f32 && s.caret(3).0 == 0.0f32 && s.caret(5).0 == 18.0f32 && s.width == 28.0f32)
+    // in the middle: the start and the end around the ellipsis
+    let m = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.Middle))
+    assert(m.glyphs.len() == 5 && m.glyphs[0].glyph == 2 && m.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 })
+    assert(m.glyphs[4] == Placed { glyph: 3, x: 28.0, y: 8.0, offset: 5, face: 0 } && m.caret(3).0 == 10.0f32 && m.caret(6).0 == 38.0f32)
+    // without truncation the lines past the limit go, and nothing is added
+    let n = layout(f, "AB A B", 10.0, opts.with_max_lines(1))
+    assert(n.truncated && n.lines == 1 && n.glyphs.len() == 3 && n.text_lines[0].end == 6 && n.caret(5).0 == 34.5f32)
+    // a limit the text keeps to: nothing changes
+    let k = layout(f, "AB A B", 10.0, opts.with_max_lines(2).with_truncation(Truncation.End))
+    assert(!k.truncated && k.lines == 2 && k.glyphs.len() == 4)
+    assert(layout(f, "AB A B", 10.0, opts).truncated == false)
+    // without a width, the last line kept ends in the ellipsis
+    let w = layout(f, "A\nB\nC", 10.0, layout_options().with_max_lines(2).with_truncation(Truncation.End))
+    assert(w.lines == 2 && w.text_lines[1] == TextLine { start: 2, end: 5, baseline: 19.0, x: 0.0, advance: 28.0 })
+    assert(w.glyphs.len() == 5 && w.glyphs[1] == Placed { glyph: 3, x: 0.0, y: 19.0, offset: 2, face: 0 } && w.glyphs[2].offset == 3)
+    // a word wider than the line is cut where it overflows
+    let o = layout(f, "AAAA", 10.0, layout_options().with_max_width(30.0).with_truncation(Truncation.End))
+    assert(o.truncated && o.glyphs.len() == 4 && o.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 } && o.width == 28.0f32)
+    assert(o.caret(2).0 == 10.0f32 && o.caret(4).0 == 28.0f32)
+    // or broken inside, at characters, onto lines of its own
+    let b = layout(f, "AB AAAA", 10.0, layout_options().with_max_width(25.0).with_break_words(true))
+    assert(b.lines == 3 && !b.truncated && b.width == 20.0f32)
+    assert(b.text_lines[1] == TextLine { start: 3, end: 5, baseline: 19.0, x: 0.0, advance: 20.0 } && b.text_lines[2].start == 5)
+    assert(b.glyphs[4] == Placed { glyph: 2, x: 0.0, y: 30.0, offset: 5, face: 0 } && b.caret(5) == (0.0f32, 22.0f32, 10.0f32))
+    assert(layout(f, "AB AAAA", 10.0, layout_options().with_max_width(25.0)).lines == 2)
+    // broken words with a limit and an ellipsis: "AA", then nothing of "AAAAA" fits beside it
+    let bt = layout(f, "AAAAAAA", 10.0, layout_options().with_max_width(25.0).with_break_words(true).with_max_lines(2).with_truncation(Truncation.End))
+    assert(bt.lines == 2 && bt.truncated && bt.text_lines[1].start == 2 && bt.glyphs.len() == 2 + 3)
+}
+
+// Carets at grapheme clusters, lines broken at the break opportunities of
+// Unicode's line-break classes (MYLA-1050, std.unicode). The test font has
+// 'A', 'B' and the space; every other character is .notdef, 6 pixels wide
+// at 10 px.
+#test
+fun clusters_and_breaks() {
+    let f = tiny()
+    let opts = layout_options()
+    let offsets = (l: TextLayout) => l.stops.map<int>((s: CaretStop) => s.offset)
+    // a letter with a combining accent is one stop: the caret inside it stands at its start
+    let a = layout(f, "A\u{301}B", 10.0, opts)
+    assert(a.glyphs.len() == 3 && a.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 })
+    assert(offsets(a) == [0, 3, 4] && a.caret(1) == a.caret(0) && a.caret(2) == a.caret(0) && a.caret(3).0 == 16.0f32)
+    assert(a.offset_at(12.0, 5.0) == 3 && a.offset_at(5.0, 5.0) == 0)
+    // a flag, an emoji with a skin tone: one stop each
+    assert(offsets(layout(f, "\u{1F1EB}\u{1F1F7}A", 10.0, opts)) == [0, 8, 9])
+    assert(offsets(layout(f, "\u{1F44D}\u{1F3FD}", 10.0, opts)) == [0, 8])
+    // ideographs break anywhere, without spaces
+    let c = layout(f, "\u{4E00}\u{4E8C}\u{4E09}", 10.0, opts.with_max_width(13.0))
+    assert(c.lines == 2 && c.text_lines[1].start == 6 && c.glyphs[2] == Placed { glyph: 0, x: 0.0, y: 19.0, offset: 6, face: 0 })
+    // after a hyphen
+    let h = layout(f, "AA-AA", 10.0, opts.with_max_width(30.0))
+    assert(h.lines == 2 && h.text_lines[0].end == 3 && h.width == 26.0f32)
+    // not before a closing mark after a space: "AB !" stays together
+    let x = layout(f, "AB !A", 10.0, opts.with_max_width(25.0))
+    assert(x.lines == 2 && x.text_lines[0].end == 4 && x.text_lines[1].start == 4 && x.glyphs[2].x == 22.0f32)
+    // not at a no-break space
+    assert(layout(f, "A\u{A0}A", 10.0, opts.with_max_width(15.0)).lines == 1)
+    // a word broken inside is broken between clusters
+    let b = layout(f, "A\u{301}A\u{301}A\u{301}", 10.0, opts.with_max_width(12.0).with_break_words(true))
+    assert(b.lines == 3 && b.text_lines[1].start == 3 && b.text_lines[2].start == 6)
+    // and a truncation keeps whole clusters: "A" and its accent with the ellipsis don't fit 30 pixels
+    let t = layout(f, "A\u{301}A\u{301}A\u{301}", 10.0, opts.with_max_width(30.0).with_truncation(Truncation.End))
+    assert(t.truncated && t.glyphs.len() == 3 && t.glyphs[0].x == 0.0f32 && offsets(t) == [0, 9])
+}
+
+// The test font with its OS/2 weight class, fsSelection and head's
+// macStyle set to `weight`, `selection` and `mac`.
+fun restyled(b: [uint8], weight: int, selection: int, mac: int) -> [uint8] {
+    let t = Tables { b: b, dir: 0, count: u16at(b, 4) }
+    let (os2, _) = t.find("OS/2").expect("OS/2")
+    let (head, _) = t.find("head").expect("head")
+    var c = b
+    c[os2 + 4] = (weight >> 8) as uint8
+    c[os2 + 5] = (weight & 0xFF) as uint8
+    c[os2 + 62] = (selection >> 8) as uint8
+    c[os2 + 63] = (selection & 0xFF) as uint8
+    c[head + 44] = (mac >> 8) as uint8
+    c[head + 45] = (mac & 0xFF) as uint8
+    return c
+}
+
+// A font set takes each character's glyph from the first face that has it
+// (MYLA-978).
+#test
+fun font_sets() {
+    let f = tiny()
+    let g = tiny12()
+    let set = font_set([f, g])
+    assert(set.face_for('A') == 0 && set.face_for('\u{1F600}') == 1 && set.face_for('Z') == 0)
+    // 'A' and 'B' from the first face, kerned; U+1F600, which only the second has, from it, not kerned
+    let l = set.layout("AB\u{1F600}", 10.0)
+    assert(l.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5, y: 8.0, offset: 1, face: 0 },
+        Placed { glyph: 4, x: 19.5, y: 8.0, offset: 2, face: 1 }])
+    // the line metrics are the first face's
+    assert(l.ascent == 8.0f32 && l.height == 10.0f32 && set.measure("AB\u{1F600}", 10.0) == (29.5f32, 10.0f32))
+    // the faces the other way round: 'A' and 'B' from the second face's format 12 cmap, its metrics, and
+    // the first face's space, which it lacks
+    let r = font_set([g, f]).layout("AB ", 10.0)
+    assert(r.glyphs[1] == Placed { glyph: 3, x: 9.5, y: 9.0, offset: 1, face: 0 } && r.stops[3].x == 22.0f32)
+    // a cache over the set draws each glyph from its face
+    var cache = glyph_cache_for(set)
+    let ms = cache.masks(l, 0.0, 0.0)
+    assert(ms.len() == 3 && ms[2].image == render_glyph(g, 4, 10.0, 0.5).image && ms[2].x == 19 && cache.count() == 3)
+    assert(layout(f, "AB", 10.0) == font_set([f]).layout("AB", 10.0))
+}
+
+// A family's faces chosen by weight and slope, from OS/2 and head.
+#test
+fun font_styles() {
+    let b = tiny_bytes()
+    let regular = tiny()
+    assert(regular.weight == 400 && !regular.italic)
+    let bold = parse(restyled(b, 700, 0x20, 1), 0).expect("bold")
+    let italic = parse(restyled(b, 400, 1, 2), 0).expect("italic")
+    let bold_italic = parse(restyled(b, 700, 0x21, 3), 0).expect("bold italic")
+    assert(bold.weight == 700 && !bold.italic && italic.italic && bold_italic.weight == 700 && bold_italic.italic)
+    // without a weight class (0) head's macStyle says bold; an oblique face (fsSelection bit 9) is italic
+    let mac = parse(restyled(b, 0, 0, 3), 0).expect("mac")
+    assert(mac.weight == 700 && mac.italic && parse(restyled(b, 0, 0x200, 0), 0).expect("oblique").italic)
+    let faces = [regular, bold, italic, bold_italic]
+    let pick = (w: int, it: bool) => {
+        let f = choose(faces, w, it).expect("a face")
+        return (f.weight, f.italic)
+    }
+    assert(pick(400, false) == (400, false) && pick(700, true) == (700, true) && pick(600, false) == (700, false))
+    assert(pick(300, false) == (400, false) && pick(500, true) == (400, true) && pick(900, true) == (700, true))
+    // no italic face: the upright ones; nothing to choose from: none
+    let upright = choose([regular, bold], 800, true).expect("upright")
+    assert(upright.weight == 700 && !upright.italic && choose([], 400, false).is_none())
+    // CSS's order between 400 and 500: up to 500 first, then lighter, then heavier
+    assert(weight_rank(400, 500) < weight_rank(400, 300) && weight_rank(400, 300) < weight_rank(400, 600))
+    assert(weight_rank(300, 200) < weight_rank(300, 400) && weight_rank(600, 700) < weight_rank(600, 500))
+}
+
+// The system's fonts: a scan that reads each file's name and OS/2 tables,
+// over a temporary directory.
+#test
+fun system_fonts() {
+    let dir = fs.make_temp_dir().expect("a temporary directory")
+    assert(fs.make_dir_all(f"{dir}/a/b").is_ok())
+    let b = tiny_bytes()
+    for (name, data) in [("a/regular.ttf", b), ("a/b/bold.TTF", restyled(b, 700, 0x20, 1)), ("italic.ttf", restyled(b, 400, 1, 2)),
+        ("pair.ttc", tiny_ttc()), ("broken.ttf", b[:30]), ("notes.txt", b)] {
+        assert(fs.write_bytes(f"{dir}/{name}", data).is_ok())
+    }
+    let infos = scan([dir, f"{dir}/missing"])
+    assert(infos.len() == 5)
+    // a found file's path is joined with the system's separator (Windows' `\`)
+    let sep = if TARGET == "x86_64-windows" { "\\" } else { "/" }
+    assert(infos[0] == FaceInfo { path: f"{dir}{sep}a{sep}b{sep}bold.TTF", index: 0, family: "Tiny Sans", style: "Regular", weight: 700, italic: false })
+    let find = (family: str, w: int, it: bool) => find_in(infos, family, w, it).map((i: FaceInfo) => f"{i.path[dir.len() + 1:].replace(sep, "/")}#{i.index}").unwrap_or("none")
+    assert(find("tiny sans", 400, false) == "a/regular.ttf#0" && find("Tiny Sans", 700, false) == "a/b/bold.TTF#0")
+    assert(find("TINY SANS", 400, true) == "italic.ttf#0" && find("Tiny Mac\u{E9}", 400, false) == "pair.ttc#1")
+    assert(find("Nothing", 400, false) == "none")
+    // an empty family: the first of the default families found (none here)
+    assert(find_in(infos, "", 400, false).is_none())
+    assert(fs.remove_dir_all(dir).is_ok())
+    // the places to look, per target
+    let dirs = system_dirs()
+    assert(if TARGET == "wasm32-wasi" { dirs.len() == 0 } else { dirs.len() >= 2 })
+    assert(if TARGET == "x86_64-linux" || TARGET == "aarch64-linux" { dirs[0] == "/usr/share/fonts" && default_families()[0] == "DejaVu Sans" } else { true })
+}
+
+// Text that follows a canvas's transform (MYLA-979): under a translation
+// and a uniform scale, the cache's masks at the scaled size and the moved
+// place; under any other transform, the outlines filled.
+#test
+fun scaled_text() {
+    let f = tiny()
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let ink = Paint.Solid(image.rgb(0u8, 0u8, 0u8))
+    var cache = glyph_cache(f)
+    let l = layout(f, "AB", 10.0)
+    // the probe's view at scale 1 and 2: the text twice as large and at twice the offset
+    let one = draw.blank(60, 30, white)
+    assert(cache.masks_on(one, l, 3.0, 2.0) == cache.masks(l, 3.0, 2.0))
+    var two = draw.blank(120, 60, white)
+    two.scale(2.0, 2.0)
+    let ms = cache.masks_on(two, l, 3.0, 2.0)
+    let a = render_glyph(f, 2, 20.0, 0.0)
+    assert(ms[0] == Mask { image: a.image, x: a.x + 6, y: a.y + 20 } && ms[1].x == render_glyph(f, 3, 20.0, 0.0).x + 25)
+    // a translation before the scale moves the device position
+    var moved = draw.blank(120, 60, white)
+    moved.translate(10.0, 4.0)
+    moved.scale(2.0, 2.0)
+    assert(cache.masks_on(moved, l, 3.0, 2.0)[0] == Mask { image: a.image, x: a.x + 16, y: a.y + 24 })
+    // fill_text follows it, and draws what the masks at 20 px draw
+    two.fill_text(f, "A", 3.0, 2.0, 10.0, ink)
+    var want = draw.blank(120, 60, white)
+    want.fill_masks([Mask { image: a.image, x: a.x + 6, y: a.y + 20 }], ink)
+    assert(two.image == want.image)
+    // an unequal scale: the outline filled, not cached (.notdef, a rectangle from 1 to 5 px right and 7 up)
+    let n = cache.count()
+    var wide = draw.blank(40, 20, white)
+    wide.scale(2.0, 1.0)
+    let r = cache.masks_on(wide, layout(f, "Z", 10.0), 0.0, 0.0)
+    assert(r.len() == 1 && r[0].x == 2 && r[0].y == 1 && r[0].image.width == 8 && r[0].image.height == 7 && cache.count() == n)
+    for v in r[0].image.data {
+        assert(v == 255u8)
+    }
+    // a quarter turn: the rectangle stands 7 wide and 4 high
+    var turned = draw.blank(40, 20, white)
+    turned.translate(20.0, 0.0)
+    turned.rotate(1.5707963f32)
+    let q = cache.masks_on(turned, layout(f, "Z", 10.0), 0.0, 0.0)
+    var full = 0
+    for v in q[0].image.data {
+        if v >= 250u8 {
+            full += 1
+        }
+    }
+    assert(q.len() == 1 && full == 28)
+    turned.fill_text(f, "Z", 0.0, 0.0, 10.0, ink)
+    assert(turned.image.color_at(15, 3) == image.rgb(0u8, 0u8, 0u8) && turned.image.color_at(15, 7) == white)
+}
+
+// A glyph cache bounded in bytes drops its least recently used masks.
+#test
+fun bounded_caches() {
+    let f = tiny()
+    var sizes: [int] = []
+    for q in 0..4 {
+        sizes.push(render_glyph(f, 2, 10.0, (q as float32) * 0.25f32).image.data.len())
+    }
+    let limit = sizes[0] + sizes[1] + sizes[2]
+    var cache = glyph_cache(f).with_limit(limit)
+    assert(glyph_cache(f).limit == 0 && cache.limit == limit && cache.bytes() == 0)
+    for q in 0..3 {
+        let m = cache.mask(2, 10.0, (q as float32) * 0.25f32, 0.0)
+    }
+    assert(cache.count() == 3 && cache.bytes() == limit)
+    // the first used again, then a fourth: past the limit, the least recently used go down to 3/4 of it
+    let again = cache.mask(2, 10.0, 0.0, 0.0)
+    let fourth = cache.mask(2, 10.0, 0.75, 0.0)
+    assert(cache.count() == 2 && cache.bytes() == sizes[0] + sizes[3])
+    let hit = cache.mask(2, 10.0, 0.0, 5.0)
+    assert(cache.count() == 2)
+    let miss = cache.mask(2, 10.0, 0.25, 5.0)
+    assert(cache.count() == 3 && miss.image == render_glyph(f, 2, 10.0, 0.25).image)
+    // a mask larger than the limit stays until the next one comes
+    var tiny_cache = glyph_cache(f).with_limit(1)
+    let big = tiny_cache.mask(2, 10.0, 0.0, 0.0)
+    assert(tiny_cache.count() == 1 && tiny_cache.bytes() == sizes[0])
+    let next = tiny_cache.mask(3, 10.0, 0.0, 0.0)
+    assert(tiny_cache.count() == 1)
+    // an unbounded cache counts its bytes too
+    var all = glyph_cache(f)
+    let ms = all.masks(layout(f, "AB", 10.0), 0.0, 0.0)
+    assert(all.bytes() == ms[0].image.data.len() + ms[1].image.data.len())
+}

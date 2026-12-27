@@ -1,0 +1,314 @@
+// std.data.xml.text: characters, names, line ends and encodings. Internal to
+// std.data.xml.
+
+// --- Characters and names ---------------------------------------------------------
+
+// Whether `c` is XML's whitespace.
+pub fun is_space(c: uint8) -> bool {
+    return c == ' ' || c == '\n' || c == '\t' || c == '\r'
+}
+
+// The offset of the first byte from `i` on that isn't whitespace.
+pub fun skip_space(s: str, i: int) -> int {
+    var k = i
+    let n = s.len()
+    while k < n && is_space(s[k]) {
+        k += 1
+    }
+    return k
+}
+
+// The offset after a CR at `i` and the LF after it, if there is one.
+pub fun past_cr(s: str, i: int) -> int {
+    if i + 1 < s.len() && s[i + 1] == '\n' {
+        return i + 2
+    }
+    return i + 1
+}
+
+// Whether `p` stands in `s` at `i`.
+#test("<!--x", 0, "<!--")[true]
+#test("<!-", 0, "<!--")[false]
+pub fun starts_at(s: str, i: int, p: str) -> bool {
+    if i + p.len() > s.len() {
+        return false
+    }
+    var k = 0
+    while k < p.len() {
+        if s[i + k] != p[k] {
+            return false
+        }
+        k += 1
+    }
+    return true
+}
+
+// Whether the text ends at `i` with a beginning of `p` (cut short).
+#test("a<!-", 1, "<!--")[true]
+#test("a<!x", 1, "<!--")[false]
+pub fun is_cut(s: str, i: int, p: str) -> bool {
+    let n = s.len()
+    if n - i >= p.len() {
+        return false
+    }
+    var k = 0
+    while i + k < n {
+        if s[i + k] != p[k] {
+            return false
+        }
+        k += 1
+    }
+    return true
+}
+
+// Whether the bytes of `s` from `a` to `b` are `t`.
+pub fun same_bytes(s: str, a: int, b: int, t: str) -> bool {
+    if b - a != t.len() {
+        return false
+    }
+    var k = 0
+    while k < t.len() {
+        if s[a + k] != t[k] {
+            return false
+        }
+        k += 1
+    }
+    return true
+}
+
+// The text of a predefined entity named by the bytes from `a` to `b`, or ""
+// for another name.
+pub fun predefined(s: str, a: int, b: int) -> str {
+    let len = b - a
+    let c = s[a]
+    if len == 2 && s[a + 1] == 't' {
+        if c == 'l' {
+            return "<"
+        }
+        if c == 'g' {
+            return ">"
+        }
+    } else if len == 3 && c == 'a' && s[a + 1] == 'm' && s[a + 2] == 'p' {
+        return "&"
+    } else if len == 4 {
+        if same_bytes(s, a, b, "apos") {
+            return "'"
+        }
+        if same_bytes(s, a, b, "quot") {
+            return "\""
+        }
+    }
+    return ""
+}
+
+// Whether `c` is a character XML 1.0 allows (2.2).
+#test(9)[true]
+#test(0)[false]
+#test(0xD800)[false]
+#test(0xFFFE)[false]
+#test(0x10FFFF)[true]
+#test(0x110000)[false]
+pub fun is_xml_char(c: int) -> bool {
+    if c < 0x20 {
+        return c == 9 || c == 10 || c == 13
+    }
+    return c <= 0xD7FF || (c >= 0xE000 && c <= 0xFFFD) || (c >= 0x10000 && c <= 0x10FFFF)
+}
+
+// The number of bytes of the UTF-8 sequence that starts with `c`, a lead byte
+// already checked (nothing in std gives a length from the lead byte alone).
+pub fun utf8_len(c: uint8) -> int {
+    if c < 0xE0u8 {
+        return 2
+    }
+    if c < 0xF0u8 {
+        return 3
+    }
+    return 4
+}
+
+// The character at `i` (at least 0x80), or -1 if the bytes there aren't a
+// whole, shortest UTF-8 sequence of a scalar value.
+#test("é", 0)[0xE9]
+#test("\u{10348}", 0)[0x10348]
+fun decode(s: str, i: int) -> int {
+    let n = s.len()
+    let c = s[i] as int
+    if c < 0xC2 || c > 0xF4 {
+        return -1
+    }
+    let len = utf8_len(s[i])
+    if i + len > n {
+        return -1
+    }
+    var v = 0
+    if len == 2 {
+        v = c & 0x1F
+    } else if len == 3 {
+        v = c & 0x0F
+    } else {
+        v = c & 0x07
+    }
+    var k = 1
+    while k < len {
+        let d = s[i + k] as int
+        if d < 0x80 || d >= 0xC0 {
+            return -1
+        }
+        v = (v << 6) | (d & 0x3F)
+        k += 1
+    }
+    if (len == 3 && v < 0x800) || (len == 4 && (v < 0x10000 || v > 0x10FFFF)) || (v >= 0xD800 && v <= 0xDFFF) {
+        return -1
+    }
+    return v
+}
+
+// The length of the character XML allows at `i` (at least 0x80), or 0.
+#test("é", 0)[2]
+#test("\u{FFFE}", 0)[0]
+#test("\u{FFFD}", 0)[3]
+pub fun char_len(s: str, i: int) -> int {
+    let v = decode(s, i)
+    if v < 0 || v == 0xFFFE || v == 0xFFFF {
+        return 0
+    }
+    return utf8_len(s[i])
+}
+
+// Whether the bytes of `s` from `i` to its end start a UTF-8 sequence
+// that the end cuts (a stream's next bytes may finish it).
+#test("a\u{f6}", 1)[false]
+#test("\u{20AC}x", 0)[false]
+pub fun char_cut(s: str, i: int) -> bool {
+    let n = s.len()
+    if s[i] < 0xC2u8 || s[i] > 0xF4u8 || i + utf8_len(s[i]) <= n {
+        return false
+    }
+    var k = i + 1
+    while k < n {
+        if s[k] < 0x80u8 || s[k] >= 0xC0u8 {
+            return false
+        }
+        k += 1
+    }
+    return true
+}
+
+// ISO-8859-1 bytes as UTF-8.
+#test("plain")["plain"]
+pub fun latin1_to_utf8(s: str) -> str {
+    var sb = StringBuilder()
+    var run = 0
+    var i = 0
+    while i < s.len() {
+        let c = s[i]
+        if c >= 0x80u8 {
+            sb.append(s, run, i)
+            sb.append_byte(0xC0u8 | (c >> 6))
+            sb.append_byte(0x80u8 | (c & 0x3Fu8))
+            run = i + 1
+        }
+        i += 1
+    }
+    sb.append(s, run, s.len())
+    return sb.build()
+}
+
+// The end of the name that starts at `start` (XML 1.0, fifth edition), or
+// `start` if none does.
+#test("abc def", 0)[3]
+#test("a:b-c.d_9>", 0)[9]
+#test("9a", 0)[0]
+#test("-a", 0)[0]
+#test("é·x", 0)[5]
+pub fun name_end(s: str, start: int) -> int {
+    let n = s.len()
+    var i = start
+    while i < n {
+        let c = s[i]
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ':' {
+            i += 1
+        } else if i > start && ((c >= '0' && c <= '9') || c == '-' || c == '.') {
+            i += 1
+        } else if c >= 0x80u8 {
+            let v = decode(s, i)
+            if v < 0 {
+                return i
+            }
+            if i == start {
+                if !is_name_start(v) {
+                    return i
+                }
+            } else if !is_name_start(v) && !is_name_rest(v) {
+                return i
+            }
+            i += utf8_len(c)
+        } else {
+            return i
+        }
+    }
+    return i
+}
+
+// Whether the character `c` (past ASCII) may start a name.
+fun is_name_start(c: int) -> bool {
+    return (c >= 0xC0 && c <= 0xD6) || (c >= 0xD8 && c <= 0xF6) || (c >= 0xF8 && c <= 0x2FF) ||
+        (c >= 0x370 && c <= 0x37D) || (c >= 0x37F && c <= 0x1FFF) || (c >= 0x200C && c <= 0x200D) ||
+        (c >= 0x2070 && c <= 0x218F) || (c >= 0x2C00 && c <= 0x2FEF) || (c >= 0x3001 && c <= 0xD7FF) ||
+        (c >= 0xF900 && c <= 0xFDCF) || (c >= 0xFDF0 && c <= 0xFFFD) || (c >= 0x10000 && c <= 0xEFFFF)
+}
+
+// Whether the character `c` (past ASCII) may stand in a name after its first.
+fun is_name_rest(c: int) -> bool {
+    return c == 0xB7 || (c >= 0x300 && c <= 0x36F) || (c >= 0x203F && c <= 0x2040)
+}
+
+// Whether `c` may stand in a public identifier.
+pub fun is_pubid_char(c: uint8) -> bool {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+        return true
+    }
+    return c == ' ' || c == '\r' || c == '\n' || c == '-' || c == '\'' || c == '(' || c == ')' ||
+        c == '+' || c == ',' || c == '.' || c == '/' || c == ':' || c == '=' || c == '?' ||
+        c == ';' || c == '!' || c == '*' || c == '#' || c == '@' || c == '$' || c == '_' || c == '%'
+}
+
+// Whether `v` is a version number, `1.` and digits.
+#test("1.0")[true]
+#test("1.10")[true]
+#test("1.")[false]
+#test("2.0")[false]
+pub fun version_ok(v: str) -> bool {
+    if v.len() < 3 || v[0] != '1' || v[1] != '.' {
+        return false
+    }
+    var k = 2
+    while k < v.len() {
+        if v[k] < '0' || v[k] > '9' {
+            return false
+        }
+        k += 1
+    }
+    return true
+}
+
+// Whether `v` is an encoding's name: a letter, then letters, digits, `.`,
+// `_` and `-`.
+#test("UTF-8")[true]
+#test("8859")[false]
+#test("")[false]
+pub fun enc_name_ok(v: str) -> bool {
+    if v.len() == 0 || !((v[0] >= 'a' && v[0] <= 'z') || (v[0] >= 'A' && v[0] <= 'Z')) {
+        return false
+    }
+    var k = 1
+    while k < v.len() {
+        let c = v[k]
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+            return false
+        }
+        k += 1
+    }
+    return true
+}

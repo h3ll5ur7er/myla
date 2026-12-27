@@ -1,0 +1,316 @@
+// std.dbus.message: a message and its header. Internal to std.dbus.
+
+import ..option as option_m // `unwrap_or`
+from .values import MAX_MESSAGE, MAX_ARRAY, NO_REPLY_EXPECTED, DbusError, Value, signature_of, valid_signature, valid_path, valid_member
+from .values import valid_interface, valid_bus_name
+from .wire import Wire, Unwire, u32_of, body_values
+
+// --- messages ----------------------------------------------------------------------
+
+// What a message is.
+#derive(Eq)
+pub enum MessageKind {
+    Call
+    Return
+    Error
+    Signal
+}
+
+// A message: its kind, flags and serial, its header fields ("" or 0 where
+// absent) and its body. `signature` is the body's (`encode` writes the
+// body's own).
+#derive(Eq)
+pub struct Message {
+    kind: MessageKind,
+    flags: uint8,
+    serial: uint32,
+    path: str,
+    interface: str,
+    member: str,
+    error_name: str,
+    reply_serial: uint32,
+    destination: str,
+    sender: str,
+    signature: str,
+    body: [Value],
+}
+
+fun blank(kind: MessageKind) -> Message {
+    return Message { kind: kind, flags: 0u8, serial: 0u32, path: "", interface: "", member: "", error_name: "",
+                     reply_serial: 0u32, destination: "", sender: "", signature: "", body: [] }
+}
+
+// A method call of `member` of `interface` on the object `path` of the
+// peer `destination` (a bus name; "" on a connection without a bus).
+pub fun method_call(destination: str, path: str, interface: str, member: str, args: [Value]) -> Message {
+    var m = blank(MessageKind.Call)
+    m.destination = destination
+    m.path = path
+    m.interface = interface
+    m.member = member
+    m.body = args
+    m.signature = signature_of(args)
+    return m
+}
+
+// A signal `member` of `interface` from the object `path`, to whoever
+// subscribed to it.
+pub fun signal(path: str, interface: str, member: str, args: [Value]) -> Message {
+    var m = blank(MessageKind.Signal)
+    m.path = path
+    m.interface = interface
+    m.member = member
+    m.body = args
+    m.signature = signature_of(args)
+    return m
+}
+
+impl Message {
+    // The return of this method call, carrying `args`.
+    fun reply(self, args: [Value]) -> Message {
+        var m = blank(MessageKind.Return)
+        m.reply_serial = self.serial
+        m.destination = self.sender
+        m.body = args
+        m.signature = signature_of(args)
+        return m
+    }
+
+    // The error `name` replied to this method call, with the text `text`.
+    fun error(self, name: str, text: str) -> Message {
+        var m = blank(MessageKind.Error)
+        m.reply_serial = self.serial
+        m.destination = self.sender
+        m.error_name = name
+        m.body = [Value.Str(text)]
+        m.signature = "s"
+        return m
+    }
+
+    // The `i`th value of the body.
+    fun arg(self, i: int) -> Option<Value> {
+        if i < 0 || i >= self.body.len() {
+            return None
+        }
+        return Some(self.body[i])
+    }
+
+    // Whether this is a method call whose sender waits for a reply.
+    fun expects_reply(self) -> bool {
+        return self.kind == MessageKind.Call && (self.flags & NO_REPLY_EXPECTED) == 0u8
+    }
+
+    // An error's text: its first value when that is a string.
+    fun error_text(self) -> str {
+        if self.body.len() > 0 {
+            return self.body[0].as_str().unwrap_or("")
+        }
+        return ""
+    }
+}
+
+fun kind_code(k: MessageKind) -> uint8 {
+    return match k {
+        Call => 1u8
+        Return => 2u8
+        Error => 3u8
+        Signal => 4u8
+    }
+}
+
+// What `m` lacks or has wrong to be sent, or "".
+fun header_problem(m: Message) -> str {
+    if m.serial == 0u32 {
+        return "a serial of 0"
+    }
+    if m.path != "" && !valid_path(m.path) {
+        return f"'{m.path}' is no object path"
+    }
+    if m.interface != "" && !valid_interface(m.interface) {
+        return f"'{m.interface}' is no interface name"
+    }
+    if m.member != "" && !valid_member(m.member) {
+        return f"'{m.member}' is no member name"
+    }
+    if m.error_name != "" && !valid_interface(m.error_name) {
+        return f"'{m.error_name}' is no error name"
+    }
+    if m.destination != "" && !valid_bus_name(m.destination) {
+        return f"'{m.destination}' is no bus name"
+    }
+    if m.sender != "" && !valid_bus_name(m.sender) {
+        return f"'{m.sender}' is no bus name"
+    }
+    if m.kind == MessageKind.Call && (m.path == "" || m.member == "") {
+        return "a method call without its path or member"
+    }
+    if m.kind == MessageKind.Signal && (m.path == "" || m.interface == "" || m.member == "") {
+        return "a signal without its path, interface or member"
+    }
+    if m.kind == MessageKind.Error && m.error_name == "" {
+        return "an error without its name"
+    }
+    if (m.kind == MessageKind.Return || m.kind == MessageKind.Error) && m.reply_serial == 0u32 {
+        return "a reply without the serial it replies to"
+    }
+    return ""
+}
+
+// The bytes of a message. Set its `serial` to something other than 0 first.
+// `Invalid` if a name, a path or a value isn't allowed.
+pub fun encode(m: Message) -> Result<[uint8], DbusError> {
+    let problem = header_problem(m)
+    if problem != "" {
+        return Err(DbusError.Invalid(problem))
+    }
+    let sig = signature_of(m.body)
+    if !valid_signature(sig) {
+        return Err(DbusError.Invalid(f"a body of signature '{sig}'"))
+    }
+    var w = Wire { out: [] }
+    w.u8('l' as uint8)
+    w.u8(kind_code(m.kind))
+    w.u8(m.flags)
+    w.u8(1u8)
+    w.u32(0u32)
+    w.u32(m.serial)
+    w.u32(0u32)
+    if m.path != "" { w.field(1, Value.Path(m.path)) }
+    if m.interface != "" { w.field(2, Value.Str(m.interface)) }
+    if m.member != "" { w.field(3, Value.Str(m.member)) }
+    if m.error_name != "" { w.field(4, Value.Str(m.error_name)) }
+    if m.reply_serial != 0u32 { w.field(5, Value.Uint32(m.reply_serial)) }
+    if m.destination != "" { w.field(6, Value.Str(m.destination)) }
+    if m.sender != "" { w.field(7, Value.Str(m.sender)) }
+    if sig != "" { w.field(8, Value.Signature(sig)) }
+    w.set_u32(12, (w.out.len() - 16) as uint32)
+    w.pad(8)
+    let body_at = w.out.len()
+    for v in m.body {
+        match w.value(v, 0) {
+            Ok(()) => {}
+            Err(why) => { return Err(DbusError.Invalid(why)) }
+        }
+    }
+    if w.out.len() > MAX_MESSAGE {
+        return Err(DbusError.Invalid(f"a message of {w.out.len()} bytes, past the limit of {MAX_MESSAGE}"))
+    }
+    w.set_u32(4, (w.out.len() - body_at) as uint32)
+    return Ok(w.out)
+}
+
+// The length of the message that starts at `b[at]`, once its first 16 bytes
+// are there: 0 before. `Malformed` for a byte order, a version or a length
+// that is no D-Bus message's.
+pub fun length_at(b: [uint8], at: int) -> Result<int, DbusError> {
+    if b.len() - at < 16 {
+        return Ok(0)
+    }
+    let order = b[at]
+    if order != 'l' && order != 'B' {
+        return Err(DbusError.Malformed(f"the byte order {order}"))
+    }
+    if b[at + 3] != 1u8 {
+        return Err(DbusError.Malformed(f"the protocol version {b[at + 3]}"))
+    }
+    let big = order == 'B'
+    let body = u32_of(b, at + 4, big) as int64
+    let fields = u32_of(b, at + 12, big) as int64
+    if fields > MAX_ARRAY as int64 {
+        return Err(DbusError.Malformed(f"header fields of {fields} bytes"))
+    }
+    let total = (16i64 + fields + 7i64) / 8i64 * 8i64 + body
+    if total > MAX_MESSAGE as int64 {
+        return Err(DbusError.Malformed(f"a message of {total} bytes, past the limit of {MAX_MESSAGE}"))
+    }
+    return Ok(total as int)
+}
+
+// How long the message at the start of `b` is, so that a reader knows how much
+// to wait for; 0 while fewer than 16 bytes are there. `Malformed` if no
+// message starts so.
+#test([108u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 9u8, 0u8, 0u8, 0u8])[Ok(32)]
+#test([108u8, 1u8])[Ok(0)]
+#test([120u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 9u8, 0u8, 0u8, 0u8])[Err(DbusError.Malformed("the byte order 120"))]
+#test([108u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 255u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])[Err(DbusError.Malformed("a message of 4278190096 bytes, past the limit of 134217728"))]
+pub fun message_length(b: [uint8]) -> Result<int, DbusError> {
+    return length_at(b, 0)
+}
+
+// The message in `b`, which must hold exactly one. `Malformed` for anything
+// else.
+pub fun decode(b: [uint8]) -> Result<Message, DbusError> {
+    let n = length_at(b, 0)?
+    if n == 0 || b.len() < n {
+        return Err(DbusError.Malformed("cut short"))
+    }
+    if b.len() > n {
+        return Err(DbusError.Malformed(f"{b.len() - n} bytes past the message"))
+    }
+    let big = b[0] == 'B'
+    var m = match b[1] {
+        1u8 => blank(MessageKind.Call)
+        2u8 => blank(MessageKind.Return)
+        3u8 => blank(MessageKind.Error)
+        4u8 => blank(MessageKind.Signal)
+        _ => { return Err(DbusError.Malformed(f"the message type {b[1]}")) }
+    }
+    m.flags = b[2]
+    m.serial = u32_of(b, 8, big)
+    if m.serial == 0u32 {
+        return Err(DbusError.Malformed("a serial of 0"))
+    }
+    let fields_end = 16 + (u32_of(b, 12, big) as int)
+    var r = Unwire { b: b, at: 12, big: big }
+    let fields = match r.value("a(yv)", 0, fields_end, 0) {
+        Ok((v, _)) => v.items().unwrap_or([])
+        Err(why) => { return Err(DbusError.Malformed(why)) }
+    }
+    if r.at != fields_end {
+        return Err(DbusError.Malformed("header fields past their length"))
+    }
+    for f in fields {
+        let parts = f.items().unwrap_or([])
+        let code = parts[0].as_int().unwrap_or(0i64)
+        let v = parts[1].inner()
+        let ok = match code {
+            1i64 => take_text(v, "o")
+            2i64 => take_text(v, "s")
+            3i64 => take_text(v, "s")
+            4i64 => take_text(v, "s")
+            5i64 => take_text(v, "u")
+            6i64 => take_text(v, "s")
+            7i64 => take_text(v, "s")
+            8i64 => take_text(v, "g")
+            9i64 => take_text(v, "u")
+            _ => true
+        }
+        if !ok {
+            return Err(DbusError.Malformed(f"the header field {code} of type '{v.signature()}'"))
+        }
+        let text = v.as_str().unwrap_or("")
+        if code == 1i64 { m.path = text }
+        if code == 2i64 { m.interface = text }
+        if code == 3i64 { m.member = text }
+        if code == 4i64 { m.error_name = text }
+        if code == 5i64 { m.reply_serial = v.as_int().unwrap_or(0i64) as uint32 }
+        if code == 6i64 { m.destination = text }
+        if code == 7i64 { m.sender = text }
+        if code == 8i64 { m.signature = text }
+    }
+    match r.align(8, n) {
+        Ok(()) => {}
+        Err(why) => { return Err(DbusError.Malformed(why)) }
+    }
+    m.body = body_values(r, m.signature, n)?
+    let problem = header_problem(m)
+    if problem != "" {
+        return Err(DbusError.Malformed(problem))
+    }
+    return Ok(m)
+}
+
+// Whether the header field `v` has the signature `want`.
+fun take_text(v: Value, want: str) -> bool {
+    return v.signature() == want
+}
