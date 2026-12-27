@@ -4543,9 +4543,9 @@ impl Checker {
         for m in ms {
             // a method that can't be added is left out, body and all
             var bad: Option<CheckErr> = None
-            var named = m
+            var name = m.name
             match self.place_method(key, m, decl.id) {
-                Ok(n) => { named.name = n },
+                Ok(n) => { name = n },
                 Err(x) => {
                     self.report_duplicate(m, key, x)?
                     continue
@@ -4572,8 +4572,14 @@ impl Checker {
             match bad {
                 Some(e) => { self.record(e)? },
                 None => {
-                    self.register_method(target_te, key, tps, named, decl.id)?
-                    if named.name != m.name { self.rename_impl_method(decl.id, m.name, named.name) }
+                    if name == m.name {
+                        self.register_method(target_te, key, tps, m, decl.id)?
+                        continue
+                    }
+                    var apart = m
+                    apart.name = name
+                    self.register_method(target_te, key, tps, apart, decl.id)?
+                    self.rename_impl_method(decl.id, m.name, name)
                 },
             }
         }
