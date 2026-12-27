@@ -1,6 +1,6 @@
 # Std split
 
-Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n`, `compress`, `xml`, `dbus` and `imgproc` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
+Which of the big modules of `lib/std` to split into folders, and where to cut ([[MYLA-2004]]). Written on 24 December 2026; the owner accepted the recommendations on 25 December. **`regex` and `jpeg` are split and the repairs are done** ([regex as it was split](#regex-as-it-was-split), [jpeg as it was split](#jpeg-as-it-was-split)); of the later ones, `http`, `font`, `i18n`, `compress`, `xml`, `dbus`, `imgproc` and `draw` ([the later ones as they were split](#the-later-ones-as-they-were-split)). The rest of the page is as it was written. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -415,6 +415,29 @@ All 229 cases run as before, 34 of them in `cases`.
 | `myla build` | 1,870.1 | 1,881.8 | +0.6% |
 | every function once | 1,886.6 | 1,885.2 | −0.1% |
 | Binary, bytes | 346,120 | 346,032 | −88 |
+
+### draw
+
+As in the table; `div255` went to `canvas`, the only part that calls it. 12 of 79 private declarations became `pub` in an internal part. Every operation takes the instructions it took, but for `draw_image_scaled` (+2.5% and +3.2%), whose `clamp_to` is in `raster`.
+
+| File | Lines |
+| --- | --: |
+| `draw.my` | 27 |
+| `path.my` | 449 |
+| `raster.my` | 431 |
+| `paint.my` | 235 |
+| `canvas.my` | 1,334 |
+| `stroke.my` | 390 |
+| `cases.my` | 1,102 |
+
+All 120 cases run as before, 35 of them in `cases`.
+
+| Instructions, millions, `--stdlib` | Whole | Split | |
+| --- | --: | --: | --: |
+| `myla check` | 334.2 | 331.8 | −0.7% |
+| `myla build` | 1,189.2 | 1,182.1 | −0.6% |
+| fills, strokes, pictures, text | 1,200.9 | 1,209.4 | +0.7% |
+| Binary, bytes | 207,632 | 207,192 | −440 |
 
 ## Tests that reach lib/ui's inside
 

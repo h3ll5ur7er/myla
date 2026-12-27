@@ -1,0 +1,1102 @@
+// std.draw.cases: the tests of the whole. No module imports it, so no program
+// loads it.
+
+import std.image as image
+from std.image import Image, Image8, Color, Rect, Layout
+from std.linalg.vector32 import Vec2, vec2
+from std.linalg.matrix32 import translation2d
+import std.float as fl // `abs`, `ceil`, `cos`, `exp` …
+import std.list as list_m
+from .path import TOLERANCE, Path, path, FillRule, rect, polygon, circle, rounded_rect, polyline, line
+from .raster import Mask, rasterize_clipped, rasterize, coverage
+from .paint import stop, Paint, linear_gradient, radial_gradient
+from .canvas import Filter, Canvas, no_mask, canvas, blank, intersect, blurred
+from .stroke import Join, Cap, Stroke, stroke_style
+
+// --- tests of the rasteriser -------------------------------------------------
+
+// A float in 0 to `scale` from a linear congruential step of `s` (the tests
+// need reproducible numbers without std.random).
+fun lcg(s: uint32) -> uint32 {
+    return s.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+}
+
+fun unit(s: uint32) -> float32 {
+    return ((s >> 8) as float32) / 16777216.0f32
+}
+
+// The sum of a Gray image's samples, over 255: the area it covers.
+fun covered(img: Image8) -> float32 {
+    var sum: int64 = 0
+    for v in img.data {
+        sum += v as int64
+    }
+    return (sum as float32) / 255.0f32
+}
+
+// The pixels of a Gray image that are neither 0 nor 255: each is rounded by
+// at most half a level.
+fun partial(img: Image8) -> int {
+    var n = 0
+    for v in img.data {
+        if v != 0u8 && v != 255u8 {
+            n += 1
+        }
+    }
+    return n
+}
+
+// The area of a polygon by the shoelace formula, unsigned.
+fun shoelace(pts: [Vec2]) -> float32 {
+    var a: float64 = 0.0
+    let n = pts.len()
+    for i in 0..n {
+        let p = pts[i]
+        let q = pts[(i + 1) % n]
+        a += (p.x as float64) * (q.y as float64) - (q.x as float64) * (p.y as float64)
+    }
+    return (a.abs() * 0.5) as float32
+}
+
+// Rectangles at fractional positions: each pixel is the product of the
+// overlaps in x and y, to a level, and the sum is the area.
+#test
+fun exact_rect_coverage() {
+    var s: uint32 = 12345
+    for k in 0..24 {
+        s = lcg(s)
+        let x = unit(s) * 10.0f32 - 1.0f32
+        s = lcg(s)
+        let y = unit(s) * 10.0f32 - 1.0f32
+        s = lcg(s)
+        let w = unit(s) * 8.0f32
+        s = lcg(s)
+        let h = unit(s) * 8.0f32
+        let img = coverage(rect(x, y, w, h), 12, 12)
+        for py in 0..12 {
+            for px in 0..12 {
+                let ox = ((px as float32) + 1.0f32).min(x + w) - (px as float32).max(x)
+                let oy = ((py as float32) + 1.0f32).min(y + h) - (py as float32).max(y)
+                let exact = ox.max(0.0).min(1.0) * oy.max(0.0).min(1.0)
+                let want = (exact * 255.0f32 + 0.5f32) as int
+                let got = img.data[py * 12 + px] as int
+                assert(got - want <= 1 && want - got <= 1)
+            }
+        }
+    }
+}
+
+// Convex polygons in random orientations, clipped by nothing: the coverage
+// adds up to the shoelace area, to half a level a partial pixel; reversing
+// the polygon changes nothing, and so does the even-odd rule.
+#test
+fun polygon_areas() {
+    var s: uint32 = 777
+    for k in 0..16 {
+        s = lcg(s)
+        let cx = 4.0f32 + unit(s) * 8.0f32
+        s = lcg(s)
+        let cy = 4.0f32 + unit(s) * 8.0f32
+        s = lcg(s)
+        let n = 3 + ((unit(s) * 5.0f32) as int)
+        var pts: [Vec2] = []
+        for i in 0..n {
+            // angles in order around the centre, each gap less than half a
+            // turn, so the polygon is simple
+            s = lcg(s)
+            let a = ((i as float32) + 0.4f32 * unit(s)) * 6.2831853f32 / (n as float32)
+            s = lcg(s)
+            let r = 1.0f32 + unit(s) * 2.9f32
+            pts.push(vec2(cx + r * a.cos(), cy + r * a.sin()))
+        }
+        let img = coverage(polygon(pts), 16, 16)
+        let want = shoelace(pts)
+        let slack = (partial(img) as float32) * 0.5f32 / 255.0f32 + 0.001f32
+        assert((covered(img) - want).abs() <= slack)
+        assert(coverage(polygon(pts.reversed()), 16, 16) == img)
+        assert(coverage(polygon(pts), 16, 16, FillRule.EvenOdd) == img)
+    }
+}
+
+// A circle: the coverage is the area of its flattened polygon, and that is
+// πr² to within the flattening tolerance along the circumference.
+#test
+fun circle_area() {
+    let c = circle(7.3f32, 6.6f32, 5.2f32)
+    let img = coverage(c, 15, 14)
+    let polys = c.flatten()
+    assert(polys.len() == 1)
+    let flat = shoelace(polys[0])
+    let slack = (partial(img) as float32) * 0.5f32 / 255.0f32 + 0.001f32
+    assert((covered(img) - flat).abs() <= slack)
+    let exact = 3.14159265f32 * 5.2f32 * 5.2f32
+    assert((flat - exact).abs() <= 2.0f32 * 3.14159265f32 * 5.2f32 * TOLERANCE)
+    assert(flat < exact + 0.05f32)
+}
+
+// Two overlapping squares: non-zero fills their union, even-odd leaves the
+// overlap out; a square inside another in the other direction is a hole.
+#test
+fun fill_rules() {
+    var p = rect(1.0f32, 1.0f32, 4.0f32, 4.0f32)
+    p.append(rect(3.0f32, 3.0f32, 4.0f32, 4.0f32))
+    let nz = coverage(p, 8, 8)
+    let eo = coverage(p, 8, 8, FillRule.EvenOdd)
+    assert(covered(nz) == 28.0f32)
+    assert(covered(eo) == 24.0f32)
+    assert(nz.data[3 * 8 + 3] == 255u8)
+    assert(eo.data[3 * 8 + 3] == 0u8)
+    var holed = rect(0.0f32, 0.0f32, 6.0f32, 6.0f32)
+    holed.append(polygon([vec2(2.0, 2.0), vec2(2.0, 4.0), vec2(4.0, 4.0), vec2(4.0, 2.0)]))
+    let h = coverage(holed, 6, 6)
+    assert(covered(h) == 32.0f32)
+    assert(h.data[2 * 6 + 2] == 0u8)
+}
+
+// A mask is the same wherever the path is moved by whole pixels.
+#test
+fun mask_translation() {
+    let a = rasterize(circle(3.3f32, 2.7f32, 2.1f32))
+    let b = rasterize(circle(-96.7f32, 52.7f32, 2.1f32))
+    // the same to a level: float32 rounds the points differently out there
+    assert(a.image.width == b.image.width && a.image.height == b.image.height)
+    for i in 0..a.image.data.len() {
+        let d = (a.image.data[i] as int) - (b.image.data[i] as int)
+        assert(d <= 1 && d >= -1)
+    }
+    assert(a.x - b.x == 100)
+    assert(b.y - a.y == 50)
+    let c = rasterize_clipped(circle(3.3f32, 2.7f32, 2.1f32), Rect { x: 0, y: 0, w: 3, h: 100 })
+    assert(c.image.width == 3 - a.x)
+    assert(c.image.data[0] == a.image.data[0])
+}
+
+// --- tests of the canvas -----------------------------------------------------
+
+// The RGBA of the canvas pixel `(x, y)`.
+fun px(c: Canvas, x: int, y: int) -> Color {
+    return c.image.color_at(x, y)
+}
+
+// Source-over against the exact result, computed in float64: alpha and
+// every channel within half a level, over transparent, translucent and
+// opaque destinations.
+#test
+fun blend_is_exact() {
+    var s: uint32 = 99
+    for k in 0..3000 {
+        s = lcg(s)
+        let sr = ((s >> 8) & 255u32) as int
+        let sa = ((s >> 16) & 255u32) as int
+        s = lcg(s)
+        let cov = if k % 3 == 0 { 255 } else { ((s >> 8) & 255u32) as int }
+        let dr = ((s >> 16) & 255u32) as int
+        s = lcg(s)
+        let da = if k % 4 == 0 { 255 } else if k % 4 == 1 { 0 } else { ((s >> 8) & 255u32) as int }
+        var c = canvas(Image { width: 1, height: 1, layout: Layout.Rgba, data: [dr as uint8, 0u8, 0u8, da as uint8] })
+        c.blend(0, sr, 0, 0, sa, cov)
+        // the coverage scales the alpha first, rounded: 256 levels
+        let a = (((sa * cov) as float64) / 255.0 + 0.5).floor() / 255.0
+        let dav = (da as float64) / 255.0
+        let oa = a + dav * (1.0 - a)
+        let got_a = c.image.data[3] as float64
+        assert((got_a - oa * 255.0).abs() <= 0.5)
+        if oa > 0.0 && c.image.data[3] != 0u8 {
+            let exact = ((sr as float64) * a + (dr as float64) * dav * (1.0 - a)) / oa
+            assert(((c.image.data[0] as float64) - exact).abs() <= 0.5 + 0.000001)
+        }
+    }
+}
+
+// Rectangles on a white canvas: whole pixels replaced, partly covered ones
+// blended by their area; the transform moves user space, `restore` brings
+// it back, the clip keeps pixels out.
+#test
+fun canvas_fills() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let red = image.rgb(255u8, 0u8, 0u8)
+    var c = blank(4, 3, white)
+    c.fill_rect(1.0f32, 0.0f32, 2.0f32, 3.0f32, Paint.Solid(red))
+    assert(px(c, 0, 1) == white)
+    assert(px(c, 1, 1) == red && px(c, 2, 2) == red)
+    var d = blank(2, 2, white)
+    d.fill_rect(0.5f32, 0.5f32, 1.0f32, 1.0f32, Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    // a quarter of each pixel: coverage 64, so 255 * 191 / 255
+    assert(px(d, 0, 0) == image.rgb(191u8, 191u8, 191u8))
+    assert(px(d, 1, 1) == image.rgb(191u8, 191u8, 191u8))
+    var e = blank(4, 4, white)
+    e.save()
+    e.translate(2.0f32, 1.0f32)
+    e.fill_rect(0.0f32, 0.0f32, 1.0f32, 1.0f32, Paint.Solid(red))
+    e.restore()
+    e.fill_rect(0.0f32, 0.0f32, 1.0f32, 1.0f32, Paint.Solid(red))
+    assert(px(e, 2, 1) == red && px(e, 0, 0) == red && px(e, 1, 0) == white)
+    e.save()
+    e.clip_to(Rect { x: 0, y: 3, w: 2, h: 1 })
+    e.fill_rect(0.0f32, 0.0f32, 4.0f32, 4.0f32, Paint.Solid(image.rgb(0u8, 0u8, 255u8)))
+    e.restore()
+    assert(px(e, 1, 3) == image.rgb(0u8, 0u8, 255u8) && px(e, 2, 3) == white && px(e, 3, 0) == white)
+    // a half-transparent colour over a transparent canvas keeps its colour
+    var t = blank(1, 1, image.rgba(0u8, 0u8, 0u8, 0u8))
+    t.fill_rect(0.0f32, 0.0f32, 1.0f32, 1.0f32, Paint.Solid(image.rgba(10u8, 200u8, 30u8, 128u8)))
+    assert(px(t, 0, 0) == image.rgba(10u8, 200u8, 30u8, 128u8))
+}
+
+// Fills one after the other, of every size, clipped and not, by both rules
+// and with a transform: the canvas's own rasterising (with its scratch list
+// used again and again) gives what the mask of each path gives.
+#test
+fun fill_matches_masks() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    var a = blank(12, 10, white)
+    var b = blank(12, 10, white)
+    a.translate(0.5f32, -1.0f32)
+    b.translate(0.5f32, -1.0f32)
+    var s: uint32 = 4242
+    for k in 0..40 {
+        var pts: [Vec2] = []
+        for i in 0..3 + k % 4 {
+            s = lcg(s)
+            let x = unit(s) * 16.0f32 - 2.0f32
+            s = lcg(s)
+            pts.push(vec2(x, unit(s) * 14.0f32 - 2.0f32))
+        }
+        s = lcg(s)
+        let color = image.rgba((s >> 8) as uint8, (s >> 16) as uint8, (s >> 24) as uint8, 64u8 + ((s >> 4) & 127u32) as uint8)
+        let rule = if k % 3 == 0 { FillRule.EvenOdd } else { FillRule.NonZero }
+        let paint = if k % 5 == 4 { linear_gradient(0.0f32, 0.0f32, 12.0f32, 3.0f32, [stop(0.0f32, color), stop(1.0f32, white)]) } else { Paint.Solid(color) }
+        a.fill(polygon(pts), paint, rule)
+        b.fill_mask(rasterize_clipped(polygon(pts).transformed(b.transform), b.clip_bounds(), rule), paint)
+        assert(a.image == b.image)
+    }
+    for v in a.scratch {
+        assert(v == 0.0)
+    }
+}
+
+// Gradients and patterns, sampled at the pixel centres.
+#test
+fun paints() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = image.rgb(255u8, 255u8, 255u8)
+    var c = blank(4, 1, white)
+    c.fill_rect(0.0f32, 0.0f32, 4.0f32, 1.0f32, linear_gradient(0.0f32, 0.0f32, 4.0f32, 0.0f32, [stop(0.0f32, black), stop(1.0f32, white)]))
+    assert(px(c, 0, 0) == image.rgb(32u8, 32u8, 32u8))
+    assert(px(c, 1, 0) == image.rgb(96u8, 96u8, 96u8))
+    assert(px(c, 3, 0) == image.rgb(223u8, 223u8, 223u8))
+    var r = blank(5, 5, white)
+    r.fill_rect(0.0f32, 0.0f32, 5.0f32, 5.0f32, radial_gradient(2.5f32, 2.5f32, 2.0f32, [stop(0.0f32, black), stop(1.0f32, white)]))
+    assert(px(r, 2, 2) == black)
+    assert(px(r, 0, 0) == white)
+    assert(px(r, 3, 2) == image.rgb(128u8, 128u8, 128u8))
+    let tile = Image { width: 2, height: 1, layout: Layout.Rgb, data: [255u8, 0u8, 0u8, 0u8, 0u8, 255u8] }
+    var p = blank(5, 1, white)
+    p.translate(1.0f32, 0.0f32)
+    p.fill_rect(-1.0f32, 0.0f32, 5.0f32, 1.0f32, Paint.Pattern(tile))
+    assert(px(p, 0, 0) == image.rgb(0u8, 0u8, 255u8))
+    assert(px(p, 1, 0) == image.rgb(255u8, 0u8, 0u8))
+    assert(px(p, 4, 0) == image.rgb(0u8, 0u8, 255u8))
+}
+
+// Images drawn as they are, at half opacity, and scaled up.
+#test
+fun images() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let src = Image { width: 2, height: 1, layout: Layout.Gray, data: [0u8, 100u8] }
+    var c = blank(3, 2, white)
+    c.draw_image(src, 1, 1)
+    assert(px(c, 1, 1) == image.rgb(0u8, 0u8, 0u8) && px(c, 2, 1) == image.rgb(100u8, 100u8, 100u8))
+    assert(px(c, 0, 1) == white && px(c, 1, 0) == white)
+    c.draw_image(src, -1, 0, 0.5f32)
+    // coverage 128: (0 * 128 + 255 * 127) / 255 is 127, then 100 and 255
+    assert(px(c, 0, 0) == image.rgb(177u8, 177u8, 177u8))
+    var s = blank(4, 2, white)
+    s.draw_image_scaled(src, Rect { x: 0, y: 0, w: 4, h: 2 }, Filter.Nearest)
+    assert(px(s, 0, 1) == image.rgb(0u8, 0u8, 0u8) && px(s, 1, 0) == image.rgb(0u8, 0u8, 0u8))
+    assert(px(s, 2, 0) == image.rgb(100u8, 100u8, 100u8) && px(s, 3, 1) == image.rgb(100u8, 100u8, 100u8))
+    s.draw_image_scaled(src, Rect { x: 0, y: 0, w: 4, h: 2 })
+    // centres at 0.25 and 0.75 of the gap between the samples' centres
+    assert(px(s, 0, 0) == image.rgb(0u8, 0u8, 0u8) && px(s, 1, 0) == image.rgb(25u8, 25u8, 25u8))
+    assert(px(s, 2, 0) == image.rgb(75u8, 75u8, 75u8) && px(s, 3, 0) == image.rgb(100u8, 100u8, 100u8))
+}
+
+// A line of whole pixels, set pixels, and a glyph of the bitmap font.
+#test
+fun pixel_art() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = image.rgb(255u8, 255u8, 255u8)
+    var c = blank(8, 4, black)
+    c.line_aliased(0, 0, 7, 3, white)
+    var lit: [(int, int)] = []
+    for y in 0..4 {
+        for x in 0..8 {
+            if px(c, x, y) == white {
+                lit.push((x, y))
+            }
+        }
+    }
+    assert(lit == [(0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (5, 2), (6, 3), (7, 3)])
+    c.set_pixel(-1, 0, white)
+    c.set_pixel(1, 3, image.rgba(1u8, 2u8, 3u8, 4u8))
+    assert(px(c, 1, 3) == image.rgba(1u8, 2u8, 3u8, 4u8))
+    var t = blank(8, 10, black)
+    t.text_bitmap("A", 1, 0, white)
+    assert(px(t, 2, 1) == white && px(t, 1, 1) == black && px(t, 1, 4) == white && px(t, 5, 4) == white)
+    var n = 0
+    for v in t.image.data {
+        if v == 255u8 {
+            n += 1
+        }
+    }
+    // 18 pixels lit, each 3 channels at 255 beside the 80 alphas
+    assert(n == 18 * 3 + 80)
+    var big = blank(12, 20, black)
+    big.text_bitmap("A", 0, 0, white, 2)
+    assert(px(big, 2, 2) == white && px(big, 3, 3) == white && px(big, 0, 2) == black)
+}
+
+// The pixels lit (not black) on a canvas, row by row.
+fun lit_pixels(c: Canvas) -> [(int, int)] {
+    var out: [(int, int)] = []
+    for y in 0..c.image.height {
+        for x in 0..c.image.width {
+            if c.image.data[(y * c.image.width + x) * 4] != 0u8 {
+                out.push((x, y))
+            }
+        }
+    }
+    return out
+}
+
+// The pixels Bresenham's walk from `(x0, y0)` to `(x1, y1)` lights within a
+// `w` by `h` canvas, row by row: `line_aliased` as it was before it
+// started at the clip (MYLA-1061), the reference of the cases below.
+fun walked_line(x0: int, y0: int, x1: int, y1: int, w: int, h: int) -> [(int, int)] {
+    var on: [bool] = []
+    for i in 0..w * h {
+        on.push(false)
+    }
+    let dx = if x1 > x0 { x1 - x0 } else { x0 - x1 }
+    let dy = if y1 > y0 { y0 - y1 } else { y1 - y0 }
+    let sx = if x0 < x1 { 1 } else { -1 }
+    let sy = if y0 < y1 { 1 } else { -1 }
+    var err = dx + dy
+    var x = x0
+    var y = y0
+    while true {
+        if x >= 0 && y >= 0 && x < w && y < h {
+            on[y * w + x] = true
+        }
+        if x == x1 && y == y1 {
+            break
+        }
+        let e2 = 2 * err
+        if e2 >= dy {
+            err += dy
+            x += sx
+        }
+        if e2 <= dx {
+            err += dx
+            y += sy
+        }
+    }
+    var out: [(int, int)] = []
+    for i in 0..w * h {
+        if on[i] {
+            out.push((i % w, i / w))
+        }
+    }
+    return out
+}
+
+// `line_aliased` walks only the part of its line inside the clip, and
+// lights the pixels the whole walk lights there (MYLA-1061).
+#test
+fun clipped_lines() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = image.rgb(255u8, 255u8, 255u8)
+    // ends in and around a 9 by 7 canvas, every direction and slope
+    var seed = 12345
+    for i in 0..300 {
+        var e: [int] = []
+        for k in 0..4 {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345) & 0x7FFFFFFF
+            e.push((seed >> 8) % 31 - 11)
+        }
+        var c = blank(9, 7, black)
+        c.line_aliased(e[0], e[1], e[2], e[3], white)
+        assert(lit_pixels(c) == walked_line(e[0], e[1], e[2], e[3], 9, 7))
+    }
+    // a clip inside the canvas
+    var k = blank(9, 7, black)
+    k.clip = Rect { x: 2, y: 1, w: 4, h: 4 }
+    k.line_aliased(-3, 6, 11, 0, white)
+    var want: [(int, int)] = []
+    for p in walked_line(-3, 6, 11, 0, 9, 7) {
+        if p.0 >= 2 && p.0 < 6 && p.1 >= 1 && p.1 < 5 {
+            want.push(p)
+        }
+    }
+    assert(want.len() > 0 && lit_pixels(k) == want)
+    // ends two to four billion pixels apart: the pixels on the canvas, at once
+    var c = blank(8, 8, black)
+    c.line_aliased(-2000000000, 3, 2000000000, 4, white)
+    assert(lit_pixels(c) == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4)])
+    c = blank(8, 8, black)
+    c.line_aliased(5, 2147483647, 2, -2147483648, white)
+    assert(lit_pixels(c) == [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5), (4, 6), (4, 7)])
+    c = blank(8, 8, black)
+    c.line_aliased(-2147483648, -2147483648, 2147483647, 2147483647, white)
+    assert(lit_pixels(c) == [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7)])
+    c = blank(8, 8, black)
+    c.line_aliased(2147483647, -5, -2147483648, 9, white)
+    assert(lit_pixels(c) == [(0, 2), (1, 2), (2, 2), (3, 2), (4, 2), (5, 2), (6, 2), (7, 2)])
+    // a point, and a line that misses the canvas
+    c = blank(8, 8, black)
+    c.line_aliased(3, 3, 3, 3, white)
+    c.line_aliased(-5, -5, 2147483647, -1, white)
+    assert(lit_pixels(c) == [(3, 3)])
+}
+
+// Points that are not finite, huge or far outside: drawing them ends
+// nothing, and the pixels inside are still right.
+#test
+fun hostile_points() {
+    let nan = 0.0f32 / 0.0f32
+    let inf = 1.0f32 / 0.0f32
+    var p = path()
+    p.move_to(nan, 1.0f32)
+    p.line_to(5.0f32, inf)
+    p.cubic_to(1.0e30f32, -1.0e30f32, nan, nan, 3.0f32, 3.0f32)
+    p.quad_to(-1.0e38f32, 2.0f32, 1.0f32, 1.0f32)
+    p.close()
+    var c = blank(6, 6, image.rgb(255u8, 255u8, 255u8))
+    c.fill(p, Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    c.stroke(p, stroke_style(3.0f32).with_join(Join.Round).with_cap(Cap.Round), Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    c.stroke(p, stroke_style(nan), Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    c.stroke(line(0.0f32, 0.0f32, 4.0f32, 4.0f32), stroke_style(1.0f32).with_dash([nan, 1.0f32]), Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    c.stroke(line(0.0f32, 0.0f32, 4.0f32, 4.0f32), stroke_style(1.0f32).with_dash([0.0f32, 0.0f32]), Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    // a square a billion pixels wide, clipped to the canvas: every pixel
+    c.fill_rect(-1.0e9f32, -1.0e9f32, 2.0e9f32, 2.0e9f32, Paint.Solid(image.rgb(9u8, 9u8, 9u8)))
+    assert(px(c, 0, 0) == image.rgb(9u8, 9u8, 9u8) && px(c, 5, 5) == image.rgb(9u8, 9u8, 9u8))
+    let m = rasterize(rect(nan, nan, 2.0f32, 2.0f32))
+    assert(m.image.width == 0)
+    c.fill_mask(m, Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    c.draw_image_scaled(c.image, Rect { x: 0, y: 0, w: 0, h: 0 })
+    c.draw_image_scaled(c.image, Rect { x: 3, y: 3, w: -4, h: 5 })
+    c.text_bitmap("x", -3, 4, image.rgb(0u8, 0u8, 0u8), -2)
+    c.line_aliased(-100, -50, 100, 70, image.rgb(0u8, 0u8, 0u8))
+}
+
+// --- tests of the clip path --------------------------------------------------
+
+// The red samples of a canvas, as a Gray image.
+fun reds(c: Canvas) -> Image8 {
+    var out: [uint8] = []
+    for i in 0..c.image.width * c.image.height {
+        out.push(c.image.data[i * 4])
+    }
+    return Image { width: c.image.width, height: c.image.height, layout: Layout.Gray, data: out }
+}
+
+// White on black through a clip to a circle: every drawing call leaves
+// each pixel at the circle's exact coverage, anti-aliased, and nothing
+// outside it; `restore` takes the clip away.
+#test
+fun clip_path_coverage() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let disc = circle(4.2f32, 3.9f32, 2.6f32)
+    let want = coverage(disc, 8, 8)
+    var c = blank(8, 8, black)
+    c.save()
+    c.clip_path(disc)
+    assert(c.masked && c.clip_bounds() == Rect { x: 1, y: 1, w: 6, h: 6 })
+    c.fill_rect(0.0f32, 0.0f32, 8.0f32, 8.0f32, Paint.Solid(white))
+    assert(reds(c) == want)
+    // through a gradient (the general path) as through a solid colour
+    var g = blank(8, 8, black)
+    g.clip_path(disc)
+    g.fill(rect(0.0f32, 0.0f32, 8.0f32, 8.0f32), linear_gradient(0.0f32, 0.0f32, 8.0f32, 0.0f32, [stop(0.0f32, white), stop(1.0f32, white)]))
+    assert(reds(g) == want)
+    // a stroke, a mask, an image, pixels, a clear: each the same
+    var s = blank(8, 8, black)
+    s.clip_path(disc)
+    s.stroke(line(0.0f32, 4.0f32, 8.0f32, 4.0f32), stroke_style(8.0f32), Paint.Solid(white))
+    assert(reds(s) == want)
+    var m = blank(8, 8, black)
+    m.clip_path(disc)
+    m.fill_mask(Mask { image: image.new(8, 8, Layout.Gray, 255u8), x: 0, y: 0 }, Paint.Solid(white))
+    assert(reds(m) == want)
+    var i = blank(8, 8, black)
+    i.clip_path(disc)
+    i.draw_image(image.new(8, 8, Layout.Rgb, 255u8), 0, 0)
+    assert(reds(i) == want)
+    var k = blank(8, 8, black)
+    k.clip_path(disc)
+    k.clear(white)
+    assert(reds(k) == want)
+    var p = blank(8, 8, black)
+    p.clip_path(disc)
+    for y in 0..8 {
+        p.line_aliased(0, y, 7, y, white)
+    }
+    assert(reds(p) == want)
+    // restored: the whole canvas again
+    c.restore()
+    assert(!c.masked)
+    c.fill_rect(0.0f32, 0.0f32, 8.0f32, 8.0f32, Paint.Solid(white))
+    assert(px(c, 0, 0) == white)
+}
+
+// Two clips intersect: the coverages multiply (the exact area where one
+// of them covers a pixel whole); under a transform; a rectangle at whole
+// pixels keeps the fast path; a clip that misses leaves nothing to draw.
+#test
+fun nested_clip_paths() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = Paint.Solid(image.rgb(255u8, 255u8, 255u8))
+    var c = blank(7, 7, black)
+    c.clip_path(rect(0.5f32, 0.5f32, 4.0f32, 4.0f32))
+    c.clip_path(rect(2.5f32, 2.5f32, 4.0f32, 4.0f32))
+    c.fill_rect(0.0f32, 0.0f32, 7.0f32, 7.0f32, white)
+    let r = reds(c)
+    assert(r.data[2 * 7 + 2] == 64u8 && r.data[4 * 7 + 4] == 64u8 && r.data[3 * 7 + 3] == 255u8)
+    assert(r.data[3 * 7 + 4] == 128u8 && r.data[4 * 7 + 2] == 64u8)
+    assert(r.data[1 * 7 + 1] == 0u8 && r.data[5 * 7 + 5] == 0u8 && r.data[0] == 0u8)
+    var e = blank(7, 7, black)
+    e.clip_path(rect(0.5f32, 0.5f32, 4.0f32, 4.0f32))
+    e.clip_path(rect(2.5f32, 2.5f32, 4.0f32, 4.0f32), FillRule.EvenOdd)
+    e.fill_rect(0.0f32, 0.0f32, 7.0f32, 7.0f32, white)
+    assert(reds(e) == r)
+    // a translated rectangle at whole pixels: a rectangle clip, no mask
+    var t = blank(6, 6, black)
+    t.translate(1.0f32, 2.0f32)
+    t.clip_path(rect(0.0f32, 0.0f32, 3.0f32, 2.0f32))
+    assert(!t.masked && t.clip_bounds() == Rect { x: 1, y: 2, w: 3, h: 2 })
+    t.clip_path(rect(1.0f32, 0.0f32, 9.0f32, 9.0f32))
+    assert(!t.masked && t.clip_bounds() == Rect { x: 2, y: 2, w: 2, h: 2 })
+    // one that misses: nothing is drawn, and `restore` brings the canvas back
+    var n = blank(4, 4, black)
+    n.save()
+    n.clip_path(circle(20.0f32, 20.0f32, 2.0f32))
+    assert(n.clip_bounds().w == 0)
+    n.fill_rect(0.0f32, 0.0f32, 4.0f32, 4.0f32, white)
+    n.clear(image.rgb(255u8, 255u8, 255u8))
+    assert(reds(n).data == list_m.filled(16, 0u8))
+    n.restore()
+    n.fill_rect(0.0f32, 0.0f32, 4.0f32, 4.0f32, white)
+    assert(reds(n).data == list_m.filled(16, 255u8))
+    // a rectangle clip after a path clip narrows it, the mask kept
+    var q = blank(8, 8, black)
+    q.clip_path(circle(4.0f32, 4.0f32, 3.0f32))
+    q.clip_to(Rect { x: 0, y: 0, w: 4, h: 8 })
+    q.fill_rect(0.0f32, 0.0f32, 8.0f32, 8.0f32, white)
+    let full = coverage(circle(4.0f32, 4.0f32, 3.0f32), 8, 8)
+    let got = reds(q)
+    for y in 0..8 {
+        for x in 0..8 {
+            let want = if x < 4 { full.data[y * 8 + x] } else { 0u8 }
+            assert(got.data[y * 8 + x] == want)
+        }
+    }
+}
+
+// A clip's partial coverage blends `clear` and `set_pixel` with what is
+// there (premultiplied, alpha included), as a source-copy through an
+// anti-aliased edge does.
+#test
+fun clear_through_a_clip() {
+    var c = blank(2, 1, image.rgba(0u8, 0u8, 0u8, 0u8))
+    c.clip_path(rect(0.0f32, 0.0f32, 1.5f32, 1.0f32))
+    c.clear(image.rgba(200u8, 100u8, 50u8, 255u8))
+    assert(px(c, 0, 0) == image.rgba(200u8, 100u8, 50u8, 255u8))
+    // half of an opaque colour over transparent: the colour at alpha 128
+    assert(px(c, 1, 0) == image.rgba(200u8, 100u8, 50u8, 128u8))
+    var d = blank(2, 1, image.rgb(0u8, 0u8, 0u8))
+    d.clip_path(rect(0.0f32, 0.0f32, 1.5f32, 1.0f32))
+    d.set_pixel(1, 0, image.rgba(255u8, 255u8, 255u8, 0u8))
+    // halfway to transparent white: alpha 127, the black kept
+    assert(px(d, 1, 0) == image.rgba(0u8, 0u8, 0u8, 127u8))
+}
+
+// --- tests of layers and shadows ---------------------------------------------
+
+// A group at half opacity: where its shapes overlap the top one shows, and
+// the group is composited once (the red under the blue doesn't show
+// through); the same as drawing it on a canvas of its own and drawing that
+// with `draw_image` at that opacity.
+#test
+fun layers() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let red = Paint.Solid(image.rgb(255u8, 0u8, 0u8))
+    let blue = Paint.Solid(image.rgb(0u8, 0u8, 255u8))
+    var c = blank(4, 2, white)
+    c.begin_layer(0.5f32)
+    assert(c.width() == 4 && c.height() == 2)
+    c.fill_rect(0.0f32, 0.0f32, 3.0f32, 2.0f32, red)
+    c.fill_rect(1.0f32, 0.0f32, 3.0f32, 2.0f32, blue)
+    c.end_layer()
+    assert(px(c, 0, 0) == image.rgb(255u8, 127u8, 127u8))
+    assert(px(c, 1, 1) == image.rgb(127u8, 127u8, 255u8) && px(c, 3, 0) == image.rgb(127u8, 127u8, 255u8))
+    // translucent shapes, a gradient and a transform, nested layers: as
+    // canvases of their own drawn with draw_image
+    let clear = image.rgba(0u8, 0u8, 0u8, 0u8)
+    let green = Paint.Solid(image.rgba(0u8, 200u8, 40u8, 180u8))
+    let fade = linear_gradient(0.0f32, 0.0f32, 6.0f32, 0.0f32, [stop(0.0f32, image.rgba(250u8, 10u8, 10u8, 255u8)), stop(1.0f32, image.rgba(0u8, 0u8, 250u8, 60u8))])
+    var a = blank(6, 5, image.rgba(240u8, 230u8, 10u8, 200u8))
+    var b = a
+    a.translate(0.5f32, 0.25f32)
+    a.begin_layer(0.7f32)
+    a.fill(circle(2.5f32, 2.0f32, 2.0f32), fade)
+    a.begin_layer(0.4f32)
+    a.fill_rect(1.0f32, 1.0f32, 4.0f32, 3.0f32, green)
+    a.end_layer()
+    a.end_layer()
+    var inner = blank(6, 5, clear)
+    inner.translate(0.5f32, 0.25f32)
+    inner.fill_rect(1.0f32, 1.0f32, 4.0f32, 3.0f32, green)
+    var outer = blank(6, 5, clear)
+    outer.translate(0.5f32, 0.25f32)
+    outer.fill(circle(2.5f32, 2.0f32, 2.0f32), fade)
+    outer.draw_image(inner.image, 0, 0, 0.4f32)
+    b.draw_image(outer.image, 0, 0, 0.7f32)
+    assert(a.image == b.image)
+    // the transform is the one of `begin_layer` again afterwards
+    assert(a.transform == translation2d(vec2(0.5, 0.25)) && a.stack.len() == 0 && a.layers.len() == 0)
+}
+
+// A layer's bounds: drawing outside them is dropped; pixel-placed calls
+// (pixels, masks, images) keep the canvas's coordinates; `restore` inside a
+// layer doesn't reach past it, and `end_layer` undoes the saves made in it.
+#test
+fun layer_bounds() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = image.rgb(255u8, 255u8, 255u8)
+    var c = blank(4, 3, black)
+    c.translate(1.0f32, 0.0f32)
+    c.begin_layer(1.0f32, Some(Rect { x: 1, y: 1, w: 2, h: 2 }))
+    c.restore()
+    assert(c.transform == translation2d(vec2(1.0, 0.0)))
+    c.save()
+    c.translate(5.0f32, 5.0f32)
+    c.fill_rect(-6.0f32, -6.0f32, 1.0f32, 2.0f32, Paint.Solid(white))
+    c.set_pixel(2, 1, white)
+    c.fill_mask(Mask { image: image.new(1, 1, Layout.Gray, 255u8), x: 2, y: 2 }, Paint.Solid(white))
+    c.draw_image(image.new(4, 1, Layout.Rgb, 255u8), 0, 0)
+    c.end_layer()
+    assert(c.stack.len() == 0 && c.transform == translation2d(vec2(1.0, 0.0)))
+    var lit: [(int, int)] = []
+    for y in 0..3 {
+        for x in 0..4 {
+            if px(c, x, y) == white {
+                lit.push((x, y))
+            }
+        }
+    }
+    // the rectangle (0..1, -1..1 after the transforms) is outside the bounds
+    assert(lit == [(2, 1), (2, 2)])
+    // an empty layer, and `end_layer` without one, draw nothing
+    c.begin_layer(1.0f32, Some(Rect { x: 9, y: 9, w: 2, h: 2 }))
+    c.clear(white)
+    c.end_layer()
+    c.end_layer()
+    assert(lit.len() == 2 && px(c, 0, 0) == black)
+}
+
+// A shadow without a blur is the path moved by `(dx, dy)` and filled; with
+// one, the coverage blurred by a Gaussian of `blur` pixels: each pixel the
+// exact sum of the kernel's weights over the square, to a level, and the
+// area kept.
+#test
+fun shadows() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let black = image.rgb(0u8, 0u8, 0u8)
+    var a = blank(6, 6, white)
+    a.shadow(rect(1.0f32, 1.0f32, 2.0f32, 2.0f32), 0.0f32, 1.0f32, 2.0f32, black)
+    var b = blank(6, 6, white)
+    b.fill_rect(2.0f32, 3.0f32, 2.0f32, 2.0f32, Paint.Solid(black))
+    assert(a.image == b.image)
+    var c = blank(12, 12, white)
+    c.shadow(rect(4.0f32, 4.0f32, 2.0f32, 2.0f32), 1.0f32, 1.0f32, 0.0f32, black)
+    // the kernel: exp(-x² / 2) for x in -3..3, normalised
+    var k: [float64] = []
+    var sum: float64 = 0.0
+    for i in 0..7 {
+        let x = (i - 3) as float64
+        k.push((-(x * x) / 2.0).exp())
+        sum += k[i]
+    }
+    var total: float64 = 0.0
+    for y in 0..12 {
+        for x in 0..12 {
+            // the square covers columns 5 and 6 (moved by 1) and rows 4 and 5
+            var gx: float64 = 0.0
+            var gy: float64 = 0.0
+            for q in 5..7 {
+                let d = x - q + 3
+                if d >= 0 && d < 7 {
+                    gx += k[d] / sum
+                }
+            }
+            for q in 4..6 {
+                let d = y - q + 3
+                if d >= 0 && d < 7 {
+                    gy += k[d] / sum
+                }
+            }
+            let want = 255.0 * gx * gy
+            let got = 255.0 - (px(c, x, y).r as float64)
+            total += got
+            assert((got - want).abs() <= 1.0)
+        }
+    }
+    assert((total / 255.0 - 4.0).abs() < 0.05)
+}
+
+// --- tests of what a window needs --------------------------------------------
+
+// A canvas whose pixel `(x, y)` is `(x, y, 10 x + y, 255)`.
+fun numbered(w: int, h: int) -> Canvas {
+    var c = blank(w, h, image.rgb(0u8, 0u8, 0u8))
+    for y in 0..h {
+        for x in 0..w {
+            c.set_pixel(x, y, image.rgb(x as uint8, y as uint8, (10 * x + y) as uint8))
+        }
+    }
+    return c
+}
+
+// Scrolling moves the pixels of a rectangle within it, in every direction
+// (the overlap copied right), and leaves the strip it uncovers as it was.
+#test
+fun scrolling() {
+    for (dx, dy) in [(1, 0), (-1, 0), (0, 2), (0, -1), (2, 1), (-2, -2), (1, -1), (-1, 2), (9, 0), (0, 0)] {
+        let before = numbered(6, 5)
+        var c = before
+        let r = Rect { x: 1, y: 1, w: 4, h: 3 }
+        c.scroll(r, dx, dy)
+        for y in 0..5 {
+            for x in 0..6 {
+                let fx = x - dx
+                let fy = y - dy
+                let inside = r.contains(x, y)
+                let src = if inside && r.contains(fx, fy) { px(before, fx, fy) } else { px(before, x, y) }
+                assert(px(c, x, y) == src)
+            }
+        }
+    }
+    // only the clip's part of the rectangle; inside a layer too
+    var d = numbered(4, 2)
+    d.clip_to(Rect { x: 0, y: 0, w: 3, h: 2 })
+    d.scroll(Rect { x: 0, y: 0, w: 4, h: 2 }, 1, 0)
+    assert(px(d, 1, 0) == image.rgb(0u8, 0u8, 0u8) && px(d, 2, 1) == image.rgb(1u8, 1u8, 11u8))
+    assert(px(d, 3, 0) == image.rgb(3u8, 0u8, 30u8))
+}
+
+// A clear of the whole canvas after drawing gives the cleared image again,
+// whatever was drawn in between; another colour, and a part of the canvas.
+#test
+fun clearing_again() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let blank_white = blank(3, 2, white)
+    var c = blank(3, 2, white)
+    c.fill_rect(0.0f32, 0.0f32, 2.0f32, 1.0f32, Paint.Solid(image.rgb(1u8, 2u8, 3u8)))
+    let drawn = c.image
+    c.clear(white)
+    assert(c.image == blank_white.image && drawn != c.image)
+    c.set_pixel(2, 1, image.rgb(0u8, 0u8, 0u8))
+    c.clear(image.rgba(9u8, 8u8, 7u8, 6u8))
+    assert(c.image == blank(3, 2, image.rgba(9u8, 8u8, 7u8, 6u8)).image)
+    c.save()
+    c.clip_to(Rect { x: 0, y: 0, w: 1, h: 2 })
+    c.clear(white)
+    c.restore()
+    assert(px(c, 0, 1) == white && px(c, 1, 1) == image.rgba(9u8, 8u8, 7u8, 6u8))
+    c.clear(white)
+    assert(c.image == blank_white.image)
+}
+
+// The mask blend of `fill_mask` against `blend` pixel by pixel: solid
+// colours of every alpha over opaque, translucent and transparent pixels,
+// masks partly outside the canvas and the clip.
+#test
+fun fill_mask_is_blend() {
+    var s: uint32 = 2024
+    for k in 0..24 {
+        var data: [uint8] = []
+        for i in 0..6 * 5 {
+            s = lcg(s)
+            data.push((s >> 8) as uint8)
+            data.push((s >> 16) as uint8)
+            data.push((s >> 24) as uint8)
+            let a = if k % 3 == 0 { 255u8 } else if i % 5 == 0 { 0u8 } else { (s >> 4) as uint8 }
+            data.push(a)
+        }
+        var c = canvas(Image { width: 6, height: 5, layout: Layout.Rgba, data: data })
+        if k % 4 == 3 {
+            c.clip_to(Rect { x: 1, y: 0, w: 4, h: 4 })
+        }
+        var want = c
+        s = lcg(s)
+        let mx = ((s >> 8) % 7u32) as int - 2
+        let my = ((s >> 12) % 6u32) as int - 2
+        var mdata: [uint8] = []
+        for i in 0..4 * 4 {
+            s = lcg(s)
+            mdata.push(if i % 3 == 0 { 255u8 } else if i % 7 == 0 { 0u8 } else { (s >> 8) as uint8 })
+        }
+        let m = Mask { image: Image { width: 4, height: 4, layout: Layout.Gray, data: mdata }, x: mx, y: my }
+        s = lcg(s)
+        let col = image.rgba((s >> 8) as uint8, (s >> 16) as uint8, (s >> 24) as uint8, if k % 2 == 0 { 255u8 } else { (s >> 3) as uint8 })
+        c.fill_mask(m, Paint.Solid(col))
+        let b = want.clip_bounds()
+        for y in 0..4 {
+            for x in 0..4 {
+                if b.contains(mx + x, my + y) {
+                    want.blend(want.index(mx + x, my + y), col.r as int, col.g as int, col.b as int, col.a as int,
+                        mdata[y * 4 + x] as int)
+                }
+            }
+        }
+        assert(c.image == want.image)
+    }
+}
+
+// --- sizes past the int range (MYLA-1102) -------------------------------------
+
+// A clip that ends past the int range, far out: the mask is right there.
+#test
+fun clips_far_out() {
+    let m = rasterize_clipped(rect(2.1e9f32, 0.0f32, 256.0f32, 1.0f32), Rect { x: 2000000000, y: 0, w: 2000000000, h: 1 })
+    assert(m.x == 2100000000 && m.y == 0 && m.image.width == 256 && m.image.height == 1)
+    assert(m.image.data == list_m.filled(256, 255u8))
+    // a canvas clipped by such a rectangle, scrolled by the most negative
+    // int, drawn on with a huge bitmap scale: nothing overflows
+    var c = blank(4, 3, image.rgb(0u8, 0u8, 0u8))
+    c.clip_to(Rect { x: 1, y: 0, w: 2147483647, h: 2147483647 })
+    assert(c.clip_bounds() == Rect { x: 1, y: 0, w: 3, h: 3 })
+    let before = c.image
+    c.scroll(Rect { x: 0, y: 0, w: 2147483647, h: 2147483647 }, -2147483647 - 1, 0)
+    c.scroll(Rect { x: 0, y: 0, w: 4, h: 3 }, 0, 2147483647)
+    assert(c.image == before)
+    // a box (row 1 lit whole) a billion pixels a font pixel: its first
+    // block covers the canvas, cut to the clip; the rest lies far off
+    c.text_bitmap("\u{E9}B", -5, -1000000005, image.rgb(255u8, 255u8, 255u8), 1000000000)
+    assert(px(c, 1, 0) == image.rgb(255u8, 255u8, 255u8) && px(c, 3, 2) == image.rgb(255u8, 255u8, 255u8))
+    assert(px(c, 0, 0) == image.rgb(0u8, 0u8, 0u8))
+}
+
+// `blurred` as it was before MYLA-1218: every value summed. The tests hold
+// `blurred` to it, to the byte.
+fun summed_blur(m: Mask, sigma: float32, r: int, within: Rect) -> Mask {
+    let s = sigma as float64
+    var k: [float64] = []
+    var total: float64 = 0.0
+    for i in 0..2 * r + 1 {
+        let x = (i - r) as float64
+        let v = (-(x * x) / (2.0 * s * s)).exp()
+        k.push(v)
+        total += v
+    }
+    for i in 0..k.len() {
+        k[i] = k[i] / total
+    }
+    let w = m.image.width
+    let h = m.image.height
+    let o = intersect(within, Rect { x: m.x - r, y: m.y - r, w: w + 2 * r, h: h + 2 * r })
+    let ow = o.w
+    let oh = o.h
+    if ow == 0 || oh == 0 {
+        return no_mask()
+    }
+    // across: each row of the mask into a row of the result's columns;
+    // the source pixel `x` reaches the columns `m.x + x - r` to `m.x + x + r`
+    var across: [float64] = list_m.filled(ow * h, 0.0)
+    for y in 0..h {
+        for x in 0..w {
+            let v = m.image.data[y * w + x] as float64
+            if v != 0.0 {
+                let first = m.x + x - r
+                let lo = if first > o.x { first } else { o.x }
+                let hi = if first + 2 * r + 1 < o.x + ow { first + 2 * r + 1 } else { o.x + ow }
+                for cx in lo..hi {
+                    across[y * ow + cx - o.x] += v * k[cx - first]
+                }
+            }
+        }
+    }
+    // down: each column of those rows into the result's rows
+    var down: [float64] = list_m.filled(ow * oh, 0.0)
+    for y in 0..h {
+        let first = m.y + y - r
+        let lo = if first > o.y { first } else { o.y }
+        let hi = if first + 2 * r + 1 < o.y + oh { first + 2 * r + 1 } else { o.y + oh }
+        for x in 0..ow {
+            let v = across[y * ow + x]
+            if v != 0.0 {
+                for cy in lo..hi {
+                    down[(cy - o.y) * ow + x] += v * k[cy - first]
+                }
+            }
+        }
+    }
+    var out: [uint8] = list_m.filled(ow * oh, 0u8)
+    for i in 0..ow * oh {
+        let v = down[i]
+        out[i] = if !(v > 0.0) { 0u8 } else if v >= 255.0 { 255u8 } else { (v + 0.5) as uint8 }
+    }
+    return Mask { image: Image { width: ow, height: oh, layout: Layout.Gray, data: out }, x: o.x, y: o.y }
+}
+
+// `blurred` gives what the plain sums give, for the shape numbered `which`:
+// shapes with straight edges, curves and corners, and a mask with holes;
+// blurs whose kernels are wider than the shape too; clips that cut the result.
+// (A case a shape: interpreted, all five in one case took 27 s on x86-64 and
+// passed a case's 60 s on CI's ARM runner.)
+#test(0)[true]
+#test(1)[true]
+#test(2)[true]
+#test(3)[true]
+#test(4)[true]
+fun blurs_as_summed(which: int) -> bool {
+    var ring = circle(16.0f32, 16.0f32, 12.0f32)
+    ring.append(circle(16.0f32, 16.0f32, 5.0f32))
+    let shapes: [Path] = [
+        rounded_rect(3.0f32, 4.0f32, 40.0f32, 23.0f32, 6.0f32),
+        rect(2.5f32, 2.25f32, 17.0f32, 9.5f32),
+        circle(15.0f32, 12.0f32, 9.3f32),
+        polygon([vec2(1.0, 1.0), vec2(30.0, 4.0), vec2(9.0, 27.0)]),
+        ring,
+    ]
+    let clips = [Rect { x: -100, y: -100, w: 300, h: 300 }, Rect { x: 5, y: 7, w: 21, h: 9 }, Rect { x: -3, y: 20, w: 80, h: 60 }]
+    let m = rasterize(shapes[which], FillRule.EvenOdd)
+    for sigma in [0.6f32, 2.0f32, 5.5f32, 13.0f32] {
+        let r = ((sigma as float64) * 3.0).ceil() as int
+        for within in clips {
+            assert(blurred(m, sigma, r, within) == summed_blur(m, sigma, r, within), f"shape {which} sigma {sigma} within {within.x}, {within.y}")
+        }
+    }
+    return true
+}
+
+#test
+fun shadow_masks_draw_shadows() {
+    // a kept mask filled through any clip draws the shadow, to the byte
+    let card = rounded_rect(6.0f32, 5.0f32, 30.0f32, 20.0f32, 4.0f32)
+    let col = image.rgba(0u8, 0u8, 0u8, 51u8)
+    var keep = blank(48, 40, image.rgb(240u8, 240u8, 240u8))
+    keep.translate(1.5f32, 0.0f32)
+    let m = keep.shadow_mask(card, 3.0f32, 0.0f32, 2.0f32)
+    for clip in [Rect { x: 0, y: 0, w: 48, h: 40 }, Rect { x: 10, y: 3, w: 7, h: 30 }, Rect { x: 30, y: 25, w: 40, h: 40 }] {
+        var a = keep
+        a.clip_to(clip)
+        a.shadow(card, 3.0f32, 0.0f32, 2.0f32, col)
+        var b = keep
+        b.clip_to(clip)
+        b.fill_mask(m, Paint.Solid(col))
+        assert(a.image == b.image, f"through the clip at {clip.x}, {clip.y}")
+    }
+}
+
+// A shadow blurred past a kernel of 65536 pixels a side is refused.
+#test(10.0f32)[3]
+#test(30000.0f32)[panic("shadow: a blur of 30000 pixels is more than 21845 (a kernel of 65536 pixels a side)")]
+fun shadow_blur(blur: float32) -> int {
+    var c = blank(3, 3, image.rgb(255u8, 255u8, 255u8))
+    c.shadow(rect(1.0f32, 1.0f32, 1.0f32, 1.0f32), blur, 0.0f32, 0.0f32, image.rgb(0u8, 0u8, 0u8))
+    return c.width()
+}
+
+// --- tests of strokes --------------------------------------------------------
+
+// The area a path's stroke covers on a 12 by 12 raster, to half a level a
+// partial pixel.
+fun stroke_area(p: Path, st: Stroke, tolerance: float32 = TOLERANCE) -> (float32, float32) {
+    let img = coverage(p.stroked(st, tolerance), 12, 12, FillRule.NonZero, tolerance)
+    return (covered(img), (partial(img) as float32) * 0.5f32 / 255.0f32 + 0.002f32)
+}
+
+fun near(got: (float32, float32), want: float32) -> bool {
+    let (area, slack) = got
+    return (area - want).abs() <= slack
+}
+
+// Lines and an L with each cap and join: the areas they must cover.
+#test
+fun stroke_areas() {
+    let st = stroke_style(2.0f32)
+    let l = line(1.0f32, 2.0f32, 7.0f32, 2.0f32)
+    assert(coverage(l.stroked(st), 12, 12) == coverage(rect(1.0f32, 1.0f32, 6.0f32, 2.0f32), 12, 12))
+    assert(near(stroke_area(l, st.with_cap(Cap.Square)), 16.0f32))
+    // a round cap's half circles: π r², less the chords of the flattening
+    // (at 0.01 px, 12 a half circle)
+    let (round, _) = stroke_area(l, st.with_cap(Cap.Round), 0.01f32)
+    assert(round <= 12.0f32 + 3.14159265f32 && round >= 12.0f32 + 3.14159265f32 - 0.05f32)
+    let ell = polyline([vec2(1.0, 1.0), vec2(6.0, 1.0), vec2(6.0, 6.0)])
+    assert(near(stroke_area(ell, st), 20.0f32))
+    assert(near(stroke_area(ell, st.with_join(Join.Bevel)), 19.5f32))
+    let (rj, _) = stroke_area(ell, st.with_join(Join.Round), 0.01f32)
+    assert(rj <= 20.0f32 - 1.0f32 + 3.14159265f32 / 4.0f32 + 0.002f32 && rj >= 19.77f32)
+    // at the default tolerance, a quarter turn of radius 1 is two chords
+    let (coarse, _) = stroke_area(ell, st.with_join(Join.Round))
+    assert((coarse - (19.0f32 + 0.70710678f32)).abs() < 0.01f32)
+    // the other way round the corner: the same
+    let back = polyline([vec2(6.0, 6.0), vec2(6.0, 1.0), vec2(1.0, 1.0)])
+    assert(near(stroke_area(back, st), 20.0f32))
+    // a square, closed: 6 by 6 less 2 by 2
+    assert(near(stroke_area(rect(3.0f32, 3.0f32, 4.0f32, 4.0f32), st), 32.0f32))
+    assert(near(stroke_area(polygon([vec2(3.0, 3.0), vec2(3.0, 7.0), vec2(7.0, 7.0), vec2(7.0, 3.0)]), st), 32.0f32))
+    // dashes of 2 on, 1 off along 10: 2 + 2 + 2 + 1 long
+    let dashed = st.with_dash([2.0f32, 1.0f32])
+    assert(near(stroke_area(line(0.0f32, 1.0f32, 10.0f32, 1.0f32), dashed), 14.0f32))
+    assert(near(stroke_area(line(0.0f32, 1.0f32, 10.0f32, 1.0f32), st.with_dash([2.0f32, 1.0f32], 1.5f32)), 13.0f32))
+    // a dot: a zero-length line with round caps is a circle
+    let (dot, _) = stroke_area(line(5.0f32, 5.0f32, 5.0f32, 5.0f32), st.with_cap(Cap.Round), 0.01f32)
+    assert(dot <= 3.14159265f32 && dot >= 3.1f32)
+    assert(stroke_area(line(5.0f32, 5.0f32, 5.0f32, 5.0f32), st) == (0.0f32, 0.002f32))
+}
+
+// A sharp angle: its miter is cut to a bevel past the limit.
+#test
+fun miter_limit() {
+    let v = polyline([vec2(1.0, 2.0), vec2(10.0, 4.0), vec2(1.0, 6.0)])
+    let st = stroke_style(1.0f32)
+    let (bevel, _) = stroke_area(v, st.with_join(Join.Bevel))
+    let (limited, _) = stroke_area(v, st)
+    let (miter, _) = stroke_area(v, Stroke { width: 1.0f32, join: Join.Miter, cap: Cap.Butt, miter_limit: 20.0f32, dash: [], dash_offset: 0.0f32 })
+    assert(limited == bevel)
+    assert(miter > bevel + 1.0f32)
+}
+
+// A dash offset far past the pattern's length, where float32 can't take
+// the remainder exactly (7e28 by 3 leaves 4.7e21): it starts the pattern
+// at some phase and ends, rather than counting the dashes off one by one.
+#test
+fun huge_dash_offsets() {
+    let l = line(0.0f32, 1.0f32, 10.0f32, 1.0f32)
+    let inf = 1.0f32 / 0.0f32
+    for off in [7.0e28f32, -7.0e28f32, 1.0e30f32, 3.0e38f32, inf, -inf] {
+        // 1 on, 2 off along 10: 3 or 4 dashes 2 wide
+        let (area, _) = stroke_area(l, stroke_style(2.0f32).with_dash([1.0f32, 2.0f32], off))
+        assert(area >= 6.0f32 && area <= 8.01f32)
+    }
+}
+
+// Under a transform that stretches one way more than the other, a stroke
+// is flattened to a quarter pixel along the larger scale (40 here, where
+// the square root of the determinant is 12.6): the same pixels as its
+// outline made at that tolerance and filled.
+#test
+fun stroke_under_a_stretch() {
+    let black = Paint.Solid(image.rgb(0u8, 0u8, 0u8))
+    var c = blank(100, 20, image.rgb(255u8, 255u8, 255u8))
+    c.translate(50.0f32, 10.0f32)
+    c.scale(40.0f32, 4.0f32)
+    var d = c
+    let ring = circle(0.0f32, 0.0f32, 1.0f32)
+    let st = stroke_style(0.25f32)
+    c.stroke(ring, st, black)
+    d.fill(ring.stroked(st, TOLERANCE / 40.0f32), black)
+    assert(c.image == d.image)
+}

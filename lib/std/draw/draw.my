@@ -1,0 +1,27 @@
+// std.draw: 2D vector drawing. Paths of lines and Bézier curves, a
+// rasteriser that gives each pixel the exact area of it a path covers (as
+// FreeType's "smooth" renderer and font-rs compute it), by the non-zero or
+// the even-odd rule, and an RGBA canvas that fills, strokes and composites
+// onto an `Image8`.
+//
+// Coordinates are float32 pixels, x to the right and y down; the pixel
+// `(x, y)` is the square from `(x, y)` to `(x + 1, y + 1)`, its centre at
+// `(x + 0.5, y + 0.5)`. Angles are radians; a positive angle turns from
+// the x axis towards the y axis, which is clockwise on the screen.
+//
+// The canvas keeps straight (not premultiplied) alpha in its image, as
+// `Color` does, and composites source-over with each result rounded once
+// from the exact value. std.font turns glyph outlines into a `Path` and
+// draws the `Mask` that `rasterize` gives with `c.fill_mask`.
+
+// This file passes on what is public. The parts are internal: `path` (paths
+// and shapes), `raster` (the rasteriser and masks), `paint` (colours and
+// gradients), `canvas` (with pixel art and the bitmap font), `stroke` and
+// `cases` (the tests of the whole).
+
+pub from .path import TOLERANCE, Seg, Path, path, FillRule, rect, polygon, ellipse, circle, rounded_rect, polyline, line
+pub from .raster import Mask, rasterize_clipped, rasterize, coverage
+pub from .paint import Stop, stop, Gradient, Paint, linear_gradient, radial_gradient
+pub from .canvas import Filter, Canvas, canvas, blank
+pub from .stroke import Join, Cap, Stroke, stroke_style
+pub from .canvas import GLYPH_WIDTH, GLYPH_HEIGHT, text_size

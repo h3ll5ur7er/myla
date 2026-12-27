@@ -580,7 +580,7 @@ The predictions are the same to the last digit everywhere. The fill's kernel sit
 
 Much of the blur's gain is memory: it keeps one list of whole numbers as large as the picture where it had six. The row pass of a float `resize` stays plain: two rows at once, a lane each, took as long.
 
-| [[lib/std/draw.my]], 512 x 512 pixels, ns a pixel | Before | After |
+| [[lib/std/draw/draw.my]], 512 x 512 pixels, ns a pixel | Before | After |
 | --- | --: | --: |
 | a translucent fill over translucent pixels | 9.7 | 4.1 |
 | `draw_image`, opaque RGBA | 15.3 | 0.55 |

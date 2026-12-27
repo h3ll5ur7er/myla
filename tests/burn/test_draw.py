@@ -34,7 +34,7 @@ stroke (`stroke`), aliased lines (`lines`), an image scaled onto a canvas
   NEAREST must equal `draw_image_scaled(…, Filter.Nearest)`, and BILINEAR,
   upscaling, `Filter.Bilinear` within one level.
 - **The bitmap font**: `data/draw/font.txt` is its source; the constant
-  `FONT` in `lib/std/draw.my` must be its encoding (`--font` prints it), and
+  `FONT` in `lib/std/draw/canvas.my` must be its encoding (`--font` prints it), and
   each glyph drawn by `text_bitmap` must light exactly the font's pixels.
 
 The corpus runs on the self-hosted native build, plain and `--checked`, a
@@ -890,9 +890,9 @@ class DrawTest(unittest.TestCase):
     # --- the font ----------------------------------------------------------------
 
     def test_font_constant(self) -> None:
-        with open(os.path.join(_REPO, "lib", "std", "draw.my"), encoding="utf-8") as fh:
+        with open(os.path.join(_REPO, "lib", "std", "draw", "canvas.my"), encoding="utf-8") as fh:
             src = fh.read()
-        self.assertIn(font_constant(), src, "draw.my's FONT is not font.txt: run `python3 -m tests.burn.test_draw --font`")
+        self.assertIn(font_constant(), src, "canvas.my's FONT is not font.txt: run `python3 -m tests.burn.test_draw --font`")
 
     def test_glyphs(self) -> None:
         glyphs = read_font()

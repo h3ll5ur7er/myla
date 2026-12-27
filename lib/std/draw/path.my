@@ -1,0 +1,449 @@
+// std.draw.path: paths of lines and curves, flattened, and the shapes.
+// Internal to std.draw.
+
+from std.linalg.vector32 import Vec2, vec2
+from std.linalg.matrix32 import Mat3, translation2d, scaling2d
+import std.float as fl
+import std.list as list_m // `truncate`
+
+// The default flattening tolerance: a curve's line segments stay within a
+// quarter of a pixel of it.
+pub const TOLERANCE: float32 = 0.25
+
+// --- paths -------------------------------------------------------------------
+
+// A path's command: the point it goes to, with a curve's control points first.
+#derive(Eq)
+pub enum Seg {
+    Move(Vec2)
+    Line(Vec2)
+    Quad(Vec2, Vec2)
+    Cubic(Vec2, Vec2, Vec2)
+    Close
+}
+
+// A shape made of lines and curves. Start with `path()` and its methods, or
+// use a ready shape such as `rect` or `circle`.
+#derive(Eq)
+pub struct Path {
+    segs: [Seg],
+    // the current subpath's first point, and the current point
+    priv start: Vec2,
+    priv current: Vec2,
+    // whether there is a current point: after a move, and after a close
+    // (at the subpath's first point, where the next line starts)
+    priv open: bool,
+}
+
+// An empty path.
+#test()[Path { segs: [], start: vec2(0.0, 0.0), current: vec2(0.0, 0.0), open: false }]
+#test()[polygon([])]
+pub fun path() -> Path {
+    return Path { segs: [], start: vec2(0.0, 0.0), current: vec2(0.0, 0.0), open: false }
+}
+
+// How a path's inside is decided: by a non-zero winding number, or by an
+// odd number of crossings.
+#derive(Eq, Hash)
+pub enum FillRule {
+    NonZero
+    EvenOdd
+}
+
+// A subpath flattened to points: a closed one's last edge goes back to its
+// first point, which isn't repeated.
+pub struct Poly {
+    pts: [Vec2],
+    closed: bool,
+}
+
+impl Path {
+    // Begins a subpath at `(x, y)`.
+    fun move_to(var self, x: float32, y: float32) {
+        let p = vec2(x, y)
+        self.segs.push(Seg.Move(p))
+        self.start = p
+        self.current = p
+        self.open = true
+    }
+
+    // A line from the current point to `(x, y)`. Without a current point it
+    // begins a subpath there, as a canvas's `lineTo` does.
+    fun line_to(var self, x: float32, y: float32) {
+        if !self.open {
+            self.move_to(x, y)
+            return
+        }
+        let p = vec2(x, y)
+        self.segs.push(Seg.Line(p))
+        self.current = p
+    }
+
+    // A quadratic Bézier curve to `(x, y)` with the control point `(cx, cy)`.
+    fun quad_to(var self, cx: float32, cy: float32, x: float32, y: float32) {
+        if !self.open {
+            self.move_to(cx, cy)
+        }
+        let p = vec2(x, y)
+        self.segs.push(Seg.Quad(vec2(cx, cy), p))
+        self.current = p
+    }
+
+    // A cubic Bézier curve to `(x, y)` with the control points `(c1x, c1y)`
+    // and `(c2x, c2y)`.
+    fun cubic_to(var self, c1x: float32, c1y: float32, c2x: float32, c2y: float32, x: float32, y: float32) {
+        if !self.open {
+            self.move_to(c1x, c1y)
+        }
+        let p = vec2(x, y)
+        self.segs.push(Seg.Cubic(vec2(c1x, c1y), vec2(c2x, c2y), p))
+        self.current = p
+    }
+
+    // A part of the circle around `(cx, cy)`, from one angle to another
+    // (radians, clockwise; backwards if `end < start`). A line leads from the
+    // pen to its start.
+    fun arc(var self, cx: float32, cy: float32, r: float32, start: float32, end: float32) {
+        let sweep = end - start
+        let p0 = vec2(cx + r * start.cos(), cy + r * start.sin())
+        if self.open {
+            self.line_to(p0.x, p0.y)
+        } else {
+            self.move_to(p0.x, p0.y)
+        }
+        // pieces of at most a quarter turn: 4/3 tan(θ/4) is the control
+        // points' distance for a unit circle
+        let quarter = (fl.PI as float32) / 2.0
+        var n = ((sweep.abs() / quarter).ceil()) as int
+        if n < 1 {
+            n = 1
+        }
+        if n > 64 {
+            n = 64
+        }
+        let step = sweep / (n as float32)
+        let k = 4.0f32 / 3.0f32 * (step / 4.0).tan()
+        var a = start
+        for i in 0..n {
+            let b = a + step
+            let ca = a.cos()
+            let sa = a.sin()
+            let cb = b.cos()
+            let sb = b.sin()
+            self.cubic_to(cx + r * (ca - k * sa), cy + r * (sa + k * ca), cx + r * (cb + k * sb), cy + r * (sb - k * cb),
+                cx + r * cb, cy + r * sb)
+            a = b
+        }
+    }
+
+    // Closes the current subpath with a line back to its first point, which
+    // becomes the current point: a line after it starts a subpath there.
+    fun close(var self) {
+        if self.open && self.segs[^1] != Seg.Close {
+            self.segs.push(Seg.Close)
+            self.current = self.start
+        }
+    }
+
+    // Every subpath of `other` added to this path.
+    fun append(var self, other: Path) {
+        for s in other.segs {
+            self.segs.push(s)
+        }
+        if other.segs.len() > 0 {
+            self.start = other.start
+            self.current = other.current
+            self.open = other.open
+        }
+    }
+
+    // Whether the path has no commands.
+    #test(path())[true]
+    #test(line(0.0f32, 0.0f32, 1.0f32, 1.0f32))[false]
+    fun is_empty(self) -> bool {
+        return self.segs.len() == 0
+    }
+
+    // The path with every point transformed by the affine matrix `m`
+    // (std.linalg.matrix32's `translation2d`, `rotation2d`, `scaling2d` and their
+    // products).
+    #test(line(1.0f32, 2.0f32, 3.0f32, 4.0f32), translation2d(vec2(1.0, -1.0)))[line(2.0f32, 1.0f32, 4.0f32, 3.0f32)]
+    #test(rect(0.0f32, 0.0f32, 1.0f32, 2.0f32), scaling2d(vec2(2.0, 3.0)))[rect(0.0f32, 0.0f32, 2.0f32, 6.0f32)]
+    fun transformed(self, m: Mat3) -> Path {
+        var out: [Seg] = []
+        for s in self.segs {
+            out.push(match s {
+                Move(p) => Seg.Move(m.transform_point2(p))
+                Line(p) => Seg.Line(m.transform_point2(p))
+                Quad(c, p) => Seg.Quad(m.transform_point2(c), m.transform_point2(p))
+                Cubic(c1, c2, p) => Seg.Cubic(m.transform_point2(c1), m.transform_point2(c2), m.transform_point2(p))
+                Close => Seg.Close
+            })
+        }
+        return Path { segs: out, start: m.transform_point2(self.start), current: m.transform_point2(self.current),
+            open: self.open }
+    }
+
+    // The smallest box around every point of the path, control points
+    // included (so it holds the curves): `(min, max)`; None for a path
+    // without points.
+    #test(circle(1.0f32, 2.0f32, 3.0f32))[Some((vec2(-2.0, -1.0), vec2(4.0, 5.0)))]
+    #test(polyline([vec2(3.0, -1.0), vec2(-2.0, 4.0), vec2(0.0, 0.0)]))[Some((vec2(-2.0, -1.0), vec2(3.0, 4.0)))]
+    #test(path())[None]
+    fun bounds(self) -> Option<(Vec2, Vec2)> {
+        var any = false
+        var lo = vec2(0.0, 0.0)
+        var hi = vec2(0.0, 0.0)
+        for s in self.segs {
+            let pts = match s {
+                Move(p) => [p]
+                Line(p) => [p]
+                Quad(c, p) => [c, p]
+                Cubic(c1, c2, p) => [c1, c2, p]
+                Close => []
+            }
+            for p in pts {
+                if !any {
+                    lo = p
+                    hi = p
+                    any = true
+                } else {
+                    lo = lo.min(p)
+                    hi = hi.max(p)
+                }
+            }
+        }
+        if !any {
+            return None
+        }
+        return Some((lo, hi))
+    }
+
+    // Each subpath as a polyline whose points stay within `tolerance` of the
+    // curves: a closed subpath ends at its first point again. A subpath of
+    // a lone move is left out.
+    #test(rect(0.0f32, 0.0f32, 1.0f32, 2.0f32), 0.25f32)[[[vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 2.0), vec2(0.0, 2.0), vec2(0.0, 0.0)]]]
+    #test(line(0.0f32, 0.0f32, 2.0f32, 0.0f32), 0.25f32)[[[vec2(0.0, 0.0), vec2(2.0, 0.0)]]]
+    #test(quad_path(), 0.25f32)[[[vec2(0.0, 0.0), vec2(2.0, 1.0), vec2(4.0, 0.0)]]] // |p0 - 2c + p| / (4 × 0.25) is 4: 2 lines
+    #test(path(), 0.25f32)[[]]
+    #test(closed_twice(), 0.25f32)[[[vec2(0.0, 0.0), vec2(2.0, 0.0), vec2(2.0, 2.0), vec2(0.0, 0.0)], [vec2(0.0, 0.0), vec2(0.0, 2.0), vec2(1.0, 2.0), vec2(0.0, 0.0)]]] // the second subpath from the first's start
+    fun flatten(self, tolerance: float32 = TOLERANCE) -> [[Vec2]] {
+        var out: [[Vec2]] = []
+        for p in self.polys(tolerance) {
+            if p.closed {
+                var pts = p.pts
+                pts.push(p.pts[0])
+                out.push(pts)
+            } else {
+                out.push(p.pts)
+            }
+        }
+        return out
+    }
+
+    // The subpaths flattened: curves cut into lines of equal parameter
+    // steps, as many as keep the chord within `tolerance` of the curve (the
+    // second derivative bounds the error: |B''| h² / 8).
+    priv fun polys(self, tolerance: float32) -> [Poly] {
+        var tol = tolerance
+        if !(tol > 0.001f32) {
+            tol = 0.001f32
+        }
+        var out: [Poly] = []
+        var cur: [Vec2] = []
+        var start = vec2(0.0, 0.0)
+        var last = start
+        for s in self.segs {
+            match s {
+                Move(p) => {
+                    if cur.len() > 1 {
+                        out.push(Poly { pts: cur, closed: false })
+                    }
+                    cur = [p]
+                    start = p
+                    last = p
+                }
+                Line(p) => {
+                    if cur.len() == 0 {
+                        cur = [last]
+                    }
+                    cur.push(p)
+                    last = p
+                }
+                Quad(c, p) => {
+                    if cur.len() == 0 {
+                        cur = [last]
+                    }
+                    let dd = (last - c * 2.0 + p).length()
+                    let n = curve_steps(dd / (4.0 * tol))
+                    let step = 1.0f32 / (n as float32)
+                    for i in 1..n {
+                        let t = (i as float32) * step
+                        let u = 1.0f32 - t
+                        cur.push(last * (u * u) + c * (2.0 * u * t) + p * (t * t))
+                    }
+                    cur.push(p)
+                    last = p
+                }
+                Cubic(c1, c2, p) => {
+                    if cur.len() == 0 {
+                        cur = [last]
+                    }
+                    let d1 = (last - c1 * 2.0 + c2).length()
+                    let d2 = (c1 - c2 * 2.0 + p).length()
+                    let n = curve_steps(3.0 * d1.max(d2) / (4.0 * tol))
+                    let step = 1.0f32 / (n as float32)
+                    for i in 1..n {
+                        let t = (i as float32) * step
+                        let u = 1.0f32 - t
+                        cur.push(last * (u * u * u) + c1 * (3.0 * u * u * t) + c2 * (3.0 * u * t * t) + p * (t * t * t))
+                    }
+                    cur.push(p)
+                    last = p
+                }
+                Close => {
+                    if cur.len() > 1 {
+                        if cur[^1] == start {
+                            cur.truncate(cur.len() - 1)
+                        }
+                        out.push(Poly { pts: cur, closed: true })
+                    }
+                    cur = [start]
+                    last = start
+                }
+            }
+        }
+        if cur.len() > 1 {
+            out.push(Poly { pts: cur, closed: false })
+        }
+        return out
+    }
+}
+
+// A quadratic curve from (0, 0) to (4, 0) bulging to y = 1, for the tests.
+fun quad_path() -> Path {
+    var p = path()
+    p.move_to(0.0f32, 0.0f32)
+    p.quad_to(2.0f32, 2.0f32, 4.0f32, 0.0f32)
+    return p
+}
+
+// A triangle closed, then a line from its start and a close again.
+fun closed_twice() -> Path {
+    var p = path()
+    p.move_to(0.0f32, 0.0f32)
+    p.line_to(2.0f32, 0.0f32)
+    p.line_to(2.0f32, 2.0f32)
+    p.close()
+    p.close()
+    p.line_to(0.0f32, 2.0f32)
+    p.line_to(1.0f32, 2.0f32)
+    p.close()
+    return p
+}
+
+// The lines a curve is cut into: the square root of its error bound in
+// lines squared, at least 1 and at most 1000.
+#test(0.0f32)[1]
+#test(10.0f32)[4]
+#test(1.0e12f32)[1000]
+fun curve_steps(e: float32) -> int {
+    if !(e > 1.0f32) {
+        return 1
+    }
+    let r = e.sqrt()
+    if r > 999.0f32 {
+        return 1000
+    }
+    return (r.ceil()) as int
+}
+
+// --- shapes ------------------------------------------------------------------
+
+// The rectangle at `(x, y)` of `w` by `h`, clockwise on the screen.
+#test(1.0f32, 2.0f32, 3.0f32, 4.0f32)[polygon([vec2(1.0, 2.0), vec2(4.0, 2.0), vec2(4.0, 6.0), vec2(1.0, 6.0)])]
+pub fun rect(x: float32, y: float32, w: float32, h: float32) -> Path {
+    return polygon([vec2(x, y), vec2(x + w, y), vec2(x + w, y + h), vec2(x, y + h)])
+}
+
+// The closed polygon through `points`; empty for no points.
+#test([vec2(1.0, 1.0), vec2(2.0, 1.0), vec2(2.0, 2.0), vec2(1.0, 2.0)])[rect(0.0f32, 0.0f32, 1.0f32, 1.0f32).transformed(translation2d(vec2(1.0, 1.0)))]
+#test([])[path()]
+pub fun polygon(points: [Vec2]) -> Path {
+    var p = path()
+    if points.len() == 0 {
+        return p
+    }
+    p.move_to(points[0].x, points[0].y)
+    for i in 1..points.len() {
+        p.line_to(points[i].x, points[i].y)
+    }
+    p.close()
+    return p
+}
+
+// The ellipse around `(cx, cy)` with the radii `rx` and `ry`: four cubic
+// curves, each within 0.03 % of the radius of the true quarter.
+pub fun ellipse(cx: float32, cy: float32, rx: float32, ry: float32) -> Path {
+    // 4/3 (√2 − 1): the control points' distance for a quarter circle
+    let k: float32 = 0.5522847498
+    var p = path()
+    p.move_to(cx + rx, cy)
+    p.cubic_to(cx + rx, cy + k * ry, cx + k * rx, cy + ry, cx, cy + ry)
+    p.cubic_to(cx - k * rx, cy + ry, cx - rx, cy + k * ry, cx - rx, cy)
+    p.cubic_to(cx - rx, cy - k * ry, cx - k * rx, cy - ry, cx, cy - ry)
+    p.cubic_to(cx + k * rx, cy - ry, cx + rx, cy - k * ry, cx + rx, cy)
+    p.close()
+    return p
+}
+
+// The circle around `(cx, cy)` of radius `r`.
+pub fun circle(cx: float32, cy: float32, r: float32) -> Path {
+    return ellipse(cx, cy, r, r)
+}
+
+// The rectangle at `(x, y)` of `w` by `h` with corners rounded to the radius
+// `r` (at most half the shorter side).
+#test(1.0f32, 2.0f32, 4.0f32, 2.0f32, 0.0f32)[rect(1.0f32, 2.0f32, 4.0f32, 2.0f32)]
+pub fun rounded_rect(x: float32, y: float32, w: float32, h: float32, r: float32) -> Path {
+    var rr = r.min(w.abs() / 2.0).min(h.abs() / 2.0)
+    if !(rr > 0.0f32) {
+        return rect(x, y, w, h)
+    }
+    let k: float32 = 0.5522847498 * rr
+    let x1 = x + w
+    let y1 = y + h
+    var p = path()
+    p.move_to(x + rr, y)
+    p.line_to(x1 - rr, y)
+    p.cubic_to(x1 - rr + k, y, x1, y + rr - k, x1, y + rr)
+    p.line_to(x1, y1 - rr)
+    p.cubic_to(x1, y1 - rr + k, x1 - rr + k, y1, x1 - rr, y1)
+    p.line_to(x + rr, y1)
+    p.cubic_to(x + rr - k, y1, x, y1 - rr + k, x, y1 - rr)
+    p.line_to(x, y + rr)
+    p.cubic_to(x, y + rr - k, x + rr - k, y, x + rr, y)
+    p.close()
+    return p
+}
+
+// The open polyline through `points` (for stroking).
+pub fun polyline(points: [Vec2]) -> Path {
+    var p = path()
+    if points.len() == 0 {
+        return p
+    }
+    p.move_to(points[0].x, points[0].y)
+    for i in 1..points.len() {
+        p.line_to(points[i].x, points[i].y)
+    }
+    return p
+}
+
+// The line from `(x0, y0)` to `(x1, y1)` (for stroking).
+pub fun line(x0: float32, y0: float32, x1: float32, y1: float32) -> Path {
+    var p = path()
+    p.move_to(x0, y0)
+    p.line_to(x1, y1)
+    return p
+}

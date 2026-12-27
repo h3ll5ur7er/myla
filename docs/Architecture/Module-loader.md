@@ -55,6 +55,7 @@ The library root holds two libraries ([[MYLA-1181]], D350 as proposed): `std/` a
 | `std.data.xml.tree`, `parse`, `reader`, `stream`, `text`, `write`, `cases` | std.data.xml's parts, as std.http's ([[MYLA-2004]]) |
 | `std.dbus.values`, `wire`, `message`, `address`, `objects`, `bus`, `cases` | std.dbus's parts, as std.http's ([[MYLA-2004]]) |
 | `std.image.imgproc.pixels`, `color`, `geometry`, `filters`, `morphology`, `edges`, `regions`, `quality`, `hough`, `features`, `motion`, `cases` | std.image.imgproc's parts, as std.http's; `pixels` is what the others share ([[MYLA-2004]]) |
+| `std.draw.path`, `raster`, `paint`, `canvas`, `stroke`, `cases` | std.draw's parts, as std.http's ([[MYLA-2004]]) |
 | `ui.automation`, `ui.heights`, `ui.ibus` | lib/ui's own |
 
 These look internal and are public:

@@ -821,7 +821,7 @@ class Carried(_Tree):
         # MYLA-2004: a folder's parts, also of a folder in a folder, whose
         # root and neighbours are public
         for part in ("std.regex.dfa", "std.image.jpeg.tables", "std.http.wire", "std.font.sfnt", "std.i18n.plural",
-                     "std.compress.inflate", "std.data.xml.reader", "std.dbus.bus", "std.image.imgproc.pixels"):
+                     "std.compress.inflate", "std.data.xml.reader", "std.dbus.bus", "std.image.imgproc.pixels", "std.draw.canvas"):
             path = self.program("part.my", f"import {part} as part\n\nfun main() {{ }}\n")
             for flags in ([], ["--stdlib", STDLIB_ROOT]):
                 with self.subTest(part=part, flags=flags):
@@ -829,7 +829,7 @@ class Carried(_Tree):
                     self.assertEqual((proc.stdout, proc.returncode), ("", 1))
                     self.assertTrue(proc.stderr.startswith(
                         f"module error: cannot import '{part}': the module is internal to the standard library\n"), proc.stderr)
-        path = self.program("whole.my", "import std.regex\nimport std.http\nimport std.font\nimport std.i18n\nimport std.compress\nimport std.data.xml\nimport std.dbus\nimport std.image.jpeg\nimport std.image.imgproc\nimport std.image.png\nimport std.image\n\nfun main() { }\n")
+        path = self.program("whole.my", "import std.regex\nimport std.http\nimport std.font\nimport std.i18n\nimport std.compress\nimport std.data.xml\nimport std.dbus\nimport std.image.jpeg\nimport std.draw\nimport std.image.imgproc\nimport std.image.png\nimport std.image\n\nfun main() { }\n")
         proc = self.run_myla("check", path, "--stdlib", STDLIB_ROOT)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("ok\n", "", 0))
 

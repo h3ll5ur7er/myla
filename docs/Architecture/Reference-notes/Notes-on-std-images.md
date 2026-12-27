@@ -10,6 +10,8 @@ From [[Language/Standard-library/Draw]].
 
 **std.draw**
 
+The module is a folder ([[MYLA-2004]]): [[lib/std/draw/draw.my]] only passes on what is public; the parts are internal: `path` (paths and shapes), `raster` (the rasteriser and masks), `paint` (gradients and what a canvas draws with), `canvas` (with pixel art and the bitmap font), `stroke` and `cases` (the tests of the whole, which no program loads).
+
 - 2D vector drawing ([[MYLA-968]], D313): paths of lines and Bézier curves, a rasteriser that gives each pixel the exact share of it a path covers, strokes with joins, caps and dashes, and an RGBA canvas that fills, strokes and composites onto an `Image8` ([[Language/Standard-library/Image]]). It has a built-in bitmap font, so a program can write text with no font file; TrueType text goes through std.font, which hands this module its glyph outlines. The plan is [[Project/Standard-library-roadmap/Images-vision-and-fonts#std.draw: 2D vector drawing (MYLA-968)]].
 
 **Rasterising**
