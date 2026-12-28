@@ -24,7 +24,7 @@ Add a row at the top with the next number (D960, …; D941 to D943 and D945 to D
 | [D940](#d940) | 2026-12-28 | CI runs no emulator: no Wine and no qemu on GitHub's machines |  |
 | [D936](#d936) | 2026-12-28 | A number's hole always uses the language's own text, even where a program writes `impl Format for int` |  |
 | [D935](#d935) | 2026-12-28 | A spec that doesn't fit the type inside an object is an error at the call `o.format(spec)`, and a hole ignores it |  |
-| [D934](#d934) | 2026-12-28 | `become o.m(x)` on an object is a jump only when the object and the arguments are the caller's |  |
+| [D934](#d934) | 2026-12-28 | `become o.m(x)` on an object is a jump only when the object and the arguments are the caller's | D945 |
 | [D933](#d933) | 2026-12-28 | A `const` can't be an object, and a `#test` case can't compare one |  |
 | [D932](#d932) | 2026-12-28 | An expected object type is no hint for a result that is a bare `T` |  |
 | [D931](#d931) | 2026-12-28 | A conversion to an object is an ordinary cast node |  |
