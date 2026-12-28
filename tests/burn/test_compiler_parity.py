@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from tests.burn._targets import program_excuse
-from tests.burn._tools import STDLIB_ROOT, peak_memory, selfhost_tool
+from tests.burn._tools import STDLIB_ROOT, native_compiler, peak_memory, selfhost_tool
 from tests.burn._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST_TARGET, Program, build_and_run, build_and_run_full, interpret,
                                 native_build, run_argv, run_file_both_now, selfhost_run, shown, wine_run, write_program)
 
@@ -12695,6 +12695,26 @@ class TestCompilerParity(unittest.TestCase):
             large = _peak_kb(*run_argv(binary, "prog", ["200000"]))
         self.assertEqual((small[0], large[0]), ("40000\n", "400000\n"))
         self.assertLess(large[1] - small[1], 8 * 1024, "the rounds leaked")
+
+    def test_an_internal_error_names_its_place_in_the_program(self):
+        # MYLA-1240: a function that can't be lowered is reported at the
+        # statement, in the file it is in, as an error of the program is
+        # (`refusals`' cases in codegen.my have the others); it was `runtime error: internal error:
+        # …` at the compiler's own line. `--block-type` makes a type one no
+        # value of which can be lowered
+        with tempfile.TemporaryDirectory() as tmp:
+            part = write_program(tmp, "pub struct Q { x: int }\n\npub fun make(k: int) -> int {\n    if k > 1 {\n"
+                                      "        let q = Q { x: k }\n        return q.x\n    }\n    return k\n}\n", "part.my")
+            main = write_program(tmp, "import .part as part\n\nfun main() {\n    print(part.make(2))\n}\n")
+            for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi", "x86_64-windows"):
+                with self.subTest(target=target):
+                    proc = subprocess.run([native_compiler(), main, STDLIB_ROOT, "--target", target, "--block-type", "part$Q"],
+                                          capture_output=True, text=True, timeout=600)
+                    self.assertEqual((proc.stdout, proc.returncode), ("", 1), proc.stderr)
+                    self.assertEqual(proc.stderr, "internal error: part$make can't be lowered to the IR: a local's type\n"
+                                                  f"  --> {part}:5:9\n  |\n5 |         let q = Q {{ x: k }}\n"
+                                                  "  |         ^^^^^^^^^^^^^^^^^^\n"
+                                                  "note: this is a bug in the compiler, not in the program\n")
 
     def test_boxed_members_are_released(self):
         # MYLA-105: the recursive-enum stress program the IR gate also runs

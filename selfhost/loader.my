@@ -4041,12 +4041,14 @@ fun async_let_in(cps: [char], site: BodySite) -> int32 {
 // The kind and the message of the error `msg` of the checker: a body read
 // late (MYLA-359) may have a lex, parse or module error, its kind before
 // its message; a build that can't be made at all (no entry point) is an
-// `error` (the owner's decision on MYLA-415, 2026-11-11).
+// `error` (the owner's decision on MYLA-415, 2026-11-11), and one a compiler
+// bug stops an `internal error`.
 #test("parse error: expected ')'")[("parse error", "expected ')'")]
 #test("unknown name 'x'")[("type error", "unknown name 'x'")]
 #test("error: no entry point")[("error", "no entry point")]
+#test("internal error: f can't be lowered")[("internal error", "f can't be lowered")]
 fun kind_of(msg: str) -> (str, str) {
-    for kind in ["lex error", "parse error", "module error", "error"] {
+    for kind in ["lex error", "parse error", "module error", "internal error", "error"] {
         if starts_with_text(msg, kind + ": ") { return (kind, msg[kind.len() + 2:]) }
     }
     return ("type error", msg)

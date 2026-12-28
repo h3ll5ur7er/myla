@@ -11,7 +11,7 @@
 // build and run a `hello`-class program through `as`/`ld` with parity.
 
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData, Param, ExprOrBlock, ElseTail, TypeExpr, MatchArm, Pattern, PatternKind, FieldPat, FieldInit, MapEntry, Attribute, BindElem, bind_elems, names_in_expr, names_in_block
-from .tokens import no_span
+from .tokens import Note, no_span
 from std.fs import current_dir
 from .loader import Span
 from .checker import CheckErr, Checker, Type, is_builtin_value, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
@@ -21,7 +21,7 @@ from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
 from .objects import is_object, object_trait
 from .object_code import ObjectTables, object_tables, object_name_of, builtin_format_ir  // and `note_object`, `emit_objects`, methods of CodeGen
-from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst, Pos
+from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst, Pos, ir_func_of
 from .ssa import SsaStats, no_ssa_stats
 from .vector_values import by_value, settled_vectors
 from .inline import inlinable, inline_calls, may_inline, merge_blocks
@@ -31,7 +31,7 @@ from .loopchecks import loop_checks
 from .ranges import widen_counters
 from .vector_ops import is_vector, is_simd_name, SIMD
 from .anf import Norm, new_norm
-from .lower import async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
+from .lower import Site, Unlowered, nowhere, async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
 import .ir_x86 as ir_x86
 import .ownership as ownership
 import .runtime_x86 as runtime_x86
@@ -82,6 +82,13 @@ pub struct CtorInfo { ok: bool, enum_name: str, variant: str, args: [Expr] }
 
 // A pending generic-function instantiation to stamp out (monomorphization, D13).
 pub struct MonoFn { orig: str, mangled: str, subst: [Subst] }
+
+// The function or lambda `name` (as generated) being compiled, declared by the
+// node `decl_id` at `line:col` (0: a routine that no program wrote).
+struct Compiling { name: str, decl_id: int32, line: int32, col: int32 }
+
+#test()[Compiling { name: "", decl_id: -1, line: 0, col: 0 }]
+fun nobody() -> Compiling { return Compiling { name: "", decl_id: -1, line: 0, col: 0 } }
 
 pub struct CodeGen {
     decls: [Decl],
@@ -233,9 +240,12 @@ pub struct CodeGen {
     ssa: bool,
     ssa_stats: SsaStats,
     // what the program can't be built for, which the lowering found once it
-    // knew an instance's types (MYLA-272): reported as type errors, and
-    // nothing more is emitted
+    // knew an instance's types (MYLA-272), and the compiler bugs that stop
+    // the build (`give_up`): reported as type errors are, and nothing more
+    // is emitted
     refused: [CheckErr],
+    // the function being compiled, which an internal error names
+    compiling: Compiling,
     // the runtime errors with values native code reports through a routine
     // of their own (`want_trap`, D183): "lindex", "sindex", "range", and
     // "luindex", "suindex" for a uint64 index (MYLA-546)
@@ -347,6 +357,29 @@ pub struct CodeGen {
 // `#test` cases of the code generator's methods (MYLA-184).
 pub fun codegen_on(src: str) -> CodeGen {
     return new_codegen(checker_on(src))
+}
+
+// A code generator compiling the function `name`, declared at `line:col`, for
+// `internal`'s cases.
+fun compiling_at(name: str, line: int32, col: int32) -> CodeGen {
+    var g = codegen_on("fun main() {}")
+    g.compiling = Compiling { name: name, decl_id: 0, line: line, col: col }
+    return g
+}
+
+// What compiling the function `name` of `src` reports when no value of the
+// types `blocked` can be lowered: the place and the text of each error.
+#test("struct P { x: int }\nfun f(k: int) -> int {\n    if k > 1 {\n        let a = k\n    }\n    let p = P { x: k }\n    return p.x\n}", "f", ["P"])[[(6, 5, "internal error: f can't be lowered to the IR: a local's type")]] // the statement, not the one before it
+#test("struct P { x: int }\nfun f(k: int) -> int {\n    if k > 1 {\n        let p = P { x: k }\n    }\n    return k\n}", "f", ["P"])[[(4, 9, "internal error: f can't be lowered to the IR: a local's type")]] // the inner one
+#test("struct P { x: int }\n\nfun f(p: P) -> int { return p.x }", "f", ["P"])[[(3, 1, "internal error: f can't be lowered to the IR: a parameter's type")]] // no statement: the function
+#test("struct P { x: int }\nfun f(k: int) -> int { return k }", "f", ["P"])[[]]
+fun refusals(src: str, name: str, blocked: [str]) -> [(int32, int32, str)] {
+    var g = codegen_on(src)
+    g.ir_blocked = blocked
+    g.gen_any_function(g.sig_of(name).decl, name)
+    var out: [(int32, int32, str)] = []
+    for e in g.refused { out.push((e.line, e.col, e.msg)) }
+    return out
 }
 
 // A Windows code generator that has noted the import slots `syms`
@@ -488,7 +521,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         debug: false, line_files: [], cur_file: 0, last_loc: "",
         dbg_fn: false, dbg_lines: [], dbg_types: [:], dbg_pending: [], dbg_scopes: [],
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
-        keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
+        keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], compiling: nobody(), trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
         temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
     }
@@ -1298,7 +1331,7 @@ impl CodeGen {
     fun sig_of(self, name: str) -> FuncSig {
         return match self.func_ix.get(name) {
             Some(i) => self.funcs[i]
-            None => panic(format("internal error: no function '{}' to compile", name))
+            None => panic(self.internal(format("no function '{}' to compile", name)))
         }
     }
 
@@ -2379,6 +2412,7 @@ impl CodeGen {
                 }
             }
         }
+        self.compiling = nobody()
         for pj in self.partial_jobs {
             self.emit_partial(pj)
         }
@@ -2408,7 +2442,7 @@ impl CodeGen {
     fun request_fn(var self, orig: str, targs: [Type]) -> str {
         // a function of `std` the back end names that the checker never
         // marked: one missing from `backend_std_functions` (MYLA-432)
-        if self.unmarked.contains(orig) { panic(format("internal error: the back end calls '{}', which the checker never marked as called (add it to `backend_std_functions`)", orig)) }
+        if self.unmarked.contains(orig) { panic(self.internal(format("the back end calls '{}', which the checker never marked as called (add it to `backend_std_functions`)", orig))) }
         let sig = self.sig_of(orig)
         if sig.type_params.len() == 0 {
             if !self.fn_seen.contains(orig) {
@@ -2930,12 +2964,13 @@ impl CodeGen {
     // A function: lowered to the IR, checked and emitted (D79, MYLA-107).
     fun gen_any_function(var self, fd: FunData, mangled: str) {
         if !self.ir_ready {
-            self.ir_blocked = blocked_types(self)
+            for name in blocked_types(self) { self.ir_blocked.push(name) }
             self.ir_ready = true
         }
         var body_fd = fd
         if self.frames && fd.is_async { body_fd = self.normalized_fn(fd) }
         let decl_id = self.decl_of(body_fd.name)
+        self.compiling = Compiling { name: mangled, decl_id: decl_id, line: fd.line, col: fd.col }
         self.emit_ir(self.take_ir(lower_function(self, body_fd, mangled), mangled, decl_id), body_fd, mangled)
     }
 
@@ -2995,6 +3030,7 @@ impl CodeGen {
             self.resolved = self.norm.resolved
             self.norm.resolved = [:]
         }
+        self.compiling = Compiling { name: job.lifted, decl_id: job.id, line: job.line, col: job.col }
         let f = self.take_ir(lower_lambda(self, job), job.lifted, job.id)
         self.emit_ir_at(f, job.id, job.line, job.col, job.lifted)
         var owned: [DropEntry] = []
@@ -3003,15 +3039,40 @@ impl CodeGen {
         self.subst = []
     }
 
+    // The program can't be built because of the compiler bug `what`, found in
+    // the statement `at` of the function being compiled (`nowhere`: in the
+    // function): reported there as an `internal error`, with the errors of
+    // the rest of the program (MYLA-1240).
+    fun give_up(var self, what: str, at: Site) {
+        let c = self.compiling
+        let place = if at.line > 0 { at } else { Site { line: c.line, col: c.col, sp: no_span() } }
+        self.refused.push(CheckErr { line: place.line, col: place.col, sp: place.sp, msg: "internal error: " + what, decl: c.decl_id, notes: [Note { label: "note", msg: "this is a bug in the compiler, not in the program", line: 0, col: 0, sp: no_span() }] })
+    }
+
+    // The text of the internal error `what` that ends the compiler where it
+    // is, with the function being compiled and its place in the program.
+    #test(codegen_on("[int]"), "no such label")["internal error: no such label"]
+    #test(compiling_at("Tree.put", 3, 9), "no such label")["internal error: no such label (compiling Tree.put at <input>:3:9)"]
+    #test(compiling_at("__drop_list_.str", 0, 0), "no such label")["internal error: no such label (compiling __drop_list_.str)"] // a routine nobody wrote
+    fun internal(self, what: str) -> str {
+        let c = self.compiling
+        if c.name == "" { return "internal error: " + what }
+        if c.line == 0 { return f"internal error: {what} (compiling {c.name})" }
+        return f"internal error: {what} (compiling {c.name} at {self.path_of(c.decl_id)}:{c.line}:{c.col})"
+    }
+
     // The lowering's result, accepted by the ownership verifier (MYLA-105),
     // with what it needs queued: generic instances, and the lambdas, partial
     // applications and function values it makes (MYLA-106). A function that
-    // can't be lowered or doesn't verify is a compiler bug. `decl_id`: the
-    // node that declares it, whose file is its module's.
-    fun take_ir(var self, lowered: Result<Lowered, str>, mangled: str, decl_id: int32) -> IrFunc {
+    // can't be lowered or doesn't verify is a compiler bug (`give_up`).
+    // `decl_id`: the node that declares it, whose file is its module's.
+    fun take_ir(var self, lowered: Result<Lowered, Unlowered>, mangled: str, decl_id: int32) -> IrFunc {
         let l = match lowered {
             Ok(x) => x
-            Err(why) => { panic(format("internal error: {} can't be lowered to the IR: {}", mangled, why)) }
+            Err(u) => {
+                self.give_up(format("{} can't be lowered to the IR: {}", mangled, u.why), u.at)
+                return ir_func_of([], [], [])
+            }
         }
         if l.refused.len() > 0 {
             for r in l.refused { self.refused.push(r) }
@@ -3019,7 +3080,10 @@ impl CodeGen {
         }
         // no slot used where another scope's may have its cell (MYLA-2090)
         let misplaced = verify_scopes(l.f)
-        if misplaced != "" { panic(format("internal error: {}: IR verifier: {}", mangled, misplaced)) }
+        if misplaced != "" {
+            self.give_up(format("{}: IR verifier: {}", mangled, misplaced), nowhere())
+            return l.f
+        }
         // a last use moves (MYLA-127), checked by the verifier with the rest;
         // calls to small leaf functions replaced by their bodies
         // (and a part's last use, MYLA-2070)
@@ -3042,7 +3106,10 @@ impl CodeGen {
         if problem == "" { problem = verify_cells(f) }
         // with `--ssa`, the text shows each function after promotion instead
         if self.keep_ir && !self.ssa { self.ir_texts.push(render_func(f)) }
-        if problem != "" { panic(format("internal error: {}: IR verifier: {}", mangled, problem)) }
+        if problem != "" {
+            self.give_up(format("{}: IR verifier: {}", mangled, problem), nowhere())
+            return f
+        }
         for inst in l.f.instances {
             let m = self.request_fn(inst.orig, inst.targs)
             if !self.chains.contains(m) {
@@ -4145,6 +4212,7 @@ impl CodeGen {
     // (`myla_<its name>`) where the type `decl_id` is declared: checked,
     // its small leaf callees inlined, the functions it calls requested.
     fun emit_routine(var self, f: IrFunc, decl_id: int32, line: int32, col: int32) {
+        self.compiling = Compiling { name: f.name, decl_id: decl_id, line: line, col: col }
         let g = self.take_ir(Ok(Lowered { f: f, lams: [], partials: [], fnvals: [], refused: [], wants: [], objects: [] }), f.name, decl_id)
         self.emit_ir_at(g, decl_id, line, col, f.name)
     }

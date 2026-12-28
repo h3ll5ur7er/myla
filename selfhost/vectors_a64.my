@@ -491,7 +491,7 @@ impl CodeGen {
             self.emit(format("bit {}, {}, {}", lanes_in(V1, "16b"), lanes_in(x, "16b"), lanes_in(V2, "16b")))
             return V1
         }
-        panic(f"internal error: aarch64: no instructions for vec {op} {lanes}")
+        panic(self.internal(f"aarch64: no instructions for vec {op} {lanes}"))
     }
 
     fun a64_vec_splat(var self, fr: A64Frame, to: str, bits: int32, float: bool, x: int32) -> str {

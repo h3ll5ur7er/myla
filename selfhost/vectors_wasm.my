@@ -176,7 +176,7 @@ impl CodeGen {
             self.wasm_lane(lanes, n)
             self.wasm_lane_word(lanes)
         } else if op == "sum" { self.wasm_sum(w, lanes, args[0]) }
-        else { panic(f"internal error: no instructions for vec {op} {lanes}") }
+        else { panic(self.internal(f"no instructions for vec {op} {lanes}")) }
         self.wasm_set(w, d)
     }
 
