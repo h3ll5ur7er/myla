@@ -3819,8 +3819,8 @@ impl CodeGen {
                 self.emit_env_routine(env_deep_members_ir(self, lifted, owned, cl, kind))
             }
         }
-        // an environment holding a function value or an object, which may hold another
-        // environment, without bound: its release defers past a depth, as
+        // an environment holding a function value or an object, which may
+        // hold another environment, without bound: its release defers past a depth, as
         // a cell's that nests itself does (MYLA-389, M15)
         var kind = -1
         var chains = false
@@ -3833,8 +3833,8 @@ impl CodeGen {
     }
 
     // Whether a value of `t` holds, inline or through cells, a function value
-    // or a trait object (whose cell may hold anything; `seen`: the named types already
-    // looked into).
+    // or a trait object (whose cell may hold anything; `seen`: the named
+    // types already looked into).
     #test(codegen_on("[int]"), Type.TList(Type.TTuple([Type.TStr, Type.TFunc([], None)])), [])[true]
     #test(codegen_on("[int]"), Type.TMap(Type.TStr, Type.TList(Type.TInt(32, true))), [])[false]
     fun reaches_func(self, t: Type, seen: [str]) -> bool {
@@ -4414,9 +4414,9 @@ fun join_lines(xs: [str]) -> str {
 }
 
 // Whether `sig`'s parameter `i`, of type `t`, is a built-in value's (or a
-// trait object's) `var self` receiver, which gets the address of its caller's place (D144); a
-// struct's, tuple's or enum's is an address already, an actor's handle is
-// shared.
+// trait object's) `var self` receiver, which gets the address of its
+// caller's place (D144); a struct's, tuple's or enum's is an address
+// already, an actor's handle is shared.
 pub fun recv_by_address(sig: FuncSig, i: int32, t: Type) -> bool {
     return i == 0 && sig.has_decl && (is_builtin_value(t) || is_object(t)) && match sig.decl.receiver { Some(r) => r == "var self", None => false }
 }

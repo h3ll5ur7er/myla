@@ -22,10 +22,10 @@
 //   adapter (`object_adapter_ir`).
 
 from .ast import Expr, ExprKind, FunData, DeclKind
-from .checker import Checker, Type, FuncSig, Subst, CheckErr, subst_type, opt_subst_type, type_name
-from .codegen import CodeGen, DropEntry, codegen_on, is_aggregate, is_aggregate_opt, is_cell_t, mono_token, recv_by_address
+from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type
+from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, mono_token, recv_by_address
 from .ir import Inst, Term, Intrinsic
-from .lower import Lower, Routine, CallTarget, routine, lower_on
+from .lower import Lower, Routine, CallTarget, routine
 from .objects import is_object, trait_of
 
 // The words of a method table before the first trait's methods: the
@@ -208,7 +208,7 @@ impl Lower {
     // Whether `become e` calls a method on an object with something that
     // this function owns, the object itself among it: a table's function
     // only borrows what it gets, so a call in the place of this function
-    // would find it released (D934).
+    // would find it released (D934, MYLA-2477).
     fun object_keeps(self, cg: CodeGen, e: Expr) -> bool {
         match e.kind {
             ExprKind.Call(callee, args, targs) => {
