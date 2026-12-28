@@ -49,6 +49,9 @@ class Ty:
         self.changes: dict[int, list] = {}
         self.turns: dict[int, tuple] = {}
 
+    def __deepcopy__(self, memo: dict) -> "Ty":
+        return self          # a copied value is of the same type
+
 
 # A field's type: "int", "str", "ints", or one that holds objects of a set
 # of traits: ("obj", S), ("objs", S), ("opt", S).

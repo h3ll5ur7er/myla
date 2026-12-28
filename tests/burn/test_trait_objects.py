@@ -1453,6 +1453,25 @@ fun main() {
         self.assertIn("type error: 'become' passes 7 argument words, 1 of them on the stack, but 'start' received 0 there", built.stderr)
         self.assertIn("in 'start' with T = Big", built.stderr)
 
+    def test_a_method_that_got_its_object_as_one_word(self) -> None:
+        """A bound's `become` hands `Wide.run` seven words, enough for its own
+        `become`; the same bound's with an object hands it the object's one,
+        which only `build` sees."""
+        source = ("trait Runs {\n    fun run(self, n: int) -> int\n}\n"
+                  "struct Wide { a: int, b: int, c: int, d: int, e: int, f: int, g: int }\n"
+                  "impl Wide {\n    fun sum(self, n: int) -> int { return self.a + self.g + n }\n}\n"
+                  "impl Runs for Wide {\n    fun run(self, n: int) -> int { become self.sum(n) }\n}\n"
+                  "fun last<T: Runs>(x: T, n: int) -> int {\n    if n == 0 { become x.run(1) }\n    become last(x, n - 1)\n}\n"
+                  "fun main() {\n    let w = Wide { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 }\n    print(last(w, 3))\n    OBJECT\n}\n")
+        self.assertEqual(run_source_both_now(source.replace("OBJECT", "")), ("9\n", "", 0))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, source.replace("OBJECT", "print(last(w as any Runs, 3))"))
+            self.assertEqual(selfhost_run(path), ("9\n9\n", "", 0))
+            built = subprocess.run([selfhost_tool("main"), "build", path, "-o", os.path.join(tmp, "prog"), "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 1)
+        self.assertIn("type error: 'become' passes 8 argument words, 2 of them on the stack, but 'Wide.run' received 0 there", built.stderr)
+        self.assertIn("note: 'Wide.run' is called here on an object, which is one word", built.stderr)
+
     @unittest.skipUnless(READS_X86, X86_REASON)
     def test_the_tables_of_format(self) -> None:
         """The `format` of a type that has none written is made for the types

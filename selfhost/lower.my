@@ -2738,7 +2738,9 @@ impl Lower {
             if with != "" { with = with + ", " }
             with = with + sb.name + " = " + type_name(sb.ty)
         }
-        let note = format("in '{}' with {}: {}", self.fn_name, with, why)
+        // (no instance of a generic one: only a method's second entry gets
+        // fewer words than the checker counted)
+        let note = if with == "" { format("'{}' is called here on an object, which is one word", self.fn_name) } else { format("in '{}' with {}: {}", self.fn_name, with, why) }
         self.refused.push(CheckErr { line: e.line, col: e.col, sp: e.sp, msg: msg, decl: e.id, notes: [Note { label: "note", msg: note, line: 0, col: 0, sp: no_span() }] })
         let d = self.unsupported("a refused 'become'")
     }
