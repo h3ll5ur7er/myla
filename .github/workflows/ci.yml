@@ -100,11 +100,11 @@ jobs:
           test_decisions_page test_check_tasks test_website test_genbeya_lite test_grammar test_lsp test_nn test_vscode_debugger test_vscode_preview test_windows_runner
 
   burn:
-    name: Burn tests (native builds, error corpus, self-hosting gates), ${{ matrix.shard }} of 3
+    name: Burn tests (native builds, error corpus, self-hosting gates), ${{ matrix.shard }} of 4
     needs: changes
     if: needs.changes.outputs.toolchain == 'true'
     runs-on: ubuntu-24.04
-    # a shard took about 13 minutes of two, three since D707; the runner's apt took 18 to 37 minutes
+    # a shard took about 13 minutes of two, three since D707, four since D880; the runner's apt took 18 to 37 minutes
     # to install the tools on 2026-11-18 (PR #81)
     timeout-minutes: 60
     # the suites split by the seconds they take (MYLA-2054): each runs in
@@ -112,7 +112,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       # the runner's own python3 (3.12), not actions/setup-python: that sets
@@ -167,7 +167,7 @@ jobs:
         env:
           MYLA_REQUIRE_TARGETS: "1"
           MYLA_PLAY_RECORD: build/play-module
-        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/3
+        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/4
       # the module test_wasm_page and test_wasm_page_b built here, for the
       # play-module job; only the shards that ran them have a record
       - uses: actions/upload-artifact@v7
@@ -440,17 +440,17 @@ jobs:
     # bootstrap/seed-windows.s with the image's LLVM), through
     # `scripts/test-target.py host`; a test Windows can't run says so
     # (`linux_only` with its reason)
-    name: Burn suites on Windows (native, windows-latest), ${{ matrix.shard }} of 4
+    name: Burn suites on Windows (native, windows-latest), ${{ matrix.shard }} of 5
     needs: changes
     if: needs.changes.outputs.toolchain == 'true'
     runs-on: windows-latest
     # in one job it took 47 to 56 minutes in December 2026; a shard about 15
-    # of three, four since D864
+    # of three, four since D864, five since D880
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     defaults:
       run:
         shell: bash
@@ -488,7 +488,7 @@ jobs:
       - name: Every burn suite, natively
         env:
           MYLA_PLAY_RECORD: build/play-module
-        run: python scripts/test-target.py host --shard ${{ matrix.shard }}/4
+        run: python scripts/test-target.py host --shard ${{ matrix.shard }}/5
       # the module test_wasm_page built here, for the play-module job; only the
       # shard that ran the suite has it
       - uses: actions/upload-artifact@v7
