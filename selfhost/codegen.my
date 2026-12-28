@@ -3011,7 +3011,8 @@ impl CodeGen {
             Err(why) => { panic(format("internal error: {} can't be lowered to the IR: {}", mangled, why)) }
         }
         if l.refused.len() > 0 {
-            for r in l.refused { self.refused.push(r) }
+            // (once for a method whose second entry is refused too, D945)
+            for r in l.refused { if !self.refused.any((x) => x.decl == r.decl && x.msg == r.msg) { self.refused.push(r) } }
             return l.f
         }
         // no slot used where another scope's may have its cell (MYLA-2090)
