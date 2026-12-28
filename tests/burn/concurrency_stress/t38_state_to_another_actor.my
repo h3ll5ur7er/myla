@@ -1,0 +1,53 @@
+// As t37, the state passed to another actor's synchronous method (MYLA-2485).
+import std.task as task
+
+actor Other { calls: int }
+
+impl Other {
+    fun size(var self, b: [int]) -> int {
+        self.calls += 1
+        return b.len()
+    }
+}
+
+actor Store { xs: [int], other: Other }
+
+impl Store {
+    async fun work(self, r: int) -> int {
+        var n = 0
+        for i in 0..r {
+            n += await self.other.size(self.xs)
+        }
+        return n
+    }
+
+    // Many references to the state, taken and dropped in the actor.
+    fun touch(self, r: int) -> int {
+        var zs: [[int]] = []
+        for i in 0..r { zs.push(self.xs) }
+        return zs.len()
+    }
+
+    fun grow(var self) -> int {
+        self.xs.push(4)
+        return self.xs.len()
+    }
+}
+
+async fun poke(s: Store, k: int) -> int {
+    var n = 0
+    for i in 0..k { n += await s.touch(20) }
+    return n
+}
+
+async fun main() {
+    for round in 0..3 {
+        let s = Store { xs: [1, 2, 3], other: Other { calls: 0 } }
+        async let a = s.work(1000)
+        async let b = poke(s, 1000)
+        async let c = poke(s, 1000)
+        async let d = s.work(1000)
+        let sum = await a + await b + await c + await d
+        print(f"{sum} {await s.grow()}")
+    }
+}
