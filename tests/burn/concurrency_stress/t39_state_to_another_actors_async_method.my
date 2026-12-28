@@ -44,10 +44,10 @@ async fun poke(s: Store, k: int) -> int {
 async fun main() {
     for round in 0..3 {
         let s = Store { xs: [1, 2, 3], other: Other { calls: 0 } }
-        async let a = s.work(1000)
-        async let b = poke(s, 1000)
-        async let c = poke(s, 1000)
-        async let d = s.work(1000)
+        async let a = s.work(3000)
+        async let b = poke(s, 3000)
+        async let c = poke(s, 3000)
+        async let d = s.work(3000)
         let sum = await a + await b + await c + await d
         print(f"{sum} {await s.grow()}")
     }

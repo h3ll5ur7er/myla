@@ -164,9 +164,9 @@ EXPECTED = {
     # of both kinds, through function values, as a receiver that changes
     # itself; nor does the variable an actor is made of. Without the copy each
     # hangs or crashes on 4 workers, not in every run
-    "t37_state_to_an_async_function": ("46000 4\n" * 3, 0),
-    "t38_state_to_another_actor": ("46000 4\n" * 3, 0),
-    "t39_state_to_another_actors_async_method": ("46000 4\n" * 3, 0),
+    "t37_state_to_an_async_function": ("138000 4\n" * 3, 0),
+    "t38_state_to_another_actor": ("138000 4\n" * 3, 0),
+    "t39_state_to_another_actors_async_method": ("138000 4\n" * 3, 0),
     "t40_state_through_a_function_value": ("270000 4\n" * 3, 0),
     "t41_a_copy_of_state_changes_itself": ("280000 4\n" * 3, 0),
     "t42_an_actor_made_of_a_variable": ("300000 4 3\n" * 3, 0),
