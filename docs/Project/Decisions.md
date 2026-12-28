@@ -1580,7 +1580,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-26*
 
-**Decision.** `-g`, `--no-inline` and async functions keep the plain loop.
+**Decision.** 
 
 **Rationale.** Code built for a debugger stays one to one with its source; async functions' frames are left for later ([[MYLA-1919]]).
 
@@ -1589,7 +1589,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-26*
 
-**Decision.** Checked builds move the indexes' overflow checks out too.
+**Decision.** 
 
 **Rationale.** `myla run` and `myla test` gain as much as `myla build`: a checked matrix product takes 0.49 ns a step instead of 0.93 ([[MYLA-1919]]).
 
@@ -3695,7 +3695,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-09*
 
-**Decision.** A state field's type derives `Json`, and a parameter and a state field can't share a name.
+**Decision.** 
 
 **Rationale.** A view's state is stored as a slot's is (D390); one name for two things in `body` would have no good answer
 
