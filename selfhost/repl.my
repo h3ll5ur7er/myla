@@ -356,6 +356,7 @@ pub fun show(v: Value) -> str {
         Value.VBytes(s) => "[" + shows(byte_values(s)) + "]",
         Value.VMap(m) => show_map(map_keys_of(m), map_vals_of(m)),
         Value.VSB(bs) => "StringBuilder",
+        Value.VObject(t, x) => show(x),
         _ => "<function>",
     }
 }

@@ -1,0 +1,449 @@
+"""Generated programs with trait objects, and what they print (MYLA-2441 to
+MYLA-2445): `tests/burn/test_generated_objects.py`.
+
+A case has a few traits of its own, each with a method that shows the whole
+value and a `var self` method that changes it, and types that implement some
+of them: structs, enums, a generic struct and built-in types, whose fields
+are numbers, strings, lists and objects again. Its statements make objects of
+one or several traits, copy them, change them through `var self` methods,
+narrow them to fewer traits, keep them in lists, maps, options, structs and
+closures, and pass them to functions and to generic functions with bounds.
+
+The model is Python's: every value is a tree (`Val`, a list, a string, a
+number), copied whole (`deepcopy`) wherever the program copies one. So the
+expected output knows nothing of cells, counts or when a copy is made (D900):
+that is what the runners are held to.
+"""
+from __future__ import annotations
+
+import random
+from copy import deepcopy
+
+
+class Val:
+    """A struct's or an enum's value: its type and its fields' values; an
+    enum's `variant` holds one payload value, or None."""
+
+    def __init__(self, ty: "Ty", fields: dict, variant: str = ""):
+        self.ty, self.fields, self.variant = ty, fields, variant
+
+
+class Ty:
+    """A type of a case. `fields`: (name, field type) pairs, an enum's
+    variants with their payload (None for none). `changes`: for each trait
+    it implements, what its `var self` method does, (field, how) pairs."""
+
+    def __init__(self, name: str, kind: str, fields: list, traits: set[int]):
+        self.name, self.kind, self.fields = name, kind, fields
+        self.traits = frozenset(traits)
+        self.changes: dict[int, list] = {}
+
+
+# A field's type: "int", "str", "ints", or one that holds objects of a set
+# of traits: ("obj", S), ("objs", S), ("opt", S).
+HOLDS = {"obj": "{}", "objs": "[{}]", "opt": "Option<{}>"}
+
+
+class Case:
+    def __init__(self, index: int, seed: str):
+        self.k = index
+        self.rng = random.Random(f"{seed}:{index}")
+        self.out: list[str] = []         # the program's lines
+        self.want: list[str] = []        # what it prints
+        self.vars: list[tuple] = []      # (name, type, value): a type is a field's, or ("map", S), ("held", S)
+        self.count = 0
+        rng = self.rng
+        self.n_traits = rng.randint(1, 3)
+        every = set(range(self.n_traits))
+        # the first implements every trait and holds no object, so that each
+        # set of traits has a type and each value an end
+        self.types = [Ty(f"S{index}_0", "struct", self.plain_fields(), every)]
+        for i in range(1, rng.randint(3, 6)):
+            kind = rng.choice(["struct", "struct", "struct", "enum", "box"])
+            traits = set(rng.sample(sorted(every), rng.randint(1, self.n_traits)))
+            fields = self.plain_fields()
+            if kind == "struct" or kind == "enum":
+                for j in range(rng.randint(0, 2)):
+                    fields.append((f"o{j}", (rng.choice(["obj", "obj", "objs", "opt"]), self.some_traits())))
+            if kind == "enum":
+                fields = [(f.upper(), t) for f, t in fields] + [("None0", None)]
+            if kind == "box":
+                fields = [("n", "int"), ("inner", ("obj", frozenset(traits)))]
+            self.types.append(Ty(f"S{index}_{i}", kind, fields, traits))
+        for name in rng.sample(["int", "str", "[int]"], rng.randint(0, 2)):
+            self.types.append(Ty(name, name, [], set(rng.sample(sorted(every), rng.randint(1, self.n_traits)))))
+        for t in self.types:
+            for tr in t.traits:
+                t.changes[tr] = self.changes_of(t)
+
+    def plain_fields(self) -> list:
+        n = self.rng.randint(1, 3)
+        return [(f"f{i}", self.rng.choice(["int", "str", "ints"])) for i in range(n)]
+
+    def some_traits(self) -> frozenset:
+        n = self.rng.randint(1, self.n_traits)
+        return frozenset(self.rng.sample(range(self.n_traits), n))
+
+    def fresh(self, stem: str) -> str:
+        self.count += 1
+        return f"{stem}{self.count}"
+
+    # --- the types' text ---------------------------------------------------
+
+    def trait(self, i: int) -> str:
+        return f"T{self.k}_{i}"
+
+    def any_of(self, s: frozenset) -> str:
+        names = [self.trait(i) for i in s]
+        self.rng.shuffle(names)              # the order is no matter (D906)
+        return "any " + " + ".join(names)
+
+    def ty(self, t) -> str:
+        if isinstance(t, str):
+            return {"int": "int", "str": "str", "ints": "[int]"}[t]
+        if t[0] == "map":
+            return f"[str: {self.any_of(t[1])}]"
+        return HOLDS[t[0]].format(self.any_of(t[1]))
+
+    def show(self, place: str, t) -> str:
+        """An expression that gives the text of the value at `place`."""
+        if t == "int":
+            return f'f"{{{place}}}"'
+        if t == "str":
+            return place
+        if t == "ints":
+            return f'{place}.map((x) => f"{{x}}").join(".")'
+        m = f"show{self.k}_{min(t[1])}()"
+        if t[0] == "obj":
+            return f"{place}.{m}"
+        if t[0] == "objs":
+            return f'{place}.map((x) => x.{m}).join(";")'
+        if t[0] == "map":
+            return f'{place}.keys().map((k) => k + "=" + {place}[k].{m}).join(";")'
+        return f'match {place} {{ Some(x) => "+" + x.{m}, None => "-" }}'
+
+    def shown(self, v, t) -> str:
+        """The text `show` gives in the model."""
+        if t == "int":
+            return str(v)
+        if t == "str":
+            return v
+        if t == "ints":
+            return ".".join(map(str, v))
+        tr = min(t[1])
+        if t[0] == "obj":
+            return self.show_value(v, tr)
+        if t[0] == "objs":
+            return ";".join(self.show_value(x, tr) for x in v)
+        if t[0] == "map":
+            return ";".join(f"{k}={self.show_value(x, tr)}" for k, x in v.items())
+        return "-" if v is None else "+" + self.show_value(v, tr)
+
+    def show_value(self, v, tr: int) -> str:
+        """What the method `show` of the trait `tr` gives for the value
+        inside an object."""
+        if isinstance(v, int):
+            return f"{tr}i{v}"
+        if isinstance(v, str):
+            return f"{tr}s{v}"
+        if isinstance(v, list):
+            return f"{tr}l" + ".".join(map(str, v))
+        parts = v.ty.fields if v.ty.kind != "enum" else [(f, t) for f, t in v.ty.fields if f == v.variant and t]
+        inner = "|".join(self.shown(v.fields[f], t) for f, t in parts)
+        return f"{tr}{v.ty.name}{v.variant}({inner})"
+
+    # --- values ---------------------------------------------------------------
+
+    def make(self, s: frozenset, depth: int = 2) -> tuple[str, object]:
+        """An expression of a type with the traits `s`, and its value."""
+        fit = [t for t in self.types if s <= t.traits]
+        if depth == 0:
+            fit = [t for t in fit if t.kind in ("int", "str", "[int]") or not any(isinstance(f, tuple) for _, f in t.fields)]
+        return self.make_of(self.rng.choice(fit), depth)
+
+    def make_of(self, t: Ty, depth: int) -> tuple[str, object]:
+        rng = self.rng
+        if t.kind == "int":
+            n = rng.randint(0, 9)
+            return str(n), n
+        if t.kind == "str":
+            return self.field("str", depth)
+        if t.kind == "[int]":
+            n = rng.randint(1, 3)
+            xs = [rng.randint(0, 9) for _ in range(n)]
+            return str(xs), xs
+        if t.kind == "enum":
+            name, ft = rng.choice(t.fields)
+            if ft is None:
+                return f"{t.name}.{name}", Val(t, {}, name)
+            text, v = self.field(ft, depth - 1)
+            return f"{t.name}.{name}({text})", Val(t, {name: v}, name)
+        texts, vals = [], {}
+        for name, ft in t.fields:
+            text, vals[name] = self.field(ft, depth - 1)
+            texts.append(f"{name}: {text}")
+        return f"{t.name} {{ {', '.join(texts)} }}", Val(t, vals)
+
+    def field(self, t, depth: int) -> tuple[str, object]:
+        rng = self.rng
+        if t == "int":
+            n = rng.randint(0, 9)
+            return str(n), n
+        if t == "str":
+            s = "".join(rng.choice("abc") for _ in range(rng.randint(0, 3)))
+            return f'"{s}"', s
+        if t == "ints":
+            xs = [rng.randint(0, 9) for _ in range(rng.randint(0, 3))]
+            return str(xs), xs
+        depth = max(depth, 0)
+        if t[0] == "obj":
+            return self.make(t[1], depth)
+        if t[0] == "opt":
+            if rng.random() < 0.25:
+                return "None", None
+            text, v = self.make(t[1], depth)
+            return f"Some({text})", v
+        some = [self.make(t[1], depth) for _ in range(rng.randint(0, 2))]
+        if t[0] == "map":
+            if not some:
+                return "[:]", {}
+            return "[" + ", ".join(f'"{"xy"[i]}": {x[0]}' for i, x in enumerate(some)) + "]", {"xy"[i]: x[1] for i, x in enumerate(some)}
+        return "[" + ", ".join(x[0] for x in some) + "]", [x[1] for x in some]
+
+    # --- what a `var self` method does -------------------------------------------
+
+    def changes_of(self, t: Ty) -> list:
+        rng = self.rng
+        out = []
+        fields = [f for f in t.fields if f[1] is not None]
+        for name, ft in (fields if t.kind == "enum" else rng.sample(fields, rng.randint(1, len(fields))) if fields else []):
+            how = "add"
+            if isinstance(ft, tuple):
+                hows = {"obj": ["bump", "bump", "new"], "objs": ["bump", "push"], "opt": ["bump", "clear"]}[ft[0]]
+                how = "bump" if t.kind == "box" else rng.choice(hows)
+            new = self.make(ft[1], 0) if how in ("new", "push") else None
+            out.append((name, ft, how, new))
+        return out
+
+    def change_text(self, place: str, ft, how: str, new) -> list[str]:
+        """The statements that change the value at `place`."""
+        if how in ("new", "push"):
+            return [f"{place} = {new[0]}" if how == "new" else f"{place}.push({new[0]})"]
+        if ft == "int":
+            return [f"{place} += n"]
+        if ft == "str":
+            return [f'{place} = {place} + f"{{n}}"']
+        if ft == "ints":
+            return [f"if {place}.len() > 2 {{ {place}[0] += n }} else {{ {place}.push(n) }}"]
+        if how == "clear":
+            return [f"{place} = None"]
+        call = f"bump{self.k}_{max(ft[1])}(n + 1)"
+        if ft[0] == "obj":
+            return [f"{place}.{call}"]
+        if ft[0] == "objs":
+            return [f"for i in 0..{place}.len() {{ {place}[i].{call} }}"]
+        return [f"if let Some(x) = {place} {{", "    var y = x", f"    y.{call}", f"    {place} = Some(y)", "}"]
+
+    def changed(self, v, ft, how: str, new, n: int):
+        """The value `v` of a field after `change_text`'s statements."""
+        if how == "new":
+            return deepcopy(new[1])
+        if how == "push":
+            return v + [deepcopy(new[1])]
+        if ft == "int":
+            return v + n
+        if ft == "str":
+            return v + str(n)
+        if ft == "ints":
+            return [v[0] + n] + v[1:] if len(v) > 2 else v + [n]
+        if how == "clear" or v is None:
+            return None
+        tr = max(ft[1])
+        return [self.bump(x, tr, n + 1) for x in v] if ft[0] == "objs" else self.bump(v, tr, n + 1)
+
+    def bump(self, v, tr: int, n: int):
+        """The value after its `var self` method of the trait `tr`."""
+        if isinstance(v, int):
+            return v + n
+        if isinstance(v, str):
+            return v + "z"
+        if isinstance(v, list):
+            return v + [n]
+        for name, ft, how, new in v.ty.changes[tr]:
+            if name in v.fields:
+                v.fields[name] = self.changed(v.fields[name], ft, how, new, n)
+        return v
+
+    def declarations(self) -> str:
+        out = []
+        for i in range(self.n_traits):
+            out += [f"trait {self.trait(i)} {{", f"    fun show{self.k}_{i}(self) -> str", f"    fun bump{self.k}_{i}(var self, n: int)", "}"]
+        for t in self.types:
+            if t.kind == "struct":
+                out.append(f"struct {t.name} {{ " + ", ".join(f"{f}: {self.ty(ft)}" for f, ft in t.fields) + " }")
+            elif t.kind == "box":
+                out.append(f"struct {t.name}<X> {{ n: int, inner: X }}")
+            elif t.kind == "enum":
+                out.append(f"enum {t.name} {{ " + ", ".join(f if ft is None else f"{f}({self.ty(ft)})" for f, ft in t.fields) + " }")
+            for tr in sorted(t.traits):
+                head = f"impl {self.trait(tr)} for {t.name}"
+                if t.kind == "box":
+                    bounds = " + ".join(self.trait(i) for i in sorted(t.traits))
+                    head = f"impl<X: {bounds}> {self.trait(tr)} for {t.name}<X>"
+                out += [head + " {", f"    fun show{self.k}_{tr}(self) -> str {{", *("        " + x for x in self.show_body(t, tr)), "    }",
+                        f"    fun bump{self.k}_{tr}(var self, n: int) {{", *("        " + x for x in self.bump_body(t, tr)), "    }", "}"]
+        return "\n".join(out + self.helpers)
+
+    def show_body(self, t: Ty, tr: int) -> list[str]:
+        if t.kind in ("int", "str"):
+            return [f'return f"{tr}{t.kind[0]}{{self}}"']
+        if t.kind == "[int]":
+            return [f'return "{tr}l" + ' + self.show("self", "ints")]
+        if t.kind == "enum":
+            arms = [f'    {f}(p) => "{tr}{t.name}{f}(" + ({self.show("p", ft)}) + ")"' if ft is not None else f'    {f} => "{tr}{t.name}{f}()"'
+                    for f, ft in t.fields]
+            return ["return match self {", *arms, "}"]
+        return [f'var out = "{tr}{t.name}("', *(f'out = out + {"" if i == 0 else chr(34) + "|" + chr(34) + " + "}({self.show("self." + f, ft)})' for i, (f, ft) in enumerate(t.fields)),
+                'return out + ")"']
+
+    def bump_body(self, t: Ty, tr: int) -> list[str]:
+        if t.kind == "int":
+            return ["self = self + n"]
+        if t.kind == "str":
+            return ['self = self + "z"']
+        if t.kind == "[int]":
+            return ["self.push(n)"]
+        out = []
+        if t.kind == "enum":
+            out.append("match self {")
+            for name, ft, how, new in t.changes[tr]:
+                out += [f"    {name}(p0) => {{", "        var p = p0", *("        " + x for x in self.change_text("p", ft, how, new)),
+                        f"        self = {t.name}.{name}(p)", "    },"]
+            return out + ["    _ => {},", "}"]
+        for name, ft, how, new in t.changes[tr]:
+            out += self.change_text("self." + name, ft, how, new)
+        return out
+
+    # --- the statements --------------------------------------------------------------
+
+    def var(self, t, text: str, v, written: bool = True) -> None:
+        name = self.fresh("v")
+        self.out.append(f"var {name}" + (f": {self.ty(t)}" if written else "") + f" = {text}")
+        self.vars.append((name, t, v))
+
+    def pick(self, *kinds: str):
+        some = [i for i, (_, t, _) in enumerate(self.vars) if t[0] in kinds]
+        return self.rng.choice(some) if some else None
+
+    def say(self, name: str, t, v) -> None:
+        self.out.append(f"print({self.show(name, t)})")
+        self.want.append(self.shown(v, t))
+
+    def step(self) -> None:
+        rng = self.rng
+        what = rng.choice(["new", "copy", "copy", "bump", "bump", "bump", "narrow", "into", "out", "set", "pass", "bound", "erase", "closure", "say"])
+        if what == "new" or not self.vars:
+            t = (rng.choice(["obj", "obj", "objs", "opt", "map"]), self.some_traits())
+            text, v = self.field(t, 2)
+            return self.var(t, text, v)
+        i = rng.randrange(len(self.vars))
+        name, t, v = self.vars[i]
+        if what == "copy":
+            return self.var(t, name, deepcopy(v), rng.random() < 0.5)
+        if what == "say":
+            return self.say(name, t, v)
+        if what == "bump":
+            return self.bump_var(i)
+        if what == "narrow" and t[0] == "obj" and len(t[1]) > 1:
+            t2 = ("obj", frozenset(rng.sample(sorted(t[1]), rng.randint(1, len(t[1]) - 1))))
+            if rng.random() < 0.5:
+                return self.var(t2, name, deepcopy(v))
+            return self.var(t2, f"{name} as {self.any_of(t2[1])}", deepcopy(v), False)
+        o = self.pick("obj")
+        if o is None:
+            return None
+        oname, ot, ov = self.vars[o]
+        if what == "into" and t[0] in ("objs", "opt", "map") and t[1] <= ot[1]:
+            if t[0] == "objs":
+                self.out.append(f"{name}.push({oname})")
+                v.append(deepcopy(ov))
+            elif t[0] == "map":
+                self.out.append(f'{name}["y"] = {oname}')
+                v["y"] = deepcopy(ov)
+            else:
+                self.out.append(f"{name} = Some({oname})")
+                self.vars[i] = (name, t, deepcopy(ov))
+        elif what == "out" and t[0] in ("objs", "opt", "map") and v:
+            part = ("obj", t[1])
+            if t[0] == "opt":
+                other, w = self.make(t[1], 1)
+                return self.var(part, f"match {name} {{ Some(x) => x, None => {other} }}", deepcopy(v))
+            key = rng.randrange(len(v)) if t[0] == "objs" else rng.choice(sorted(v))
+            self.var(part, f"{name}[{key}]" if t[0] == "objs" else f'{name}["{key}"]', deepcopy(v[key]))
+        elif what == "set" and t[0] in ("obj", "objs"):
+            text, w = self.make(t[1], 2)
+            if t[0] == "obj":
+                self.out.append(f"{name} = {text}")
+                self.vars[i] = (name, t, w)
+            elif v:
+                key = rng.randrange(len(v))
+                self.out.append(f"{name}[{key}] = {text}")
+                v[key] = w
+        elif what == "pass":
+            # a parameter's copy changed, the argument what it was
+            f, n, tr = self.fresh(f"pass{self.k}_"), rng.randint(1, 5), rng.choice(sorted(ot[1]))
+            s = frozenset(rng.sample(sorted(ot[1]), rng.randint(1, len(ot[1]))) + [tr])
+            self.helpers += [f"fun {f}(x: {self.any_of(s)}) -> {self.any_of(s)} {{", "    var y = x", f"    y.bump{self.k}_{tr}({n})", "    return y", "}"]
+            self.var(("obj", s), f"{f}({oname})", self.bump(deepcopy(ov), tr, n), rng.random() < 0.5)
+        elif what == "bound":
+            # a generic function, for the object or for a value of a type (D902)
+            f, n, tr = self.fresh(f"bound{self.k}_"), rng.randint(1, 5), rng.choice(sorted(ot[1]))
+            bounds = " + ".join(self.trait(j) for j in sorted(ot[1]))
+            self.helpers += [f"fun {f}<X: {bounds}>(x: X) -> X {{", "    var y = [x]", f"    y[0].bump{self.k}_{tr}({n})", "    return y[0]", "}"]
+            if rng.random() < 0.5:
+                return self.var(ot, f"{f}({oname})", self.bump(deepcopy(ov), tr, n), rng.random() < 0.5)
+            text, w = self.make(ot[1], 1)
+            self.var(ot, f"{f}({text})", self.bump(w, tr, n))
+        elif what == "erase":
+            # `x as any A` in a generic function: an object stays the one it is
+            f, s = self.fresh(f"erase{self.k}_"), frozenset(rng.sample(sorted(ot[1]), rng.randint(1, len(ot[1]))))
+            bounds = " + ".join(self.trait(j) for j in sorted(ot[1]))
+            self.helpers += [f"fun {f}<X: {bounds}>(x: X) -> {self.any_of(s)} {{ return x as {self.any_of(s)} }}"]
+            self.var(("obj", s), f"{f}({oname})", deepcopy(ov), False)
+        elif what == "closure":
+            # what a closure captured doesn't change with the variable
+            f, before = self.fresh("f"), self.shown(v, t)
+            self.out.append(f"let {f} = () => {self.show(name, t)}")
+            self.bump_var(i)
+            self.out.append(f"print({f}())")
+            self.want.append(before)
+
+    def bump_var(self, i: int) -> None:
+        rng = self.rng
+        name, t, v = self.vars[i]
+        tr, n = rng.choice(sorted(t[1])), rng.randint(1, 5)
+        call = f"bump{self.k}_{tr}({n})"
+        if t[0] == "obj":
+            self.out.append(f"{name}.{call}")
+            self.vars[i] = (name, t, self.bump(v, tr, n))
+        elif t[0] == "opt":
+            self.out += [f"if let Some(x) = {name} {{", "    var y = x", f"    y.{call}", f"    {name} = Some(y)", "}"]
+            self.vars[i] = (name, t, None if v is None else self.bump(v, tr, n))
+        elif v:
+            key = rng.randrange(len(v)) if t[0] == "objs" else rng.choice(sorted(v))
+            self.out.append(f"{name}[{key}].{call}" if t[0] == "objs" else f'{name}["{key}"].{call}')
+            v[key] = self.bump(v[key], tr, n)
+
+    def build(self, steps: int) -> tuple[str, str, str]:
+        """Its declarations, its statements and what they print."""
+        self.helpers: list[str] = []
+        for _ in range(steps):
+            self.step()
+        for name, t, v in self.vars:
+            self.say(name, t, v)
+        return self.declarations(), "\n".join(self.out), "\n".join(self.want) + "\n"
+
+
+def case(index: int, seed: str, steps: int = 24) -> tuple[str, str, str]:
+    """The case `index` of `seed`: (declarations, statements, output)."""
+    return Case(index, seed).build(steps)
