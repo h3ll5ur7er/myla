@@ -6,7 +6,7 @@
 (import (ipath 0 ["ui"]) [(iitem "Model" nil) (iitem "Context" nil) (iitem "Job" nil) (iitem "View" nil) (iitem "Color" nil) (iitem "vstack" nil) (iitem "hstack" nil) (iitem "text" nil) (iitem "button" nil) (iitem "progress" nil) (iitem "context_with" nil)] nil false)
 (import (ipath 0 ["ui"]) [(iitem "options" nil) (iitem "run_on" nil) (iitem "run_with" nil)] nil false)
 (struct "Clock" [(field "now" (async (ftype [] (tref "int64" [])))) (field "sleep" (async (ftype [(tref "int" [])] (ttype []))))] [] [] false)
-(fun "system_clock" [] (tref "Clock" []) (block [(return (structlit "Clock" [(finit "now" (async (lambda [] nil (call (getfield (name "time") "now_ms") [])))) (finit "sleep" (async (lambda [(param "ms" (tref "int" []))] nil (block [(exprstmt (await (call (getfield (name "task") "sleep") [(name "ms")])))]))))]))]) [] [] nil true)
+(fun "system_clock" [] (tref "Clock" []) (block [(return (structlit "Clock" [(finit "now" (async (lambda [] nil (call (getfield (name "time") "now_ms") [])))) (finit "sleep" (async (lambda [(param "ms" (tref "int" []))] nil (await (call (getfield (name "task") "sleep") [(name "ms")])))))]))]) [] [] nil true)
 (actor "FakeTime" [(field "ms" (tref "int64" []))] [] [] false)
 (impl (tref "FakeTime" []) [(fun "read" [] (tref "int64" []) (block [(assign (getfield (name "self") "ms") (binary "+" (getfield (name "self") "ms") (int 100 nil false))) (return (getfield (name "self") "ms"))]) [] [] "var self" false)] [] nil [])
 (fun "fake_clock" [(param "t" (tref "FakeTime" []))] (tref "Clock" []) (block [(return (structlit "Clock" [(finit "now" (async (lambda [] nil (await (call (getfield (name "t") "read") []))))) (finit "sleep" (async (lambda [(param "ms" (tref "int" []))] nil (block []))))]))]) [] [] nil true)

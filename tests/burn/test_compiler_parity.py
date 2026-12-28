@@ -394,6 +394,56 @@ async fun main() {
     print(await a + " " + await b)
 }
 """,
+    # MYLA-1240, MYLA-1235: an async lambda whose body is the `await` of a
+    # call without a value; an internal error natively before MYLA-1600
+    "async_lambda_awaits_a_unit_call": r"""// MYLA-1240, MYLA-1235: `async (…) => await f(…)` of an `f` without a
+// result, in a variable, a struct's field, an argument and a generic method
+import std.task as task
+
+struct Clock { sleep: async (int) -> () }
+
+async fun nothing(ms: int) {
+}
+
+async fun put<M>(ch: task.Channel<M>, m: M) {
+    let r = await ch.send(m)
+}
+
+async fun put_int(ch: task.Channel<int>, m: int) {
+    let r = await ch.send(m)
+}
+
+struct Box<M> { ch: task.Channel<M> }
+
+impl<M> Box<M> {
+    fun poster(self, m: M) -> async () -> () {
+        let ch = self.ch
+        return async () => await put(ch, m)
+    }
+}
+
+async fun run(f: async (int) -> ()) {
+    await f(2)
+    print("ran")
+}
+
+#main
+async fun main() {
+    let g: async (int) -> () = async (ms: int) => await nothing(ms)
+    await g(1)
+    let c = Clock { sleep: async (ms: int) => await task.sleep(ms) }
+    await c.sleep(1)
+    await run(async (ms: int) => await nothing(ms))
+    let b: Box<str> = Box { ch: task.unbounded() }
+    let post = b.poster("posted")
+    await post()
+    print((await b.ch.recv()).unwrap_or("nothing"))
+    let ch: task.Channel<int> = task.unbounded()
+    let plain = async () => await put_int(ch, 7)
+    await plain()
+    print((await ch.recv()).unwrap_or(0))
+}
+""",
     # H13 (MYLA-792, MYLA-715): a constant made of an imported constant, or of
     # one declared after it, read unit interpreted
     "consts_of_another_module": r"""// H13 (MYLA-715): a constant made of another module's constant, or of one
@@ -12780,6 +12830,8 @@ PINNED = {
     "var_self_of_a_recursive_enum": 'true (.ax.) ((.ax.)b.)\nfalse .\n(((.a.)c(.d.))m(.x.))\n95\n-1\n5\n(((((.ax.)b.)q.)w.)d.)\n(((.a.)c(.d.))m(.x.)) (((.a.)c(.d.))m(.x.)) ((.ax.)b.) ((.ax.)b.)\n((((.a.)c(.d.))m(.x.))z.) ((((.a.)c(.d.))m(.x.))z.) (((((.ax.)b.)0.)1.)2.) (((.ax.)b.)z.)\n(((((.a.)c(.d.))m(.x.))z.)y.) (((((.a.)c(.d.))m(.x.))z.)y.) ((((((((.ax.)b.)0.)1.)2.)0.)1.)2.) ((((.ax.)b.)z.)y.)\nyy\n1 1 0\n0\n((((.ax.)b.)p.)p2.) ((.ax.)b.) ((((.ax.)b.)p.)p2.) (((.ax.)b.)k.)\n((((.ax.)b.)g.)h.) ((((((.ax.)b.)p.)p2.)g.)h.)\n',
     "var_self_of_mutually_recursive_types": 'jgjgtt. jgt.\n. jgt.\n15 9\n27\n63\n70736841\n3 10\n',
     "var_self_of_a_recursive_enum_across_awaits": '3\n(((.t.)abc.)abc!.)\n(((.t.)x.)x!.) ((.t.)y.) (((.t.)z.)z!.)\n(.t.) (.t.) (.t.)\n((.t.)n.)\n((((.t.)n.)l.)l!.) (((.t.)x.)x!.) ((((.t.)y.)l.)l!.) ((((.t.)n.)z.)z!.)\n((.t.)n.) (.t.)\n((((.t.)f.)g.)g!.) ((((.t.)f.)g.)g!.)\n',
+    # MYLA-1240, MYLA-1235: new; an internal error natively before MYLA-1600
+    "async_lambda_awaits_a_unit_call": 'ran\nposted\n7\n',
     # MYLA-1480: new; failed to parse before (`expected ')'` at the line break before it)
     "list_for_element_first_on_its_line": "4\n13\n",
     # MYLA-948: new; `myla build` stopped with an internal error before
