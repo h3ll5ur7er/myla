@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D907 and D909 were answered by the owner on 2026-12-28; D879, D883, D884, D888 to D890, D893 to D896 (methods on built-in types), D897, D899 to D905 and D908 (trait objects) are proposed; D879 to D896 and D910 to D925 are set aside for the round's lanes; D864, D867 to D869 and D873 to D875 were accepted by the owner on 2026-12-27, and D863 declined; D865 to D878 are set aside for the round's lanes; D830 and D831 were accepted by the owner on 2026-12-27; D837, D838, D844, D845, D851 to D853, D856 and D857 were accepted by the owner on 2026-12-27; D823 to D862 are set aside for the round's lanes; D811 to D813 and D815 to D818 were accepted by the owner on 2026-12-27, D814 and D819 to D822 are unused; D758 was confirmed by the run of pull request 107 and is accepted; D734, D735, D740 to D742, D752 to D754 and D759 were accepted by the owner on 2026-12-25; D746 to D749 (checks out of loops, lane H1), D755, D760, D769, D770, D775 to D791 and D796 to D810 on 2026-12-26 (D781 in place of the proposals D767 and D768; D771 is dropped); D707 was accepted with them, after the run of pull request 107; D686, D690, D691, D700 to D702, D708, D709, D714 to D717, D723 to D725, D728 and D729 were accepted by the owner on 2026-12-25 (D701 until D790's primitive takes its place); set aside for the lanes started on 2026-12-25: D734 to D739 (G1), D740 to D745 (G2), D746 to D751 (H1), D752 to D757 (H3), D758 to D762 (H4); set aside for the lanes of 2026-12-24's follow-up round: D728 to D733 (F2), D686 to D688 (B1), D690 to D699 (F1), D700 to D706 (F3), D707 to D713 (F4), D714 to D722 (F5), D723 to D727 (F6), D689 isn't used; D660 (a fast path on raw memory beside a plain loop: lane W1; 2026-12-24) was accepted by the owner on 2026-12-24, D661 to D665 aren't used, D666 (x86-64 may swap a float sum's or product's operands: lane X1; 2026-12-24) was accepted by the owner on 2026-12-24, D667 to D675 aren't used, D676 to D678 (aarch64's registers: lane X2; 2026-12-24) were accepted by the owner on 2026-12-24, D679 to D685 aren't used; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 on the same day after a question; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 on the same day after questions (nn stays a library beside std), D632 to D635 (the list of public modules; 2026-12-24) were accepted by the owner on 2026-12-24, D636 to D639 (`except`, [[MYLA-2041]]; 2026-12-24) were accepted by the owner on 2026-12-24, D648 to D653 (CI's time; 2026-12-24) were accepted by the owner on 2026-12-24, D654 to D659 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D907 and D909 were answered by the owner on 2026-12-28; D879, D883, D884, D888 to D890, D893 to D896 (methods on built-in types), D897, D899 to D905 and D908 (trait objects) were accepted by the owner on 2026-12-28; D879 to D896 and D910 to D925 are set aside for the round's lanes; D864, D867 to D869 and D873 to D875 were accepted by the owner on 2026-12-27, and D863 declined; D865 to D878 are set aside for the round's lanes; D830 and D831 were accepted by the owner on 2026-12-27; D837, D838, D844, D845, D851 to D853, D856 and D857 were accepted by the owner on 2026-12-27; D823 to D862 are set aside for the round's lanes; D811 to D813 and D815 to D818 were accepted by the owner on 2026-12-27, D814 and D819 to D822 are unused; D758 was confirmed by the run of pull request 107 and is accepted; D734, D735, D740 to D742, D752 to D754 and D759 were accepted by the owner on 2026-12-25; D746 to D749 (checks out of loops, lane H1), D755, D760, D769, D770, D775 to D791 and D796 to D810 on 2026-12-26 (D781 in place of the proposals D767 and D768; D771 is dropped); D707 was accepted with them, after the run of pull request 107; D686, D690, D691, D700 to D702, D708, D709, D714 to D717, D723 to D725, D728 and D729 were accepted by the owner on 2026-12-25 (D701 until D790's primitive takes its place); set aside for the lanes started on 2026-12-25: D734 to D739 (G1), D740 to D745 (G2), D746 to D751 (H1), D752 to D757 (H3), D758 to D762 (H4); set aside for the lanes of 2026-12-24's follow-up round: D728 to D733 (F2), D686 to D688 (B1), D690 to D699 (F1), D700 to D706 (F3), D707 to D713 (F4), D714 to D722 (F5), D723 to D727 (F6), D689 isn't used; D660 (a fast path on raw memory beside a plain loop: lane W1; 2026-12-24) was accepted by the owner on 2026-12-24, D661 to D665 aren't used, D666 (x86-64 may swap a float sum's or product's operands: lane X1; 2026-12-24) was accepted by the owner on 2026-12-24, D667 to D675 aren't used, D676 to D678 (aarch64's registers: lane X2; 2026-12-24) were accepted by the owner on 2026-12-24, D679 to D685 aren't used; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 on the same day after a question; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 on the same day after questions (nn stays a library beside std), D632 to D635 (the list of public modules; 2026-12-24) were accepted by the owner on 2026-12-24, D636 to D639 (`except`, [[MYLA-2041]]; 2026-12-24) were accepted by the owner on 2026-12-24, D648 to D653 (CI's time; 2026-12-24) were accepted by the owner on 2026-12-24, D654 to D659 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -761,7 +761,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)* Objects are for state with several methods.
+**Decision.** Objects are for state with several methods.
 
 **Rationale.** Speed where it counts, and no churn. Alternative: move the stream adapters to `any Read`.
 
@@ -770,7 +770,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(the owner, 2026-12-28: no, or at least not now; it is no shorter)* It would be sugar for `<T: Shape>`.
+**Decision.** *(the owner, 2026-12-28: nice sugar, but it can come later)* No `some Shape` in a parameter for now. It would be sugar for `<T: Shape>`.
 
 **Rationale.** A third spelling, easily confused with `any`. Alternative: take it instead of D897 to D906, if only the brackets matter.
 
@@ -788,7 +788,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)* The table is in the cell, and each trait has the same fixed place in every type's table, so an object of `A + B` is one of `A` as it stands (D906); one new IR instruction.
+**Decision.** The table is in the cell, and each trait has the same fixed place in every type's table, so an object of `A + B` is one of `A` as it stands (D906); one new IR instruction.
 
 **Rationale.** Counting, release and deep copies exist on every target. Alternatives: two words; small values inline.
 
@@ -797,7 +797,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)* No downcast and no conversion to a trait the object wasn't made with. The method table's address tells the type, so one can be added later without a change of layout.
+**Decision.** No downcast and no conversion to a trait the object wasn't made with. The method table's address tells the type, so one can be added later without a change of layout.
 
 **Rationale.** A method belongs in the trait; a downcast can come later without a change of layout. Alternative: `s.downcast<Circle>()` now.
 
@@ -806,7 +806,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)* No `==`, no order, no map key; an object prints when `Format` is among its traits (`any Shape + Format`).
+**Decision.** No `==`, no order, no map key; an object prints when `Format` is among its traits (`any Shape + Format`).
 
 **Rationale.** The other `Self` may be of a different type. Alternative: compare the type, then the value.
 
@@ -815,7 +815,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)*
+**Decision.**
 
 **Rationale.** std's generic functions work with objects unchanged, with one instance for all. Alternative: keep the two apart.
 
@@ -824,7 +824,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)* No `Self` but the receiver, no function without `self`.
+**Decision.** No `Self` but the receiver, no function without `self`.
 
 **Rationale.** One clear error at the type, and D902 holds. Alternative: the trait without the offending methods.
 
@@ -833,7 +833,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)* Copies share one cell, a `var self` method on a shared one copies first, and tasks get deep copies.
+**Decision.** Copies share one cell, a `var self` method on a shared one copies first, and tasks get deep copies.
 
 **Rationale.** Like everything else in Myla. Alternative: shared objects, which need references.
 
@@ -842,7 +842,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)* Never a list or an option as a whole.
+**Decision.** Never a list or an option as a whole.
 
 **Rationale.** The type stands in the source and the value doesn't change. Alternative: `as` everywhere.
 
@@ -860,7 +860,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)* A type for a value of any type that has one trait ([[Project/Proposals/Trait-objects]]).
+**Decision.** A type for a value of any type that has one trait ([[Project/Proposals/Trait-objects]]).
 
 **Rationale.** A value with state and several methods can't be erased today: a struct of closures can't hold a stream, an enum must know every type. Alternative: stay with enums and structs of functions.
 
@@ -869,7 +869,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)* To be looked at again after D894.
+**Decision.** To be looked at again after D894.
 
 **Rationale.** Over 326 entry files no call in the programs, lib/ui or lib/nn would need a new import, but six in three modules of std would. Alternative: require the import.
 
@@ -878,7 +878,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed; not built, [[MYLA-2436]])*
+**Decision.** *(not built, [[MYLA-2436]])*
 
 **Rationale.** A program that imports std.image can call std.pixels' eleven today. Alternative: leave them.
 
@@ -887,7 +887,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed; not built, [[MYLA-2435]])*
+**Decision.** *(not built, [[MYLA-2435]])*
 
 **Rationale.** What a module imports for itself isn't what its users asked for: a program that imports std.image, std.draw, std.font, std.window, `ui` or `nn` can't have a `store` on a list today, because those load std.simd. It rejects no program that checks today. Alternatives: methods of built-in types visible only where their module is imported; the program's own method wins with a warning; leave it ([[Project/Proposals/Methods-on-built-in-types]]).
 
@@ -896,7 +896,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed; built by [[MYLA-2391]])* Another package's method of that name on the same type is no duplicate, and each package's calls find its own.
+**Decision.** *(built by [[MYLA-2391]])* Another package's method of that name on the same type is no duplicate, and each package's calls find its own.
 
 **Rationale.** A name a program can't use shouldn't block it: `impl [int32] { fun add_ints … }` beside an import of std.image.imgproc didn't check. Alternative: the duplicate stays an error.
 
@@ -905,7 +905,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)*
+**Decision.**
 
 **Rationale.** No instruction on every target (SSE2 and wasm32 lack the first, x86-64 and aarch64 the second). Alternative: bodies without instructions, slower than the plain loop.
 
@@ -914,7 +914,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed; built by [[MYLA-2390]])* `a.to_int32x4(b)`, `a.to_float32x4(b)`, with the results of `as` for NaN and numbers out of range; `low_to_float64x2()` and `high_to_float64x2()` the other way.
+**Decision.** *(built by [[MYLA-2390]])* `a.to_int32x4(b)`, `a.to_float32x4(b)`, with the results of `as` for NaN and numbers out of range; `low_to_float64x2()` and `high_to_float64x2()` the other way.
 
 **Rationale.** The three targets give the same bits. Alternative: half-filled results.
 
@@ -923,7 +923,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed)*
+**Decision.**
 
 **Rationale.** With `select` they gain on random data and lose on orderly data: a sort of 50,000 random ints 5.8 to 4.0 ms, of sorted ones 1.3 to 2.2 ms. Alternative: favour random data.
 
@@ -941,7 +941,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed; built by [[MYLA-2392]])* 0 is the function's own.
+**Decision.** *(built by [[MYLA-2392]])* 0 is the function's own.
 
 **Rationale.** It keeps an error's position right in a copy without limiting what may be copied. Alternative: only functions that report no position are copied across files.
 
@@ -950,7 +950,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed; built by [[MYLA-2392]])* This replaces D867: the second copies are gone.
+**Decision.** *(built by [[MYLA-2392]])* This replaces D867: the second copies are gone.
 
 **Rationale.** They are no longer needed for speed (`clahe` and `canny` as fast as with them, float `resize` 16 % fewer instructions), for 0.4 to 1.5 % more work of the compiler. Alternative: D867's copies.
 
@@ -968,7 +968,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.** *(proposed; built by [[MYLA-2411]])* A test holds the other build to the same assembly on each machine.
+**Decision.** *(built by [[MYLA-2411]])* A test holds the other build to the same assembly on each machine.
 
 **Rationale.** Both compilers write byte-identical assembly for it, so the second run only repeated the first: `test_lsp` 233 to 126 s of CPU. As D652. Alternative: both, as before.
 
