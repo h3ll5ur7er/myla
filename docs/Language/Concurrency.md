@@ -25,7 +25,8 @@ async fun main() {
 - An `async fun` can pause and let others run meanwhile. `await` marks each place where that can happen.
 - Calling one always needs `await`, and only async code can await. So a function that calls async functions is async too, up to `async fun main()`.
 - The type of an async function is `async (int) -> int`; an async lambda is `async (n: int) => await fetch(n)`.
-- A trait's methods can't be async, and an async function can't be partially applied.
+- A trait may have async methods, for generic functions over everything that can wait: [[Language/Methods-and-traits#async-methods]].
+- An async function can't be partially applied.
 
 `await` alone does one thing after the other. To run things at the same time, start tasks.
 

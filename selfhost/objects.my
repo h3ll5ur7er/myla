@@ -151,6 +151,9 @@ fun disqualified(name: str, ms: [FunData]) -> (str, str) {
     if name == "Hash" { return ("'Hash' needs 'Eq' to be of use, which takes another 'Self'", bound) }
     for m in ms {
         if match m.receiver { Some(r) => false, None => true } { return (format("'{}' has no 'self', so there is no value to find it by", m.name), bound) }
+        // (until MYLA-2490: the method tables and `change_object` know plain
+        // methods only)
+        if m.is_async { return (format("its method '{}' is async, and an object can't call one yet", m.name), bound) }
         for p in m.params {
             match p.ty {
                 Some(te) => { if names_self(te) { return (format("'{}' takes another 'Self', which could be of a different type", m.name), bound) } },

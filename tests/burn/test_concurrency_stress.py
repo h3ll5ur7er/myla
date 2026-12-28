@@ -159,6 +159,10 @@ EXPECTED = {
         "1 101 1 right 32\n1 101 1 right 32\n1 202 2 right 32\n1 101 1 right 32\n"
         "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 100 200 300 400\n"
         "channel true 25250\n200000\n", 0),
+    # 37. async methods through a bound (MYLA-2488), met by plain and by
+    # waiting ones: each task's receiver and its copies its own, every read
+    # counted once
+    "t37_async_methods_through_a_bound": ("32 right\n3200 rows, 15680 bytes\n", 0),
 }
 
 # program -> what it writes to standard error (the others write nothing

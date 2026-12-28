@@ -5,7 +5,11 @@ run, and a task that a failure stopped notices it there (D97). A sibling that
 loops for ever without one keeps a failing task from ending the program on one
 worker (the documented limit, MYLA-170); with `await task.yield()` in its loop
 the failure ends the program at once, in the self-hosted interpreter and
-natively on any number of workers. Like any async function it must be awaited."""
+natively on any number of workers. Like any async function it must be awaited.
+
+And which awaited calls give the others a turn: an actor's method does, a
+plain method awaited for its trait's sake (D942) and a function value in a
+field don't (MYLA-2488)."""
 import os
 import subprocess
 import tempfile
@@ -54,6 +58,77 @@ async fun main() {
     async let a = count("a", 3)
     async let b = count("b", 3)
     print(await a + await b)
+}
+"""
+
+_WHO_GIVES_A_TURN = """import std.task as task
+trait Step {
+    async fun step(var self) -> int
+    async fun start(n: int) -> Self
+}
+struct Plain { n: int }
+impl Step for Plain {
+    fun step(var self) -> int {
+        self.n += 1
+        return self.n
+    }
+    fun start(n: int) -> Plain { return Plain { n: n } }
+}
+struct Never { n: int }
+impl Step for Never {
+    async fun step(var self) -> int {
+        self.n += 1
+        return self.n
+    }
+    async fun start(n: int) -> Never { return Never { n: n } }
+}
+struct Waits { n: int }
+impl Step for Waits {
+    async fun step(var self) -> int {
+        await task.yield()
+        self.n += 1
+        return self.n
+    }
+    async fun start(n: int) -> Waits { return Waits { n: n } }
+}
+actor Counter { n: int }
+impl Counter {
+    fun add(var self, k: int) -> int {
+        self.n += k
+        return self.n
+    }
+}
+impl Plain { fun size(self) -> int { return self.n } }
+struct Hooked { hook: async (int) -> int }
+async fun other() -> int {
+    print("  other")
+    return 0
+}
+async fun steps<S: Step>(name: str) -> int {
+    print(name)
+    async let o = other()
+    var s: S = await S.start(1)
+    print(f"  {await s.step()}")
+    print(f"  {await s.step()}")
+    return await o
+}
+async fun main() {
+    print(await steps<Plain>("plain"))
+    print(await steps<Never>("never waits"))
+    print(await steps<Waits>("waits"))
+    // an actor's method still gives a turn, with a plain method among its arguments
+    print("actor")
+    async let o = other()
+    let c = Counter { n: 0 }
+    print(f"  {await c.add(Plain { n: 4 }.size())}")
+    print("  end")
+    print(await o)
+    print("a function value in a field")
+    async let p = other()
+    let h = Hooked { hook: async (k: int) => k + 1 }
+    print(f"  {await h.hook(1)}")
+    print("  end")
+    print(await p)
 }
 """
 
@@ -110,6 +185,17 @@ class TaskYield(unittest.TestCase):
         self.assertEqual(out[6:], ["6", ""])
         # the two tasks interleave: neither runs all its turns first
         self.assertNotIn(out[:3], (["a 0", "a 1", "a 2"], ["b 0", "b 1", "b 2"]))
+
+    def test_which_awaited_calls_give_a_turn(self):
+        want = (
+            'plain\n  2\n  3\n  other\n0\n'
+            'never waits\n  2\n  3\n  other\n0\n'
+            'waits\n  other\n  2\n  3\n0\n'
+            'actor\n  other\n  4\n  end\n0\n'
+            'a function value in a field\n  2\n  end\n  other\n0\n')
+        for name, got in self.both(self.write("who.my", _WHO_GIVES_A_TURN), ["1"]):
+            with self.subTest(runner=name):
+                self.assertEqual(got, (want, "", 0))
 
     def test_it_must_be_awaited(self):
         path = self.write("unawaited.my", _UNAWAITED)

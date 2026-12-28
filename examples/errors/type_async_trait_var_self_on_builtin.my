@@ -1,0 +1,15 @@
+//~ type error: async 'var self' methods on built-in types are not supported yet
+//~ span: async fun next(var self) -> int {
+// A trait's async method changes nothing about it; a plain `fun` meets it.
+trait Ticker {
+    async fun next(var self) -> int
+}
+
+impl Ticker for int {
+    async fun next(var self) -> int {
+        self = self + 1
+        return self
+    }
+}
+
+fun main() {}

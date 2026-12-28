@@ -163,6 +163,63 @@ fun main() {
 - For a generic type, write the name alone, `Box.zero()`; its arguments come from the expected type.
 - Only traits can have such functions.
 
+### Async methods
+
+A trait can declare an `async fun`: a method that may wait ([[Language/Concurrency]]). A type implements it with an `async fun`, or with a plain `fun` when it has nothing to wait for:
+
+```myla
+import std.task as task
+
+trait Source {
+    async fun read(var self, n: int) -> str
+}
+
+struct Memory {
+    text: str,
+}
+
+impl Source for Memory {
+    fun read(var self, n: int) -> str {              // everything is there
+        let part = self.text[:n]
+        self.text = self.text[n:]
+        return part
+    }
+}
+
+struct Slow {
+    source: Memory,
+}
+
+impl Source for Slow {
+    async fun read(var self, n: int) -> str {
+        await task.sleep(5)
+        return self.source.read(n)
+    }
+}
+
+async fun words<S: Source>(s: S) -> str {
+    var source = s
+    let first = await source.read(4)                   // `await`, whatever `S` is
+    return first + "|" + await source.read(4)
+}
+
+async fun main() {
+    let text = Memory { text: "tea time" }
+    print(await words(text))
+    print(await words(Slow { source: text }))
+}
+// output:
+// tea |time
+// tea |time
+```
+
+- The trait decides about the `await`. In generic code every call of an async method needs one, and so the calling function is async too.
+- A plain `fun` in the trait can only be implemented by a plain `fun`.
+- On a value whose type you know, the type's own method counts: `read` of a `Memory` needs no `await`. One is allowed, so the line needs no change when the `Memory` becomes a `Slow`.
+- A function without `self` can be async as well: `async fun open(path: str) -> Self` is called `await T.open(path)`.
+- A trait with an async method can be used in a bound, but not as a type: `any Source` isn't possible yet. An actor can't implement a trait yet, whether its methods are async or not.
+- The operators' traits, `Eq`, `Ord`, `Hash`, `Format` and `Iterator` have plain methods only.
+
 ## Bounds
 
 In a generic function, a type parameter `T` can be anything, so nothing can be done with it but passing it on. A **bound** says what `T` must be able to do:
@@ -392,6 +449,7 @@ A trait can stand after `any` when each of its methods can be called without kno
 | --- | --- | --- |
 | a function without `self`, `fun zero() -> Self` | `'zero' has no 'self', so there is no value to find it by` | a bound, `<T: Zero>` |
 | another `Self` as a parameter, `fun bigger(self, other: Self)` | `'bigger' takes another 'Self', which could be of a different type` | a bound, or `other: any Size` |
+| an `async` method, `async fun read(self) -> int` | `its method 'read' is async, and an object can't call one yet` | a bound, `<S: Source>` |
 | `Self` as a result, `fun scaled(self, k: float) -> Self` | `'scaled' returns 'Self', and the type isn't known here` | `-> any Shape` in the trait, or a bound |
 
 `Eq`, `Ord`, `Hash` and the operators' traits (`Add`, `Mul`, …) can't be objects either: what they do depends on the exact types of the values. `Format`, `Iterator<T>` and std's `Read`, `Write` and `Seek` can.
@@ -665,7 +723,8 @@ fun main() {
 - **`v * 2` with `Mul<float>`**: `operator '*' is not defined for 'Vec2' and 'int32'`. Write `2.0`.
 - **`a > b` on a `T`**: `operator '>' on a value of type parameter 'T' requires the bound 'T: Ord'`.
 - **`for` over a type with a `next` method only**: it needs `impl Iterator<T> for …`.
-- **Methods of async code**: a trait's method can't be `async`.
+- **`async fun name` in an `impl` where the trait has a plain `fun name`**: `method 'name' in impl of trait 'Named' for 'File' can't be 'async': the trait's method isn't, and it is called without 'await'`. Make it `async` in the trait, or don't wait in it.
+- **An async method of a trait called without `await`**: `a call to the async method 'read' needs 'await'`, also when the type's own method is a plain `fun`.
 - **A trait where a type belongs**, `s: Shape`: `'Shape' is a trait, not a type`. Write `any Shape`, or `<S: Shape>` and `s: S`.
 - **A list of different types without its type**, `let xs = [Square { side: 2.0 }, Circle { radius: 1.0 }]`: `type mismatch: 'Square' vs 'Circle'`. Write `let xs: [any Shape] = …`.
 - **An object of a trait that isn't implemented**: `expected 'any Shape', found 'Cat'`, with the help `'Cat' isn't Shape (it needs 'impl Shape for Cat')`.

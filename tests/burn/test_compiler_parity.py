@@ -13,6 +13,254 @@ from tests.burn._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST
                                 native_build, run_argv, run_file_both_now, selfhost_run, shown, wine_run, write_program)
 
 PROGRAMS = {
+    "async_trait_methods": r"""// MYLA-2488: async methods through a bound: a plain and an async impl, a
+// struct, an enum, a generic type and an `int`, a method that isn't async
+// beside one, functions without `self`, and `await` on the type itself
+import std.task as task
+trait Source {
+    async fun read(var self, n: int) -> [int]
+    fun name(self) -> str
+}
+trait Sized {
+    async fun size(self) -> int
+}
+trait Open {
+    async fun open(path: str, n: int) -> Self
+    fun kind() -> str
+}
+struct Memory { xs: [int], label: str }
+impl Source for Memory {
+    fun read(var self, n: int) -> [int] {
+        let out = self.xs[:n]
+        self.xs = self.xs[n:]
+        return out
+    }
+    fun name(self) -> str { return "memory " + self.label }
+}
+impl Open for Memory {
+    fun open(path: str, n: int) -> Memory {
+        var xs: [int] = []
+        for i in 0..n { xs.push(i) }
+        return Memory { xs: xs, label: path }
+    }
+    fun kind() -> str { return "in memory" }
+}
+enum Slow {
+    Left(int, str),
+    Over,
+}
+impl Source for Slow {
+    async fun read(var self, n: int) -> [int] {
+        await task.yield()
+        return match self {
+            Left(k, _) => [k, n]
+            Over => []
+        }
+    }
+    fun name(self) -> str { return match self { Left(_, s) => s, Over => "over" } }
+}
+impl Open for Slow {
+    async fun open(path: str, n: int) -> Slow {
+        await task.sleep(1)
+        if n == 0 { return Slow.Over }
+        return Slow.Left(n, path)
+    }
+    fun kind() -> str { return "slow" }
+}
+struct Twice<S> { inner: S, reads: int }
+impl<S: Source> Source for Twice<S> {
+    async fun read(var self, n: int) -> [int] {
+        self.reads += 1
+        let a = await self.inner.read(n)
+        let b = await self.inner.read(n)
+        return a.concat(b)
+    }
+    fun name(self) -> str { return f"twice {self.inner.name()} after {self.reads}" }
+}
+impl Sized for int { fun size(self) -> int { return self } }
+impl Sized for str {
+    async fun size(self) -> int {
+        await task.yield()
+        return self.len()
+    }
+}
+impl<T> Sized for [T] { fun size(self) -> int { return self.len() } }
+struct Pair<A, B> { a: A, b: B }
+impl<A: Sized, B: Sized> Sized for Pair<A, B> {
+    async fun size(self) -> int { return await self.a.size() + await self.b.size() }
+}
+async fun drain<S: Source>(s: S) -> str {
+    var r = s
+    var out = r.name() + ":"
+    for i in 0..3 {
+        let xs = await r.read(i + 1)
+        for x in xs { out += f" {x}" }
+    }
+    return out + " (" + r.name() + ")"
+}
+async fun number(n: int) -> int {
+    await task.yield()
+    return n
+}
+async fun fresh<T: Open + Source>(path: str) -> str {
+    let a = await T.open(path, await number(4))
+    var b = [await T.open(path + "2", 9)]
+    let first = (await b[0].read(2)).len()
+    return T.kind() + " " + await drain(a) + f" and {first} " + await drain(b[0])
+}
+async fun sizes<T: Sized>(xs: [T]) -> int {
+    var n = 0
+    for x in xs { n += await x.size() }
+    return n
+}
+struct Holder<S> { source: S, seen: [int] }
+async fun through_a_field<S: Source>(s: S) -> str {
+    var h = Holder { source: s, seen: [] }
+    let kept = h
+    h.seen = await h.source.read(2)
+    let more = await h.source.read(await number(1))
+    return f"{h.seen.len()} {more.len()} " + await drain(h.source) + " " + await drain(kept.source)
+}
+async fun main() {
+    print(await drain(Memory { xs: [1, 2, 3, 4, 5, 6, 7], label: "a" }))
+    print(await drain(Slow.Left(5, "slow")))
+    print(await drain(Twice { inner: Memory { xs: [1, 2, 3, 4, 5, 6, 7], label: "b" }, reads: 0 }))
+    print(await drain(Twice { inner: Twice { inner: Slow.Left(1, "s"), reads: 0 }, reads: 0 }))
+    print(await fresh<Memory>("m"))
+    print(await fresh<Slow>("s"))
+    print(await sizes([1, 2, 3]) + await sizes(["ab", "cde"]) + await sizes([[1.5], [], [2.5, 3.5]]))
+    print(await sizes([Pair { a: 1, b: "xyz" }, Pair { a: 2, b: "" }]))
+    print(await through_a_field(Memory { xs: [1, 2, 3, 4], label: "f" }))
+    print(await through_a_field(Slow.Left(3, "g")))
+    // children, and an async lambda
+    async let a = drain(Memory { xs: [9, 8], label: "child" })
+    async let b = drain(Slow.Left(2, "child"))
+    let later = async () => await sizes([4, 5])
+    print(await a + " | " + await b)
+    print(await later())
+    // on the type itself: a plain method may be awaited where the trait's is async
+    var m = await Memory.open("own", 5)
+    let xs = await m.read(2)
+    let ys = m.read(2)
+    print(xs.len() * 10 + ys.len() + m.xs.len() * 100)
+    let s = await Slow.open("own", 3)
+    print(s.name() + f" {await 5.size()} {7.size()}")
+    async let c = Slow.open("child", 1)
+    async let d = Memory.open("child", 1)
+    print((await c).name() + " " + (await d).name())
+}
+""",
+    "async_trait_methods_without_tasks": r"""// MYLA-2488: the same calls in a program without tasks, whose async
+// functions are ordinary ones natively
+trait Source {
+    async fun read(var self, n: int) -> [int]
+    async fun open(n: int) -> Self
+    async fun close(self)
+}
+struct Memory { xs: [int] }
+impl Source for Memory {
+    fun read(var self, n: int) -> [int] {
+        let out = self.xs[:n]
+        self.xs = self.xs[n:]
+        return out
+    }
+    fun open(n: int) -> Memory {
+        var xs: [int] = []
+        for i in 0..n { xs.push(i * i) }
+        return Memory { xs: xs }
+    }
+    fun close(self) { print(f"memory closed with {self.xs.len()}") }
+}
+struct Counter { n: int }
+impl Source for Counter {
+    async fun read(var self, n: int) -> [int] {
+        self.n += await step(n)
+        return [self.n]
+    }
+    async fun open(n: int) -> Counter { return Counter { n: await step(n) } }
+    async fun close(self) { print(f"counter closed at {await step(self.n)}") }
+}
+async fun step(n: int) -> int { return n + 1 }
+async fun sum<S: Source>(s: S) -> int {
+    var r = s
+    var total = 0
+    for i in 0..4 { for x in await r.read(i) { total += x } }
+    await r.close()
+    return total
+}
+async fun opened<S: Source>(n: int) -> int {
+    let s: S = await S.open(n)
+    return await sum(s)
+}
+async fun main() {
+    print(await opened<Memory>(5))
+    print(await opened<Counter>(5))
+    var m = await Memory.open(3)
+    print((await m.read(1)).len() + m.xs.len())
+    await m.close()
+}
+""",
+    "async_trait_methods_cancelled_and_grouped": r"""// MYLA-2488: a call through a bound runs in its caller's task: a time limit,
+// a cancel and a group reach the method, whatever the type
+import std.task as task
+trait Worker {
+    async fun work(var self, n: int) -> str
+}
+struct Slow { steps: int }
+impl Worker for Slow {
+    async fun work(var self, n: int) -> str {
+        for i in 0..n {
+            await task.sleep(1)
+            if task.cancelled() { return "stopped" }
+            self.steps += 1
+        }
+        return f"done {self.steps}"
+    }
+}
+struct Quick { steps: int }
+impl Worker for Quick {
+    fun work(var self, n: int) -> str {
+        if task.cancelled() { return "stopped" }
+        self.steps += n
+        return f"quick {self.steps}"
+    }
+}
+async fun run<W: Worker>(w: W, n: int) -> str {
+    var x = w
+    return await x.work(n)
+}
+async fun limited<W: Worker>(w: W, n: int, ms: int) -> str {
+    return (await task.timeout(ms, async () => await run(w, n))).unwrap_or("late")
+}
+async fun grouped<W: Worker>(w: W) -> int {
+    return await task.group(async (g: task.Group<str>) => {
+        for i in 0..4 { let id = await g.spawn(async () => await run(w, i)) }
+        var all = 0
+        while let Some((_, s)) = await g.next() { all += s.len() }
+        return all
+    })
+}
+async fun stopped<W: Worker>(w: W) -> str {
+    return await task.group(async (g: task.Group<str>) => {
+        let id = await g.spawn(async () => await run(w, 1000000))
+        let asked = await g.cancel(id)
+        let Some((_, s)) = await g.next() else { return "nothing" }
+        return s
+    })
+}
+async fun main() {
+    print(await limited(Slow { steps: 0 }, 1000000, 20))
+    print(await limited(Slow { steps: 3 }, 2, 60000))
+    print(await limited(Quick { steps: 3 }, 2, 60000))
+    async let a = run(Slow { steps: 0 }, 1000000)
+    await task.sleep(5)
+    task.cancel(a)
+    print(await a)
+    print(await grouped(Slow { steps: 0 }))
+    print(await grouped(Quick { steps: 0 }))
+    print(await stopped(Slow { steps: 0 }))
+}
+""",
     # H13 (MYLA-792, MYLA-715): a constant made of an imported constant, or of
     # one declared after it, read unit interpreted
     "consts_of_another_module": r"""// H13 (MYLA-715): a constant made of another module's constant, or of one
@@ -12548,6 +12796,10 @@ PINNED = {
     # struct literal took the right operand's type, the others stayed
     # `float64`, `int32` and `Option<int32>`)
     "literals_left_of_operators_take_their_type": 'by b\n3\n4\n-1.5\n6\n-12\ntrue true true false true\nfalse false false false false\nfalse false false true true\n',
+    # MYLA-2488: new; `a trait method can't be async` before
+    "async_trait_methods": 'memory a: 1 2 3 4 5 6 (memory a)\nslow: 5 1 5 2 5 3 (slow)\ntwice memory b after 0: 1 2 3 4 5 6 7 (twice memory b after 3)\ntwice twice s after 0 after 0: 1 1 1 1 1 1 1 1 1 2 1 2 1 2 1 2 1 3 1 3 1 3 1 3 (twice twice s after 6 after 3)\nin memory memory m: 0 1 2 3 (memory m) and 2 memory m2: 2 3 4 5 6 7 (memory m2)\nslow s: 4 1 4 2 4 3 (s) and 2 s2: 9 1 9 2 9 3 (s2)\n14\n6\n2 1 memory f: 4 (memory f) memory f: 1 2 3 4 (memory f)\n2 2 g: 3 1 3 2 3 3 (g) g: 3 1 3 2 3 3 (g)\nmemory child: 9 8 (memory child) | child: 2 1 2 2 2 3 (child)\n9\n122\nown 5 7\nchild memory child\n',
+    "async_trait_methods_without_tasks": 'memory closed with 0\n30\ncounter closed at 17\n44\n3\nmemory closed with 2\n',
+    "async_trait_methods_cancelled_and_grouped": 'late\ndone 5\nquick 5\nstopped\n24\n28\nstopped\n',
     "operator_impls_whose_bounds_hold": 'A7*2\n-A7\na7[3]\nA7:5=z\n3\nA7:5=za7\n6\nA7*3 -A7\na7[1] A7:4=q\n',
     # MYLA-802: new; `cannot infer type parameter(s) T for 'sum3'` before
     # MYLA-1101: new; natively a pointer, `false`, `true`, 2, a pointer, a float's bits before

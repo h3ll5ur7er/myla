@@ -1,0 +1,17 @@
+//~ type error: method 'name' in impl of trait 'Named' for 'File' can't be 'async': the trait's method isn't, and it is called without 'await'
+//~ span: async fun name(self) -> str { return self.path }
+// A plain `fun` meets a trait's `async fun` (D942), not the other way round:
+// who calls `name` through a bound doesn't await it (D256).
+trait Named {
+    fun name(self) -> str
+    async fun size(self) -> int
+}
+
+struct File { path: str }
+
+impl Named for File {
+    async fun name(self) -> str { return self.path }
+    fun size(self) -> int { return self.path.len() }
+}
+
+fun main() {}

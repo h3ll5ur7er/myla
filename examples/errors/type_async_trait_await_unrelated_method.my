@@ -1,0 +1,26 @@
+//~ type error: 'await' needs a call that may suspend (an async function, an actor's method) or the name of an 'async let'
+//~ span: await m.left()
+// `await` on a plain method of the type itself is for one that meets an
+// async method of a trait (D942): `read` here, not `left`.
+trait Source {
+    async fun read(var self, n: int) -> int
+}
+
+struct Memory { n: int }
+
+impl Source for Memory {
+    fun read(var self, n: int) -> int {
+        self.n -= n
+        return n
+    }
+}
+
+impl Memory {
+    fun left(self) -> int { return self.n }
+}
+
+async fun main() {
+    var m = Memory { n: 9 }
+    print(await m.read(4))
+    print(await m.left())
+}

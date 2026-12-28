@@ -1840,7 +1840,7 @@ impl Lower {
     // with copies of the arguments, the call is made in place of this
     // function (`suspend` after it) and this one goes on when it ends, its
     // result moved out of its frame, which is freed. Any other call is made
-    // here, and then the other tasks take a turn.
+    // here; after an actor's method the other tasks take a turn.
     fun await_let(var self, cg: CodeGen, s: Stmt, k: str, name: str, op: Expr) {
         // `await __yield()`: a turn for the others, nothing else (MYLA-228)
         match op.kind {
@@ -1978,10 +1978,13 @@ impl Lower {
                         }
                     },
                     ExprKind.GetField(recv, field) => {
-                        let mname = format("{}.{}", cg.type_key(cg.type_of(recv.id)), field)
+                        // `T.open(x)`, a function without `self` (D172), or a method
+                        let st = cg.static_calls.get(op.id)
+                        let on = match st { Some(t) => subst_type(t, cg.subst), None => cg.type_of(recv.id) }
+                        let mname = format("{}.{}", cg.type_key(on), field)
                         if cg.is_async_fn(mname) {
                             target = mname
-                            argv.push(recv)
+                            if is_none_type(st) { argv.push(recv) }
                             for a in args { argv.push(a) }
                         }
                     },
@@ -1992,15 +1995,14 @@ impl Lower {
         }
         if target == "" {
             if self.actor_call(cg, s, k, name, op) { return }
-            // made here, its value bound as a `let`'s; then a turn for the others
+            // a plain method that meets a trait's async one, made here, its
+            // value bound as a `let`'s. It gives the others no turn, as an
+            // async one that never waits gives none (D942)
             if cg.has_type(op.id) {
                 self.stmt_body(cg, Stmt { id: s.id, line: s.line, col: s.col, sp: s.sp, kind: StmtKind.VarDecl(k, name, None, op) })
             } else {
                 self.discard(cg, op)
             }
-            self.leave_self()
-            self.yield_turn()
-            self.enter_self()
             return
         }
         let sig = cg.sig_of(target)
@@ -2422,6 +2424,8 @@ impl Lower {
                 match callee.kind {
                     ExprKind.Name(nm) => { through_value = self.lookup(nm) >= 0 || cg.called_as_value(callee) },
                     ExprKind.GetField(recv, field) => {
+                        // (`T.open(x)` is no value's, D172)
+                        if cg.static_calls.contains(op.id) { return -1 }
                         let mname = format("{}.{}", cg.type_key(cg.type_of(recv.id)), field)
                         through_value = !cg.has_func(mname) && !is_object(cg.type_of(recv.id))
                     },

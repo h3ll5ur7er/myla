@@ -1,0 +1,5 @@
+type error: a call to the async function 'S.open' needs 'await'
+  --> examples/errors/type_async_trait_function_without_await.my:10:19
+   |
+10 |     var r = S.open("a.txt")
+   |             ^^^^^^^^^^^^^^^

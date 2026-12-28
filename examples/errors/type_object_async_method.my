@@ -1,0 +1,15 @@
+//~ type error: the trait 'Source' can't be used as a type: its method 'read' is async, and an object can't call one yet
+//~ span: Source
+//~ help: write '<T: Source>'
+// Until MYLA-2490 no runner calls an async method of an object.
+trait Source {
+    fun name(self) -> str
+    async fun read(var self, n: int) -> int
+}
+
+async fun first(s: any Source) -> int {
+    var r = s
+    return await r.read(4)
+}
+
+fun main() {}

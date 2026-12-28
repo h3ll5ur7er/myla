@@ -1,0 +1,6 @@
+type error: the trait 'Source' can't be used as a type: its method 'read' is async, and an object can't call one yet
+  --> examples/errors/type_object_async_method.my:10:24
+   |
+10 | async fun first(s: any Source) -> int {
+   |                        ^^^^^^
+help: write '<T: Source>'

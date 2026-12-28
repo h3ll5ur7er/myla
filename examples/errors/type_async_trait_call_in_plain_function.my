@@ -1,0 +1,14 @@
+//~ type error: 'await' can only stand in an async function
+//~ span: await r.read(4)
+// A plain function can't wait, so it can't call a trait's async method.
+trait Source {
+    async fun read(var self, n: int) -> int
+    async fun open(path: str) -> Self
+}
+
+fun first<S: Source>(s: S) -> int {
+    var r = s
+    return await r.read(4)
+}
+
+fun main() {}

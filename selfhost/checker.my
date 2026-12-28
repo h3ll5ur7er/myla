@@ -2788,7 +2788,7 @@ pub struct FuncSig {
     decl_id: int32,                 // its declaration (the impl, for a method)
 }
 
-pub struct TraitMethodSig { name: str, params: [Type], ret: Option<Type>, receiver: str }
+pub struct TraitMethodSig { name: str, params: [Type], ret: Option<Type>, receiver: str, is_async: bool }
 pub struct TraitInfo { name: str, methods: [TraitMethodSig], type_params: [str], builtin: bool, line: int32, col: int32 }
 
 pub struct MethodEntry { key: str, name: str, sig: FuncSig }
@@ -3026,6 +3026,10 @@ pub struct Checker {
     awaited: [int32: bool],
     call_key: str,
     call_async: bool,
+    // the plain methods and functions that meet an async one of a trait, by
+    // `Type.name`: a call of one on the type itself may stand under `await`
+    // (D942)
+    awaitable: [str: bool],
     suspended: int32,
     task_init: bool,                // checking an `async let`'s initializer, outside its lambdas
     task_base: int32,               // and the frames around it, whose variables its child task holds copies of
@@ -3061,7 +3065,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
-        lams: [], awaited: [:], call_key: "", call_async: false, suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
+        lams: [], awaited: [:], call_key: "", call_async: false, awaitable: [:], suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
         task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
     }
 }
@@ -4399,13 +4403,13 @@ impl Checker {
         // the operators take their operands' and result's types as arguments
         // (D200): `fun mul(self, other: R) -> O`, a bare `Mul` `Mul<Self, Self>`
         for tn in ["Add", "Sub", "Mul", "Div", "Rem"] {
-            self.traits.push(TraitInfo { name: tn, methods: [TraitMethodSig { name: op_trait_method(tn), params: [Type.TSelf, Type.TParam("R")], ret: Some(Type.TParam("O")), receiver: "self" }], type_params: ["R", "O"], builtin: true, line: 0, col: 0 })
+            self.traits.push(TraitInfo { name: tn, methods: [TraitMethodSig { name: op_trait_method(tn), params: [Type.TSelf, Type.TParam("R")], ret: Some(Type.TParam("O")), receiver: "self", is_async: false }], type_params: ["R", "O"], builtin: true, line: 0, col: 0 })
         }
-        self.traits.push(TraitInfo { name: "Neg", methods: [TraitMethodSig { name: "neg", params: [Type.TSelf], ret: Some(Type.TParam("O")), receiver: "self" }], type_params: ["O"], builtin: true, line: 0, col: 0 })
-        self.traits.push(TraitInfo { name: "Index", methods: [TraitMethodSig { name: "index", params: [Type.TSelf, Type.TParam("I")], ret: Some(Type.TParam("O")), receiver: "self" }], type_params: ["I", "O"], builtin: true, line: 0, col: 0 })
-        self.traits.push(TraitInfo { name: "IndexSet", methods: [TraitMethodSig { name: "set_index", params: [Type.TSelf, Type.TParam("I"), Type.TParam("V")], ret: None, receiver: "var self" }], type_params: ["I", "V"], builtin: true, line: 0, col: 0 })
-        self.traits.push(TraitInfo { name: "Eq", methods: [TraitMethodSig { name: "eq", params: [Type.TSelf, Type.TSelf], ret: Some(Type.TBool), receiver: "self" }], type_params: [], builtin: true, line: 0, col: 0 })
-        self.traits.push(TraitInfo { name: "Ord", methods: [TraitMethodSig { name: "cmp", params: [Type.TSelf, Type.TSelf], ret: Some(t_int()), receiver: "self" }], type_params: [], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "Neg", methods: [TraitMethodSig { name: "neg", params: [Type.TSelf], ret: Some(Type.TParam("O")), receiver: "self", is_async: false }], type_params: ["O"], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "Index", methods: [TraitMethodSig { name: "index", params: [Type.TSelf, Type.TParam("I")], ret: Some(Type.TParam("O")), receiver: "self", is_async: false }], type_params: ["I", "O"], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "IndexSet", methods: [TraitMethodSig { name: "set_index", params: [Type.TSelf, Type.TParam("I"), Type.TParam("V")], ret: None, receiver: "var self", is_async: false }], type_params: ["I", "V"], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "Eq", methods: [TraitMethodSig { name: "eq", params: [Type.TSelf, Type.TSelf], ret: Some(Type.TBool), receiver: "self", is_async: false }], type_params: [], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "Ord", methods: [TraitMethodSig { name: "cmp", params: [Type.TSelf, Type.TSelf], ret: Some(t_int()), receiver: "self", is_async: false }], type_params: [], builtin: true, line: 0, col: 0 })
     }
 
     #test(checker_on("[int]"))[Ok(0)]
@@ -4445,10 +4449,6 @@ impl Checker {
                             self.record(terr_at(m.line, m.col, m.sp, format("duplicate method '{}' in trait '{}'", m.name, name)))?
                             continue
                         }
-                        if m.is_async {
-                            self.record(terr_at(m.line, m.col, m.sp, "a trait method can't be async"))?
-                            continue
-                        }
                         self.allow_self = true
                         self.type_params = tp_names(tps)
                         // a function without `self` (D172, receiver ""): its
@@ -4461,7 +4461,7 @@ impl Checker {
                         match m.ret_type { Some(te) => { rt = result_of(self.resolve_part(te)?) }, None => {} }
                         self.allow_self = false
                         self.type_params = []
-                        msigs.push(TraitMethodSig { name: m.name, params: params, ret: rt, receiver: recv })
+                        msigs.push(TraitMethodSig { name: m.name, params: params, ret: rt, receiver: recv, is_async: m.is_async })
                     }
                     self.traits.push(TraitInfo { name: name, methods: msigs, type_params: tp_names(tps), builtin: false, line: decl.line, col: decl.col })
                 },
@@ -5060,7 +5060,7 @@ impl Checker {
     }
 
     // Ok(false): a method that failed earlier couldn't be compared (MYLA-110).
-    #test(checker_on("[int]"), 11, 1, SrcSpan { sline: 11, scol: 1, eline: 15, ecol: 2 }, "Sq", Type.TStruct("Sq", []), TraitInfo { name: "Shape", methods: [TraitMethodSig { name: "area", params: [Type.TSelf], ret: Some(Type.TError), receiver: "self" }], type_params: [], builtin: false, line: 5, col: 1 }, [], ["area"])[Ok(false)]
+    #test(checker_on("[int]"), 11, 1, SrcSpan { sline: 11, scol: 1, eline: 15, ecol: 2 }, "Sq", Type.TStruct("Sq", []), TraitInfo { name: "Shape", methods: [TraitMethodSig { name: "area", params: [Type.TSelf], ret: Some(Type.TError), receiver: "self", is_async: false }], type_params: [], builtin: false, line: 5, col: 1 }, [], ["area"])[Ok(false)]
     fun check_trait_conformance(var self, ln: int32, cl: int32, sp: SrcSpan, key: str, target: Type, trinfo: TraitInfo, pmap: [Subst], impl_names: [str]) -> Result<bool, CheckErr> {
         // missing: trait methods not provided by this impl
         var missing: [str] = []
@@ -5096,9 +5096,11 @@ impl Checker {
                 if tm.receiver == "" { return Err(terr_at(sig.decl.line, sig.decl.col, sig.decl.sp, format("method '{}' in impl of trait '{}' for '{}' has receiver '{}' but the trait declares a function without 'self'", mn, trinfo.name, key, recv))) }
                 return Err(terr_at(sig.decl.line, sig.decl.col, sig.decl.sp, format("method '{}' in impl of trait '{}' for '{}' has receiver '{}' but the trait declares '{}'", mn, trinfo.name, key, recv, tm.receiver)))
             }
-            // a trait's method is called without `await`, by an operator, a
-            // bound or a format hole: it can't suspend (D256, until MYLA-434)
-            if sig.decl.is_async { return Err(terr_at(sig.decl.line, sig.decl.col, sig.decl.sp, format("method '{}' in impl of trait '{}' for '{}' can't be 'async': the trait's method isn't, and it is called without 'await'", mn, trinfo.name, key))) }
+            // a trait's plain method is called without `await`, by an operator,
+            // a bound or a format hole: it can't suspend (D256). An async one
+            // is awaited, so a plain method meets it too (D942)
+            if tm.is_async && !sig.decl.is_async { self.awaitable[sig.name] = true }
+            if sig.decl.is_async && !tm.is_async { return Err(terr_at(sig.decl.line, sig.decl.col, sig.decl.sp, format("method '{}' in impl of trait '{}' for '{}' can't be 'async': the trait's method isn't, and it is called without 'await'", mn, trinfo.name, key))) }
             var exp_params: [Type] = []
             for p in tm.params { exp_params.push(subst_self(p, target, pmap)) }
             let exp_ret = opt_subst_self(tm.ret, target, pmap)
@@ -9450,6 +9452,18 @@ impl Checker {
         if mutates && self.actor_self != "" { self.mutating_calls[e.id] = true }
     }
 
+    // The call `e` of the function `what` (`T.open`) without `self` (D172),
+    // marked if it is async; a plain one is no call that `become` knows.
+    fun mark_static(var self, e: Expr, what: str, asy: bool) {
+        if asy { self.mark_call(e, "function", what, false, "", true) }
+    }
+
+    // The call `e` of `sig`, a plain method that meets a trait's async one,
+    // may stand under `await`, as it does through a bound (D942).
+    fun allow_await(var self, e: Expr, sig: FuncSig) {
+        if self.awaited.contains(e.id) && self.awaitable.contains(sig.name) { self.suspended = e.id }
+    }
+
     #test(checker_on("[int]"), BindElem.BWild, Type.TParam("T"), false)[Ok(0)]
     fun bind_elem(var self, be: BindElem, t: Type, mutable: bool) -> Result<int32, CheckErr> {
         return match be {
@@ -13081,7 +13095,7 @@ impl Checker {
     // Collect `e`, the error of a declaration's part, and go on (types.py:
     // _record): Err(stopped()) at MAX_ERRORS. A part that depends on the
     // error type has nothing to collect.
-    #test(checker_on("[int]"), CheckErr { line: 5, col: 5, sp: SrcSpan { sline: 5, scol: 5, eline: 5, ecol: 32 }, msg: "a trait method can't be async", decl: -1, notes: [] })[Ok(0)]
+    #test(checker_on("[int]"), CheckErr { line: 5, col: 5, sp: SrcSpan { sline: 5, scol: 5, eline: 5, ecol: 32 }, msg: "duplicate method 'a' in trait 'T'", decl: -1, notes: [] })[Ok(0)]
     fun record(var self, e: CheckErr) -> Result<int32, CheckErr> {
         if is_poisoned(e) { return Ok(0) }
         if is_stopped(e) { return Err(e) }
@@ -14678,6 +14692,7 @@ impl Checker {
                 if sig.type_params.len() > 0 {
                     let gr = self.infer_generic_method(e, sig, field, recv_type, args, expected)?
                     self.mark_call(e, "method", sig.name, recv == "var self", mkey, sig.decl.is_async)
+                    self.allow_await(e, sig)
                     return Ok(gr)
                 }
                 if call_targs(e).len() > 0 { return Err(not_generic(e, format("method '{}'", field))) }
@@ -14691,6 +14706,7 @@ impl Checker {
                     i = i + 1
                 }
                 self.mark_call(e, "method", sig.name, recv == "var self", mkey, sig.decl.is_async)
+                self.allow_await(e, sig)
                 return Ok(sig.ret)
             },
         }
@@ -14791,7 +14807,7 @@ impl Checker {
                 if !type_eq(at, pt) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", field, type_name(pt), type_name(at)))) }
                 i += 1
             }
-            self.mark_call(e, "method", "", m.receiver == "var self", "", false)
+            self.mark_call(e, "method", "", m.receiver == "var self", "", m.is_async)
             return Ok(Some(match m.ret { Some(rt) => Some(subst_self(rt, me, pmap)), None => None }))
         }
         return Ok(None)
@@ -14847,7 +14863,12 @@ impl Checker {
         }
         self.static_calls[e.id] = st
         let what = format("{}.{}", tn, field)
-        if sig.type_params.len() > 0 { return self.infer_generic_call(e, what, sig, args, expected) }
+        if sig.type_params.len() > 0 {
+            let gr = self.infer_generic_call(e, what, sig, args, expected)?
+            self.mark_static(e, what, sig.decl.is_async)
+            self.allow_await(e, sig)
+            return Ok(gr)
+        }
         let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", what))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", what))?
         if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", what))) }
@@ -14860,6 +14881,8 @@ impl Checker {
             }
             i = i + 1
         }
+        self.mark_static(e, what, sig.decl.is_async)
+        self.allow_await(e, sig)
         return Ok(sig.ret)
     }
 
@@ -14900,6 +14923,7 @@ impl Checker {
                     }
                     self.static_calls[e.id] = me
                     self.on_type_params = true
+                    self.mark_static(e, format("{}.{}", pn, field), m.is_async)
                     return Ok(match m.ret { Some(rt) => Some(subst_self(rt, me, pmap)), None => None })
                 }
             }

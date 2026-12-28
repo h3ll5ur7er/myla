@@ -1,0 +1,14 @@
+//~ type error: a call to the async method 'read' needs 'await'
+//~ span: r.read(4)
+// The bound says `async`, so the call is awaited whatever `S` is (D941).
+trait Source {
+    async fun read(var self, n: int) -> int
+    async fun open(path: str) -> Self
+}
+
+async fun first<S: Source>(s: S) -> int {
+    var r = s
+    return r.read(4)
+}
+
+fun main() {}
