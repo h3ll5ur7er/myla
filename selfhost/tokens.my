@@ -68,9 +68,9 @@ pub fun keywords() -> [str] {
 // `view` before a declaration's name and `(`, `state`, `body` and `key`
 // among a view's members, D419; `action` before a block, D421), the words
 // of `@soft` in grammar/myla.ebnf (MYLA-583). A name may still be spelt so.
-#test()[["defer", "priv", "view", "state", "body", "key", "action"]]
+#test()[["defer", "priv", "view", "state", "body", "key", "action", "any"]]
 pub fun soft_keywords() -> [str] {
-    return ["defer", "priv", "view", "state", "body", "key", "action"]
+    return ["defer", "priv", "view", "state", "body", "key", "action", "any"]
 }
 
 // Whether keywords() and keyword_kind agree: each word is a keyword whose

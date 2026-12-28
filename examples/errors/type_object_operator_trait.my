@@ -1,0 +1,6 @@
+//~ type error: the trait 'Mul' can't be used as a type: its method 'mul' is an operator, picked by the types on both sides
+//~ help: write '<T: Mul>'
+// An operator's method is picked by the types on both sides.
+fun f(x: any Mul<float, float>) {}
+
+fun main() {}

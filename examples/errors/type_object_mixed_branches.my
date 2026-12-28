@@ -1,0 +1,22 @@
+//~ type error: the branches of an 'if' have incompatible types 'Circle' and 'Square'
+//~ help: both implement 'Shape': annotate the variable, 'let x: any Shape = …'
+// The branches of an `if` whose value has no type written: as in a list.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun main() {
+    let round = true
+    let s = if round { Circle { radius: 1.0 } } else { Square { side: 1.0 } }
+}

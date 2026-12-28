@@ -1,0 +1,5 @@
+type error: 'any Shape' has no field 'radius': it has the methods of 'Shape'
+  --> examples/errors/type_object_field_assigned.my:20:6
+   |
+20 |     s.radius = 2.0
+   |     ^^^^^^^^

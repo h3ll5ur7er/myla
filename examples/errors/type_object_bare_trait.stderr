@@ -1,0 +1,6 @@
+type error: 'Shape' is a trait, not a type
+  --> examples/errors/type_object_bare_trait.my:20:17
+   |
+20 | fun describe(s: Shape) -> float { return s.area() }
+   |                 ^^^^^
+help: write 'any Shape', or '<T: Shape>'

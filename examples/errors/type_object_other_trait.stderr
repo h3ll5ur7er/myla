@@ -1,0 +1,6 @@
+type error: cannot cast from 'any Reads' to 'any Seeks'
+  --> examples/errors/type_object_other_trait.my:25:45
+   |
+25 | fun f(r: any Reads) -> any Seeks { return r as any Seeks }
+   |                                           ^^^^^^^^^^^^^^
+help: the type inside may lack 'Seeks': ask for both where the object is made

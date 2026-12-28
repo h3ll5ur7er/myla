@@ -1,0 +1,10 @@
+//~ type error: the trait 'Pairs' takes 2 type argument(s), got 1: 'any Pairs<A, B>'
+// As many arguments as the trait has type parameters.
+trait Pairs<A, B> {
+    fun first(self) -> A
+    fun second(self) -> B
+}
+
+fun f(x: any Pairs<int>) {}
+
+fun main() {}

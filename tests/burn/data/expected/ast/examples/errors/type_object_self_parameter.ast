@@ -1,0 +1,3 @@
+(trait "Size" [(fun "bigger" [(param "other" (tref "Self" []))] (tref "bool" []) nil [] [] "self" false)] [] false)
+(fun "f" [(param "x" (atype [(tref "Size" [])]))] nil (block []) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

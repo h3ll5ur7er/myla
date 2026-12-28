@@ -340,6 +340,7 @@ pub fun type_str(t: TypeExpr) -> str {
         TypeKind.TList(e) => "[" + type_str(e) + "]",
         TypeKind.TMap(k, v) => "[" + type_str(k) + ": " + type_str(v) + "]",
         TypeKind.TFn(ps, r, asy) => async_str(asy) + "(" + type_list(ps) + ") -> " + type_str(r),
+        TypeKind.TAny(traits) => "any " + traits.map(type_str).join(" + "),
     }
 }
 

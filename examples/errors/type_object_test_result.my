@@ -1,0 +1,22 @@
+//~ type error: '#test' can't compare the result of 'make': 'any Shape' has no '=='
+//~ help: test a function that calls the object's methods and gives what they give
+// An object has no `==`, so a case can't compare one.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+#test()[Circle { radius: 1.0 }]
+fun make() -> any Shape { return Circle { radius: 1.0 } }
+
+fun main() {}

@@ -1,0 +1,6 @@
+type error: the trait 'Tree' can't be used as a type: 'parent' returns 'Self', and the type isn't known here
+  --> examples/errors/type_object_self_inside.my:8:14
+  |
+8 | fun f(x: any Tree) {}
+  |              ^^^^
+help: let it return 'any Tree', or write '<T: Tree>'

@@ -1,0 +1,5 @@
+type error: the trait 'Pairs' takes 2 type argument(s), got 1: 'any Pairs<A, B>'
+  --> examples/errors/type_object_arity.my:8:14
+  |
+8 | fun f(x: any Pairs<int>) {}
+  |              ^^^^^^^^^^

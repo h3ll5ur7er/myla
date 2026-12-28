@@ -1,0 +1,30 @@
+//~ type error: argument type mismatch in call to 'index': expected 'any Reads + Seeks', found 'any Reads'
+//~ help: the type inside may lack 'Seeks': ask for both where the object is made
+// An object of fewer traits is not one of more: what is inside may lack them
+// (D906).
+trait Reads {
+    fun read(var self) -> int
+}
+
+trait Seeks {
+    fun seek(var self, to: int)
+}
+
+struct Tape { at: int }
+
+impl Reads for Tape {
+    fun read(var self) -> int {
+        self.at += 1
+        return self.at
+    }
+}
+
+impl Seeks for Tape {
+    fun seek(var self, to: int) { self.at = to }
+}
+
+fun index(r: any Reads + Seeks) {}
+
+fun f(r: any Reads) { index(r) }
+
+fun main() {}

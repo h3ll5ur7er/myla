@@ -1,0 +1,6 @@
+type error: cannot cast from 'any Shape' to 'Circle'
+  --> examples/errors/type_object_back_to_the_type.my:19:42
+   |
+19 | fun f(s: any Shape) -> Circle { return s as Circle }
+   |                                        ^^^^^^^^^^^
+help: an object doesn't say which type is inside: give 'Shape' a method for what this needs

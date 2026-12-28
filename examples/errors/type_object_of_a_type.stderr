@@ -1,0 +1,6 @@
+type error: 'Circle' is a type, not a trait: 'any' goes before a trait's name
+  --> examples/errors/type_object_of_a_type.my:19:14
+   |
+19 | fun f(x: any Circle) {}
+   |              ^^^^^^
+help: write 'Circle'

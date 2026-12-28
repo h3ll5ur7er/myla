@@ -1,0 +1,5 @@
+parse error: expected trait name after '+', found ')'
+  --> examples/errors/parse_object_missing_trait.my:7:21
+  |
+7 | fun f(x: any Shape +) {}
+  |                     ^

@@ -1,0 +1,20 @@
+//~ type error: 'any Shape' has no field 'radius': it has the methods of 'Shape'
+// An object has its traits' methods, not the fields of what is inside.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun f(s: any Shape) -> float { return s.radius }
+
+fun main() {}

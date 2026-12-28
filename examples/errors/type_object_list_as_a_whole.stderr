@@ -1,0 +1,6 @@
+type error: argument type mismatch in call to 'draw': expected '[any Shape]', found '[Circle]'
+  --> examples/errors/type_object_list_as_a_whole.my:24:10
+   |
+24 |     draw(circles)
+   |          ^^^^^^^
+help: a list isn't converted as a whole; write 'circles.map((x) => x as any Shape)'

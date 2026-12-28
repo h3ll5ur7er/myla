@@ -1,0 +1,20 @@
+//~ type error: operator '==' is not defined for 'any Shape'
+// Nor with a value of a type that has the trait.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun same(a: any Shape) -> bool { return Circle { radius: 1.0 } == a }
+
+fun main() {}

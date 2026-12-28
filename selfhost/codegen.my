@@ -408,6 +408,14 @@ pub fun windows_dll(name: str) -> str {
     return "kernel32.dll"
 }
 
+// What a program with a trait object is refused with, until the back ends
+// build one (MYLA-2443 to MYLA-2445): the error at the first such type it
+// writes (`Checker.resolve_object`).
+#test(checker_on("fun main() { }"))[[]]
+fun refused_objects(c: Checker) -> [CheckErr] {
+    return match c.object_first { Some(e) => [e], None => [] }
+}
+
 pub fun new_codegen(c: Checker) -> CodeGen {
     var handed: [str: [int32]] = [:]
     for k in c.handovers.keys() {
@@ -485,7 +493,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         debug: false, line_files: [], cur_file: 0, last_loc: "",
         dbg_fn: false, dbg_lines: [], dbg_types: [:], dbg_pending: [], dbg_scopes: [],
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
-        keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
+        keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: refused_objects(c), trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
         temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
     }
@@ -2296,6 +2304,7 @@ impl CodeGen {
     }
 
     fun generate(var self) -> str {
+        if self.refused.len() > 0 { return "" }
         let en = self.entry_name()
         // a file without an entry point is a library: nothing to build yet
         // (Z3), an error of its own; with an FFI it builds a library

@@ -1,0 +1,16 @@
+//~ type error: cannot partially apply a method of 'any Reads'
+//~ help: write a lambda that makes the call
+// A method of an object isn't partially applied: a lambda makes the call.
+trait Reads {
+    fun read(self, n: int) -> int
+}
+
+trait Seeks {
+    fun seek(var self, to: int)
+}
+
+fun f(r: any Reads) {
+    let g = r.read(_)
+}
+
+fun main() {}

@@ -1,0 +1,6 @@
+type error: argument type mismatch in call to 'draw': expected 'Option<any Shape>', found 'Option<Circle>'
+  --> examples/errors/type_object_option_as_a_whole.my:23:10
+   |
+23 |     draw(c)
+   |          ^
+help: an option isn't converted as a whole; write 'c.map((x) => x as any Shape)'

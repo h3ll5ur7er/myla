@@ -1,0 +1,6 @@
+type error: unknown trait 'Shap'
+  --> examples/errors/type_object_unknown_trait.my:19:14
+   |
+19 | fun f(x: any Shap) {}
+   |              ^^^^
+help: did you mean 'Shape'?

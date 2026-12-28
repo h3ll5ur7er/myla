@@ -1,0 +1,10 @@
+//~ type error: the trait 'Tree' can't be used as a type: 'parent' returns 'Self', and the type isn't known here
+//~ help: let it return 'any Tree', or write '<T: Tree>'
+// `Self` inside a type is one too (D901).
+trait Tree {
+    fun parent(self) -> Option<Self>
+}
+
+fun f(x: any Tree) {}
+
+fun main() {}

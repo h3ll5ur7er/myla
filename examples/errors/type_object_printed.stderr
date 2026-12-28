@@ -1,0 +1,6 @@
+type error: print() cannot print a value of type 'any Shape'
+  --> examples/errors/type_object_printed.my:26:10
+   |
+26 |     print(s)
+   |     ^^^^^^^^
+help: an object prints with 'Format' among its traits: 'any Format + Shape'

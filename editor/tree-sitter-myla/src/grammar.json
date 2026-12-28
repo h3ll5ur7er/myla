@@ -2267,6 +2267,10 @@
         {
           "type": "SYMBOL",
           "name": "function_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "object_type"
         }
       ]
     },
@@ -2550,6 +2554,35 @@
         {
           "type": "SYMBOL",
           "name": "_type"
+        }
+      ]
+    },
+    "object_type": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "any"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "trait_bound"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "+"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "trait_bound"
+              }
+            ]
+          }
         }
       ]
     },
@@ -6933,6 +6966,12 @@
     ],
     [
       "named_type"
+    ],
+    [
+      "trait_bound"
+    ],
+    [
+      "object_type"
     ],
     [
       "_primary",

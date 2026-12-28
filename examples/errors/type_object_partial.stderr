@@ -1,0 +1,6 @@
+type error: cannot partially apply a method of 'any Reads'
+  --> examples/errors/type_object_partial.my:13:19
+   |
+13 |     let g = r.read(_)
+   |             ^^^^^^^^^
+help: write a lambda that makes the call

@@ -1,0 +1,6 @@
+//~ type error: 'Iterator' is a trait, not a type
+//~ help: write 'any Iterator<…>', or '<T: Iterator<…>>'
+// A generic trait's name alone, with its arguments.
+fun total(it: Iterator<int>) -> int { return 0 }
+
+fun main() {}

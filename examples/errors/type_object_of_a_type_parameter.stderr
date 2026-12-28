@@ -1,0 +1,6 @@
+type error: 'T' is a type, not a trait: 'any' goes before a trait's name
+  --> examples/errors/type_object_of_a_type_parameter.my:19:24
+   |
+19 | fun f<T: Shape>(x: any T) {}
+   |                        ^
+help: write 'T'

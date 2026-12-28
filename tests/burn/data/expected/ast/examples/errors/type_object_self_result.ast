@@ -1,0 +1,3 @@
+(trait "Shape" [(fun "scaled" [(param "k" (tref "float" []))] (tref "Self" []) nil [] [] "self" false)] [] false)
+(fun "f" [(param "x" (atype [(tref "Shape" [])]))] nil (block []) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

@@ -1,0 +1,6 @@
+//~ type error: the trait 'Hash' can't be used as a type: 'Hash' needs 'Eq' to be of use, which takes another 'Self'
+//~ help: write '<T: Hash>'
+// A key needs `Eq` beside `Hash`, which an object can't have.
+fun f(x: any Hash) {}
+
+fun main() {}

@@ -1,0 +1,13 @@
+type error: map key type must be Eq and Hash, found 'any Shape': 'any Shape' isn't Eq
+  --> examples/errors/type_object_map_key.my:20:10
+   |
+20 | fun f(m: [any Shape: int]) {}
+   |          ^^^^^^^^^^^^^^^^
+
+type error: map key type must be Eq and Hash, found 'any Shape': 'any Shape' isn't Eq
+  --> examples/errors/type_object_map_key.my:20:1
+   |
+20 | fun f(m: [any Shape: int]) {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors

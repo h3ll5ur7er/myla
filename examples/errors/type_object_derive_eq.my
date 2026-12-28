@@ -1,0 +1,21 @@
+//~ type error: cannot derive Eq for struct 'Scene': field 'front' has type 'any Shape', which is not Eq
+// A struct that holds an object can't derive `Eq` (D903).
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+#derive(Eq)
+struct Scene { front: any Shape }
+
+fun main() {}

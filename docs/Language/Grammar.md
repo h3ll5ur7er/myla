@@ -107,13 +107,14 @@ import_item  = IDENT ( "as" IDENT )? ;
 
 ```ebnf
 type          = prim_type | named_type | "[" type "]" | "[" type ":" type "]"
-              | "(" ")" | tuple_type | function_type ;   (* "()": the unit type *)
+              | "(" ")" | tuple_type | function_type | object_type ;   (* "()": the unit type *)
 named_type    = IDENT ( "." IDENT )* type_args? ;   (* m.T: a module's type *)
 type_args     = "<" type ( "," type )* ","? ">" ;
 prim_type     = "bool" | "str" | "int8" | "int16" | "int32" | "int64"
               | "uint8" | "uint16" | "uint32" | "uint64" ;
 tuple_type    = "(" type "," ( type ( "," type )* ","? )? ")" ;
 function_type = "async"? "(" ( type ( "," type )* ","? )? ")" "->" NL* type ;
+object_type   = "any" trait_bound ( "+" trait_bound )* ;   (* a value of any type with these traits *)
 ```
 
 ## Statements

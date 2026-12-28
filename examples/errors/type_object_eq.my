@@ -1,0 +1,22 @@
+//~ type error: the trait 'Eq' can't be used as a type: 'eq' takes another 'Self', which could be of a different type
+//~ help: write '<T: Eq>'
+// `Eq`'s other value could be of another type; one of several traits is
+// refused as one alone is (D901, D906).
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun f(x: any Shape + Eq) {}
+
+fun main() {}

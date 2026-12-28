@@ -1,0 +1,11 @@
+type error: return type mismatch: expected 'any Shape', found 'Cat'
+  --> examples/errors/type_object_return_mismatch.my:23:27
+   |
+23 | fun make() -> any Shape { return Cat { lives: 9 } }
+   |                           ^^^^^^^^^^^^^^^^^^^^^^^
+note: the return type is declared here
+  --> examples/errors/type_object_return_mismatch.my:23:15
+   |
+23 | fun make() -> any Shape { return Cat { lives: 9 } }
+   |               ^^^^^^^^^
+help: 'Cat' isn't Shape (it needs 'impl Shape for Cat')
