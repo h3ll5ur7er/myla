@@ -282,22 +282,29 @@ impl Lower {
 
     // The beginning of a second entry: the object is this function's, its
     // cell the one that holds the value whose address came in the word
-    // `word`, and `self`, of the type `t`, is lent from it, as an ordinary
-    // call's is from the caller's object.
+    // `word`. `self`, of the type `t`, is lent from it, as an ordinary call's
+    // is from the caller's object; it is read by way of the slot that owns
+    // the cell, so that a call with a part of it isn't made in this
+    // function's place (`drops_after_free`).
     fun taken_receiver(var self, cg: CodeGen, name: str, t: Type, word: int32) {
-        let at = self.new_slot(name, if is_aggregate(t) { t } else { Type.TPtr }, 8, word, false)
+        let came = self.new_slot(name, if is_aggregate(t) { t } else { Type.TPtr }, 8, word, false)
         let cell = self.new_slot("%object", Type.TAny([]), 8, -1, true)
-        let p = self.temp(Type.TPtr)
-        self.add(Inst.Load(p, at))
-        self.add(Inst.Store(cell, self.offset(p, 0 - VALUE_AT)))
+        self.add(Inst.Store(cell, self.offset(self.read_ptr(came), 0 - VALUE_AT)))
         self.own(cell)
-        var s = at
-        if !is_aggregate(t) {
-            s = self.new_slot(name, t, 8, -1, false)
-            let v = self.temp(t)
-            self.add_load(v, p, 0)
-            self.add(Inst.Store(s, v))
+        let at = self.offset(self.read_ptr(cell), VALUE_AT)
+        if is_aggregate(t) {
+            let s = self.new_slot(name, Type.TPtr, 8, -1, false)
+            self.add(Inst.Store(s, at))
+            self.by_addr = s
+            self.by_addr_t = t
+            self.declare_as(name, s, true)
+            self.add(Inst.Bind(name, came))
+            return
         }
+        let s = self.new_slot(name, t, 8, -1, false)
+        let v = self.temp(t)
+        self.add_load(v, at, 0)
+        self.add(Inst.Store(s, v))
         self.declare_as(name, s, true)
         self.add(Inst.Bind(name, s))
     }

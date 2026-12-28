@@ -1915,6 +1915,51 @@ fun main() {
     print(xs[99999])
 }
 """,
+    # `become` of a bound's method on a value the function was handed over
+    "bound_method_become": """// MYLA-2476: a bound's method called by `become` on a value that the
+// function owns: of a struct, a string, a list and an `int`; a method called
+// elsewhere too, in a hole and by its name
+trait Shape {
+    fun name(self) -> str
+    fun grown(self, by: Circle) -> Circle
+}
+struct Circle { r: int, tag: str }
+impl Shape for Circle {
+    fun name(self) -> str { return f"circle {self.r}{self.tag}" }
+    fun grown(self, by: Circle) -> Circle { return Circle { r: self.r + by.r, tag: self.tag + by.tag } }
+}
+impl Shape for str {
+    fun name(self) -> str { return self }
+    fun grown(self, by: Circle) -> Circle { return Circle { r: self.len(), tag: self + by.tag } }
+}
+impl Shape for [int] {
+    fun name(self) -> str { return f"{self.len()} numbers" }
+    fun grown(self, by: Circle) -> Circle { return by }
+}
+impl Shape for int {
+    fun name(self) -> str { return f"{self}" }
+    fun grown(self, by: Circle) -> Circle { return Circle { r: self, tag: by.tag } }
+}
+impl Format for Circle { fun format(self, spec: str) -> str { return self.name() + spec } }
+fun last<T: Shape>(s: T, n: int) -> str {
+    if n == 0 { become s.name() }
+    become last(s, n - 1)
+}
+fun grow<T: Shape>(s: T, n: int) -> Circle {
+    if n == 0 { become s.grown(Circle { r: 1, tag: f"+{n}" }) }
+    become grow(s, n - 1)
+}
+fun shown<T: Format>(s: T, spec: str) -> str { become s.format(spec + "!") }
+
+fun main() {
+    let c = Circle { r: 2, tag: f"a{1}" }
+    let xs = [1, 2, 3]
+    print(last(c, 100000) + ", " + last(f"s{1}", 100000) + ", " + last(xs, 1) + ", " + last(7, 1))
+    print(f"{grow(c, 100000)} {grow(f"s{1}", 1)} {grow(xs, 1)} {grow(7, 0)}")
+    print(shown(c, "x") + " " + shown(c.grown(c), "y") + f" {c:z} {xs.name()} " + c.name())
+    print(xs.len())
+}
+""",
     # `T.zero()` in async code: across an `await`, in a child task, in an
     # async function's lambda (the interpreter's async evaluator)
     "trait_functions_async": """// D172 (MYLA-384): `T.zero()` in async code: an async generic function,
@@ -12385,6 +12430,8 @@ PINNED = {
     "trait_functions_with_methods": 'square of 9, unit 1\nrectangle of 10, unit 2\n8\n32\n21\na shelf of squares\na shelf of rectangles\n3\n16\nrectangle\n',
     # MYLA-384: new; native code gives the same
     "trait_functions_become": '3\n7\n',
+    # MYLA-2476: new, as the program says
+    "bound_method_become": 'circle 2a1, s1, 3 numbers, 7\ncircle 3a1+0 circle 2s1+0 circle 1+0 circle 7+0\ncircle 2a1x! circle 4a1a1y! circle 2a1z 3 numbers circle 2a1\n3\n',
     # MYLA-384: new; native code gives the same
     "trait_functions_async": '6\nabc\n30\npair of pair of str\n0\n',
     # MYLA-318: new; native code gives the same

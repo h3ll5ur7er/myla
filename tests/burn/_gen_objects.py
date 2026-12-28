@@ -336,7 +336,8 @@ class Case:
 
     def turn_of(self, t: Ty, tr: int) -> tuple:
         """How `t`'s `turn` goes on: (on what, what it hands on as the other
-        object, a text it adds, whether it has a deferred block)."""
+        object, a text it adds, whether it has a deferred block, whether its
+        end is a function's, called with itself in a `return`)."""
         rng = self.rng
         # (six words go in registers: itself by value, the count, the pair's
         # two, the object and a pair's result)
@@ -347,13 +348,21 @@ class Case:
         made = self.make(frozenset([tr]), 1) if how == "made" else None
         other = rng.choice(["self", "self", "changed", "given", "made"])
         new = self.make(frozenset([tr]), 1) if other == "made" else None
-        return how, rng.choice(held) if held else "", made, other, new, rng.choice(["", "", "+", "-"]), rng.random() < 0.2
+        return how, rng.choice(held) if held else "", made, other, new, rng.choice(["", "", "+", "-"]), rng.random() < 0.2, not self.pairs[tr] and rng.random() < 0.6
 
     def turn_body(self, t: Ty, tr: int) -> list[str]:
-        how, held, made, other, new, text, defers = t.turns[tr]
+        how, held, made, other, new, text, defers, lends = t.turns[tr]
         name, any_t = f"turn{self.k}_{tr}", f"any {self.trait(tr)}"
         out = ['defer { print(f"~{n}{p.0}") }'] if defers else []
         end = f'self.show{self.k}_{tr}() + p.0 + {self.show("p.1", "ints")}'
+        if lends:
+            f = self.fresh(f"end{self.k}_")
+            of = {"[int]": "[int]", "box": t.name + "<X>"}.get(t.kind, t.name)
+            takes = f"<X: {' + '.join(self.trait(i) for i in sorted(t.traits))}>" if t.kind == "box" else ""
+            self.helpers.append(f'fun {f}{takes}(x: {of}) -> str {{ return x.show{self.k}_{tr}() + "." }}')
+            # (of the object alone: what `p` holds would keep the call from
+            # being made in the method's place)
+            end = f"{f}(self)"
         out.append(f'if n == 0 {{ return {"(self, " + end + ")" if self.pairs[tr] else end} }}')
         if other == "changed":
             out += ["var c = self", f"c.bump{self.k}_{tr}(n)"]
@@ -372,11 +381,11 @@ class Case:
         deferred blocks print goes to `want`."""
         while True:
             t = v.ty if isinstance(v, Val) else next(t for t in self.types if t.kind == {int: "int", str: "str", list: "[int]"}[type(v)])
-            how, held, made, other, new, text, defers = t.turns[tr]
+            how, held, made, other, new, text, defers, lends = t.turns[tr]
             if defers:
                 self.want.append(f"~{n}{p[0]}")
             if n == 0:
-                return v, self.show_value(v, tr) + p[0] + self.shown(p[1], "ints")
+                return v, self.show_value(v, tr) + ("." if lends else p[0] + self.shown(p[1], "ints"))
             q = {"self": v, "changed": v, "given": o, "made": new and new[1]}[other]
             if other == "changed":
                 q = self.bump(deepcopy(v), tr, n)

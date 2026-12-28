@@ -994,6 +994,32 @@ fun own58<T: Shape>(xs: [T]) -> str {
 }
 fun shown58<T: Format>(x: T, s: str) -> str { become x.format(s) }
 """)
+case("a_return_of_a_call_in_a_second_entry", """
+for n in 0..4 { print(go60(n)) }
+""", "x0-0y0 t0 2\nt1! x1-t1!y1\nx2-2y2 t2 2\n7 8 9", """
+struct Pair60 { s: str, xs: [int] }
+trait Ends60 { fun end(self, n: int, by: str) -> str }
+fun parts60(s: str, xs: [int], by: str) -> str { return f"x{xs[0]}-{xs[0]}y{xs[0]}" + " " + s + f" {xs.len()}" + by }
+fun whole60(p: Pair60, by: str) -> str { return parts60(p.s, p.xs, by) }
+fun text60(s: str, by: str) -> str { return f"{s}! x{by.len() - 1}-{s}!y1" }
+fun list60(xs: [int], by: str) -> str { return xs.map((x) => f"{x}").join(" ") + by }
+impl Ends60 for Pair60 {
+    // each call's arguments are of the object, which goes as the method does
+    fun end(self, n: int, by: str) -> str { if n == 0 { return parts60(self.s, self.xs, by) }
+        return whole60(self, by) }
+}
+impl Ends60 for str { fun end(self, n: int, by: str) -> str { return text60(self, "bc") } }
+impl Ends60 for [int] { fun end(self, n: int, by: str) -> str { return list60(self, by) } }
+fun made60(n: int) -> any Ends60 {
+    if n == 1 { return f"t{n}" }
+    if n == 3 { return [7, 8, 9] }
+    return Pair60 { s: f"t{n}", xs: [n, n] }
+}
+fun go60(n: int) -> str {
+    let o = made60(n)
+    become o.end(n, "" + "")
+}
+""")
 case("a_become_of_format", """
 for n in 0..7 { print(made59(n, if n == 1 { ".1" } else { ">6" }) + "|") }
 """, """
