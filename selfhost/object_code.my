@@ -295,8 +295,7 @@ impl Lower {
         if is_aggregate(t) {
             let s = self.new_slot(name, Type.TPtr, 8, -1, false)
             self.add(Inst.Store(s, at))
-            self.by_addr = s
-            self.by_addr_t = t
+            self.by_addr[s] = t
             self.declare_as(name, s, true)
             self.add(Inst.Bind(name, came))
             return

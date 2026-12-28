@@ -77,6 +77,8 @@ The burn tests run allocate-and-drop loops of millions of cells to prove memory 
 
 A capturing lambda allocates an environment cell: word 0 points at the record of its routines, `[drop, clone, deep]` in the data (`myla_<lifted>_env_routines`; `__env_plain_routines`, shared, when no capture owns heap: std.rt's `free`, and a plain cell's copies), the same on every target ([[MYLA-263]]), the captured values follow inline (a recursive enum too, like a variable holds it), copied and retained. Lambda bodies are emitted as separate functions `myla___lambda_<n>` whose hidden first argument is the environment; a captured name compiles to a load through it. `__func_drop` (std.rt's `func_drop`) decrements the environment's count and, at zero, calls the drop function its record names (`call_code`).
 
+A partial application `f(a, _)` is an environment with what was given and a thunk that calls `f` with all of it (`partial_ir`), by a jump where the words fit in registers or where its own came. Where they don't, a `become` through the thunk would use the stack; so `f` is compiled once more instead, `myla_f$given10`, with the given parameters read from the environment and the others from the words that come (`CodeGen.needs_given`, [[MYLA-2494]]). It owns nothing: the environment and the words are its caller's.
+
 ## Trait objects
 
 `any Shape` (D905, [[MYLA-2443]]; the checker's side: [[Architecture/Type-checker#trait-objects]]) is one word: the address of a counted cell `[method table][the value]`. The code is [[selfhost/object_code.my]], all of it lowering and IR, so every target has it by translation but for one instruction, `calltable` ([[Architecture/IR]]).
