@@ -2932,13 +2932,11 @@ pub struct Checker {
     stmt_match: bool,
     resolved: [int32: Type],        // expr node id -> resolved type (v0.8 interp side table)
     // trait objects (D897, `any A + B`): whether the program names such a
-    // type, and the first one that the back ends refuse, with `Format`
-    // (`resolve_object`); each expression that becomes an object, by its
+    // type (`resolve_object`); each expression that becomes an object, by its
     // node: the node of the cast `fill_in` puts around it, whose type in
     // `resolved` is the object's (`becomes`); and what the last mismatch
     // of one lacks, for the error that follows (`object_misfit`)
     objects: bool,
-    object_refused: Option<CheckErr>,
     object_casts: [int32: int32],
     object_misfit: Option<ObjectMisfit>,
     call_defaults: [int32: [Expr]], // call node id -> the defaults it leaves to its trailing parameters (D136)
@@ -3058,7 +3056,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], objects: false, object_refused: None, object_casts: [:], object_misfit: None, call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), twins: [:], prelude_from: 2147483647, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], objects: false, object_casts: [:], object_misfit: None, call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), twins: [:], prelude_from: 2147483647, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
@@ -13420,7 +13418,7 @@ fun warnings_of(src: str) -> [str] {
 #test(Type.TStr)[true]
 #test(Type.TBool)[true]
 #test(Type.TParam("T"))[false]
-fun is_printable(t: Type) -> bool {
+pub fun is_printable(t: Type) -> bool {
     return is_int(t) || is_float(t) || is_char(t) || is_bool(t) || is_str(t)
 }
 

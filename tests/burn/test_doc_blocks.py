@@ -15,9 +15,7 @@ must be exactly what it prints:
 a program are marked `myla fragment` and only kept apart; blocks that are
 deliberately wrong are marked `myla error` and must fail to check. A block
 using what the host lacks (`_HOST_LACKS`: Unix-domain sockets on Windows) is
-checked there but not run. A block with a trait object that has `Format`
-(`any Shape + Format`) is interpreted, and `myla build` may refuse it, with
-the one message that says so, until MYLA-2447.
+checked there but not run.
 
 The convention is on the wiki page Development/Conventions. The skill's two copies
 (`.claude/skills/myla/` and `.agents/skills/myla/`) must be identical.
@@ -49,18 +47,6 @@ _SKILL_MIRROR = os.path.join(_REPO, ".agents", "skills", "myla")
 # there but not run (Unix-domain sockets are `Unsupported` on Windows, MYLA-1040)
 _HOST_LACKS = [(re.compile(r"\bunix_(listen|connect)"), os.name == "nt",
                 "Windows has no Unix-domain sockets in std.net (MYLA-1040)")]
-
-# `myla build`'s refusal of a program with a trait object that has `Format`,
-# which only the interpreter runs until MYLA-2447: delete this with `excused`
-# then.
-_OBJECT_REFUSED = re.compile(r"^type error: a trait object with 'Format', 'any [^']+', can't be compiled yet: "
-                             r"only the interpreter runs a program with one$", re.M)
-
-
-def excused(stderr: str) -> bool:
-    """Whether a build that failed with `stderr` failed for such an object
-    alone."""
-    return _OBJECT_REFUSED.search(stderr) is not None and stderr.count("error:") == 1
 
 
 def skill_files(root: str) -> list[str]:
@@ -167,8 +153,6 @@ class Part:
             self.assertEqual(ran.stdout, want)
         exe = os.path.join(tmp, "prog")
         built = self.run_myla("build", file, "-o", exe, cwd=tmp)
-        if built.returncode != 0 and excused(built.stderr):
-            return
         self.assertEqual(built.returncode, 0, built.stderr)
         native = subprocess.run([exe], capture_output=True, text=True, cwd=tmp,
                                 stdin=subprocess.DEVNULL, timeout=60)
@@ -200,13 +184,6 @@ class Blocks(unittest.TestCase):
 
     def test_the_skill_has_blocks(self) -> None:
         self.assertGreater(sum(1 for b in blocks() if b[0].startswith(".claude")), 3)
-
-    def test_only_the_refusal_of_an_object_with_format_is_excused(self) -> None:
-        refusal = ("type error: a trait object with 'Format', 'any Format + Shape', can't be compiled yet: "
-                   "only the interpreter runs a program with one\n  --> main.my:4:14\n")
-        self.assertTrue(excused(refusal))
-        self.assertFalse(excused(refusal + "\ntype error: unknown name 'x'\n"))
-        self.assertFalse(excused("type error: unknown name 'x'\n"))
 
     def test_output_sections_are_parsed(self) -> None:
         self.assertEqual(expected_output("fun main() {}\n// output:\n// 1\n//\n// a b\n"), "1\n\na b\n")

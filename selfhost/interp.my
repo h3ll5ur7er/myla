@@ -14,7 +14,7 @@ from .checker import tracks_caller
 from .target import WINDOWS // the machine the interpreter runs on
 from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_TEST_FILE, B_PLAIN_SIZE, B_HEAP_TRIM, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES, B_RAW, B_ROTATE_LEFT, B_ROTATE_RIGHT
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
-from .checker import Fills, fd_expr
+from .checker import Fills, fd_expr, is_printable
 from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, without_apart, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
 from .anf import Norm, new_norm, stmt_suspends, body_suspends
 from .util import cp_utf8, format_specs, written_type_name
@@ -4552,6 +4552,11 @@ impl Interp {
     fun builtin_format(var self, e: Expr, v: Value, t: Option<Type>, spec_e: Expr) -> Value {
         let spec = as_str(self.eval(spec_e))
         if self.stop() { return Value.VUnit }
+        return self.format_by(e, v, t, spec)
+    }
+
+    // `builtin_format` by the spec `spec`.
+    fun format_by(var self, e: Expr, v: Value, t: Option<Type>, spec: str) -> Value {
         let class = match t { Some(Type.TInt(w, sg)) => 0, Some(Type.TFloat(w)) => 1, _ => 2 }
         let why = spec_misfit(spec, class, match t { Some(ty) => type_name(ty), None => "" })
         if why != "" {
@@ -4992,12 +4997,13 @@ impl Interp {
     // `become call`: the callee and the arguments, evaluated as a call's
     // would be, left pending for run_tail.
     fun exec_become(var self, ex: Expr) {
-        // a derived `eq` is the interpreter's own comparison, which returns
+        // a derived `eq` is the interpreter's own comparison, which returns;
+        // so does a builtin type's `format` of a `T: Format`
         match ex.kind {
             ExprKind.Call(callee, args, _) => {
                 match callee.kind {
                     ExprKind.GetField(tgt, field) => {
-                        if self.derived_eq(self.recv_key(tgt), field, args) {
+                        if self.derived_eq(self.recv_key(tgt), field, args) || field == "format" && match self.full_type_of(tgt.id) { Some(t) => is_printable(t), None => false } {
                             let v = self.eval(ex)
                             if !self.stop() {
                                 self.ctrl = Ctrl.CReturn
@@ -5022,6 +5028,16 @@ impl Interp {
         }
         self.env_tail = -1
         match t {
+            // a builtin type's `format`, which nobody wrote: it returns
+            TailCall.TMethod(-1, Value.VObject(ot, v), argv) => {
+                if self.stop() { return }
+                let s = self.format_by(ex, v, Some(ot), as_str(argv[0]))
+                if !self.stop() {
+                    self.ctrl = Ctrl.CReturn
+                    self.ctrl_val = s
+                }
+                return
+            },
             TailCall.TFunc(fi, argv) => {
                 self.env_tail = self.env_of(fi, ex.id, None)
                 self.env_tail_fi = fi
@@ -5599,6 +5615,8 @@ impl Interp {
         match v {
             Value.VStruct(n, fns, fvs) => { return self.user_format(v, spec, t) },
             Value.VEnum(en, vr, pl) => { return self.user_format(v, spec, t) },
+            // (printable through an object or a bound alone, by its impl)
+            Value.VSB(bs) => { return self.user_format(v, spec, t) },
             Value.VObject(ot, x) => { return self.format_spec_value(x, Some(ot), spec) },
             _ => {},
         }

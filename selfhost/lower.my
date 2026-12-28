@@ -43,7 +43,7 @@ from .ir_util import is_char_type
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors as vectors  // `vec` and what it needs, methods of Lower
 import .int_ops as int_ops  // `int_op`, a method of Lower
-from .object_code import ObjectUse, call_inst  // and `into_object`, `object_call`, methods of Lower
+from .object_code import ObjectUse, call_inst, is_plain_spec, ANY_FORMAT  // and `into_object`, `object_call`, `object_format`, methods of Lower
 from .objects import is_object
 from .parser import fused_compound
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
@@ -4256,7 +4256,18 @@ impl Lower {
                 if !cg.has_func(mname) {
                     if field == "eq" && args.len() == 1 && cg.derived_eq_routine(key) { return self.derived_eq(cg, mname, recv, args[0], tail) }
                     // `x.format(spec)` of a builtin `T: Format` (MYLA-544)
-                    if field == "format" && args.len() == 1 && !is_struct_or_enum_t(cg.type_of(recv.id)) { return self.builtin_format(cg, recv, args[0], Pos { line: e.line, col: e.col, file: 0 }) }
+                    if field == "format" && args.len() == 1 && !is_struct_or_enum_t(cg.type_of(recv.id)) {
+                        let text = self.builtin_format(cg, recv, args[0], Pos { line: e.line, col: e.col, file: 0 })
+                        // it calls nothing that comes back: with `become` it returns
+                        if tail {
+                            self.retain_or_take(cg, Type.TStr, text)
+                            self.drop_temps(0)
+                            self.drop_owners(0)
+                            self.exit_fn(text, false)
+                            self.tailed = true
+                        }
+                        return text
+                    }
                     // a tuple's `hash` is the language's (D163)
                     let rt = cg.type_of(recv.id)
                     if field == "hash" && args.len() == 1 && (is_unit(rt) || is_compound_eq_t(rt)) && !is_list_t(rt) && !tail {
@@ -4740,6 +4751,7 @@ impl Lower {
             let through = self.object_receiver(sig, params[0], vals)
             methods = through.0
             vals = through.1
+            if sig.name == ANY_FORMAT && !is_plain_spec(argv[1]) { self.spec_fits(self.object_misfit(cg, methods, table, vals), Pos { line: e.line, col: e.col, file: 0 }) }
         }
         if tail {
             // the checker counts a value of a type parameter as one word; an
@@ -5650,41 +5662,39 @@ impl Lower {
     }
 
     // One hole's text (D139): a value of a type with its own `format`
-    // through it, the spec passed as it is; else the print form, formatted by
-    // the spec with std.fmt (as the interpreter does), a new string the
-    // statement owns.
+    // through it, the spec passed as it is, an object's by its method table;
+    // else the print form, formatted by the spec with std.fmt (as the
+    // interpreter does), a new string the statement owns.
     fun render_spec(var self, cg: CodeGen, arg: Expr, spec: str) -> int32 {
         let t = cg.type_of(arg.id)
-        if is_struct_or_enum_t(t) { return self.user_format(cg, arg, t, spec) }
+        if is_struct_or_enum_t(t) || is_sb_t(t) { return self.user_format(cg, arg, t, spec) }
+        if is_object(t) { return self.object_format(cg, arg, t, spec) }
         if spec == "" { return self.render(cg, arg) }
-        var name = "std$fmt$fmt_text"
-        var vals: [int32] = []
+        var (name, vals) = self.spec_call(cg, t, self.expr(cg, arg))
+        if !cg.has_func(name) { return self.unsupported("a format spec without std.fmt") }
+        vals.push(self.str_const(spec))
+        return self.call_owning(cg, name, vals)
+    }
+
+    // The function of std.fmt that formats the value `v` of the builtin type
+    // `t` by a spec, and its arguments but the last, the spec.
+    fun spec_call(var self, cg: CodeGen, t: Type, v: int32) -> (str, [int32]) {
+        let i64 = Type.TInt(64, true)
         match t {
             Type.TInt(w, sg) => {
-                name = "std$fmt$fmt_int"
-                let v = self.expr(cg, arg)
-                let v64 = self.temp(Type.TInt(64, true))
-                self.add(Inst.Cast(v64, t, Type.TInt(64, true), v))
-                vals = [v64, self.int_const(w), self.konst(Type.TBool, if sg { 1 } else { 0 })]
+                let v64 = self.temp(i64)
+                self.add(Inst.Cast(v64, t, i64, v))
+                return ("std$fmt$fmt_int", [v64, self.int_const(w), self.konst(Type.TBool, if sg { 1 } else { 0 })])
             },
             Type.TFloat(w) => {
-                name = "std$fmt$fmt_float"
-                let v = self.expr(cg, arg)
-                var extra = 17
-                if w == 32 { extra = 9 }
+                let extra = if w == 32 { 9 } else { 17 }
                 let v64 = self.widened(t, v)
                 let text = self.temp(Type.TStr)
                 self.rt_call(cg, text, "__float_to_str", [v64, self.int_const(extra)])
-                let owned_text = self.owned_value(cg, text, Type.TStr)
-                vals = [v64, owned_text]
+                return ("std$fmt$fmt_float", [v64, self.owned_value(cg, text, Type.TStr)])
             },
-            _ => { vals = [self.render(cg, arg)] },
+            _ => { return ("std$fmt$fmt_text", [self.render_value(cg, t, v)]) },
         }
-        if !cg.has_func(name) { return self.unsupported("a format spec without std.fmt") }
-        let sv = self.temp(Type.TStr)
-        self.add(Inst.Str(sv, spec))
-        vals.push(sv)
-        return self.call_owning(cg, name, vals)
     }
 
     // `x.format(spec)` of a printable builtin value, `x: T` with `T: Format`
@@ -5694,52 +5704,36 @@ impl Lower {
     // call's place.
     fun builtin_format(var self, cg: CodeGen, arg: Expr, sp: Expr, at: Pos) -> int32 {
         let t = cg.type_of(arg.id)
-        var name = "std$fmt$fmt_text"
-        var vals: [int32] = []
-        match t {
-            Type.TInt(w, sg) => {
-                name = "std$fmt$fmt_int"
-                let v = self.expr(cg, arg)
-                let v64 = self.temp(Type.TInt(64, true))
-                self.add(Inst.Cast(v64, t, Type.TInt(64, true), v))
-                vals = [v64, self.int_const(w), self.konst(Type.TBool, if sg { 1 } else { 0 })]
-            },
-            Type.TFloat(w) => {
-                name = "std$fmt$fmt_float"
-                let v = self.expr(cg, arg)
-                var extra = 17
-                if w == 32 { extra = 9 }
-                let v64 = self.widened(t, v)
-                let text = self.temp(Type.TStr)
-                self.rt_call(cg, text, "__float_to_str", [v64, self.int_const(extra)])
-                let owned_text = self.owned_value(cg, text, Type.TStr)
-                vals = [v64, owned_text]
-            },
-            _ => { vals = [self.render(cg, arg)] },
-        }
+        var (name, vals) = self.spec_call(cg, t, self.expr(cg, arg))
         if !cg.has_func(name) { return self.unsupported("a format spec without std.fmt") }
         let spec = self.expr(cg, sp)
-        if cg.has_func("std$fmt$spec_misfit") {
-            // a spec that isn't one, or doesn't fit the type, is the
-            // caller's: reported here, as the interpreter does, not inside
-            // std.fmt (D183, MYLA-565)
-            let class = match t { Type.TInt(w, sg) => 0, Type.TFloat(w) => 1, _ => 2 }
-            let found = self.temp(Type.TStr)
-            self.add(Inst.Str(found, type_name(t)))
-            let why = self.call_owning(cg, "std$fmt$spec_misfit", [spec, self.int_const(class), found])
-            let n = self.temp(Type.TInt(32, true))
-            self.add_load(n, why, 0)
-            let fine = self.temp(Type.TBool)
-            self.add(Inst.Cmp(fine, "==", Type.TInt(32, true), n, self.int_const(0)))
-            let bad = self.new_block()
-            let ok = self.new_block()
-            self.finish(Term.Br(fine, ok, bad))
-            self.start(bad)
-            self.finish(Term.Panic(why, at))
-            self.start(ok)
-        }
+        if cg.has_func("std$fmt$spec_misfit") { self.spec_fits(self.spec_misfit(cg, t, spec), at) }
         vals.push(spec)
         return self.call_owning(cg, name, vals)
+    }
+
+    // Why the spec `spec` isn't one, or doesn't fit the builtin type `t`: ""
+    // when it does.
+    fun spec_misfit(var self, cg: CodeGen, t: Type, spec: int32) -> int32 {
+        let class = match t { Type.TInt(w, sg) => 0, Type.TFloat(w) => 1, _ => 2 }
+        let found = self.str_const(type_name(t))
+        return self.call_owning(cg, "std$fmt$spec_misfit", [spec, self.int_const(class), found])
+    }
+
+    // The runtime error `why` at `at` unless it is "": a spec given to
+    // `format` is the caller's, reported there, as the interpreter does, not
+    // inside std.fmt (D183, MYLA-565).
+    fun spec_fits(var self, why: int32, at: Pos) {
+        let n = self.temp(Type.TInt(32, true))
+        self.add_load(n, why, 0)
+        let fine = self.temp(Type.TBool)
+        self.add(Inst.Cmp(fine, "==", Type.TInt(32, true), n, self.int_const(0)))
+        let bad = self.new_block()
+        let ok = self.new_block()
+        self.finish(Term.Br(fine, ok, bad))
+        self.start(bad)
+        self.finish(Term.Panic(why, at))
+        self.start(ok)
     }
 
     // `x.format(spec)` of a value of a type implementing `Format` (D139).
@@ -5747,7 +5741,7 @@ impl Lower {
         let name = format("{}.format", cg.type_key(t))
         if !cg.has_func(name) { return self.unsupported("format of a value without a 'format' method") }
         let sig = cg.sig_of(name)
-        let p = self.addr(cg, arg)
+        let p = if is_aggregate(t) { self.addr(cg, arg) } else { self.expr(cg, arg) }
         var vals: [int32] = []
         if cg.has_byval(sig) && cg.byval_param(sig, 0, t) { for w in self.value_words(cg, t, p) { vals.push(w) } } else { vals.push(p) }
         let sv = self.temp(Type.TStr)
@@ -5800,12 +5794,14 @@ impl Lower {
     // The print form of a printable value as a string: a string itself
     // (borrowed), or a new one the statement owns.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("(a, 'c')"))[1]
-    fun render(var self, cg: CodeGen, arg: Expr) -> int32 {
-        let t = cg.type_of(arg.id)
+    fun render(var self, cg: CodeGen, arg: Expr) -> int32 { return self.render_value(cg, cg.type_of(arg.id), self.expr(cg, arg)) }
+
+    // `render` of the value `x` of the type `t`.
+    fun render_value(var self, cg: CodeGen, t: Type, x: int32) -> int32 {
         var helper = ""
         var extra = -1
         match t {
-            Type.TStr => { return self.expr(cg, arg) },
+            Type.TStr => { return x },
             Type.TBool => { helper = "__bool_to_str" },
             Type.TInt(w, s) => {
                 if s { helper = "__int_to_str" } else { helper = "__uint_to_str" }
@@ -5817,7 +5813,7 @@ impl Lower {
             Type.TChar => { helper = "__char_to_str" },
             _ => { return self.unsupported("format of a value that isn't a scalar or a string") },
         }
-        let v = self.widened(t, self.expr(cg, arg))
+        let v = self.widened(t, x)
         var rargs = [v]
         if extra >= 0 { rargs.push(self.int_const(extra)) }
         let d = self.temp(Type.TStr)
@@ -6110,7 +6106,7 @@ impl Lower {
     fun print(var self, cg: CodeGen, arg: Expr) -> int32 {
         let t = cg.type_of(arg.id)
         // a type with its own form: printed as `print(f"{x}")` (D159)
-        if is_struct_or_enum_t(t) {
+        if is_struct_or_enum_t(t) || is_object(t) {
             let text = Expr { id: arg.id, line: arg.line, col: arg.col, sp: arg.sp, kind: ExprKind.StrLit("{}") }
             let s = self.format_call(cg, [text, arg])
             let f = myla_runtime_function(0, "__print_str")
