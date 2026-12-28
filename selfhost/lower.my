@@ -4751,7 +4751,7 @@ impl Lower {
             let through = self.object_receiver(sig, params[0], vals)
             methods = through.0
             vals = through.1
-            if sig.name == ANY_FORMAT && !is_plain_spec(argv[1]) { self.spec_fits(self.object_misfit(cg, methods, vals), Pos { line: e.line, col: e.col, file: 0 }) }
+            if sig.name == ANY_FORMAT && !is_plain_spec(argv[1]) { self.spec_fits(self.object_misfit(cg, methods, table, vals), Pos { line: e.line, col: e.col, file: 0 }) }
         }
         if tail {
             // the checker counts a value of a type parameter as one word; an
@@ -5667,7 +5667,7 @@ impl Lower {
     // interpreter does), a new string the statement owns.
     fun render_spec(var self, cg: CodeGen, arg: Expr, spec: str) -> int32 {
         let t = cg.type_of(arg.id)
-        if is_struct_or_enum_t(t) { return self.user_format(cg, arg, t, spec) }
+        if is_struct_or_enum_t(t) || is_sb_t(t) { return self.user_format(cg, arg, t, spec) }
         if is_object(t) { return self.object_format(cg, arg, t, spec) }
         if spec == "" { return self.render(cg, arg) }
         var (name, vals) = self.spec_call(cg, t, self.expr(cg, arg))
@@ -5741,7 +5741,7 @@ impl Lower {
         let name = format("{}.format", cg.type_key(t))
         if !cg.has_func(name) { return self.unsupported("format of a value without a 'format' method") }
         let sig = cg.sig_of(name)
-        let p = self.addr(cg, arg)
+        let p = if is_aggregate(t) { self.addr(cg, arg) } else { self.expr(cg, arg) }
         var vals: [int32] = []
         if cg.has_byval(sig) && cg.byval_param(sig, 0, t) { for w in self.value_words(cg, t, p) { vals.push(w) } } else { vals.push(p) }
         let sv = self.temp(Type.TStr)

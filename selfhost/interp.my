@@ -5615,6 +5615,8 @@ impl Interp {
         match v {
             Value.VStruct(n, fns, fvs) => { return self.user_format(v, spec, t) },
             Value.VEnum(en, vr, pl) => { return self.user_format(v, spec, t) },
+            // (printable through an object or a bound alone, by its impl)
+            Value.VSB(bs) => { return self.user_format(v, spec, t) },
             Value.VObject(ot, x) => { return self.format_spec_value(x, Some(ot), spec) },
             _ => {},
         }

@@ -912,6 +912,28 @@ class Programs(unittest.TestCase):
         """D900: what a task or an actor's method gets is its own."""
         self.assertEqual(run_source_both_now(TASKS), ("4 106 102 1 101\n108\n109 108 101\n", "", 0))
 
+    def test_a_format_written_for_a_built_in_type(self) -> None:
+        """A number's hole is the language's, whatever `impl Format for int`
+        says, and `x.format(spec)` calls the impl: of the value and of an
+        object alike (MYLA-2447). A builder prints by its impl alone."""
+        source = """
+impl Format for int { fun format(self, spec: str) -> str { return "mine:" + spec } }
+impl Format for StringBuilder { fun format(self, spec: str) -> str { return self.build() + ":" + spec } }
+fun hole<T: Format>(x: T) -> str { return f"{x:7}" }
+fun main() {
+    let o: any Format = 5
+    print(5)
+    print(o)
+    print(f"{o}{o:3} {5}{5:3} {o.format("x")} {5.format("x")} {o.format("")}")
+    var made = StringBuilder()
+    made.append("s")
+    let b: any Format = made
+    print(b)
+    print(f"{b:2} {b.format("3")} {hole(made)} {hole(5)}{hole(o)}")
+}
+"""
+        self.assertEqual(run_source_both_now(source), ("5\n5\n5  5 5  5 mine:x mine:x mine:\ns:\ns:2 s:3 s:7       5      5\n", "", 0))
+
     def test_a_task_s_objects_print(self) -> None:
         """MYLA-2447: an object with `Format` in a task's hands and an actor's."""
         self.assertEqual(run_source_both_now(PRINTED_IN_TASKS), (
@@ -1037,7 +1059,7 @@ class Programs(unittest.TestCase):
                   "trait Mark { fun mark(self) -> int }\nimpl Mark for bool { fun mark(self) -> int { return 1 } }\n"
                   "fun main() {\n    let xs: [any Format] = [Own { n: 1 }, 5, \"s\"]\n    for x in xs { print(x) }\n"
                   "    let m: any Mark = true\n    print(m.mark())\n    CALL\n}\n")
-        for call, misfits in [("", []), ('print(xs[1].format(">3"))', ["__object_fits", "__object_.i32.misfit", "__object_.str.misfit"])]:
+        for call, misfits in [("", []), ('print(xs[1].format(">3"))', ["__object_fits", "__object_.i32_misfit", "__object_.str_misfit"])]:
             with tempfile.TemporaryDirectory() as tmp:
                 path = write_program(tmp, source.replace("CALL", call))
                 asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
@@ -1046,9 +1068,9 @@ class Programs(unittest.TestCase):
                 last[m[1]] = [w.split()[1].removeprefix("myla_") for w in m[2].splitlines()][4:]
             for t in last:
                 last[t] = [w for w in last[t] if w != "0"]
-            want = {"Own": ["Own.format"], ".i32": ["__object_.i32.format"], ".str": ["__object_.str.format"]}
+            want = {"Own": ["Own.format"], ".i32": ["__object_.i32_format"], ".str": ["__object_.str_format"]}
             for t, misfit in zip(want, misfits):
-                want[t].append(misfit)
+                want[t] += [*want[t], misfit]
             self.assertEqual({t: sorted(ws) for t, ws in last.items()}, {**{t: sorted(ws) for t, ws in want.items()}, ".bool": ["__object_.bool.mark"]})
             self.assertEqual("spec_misfit:" in asm, bool(misfits))
 

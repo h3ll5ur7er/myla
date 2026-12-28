@@ -5077,7 +5077,7 @@ pub fun type_job_name(w: Want) -> str {
     if w.kind == 12 { return "__mput_" + mono_token(w.t) }
     if w.kind == 13 { return "__mkeys_" + mono_token(w.t) }
     if w.kind == 14 { return "__krepr_" + mono_token(w.t) }
-    if w.kind == 15 { return object_name_of(w.t) + ".format" }
+    if w.kind == 15 { return object_name_of(w.t) + "_format" }
     return "__eq_" + mono_token(w.t)
 }
 
