@@ -512,8 +512,12 @@ fun misfit_ir(cg: CodeGen, o: ObjectType) -> Routine {
     return returns_str(lw, cg, s)
 }
 
+// `ANY_SPEC`: "", whatever it is given. The two parameters are the call's:
+// wasm32 checks a function's type where it calls through a table.
 fun any_spec_ir() -> Routine {
     var lw = routine(ANY_SPEC, Some(Type.TStr))
+    let p = lw.new_slot("p", Type.TPtr, 8, 0, false)
+    let spec = lw.new_slot("spec", Type.TStr, 8, 1, false)
     lw.finish(Term.Ret(lw.str_const("")))
     return Routine { f: lw.f, wants: lw.wants }
 }
