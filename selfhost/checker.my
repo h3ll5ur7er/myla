@@ -4826,7 +4826,10 @@ impl Checker {
         return Ok(0)
     }
 
-    #test(checker_on("struct P { x: int, y: int }"), type_expr_of("[str]"), "Name", [], fun_of("fun g() { print(1) }"), 60)[Ok(0)]
+    // The method `m` of the impl `impl_id` on `target_te`, which is `target`
+    // (the error type where it didn't resolve), in the tables.
+    #test(checker_on("struct P { x: int, y: int }"), type_expr_of("[str]"), Type.TList(Type.TStr), "Name", [], fun_of("fun g() { print(1) }"), 60)[Ok(0)]
+    #test(checker_on("struct P { x: int, y: int }"), type_expr_of("P"), Type.TError, "P", [], fun_of("fun g<T>() { print(1) }"), 60)[Ok(0)]
     fun register_method(var self, target_te: TypeExpr, target: Type, key: str, impl_tps: [TypeParam], m: FunData, impl_id: int32) -> Result<int32, CheckErr> {
         let mangled = format("{}.{}", key, m.name)
         var combined_names: [str] = []
