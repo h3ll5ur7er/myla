@@ -815,7 +815,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.**
+**Decision.** `any Shape` meets the bound `T: Shape`.
 
 **Rationale.** std's generic functions work with objects unchanged, with one instance for all. Alternative: keep the two apart.
 
@@ -905,7 +905,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.**
+**Decision.** std.simd has no `float64x2` to or from 64-bit integers and no product of 64-bit lanes.
 
 **Rationale.** No instruction on every target (SSE2 and wasm32 lack the first, x86-64 and aarch64 the second). Alternative: bodies without instructions, slower than the plain loop.
 
@@ -923,7 +923,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-28*
 
-**Decision.**
+**Decision.** std.int's `min` and `max`, std's searches and its sort stay an `if`.
 
 **Rationale.** With `select` they gain on random data and lose on orderly data: a sort of 50,000 random ints 5.8 to 4.0 ms, of sorted ones 1.3 to 2.2 ms. Alternative: favour random data.
 
@@ -1580,7 +1580,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-26*
 
-**Decision.** 
+**Decision.** `-g`, `--no-inline` and async functions keep the plain loop.
 
 **Rationale.** Code built for a debugger stays one to one with its source; async functions' frames are left for later ([[MYLA-1919]]).
 
@@ -1589,7 +1589,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-26*
 
-**Decision.** 
+**Decision.** Checked builds move the indexes' overflow checks out too.
 
 **Rationale.** `myla run` and `myla test` gain as much as `myla build`: a checked matrix product takes 0.49 ns a step instead of 0.93 ([[MYLA-1919]]).
 
@@ -3695,7 +3695,7 @@ Add a row at the top with the next number (D926, …; D880, D887, D898, D906, D9
 
 *2026-12-09*
 
-**Decision.** 
+**Decision.** A state field's type derives `Json`, and a parameter and a state field can't share a name.
 
 **Rationale.** A view's state is stored as a slot's is (D390); one name for two things in `body` would have no good answer
 
