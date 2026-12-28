@@ -2051,6 +2051,11 @@ impl Lower {
         let fr = self.temp(Type.TPtr)
         self.add(Inst.Call(fr, ct.name + "__new", vals))
         self.end_temps()
+        // the receiver moves into the frame: the place, which nobody reads
+        // while this function waits, lets go of its value, so that the
+        // method's writes don't copy what the two would share (MYLA-2487). An
+        // actor's keeps it, as the actor's other calls read it meanwhile
+        if back && !in_actor { self.drop_place(cg, argv[0], ct.params[0]) }
         var rt = Type.TBool
         var has = false
         var self_off = FRAME_RESULT
@@ -2067,26 +2072,37 @@ impl Lower {
         }
         let held = self.run_frame(cg, k, name, fr, ct.name, has, rt, back)
         if back {
-            // the receiver's old value goes, the method's `self` moves in,
-            // then the callee's frame (kept by `run_frame` for it) is freed
+            // the method's `self` moves back in, then the callee's frame (kept
+            // by `run_frame` for it) is freed
             let done = self.temp(Type.TPtr)
             self.add(Inst.Load(done, held))
             let t = ct.params[0]
-            let local = match argv[0].kind {
-                ExprKind.Name(n) => self.lookup(n)
-                _ => -1
-            }
-            var dst = -1
-            if local >= 0 && self.f.slots[local].owns {
-                self.add(Inst.DropSlot(t, local))
-                dst = self.slot_addr(local)
-            } else {
-                dst = self.place(cg, argv[0])
-                if cg.owns_heap(t) { self.add(Inst.DropAt(t, dst)) }
-            }
+            if in_actor { self.drop_place(cg, argv[0], t) }
+            let local = self.owned_local(argv[0])
+            let dst = if local >= 0 { self.slot_addr(local) } else { self.place(cg, argv[0]) }
             self.add(Inst.Copy(dst, self.offset(done, self_off), cg.size(t)))
             self.add(Inst.Rt(-1, "__free", [done]))
         }
+    }
+
+    // The slot of the local variable `e` that owns its value, or -1.
+    #test(lower_on(), expr_of("a.b[0]"))[-1]
+    fun owned_local(self, e: Expr) -> int32 {
+        let s = match e.kind {
+            ExprKind.Name(n) => self.lookup(n)
+            _ => -1
+        }
+        return if s >= 0 && self.f.slots[s].owns { s } else { -1 }
+    }
+
+    // The value of type `t` at the place `e` released: another moves in next.
+    fun drop_place(var self, cg: CodeGen, e: Expr, t: Type) {
+        let local = self.owned_local(e)
+        if local >= 0 {
+            self.add(Inst.DropSlot(t, local))
+            return
+        }
+        if cg.owns_heap(t) { self.add(Inst.DropAt(t, self.place(cg, e))) }
     }
 
     // Whether `e` is a local variable or a field of one, through structs

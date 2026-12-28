@@ -1,0 +1,232 @@
+// MYLA-2487: an awaited `var self` method of a struct takes its receiver along
+// and gives it back when it ends: what the variable, field or list element is
+// afterwards, however the call went, and that nobody else sees the difference
+import std.task as task
+
+enum Chain { End, Link(str, Chain) }
+
+struct Log { lines: [str], seen: [str: int], chain: Chain, last: str }
+
+struct Box<T> { items: [T], n: int }
+
+struct Desk { log: Log, logs: [Log], name: str }
+
+fun new_log() -> Log { return Log { lines: [], seen: [:], chain: Chain.End, last: "" } }
+
+fun links(c: Chain) -> int {
+    return match c {
+        End => 0
+        Link(_, rest) => 1 + links(rest)
+    }
+}
+
+impl Log {
+    fun put(var self, s: str) {
+        self.lines.push(s)
+        self.seen[s] = self.lines.len()
+        self.chain = Chain.Link(s, self.chain)
+        self.last = s + "!"
+    }
+
+    fun show(self) -> str { return f"{self.lines.join(",")} {self.seen.len()} {links(self.chain)} {self.last}" }
+
+    async fun add(var self, s: str) -> int {
+        self.put(s)
+        return self.lines.len()
+    }
+
+    // suspends before, between and after its writes
+    async fun slow(var self, s: str) -> [str] {
+        await task.yield()
+        self.put(s)
+        await task.sleep(1)
+        self.put(s + s)
+        await task.yield()
+        return self.lines
+    }
+
+    // without a result
+    async fun quiet(var self, s: str) {
+        await task.yield()
+        self.put(s)
+    }
+
+    // until it is cancelled
+    async fun wait(var self, s: str) -> str {
+        self.put(s)
+        while !task.cancelled() { await task.sleep(1) }
+        self.put("stopped")
+        return self.last
+    }
+
+    // takes a copy of itself and one of its lists
+    async fun join(var self, o: Log, more: [str]) -> int {
+        await task.yield()
+        for l in o.lines { self.put(l + "o") }
+        for l in more { self.put(l + "m") }
+        return o.lines.len() * 10 + more.len()
+    }
+
+    // calls itself, on itself
+    async fun down(var self, n: int) -> int {
+        if n == 0 { return self.lines.len() }
+        self.put(f"d{n}")
+        return await self.down(n - 1)
+    }
+
+    async fun early(var self, n: int) -> Result<int, str> {
+        self.put(f"e{n}")
+        let m = (await self.checked(n))?
+        self.put("on")
+        return Ok(m)
+    }
+
+    async fun checked(var self, n: int) -> Result<int, str> {
+        self.put(f"c{n}")
+        await task.yield()
+        if n > 1 { return Err("too many") }
+        return Ok(n)
+    }
+}
+
+impl<T> Box<T> {
+    async fun push(var self, x: T) -> T {
+        self.items.push(x)
+        await task.yield()
+        self.n += 1
+        return x
+    }
+}
+
+impl Desk {
+    async fun both(var self, s: str) -> int {
+        let a = await self.log.add(s)
+        let b = await self.logs[self.logs.len() - 1].slow(s)
+        return a * 100 + b.len()
+    }
+}
+
+actor Office { log: Log, logs: [Log] }
+
+impl Office {
+    async fun note(var self, s: str) -> int {
+        let a = await self.log.slow(s)
+        let b = await self.logs[1].add(s)
+        // a variable that shares the state's lists
+        var mine = self.log
+        let c = await mine.slow("mine")
+        return a.len() * 100 + b * 10 + c.len()
+    }
+    fun show(self) -> str { return f"{self.log.show()} | {self.logs[0].show()} | {self.logs[1].show()}" }
+    // readable while a method works on the log
+    fun lines(self) -> int { return self.log.lines.len() + self.log.chain_len() }
+}
+
+impl Log {
+    fun chain_len(self) -> int { return links(self.chain) }
+}
+
+async fun waiting(s: str) -> str {
+    var log = new_log()
+    log.put("before")
+    let r = await log.wait(s)
+    return f"{r} {log.show()}"
+}
+
+async fun read_often(o: Office) -> bool {
+    var ok = true
+    for i in 0..50 { ok = ok && await o.lines() % 2 == 0 }
+    return ok
+}
+
+async fun main() {
+    // a variable, and copies of it from before
+    var log = new_log()
+    log.put("a")
+    let before = log
+    print(await log.add("b"))
+    let middle = log
+    print((await log.slow("c")).join("+"))
+    await log.quiet("q")
+    print(log.show())
+    print(before.show())
+    print(middle.show())
+    // itself and a part of itself as arguments
+    print(await log.join(log, log.lines))
+    print(log.show())
+    print(await log.down(3))
+    print(log.lines.len())
+    // left early, by `?` too
+    print((await log.early(2)).unwrap_or(-1))
+    print((await log.early(1)).unwrap_or(-1))
+    print(log.lines.join(","))
+    // the result into the receiver
+    log.last = await log.wait_not("w")
+    print(log.last)
+
+    // an element of a list that a copy shares, by an index computed once
+    var logs = [new_log(), before, before]
+    let kept = logs
+    var i = 0
+    print((await logs[^1].slow("x")).join("+"))
+    print(await logs[i + 1].add("y"))
+    for l in logs { print(l.show()) }
+    for l in kept { print(l.show()) }
+
+    // fields, of a method's own receiver too
+    var desk = Desk { log: before, logs: logs, name: "desk" }
+    let old = desk
+    print(await desk.both("z"))
+    print(await desk.log.add("w"))
+    print(f"{desk.log.show()} | {desk.logs[2].show()} | {desk.name}")
+    print(f"{old.log.show()} | {old.logs[2].show()} | {old.name}")
+
+    // a generic struct's
+    var box = Box { items: [["1"]], n: 0 }
+    for k in 0..3 { let _ = await box.push([f"{k}", "b"]) }
+    print(f"{box.n} {box.items.len()} {box.items[3].join("")}")
+
+    // cancelled and timed out: what the method did until then stays
+    async let w = waiting("asked")
+    await task.sleep(3)
+    task.cancel(w)
+    print(await w)
+    print((await task.timeout(5, async () => await waiting("late"))).unwrap_or("none"))
+    var held = new_log()
+    held.put("held")
+    let out = await task.timeout(5, async () => {
+        var mine = held
+        return await mine.wait("mine") + mine.show()
+    })
+    print(out.unwrap_or("none"))
+    print(held.show())
+
+    // a child that captured the receiver before the call
+    async let c = waiting_copy(log)
+    print((await log.slow("after")).len())
+    print(await c == log.lines.len() - 2)
+
+    // in an actor's state others read meanwhile
+    let o = Office { log: before, logs: [before, new_log()] }
+    async let r1 = read_often(o)
+    async let n1 = o.note("n")
+    print(await n1)
+    print(await r1)
+    print(await o.show())
+    print(before.show())
+}
+
+async fun waiting_copy(l: Log) -> int {
+    var mine = l
+    await task.yield()
+    let n = await mine.add("copy")
+    return n - 1
+}
+
+impl Log {
+    async fun wait_not(var self, s: str) -> str {
+        self.put(s)
+        await task.yield()
+        return self.lines.join("")
+    }
+}
