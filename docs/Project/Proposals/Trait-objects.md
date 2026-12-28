@@ -1,6 +1,8 @@
 # Trait objects
 
-What it would mean for Myla to let a trait be used as a type: a parameter, a field or a list that takes any value whose type has the trait, without a type parameter. The owner's question of 27 December 2026, read from the code and measured that day at `cc4dd294`. Nothing here is decided. Part of [[Project/Proposals]].
+What it would mean for Myla to let a trait be used as a type: a parameter, a field or a list that takes any value whose type has the trait, without a type parameter. The owner's question of 27 December 2026, read from the code and measured that day at `cc4dd294`. Part of [[Project/Proposals]].
+
+**Revised on 28 December 2026** after the owner's first answers. D906: several traits are allowed, `Read + Seek`, as in a bound; the first version of this page had refused it. D898, the spelling, is open: section 2 compares `any Shape` with the bare name `Shape`. The other sections write `any`; with the bare name, leave the word out. The rest isn't decided.
 
 [TOC]
 
@@ -17,9 +19,11 @@ let shapes: [any Shape] = [Square { side: 2.0 }, Circle { radius: 1.0 }]
 for s in shapes { print(describe(s)) }
 ```
 
-**The recommendation is to build it**, small: `any Trait` with one trait, value semantics like everything else, no downcast, no references. It closes a real hole: Myla has no way today to keep *a value with state and several methods whose type is not known* in a field or a list without writing an enum by hand.
+**The recommendation is to build it**, small: one or several traits, value semantics like everything else, no downcast, no references. It closes a real hole: Myla has no way today to keep *a value with state and several methods whose type is not known* in a field or a list without writing an enum by hand.
 
-**What it costs.** Not a new runtime: an object can be laid out like a closure's environment, which every back end already counts, frees and copies between tasks. About 1,600 to 2,300 lines of compiler and 700 to 1,000 of tests, most of it in the checker and the lowering. A call costs about what a call of a function value costs, measured with a stand-in at 1.6 ns against 2.1. Programs that don't use it don't change.
+**What it costs.** Not a new runtime: an object can be laid out like a closure's environment, which every back end already counts, frees and copies between tasks. About 1,750 to 2,550 lines of compiler and 800 to 1,150 of tests, most of it in the checker and the lowering. A call costs about what a call of a function value costs, measured with a stand-in at 1.6 ns against 2.1. Programs that don't use it don't change.
+
+**What `+` adds.** Nothing when the program runs, if the method table belongs to the concrete type and not to a pair of type and trait. An object of `Read + Seek` is then an object of `Read` as it stands. It costs 150 to 250 lines, nearly all in the checker, and some empty places in the tables (section 5).
 
 **What it doesn't give.** A shared service. An object is a value, so two holders of one `any Store` have two stores (section 3). Services with shared state stay actors, and an actor behind a trait needs [[MYLA-434]] first.
 
@@ -183,20 +187,99 @@ So a type more costs about 6 KB and 8 ms here, and one shared instance saves 14 
 
 ## 2. Syntax
 
-### The type
+### The two spellings side by side
 
-| | Parameter | Field, list, result | Judgement |
+```myla fragment
+// with a word                                      // the bare name
+fun describe(s: any Shape) -> str                   fun describe(s: Shape) -> str
+let shapes: [any Shape] = [square, circle]          let shapes: [Shape] = [square, circle]
+let input: any Read = gzip_reader(f)                let input: Read = gzip_reader(f)
+fun index(r: any Read + Seek) -> Index              fun index(r: Read + Seek) -> Index
+struct Converter { clock: any Clock }               struct Converter { clock: Clock }
+let next: Option<any Read + Seek> = None            let next: Option<Read + Seek> = None
+let f: (any Read + Seek) -> int = size              let f: (Read + Seek) -> int = size
+circles.map((c) => c as any Shape)                  circles.map((c) => c as Shape)
+```
+
+`dyn Shape` is out: the owner dislikes it, and it names the mechanism. `some Shape` means the opposite, *one* type that the compiler knows, and is D907.
+
+What both share: a generic trait takes its arguments (`Iterator<int>`), a module's trait its module (`json.ToJson`), `+` joins several, and a name for a combination is a `typealias`.
+
+### How others do it
+
+| | Today | How they got there |
+| --- | --- | --- |
+| Go | bare: `func Load(r io.Reader)` | From the start. Since generics (1.18) the same interfaces are also constraints, `[T Shape]`. An interface that only makes sense as a constraint is an error as a variable's type |
+| Java, C#, Kotlin, TypeScript | bare | Every object is a reference and most calls are indirect anyway, so there is nothing to mark |
+| Rust | `dyn Shape` | Bare at first. `dyn` came in 2018, and the bare name is an error since the 2021 edition |
+| Swift | both | Bare at first. `any` came in 5.6, and is required for protocols with `Self` or associated types. Requiring it everywhere was planned for Swift 6 and put off to a later language mode, because it breaks existing programs |
+
+Rust's reasons ([RFC 2113](https://github.com/rust-lang/rfcs/blob/master/text/2113-dyn-trait-syntax.md)): the bare name made traits and types look alike, `impl Named for Shape` in particular; the shortest spelling was the slower choice; many traits can't be objects at all. Swift's ([SE-0335](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0335-existential-any.md)): the cost is hidden, and the type is too easy to reach for by mistake. What became of its rule: [the forum's summary](https://forums.swift.org/t/downgrade-existential-any-errors-to-warnings-until-a-future-language-mode/77477).
+
+### Which of those reasons hold in Myla
+
+| Reason for a word | In Myla |
+| --- | --- |
+| The cost doesn't show | **Partly.** A call is 1.6 ns against 0.8, and each conversion allocates, some 90 instructions (section 5). But Myla shows no such cost elsewhere: a list copies itself on a write, a closure allocates, an enum's `match` was slower than an object here |
+| `impl Named for Shape` is misread | **No.** An impl for an object is refused (D906) |
+| Many traits can't be objects | **Mostly no.** The error stands at the type and says why |
+| A reader can't tell a trait from a struct | **Yes.** `s: Shape` doesn't say that `s.radius` and `s == t` won't work. The checker does, and the editor shows it |
+| The language can change its mind | **Yes**, see below |
+
+### What the bare name would need
+
+**Names.** Traits and types are apart today: one file may declare `trait Shape` and `struct Shape`, and it checks. With the bare name `Shape` must be one thing, so a trait and a type of one name in one scope become an error, `'Shape' is already a trait here`. In the repository 12 names are both somewhere (`Model`, `Seek`, `Vector`, …), never in one file. A type parameter hides a trait of its name, as it hides a type now.
+
+**`+` in a type.** The parser can't know that a name is a trait, so `+` needs a rule in two places:
+
+| Where | Bare name | With `any` |
+| --- | --- | --- |
+| Parameters, fields, results, `let`, `[Read + Seek]`, `Option<Read + Seek>`, `(Read + Seek) -> int` | clear: no expression can stand there | clear |
+| `() -> Read + Seek` | the result is `Read + Seek` | the same |
+| After `as` | `x as int64 + 2` is a sum today and stays one, so `r as (Read + Seek)` needs its parentheses | `r as any Read + Seek` is clear, as an object has no `+` |
+| Type arguments of a call | not possible: `two(a < b + c, d > (2))` is two comparisons today and would turn into one generic call; parentheses don't help. Write a `typealias`, or let the argument decide the type | `rows<any Read + Seek>(r)` is clear: two names in a row are no expression |
+
+**Messages.**
+
+| Written | Today | Bare name | With `any` |
 | --- | --- | --- | --- |
-| **`any Shape`** | `s: any Shape` | `[any Shape]`, `-> any Shape` | Recommended. Swift's word; says "some type, not known here" |
-| `Shape` | `s: Shape` | `[Shape]`, `-> Shape` | Shortest. Hides an allocation and an indirect call; a reader can't tell a struct from a trait; Swift and Rust both began with it and added a word later |
-| `dyn Shape` | `s: dyn Shape` | `[dyn Shape]` | Rust's word. Names the mechanism, and suggests `Box` and `&`, which Myla hasn't |
-| `some Shape` | `s: some Shape` | only as a result | The opposite: *one* type the compiler knows. Sugar for `<T: Shape>` |
+| `s: Shape` | `unknown type 'Shape'` | works | `'Shape' is a trait, not a type`, help `write 'any Shape', or '<T: Shape>'` |
+| `x: json.ToJson` | `'json.ToJson' is a trait of module 'std.data.json', not a type` | works | that message, with the help |
+| `x: Zero` | `unknown type 'algebra.Zero'` | `the trait 'Zero' can't be used as a type: 'zero' has no 'self', so there is no value to find it by`, help `write '<T: Zero>'` | the same, for `any Zero` |
+| `x: Eq` | `unknown type 'Eq'` | `the trait 'Eq' can't be used as a type: 'eq' takes another 'Self', which could be of a different type`, help `write '<T: Eq>'` | the same, for `any Eq` |
+| `impl Named for Shape` | `unknown type 'Shape'` | `'Shape' is a trait: an impl is for one type` | the same |
 
-- `any` is a **soft keyword**: only in a type, only before a name on the same line. A variable, a function or std.list's `xs.any(f)` keeps the name; `let any = 4` works today and goes on working.
-- A generic trait takes its arguments: `any Iterator<int>`. A module's trait: `any json.ToJson`.
-- The message for the bare name, today `unknown type 'Shape'`, becomes: `'Shape' is a trait, not a type`, with the help `write 'any Shape' for a value of any type that has it, or '<T: Shape>'`.
+**`<T: Shape>` or `Shape`?** The rule for a reader is the same with both spellings; without the word it has to be learned:
 
-`some Shape` in a parameter is not proposed now. It would be a third way to say one thing, and next to `any` the two words are easy to mix up. It can be added at any time without touching `any`.
+```myla fragment
+fun larger<T: Shape>(a: T, b: T) -> T        // one type, the caller's: two circles in, a circle out
+fun larger(a: Shape, b: Shape) -> Shape      // anything each time: a circle and a square in, some shape out
+```
+
+*After a colon in `<…>` a trait is a condition on one type. Standing alone it is the type.*
+
+**The size** is about the same: no soft keyword and no editor highlighting for it, but the check for equal names and the rule for `+`.
+
+### Changing it later
+
+| From | To | Breaks programs? |
+| --- | --- | --- |
+| `any` required | the bare name allowed too | no |
+| `any` required | the bare name only, `any` gone | yes, but a tool can delete the word |
+| the bare name | `any` allowed too | no, but then it says nothing |
+| the bare name | `any` required | **yes**, every use. Swift has put this step off, Rust took an edition for it |
+| either | `some Shape` added | no |
+
+### Recommendation
+
+**The bare name, by a small margin.** The first version of this page said `any`. Looking at the reasons one by one changed that: of the five that moved Rust and Swift, two don't apply here, and the cost is one that Myla hides in other places. What stays is real but small, and the bare name has something for it: one word less to learn, the way most languages write it, and no question of `any` against `some`.
+
+What would change it back to `any`:
+
+- **you aren't sure.** Starting with `any` is the choice that can be undone without breaking anything;
+- a wish for `some Shape` later, which reads badly without its counterpart;
+- objects that behave less like the value inside, for example shared ones;
+- `+` in a call's type arguments turning out to matter.
 
 ### Into an object
 
@@ -212,7 +295,7 @@ let first: Option<any Shape> = Some(circle)            // inside a variant that 
 
 Elsewhere with `as`: `circles.map((c) => c as any Shape)`.
 
-Myla has "no implicit conversion" as a rule, so this needs a reason. The rule guards against a value that changes silently. Here the value stays the same, the type `any Shape` stands in the source at the destination, and there is nothing else a `Circle` could mean there. A variant's name becoming a function where a function is expected (D319) is the same kind of step.
+Myla has "no implicit conversion" as a rule, so this needs a reason. The rule guards against a value that changes silently. Here the value stays the same, the destination's type stands in the source, and there is nothing else a `Circle` could mean there. (With the bare name the reader must know that `Shape` is a trait; this argument is weaker then, and still holds.) A variant's name becoming a function where a function is expected (D319) is the same kind of step.
 
 **Never inside a value that exists already.** A `[Circle]` isn't a `[any Shape]`: that would be a new list with an allocation for each element.
 
@@ -223,12 +306,30 @@ help: a list isn't converted as a whole; write 'circles.map((c) => c as any Shap
 
 A list literal without an expected type stays an error, with a hint: `[square, circle]` gives today's `type mismatch: 'Square' vs 'Circle'` and the help `both implement 'Shape': annotate the list, 'let xs: [any Shape] = …'`.
 
+### Several traits
+
+```myla fragment
+fun index(r: any Read + Seek) -> Index { … }     // reads, and jumps back
+
+let f: any Read + Seek = fs.open(path)?
+let n = rows(f as any Read)                      // fewer traits
+let g: any Read = f                              // by itself, where the destination says so
+```
+
+- **The order doesn't matter.** `Read + Seek` and `Seek + Read` are one type; messages and symbols use the alphabetical order. A trait named twice is an error, as is a combination no type can have: `no type can have both 'A' and 'B': each has a method 'a'` (a type has one method of a name).
+- **Fewer traits: by itself** where the destination's type has them, like a concrete value's conversion, and at no cost: the same word, the count one up.
+- **More or other traits: an error.** `argument 1 of 'index' must be 'any Read + Seek', found 'any Read'`, with the help `the type inside may lack 'Seek': ask for both where the object is made`.
+- **Bounds.** It meets `T: Read`, `T: Seek` and `T: Read + Seek`. So `Buffered<any Read + Pollable>` has the async reads that std gives to `R: Read + Pollable`.
+- **Printing** is the everyday use: `any Shape + Format` can stand in an f-string.
+- Each trait must qualify by itself (section 4); `any Shape + Eq` is `Eq`'s error.
+- A list of `any Read + Seek` isn't a list of `any Read`, by the rule above. Here the elements would need no work, so this could be allowed later.
+
 ### Back to the concrete type
 
 | | | Judgement |
 | --- | --- | --- |
 | **Not at all** | the trait has a method for what the caller needs | Recommended to start with |
-| A checked question | `if let Some(c) = s.downcast<Circle>() { … }` | Possible later; the method table keeps a word for the type, so nothing has to change |
+| A checked question | `if let Some(c) = s.downcast<Circle>() { … }` | Possible later; each type has one method table, so its address says which type it is and nothing has to change |
 | Patterns | `match s { c: Circle => … }` | No: never exhaustive, and it invites a `match` over types where a method belongs |
 
 A test's fake can be looked at before it is handed over, or be an actor.
@@ -252,7 +353,7 @@ print(b.value())     // 5
 | End of life | The last holder releases what the value owns. Deep nesting (an object in an object in …) goes through the guarded release that closures have ([[Architecture/Native-backend]]) |
 | Fields | Not reachable: `s.radius` is `'any Shape' has no field 'radius': it has the methods of 'Shape'` |
 | `==`, `<`, map keys | No. `operator '==' is not defined for 'any Shape'`. `Eq` and `Ord` take another `Self`, and two objects may hold different types. A struct with such a field can't derive `Eq`, as with a function field today |
-| Printing | Only as `any Format`. `any Shape` isn't printable, even if each type in it is; the trait can ask for a text |
+| Printing | Only with `Format` among its traits, `any Shape + Format`. `any Shape` isn't printable, even if each type in it is |
 | In lists, maps' values, options, tuples | Allowed everywhere a type is. `Option<any Shape>` is two words |
 | Recursive types | `struct Group { items: [any Shape] }` with `impl Shape for Group` works: an object is a pointer |
 | Between tasks | Copied deeply, as a closure's captures are (D92). Myla has no `Send` and needs none |
@@ -262,14 +363,14 @@ print(b.value())     // 5
 
 ## 4. Which traits qualify
 
-The question for each method is whether it can be called with nothing known but the trait. **The rule is for the whole trait**: `any T` is a type only if each of its methods qualifies, and the error is at the type, once. Rust lets a trait through with some methods left out; then an object might not meet its own trait's bound, and that bound is what makes objects work with today's generic functions.
+The question for each method is whether it can be called with nothing known but the trait. **The rule is for the whole trait, and for each trait of a `+`**: `any T` is a type only if each of its methods qualifies, and the error is at the type, once. Rust lets a trait through with some methods left out; then an object might not meet its own trait's bound, and that bound is what makes objects work with today's generic functions.
 
-| In the trait | | Message (all begin `'any X' isn't possible: `) |
+| In the trait | | Message (all begin `the trait 'X' can't be used as a type: `) |
 | --- | --- | --- |
 | `self` and `var self` methods | allowed | |
 | Parameters and results of any type without `Self`, objects included | allowed | |
 | Type parameters of the trait, `Iterator<T>` | allowed with the arguments written | `the trait 'Iterator' needs its type argument, as in 'any Iterator<int>'` |
-| A result `Self`, `fun scaled(self, k: float) -> Self` | error | `'scaled' returns 'Self', and the type isn't known here; let the trait return 'any X'` |
+| A result `Self`, `fun scaled(self, k: float) -> Self` | error | `'scaled' returns 'Self', and the type isn't known here; let it return an object of 'X'` |
 | A parameter `Self`, `fun bigger(self, other: Self)` | error | `'bigger' takes another 'Self', which could be of a different type` |
 | `Self` inside a type, `Option<Self>`, `[Self]` | error | as the two above |
 | A function without `self`, `fun zero() -> Self` | error | `'zero' has no 'self', so there is no value to find it by; use '<T: X>'` |
@@ -295,8 +396,8 @@ Of the public traits in `lib/`, these qualify: `Read`, `Write`, `Seek`, `Pollabl
 An object is **one word**: a pointer to a counted cell, whose first word points at the method table.
 
 ```text
-any Shape          cell (on the heap, counted)          table (in the data, one for each type and trait)
-[ cell ] --------> [ table ][ the Circle … ] ---------> [ drop ][ clone ][ deep ][ copy ][ type ][ area ][ name ]
+any Shape          cell (on the heap, counted)          table of Circle (in the data, one for each type)
+[ cell ] --------> [ table ][ the Circle … ] ---------> [ drop ][ clone ][ deep ][ copy ][ Shape: area, name ][ Format: format ]
 ```
 
 That is the shape of a closure's environment, `[routines][captures …]` with `routines = [drop, clone, deep]` ([[MYLA-263]]). So std.rt's `func_drop`, `deep_env` and `dclone_env` ([[lib/std/rt.my]]) work on it as they are, on every target. Only `copy` is new: closures never write, so they never needed "my own copy before I change it".
@@ -306,6 +407,25 @@ That is the shape of a closure's environment, `[routines][captures …]` with `r
 | **One word, table in the cell** (recommended) | lists of 8-byte elements; every ownership path exists already | one more load for a call, from the cell the method reads anyway |
 | Two words, table and cell (Rust, Go) | one load less | 16 bytes in lists and fields; a layout of its own through ownership, deep copies and the debugger |
 | Small values inline (Swift, three words) | no allocation for a small struct | each copy, drop and move of an object goes through the table; objects of 32 bytes and more |
+
+### One table for each type, and why `+` is cheap
+
+The first version of this page had a table for each pair of type and trait, and refused `+` because each combination would need one more. With the table in the cell it is worse than that: an object of `Read + Seek` that becomes one of `Read` would need another table, so another cell, so an allocation. That was an argument against that table, not against `+`.
+
+**Instead each concrete type has one table for all traits, and each trait has the same place in every table.** The compiler sees the whole program, so it can give a trait its place the first time it meets it as an object's type: after the four routines and the methods of the traits before it. A call then loads from a fixed offset, as before. The tables are written at the end, when it is known which types became objects of which traits.
+
+| | `Read + Seek` to `Read` | A call | Costs |
+| --- | --- | --- | --- |
+| **One table for each type** (recommended) | nothing | as measured | a place of 8 bytes in a type's table for each method of a trait it isn't used with, up to its last trait |
+| A table for each type and combination | a new cell | as measured | as many tables as combinations reached |
+| A pointer to a table for each trait, in the object (Swift) | drop a word | as measured | objects of 2, 3, 4 words, and a layout for each number |
+| Search the trait in the table at the call | nothing | a search | time on every call |
+
+Rust allows one trait and its marker traits only ([E0225](https://doc.rust-lang.org/error_codes/E0225.html)); its tables are per type and trait.
+
+**The empty places are few.** The traits of `lib/` and the prelude that qualify have 15 methods together: if a program used every one of them as an object, a type's table would be 152 bytes at most. A program of 40 such types and 60 methods would have 20 KB of tables at most. A generic trait needs one place whatever its arguments, as a type implements it once (D55).
+
+**What each part needs for `+` beyond one trait:** the checker a set of traits in the type, its equality, the fewer-traits conversion and the messages; the monomorphizer a name for the set in an instance's name, and the places; the interpreter nothing, as its value holds the concrete type and the method is found by that; the three back ends nothing. A generic function called with `any Read` and with `any Read + Seek` is two instances of the same code; passing `r as any Read` avoids the second.
 
 ### The call
 
@@ -317,7 +437,7 @@ In the IR it is one new instruction, a call through a code address with any numb
 
 - **x86-64, aarch64:** a load and `call *reg` or `blr`.
 - **wasm32:** `call_indirect`. A code word is an index into the module's function table already, and the signature depends only on the number of words. Table entries keep their functions in the module.
-- **Interpreter:** a new value that holds the concrete type and the value. The type is needed because a value alone doesn't tell a `Box<int>` from a `Box<str>`. A call looks the method up by that type, as a call through a bound does.
+- **Interpreter:** a new value that holds the concrete type and the value. (With several traits nothing changes here.) The type is needed because a value alone doesn't tell a `Box<int>` from a `Box<str>`. A call looks the method up by that type, as a call through a bound does.
 
 ### What a call costs, measured
 
@@ -337,19 +457,19 @@ A list of four kinds of shape, `area()` of each summed, 50 million calls. Since 
 
 **What the optimizer loses:** no inlining through the call, so no constant folding or loop work across it, and a loop that contains one keeps its bounds checks where they depend on what a call may write. That is so for function values today.
 
-**In the binary:** each pair of type and trait adds a table of 40 bytes and 8 for each method, and the type's routines if it owns memory. In `ui_settings` the median environment has 171 bytes of `drop`, and with tasks about 500 more for its two kinds of deep copy. An instance of the CSV reader is 3.4 KB, so sharing pays from the second type on. The other way round, a table keeps *all* its methods in the program, also those never called through it; leaving those out is a possible later step.
+**In the binary:** each type that becomes an object adds a table of 32 bytes and 8 for each method place, and the type's routines if it owns memory. In `ui_settings` the median environment has 171 bytes of `drop`, and with tasks about 500 more for its two kinds of deep copy. An instance of the CSV reader is 3.4 KB, so sharing pays from the second type on. The other way round, a table keeps *all* methods of the traits its type is used with in the program, also those never called through it; leaving those out is a possible later step.
 
-**Debugger:** the table's symbol names trait and type (`myla___table_Shape__Circle`), so gdb can show which type is inside. The pretty-printer needs a case of its own.
+**Debugger:** the table's symbol names the type (`myla___table_Circle`), so gdb can show which type is inside. The pretty-printer needs a case of its own.
 
 ## 6. The build, in steps
 
-Sizes are estimates in lines without tests, held against two features of the past: functions without `self` in traits took 484 lines in 6 files ([[MYLA-384]]), `priv` 323 in 7 ([[MYLA-1480]]).
+Sizes are estimates in lines without tests, those of `+` included (100 to 200 in step 1, 50 in step 3), held against two features of the past: functions without `self` in traits took 484 lines in 6 files ([[MYLA-384]]), `priv` 323 in 7 ([[MYLA-1480]]).
 
 | Step | Task | Touches | Size | Risk |
 | --- | --- | --- | --: | --- |
-| 1. The type in the front end | [[MYLA-2441]] | parser, grammar, checker: the type, which traits qualify, conversion, method calls, bounds, messages | 600–800 | **Medium.** One expression gets two types, its own and the object's |
+| 1. The type in the front end | [[MYLA-2441]] | parser, grammar, checker: the type, which traits qualify, conversion, method calls, several traits, bounds, messages | 700–1,000 | **Medium.** One expression gets two types, its own and the object's |
 | 2. Interpreter | [[MYLA-2442]] | [[selfhost/interp.my]] | 150–250 | Low |
-| 3. Native, x86-64 | [[MYLA-2443]] | the call instruction in the IR and its passes, tables, adapters, ownership, instances with an object | 500–700 | **Medium.** Ownership at a `var self` call |
+| 3. Native, x86-64 | [[MYLA-2443]] | the call instruction in the IR and its passes, tables and the traits' places in them, adapters, ownership, instances with an object | 550–750 | **Medium.** Ownership at a `var self` call |
 | 4. The other targets | [[MYLA-2444]] | aarch64, wasm32; Windows shares x86-64's | 80–150 | Low |
 | 5. Tasks and nesting | [[MYLA-2445]] | deep copies, the release guard | 100–150 | Medium: found only by stress tests |
 | 6. Editor and docs | [[MYLA-2446]] | language server, tree-sitter, reference, tutorial, skill | 150–250 | Low |
@@ -361,14 +481,14 @@ Steps 1 to 6 are one feature: until step 5 is in, `myla build` refuses a program
 
 **Where the checker's work is.** `Type` gets one more variant. The actor's type is named on 49 lines of [[selfhost/checker.my]], 15 of [[selfhost/codegen.my]] and 7 of [[selfhost/lower.my]]: a measure of how many places must say something about a new one. The conversion belongs in one place, where an expression's type is compared with the expected one, recorded by the expression's id as a call's type arguments are. The interpreter and the lowering read it there and wrap the value.
 
-**Tests.** The error corpus, a file for each message. A generated suite beside the deep-copy one ([[tests/burn/test_generated_deep_copies.py]]): random types behind a trait, copied, changed, nested in lists and options, sent to tasks; interpreter and all targets must print the same, and the heap must be empty at the end. The bootstrap's fixed point covers "programs without objects don't change".
+**Tests.** The error corpus, a file for each message. A generated suite beside the deep-copy one ([[tests/burn/test_generated_deep_copies.py]]): random types behind a trait, copied, changed, nested in lists and options, made of several traits and narrowed to fewer, sent to tasks; interpreter and all targets must print the same, and the heap must be empty at the end. The bootstrap's fixed point covers "programs without objects don't change".
 
 **Seeds.** None of the steps needs one. The compiler gains a feature it doesn't use itself. An old seed refuses `any Read` in what it compiles, which is [[selfhost/gen_main.my]], [[tools/embed/main.my]] and the std modules they import. There a `Stage:` commit has to come first, at the beginning of a round (D787), and no step above wants it there. By [[scripts/bootstrap.sh]] lib/ui is only parsed, by the current parser, so step 8 should need none either. That is read from the script, not tried.
 
 ## 7. With other features
 
-- **Bounds.** `any Shape` meets `T: Shape`. `describe<any Shape>` is then an ordinary instance whose calls go through the table. This is why the whole trait must qualify, and why `buffered`, `csv.stream_reader` and `io.copy` work with `any Read` and no change to std. It doesn't meet `R: Read + Pollable`: it has the methods of one trait. In a generic function `x as any Shape` with `T = any Shape` gives `x`, not an object in an object.
-- **Impls.** `impl Other for any Shape` and `impl any Shape { … }` are refused at first: `an impl's type can't be 'any Shape'; write a function that takes one`. Types that already implement a trait keep their one impl (D55), and any module may add one (D257), so `any Shape` can hold an `int` if someone wrote that impl.
+- **Bounds.** `any Shape` meets `T: Shape`. `describe<any Shape>` is then an ordinary instance whose calls go through the table. This is why the whole trait must qualify, and why `buffered`, `csv.stream_reader` and `io.copy` work with `any Read` and no change to std. `R: Read + Pollable` is met by `any Read + Pollable`, not by `any Read`. In a generic function `x as any Shape` with `T = any Shape` gives `x`, not an object in an object.
+- **Impls.** `impl Other for any Shape` and `impl any Shape { … }` are refused (D906): the types inside have impls of their own, and a call could mean either. `an impl's type can't be 'any Shape': write a function that takes one`. Types that already implement a trait keep their one impl (D55), and any module may add one (D257), so `any Shape` can hold an `int` if someone wrote that impl.
 - **Async methods.** [[Project/Proposals/Async-trait-methods]] resolves each call per instance and says that a table would be the hard part. It isn't, here: an async function value's code already makes its own frame and returns it (`frame_of_value` in [[selfhost/lower.my]]), so a caller needn't know the frame's size, and a table's entry would be the same function. The two features can be built in either order.
 - **Actors.** An actor can't implement a trait today. With option B of that proposal it could, if all methods are async, and `any Store` then holds the handle: that is the shared service. Its copy is a copy of the handle, and its methods are entered as an actor's.
 - **`priv`.** A trait's methods are public, and an object shows only those. A type private to a module may be handed out as `any Shape`; that is a use of its own.
@@ -380,8 +500,8 @@ Steps 1 to 6 are one feature: until step 5 is in, `myla build` refuses a program
 | Not | Because |
 | --- | --- |
 | References or borrowed objects (`&any Shape`) | Myla has no references. An object that shares its value would be the first shared state beside actors |
-| `any A + B` | A table for each combination, and conversions between them. Write a trait with the methods you need |
-| `any Shape` to another trait's object (`s as any Named`) | Needs a search for the impl while the program runs |
+| An object to a trait it wasn't made with (`any Shape` as `any Named`) | Whether the type inside has that trait is only known while the program runs, and its table has the methods only if some other line made such an object. It would be a question with an `Option` as the answer, like `downcast` |
+| An impl for an object | A `Circle` with its own `Format` inside an `any Shape` with another: two answers to one call |
 | An `Any` for every value | With it, code asks what a type is, and `myla check` can't say what is missing. D396 found that lib/ui doesn't need it |
 | Turning std's `<R: Read>` into `any Read` | Readers over bytes are where inlining matters, and the caller can choose an object already |
 | Converting lists, options and function types as a whole | An allocation for each element behind an innocent argument |
@@ -392,36 +512,39 @@ Possible later, each without changing what is built now: `downcast`, `some Shape
 
 - **Measured:** the two tables; the sizes in `ui_settings`; the messages Myla gives today for each construct that is refused.
 - **Stand-in:** the object's call. It shows the sequence's cost, not the compiler's skill at producing it.
-- **Estimated:** all numbers of lines; the count check at a `var self` call; the size of a table and its routines, from closures.
+- **Counted:** the methods of the traits that qualify, 15; the names that are both a trait and a type, 12.
+- **Estimated:** all numbers of lines; the sizes of tables; the count check at a `var self` call; the size of a table and its routines, from closures.
 - **Not tried:** a build of any step; the time of a call on aarch64; an object on wasm32, where the closure's time is the best guess.
 
 ## Proposed decisions
 
-**Group A: the feature.** One decision in ten parts; it makes sense as a whole.
+**Group A: the feature.** It makes sense as a whole. D906 is decided; D898 is a choice between two.
 
 | | Proposal | Recommendation | Reason | Alternatives |
 | --- | --- | --- | --- | --- |
-| **D897** | Myla gets trait objects: a type for a value of any type with one trait | **Yes** | a value with state and several methods can't be erased today; streams, plugins and services want it | leave it: enums and structs of functions, and accept generic signatures |
-| **D898** | It is written `any Shape`; `any` is a soft keyword in types | **Yes** | visible where it costs; no name is taken away | the bare trait name; `dyn` |
-| **D899** | A value becomes one by itself where the destination's type is written so, elsewhere with `as`; never a list or option as a whole | **Yes** | the type is in the source; the value doesn't change | always `as any Shape` |
+| **D897** | Myla gets trait objects: a type for a value of any type with a trait, or with several | **Yes** | a value with state and several methods can't be erased today; streams, plugins and services want it | leave it: enums and structs of functions, and accept generic signatures |
+| **D898a** | The bare name: `s: Shape`, `[Shape]`, `Read + Seek` | *open*; slightly preferred | one word less; the cost is hidden in Myla elsewhere too; needs parentheses after `as` and has no `+` in a call's type arguments | |
+| **D898b** | A word: `s: any Shape`, `any Read + Seek`; `any` a soft keyword in types | *open*; the choice if in doubt | visible; no exceptions for `+`; can be dropped later without breaking a program | |
+| **D899** | A value becomes one by itself where the destination's type is written so, elsewhere with `as`; never a list or option as a whole | **Yes** | the destination's type is in the source; the value doesn't change; fewer traits likewise | always `as any Shape` |
 | **D900** | It is a value: copies share, a `var self` method on a shared one copies first; deep copies between tasks | **Yes** | like everything else in Myla | shared objects, with references |
 | **D901** | A trait qualifies as a whole: no `Self` but the receiver, no function without `self` | **Yes** | one clear error, and D902 holds | let the trait through without those methods |
 | **D902** | `any Shape` meets the bound `T: Shape` | **Yes** | std's generic functions work with objects unchanged, one instance for all | keep the two worlds apart |
-| **D903** | No `==`, order or map key; printing only as `any Format` | **Yes** | `Self` may be two types | compare type, then value |
-| **D904** | No way back to the concrete type at first; the table keeps a word for it | **Yes** | a method belongs in the trait; can be added without a change | `s.downcast<Circle>()` now |
-| **D905** | One word, laid out like a closure's environment, the table in the cell; one new IR instruction | **Yes** | ownership, release and deep copies exist on all targets | two words; small values inline |
-| **D906** | One trait only, no `any A + B`, no conversion from object to object, no impl for an object | **Yes** | each needs tables or searches of its own | `+` as in bounds |
+| **D903** | No `==`, order or map key; printing only with `Format` among the traits | **Yes** | `Self` may be two types | compare type, then value |
+| **D904** | No way back to the concrete type at first; the table's address tells the type | **Yes** | a method belongs in the trait; can be added without a change | `s.downcast<Circle>()` now |
+| **D905** | One word, laid out like a closure's environment, one table for each type in the cell, each trait at a fixed place; one new IR instruction | **Yes** | ownership, release and deep copies exist on all targets | two words; small values inline |
+| **D906** | Several traits with `+`, in any order; fewer by itself; no other trait, no impl for an object | **Decided** (the owner, 28 December 2026) | a parameter can ask for what a bound can; free at run time with D905's table | one trait only, as first proposed |
 
 **Group B: around it.** Each can be taken alone.
 
 | | Proposal | Recommendation | Reason | Alternatives |
 | --- | --- | --- | --- | --- |
-| **D907** | `some Shape` in a parameter as sugar for `<T: Shape>` | **Not now** | a third spelling, easily confused with `any` | take it instead of group A, if only the brackets matter |
+| **D907** | `some Shape` in a parameter as sugar for `<T: Shape>` | **Not now** | a third spelling for one thing | take it instead of group A, if only the brackets matter |
 | **D908** | std keeps its bounds; one function stays a function value; objects for state with several methods | **Yes** | speed where it counts, and no churn | move the stream adapters to `any Read` |
 | **D909** | Async methods and actors behind objects come with [[MYLA-434]], after steps 1 to 6 | **Yes** | shared services need them; it doesn't hold up the rest | [[MYLA-434]] first |
 
 ## Open questions
 
-1. **Is a value enough?** If the first thing you want is one service shared by several views, [[MYLA-434]] with actors behind traits brings more than group A, and could go first.
-2. **Implicit or `as`** (D899): the one place where the proposal bends "no implicit conversion". With `as` everywhere, a mixed list reads `[a as any Shape, b as any Shape]`.
-3. **When?** No code in the repository is blocked by this. The nearest user is a program's own layouts and shapes in lib/ui, for which there is no task yet.
+1. **The spelling** (D898): the bare name or `any`? If undecided, `any`, as it can be taken back.
+2. **Is a value enough?** If the first thing you want is one service shared by several views, [[MYLA-434]] with actors behind traits brings more than group A, and could go first.
+3. **Implicit or `as`** (D899): the one place where the proposal bends "no implicit conversion". With `as` everywhere, a mixed list reads `[a as Shape, b as Shape]`. With the bare name this weighs a little more, as nothing else marks the place.
+4. **When?** No code in the repository is blocked by this. The nearest user is a program's own layouts and shapes in lib/ui, for which there is no task yet.
