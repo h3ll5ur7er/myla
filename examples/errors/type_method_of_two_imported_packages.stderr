@@ -1,0 +1,8 @@
+type error: ambiguous method 'total' for type '[T]': package 'scores' and package 'takings' each have one
+  --> examples/errors/type_method_of_two_imported_packages.my:14:23
+   |
+14 |     print([3, 4].total())
+   |           ^^^^^^^^^^^^^^
+note: 'total' for '[T]' is defined in package 'scores' at examples/errors/packages/scores/scores.my:5:5
+note: 'total' for '[T]' is defined in package 'takings' at examples/errors/packages/takings/takings.my:4:5
+help: import only the module whose 'total' this file calls

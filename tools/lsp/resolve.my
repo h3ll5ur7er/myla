@@ -1574,29 +1574,44 @@ impl Resolver {
     }
 
     // The methods of the type `key`, those named `only` ("": all). Packages
-    // may each have a method of one name on one type where they are `priv`
-    // (MYLA-2391): the first of a name is the one a call here means, as the
-    // checker's `reached_method` finds it: the file's package's own `priv`
-    // one, then the public one, then another package's, which it can't call.
+    // may each have a method of one name on one type (MYLA-2391, MYLA-2435):
+    // the first of a name is the one a call here means, as the checker's
+    // `reached_method` finds it: the file's package's own, then a public one
+    // (of the modules the file imports, the only ones read), then another
+    // package's `priv` one, which it can't call. A built-in type has only the
+    // first; two types of a program may share the name `key`.
     fun methods_of(self, key: str, only: str) -> [Def] {
-        var own: [Def] = []
-        var public: [Def] = []
-        var others: [Def] = []
-        match self.methods.get(key) {
-            Some(ms) => {
-                for m in ms {
-                    if only != "" && m.name != only { continue }
-                    if !is_priv_detail(m.detail) { public.push(m) }
-                    else if reaches_member(m.detail, m.path, self.path, self.opts) { own.push(m) }
-                    else { others.push(m) }
-                }
-            },
-            None => {},
+        let all = self.methods.get_or(key, [])
+        var names: [str: int32] = [:]
+        var found: [Def] = []
+        var twice = false
+        for m in all {
+            if only != "" && m.name != only { continue }
+            if names.contains(m.name) { twice = true }
+            names[m.name] = names.get_or(m.name, 0) + 1
+            found.push(m)
         }
-        if own.len() == 0 && others.len() == 0 { return public }
-        own.extend(public)
-        own.extend(others)
-        return own
+        if !twice { return found }
+        var ranked: [[Def]] = [[], [], []]
+        for m in found { ranked[if names[m.name] > 1 { self.method_rank(m) } else { 1 }].push(m) }
+        var out: [Def] = []
+        var taken: [str: bool] = [:]
+        let one = key == "[]" || key == "[:]" || is_builtin_type(key)
+        for ms in ranked {
+            for m in ms {
+                if one && taken.contains(m.name) { continue }
+                taken[m.name] = true
+                out.push(m)
+            }
+        }
+        return out
+    }
+
+    // Where the method `m` stands among those of its name (`methods_of`):
+    // 0 the file's package's own, 1 another's public one, 2 another's `priv`.
+    fun method_rank(self, m: Def) -> int32 {
+        if package_at(m.path, self.opts) == package_at(self.path, self.opts) { return 0 }
+        return if is_priv_detail(m.detail) { 2 } else { 1 }
     }
 
     // The members of a value of type `t0`: a struct's fields (their types with

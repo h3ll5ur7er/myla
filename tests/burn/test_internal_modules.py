@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -793,6 +794,42 @@ def _exists(library: str, pattern: str) -> bool:
     return os.path.isfile(base + ".my") or os.path.isfile(os.path.join(base, os.path.basename(base) + ".my"))
 
 
+def _internal(library: str) -> list[str]:
+    """The files of the internal modules of `lib/<library>`."""
+    def named(name: str, key: str) -> bool:
+        return any(name == p or (p.endswith(".*") and name.startswith(p[:-1])) for p in _patterns(library, key))
+    root = os.path.join(STDLIB_ROOT, library)
+    out = []
+    for folder, _, files in os.walk(root):
+        for file in sorted(files):
+            if not file.endswith(".my"):
+                continue
+            path = os.path.join(folder, file)
+            parts = os.path.relpath(path, root)[:-3].split(os.sep)
+            if len(parts) > 1 and parts[-1] == parts[-2]:
+                parts.pop()
+            if named(".".join(parts), "internal") and not named(".".join(parts), "except"):
+                out.append(path)
+    return out
+
+
+# An `impl` of no trait on a built-in type, and a method in it.
+_BUILT_IN_IMPL = re.compile(r"impl(<.*?>)? (\[.*\]|u?int\d*|float\d*|str|char|bool|StringBuilder) \{")
+_METHOD = re.compile(r"    (?:async )?fun (\w+)")
+
+
+def _public_methods(text: str) -> list[str]:
+    """The methods without `priv` that a module's text puts on built-in types."""
+    out = []
+    inside = False
+    for line in text.splitlines():
+        if line[:1] not in ("", " "):
+            inside = _BUILT_IN_IMPL.match(line) is not None
+        if inside and (m := _METHOD.match(line)):
+            out.append(m.group(1))
+    return out
+
+
 class Carried(_Tree):
     """The libraries of the repository, from its `lib/` and as the tools
     carry them."""
@@ -807,6 +844,29 @@ class Carried(_Tree):
                 with self.subTest(library=library, pattern=pattern):
                     self.assertTrue(_exists(library, pattern), f"{pattern} names no module of lib/{library}")
         self.assertIn("rt", _patterns("std"))
+
+    def test_their_methods_on_built_in_types_are_private(self) -> None:
+        # a public one could be called by every program that loads the module,
+        # none of which can import it (D895, MYLA-2436)
+        self.assertEqual(_public_methods("impl<T: Ord> [T] {\n    #inline\n    fun a(self) { }\n\n    priv fun b(self) { }\n}\n"
+                                         "impl Eq for [int] {\n    fun c(self) { }\n}\nimpl Box {\n    fun d(self) { }\n}\n"
+                                         "impl str {\n    fun e(self) { }\n}\n"), ["a", "e"])
+        for library in ("std", "ui", "nn"):
+            for path in _internal(library):
+                with open(path, encoding="utf-8") as fh:
+                    found = _public_methods(fh.read())
+                self.assertEqual(found, [], path)
+        self.assertGreater(len(_internal("std")), 60)
+
+    def test_a_program_that_calls_one_of_them(self) -> None:
+        path = self.program("pixels.my", "import std.image as image\n\nfun main() {\n    var to = [0u8]\n"
+                            "    to.copy_runs(0, 1, [1u8], 0, 1, 1, 1)\n}\n")
+        for flags in ([], ["--stdlib", STDLIB_ROOT]):
+            with self.subTest(flags=flags):
+                proc = self.run_myla("check", path, *flags)
+                self.assertEqual((proc.stdout, proc.returncode), ("", 1))
+                self.assertTrue(proc.stderr.startswith(
+                    "type error: method 'copy_runs' of '[uint8]' is private to the standard library\n"), proc.stderr)
 
     def test_an_internal_module_of_std(self) -> None:
         path = self.program("rt.my", "import std.rt as rt\n\nfun main() { }\n")

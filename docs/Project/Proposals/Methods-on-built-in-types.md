@@ -1,6 +1,6 @@
 # Methods on built-in types
 
-Which methods of a list, a string or a number a program sees, and when two of one name are an error. Found with [[MYLA-2380]] (a documentation block that failed on Windows only) and [[MYLA-2391]]; written on 27 December 2026 at `7157997e`. The part about `priv` methods is built; the part about public ones is for the owner to decide. Part of [[Project/Proposals]].
+Which methods of a list, a string or a number a program sees, and when two of one name are an error. Found with [[MYLA-2380]] (a documentation block that failed on Windows only) and [[MYLA-2391]]; written on 27 December 2026 at `7157997e`. The owner accepted option B on 28 December 2026 (D893 to D896); it is built ([[MYLA-2391]], [[MYLA-2435]], [[MYLA-2436]]), and [[Architecture/Type-checker#methods-and-traits]] says how. The sections below describe the state before. Part of [[Project/Proposals]].
 
 [TOC]
 
@@ -30,7 +30,7 @@ How: the `priv` method of the two gets a name of its own (`__list.add_ints$$std`
 
 **1. A name is taken by a module the program didn't ask for.** This program names nothing of std.simd:
 
-```myla error
+```myla
 import std.image as image
 
 impl [int] {
@@ -40,7 +40,11 @@ impl [int] {
 fun main() {
     print([1, 2].store())
 }
+// output:
+// 2
 ```
+
+It prints 2 now. Before, it was an error:
 
 ```
 type error: duplicate method 'store' for type '[T]'

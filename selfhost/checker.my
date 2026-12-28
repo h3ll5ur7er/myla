@@ -127,14 +127,37 @@ pub fun backend_std_functions() -> [str] {
 // `public_names`: what a program calls the items of its packages' internal
 // modules that a public one passes on (`Loader.public_names`, MYLA-2140),
 // for the messages: worked out only when there is one.
+// `links`: what each of those modules imports, in the order of `files`: which
+// methods of a name on one type its code sees (`Checker.sees`, MYLA-2435).
 // `generated`: the program is the toolchain's own (a test harness, a
 // preview's host, `LoadOptions.generated`), whose names start with `__myla_`
 // (D399, MYLA-1485).
-pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)], packages: [(int32, str)], public_names: () -> [str: str], generated: bool }
+pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)], packages: [(int32, str)], links: [ModuleLinks], public_names: () -> [str: str], generated: bool }
+
+// The modules a module imports, by their indexes, and those of them it passes
+// on (`pub from`, `pub import`).
+pub struct ModuleLinks { targets: [int32], passed: [int32] }
+
+// Whether a module with the imports `links[importer]` sees the module `to`: it
+// imports it, or a module that passes it on.
+#test([ModuleLinks { targets: [1], passed: [] }, ModuleLinks { targets: [2], passed: [] }, ModuleLinks { targets: [], passed: [] }], 0, 1)[true]
+#test([ModuleLinks { targets: [1], passed: [] }, ModuleLinks { targets: [2], passed: [] }, ModuleLinks { targets: [], passed: [] }], 0, 2)[false]
+#test([ModuleLinks { targets: [1], passed: [] }, ModuleLinks { targets: [2], passed: [2] }, ModuleLinks { targets: [], passed: [] }], 0, 2)[true] // passed on
+#test([ModuleLinks { targets: [1], passed: [1] }, ModuleLinks { targets: [0], passed: [0] }, ModuleLinks { targets: [], passed: [] }], 0, 2)[false] // passed on to each other
+fun links_to(links: [ModuleLinks], importer: int32, to: int32) -> bool {
+    var seen = links[importer].targets
+    var i = 0
+    while i < seen.len() {
+        if seen[i] == to { return true }
+        for k in links[seen[i]].passed { if !seen.contains(k) { seen.push(k) } }
+        i += 1
+    }
+    return false
+}
 
 // No body left unparsed: a program loaded whole.
 pub fun no_lazy_bodies() -> LazyBodies {
-    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [], packages: [], public_names: no_public_names, generated: false }
+    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [], packages: [], links: [], public_names: no_public_names, generated: false }
 }
 
 fun no_public_names() -> [str: str] {
@@ -1252,9 +1275,9 @@ fun written_method(m: str) -> str {
     return m
 }
 
-// The name of the `priv` method `m` of the package `pkg` (`package_of_decl`)
-// beside another package's method of its name on the same type (MYLA-2391):
-// no operator method's (`mul$float64`), whose `$` is a single one.
+// The name of the method `m` of the package `pkg` (`package_of_decl`) beside
+// another package's method of its name on the same type (MYLA-2391): no
+// operator method's (`mul$float64`), whose `$` is a single one.
 #test("add_ints", "std")["add_ints$$std"]
 #test("add_ints", "pkg:geo")["add_ints$$pkg_geo"]
 #test("add_ints", "")["add_ints$$"] // a program without a name
@@ -1272,6 +1295,11 @@ fun apart_name(m: str, pkg: str) -> str {
 pub fun without_apart(name: str) -> str {
     let dot = match name.rfind(".") { Some(at) => at, None => { return name } }
     return match name.find_from("$$", dot) { Some(at) => name[:at], None => name }
+}
+
+#test([])[None]
+fun first_sig(sigs: [FuncSig]) -> Option<FuncSig> {
+    return if sigs.len() > 0 { Some(sigs[0]) } else { None }
 }
 
 // `written_method` of each of `ms`.
@@ -2899,7 +2927,8 @@ pub struct Checker {
     lazy_bodies: LazyBodies,        // the bodies the loader left unparsed (MYLA-359)
     read_bodies: [int64: Block],    // those read so far, by `body_key`
     read_ids: [int32: bool],        // and their declarations
-    privs_apart: bool,              // some `priv` method has a name of its own (`apart_name`) beside another package's (MYLA-2391)
+    twins: [str: [str]],            // `key\tname` of a method that several packages have on one type -> the names theirs are registered with: `name`, the others' `apart_name`s (MYLA-2391)
+    prelude_from: int32,            // the first node id of the prelude's declarations, which every module sees
     std_impls: [int32: DeclOrigin], // the standard library's impls by node id (the loader's): their methods are its code (MYLA-320); and an entry std module's functions (MYLA-388)
     mutating_calls: [int32: bool],  // the calls of a `var self` method in an actor's methods, by node id: D95 counts one on a field of `self` as a change of it (MYLA-394)
     renames: [int32: str],          // a callee's node id -> the name it stands for, put in by `fill_in`: `cancel` inside std.task is `std$task$cancel` (MYLA-388)
@@ -2999,7 +3028,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), privs_apart: false, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), twins: [:], prelude_from: 2147483647, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
@@ -3217,24 +3246,98 @@ impl Checker {
     }
 
     // The method `name` of the type `key` that the code being checked means:
-    // its package's own `priv` one where another package has a method of the
-    // name too (MYLA-2391), else the only one.
+    // the only one, or the first of `meant_methods`.
     #test(checker_on("[int]"), "int32", "half")[None]
     fun reached_method(self, key: str, name: str) -> Option<FuncSig> {
-        if self.privs_apart {
-            match self.method_sig(key, apart_name(name, self.package_of_decl(self.cur_decl))) {
-                Some(s) => { return Some(s) },
-                None => {},
-            }
+        if self.twins.len() > 0 {
+            if let Some(names) = self.twins.get(key + "\t" + name) { return first_sig(self.meant_methods(key, names)) }
         }
         return self.method_sig(key, name)
+    }
+
+    // `reached_method` of `field` of the type `t` (key `key`), called at `e`:
+    // an error where the imports don't tell which one that is (D894).
+    #test(checker_on("[int]"), "int32", "half", Type.TInt(32, true), expr_of("n.half()"))[Ok(None)]
+    fun called_method(self, key: str, field: str, t: Type, e: Expr) -> Result<Option<FuncSig>, CheckErr> {
+        if self.twins.len() > 0 {
+            if let Some(names) = self.twins.get(key + "\t" + field) {
+                let meant = self.meant_methods(key, names)
+                if meant.len() > 1 { return Err(self.ambiguous_method(meant, field, t, e)) }
+                return Ok(first_sig(meant))
+            }
+        }
+        return Ok(self.method_sig(key, field))
+    }
+
+    // Which of the methods of one name on the type `key`, registered as
+    // `names` by a package each, the code being checked may mean (D893, D894):
+    // its package's own, if that is `priv` or no other public one is seen
+    // here; else the public ones seen here, or all of them where none is; a
+    // `priv` one of another package, which can't be called, only where there
+    // is no other. More than one: the imports don't tell.
+    fun meant_methods(self, key: str, names: [str]) -> [FuncSig] {
+        let pkg = self.package_of_decl(self.cur_decl)
+        let here = self.module_of_decl(self.cur_decl)
+        var own: [FuncSig] = []
+        var seen: [FuncSig] = []
+        var public: [FuncSig] = []
+        var hidden: [FuncSig] = []
+        for n in names {
+            // (one that had an error isn't registered)
+            let Some(sig) = self.method_sig(key, n) else { continue }
+            if self.package_of_decl(sig.decl_id) == pkg {
+                if sig.decl.is_priv { return [sig] }
+                own.push(sig)
+            } else if sig.decl.is_priv { hidden.push(sig) } else if self.sees(here, sig.decl_id) { seen.push(sig) } else { public.push(sig) }
+        }
+        own.extend(seen)
+        if own.len() > 0 { return own }
+        return if public.len() > 0 { public } else { hidden }
+    }
+
+    // The error of a call at `e` of the method `field` of the type `t`, which
+    // may be any of `meant` (`meant_methods`), each of another package.
+    fun ambiguous_method(self, meant: [FuncSig], field: str, t: Type, e: Expr) -> CheckErr {
+        let shown = type_name(bare_type(t))
+        let kind = match t {
+            Type.TList(x) => "[T]",
+            Type.TMap(k, v) => "[K: V]",
+            _ => shown,
+        }
+        let here = self.module_of_decl(self.cur_decl)
+        let pkg = self.package_of_decl(self.cur_decl)
+        var packages: [str] = []
+        var notes: [Note] = []
+        var seen = false
+        var own = false
+        for sig in meant {
+            let theirs = self.package_of_decl(sig.decl_id)
+            packages.push(package_words(theirs))
+            notes.push(note_at(format("'{}' for '{}' is defined in {}", field, kind, self.method_place(sig.decl_id, sig.decl)), 0, 0, no_span()))
+            if theirs == pkg { own = true } else if self.sees(here, sig.decl_id) { seen = true }
+        }
+        let help = if own { format("rename the method of {}, or call it in a file that doesn't import the other's module", package_words(pkg)) }
+            else if seen { format("import only the module whose '{}' this file calls", field) }
+            else { format("import the module whose '{}' this file calls", field) }
+        notes.push(Note { label: "help", msg: help, line: 0, col: 0, sp: no_span() })
+        return with_notes(terr_at(e.line, e.col, e.sp, format("ambiguous method '{}' for type '{}': {} each have one", field, kind, packages.join(" and "))), notes)
+    }
+
+    // Where the method `m` of the impl `id` is, for a note in another file:
+    // the standard library's module or the package, and the place.
+    fun method_place(self, id: int32, m: FunData) -> str {
+        if self.written_decl(id) >= self.prelude_from { return "the prelude, which every program sees" }
+        return match self.std_impls.get(id) {
+            Some(o) => format("{} at {}:{}:{}", self.public_module(o.module), o.path, m.line, m.col)
+            None => format("{} at {}:{}:{}", package_words(self.package_of_decl(id)), self.decl_file(self.written_decl(id)), m.line, m.col)
+        }
     }
 
     // The checked name of the method `name` that the impl `id` declares on
     // the type `key`, which the harness finds its cases' functions by.
     #test(checker_on("impl int { fun half(self) -> int { return self / 2 } }"), "int32", "half", 0)["int32.half"]
     fun declared_method_name(self, key: str, name: str, id: int32) -> str {
-        if self.privs_apart {
+        if self.twins.contains(key + "\t" + name) {
             let apart = apart_name(name, self.package_of_decl(id))
             match self.method_sig(key, apart) { Some(s) => { return s.name }, None => {} }
         }
@@ -3245,35 +3348,77 @@ impl Checker {
     // written with `sig`'s name where that is another (`apart_name`), as what
     // runs after the checker finds a method by its type and name.
     fun name_apart(var self, callee: int32, key: str, field: str, sig: FuncSig) {
-        if !self.privs_apart { return }
+        if self.twins.len() == 0 { return }
         let name = sig.name[key.len() + 1:]
         if name == field { return }
         self.renames[callee] = name
         self.fill_decls[self.cur_decl] = true
     }
 
-    // Where the method `m` of the type `key`, of the declaration `id`, goes
-    // beside the methods there (MYLA-2391). A `priv` method is compared with
-    // its own package's only: beside another package's of its name, a `priv`
-    // one has a name of its own (`apart_name`), so that the public one (a
-    // trait's, which a bound's call finds by its name) keeps the plain one.
-    // The name `m` is registered with, or the method it repeats.
-    fun place_method(var self, key: str, m: FunData, id: int32) -> Result<str, FuncSig> {
-        let there = self.method_sig(key, m.name)
-        if !self.privs_apart && match there { Some(x) => false, None => true } { return Ok(m.name) }
-        let pkg = self.package_of_decl(id)
-        let apart = apart_name(m.name, pkg)
-        match self.method_sig(key, apart) { Some(own) => { return Err(own) }, None => {} }
-        let first = match there { Some(x) => x, None => { return Ok(m.name) } }
-        let theirs = self.package_of_decl(first.decl_id)
-        if theirs == pkg || !(m.is_priv || first.decl.is_priv) { return Err(first) }
-        self.privs_apart = true
-        if !first.decl.is_priv { return Ok(apart) }
-        self.set_apart(key, m.name, apart_name(m.name, theirs))
-        return Ok(m.name)
+    // Whether the code of the module `here` (`module_of_decl`) sees the
+    // methods of the impl `id` of another package (D894): their module is one
+    // that every program sees, or one it imports, itself or passed on.
+    #test(checker_on("struct P { }"), -1, 0)[false] // no module is known without the loader
+    fun sees(self, here: int32, id: int32) -> bool {
+        if self.written_decl(id) >= self.prelude_from { return true }
+        if let Some(o) = self.std_impls.get(id) { if o.implicit { return true } }
+        let there = self.module_of_decl(id)
+        if here < 0 || there < 0 { return false }
+        return links_to(self.lazy_bodies.links, here, there)
     }
 
-    // The registered `priv` method `name` of the type `key` renamed to
+    // Whether the impl `id` is a trait's.
+    #test(checker_on("impl int { fun half(self) -> int { return self / 2 } }"), 0)[false]
+    fun is_trait_impl(self, id: int32) -> bool {
+        for d in self.impl_decls {
+            if d.id == id { return match d.kind { DeclKind.ImplDecl(t, ms, tps, tr, targs, attrs) => match tr { Some(n) => true, None => false }, _ => false } }
+        }
+        return false
+    }
+
+    // Where the method `m` of the type `key`, of the impl `id`, goes beside
+    // the methods there: the name it is registered with, or the method it
+    // repeats. Two packages may have one of a name each: where one is `priv`
+    // (D893), or neither's module sees the other's (D894) and not both are
+    // traits' (a bound's call finds its method by the plain name). Then one
+    // of them has a name of its own (`apart_name`), the one that `gives_way`.
+    fun place_method(var self, key: str, m: FunData, id: int32) -> Result<str, FuncSig> {
+        let first = match self.method_sig(key, m.name) { Some(x) => x, None => { return Ok(m.name) } }
+        let k = key + "\t" + m.name
+        var names = self.twins.get_or(k, [m.name])
+        let pkg = self.package_of_decl(id)
+        let here = self.module_of_decl(id)
+        let of_trait = self.is_trait_impl(id)
+        for n in names {
+            let Some(there) = self.method_sig(key, n) else { continue }
+            if self.package_of_decl(there.decl_id) == pkg { return Err(there) }
+            if m.is_priv || there.decl.is_priv { continue }
+            if self.sees(here, there.decl_id) || self.sees(self.module_of_decl(there.decl_id), id) { return Err(there) }
+            if of_trait && self.is_trait_impl(there.decl_id) { return Err(there) }
+        }
+        var name = m.name
+        if self.gives_way(m, id, first) {
+            name = apart_name(m.name, pkg)
+            names.push(name)
+        } else {
+            let theirs = apart_name(m.name, self.package_of_decl(first.decl_id))
+            self.set_apart(key, m.name, theirs)
+            names.push(theirs)
+        }
+        self.twins[k] = names
+        return Ok(name)
+    }
+
+    // Whether the method `m` of the impl `id`, not `first` of another
+    // package, gets the name of its own: a `priv` one beside a public one, one
+    // of no trait beside a trait's, any beside the standard library's.
+    fun gives_way(self, m: FunData, id: int32, first: FuncSig) -> bool {
+        if m.is_priv != first.decl.is_priv { return m.is_priv }
+        if self.is_trait_impl(first.decl_id) { return true }
+        return !self.is_trait_impl(id) && self.package_of_decl(id) != "std"
+    }
+
+    // The registered method `name` of the type `key` renamed to
     // `apart`, in every table that names it.
     fun set_apart(var self, key: str, name: str, apart: str) {
         let old = format("{}.{}", key, name)
@@ -4746,18 +4891,20 @@ impl Checker {
     }
 
     // The method `m` of the impl being resolved, which repeats `first` of the
-    // type `key`: reported at the program's of the two, as a repeated impl
-    // is (`dup_impl`), for a program's modules may be read before the
-    // library's (MYLA-2391).
+    // type `key`: reported at the one whose module sees the other's (`sees`),
+    // or at the program's where neither does (two traits'), and never in the
+    // standard library beside another package's (as `dup_impl`), for a
+    // program's modules may be read before the library's (MYLA-2391).
     fun report_duplicate(var self, m: FunData, key: str, first: FuncSig) -> Result<int32, CheckErr> {
         let here = self.cur_decl
-        let ours = match self.std_impls.get(here) {
-            Some(o) if !self.std_impls.contains(first.decl_id) => o,
-            _ => { return self.record(self.duplicate_method(m, key, first)) },
-        }
+        let pkg = self.package_of_decl(here)
+        let theirs = self.package_of_decl(first.decl_id)
+        let at_first = pkg == "std" || (!self.sees(self.module_of_decl(here), first.decl_id) &&
+            (self.sees(self.module_of_decl(first.decl_id), here) || theirs == self.package_of_decl(0)))
+        if pkg == theirs || theirs == "std" || !at_first { return self.record(self.duplicate_method(m, key, first)) }
         let at = first.decl
         let e = terr_at(at.line, at.col, at.sp, format("duplicate method '{}' for type '{}'", m.name, key))
-        let note = note_at(format("'{}' for '{}' is also defined in {} at {}:{}:{}", m.name, key, self.public_module(ours.module), ours.path, m.line, m.col), 0, 0, no_span())
+        let note = note_at(format("'{}' for '{}' is also defined in {}", m.name, key, self.method_place(here, m)), 0, 0, no_span())
         self.cur_decl = first.decl_id
         let r = self.record(with_notes(e, [note]))
         self.cur_decl = here
@@ -4768,7 +4915,7 @@ impl Checker {
     // note naming the standard library's module and place when the first
     // one is its, as a method of the modules every program sees is
     // (MYLA-320; a note's place is in the error's file, so this one's is in
-    // its message).
+    // its message), or another package and the place.
     fun duplicate_method(self, m: FunData, key: str, first: FuncSig) -> CheckErr {
         let e = terr_at(m.line, m.col, m.sp, format("duplicate method '{}' for type '{}'", m.name, key))
         return match self.std_impls.get(first.decl_id) {
@@ -4778,6 +4925,8 @@ impl Checker {
                 let place = format("{}:{}:{}", o.path, first.decl.line, first.decl.col)
                 with_notes(e, [note_at(format("'{}' for '{}' is first defined in {} at {}", m.name, key, module, place), 0, 0, no_span())])
             },
+            None if self.package_of_decl(first.decl_id) != self.package_of_decl(self.cur_decl) =>
+                with_notes(e, [note_at(format("'{}' for '{}' is also defined in {}", m.name, key, self.method_place(first.decl_id, first.decl)), 0, 0, no_span())]),
             None => e,
         }
     }
@@ -8976,13 +9125,30 @@ impl Checker {
     // derives reach every field. "" in a program the loader didn't read.
     #test(checker_on("struct P { x: int }"), 0)[""]
     fun package_of_decl(self, id: int32) -> str {
+        let at = self.written_decl(id)
+        var pkg = ""
+        for p in self.lazy_bodies.packages { if p.0 <= at { pkg = p.1 } }
+        return pkg
+    }
+
+    // The declaration `id` as it is written: a derived impl's is its type's.
+    #test(checker_on("struct P { x: int }"), 0)[0]
+    fun written_decl(self, id: int32) -> int32 {
         var at = id
         if id >= 0 {
             for dv in self.derived { if dv.impl_id == id { at = dv.origin } }
         }
-        var pkg = ""
-        for p in self.lazy_bodies.packages { if p.0 <= at { pkg = p.1 } }
-        return pkg
+        return at
+    }
+
+    // The module of the declaration `id`, by its index in the loader's order
+    // (`LazyBodies.files`, `links`); -1 in a program the loader didn't read.
+    #test(checker_on("struct P { x: int }"), 0)[-1]
+    fun module_of_decl(self, id: int32) -> int32 {
+        let at = self.written_decl(id)
+        var k = -1
+        for f in self.lazy_bodies.files { if f.0 <= at { k += 1 } }
+        return k
     }
 
     // Whether the code being checked reaches the `priv` members of the type
@@ -12975,6 +13141,7 @@ pub fun build_checker_lazy(decls: [Decl], next_id: int32, primitives: bool, std_
     c.std_impls = std_impls
     c.lazy_bodies = bodies
     c.next_id = pre.next_id
+    c.prelude_from = next_id
     let r = c.run_all()
     match r { Ok(x) => {}, Err(e) => { return Err(e) } }
     if c.task_line == 0 { c.task_line = bodies.task_line }
@@ -14404,7 +14571,7 @@ impl Checker {
         }
         let key_opt = self.type_key(recv_type)
         var sig_opt: Option<FuncSig> = None
-        match key_opt { Some(k) => { sig_opt = self.reached_method(k, field) }, None => {} }
+        match key_opt { Some(k) => { sig_opt = self.called_method(k, field, recv_type, e)? }, None => {} }
         match sig_opt {
             None => {
                 // fallback: a struct field holding a function value
@@ -15065,7 +15232,7 @@ impl Checker {
     fun method_partial(self, recv: Type, field: str, e: Expr) -> Result<Option<PartialTgt>, CheckErr> {
         match self.type_key(recv) {
             Some(k) => {
-                match self.reached_method(k, field) {
+                match self.called_method(k, field, recv, e)? {
                     Some(sig) => {
                         self.check_priv_method(sig, field, recv, e)?
                         if sig.type_params.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("cannot partially apply the generic method '{}'", field))) }

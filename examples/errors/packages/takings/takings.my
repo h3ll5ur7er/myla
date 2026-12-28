@@ -1,0 +1,9 @@
+// A package of the error corpus: see the package `scores`.
+impl [int] {
+    #test([1, 2])["3 euros"]
+    fun total(self) -> str {
+        var sum = 0
+        for x in self { sum += x }
+        return f"{sum} euros"
+    }
+}

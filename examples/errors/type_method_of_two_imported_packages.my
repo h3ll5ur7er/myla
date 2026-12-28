@@ -1,0 +1,15 @@
+//~ type error: ambiguous method 'total' for type '[T]': package 'scores' and package 'takings' each have one
+//~ package: scores=packages/scores
+//~ package: takings=packages/takings
+//~ span: [3, 4].total()
+//~ note: 'total' for '[T]' is defined in package 'scores' at
+//~ note: 'total' for '[T]' is defined in package 'takings' at
+//~ help: import only the module whose 'total' this file calls
+// Two packages may have a method of one name on a built-in type (D894,
+// MYLA-2435). A file that imports both can't call it.
+import scores
+import takings
+
+fun main() {
+    print([3, 4].total())
+}

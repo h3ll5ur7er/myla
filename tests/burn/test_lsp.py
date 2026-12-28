@@ -697,6 +697,27 @@ class TypeScenarios(LspRequestHelpers):
         self.assertEqual(self.defn(uri, 4, 14), {"uri": _uri(lib), "range": rng(2, 8, 17)})
         self.assertEqual(self.hover(uri, 4, 14), "fun sift_down(self) -> int")
 
+    def test_a_method_named_as_a_public_one_of_another_package(self):
+        # std.simd has a public `store` on lists, which std.image loads for
+        # itself: a call here means the program's own, also where the file
+        # imports std.simd first, which the checker reports (MYLA-2435)
+        lib = self.write("lists.my", "impl [int] {\n    fun store(self) -> int {\n        return 1\n    }\n}\npub fun one() -> int { return 1 }\n")
+        own = "impl [int] {\n    fun store(self) -> int { return 2 }\n}\nfun main() {\n    print([1].store())\n}\n"
+        uri = self.open("import std.image as image\n" + own)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.assertEqual(self.defn(uri, 5, 14), {"uri": uri, "range": rng(2, 8, 13)})
+        self.assertEqual(self.hover(uri, 5, 14), "fun store(self) -> int")
+        for name, first in (("alone.my", "import std.image as image"), ("both.my", "import std.simd as simd")):
+            with self.subTest(first=first):
+                uri = self.open(first + "\nfrom .lists import one\nfun main() {\n    let n = [one()].store()\n}\n", name)
+                self.assertEqual(self.defn(uri, 3, 21), {"uri": _uri(lib), "range": rng(1, 8, 13)})
+                self.assertEqual(self.hover(uri, 3, 8), "let n: int")
+                items = self.at("textDocument/completion", uri, 3, 20)["items"]
+                self.assertEqual([i["detail"] for i in items if i["label"] == "store"], ["fun store(self) -> int"])
+        # std.simd's own, where the program has none
+        uri = self.open("import std.simd as simd\nfun main() {\n    var xs = [1]\n    xs.store(0, 1)\n}\n", "simds.my")
+        self.assertIn("/std/simd.my", self.defn(uri, 3, 8)["uri"])
+
     def test_references_to_a_field_skip_other_types(self):
         uri = self.open(TYPED)
         found = self.at("textDocument/references", uri, 0, 11, context={"includeDeclaration": False})
