@@ -1276,7 +1276,8 @@ fun written_method(m: str) -> str {
 }
 
 // The name of the method `m` of the package `pkg` (`package_of_decl`) beside
-// another package's method of its name on the same type (MYLA-2391): no operator method's (`mul$float64`), whose `$` is a single one.
+// another package's method of its name on the same type (MYLA-2391): no
+// operator method's (`mul$float64`), whose `$` is a single one.
 #test("add_ints", "std")["add_ints$$std"]
 #test("add_ints", "pkg:geo")["add_ints$$pkg_geo"]
 #test("add_ints", "")["add_ints$$"] // a program without a name
@@ -3325,6 +3326,7 @@ impl Checker {
     // Where the method `m` of the impl `id` is, for a note in another file:
     // the standard library's module or the package, and the place.
     fun method_place(self, id: int32, m: FunData) -> str {
+        if self.written_decl(id) >= self.prelude_from { return "the prelude, which every program sees" }
         return match self.std_impls.get(id) {
             Some(o) => format("{} at {}:{}:{}", self.public_module(o.module), o.path, m.line, m.col)
             None => format("{} at {}:{}:{}", package_words(self.package_of_decl(id)), self.decl_file(self.written_decl(id)), m.line, m.col)

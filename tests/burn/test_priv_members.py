@@ -637,6 +637,9 @@ UNCLEAR = {
     # a name every program sees
     "implicit": ("impl str {\n    fun trim(self) -> str { return self }\n}\nfun main() { }\n",
                  "duplicate method 'trim' for type 'str'\n", ["is first defined in std.str, which every program sees, at "]),
+    "prelude": ("impl<T> Option<T> {\n    fun eq(self, k: int) -> int { return k }\n}\nfun main() { }\n",
+                "duplicate method 'eq' for type 'Option'\n",
+                ["--> {program}:2:5\n", "'eq' for 'Option' is also defined in the prelude, which every program sees\n"]),
     # its arguments are the program's method's, not the library's
     "the_program_s_arguments": ("import std.image as image\nimpl [int] {\n    fun store(self) -> int { return 1 }\n}\nfun main() {\n    print([1].store(1, 2))\n}\n",
                                 "method 'store' expects 0 argument(s), got 2\n", []),
