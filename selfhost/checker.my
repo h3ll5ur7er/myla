@@ -3750,6 +3750,11 @@ impl Checker {
             if args.len() > 0 { return Err(terr_at(ln, cl, sp, format("type parameter '{}' cannot take type arguments", name))) }
             return Ok(Type.TParam(name))
         }
+        // most types are these, whose names are keywords: no declaration has
+        // one, so nothing is looked up (MYLA-2425); `char` and `StringBuilder`
+        // are names a program may try to declare
+        let prim = if args.len() == 0 { prim_type(name) } else { None }
+        match prim { Some(t) => { if name != "char" && name != "StringBuilder" { return Ok(t) } }, None => {} }
         let si = self.struct_idx(name)
         let ei = self.enum_idx(name)
         if si >= 0 || ei >= 0 {
@@ -3768,7 +3773,7 @@ impl Checker {
             return Ok(Type.TEnum(name, none_args))
         }
         if args.len() > 0 { return Err(terr_at(ln, cl, sp, format("type '{}' is not generic (it takes no type arguments)", name))) }
-        match prim_type(name) { Some(t) => { return Ok(t) }, None => {} }
+        match prim { Some(t) => { return Ok(t) }, None => {} }
         if self.alias_idx(name) >= 0 {
             match self.alias_cache_get(name) {
                 Some(t) => {
@@ -4573,12 +4578,12 @@ impl Checker {
                 Some(e) => { self.record(e)? },
                 None => {
                     if name == m.name {
-                        self.register_method(target_te, key, tps, m, decl.id)?
+                        self.register_method(target_te, target, key, tps, m, decl.id)?
                         continue
                     }
                     var apart = m
                     apart.name = name
-                    self.register_method(target_te, key, tps, apart, decl.id)?
+                    self.register_method(target_te, target, key, tps, apart, decl.id)?
                     self.rename_impl_method(decl.id, m.name, name)
                 },
             }
@@ -4821,8 +4826,11 @@ impl Checker {
         return Ok(0)
     }
 
-    #test(checker_on("struct P { x: int, y: int }"), type_expr_of("[str]"), "Name", [], fun_of("fun g() { print(1) }"), 60)[Ok(0)]
-    fun register_method(var self, target_te: TypeExpr, key: str, impl_tps: [TypeParam], m: FunData, impl_id: int32) -> Result<int32, CheckErr> {
+    // The method `m` of the impl `impl_id` on `target_te`, which is `target`
+    // (the error type where it didn't resolve), in the tables.
+    #test(checker_on("struct P { x: int, y: int }"), type_expr_of("[str]"), Type.TList(Type.TStr), "Name", [], fun_of("fun g() { print(1) }"), 60)[Ok(0)]
+    #test(checker_on("struct P { x: int, y: int }"), type_expr_of("P"), Type.TError, "P", [], fun_of("fun g<T>() { print(1) }"), 60)[Ok(0)]
+    fun register_method(var self, target_te: TypeExpr, target: Type, key: str, impl_tps: [TypeParam], m: FunData, impl_id: int32) -> Result<int32, CheckErr> {
         let mangled = format("{}.{}", key, m.name)
         var combined_names: [str] = []
         for t in impl_tps { combined_names.push(t.name) }
@@ -4830,7 +4838,9 @@ impl Checker {
         self.record_result(self.check_type_params(combined_names, m.line, m.col, m.sp))?
         self.type_params = combined_names
         let combined_bounds = merge_bounds(self.bounds_of(impl_tps)?, self.bounds_of(m.type_params)?)
-        let self_t = self.resolve_part(target_te)?
+        // (`target` already, where the method brings no name of its own and
+        // the impl's type is known: MYLA-2425)
+        let self_t = if m.type_params.len() == 0 && !has_error(target) { target } else { self.resolve_part(target_te)? }
         // a function without `self` (D172) takes its parameters only; the
         // type it is called on is its impl's target, which solves the impl's
         // type parameters
