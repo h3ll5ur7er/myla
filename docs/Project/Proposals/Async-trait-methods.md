@@ -458,7 +458,7 @@ Each step merges alone. Until step 6 is in, `await o.m()` on an object is refuse
 ## What was tried, and what wasn't
 
 - **Built and thrown away:** a prototype on a copy of the compiler: steps 1 to 9 but for the interpreter's part of 6 and 9, the bound's half of 8, and the wrappers, which the test programs contained.
-- **Suites on the prototype:** `test_compiler_parity` (295 cases), `test_concurrency_stress`, `test_generated_objects`, `test_async_place_writes` and `test_task_yield` pass, and all 94 rule cases of `test_trait_objects`. Two of that suite's tests, which spell out the method tables, fail, as the tables have more words. It reached the bootstrap's fixed point too.
+- **Suites on the prototype:** `test_compiler_parity` (295 cases), `test_concurrency_stress`, `test_generated_objects`, `test_async_place_writes` and `test_task_yield` pass, and all 94 rule cases of `test_trait_objects`. Two of that suite's tests, which spell out the method tables, fail, as the tables have more words. The bootstrap's fixed point was reached before the last corrections to the second entries, and not checked again.
 - **Measured:** both tables of calls, the copied receiver, the three overflows, the tail calls on three targets, the seed on std.io and std.net. Counted: the twins, by a script over `lib/std`.
 - **Compiled, not driven:** the automation server over objects.
 - **Estimated:** lines of steps 10 and 11, `Buffered` with a limit, the gain from a synchronous impl without its turn.
