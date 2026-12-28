@@ -690,7 +690,7 @@ impl CodeGen {
                     else if home == "" { self.emit(format("str x{}, {}", w, self.a64_cell(fr.soff[si] + 8 * k))) }
                     else if is_dreg(home) { self.emit(format("fmov {}, x{}", home, w)) }
                     else {
-                        if list_has_str(dst, home) { panic("internal error: aarch64: two parameters in one register") }
+                        if list_has_str(dst, home) { panic(self.internal("aarch64: two parameters in one register")) }
                         dst.push(home)
                         src.push(format("x{}", w))
                     }
@@ -1150,10 +1150,10 @@ impl CodeGen {
                         self.a64_count(fr, op, args[0])
                         self.a64_branch(fr, "cbz x10, ", "cbnz x10, ", a, b, labels, next)
                     },
-                    _ => { panic("internal error: aarch64: a branch fused with another instruction") },
+                    _ => { panic(self.internal("aarch64: a branch fused with another instruction")) },
                 }
             },
-            _ => { panic("internal error: aarch64: a fused instruction without its branch") },
+            _ => { panic(self.internal("aarch64: a fused instruction without its branch")) },
         }
     }
 
@@ -1712,7 +1712,7 @@ impl CodeGen {
             Inst.Loc(p) => {},
             Inst.Bind(name, s) => {},
             Inst.Scope(open) => {},
-            _ => { panic("internal error: an ownership instruction reached the aarch64 translation") },
+            _ => { panic(self.internal("an ownership instruction reached the aarch64 translation")) },
         }
     }
 
@@ -1909,7 +1909,7 @@ impl CodeGen {
             }
             fits = fits || (op == ">>" && same_type(t, rt))
         } else {
-            panic(format("internal error: aarch64: the integer operation {}", op))
+            panic(self.internal(format("aarch64: the integer operation {}", op)))
         }
         if !fits { self.a64_wrap(to, to, rt) }
         self.a64_st(to, fr, d)
@@ -1943,7 +1943,7 @@ impl CodeGen {
         let x = self.a64_fin("d0", fr, a)
         let y = self.a64_fin("d1", fr, b)
         let o = if op == "+" { "fadd" } else if op == "-" { "fsub" } else if op == "*" { "fmul" } else if op == "/" { "fdiv" } else { "" }
-        if o == "" { panic(format("internal error: aarch64: the float operation {}", op)) }
+        if o == "" { panic(self.internal(format("aarch64: the float operation {}", op))) }
         self.emit(format("{} {}, {}, {}", o, a64_fname(to, t), a64_fname(x, t), a64_fname(y, t)))
         self.a64_fst(to, fr, d)
     }
@@ -2004,7 +2004,7 @@ impl CodeGen {
                         }
                     }
                 },
-                _ => { panic("internal error: aarch64: a float cast to no number") },
+                _ => { panic(self.internal("aarch64: a float cast to no number")) },
             }
             self.a64_st(to, fr, d)
             return
@@ -2309,10 +2309,10 @@ impl CodeGen {
                 fv = table
                 place = off
             },
-            _ => { panic("internal error: aarch64: `become` without a call") },
+            _ => { panic(self.internal("aarch64: `become` without a call")) },
         }
         let m = ws.len() - A64_WORDS
-        if m > self.arg_words { panic(format("internal error: a tail call with {} argument words on the stack in a function that received {}", m, self.arg_words)) }
+        if m > self.arg_words { panic(self.internal(format("a tail call with {} argument words on the stack in a function that received {}", m, self.arg_words))) }
         if place >= 0 { self.a64_table_code(fr, fv, place) } else if fv >= 0 { self.a64_callee(fr, fv) }
         var i = 0
         while i < m {
