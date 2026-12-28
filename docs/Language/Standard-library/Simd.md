@@ -258,7 +258,7 @@ fun main() { print(scale([1.0, 2.0, 3.0, 4.0, 5.0], 3.0)[4]) }
 - **Two ways, two results.** The vectors and the plain loop that `native()` chooses between must add in the same order, or the interpreter gives other last digits than the built program.
 - **The rest of a row.** `n / 4` turns leave up to three numbers, which need a plain loop.
 - **`mask.select(a, b)`** doesn't exist: the first choice comes first, `a.select(mask, b)`.
-- **`import std.simd` gives every list a `store`.** A program's own `store` method on lists collides with it.
+- **`import std.simd` gives every list a `store`.** A `store` method of your own on lists collides with it in a file that imports `std.simd` ([[Language/Modules#two-methods-with-one-name]]).
 
 ## See also
 

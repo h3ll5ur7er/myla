@@ -1,0 +1,14 @@
+//~ type error: duplicate method 'store' for type '[T]'
+//~ span: fun store(self) -> int { return self.len() }
+//~ note: 'store' for '[T]' is also defined in std.simd at
+// A program may have a method of the name of a library's on a built-in type,
+// but not in a file that imports the library's module (D894, MYLA-2435).
+import std.simd as simd
+
+impl [int] {
+    fun store(self) -> int { return self.len() }
+}
+
+fun main() {
+    print([1, 2].store())
+}

@@ -628,6 +628,12 @@ UNCLEAR = {
     # passed on by the module it imports
     "passed_on": ("import std.facade as facade\nimpl [int] {\n    fun stored(self) -> int { return 1 }\n}\nfun main() { }\n",
                   "duplicate method 'stored' for type '[T]'\n", ["--> {program}:3:5\n", "is also defined in std.privlists at "]),
+    # two traits' methods, though neither sees the other: a bound's call
+    # finds its method by the name
+    "two_traits": ("import shapes.quiet as quiet\ntrait Tag {\n    fun label(self) -> str\n}\nimpl Tag for [int] {\n"
+                   "    fun label(self) -> str { return \"\" }\n}\nfun main() { }\n",
+                   "duplicate method 'label' for type '[T]'\n",
+                   ["--> {program}:6:5\n", "'label' for '[T]' is also defined in package 'shapes' at "]),
     # a name every program sees
     "implicit": ("impl str {\n    fun trim(self) -> str { return self }\n}\nfun main() { }\n",
                  "duplicate method 'trim' for type 'str'\n", ["is first defined in std.str, which every program sees, at "]),
@@ -689,7 +695,9 @@ class PrivMembers(unittest.TestCase):
             with open(os.path.join(SHAPES, name), encoding="utf-8") as fh:
                 cls._write(cls.shapes, {name: fh.read()})
         cls._write(cls.shapes, {"derived.my": DERIVED, "words.my": WORDS, "sums.my": SUMS, "vectors.my": VECTORS,
-                                 "quiet.my": "import .sums as s\n"})
+                                 "quiet.my": "import .sums as s\nimport .labels as l\n",
+                                 "labels.my": "trait Labelled {\n    fun label(self) -> str\n}\nimpl Labelled for [bool] {\n"
+                                              "    fun label(self) -> str { return \"\" }\n}\n"})
         cls.tally = os.path.join(tmp, "tally")
         cls._write(cls.tally, TALLY)
         cls.app = os.path.join(tmp, "app")

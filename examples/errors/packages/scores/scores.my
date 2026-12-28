@@ -1,0 +1,10 @@
+// A package of the error corpus with a public method on `[int]`, whose name
+// the package `takings` gives to one of its own.
+impl [int] {
+    #test([1, 2])[3]
+    fun total(self) -> int {
+        var sum = 0
+        for x in self { sum += x }
+        return sum
+    }
+}

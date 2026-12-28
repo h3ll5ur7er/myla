@@ -4889,15 +4889,17 @@ impl Checker {
     }
 
     // The method `m` of the impl being resolved, which repeats `first` of the
-    // type `key`: reported at the one whose module sees the other's, the
-    // program's of the two if one is the standard library's (as `dup_impl`),
-    // for a program's modules may be read before the library's (MYLA-2391).
+    // type `key`: reported at the one whose module sees the other's (`sees`),
+    // or at the program's where neither does (two traits'), and never in the
+    // standard library beside another package's (as `dup_impl`), for a
+    // program's modules may be read before the library's (MYLA-2391).
     fun report_duplicate(var self, m: FunData, key: str, first: FuncSig) -> Result<int32, CheckErr> {
         let here = self.cur_decl
         let pkg = self.package_of_decl(here)
         let theirs = self.package_of_decl(first.decl_id)
-        let at_first = pkg != theirs && theirs != "std" && (pkg == "std" || !self.sees(self.module_of_decl(here), first.decl_id))
-        if !at_first { return self.record(self.duplicate_method(m, key, first)) }
+        let at_first = pkg == "std" || (!self.sees(self.module_of_decl(here), first.decl_id) &&
+            (self.sees(self.module_of_decl(first.decl_id), here) || theirs == self.package_of_decl(0)))
+        if pkg == theirs || theirs == "std" || !at_first { return self.record(self.duplicate_method(m, key, first)) }
         let at = first.decl
         let e = terr_at(at.line, at.col, at.sp, format("duplicate method '{}' for type '{}'", m.name, key))
         let note = note_at(format("'{}' for '{}' is also defined in {}", m.name, key, self.method_place(here, m)), 0, 0, no_span())
