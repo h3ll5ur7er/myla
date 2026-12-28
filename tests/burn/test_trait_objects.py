@@ -15,13 +15,14 @@ its message.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
 import unittest
 
 from ._differential import CHECKED, INTERPRETED, NATIVE, check, driver, ending, run_all
-from ._native import (CAN_BUILD_NATIVE, SKIP_REASON, build_and_run_full, check_file, run_file_both_now, run_source_both_now,
-                      selfhost_run, write_program)
+from ._native import (CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, X86_REASON, build_and_run_full, check_file, run_file_both_now,
+                      run_source_both_now, selfhost_run, target_flags, write_program)
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 RUNNERS = [INTERPRETED, NATIVE, CHECKED]
@@ -31,6 +32,8 @@ import std.io as io
 import std.iter as iter
 import std.data.csv as csv
 import std.bytes as bytes
+import std.simd as simd
+from std.simd import float32x4
 from std.ioerror import IoError
 
 trait Shape {
@@ -359,6 +362,246 @@ fun steps21(c: any Counter, n: int) -> int {
 }
 """)
 
+# --- how a method takes what the table's caller lends it (MYLA-2443) -----------------
+
+# `put` keeps what it gets, which it takes with a reference of its own where
+# it is called by its name; results of every kind, and more words than go in
+# registers
+SINK35 = """
+struct Part35 { a: int, s: str }
+struct Store35 { kept: [str], parts: [Part35], lists: [[str]] }
+trait Sink35 {
+    fun put(var self, s: str, n: int64, f: float32, d: float, c: char, b: bool, p: Part35, xs: [str]) -> Part35
+    fun last(self) -> Part35
+    fun many(self, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: str) -> str
+    fun pair(self, o: any Sink35) -> (int, str)
+}
+impl Sink35 for Store35 {
+    fun put(var self, s: str, n: int64, f: float32, d: float, c: char, b: bool, p: Part35, xs: [str]) -> Part35 {
+        self.kept.push(s)
+        self.kept.push(s + f"{n} {f} {d} {c} {b} {p.a}{p.s} {xs.len()}")
+        self.parts.push(p)
+        self.lists.push(xs)
+        return Part35 { a: self.kept.len(), s: self.kept[^1] }
+    }
+    fun last(self) -> Part35 { return self.parts[^1] }
+    fun many(self, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: str) -> str { return f"{a}{b}{c}{d}{e}{f}{g}{h}{i}" }
+    fun pair(self, o: any Sink35) -> (int, str) { return (self.kept.len(), o.last().s) }
+}
+impl Sink35 for str {
+    fun put(var self, s: str, n: int64, f: float32, d: float, c: char, b: bool, p: Part35, xs: [str]) -> Part35 {
+        self = s
+        return p
+    }
+    fun last(self) -> Part35 { return Part35 { a: 9, s: self } }
+    fun many(self, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: str) -> str { return self + f"{h}" + i }
+    fun pair(self, o: any Sink35) -> (int, str) { return (self.len(), self) }
+}
+"""
+case("what_a_method_keeps", """
+for o in [Store35 { kept: [], parts: [Part35 { a: 1, s: f"p{0}" }], lists: [] } as any Sink35, f"t{1}"] {
+    var a = o
+    let r = a.put(f"s{1}", 5i64, 1.5f32, 2.5, 'x', true, Part35 { a: 3, s: f"q{3}" }, [f"l{1}"])
+    let b = a
+    print(f"{r.a} {r.s} {a.last().s} {o.last().s}")
+    print(b.many(1, 2, 3, 4, 5, 6, 7, 8, f"i{9}"))
+    let (n, t) = a.pair(o)
+    print(f"{n} {t}")
+}
+""", "2 s15 1.5 2.5 x true 3q3 1 q3 p0\n12345678i9\n2 p0\n3 q3 s1 t1\ns18i9\n2 s1", SINK35)
+case("a_failure_between_two_objects", """
+print(match both36(true) { Ok(n) => n, Err(e) => 0 - e })
+print(match both36(false) { Ok(n) => n, Err(e) => 0 - e })
+""", "9\n-7", """
+fun may36(ok: bool) -> Result<str, int> { return if ok { Ok(f"x{12}") } else { Err(7) } }
+fun both36(ok: bool) -> Result<int, int> {
+    let xs: [any Counter] = [Bag { items: [3] }, may36(true)?, may36(ok)?]
+    return Ok(Group { members: xs }.value())
+}
+""")
+case("a_method_that_becomes_itself", 'let p: any Wides37 = Runs37 { k: 8 }\nlet w = Wide37 { a: 1, b: f"b{0}", c: [1], d: 2.0 }\n'
+     'print(p.go(2, w, "z"))\nprint(hop37(p, 1000, w, "h").len())\nprint(last37(p, w).b + own37(p).b)', "3b0ww3z21\n1011\nb08new18", """
+struct Wide37 { a: int, b: str, c: [int], d: float }
+struct Runs37 { k: int }
+trait Wides37 {
+    fun go(self, n: int, w: Wide37, s: str) -> str
+    fun wider(self, w: Wide37) -> Wide37
+}
+impl Wides37 for Runs37 {
+    // `w` is handed over by value here (D88), and lent by who calls through an object
+    fun go(self, n: int, w: Wide37, s: str) -> str {
+        if n == 0 { return f"{w.a}{w.b}{w.c.len()}{s}" }
+        var cs = w.c
+        cs.push(n)
+        become self.go(n - 1, Wide37 { a: w.a + 1, b: w.b + "w", c: cs, d: 1.0 }, s + f"{n}")
+    }
+    fun wider(self, w: Wide37) -> Wide37 { return Wide37 { a: w.a, b: w.b + f"{self.k}", c: w.c, d: w.d } }
+}
+fun hop37(p: any Wides37, n: int, w: Wide37, s: str) -> str {
+    if n > 0 { become hop37(p, n - 1, p.wider(w), s) }
+    become p.go(3, w, s)
+}
+fun last37(p: any Wides37, w: Wide37) -> Wide37 { become p.wider(w) }
+fun own37(p: any Wides37) -> Wide37 {
+    let q = [p, p]
+    become q[1].wider(Wide37 { a: 0, b: f"new{1}", c: [], d: 0.0 })
+}
+""")
+case("other_built_in_types", """
+let sb = StringBuilder()
+let base = 7
+var ts: [any Text38] = [sb, 1.25f32, 100u8, true, ["a": 1], Some(5), Some(f"x{1}")]
+ts.push(Fun38 { f: (n) => (n + base) as uint8 as any Text38, m: [:] })
+let old = ts
+for i in 0..ts.len() {
+    ts[i].more("k")
+    ts[i].more("l")
+}
+print(ts.map((t) => t.text()).join(" "))
+print(old.map((t) => t.text()).join(" "))
+""", "kl 2.25 244 true 3 N N k=210l=210\n 1.25 100 true 1 S5 Sx1 ", """
+trait Text38 {
+    fun more(var self, s: str)
+    fun text(self) -> str
+}
+struct Fun38 { f: (int) -> any Text38, m: [str: any Text38] }
+impl Text38 for StringBuilder {
+    fun more(var self, s: str) { self.append(s) }
+    fun text(self) -> str { return self.build() }
+}
+impl Text38 for Fun38 {
+    fun more(var self, s: str) {
+        var x = (self.f)(3)
+        x.more(s)
+        self.m[s] = x
+    }
+    fun text(self) -> str { return self.m.keys().map((k) => k + "=" + self.m[k].text()).join("") }
+}
+impl Text38 for float32 {
+    fun more(var self, s: str) { self = self + 0.5f32 }
+    fun text(self) -> str { return f"{self}" }
+}
+impl Text38 for uint8 {
+    fun more(var self, s: str) { self = self.wrapping_add(200u8) }
+    fun text(self) -> str { return f"{self}" }
+}
+impl Text38 for bool {
+    fun more(var self, s: str) { self = !self }
+    fun text(self) -> str { return f"{self}" }
+}
+impl Text38 for [str: int] {
+    fun more(var self, s: str) { self[s] = 1 }
+    fun text(self) -> str { return f"{self.len()}" }
+}
+impl<T: Format> Text38 for Option<T> {
+    fun more(var self, s: str) { self = None }
+    fun text(self) -> str { return match self { Some(x) => f"S{x}", None => "N" } }
+}
+""")
+case("a_vector", """
+let v = simd.float32x4_of(1.0f32, 2.0f32, 3.0f32, 4.0f32)
+var ls: [any Lanes39] = [v, Named39 { v: v, s: f"{1}" }]
+let old = ls
+for i in 0..2 { ls[i].double() }
+for l in ls { print(l.total(v)) }
+for l in old { print(l.total(v)) }
+""", "4\n3\n4\n2", """
+trait Lanes39 {
+    fun total(self, w: float32x4) -> float32
+    fun double(var self)
+}
+struct Named39 { v: float32x4, s: str }
+impl Lanes39 for float32x4 {
+    fun total(self, w: float32x4) -> float32 { return (self + w).lane(0) + w.lane(1) }
+    fun double(var self) {}
+}
+impl Lanes39 for Named39 {
+    fun total(self, w: float32x4) -> float32 { return (self.v + w).lane(0) }
+    fun double(var self) { self.v = self.v + self.v }
+}
+""")
+case("a_trait_without_methods", "let xs: [any Mark40] = [1, Circle { r: 1 }]\nlet y: any Mark40 + Shape = Circle { r: 2 }\nprint(f\"{xs.len()} {y.area()}\")", "2 12",
+     "trait Mark40 {}\nimpl Mark40 for int {}\nimpl Mark40 for Circle {}")
+case("a_recursive_enum_of_objects", """
+let leaf: any Tree41 = Node41.Leaf
+let t: any Tree41 = Node41.Fork(Node41.Leaf, f"q{1}", Node41.Of(leaf, Node41.Leaf))
+var h = Hold41 { t: Node41.Of(t, Node41.Leaf), u: Node41.Leaf }
+let old: any Tree41 = h
+h.u = h.t
+print(old.text())
+print((h as any Tree41).text())
+""", "[(.q1[..]).]/.\n[(.q1[..]).]/[(.q1[..]).]", """
+trait Tree41 { fun text(self) -> str }
+enum Node41 { Leaf, Fork(Node41, str, Node41), Of(any Tree41, Node41) }
+struct Hold41 { t: Node41, u: Node41 }
+impl Tree41 for Node41 {
+    fun text(self) -> str {
+        return match self {
+            Leaf => "."
+            Fork(a, s, b) => "(" + a.text() + s + b.text() + ")"
+            Of(o, t) => "[" + o.text() + t.text() + "]"
+        }
+    }
+}
+impl Tree41 for Hold41 { fun text(self) -> str { return self.t.text() + "/" + self.u.text() } }
+""")
+case("iterators_of_std", """
+let its: [any Iterator<str>] = [["a", "b"].iter() |> iter.map((x) => x + "!"), (iter.range(0, 5) |> iter.filter((x) => x % 2 == 0)) |> iter.map((x) => f"{x}")]
+for i in its { print(i |> iter.map((x) => x + "?") |> iter.fold("", (a, x) => a + x)) }
+""", "a!?b!?\n0?2?4?")
+
+# --- the receiver and the arguments, in order ----------------------------------------
+
+# an argument that changes the receiver: a `self` method has the receiver of
+# before, a `var self` method the one of after; the same for a struct, a
+# string, a type parameter and an object
+ORDER42 = """
+trait Tag42 {
+    fun tag(self, n: int) -> str
+    fun bump(var self) -> int
+    fun paste(var self, s: str)
+}
+struct Thing42 { t: str, xs: [int] }
+impl Tag42 for Thing42 {
+    fun tag(self, n: int) -> str { return f"{self.t}{self.xs.len()}:{n}" }
+    fun bump(var self) -> int {
+        self.xs.push(7)
+        self.t = self.t + "b"
+        return self.xs.len()
+    }
+    fun paste(var self, s: str) { self.t = self.t + s }
+}
+impl Tag42 for str {
+    fun tag(self, n: int) -> str { return f"{self}:{n}" }
+    fun bump(var self) -> int {
+        self = self + "b"
+        return self.len()
+    }
+    fun paste(var self, s: str) { self = self + s }
+}
+fun bound42<T: Tag42>(o: T) -> str {
+    BODY
+}
+fun object42(o: any Tag42) -> str {
+    BODY
+}
+fun struct42(o: Thing42) -> str {
+    BODY
+}
+fun str42(o: str) -> str {
+    BODY
+}
+""".replace("BODY", """var s = o
+    var out = s.tag(s.bump()) + " "
+    var ys = [s]
+    out = out + ys[0].tag(ys[0].bump()) + " "
+    ys[0].paste(ys[0].tag(ys[0].bump()))
+    return out + ys[0].tag(0)""")
+case("an_argument_that_changes_what_is_read", """
+let t = Thing42 { t: "s", xs: [] }
+for x in [struct42(t), bound42(t), object42(t), str42("s"), bound42("s"), object42("s")] { print(x) }
+""", "s0:1 sb1:2 sbbbsbb2:33:0\n" * 3 + "s:2 sb:3 sbbbsbb:4:0\n" * 3, ORDER42)
+
 # --- bounds (D902) ----------------------------------------------------------------
 
 case("a_bound_s_method", "print(total22(every()))\nprint(total22([1, 2, 3]))", "842\n6", """
@@ -570,6 +813,63 @@ class Programs(unittest.TestCase):
                                       "    print(shapes.sum([a, b, Mine { n: 10 }]))\n}\n")
             self.assertEqual(run_file_both_now(path), ("16\n", "", 0))
 
+    def test_nested_without_bound(self) -> None:
+        """A chain of objects deeper than any stack is copied, handed to
+        tasks and released (MYLA-2445)."""
+        source = ("import std.task as task\ntrait Link {\n    fun depth(self) -> int\n    fun top(var self, n: int)\n    fun next(self) -> Option<any Link>\n}\n"
+                  "struct End { n: int }\nstruct One { to: any Link, n: int, s: str }\nstruct Many { to: [any Link], n: int }\n"
+                  "impl Link for End {\n    fun depth(self) -> int { return self.n }\n    fun top(var self, n: int) { self.n = n }\n"
+                  "    fun next(self) -> Option<any Link> { return None }\n}\n"
+                  "impl Link for One {\n    fun depth(self) -> int { return self.n }\n    fun top(var self, n: int) { self.n = n }\n"
+                  "    fun next(self) -> Option<any Link> { return Some(self.to) }\n}\n"
+                  "impl Link for Many {\n    fun depth(self) -> int { return self.n }\n    fun top(var self, n: int) { self.n = n }\n"
+                  "    fun next(self) -> Option<any Link> { return Some(self.to[0]) }\n}\n"
+                  "fun walked(c: any Link) -> int {\n    var x = c\n    var k = 0\n    while let Some(y) = x.next() {\n        x = y\n        k += 1\n    }\n    return k\n}\n"
+                  "async fun turned(c: any Link) -> any Link {\n    var d = c\n    d.top(-1)\n    await task.yield()\n    return d\n}\n"
+                  "async fun main() {\n    var c: any Link = End { n: 0 }\n"
+                  "    for i in 0..200000 { c = if i % 2 == 0 { One { to: c, n: i, s: \"s\" } } else { Many { to: [c], n: i } } }\n"
+                  "    async let a = turned(c)\n    async let b = turned(c)\n    let x = await a\n    let y = await b\n"
+                  "    print(f\"{walked(c)} {walked(x)} {walked(y)} {c.depth()} {x.depth()}\")\n}\n")
+        self.assertEqual(run_source_both_now(source), ("200000 200000 200000 199999 -1\n", "", 0))
+
+    def test_types_without_end(self) -> None:
+        """A method that makes an object of a larger type each time: the
+        interpreter runs it, and a build says that it never ends (H5)."""
+        source = ("trait V {\n    fun v(self, n: int) -> int\n}\nstruct B<T> { x: T }\n"
+                  "impl V for int {\n    fun v(self, n: int) -> int { return n }\n}\n"
+                  "impl<T: V> V for B<T> {\n    fun v(self, n: int) -> int {\n        if n == 3 { return self.x.v(n) }\n"
+                  "        let o: any V = B { x: self }\n        return o.v(n + 1)\n    }\n}\n"
+                  "fun main() {\n    let o: any V = B { x: 1 }\n    print(o.v(0))\n}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, source)
+            self.assertEqual(selfhost_run(path), ("3\n", "", 0))
+            with self.assertRaisesRegex(RuntimeError, "the instances of 'B.v' nest without end"):
+                build_and_run_full(check_file(path))
+
+    @unittest.skipUnless(READS_X86, X86_REASON)
+    def test_the_method_tables(self) -> None:
+        """One table a type: a trait at one place in all of them, a method
+        itself where it takes what the call passes, else its adapter (D905)."""
+        source = ("trait A {\n    fun a(self) -> int\n}\ntrait B {\n    fun b(self) -> int\n    fun c(var self, s: str)\n}\n"
+                  "struct One { n: int }\nstruct Two { s: [str] }\n"
+                  "impl A for One {\n    fun a(self) -> int { return self.n }\n}\n"
+                  "impl A for Two {\n    fun a(self) -> int { return self.s.len() }\n}\nimpl A for int {\n    fun a(self) -> int { return self }\n}\n"
+                  "impl B for Two {\n    fun b(self) -> int { return 2 }\n    fun c(var self, s: str) { self.s.push(s) }\n}\n"
+                  "fun main() {\n    let x: any A = One { n: 1 }\n    let y: any B = Two { s: [] }\n    var z: any A + B = Two { s: [] }\n"
+                  "    let w: any A = 5\n    z.c(\"\")\n    print(x.a() + y.b() + z.b() + z.a() + w.a())\n}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, source)
+            asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
+        tables = {}
+        for m in re.finditer(r"^myla___object_(\S+)_table:\n((?:\t\.quad \S+\n)+)", asm, re.M):
+            tables[m[1]] = [w.split()[1].removeprefix("myla_") for w in m[2].splitlines()]
+        plain = ["std$rt$free", "0", "0", "__sb_clone"]
+        self.assertEqual(tables, {
+            "One": [*plain, "One.a"],
+            "Two": ["__object_Two_env_drop", "0", "0", "__object_Two_copy", "Two.a", "Two.b", "Two.c"],
+            ".i32": [*plain, "__object_.i32_a"]})
+        self.assertEqual(run_source_both_now(source), ("11\n", "", 0))
+
     def test_a_case_s_arguments(self) -> None:
         """`#test` cases give and nest objects as a call does."""
         source = ("trait Named {\n    fun name(self) -> str\n}\n"
@@ -580,9 +880,11 @@ class Programs(unittest.TestCase):
                   'fun names(r: Room) -> str { return r.who.map((w) => w.name()).join("") }\n')
         with tempfile.TemporaryDirectory() as tmp:
             path = write_program(tmp, source)
-            proc = subprocess.run([selfhost_tool("main"), "test", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
-        self.assertIn("2/3", proc.stdout + proc.stderr)
-        self.assertIn("cat 2", proc.stdout)
+            for how in ([], ["--native", *target_flags()]):
+                with self.subTest(how=how):
+                    proc = subprocess.run([selfhost_tool("main"), "test", path, *how, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+                    self.assertIn("2/3", proc.stdout + proc.stderr)
+                    self.assertIn("cat 2", proc.stdout)
 
     def test_any_stays_a_name(self) -> None:
         """`any` is a keyword only before a trait's name in a type (D898)."""

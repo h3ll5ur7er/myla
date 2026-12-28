@@ -153,6 +153,12 @@ EXPECTED = {
         "at most 4 at once true, 300 ran\n"
         "510 results, all cancelled true, quick true\n"
         "results for cat\n", 0),
+    # 36. trait objects are values (D900): copies of their own for children,
+    # an actor's callers and a channel's receivers, however deep
+    "t36_objects_between_tasks": (
+        "1 101 1 right 32\n1 101 1 right 32\n1 202 2 right 32\n1 101 1 right 32\n"
+        "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 100 200 300 400\n"
+        "channel true 25250\n200000\n", 0),
 }
 
 # program -> what it writes to standard error (the others write nothing
