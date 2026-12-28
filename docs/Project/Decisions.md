@@ -15,7 +15,7 @@ Add a row at the top with the next number (D926, …; D879, D880, D883, D884, D8
 | [D909](#d909) | 2026-12-28 | Async methods and actors behind trait objects come with [[MYLA-434]] |  |
 | [D908](#d908) | 2026-12-28 | std keeps its bounds, and one function stays a function value |  |
 | [D907](#d907) | 2026-12-28 | No `some Shape` in a parameter for now |  |
-| [D906](#d906) | 2026-12-28 | A trait object has one trait |  |
+| [D906](#d906) | 2026-12-28 | A trait object may have several traits, written with `+` as in bounds |  |
 | [D905](#d905) | 2026-12-28 | A trait object is one word, laid out like a closure's environment |  |
 | [D904](#d904) | 2026-12-28 | No way back from a trait object to the concrete type at first |  |
 | [D903](#d903) | 2026-12-28 | A trait object has no `==`, no order and is no map key; it prints only as `any Format` |  |
@@ -775,13 +775,13 @@ Add a row at the top with the next number (D926, …; D879, D880, D883, D884, D8
 **Rationale.** A third spelling, easily confused with `any`. Alternative: take it instead of D897 to D906, if only the brackets matter.
 
 <a id="d906"></a>
-### D906: A trait object has one trait
+### D906: A trait object may have several traits, written with `+` as in bounds
 
 *2026-12-28*
 
-**Decision.** *(proposed)* No `any A + B`, no conversion from object to object, no impl for an object.
+**Decision.** *(the owner, 2026-12-28, against the proposal's one trait only)* `any A + B` is a type, with `+` as in a bound. What it costs in method tables, and how an object of `A + B` becomes one of `A`, the proposal works out ([[Project/Proposals/Trait-objects]]); no impl for an object.
 
-**Rationale.** Each needs tables or searches of its own. Alternative: `+` as in bounds.
+**Rationale.** A bound can ask for several traits, and a parameter that takes an object should be able to ask for the same (a stream that is `Read + Seek`). The proposal had one trait only, as each combination needs a table of its own.
 
 <a id="d905"></a>
 ### D905: A trait object is one word, laid out like a closure's environment
