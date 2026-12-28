@@ -7,7 +7,10 @@ of them: structs, enums, a generic struct and built-in types, whose fields
 are numbers, strings, lists and objects again. Its statements make objects of
 one or several traits, copy them, change them through `var self` methods,
 narrow them to fewer traits, keep them in lists, maps, options, structs and
-closures, and pass them to functions and to generic functions with bounds. With
+closures, and pass them to functions and to generic functions with bounds. In
+two cases of three the prelude's `Format` is one more trait (MYLA-2447): an
+object with it is shown through a hole with a spec, a number's and a string's
+too, and is printed and put in lists of `any Format`. With
 `tasks` they also go to child tasks and actors, which get copies of their own
 while the case changes the variable they came from (D92).
 
@@ -56,13 +59,16 @@ class Case:
         self.count = 0
         rng = self.rng
         self.n_traits = rng.randint(1, 3)
-        every = set(range(self.n_traits))
+        # `Format`'s number, no trait's in a case without it; always beside
+        # another trait of the set, but in a list made for printing
+        self.fmt = self.n_traits if rng.random() < 0.67 else -1
+        every = self.every = set(range(self.n_traits)) | ({self.fmt} if self.fmt >= 0 else set())
         # the first implements every trait and holds no object, so that each
         # set of traits has a type and each value an end
         self.types = [Ty(f"S{index}_0", "struct", self.plain_fields(), every)]
         for i in range(1, rng.randint(3, 6)):
             kind = rng.choice(["struct", "struct", "struct", "enum", "box"])
-            traits = set(rng.sample(sorted(every), rng.randint(1, self.n_traits)))
+            traits = self.sampled(every)
             fields = self.plain_fields()
             if kind == "struct" or kind == "enum":
                 for j in range(rng.randint(0, 2)):
@@ -73,18 +79,29 @@ class Case:
                 fields = [("n", "int"), ("inner", ("obj", frozenset(traits)))]
             self.types.append(Ty(f"S{index}_{i}", kind, fields, traits))
         for name in rng.sample(["int", "str", "[int]"], rng.randint(0, 2)):
-            self.types.append(Ty(name, name, [], set(rng.sample(sorted(every), rng.randint(1, self.n_traits)))))
+            traits = self.sampled(every)
+            # (a list is no `Format`, the others always are)
+            self.types.append(Ty(name, name, [], set(self.real(traits)) | (every - set(self.real(every)) if name != "[int]" else set())))
         for t in self.types:
-            for tr in t.traits:
+            for tr in self.real(t.traits):
                 t.changes[tr] = self.changes_of(t)
+
+    def real(self, s) -> list[int]:
+        """The traits of `s` that the case declares: all but `Format`."""
+        return sorted(set(s) - {self.fmt})
+
+    def sampled(self, some) -> set[int]:
+        """One or more of the traits `some`, not `Format` alone."""
+        real = self.real(some)
+        out = set(self.rng.sample(real, self.rng.randint(1, len(real))))
+        return out | {self.fmt} if self.fmt in some and self.rng.random() < 0.5 else out
 
     def plain_fields(self) -> list:
         n = self.rng.randint(1, 3)
         return [(f"f{i}", self.rng.choice(["int", "str", "ints"])) for i in range(n)]
 
     def some_traits(self) -> frozenset:
-        n = self.rng.randint(1, self.n_traits)
-        return frozenset(self.rng.sample(range(self.n_traits), n))
+        return frozenset(self.sampled(self.every))
 
     def fresh(self, stem: str) -> str:
         self.count += 1
@@ -93,7 +110,7 @@ class Case:
     # --- the types' text ---------------------------------------------------
 
     def trait(self, i: int) -> str:
-        return f"T{self.k}_{i}"
+        return "Format" if i == self.fmt else f"T{self.k}_{i}"
 
     def any_of(self, s: frozenset) -> str:
         names = [self.trait(i) for i in s]
@@ -115,14 +132,28 @@ class Case:
             return place
         if t == "ints":
             return f'{place}.map((x) => f"{{x}}").join(".")'
-        m = f"show{self.k}_{min(t[1])}()"
+        def one(x: str) -> str:
+            if self.fmt in t[1]:
+                return f'f"{{{x}{self.spec(t[1])}}}"'
+            return f"{x}.show{self.k}_{min(t[1])}()"
         if t[0] == "obj":
-            return f"{place}.{m}"
+            return one(place)
         if t[0] == "objs":
-            return f'{place}.map((x) => x.{m}).join(";")'
+            return f'{place}.map((x) => {one("x")}).join(";")'
         if t[0] == "map":
-            return f'{place}.keys().map((k) => k + "=" + {place}[k].{m}).join(";")'
-        return f'match {place} {{ Some(x) => "+" + x.{m}, None => "-" }}'
+            return f'{place}.keys().map((k) => k + "=" + {one(place + "[k]")}).join(";")'
+        return f'match {place} {{ Some(x) => "+" + {one("x")}, None => "-" }}'
+
+    def spec(self, s: frozenset) -> str:
+        """The spec of the hole that shows an object of the traits `s`."""
+        return ["", ":>6", ":^5"][min(s) % 3]
+
+    def format_value(self, v, spec: str) -> str:
+        """What a hole gives for the value, `spec` with its `:`: the padding
+        for a type that nobody wrote a `format` for."""
+        if isinstance(v, Val):
+            return self.show_value(v, self.real(v.ty.traits)[0]) + spec[1:]
+        return f"{v:{spec[1:]}}"
 
     def shown(self, v, t) -> str:
         """The text `show` gives in the model."""
@@ -132,14 +163,15 @@ class Case:
             return v
         if t == "ints":
             return ".".join(map(str, v))
-        tr = min(t[1])
+        def one(x) -> str:
+            return self.format_value(x, self.spec(t[1])) if self.fmt in t[1] else self.show_value(x, min(t[1]))
         if t[0] == "obj":
-            return self.show_value(v, tr)
+            return one(v)
         if t[0] == "objs":
-            return ";".join(self.show_value(x, tr) for x in v)
+            return ";".join(map(one, v))
         if t[0] == "map":
-            return ";".join(f"{k}={self.show_value(x, tr)}" for k, x in v.items())
-        return "-" if v is None else "+" + self.show_value(v, tr)
+            return ";".join(f"{k}={one(x)}" for k, x in v.items())
+        return "-" if v is None else "+" + one(v)
 
     def show_value(self, v, tr: int) -> str:
         """What the method `show` of the trait `tr` gives for the value
@@ -239,7 +271,7 @@ class Case:
             return [f"if {place}.len() > 2 {{ {place}[0] += n }} else {{ {place}.push(n) }}"]
         if how == "clear":
             return [f"{place} = None"]
-        call = f"bump{self.k}_{max(ft[1])}(n + 1)"
+        call = f"bump{self.k}_{max(self.real(ft[1]))}(n + 1)"
         if ft[0] == "obj":
             return [f"{place}.{call}"]
         if ft[0] == "objs":
@@ -260,7 +292,7 @@ class Case:
             return [v[0] + n] + v[1:] if len(v) > 2 else v + [n]
         if how == "clear" or v is None:
             return None
-        tr = max(ft[1])
+        tr = max(self.real(ft[1]))
         return [self.bump(x, tr, n + 1) for x in v] if ft[0] == "objs" else self.bump(v, tr, n + 1)
 
     def bump(self, v, tr: int, n: int):
@@ -287,13 +319,17 @@ class Case:
                 out.append(f"struct {t.name}<X> {{ n: int, inner: X }}")
             elif t.kind == "enum":
                 out.append(f"enum {t.name} {{ " + ", ".join(f if ft is None else f"{f}({self.ty(ft)})" for f, ft in t.fields) + " }")
-            for tr in sorted(t.traits):
+            for tr in self.real(t.traits):
                 head = f"impl {self.trait(tr)} for {t.name}"
                 if t.kind == "box":
                     bounds = " + ".join(self.trait(i) for i in sorted(t.traits))
                     head = f"impl<X: {bounds}> {self.trait(tr)} for {t.name}<X>"
                 out += [head + " {", f"    fun show{self.k}_{tr}(self) -> str {{", *("        " + x for x in self.show_body(t, tr)), "    }",
                         f"    fun bump{self.k}_{tr}(var self, n: int) {{", *("        " + x for x in self.bump_body(t, tr)), "    }", "}"]
+            if self.fmt in t.traits and t.kind not in ("int", "str"):
+                bounds = " + ".join(self.trait(i) for i in sorted(t.traits))
+                out += [f"impl<X: {bounds}> Format for {t.name}<X> {{" if t.kind == "box" else f"impl Format for {t.name} {{",
+                        f"    fun format(self, spec: str) -> str {{ return self.show{self.k}_{self.real(t.traits)[0]}() + spec }}", "}"]
         return "\n".join(out + self.helpers)
 
     def show_body(self, t: Ty, tr: int) -> list[str]:
@@ -344,6 +380,7 @@ class Case:
     def step(self) -> None:
         rng = self.rng
         what = rng.choice(["new", "copy", "copy", "bump", "bump", "bump", "narrow", "into", "out", "set", "pass", "bound", "erase", "closure", "say"]
+                          + (["print", "print"] if self.fmt >= 0 else [])
                           + (["child", "child", "actor"] if self.tasks else []))
         if what == "new" or not self.vars:
             t = (rng.choice(["obj", "obj", "objs", "opt", "map"]), self.some_traits())
@@ -358,7 +395,7 @@ class Case:
         if what == "bump":
             return self.bump_var(i)
         if what == "narrow" and t[0] == "obj" and len(t[1]) > 1:
-            t2 = ("obj", frozenset(rng.sample(sorted(t[1]), rng.randint(1, len(t[1]) - 1))))
+            t2 = ("obj", frozenset(self.sampled(t[1])))
             if rng.random() < 0.5:
                 return self.var(t2, name, deepcopy(v))
             return self.var(t2, f"{name} as {self.any_of(t2[1])}", deepcopy(v), False)
@@ -396,13 +433,13 @@ class Case:
                 v[key] = w
         elif what == "pass":
             # a parameter's copy changed, the argument what it was
-            f, n, tr = self.fresh(f"pass{self.k}_"), rng.randint(1, 5), rng.choice(sorted(ot[1]))
+            f, n, tr = self.fresh(f"pass{self.k}_"), rng.randint(1, 5), rng.choice(self.real(ot[1]))
             s = frozenset(rng.sample(sorted(ot[1]), rng.randint(1, len(ot[1]))) + [tr])
             self.helpers += [f"fun {f}(x: {self.any_of(s)}) -> {self.any_of(s)} {{", "    var y = x", f"    y.bump{self.k}_{tr}({n})", "    return y", "}"]
             self.var(("obj", s), f"{f}({oname})", self.bump(deepcopy(ov), tr, n), rng.random() < 0.5)
         elif what == "bound":
             # a generic function, for the object or for a value of a type (D902)
-            f, n, tr = self.fresh(f"bound{self.k}_"), rng.randint(1, 5), rng.choice(sorted(ot[1]))
+            f, n, tr = self.fresh(f"bound{self.k}_"), rng.randint(1, 5), rng.choice(self.real(ot[1]))
             bounds = " + ".join(self.trait(j) for j in sorted(ot[1]))
             self.helpers += [f"fun {f}<X: {bounds}>(x: X) -> X {{", "    var y = [x]", f"    y[0].bump{self.k}_{tr}({n})", "    return y[0]", "}"]
             if rng.random() < 0.5:
@@ -411,10 +448,20 @@ class Case:
             self.var(ot, f"{f}({text})", self.bump(w, tr, n))
         elif what == "erase":
             # `x as any A` in a generic function: an object stays the one it is
-            f, s = self.fresh(f"erase{self.k}_"), frozenset(rng.sample(sorted(ot[1]), rng.randint(1, len(ot[1]))))
+            f, s = self.fresh(f"erase{self.k}_"), frozenset(self.sampled(ot[1]))
             bounds = " + ".join(self.trait(j) for j in sorted(ot[1]))
             self.helpers += [f"fun {f}<X: {bounds}>(x: X) -> {self.any_of(s)} {{ return x as {self.any_of(s)} }}"]
             self.var(("obj", s), f"{f}({oname})", deepcopy(ov), False)
+        elif what == "print" and self.fmt in ot[1]:
+            # printed as it is, by a spec of its own, and in a list with the
+            # built-in types, which has a copy
+            self.out += [f"print({oname})", f'print({oname}.format(">4"))']
+            self.want += [self.format_value(ov, ":"), self.format_value(ov, ":>4")]
+            xs, n, before = self.fresh("fs"), rng.randint(0, 99), self.format_value(ov, ":^7")
+            self.out.append(f'let {xs}: [any Format] = [{oname}, {n}, {n}u8, {n}.5, {n}.25f32, "s{n}", \'c\', {str(n > 50).lower()}]')
+            self.bump_var(o)
+            self.out.append(f'print({xs}.map((x) => f"{{x:^7}}").join("|"))')
+            self.want.append("|".join([before] + [f"{x:^7}" for x in (str(n), str(n), f"{n}.5", f"{n}.25", f"s{n}", "c", str(n > 50).lower())]))
         elif what == "closure":
             # what a closure captured doesn't change with the variable
             f, before = self.fresh("f"), self.shown(v, t)
@@ -441,7 +488,7 @@ class Case:
             self.bump_var(i)
             return self.var(t, f"await {made}.swapped({second})", now)
         # (a change to what an option, a list or a map holds is `bump_var`'s)
-        tr, n = rng.choice(sorted(t[1])), rng.randint(1, 5)
+        tr, n = rng.choice(self.real(t[1])), rng.randint(1, 5)
         f, child = self.fresh(f"child{self.k}_"), self.fresh("c")
         change = [f"y.bump{self.k}_{tr}({n})"] if t[0] == "obj" else []
         self.helpers += [f"async fun {f}(x: {ty}) -> {ty} {{", "    var y = x", *("    " + c for c in change), "    await task.yield()", "    return y", "}"]
@@ -452,7 +499,7 @@ class Case:
     def bump_var(self, i: int) -> None:
         rng = self.rng
         name, t, v = self.vars[i]
-        tr, n = rng.choice(sorted(t[1])), rng.randint(1, 5)
+        tr, n = rng.choice(self.real(t[1])), rng.randint(1, 5)
         call = f"bump{self.k}_{tr}({n})"
         if t[0] == "obj":
             self.out.append(f"{name}.{call}")

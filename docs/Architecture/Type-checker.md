@@ -134,7 +134,7 @@ A package has one method of a name on a type, and two packages may have one each
 
 What the runners and the back ends read is only this: a `Cast` whose type is a `TAny`, the program's own or `fill_in`'s, makes an object of what is in it, or passes on one that is an object already, which the type of the expression inside says (a type parameter's in the instance); and a method call whose receiver's type is a `TAny` (or a type parameter that is one) is a call through the object. A `#test` case's expressions are outside `fill_in`: who evaluates them passes `object_casts` in `Fills`, as the interpreter does.
 
-The back ends build objects of every trait but `Format` ([[Architecture/Native-backend#trait-objects]]): `resolve_object` keeps the place of the first type with it (`object_refused`), and `CodeGen.generate` refuses the program with that, whatever the target, until [[MYLA-2447]] (D930).
+How the back ends build objects: [[Architecture/Native-backend#trait-objects]].
 
 ## Concurrency
 
