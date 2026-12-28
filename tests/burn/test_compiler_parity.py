@@ -8,11 +8,442 @@ import tempfile
 import unittest
 
 from tests.burn._targets import program_excuse
-from tests.burn._tools import STDLIB_ROOT, peak_memory, selfhost_tool
+from tests.burn._tools import STDLIB_ROOT, native_compiler, peak_memory, selfhost_tool
 from tests.burn._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST_TARGET, Program, build_and_run, build_and_run_full, interpret,
                                 native_build, run_argv, run_file_both_now, selfhost_run, shown, wine_run, write_program)
 
 PROGRAMS = {
+    # MYLA-2475: a `var self` method of a recursive enum that assigns `self`;
+    # `internal error: Tree.put can't be lowered to the IR` natively before
+    "var_self_of_a_recursive_enum": r"""// MYLA-2475: a recursive enum's `var self` method assigns `self`: on a
+// variable, a member (its box shared or not), in a match, a loop, `defer`,
+// before a `become`, after `?`, generic, and through a trait object
+enum Tree { Leaf, Node(Tree, str, Tree) }
+
+trait Put {
+    fun put(var self, s: str)
+    fun text(self) -> str
+}
+
+impl Put for Tree {
+    fun put(var self, s: str) { self = Tree.Node(self, s, Tree.Leaf) }
+    fun text(self) -> str {
+        return match self { Leaf => ".", Node(l, s, r) => "(" + l.text() + s + r.text() + ")" }
+    }
+}
+
+impl Tree {
+    fun size(self) -> int { return match self { Leaf => 0, Node(l, _, r) => 1 + l.size() + r.size() } }
+    fun clear(var self) { self = Tree.Leaf }
+    fun same(var self) { self = self }
+    fun other(var self, o: Tree) { self = o }
+    fun left(var self) -> bool {
+        match self {
+            Leaf => { return false }
+            Node(l, _, _) => { self = l }
+        }
+        return true
+    }
+    fun insert(var self, s: str) {
+        match self {
+            Leaf => { self = Tree.Node(Tree.Leaf, s, Tree.Leaf) }
+            Node(l, k, r) => {
+                var a = l
+                var b = r
+                if s < k { a.insert(s) } else { b.insert(s) }
+                self = Tree.Node(a, k, b)
+            }
+        }
+    }
+    fun double(var self, n: int) { for i in 0..n { self = Tree.Node(self, f"g{i}", self) } }
+    fun try_other(var self, o: Option<Tree>) -> Option<int> {
+        self = o?
+        return Some(self.size())
+    }
+    fun late(var self, s: str) {
+        defer { self = Tree.Node(self, "d", Tree.Leaf) }
+        self.put(s)
+        while true {
+            self.put("w")
+            if s.len() > 0 { return }
+        }
+    }
+}
+
+enum Stack<T> { End, More(T, Stack<T>) }
+
+impl<T> Stack<T> {
+    fun push(var self, x: T) { self = Stack.More(x, self) }
+    fun pop(var self) -> Option<T> {
+        match self {
+            End => { return None }
+            More(x, rest) => {
+                self = rest
+                return Some(x)
+            }
+        }
+    }
+    fun drain(var self, n: int) -> int {
+        match self {
+            End => { return n }
+            More(_, rest) => { self = rest }
+        }
+        become self.drain(n + 1)
+    }
+    fun reverse(var self, acc: Stack<T>) {
+        match self {
+            End => { self = acc }
+            More(x, rest) => {
+                self = rest
+                become self.reverse(Stack.More(x, acc))
+            }
+        }
+    }
+}
+
+struct Holder { t: Tree, ts: [Tree], m: [str: Tree], q: Stack<[str]> }
+
+impl Holder {
+    fun change(var self, s: str) {
+        self.t.put(s)
+        self.ts[0].put(s)
+        self.m["k"].put(s)
+        self.q.push([s, s + s])
+        for i in 0..3 { self.ts[1].put(f"{i}") }
+    }
+    fun text(self) -> str {
+        return self.t.text() + " " + self.ts[0].text() + " " + self.ts[1].text() + " " + self.m["k"].text()
+    }
+}
+
+fun twice<P: Put>(p: P) -> str {
+    var q = p
+    q.put("g")
+    q.put("h")
+    return q.text()
+}
+
+fun main() {
+    var t = Tree.Leaf
+    t.put("a" + "x")
+    t.put("b")
+    let c = t
+    t.same()
+    print(f"{t.left()} {t.text()} {c.text()}")
+    t.clear()
+    print(f"{t.left()} {t.text()}")
+    for s in ["m", "c", "x", "d", "a"] { t.insert(s) }
+    let old = t
+    print(t.text())
+    t.double(4)
+    print(t.size())
+    print(t.try_other(None).unwrap_or(-1))
+    print(t.try_other(Some(old)).unwrap_or(-1))
+    t.other(t)
+    t.other(c)
+    t.late("q")
+    print(t.text())
+    var h = Holder { t: old, ts: [old, c], m: ["k": c], q: Stack.End }
+    let before = h
+    h.change("z")
+    let between = h
+    h.change("y")
+    print(before.text())
+    print(between.text())
+    print(h.text())
+    print(h.q.pop().unwrap_or([])[1])
+    print(f"{h.q.drain(0)} {between.q.pop_all()} {before.q.pop_all()}")
+    var st: Stack<int> = Stack.End
+    for i in 0..5 { st.push(i) }
+    st.reverse(Stack.End)
+    print(st.pop().unwrap_or(-1))
+    var o: any Put = c
+    let kept = o
+    o.put("p")
+    o.put("p2")
+    var os = [o, kept]
+    os[1].put("k")
+    print(o.text() + " " + kept.text() + " " + os[0].text() + " " + os[1].text())
+    print(twice(c) + " " + twice(o))
+}
+
+impl<T> Stack<T> {
+    fun pop_all(self) -> int {
+        var s = self
+        return s.drain(0)
+    }
+}
+""",
+    # MYLA-2475's siblings: recursion through structs, options, lists and maps
+    "var_self_of_mutually_recursive_types": r"""// MYLA-2475: a recursive enum's `var self` method where the recursion goes
+// through a struct, an `Option`, a list, a map or a function value's neighbour
+struct Node { v: str, next: Link }
+enum Link { End, To(Node) }
+
+impl Link {
+    fun add(var self, s: str) { self = Link.To(Node { v: s, next: self }) }
+    fun append(var self, s: str) {
+        match self {
+            End => { self.add(s) }
+            To(n) => {
+                var m = n
+                m.next.append(s)
+                self = Link.To(m)
+            }
+        }
+    }
+    fun cut(var self) -> bool {
+        if let To(n) = self {
+            self = n.next
+            return true
+        }
+        return false
+    }
+    fun text(self) -> str { return match self { End => ".", To(n) => n.v + n.next.text() } }
+}
+
+impl Node {
+    fun grow(var self) {
+        self.next.add("g")
+        self.next.append("t")
+        let k = self
+        self.next.add("k")
+        self.next = k.next
+        self.next.add("j")
+    }
+}
+
+enum Part { X(Option<Part>, int), Y([Part]), Z([str: Part]) }
+
+impl<T> Option<T> {
+    fun fill(var self, x: T) { self = Some(x) }
+}
+
+fun sum(o: Option<Part>) -> int {
+    return match o { None => 0, Some(p) => p.total() }
+}
+
+impl Part {
+    fun up(var self) {
+        match self {
+            X(o, n) => {
+                var p = o
+                p.fill(Part.X(p, n + 1))
+                self = Part.X(p, n)
+            }
+            Y(xs) => {
+                var ys = xs
+                ys.push(self)
+                self = Part.Y(ys)
+            }
+            Z(m) => {
+                var k = m
+                k["a"] = self
+                k["a"].pair()
+                self = Part.Z(k)
+            }
+        }
+    }
+    fun pair(var self) { self = Part.Y([self, self]) }
+    fun total(self) -> int {
+        var t = 0
+        match self {
+            X(o, n) => { t = n + sum(o) }
+            Y(xs) => { for x in xs { t += 1 + x.total() } }
+            Z(m) => { for (k, v) in m.items() { t += 10 * v.total() + 1 } }
+        }
+        return t
+    }
+}
+
+enum Term { Num(int), Neg(Term), Add(Term, Term), Call((int) -> int, Term) }
+
+impl Term {
+    fun step(var self) -> bool {
+        match self {
+            Num(_) => { return false }
+            Neg(Num(n)) => { self = Term.Num(-n) }
+            Neg(e) => {
+                var x = e
+                x.step()
+                self = Term.Neg(x)
+            }
+            Add(Num(a), Num(b)) => { self = Term.Num(a + b) }
+            Add(a, b) => {
+                var x = a
+                var y = b
+                x.step()
+                y.step()
+                self = Term.Add(x, y)
+            }
+            Call(f, Num(n)) => { self = Term.Num(f(n)) }
+            Call(f, e) => {
+                var x = e
+                x.step()
+                self = Term.Call(f, x)
+            }
+        }
+        return true
+    }
+}
+
+fun main() {
+    var n = Node { v: "n", next: Link.End }
+    n.grow()
+    let m = n
+    n.grow()
+    print(n.next.text() + " " + m.next.text())
+    while n.next.cut() { }
+    print(n.next.text() + " " + m.next.text())
+    var o: Option<Part> = None
+    o.fill(Part.X(o, 4))
+    o.fill(Part.X(o, 5))
+    let p = o
+    o.fill(Part.X(o, 6))
+    print(f"{sum(o)} {sum(p)}")
+    var xs = [Part.X(None, 3), Part.Y([]), Part.Z([:])]
+    for i in 0..3 {
+        for j in 0..xs.len() {
+            xs[j].up()
+            let k = xs
+            xs[j].up()
+        }
+    }
+    for x in xs { print(x.total()) }
+    var e = Term.Add(Term.Neg(Term.Neg(Term.Num(4))), Term.Call((x) => x * 2, Term.Add(Term.Num(1), Term.Num(2))))
+    var steps = 0
+    while e.step() { steps += 1 }
+    match e {
+        Num(k) => print(f"{steps} {k}")
+        _ => print("not reduced")
+    }
+}
+""",
+    # MYLA-2475: the same where tasks take turns (the receiver of an awaited
+    # method in a member of a struct, a list or an actor is its box)
+    "var_self_of_a_recursive_enum_across_awaits": r"""// MYLA-2475: a recursive enum changed by its `var self` methods in async
+// functions, lambdas and actors
+import std.task as task
+
+enum Tree { Leaf, Node(Tree, str, Tree) }
+
+impl Tree {
+    fun put(var self, s: str) { self = Tree.Node(self, s, Tree.Leaf) }
+    async fun put_later(var self, s: str) -> int {
+        self.put(s)
+        await task.yield()
+        self.put(s + "!")
+        return s.len()
+    }
+    fun text(self) -> str {
+        return match self { Leaf => ".", Node(l, s, r) => "(" + l.text() + s + r.text() + ")" }
+    }
+}
+
+struct Holder { t: Tree, ts: [Tree] }
+
+impl Holder {
+    async fun change(var self) {
+        let n = await self.t.put_later("x")
+        self.ts[0].put("y")
+        await self.ts[1].put_later("z")
+    }
+    fun text(self) -> str { return self.t.text() + " " + self.ts[0].text() + " " + self.ts[1].text() }
+}
+
+actor Keeper { t: Tree, h: Holder }
+
+impl Keeper {
+    fun now(var self, s: str) -> Tree {
+        self.t.put(s)
+        self.h.ts[1].put(s)
+        return self.t
+    }
+    async fun later(var self, s: str) -> str {
+        await self.t.put_later(s)
+        await self.h.change()
+        await self.h.ts[0].put_later(s)
+        return self.t.text() + " " + self.h.text()
+    }
+}
+
+#main
+async fun main() {
+    let t = Tree.Node(Tree.Leaf, "t", Tree.Leaf)
+    var v = t
+    print(await v.put_later("abc"))
+    print(v.text())
+    var h = Holder { t: t, ts: [t, t] }
+    let before = h
+    await h.change()
+    print(h.text())
+    print(before.text())
+    let k = Keeper { t: t, h: before }
+    let r = await k.now("n")
+    print(r.text())
+    print(await k.later("l"))
+    print(r.text() + " " + t.text())
+    let f = async () => {
+        var c = t
+        c.put("f")
+        await c.put_later("g")
+        return c.text()
+    }
+    async let a = f()
+    async let b = f()
+    print(await a + " " + await b)
+}
+""",
+    # MYLA-1240, MYLA-1235: an async lambda whose body is the `await` of a
+    # call without a value; an internal error natively before MYLA-1600
+    "async_lambda_awaits_a_unit_call": r"""// MYLA-1240, MYLA-1235: `async (…) => await f(…)` of an `f` without a
+// result, in a variable, a struct's field, an argument and a generic method
+import std.task as task
+
+struct Clock { sleep: async (int) -> () }
+
+async fun nothing(ms: int) {
+}
+
+async fun put<M>(ch: task.Channel<M>, m: M) {
+    let r = await ch.send(m)
+}
+
+async fun put_int(ch: task.Channel<int>, m: int) {
+    let r = await ch.send(m)
+}
+
+struct Box<M> { ch: task.Channel<M> }
+
+impl<M> Box<M> {
+    fun poster(self, m: M) -> async () -> () {
+        let ch = self.ch
+        return async () => await put(ch, m)
+    }
+}
+
+async fun run(f: async (int) -> ()) {
+    await f(2)
+    print("ran")
+}
+
+#main
+async fun main() {
+    let g: async (int) -> () = async (ms: int) => await nothing(ms)
+    await g(1)
+    let c = Clock { sleep: async (ms: int) => await task.sleep(ms) }
+    await c.sleep(1)
+    await run(async (ms: int) => await nothing(ms))
+    let b: Box<str> = Box { ch: task.unbounded() }
+    let post = b.poster("posted")
+    await post()
+    print((await b.ch.recv()).unwrap_or("nothing"))
+    let ch: task.Channel<int> = task.unbounded()
+    let plain = async () => await put_int(ch, 7)
+    await plain()
+    print((await ch.recv()).unwrap_or(0))
+}
+""",
     # H13 (MYLA-792, MYLA-715): a constant made of an imported constant, or of
     # one declared after it, read unit interpreted
     "consts_of_another_module": r"""// H13 (MYLA-715): a constant made of another module's constant, or of one
@@ -11153,6 +11584,45 @@ fun main() {
 }
 """
 
+SELF_ASSIGNED_SRC = """from std.process import args
+import std.num as num
+
+enum Tree { Leaf, Node(Tree, str, Tree) }
+
+impl Tree {
+    fun put(var self, s: str) { self = Tree.Node(self, s, Tree.Leaf) }
+    fun left(var self) -> int {
+        match self {
+            Leaf => { return 0 }
+            Node(l, s, _) => {
+                self = l
+                return 1
+            }
+        }
+    }
+}
+
+struct Holder { t: Tree, ts: [Tree], m: [int: Tree] }
+
+fun main() {
+    let n = num.parse_int32(args()[1]).unwrap_or(0)
+    var h = Holder { t: Tree.Leaf, ts: [Tree.Leaf], m: [1: Tree.Leaf] }
+    var v = Tree.Leaf
+    var count = 0
+    for i in 0..n {
+        v.put(f"{i}")
+        h.t.put(f"{i}")
+        h.ts[0].put(f"{i}")
+        h.m[1].put(f"{i}")
+        let kept = h
+        count += v.left() + h.t.left()
+        h.ts[0].left()
+        h.m[1].left()
+    }
+    print(count)
+}
+"""
+
 UNIT_ASYNC_LAMBDAS = """import std.task as task
 
 struct P {
@@ -12266,6 +12736,36 @@ class TestCompilerParity(unittest.TestCase):
         self.assertEqual((small[0], large[0]), ("88000\n", "880000\n"))
         self.assertLess(large[1] - small[1], 8 * 1024, "the rounds leaked")
 
+    def test_a_recursive_enum_assigned_through_self_is_released(self):
+        # MYLA-2475: the old value of `self` and the boxes unshared for a call
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(write_program(tmp, SELF_ASSIGNED_SRC)), binary)
+            small = _peak_kb(*run_argv(binary, "prog", ["20000"]))
+            large = _peak_kb(*run_argv(binary, "prog", ["200000"]))
+        self.assertEqual((small[0], large[0]), ("40000\n", "400000\n"))
+        self.assertLess(large[1] - small[1], 8 * 1024, "the rounds leaked")
+
+    def test_an_internal_error_names_its_place_in_the_program(self):
+        # MYLA-1240: a function that can't be lowered is reported at the
+        # statement, in the file it is in, as an error of the program is
+        # (`refusals`' cases in codegen.my have the others); it was `runtime error: internal error:
+        # …` at the compiler's own line. `--block-type` makes a type one no
+        # value of which can be lowered
+        with tempfile.TemporaryDirectory() as tmp:
+            part = write_program(tmp, "pub struct Q { x: int }\n\npub fun make(k: int) -> int {\n    if k > 1 {\n"
+                                      "        let q = Q { x: k }\n        return q.x\n    }\n    return k\n}\n", "part.my")
+            main = write_program(tmp, "import .part as part\n\nfun main() {\n    print(part.make(2))\n}\n")
+            for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi", "x86_64-windows"):
+                with self.subTest(target=target):
+                    proc = subprocess.run([native_compiler(), main, STDLIB_ROOT, "--target", target, "--block-type", "part$Q"],
+                                          capture_output=True, text=True, timeout=600)
+                    self.assertEqual((proc.stdout, proc.returncode), ("", 1), proc.stderr)
+                    self.assertEqual(proc.stderr, "internal error: part$make can't be lowered to the IR: a local's type\n"
+                                                  f"  --> {part}:5:9\n  |\n5 |         let q = Q {{ x: k }}\n"
+                                                  "  |         ^^^^^^^^^^^^^^^^^^\n"
+                                                  "note: this is a bug in the compiler, not in the program\n")
+
     def test_boxed_members_are_released(self):
         # MYLA-105: the recursive-enum stress program the IR gate also runs
         out, code = build_and_run(STRESS_BOXED_MEMBERS_SRC)
@@ -12326,6 +12826,12 @@ class TestCompilerParity(unittest.TestCase):
 # longer holds (a later decision changed its meaning) or there is none (a
 # program added or changed since): its output, pinned here.
 PINNED = {
+    # MYLA-2475: new; an internal error natively before
+    "var_self_of_a_recursive_enum": 'true (.ax.) ((.ax.)b.)\nfalse .\n(((.a.)c(.d.))m(.x.))\n95\n-1\n5\n(((((.ax.)b.)q.)w.)d.)\n(((.a.)c(.d.))m(.x.)) (((.a.)c(.d.))m(.x.)) ((.ax.)b.) ((.ax.)b.)\n((((.a.)c(.d.))m(.x.))z.) ((((.a.)c(.d.))m(.x.))z.) (((((.ax.)b.)0.)1.)2.) (((.ax.)b.)z.)\n(((((.a.)c(.d.))m(.x.))z.)y.) (((((.a.)c(.d.))m(.x.))z.)y.) ((((((((.ax.)b.)0.)1.)2.)0.)1.)2.) ((((.ax.)b.)z.)y.)\nyy\n1 1 0\n0\n((((.ax.)b.)p.)p2.) ((.ax.)b.) ((((.ax.)b.)p.)p2.) (((.ax.)b.)k.)\n((((.ax.)b.)g.)h.) ((((((.ax.)b.)p.)p2.)g.)h.)\n',
+    "var_self_of_mutually_recursive_types": 'jgjgtt. jgt.\n. jgt.\n15 9\n27\n63\n70736841\n3 10\n',
+    "var_self_of_a_recursive_enum_across_awaits": '3\n(((.t.)abc.)abc!.)\n(((.t.)x.)x!.) ((.t.)y.) (((.t.)z.)z!.)\n(.t.) (.t.) (.t.)\n((.t.)n.)\n((((.t.)n.)l.)l!.) (((.t.)x.)x!.) ((((.t.)y.)l.)l!.) ((((.t.)n.)z.)z!.)\n((.t.)n.) (.t.)\n((((.t.)f.)g.)g!.) ((((.t.)f.)g.)g!.)\n',
+    # MYLA-1240, MYLA-1235: new; an internal error natively before MYLA-1600
+    "async_lambda_awaits_a_unit_call": 'ran\nposted\n7\n',
     # MYLA-1480: new; failed to parse before (`expected ')'` at the line break before it)
     "list_for_element_first_on_its_line": "4\n13\n",
     # MYLA-948: new; `myla build` stopped with an internal error before
