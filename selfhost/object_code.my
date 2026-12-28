@@ -23,10 +23,11 @@
 
 from .ast import Expr, ExprKind, FunData, DeclKind
 from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type
-from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, mono_token, recv_by_address
+from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, mono_token, recv_by_address, type_job_name
 from .ir import Inst, Term, Intrinsic
-from .lower import Lower, Routine, CallTarget, routine
+from .lower import Lower, Routine, CallTarget, Want, routine
 from .objects import is_object, trait_of
+from .parser import expr_of  // for the cases
 
 // The words of a method table before the first trait's methods: the
 // routines, `copy` the last of them.
@@ -35,6 +36,22 @@ const METHODS_AT: int32 = 32
 
 // Where an object's cell holds the value.
 const VALUE_AT: int32 = 8
+
+// The trait `Format`'s method in a table: a hole, `print` and `o.format(spec)`
+// call it (MYLA-2447). A type that has none written, a number's, `bool`,
+// `char` and `str`, has one made for it (`builtin_format_ir`).
+const FORMAT: str = "Format"
+pub const ANY_FORMAT: str = "any Format.format"
+
+// A trait nobody wrote, which every type with `Format` in its table has once
+// the program calls `o.format(spec)`: why the spec doesn't fit the type
+// inside, "" when it does. That call reports it at its own place (D183); a
+// hole takes the spec as it is.
+const MISFIT: str = "Format's misfit"
+
+// The function in its place for a type whose `format` is written, which takes
+// every spec.
+const ANY_SPEC: str = "__object_fits"
 
 // What a function does with objects, in the order of its code: a value of
 // the type `t` becomes one with the trait `name` among its traits; without
@@ -67,6 +84,8 @@ pub fun object_tables(c: Checker) -> ObjectTables {
                 _ => {},
             }
         }
+        // (a method of the same words, `(self, spec: str) -> str`)
+        traits[MISFIT] = traits[FORMAT]
     }
     return ObjectTables { traits: traits, places: [:], end: METHODS_AT, types: [], index: [:], adapters: [], changes: false }
 }
@@ -187,6 +206,25 @@ impl Lower {
         return self.unsupported("a call of a method the object's traits don't have")
     }
 
+    // The text of the object `arg`, of the type `t`, in a hole with the spec
+    // `spec`: the type inside's (D903).
+    fun object_format(var self, cg: CodeGen, arg: Expr, t: Type, spec: str) -> int32 {
+        let at = self.object_place(cg, FORMAT)
+        let (table, words) = self.object_receiver(cg.objects.traits[FORMAT].methods[0], t, [self.expr(cg, arg), self.str_const(spec)])
+        let d = self.temp(Type.TStr)
+        self.add(Inst.CallTable(d, table, at, -1, words))
+        return self.owned_value(cg, d, Type.TStr)
+    }
+
+    // Why the spec in `words`, a call's of `format` through the method table
+    // `table`, doesn't fit the type inside (`MISFIT`).
+    fun object_misfit(var self, cg: CodeGen, table: int32, words: [int32]) -> int32 {
+        let at = self.object_place(cg, MISFIT)
+        let d = self.temp(Type.TStr)
+        self.add(Inst.CallTable(d, table, at, -1, words))
+        return self.owned_value(cg, d, Type.TStr)
+    }
+
     // The words `vals` of a call through the object of the type `t` whose
     // cell the first of them is, or for a `var self` method the address of
     // the place that holds it: (its method table, the words with the address
@@ -230,6 +268,14 @@ impl Lower {
     }
 }
 
+// Whether the argument `e` is the spec "", which every type takes.
+#test(expr_of("\"\""))[true]
+#test(expr_of("\">8\""))[false]
+#test(expr_of("s"))[false]
+pub fun is_plain_spec(e: Expr) -> bool {
+    return match e.kind { ExprKind.StrLit(s) => s == "", _ => false }
+}
+
 #test([Type.TStruct("Iterator", [Type.TStr]), Type.TStruct("Seek", [])])[["Iterator", "Seek"]]
 fun trait_names(traits: [Type]) -> [str] {
     var out: [str] = []
@@ -239,7 +285,7 @@ fun trait_names(traits: [Type]) -> [str] {
 
 // The name of the routines of the type `t` in an object, and its table's.
 #test(Type.TStruct("Circle", []))["__object_Circle"]
-fun object_name_of(t: Type) -> str { return "__object_" + mono_token(t) }
+pub fun object_name_of(t: Type) -> str { return "__object_" + mono_token(t) }
 
 #test("__object_Circle")["myla___object_Circle_table"]
 fun table_label(name: str) -> str { return format("myla_{}_table", name) }
@@ -267,6 +313,7 @@ impl CodeGen {
         if !self.objects.places.contains(u.name) {
             self.objects.places[u.name] = self.objects.end
             self.objects.end += 8 * methods.len()
+            if u.name == MISFIT { self.request_plain("std$fmt$spec_misfit") }
         }
         let t = match u.t { Some(x) => x, None => { return } }
         let name = object_name_of(t)
@@ -282,9 +329,15 @@ impl CodeGen {
     }
 
     // The function that stands for the method `m` in the table of `t`, whose
-    // routines `name` names: the method itself, or its adapter.
+    // routines `name` names: the method itself, or its adapter; or the
+    // `format` made for a type that has none written.
     fun object_entry(var self, t: Type, name: str, m: str) -> str {
         let (method, targs) = self.type_method(t, m)
+        if !self.has_func(method) {
+            let w = Want { kind: 15, t: t, clone: false }
+            self.request_wants([w])
+            return type_job_name(w)
+        }
         let target = self.request_fn(method, targs)
         if !self.chains.contains(target) {
             var c = self.cur_chain
@@ -323,6 +376,17 @@ impl CodeGen {
             } else if self.objects.changes { self.need_sb = true }
         }
         if self.objects.changes { self.emit_wanting(copy_call_ir()) }
+        if self.objects.places.contains(MISFIT) {
+            self.emit_env_routine(any_spec_ir())
+            for o in self.objects.types { if self.misfit_name(o) == o.name + ".misfit" { self.emit_env_routine(misfit_ir(self, o)) } }
+        }
+    }
+
+    // The function at `MISFIT`'s place in the table of `o`: "" for a type
+    // that becomes no object with `Format`.
+    fun misfit_name(self, o: ObjectType) -> str {
+        if !o.methods.contains(FORMAT) { return "" }
+        return if self.has_func(self.type_method(o.t, "format").0) { ANY_SPEC } else { o.name + ".misfit" }
     }
 
     // The method tables in the data: the routines, then at each trait's
@@ -345,6 +409,12 @@ impl CodeGen {
                 let entries = o.methods[n]
                 while words.len() < at + entries.len() { words.push("") }
                 for i in 0..entries.len() { words[at + i] = entries[i] }
+            }
+            let misfit = self.misfit_name(o)
+            if misfit != "" && self.objects.places.contains(MISFIT) {
+                let at = self.objects.places[MISFIT] / 8
+                while words.len() <= at { words.push("") }
+                words[at] = misfit
             }
             for w in words { out.push(if w == "" { "\t.quad 0" } else { format("\t.quad myla_{}", w) }) }
         }
@@ -392,6 +462,51 @@ pub fun object_adapter_ir(cg: CodeGen, a: ObjectAdapter) -> Routine {
     let d = if jumps || sret { -1 } else { lw.temp(word) }
     lw.add(call_inst(d, a.target, -1, -1, if sret { came[0] } else { -1 }, words))
     lw.finish(if jumps { Term.Become } else { Term.Ret(d) })
+    return Routine { f: lw.f, wants: lw.wants }
+}
+
+// The start of a function `name` of a table for the builtin type `t`, called
+// as `format` is: with the address of the value in the cell and the spec,
+// both the caller's. (the builder, the value, the spec)
+fun format_routine(name: str, t: Type) -> (Lower, int32, int32) {
+    var lw = routine(name, Some(Type.TStr))
+    lw.begin_temps()
+    let p = lw.read_ptr(lw.new_slot("p", Type.TPtr, 8, 0, false))
+    let spec = lw.read_cell(lw.new_slot("spec", Type.TStr, 8, 1, false))
+    let v = lw.temp(t)
+    lw.add(Inst.LoadAt(v, p, 0, 8))
+    return (lw, v, spec)
+}
+
+// The routine `lw`, which returns the string `s`.
+fun returns_str(lw0: Lower, cg: CodeGen, s: int32) -> Routine {
+    var lw = lw0
+    lw.retain_or_take(cg, Type.TStr, s)
+    lw.drop_temps(0)
+    lw.finish(Term.Ret(s))
+    return Routine { f: lw.f, wants: lw.wants }
+}
+
+// `format(self, spec: str) -> str` of the builtin type `t`, which nobody
+// wrote: the text of a hole with that spec (`Lower.render_spec`).
+pub fun builtin_format_ir(cg: CodeGen, t: Type, name: str) -> Routine {
+    var (lw, v, spec) = format_routine(name, t)
+    var (f, vals) = lw.spec_call(cg, t, v)
+    vals.push(spec)
+    let s = lw.call_owning(cg, f, vals)
+    return returns_str(lw, cg, s)
+}
+
+// Why the spec doesn't fit the builtin type of `o`.
+fun misfit_ir(cg: CodeGen, o: ObjectType) -> Routine {
+    var (lw, v, spec) = format_routine(o.name + ".misfit", o.t)
+    let s = lw.spec_misfit(cg, o.t, spec)
+    return returns_str(lw, cg, s)
+}
+
+fun any_spec_ir() -> Routine {
+    var lw = routine(ANY_SPEC, Some(Type.TStr))
+    lw.finish(Term.Ret(lw.str_const("")))
     return Routine { f: lw.f, wants: lw.wants }
 }
 

@@ -8,9 +8,7 @@ others. What is refused is in the error corpus, `examples/errors/type_object_*`.
 
 Each program runs in the interpreter, natively and `--checked` on the
 machine's back end, and with MYLA_TEST_TARGET on the target's, and must print
-the same (MYLA-2443, MYLA-2444). An object with `Format` among its traits
-runs in the interpreter alone until MYLA-2447: `Refused` holds `myla build` to
-its message.
+the same (MYLA-2443, MYLA-2444, those with `Format` MYLA-2447).
 """
 from __future__ import annotations
 
@@ -165,14 +163,12 @@ fun every() -> [any Counter] {
 }
 """
 
-# (name, declarations, statements, the output), and those that native code
-# refuses (D930)
+# (name, declarations, statements, the output)
 CASES: list[tuple[str, str, str, str]] = []
-WITH_FORMAT: list[tuple[str, str, str, str]] = []
 
 
-def case(name: str, body: str, output: str, decls: str = "", to: list = CASES) -> None:
-    to.append((name, decls, body.strip("\n"), output.strip("\n") + "\n" if output else ""))
+def case(name: str, body: str, output: str, decls: str = "") -> None:
+    CASES.append((name, decls, body.strip("\n"), output.strip("\n") + "\n" if output else ""))
 
 
 # --- becoming an object (D899) ----------------------------------------------
@@ -699,7 +695,85 @@ fun text33(r: Result<[uint8], IoError>) -> str { return bytes.to_str(r.expect("r
 
 case("printed_with_format", 'let c: any Shape + Format = Circle { r: 1 }\nprint(c)\nprint(f"{c} {c:>4}")\nlet xs: [any Format] = [1, 2.5, "s", \'c\', true, Circle { r: 2 }]\n'
      'for x in xs { print(f"[{x}]") }\nprint(xs[0].format(""))\nprint(shown34(xs[0]) + shown34(xs[5]))',
-     "Circle[1]\nCircle[1] Circle[1>4]\n[1]\n[2.5]\n[s]\n[c]\n[true]\n[Circle[2]]\n1\n1!Circle[2]!", 'fun shown34<T: Format>(x: T) -> str { return f"{x}!" }', WITH_FORMAT)
+     "Circle[1]\nCircle[1] Circle[1>4]\n[1]\n[2.5]\n[s]\n[c]\n[true]\n[Circle[2]]\n1\n1!Circle[2]!", 'fun shown34<T: Format>(x: T) -> str { return f"{x}!" }')
+
+# the types that have a `format` nobody wrote (MYLA-2447): each value printed
+# itself, then through an object, a table's `format` and a bound, by specs
+# that fit it
+VALUES44 = [("int", "-1234", ["", ">8", "+", "08", "x", "#010x"], "-1234|   -1234|-1234|-0001234|fffffb2e|0xfffffb2e"),
+            ("int8", "-7i8", ["", "b", "03"], "-7|11111001|-07"),
+            ("int16", "300i16", ["", "o"], "300|454"),
+            ("int64", "-9223372036854775808i64", ["", "x"], "-9223372036854775808|8000000000000000"),
+            ("uint8", "200u8", ["", "#x", "^7"], "200|0xc8|  200  "),
+            ("uint16", "65535u16", ["", "X"], "65535|FFFF"),
+            ("uint32", "4000000000u32", ["", "+"], "4000000000|+4000000000"),
+            ("uint64", "18446744073709551615u64", ["", "x"], "18446744073709551615|ffffffffffffffff"),
+            ("float", "2.125", ["", ".2", "+9.1", "*<7"], "2.125|2.12|     +2.1|2.125**"),
+            ("float", "-0.0", ["", ".1"], "-0|-0.0"),
+            ("float", "1.0 / zero44()", ["", "6", "06"], "inf|   inf|   inf"),
+            ("float", "zero44() / zero44()", ["", "+"], "nan|nan"),
+            ("float", "1e300", [""], "1e300"),
+            ("float32", "0.1f32", ["", ".3", ">6"], "0.1|0.100|   0.1"),
+            ("bool", "true", ["", ">6"], "true|  true"),
+            ("char", "'λ'", ["", "^3", "-<2"], "λ| λ |λ-"),
+            ("str", 'f"ab{1}"', ["", ">6", "λ^5"], "ab1|   ab1|λab1λ")]
+
+for i, (t, value, specs, output) in enumerate(VALUES44):
+    def holes(name: str) -> str:
+        return "|".join(f"{{{name}:{s}}}" if s else f"{{{name}}}" for s in specs)
+    case(f"the_text_of_{t}_{i}", f'let v: {t} = {value}\nlet o: any Format = v\nlet l: any Loud44_{i} + Format = v\nprint(v)\nprint(o)\n'
+         f'print(f"{holes("v")}")\nprint(f"{holes("o")}")\nprint(f"{holes("l")}{{l.loud44_{i}()}}")\n'
+         f"print([{', '.join(chr(34) + s + chr(34) for s in specs)}].map((s) => o.format(s) + by44_{i}(l, s) + by44_{i}(v, s)).join(\"|\"))",
+         "\n".join([output.split("|")[0]] * 2 + [output] * 2 + [output + "!"] + ["|".join(x * 3 for x in output.split("|"))]),
+         f"trait Loud44_{i} {{ fun loud44_{i}(self) -> str }}\nimpl Loud44_{i} for {t} {{ fun loud44_{i}(self) -> str {{ return \"!\" }} }}\n"
+         f"fun by44_{i}<T: Format>(x: T, s: str) -> str {{ return x.format(s) }}" + ("\nfun zero44() -> float { return 0.0 }" if i == 10 else ""))
+
+case("format_of_every_kind", """
+var xs: [any Format] = [P45 { x: 1, y: 2 }, C45.Of(f"r{1}"), C45.No, W45 { v: 7 }, W45 { v: P45 { x: 3, y: 4 } }, L45 { of: [1, "s", C45.No] }]
+for x in xs { print(f"{x}{x:4}") }
+xs = [L45 { of: xs }, f"{xs[0]}"]
+let one = xs[0]
+print(f"{one:>}, {xs[1]:>8}")
+let m: [str: any Format] = ["a": 1.5, "b": xs[1]]
+print(m.keys().map((k) => f"{k}={m[k]:<8}|").join(""))
+let t: (any Format, any Format) = (1u8, one)
+let maybe: Option<any Format> = Some(t.0)
+print(match maybe { Some(x) => f"{x:03}", None => "" } + f"{t.1}")
+let f = () => f"{one}{xs[0]:^}"
+xs.pop()
+xs[0] = 'c'
+print(f() + f"{xs[0]}")
+print(made45(3))
+print(f"{made45(4):>7}{made45(5)}")
+let none: any Format = ""
+print(f"[{none}{none:2}]")
+""", """
+<1,2><1,2:4>
+of r1of r1[4]
+nono[4]
+~7~   7
+~<3,4>~<3,4:4>
+[1 s no][   1 s    no[4]]
+[<1,2:>> of r1[>] no[>] ~7 ~<3,4:>> [1 s no[>]]],    <1,2>
+a=1.5     |b=<1,2>   |
+001[<1,2> of r1 no ~7 ~<3,4> [1 s no]]
+[<1,2> of r1 no ~7 ~<3,4> [1 s no]][<1,2:^> of r1[^] no[^] ~7 ~<3,4:^> [1 s no[^]]]c
+<3,3>
+      4n5
+[  ]
+""", """
+struct P45 { x: int, y: int }
+impl Format for P45 { fun format(self, spec: str) -> str { return f"<{self.x},{self.y}{if spec == "" { "" } else { ":" + spec }}>" } }
+enum C45 { Of(str), No }
+impl Format for C45 {
+    fun format(self, spec: str) -> str { return (match self { Of(s) => "of " + s, No => "no" }) + (if spec == "" { "" } else { "[" + spec + "]" }) }
+}
+struct W45<T> { v: T }
+impl<T: Format> Format for W45<T> { fun format(self, spec: str) -> str { return "~" + self.v.format(spec) } }
+struct L45 { of: [any Format] }
+impl Format for L45 { fun format(self, spec: str) -> str { return "[" + self.of.map((x) => x.format(spec)).join(" ") + "]" } }
+fun made45(n: int) -> any Format { return if n == 3 { P45 { x: n, y: n } } else if n == 4 { n } else { f"n{n}" } }
+""")
 
 
 class TraitObjects(unittest.TestCase):
@@ -720,9 +794,6 @@ class TraitObjects(unittest.TestCase):
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
     def test_each_rule(self) -> None:
         self.held(CASES, RUNNERS)
-
-    def test_printing(self) -> None:
-        self.held(WITH_FORMAT, [INTERPRETED])
 
 
 TASKS = """
@@ -782,6 +853,47 @@ async fun main() {
 }
 """
 
+# objects that print, made in one task and printed in another (MYLA-2447)
+PRINTED_IN_TASKS = """
+import std.task as task
+
+struct Row { cells: [any Format], name: str }
+impl Format for Row {
+    fun format(self, spec: str) -> str { return self.name + self.cells.map((c) => c.format(spec)).join(",") }
+}
+
+async fun framed(x: any Format, n: int) -> any Format {
+    var cells: [any Format] = [x]
+    for i in 0..n {
+        cells.push(f"{x:>4}{i}")
+        await task.yield()
+    }
+    return Row { cells: cells, name: f"row{n}:" }
+}
+
+actor Log { lines: [any Format] }
+impl Log {
+    fun add(var self, x: any Format) -> int {
+        self.lines.push(x)
+        return self.lines.len()
+    }
+    fun text(self) -> str { return self.lines.map((l) => f"[{l:>3}]").join("") }
+    fun all(self) -> [any Format] { return self.lines }
+}
+
+async fun main() {
+    async let a = framed(1.5f32, 2)
+    async let b = framed(f"s{1}", 1)
+    async let c = framed('c', 0)
+    let (x, y, z) = (await a, await b, await c)
+    print(f"{x} {y} {z}")
+    let log = Log { lines: [] }
+    for v in [x, y, z, 7u8] { print(await log.add(v)) }
+    print(await log.text())
+    print((await log.all())[3])
+}
+"""
+
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class Programs(unittest.TestCase):
@@ -799,6 +911,37 @@ class Programs(unittest.TestCase):
     def test_tasks_and_actors_get_copies(self) -> None:
         """D900: what a task or an actor's method gets is its own."""
         self.assertEqual(run_source_both_now(TASKS), ("4 106 102 1 101\n108\n109 108 101\n", "", 0))
+
+    def test_a_task_s_objects_print(self) -> None:
+        """MYLA-2447: an object with `Format` in a task's hands and an actor's."""
+        self.assertEqual(run_source_both_now(PRINTED_IN_TASKS), (
+            "row2:1.5, 1.50, 1.51 row1:s1,  s10 row0:c\n1\n2\n3\n4\n"
+            "[row2:1.5, 1.50, 1.51][row1: s1,  s10][row0:  c][  7]\n7\n", "", 0))
+
+    def test_a_spec_that_doesn_t_fit(self) -> None:
+        """`o.format(spec)`: a spec that the type inside can't take is the
+        caller's mistake, at the call, as for a bound (D183); a hole's is
+        ignored, as a hole's of a type parameter is."""
+        for made, spec, why in [("5", ".2", "the format spec '.2' needs a float, found 'int32'"),
+                                ("5i8", "#3", "the format spec '#3' needs a kind: x, X, b or o, found 'int8'"),
+                                ("1.5f32", "x", "the format spec 'x' needs an integer, found 'float32'"),
+                                ("true", "+", "the format spec '+' needs a number, found 'bool'"),
+                                ("'c'", "zz", "invalid format spec 'zz'"),
+                                ('f"s{1}"', "03", "the format spec '03' needs a number, found 'str'")]:
+            for how in ("return", "become"):
+                with self.subTest(made=made, how=how):
+                    source = ("struct Own { n: int }\nimpl Format for Own { fun format(self, spec: str) -> str { return f\"{self.n}{spec}\" } }\n"
+                              f"fun shown(o: any Format, s: str) -> str {{\n    {how} o.format(s)\n}}\n"
+                              f"fun main() {{\n    let s = \"{spec}\"\n    print(shown(Own {{ n: 1 }}, s))\n    let o: any Format = {made}\n"
+                              "    print(shown(o, \"4\"))\n    print(shown(o, s))\n}\n")
+                    shown = {"5": "   5", "5i8": "   5", "1.5f32": " 1.5", "true": "true", "'c'": "c   ", 'f"s{1}"': "s1  "}[made]
+                    self.fails(source, f"1{spec}\n{shown}\n", "runtime error: " + why, "main.my:4:20")
+        # (a bound's `format` with `become`, which only a `T` of the program's had)
+        self.fails("fun by<T: Format>(x: T, s: str) -> str { become x.format(s) }\nfun main() {\n    let t = f\"x{1}\"\n"
+                   '    print(by(5, ">3") + by(t, "4") + by(1.5, ".2") + t)\n    print(by(5, ".2"))\n}\n',
+                   "  5x1  1.50x1\n", "runtime error: the format spec '.2' needs a float, found 'int32'", "main.my:1:57")
+        self.assertEqual(run_source_both_now('fun main() {\n    let xs: [any Format] = [5, "s", 1.5]\n    for x in xs { print(f"{x:.2}|{x:x}") }\n}\n'),
+                         ("5|5\ns|s\n1.50|1.5\n", "", 0))
 
     def test_an_error_in_a_method_is_where_it_stands(self) -> None:
         source = ("trait Heads {\n    fun head(self) -> int\n}\n"
@@ -885,6 +1028,30 @@ class Programs(unittest.TestCase):
             ".i32": [*plain, "__object_.i32.a"]})
         self.assertEqual(run_source_both_now(source), ("11\n", "", 0))
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
+    def test_the_tables_of_format(self) -> None:
+        """The `format` of a type that has none written is made for the types
+        that become such an object, and no other; what a spec needs is asked
+        only by a program that calls `format` itself (MYLA-2447)."""
+        source = ("struct Own { n: int }\nimpl Format for Own { fun format(self, spec: str) -> str { return spec } }\n"
+                  "trait Mark { fun mark(self) -> int }\nimpl Mark for bool { fun mark(self) -> int { return 1 } }\n"
+                  "fun main() {\n    let xs: [any Format] = [Own { n: 1 }, 5, \"s\"]\n    for x in xs { print(x) }\n"
+                  "    let m: any Mark = true\n    print(m.mark())\n    CALL\n}\n")
+        for call, misfits in [("", []), ('print(xs[1].format(">3"))', ["__object_fits", "__object_.i32.misfit", "__object_.str.misfit"])]:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = write_program(tmp, source.replace("CALL", call))
+                asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
+            last = {}
+            for m in re.finditer(r"^myla___object_(\S+)_table:\n((?:\t\.quad \S+\n)+)", asm, re.M):
+                last[m[1]] = [w.split()[1].removeprefix("myla_") for w in m[2].splitlines()][4:]
+            for t in last:
+                last[t] = [w for w in last[t] if w != "0"]
+            want = {"Own": ["Own.format"], ".i32": ["__object_.i32.format"], ".str": ["__object_.str.format"]}
+            for t, misfit in zip(want, misfits):
+                want[t].append(misfit)
+            self.assertEqual({t: sorted(ws) for t, ws in last.items()}, {**{t: sorted(ws) for t, ws in want.items()}, ".bool": ["__object_.bool.mark"]})
+            self.assertEqual("spec_misfit:" in asm, bool(misfits))
+
     def test_a_case_s_arguments(self) -> None:
         """`#test` cases give and nest objects as a call does."""
         source = ("trait Named {\n    fun name(self) -> str\n}\n"
@@ -917,36 +1084,6 @@ class Programs(unittest.TestCase):
                   "fun size<T>(xs: [T]) -> int { return xs.len() }\n"
                   "fun main() {\n    print(size<any A + B<str>>([1, 2]))\n    print(size<any A>([]))\n    let f: (any B<str> + A) -> str = (x) => x.b()\n    print(f(1))\n}\n")
         self.assertEqual(run_source_both_now(source), ("2\n0\nb\n", "", 0))
-
-
-class Refused(unittest.TestCase):
-    """An object with `Format` among its traits (D930): whatever builds says
-    so at the first such type, on every target, and writes nothing."""
-
-    SOURCE = ("trait Named {\n    fun name(self) -> str\n}\n"
-              "struct Cat { friend: [any Named], shown: [any Named + Format] }\n"
-              "fun main() {\n    print(Cat { friend: [], shown: [] }.shown.len())\n}\n")
-
-    def refused(self, *args: str) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = write_program(tmp, self.SOURCE)
-            out = os.path.join(tmp, "out")
-            argv = [selfhost_tool("main"), args[0], path, *(a.replace("OUT", out) for a in args[1:]), "--stdlib", STDLIB_ROOT]
-            proc = subprocess.run(argv, capture_output=True, text=True, env=dict(os.environ, MYLA_CACHE=os.path.join(tmp, "cache")))
-            text = proc.stdout + proc.stderr
-            self.assertEqual(proc.returncode, 1, text)
-            self.assertIn("a trait object with 'Format', 'any Format + Named', can't be compiled yet", text)
-            self.assertIn("main.my:4:43", text)
-            self.assertIn("myla interp", text)
-            self.assertFalse(os.path.exists(out))
-
-    def test_every_target(self) -> None:
-        for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi", "x86_64-windows"):
-            with self.subTest(target=target):
-                self.refused("build", "-o", "OUT", "--target", target)
-
-    def test_run(self) -> None:
-        self.refused("run")
 
 
 if __name__ == "__main__":
