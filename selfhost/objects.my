@@ -193,6 +193,14 @@ fun methods_of(traits: [Type]) -> str {
     return "the methods of " + quoted_list(names)
 }
 
+// Whether the trait `name` is the prelude's or the standard library's.
+#test("Format")[true]
+#test("std$io$Read")[true]
+#test("shapes$Area")[false]
+fun is_library_trait(name: str) -> bool {
+    return name == "Format" || name == "Hash" || name == "Iterator" || name.starts_with("std$")
+}
+
 // The parameters of a lambda of `n`, as a help writes them.
 #test(1)["x"]
 #test(3)["x, x2, x3"]
@@ -541,7 +549,7 @@ impl Checker {
             let name = decl_kind_name(d)
             // (not the prelude's nor the library's, which say little of
             // what the program's types have in common)
-            if d.line == 0 || self.is_library_trait(d.id, name) { continue }
+            if is_library_trait(name) { continue }
             match self.declared_trait(name) {
                 Some(x) => { if x.0.len() > 0 || disqualified(name, x.1).0 != "" { continue } },
                 None => { continue },
@@ -553,9 +561,5 @@ impl Checker {
             }
         }
         return []
-    }
-
-    fun is_library_trait(self, id: int32, name: str) -> bool {
-        return name == "Format" || name == "Hash" || name == "Iterator" || name.starts_with("std$")
     }
 }
