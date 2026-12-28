@@ -1,0 +1,6 @@
+type error: type mismatch: 'Circle' vs 'any Shape' (no implicit conversion between numeric types)
+  --> examples/errors/type_object_beside_a_value.my:21:15
+   |
+21 |     let xs = [Circle { radius: 2.0 }, s]
+   |               ^^^^^^^^^^^^^^^^^^^^^^
+help: annotate the list, 'let xs: [any Shape] = …'

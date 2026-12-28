@@ -4,6 +4,8 @@ What it would mean for Myla to let a trait be used as a type: a parameter, a fie
 
 **Revised on 28 December 2026** after the owner's first answers. D906: several traits are allowed, `Read + Seek`, as in a bound; the first version of this page had refused it. D898, the spelling, is open: section 2 compares `any Shape` with the bare name `Shape`. The other sections write `any`; with the bare name, leave the word out. The rest isn't decided.
 
+**Being built** since 28 December 2026: D897 to D909 decide it, with `any` as the spelling. Steps 1 and 2 of section 6 are in ([[MYLA-2441]], [[MYLA-2442]]): `myla check` knows the type, `myla interp` and `myla test` run it, and whatever compiles refuses it with a message until step 5. How it is made: [[Architecture/Type-checker]] and [[Architecture/Interpreter]].
+
 [TOC]
 
 ## The answer
@@ -122,7 +124,7 @@ struct TreeSpec { rows: any Rows, open: [str] }
 
 A plugin that has a name, state and more than one entry point. Today it is an enum in the host, which must then know every plugin.
 
-```myla fragment
+```myla
 trait Plugin {
     fun name(self) -> str
     fun on_line(var self, line: str)

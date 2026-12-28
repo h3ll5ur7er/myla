@@ -264,6 +264,10 @@ impl Writer {
                 self.ty(ret)
                 self.flag(asy)
             },
+            TypeKind.TAny(traits) => {
+                self.unsigned(5)
+                self.types(traits)
+            },
         }
     }
 
@@ -1121,6 +1125,7 @@ impl Reader {
         return TypeExpr { id: id, line: line, col: col, sp: sp, kind: self.type_kind() }
     }
 
+    #test(written("type_kind", "any Read + Iterator<int>"))[type_expr_of("any Read + Iterator<int>").kind]
     #test(written("type_kind", "Option<int>"))[type_expr_of("Option<int>").kind]
     fun type_kind(var self) -> TypeKind {
         let tag = self.count()
@@ -1134,6 +1139,7 @@ impl Reader {
             let k = self.ty()
             return TypeKind.TMap(k, self.ty())
         }
+        if tag == 5 { return TypeKind.TAny(self.types()) }
         let params = self.types()
         let ret = self.ty()
         return TypeKind.TFn(params, ret, self.flag())

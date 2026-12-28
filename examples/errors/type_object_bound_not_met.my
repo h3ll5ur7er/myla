@@ -1,0 +1,28 @@
+//~ type error: type 'any Reads' does not satisfy the bound 'T: Seeks' required by 'rewind': 'Seeks' is implemented for 'Tape'
+// An object meets the bounds of its own traits only (D902).
+trait Reads {
+    fun read(var self) -> int
+}
+
+trait Seeks {
+    fun seek(var self, to: int)
+}
+
+struct Tape { at: int }
+
+impl Reads for Tape {
+    fun read(var self) -> int {
+        self.at += 1
+        return self.at
+    }
+}
+
+impl Seeks for Tape {
+    fun seek(var self, to: int) { self.at = to }
+}
+
+fun rewind<T: Reads + Seeks>(x: T) {}
+
+fun f(r: any Reads) { rewind(r) }
+
+fun main() {}

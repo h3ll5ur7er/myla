@@ -1433,19 +1433,33 @@ impl Parser {
             return self.mk_type(tok.line, tok.column, TypeKind.TRef(tok.lexeme, []))
         }
         if k == TokenKind.IDENT {
-            self.skip()
+            if tok.lexeme == "any" && self.peek_kind_at(1) == TokenKind.IDENT { return self.object_type() }
             // `m.T`, `a.b.T`: a module's type by the module's name (D170),
             // which the loader resolves
-            var name = tok.lexeme
-            while self.check(TokenKind.DOT) && self.peek_kind_at(1) == TokenKind.IDENT {
-                self.skip()
-                name = name + "." + self.advance().lexeme
-            }
+            let name = self.bound_name("type name")
             let args = self.type_args()
             return self.mk_type(tok.line, tok.column, TypeKind.TRef(name, args))
         }
         self.fail_at(tok, format("expected a type, found '{}'", tok.lexeme))
         return self.mk_type(tok.line, tok.column, TypeKind.TRef("", []))
+    }
+
+    // `any Shape`, `any io.Read + Seek` (D898, D906): a trait object's type,
+    // at the `any`, which is a keyword only here, before a name in a type.
+    // The `+` goes on as in a bound; an object has no `+`, so nothing after
+    // `as` could mean a sum.
+    #test(parser_on("any Shape"))[TypeExpr { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 10 }, kind: TypeKind.TAny([TypeExpr { id: 0, line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 10 }, kind: TypeKind.TRef("Shape", []) }]) }]
+    fun object_type(var self) -> TypeExpr {
+        let kw = self.advance()
+        var traits: [TypeExpr] = []
+        while true {
+            let at = self.peek()
+            let name = self.bound_name(if traits.len() == 0 { "trait name after 'any'" } else { "trait name after '+'" })
+            let args = self.type_args()
+            traits.push(self.mk_type(at.line, at.column, TypeKind.TRef(name, args)))
+            if !self.match1(TokenKind.PLUS) { break }
+        }
+        return self.mk_type(kw.line, kw.column, TypeKind.TAny(traits))
     }
 
     #test(parser_on("[int]"), TokenKind.STR)[true]
@@ -2464,12 +2478,37 @@ impl Parser {
             } else if kind == TokenKind.RPAREN || kind == TokenKind.RBRACKET {
                 brackets -= 1
                 if brackets < 0 { return false }
+            } else if kind == TokenKind.PLUS && self.in_object_type(k) {
+                // `rows<any Read + Seek>(r)` (D906)
             } else if kind == TokenKind.COMMA && (self.toks[k].suffix == "hole" || (brackets == 0 && self.elems)) {
                 return false
             } else if !(kind == TokenKind.IDENT || kind == TokenKind.COMMA || kind == TokenKind.DOT || kind == TokenKind.COLON || kind == TokenKind.ARROW || kind == TokenKind.ASYNC || self.is_prim_type(kind)) {
                 return false
             }
             k += 1
+        }
+        return false
+    }
+
+    // Whether the `+` at token `k` may join two traits of a trait object's
+    // type: the names before it go back to `any` and a name, which no
+    // expression has side by side.
+    #test(parser_on("any Read + Seek"), 2)[true]
+    #test(parser_on("any Iterator<int> + m.Seek + Read"), 9)[true]
+    #test(parser_on("b + c"), 1)[false]
+    #test(parser_on("any + c"), 1)[false]
+    fun in_object_type(self, k: int32) -> bool {
+        var i = k - 1
+        var angles = 0
+        while i > 0 {
+            let kind = self.toks[i].kind
+            if kind == TokenKind.GT { angles += 1 }
+            else if kind == TokenKind.LT {
+                angles -= 1
+                if angles < 0 { return false }
+            } else if angles == 0 && kind == TokenKind.IDENT && self.toks[i - 1].kind == TokenKind.IDENT { return self.toks[i - 1].lexeme == "any" }
+            else if angles == 0 && !(kind == TokenKind.IDENT || kind == TokenKind.DOT || kind == TokenKind.PLUS) { return false }
+            i -= 1
         }
         return false
     }
@@ -3727,6 +3766,11 @@ impl Parser {
                 var out: [TypeExpr] = []
                 for a in ps { out.push(self.retyped(a)) }
                 TypeKind.TFn(out, self.retyped(r), asy)
+            },
+            TypeKind.TAny(traits) => {
+                var out: [TypeExpr] = []
+                for a in traits { out.push(self.retyped(a)) }
+                TypeKind.TAny(out)
             },
         }
         return TypeExpr { id: self.fresh(), line: t.line, col: t.col, sp: t.sp, kind: k }

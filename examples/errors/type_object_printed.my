@@ -1,0 +1,27 @@
+//~ type error: print() cannot print a value of type 'any Shape'
+//~ help: an object prints with 'Format' among its traits: 'any Format + Shape'
+// Printed only with `Format` among its traits (D903), though each type inside
+// may have it.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+impl Format for Circle {
+    fun format(self, spec: str) -> str { return "circle" }
+}
+
+fun main() {
+    let s: any Shape = Circle { radius: 1.0 }
+    print(s)
+}

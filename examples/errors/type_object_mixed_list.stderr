@@ -1,0 +1,6 @@
+type error: type mismatch: 'Square' vs 'Circle' (no implicit conversion between numeric types)
+  --> examples/errors/type_object_mixed_list.my:21:15
+   |
+21 |     let xs = [Square { side: 1.0 }, Circle { radius: 1.0 }]
+   |               ^^^^^^^^^^^^^^^^^^^^
+help: both implement 'Shape': annotate the list, 'let xs: [any Shape] = …'

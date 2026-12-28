@@ -1,0 +1,5 @@
+type error: 'any Shape' has no field 'radius': it has the methods of 'Shape'
+  --> examples/errors/type_object_field.my:18:40
+   |
+18 | fun f(s: any Shape) -> float { return s.radius }
+   |                                       ^^^^^^^^

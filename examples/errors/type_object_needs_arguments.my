@@ -1,0 +1,5 @@
+//~ type error: the trait 'Iterator' needs its type argument, as in 'any Iterator<int>'
+// A generic trait takes its arguments, as in a bound (D171).
+fun f(x: any Iterator) {}
+
+fun main() {}

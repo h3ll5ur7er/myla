@@ -6,7 +6,7 @@
 
 ## Types
 
-`Type` is an enum: `TInt(width, signed)`, `TFloat(width)`, `TChar`, `TBool`, `TStr`, `TSB` (the builder), `TStruct(name, args)`, `TEnum(name, args)`, `TActor`, `TTuple`, `TList`, `TMap`, `TFunc(params, Option<ret>)`, `TAsync(TFunc)` for an async function type (D89), `TParam(name)`, `TSelf` and `TError`. Aliases never survive resolution. `type_name` renders a type for messages.
+`Type` is an enum: `TInt(width, signed)`, `TFloat(width)`, `TChar`, `TBool`, `TStr`, `TSB` (the builder), `TStruct(name, args)`, `TEnum(name, args)`, `TActor`, `TTuple`, `TList`, `TMap`, `TFunc(params, Option<ret>)`, `TAsync(TFunc)` for an async function type (D89), `TParam(name)`, `TSelf`, `TError` and `TAny(traits)`, a trait object (below). Aliases never survive resolution. `type_name` renders a type for messages.
 
 ## Passes
 
@@ -119,6 +119,22 @@ A package has one method of a name on a type, and two packages may have one each
 - **The error** of a duplicate stands at the one that sees the other, at the program's where neither does, never in std beside another package (`report_duplicate`).
 
 `without_apart` takes the addition off for messages and for the cases' names; the language server has the same order in `Resolver.methods_of`. It reads only the modules a file sees, and where the checker reports a call as ambiguous, it goes to the package's own. A program without two such methods (`twins` empty) has none of these names and pays one lookup a method.
+
+## Trait objects
+
+`any Shape`, `any Read + Seek`: a value of any type that has the traits (D897 to D909, [[MYLA-2441]]). The checker's part is [[selfhost/objects.my]], an `impl Checker` of its own; the type, its walkers and the calls into it are in [[selfhost/checker.my]].
+
+- **The type.** The parser makes `TypeKind.TAny` of the traits as written; `any` is an ordinary name everywhere but in a type before another name (D898), and `f<any A + B>(x)` is a call's type arguments, as no expression has two names side by side (`in_object_type`). The loader renames the traits as it does a bound's. `resolve_object` gives `Type.TAny`: each trait a `TStruct(name, arguments)`, in one order (`sorted_traits`: by the names a program writes, then the modules'), so that equal sets of traits are equal types and every walker of types takes them as it takes a type's arguments.
+- **Which traits qualify** (D901) is read from the trait's declaration (`disqualified`), not from its resolved signature, so that the error stands at the type, wherever the type is and before the traits are resolved: a method without `self`, or with `Self` in a parameter or the result, and the operators, `Eq`, `Ord` and `Hash`. A trait named twice and two traits with a method of one name are refused there too (D906). `T: Shape` written as a type (`not_a_type`) says how to write it.
+- **A value becomes an object** in one place (D899): `infer` hands over to `infer_as` once the program has written such a type (`Checker.objects`; a program without one pays a test of that flag). Every place whose type is written passes that type down as `expected` and compares it with the answer, so where `expected` is an object's type and the value has its traits (`has_traits`, by `meets_bound`), the answer is the object's type. `becomes` records it by the expression's node in `object_casts`: the node of the cast that `fill_in` puts around the expression, whose type in `resolved` is the object's, while the expression keeps its own node and its own type. An object with more traits becomes one with fewer the same way (D906). A list, option, map, tuple or function that exists is never converted.
+- **In generic calls** a parameter `any Iterator<T>` takes `T` from the argument's impl of the trait (`unify_arg`), and the call's expected type isn't a hint where the result is a bare type parameter (`object_hints`): `let s: any Shape = larger(a, b)` with two circles is `larger<Circle>`, and its result becomes the object.
+- **An object meets its traits' bounds** (D902): `type_implements` and `trait_args_of` answer from the type. So `T` may be `any Shape` in an instance, and what a generic body does with a `T` it may do with an object.
+- **A method call** on one (`object_method_call`) is typed by the trait's signature, as a call through a bound is (`trait_method_call`, which both use); `var self` needs a `var` place. Operators, fields, patterns, `print` without `Format`, `#test` results, impls and partial application are refused with messages of their own.
+- **Help for a mismatch.** The places that compare types word their own errors. `infer_as` keeps the last value that didn't become what was wanted (`object_misfit`), and `note` adds what it lacks to an error that names both types (`object_explained`, `object_help`).
+
+What the runners and the back ends read is only this: a `Cast` whose type is a `TAny`, the program's own or `fill_in`'s, makes an object of what is in it, or passes on one that is an object already, which the type of the expression inside says (a type parameter's in the instance); and a method call whose receiver's type is a `TAny` (or a type parameter that is one) is a call through the object. A `#test` case's expressions are outside `fill_in`: who evaluates them passes `object_casts` in `Fills`, as the interpreter does.
+
+Until the back ends build objects ([[MYLA-2443]] to [[MYLA-2445]]) `resolve_object` also keeps the first such type's place (`object_first`), and `CodeGen.generate` refuses the program with it, whatever the target.
 
 ## Concurrency
 

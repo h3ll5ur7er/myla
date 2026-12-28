@@ -1,0 +1,6 @@
+//~ type error: 'Eq' is a trait, not a type
+//~ help: write '<T: Eq>'
+// `Eq` can't be a trait object's trait, so the help names the bound alone.
+fun same(x: Eq) -> bool { return true }
+
+fun main() {}

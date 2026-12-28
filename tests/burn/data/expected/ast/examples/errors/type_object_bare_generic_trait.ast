@@ -1,0 +1,2 @@
+(fun "total" [(param "it" (tref "Iterator" [(tref "int" [])]))] (tref "int" []) (block [(return (int 0 nil false))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

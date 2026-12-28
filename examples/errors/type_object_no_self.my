@@ -1,0 +1,10 @@
+//~ type error: the trait 'Zero' can't be used as a type: 'zero' has no 'self', so there is no value to find it by
+//~ help: write '<T: Zero>'
+// A function without `self` has no value to be found by (D901).
+trait Zero {
+    fun zero() -> Self
+}
+
+fun f(x: any Zero) {}
+
+fun main() {}

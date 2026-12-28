@@ -1,0 +1,632 @@
+"""Burn test: trait objects, `any Shape` and `any Read + Seek` (D897 to
+D909, MYLA-2441, MYLA-2442).
+
+Each case of `CASES` is declarations of its own, statements, and what they
+print, written by hand. They share `PRELUDE`'s traits and types, and run as
+one program (`_differential.driver`), so that one that stops doesn't hide the
+others. What is refused is in the error corpus, `examples/errors/type_object_*`.
+
+Objects run in the interpreter only until the native back ends build them
+(MYLA-2443 to MYLA-2445): `NATIVE_TOO` is what those steps set, and then every
+program here runs on the target as well and must print the same. Until then
+`Refused` holds `myla build` to its message.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import unittest
+
+from ._differential import CHECKED, INTERPRETED, NATIVE, check, driver, run_all
+from ._native import CAN_BUILD_NATIVE, run_source_both_now, selfhost_run, write_program
+from ._tools import STDLIB_ROOT, selfhost_tool
+
+# the native lane's switch (MYLA-2443): the machine's back end, and with
+# MYLA_TEST_TARGET the target's
+NATIVE_TOO = False
+RUNNERS = [INTERPRETED, NATIVE, CHECKED] if NATIVE_TOO and CAN_BUILD_NATIVE else [INTERPRETED]
+
+PRELUDE = """
+import std.io as io
+import std.iter as iter
+import std.data.csv as csv
+import std.bytes as bytes
+from std.ioerror import IoError
+
+trait Shape {
+    fun area(self) -> int
+    fun name(self) -> str
+}
+
+trait Named {
+    fun label(self) -> str
+}
+
+trait Counter {
+    fun add(var self, n: int)
+    fun value(self) -> int
+}
+
+trait Source<T> {
+    fun next_one(var self) -> Option<T>
+}
+
+struct Circle { r: int }
+struct Square { side: int, tag: str }
+
+impl Shape for Circle {
+    fun area(self) -> int { return 3 * self.r * self.r }
+    fun name(self) -> str { return "circle" }
+}
+impl Shape for Square {
+    fun area(self) -> int { return self.side * self.side }
+    fun name(self) -> str { return "square " + self.tag }
+}
+impl Named for Circle { fun label(self) -> str { return f"r{self.r}" } }
+impl Format for Circle {
+    fun format(self, spec: str) -> str { return f"Circle[{self.r}{spec}]" }
+}
+
+// a value of one word, one that owns a list, one that owns strings, built-in
+// types, an enum, a generic type, and values that hold objects themselves
+struct Steps { n: int }
+struct Bag { items: [int] }
+struct Diary { text: str, last: int }
+enum Switch { On(int), Off }
+struct Box<T> { inner: T, seen: int }
+struct Twin { left: any Counter, right: any Counter }
+struct Group { members: [any Counter] }
+
+impl Counter for Steps {
+    fun add(var self, n: int) { self.n += n }
+    fun value(self) -> int { return self.n }
+}
+impl Counter for Bag {
+    fun add(var self, n: int) { self.items.push(n) }
+    fun value(self) -> int {
+        var t = 0
+        for x in self.items { t += x }
+        return t
+    }
+}
+impl Counter for Diary {
+    fun add(var self, n: int) {
+        self.text = self.text + f"+{n}"
+        self.last = n
+    }
+    fun value(self) -> int { return self.text.len() }
+}
+impl Counter for int {
+    fun add(var self, n: int) { self = self + n }
+    fun value(self) -> int { return self }
+}
+impl Counter for str {
+    fun add(var self, n: int) { self = self + "x".repeat(n) }
+    fun value(self) -> int { return self.len() }
+}
+impl Counter for [str] {
+    fun add(var self, n: int) { self.push(f"{n}") }
+    fun value(self) -> int { return self.len() }
+}
+impl Counter for Switch {
+    fun add(var self, n: int) {
+        self = match self {
+            On(k) => Switch.On(k + n)
+            Off => Switch.On(n)
+        }
+    }
+    fun value(self) -> int { return match self { On(k) => k, Off => -1 } }
+}
+impl<T: Counter> Counter for Box<T> {
+    fun add(var self, n: int) {
+        self.inner.add(n * 2)
+        self.seen += 1
+    }
+    fun value(self) -> int { return self.inner.value() + 1000 * self.seen }
+}
+impl Counter for Twin {
+    fun add(var self, n: int) { self.left.add(n) }
+    fun value(self) -> int { return self.left.value() * 100 + self.right.value() }
+}
+impl Counter for Group {
+    fun add(var self, n: int) { for i in 0..self.members.len() { self.members[i].add(n) } }
+    fun value(self) -> int {
+        var t = 0
+        for m in self.members { t += m.value() }
+        return t
+    }
+}
+
+// `n`, then `n - 1`, … 1
+struct Down { n: int }
+impl Iterator<int> for Down {
+    fun next(var self) -> Option<int> {
+        if self.n == 0 { return None }
+        self.n -= 1
+        return Some(self.n + 1)
+    }
+}
+struct Words { left: [str] }
+impl Source<str> for Words {
+    fun next_one(var self) -> Option<str> {
+        if self.left.len() == 0 { return None }
+        return Some(self.left.pop())
+    }
+}
+
+fun describe(s: any Shape) -> str { return f"{s.name()}:{s.area()}" }
+fun values(cs: [any Counter]) -> str { return cs.map((c) => f"{c.value()}").join(" ") }
+fun every() -> [any Counter] {
+    return [Steps { n: 1 }, Bag { items: [1, 1] }, Diary { text: "abc", last: 0 }, 4, "12345", ["a"], Switch.Off,
+            Box { inner: 7, seen: 0 }, Twin { left: 8, right: Steps { n: 9 } }, Group { members: [10, 1] }]
+}
+"""
+
+# (name, declarations, statements, the output)
+CASES: list[tuple[str, str, str, str]] = []
+
+
+def case(name: str, body: str, output: str, decls: str = "") -> None:
+    CASES.append((name, decls, body.strip("\n"), output.strip("\n") + "\n" if output else ""))
+
+
+# --- becoming an object (D899) ----------------------------------------------
+
+case("an_argument", "print(describe(Circle { r: 2 }))\nprint(describe(Square { side: 2, tag: \"a\" }))",
+     "circle:12\nsquare a:4")
+case("a_let_with_its_type", "let s: any Shape = Circle { r: 1 }\nprint(s.name())", "circle")
+case("a_list_s_elements", 'let xs: [any Shape] = [Circle { r: 1 }, Square { side: 3, tag: "b" }]\n'
+     "for x in xs { print(describe(x)) }", "circle:3\nsquare b:9")
+case("a_list_in_a_list", "let xs: [[any Counter]] = [[1, Steps { n: 2 }], [], [\"abc\"]]\n"
+     "for x in xs { print(values(x)) }", "1 2\n\n3")
+case("a_map_s_values", 'let m: [str: any Shape] = ["a": Circle { r: 1 }, "b": Square { side: 1, tag: "" }]\n'
+     'print(describe(m["a"]))\nprint(describe(m["b"]))', "circle:3\nsquare :1")
+case("a_tuple_s_elements", "let t: (any Counter, int, any Counter) = (1, 2, \"abc\")\nprint(t.0.value() + t.1 + t.2.value())", "6")
+case("a_variant_s_payload", "let o: Option<any Shape> = Some(Circle { r: 1 })\n"
+     "if let Some(s) = o { print(s.name()) }\n"
+     "let r: Result<any Counter, str> = Ok(\"four\")\nprint(match r { Ok(c) => c.value(), Err(e) => 0 })", "circle\n4")
+case("an_enum_s_payload", 'let n = Node0.Fork(Node0.Leaf(Circle { r: 1 }), Node0.Leaf(Square { side: 2, tag: "x" }))\nprint(names0(n))',
+     "circle,square x", """
+enum Node0 {
+    Leaf(any Shape),
+    Fork(Node0, Node0),
+}
+fun names0(n: Node0) -> str {
+    return match n {
+        Leaf(s) => s.name()
+        Fork(a, b) => names0(a) + "," + names0(b)
+    }
+}
+""")
+case("a_field", 'let sc = Scene1 { front: Circle { r: 1 }, rest: [Square { side: 1, tag: "r" }] }\n'
+     "print(sc.front.name() + sc.rest[0].name())", "circlesquare r",
+     "struct Scene1 { front: any Shape, rest: [any Shape] }")
+case("a_generic_field", 'let b: Box<any Shape> = Box { inner: Circle { r: 1 }, seen: 0 }\nprint(b.inner.name())', "circle")
+case("a_return_and_each_branch", 'print(pick2(0).name() + pick2(1).name() + pick2(2).name())', "circlesquare 1square 2", """
+fun pick2(n: int) -> any Shape {
+    if n == 0 { return Circle { r: 1 } }
+    return if n == 1 { Square { side: 1, tag: "1" } } else { match n { 2 => Square { side: 1, tag: "2" }, _ => Circle { r: 9 } } }
+}
+""")
+case("a_branch_that_is_one_already", "let a: any Counter = 5\nlet b: any Counter = if a.value() == 5 { a } else { 6 }\nprint(b.value())", "5")
+case("an_assignment", "var s: any Shape = Circle { r: 1 }\ns = Square { side: 1, tag: \"now\" }\nprint(s.name())\n"
+     "var xs: [any Shape] = [s]\nxs[0] = Circle { r: 1 }\nxs.push(s)\nxs.insert(0, Circle { r: 2 })\nprint(xs.map((x) => x.name()).join(\" \"))",
+     "square now\ncircle circle square now")
+case("as", "let xs = [Circle { r: 1 }, Circle { r: 2 }].map((c) => c as any Shape)\nprint(xs.map(describe).join(\" \"))",
+     "circle:3 circle:12")
+case("a_lambda_s_result", "let f: (int) -> any Shape = (n) => Circle { r: n }\nprint(describe(f(3)))", "circle:27")
+case("a_function_value_s_argument", "let f: (any Shape) -> str = describe\nprint(f(Circle { r: 1 }))", "circle:3")
+case("a_default", 'print(shown3())\nprint(shown3(Square { side: 1, tag: "" }))\nprint(shown3(times: 2))', "circle:3\nsquare :1\ncircle:3circle:3", """
+fun shown3(s: any Shape = Circle { r: 1 }, times: int = 1) -> str { return describe(s).repeat(times) }
+""")
+case("a_question_mark", 'print(match made4(true) { Ok(s) => s.name(), Err(e) => e })\nprint(match made4(false) { Ok(s) => s.name(), Err(e) => e })',
+     "circle\nno", """
+fun try4(ok: bool) -> Result<Circle, str> { return if ok { Ok(Circle { r: 1 }) } else { Err("no") } }
+fun made4(ok: bool) -> Result<any Shape, str> {
+    let s: any Shape = try4(ok)?
+    return Ok(s)
+}
+""")
+case("a_list_built_with_for_and_if", "let more = true\nlet xs: [any Counter] = [1, if more { \"ab\" }, for n in [3, 4] { Steps { n: n } }]\nprint(values(xs))",
+     "1 2 3 4")
+case("a_collecting_block", "print(sum5() {\n    3\n    \"ab\"\n    if true { Steps { n: 5 } }\n})", "10",
+     "fun sum5(cs: [any Counter]) -> int { return Group { members: cs }.value() }")
+case("a_built_in_type", "let xs: [any Counter] = [1, \"ab\", [\"x\", \"y\", \"z\"]]\nprint(values(xs))", "1 2 3")
+case("a_call_s_result_once", "print(describe(noted6()))", "made\ncircle:3",
+     'fun noted6() -> Circle {\n    print("made")\n    return Circle { r: 1 }\n}')
+case("a_private_type", "print(hidden7().name())", "hidden", """
+struct Hidden7 { priv n: int }
+impl Shape for Hidden7 {
+    fun area(self) -> int { return self.n }
+    fun name(self) -> str { return "hidden" }
+}
+fun hidden7() -> any Shape { return Hidden7 { n: 1 } }
+""")
+case("a_type_alias", "let c: Meter8 = 5\nprint(c.value())\nlet cs: [Meter8] = every()\nprint(cs.len())", "5\n10", "typealias Meter8 = any Counter")
+
+# --- a value (D900) ----------------------------------------------------------
+
+case("a_copy_is_its_own", "for c in every() {\n    var a = c\n    var b = a\n    b.add(5)\n    let x = a.value()\n    let y = b.value()\n"
+     "    a.add(3)\n    print(f\"{x} {y} | {a.value()} {b.value()} | {c.value()}\")\n}",
+     "1 6 | 4 6 | 1\n2 7 | 5 7 | 2\n3 5 | 5 5 | 3\n4 9 | 7 9 | 4\n5 10 | 8 10 | 5\n1 2 | 2 2 | 1\n-1 5 | 3 5 | -1\n"
+     "7 1017 | 1013 1017 | 7\n809 1309 | 1109 1309 | 809\n11 21 | 17 21 | 11")
+case("a_shared_element", "let one: any Counter = Bag { items: [1] }\nvar xs = [one, one, one]\nxs[1].add(5)\nprint(values(xs))\nprint(one.value())",
+     "1 6 1\n1")
+case("a_list_s_copy", "var xs = every()\nlet old = xs\nfor i in 0..xs.len() { xs[i].add(1) }\nprint(values(old))\nprint(values(xs))",
+     "1 2 3 4 5 1 -1 7 809 11\n2 3 5 5 6 2 1 1009 909 13")
+case("in_a_map", 'var m: [str: any Counter] = ["a": Bag { items: [1] }, "b": 2]\nlet old = m\nm["a"].add(4)\nm["b"].add(4)\n'
+     'print(f"{m["a"].value()} {m["b"].value()} {old["a"].value()} {old["b"].value()}")', "5 6 1 2")
+case("in_a_struct_in_a_list", "var xs = [Cell9 { c: Bag { items: [1] }, k: 1 }]\nxs.push(xs[0])\nlet old = xs\nxs[0].c.add(9)\n"
+     'print(f"{xs[0].c.value()} {xs[1].c.value()} {old[0].c.value()}")', "10 1 1", "struct Cell9 { c: any Counter, k: int }")
+case("in_a_tuple_and_an_option", "let t: (any Counter, int) = (Bag { items: [1] }, 0)\nvar c = t.0\nc.add(1)\nprint(f\"{t.0.value()} {c.value()}\")\n"
+     "let o: Option<any Counter> = Some(c)\nif let Some(x) = o {\n    var y = x\n    y.add(1)\n    print(f\"{x.value()} {y.value()} {c.value()}\")\n}",
+     "1 2\n2 3 2")
+case("an_object_in_an_object", "var a: any Counter = Twin { left: Bag { items: [1] }, right: 2 }\nvar b = a\nb.add(4)\nvar c = b\nc.add(4)\n"
+     'print(f"{a.value()} {b.value()} {c.value()}")', "102 502 902")
+case("deeply_nested", "var a: any Counter = 0\nfor i in 0..200 { a = Group { members: [a, 1] } }\nvar b = a\nb.add(1)\n"
+     'print(f"{a.value()} {b.value()}")', "200 401")
+case("a_group_of_groups", "var g: any Counter = Group { members: [1, Group { members: [2, Bag { items: [3] }] }] }\nlet old = g\ng.add(10)\n"
+     'print(f"{old.value()} {g.value()}")', "6 36")
+case("a_parameter_s_copy", "let a: any Counter = Bag { items: [1] }\nlet b = bumped11(a)\nprint(f\"{a.value()} {b.value()}\")", "1 2", """
+fun bumped11(c: any Counter) -> any Counter {
+    var d = c
+    d.add(1)
+    return d
+}
+""")
+case("a_capture_s_copy", "var a: any Counter = Bag { items: [1] }\nlet f = () => a.value()\na.add(5)\nprint(f\"{f()} {a.value()}\")", "1 6")
+case("a_field_of_self", "var h = Holder12 { c: Diary { text: \"\", last: 0 }, calls: 0 }\nlet old = h\nh.bump()\nh.bump()\n"
+     'print(f"{h.c.value()} {h.calls} {old.c.value()}")', "4 2 0", """
+struct Holder12 { c: any Counter, calls: int }
+impl Holder12 {
+    fun bump(var self) {
+        self.c.add(self.calls)
+        self.calls += 1
+    }
+}
+""")
+case("the_place_found_once", 'var xs: [any Counter] = [1, 2]\nxs[at13("i")].add(at13("n") + 1)\nprint(values(xs))', "i\nn\n1 4",
+     'fun at13(what: str) -> int {\n    print(what)\n    return 1\n}')
+case("an_argument_that_changes_the_receiver", "var h = Swap14 { c: Steps { n: 1 } }\nh.c.add(h.swapped())\nprint(h.c.value())", "7", """
+struct Swap14 { c: any Counter }
+impl Swap14 {
+    // another type in the place of the receiver, before the call is made
+    fun swapped(var self) -> int {
+        self.c = "1234"
+        return 3
+    }
+}
+""")
+case("a_method_that_replaces_itself", "var s: any Counter = Switch.Off\ns.add(2)\ns.add(2)\nprint(s.value())", "4")
+case("in_a_loop", "var c: any Counter = Bag { items: [] }\nvar seen: [any Counter] = []\nfor i in 0..4 {\n    c.add(i)\n    seen.push(c)\n}\nprint(values(seen))",
+     "0 1 3 6")
+case("in_a_defer", "print(deferred15())", "last 3\n1", """
+fun deferred15() -> int {
+    var c: any Counter = 1
+    let before = c
+    defer { print(f"last {c.value()}") }
+    c.add(2)
+    return before.value()
+}
+""")
+
+# --- its methods ---------------------------------------------------------------
+
+case("the_type_inside_picks", "var t = 0\nfor i in 0..4 { t = t * 10 + every()[i].value() }\nprint(t)", "1234")
+case("a_generic_type_s_impl", "let xs: [any Holds16] = [Box { inner: 5, seen: 0 }, Box { inner: \"s\", seen: 0 }, Box { inner: 6, seen: 1 }]\n"
+     "for x in xs { print(x.what()) }", "<5>\n<s>\n<6>", """
+trait Holds16 { fun what(self) -> str }
+impl<T: Format> Holds16 for Box<T> { fun what(self) -> str { return wrapped16(self.inner) } }
+fun wrapped16<U: Format>(x: U) -> str { return f"<{x}>" }
+""")
+case("an_object_as_argument_and_result", "let a: any Merges17 = Num17 { n: 1 }\nlet b = a.merged(Num17 { n: 5 })\nprint(b.merged(b).number())", "12", """
+trait Merges17 {
+    fun merged(self, other: any Merges17) -> any Merges17
+    fun number(self) -> int
+}
+struct Num17 { n: int }
+impl Merges17 for Num17 {
+    fun merged(self, other: any Merges17) -> any Merges17 { return Num17 { n: self.n + other.number() } }
+    fun number(self) -> int { return self.n }
+}
+""")
+case("a_method_named_like_a_builtin", "let b: any Sized18 = Bag { items: [1, 2] }\nprint(f\"{b.len()} {b.contains(1)}\")", "2 true", """
+trait Sized18 {
+    fun len(self) -> int
+    fun contains(self, x: int) -> bool
+}
+impl Sized18 for Bag {
+    fun len(self) -> int { return self.items.len() }
+    fun contains(self, x: int) -> bool { return self.items.contains(x) }
+}
+""")
+case("named_and_nested_arguments", 'let s: any Joins19 = Circle { r: 1 }\nprint(s.joined(with: s.joined("a", 1), times: 2))', "aa!!", """
+trait Joins19 { fun joined(self, with: str, times: int) -> str }
+impl Joins19 for Circle { fun joined(self, with: str, times: int) -> str { return with.repeat(times) + "!".repeat(times - 1) + (if times == 2 { "!" } else { "" }) } }
+""")
+case("a_become", "print(last20(Circle { r: 1 }, 3))", "circle", """
+fun last20(s: any Shape, n: int) -> str {
+    if n == 0 { become s.name() }
+    become last20(s, n - 1)
+}
+""")
+case("a_become_with_a_new_object", "print(steps21(1, 0))", "3", """
+fun steps21(c: any Counter, n: int) -> int {
+    if n == 2 { return c.value() }
+    become steps21(c.value() + 1, n + 1)
+}
+""")
+
+# --- bounds (D902) ----------------------------------------------------------------
+
+case("a_bound_s_method", "print(total22(every()))\nprint(total22([1, 2, 3]))", "842\n6", """
+fun total22<T: Counter>(xs: [T]) -> int {
+    var t = 0
+    for x in xs { t += x.value() }
+    return t
+}
+""")
+case("a_bound_s_var_self_method", "let a: any Counter = Bag { items: [1] }\nlet b = grown23(a, 3)\nprint(f\"{a.value()} {b.value()} {grown23(1, 3)}\")", "1 4 4", """
+fun grown23<T: Counter>(x: T, n: int) -> T {
+    var y = x
+    y.add(n)
+    return y
+}
+""")
+case("not_an_object_in_an_object", "let a: any Shape = Circle { r: 1 }\nlet b = erased24(a)\nprint(b.name())\nprint(erased24(Circle { r: 2 }).area())",
+     "circle\n12", "fun erased24<T: Shape>(x: T) -> any Shape { return x as any Shape }")
+case("the_result_s_type_is_no_hint", "let s: any Shape = larger25(Circle { r: 1 }, Circle { r: 2 })\nprint(describe(s))\n"
+     "let xs: [any Shape] = alone25(Circle { r: 1 })\nprint(describe(xs[0]))", "circle:12\ncircle:3", """
+fun larger25<T: Shape + Named>(a: T, b: T) -> T { return if a.area() < b.area() { b } else { a } }
+fun alone25<T>(x: T) -> [T] { return [x] }
+""")
+case("the_first_argument_fixes_the_type", "let xs: [any Counter] = [1]\nprint(values(more26(xs, \"ab\")))", "1 2", """
+fun more26<T>(xs: [T], x: T) -> [T] {
+    var out = xs
+    out.push(x)
+    return out
+}
+""")
+case("a_generic_struct_of_objects", "let c: any Counter = 5\nvar b = Box { inner: c, seen: 0 }\nlet old = b\nb.add(1)\nprint(f\"{b.value()} {old.value()} {c.value()}\")",
+     "1007 5 5")
+case("std_s_lists", "var xs = every()\nxs = xs.filter((c) => c.value() < 10)\nxs.sort_by((a, b) => a.value() > b.value())\nprint(values(xs))\n"
+     "print(values(xs[1:3]))\nprint(xs.pop().value())\nprint(match xs.find((c) => c.value() == 2) { Some(c) => c.value(), None => 0 })",
+     "7 5 4 3 2 1 1 -1\n5 4\n-1\n2")
+
+# --- several traits (D906) ------------------------------------------------------------
+
+case("two_traits", "let a: any Shape + Named = Circle { r: 3 }\nprint(f\"{a.name()} {a.label()} {a.area()}\")", "circle r3 27")
+case("the_order_is_no_matter", "print(both27(named27()))\nlet xs: [any Named + Shape] = [named27()]\nlet ys: [any Shape + Named] = xs\nprint(ys[0].label())",
+     "circle r4\nr4", """
+fun named27() -> any Shape + Named { return Circle { r: 4 } }
+fun both27(x: any Named + Shape) -> str { return x.name() + " " + x.label() }
+""")
+case("fewer_by_itself_and_with_as", "let a: any Shape + Named = Circle { r: 1 }\nprint(describe(a))\nlet b: any Named = a\nprint(b.label())\n"
+     "print((a as any Named).label())\nlet xs: [any Shape] = [a, Square { side: 1, tag: \"\" }]\nprint(xs[0].name())", "circle:3\nr1\nr1\ncircle")
+case("fewer_is_a_copy_too", "let a: any Counter + Tag28 = Bag { items: [1] }\nvar b: any Counter = a\nb.add(5)\nprint(f\"{a.value()} {b.value()} {a.tag()}\")",
+     "1 6 bag", 'trait Tag28 { fun tag(self) -> str }\nimpl Tag28 for Bag { fun tag(self) -> str { return "bag" } }')
+case("bounds_of_several", "let a: any Shape + Named = Circle { r: 1 }\nprint(needs29(a))\nprint(one29(a))", "circle r1\nr1", """
+fun needs29<T: Named + Shape>(x: T) -> str { return x.name() + " " + x.label() }
+fun one29<T: Named>(x: T) -> str { return x.label() }
+""")
+
+# --- generic traits, and std's --------------------------------------------------------------
+
+case("a_generic_trait", 'var s: any Source<str> = Words { left: ["a", "b"] }\nlet t = s\nwhile let Some(w) = s.next_one() { print(w) }\nprint(first30(t))', "b\na\nb", """
+fun first30(s: any Source<str>) -> str {
+    var c = s
+    return c.next_one().unwrap_or("none")
+}
+""")
+case("an_iterator", "let it: any Iterator<int> = Down { n: 3 }\nfor x in it { print(x) }\nprint(it |> iter.map((x) => x * x) |> iter.sum(0))\n"
+     "let its: [any Iterator<int>] = [Down { n: 2 }, [7, 8].iter(), iter.range(1, 3)]\nfor i in its { print(i |> iter.fold(0, (a, x) => a * 10 + x)) }",
+     "3\n2\n1\n14\n21\n78\n12")
+case("an_argument_solves_it", 'print(count31([1, 2, 3].iter()))\nprint(count31(Down { n: 4 }))\nlet w: any Iterator<str> = ["a"].iter()\nprint(count31(w))', "3\n4\n1",
+     "fun count31<T>(it: any Iterator<T>) -> int {\n    var n = 0\n    for x in it { n += 1 }\n    return n\n}")
+case("std_s_streams", 'let plain: any io.Read = io.from_str("a,b\\n1,2\\n")\nprint(rows32(plain))\nprint(rows32(io.short_reads(io.from_str("a,b\\n1,2\\n3,4\\n"), 1)))', "2\n3", """
+fun rows32(r: any io.Read) -> int {
+    var rd = csv.stream_reader(r)
+    var n = 0
+    while let Some(row) = rd.read_record().unwrap_or(None) { n += 1 }
+    return n
+}
+""")
+case("std_s_streams_of_two_traits", 'var s: any io.Read + io.Seek = io.from_str("hello")\nlet a = text33(s.read(2))\ns.seek(.Start(1)).expect("seek")\nlet b = text33(s.read(3))\nprint(a + " " + b)', "he ell", """
+fun text33(r: Result<[uint8], IoError>) -> str { return bytes.to_str(r.expect("read")) }
+""")
+
+# --- printing (D903) -----------------------------------------------------------------------------
+
+case("printed_with_format", 'let c: any Shape + Format = Circle { r: 1 }\nprint(c)\nprint(f"{c} {c:>4}")\nlet xs: [any Format] = [1, 2.5, "s", \'c\', true, Circle { r: 2 }]\n'
+     'for x in xs { print(f"[{x}]") }\nprint(xs[0].format(""))\nprint(shown34(xs[0]) + shown34(xs[5]))',
+     "Circle[1]\nCircle[1] Circle[1>4]\n[1]\n[2.5]\n[s]\n[c]\n[true]\n[Circle[2]]\n1\n1!Circle[2]!", 'fun shown34<T: Format>(x: T) -> str { return f"{x}!" }')
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE or not NATIVE_TOO, "native code can't be built here")
+class TraitObjects(unittest.TestCase):
+    def test_each_rule(self) -> None:
+        names = [name for name, _, _, _ in CASES]
+        want = {name: output for name, _, _, output in CASES}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, driver(PRELUDE, [(decls, body) for _, decls, body, _ in CASES]), "objects.my")
+            checked = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            results = run_all(path, len(names), RUNNERS)
+
+        def as_written(name: str, outs: dict[str, str]) -> str | None:
+            return None if next(iter(outs.values())) == want[name] else f"expected {want[name]!r}"
+        check(self, names, results, {}, as_written)
+
+
+def run(source: str) -> tuple[str, str, int]:
+    """`source` run by the interpreter, and natively once that builds
+    objects."""
+    if NATIVE_TOO and CAN_BUILD_NATIVE:
+        return run_source_both_now(source)
+    with tempfile.TemporaryDirectory() as tmp:
+        return selfhost_run(write_program(tmp, source))
+
+
+TASKS = """
+import std.task as task
+
+trait Counter {
+    fun add(var self, n: int)
+    fun value(self) -> int
+}
+struct Bag { items: [int] }
+impl Counter for Bag {
+    fun add(var self, n: int) { self.items.push(n) }
+    fun value(self) -> int {
+        var t = 0
+        for x in self.items { t += x }
+        return t
+    }
+}
+struct Pair { a: any Counter, b: any Counter }
+impl Counter for Pair {
+    fun add(var self, n: int) { self.b.add(n) }
+    fun value(self) -> int { return 100 * self.a.value() + self.b.value() }
+}
+
+async fun grown(c: any Counter, n: int) -> any Counter {
+    var d = c
+    for i in 0..n {
+        d.add(1)
+        await task.yield()
+    }
+    return d
+}
+
+actor Keeper {
+    c: any Counter
+}
+impl Keeper {
+    fun add(var self, n: int) -> int {
+        self.c.add(n)
+        return self.c.value()
+    }
+    fun taken(self) -> any Counter { return self.c }
+}
+
+async fun main() {
+    let one: any Counter = Bag { items: [1] }
+    let both: any Counter = Pair { a: one, b: one }
+    async let x = grown(one, 3)
+    async let y = grown(both, 5)
+    let inline = await grown(both, 1)
+    print(f"{(await x).value()} {(await y).value()} {inline.value()} {one.value()} {both.value()}")
+    let k = Keeper { c: both }
+    print(await k.add(7))
+    var got = await k.taken()
+    got.add(1)
+    print(f"{got.value()} {(await k.taken()).value()} {both.value()}")
+}
+"""
+
+
+class Programs(unittest.TestCase):
+    def test_tasks_and_actors_get_copies(self) -> None:
+        """D900: what a task or an actor's method gets is its own."""
+        self.assertEqual(run(TASKS), ("4 106 102 1 101\n108\n109 108 101\n", "", 0))
+
+    def test_an_error_in_a_method_is_where_it_stands(self) -> None:
+        source = ("trait Heads {\n    fun head(self) -> int\n}\n"
+                  "impl Heads for [int] {\n    fun head(self) -> int { return self[0] }\n}\n"
+                  "fun main() {\n    let none: [int] = []\n    let xs: [any Heads] = [[1], none]\n    for x in xs { print(x.head()) }\n}\n")
+        out, err, code = run(source)
+        self.assertEqual((out, code), ("1\n", 1))
+        self.assertIn("runtime error: list index 0 out of bounds (len 0)", err)
+        self.assertIn("main.my:5:40", err)
+
+    def test_an_index_past_the_end_before_the_call(self) -> None:
+        source = ("trait Adds {\n    fun add(var self, n: int)\n}\n"
+                  "impl Adds for int {\n    fun add(var self, n: int) { self = self + n }\n}\n"
+                  "fun main() {\n    var xs: [any Adds] = [1]\n    xs[1].add(2)\n}\n")
+        out, err, code = run(source)
+        self.assertEqual((out, code), ("", 1))
+        self.assertIn("runtime error: list index 1 out of bounds (len 1)", err)
+        self.assertIn("main.my:9:7", err)
+
+    def test_a_module_s_trait(self) -> None:
+        """An object of another module's trait, by the module's name and by
+        its own, and one that crosses the modules (D898)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            write_program(tmp, "pub trait Area {\n    fun area(self) -> int\n}\n"
+                               "pub struct Dot { n: int }\n"
+                               "impl Area for Dot {\n    fun area(self) -> int { return self.n }\n}\n"
+                               "pub fun sum(xs: [any Area]) -> int {\n    var t = 0\n    for x in xs { t += x.area() }\n    return t\n}\n"
+                               "pub fun dot() -> any Area { return Dot { n: 1 } }\n", "shapes.my")
+            path = write_program(tmp, "import .shapes as shapes\nfrom .shapes import Area\n"
+                                      "struct Mine { n: int }\n"
+                                      "impl Area for Mine {\n    fun area(self) -> int { return self.n }\n}\n"
+                                      "fun main() {\n    let a: any shapes.Area = Mine { n: 5 }\n    let b: any Area = shapes.dot()\n"
+                                      "    print(shapes.sum([a, b, Mine { n: 10 }]))\n}\n")
+            self.assertEqual(selfhost_run(path), ("16\n", "", 0))
+
+    def test_a_case_s_arguments(self) -> None:
+        """`#test` cases give and nest objects as a call does."""
+        source = ("trait Named {\n    fun name(self) -> str\n}\n"
+                  "struct Cat { n: int }\nstruct Room { who: [any Named] }\n"
+                  'impl Named for Cat {\n    fun name(self) -> str { return f"cat {self.n}" }\n}\n'
+                  '#test(Cat { n: 1 })["cat 1"]\n#test(Cat { n: 2 })["dog"]\nfun name_of(x: any Named) -> str { return x.name() }\n'
+                  '#test(Room { who: [Cat { n: 1 }, Cat { n: 2 }] })["cat 1cat 2"]\n'
+                  'fun names(r: Room) -> str { return r.who.map((w) => w.name()).join("") }\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, source)
+            proc = subprocess.run([selfhost_tool("main"), "test", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        self.assertIn("2/3", proc.stdout + proc.stderr)
+        self.assertIn("cat 2", proc.stdout)
+
+    def test_any_stays_a_name(self) -> None:
+        """`any` is a keyword only before a trait's name in a type (D898)."""
+        source = ("import std.iter as iter\nfrom std.iter import any\nstruct any2 { any: int }\n"
+                  "fun two(a: bool, b: bool) -> int { return if a && b { 1 } else { 0 } }\n"
+                  "fun main() {\n    let xs = [1, 2]\n    print(any(xs.iter(), (x) => x == 2))\n    print(xs.iter() |> iter.any((x) => x > 2))\n"
+                  "    let a = any2 { any: 3 }\n    let b = 1\n    let c = 2\n    let d = 0\n"
+                  "    print(two(a.any < b + c, d > (2)))\n    print(b as int64 + 2)\n}\n")
+        self.assertEqual(run(source), ("true\nfalse\n0\n3\n", "", 0))
+
+    def test_type_arguments_with_several_traits(self) -> None:
+        """`f<any A + B>(x)`: two names side by side are no expression."""
+        source = ("trait A {\n    fun a(self) -> int\n}\ntrait B<T> {\n    fun b(self) -> T\n}\n"
+                  "impl A for int {\n    fun a(self) -> int { return 1 }\n}\nimpl B<str> for int {\n    fun b(self) -> str { return \"b\" }\n}\n"
+                  "fun size<T>(xs: [T]) -> int { return xs.len() }\n"
+                  "fun main() {\n    print(size<any A + B<str>>([1, 2]))\n    print(size<any A>([]))\n    let f: (any B<str> + A) -> str = (x) => x.b()\n    print(f(1))\n}\n")
+        self.assertEqual(run(source), ("2\n0\nb\n", "", 0))
+
+
+@unittest.skipIf(NATIVE_TOO, "the back ends build objects")
+class Refused(unittest.TestCase):
+    """Until the back ends build objects (MYLA-2445), whatever builds says so
+    at the first such type, on every target, and writes nothing."""
+
+    SOURCE = ("trait Named {\n    fun name(self) -> str\n}\n"
+              "struct Cat { friend: [any Named] }\n"
+              "fun main() {\n    print(Cat { friend: [] }.friend.len())\n}\n")
+
+    def refused(self, *args: str) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, self.SOURCE)
+            out = os.path.join(tmp, "out")
+            argv = [selfhost_tool("main"), args[0], path, *(a.replace("OUT", out) for a in args[1:]), "--stdlib", STDLIB_ROOT]
+            proc = subprocess.run(argv, capture_output=True, text=True, env=dict(os.environ, MYLA_CACHE=os.path.join(tmp, "cache")))
+            text = proc.stdout + proc.stderr
+            self.assertEqual(proc.returncode, 1, text)
+            self.assertIn("a trait object, 'any Named', can't be compiled yet", text)
+            self.assertIn("main.my:4:23", text)
+            self.assertIn("myla interp", text)
+            self.assertFalse(os.path.exists(out))
+
+    def test_every_target(self) -> None:
+        for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi", "x86_64-windows"):
+            with self.subTest(target=target):
+                self.refused("build", "-o", "OUT", "--target", target)
+
+    def test_run(self) -> None:
+        self.refused("run")
+
+
+if __name__ == "__main__":
+    unittest.main()

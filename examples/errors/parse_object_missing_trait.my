@@ -1,0 +1,9 @@
+//~ parse error: expected trait name after '+', found ')'
+// A trait's name after each `+` (D906).
+trait Shape {
+    fun area(self) -> float
+}
+
+fun f(x: any Shape +) {}
+
+fun main() {}

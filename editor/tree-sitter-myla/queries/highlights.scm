@@ -71,6 +71,7 @@
   "import"
   "as"
   "from"
+  "any"
   "let"
   "else"
   "if"

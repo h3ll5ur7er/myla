@@ -2921,6 +2921,7 @@ impl Renamer {
             TypeKind.TList(e) => TypeKind.TList(self.ty(e)),
             TypeKind.TMap(a, b) => TypeKind.TMap(self.ty(a), self.ty(b)),
             TypeKind.TFn(ps, r, asy) => TypeKind.TFn(self.ty_list(ps), self.ty(r), asy),
+            TypeKind.TAny(traits) => TypeKind.TAny(self.object_traits(traits)),
         }
         return TypeExpr { id: t.id, line: t.line, col: t.col, sp: t.sp, kind: k }
     }
@@ -2931,6 +2932,23 @@ impl Renamer {
     fun ty_list(var self, ts: [TypeExpr]) -> [TypeExpr] {
         var out: [TypeExpr] = []
         for t in ts { out.push(self.ty(t)) }
+        return out
+    }
+
+    // The traits of a trait object, `any io.Read + Seek` (D898), renamed as
+    // a bound's are (`bounds`), their arguments as types.
+    #test(renamer_on([:], [:]), [type_expr_of("Show"), type_expr_of("Iterator<int>")])[[type_expr_of("Show"), type_expr_of("Iterator<int>")]]
+    fun object_traits(var self, traits: [TypeExpr]) -> [TypeExpr] {
+        var out: [TypeExpr] = []
+        for t in traits {
+            match t.kind {
+                TypeKind.TRef(n, args) => {
+                    let q = if contains_byte(n, '.') { self.module_type(n, t, false) } else { self.trait_name(n) }
+                    out.push(TypeExpr { id: t.id, line: t.line, col: t.col, sp: t.sp, kind: TypeKind.TRef(q, self.ty_list(args)) })
+                },
+                _ => { out.push(t) },
+            }
+        }
         return out
     }
 
@@ -2995,7 +3013,9 @@ impl Renamer {
                         mid = b.value
                     } else {
                         let kind = match self.kinds.get(b.value) { Some(w) => w, None => "declaration" }
-                        let fits = if want_type { is_type_kind(kind) } else { kind == "trait" }
+                        // (a trait where a type stands is the checker's to
+                        // refuse, which says how it is written: D898)
+                        let fits = kind == "trait" || (want_type && is_type_kind(kind))
                         if !last || !fits {
                             let what = if want_type { "a type" } else { "a trait" }
                             // a name after it: only a module has members (L6)

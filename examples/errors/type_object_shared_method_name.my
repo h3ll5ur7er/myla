@@ -1,0 +1,13 @@
+//~ type error: no type can have both 'Door' and 'Shop': each has a method 'open'
+// A type has one method of a name, so none has both traits (D906).
+trait Door {
+    fun open(self) -> bool
+}
+
+trait Shop {
+    fun open(self) -> str
+}
+
+fun f(x: any Door + Shop) {}
+
+fun main() {}

@@ -1,0 +1,6 @@
+type error: argument type mismatch in call to 'twice': expected '(float64) -> any Shape', found '(float64) -> Circle'
+  --> examples/errors/type_object_function_as_a_whole.my:23:26
+   |
+23 | fun main() { print(twice(circle)) }
+   |                          ^^^^^^
+help: a function isn't converted as a whole; write a lambda that calls it, '(x) => circle(x)'

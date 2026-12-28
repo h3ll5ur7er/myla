@@ -1,0 +1,6 @@
+type error: 'Eq' is a trait, not a type
+  --> examples/errors/type_object_bare_operator_trait.my:4:13
+  |
+4 | fun same(x: Eq) -> bool { return true }
+  |             ^^
+help: write '<T: Eq>'

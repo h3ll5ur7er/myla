@@ -21,6 +21,7 @@ from .ast import Attribute, TypeExpr, TypeKind, Expr, ExprKind, FieldInit, MapEn
 from .ast import Stmt, StmtKind, Block, ElseTail, BindElem, ExprOrBlock
 from .ast import Pattern, PatternKind, FieldPat, MatchArm, Expected, failure_callee, expected_failure, call_targs
 from .tokens import Note, SrcSpan, no_span, MAX_ERRORS
+from .objects import ObjectMisfit, is_object, object_name, object_trait, holds_object, help_note, no_fields, no_way_back, print_help, object_hints  // trait objects (MYLA-2441)
 from .builtins import B_PRINT, G_NET, B_LEN, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_APPEND, B_APPEND_BYTE, B_APPEND_CHAR, B_BUILD, G_WRAPPING, is_mutating_method, is_receiver_only_method, suggested_builtins, builtin_codes, code_of, is_method_code, is_raw_memory_code, is_platform_code, is_net_code, is_term_code, is_notify_code, is_wrapping_code
 
 // =========================================================================
@@ -54,6 +55,10 @@ pub enum Type {
     TError,
     // an address, a kind of the IR's temporaries only (D121)
     TPtr,
+    // a trait object, `any A + B` (D897): its traits, each a `TStruct` of
+    // the trait's name and type arguments, in one order whatever the
+    // program's (`sorted_traits`), so equal sets are equal types
+    TAny([Type]),
 }
 
 // A type error: position, the range it underlines (that of the node it is
@@ -200,11 +205,11 @@ fun terr(line: int32, col: int32, msg: str) -> CheckErr { return terr_at(line, c
 #test(3, 13, SrcSpan { sline: 3, scol: 13, eline: 3, ecol: 14 }, "unknown name 'y'")[CheckErr { line: 3, col: 13, sp: SrcSpan { sline: 3, scol: 13, eline: 3, ecol: 14 }, msg: "unknown name 'y'", decl: -1, notes: [] }]
 #test(11, 15, SrcSpan { sline: 11, scol: 15, eline: 11, ecol: 19 }, "unknown type 'Nope'")[CheckErr { line: 11, col: 15, sp: SrcSpan { sline: 11, scol: 15, eline: 11, ecol: 19 }, msg: "unknown type 'Nope'", decl: -1, notes: [] }]
 #test(6, 10, SrcSpan { sline: 6, scol: 5, eline: 6, ecol: 16 }, "unknown function 'pirnt'")[CheckErr { line: 6, col: 10, sp: SrcSpan { sline: 6, scol: 5, eline: 6, ecol: 16 }, msg: "unknown function 'pirnt'", decl: -1, notes: [] }]
-fun terr_at(line: int32, col: int32, sp: SrcSpan, msg: str) -> CheckErr { return CheckErr { line: line, col: col, sp: sp, msg: msg, decl: -1, notes: [] } }
+pub fun terr_at(line: int32, col: int32, sp: SrcSpan, msg: str) -> CheckErr { return CheckErr { line: line, col: col, sp: sp, msg: msg, decl: -1, notes: [] } }
 
 // `e` with the notes `ns` (MYLA-65).
 #test(with_notes(terr_at(1, 2, no_span(), "m"), [Note { label: "help", msg: "a", line: 0, col: 0, sp: no_span() }]), [Note { label: "help", msg: "b", line: 0, col: 0, sp: no_span() }])[CheckErr { line: 1, col: 2, sp: no_span(), msg: "m", decl: -1, notes: [Note { label: "help", msg: "b", line: 0, col: 0, sp: no_span() }] }] // replaced, not added to
-fun with_notes(e: CheckErr, ns: [Note]) -> CheckErr {
+pub fun with_notes(e: CheckErr, ns: [Note]) -> CheckErr {
     var r = e
     r.notes = ns
     return r
@@ -327,7 +332,7 @@ fun near_variant(n: str, names: [str]) -> str {
 #test("abcf", ["abce", "abcd"])[[Note { label: "help", msg: "did you mean 'abcd'?", line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 } }]]
 #test("y", ["x"])[[]]
 #test("__exti", ["__exit"])[[]]
-fun did_you_mean(name: str, cands: [str]) -> [Note] {
+pub fun did_you_mean(name: str, cands: [str]) -> [Note] {
     let limit = (name.len() as int32) / 3
     var best = ""
     var best_d = -1
@@ -460,6 +465,7 @@ pub fun type_name(t: Type) -> str {
         Type.TAsync(f) => "async " + type_name(f),
         Type.TError => "{error}",
         Type.TPtr => "ptr",
+        Type.TAny(traits) => object_name(traits),
     }
 }
 
@@ -468,7 +474,7 @@ pub fun type_name(t: Type) -> str {
 #test(Type.TStr)[false]
 #test(Type.TError)[true]
 #test(Type.TActor("Cell", [Type.TError]))[true]
-fun has_error(t: Type) -> bool {
+pub fun has_error(t: Type) -> bool {
     return match t {
         Type.TError => true,
         Type.TStruct(n, a) => list_has_error(a),
@@ -479,6 +485,7 @@ fun has_error(t: Type) -> bool {
         Type.TMap(k, v) => has_error(k) || has_error(v),
         Type.TFunc(ps, r) => list_has_error(ps) || opt_has_error(r),
         Type.TAsync(f) => has_error(f),
+        Type.TAny(traits) => list_has_error(traits),
         _ => false,
     }
 }
@@ -494,7 +501,7 @@ fun list_has_error(ts: [Type]) -> bool {
 #test(None)[false]
 #test(Some(Type.TSB))[false]
 #test(Some(Type.TError))[true]
-fun opt_has_error(t: Option<Type>) -> bool {
+pub fun opt_has_error(t: Option<Type>) -> bool {
     return match t { Some(x) => has_error(x), None => false }
 }
 
@@ -509,7 +516,7 @@ fun sig_has_error(ps: [Type], r: Option<Type>) -> bool {
 // ends without an error, which would follow from an earlier one (types.py:
 // _Poisoned). `?` carries it like an error; the driver drops it.
 #test()[CheckErr { line: -1, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, msg: "", decl: -1, notes: [] }]
-fun poisoned() -> CheckErr {
+pub fun poisoned() -> CheckErr {
     return CheckErr { line: -1, col: 0, sp: no_span(), msg: "", decl: -1, notes: [] }
 }
 
@@ -540,7 +547,7 @@ fun opt_type_name(t: Option<Type>) -> str {
 #test([Type.TStr])["str"]
 #test([Type.TInt(32, true)])["int32"]
 #test([Type.TInt(32, true), Type.TInt(32, true)])["int32, int32"]
-fun type_names(ts: [Type]) -> str {
+pub fun type_names(ts: [Type]) -> str {
     var sb = StringBuilder()
     var i = 0
     while i < ts.len() {
@@ -685,7 +692,7 @@ fun grow_path(next: [str: [str]], start: str, to: str) -> Option<[str]> {
 
 #test(["b"], ", ")["b"]
 #test(["Rect"], ", ")["Rect"]
-fun join_strs(xs: [str], sep: str) -> str {
+pub fun join_strs(xs: [str], sep: str) -> str {
     var sb = StringBuilder()
     var i = 0
     while i < xs.len() {
@@ -700,7 +707,7 @@ fun join_strs(xs: [str], sep: str) -> str {
 #test("a", "a")[false]
 #test("x", "x")[false]
 #test("y", "y")[false]
-fun str_less(a: str, b: str) -> bool {
+pub fun str_less(a: str, b: str) -> bool {
     var i = 0
     while i < a.len() && i < b.len() {
         if a[i] != b[i] { return a[i] < b[i] }
@@ -747,7 +754,7 @@ fun t_float() -> Type { return Type.TFloat(64) }
 #test([], [])[true]
 #test([Type.TStr], [Type.TStr])[true]
 #test([Type.TInt(32, true)], [Type.TStr])[false]
-fun type_list_eq(a: [Type], b: [Type]) -> bool {
+pub fun type_list_eq(a: [Type], b: [Type]) -> bool {
     if a.len() != b.len() { return false }
     var i = 0
     while i < a.len() {
@@ -934,7 +941,7 @@ fun opt_type_eq(a: Option<Type>, b: Option<Type>) -> bool {
 #test(Type.TActor("Cell", [Type.TInt(32, true)]), Type.TActor("Cell", [Type.TInt(32, true)]))[true]
 #test(Type.TActor("Cell", [Type.TInt(32, true)]), Type.TActor("Cell", [Type.TStr]))[false]
 #test(Type.TActor("Cell", [Type.TInt(32, true)]), Type.TStruct("Cell", [Type.TInt(32, true)]))[false]
-fun type_eq(a: Type, b: Type) -> bool {
+pub fun type_eq(a: Type, b: Type) -> bool {
     return match a {
         Type.TInt(w1, s1) => match b { Type.TInt(w2, s2) => w1 == w2 && s1 == s2, _ => false },
         Type.TFloat(w1) => match b { Type.TFloat(w2) => w1 == w2, _ => false },
@@ -954,6 +961,7 @@ fun type_eq(a: Type, b: Type) -> bool {
         Type.TSelf => match b { Type.TSelf => true, _ => false },
         Type.TError => match b { Type.TError => true, _ => false },
         Type.TPtr => match b { Type.TPtr => true, _ => false },
+        Type.TAny(t1) => match b { Type.TAny(t2) => type_list_eq(t1, t2), _ => false },
     }
 }
 
@@ -1165,7 +1173,7 @@ fun primitive_default_trait(t: Type, trnm: str) -> bool {
 #test("Index")[true]
 #test("Two")[false]
 #test("Show")[false]
-fun is_builtin_op_trait(name: str) -> bool {
+pub fun is_builtin_op_trait(name: str) -> bool {
     return is_op_trait(name) || name == "Eq" || name == "Ord"
 }
 
@@ -1241,6 +1249,7 @@ pub fun type_token(t: Type) -> str {
         Type.TList(el) => "list_" + type_token(el),
         Type.TMap(k, v) => "map_" + type_token(k) + "_" + type_token(v),
         Type.TParam(n) => n,
+        Type.TAny(traits) => "any_" + type_tokens(traits),
         _ => "fn",
     }
 }
@@ -1585,7 +1594,7 @@ fun prelude_variant_enum(name: str) -> Option<str> {
 #test([], "A")[false]
 #test([], "B")[false]
 #test(["S"], "S")[true]
-fun contains_str(xs: [str], s: str) -> bool {
+pub fun contains_str(xs: [str], s: str) -> bool {
     for x in xs { if x == s { return true } }
     return false
 }
@@ -1684,7 +1693,7 @@ fun hole() -> Type { return Type.TParam("?") }
 #test(Type.TEnum("Either", [Type.TInt(32, true), Type.TParam("?")]))[true]
 #test(Type.TList(Type.TList(Type.TParam("?"))))[true]
 #test(Type.TList(Type.TParam("T")))[false]
-fun has_hole(t: Type) -> bool { return mentions_param(t, "?") }
+pub fun has_hole(t: Type) -> bool { return mentions_param(t, "?") }
 
 #test(2)[[Type.TParam("?"), Type.TParam("?")]]
 #test(0)[[]]
@@ -2109,6 +2118,7 @@ fun solved_in(t: Type, subst: [Subst]) -> bool {
         Type.TEnum(n, args) => all_solved_in(args, subst),
         Type.TFunc(ps, r) => all_solved_in(ps, subst) && (match r { Some(rt) => solved_in(rt, subst), None => true }),
         Type.TAsync(f) => solved_in(f, subst),
+        Type.TAny(traits) => all_solved_in(traits, subst),
         _ => true,
     }
 }
@@ -2136,6 +2146,7 @@ fun known_part(t: Type, subst: [Subst]) -> Type {
         Type.TEnum(n, args) => Type.TEnum(n, known_parts(args, subst)),
         Type.TFunc(ps, r) => Type.TFunc(known_parts(ps, subst), match r { Some(rt) => Some(known_part(rt, subst)), None => None }),
         Type.TAsync(f) => Type.TAsync(known_part(f, subst)),
+        Type.TAny(traits) => Type.TAny(known_parts(traits, subst)),
         _ => t,
     }
 }
@@ -2262,6 +2273,7 @@ fun type_params_named(t: Type) -> [str] {
                 match r { Some(y) => { todo.push(y) }, None => {} }
             },
             Type.TAsync(f) => { todo.push(f) },
+            Type.TAny(traits) => { for y in traits { todo.push(y) } },
             _ => {},
         }
     }
@@ -2375,6 +2387,7 @@ fun contains_type_param(t: Type) -> bool {
         Type.TEnum(n, args) => list_any_tp(args),
         Type.TFunc(ps, r) => list_any_tp(ps) || (match r { Some(rt) => contains_type_param(rt), None => false }),
         Type.TAsync(f) => contains_type_param(f),
+        Type.TAny(traits) => list_any_tp(traits),
         _ => false,
     }
 }
@@ -2401,7 +2414,7 @@ fun defaulted_from(params: [Param], start: int32) -> [str] {
 #test(["x"])["'x'"]
 #test(["x", "y"])["'x' and 'y'"]
 #test(["x", "y", "z"])["'x', 'y' and 'z'"]
-fun quoted_list(names: [str]) -> str {
+pub fun quoted_list(names: [str]) -> str {
     var sb = StringBuilder()
     var i = 0
     while i < names.len() {
@@ -2414,7 +2427,7 @@ fun quoted_list(names: [str]) -> str {
 
 #test(None)[true]
 #test(Some(Type.TStr))[false]
-fun is_none_type(t: Option<Type>) -> bool {
+pub fun is_none_type(t: Option<Type>) -> bool {
     return match t { Some(x) => false, None => true }
 }
 
@@ -2445,6 +2458,7 @@ fun mentions_param(t: Type, p: str) -> bool {
         Type.TEnum(n, args) => list_mentions(args, p),
         Type.TFunc(ps, r) => list_mentions(ps, p) || (match r { Some(rt) => mentions_param(rt, p), None => false }),
         Type.TAsync(f) => mentions_param(f, p),
+        Type.TAny(traits) => list_mentions(traits, p),
         _ => false,
     }
 }
@@ -2464,6 +2478,7 @@ fun params_known(t: Type, subst: [Subst]) -> bool {
         Type.TEnum(n, args) => list_params_known(args, subst),
         Type.TFunc(ps, r) => list_params_known(ps, subst) && (match r { Some(rt) => params_known(rt, subst), None => true }),
         Type.TAsync(f) => params_known(f, subst),
+        Type.TAny(traits) => list_params_known(traits, subst),
         _ => true,
     }
 }
@@ -2508,6 +2523,7 @@ pub fun subst_type(t: Type, subst: [Subst]) -> Type {
         // is written (D140): `() -> T` with `T` the unit type (M24)
         Type.TFunc(ps, r) => Type.TFunc(subst_type_list(ps, subst), match r { Some(rt) => result_of(subst_type(rt, subst)), None => None }),
         Type.TAsync(f) => Type.TAsync(subst_type(f, subst)),
+        Type.TAny(traits) => Type.TAny(subst_type_list(traits, subst)),
         _ => t,
     }
 }
@@ -2611,6 +2627,10 @@ pub fun unify_param(ptype: Type, at: Type, subst: [Subst]) -> UniRes {
             },
             _ => UniRes { ok: false, subst: subst },
         },
+        Type.TAny(pt) => match at {
+            Type.TAny(ts) => if pt.len() == ts.len() { unify_list(pt, ts, subst) } else { UniRes { ok: false, subst: subst } },
+            _ => UniRes { ok: false, subst: subst },
+        },
         _ => UniRes { ok: type_eq(ptype, at), subst: subst },
     }
 }
@@ -2618,7 +2638,7 @@ pub fun unify_param(ptype: Type, at: Type, subst: [Subst]) -> UniRes {
 #test([], [], [])[UniRes { ok: true, subst: [] }]
 #test([Type.TParam("T")], [Type.TParam("T")], [])[UniRes { ok: true, subst: [Subst { name: "T", ty: Type.TParam("T") }] }]
 #test([Type.TParam("A"), Type.TParam("B")], [Type.TInt(32, true), Type.TInt(32, true)], [])[UniRes { ok: true, subst: [Subst { name: "A", ty: Type.TInt(32, true) }, Subst { name: "B", ty: Type.TInt(32, true) }] }]
-fun unify_list(ps: [Type], ats: [Type], subst: [Subst]) -> UniRes {
+pub fun unify_list(ps: [Type], ats: [Type], subst: [Subst]) -> UniRes {
     var s = subst
     var i = 0
     while i < ps.len() {
@@ -2911,6 +2931,16 @@ pub struct Checker {
     lambda_infer: [MatchVal],
     stmt_match: bool,
     resolved: [int32: Type],        // expr node id -> resolved type (v0.8 interp side table)
+    // trait objects (D897, `any A + B`): whether the program names such a
+    // type, and what the back ends refuse it with until they build one
+    // (`resolve_object`); each expression that becomes an object, by its
+    // node: the node of the cast `fill_in` puts around it, whose type in
+    // `resolved` is the object's (`becomes`); and what the last mismatch
+    // of one lacks, for the error that follows (`object_misfit`)
+    objects: bool,
+    object_first: Option<CheckErr>,
+    object_casts: [int32: int32],
+    object_misfit: Option<ObjectMisfit>,
     call_defaults: [int32: [Expr]], // call node id -> the defaults it leaves to its trailing parameters (D136)
     default_types: [int32: Type],   // the node id of the default of a parameter typed by a type parameter -> its type, which a call that leaves it out takes (D530, `solve_default_types`)
     default_wait: bool,             // whether a call met one of those whose type isn't known yet
@@ -3028,7 +3058,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), twins: [:], prelude_from: 2147483647, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], objects: false, object_first: None, object_casts: [:], object_misfit: None, call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), twins: [:], prelude_from: 2147483647, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
@@ -3493,7 +3523,8 @@ impl Checker {
                 if self.broken_impls.contains(trnm + "\t" + k) { return Err(poisoned()) }   // its impl or derive failed (MYLA-110)
                 if self.trait_implements_pair(k, trnm) { return Ok(is_none_tt(self.impl_bound_failing(k, trnm, t)?)) }
             },
-            None => {},
+            // an object meets the bounds of its traits (D902)
+            None => { match t { Type.TAny(traits) => { return Ok(!is_none_type(object_trait(traits, trnm))) }, _ => {} } },
         }
         if primitive_default_trait(t, trnm) { return Ok(true) }
         if self.lost_traits.contains(trnm) { return Err(poisoned()) }   // maybe the left-out impl (MYLA-110)
@@ -3831,7 +3862,7 @@ fun tp_names(tps: [TypeParam]) -> [str] {
 #test(decl_of("typealias A = int"))["A"]
 #test(decl_of("fun f() { }"))["f"]
 #test(decl_of("impl P { }"))[""] // an impl has no name
-fun decl_kind_name(d: Decl) -> str {
+pub fun decl_kind_name(d: Decl) -> str {
     return match d.kind {
         DeclKind.StructDecl(n, f, a, t, p, act) => n,
         DeclKind.EnumDecl(n, v, a, t, p) => n,
@@ -3881,6 +3912,7 @@ impl Checker {
                 Ok(func_type(ps, result_of(rt), asy))
             },
             TypeKind.TRef(name, args) => self.resolve_ref(name, args, ln, cl, sp, visiting),
+            TypeKind.TAny(traits) => self.resolve_object(ref, traits, visiting),
         }
     }
 
@@ -3917,7 +3949,7 @@ impl Checker {
             if si >= 0 { return Ok(Type.TStruct(name, none_args)) }
             return Ok(Type.TEnum(name, none_args))
         }
-        if args.len() > 0 { return Err(terr_at(ln, cl, sp, format("type '{}' is not generic (it takes no type arguments)", name))) }
+        if args.len() > 0 { return Err(self.not_a_type(name, ln, cl, sp, format("type '{}' is not generic (it takes no type arguments)", name))) }
         match prim { Some(t) => { return Ok(t) }, None => {} }
         if self.alias_idx(name) >= 0 {
             match self.alias_cache_get(name) {
@@ -3944,7 +3976,7 @@ impl Checker {
         }
         if name == "int" { return Ok(t_int()) }
         if name == "float" { return Ok(t_float()) }
-        return Err(with_notes(terr_at(ln, cl, sp, format("unknown type '{}'", name)), did_you_mean(name, self.type_names())))
+        return Err(self.not_a_type(name, ln, cl, sp, ""))
     }
 }
 
@@ -4478,6 +4510,11 @@ fun subst_self(t: Type, target: Type, pmap: [Subst]) -> Type {
             for x in a { o.push(subst_self(x, target, pmap)) }
             Type.TActor(n, o)
         },
+        Type.TAny(traits) => {
+            var o: [Type] = []
+            for x in traits { o.push(subst_self(x, target, pmap)) }
+            Type.TAny(o)
+        },
         _ => t,
     }
 }
@@ -4521,7 +4558,7 @@ impl Checker {
         let sp = decl.sp
         self.record_result(self.check_type_params(tp_names(tps), ln, cl, sp))?
         self.type_params = tp_names(tps)
-        let target = self.resolve_part(target_te)?
+        let target = self.impl_target(target_te)?
         // a trait impl's methods are the trait's API, never `priv` (D395)
         match trait_name {
             Some(tn) => {
@@ -4542,6 +4579,11 @@ impl Checker {
         self.type_params = []
         var key_opt: Option<str> = None
         var target_ok = !has_error(target)
+        if self.objects && is_object(target) {
+            self.record(with_notes(terr_at(target_te.line, target_te.col, target_te.sp, format("an impl's type can't be '{}': the types inside have impls of their own", type_name(target))), [help_note(format("write a function that takes one, 'fun f(x: {})'", type_name(target)))]))?
+            self.lose_impl(methods, trait_name)
+            return Ok(0)
+        }
         if target_ok {
             let k0 = match self.type_key(target) { Some(k) => k, None => "" }
             let has_trait = match trait_name { Some(tn) => true, None => false }
@@ -5348,6 +5390,7 @@ impl Checker {
     // the value depends on a declaration that failed (MYLA-110).
     #test(checker_on("[int]"), Expr { id: 0, line: 5, col: 7, sp: SrcSpan { sline: 5, scol: 7, eline: 5, ecol: 8 }, kind: ExprKind.IntLit(1, None, false, "") }, Some(Type.TInt(32, true)))[Ok(Some(Type.TInt(32, true)))]
     fun infer(var self, e: Expr, expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
+        if self.objects { return self.infer_as(e, expected) }
         let r = self.infer_node(e, expected)?
         if opt_has_error(r) { return Err(poisoned()) }
         return Ok(r)
@@ -5380,7 +5423,10 @@ impl Checker {
                     Ok(Some(self.infer_binary(e, op, l, r, expected)?))
                 }
             },
-            ExprKind.Binary(op, l, r) => Ok(Some(self.infer_binary(e, op, l, r, expected)?)),
+            ExprKind.Binary(op, l, r) => {
+                let bt = self.infer_binary(e, op, l, r, expected)
+                if self.objects { Ok(Some(self.operator_checked(e, op, l, r, bt)?)) } else { Ok(Some(bt?)) }
+            },
             ExprKind.Call(c, args, targs) => {
                 self.call_kind_id = -1
                 let rc = self.infer_call(e, c, args, expected)
@@ -5865,6 +5911,7 @@ impl Checker {
     fun infer_cast(var self, e: Expr, x: Expr, ty: TypeExpr) -> Result<Type, CheckErr> {
         let target = self.resolve0(ty)?
         let src = self.expect_value(x, None)?
+        if self.objects && (holds_object(target) || holds_object(src)) { return self.cast_object(e, x, src, target) }
         let src_ok = is_int(src) || is_float(src) || is_char(src)
         let tgt_ok = is_int(target) || is_float(target) || is_char(target)
         if !src_ok || !tgt_ok { return Err(terr_at(e.line, e.col, e.sp, format("cannot cast from '{}' to '{}' ('as' converts between numeric and char types only)", type_name(src), type_name(target)))) }
@@ -6615,6 +6662,7 @@ impl Checker {
                     None => {},
                 }
             },
+            Type.TAny(traits) => { for e in traits { self.check_keys_in(e, ln, cl, sp)? } },
             _ => {},
         }
         return Ok(0)
@@ -6746,6 +6794,7 @@ impl Checker {
                 }
                 return None
             },
+            Type.TAny(traits) => { return match object_trait(traits, trnm) { Some(Type.TStruct(n, args)) => Some(args), _ => None } },
             _ => {},
         }
         return match self.type_key(t) {
@@ -7017,7 +7066,7 @@ impl Checker {
                 }
                 if all { return Ok(LitColumn { ty: t, have: true, first: col.first, slot: col.slot, fixed: fixed, waiting: false }) }
             }
-            return Err(terr_at(col.first.line, col.first.col, col.first.sp, format("type mismatch: '{}' vs '{}' (no implicit conversion between numeric types)", type_name(col.ty), type_name(t))))
+            return Err(with_notes(terr_at(col.first.line, col.first.col, col.first.sp, format("type mismatch: '{}' vs '{}' (no implicit conversion between numeric types)", type_name(col.ty), type_name(t))), self.mixed_help(col.ty, t, true)))
         }
         return match join_open(col.ty, t) {
             Some(j) => Ok(LitColumn { ty: j, have: true, first: col.first, slot: col.slot, fixed: fixed, waiting: col.waiting }),
@@ -7321,7 +7370,7 @@ impl Checker {
             },
             _ => {},
         }
-        return Err(terr_at(e.line, e.col, e.sp, format("type '{}' has no fields", type_name(base))))
+        return Err(no_fields(e, base, field))
     }
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "Name", [FieldInit { line: 54, col: 20, sp: SrcSpan { sline: 54, scol: 20, eline: 54, ecol: 27 }, name: "text", value: Expr { id: 96, line: 54, col: 26, sp: SrcSpan { sline: 54, scol: 26, eline: 54, ecol: 27 }, kind: ExprKind.Name("a") } }], None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "unknown struct 'Name'", decl: -1, notes: [] })]
@@ -7381,7 +7430,7 @@ fun arith_method(op: str) -> str {
 #test(Type.TStr)[false]
 #test(Type.TChar)[false]
 #test(Type.TStruct("P", []))[true]
-fun is_struct_or_enum(t: Type) -> bool {
+pub fun is_struct_or_enum(t: Type) -> bool {
     return match t { Type.TStruct(n, a) => true, Type.TEnum(n, a) => true, _ => false }
 }
 #test(Type.TStr)[false]
@@ -7463,7 +7512,7 @@ impl Checker {
             let tt = template_types[i]
             let vt = self.expect_value(nodes[i], self.arg_hint_of(nodes[i], tt, subst)?)?
             value_types.push(vt)
-            let r = unify_param(tt, vt, subst)
+            let r = self.unify_arg(tt, vt, subst)
             subst = r.subst
             i = i + 1
         }
@@ -7480,7 +7529,7 @@ impl Checker {
             if !type_eq(value_types[j], want) {
                 if is_int(want) && is_flexible_int_lit(nodes[j]) {
                     self.infer_int_lit(nodes[j], Some(want))?
-                } else {
+                } else if !self.becomes(nodes[j], value_types[j], want)? {
                     return Err(terr_at(nodes[j].line, nodes[j].col, nodes[j].sp, format("{}: expected '{}', found '{}'", label, type_name(want), type_name(value_types[j]))))
                 }
             }
@@ -7888,7 +7937,7 @@ impl Checker {
         }
         for v in vals {
             if !type_eq(v.ty, first) {
-                match v.node { Some(nd) => { return Err(terr_at(nd.line, nd.col, nd.sp, format("match arms have incompatible types '{}' and '{}'", type_name(first), type_name(v.ty)))) }, None => {} }
+                match v.node { Some(nd) => { return Err(with_notes(terr_at(nd.line, nd.col, nd.sp, format("match arms have incompatible types '{}' and '{}'", type_name(first), type_name(v.ty))), self.mixed_help(first, v.ty, false))) }, None => {} }
             }
         }
         return Ok(first)
@@ -7968,7 +8017,7 @@ impl Checker {
             },
             _ => {},
         }
-        return Err(terr_at(pat.line, pat.col, pat.sp, format("enum pattern cannot match value of type '{}'", type_name(t))))
+        return Err(with_notes(terr_at(pat.line, pat.col, pat.sp, format("enum pattern cannot match value of type '{}'", type_name(t))), no_way_back(t)))
     }
 
     fun check_struct_pattern(var self, pat: Pattern, sname: str, fps: [FieldPat], t: Type) -> Result<int32, CheckErr> {
@@ -7993,7 +8042,7 @@ impl Checker {
             },
             _ => {},
         }
-        return Err(terr_at(pat.line, pat.col, pat.sp, format("struct pattern cannot match value of type '{}'", type_name(t))))
+        return Err(with_notes(terr_at(pat.line, pat.col, pat.sp, format("struct pattern cannot match value of type '{}'", type_name(t))), no_way_back(t)))
     }
 
     fun check_or_pattern(var self, pat: Pattern, alts: [Pattern], t: Type) -> Result<int32, CheckErr> {
@@ -8827,13 +8876,13 @@ impl Checker {
         while i < all.len() {
             let arg = all[i]
             if self.resolved.contains(arg.id) {
-                let at = self.resolved[arg.id]
+                let at = self.passed_type(arg.id)
                 if !has_error(at) && !is_scalar_type(at) {
                     let frame = is_frame_value(at)
                     if kind == "value" {
                         // a function value borrows what it gets: a pointer to
                         // an aggregate, a heap value
-                        if !self.in_param(arg) {
+                        if !self.in_param(arg) || self.object_casts.contains(arg.id) {
                             if frame { return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' that is (a part of) a parameter", type_name(at)))) }
                             return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' to a function value when it is (a part of) a parameter", type_name(at))))
                         }
@@ -8857,7 +8906,7 @@ impl Checker {
         // (`check_become_words`)
         var ats: [Type] = []
         for a in all {
-            if self.resolved.contains(a.id) { ats.push(self.resolved[a.id]) } else { ats.push(Type.TBool) }
+            if self.resolved.contains(a.id) { ats.push(self.passed_type(a.id)) } else { ats.push(Type.TBool) }
         }
         // and the defaults the call leaves to its trailing parameters (D136),
         // as their parameters' types say (the defaults may not be checked yet)
@@ -9462,7 +9511,7 @@ impl Checker {
                         let fields = self.struct_field_types(nm, args)
                         match field_type_get(fields, field) { Some(ft) => Ok(LValue { ty: ft, mutable: base.mutable }), None => Err(with_notes(terr_at(e.line, e.col, e.sp, format("struct '{}' has no field '{}'", nm, field)), did_you_mean(field, field_names(fields)))) }
                     },
-                    _ => Err(terr_at(e.line, e.col, e.sp, format("type '{}' has no fields", type_name(base.ty)))),
+                    _ => Err(no_fields(e, base.ty, field)),
                 }
             },
             ExprKind.Index(target, index) => {
@@ -10115,7 +10164,7 @@ fun bounded_params(tps: [str], trnm: str) -> str {
 #test("geo$Point")["Point"]
 #test("Point")["Point"]
 #test("m$Conv<geo$P>")["Conv<geo$P>"]
-fun unqualified(name: str) -> str {
+pub fun unqualified(name: str) -> str {
     var start = 0
     var i = 0
     while i < name.len() && name[i] != '<' {
@@ -11821,6 +11870,7 @@ impl Checker {
         match self.resolve0(decl.declared) {
             Ok(t) => {
                 if is_type_param(t) { fail = Some(terr_at(decl.line, decl.col, decl.sp, "a const type must be concrete")) }
+                else if is_object(t) { fail = Some(terr_at(decl.declared.line, decl.declared.col, decl.declared.sp, format("a const holds a number, a 'bool', a 'char' or a 'str', not an '{}'", type_name(t)))) }
                 else {
                     declared = t
                     if has_error(t) { fail = Some(poisoned()) }
@@ -12501,6 +12551,10 @@ impl Checker {
         }
         // a function without a result gives `()`, so its case says `[()]` (D138)
         let rt = match sig.ret { Some(x) => x, None => Type.TTuple([]) }
+        if holds_object(rt) {
+            self.pop_scope()
+            return Err(with_notes(terr_at(outs[0].line, outs[0].col, outs[0].sp, format("'#test' can't compare the result of '{}': '{}' has no '=='", fd.name, type_name(rt))), [help_note("test a function that calls the object's methods and gives what they give")]))
+        }
         let ot = self.expect_value(outs[0], Some(rt))?
         self.pop_scope()
         if !type_eq(ot, rt) {
@@ -13017,7 +13071,7 @@ impl Checker {
     // Collect `e`, an error in the declaration being checked.
     fun note(var self, e: CheckErr) {
         if is_poisoned(e) { return }   // depends on the error type: no error (MYLA-110)
-        self.errs.push(self.in_derived(e))
+        self.errs.push(self.in_derived(if self.objects { self.object_explained(e) } else { e }))
     }
 
     // Whether MAX_ERRORS errors were collected: the check ends.
@@ -13539,7 +13593,7 @@ impl Checker {
             let at = self.expect_value(args[0], None)?
             // a type with its own form prints as `{x}` would (D159)
             if self.has_format(at)? { return Ok(None) }
-            if !is_printable(at) { return Err(terr_at(e.line, e.col, e.sp, format("print() cannot print a value of type '{}'", type_name(at)))) }
+            if !is_printable(at) { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("print() cannot print a value of type '{}'", type_name(at))), print_help(at))) }
             return Ok(None)
         }
         if name == "__write" {
@@ -14023,7 +14077,7 @@ impl Checker {
     #test(checker_on(""), Type.TParam("T"))[Ok(false)] // without the bound
     #test(checker_on(""), Type.TInt(32, true))[Ok(false)] // a builtin's form isn't its own
     fun has_format(self, t: Type) -> Result<bool, CheckErr> {
-        if is_struct_or_enum(t) { return self.type_implements(t, "Format") }
+        if is_struct_or_enum(t) || is_object(t) { return self.type_implements(t, "Format") }
         return match t {
             Type.TParam(pn) => Ok(self.bound_has(pn, "Format")),
             _ => Ok(false),
@@ -14049,7 +14103,7 @@ impl Checker {
                 i = i + 1
                 continue
             }
-            if !is_printable(at) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("format() cannot render a value of type '{}'{}", type_name(at), self.bound_why(at, "Format")))) }
+            if !is_printable(at) { return Err(with_notes(terr_at(args[i].line, args[i].col, args[i].sp, format("format() cannot render a value of type '{}'{}", type_name(at), self.bound_why(at, "Format"))), print_help(at))) }
             if spec != "" {
                 let sp = match parse_spec(spec) {
                     Ok(x) => x
@@ -14324,15 +14378,16 @@ impl Checker {
         let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
         let from_expected = expected_subst(sig.ret, expected)
+        let hints = object_hints(sig.ret, from_expected)
         var arg_types: [Type] = []
         var i = 0
         while i < args.len() {
             let at = match self.default_arg_type(sig, i, args[i])? {
                 Some(t) => t,
-                None => self.expect_value(args[i], self.arg_hint_of(args[i], sig.params[i], subst_then(subst, from_expected))?)?,
+                None => self.expect_value(args[i], self.arg_hint_of(args[i], sig.params[i], subst_then(subst, hints))?)?,
             }
             arg_types.push(at)
-            let r = unify_param(sig.params[i], at, subst)
+            let r = self.unify_arg(sig.params[i], at, subst)
             // what a bound fixes is known for the next argument's hint (D171)
             subst = self.solve_bounds(sig.bounds, r.subst)
             if sig.bounds.len() > 0 { self.check_generic_bounds(sig, subst, args[i])? }
@@ -14356,7 +14411,7 @@ impl Checker {
             if !type_eq(arg_types[j], want) {
                 match self.default_arg_type(sig, j, args[j])? { Some(t) => { return Err(default_clash(e, sig.decl.params[j].name, t, type_name(sig.params[j]), want)) }, None => {} }
                 if is_int(want) && is_flexible_int_lit(args[j]) { self.infer_int_lit(args[j], Some(want))? }
-                else { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(want), type_name(arg_types[j])))) }
+                else if !self.becomes(args[j], arg_types[j], want)? { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(want), type_name(arg_types[j])))) }
             }
             j = j + 1
         }
@@ -14554,6 +14609,7 @@ impl Checker {
         // a type parameter's bounds give it their traits' methods (MYLA-291)
         match recv_type {
             Type.TParam(pn) => { return self.bound_method_call(e, target, pn, field, args) },
+            Type.TAny(traits) => { return self.object_method_call(e, target, traits, field, args) },
             // a tuple of `Hash` elements is `Hash` itself (D163): no impl can
             // name a tuple, so its `hash` is the language's
             Type.TTuple(es) => {
@@ -14704,39 +14760,43 @@ impl Checker {
                 let targs = b.args[bj]
                 bj += 1
                 bound_traits.push(tr)
-                let ti = self.trait_idx(tr)
-                // an operator trait's (`Add`, `Ord`, ...) are its operators
-                if ti < 0 || self.traits[ti].builtin || self.traits[ti].type_params.len() != targs.len() { continue }
-                var pmap: [Subst] = []
-                var k = 0
-                while k < targs.len() {
-                    pmap.push(Subst { name: self.traits[ti].type_params[k], ty: targs[k] })
-                    k += 1
-                }
-                for m in self.traits[ti].methods {
-                    if m.name != field { continue }
-                    if m.receiver == "" { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is a function of trait '{}' without 'self': call it on the type, '{}.{}(…)', not on a value", field, tr, pn, field))) }
-                    if m.receiver == "var self" {
-                        if !is_lvalue_shape(target) { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' mutates its receiver ('var self'); it needs a mutable variable (or one of its fields/elements), not a temporary", field))) }
-                        let lv = self.check_lvalue(target)?
-                        if !lv.mutable { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot call the mutating method '{}' on an immutable receiver (declare it with 'var')", field)), self.declared_at(target))) }
-                    }
-                    let args = self.positional_args(e, self.trait_params(tr, field), 0, args, format("method '{}'", field))?
-                    if args.len() != m.params.len() - 1 { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' expects {} argument(s), got {}", field, m.params.len() - 1, args.len()))) }
-                    var i = 0
-                    while i < args.len() {
-                        let pt = subst_self(m.params[i + 1], me, pmap)
-                        let at = self.expect_value(args[i], Some(pt))?
-                        if !type_eq(at, pt) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", field, type_name(pt), type_name(at)))) }
-                        i += 1
-                    }
-                    self.mark_call(e, "method", "", m.receiver == "var self", "", false)
-                    return Ok(match m.ret { Some(rt) => Some(subst_self(rt, me, pmap)), None => None })
-                }
+                match self.trait_method_call(e, target, me, tr, targs, field, args)? { Some(t) => { return Ok(t) }, None => {} }
             }
         }
         if bound_traits.len() == 0 { return Err(terr_at(e.line, e.col, e.sp, format("type parameter '{}' has no method '{}': it has no bounds (write '{}: Trait' to call a trait's methods)", pn, field, pn))) }
         return Err(terr_at(e.line, e.col, e.sp, format("type parameter '{}' has no method '{}': none of its bounds ({}) declares one (an operator trait gives its operators)", pn, field, quoted_list(bound_traits))))
+    }
+
+    // `target.field(args)` on a value of the type `me`, a type parameter or
+    // a trait object, by the method `field` of its trait `tr<targs>`: the
+    // call's result, with `Self` the type `me`; None where the trait has no
+    // such method.
+    fun trait_method_call(var self, e: Expr, target: Expr, me: Type, tr: str, targs: [Type], field: str, args: [Expr]) -> Result<Option<Option<Type>>, CheckErr> {
+        let ti = self.trait_idx(tr)
+        // an operator trait's (`Add`, `Ord`, ...) are its operators
+        if ti < 0 || self.traits[ti].builtin || self.traits[ti].type_params.len() != targs.len() { return Ok(None) }
+        let pmap = subst_of(self.traits[ti].type_params, targs)
+        for m in self.traits[ti].methods {
+            if m.name != field { continue }
+            if m.receiver == "" { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is a function of trait '{}' without 'self': call it on the type, '{}.{}(…)', not on a value", field, tr, type_name(me), field))) }
+            if m.receiver == "var self" {
+                if !is_lvalue_shape(target) { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' mutates its receiver ('var self'); it needs a mutable variable (or one of its fields/elements), not a temporary", field))) }
+                let lv = self.check_lvalue(target)?
+                if !lv.mutable { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot call the mutating method '{}' on an immutable receiver (declare it with 'var')", field)), self.declared_at(target))) }
+            }
+            let args = self.positional_args(e, self.trait_params(tr, field), 0, args, format("method '{}'", field))?
+            if args.len() != m.params.len() - 1 { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' expects {} argument(s), got {}", field, m.params.len() - 1, args.len()))) }
+            var i = 0
+            while i < args.len() {
+                let pt = subst_self(m.params[i + 1], me, pmap)
+                let at = self.expect_value(args[i], Some(pt))?
+                if !type_eq(at, pt) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", field, type_name(pt), type_name(at)))) }
+                i += 1
+            }
+            self.mark_call(e, "method", "", m.receiver == "var self", "", false)
+            return Ok(Some(match m.ret { Some(rt) => Some(subst_self(rt, me, pmap)), None => None }))
+        }
+        return Ok(None)
     }
 
     // The type `target` names when it is the type of a call `target.f(…)`
@@ -14889,6 +14949,7 @@ impl Checker {
     fun infer_generic_method(var self, e: Expr, sig: FuncSig, method: str, recv_type: Type, args: [Expr], expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
         if sig_has_error(sig.params, sig.ret) { return Err(poisoned()) }   // its type arguments can't be inferred (MYLA-110)
         let from_expected = expected_subst(sig.ret, expected)
+        let hints = object_hints(sig.ret, from_expected)
         var subst = self.explicit_subst(e, sig, format("method '{}'", method))?
         let r0 = unify_param(sig.params[0], recv_type, subst)
         subst = self.solve_bounds(sig.bounds, r0.subst)
@@ -14898,10 +14959,10 @@ impl Checker {
             let pt = sig.params[i + 1]
             let at = match self.default_arg_type(sig, i + 1, args[i])? {
                 Some(t) => t,
-                None => self.expect_value(args[i], self.arg_hint_of(args[i], pt, subst_then(subst, from_expected))?)?,
+                None => self.expect_value(args[i], self.arg_hint_of(args[i], pt, subst_then(subst, hints))?)?,
             }
             arg_types.push(at)
-            let r = unify_param(pt, at, subst)
+            let r = self.unify_arg(pt, at, subst)
             subst = self.solve_bounds(sig.bounds, r.subst)
             i = i + 1
         }
@@ -14923,7 +14984,7 @@ impl Checker {
             if !type_eq(arg_types[j], want) {
                 match self.default_arg_type(sig, j + 1, args[j])? { Some(t) => { return Err(default_clash(e, sig.decl.params[j + 1].name, t, type_name(pt), want)) }, None => {} }
                 if is_int(want) && is_flexible_int_lit(args[j]) { self.infer_int_lit(args[j], Some(want))? }
-                else { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", method, type_name(want), type_name(arg_types[j])))) }
+                else if !self.becomes(args[j], arg_types[j], want)? { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", method, type_name(want), type_name(arg_types[j])))) }
             }
             j = j + 1
         }
@@ -15192,6 +15253,7 @@ impl Checker {
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"), expr_of("a.b[0]"), "a")[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unknown name 'a'", decl: -1, notes: [] })]
     fun partial_field(var self, e: Expr, callee: Expr, target: Expr, field: str) -> Result<PartialTgt, CheckErr> {
         let recv = self.expect_value(target, None)?
+        if self.objects && is_object(recv) { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot partially apply a method of '{}'", type_name(recv))), [help_note("write a lambda that makes the call")])) }
         match self.method_partial(recv, field, e)? {
             Some(pt) => {
                 match self.type_key(recv) {
@@ -16151,7 +16213,7 @@ fun is_name_byte(b: uint8) -> bool {
 // adds to, and the list's element type.
 pub struct Collect { list: str, elem: Type, action: bool }
 
-pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str], rewrites: [int32: Expr] }
+pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str], rewrites: [int32: Expr], objects: [int32: int32] }
 
 impl Checker {
     // Every recorded call given its defaults and every loop over an iterator
@@ -16160,7 +16222,7 @@ impl Checker {
     // those of the declarations that hold one (`fill_decls`).
     fun fill_in(var self) {
         if self.fill_decls.len() == 0 { return }
-        let t = Fills { defaults: self.call_defaults, fors: self.for_iters, renames: self.renames, rewrites: self.rewrites }
+        let t = Fills { defaults: self.call_defaults, fors: self.for_iters, renames: self.renames, rewrites: self.rewrites, objects: self.object_casts }
         let at = self.fill_decls
         var i = 0
         while i < self.decls.len() {
@@ -16321,7 +16383,10 @@ pub fun fd_expr(e: Expr, t: Fills) -> Expr {
         ExprKind.Await(a) => ExprKind.Await(fd_expr(a, t)),
         _ => e.kind,
     }
-    return Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: k }
+    let out = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: k }
+    // a value that becomes a trait object here (D899), in the cast it stands for
+    if t.objects.contains(e.id) { return Expr { id: t.objects[e.id], line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Cast(out, TypeExpr { id: -1, line: e.line, col: e.col, sp: e.sp, kind: TypeKind.TAny([]) }) } }
+    return out
 }
 
 // An error at the first named argument of `args`, for a call that takes

@@ -219,6 +219,10 @@
           "named": true
         },
         {
+          "type": "object_type",
+          "named": true
+        },
+        {
           "type": "paren_expression",
           "named": true
         },
@@ -1290,6 +1294,10 @@
           "named": true
         },
         {
+          "type": "object_type",
+          "named": true
+        },
+        {
           "type": "paren_expression",
           "named": true
         },
@@ -1439,6 +1447,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -1906,6 +1918,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -2529,6 +2545,10 @@
           "named": true
         },
         {
+          "type": "object_type",
+          "named": true
+        },
+        {
           "type": "param",
           "named": true
         },
@@ -2569,6 +2589,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -2913,6 +2937,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -3405,6 +3433,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -4118,6 +4150,10 @@
           "named": true
         },
         {
+          "type": "object_type",
+          "named": true
+        },
+        {
           "type": "prim_type",
           "named": true
         },
@@ -4288,6 +4324,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -4639,6 +4679,10 @@
           "named": true
         },
         {
+          "type": "object_type",
+          "named": true
+        },
+        {
           "type": "prim_type",
           "named": true
         },
@@ -4826,6 +4870,21 @@
     }
   },
   {
+    "type": "object_type",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "trait_bound",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "or_pattern",
     "named": true,
     "fields": {},
@@ -4978,6 +5037,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -5617,6 +5680,10 @@
           "named": true
         },
         {
+          "type": "object_type",
+          "named": true
+        },
+        {
           "type": "paren_expression",
           "named": true
         },
@@ -6072,6 +6139,10 @@
           "named": true
         },
         {
+          "type": "object_type",
+          "named": true
+        },
+        {
           "type": "prim_type",
           "named": true
         },
@@ -6108,6 +6179,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -6166,6 +6241,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -6415,6 +6494,10 @@
           "named": true
         },
         {
+          "type": "object_type",
+          "named": true
+        },
+        {
           "type": "paren_expression",
           "named": true
         },
@@ -6491,6 +6574,10 @@
         },
         {
           "type": "named_type",
+          "named": true
+        },
+        {
+          "type": "object_type",
           "named": true
         },
         {
@@ -7002,6 +7089,10 @@
   },
   {
     "type": "actor",
+    "named": false
+  },
+  {
+    "type": "any",
     "named": false
   },
   {

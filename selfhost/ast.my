@@ -26,6 +26,7 @@ pub enum TypeKind {
     TList(TypeExpr),
     TMap(TypeExpr, TypeExpr),
     TFn([TypeExpr], TypeExpr, bool),    // params, return, async (D89)
+    TAny([TypeExpr]),             // a trait object, `any A + B` (D897): its traits, each a TRef, as written
 }
 
 // --- expressions ---------------------------------------------------------
@@ -313,6 +314,7 @@ fun async_wrap(asy: bool, inner: str) -> str {
 }
 
 #test(type_expr_of("int"))["(tref \"int\" [])"]
+#test(type_expr_of("any io.Read + Seek"))["(atype [(tref \"io.Read\" []) (tref \"Seek\" [])])"]
 pub fun dump_type(t: TypeExpr) -> str {
     return match t.kind {
         TypeKind.TRef(name, args) => format("(tref {} {})", sstr(name), join_map(args, dump_type)),
@@ -320,6 +322,7 @@ pub fun dump_type(t: TypeExpr) -> str {
         TypeKind.TList(elem) => format("(ltype {})", dump_type(elem)),
         TypeKind.TMap(k, v) => format("(mtype {} {})", dump_type(k), dump_type(v)),
         TypeKind.TFn(params, ret, asy) => async_wrap(asy, format("(ftype {} {})", join_map(params, dump_type), dump_type(ret))),
+        TypeKind.TAny(traits) => format("(atype {})", join_map(traits, dump_type)),
     }
 }
 

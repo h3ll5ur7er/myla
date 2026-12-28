@@ -1,0 +1,5 @@
+type error: 'Shape' is a trait: an impl is for one type
+  --> examples/errors/type_object_impl_for_trait.my:22:16
+   |
+22 | impl Named for Shape {
+   |                ^^^^^

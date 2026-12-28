@@ -1,0 +1,7 @@
+(trait "Shape" [(fun "area" [] (tref "float" []) nil [] [] "self" false)] [] false)
+(struct "Circle" [(field "radius" (tref "float" []))] [] [] false)
+(struct "Square" [(field "side" (tref "float" []))] [] [] false)
+(impl (tref "Circle" []) [(fun "area" [] (tref "float" []) (block [(return (binary "*" (binary "*" (float nil) (getfield (name "self") "radius")) (getfield (name "self") "radius")))]) [] [] "self" false)] [] "Shape" [])
+(impl (tref "Square" []) [(fun "area" [] (tref "float" []) (block [(return (binary "*" (getfield (name "self") "side") (getfield (name "self") "side")))]) [] [] "self" false)] [] "Shape" [])
+(fun "f" [(param "x" (atype [(tref "Circle" [])]))] nil (block []) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

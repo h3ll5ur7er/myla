@@ -1,0 +1,5 @@
+type error: no type can have both 'Door' and 'Shop': each has a method 'open'
+  --> examples/errors/type_object_shared_method_name.my:11:10
+   |
+11 | fun f(x: any Door + Shop) {}
+   |          ^^^^^^^^^^^^^^^

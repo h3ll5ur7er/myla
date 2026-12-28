@@ -1,0 +1,6 @@
+type error: argument type mismatch in call to 'describe': expected 'any Shape', found 'Cat'
+  --> examples/errors/type_object_not_implemented.my:23:29
+   |
+23 | fun main() { print(describe(Cat { lives: 9 })) }
+   |                             ^^^^^^^^^^^^^^^^
+help: 'Cat' isn't Shape (it needs 'impl Shape for Cat')

@@ -1,0 +1,565 @@
+// objects.my - the checker's part for trait objects (D897, MYLA-2441): the
+// type `any A + B`, a value of any type that has the traits `A` and `B`.
+//
+// `Type.TAny` holds the traits. What the runners read is in the program and
+// its types alone, no table of their own:
+//
+// - A value becomes an object by a cast (`ExprKind.Cast`) whose type is a
+//   `TAny`: the program's own `c as any Shape`, or the one `fill_in` puts
+//   around an expression where an object is expected (D899, `infer_as`). The
+//   type of the expression in it, a type parameter's in the instance, says
+//   what to do: another object is passed on as it is (it has at least these
+//   traits, D906), any other value is put in an object.
+// - A method call on an object is a call whose receiver's type is a `TAny`,
+//   or a type parameter that is one in the instance (D902). Its signature is
+//   the trait's.
+
+from .checker import Checker, Type, CheckErr, TraitInfo, Subst, UniRes, terr_at, with_notes, type_eq, type_list_eq, type_name, type_names, contains_str, unqualified, str_less, quoted_list, is_struct_or_enum, is_none_type, did_you_mean, is_builtin_op_trait, is_op_trait, op_trait_method, poisoned, has_error, opt_has_error, has_hole, unify_param, unify_list, decl_kind_name, join_strs
+from .ast import Expr, ExprKind, TypeExpr, TypeKind, DeclKind, FunData
+from .tokens import Note, SrcSpan, no_span
+from .parser import type_expr_of
+
+// A value of the type `found` where an object `want` was expected, or
+// `want` holds one: what the error that follows can say (`object_help`).
+// `at`: the expression.
+pub struct ObjectMisfit { want: Type, found: Type, at: Expr }
+
+fun shape_t() -> Type { return Type.TAny([Type.TStruct("Shape", [])]) }
+
+#test(Type.TAny([Type.TStruct("Shape", [])]))[true]
+#test(Type.TList(Type.TAny([Type.TStruct("Shape", [])])))[false]
+pub fun is_object(t: Type) -> bool {
+    return match t { Type.TAny(traits) => true, _ => false }
+}
+
+// An object's type as a program writes it.
+#test([Type.TStruct("Shape", [])])["any Shape"]
+#test([Type.TStruct("Iterator", [Type.TStr]), Type.TStruct("Seek", [])])["any Iterator<str> + Seek"]
+pub fun object_name(traits: [Type]) -> str {
+    var names: [str] = []
+    for t in traits { names.push(type_name(t)) }
+    return "any " + join_strs(names, " + ")
+}
+
+// The trait `name` among an object's, with its arguments.
+#test([Type.TStruct("Iterator", [Type.TStr])], "Iterator")[Some(Type.TStruct("Iterator", [Type.TStr]))]
+#test([Type.TStruct("Shape", [])], "Seek")[None]
+pub fun object_trait(traits: [Type], name: str) -> Option<Type> {
+    for t in traits { if trait_of(t).0 == name { return Some(t) } }
+    return None
+}
+
+// The name and the type arguments of one of an object's traits.
+#test(Type.TStruct("Iterator", [Type.TStr]))[("Iterator", [Type.TStr])]
+fun trait_of(t: Type) -> (str, [Type]) {
+    return match t { Type.TStruct(n, args) => (n, args), _ => ("", []) }
+}
+
+// Whether a value of the type `t` holds an object itself, in an element, a
+// field's type argument or a function's signature; not what a struct's
+// declaration says of its fields.
+#test(Type.TList(Type.TAny([Type.TStruct("Shape", [])])))[true]
+#test(Type.TEnum("Option", [Type.TAny([Type.TStruct("Shape", [])])]))[true]
+#test(Type.TFunc([Type.TBool], Some(Type.TStr)))[false]
+pub fun holds_object(t: Type) -> bool {
+    var todo = [t]
+    while todo.len() > 0 {
+        match todo.pop() {
+            Type.TAny(traits) => { return true },
+            Type.TList(e) => { todo.push(e) },
+            Type.TMap(k, v) => {
+                todo.push(k)
+                todo.push(v)
+            },
+            Type.TTuple(es) => { for e in es { todo.push(e) } },
+            Type.TStruct(n, a) => { for e in a { todo.push(e) } },
+            Type.TEnum(n, a) => { for e in a { todo.push(e) } },
+            Type.TActor(n, a) => { for e in a { todo.push(e) } },
+            Type.TFunc(ps, r) => {
+                for e in ps { todo.push(e) }
+                match r { Some(e) => { todo.push(e) }, None => {} }
+            },
+            Type.TAsync(f) => { todo.push(f) },
+            _ => {},
+        }
+    }
+    return false
+}
+
+// An object's traits in the one order its type keeps them in: by their
+// names as a program writes them, then by their modules' (D906).
+#test([Type.TStruct("std$io$Seek", []), Type.TStruct("Read", [])])[[Type.TStruct("Read", []), Type.TStruct("std$io$Seek", [])]]
+#test([Type.TStruct("b$A", []), Type.TStruct("a$A", [])])[[Type.TStruct("a$A", []), Type.TStruct("b$A", [])]]
+fun sorted_traits(traits: [Type]) -> [Type] {
+    var out: [Type] = []
+    for t in traits {
+        let n = trait_of(t).0
+        var i = 0
+        while i < out.len() && before(trait_of(out[i]).0, n) { i += 1 }
+        out.insert(i, t)
+    }
+    return out
+}
+
+#test("b$A", "a$B")[true]
+#test("b$A", "a$A")[false]
+#test("a$A", "a$A")[false]
+fun before(a: str, b: str) -> bool {
+    let x = unqualified(a)
+    let y = unqualified(b)
+    if x == y { return str_less(a, b) }
+    return str_less(x, y)
+}
+
+#test("use it")[Note { label: "help", msg: "use it", line: 0, col: 0, sp: no_span() }]
+pub fun help_note(msg: str) -> Note {
+    return Note { label: "help", msg: msg, line: 0, col: 0, sp: no_span() }
+}
+
+// Whether the type written `t` names `Self`.
+#test(type_expr_of("Option<[Self]>"))[true]
+#test(type_expr_of("(int, str) -> Point"))[false]
+fun names_self(t: TypeExpr) -> bool {
+    return match t.kind {
+        TypeKind.TRef(n, args) => n == "Self" || any_names_self(args),
+        TypeKind.TTuple(es) => any_names_self(es),
+        TypeKind.TList(e) => names_self(e),
+        TypeKind.TMap(k, v) => names_self(k) || names_self(v),
+        TypeKind.TFn(ps, r, asy) => any_names_self(ps) || names_self(r),
+        TypeKind.TAny(traits) => any_names_self(traits),
+    }
+}
+
+#test([type_expr_of("int"), type_expr_of("Self")])[true]
+#test([])[false]
+fun any_names_self(ts: [TypeExpr]) -> bool {
+    for t in ts { if names_self(t) { return true } }
+    return false
+}
+
+// Why no value of a type `any name` could call the methods `ms` of the
+// trait `name` (D901), and what to do about it: a method takes or gives
+// another `Self`, which only the type inside knows, or has no value to be
+// found by. Read from the declaration, so that a type can be refused where
+// it stands, before the traits are resolved. ("", "") when it qualifies.
+fun disqualified(name: str, ms: [FunData]) -> (str, str) {
+    let bound = format("write '<T: {}>'", name)
+    // the operators (`Eq` and `Ord` too) have no declaration
+    if name == "Eq" { return ("'eq' takes another 'Self', which could be of a different type", bound) }
+    if name == "Ord" { return ("'cmp' takes another 'Self', which could be of a different type", bound) }
+    if is_op_trait(name) { return (format("its method '{}' is an operator, picked by the types on both sides", op_trait_method(name)), bound) }
+    if name == "Hash" { return ("'Hash' needs 'Eq' to be of use, which takes another 'Self'", bound) }
+    for m in ms {
+        if match m.receiver { Some(r) => false, None => true } { return (format("'{}' has no 'self', so there is no value to find it by", m.name), bound) }
+        for p in m.params {
+            match p.ty {
+                Some(te) => { if names_self(te) { return (format("'{}' takes another 'Self', which could be of a different type", m.name), bound) } },
+                None => {},
+            }
+        }
+        match m.ret_type {
+            Some(te) => { if names_self(te) { return (format("'{}' returns 'Self', and the type isn't known here", m.name), format("let it return 'any {}', or {}", name, bound)) } },
+            None => {},
+        }
+    }
+    return ("", "")
+}
+
+// The error of `n` type arguments for the trait `name`, whose type
+// parameters are `tps`, after `any`.
+#test("Iterator", ["T"], 0)["the trait 'Iterator' needs its type argument, as in 'any Iterator<int>'"]
+#test("Model", ["M", "D"], 1)["the trait 'Model' takes 2 type argument(s), got 1: 'any Model<M, D>'"]
+#test("Shape", [], 1)["the trait 'Shape' takes no type arguments"]
+fun wrong_arity(name: str, tps: [str], n: int32) -> str {
+    if tps.len() == 0 { return format("the trait '{}' takes no type arguments", name) }
+    if tps.len() == 1 && n == 0 { return format("the trait '{}' needs its type argument, as in 'any {}<int>'", name, name) }
+    return format("the trait '{}' takes {} type argument(s), got {}: 'any {}<{}>'", name, tps.len(), n, name, join_strs(tps, ", "))
+}
+
+// `x` has no field `field`: an object's are the type's inside, which
+// nothing reaches but the traits' methods.
+pub fun no_fields(at: Expr, t: Type, field: str) -> CheckErr {
+    return match t {
+        Type.TAny(traits) => terr_at(at.line, at.col, at.sp, format("'{}' has no field '{}': it has {}", type_name(t), field, methods_of(traits))),
+        _ => terr_at(at.line, at.col, at.sp, format("type '{}' has no fields", type_name(t))),
+    }
+}
+
+#test([Type.TStruct("Shape", [])])["the methods of 'Shape'"]
+#test([Type.TStruct("Read", []), Type.TStruct("Seek", [])])["the methods of 'Read' and 'Seek'"]
+fun methods_of(traits: [Type]) -> str {
+    var names: [str] = []
+    for t in traits { names.push(trait_of(t).0) }
+    return "the methods of " + quoted_list(names)
+}
+
+// Whether the trait `name` is the prelude's or the standard library's.
+#test("Format")[true]
+#test("std$io$Read")[true]
+#test("shapes$Area")[false]
+fun is_library_trait(name: str) -> bool {
+    return name == "Format" || name == "Hash" || name == "Iterator" || name.starts_with("std$")
+}
+
+// The parameters of a lambda of `n`, as a help writes them.
+#test(1)["x"]
+#test(3)["x, x2, x3"]
+fun lambda_names(n: int32) -> str {
+    var out: [str] = []
+    for i in 0..n { out.push(if i == 0 { "x" } else { format("x{}", i + 1) }) }
+    return join_strs(out, ", ")
+}
+
+// The help for a pattern or a cast that asks an object of the type `t` for
+// the type inside (D904); none for another type.
+#test(Type.TBool)[[]]
+pub fun no_way_back(t: Type) -> [Note] {
+    return match t {
+        Type.TAny(traits) => [help_note(format("an object doesn't say which type is inside: give {} a method for what this needs", quoted_list([trait_of(traits[0]).0])))],
+        _ => [],
+    }
+}
+
+// The help for printing an object without `Format` among its traits (D903);
+// none for another type.
+#test(Type.TAny([Type.TStruct("Shape", [])]))[[Note { label: "help", msg: "an object prints with 'Format' among its traits: 'any Format + Shape'", line: 0, col: 0, sp: no_span() }]]
+#test(Type.TBool)[[]]
+pub fun print_help(t: Type) -> [Note] {
+    return match t {
+        Type.TAny(traits) => [help_note(format("an object prints with 'Format' among its traits: '{}'", object_name(sorted_traits(with_format(traits)))))],
+        _ => [],
+    }
+}
+
+fun with_format(traits: [Type]) -> [Type] {
+    var out = traits
+    out.push(Type.TStruct("Format", []))
+    return out
+}
+
+// What a call's expected type, which gave `found` for the type parameters
+// of its result `ret`, hints for its arguments: not that a result `T` is an
+// object, as the result becomes one where it stands: `let s: any Shape =
+// largest(a, b)` with two circles is `largest<Circle>`.
+#test(Some(Type.TParam("T")), [Subst { name: "T", ty: shape_t() }])[[]]
+#test(Some(Type.TList(Type.TParam("T"))), [Subst { name: "T", ty: shape_t() }])[[Subst { name: "T", ty: shape_t() }]]
+pub fun object_hints(ret: Option<Type>, found: [Subst]) -> [Subst] {
+    if found.len() != 1 || !is_object(found[0].ty) { return found }
+    return match ret { Some(Type.TParam(n)) => [], _ => found }
+}
+
+impl Checker {
+    // --- the type ----------------------------------------------------------
+
+    // The type arguments' count and the methods of the declared trait
+    // `name`, None for no trait's; an operator's has none declared.
+    fun declared_trait(self, name: str) -> Option<([str], [FunData])> {
+        for d in self.trait_decls {
+            match d.kind {
+                DeclKind.TraitDecl(n, ms, tps, isp, attrs) if n == name => {
+                    var names: [str] = []
+                    for tp in tps { names.push(tp.name) }
+                    return Some((names, ms))
+                },
+                _ => {},
+            }
+        }
+        if is_builtin_op_trait(name) { return Some(([], [])) }
+        return None
+    }
+
+    // The error for the name `name`, no type's, where a type stands: a trait
+    // says how to name it in one; else `msg`, or that it is unknown.
+    fun not_a_type(self, name: str, ln: int32, cl: int32, sp: SrcSpan, msg: str) -> CheckErr {
+        match self.declared_trait(name) {
+            Some(d) => {
+                let head = if d.0.len() == 0 { name } else { format("{}<…>", name) }
+                let (why, fix) = disqualified(name, d.1)
+                let help = if why == "" { format("write 'any {}', or '<T: {}>'", head, head) } else { format("write '<T: {}>'", head) }
+                return with_notes(terr_at(ln, cl, sp, format("'{}' is a trait, not a type", name)), [help_note(help)])
+            },
+            None => {},
+        }
+        if msg != "" { return terr_at(ln, cl, sp, msg) }
+        return with_notes(terr_at(ln, cl, sp, format("unknown type '{}'", name)), did_you_mean(name, self.type_names()))
+    }
+
+    // An impl's type, the error collected: a trait there is written as one
+    // on purpose, not for want of `any`.
+    fun impl_target(var self, te: TypeExpr) -> Result<Type, CheckErr> {
+        let e = match self.resolve0(te) {
+            Ok(t) => { return Ok(t) },
+            Err(x) => x,
+        }
+        let name = match te.kind { TypeKind.TRef(n, args) => n, _ => "" }
+        let on_trait = !self.is_struct(name) && !self.is_enum(name) && match self.declared_trait(name) { Some(d) => true, None => false }
+        if on_trait {
+            self.record(terr_at(te.line, te.col, te.sp, format("'{}' is a trait: an impl is for one type", name)))?
+        } else {
+            self.record(e)?
+        }
+        return Ok(Type.TError)
+    }
+
+    // `any A + B`, written `ref` with the traits `written` (D898, D906).
+    fun resolve_object(var self, ref: TypeExpr, written: [TypeExpr], visiting: [str]) -> Result<Type, CheckErr> {
+        var traits: [Type] = []
+        var methods: [str: str] = [:]     // each method's trait
+        for te in written {
+            let (name, args): (str, [TypeExpr]) = match te.kind { TypeKind.TRef(n, a) => (n, a), _ => ("", []) }
+            let (tps, ms) = match self.declared_trait(name) {
+                Some(d) => d,
+                None => { return Err(self.not_a_trait(te, name)) },
+            }
+            let (why, fix) = disqualified(name, ms)
+            if why != "" { return Err(with_notes(terr_at(te.line, te.col, te.sp, format("the trait '{}' can't be used as a type: {}", name, why)), [help_note(fix)])) }
+            if args.len() != tps.len() { return Err(terr_at(te.line, te.col, te.sp, wrong_arity(name, tps, args.len()))) }
+            if !is_none_type(object_trait(traits, name)) { return Err(terr_at(te.line, te.col, te.sp, format("the trait '{}' is named twice", name))) }
+            for m in ms {
+                match methods.get(m.name) {
+                    Some(first) => { return Err(terr_at(ref.line, ref.col, ref.sp, format("no type can have both '{}' and '{}': each has a method '{}'", first, name, m.name))) },
+                    None => { methods[m.name] = name },
+                }
+            }
+            traits.push(Type.TStruct(name, self.resolve_list(args, visiting)?))
+        }
+        let t = Type.TAny(sorted_traits(traits))
+        if !self.objects {
+            self.objects = true
+            var first = terr_at(ref.line, ref.col, ref.sp, format("a trait object, '{}', can't be compiled yet: only the interpreter runs a program with one", type_name(t)))
+            first.notes = [help_note("run it with 'myla interp', and its '#test' cases with 'myla test'")]
+            first.decl = self.cur_decl
+            self.object_first = Some(first)
+        }
+        return Ok(t)
+    }
+
+    // The error for `name` after `any`, which no trait has.
+    fun not_a_trait(self, te: TypeExpr, name: str) -> CheckErr {
+        if contains_str(self.type_params, name) || contains_str(self.type_names(), name) {
+            return with_notes(terr_at(te.line, te.col, te.sp, format("'{}' is a type, not a trait: 'any' goes before a trait's name", name)), [help_note(format("write '{}'", name))])
+        }
+        var names: [str] = []
+        for d in self.trait_decls { names.push(decl_kind_name(d)) }
+        return with_notes(terr_at(te.line, te.col, te.sp, format("unknown trait '{}'", name)), did_you_mean(name, names))
+    }
+
+    // --- a value becomes an object -----------------------------------------
+
+    // Whether a value of the type `t` becomes an object `want` (D899): it
+    // has each of its traits, with their arguments; so has an object of
+    // more traits (D906).
+    fun has_traits(self, t: Type, want: Type) -> Result<bool, CheckErr> {
+        if has_hole(t) || has_error(t) { return Ok(false) }
+        match want {
+            Type.TAny(traits) => {
+                for tr in traits {
+                    let (name, args) = trait_of(tr)
+                    if !self.meets_bound(t, name, args)? { return Ok(false) }
+                }
+                return Ok(true)
+            },
+            _ => { return Ok(false) },
+        }
+    }
+
+    // Whether the expression `e`, of the type `t`, becomes `want` here, an
+    // object's type; `fill_in` puts a cast around it then. Its own node
+    // keeps its own type.
+    fun becomes(var self, e: Expr, t: Type, want: Type) -> Result<bool, CheckErr> {
+        if !self.objects || !is_object(want) { return Ok(false) }
+        if !self.has_traits(t, want)? {
+            self.object_misfit = Some(ObjectMisfit { want: want, found: t, at: e })
+            return Ok(false)
+        }
+        let id = self.fresh_id()
+        self.resolved[id] = want
+        self.object_casts[e.id] = id
+        self.fill_decls[self.cur_decl] = true
+        return Ok(true)
+    }
+
+    // `infer` in a program with an object's type: `e` becomes an object
+    // where `expected` is one (D899). Every place whose type is written
+    // passes that type here and compares it with the answer, so this is the
+    // one place that converts.
+    fun infer_as(var self, e: Expr, expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
+        // (`e` may be checked again, against another type)
+        if self.object_casts.contains(e.id) { self.object_casts.remove(e.id) }
+        let want = match expected { Some(w) => w, None => Type.TError }
+        // an element that becomes an object leaves no type parameter open
+        if is_object(want) && self.open_at == e.id { self.open_at = -1 }
+        let r = self.infer_node(e, expected)?
+        if opt_has_error(r) { return Err(poisoned()) }
+        match r {
+            Some(t) => {
+                if type_eq(t, want) || !holds_object(want) { return Ok(r) }
+                if self.becomes(e, t, want)? { return Ok(expected) }
+                self.object_misfit = Some(ObjectMisfit { want: want, found: t, at: e })
+            },
+            None => {},
+        }
+        return Ok(r)
+    }
+
+    // The type of the expression `id` as it is passed on: the object it
+    // becomes, else its own.
+    fun passed_type(self, id: int32) -> Type {
+        return self.resolved[self.object_casts.get_or(id, id)]
+    }
+
+    // `unify_param` for an argument of the type `at`: a parameter `any
+    // Iterator<T>` takes `T` from the argument's impl of the trait, or from
+    // the object's trait of the name.
+    fun unify_arg(self, pt: Type, at: Type, subst: [Subst]) -> UniRes {
+        if !self.objects || !is_object(pt) { return unify_param(pt, at, subst) }
+        var s = subst
+        match pt {
+            Type.TAny(traits) => {
+                for tr in traits {
+                    let (name, args) = trait_of(tr)
+                    if args.len() == 0 { continue }
+                    match self.trait_args_of(at, name) {
+                        Some(have) => {
+                            let u = unify_list(args, have, s)
+                            if u.ok { s = u.subst }
+                        },
+                        None => {},
+                    }
+                }
+            },
+            _ => {},
+        }
+        return UniRes { ok: true, subst: s }
+    }
+
+    // `x as T`, the cast `e`, from the type `src` to `target`, one of which
+    // holds an object.
+    fun cast_object(var self, e: Expr, x: Expr, src: Type, target: Type) -> Result<Type, CheckErr> {
+        if type_eq(src, target) || self.has_traits(src, target)? { return Ok(target) }
+        let err = terr_at(e.line, e.col, e.sp, format("cannot cast from '{}' to '{}'", type_name(src), type_name(target)))
+        if !holds_object(target) { return Err(with_notes(err, no_way_back(src))) }
+        return Err(with_notes(err, self.object_help(ObjectMisfit { want: target, found: src, at: x })))
+    }
+
+    // --- calls and operators -----------------------------------------------
+
+    // `target.field(args)` on an object: the method `field` of one of its
+    // traits. The runners call the method of the type inside.
+    fun object_method_call(var self, e: Expr, target: Expr, traits: [Type], field: str, args: [Expr]) -> Result<Option<Type>, CheckErr> {
+        let me = Type.TAny(traits)
+        var names: [str] = []
+        for tr in traits {
+            let (name, targs) = trait_of(tr)
+            match self.trait_method_call(e, target, me, name, targs, field, args)? { Some(t) => { return Ok(t) }, None => {} }
+            match self.declared_trait(name) { Some(d) => { for m in d.1 { names.push(m.name) } }, None => {} }
+        }
+        return Err(with_notes(terr_at(e.line, e.col, e.sp, format("'{}' has no method '{}': it has {}", type_name(me), field, methods_of(traits))), did_you_mean(field, names)))
+    }
+
+    // `r`, what the operator `op` between `l` and `r` gave: its error, if
+    // it is about an operand that is an object, says that an object has no
+    // operators (D903).
+    fun operator_checked(self, e: Expr, op: str, l: Expr, r: Expr, got: Result<Type, CheckErr>) -> Result<Type, CheckErr> {
+        let err = match got {
+            Ok(t) => { return got },
+            Err(x) => x,
+        }
+        // (an operand that failed has no type: its own error stands)
+        if !self.resolved.contains(l.id) || !(err.line == e.line && err.col == e.col || err.line == l.line && err.col == l.col) { return got }
+        for x in [l, r] {
+            match self.resolved.get(x.id) {
+                Some(t) => { if is_object(t) { return Err(terr_at(e.line, e.col, e.sp, format("operator '{}' is not defined for '{}'", op, type_name(t)))) } },
+                None => {},
+            }
+        }
+        return got
+    }
+
+    // --- what an error can say ---------------------------------------------
+
+    // `e` with the help for the last value that didn't become an object, if
+    // `e` is about it: an error that names both types follows from it.
+    fun object_explained(self, e: CheckErr) -> CheckErr {
+        let m = match self.object_misfit { Some(x) => x, None => { return e } }
+        if !e.msg.contains(f"'{type_name(m.want)}'") || !e.msg.contains(f"'{type_name(m.found)}'") { return e }
+        var notes = e.notes
+        notes.extend(self.object_help(m))
+        return with_notes(e, notes)
+    }
+
+    // What a value lacks to become an object, or how to convert what holds
+    // it: a list, an option, a map, a tuple or a function that exists isn't
+    // converted as a whole (D899).
+    fun object_help(self, m: ObjectMisfit) -> [Note] {
+        let name = match m.at.kind { ExprKind.Name(n) => n, _ => "" }
+        match m.want {
+            Type.TAny(traits) => {
+                var lacks: [str] = []
+                for tr in traits {
+                    let (tn, args) = trait_of(tr)
+                    let ok = match self.meets_bound(m.found, tn, args) { Ok(b) => b, Err(x) => true }
+                    if !ok { lacks.push(type_name(tr)) }
+                }
+                if lacks.len() == 0 { return [] }
+                match m.found {
+                    Type.TAny(have) => { return [help_note(format("the type inside may lack {}: ask for {} where the object is made", quoted_list(lacks), if have.len() == 1 && lacks.len() == 1 { "both" } else { "all of them" }))] },
+                    _ => { return [help_note(self.not_trait_why(m.found, lacks[0]))] },
+                }
+            },
+            Type.TList(el) => {
+                match m.found {
+                    Type.TList(have) => { if self.converts(have, el) { return [help_note(format("a list isn't converted as a whole; write '{}.map((x) => x as {})'", if name == "" { "xs" } else { name }, type_name(el)))] } },
+                    _ => {},
+                }
+            },
+            Type.TEnum("Option", args) => {
+                match m.found {
+                    Type.TEnum("Option", have) => { if self.converts(have[0], args[0]) { return [help_note(format("an option isn't converted as a whole; write '{}.map((x) => x as {})'", if name == "" { "opt" } else { name }, type_name(args[0])))] } },
+                    _ => {},
+                }
+            },
+            Type.TFunc(ps, Some(r)) => {
+                match m.found {
+                    Type.TFunc(ps2, Some(r2)) => { if type_list_eq(ps, ps2) && self.converts(r2, r) { return [help_note(format("a function isn't converted as a whole; write a lambda that calls it, '({}) => {}({})'", lambda_names(ps.len()), if name == "" { "f" } else { name }, lambda_names(ps.len())))] } },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+        let kind = match m.want { Type.TMap(k, v) => "a map", Type.TTuple(es) => "a tuple", Type.TStruct(n, a) => "a struct", Type.TEnum(n, a) => "an enum", _ => "" }
+        if kind == "" { return [] }
+        return [help_note(format("{} isn't converted as a whole: make one of '{}' from its parts", kind, type_name(m.want)))]
+    }
+
+    fun converts(self, t: Type, want: Type) -> bool {
+        return match self.has_traits(t, want) { Ok(b) => b, Err(x) => false }
+    }
+
+    // The help for a list literal of the structs or enums `a` and `b`, a
+    // map's values, or, without `list`, the branches of an `if` or a
+    // `match`: the trait of the program both have, if any, whose object each
+    // could be.
+    fun mixed_help(self, a: Type, b: Type, list: bool) -> [Note] {
+        for (o, x) in [(a, b), (b, a)] {
+            if list && is_object(o) && self.converts(x, o) { return [help_note(format("annotate the list, 'let xs: [{}] = …'", type_name(o)))] }
+        }
+        if !is_struct_or_enum(a) || !is_struct_or_enum(b) { return [] }
+        for d in self.trait_decls {
+            let name = decl_kind_name(d)
+            // (not the prelude's nor the library's, which say little of
+            // what the program's types have in common)
+            if is_library_trait(name) { continue }
+            match self.declared_trait(name) {
+                Some(x) => { if x.0.len() > 0 || disqualified(name, x.1).0 != "" { continue } },
+                None => { continue },
+            }
+            let t = Type.TAny([Type.TStruct(name, [])])
+            if self.converts(a, t) && self.converts(b, t) {
+                let how = if list { format("annotate the list, 'let xs: [{}] = …'", type_name(t)) } else { format("annotate the variable, 'let x: {} = …'", type_name(t)) }
+                return [help_note(format("both implement '{}': {}", name, how))]
+            }
+        }
+        return []
+    }
+}

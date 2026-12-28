@@ -1,0 +1,25 @@
+//~ type error: argument type mismatch in call to 'draw': expected '[any Shape]', found '[Circle]'
+//~ help: a list isn't converted as a whole; write 'circles.map((x) => x as any Shape)'
+// A list isn't converted as a whole: it would be a new one, with an allocation
+// for each element (D899).
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun draw(shapes: [any Shape]) {}
+
+fun main() {
+    let circles = [Circle { radius: 1.0 }, Circle { radius: 2.0 }]
+    draw(circles)
+}

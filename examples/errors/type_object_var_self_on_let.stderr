@@ -1,0 +1,10 @@
+type error: cannot call the mutating method 'read' on an immutable receiver (declare it with 'var')
+  --> examples/errors/type_object_var_self_on_let.my:28:17
+   |
+28 |     print(r.read())
+   |           ^^^^^^^^
+note: 'r' is declared here
+  --> examples/errors/type_object_var_self_on_let.my:27:5
+   |
+27 |     let r: any Reads = Tape { at: 0 }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

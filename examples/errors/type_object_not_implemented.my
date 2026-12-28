@@ -1,0 +1,23 @@
+//~ type error: argument type mismatch in call to 'describe': expected 'any Shape', found 'Cat'
+//~ help: 'Cat' isn't Shape (it needs 'impl Shape for Cat')
+// A value becomes an object only of the traits it has (D899).
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+struct Cat { lives: int }
+
+fun describe(s: any Shape) -> float { return s.area() }
+
+fun main() { print(describe(Cat { lives: 9 })) }

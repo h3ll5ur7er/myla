@@ -1,0 +1,23 @@
+//~ type error: argument type mismatch in call to 'twice': expected '(float64) -> any Shape', found '(float64) -> Circle'
+//~ help: a function isn't converted as a whole; write a lambda that calls it, '(x) => circle(x)'
+// A function that gives a circle isn't one that gives any shape: a lambda is.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun twice(make: (float) -> any Shape) -> float { return 2.0 * make(1.0).area() }
+
+fun circle(r: float) -> Circle { return Circle { radius: r } }
+
+fun main() { print(twice(circle)) }

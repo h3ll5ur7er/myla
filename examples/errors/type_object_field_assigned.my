@@ -1,0 +1,21 @@
+//~ type error: 'any Shape' has no field 'radius': it has the methods of 'Shape'
+// Nor can one be assigned.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun main() {
+    var s: any Shape = Circle { radius: 1.0 }
+    s.radius = 2.0
+}

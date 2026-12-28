@@ -1,0 +1,3 @@
+(trait "Pairs" [(fun "first" [] (tref "A" []) nil [] [] "self" false) (fun "second" [] (tref "B" []) nil [] [] "self" false)] [(tp "A" []) (tp "B" [])] false)
+(fun "f" [(param "x" (atype [(tref "Pairs" [(tref "int" [])])]))] nil (block []) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

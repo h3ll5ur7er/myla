@@ -1,0 +1,6 @@
+type error: argument type mismatch in call to 'draw': expected '[str: any Shape]', found '[str: Circle]'
+  --> examples/errors/type_object_map_as_a_whole.my:23:10
+   |
+23 |     draw(m)
+   |          ^
+help: a map isn't converted as a whole: make one of '[str: any Shape]' from its parts

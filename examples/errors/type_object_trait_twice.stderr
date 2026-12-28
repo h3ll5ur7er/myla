@@ -1,0 +1,5 @@
+type error: the trait 'Shape' is named twice
+  --> examples/errors/type_object_trait_twice.my:18:22
+   |
+18 | fun f(x: any Shape + Shape) {}
+   |                      ^^^^^

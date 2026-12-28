@@ -1,0 +1,10 @@
+//~ type error: the trait 'Shape' can't be used as a type: 'scaled' returns 'Self', and the type isn't known here
+//~ help: let it return 'any Shape', or write '<T: Shape>'
+// The caller doesn't know which type `Self` is (D901).
+trait Shape {
+    fun scaled(self, k: float) -> Self
+}
+
+fun f(x: any Shape) {}
+
+fun main() {}

@@ -1,0 +1,4 @@
+(trait "Reads" [(fun "read" [(param "n" (tref "int" []))] (tref "int" []) nil [] [] "self" false)] [] false)
+(trait "Seeks" [(fun "seek" [(param "to" (tref "int" []))] nil nil [] [] "var self" false)] [] false)
+(fun "f" [(param "r" (atype [(tref "Reads" [])]))] nil (block [(vardecl "let" "g" nil (call (getfield (name "r") "read") [(hole)]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

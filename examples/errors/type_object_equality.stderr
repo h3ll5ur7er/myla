@@ -1,0 +1,5 @@
+type error: operator '==' is not defined for 'any Shape'
+  --> examples/errors/type_object_equality.my:18:57
+   |
+18 | fun same(a: any Shape, b: any Shape) -> bool { return a == b }
+   |                                                       ^^^^^^

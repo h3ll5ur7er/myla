@@ -575,6 +575,23 @@ class ScopeScenarios(LspRequestHelpers):
         self.assertEqual(self.defn(uri, 1, 13), {"uri": _uri(geo), "range": rng(0, 0, 0)})     # the module
         self.assertEqual(self.hover(uri, 1, 10), "type parameter T: g.Area")
 
+    def test_a_trait_object_s_traits(self):
+        # `any A + m.B` (D898, MYLA-2441): each name is its trait; what comes
+        # after an object's `.` is MYLA-2446's, and is answered all the same
+        geo = self.write("geo.my", "// geo\npub trait Area {\n    fun area(self) -> int\n}\n")
+        uri = self.open("import geo as g\n"                                          # 0
+                        "trait Named {\n    fun name(self) -> str\n}\n"              # 1
+                        "fun shown(xs: [any Named + g.Area]) -> any Named {\n"       # 4
+                        "    let x = xs[0]\n"                                        # 5
+                        "    print(x.name())\n"                                      # 6
+                        "    return x as any Named\n}\n")                            # 7
+        self.assertEqual(self.defn(uri, 4, 21), {"uri": uri, "range": rng(1, 6, 11)})           # Named
+        self.assertEqual(self.defn(uri, 4, 29), {"uri": _uri(geo), "range": rng(1, 10, 14)})    # g.Area
+        self.assertEqual(self.defn(uri, 7, 21), {"uri": uri, "range": rng(1, 6, 11)})
+        self.assertEqual(self.hover(uri, 4, 5), "fun shown(xs: [any Named + g.Area]) -> any Named")
+        self.assertIn("items", self.at("textDocument/completion", uri, 6, 12))
+        self.assertIsNotNone(self.request("textDocument/documentSymbol", uri))
+
     def test_a_module_trait_s_functions_on_a_type_parameter(self):
         # `T.zero()` with `T: g.Zero` (MYLA-398's follow-up, MYLA-417): the
         # module's trait's members, as a bound by the trait's plain name has

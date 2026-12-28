@@ -1,0 +1,29 @@
+//~ type error: cannot call the mutating method 'read' on an immutable receiver (declare it with 'var')
+//~ note: 'r' is declared here
+//~ note span: let r: any Reads = Tape { at: 0 }
+// A `var self` method needs a `var`, as on any value (D900).
+trait Reads {
+    fun read(var self) -> int
+}
+
+trait Seeks {
+    fun seek(var self, to: int)
+}
+
+struct Tape { at: int }
+
+impl Reads for Tape {
+    fun read(var self) -> int {
+        self.at += 1
+        return self.at
+    }
+}
+
+impl Seeks for Tape {
+    fun seek(var self, to: int) { self.at = to }
+}
+
+fun main() {
+    let r: any Reads = Tape { at: 0 }
+    print(r.read())
+}

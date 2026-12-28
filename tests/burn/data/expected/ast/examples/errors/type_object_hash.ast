@@ -1,0 +1,2 @@
+(fun "f" [(param "x" (atype [(tref "Hash" [])]))] nil (block []) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

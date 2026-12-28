@@ -1,0 +1,5 @@
+type error: type 'any Reads' does not satisfy the bound 'T: Seeks' required by 'rewind': 'Seeks' is implemented for 'Tape'
+  --> examples/errors/type_object_bound_not_met.my:26:29
+   |
+26 | fun f(r: any Reads) { rewind(r) }
+   |                       ^^^^^^^^^

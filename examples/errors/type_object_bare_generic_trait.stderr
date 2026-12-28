@@ -1,0 +1,6 @@
+type error: 'Iterator' is a trait, not a type
+  --> examples/errors/type_object_bare_generic_trait.my:4:15
+  |
+4 | fun total(it: Iterator<int>) -> int { return 0 }
+  |               ^^^^^^^^^^^^^
+help: write 'any Iterator<…>', or '<T: Iterator<…>>'

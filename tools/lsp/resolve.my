@@ -1040,6 +1040,7 @@ impl Resolver {
                 for p in ps { self.type_expr(p) }
                 self.type_expr(r)
             },
+            TypeKind.TAny(traits) => { for p in traits { self.type_expr(p) } },
         }
     }
 

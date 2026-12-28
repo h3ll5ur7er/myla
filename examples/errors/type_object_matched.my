@@ -1,0 +1,26 @@
+//~ type error: struct pattern cannot match value of type 'any Shape'
+//~ help: an object doesn't say which type is inside: give 'Shape' a method for what this needs
+// Nor by a pattern (D904).
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun f(s: any Shape) -> float {
+    return match s {
+        Circle { radius } => radius
+        _ => 0.0
+    }
+}
+
+fun main() {}

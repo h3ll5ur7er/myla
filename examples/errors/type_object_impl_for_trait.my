@@ -1,0 +1,26 @@
+//~ type error: 'Shape' is a trait: an impl is for one type
+// An impl is for one type, not for every type with a trait.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+trait Named {
+    fun name(self) -> str
+}
+
+impl Named for Shape {
+    fun name(self) -> str { return "shape" }
+}
+
+fun main() {}
