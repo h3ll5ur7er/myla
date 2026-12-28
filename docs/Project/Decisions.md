@@ -851,7 +851,7 @@ Add a row at the top with the next number (D926, …; D879, D880, D883, D884, D8
 
 *2026-12-28*
 
-**Decision.** *(proposed)* `any` is a soft keyword in types.
+**Decision.** *(accepted by the owner, 2026-12-28)* `any Shape`; `any` is a soft keyword in types. It may become optional later, which breaks no program; the bare trait name first and a marker later would break every use.
 
 **Rationale.** Visible where it costs, and no name is taken away. Alternatives: the bare trait name, `dyn`.
 
