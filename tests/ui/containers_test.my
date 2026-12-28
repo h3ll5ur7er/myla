@@ -7,7 +7,7 @@
 // runners.
 
 import std.test as t
-from std.window import Event, Button
+from std.window import Event, Button, Key
 import ui
 from ui import by, Role, SplitKeep
 from ui.element import Element
@@ -210,6 +210,27 @@ async fun the_keys_expand_collapse_and_move() {
     t.expect_eq(app.model().selected, "/tasks")
     await app.key(.Char(' '))
     t.expect_eq(rows(app), 3)
+}
+
+#test
+async fun a_selected_node_that_is_hidden_takes_no_tree_key() {
+    var app = files_app(false)
+    await app.press(by.text("tasks"))
+    await app.key(.Right)
+    await app.key(.Right)
+    t.expect_eq(app.model().selected, "/tasks/GUI")
+    await app.press(by.label("/tasks"))
+    t.expect_eq(rows(app), 3)
+    // its row isn't shown: nothing expands, collapses or moves
+    for k in [Key.Right, Key.Left, Key.Enter] {
+        await app.key(k)
+        t.expect_eq(rows(app), 3)
+        t.expect_eq(app.model().selected, "/tasks/GUI")
+    }
+    // shown again, it takes them
+    await app.press(by.label("/tasks"))
+    await app.key(.Right)
+    t.expect_eq(rows(app), 6)
 }
 
 #test

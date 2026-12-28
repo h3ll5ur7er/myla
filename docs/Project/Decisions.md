@@ -12,6 +12,7 @@ Add a row at the top with the next number (D960, …; D941 to D943 and D945 to D
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D956](#d956) | 2026-12-28 | CI's jobs install Ubuntu packages only through a group of `scripts/ci_packages.py` |  |
 | [D953](#d953) | 2026-12-28 | A compiler bug found while a function is lowered or verified is an `internal error` at the program's place |  |
 | [D950](#d950) | 2026-12-28 | No language feature for a function that is both sync and async |  |
 | [D949](#d949) | 2026-12-28 | `net.LineReader` goes, for one buffered reader over every stream |  |
@@ -766,6 +767,15 @@ Add a row at the top with the next number (D960, …; D941 to D943 and D945 to D
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d956"></a>
+### D956: CI's jobs install Ubuntu packages only through a group of `scripts/ci_packages.py`
+
+*2026-12-28*
+
+**Decision.** *(proposed; built by [[MYLA-2515]])* From a cache of their `.deb` files, a slow download going on from the next mirror, and with the group's tools required after the install.
+
+**Rationale.** In the logs of 25 runs all the variance of a job's set-up was the download from a slow mirror (15 to 37 s, or 106, 410 and 830 s); and a tool whose tests only skip without it could go missing unnoticed. Alternative: a container image built ahead, which needs a registry, a workflow that publishes it and upkeep.
 
 <a id="d953"></a>
 ### D953: A compiler bug found while a function is lowered or verified is an `internal error` at the program's place
