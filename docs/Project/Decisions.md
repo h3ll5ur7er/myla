@@ -16,9 +16,9 @@ Add a row at the top with the next number (D926, …; D879, D880, D883, D884, D8
 | [D908](#d908) | 2026-12-28 | std keeps its bounds, and one function stays a function value |  |
 | [D907](#d907) | 2026-12-28 | No `some Shape` in a parameter for now |  |
 | [D906](#d906) | 2026-12-28 | A trait object may have several traits, written with `+` as in bounds |  |
-| [D905](#d905) | 2026-12-28 | A trait object is one word, laid out like a closure's environment |  |
+| [D905](#d905) | 2026-12-28 | A trait object is one word, laid out like a closure's environment, with one method table for each concrete type |  |
 | [D904](#d904) | 2026-12-28 | No way back from a trait object to the concrete type at first |  |
-| [D903](#d903) | 2026-12-28 | A trait object has no `==`, no order and is no map key; it prints only as `any Format` |  |
+| [D903](#d903) | 2026-12-28 | A trait object has no `==`, no order and is no map key; it prints with `Format` among its traits |  |
 | [D902](#d902) | 2026-12-28 | `any Shape` meets the bound `T: Shape` |  |
 | [D901](#d901) | 2026-12-28 | A trait qualifies for `any` as a whole |  |
 | [D900](#d900) | 2026-12-28 | A trait object is a value |  |
@@ -784,11 +784,11 @@ Add a row at the top with the next number (D926, …; D879, D880, D883, D884, D8
 **Rationale.** A bound can ask for several traits, and a parameter that takes an object should be able to ask for the same (a stream that is `Read + Seek`). The proposal had one trait only, as each combination needs a table of its own.
 
 <a id="d905"></a>
-### D905: A trait object is one word, laid out like a closure's environment
+### D905: A trait object is one word, laid out like a closure's environment, with one method table for each concrete type
 
 *2026-12-28*
 
-**Decision.** *(proposed)* The method table in the cell; one new IR instruction.
+**Decision.** *(proposed)* The table is in the cell, and each trait has the same fixed place in every type's table, so an object of `A + B` is one of `A` as it stands (D906); one new IR instruction.
 
 **Rationale.** Counting, release and deep copies exist on every target. Alternatives: two words; small values inline.
 
@@ -797,16 +797,16 @@ Add a row at the top with the next number (D926, …; D879, D880, D883, D884, D8
 
 *2026-12-28*
 
-**Decision.** *(proposed)* The method table keeps a word for the type.
+**Decision.** *(proposed)* No downcast and no conversion to a trait the object wasn't made with. The method table's address tells the type, so one can be added later without a change of layout.
 
 **Rationale.** A method belongs in the trait; a downcast can come later without a change of layout. Alternative: `s.downcast<Circle>()` now.
 
 <a id="d903"></a>
-### D903: A trait object has no `==`, no order and is no map key; it prints only as `any Format`
+### D903: A trait object has no `==`, no order and is no map key; it prints with `Format` among its traits
 
 *2026-12-28*
 
-**Decision.** *(proposed)*
+**Decision.** *(proposed)* No `==`, no order, no map key; an object prints when `Format` is among its traits (`any Shape + Format`).
 
 **Rationale.** The other `Self` may be of a different type. Alternative: compare the type, then the value.
 
