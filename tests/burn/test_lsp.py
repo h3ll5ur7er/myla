@@ -576,8 +576,7 @@ class ScopeScenarios(LspRequestHelpers):
         self.assertEqual(self.hover(uri, 1, 10), "type parameter T: g.Area")
 
     def test_a_trait_object_s_traits(self):
-        # `any A + m.B` (D898, MYLA-2441): each name is its trait; what comes
-        # after an object's `.` is MYLA-2446's, and is answered all the same
+        # `any A + m.B` (D898, MYLA-2441): each name is its trait
         geo = self.write("geo.my", "// geo\npub trait Area {\n    fun area(self) -> int\n}\n")
         uri = self.open("import geo as g\n"                                          # 0
                         "trait Named {\n    fun name(self) -> str\n}\n"              # 1
@@ -589,7 +588,7 @@ class ScopeScenarios(LspRequestHelpers):
         self.assertEqual(self.defn(uri, 4, 29), {"uri": _uri(geo), "range": rng(1, 10, 14)})    # g.Area
         self.assertEqual(self.defn(uri, 7, 21), {"uri": uri, "range": rng(1, 6, 11)})
         self.assertEqual(self.hover(uri, 4, 5), "fun shown(xs: [any Named + g.Area]) -> any Named")
-        self.assertIn("items", self.at("textDocument/completion", uri, 6, 12))
+        self.assertEqual(self.refs(uri, 1, 6, decl=False), [(uri, 4, 19, 24), (uri, 4, 43, 48), (uri, 7, 20, 25)])
         self.assertIsNotNone(self.request("textDocument/documentSymbol", uri))
 
     def test_a_module_trait_s_functions_on_a_type_parameter(self):
@@ -674,6 +673,37 @@ SIGNATURES = ("pub fun first<T: Eq>(xs: [T]) -> T {\n    return xs[0]\n}\n"
               "impl<T> Show for Box<T> {\n    fun show(self) -> str {\n        return \"box\"\n    }\n}\n")
 
 
+# Trait objects (MYLA-2446): methods through one, of several traits, one of
+# them a module's and one with a type argument.
+OBJECTS = ("import geo as g\n"                                          # 0
+           "trait Counter {\n"                                          # 1
+           "    fun add(var self, step: int, twice: bool) -> int\n"     # 2
+           "}\n"                                                        # 3
+           "trait Source<T> {\n"                                        # 4
+           "    fun pull(var self) -> Option<T>\n"                      # 5
+           "}\n"                                                        # 6
+           "struct Steps { n: int }\n"                                  # 7
+           "impl Counter for Steps {\n"                                 # 8
+           "    fun add(var self, step: int, twice: bool) -> int {\n"   # 9
+           "        self.n += step\n"                                   # 10
+           "        return self.n\n"                                    # 11
+           "    }\n"                                                    # 12
+           "}\n"                                                        # 13
+           "typealias Both = any Counter + g.Area\n"                    # 14
+           "fun use_all(c: any Counter + g.Area, s: any Source<str> + Counter, cs: [any Counter], b: Both) -> int {\n"   # 15
+           "    var one = c\n"                                          # 16
+           "    let n = one.add(1, true) + one.area()\n"                # 17
+           "    var src = s\n"                                          # 18
+           "    let got = src.pull()\n"                                 # 19
+           "    let first = cs[0]\n"                                    # 20
+           "    let size = b.area()\n"                                  # 21
+           "    let o = Steps { n: 1 } as any Counter\n"                # 22
+           "    let same = same_one(o)\n"                               # 23
+           "    return n\n"                                             # 24
+           "}\n"                                                        # 25
+           "fun same_one<T>(x: T) -> T { return x }\n")
+
+
 class TypeScenarios(LspRequestHelpers):
     """Members through values and completion by the receiver's type, and
     fuller signatures (MYLA-51, step 6)."""
@@ -703,6 +733,89 @@ class TypeScenarios(LspRequestHelpers):
         self.assertEqual(self.hover(uri, 18, line.index("norm")), "fun norm(self) -> int")
         self.assertEqual(self.hover(uri, 15, 8), "let p: P")
         self.assertEqual(self.hover(uri, 17, 8), "let ps: [P]")
+
+    def test_methods_through_a_trait_object(self):
+        geo = self.write("geo.my", "// geo\npub trait Area {\n    fun area(self) -> int\n}\n")
+        uri = self.open(OBJECTS)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        lines = OBJECTS.splitlines()
+        self.assertEqual(self.defn(uri, 17, lines[17].index("add")), {"uri": uri, "range": rng(2, 8, 11)})
+        self.assertEqual(self.defn(uri, 17, lines[17].index("area")), {"uri": _uri(geo), "range": rng(2, 8, 12)})
+        self.assertEqual(self.defn(uri, 21, lines[21].index("area")), {"uri": _uri(geo), "range": rng(2, 8, 12)})
+        self.assertEqual(self.hover(uri, 19, lines[19].index("pull")), "fun pull(var self) -> Option<str>")
+        self.assertEqual(self.hover(uri, 17, lines[17].index("add")), "fun add(var self, step: int, twice: bool) -> int")
+        for line, want in ((15, "c: any Counter + g.Area"), (16, "var one: any Counter + g.Area"), (17, "let n: int"),
+                           (18, "var src: any Source<str> + Counter"), (19, "let got: Option<str>"),
+                           (20, "let first: any Counter"), (21, "let size: int"), (22, "let o: any Counter"),
+                           (23, "let same: any Counter")):
+            with self.subTest(line=line):
+                self.assertEqual(self.hover(uri, line, 12 if line == 15 else 8), want)
+        # signature help, the argument the cursor is in
+        help = self.at("textDocument/signatureHelp", uri, 17, lines[17].index("true"))
+        self.assertEqual([p["label"] for p in help["signatures"][0]["parameters"]], ["step: int", "twice: bool"])
+        self.assertEqual(help["activeParameter"], 1)
+
+    def test_completion_after_a_trait_object(self):
+        # the methods of all its traits, and nothing of the type inside
+        self.write("geo.my", "// geo\npub trait Area {\n    fun area(self) -> int\n}\n")
+        uri = self.open(OBJECTS)
+        lines = OBJECTS.splitlines()
+        for typed, expected in (("c.", ["add", "area"]), ("s.", ["add", "pull"]), ("cs[0].", ["add"]), ("b.", ["add", "area"]),
+                                ("c.ar", ["add", "area"])):
+            with self.subTest(typed=typed):
+                self.change(uri, "\n".join(lines[:17] + ["    print(" + typed] + lines[17:]) + "\n")
+                self.assertEqual(self.labels(uri, 17, len("    print(" + typed)), expected)
+
+    def test_an_object_of_the_prelude_s_traits(self):
+        # `Iterator` and `Format` are declared in no file: their methods
+        # complete and give their types
+        text = ("fun f(it: any Iterator<str>, x: any Format) -> str {\n    var c = it\n    let got = c.next()\n"
+                "    for word in it { return word }\n    return x.format(\"\")\n}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.assertEqual(self.hover(uri, 2, 8), "let got: Option<str>")
+        self.assertEqual(self.hover(uri, 3, 8), "let word: str")
+        self.assertIsNone(self.defn(uri, 2, 17))
+        for typed, expected in (("it.", ["next"]), ("x.", ["format"])):
+            with self.subTest(typed=typed):
+                self.change(uri, text.replace("    return x.format", "    " + typed + "\n    return x.format"))
+                self.assertEqual(self.labels(uri, 4, 4 + len(typed)), expected)
+
+    def test_rename_through_a_trait_object(self):
+        # the trait's method, the impl's and the calls on an object are one
+        self.write("geo.my", "// geo\npub trait Area {\n    fun area(self) -> int\n}\n")
+        uri = self.open(OBJECTS)
+        call = OBJECTS.splitlines()[17].index("add")
+        got = self.at("textDocument/rename", uri, 17, call, newName="bump")
+        spots = sorted((e["range"]["start"]["line"], e["range"]["start"]["character"]) for e in got["changes"][uri])
+        self.assertEqual(spots, [(2, 8), (9, 8), (17, call)])
+
+    def test_a_trait_object_s_errors(self):
+        # under what is wrong, with the help
+        text = ("trait Shape {\n    fun area(self) -> int\n}\nstruct Dot { x: int }\n"            # 0 to 3
+                "impl Shape for Dot { fun area(self) -> int { return self.x } }\n"                  # 4
+                "fun plain(s: Shape) -> int {\n    return 1\n}\n"                                  # 5
+                "fun object(s: any Shape) -> int {\n    return s.x\n}\n"                           # 8
+                "fun all(dots: [Dot]) -> [any Shape] {\n    return dots\n}\n"                      # 11
+                "fun missing() -> any Shape {\n    return 3\n}\n"                                  # 14
+                "fun ordered(a: any Ord) {}\n")                                                    # 17
+        uri = self.open(text)
+        got = self.client.diagnostics(1, full=True)[uri]
+        lines = text.splitlines()
+        want = {5: ("Shape", "'Shape' is a trait, not a type", "write 'any Shape', or '<T: Shape>'"),
+                9: ("s.x", "'any Shape' has no field 'x'", ""),
+                12: ("return dots", "found '[Dot]'", "dots.map((x) => x as any Shape)"),
+                15: ("return 3", "found 'int32'", "Shape"),
+                17: ("Ord", "the trait 'Ord' can't be used as a type", "write '<T: Ord>'")}
+        self.assertEqual(sorted(d["range"]["start"]["line"] for d in got), sorted(want))
+        for d in got:
+            line = d["range"]["start"]["line"]
+            at, message, help = want[line]
+            with self.subTest(line=line):
+                self.assertIn(message, d["message"])
+                self.assertIn(help, d["message"])
+                col = d["range"]["start"]["character"]
+                self.assertEqual(lines[line][col:d["range"]["end"]["character"]], at)
 
     def test_a_method_named_as_another_package_s_priv_one(self):
         # std.collections.heap has a `priv fun sift_down` on `Heap`: the
@@ -1309,6 +1422,18 @@ class SemanticTokenScenarios:
                                  ("action", "keyword"), ("body", "keyword"), ("$", "operator")])
         names = self.kinds(self.semantic("fun f(state: int, view: int) -> int {\n    let body = state + view\n    return body\n}\n"))
         self.assertNotIn("keyword", [k for (t, k, m) in names if t in ("state", "view", "body")])
+
+    def test_any_is_a_keyword_before_a_trait(self) -> None:
+        # D898: the soft keyword of a trait object's type, a name elsewhere
+        text = ("trait Shape {\n    fun area(self) -> int\n}\n"
+                "fun total(xs: [any Shape], any: bool) -> int {\n    let n = xs.any((x) => x.area() > 1)\n"
+                "    return if any && n { 1 } else { 0 }\n}\n")
+        got = self.kinds(self.semantic(text))
+        self.assertEqual([k for (t, k, m) in got if t == "any"], ["keyword", "parameter", "method", "parameter"])
+        self.assertIn(("Shape", "interface", []), got)
+        # and in a document that doesn't parse
+        got = self.kinds(self.semantic(text + "fun broken( {\n", "broken.my"))
+        self.assertEqual([k for (t, k, m) in got if t == "any"][0], "keyword")
 
     def test_classification_by_resolution(self) -> None:
         # MYLA-1262: what the neighbour rules got wrong: a function value, a

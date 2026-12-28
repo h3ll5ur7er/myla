@@ -1,6 +1,6 @@
 # Iterators
 
-Lesson 16 of the [[Tutorial]].
+Lesson 17 of the [[Tutorial]].
 
 An iterator hands out values one after the other, when they are asked for. A list needs all its values at once; an iterator can work through a million without storing them, or stop after the first that fits.
 

@@ -1,6 +1,6 @@
 # Functions as values
 
-Lesson 15 of the [[Tutorial]].
+Lesson 16 of the [[Tutorial]].
 
 A function can be a value: you can store it in a variable and hand it to another function. "Keep the elements that pass this test" or "do this to every element" then becomes one line instead of a loop.
 

@@ -35,6 +35,7 @@ fun main() {
 | know what Myla is good for, and what not | [[Why Myla]] |
 | look up how something is written | [[Language]] |
 | find a function, for text, files, dates, the network, … | [[Language/Standard-library]] |
+| keep values of different types in one list | [[Tutorial/Values-of-different-types]], then [[Language/Methods-and-traits#trait-objects]] |
 | make a program with a window | [[Tutorial/Building-a-user-interface]], then [[Language/UI-library]] |
 | train a neural network | [[Tutorial/Training-a-network]], then [[Language/Neural-networks]] |
 | make a loop over many numbers faster | [[Tutorial/Making-a-loop-faster]], then [[Language/Standard-library/Simd]] |

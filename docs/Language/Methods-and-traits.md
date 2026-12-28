@@ -125,7 +125,7 @@ fun main() {
 - `Self` in a trait means the type that implements it: `fun bigger(self, other: Self) -> bool`. In the `impl`, write the type's name.
 - You can implement any trait for any type, also a trait of yours for `int`, or a library's trait for your struct.
 - A trait can have type parameters: `trait Source<T> { fun next(var self) -> Option<T> }`, implemented as `impl Source<int> for Lines`. A type implements such a trait once.
-- A trait isn't a type: there is no list of "any `Shape`". For values of different kinds in one list, use an enum.
+- `describe` is called with one type at a time. For values of different types in one list, write `any Shape`: [[Language/Methods-and-traits#trait-objects]].
 
 ### Functions without self
 
@@ -184,6 +184,269 @@ In a generic function, a type parameter `T` can be anything, so nothing can be d
 - A generic trait needs its arguments: `I: Iterator<T>`, not `I: Iterator`.
 - Numbers, `char` and `str` meet the bounds of their own operators.
 - Bounds go on functions, methods and `impl` blocks, not on `struct` or `enum` declarations.
+
+## Trait objects
+
+`any Shape` is a type: a value of any type that has the trait `Shape`. Such a value is called a **trait object**, or object for short. With it, one list or one field can hold values of different types:
+
+```myla
+trait Shape {
+    fun area(self) -> float
+    fun name(self) -> str
+}
+
+struct Square { side: float }
+struct Circle { radius: float }
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+    fun name(self) -> str { return "square" }
+}
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+    fun name(self) -> str { return "circle" }
+}
+
+fun total(shapes: [any Shape]) -> float {
+    var sum = 0.0
+    for s in shapes { sum += s.area() }
+    return sum
+}
+
+fun main() {
+    let shapes: [any Shape] = [Square { side: 2.0 }, Circle { radius: 1.0 }]
+    for s in shapes { print(s.name()) }
+    print(total(shapes))
+}
+// output:
+// square
+// circle
+// 7
+```
+
+- An object has the methods of its trait and nothing else. The call runs the method of the type inside.
+- `any Shape` can stand wherever a type can: a parameter, a result, a field, a list's elements, a map's values, `Option<any Shape>`.
+- A trait with type parameters needs its arguments: `any Iterator<int>`. A module's trait is written with the module's name: `any io.Read`.
+- An object can hold others: `struct Group { items: [any Shape] }` may have the trait `Shape` itself.
+- `any` is a keyword only here, before a trait's name. Elsewhere it is an ordinary name.
+
+### Object, generics or enum
+
+| Use | When | Example |
+| --- | --- | --- |
+| a bound, `<S: Shape>` | each call works with one type, known where the call is written | sorting, a function that measures one shape |
+| `any Shape` | the types are mixed, or known only when the program runs; anyone can add a type | a list of different shapes, a stream that is a file or a compressed file |
+| an enum | you know all the kinds and want to treat each differently | the parts of a message, the states of a game |
+
+An object costs more than a bound. A call through one takes about twice as long as a call in a generic function, which shows only when the method does very little. Turning a value into an object allocates memory, every time. So take a bound in a loop that runs millions of times, and an object where it makes the program simpler.
+
+If a value has only one thing to do, you need no trait: a function value such as `(str) -> int` does it ([[Language/Functions-and-closures#function-values]]).
+
+### How a value becomes an object
+
+By itself, wherever the type is written as an object. Everywhere else, with `as`:
+
+```myla
+trait Pet {
+    fun sound(self) -> str
+}
+
+struct Dog {}
+struct Cat { hungry: bool }
+
+impl Pet for Dog {
+    fun sound(self) -> str { return "woof" }
+}
+
+impl Pet for Cat {
+    fun sound(self) -> str { return if self.hungry { "MEOW" } else { "purr" } }
+}
+
+fun hear(p: any Pet) { print(p.sound()) }
+
+fun choose(quiet: bool) -> any Pet {
+    return if quiet { Cat { hungry: false } } else { Dog {} }    // a result
+}
+
+fun main() {
+    hear(Dog {})                                          // an argument
+    let first: any Pet = Cat { hungry: true }             // a variable with its type
+    var pets: [any Pet] = [first, Dog {}]                 // the elements of a list
+    pets.push(choose(true))
+    let cats = [Cat { hungry: true }, Cat { hungry: false }]
+    pets.extend(cats.map((c) => c as any Pet))            // nothing says it here: `as`
+    print(pets.map((p) => p.sound()).join(" "))
+}
+// output:
+// woof
+// MEOW woof purr MEOW purr
+```
+
+A list, a map or an option that exists already isn't converted as a whole, as each element would have to be:
+
+```myla error
+trait Pet {
+    fun sound(self) -> str
+}
+
+struct Cat {}
+
+impl Pet for Cat {
+    fun sound(self) -> str { return "purr" }
+}
+
+fun hear_all(pets: [any Pet]) {
+    for p in pets { print(p.sound()) }
+}
+
+fun main() {
+    let cats = [Cat {}, Cat {}]
+    hear_all(cats)
+}
+```
+
+```text
+type error: argument type mismatch in call to 'hear_all': expected '[any Pet]', found '[Cat]'
+help: a list isn't converted as a whole; write 'cats.map((x) => x as any Pet)'
+```
+
+### An object is a value
+
+In Java, C# or Python, two variables can refer to the same object. In Myla an object is a value like any other: assigning it, passing it or putting it into a struct gives a copy, and changing one leaves the others as they are. Two screens that get the same store have two stores:
+
+```myla
+trait Store {
+    fun save(var self, note: str)
+    fun count(self) -> int
+}
+
+struct Memory { notes: [str] }
+
+impl Store for Memory {
+    fun save(var self, note: str) { self.notes.push(note) }
+    fun count(self) -> int { return self.notes.len() }
+}
+
+struct Screen { store: any Store }
+
+fun main() {
+    let store: any Store = Memory { notes: [] }
+    var editor = Screen { store: store }
+    let archive = Screen { store: store }
+    editor.store.save("buy milk")
+    print(editor.store.count())
+    print(archive.store.count())
+    print(store.count())
+}
+// output:
+// 1
+// 0
+// 0
+```
+
+- A copy is cheap: the content is copied only when one of the copies is changed.
+- A `var self` method needs a `var` place, as on any value.
+- To share one store, keep it in one place and pass it on from there, or make it an actor: every copy of an actor's handle reaches the same actor ([[Language/Concurrency#actors]]). An actor can't implement a trait, so it is used by its own type.
+- A task that gets an object gets a copy as well.
+
+### Several traits
+
+`+` asks for more than one trait, as in a bound:
+
+```myla
+import std.io as io
+import std.bytes as bytes
+from std.ioerror import IoError
+
+fun text(r: any io.Read) -> Result<str, IoError> {
+    var stream = r
+    return Ok(bytes.to_str(stream.read(100)?))
+}
+
+fun twice(r: any io.Read + io.Seek) -> Result<str, IoError> {
+    var stream = r
+    let first = bytes.to_str(stream.read(100)?)
+    stream.seek(.Start(0))?
+    return Ok(first + ", " + text(stream)?)      // fewer traits: by itself
+}
+
+fun main() {
+    print(twice(io.from_str("again")).unwrap_or("failed"))
+}
+// output:
+// again, again
+```
+
+- The order doesn't matter: `any Read + Seek` and `any Seek + Read` are one type.
+- An object with more traits becomes one with fewer by itself where the type says so, or with `as`. That costs nothing.
+- The other way isn't possible: `the type inside may lack 'Seek': ask for both where the object is made`.
+- Two traits that both have a method of the same name can't be combined, as no type can have both.
+- For a combination you use often, write an alias: `typealias Source = any io.Read + io.Seek`.
+
+### Which traits can be objects
+
+A trait can stand after `any` when each of its methods can be called without knowing the type inside. The error stands where the type is written and begins with `the trait 'X' can't be used as a type`:
+
+| The trait has | The message goes on | Instead |
+| --- | --- | --- |
+| a function without `self`, `fun zero() -> Self` | `'zero' has no 'self', so there is no value to find it by` | a bound, `<T: Zero>` |
+| another `Self` as a parameter, `fun bigger(self, other: Self)` | `'bigger' takes another 'Self', which could be of a different type` | a bound, or `other: any Size` |
+| `Self` as a result, `fun scaled(self, k: float) -> Self` | `'scaled' returns 'Self', and the type isn't known here` | `-> any Shape` in the trait, or a bound |
+
+`Eq`, `Ord`, `Hash` and the operators' traits (`Add`, `Mul`, …) can't be objects either: what they do depends on the exact types of the values. `Format`, `Iterator<T>` and std's `Read`, `Write` and `Seek` can.
+
+### What an object can't do
+
+| | Message or rule |
+| --- | --- |
+| Compare | `operator '==' is not defined for 'any Shape'`; the same for `<`. The two may be of different types. Compare what the methods give: `a.name() == b.name()` |
+| Be a map's key | `map key type must be Eq and Hash`. Use a name or a number as the key |
+| Show its fields | `'any Shape' has no field 'radius': it has the methods of 'Shape'` |
+| Become the type inside again | `cannot cast from 'any Shape' to 'Circle'`, and no `match` on the type. Give the trait a method for what you need |
+| Print | only with `Format` among its traits: `any Shape + Format` |
+| Have methods of its own | `impl any Shape` isn't possible. Write a function that takes one |
+| Be a `const`, or the result a `#test` compares | test a function that calls the methods and gives what they give |
+
+### Objects and bounds
+
+`any Shape` has the trait `Shape`, so it can be used where a bound asks for it. Generic functions work with objects unchanged:
+
+```myla
+trait Shape {
+    fun area(self) -> int
+}
+
+struct Square { side: int }
+struct Strip { length: int }
+
+impl Shape for Square {
+    fun area(self) -> int { return self.side * self.side }
+}
+
+impl Shape for Strip {
+    fun area(self) -> int { return self.length }
+}
+
+fun largest<S: Shape>(shapes: [S]) -> S {
+    var best = shapes[0]
+    for s in shapes {
+        if s.area() > best.area() { best = s }
+    }
+    return best
+}
+
+fun main() {
+    print(largest([Square { side: 2 }, Square { side: 3 }]).side)    // S is Square
+    let mixed: [any Shape] = [Square { side: 2 }, Strip { length: 7 }]
+    print(largest(mixed).area())                                     // S is any Shape
+}
+// output:
+// 3
+// 7
+```
+
+With `<S: Shape>`, all the shapes of one call have the same type, and the result still has it: `.side` works. With `[any Shape]`, each can be of another type.
 
 ## Operator overloading
 
@@ -403,9 +666,11 @@ fun main() {
 - **`a > b` on a `T`**: `operator '>' on a value of type parameter 'T' requires the bound 'T: Ord'`.
 - **`for` over a type with a `next` method only**: it needs `impl Iterator<T> for …`.
 - **Methods of async code**: a trait's method can't be `async`.
-
+- **A trait where a type belongs**, `s: Shape`: `'Shape' is a trait, not a type`. Write `any Shape`, or `<S: Shape>` and `s: S`.
+- **A list of different types without its type**, `let xs = [Square { side: 2.0 }, Circle { radius: 1.0 }]`: `type mismatch: 'Square' vs 'Circle'`. Write `let xs: [any Shape] = …`.
+- **An object of a trait that isn't implemented**: `expected 'any Shape', found 'Cat'`, with the help `'Cat' isn't Shape (it needs 'impl Shape for Cat')`.
 - **A method that an imported module already has on that type**: `duplicate method 'store' for type '[T]'`, with a note that names the other one. Rename yours ([[Language/Modules#two-methods-with-one-name]]).
 
 ## See also
 
-[[Language/Generics]], [[Language/Structs-enums-and-match]], [[Language/Attributes-and-testing]], the lessons [[Tutorial/Structs-and-methods]] and [[Tutorial/Generics-and-traits]].
+[[Language/Generics]], [[Language/Structs-enums-and-match]], [[Language/Attributes-and-testing]], the lessons [[Tutorial/Structs-and-methods]], [[Tutorial/Generics-and-traits]] and [[Tutorial/Values-of-different-types]].
