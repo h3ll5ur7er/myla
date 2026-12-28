@@ -273,6 +273,7 @@ impl Parts {
             Inst.StoreAt(p, off, v, w) => self.roots[p].phys
             Inst.CallSret(name, r, args) => self.roots[r].phys
             Inst.CallIndSret(fv, r, args) => self.roots[r].phys
+            Inst.CallTable(d, table, off, r, args) => if r < 0 { -1 } else { self.roots[r].phys }
             _ => -1
         }
     }
@@ -412,6 +413,7 @@ impl Parts {
                 Inst.Cast(d, from_t, to_t, a) => { self.lead(d, behind(self.roots[a])) },
                 Inst.Call(d, name, args) => { if d >= 0 && (is_ptr(f.temps[d]) || (gives_address(name) && is_word(f.temps[d]))) { for a in args { self.lead(d, behind(self.roots[a])) } } },
                 Inst.CallInd(d, fv, args) => { if d >= 0 && is_ptr(f.temps[d]) { for a in args { self.lead(d, behind(self.roots[a])) } } },
+                Inst.CallTable(d, table, off, r, args) => { if d >= 0 && is_ptr(f.temps[d]) { for a in args { self.lead(d, behind(self.roots[a])) } } },
                 Inst.Rt(d, name, args) => { if d >= 0 && is_word(f.temps[d]) { for a in args { self.lead(d, behind(self.roots[a])) } } },
                 Inst.Intr(d, op, args) => { if d >= 0 && is_word(f.temps[d]) { for a in args { self.lead(d, behind(self.roots[a])) } } },
                 _ => {},

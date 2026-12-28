@@ -2346,6 +2346,7 @@ fun result(inst: Inst) -> int32 {
         Inst.Pop(d, c, stride, pos) => d
         Inst.Call(d, name, args) => d
         Inst.CallInd(d, fv, args) => d
+        Inst.CallTable(d, table, off, r, args) => d
         Inst.Rt(d, name, args) => d
         Inst.SbBuild(d, c) => d
         Inst.Global(d, sym, w) => d

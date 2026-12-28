@@ -230,6 +230,7 @@ fun hoist_loop(f0: IrFunc, at: [int32], preds: [[int32]], slot_of: [int32], lo: 
                 Inst.CallSret(name, r, args) => { return (f, []) },
                 Inst.CallInd(d, fv, args) => { return (f, []) },
                 Inst.CallIndSret(fv, r, args) => { return (f, []) },
+                Inst.CallTable(d, table, off, r, args) => { return (f, []) },
                 Inst.Rt(d, name, args) => { return (f, []) },
                 Inst.Intr(d, op, args) => { if !is_arithmetic(op) { return (f, []) } },
                 _ => {},
@@ -292,6 +293,7 @@ fun only_reads_and_cows(f: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: in
                 Inst.CallSret(name, r, args) => { return false },
                 Inst.CallInd(d, fv, args) => { return false },
                 Inst.CallIndSret(fv, r, args) => { return false },
+                Inst.CallTable(d, table, off, r, args) => { return false },
                 Inst.Rt(d, name, args) => { return false },
                 Inst.Intr(d, op, args) => { if !is_arithmetic(op) { return false } },
                 Inst.Store(sl, v) => { if sl == s || derived[v] { return false } },
@@ -348,6 +350,7 @@ fun stays_unique(f: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: int32) ->
                 Inst.CallSret(name, r, args) => false
                 Inst.CallInd(d, fv, args) => false
                 Inst.CallIndSret(fv, r, args) => false
+                Inst.CallTable(d, table, off, r, args) => false
                 Inst.Rt(d, name, args) => false
                 Inst.Intr(d, op, args) => is_arithmetic(op)
                 Inst.Store(sl, v) => sl != slot && into[v] < 0 && !lists[v]
@@ -498,6 +501,7 @@ fun touches(inst: Inst, s: int32) -> bool {
         Inst.CallSret(name, r, args) => true
         Inst.CallInd(d, fv, args) => true
         Inst.CallIndSret(fv, r, args) => true
+        Inst.CallTable(d, table, off, r, args) => true
         Inst.Rt(d, name, args) => true
         Inst.Intr(d, op, args) => !is_arithmetic(op)
         Inst.Cow(d, t, h) => true

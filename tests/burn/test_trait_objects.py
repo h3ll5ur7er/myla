@@ -6,10 +6,11 @@ print, written by hand. They share `PRELUDE`'s traits and types, and run as
 one program (`_differential.driver`), so that one that stops doesn't hide the
 others. What is refused is in the error corpus, `examples/errors/type_object_*`.
 
-Objects run in the interpreter only until the native back ends build them
-(MYLA-2443 to MYLA-2445): `NATIVE_TOO` is what those steps set, and then every
-program here runs on the target as well and must print the same. Until then
-`Refused` holds `myla build` to its message.
+Each program runs in the interpreter, natively and `--checked` on the
+machine's back end, and with MYLA_TEST_TARGET on the target's, and must print
+the same (MYLA-2443, MYLA-2444). An object with `Format` among its traits
+runs in the interpreter alone until MYLA-2447: `Refused` holds `myla build` to
+its message.
 """
 from __future__ import annotations
 
@@ -18,14 +19,12 @@ import subprocess
 import tempfile
 import unittest
 
-from ._differential import CHECKED, INTERPRETED, NATIVE, check, driver, run_all
-from ._native import CAN_BUILD_NATIVE, run_source_both_now, selfhost_run, write_program
+from ._differential import CHECKED, INTERPRETED, NATIVE, check, driver, ending, run_all
+from ._native import (CAN_BUILD_NATIVE, SKIP_REASON, build_and_run_full, check_file, run_file_both_now, run_source_both_now,
+                      selfhost_run, write_program)
 from ._tools import STDLIB_ROOT, selfhost_tool
 
-# the native lane's switch (MYLA-2443): the machine's back end, and with
-# MYLA_TEST_TARGET the target's
-NATIVE_TOO = False
-RUNNERS = [INTERPRETED, NATIVE, CHECKED] if NATIVE_TOO and CAN_BUILD_NATIVE else [INTERPRETED]
+RUNNERS = [INTERPRETED, NATIVE, CHECKED]
 
 PRELUDE = """
 import std.io as io
@@ -163,12 +162,14 @@ fun every() -> [any Counter] {
 }
 """
 
-# (name, declarations, statements, the output)
+# (name, declarations, statements, the output), and those that native code
+# refuses (D930)
 CASES: list[tuple[str, str, str, str]] = []
+WITH_FORMAT: list[tuple[str, str, str, str]] = []
 
 
-def case(name: str, body: str, output: str, decls: str = "") -> None:
-    CASES.append((name, decls, body.strip("\n"), output.strip("\n") + "\n" if output else ""))
+def case(name: str, body: str, output: str, decls: str = "", to: list = CASES) -> None:
+    to.append((name, decls, body.strip("\n"), output.strip("\n") + "\n" if output else ""))
 
 
 # --- becoming an object (D899) ----------------------------------------------
@@ -440,32 +441,30 @@ fun text33(r: Result<[uint8], IoError>) -> str { return bytes.to_str(r.expect("r
 
 case("printed_with_format", 'let c: any Shape + Format = Circle { r: 1 }\nprint(c)\nprint(f"{c} {c:>4}")\nlet xs: [any Format] = [1, 2.5, "s", \'c\', true, Circle { r: 2 }]\n'
      'for x in xs { print(f"[{x}]") }\nprint(xs[0].format(""))\nprint(shown34(xs[0]) + shown34(xs[5]))',
-     "Circle[1]\nCircle[1] Circle[1>4]\n[1]\n[2.5]\n[s]\n[c]\n[true]\n[Circle[2]]\n1\n1!Circle[2]!", 'fun shown34<T: Format>(x: T) -> str { return f"{x}!" }')
+     "Circle[1]\nCircle[1] Circle[1>4]\n[1]\n[2.5]\n[s]\n[c]\n[true]\n[Circle[2]]\n1\n1!Circle[2]!", 'fun shown34<T: Format>(x: T) -> str { return f"{x}!" }', WITH_FORMAT)
 
 
-@unittest.skipUnless(CAN_BUILD_NATIVE or not NATIVE_TOO, "native code can't be built here")
 class TraitObjects(unittest.TestCase):
-    def test_each_rule(self) -> None:
-        names = [name for name, _, _, _ in CASES]
-        want = {name: output for name, _, _, output in CASES}
+    def held(self, cases: list, runners: list) -> None:
+        """Every runner prints what is written for each of the cases."""
+        names = [name for name, _, _, _ in cases]
+        want = {name: output for name, _, _, output in cases}
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_program(tmp, driver(PRELUDE, [(decls, body) for _, decls, body, _ in CASES]), "objects.my")
+            path = write_program(tmp, driver(PRELUDE, [(decls, body) for _, decls, body, _ in cases]), "objects.my")
             checked = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
-            results = run_all(path, len(names), RUNNERS)
+            results = run_all(path, len(names), runners)
 
         def as_written(name: str, outs: dict[str, str]) -> str | None:
             return None if next(iter(outs.values())) == want[name] else f"expected {want[name]!r}"
         check(self, names, results, {}, as_written)
 
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_each_rule(self) -> None:
+        self.held(CASES, RUNNERS)
 
-def run(source: str) -> tuple[str, str, int]:
-    """`source` run by the interpreter, and natively once that builds
-    objects."""
-    if NATIVE_TOO and CAN_BUILD_NATIVE:
-        return run_source_both_now(source)
-    with tempfile.TemporaryDirectory() as tmp:
-        return selfhost_run(write_program(tmp, source))
+    def test_printing(self) -> None:
+        self.held(WITH_FORMAT, [INTERPRETED])
 
 
 TASKS = """
@@ -526,28 +525,34 @@ async fun main() {
 """
 
 
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class Programs(unittest.TestCase):
+    def fails(self, source: str, printed: str, error: str, at: str) -> None:
+        """`source` prints `printed`, then ends with `error` at `at`; the
+        interpreter shows the line as well."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, source)
+            (out, err, code), native = selfhost_run(path), build_and_run_full(check_file(path))
+        self.assertEqual((out, ending(code, err)), (native[0], ending(native[2], native[1])))
+        self.assertEqual((out, code), (printed, 1))
+        self.assertIn(error, err)
+        self.assertIn(at, err)
+
     def test_tasks_and_actors_get_copies(self) -> None:
         """D900: what a task or an actor's method gets is its own."""
-        self.assertEqual(run(TASKS), ("4 106 102 1 101\n108\n109 108 101\n", "", 0))
+        self.assertEqual(run_source_both_now(TASKS), ("4 106 102 1 101\n108\n109 108 101\n", "", 0))
 
     def test_an_error_in_a_method_is_where_it_stands(self) -> None:
         source = ("trait Heads {\n    fun head(self) -> int\n}\n"
                   "impl Heads for [int] {\n    fun head(self) -> int { return self[0] }\n}\n"
                   "fun main() {\n    let none: [int] = []\n    let xs: [any Heads] = [[1], none]\n    for x in xs { print(x.head()) }\n}\n")
-        out, err, code = run(source)
-        self.assertEqual((out, code), ("1\n", 1))
-        self.assertIn("runtime error: list index 0 out of bounds (len 0)", err)
-        self.assertIn("main.my:5:40", err)
+        self.fails(source, "1\n", "runtime error: list index 0 out of bounds (len 0)", "main.my:5:40")
 
     def test_an_index_past_the_end_before_the_call(self) -> None:
         source = ("trait Adds {\n    fun add(var self, n: int)\n}\n"
                   "impl Adds for int {\n    fun add(var self, n: int) { self = self + n }\n}\n"
                   "fun main() {\n    var xs: [any Adds] = [1]\n    xs[1].add(2)\n}\n")
-        out, err, code = run(source)
-        self.assertEqual((out, code), ("", 1))
-        self.assertIn("runtime error: list index 1 out of bounds (len 1)", err)
-        self.assertIn("main.my:9:7", err)
+        self.fails(source, "", "runtime error: list index 1 out of bounds (len 1)", "main.my:9:7")
 
     def test_a_module_s_trait(self) -> None:
         """An object of another module's trait, by the module's name and by
@@ -563,7 +568,7 @@ class Programs(unittest.TestCase):
                                       "impl Area for Mine {\n    fun area(self) -> int { return self.n }\n}\n"
                                       "fun main() {\n    let a: any shapes.Area = Mine { n: 5 }\n    let b: any Area = shapes.dot()\n"
                                       "    print(shapes.sum([a, b, Mine { n: 10 }]))\n}\n")
-            self.assertEqual(selfhost_run(path), ("16\n", "", 0))
+            self.assertEqual(run_file_both_now(path), ("16\n", "", 0))
 
     def test_a_case_s_arguments(self) -> None:
         """`#test` cases give and nest objects as a call does."""
@@ -586,7 +591,7 @@ class Programs(unittest.TestCase):
                   "fun main() {\n    let xs = [1, 2]\n    print(any(xs.iter(), (x) => x == 2))\n    print(xs.iter() |> iter.any((x) => x > 2))\n"
                   "    let a = any2 { any: 3 }\n    let b = 1\n    let c = 2\n    let d = 0\n"
                   "    print(two(a.any < b + c, d > (2)))\n    print(b as int64 + 2)\n}\n")
-        self.assertEqual(run(source), ("true\nfalse\n0\n3\n", "", 0))
+        self.assertEqual(run_source_both_now(source), ("true\nfalse\n0\n3\n", "", 0))
 
     def test_type_arguments_with_several_traits(self) -> None:
         """`f<any A + B>(x)`: two names side by side are no expression."""
@@ -594,17 +599,16 @@ class Programs(unittest.TestCase):
                   "impl A for int {\n    fun a(self) -> int { return 1 }\n}\nimpl B<str> for int {\n    fun b(self) -> str { return \"b\" }\n}\n"
                   "fun size<T>(xs: [T]) -> int { return xs.len() }\n"
                   "fun main() {\n    print(size<any A + B<str>>([1, 2]))\n    print(size<any A>([]))\n    let f: (any B<str> + A) -> str = (x) => x.b()\n    print(f(1))\n}\n")
-        self.assertEqual(run(source), ("2\n0\nb\n", "", 0))
+        self.assertEqual(run_source_both_now(source), ("2\n0\nb\n", "", 0))
 
 
-@unittest.skipIf(NATIVE_TOO, "the back ends build objects")
 class Refused(unittest.TestCase):
-    """Until the back ends build objects (MYLA-2445), whatever builds says so
-    at the first such type, on every target, and writes nothing."""
+    """An object with `Format` among its traits (D930): whatever builds says
+    so at the first such type, on every target, and writes nothing."""
 
     SOURCE = ("trait Named {\n    fun name(self) -> str\n}\n"
-              "struct Cat { friend: [any Named] }\n"
-              "fun main() {\n    print(Cat { friend: [] }.friend.len())\n}\n")
+              "struct Cat { friend: [any Named], shown: [any Named + Format] }\n"
+              "fun main() {\n    print(Cat { friend: [], shown: [] }.shown.len())\n}\n")
 
     def refused(self, *args: str) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -614,8 +618,8 @@ class Refused(unittest.TestCase):
             proc = subprocess.run(argv, capture_output=True, text=True, env=dict(os.environ, MYLA_CACHE=os.path.join(tmp, "cache")))
             text = proc.stdout + proc.stderr
             self.assertEqual(proc.returncode, 1, text)
-            self.assertIn("a trait object, 'any Named', can't be compiled yet", text)
-            self.assertIn("main.my:4:23", text)
+            self.assertIn("a trait object with 'Format', 'any Format + Named', can't be compiled yet", text)
+            self.assertIn("main.my:4:43", text)
             self.assertIn("myla interp", text)
             self.assertFalse(os.path.exists(out))
 

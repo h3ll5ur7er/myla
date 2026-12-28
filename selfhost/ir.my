@@ -153,6 +153,13 @@ pub enum Inst {
     CallInd(int32, int32, [int32]),
     // callind [%fv] sret %r (%args): one with an aggregate result into %r
     CallIndSret(int32, int32, [int32]),
+    // %dst = calltable [%table + off] sret %r (%args): the function whose
+    // code address the word at %table + off holds, called with the argument
+    // words as `call` calls a function by its name: no environment; with an
+    // aggregate result into %r, its first word, else %r is -1. How a trait
+    // object's method is called (D905): the table is what the object's cell
+    // begins with. It may call and write whatever a `call` may
+    CallTable(int32, int32, int32, int32, [int32]),
     // print ty %a: a scalar, as `print` writes it
     Print(Type, int32),
     // loc line col: the source position of the code that follows
@@ -260,6 +267,8 @@ pub fun render_func(f: IrFunc) -> str {
 #test(Inst.Const(0, Type.TInt(32, true), 42))["%t0 = const int32 42"]
 #test(Inst.Bin(3, "/", Type.TInt(32, true), Type.TInt(32, true), 1, 2, Pos { line: 4, col: 9, file: 0 }))["%t3 = / int32 %t1, %t2 @4:9"]
 #test(Inst.Call(-1, "f", [1, 2]))["call myla_f(%t1, %t2)"]
+#test(Inst.CallTable(3, 1, 32, -1, [2]))["%t3 = calltable [%t1 + 32](%t2)"]
+#test(Inst.CallTable(-1, 1, 40, 0, [2]))["calltable [%t1 + 40](%t2) sret %t0"]
 #test(Inst.Scope(true))["scope open"]
 pub fun render_inst(inst: Inst) -> str {
     return match inst {
@@ -310,6 +319,10 @@ pub fun render_inst(inst: Inst) -> str {
         Inst.Position(d, p) => format("%t{} = position @{}", d, place_text(p))
         Inst.CallInd(d, fv, args) => render_call(d, format("[%t{}]", fv), args)
         Inst.CallIndSret(fv, r, args) => render_call(-1, format("[%t{}]", fv), args) + format(" sret %t{}", r)
+        Inst.CallTable(d, table, off, r, args) => {
+            let call = render_words(d, format("calltable [%t{} + {}]", table, off), args)
+            if r < 0 { call } else { format("{} sret %t{}", call, r) }
+        }
         Inst.Print(t, a) => format("print {} %t{}", type_name(t), a)
         Inst.Loc(p) => format("loc {} {}", p.line, p.col)
         Inst.Bind(name, s) => format("bind {} ${}", name, s)
@@ -339,9 +352,16 @@ fun type_eq_names(a: Type, b: Type) -> bool {
 #test(50, "d2", [16])["%t50 = call myla_d2(%t16)"]
 #test(86, "a", [-8, -16, -24, -32, -40, -48, -56, -64, -72, -80, -88, -96, -104])["%t86 = call myla_a(%t-8, %t-16, %t-24, %t-32, %t-40, %t-48, %t-56, %t-64, %t-72, %t-80, %t-88, %t-96, %t-104)"]
 fun render_call(d: int32, name: str, args: [int32]) -> str {
+    return render_words(d, "call myla_" + name, args)
+}
+
+// `what`, an operation, on the words `args`, its result in `d`.
+#test(2, "rt __alloc", [1])["%t2 = rt __alloc(%t1)"]
+#test(-1, "rt __free", [])["rt __free()"]
+fun render_words(d: int32, what: str, args: [int32]) -> str {
     var sb = StringBuilder()
     if d >= 0 { sb.append(format("%t{} = ", d)) }
-    sb.append(format("call myla_{}(", name))
+    sb.append(what + "(")
     var first = true
     for a in args {
         if !first { sb.append(", ") }
@@ -363,17 +383,7 @@ fun str_suffix(is_str: bool) -> str {
 #test(50, "d2", [16])["%t50 = rt d2(%t16)"]
 #test(86, "a", [-8, -16, -24, -32, -40, -48, -56, -64, -72, -80, -88, -96, -104])["%t86 = rt a(%t-8, %t-16, %t-24, %t-32, %t-40, %t-48, %t-56, %t-64, %t-72, %t-80, %t-88, %t-96, %t-104)"]
 fun render_rt(d: int32, name: str, args: [int32]) -> str {
-    var sb = StringBuilder()
-    if d >= 0 { sb.append(format("%t{} = ", d)) }
-    sb.append(format("rt {}(", name))
-    var first = true
-    for a in args {
-        if !first { sb.append(", ") }
-        sb.append(format("%t{}", a))
-        first = false
-    }
-    sb.append(")")
-    return sb.build()
+    return render_words(d, "rt " + name, args)
 }
 
 // The intrinsics (MYLA-264): the operations every backend does in place, each
@@ -1192,6 +1202,7 @@ fun slot_read(inst: Inst, at: [int32]) -> int32 {
         Inst.CallSret(name, r, args) => addressed_in(args, at)
         Inst.CallInd(d, fv, args) => addressed_in(args, at)
         Inst.CallIndSret(fv, r, args) => addressed_in(args, at)
+        Inst.CallTable(d, table, off, r, args) => addressed_in(args, at)
         Inst.Rt(d, name, args) => addressed_in(args, at)
         Inst.Intr(d, op, args) => addressed_in(args, at)
         _ => -1
@@ -1218,6 +1229,7 @@ fun slot_written(inst: Inst, at: [int32]) -> int32 {
         Inst.Copy(d, src, size) => if size > 0 { at[d] } else { -1 }
         Inst.CallSret(name, r, args) => at[r]
         Inst.CallIndSret(fv, r, args) => at[r]
+        Inst.CallTable(d, table, off, r, args) => if r < 0 { -1 } else { at[r] }
         _ => -1
     }
 }
@@ -1262,6 +1274,7 @@ fun stored_slot(f: IrFunc, inst: Inst, addr_of: [int32]) -> int32 {
         Inst.Copy(d, src, size) => { s = addr_of[d] },
         Inst.CallSret(name, r, args) => { s = addr_of[r] },
         Inst.CallIndSret(fv, r, args) => { s = addr_of[r] },
+        Inst.CallTable(d, table, off, r, args) => { if r >= 0 { s = addr_of[r] } },
         Inst.Init(slot) => { s = slot },
         _ => {},
     }
@@ -1309,6 +1322,7 @@ pub fun ends_in_call(insts: [Inst]) -> bool {
         Inst.CallSret(name, r, args) => true
         Inst.CallInd(d, fv, args) => true
         Inst.CallIndSret(fv, r, args) => true
+        Inst.CallTable(d, table, off, r, args) => true
         _ => false
     }
 }
@@ -1331,6 +1345,8 @@ pub fun successors(t: Term) -> [int32] {
 // backend loads to emit it.
 #test(Inst.Copy(1, 2, 8))[[1, 2]]
 #test(Inst.CallIndSret(3, 4, [5, 5]))[[3, 4, 5, 5]]
+#test(Inst.CallTable(-1, 3, 32, 4, [5]))[[3, 4, 5]]
+#test(Inst.CallTable(6, 3, 32, -1, [5]))[[3, 5]]
 #test(Inst.Const(0, Type.TBool, 1))[[]]
 pub fun inst_uses(inst: Inst) -> [int32] {
     return match inst {
@@ -1377,6 +1393,7 @@ pub fun inst_uses(inst: Inst) -> [int32] {
         Inst.Position(d, p) => []
         Inst.CallInd(d, fv, args) => prepend(fv, args)
         Inst.CallIndSret(fv, r, args) => prepend(fv, prepend(r, args))
+        Inst.CallTable(d, table, off, r, args) => prepend(table, if r < 0 { args } else { prepend(r, args) })
         Inst.Print(t, a) => [a]
         Inst.Loc(p) => []
         Inst.Bind(name, s) => []
@@ -1434,6 +1451,7 @@ pub fun inst_defs(inst: Inst) -> [int32] {
         Inst.Label(d, sym) => [d]
         Inst.Position(d, p) => [d]
         Inst.CallInd(d, fv, args) => result_temp(d)
+        Inst.CallTable(d, table, off, r, args) => result_temp(d)
         _ => []
     }
 }
@@ -1468,6 +1486,7 @@ fun writes_temp(inst: Inst, t: int32) -> bool {
         Inst.Label(d, sym) => d == t
         Inst.Position(d, p) => d == t
         Inst.CallInd(d, fv, args) => d == t
+        Inst.CallTable(d, table, off, r, args) => d == t
         _ => false
     }
 }
