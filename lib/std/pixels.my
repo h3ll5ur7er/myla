@@ -148,7 +148,7 @@ impl [uint8] {
     // same place of this one; both have four samples a pixel and rows of
     // `stride` pixels.
     #track_caller
-    fun copy_pixels(var self, src: [uint8], stride: int, x: int, y: int, w: int, h: int) {
+    priv fun copy_pixels(var self, src: [uint8], stride: int, x: int, y: int, w: int, h: int) {
         if w <= 0 || h <= 0 {
             return
         }
@@ -162,7 +162,7 @@ impl [uint8] {
     // on, four at once, if they are opaque; how many it did: all but the
     // last few, or none. `ra`, `ga` and `ba`: the colour's channels times its
     // alpha; `na`: 255 less its alpha.
-    fun blend_opaque(var self, at: int, n: int, ra: int, ga: int, ba: int, na: int) -> int {
+    priv fun blend_opaque(var self, at: int, n: int, ra: int, ga: int, ba: int, na: int) -> int {
         // looked at first and then blended: a loop that may stop at a pixel
         // keeps the checks of its list inside
         let (colours, ones) = (uint32x4.splat(0x00ffffffu32), uint32x4.splat(0xffffffffu32))
@@ -188,7 +188,7 @@ impl [uint8] {
     // nor transparent. Each result is a quotient of whole numbers below 2^24,
     // rounded down: a float32 holds them exactly, and its quotient reaches the
     // next whole number only where the true one does.
-    fun blend_any(var self, at: int, n: int, ra: int, ga: int, ba: int, na: int) -> int {
+    priv fun blend_any(var self, at: int, n: int, ra: int, ga: int, ba: int, na: int) -> int {
         let (byte, bias) = (uint32x4.splat(255u32), float32x4.splat(127.0f32))
         let (all, keep) = (float32x4.splat(255.0f32), float32x4.splat(na as float32))
         let (r, g, b) = (float32x4.splat((ra * 255) as float32), float32x4.splat((ga * 255) as float32), float32x4.splat((ba * 255) as float32))
@@ -214,7 +214,7 @@ impl [uint8] {
     // Lays `n` RGBA pixels of `src`, from element `at` on, over the ones of
     // this list from element `to` on, their alpha times `cov` of 255:
     // source-over, each value rounded once from the exact result.
-    fun blend_over(var self, to: int, src: [uint8], at: int, n: int, cov: int) {
+    priv fun blend_over(var self, to: int, src: [uint8], at: int, n: int, cov: int) {
         var done = 0
         if native() {
             let (colours, ones) = (uint32x4.splat(0x00ffffffu32), uint32x4.splat(0xffffffffu32))
@@ -301,7 +301,7 @@ impl [int32] {
     // self[to + i] = xs[at + i] for `n` numbers, sixteen at once, where the
     // elements of `xs` are samples of one byte; how many it did: all but the
     // last few, or none.
-    fun take_bytes<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
+    priv fun take_bytes<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
         if !native() || __plain_size(xs) != 1 || !inside(xs.len(), at, 0, n, 1) { return 0 }
         let src = __list_addr(xs) + 16 + at as int64
         for q in 0..n / 16 {
@@ -320,7 +320,7 @@ impl [int32] {
 impl<T> [T] {
     // The other way round: self[to + i] is `xs[i] >> by`, plus `add`, or the
     // nearest from 0 to 255.
-    fun put_bytes(var self, to: int, xs: [int32], by: int = 0, add: int16 = 0) -> int {
+    priv fun put_bytes(var self, to: int, xs: [int32], by: int = 0, add: int16 = 0) -> int {
         let n = xs.len()
         if !native() || __plain_size(self) != 1 || n < 16 || !inside(self.len(), to, 0, n, 1) { return 0 }
         // a write through the list makes it unshared first
@@ -342,7 +342,7 @@ impl<T> [T] {
 impl [float64] {
     // self[to + i] = xs[at + i] for samples of one byte, sixteen at once: how
     // many of the `n` it did, all but the last few, or none.
-    fun take_bytes_as_floats<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
+    priv fun take_bytes_as_floats<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
         if !native() || __plain_size(xs) != 1 || !inside(xs.len(), at, 0, n, 1) { return 0 }
         let src = __list_addr(xs) + 16 + at as int64
         for q in 0..n / 16 {
@@ -364,7 +364,7 @@ impl [float64] {
     }
 
     // The same for `uint16` samples, eight at once.
-    fun take_shorts_as_floats<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
+    priv fun take_shorts_as_floats<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
         if !native() || __plain_size(xs) != 2 || !inside(xs.len(), at, 0, n, 1) { return 0 }
         let src = __list_addr(xs) + 16 + 2 * at as int64
         for q in 0..n / 8 {
@@ -381,7 +381,7 @@ impl [float64] {
     }
 
     // The same for `float32` samples, four at once; `xs` holds these.
-    fun take_singles<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
+    priv fun take_singles<T>(var self, to: int, xs: [T], at: int, n: int) -> int {
         if !native() || __plain_size(xs) != 4 || !inside(xs.len(), at, 0, n, 1) { return 0 }
         let src = __list_addr(xs) + 16 + 4 * at as int64
         for q in 0..n / 4 {
@@ -403,7 +403,7 @@ fun half_up(a: float64x2, b: float64x2) -> int32x4 {
 impl<T> [T] {
     // self[to + i] = the number xs[i] rounded, halves up, and the nearest from
     // 0 to 255, 0 for a NaN: how many it did, all but the last few, or none.
-    fun put_floats_as_bytes(var self, to: int, xs: [float64]) -> int {
+    priv fun put_floats_as_bytes(var self, to: int, xs: [float64]) -> int {
         let n = xs.len()
         if !native() || __plain_size(self) != 1 || n < 16 || !inside(self.len(), to, 0, n, 1) { return 0 }
         // a write through the list makes it unshared first
@@ -420,7 +420,7 @@ impl<T> [T] {
     }
 
     // The same for `uint16` samples, up to 65535, eight at once.
-    fun put_floats_as_shorts(var self, to: int, xs: [float64]) -> int {
+    priv fun put_floats_as_shorts(var self, to: int, xs: [float64]) -> int {
         let n = xs.len()
         if !native() || __plain_size(self) != 2 || n < 8 || !inside(self.len(), to, 0, n, 1) { return 0 }
         self[to] = self[to]
@@ -437,7 +437,7 @@ impl<T> [T] {
 
     // self[to + i] = the `float32` nearest xs[i], four at once; `self` holds
     // these.
-    fun put_singles(var self, to: int, xs: [float64]) -> int {
+    priv fun put_singles(var self, to: int, xs: [float64]) -> int {
         let n = xs.len()
         if !native() || __plain_size(self) != 4 || n < 4 || !inside(self.len(), to, 0, n, 1) { return 0 }
         self[to] = self[to]
@@ -470,7 +470,7 @@ impl<T> [T] {
     // bytes. Runs that don't lie in their list fail as a loop does, at the
     // first bad index.
     #track_caller
-    fun copy_runs(var self, to: int, to_step: int, src: [T], start: int, start_step: int, n: int, rows: int) {
+    priv fun copy_runs(var self, to: int, to_step: int, src: [T], start: int, start_step: int, n: int, rows: int) {
         if n <= 0 || rows <= 0 {
             return
         }
@@ -505,7 +505,7 @@ impl<T> [T] {
     // from `start` on, to this list from `to` on, `step` elements apart. False,
     // and nothing done, if a pixel isn't 3, 4, 8 or 16 bytes or one lies outside
     // its list.
-    fun move_pixels(var self, to: int, step: int, src: [T], start: int, count: int, ch: int) -> bool {
+    priv fun move_pixels(var self, to: int, step: int, src: [T], start: int, count: int, ch: int) -> bool {
         let size = __plain_size(self)
         let pixel = size * (ch as int64)
         if (pixel != 3 && pixel != 4 && pixel != 8 && pixel != 16) || count <= 0 || !inside(src.len(), start, ch, ch, count)
