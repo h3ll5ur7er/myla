@@ -5069,6 +5069,7 @@ fun lp(tok: str) -> str {
 #test(Want { kind: 7, t: Type.TTuple([Type.TInt(32, true), Type.TStr]), clone: false })["__eq_.T4.i324.str"]
 #test(Want { kind: 8, t: Type.TTuple([Type.TChar]), clone: false })["__thash_.T5.char"]
 #test(Want { kind: 14, t: Type.TList(Type.TStr), clone: false })["__krepr_.L4.str"]
+#test(Want { kind: 15, t: Type.TStr, clone: false })["__object_.str_format"]
 pub fun type_job_name(w: Want) -> str {
     if w.kind == 8 { return "__thash_" + mono_token(w.t) }
     if w.kind == 9 { return "__khash_" + mono_token(w.t) }

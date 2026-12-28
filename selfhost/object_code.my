@@ -20,13 +20,14 @@
 //   address of the value in the cell and each argument as a word that the
 //   caller keeps. Most methods are compiled that way; the others get an
 //   adapter (`object_adapter_ir`).
+// - `Format`: a hole and `print` call it, and the built-in types' is made here
+//   (`note_format`, `builtin_format_ir`, MYLA-2447).
 
 from .ast import Expr, ExprKind, FunData, DeclKind
-from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type
+from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type, is_printable
 from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, mono_token, recv_by_address, type_job_name
 from .ir import Inst, Term, Intrinsic
 from .lower import Lower, Routine, CallTarget, Want, routine
-from .checker import is_printable
 from .objects import is_object, trait_of
 from .parser import expr_of  // for the cases
 
