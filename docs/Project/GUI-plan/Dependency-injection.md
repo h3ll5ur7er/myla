@@ -6,16 +6,16 @@ How code gets the services it uses (a clock, an HTTP client, a store, a logger) 
 
 ## Where Myla stands
 
-Myla has no global variables, no trait objects and no reflection, so the two usual mechanisms don't exist: a global registry ("service locator") and a container that builds objects from their constructors' types at run time. What it has instead is that **every dependency is already a parameter**: a function can only reach what it was given. Injection in Myla isn't about making dependencies visible, it is about making the passing cheap and the swapping possible.
+Myla has no global variables and no reflection, so the two usual mechanisms don't exist: a global registry ("service locator") and a container that builds objects from their constructors' types at run time. What it has instead is that **every dependency is already a parameter**: a function can only reach what it was given. Injection in Myla isn't about making dependencies visible, it is about making the passing cheap and the swapping possible.
 
 Two things work against that today:
 
 - **The standard library's effects are free functions.** `time.now_ms()`, `fs.read_to_string(p)`, `http.get(url)`, `random.seeded(n)`: a function that calls them can't be given others. The `Read` and `Write` traits are the exception, and the model to follow.
 - **Passing is by hand**, through every function between the one that provides and the one that uses.
 
-## Three forms that work today
+## Four forms that work today
 
-All three ran on 2026-11-18 at `c507ef2`, under `myla run`, `myla test` and natively.
+The first three ran on 2026-11-18 at `c507ef2`, under `myla run`, `myla test` and natively. The fourth came with trait objects ([[Project/Proposals/Trait-objects]]) in December 2026; its program below is run by the doc-block tests.
 
 ### 1. A record of functions
 
@@ -53,7 +53,7 @@ async fun saves_what_it_fetched() {
 ```
 
 - A field that holds a function is called like a method (`d.http.get(url)`, D178), so the use site reads as an object's.
-- It is the only form that covers **async services** and **actors**: a trait can't have async methods ([[MYLA-434]]) and `impl Saver for Notes` on an actor is `an actor can't implement a trait`.
+- It is the only form that covers **async services** and **actors**: a trait can't have async methods yet ([[MYLA-434]], [[MYLA-2449]]) and `impl Saver for Notes` on an actor is `an actor can't implement a trait`.
 - One `Deps` struct for the program keeps signatures short: one parameter, not five.
 - The cost: a record per service written by hand beside its implementation, an indirect call, and a struct literal that names every field (no defaults, no `..base`), so a test that fakes one service of ten spells ten.
 
@@ -83,15 +83,61 @@ greet<German>("Myla")
 
 It suits stateless policies (a locale's formats, a platform's conventions, a codec). A fake that has to remember what it was called with can't be one, since a type has no state.
 
+### 4. An object
+
+The service is a trait, and what holds it says `any Clock`: a value of any type with the trait. The program and its test name the same type `Deps`, without a type parameter.
+
+```myla
+trait Clock {
+    fun now_ms(self) -> int64
+}
+
+trait Rates {
+    fun rate(self, currency: str) -> float
+}
+
+struct Fixed { at: int64 }
+
+impl Clock for Fixed {
+    fun now_ms(self) -> int64 { return self.at }
+}
+
+struct Table { rows: [str: float] }
+
+impl Rates for Table {
+    fun rate(self, currency: str) -> float { return self.rows.get_or(currency, 1.0) }
+}
+
+struct Deps { clock: any Clock, rates: any Rates }
+
+fun line(d: Deps, amount: float, to: str) -> str {
+    return f"{amount * d.rates.rate(to):.2} {to} at {d.clock.now_ms()}"
+}
+
+fun main() {
+    let fake = Deps { clock: Fixed { at: 7 }, rates: Table { rows: ["CHF": 0.9] } }
+    print(line(fake, 10.0, "CHF"))
+}
+// output:
+// 9.00 CHF at 7
+```
+
+The program itself writes `Deps { clock: SystemClock {}, rates: file_rates() }`.
+
+- **The natural form for a service that answers at once**: a clock, a table of rates, a formatter. A provider is an ordinary struct with an `impl`; nothing is written twice, as a record beside its implementation is.
+- **Not for async services and actors**, as form 2 ([[MYLA-2449]]). `lib/ui`'s timer example keeps its record for that reason: its clock's `sleep` is async.
+- **An object is a value.** Two holders of one `any Store` have two stores, and a job gets a copy. A fake that remembers what it was called with, and is looked at afterwards, is an actor behind a record (form 1).
+- An object isn't `Eq`, so it belongs in the dependencies and not in the model, as a function does.
+
 ### Which, when
 
-| | Record of functions | Bound | Type alone |
-| --- | --- | --- | --- |
-| Async, actors | yes | no | no |
-| State in the provider | yes (captured) | yes | no |
-| Changes signatures on the way | one parameter | a type parameter and a parameter | a type parameter |
-| Cost of a call | indirect | direct, inlined | direct, inlined |
-| Best for | Application services, anything faked in tests | Hot paths, streams | Policies |
+| | Record of functions | Bound | Type alone | Object |
+| --- | --- | --- | --- | --- |
+| Async, actors | yes | no | no | not yet |
+| State in the provider | yes (captured) | yes | no | yes, a copy for each holder |
+| Changes signatures on the way | one parameter | a type parameter and a parameter | a type parameter | one parameter |
+| Cost of a call | indirect | direct, inlined | direct, inlined | indirect, less than a record's |
+| Best for | Async services, actors | Hot paths, streams | Policies | Services that answer at once |
 
 ## In the GUI
 
@@ -154,9 +200,8 @@ Zero language cost: the loader already takes another file for a module per targe
 | Change | Helps |
 | --- | --- |
 | Struct field defaults or a copy-with expression (`Deps { ..real, clock: fixed }`) | A test replaces one service and keeps the rest; also on [[Project/GUI-plan/Data-bindings]] and [[Project/GUI-plan/Styling]] |
-| Async methods in traits ([[MYLA-434]]) and traits for actors | Form 2 for async services; a record wouldn't have to be written beside every actor |
+| Async methods in traits ([[MYLA-434]]) and traits for actors | Forms 2 and 4 for async services; a record wouldn't have to be written beside every actor |
 | A derive that writes the record for a trait or an actor (`#derive(Service)`) | The boilerplate of form 1 |
-| Trait objects | A service is `any Http`; forms 1 and 2 become one |
 | std's effects behind values (`time.system()`, `fs.local()`, `http.client()` as records or traits, the free functions kept as shorthands for them) | Library code can be given a clock or a file system; std's own modules become testable without a real one |
 
 ### Not proposed
@@ -167,7 +212,7 @@ Zero language cost: the loader already takes another file for a module per targe
 
 ## Recommendation
 
-1. **Now, as a convention**: records of functions gathered in one `Deps` struct, passed explicitly; documented with the test pattern above. The GUI framework takes it as `D` and keeps services out of the model.
+1. **Now, as a convention**: one `Deps` struct, passed explicitly, with a field for each service: an object for one that answers at once, a record of functions for an async one or an actor; documented with the test pattern above. The GUI framework takes it as `D` and keeps services out of the model.
 2. **In std, gradually**: the effectful modules offer their service as a value beside their free functions, starting with what tests fake most (the clock, random, HTTP, the file system).
 3. **Context parameters (A)** as a language proposal of their own, decided with named arguments, since both are filled in by the checker at the call and their syntax should agree. It is small (no new node reaches the backends) and general.
 4. **Module replacement (B)** if std's own tests want it; it is independent of the rest.

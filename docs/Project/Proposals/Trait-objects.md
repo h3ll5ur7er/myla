@@ -118,6 +118,8 @@ trait Rows {
 struct TreeSpec { rows: any Rows, open: [str] }
 ```
 
+**Tried on 28 December 2026 and not kept:** no slower, but 16 lines longer ([below](#first-uses-measured)).
+
 **Children themselves need nothing.** `[View]` already mixes texts, buttons and stacks: `View` is one type over the enum `Kind` ([[lib/ui/view.my]]), and matching, layout and the semantic tree all `match` on it. That should stay. What an object would add is one open door in the closed enum, `Kind.Custom(any Layout)`, for a program's own layout or shape.
 
 ### A list of handlers from different packages
@@ -485,7 +487,41 @@ Steps 1 to 6 are one feature: until step 5 is in, `myla build` refuses a program
 
 **Tests.** The error corpus, a file for each message. A generated suite beside the deep-copy one ([[tests/burn/test_generated_deep_copies.py]]): random types behind a trait, copied, changed, nested in lists and options, made of several traits and narrowed to fewer, sent to tasks; interpreter and all targets must print the same, and the heap must be empty at the end. The bootstrap's fixed point covers "programs without objects don't change".
 
-**Seeds.** None of the steps needs one. The compiler gains a feature it doesn't use itself. An old seed refuses `any Read` in what it compiles, which is [[selfhost/gen_main.my]], [[tools/embed/main.my]] and the std modules they import. There a `Stage:` commit has to come first, at the beginning of a round (D787), and no step above wants it there. By [[scripts/bootstrap.sh]] lib/ui is only parsed, by the current parser, so step 8 should need none either. That is read from the script, not tried.
+**Seeds.** None of the steps needs one. The compiler gains a feature it doesn't use itself. An old seed refuses `any Read` in what it compiles, which is [[selfhost/gen_main.my]], [[tools/embed/main.my]] and the std modules they import. There a `Stage:` commit has to come first, at the beginning of a round (D787), and no step above wants it there. By [[scripts/bootstrap.sh]] lib/ui is only parsed, by the current parser, so step 8 needs none either. Tried ([below](#first-uses-measured)): it holds.
+
+### First uses, measured
+
+Step 8 ([[MYLA-2448]]), 28 December 2026 at `6668566b`. **No code of lib/ui changed.**
+
+**lib/ui may use `any` without a `Stage:` commit.** With `TreeRows` as an object in [[lib/ui/containers.my]], `scripts/bootstrap.sh` reached its fixed point and `scripts/check-seed.sh` exited with 0. The seed's compiler refuses such a program (`expected '=' in variable declaration, found 'Named'`), but it never gets lib/ui: it compiles [[selfhost/gen_main.my]] and [[tools/embed/main.my]], and the tools carry lib/ui as text. A program built with the carried library ran, and `tests/ui/containers_test.my` passed interpreted and on all four targets. The compiler and lib/std still can't use `any`.
+
+**`TreeRows` three ways.** The program draws a tree of 10,000 or 100,000 roots, three of them expanded, in a window of 800 by 600 pixels. Instructions are callgrind's, times the median of 15 runs on a loaded machine (a single notch over 100,000 roots took up to 1.7 times the median).
+
+| | Function fields (kept) | A trait and an object | Lists, and two functions |
+| --- | --: | --: | --: |
+| Lines, against today | | +16 | -13 |
+| 10,000: start and two frames, million instructions | 37.11 | 37.06 | 37.09 |
+| 10,000: a wheel's notch | 9.96 | 9.94 | 9.95 |
+| 100,000: start and two frames | 190.99 | 190.94 | 190.96 |
+| 100,000: a wheel's notch | 59.75 | 59.73 | 59.74 |
+| 100,000: a notch, ms | 8.3 | 8.9 | 8.4 |
+| Code of the program, bytes | 1,253,132 | 1,251,092 | 1,252,490 |
+| Code of `examples/ui_todo.my`, which has no tree | 2,395,748 | 2,396,783 | 2,397,846 |
+
+- **The object isn't faster in a way that shows.** A frame builds some fifteen rows. Of all instructions at 100,000 roots, 86 % go into listing the nodes shown (`tree`'s `flatten`), which is the same in all three.
+- **It is longer** because each method is written twice, in the trait and in the impl, and the values the closures captured become a struct's fields. A closure needs neither. An object is shorter only when a trait has several implementations, or when the struct and its impl exist anyway. Here there is one.
+- **The third column needs no object.** Keys, depths and parents are lists whose type doesn't depend on the tree's `T`; only two of the six functions do. That is the shorter form, proposed as [[MYLA-2482]].
+
+**Where else functions in a struct, or an enum, stand in for an object:**
+
+| Place | Now | As an object | |
+| --- | --- | --- | --- |
+| `ListSpec` and `ListInfo` in [[lib/ui/list.my]]: `build`, `key_at`, `find` | 5 fields and 11 lines of closures | some 25 lines longer (an estimate, not written): a trait, a struct for a list's items, impls for a list, a tree's rows and an empty tree | no |
+| `Styles` in [[lib/ui/controls.my]] | 9 functions | each is set by itself (`.toggle_style(f)`) and has one job | no |
+| `DropSpec`, `TargetInfo` in [[lib/ui/dnd.my]] | 3 and 2 functions | the program hands them over as closures | no |
+| `Asks`, `BoardAsks` in `examples/genbeya_lite` | 4 functions each, a literal of one or two lines at each use | each literal would become a struct and an impl | no |
+| `Clock` in [[examples/ui_timer.my]] | 2 functions | both are async | after [[MYLA-2449]] |
+| `Socket` and `Conn` in [[lib/ui/automation.my]] | 89 lines: two enums whose methods `match` on TCP or Unix, with the same body in both arms | the natural use, but `accept`, `read` and `say` are async | after [[MYLA-2449]]: [[MYLA-2483]] |
 
 ## 7. With other features
 
