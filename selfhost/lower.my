@@ -2070,15 +2070,13 @@ impl Lower {
                 ExprKind.Name(n) => self.lookup(n)
                 _ => -1
             }
-            var dst = -1
             if local >= 0 && self.f.slots[local].owns {
                 self.add(Inst.DropSlot(t, local))
-                dst = self.slot_addr(local)
+                self.add(Inst.Copy(self.slot_addr(local), self.offset(done, self_off), cg.size(t)))
             } else {
-                dst = self.place(cg, argv[0])
-                if cg.owns_heap(t) { self.add(Inst.DropAt(t, dst)) }
+                let dst = self.value_place(cg, t, argv[0])
+                self.replace_value(cg, t, dst, self.offset(done, self_off))
             }
-            self.add(Inst.Copy(dst, self.offset(done, self_off), cg.size(t)))
             self.add(Inst.Rt(-1, "__free", [done]))
         }
     }
@@ -2836,16 +2834,43 @@ impl Lower {
             self.add(Inst.Store(local, v))
             return
         }
-        if local >= 0 && cg.is_boxed(t) {
-            let d = self.unsupported("an assignment to a recursive enum through a parameter")
-            return
-        }
         // a member (or what a `var self` parameter points at): the value
         // first, then the place, which may still return early (`?`)
         let staged = self.stage(cg, t, value)
         let dst = self.place(cg, target)
+        if local >= 0 && is_aggregate(t) {
+            // the parameter points at the value itself, a recursive enum's
+            // too, whose members are boxes (MYLA-2475)
+            self.replace_value(cg, t, dst, staged.1)
+            self.moved(staged.0)
+            return
+        }
         if cg.owns_heap(t) { self.add(Inst.DropAt(t, dst)) }
         self.store_staged(cg, t, dst, staged)
+    }
+
+    // The value of type `t` at `dst` (not a member's box) released, and the
+    // one at `src` moved there.
+    fun replace_value(var self, cg: CodeGen, t: Type, dst: int32, src: int32) {
+        if cg.is_boxed(t) {
+            // (`drop T [%p]` releases a member, a word pointing at a box)
+            self.wants.push(Want { kind: 4, t: t, clone: false })
+            self.add(Inst.Rt(-1, cg.walk_label(t, false), [dst]))
+        } else if cg.owns_heap(t) { self.add(Inst.DropAt(t, dst)) }
+        self.add(Inst.Copy(dst, src, cg.size(t)))
+    }
+
+    // The address of the value itself at the place `e` of the aggregate type
+    // `t`, for a `var self` method to write: a recursive enum's in a member
+    // is in the member's box, which gets no other holder first (MYLA-2475).
+    #test(lower_on(), codegen_on("enum E { A, B(int) }"), Type.TEnum("E", []), expr_of("(a, 'c')"))[0]
+    fun value_place(var self, cg: CodeGen, t: Type, e: Expr) -> int32 {
+        let p = self.place(cg, e)
+        let held = match e.kind { ExprKind.Name(n) => true, _ => !cg.is_boxed(t) }
+        if held { return p }
+        let box = self.temp(Type.TPtr)
+        self.add(Inst.Cow(box, t, p))
+        return box
     }
 
     // `target op= rhs` (`fused_compound`) at a scalar or a string of type `t`:
@@ -4733,7 +4758,7 @@ impl Lower {
             // a method writing its receiver writes the place it names, each
             // list on the way made unshared first (MYLA-143): a copy of the
             // list must not see the write
-            else if i == 0 && root != "" && is_aggregate(params[0]) && self.lookup(root) >= 0 { vals.push(self.place(cg, argv[0])) }
+            else if i == 0 && root != "" && is_aggregate(params[0]) && self.lookup(root) >= 0 { vals.push(self.value_place(cg, params[0], argv[0])) }
             else if is_aggregate(params[i]) { vals.push(self.addr(cg, argv[i])) }
             else {
                 let v = self.expr(cg, argv[i])
@@ -7995,10 +8020,10 @@ impl Lower {
 }
 
 // A copy-on-write clone (`__clone_list_<E>`, `__clone_map_<K>_<V>`,
-// `__sb_clone`; `t` the list's, map's or builder's type): the shared cell
-// given copied into a new one (count 1), each element or occupied slot it
-// now shares retained, the original's count down by one (the caller saw it
-// above 1); the copy returned.
+// `__clone_box_<E>`, `__sb_clone`; `t` the list's, map's, recursive enum's or
+// builder's type): the shared cell given copied into a new one (count 1), each
+// element, occupied slot or payload it now shares retained, the original's
+// count down by one (the caller saw it above 1); the copy returned.
 pub fun clone_ir(cg: CodeGen, t: Type, name: str) -> IrFunc {
     let i64 = Type.TInt(64, true)
     var lw = routine(name, Some(i64))
@@ -8023,6 +8048,8 @@ pub fun clone_ir(cg: CodeGen, t: Type, name: str) -> IrFunc {
                 lw.each_entry(cg, sc, 8, cg.map_slot_size(t), true, kt, vt, true)
             }
         },
+        // a recursive enum's box
+        Type.TEnum(n, args) => { lw.add(Inst.Retain(t, lw.read_cell(sc))) },
         _ => {},
     }
     lw.add(Inst.Intr(-1, Intrinsic.RcDec, [lw.read_cell(sp)]))

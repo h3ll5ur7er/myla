@@ -1944,12 +1944,15 @@ impl CodeGen {
         self.need_clone.push(t)
     }
 
-    // The clone routine for a list/map/builder cow site.
+    // The clone routine for a cow site: a list's, a map's, a recursive
+    // enum's box's or a builder's.
     #test(codegen_on("[int]"), Type.TSB)["__sb_clone"]
+    #test(codegen_on("[int]"), Type.TEnum("List", []))["__clone_box_List"]
     fun clone_call_name(self, t: Type) -> str {
         return match t {
             Type.TList(e) => "__clone_list_" + mono_token(e),
             Type.TMap(k, v) => "__clone_map_" + map_token(k, v),
+            Type.TEnum(n, a) => "__clone_box_" + mono_token(t),
             Type.TSB => "__sb_clone",
             Type.TAny(traits) => "__object_copy",
             _ => "__sb_clone",
