@@ -4,7 +4,7 @@ What it would mean for Myla to let a trait be used as a type: a parameter, a fie
 
 **Revised on 28 December 2026** after the owner's first answers. D906: several traits are allowed, `Read + Seek`, as in a bound; the first version of this page had refused it. D898, the spelling, is open: section 2 compares `any Shape` with the bare name `Shape`. The other sections write `any`; with the bare name, leave the word out. The rest isn't decided.
 
-**Being built** since 28 December 2026: D897 to D909 decide it, with `any` as the spelling. Steps 1 and 2 of section 6 are in ([[MYLA-2441]], [[MYLA-2442]]): `myla check` knows the type, `myla interp` and `myla test` run it, and whatever compiles refuses it with a message until step 5. How it is made: [[Architecture/Type-checker]] and [[Architecture/Interpreter]].
+**Being built** since 28 December 2026: D897 to D909 decide it, with `any` as the spelling. Steps 1 to 5 of section 6 are in ([[MYLA-2441]] to [[MYLA-2445]]): the checker, the interpreter and native code on every target, but for an object with `Format` among its traits, which only the interpreter runs until step 7 (D930). How it is made: [[Architecture/Type-checker]], [[Architecture/Interpreter]] and [[Architecture/Native-backend#trait-objects]], with the calls measured again.
 
 [TOC]
 

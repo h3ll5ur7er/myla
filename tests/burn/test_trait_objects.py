@@ -22,7 +22,7 @@ import unittest
 
 from ._differential import CHECKED, INTERPRETED, NATIVE, check, driver, ending, run_all
 from ._native import (CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, X86_REASON, build_and_run_full, check_file, run_file_both_now,
-                      run_source_both_now, selfhost_run, target_flags, write_program)
+                      run_source_both_now, selfhost_run, write_program)
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 RUNNERS = [INTERPRETED, NATIVE, CHECKED]
@@ -522,6 +522,21 @@ impl Lanes39 for Named39 {
 """)
 case("a_trait_without_methods", "let xs: [any Mark40] = [1, Circle { r: 1 }]\nlet y: any Mark40 + Shape = Circle { r: 2 }\nprint(f\"{xs.len()} {y.area()}\")", "2 12",
      "trait Mark40 {}\nimpl Mark40 for int {}\nimpl Mark40 for Circle {}")
+case("methods_named_like_the_table_s_routines", "var a: any Copies43 = \"s\"\nlet b = a\nprint(a.copy() + a.env_drop() + a.table())\nprint(b.copy())", "ses1\ns", """
+trait Copies43 {
+    fun copy(self) -> str
+    fun env_drop(var self) -> str
+    fun table(self) -> str
+}
+impl Copies43 for str {
+    fun copy(self) -> str { return self }
+    fun env_drop(var self) -> str {
+        self = self + "1"
+        return "e"
+    }
+    fun table(self) -> str { return self }
+}
+""")
 case("a_recursive_enum_of_objects", """
 let leaf: any Tree41 = Node41.Leaf
 let t: any Tree41 = Node41.Fork(Node41.Leaf, f"q{1}", Node41.Of(leaf, Node41.Leaf))
@@ -867,7 +882,7 @@ class Programs(unittest.TestCase):
         self.assertEqual(tables, {
             "One": [*plain, "One.a"],
             "Two": ["__object_Two_env_drop", "0", "0", "__object_Two_copy", "Two.a", "Two.b", "Two.c"],
-            ".i32": [*plain, "__object_.i32_a"]})
+            ".i32": [*plain, "__object_.i32.a"]})
         self.assertEqual(run_source_both_now(source), ("11\n", "", 0))
 
     def test_a_case_s_arguments(self) -> None:
@@ -880,7 +895,7 @@ class Programs(unittest.TestCase):
                   'fun names(r: Room) -> str { return r.who.map((w) => w.name()).join("") }\n')
         with tempfile.TemporaryDirectory() as tmp:
             path = write_program(tmp, source)
-            for how in ([], ["--native", *target_flags()]):
+            for how in ([], ["--native"]):
                 with self.subTest(how=how):
                     proc = subprocess.run([selfhost_tool("main"), "test", path, *how, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
                     self.assertIn("2/3", proc.stdout + proc.stderr)

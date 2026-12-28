@@ -35,6 +35,35 @@ fun div64(a: int64, b: int64) -> str {
     return f"{a / b},{a % b}"
 }
 
+// A call through a method table (`calltable`, D905): the words as a call by
+// name passes them, more than go in registers, each scalar in its canonical
+// form, and results of each kind.
+trait Mixed {
+    fun mix(self, a: int8, b: uint8, c: float32, d: float, e: bool, f: char, g: uint64, h: int16, i: str) -> str
+    fun low(self, k: int8) -> int8
+    fun half(self, x: float32) -> float32
+    fun both(self, n: int64) -> (int64, str)
+    fun set(var self, n: int16)
+}
+
+struct Wide { n: int64, s: str }
+
+impl Mixed for Wide {
+    fun mix(self, a: int8, b: uint8, c: float32, d: float, e: bool, f: char, g: uint64, h: int16, i: str) -> str { return f"{a} {b} {c} {d} {e} {f} {g} {h} {i}{self.n}" }
+    fun low(self, k: int8) -> int8 { return k }
+    fun half(self, x: float32) -> float32 { return x / 2.0f32 }
+    fun both(self, n: int64) -> (int64, str) { return (self.n - n, self.s) }
+    fun set(var self, n: int16) { self.n = n as int64 }
+}
+
+impl Mixed for int16 {
+    fun mix(self, a: int8, b: uint8, c: float32, d: float, e: bool, f: char, g: uint64, h: int16, i: str) -> str { return f"{self} {a} {b} {h} {i}" }
+    fun low(self, k: int8) -> int8 { return k }
+    fun half(self, x: float32) -> float32 { return self as float32 * x }
+    fun both(self, n: int64) -> (int64, str) { return (self as int64, "") }
+    fun set(var self, n: int16) { self = n }
+}
+
 fun main() {
     // `/` toward zero, `%` with the dividend's sign
     let b8: [int8] = [-128, -1, 7, -2]
@@ -61,6 +90,15 @@ fun main() {
     print(f"{ws[0] as int8} {ws[0] as uint8} {ws[1] as uint16} {ws[2] as int16} {ws[1] as uint64} {ws[1] as int64}")
     let fl = [2.5, -2.5, 1e10, -1e10, 0.0]
     print(f"{fl[0] as int8} {fl[1] as int8} {fl[2] as int8} {fl[3] as uint8} {fl[2] as int} {fl[3] as int} {(fl[4] / fl[4]) as int16}")
+    // through a method table
+    var ms: [any Mixed] = [Wide { n: 1, s: "w" }, b8[0] as int16]
+    for i in 0..2 {
+        print(ms[i].mix(b8[0], 255u8, fs[2], fl[1], true, cs[2], ws[1] as uint64, -300i16, "x"))
+        let (n, s) = ms[i].both(b64[1])
+        print(f"{ms[i].low(b8[0]) == b8[0]} {ms[i].half(fs[2])} {n} {s}")
+        ms[i].set(-32767i16)
+        print(ms[i].both(0i64).0)
+    }
 }
 """
 
@@ -72,6 +110,12 @@ true 9223372036854775808 9223372036854775808 1.4142135623730951 true
 16777216 0.010000001 0.010000000298023226
 44 44 65535 -1 18446744073709551615 -1
 2 -2 127 0 2147483647 -2147483648 0
+-128 255 0.1 -2.5 true 😀 18446744073709551615 -300 x1
+true 0.05 2 w
+-32767
+-128 -128 255 -300 x
+true -12.8 -128 
+-32767
 """
 
 

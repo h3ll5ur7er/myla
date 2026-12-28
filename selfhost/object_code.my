@@ -296,7 +296,7 @@ impl CodeGen {
         var params: [Type] = []
         for p in sig.params { params.push(subst_type(p, sub)) }
         if self.takes_as_lent(sig, params) { return target }
-        let a = ObjectAdapter { name: format("{}_{}", name, m), target: target, sig: sig, params: params, ret: opt_subst_type(sig.ret, sub) }
+        let a = ObjectAdapter { name: format("{}.{}", name, m), target: target, sig: sig, params: params, ret: opt_subst_type(sig.ret, sub) }
         self.objects.adapters.push(a)
         return a.name
     }

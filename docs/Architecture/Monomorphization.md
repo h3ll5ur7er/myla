@@ -21,6 +21,7 @@ The Python backend did this in a separate pass instead (`src/myla/compiler/monom
 
 - a user struct or enum: its name (a generic one: its own mangled name, so `Box<Pair<int, str>>` nests);
 - a built-in type: `.` and its name (`.i32`, `.u8`, `.f64`, `.str`, `.char`, `.bool`, `.sb`); identifiers can't contain `.`, so these never collide with user names;
+- a trait object: `.A` and its traits', in the type's one order ([[MYLA-2443]]);
 - a tuple: `.T` and its elements' tokens; a list: `.L` and its element's; a map: `.M`, key, value; a function type: `.F`, its parameters, `R`, its return type (`.void` for none).
 
 So `Pair<A_B, C>` is `Pair__3A_B1C`, `Pair<A, B_C>` is `Pair__1A3B_C`, and `first<int, (int) -> int>` is `first__4.i3213.F4.i32R4.i32`. The per-type helpers (`__drop_list_…`, `__drop_map_…`) are named with the same tokens. (The Python backend spelled the built-in types out: `.int32`, `.float64`.)
