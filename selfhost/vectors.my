@@ -28,6 +28,22 @@ fun is_simds(cg: CodeGen, lanes: str, op: str) -> bool {
     return id < 0 || cg.path_of(id) == cg.simd_path
 }
 
+// Whether the method `field` of a list, as the checker names it, is
+// std.simd's `store`, not one of the program (MYLA-2435).
+fun is_simds_store(cg: CodeGen, field: str) -> bool {
+    if field != "store" && !field.starts_with("store$$") { return false }
+    let id = cg.decl_of("__list." + field)
+    return id >= 0 && cg.path_of(id) == cg.simd_path
+}
+
+// The method the call `e` names, `store` or its `apart_name`.
+fun called_field(e: Expr) -> str {
+    return match e.kind {
+        ExprKind.Call(callee, args, targs) => match callee.kind { ExprKind.GetField(recv, field) => field, _ => "" },
+        _ => "",
+    }
+}
+
 fun no_call() -> VecCall { return VecCall { op: "", lanes: "", args: [] } }
 
 impl Lower {
@@ -56,7 +72,7 @@ impl Lower {
                         }
                         let rt = cg.type_of(recv.id)
                         if is_vector(rt) && is_simds(cg, lanes_of(rt), field) { return VecCall { op: field, lanes: lanes_of(rt), args: with_receiver(recv, args) } }
-                        if field == "store" && args.len() == 2 && is_list_t(rt) && is_vector(cg.type_of(args[1].id)) {
+                        if args.len() == 2 && is_simds_store(cg, field) && is_list_t(rt) && is_vector(cg.type_of(args[1].id)) {
                             return VecCall { op: "store", lanes: lanes_of(cg.type_of(args[1].id)), args: with_receiver(recv, args) }
                         }
                     },
@@ -245,7 +261,7 @@ impl Lower {
     // way where the error is a caller's.
     fun vec_store(var self, cg: CodeGen, e: Expr, lanes: str, args: [Expr]) -> int32 {
         let root = place_root(args[0])
-        if root == "" || self.lookup(root) < 0 || self.caller >= 0 { return self.direct_call(cg, e, "__list.store", args, -1, false) }
+        if root == "" || self.lookup(root) < 0 || self.caller >= 0 { return self.direct_call(cg, e, "__list." + called_field(e), args, -1, false) }
         // (`args_before_place`: an argument may change the list's place)
         let late = args_before_place(args[0], args[1:], root)
         let recv = if late { self.held_receiver(cg, args[0], e.id) } else { args[0] }

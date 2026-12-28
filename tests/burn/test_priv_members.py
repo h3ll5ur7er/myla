@@ -25,7 +25,13 @@ test's own (the real lib/ui marks nothing until MYLA-1481):
   program's, a package's and std's of one name on one type run side by side,
   each module calling its own, a bound calling the trait's, the cases of
   `myla test` finding theirs; a method of the same package, or two public
-  ones, still repeat each other;
+  ones where both are seen, still repeat each other;
+- two public methods of one name on one type are a duplicate only where the
+  module of one sees the other's (MYLA-2435, D894): it imports it, itself or
+  passed on, or that one is implicit. Otherwise each package calls its own, a
+  third the one it imports, and a call that this doesn't decide is an error
+  naming both; std.simd's `store`, which most of std's picture modules load,
+  is the case at hand;
 - a failing `#test` case whose result holds a package's `priv` field reports
   the same value under `myla test` and `myla test --native` (the harness's
   generated code reads it, as the interpreter's report does);
@@ -53,6 +59,19 @@ SHAPES = os.path.join(_REPO, "examples", "errors", "packages", "shapes")
 # module of std that reaches them (D395: std is one package), and one with
 # `priv` and public methods on built-in types (MYLA-2391).
 STD_FILES = {
+    # loads `privlists`, and calls its public `stored`, for itself
+    "behind.my": """\
+import .privlists as lists
+
+pub fun told() -> str {
+    let say = [true].stored()
+    return say
+}
+""",
+    # passes it on
+    "facade.my": """\
+pub from .privlists import list_stored
+""",
     "privlists.my": """\
 impl [int] {
     priv fun add_ints(var self, k: int, twice: bool = false) {
@@ -410,6 +429,213 @@ fun main() {
 }
 """
 
+# --- two public methods of one name (MYLA-2435) --------------------------------
+
+# A second package, which gives `[int]` a public `total`, as `shapes.sums`
+# does; `tally.quiet` calls it without an import of its module.
+TALLY = {
+    "tally.my": """\
+impl [int] {
+    fun total(self) -> str {
+        return f"tally's, of {self.len()}"
+    }
+}
+
+pub fun tallied(xs: [int]) -> str {
+    return xs.total()
+}
+""",
+    "quiet.my": """\
+import .tally as t
+
+pub fun one() -> int {
+    return 1
+}
+""",
+}
+
+# The package's modules of them: `sums` a method, `vectors` one that uses
+# std.simd for itself.
+SUMS = """\
+impl [int] {
+    fun total(self) -> int {
+        var sum = 0
+        for x in self { sum += x }
+        return sum
+    }
+}
+
+pub fun summed(xs: [int]) -> int {
+    let sum = xs.total()
+    return sum
+}
+"""
+
+VECTORS = """\
+from std.simd import float32x4
+
+pub fun doubled(xs: [float32]) -> [float32] {
+    var out = xs
+    var i = 0
+    while i + 4 <= xs.len() {
+        let v = float32x4.load(xs, i)
+        out.store(i, v + v)
+        i += 4
+    }
+    return out
+}
+
+pub fun ones() -> float32x4 {
+    return float32x4.splat(1.0f32)
+}
+"""
+
+# The proposal's program: std.image loads std.simd.
+IMAGE_STORE = """\
+import std.image as image
+
+impl [int] {
+    #test([1, 2])[2]
+    #test([])[1]
+    fun store(self) -> int { return self.len() }
+}
+
+fun main() {
+    print([1, 2].store())
+}
+"""
+
+# std.simd used by a module of a package for itself, beside a method of its
+# `store`'s very shape: what the back ends make of the library's call is
+# nothing they may make of the program's.
+OWN_STORE = """\
+import shapes.vectors as vectors
+import std.behind as behind
+
+impl<T> [T] {
+    fun store<V>(var self, i: int, v: V) -> str {
+        return f"put at {i} of {self.len()}"
+    }
+
+    fun stored(self) -> str {
+        return "the program's"
+    }
+}
+
+fun main() {
+    var xs = [1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32]
+    print(xs.store(1, 7))
+    for x in vectors.doubled(xs) { print(x) }
+    print(xs[1])
+    let put = [1].stored()
+    print(put)
+    print(behind.told())
+}
+"""
+
+OWN_STORE_OUT = "put at 1 of 5\n2\n4\n6\n8\n5\n2\nthe program's\nstd's stored\n"
+
+# The same by a trait, whose method a bound's call finds; it is given a
+# vector, which the program has from the package.
+TRAIT_STORE = """\
+import shapes.vectors as vectors
+
+trait Keep<V> {
+    fun store(var self, i: int, v: V)
+}
+
+impl Keep<bool> for [float32] {
+    fun store(var self, i: int, v: bool) {
+        self[i] = if v { 9.0f32 } else { 0.0f32 }
+    }
+}
+
+trait Said {
+    fun stored(self) -> str
+}
+
+impl<T> Said for [T] {
+    fun stored(self) -> str { return f"a trait's, of {self.len()}" }
+}
+
+fun say<S: Said>(s: S) -> str { return s.stored() }
+
+fun main() {
+    var xs = [1.0f32, 2.0f32, 3.0f32, 4.0f32]
+    xs.store(1, true)
+    for x in vectors.doubled(xs) { print(x) }
+    print([1, 2].stored())
+    print(say([1, 2, 3]))
+}
+"""
+
+# A vector given to the program's own method, a trait's: no call of
+# std.simd's.
+VECTOR_KEPT = """\
+import shapes.vectors as vectors
+
+trait Keep<V> {
+    fun store(var self, i: int, v: V)
+}
+
+impl<T> Keep<T> for [T] {
+    fun store(var self, i: int, v: T) {
+        print(f"kept {i}")
+        self.push(v)
+    }
+}
+
+fun main() {
+    var xs = [vectors.ones()]
+    xs.store(7, vectors.ones())
+    print(xs.len())
+}
+"""
+
+# Two packages with a `total`, where the program imports a module of each
+# that has none: each package calls its own, and the program one of its own.
+TWO_PACKAGES = """\
+import tally.quiet as quiet
+import shapes.sums as sums
+
+fun main() {
+    print([1, 2, 3].total())
+    print(sums.summed([4, 5]))
+    print(quiet.one())
+}
+"""
+
+BOTH = ("import tally\nimport shapes.sums as sums\nfun main() {\n    print(tally.tallied([1]))\n    print(sums.summed([4, 5]))\n%s}\n")
+
+# Calls and declarations that are errors, each with its message and what its
+# notes have.
+UNCLEAR = {
+    # it imports both, or neither
+    "both_packages": (BOTH % "    print([1].total())\n",
+                      "ambiguous method 'total' for type '[T]': package 'tally' and package 'shapes' each have one\n",
+                      ["'total' for '[T]' is defined in package 'tally' at ", "'total' for '[T]' is defined in package 'shapes' at ",
+                       "help: import only the module whose 'total' this file calls"]),
+    "neither": ("import shapes.quiet as quiet\nimport tally.quiet as other\nfun main() {\n    let f = [1].total(_)\n}\n",
+                "ambiguous method 'total' for type '[T]': ",
+                ["in package 'tally' at ", "in package 'shapes' at ",
+                 "help: import the module whose 'total' this file calls"]),
+    # both imported: the program's is the duplicate, wherever it stands
+    "imports_std_simd": ("import std.simd as simd\nimpl [int] {\n    fun store(self) -> int { return 1 }\n}\nfun main() { }\n",
+                         "duplicate method 'store' for type '[T]'\n", ["--> {program}:3:5\n", "'store' for '[T]' is also defined in std.simd at "]),
+    "imports_a_package": ("import tally\nimpl [int] {\n    fun total(self) -> int { return 1 }\n}\nfun main() { }\n",
+                          "duplicate method 'total' for type '[T]'\n",
+                          ["--> {program}:3:5\n", "'total' for '[T]' is also defined in package 'tally' at "]),
+    # passed on by the module it imports
+    "passed_on": ("import std.facade as facade\nimpl [int] {\n    fun stored(self) -> int { return 1 }\n}\nfun main() { }\n",
+                  "duplicate method 'stored' for type '[T]'\n", ["--> {program}:3:5\n", "is also defined in std.privlists at "]),
+    # a name every program sees
+    "implicit": ("impl str {\n    fun trim(self) -> str { return self }\n}\nfun main() { }\n",
+                 "duplicate method 'trim' for type 'str'\n", ["is first defined in std.str, which every program sees, at "]),
+    # its arguments are the program's method's, not the library's
+    "the_program_s_arguments": ("import std.image as image\nimpl [int] {\n    fun store(self) -> int { return 1 }\n}\nfun main() {\n    print([1].store(1, 2))\n}\n",
+                                "method 'store' expects 0 argument(s), got 2\n", []),
+}
+
 # Names that still collide, and what a `priv` method still refuses.
 STILL_REFUSED = {
     "two_public": ("import std.privlists as lists\nimpl [int] {\n    fun stored(self) -> int { return 1 }\n}\nfun main() { }\n",
@@ -462,7 +688,10 @@ class PrivMembers(unittest.TestCase):
         for name in os.listdir(SHAPES):
             with open(os.path.join(SHAPES, name), encoding="utf-8") as fh:
                 cls._write(cls.shapes, {name: fh.read()})
-        cls._write(cls.shapes, {"derived.my": DERIVED, "words.my": WORDS})
+        cls._write(cls.shapes, {"derived.my": DERIVED, "words.my": WORDS, "sums.my": SUMS, "vectors.my": VECTORS,
+                                 "quiet.my": "import .sums as s\n"})
+        cls.tally = os.path.join(tmp, "tally")
+        cls._write(cls.tally, TALLY)
         cls.app = os.path.join(tmp, "app")
         os.makedirs(cls.app)
 
@@ -478,7 +707,7 @@ class PrivMembers(unittest.TestCase):
                 fh.write(text)
 
     def flags(self) -> list[str]:
-        return ["--stdlib", self.lib, "--package", f"shapes={self.shapes}"]
+        return ["--stdlib", self.lib, "--package", f"shapes={self.shapes}", "--package", f"tally={self.tally}"]
 
     def myla_cmd(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([self.myla, *args, *self.flags()], capture_output=True, text=True,
@@ -568,6 +797,67 @@ class PrivMembers(unittest.TestCase):
         self.assertIn(f"  --> {shown(path)}:3:5\n", proc.stderr)
         self.assertIn("note: 'stored' for '[T]' is also defined in std.privlists at ", proc.stderr)
         self.assertNotIn("  --> " + shown(self.lib), proc.stderr)
+
+    # --- two public methods of one name (MYLA-2435) -----------------------------
+
+    def cases_both_ways(self, path: str, passed: str) -> None:
+        interp = self.myla_cmd("test", path)
+        native = self.myla_cmd("test", path, "--native")
+        self.assertIn(passed, interp.stdout + interp.stderr)
+        self.assertEqual((native.stdout, native.returncode), (interp.stdout, interp.returncode), native.stderr)
+
+    def test_a_name_of_a_module_loaded_behind_the_program(self):
+        for module in ("std.image", "std.draw", "std.font", "std.window", "std.image.png"):
+            with self.subTest(module=module):
+                source = IMAGE_STORE.replace("std.image as image", module + " as m")
+                proc = self.myla_cmd("check", self.program("behind.my", source))
+                self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("ok\n", "", 0))
+        path = self.program("image_store.my", IMAGE_STORE)
+        self.assertEqual(self.run_both(path), ("2\n", "", 0))
+        self.cases_both_ways(path, "1/2 passed.")
+
+    def test_a_library_calls_its_own(self):
+        path = self.program("own_store.my", OWN_STORE)
+        self.assertEqual(self.run_both(path), (OWN_STORE_OUT, "", 0))
+
+    def test_a_trait_s_method_beside_a_library_s(self):
+        path = self.program("trait_store.my", TRAIT_STORE)
+        self.assertEqual(self.run_both(path), ("2\n18\n6\n8\na trait's, of 2\na trait's, of 3\n", "", 0))
+
+    def test_a_vector_given_to_the_program_s_method(self):
+        path = self.program("vector_kept.my", VECTOR_KEPT)
+        self.assertEqual(self.run_both(path), ("kept 7\n2\n", "", 0))
+
+    def test_two_packages_of_one_name(self):
+        path = self.program("two_packages.my", TWO_PACKAGES)
+        self.assertEqual(self.run_both(path), ("6\n9\n1\n", "", 0))
+        path = self.program("both_packages.my", BOTH % "")
+        self.assertEqual(self.run_both(path), ("tally's, of 1\n9\n", "", 0))
+
+    def test_what_the_imports_don_t_decide(self):
+        for name, (source, message, notes) in UNCLEAR.items():
+            with self.subTest(program=name):
+                path = self.program("unclear_" + name + ".my", source)
+                proc = self.myla_cmd("check", path)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertTrue(proc.stderr.startswith("type error: " + message), proc.stderr)
+                self.assertNotIn("$", proc.stderr)
+                for note in notes:
+                    self.assertIn(note.replace("{program}", shown(path)), proc.stderr)
+
+    def test_a_module_that_imports_what_another_of_its_program_repeats(self):
+        # `lists` gives `[int]` a `total`, and `main` imports tally's too
+        own = os.path.join(self.app, "seen")
+        main = "import .lists as lists\n%sfun main() {\n    print([1, 2].total())\n    print(lists.of([1, 2, 3]))\n%s}\n"
+        self._write(own, {"lists.my": "impl [int] {\n    fun total(self) -> int { return self.len() }\n}\n"
+                                      "pub fun of(xs: [int]) -> int { return xs.total() }\n",
+                          "main.my": main % ("import tally.quiet as quiet\n", "    print(quiet.one())\n"),
+                          "both.my": main % ("import tally\n", "")})
+        self.assertEqual(self.run_both(os.path.join(own, "main.my")), ("2\n3\n1\n", "", 0))
+        proc = self.myla_cmd("check", os.path.join(own, "both.my"))
+        self.assertTrue(proc.stderr.startswith("type error: ambiguous method 'total' for type '[T]': "), proc.stderr)
+        self.assertIn(f"  --> {shown(os.path.join(own, 'both.my'))}:4:", proc.stderr)
+        self.assertIn("at " + shown(os.path.join(own, "lists.my")) + ":2:5\n", proc.stderr)
 
     def test_a_priv_method_isn_t_suggested_outside_its_package(self):
         source = "import std.privlists as lists\nfun main() {\n    print(\"a\".shuot(1))\n}\n"

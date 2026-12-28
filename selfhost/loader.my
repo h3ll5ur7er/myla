@@ -34,7 +34,7 @@ from .astcache import decode, body_part, cached_body, no_bodies, Cached, Bodies
 from .parser import parse_source_with, parse_source_lazy, parse_body, BodySite, LazyParsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of
 from .diag import Report, reports, type_report, chain
 from .internal import ModuleList, module_list, no_list
-from .checker import package_words, CheckErr, DeclOrigin, LazyBodies, body_key, no_lazy_bodies, unread_key, primitive_type_names
+from .checker import package_words, CheckErr, DeclOrigin, LazyBodies, ModuleLinks, body_key, no_lazy_bodies, unread_key, primitive_type_names
 from .tokens import SrcSpan, no_span, keywords, TokenKind, Diag, Token, Note
 from .lexer import lex_part, lex
 from .ast import Program, Decl, DeclKind, FunData, Param, TypeParam, Field, Variant
@@ -3770,7 +3770,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
         // a native build has tasks where an `async let` is in any body
         // loaded, read or not, as when every body was read (D90, MYLA-413)
         let tasks = if opts.runtime { lazy.task_line() } else { 0 }
-        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [], packages: [], public_names: bodies.public_names, generated: false }
+        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [], packages: [], links: [], public_names: bodies.public_names, generated: false }
         // the oracle of the lazy load (MYLA-552): every body read now
         if eager_bodies() { decls = read_every_body(decls, bodies) }
     }
@@ -3783,9 +3783,25 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
     bodies.generated = opts.generated
     // each declaration's file, which the checker's notes name (D257)
     for sp in ld.spans { bodies.files.push((sp.first_id, sp.path)) }
+    // what each of those modules imports (D894): `ld.modules` is in the order
+    // of `ld.spans`
+    for m in ld.modules { bodies.links.push(ModuleLinks { targets: m.targets, passed: passed_on(m) }) }
     // and its package, whose modules reach its `priv` members (D395)
     for sp in ld.spans { bodies.packages.push((sp.first_id, program_package(ld.package_of(sp.path), opts.program))) }
     return Ok(Loaded { decls: decls, next_id: ld.next_id, spans: ld.spans, std_impls: std_impls, manifests: ld.manifests_read(), bodies: bodies })
+}
+
+// The modules that `m` imports with `pub`, by their indexes.
+#test(module_exporting("m", ["f"]))[[]]
+fun passed_on(m: Module) -> [int32] {
+    var out: [int32] = []
+    for i in 0..m.imports.len() {
+        match m.imports[i].kind {
+            DeclKind.ImportDecl(p, items, alias, isp) => { if isp { out.push(m.targets[i]) } },
+            _ => {},
+        }
+    }
+    return out
 }
 
 // Whether every body the loader leaves for later is read at once, before
