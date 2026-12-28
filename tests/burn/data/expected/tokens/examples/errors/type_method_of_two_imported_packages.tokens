@@ -1,0 +1,27 @@
+IMPORT 10 1 "import" end=10:7
+IDENT 10 8 "scores" end=10:14
+NEWLINE 11 1 "\\n" end=11:1
+IMPORT 11 1 "import" end=11:7
+IDENT 11 8 "takings" end=11:15
+NEWLINE 12 1 "\\n" end=12:1
+FUN 13 1 "fun" end=13:4
+IDENT 13 5 "main" end=13:9
+LPAREN 13 9 "(" end=13:10
+RPAREN 13 10 ")" end=13:11
+LBRACE 13 12 "{" end=13:13
+NEWLINE 14 1 "\\n" end=14:1
+IDENT 14 5 "print" end=14:10
+LPAREN 14 10 "(" end=14:11
+LBRACKET 14 11 "[" end=14:12
+INT 14 12 "3" int=3 end=14:13
+COMMA 14 13 "," end=14:14
+INT 14 15 "4" int=4 end=14:16
+RBRACKET 14 16 "]" end=14:17
+DOT 14 17 "." end=14:18
+IDENT 14 18 "total" end=14:23
+LPAREN 14 23 "(" end=14:24
+RPAREN 14 24 ")" end=14:25
+RPAREN 14 25 ")" end=14:26
+NEWLINE 15 1 "\\n" end=15:1
+RBRACE 15 1 "}" end=15:2
+EOF 16 1 "" end=16:1
