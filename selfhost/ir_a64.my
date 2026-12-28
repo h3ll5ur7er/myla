@@ -19,7 +19,7 @@
 from .checker import Type
 from .codegen import CodeGen, codegen_on, int_width_cg, is_tfloat32, list_has_str, tls_offset, TLS_SIZE
 from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, place_text, touches, use_counts, def_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
-from .ir_x86 import Registers, contains_bool, is_mask_test, slots_at, cell_positions, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, read_slots, reads_before_writes, swapped_cmp
+from .ir_x86 import Registers, contains_bool, is_mask_test, slots_at, cell_positions, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, read_slots, reads_before_writes, swapped_cmp, table_words
 from .ir_util import int_in, is_char_type, is_float_type, ordered_moves, reachable_blocks, wrapped
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors_a64 as vectors_a64  // `vec` and what it needs, methods of CodeGen
@@ -1534,6 +1534,12 @@ impl CodeGen {
                 self.a64_words(fr, ws)
                 self.emit("blr x15")
             },
+            Inst.CallTable(d, table, off, r, args) => {
+                self.a64_table_code(fr, table, off)
+                self.a64_words(fr, table_words(r, args))
+                self.emit("blr x15")
+                self.a64_st("x0", fr, d)
+            },
             Inst.Rt(d, name, args) => { self.a64_rt(f, fr, d, name, args) },
             Inst.Intr(d, op, args) => { self.a64_intr(f, fr, d, op, args) },
             Inst.Init(s) => {},
@@ -1738,6 +1744,12 @@ impl CodeGen {
         let r = self.a64_in("x15", fr, fv)
         self.emit(format("ldr x9, [{}, #8]", r))
         self.emit(format("ldr x15, [{}]", r))
+    }
+
+    // The code address (x15) the word `off` of the method table `table`
+    // holds, read before the argument words are, as `a64_callee` does.
+    fun a64_table_code(var self, fr: A64Frame, table: int32, off: int32) {
+        self.emit(format("ldr x15, {}", self.a64_mem(self.a64_in("x15", fr, table), off)))
     }
 
     // A load of `width` bytes at `at` into the temporary `d`, extended as
@@ -2272,6 +2284,7 @@ impl CodeGen {
         var ws: [int32] = []
         var target = ""
         var fv = -1
+        var place = -1
         match c {
             Inst.Call(d, name, args) => {
                 ws = args
@@ -2291,11 +2304,16 @@ impl CodeGen {
                 for x in args { ws.push(x) }
                 fv = fn
             },
+            Inst.CallTable(d, table, off, r, args) => {
+                ws = table_words(r, args)
+                fv = table
+                place = off
+            },
             _ => { panic("internal error: aarch64: `become` without a call") },
         }
         let m = ws.len() - A64_WORDS
         if m > self.arg_words { panic(format("internal error: a tail call with {} argument words on the stack in a function that received {}", m, self.arg_words)) }
-        if fv >= 0 { self.a64_callee(fr, fv) }
+        if place >= 0 { self.a64_table_code(fr, fv, place) } else if fv >= 0 { self.a64_callee(fr, fv) }
         var i = 0
         while i < m {
             let r = self.a64_in_z("x10", fr, ws[A64_WORDS + i])
@@ -2376,6 +2394,7 @@ fun a64_call_words(inst: Inst) -> int32 {
         Inst.CallSret(name, r, args) => args.len() + 1,
         Inst.CallInd(d, fv, args) => args.len(),
         Inst.CallIndSret(fv, r, args) => args.len() + 1,
+        Inst.CallTable(d, table, off, r, args) => table_words(r, args).len(),
         _ => 0,
     }
 }

@@ -25,7 +25,7 @@
 from .checker import Type, subst_type
 from .codegen import CodeGen, is_aggregate, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, tls_offset
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, successors, inst_uses, inst_defs, term_uses, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
-from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
+from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, table_words
 from .vector_ops import is_vector, VECTOR_BYTES
 from .wasm_flow import wasm_flow, Flow, Open
 import .vectors_wasm as vectors_wasm  // `wasm_vec`, a method of CodeGen
@@ -822,6 +822,11 @@ impl CodeGen {
                 self.emit(format("call_indirect {}", wasm_sig(args.len() + 2)))
                 self.emit("drop")
             },
+            Inst.CallTable(d, table, off, r, args) => {
+                self.wasm_table_code(w, table, off, table_words(r, args))
+                self.emit(format("call_indirect {}", wasm_sig(table_words(r, args).len())))
+                self.wasm_set(w, d)
+            },
             Inst.Rt(d, name, args) => { self.wasm_rt(f, w, d, name, args) },
             Inst.Intr(d, op, args) => { self.wasm_intr(f, w, d, op, args) },
             Inst.Init(s) => {},
@@ -1081,6 +1086,15 @@ impl CodeGen {
     // A function value's code (its table index) as the i32 `call_indirect` takes.
     fun wasm_code(var self, w: WFn, fv: int32) {
         self.wasm_addr(w, fv, 0)
+        self.emit("i64.load 0")
+        self.emit("i32.wrap_i64")
+    }
+
+    // The words `ws`, then the function (its table index) the word `off` of
+    // the method table `table` holds, as the i32 `call_indirect` takes.
+    fun wasm_table_code(var self, w: WFn, table: int32, off: int32, ws: [int32]) {
+        for x in ws { self.wasm_get(w, x) }
+        self.wasm_addr(w, table, off)
         self.emit("i64.load 0")
         self.emit("i32.wrap_i64")
     }
@@ -1624,6 +1638,11 @@ impl CodeGen {
                 self.wasm_env(w, fv)
                 self.wasm_code(w, fv)
                 self.emit(format("return_call_indirect {}", wasm_sig(args.len() + 2)))
+            },
+            Inst.CallTable(d, table, off, r, args) => {
+                self.wasm_leave(w)
+                self.wasm_table_code(w, table, off, table_words(r, args))
+                self.emit(format("return_call_indirect {}", wasm_sig(table_words(r, args).len())))
             },
             _ => { panic("internal error: wasm: `become` without a call") },
         }

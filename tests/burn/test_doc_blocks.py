@@ -15,10 +15,9 @@ must be exactly what it prints:
 a program are marked `myla fragment` and only kept apart; blocks that are
 deliberately wrong are marked `myla error` and must fail to check. A block
 using what the host lacks (`_HOST_LACKS`: Unix-domain sockets on Windows) is
-checked there but not run. A block with a trait object (`any Shape`) is
-interpreted, and `myla build` may still refuse it, with the one message that
-says so, until the native back ends build objects: `NATIVE_TOO` in
-test_trait_objects.py is the switch (MYLA-2446).
+checked there but not run. A block with a trait object that has `Format`
+(`any Shape + Format`) is interpreted, and `myla build` may refuse it, with
+the one message that says so, until MYLA-2447.
 
 The convention is on the wiki page Development/Conventions. The skill's two copies
 (`.claude/skills/myla/` and `.agents/skills/myla/`) must be identical.
@@ -39,7 +38,6 @@ import unittest
 
 from tests.burn._native import CAN_BUILD_NATIVE, SKIP_REASON
 from tests.burn._tools import STDLIB_ROOT, selfhost_tool
-from tests.burn.test_trait_objects import NATIVE_TOO as OBJECTS_BUILD
 
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -52,17 +50,17 @@ _SKILL_MIRROR = os.path.join(_REPO, ".agents", "skills", "myla")
 _HOST_LACKS = [(re.compile(r"\bunix_(listen|connect)"), os.name == "nt",
                 "Windows has no Unix-domain sockets in std.net (MYLA-1040)")]
 
-# `myla build`'s refusal of a program with a trait object, which only the
-# interpreter runs so far. Once objects build (`OBJECTS_BUILD`), nothing is
-# excused: delete this with `excused` (MYLA-2443 to MYLA-2445).
-_OBJECT_REFUSED = re.compile(r"^type error: a trait object, 'any [^']+', can't be compiled yet: "
+# `myla build`'s refusal of a program with a trait object that has `Format`,
+# which only the interpreter runs until MYLA-2447: delete this with `excused`
+# then.
+_OBJECT_REFUSED = re.compile(r"^type error: a trait object with 'Format', 'any [^']+', can't be compiled yet: "
                              r"only the interpreter runs a program with one$", re.M)
 
 
-def excused(stderr: str, objects_build: bool = OBJECTS_BUILD) -> bool:
-    """Whether a build that failed with `stderr` failed for a trait object
-    alone, while the back ends don't build one."""
-    return not objects_build and _OBJECT_REFUSED.search(stderr) is not None and stderr.count("error:") == 1
+def excused(stderr: str) -> bool:
+    """Whether a build that failed with `stderr` failed for such an object
+    alone."""
+    return _OBJECT_REFUSED.search(stderr) is not None and stderr.count("error:") == 1
 
 
 def skill_files(root: str) -> list[str]:
@@ -203,13 +201,12 @@ class Blocks(unittest.TestCase):
     def test_the_skill_has_blocks(self) -> None:
         self.assertGreater(sum(1 for b in blocks() if b[0].startswith(".claude")), 3)
 
-    def test_only_the_refusal_of_an_object_is_excused(self) -> None:
-        refusal = ("type error: a trait object, 'any Shape', can't be compiled yet: only the interpreter runs a program with one\n"
-                   "  --> main.my:4:14\n")
-        self.assertTrue(excused(refusal, objects_build=False))
-        self.assertFalse(excused(refusal, objects_build=True))
-        self.assertFalse(excused(refusal + "\ntype error: unknown name 'x'\n", objects_build=False))
-        self.assertFalse(excused("type error: unknown name 'x'\n", objects_build=False))
+    def test_only_the_refusal_of_an_object_with_format_is_excused(self) -> None:
+        refusal = ("type error: a trait object with 'Format', 'any Format + Shape', can't be compiled yet: "
+                   "only the interpreter runs a program with one\n  --> main.my:4:14\n")
+        self.assertTrue(excused(refusal))
+        self.assertFalse(excused(refusal + "\ntype error: unknown name 'x'\n"))
+        self.assertFalse(excused("type error: unknown name 'x'\n"))
 
     def test_output_sections_are_parsed(self) -> None:
         self.assertEqual(expected_output("fun main() {}\n// output:\n// 1\n//\n// a b\n"), "1\n\na b\n")

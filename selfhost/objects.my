@@ -51,7 +51,7 @@ pub fun object_trait(traits: [Type], name: str) -> Option<Type> {
 
 // The name and the type arguments of one of an object's traits.
 #test(Type.TStruct("Iterator", [Type.TStr]))[("Iterator", [Type.TStr])]
-fun trait_of(t: Type) -> (str, [Type]) {
+pub fun trait_of(t: Type) -> (str, [Type]) {
     return match t { Type.TStruct(n, args) => (n, args), _ => ("", []) }
 }
 
@@ -324,12 +324,15 @@ impl Checker {
             traits.push(Type.TStruct(name, self.resolve_list(args, visiting)?))
         }
         let t = Type.TAny(sorted_traits(traits))
-        if !self.objects {
-            self.objects = true
-            var first = terr_at(ref.line, ref.col, ref.sp, format("a trait object, '{}', can't be compiled yet: only the interpreter runs a program with one", type_name(t)))
+        self.objects = true
+        // what the back ends don't build yet (`CodeGen.generate`): a built-in
+        // type's `format` is no function that a method table could list (D930)
+        let known = match self.object_refused { Some(e) => true, None => false }
+        if !known && !is_none_type(object_trait(traits, "Format")) {
+            var first = terr_at(ref.line, ref.col, ref.sp, format("a trait object with 'Format', '{}', can't be compiled yet: only the interpreter runs a program with one", type_name(t)))
             first.notes = [help_note("run it with 'myla interp', and its '#test' cases with 'myla test'")]
             first.decl = self.cur_decl
-            self.object_first = Some(first)
+            self.object_refused = Some(first)
         }
         return Ok(t)
     }

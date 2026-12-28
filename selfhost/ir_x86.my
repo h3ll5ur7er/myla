@@ -933,6 +933,12 @@ impl CodeGen {
                 self.emit("call *(%rax)")
                 self.pop_words(n)
             },
+            Inst.CallTable(d, table, off, r, args) => {
+                let n = self.pass_words(table_words(r, args), temp_base)
+                self.emit(format("call *{}({})", off, self.table_reg(table, temp_base)))
+                self.pop_words(n)
+                if d >= 0 { self.store_temp(d, temp_base) }
+            },
             Inst.Rt(d, name, args) => {
                 self.load_args(args, temp_base)
                 if name == "__float_to_str" {
@@ -1252,6 +1258,7 @@ impl CodeGen {
         var target = ""
         var ws: [int32] = []
         var fv = -1
+        var place = -1
         var again = false
         match c {
             Inst.Call(d, name, args) => {
@@ -1274,6 +1281,12 @@ impl CodeGen {
                 fv = fn
                 target = "*%r11"
             },
+            Inst.CallTable(d, table, off, r, args) => {
+                ws = table_words(r, args)
+                fv = table
+                place = off
+                target = "*%r11"
+            },
             _ => { return },
         }
         let m = ws.len() - REG_WORDS
@@ -1294,9 +1307,13 @@ impl CodeGen {
         }
         self.load_words(ws, temp_base)
         if fv >= 0 {
-            self.load_temp(fv, "rax", temp_base)
-            self.emit("movq 8(%rax), %r10")
-            self.emit("movq (%rax), %r11")
+            if place >= 0 {
+                self.emit(format("movq {}({}), %r11", place, self.table_reg(fv, temp_base)))
+            } else {
+                self.load_temp(fv, "rax", temp_base)
+                self.emit("movq 8(%rax), %r10")
+                self.emit("movq (%rax), %r11")
+            }
         }
         i = 0
         while i < m {
@@ -1311,6 +1328,15 @@ impl CodeGen {
         self.restore_regs()
         if !self.frameless { self.emit("leave") }
         self.emit(format("jmp {}", target))
+    }
+
+    // The register the method table `t` is in once the arguments are in
+    // theirs: its own, never an argument's (`called_value`), else %rax.
+    fun table_reg(var self, t: int32, temp_base: int32) -> str {
+        let own = self.reg_of(t)
+        if own != "" { return own }
+        self.load_temp(t, "rax", temp_base)
+        return "%rax"
     }
 
     // The callee-saved registers the function saved, restored (MYLA-121).
@@ -2827,7 +2853,7 @@ impl CodeGen {
             for b in f.blocks {
                 match b.term { Term.Ret(v) => { if v >= 0 { near[v] = rf.first } }, _ => {} }
                 for inst in b.insts {
-                    let d = match inst { Inst.Call(d, n, xs) => d, Inst.CallInd(d, v, xs) => d, Inst.Rt(d, n, xs) => d, _ => -1 }
+                    let d = match inst { Inst.Call(d, n, xs) => d, Inst.CallInd(d, v, xs) => d, Inst.CallTable(d, v, off, r, xs) => d, Inst.Rt(d, n, xs) => d, _ => -1 }
                     if d >= 0 { near[d] = rf.first }
                 }
             }
@@ -4191,6 +4217,14 @@ fun sret_words(r: int32, args: [int32]) -> [int32] {
     return ws
 }
 
+// The argument words of a call through a method table, whose result's
+// address `r` is -1 without one.
+#test(4, [5])[[4, 5]]
+#test(-1, [5])[[5]]
+pub fun table_words(r: int32, args: [int32]) -> [int32] {
+    return if r < 0 { args } else { sret_words(r, args) }
+}
+
 // How many argument words the call `c` passes on the stack (D119).
 #test(Inst.Call(-1, "f", [1, 2, 3, 4, 5, 6, 7, 8]))[2]
 #test(Inst.CallSret("f", 0, [1, 2, 3, 4, 5, 6]))[1] // the result's address is a word too
@@ -4202,6 +4236,7 @@ fun stack_words(c: Inst) -> int32 {
         Inst.CallSret(name, r, args) => args.len() + 1,
         Inst.CallInd(d, fv, args) => args.len(),
         Inst.CallIndSret(fv, r, args) => args.len() + 1,
+        Inst.CallTable(d, table, off, r, args) => table_words(r, args).len(),
         _ => 0,
     }
     if n > REG_WORDS { return n - REG_WORDS }
@@ -4471,6 +4506,7 @@ fun reads_then_calls(inst: Inst) -> bool {
         Inst.CallSret(name, r, args) => true,
         Inst.CallInd(d, fv, args) => true,
         Inst.CallIndSret(fv, r, args) => true,
+        Inst.CallTable(d, table, off, r, args) => true,
         Inst.Rt(d, name, args) => true,
         Inst.Intr(d, op, args) => match op {
             Intrinsic.RunFrame => true
@@ -4481,13 +4517,16 @@ fun reads_then_calls(inst: Inst) -> bool {
     }
 }
 
-// The temporary holding the function value an indirect call calls, or -1.
+// The temporary holding the function value an indirect call calls, or the
+// method table, or -1.
+#test(Inst.CallTable(-1, 4, 32, -1, [3]))[4]
 #test(Inst.CallInd(-1, 4, [3]))[4]
 #test(Inst.Call(-1, "f", [3]))[-1]
 fun called_value(inst: Inst) -> int32 {
     return match inst {
         Inst.CallInd(d, fv, args) => fv,
         Inst.CallIndSret(fv, r, args) => fv,
+        Inst.CallTable(d, table, off, r, args) => table,
         _ => -1,
     }
 }
@@ -4513,6 +4552,10 @@ fun call_arg_index(inst: Inst, v: int32, nt: int32, src_slot: [int32], words: in
         Inst.CallIndSret(fv, r, args) => {
             ws = sret_words(r, args)
             late = reads_value(fv, v, nt, src_slot)
+        },
+        Inst.CallTable(d, table, off, r, args) => {
+            ws = table_words(r, args)
+            late = reads_value(table, v, nt, src_slot)
         },
         Inst.Rt(d, name, args) => { ws = args },
         Inst.Intr(d, op, args) => { ws = args },

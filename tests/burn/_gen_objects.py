@@ -7,7 +7,9 @@ of them: structs, enums, a generic struct and built-in types, whose fields
 are numbers, strings, lists and objects again. Its statements make objects of
 one or several traits, copy them, change them through `var self` methods,
 narrow them to fewer traits, keep them in lists, maps, options, structs and
-closures, and pass them to functions and to generic functions with bounds.
+closures, and pass them to functions and to generic functions with bounds. With
+`tasks` they also go to child tasks and actors, which get copies of their own
+while the case changes the variable they came from (D92).
 
 The model is Python's: every value is a tree (`Val`, a list, a string, a
 number), copied whole (`deepcopy`) wherever the program copies one. So the
@@ -45,8 +47,8 @@ HOLDS = {"obj": "{}", "objs": "[{}]", "opt": "Option<{}>"}
 
 
 class Case:
-    def __init__(self, index: int, seed: str):
-        self.k = index
+    def __init__(self, index: int, seed: str, tasks: bool = False):
+        self.k, self.tasks = index, tasks
         self.rng = random.Random(f"{seed}:{index}")
         self.out: list[str] = []         # the program's lines
         self.want: list[str] = []        # what it prints
@@ -341,7 +343,8 @@ class Case:
 
     def step(self) -> None:
         rng = self.rng
-        what = rng.choice(["new", "copy", "copy", "bump", "bump", "bump", "narrow", "into", "out", "set", "pass", "bound", "erase", "closure", "say"])
+        what = rng.choice(["new", "copy", "copy", "bump", "bump", "bump", "narrow", "into", "out", "set", "pass", "bound", "erase", "closure", "say"]
+                          + (["child", "child", "actor"] if self.tasks else []))
         if what == "new" or not self.vars:
             t = (rng.choice(["obj", "obj", "objs", "opt", "map"]), self.some_traits())
             text, v = self.field(t, 2)
@@ -359,6 +362,8 @@ class Case:
             if rng.random() < 0.5:
                 return self.var(t2, name, deepcopy(v))
             return self.var(t2, f"{name} as {self.any_of(t2[1])}", deepcopy(v), False)
+        if what in ("child", "actor"):
+            return self.hand_over(i, what == "actor")
         o = self.pick("obj")
         if o is None:
             return None
@@ -418,6 +423,32 @@ class Case:
             self.out.append(f"print({f}())")
             self.want.append(before)
 
+    def hand_over(self, i: int, actor: bool) -> None:
+        """The variable `i` given to a child task, which changes its copy, or
+        to an actor, and changed here before either is waited for."""
+        rng = self.rng
+        name, t, v = self.vars[i]
+        ty, was = self.ty(t), deepcopy(v)
+        if actor:
+            a, made, second = self.fresh("Held") + f"_{self.k}", self.fresh("a"), self.fresh("v")
+            self.helpers += [f"actor {a} {{ held: {ty} }}", f"impl {a} {{", f"    fun swapped(var self, x: {ty}) -> {ty} {{",
+                             "        let old = self.held", "        self.held = x", "        return old", "    }", "}"]
+            self.out.append(f"let {made} = {a} {{ held: {name} }}")
+            self.bump_var(i)
+            self.out.append(f"var {second} = await {made}.swapped({name})")
+            self.vars.append((second, t, was))
+            now = deepcopy(self.vars[i][2])
+            self.bump_var(i)
+            return self.var(t, f"await {made}.swapped({second})", now)
+        # (a change to what an option, a list or a map holds is `bump_var`'s)
+        tr, n = rng.choice(sorted(t[1])), rng.randint(1, 5)
+        f, child = self.fresh(f"child{self.k}_"), self.fresh("c")
+        change = [f"y.bump{self.k}_{tr}({n})"] if t[0] == "obj" else []
+        self.helpers += [f"async fun {f}(x: {ty}) -> {ty} {{", "    var y = x", *("    " + c for c in change), "    await task.yield()", "    return y", "}"]
+        self.out.append(f"async let {child} = {f}({name})")
+        self.bump_var(i)
+        self.var(t, f"await {child}", self.bump(was, tr, n) if t[0] == "obj" else was)
+
     def bump_var(self, i: int) -> None:
         rng = self.rng
         name, t, v = self.vars[i]
@@ -444,6 +475,7 @@ class Case:
         return self.declarations(), "\n".join(self.out), "\n".join(self.want) + "\n"
 
 
-def case(index: int, seed: str, steps: int = 24) -> tuple[str, str, str]:
-    """The case `index` of `seed`: (declarations, statements, output)."""
-    return Case(index, seed).build(steps)
+def case(index: int, seed: str, tasks: bool = False, steps: int = 24) -> tuple[str, str, str]:
+    """The case `index` of `seed`: (declarations, statements, output); with
+    `tasks`, statements of an async function."""
+    return Case(index, seed, tasks).build(steps)

@@ -101,6 +101,9 @@ SUITES = [
     "tests.burn.test_generated_deep_copies",
     "tests.burn.test_generated_reads",
     "tests.burn.test_generated_writes",
+    # trait objects, written and generated: tables, copies, tasks (MYLA-2444)
+    "tests.burn.test_trait_objects",
+    "tests.burn.test_generated_objects",
     # each write to a place in async code against its sync twin (MYLA-809)
     "tests.burn.test_async_place_writes",
     "tests.burn.test_generated_widths",

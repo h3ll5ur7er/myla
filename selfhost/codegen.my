@@ -19,6 +19,8 @@ from .checker import tracks_caller
 from .builtins import code_of, is_mutating_method, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
+from .objects import is_object, object_trait
+from .object_code import ObjectTables, object_tables  // and `note_object`, `emit_objects`, methods of CodeGen
 from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst, Pos
 from .ssa import SsaStats, no_ssa_stats
 from .vector_values import by_value, settled_vectors
@@ -338,6 +340,7 @@ pub struct CodeGen {
     // an internal error, as its body may never have been read
     unmarked: [str: bool],
     op_impls: [OpImpl],             // the operator impls by type arguments (D200)
+    objects: ObjectTables,          // the trait objects' method tables (MYLA-2443)
 }
 
 // A code generator for `src` (checked alone, `checker_on`), the receiver of
@@ -408,12 +411,12 @@ pub fun windows_dll(name: str) -> str {
     return "kernel32.dll"
 }
 
-// What a program with a trait object is refused with, until the back ends
-// build one (MYLA-2443 to MYLA-2445): the error at the first such type it
-// writes (`Checker.resolve_object`).
+// What a program with a trait object that has `Format` is refused with,
+// until the back ends build one (MYLA-2447, D930): the error at the first
+// such type it writes (`Checker.resolve_object`).
 #test(checker_on("fun main() { }"))[[]]
 fun refused_objects(c: Checker) -> [CheckErr] {
-    return match c.object_first { Some(e) => [e], None => [] }
+    return match c.object_refused { Some(e) => [e], None => [] }
 }
 
 pub fun new_codegen(c: Checker) -> CodeGen {
@@ -495,7 +498,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
         keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: refused_objects(c), trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
     }
 }
 
@@ -894,6 +897,9 @@ impl CodeGen {
             Type.TFloat(w) => { return self.dbg_base(t, w / 8) },
             // an address of the IR's own (D121), shown as its number
             Type.TPtr => { return self.dbg_base(Type.TInt(64, false), 8) },
+            // a trait object: the address of its cell, whose first word is
+            // the method table of the type inside
+            Type.TAny(traits) => { return self.dbg_void_pointer() },
             Type.TStr => {},
             Type.TSB => {},
             Type.TList(e) => {},
@@ -1626,7 +1632,8 @@ impl CodeGen {
         if !self.has_func(name) { return (name, []) }
         let sig = self.sig_of(name)
         if sig.type_params.len() == 0 || sig.params.len() == 0 { return (name, []) }
-        let sub = unify_into(sig.params[0], t)
+        var sub = unify_into(sig.params[0], t)
+        for b in self.bound_args(sig, sub) { sub.push(b) }
         var targs: [Type] = []
         for tp in sig.type_params {
             match subst_get(sub, tp) {
@@ -1762,6 +1769,7 @@ impl CodeGen {
     #test(codegen_on("[int]"), expr_of("xs"), "push")[true]
     fun method_may_write(self, recv: Expr, m: str) -> bool {
         let rt = self.type_of(recv.id)
+        match self.object_method_changes(rt, m) { Some(b) => { return b }, None => {} }
         match self.func_ix.get(format("{}.{}", self.type_key(rt), m)) {
             Some(i) => {
                 if !self.funcs[i].has_decl { return true }
@@ -1825,6 +1833,7 @@ impl CodeGen {
             Type.TStr => { return true },
             Type.TFunc(ps, r) => { return true },
             Type.TAsync(f) => { return true },
+            Type.TAny(traits) => { return true },
             Type.TActor(n, a) => { return true },
             Type.TStruct(n, a) => {
                 let tok = mono_token(t)
@@ -1869,6 +1878,7 @@ impl CodeGen {
             Type.TMap(k, v) => "__drop_map_" + map_token(k, v),
             Type.TSB => "__sb_drop",
             Type.TStr => "__str_drop",
+            Type.TAny(traits) => "__func_drop",
             _ => "__dropb_" + mono_token(t),
         }
     }
@@ -1905,7 +1915,7 @@ impl CodeGen {
             self.need_sb = true
             return
         }
-        if is_str_t(t) { return }                // `__str_drop` is always there
+        if is_str_t(t) || is_object(t) { return }                // `__str_drop` and `__func_drop` are always there
         let key = "drop" + mono_token(t)
         if self.helper_seen.contains(key) { return }
         self.helper_seen[key] = true
@@ -1932,6 +1942,10 @@ impl CodeGen {
             self.need_sb = true
             return
         }
+        if is_object(t) {
+            self.objects.changes = true
+            return
+        }
         let key = "clone" + mono_token(t)
         if self.helper_seen.contains(key) { return }
         self.helper_seen[key] = true
@@ -1945,6 +1959,7 @@ impl CodeGen {
             Type.TList(e) => "__clone_list_" + mono_token(e),
             Type.TMap(k, v) => "__clone_map_" + map_token(k, v),
             Type.TSB => "__sb_clone",
+            Type.TAny(traits) => "__object_copy",
             _ => "__sb_clone",
         }
     }
@@ -2373,6 +2388,7 @@ impl CodeGen {
         for pj in self.partial_jobs {
             self.emit_partial(pj)
         }
+        self.emit_objects()
         for n in self.fnval_set {
             if self.wasm { self.emit_fnval_thunk_wasm(n) } else if self.a64 { self.emit_fnval_thunk_a64(n) } else { self.emit_fnval_thunk(n) }
         }
@@ -2455,8 +2471,19 @@ impl CodeGen {
             Some(rt) => { if self.has_type(call_id) { for b in unify_into(rt, self.type_of(call_id)) { sub.push(b) } } },
             None => {},
         }
-        // a type parameter only a bound names, `T` of `I: Iterator<T>`, by
-        // `I`'s one impl of the trait (D55, D171), as the checker solved it
+        for b in self.bound_args(sig, sub) { sub.push(b) }
+        var out: [Type] = []
+        for tp in sig.type_params {
+            match subst_get(sub, tp) { Some(t) => { out.push(t) }, None => { out.push(Type.TInt(32, true)) } }
+        }
+        return out
+    }
+
+    // The type parameters of `sig` that only a bound names, `T` of
+    // `I: Iterator<T>`, by `I`'s one impl of the trait (D55, D171), as the
+    // checker solved them; `known`: the others.
+    fun bound_args(self, sig: FuncSig, known: [Subst]) -> [Subst] {
+        var sub = known
         for b in sig.bounds {
             match subst_get(sub, b.tp) {
                 Some(t) => {
@@ -2480,7 +2507,7 @@ impl CodeGen {
                                 }
                             }
                         } else if b.args[j].len() > 0 {
-                            match impl_trait_args(self.impl_args, self.type_key(t), b.traits[j], t) {
+                            match self.trait_args(t, b.traits[j]) {
                                 Some(have) => {
                                     var k = 0
                                     while k < have.len() && k < b.args[j].len() {
@@ -2497,11 +2524,16 @@ impl CodeGen {
                 None => {},
             }
         }
-        var out: [Type] = []
-        for tp in sig.type_params {
-            match subst_get(sub, tp) { Some(t) => { out.push(t) }, None => { out.push(Type.TInt(32, true)) } }
+        return sub[known.len():]
+    }
+
+    // The type arguments the type `t` implements the trait `tr` with: its
+    // impl's, or among a trait object's own (D902).
+    fun trait_args(self, t: Type, tr: str) -> Option<[Type]> {
+        match t {
+            Type.TAny(traits) => { return match object_trait(traits, tr) { Some(Type.TStruct(n, args)) => Some(args), _ => None } },
+            _ => { return impl_trait_args(self.impl_args, self.type_key(t), tr, t) },
         }
-        return out
     }
 
     #test(codegen_on("[int]"))["main"]
@@ -2590,6 +2622,7 @@ impl CodeGen {
                 out.push("\t.quad 0")
             }
         }
+        for l in self.object_table_lines() { out.push(l) }
         out.push("")
         out.push("\t.bss")
         out.push("\t.balign 8")
@@ -2786,7 +2819,7 @@ impl CodeGen {
     // `clone`: %rax = a deep copy of the cell at %rdi, which is only read.
     #test(codegen_on("enum E { A, B(int) }"), Type.TBool, true)["__dcloneb_.bool"]
     fun deep_cell_name(var self, t: Type, clone: bool) -> str {
-        if is_str_t(t) { return self.deep_cell_label(t, clone) }
+        if is_str_t(t) || is_object(t) { return self.deep_cell_label(t, clone) }
         let name = self.deep_cell_label(t, clone)
         if !self.helper_seen.contains(name) {
             self.helper_seen[name] = true
@@ -2807,6 +2840,7 @@ impl CodeGen {
         return match t {
             Type.TList(e) => pre + "_list_" + mono_token(e),
             Type.TMap(k, v) => pre + "_map_" + map_token(k, v),
+            Type.TAny(traits) => pre + "_env",
             _ => if is_sb_t(t) { pre + "_sb" } else { pre + "b_" + mono_token(t) },
         }
     }
@@ -3036,6 +3070,7 @@ impl CodeGen {
         for w in l.wants {
             if w.kind >= 7 { self.request_wants([w]) }
         }
+        for u in l.objects { self.note_object(u) }
         for lj in l.lams {
             self.lam_jobs.push(lj)
             if !self.chains.contains(lj.lifted) { self.chains[lj.lifted] = self.cur_chain }
@@ -3136,7 +3171,7 @@ impl CodeGen {
                         self.inl_no.remove(name)
                         if self.vectors { body = settled_vectors(by_value(body)) }
                     }
-                    if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && inlinable(body, method) {
+                    if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && l.objects.len() == 0 && inlinable(body, method) {
                         self.inl_bodies[name] = body
                         return Some(body)
                     }
@@ -3762,6 +3797,13 @@ impl CodeGen {
     // `myla_<lifted>_env_drop(%rdi = env)`: release the env's owned values, then
     // tail-call __free on the cell (reached through __func_drop at refcount 0).
     fun emit_env_drop(var self, lifted: str, owned: [DropEntry]) {
+        self.env_records.push(lifted)
+        self.emit_env_routines(lifted, owned)
+    }
+
+    // The routines `emit_env_drop` makes the record of, for an environment
+    // or for the cell of a trait object, which has them in its method table.
+    fun emit_env_routines(var self, lifted: str, owned: [DropEntry]) {
         // built as IR with std.rt's allocator (MYLA-162); with tasks, the
         // env's deep copy and clone too, which `__deep_env` and
         // `__dclone_env` find in its record (D92, MYLA-263)
@@ -3777,9 +3819,8 @@ impl CodeGen {
                 self.emit_env_routine(env_deep_members_ir(self, lifted, owned, cl, kind))
             }
         }
-        self.env_records.push(lifted)
-        // an environment holding a function value, which may hold another
-        // environment, without bound: its release defers past a depth, as
+        // an environment holding a function value or an object, which may
+        // hold another environment, without bound: its release defers past a depth, as
         // a cell's that nests itself does (MYLA-389, M15)
         var kind = -1
         var chains = false
@@ -3792,8 +3833,8 @@ impl CodeGen {
     }
 
     // Whether a value of `t` holds, inline or through cells, a function value
-    // (whose environment may hold anything; `seen`: the named types already
-    // looked into).
+    // or a trait object (whose cell may hold anything; `seen`: the named
+    // types already looked into).
     #test(codegen_on("[int]"), Type.TList(Type.TTuple([Type.TStr, Type.TFunc([], None)])), [])[true]
     #test(codegen_on("[int]"), Type.TMap(Type.TStr, Type.TList(Type.TInt(32, true))), [])[false]
     fun reaches_func(self, t: Type, seen: [str]) -> bool {
@@ -3801,6 +3842,7 @@ impl CodeGen {
         match t {
             Type.TFunc(ps, r) => { return true },
             Type.TAsync(f) => { return true },
+            Type.TAny(traits) => { return true },
             Type.TList(e) => { parts = [e] },
             Type.TMap(k, v) => { parts = [k, v] },
             Type.TTuple(es) => { parts = es },
@@ -4108,7 +4150,7 @@ impl CodeGen {
     // (`myla_<its name>`) where the type `decl_id` is declared: checked,
     // its small leaf callees inlined, the functions it calls requested.
     fun emit_routine(var self, f: IrFunc, decl_id: int32, line: int32, col: int32) {
-        let g = self.take_ir(Ok(Lowered { f: f, lams: [], partials: [], fnvals: [], refused: [], wants: [] }), f.name, decl_id)
+        let g = self.take_ir(Ok(Lowered { f: f, lams: [], partials: [], fnvals: [], refused: [], wants: [], objects: [] }), f.name, decl_id)
         self.emit_ir_at(g, decl_id, line, col, f.name)
     }
 
@@ -4371,12 +4413,12 @@ fun join_lines(xs: [str]) -> str {
     return sb.build()
 }
 
-// Whether `sig`'s parameter `i`, of type `t`, is a built-in value's `var
-// self` receiver, which gets the address of its caller's place (D144); a
-// struct's, tuple's or enum's is an address already, an actor's handle is
-// shared.
+// Whether `sig`'s parameter `i`, of type `t`, is a built-in value's (or a
+// trait object's) `var self` receiver, which gets the address of its
+// caller's place (D144); a struct's, tuple's or enum's is an address
+// already, an actor's handle is shared.
 pub fun recv_by_address(sig: FuncSig, i: int32, t: Type) -> bool {
-    return i == 0 && sig.has_decl && is_builtin_value(t) && match sig.decl.receiver { Some(r) => r == "var self", None => false }
+    return i == 0 && sig.has_decl && (is_builtin_value(t) || is_object(t)) && match sig.decl.receiver { Some(r) => r == "var self", None => false }
 }
 
 #test(Type.TSB)[false]
@@ -4490,7 +4532,7 @@ pub fun is_sb_t(t: Type) -> bool { return match t { Type.TSB => true, _ => false
 #test(Type.TSB)[true]
 #test(Type.TStr)[true]
 #test(Type.TInt(32, true))[false]
-pub fun is_cell_t(t: Type) -> bool { return is_list_t(t) || is_map_t(t) || is_sb_t(t) || is_str_t(t) || is_actor_t(t) }
+pub fun is_cell_t(t: Type) -> bool { return is_list_t(t) || is_map_t(t) || is_sb_t(t) || is_str_t(t) || is_actor_t(t) || is_object(t) }
 
 // A `str` cell in the data section: the heap's `[size][refcount]` header, then
 // `[len][bytes]` at `label`; its count never reaches zero (MYLA-18, the Python
@@ -5075,7 +5117,7 @@ fun agg_token(n: str, args: [Type]) -> str {
 #test(Type.TStr)[".str"]
 #test(Type.TList(Type.TFloat(64)))[".L4.f64"]
 #test(Type.TList(Type.TFunc([Type.TInt(32, true)], Some(Type.TInt(32, true)))))[".L13.F4.i32R4.i32"]
-fun mono_token(t: Type) -> str {
+pub fun mono_token(t: Type) -> str {
     return match t {
         Type.TInt(w, s) => int_token(w, s),
         Type.TBool => ".bool",
@@ -5091,6 +5133,7 @@ fun mono_token(t: Type) -> str {
         Type.TMap(k, v) => ".M" + map_token(k, v),
         Type.TFunc(ps, r) => ".F" + join_tokens(ps) + "R" + lp(ret_token(r)),
         Type.TAsync(f) => mono_token(f),
+        Type.TAny(traits) => ".A" + join_tokens(traits),
         Type.TParam(n) => n,
         _ => ".X",
     }
@@ -5116,6 +5159,7 @@ fun parts_of(t: Type) -> [Type] {
         Type.TMap(k, v) => [k, v],
         Type.TFunc(ps, r) => func_parts(ps, r),
         Type.TAsync(f) => parts_of(f),
+        Type.TAny(traits) => traits,
         _ => [],
     }
 }
@@ -5140,6 +5184,7 @@ fun mentions_a_param(t: Type) -> bool {
         Type.TTuple(es) => any_mentions_a_param(es),
         Type.TStruct(n, args) => any_mentions_a_param(args),
         Type.TEnum(n, args) => any_mentions_a_param(args),
+        Type.TAny(traits) => any_mentions_a_param(traits),
         _ => false,
     }
 }

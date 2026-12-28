@@ -1,0 +1,424 @@
+// object_code.my - the back ends' part for trait objects (D905, MYLA-2443):
+// how a value becomes one, how a method is called on one, and the method
+// tables, all of it in the IR.
+//
+// An object is one word, the address of a counted cell laid out as a
+// closure's environment is: `[method table][the value]`. So what counts,
+// releases and deeply copies an environment does it for an object
+// (`__func_drop`, `__deep_env`, `__dclone_env`, and `CodeGen.
+// emit_env_routines` for what the cell holds), and to the rest of the back
+// end an object's type is one more cell's (`is_cell_t`). What is its own:
+//
+// - The method table, one for each type that becomes an object: `[drop,
+//   clone, deep, copy, methods …]`, the first three as an environment's
+//   record. `copy` gives a holder a cell of its own before a `var self`
+//   method changes the value (D900).
+// - Each trait's methods have the same place in every table, given out as
+//   the lowering first meets the trait (`object_place`). So an object of
+//   several traits is one of fewer as it stands (D906).
+// - The call, `Inst.CallTable`: a method as the table has it takes the
+//   address of the value in the cell and each argument as a word that the
+//   caller keeps. Most methods are compiled that way; the others get an
+//   adapter (`object_adapter_ir`).
+
+from .ast import Expr, ExprKind, FunData, DeclKind
+from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type
+from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, mono_token, recv_by_address
+from .ir import Inst, Term, Intrinsic
+from .lower import Lower, Routine, CallTarget, routine
+from .objects import is_object, trait_of
+
+// The words of a method table before the first trait's methods: the
+// routines, `copy` the last of them.
+const COPY_AT: int32 = 24
+const METHODS_AT: int32 = 32
+
+// Where an object's cell holds the value.
+const VALUE_AT: int32 = 8
+
+// What a function does with objects, in the order of its code: a value of
+// the type `t` becomes one with the trait `name` among its traits; without
+// a type, a method of the trait is called on one.
+pub struct ObjectUse { t: Option<Type>, name: str }
+
+// A trait of the program: its type parameters and its methods, each with
+// its receiver, which is no parameter of the signature's.
+struct TraitMethods { type_params: [str], methods: [FuncSig] }
+
+// A type that becomes an object: the name of its table and its routines,
+// and for each trait it does so with the functions the table lists.
+struct ObjectType { t: Type, name: str, methods: [str: [str]] }
+
+// The function `name` of a table, which calls the method `target`, declared
+// as `sig`, with the parameters `params` and the result `ret` in its instance.
+pub struct ObjectAdapter { name: str, target: str, sig: FuncSig, params: [Type], ret: Option<Type> }
+
+// The program's method tables as they grow: each trait's place, the first
+// free one (`end`), the types with a table, the adapters to emit, and
+// whether a `var self` method is called on an object (`changes`).
+pub struct ObjectTables { traits: [str: TraitMethods], places: [str: int32], end: int32, types: [ObjectType], index: [str: int32], adapters: [ObjectAdapter], changes: bool }
+
+pub fun object_tables(c: Checker) -> ObjectTables {
+    var traits: [str: TraitMethods] = [:]
+    if c.objects {
+        for d in c.decls {
+            match d.kind {
+                DeclKind.TraitDecl(name, ms, tps, isp, attrs) => { traits[name] = trait_methods(c, name, ms) },
+                _ => {},
+            }
+        }
+    }
+    return ObjectTables { traits: traits, places: [:], end: METHODS_AT, types: [], index: [:], adapters: [], changes: false }
+}
+
+fun trait_methods(c: Checker, name: str, declared: [FunData]) -> TraitMethods {
+    for t in c.traits {
+        if t.name != name { continue }
+        var out: [FuncSig] = []
+        for i in 0..t.methods.len() {
+            let m = t.methods[i]
+            if m.params.len() == 0 || i >= declared.len() { continue }
+            // (a name no function has: "any " is no part of one)
+            out.push(FuncSig { name: format("any {}.{}", name, m.name), params: m.params[1:], ret: m.ret, type_params: [], own_type_params: 0, bounds: [], has_decl: true, decl: declared[i], decl_id: -1 })
+        }
+        return TraitMethods { type_params: t.type_params, methods: out }
+    }
+    return TraitMethods { type_params: [], methods: [] }
+}
+
+// The call `c`'s instruction: of `target`, or with `at` >= 0 through the
+// word at `at` in the method table `table`; `r` an aggregate result's
+// address, else -1.
+#test(1, "f", -1, -1, -1, [2])[Inst.Call(1, "f", [2])]
+#test(-1, "f", -1, -1, 3, [2])[Inst.CallSret("f", 3, [2])]
+#test(1, "f", 4, 32, -1, [2])[Inst.CallTable(1, 4, 32, -1, [2])]
+pub fun call_inst(d: int32, target: str, table: int32, at: int32, r: int32, args: [int32]) -> Inst {
+    if at >= 0 { return Inst.CallTable(d, table, at, r, args) }
+    return if r >= 0 { Inst.CallSret(target, r, args) } else { Inst.Call(d, target, args) }
+}
+
+fun changes_receiver(sig: FuncSig) -> bool {
+    return match sig.decl.receiver { Some(r) => r == "var self", None => false }
+}
+
+impl Lower {
+    // The value of `x` as an object of the type `t`, held by the statement:
+    // a new cell; or the word itself where `x` is an object already, of at
+    // least these traits, in this instance.
+    fun into_object(var self, cg: CodeGen, x: Expr, t: Type) -> int32 {
+        let src = cg.type_of(x.id)
+        if is_object(src) { return self.stage(cg, src, x).1 }
+        let names = match t { Type.TAny(traits) => trait_names(traits), _ => [] }
+        // a type that grows with each object made of it (H5)
+        let too = self.too_large(cg, [src])
+        if too != "" {
+            for n in names {
+                for m in cg.objects.traits[n].methods {
+                    let method = cg.type_method(src, m.decl.name).0
+                    if cg.cur_chain.contains(method) {
+                        self.refuse_instance(cg, x, method, too)
+                        return self.unsupported("a refused instance")
+                    }
+                }
+            }
+        }
+        let size = self.int_const(VALUE_AT + cg.word_size(src))
+        let cell = self.temp(t)
+        if is_aggregate(src) {
+            let p = self.addr(cg, x)
+            let took = self.took(cg, src, p)
+            self.add(Inst.Rt(cell, "__alloc", [size]))
+            let at = self.offset(cell, VALUE_AT)
+            self.add(Inst.Copy(at, p, cg.size(src)))
+            if !took { self.retain(cg, src, at) }
+        } else {
+            let v = self.expr(cg, x)
+            self.add(Inst.Rt(cell, "__alloc", [size]))
+            self.add_store(cell, VALUE_AT, v)
+            self.retain_or_take(cg, src, v)
+        }
+        let table = self.temp(Type.TPtr)
+        self.add(Inst.Label(table, table_label(object_name_of(src))))
+        self.add_store(cell, 0, table)
+        for n in names {
+            let _ = self.object_place(cg, n)
+            self.objects.push(ObjectUse { t: Some(src), name: n })
+        }
+        return self.owned_value(cg, cell, t)
+    }
+
+    // Where every method table has the first method of the trait `name`:
+    // the first free place where this function is the first to need it, as
+    // `CodeGen.note_object` will give it out.
+    fun object_place(var self, cg: CodeGen, name: str) -> int32 {
+        if cg.objects.places.contains(name) { return cg.objects.places[name] }
+        var at = cg.objects.end
+        var seen: [str: bool] = [:]
+        for u in self.objects {
+            if cg.objects.places.contains(u.name) || seen.contains(u.name) { continue }
+            if u.name == name { return at }
+            seen[u.name] = true
+            at += 8 * cg.objects.traits[u.name].methods.len()
+        }
+        self.objects.push(ObjectUse { t: None, name: name })
+        return at
+    }
+
+    // `recv.field(args)`, a call of the method `field` of one of the traits
+    // of the object `recv`, lowered as a call of any method is
+    // (`call_with`): the receiver's place, the arguments, then the object.
+    fun object_call(var self, cg: CodeGen, e: Expr, recv: Expr, traits: [Type], field: str, args: [Expr], into: int32, tail: bool) -> int32 {
+        for tr in traits {
+            let (name, targs) = trait_of(tr)
+            let of = cg.objects.traits[name]
+            for i in 0..of.methods.len() {
+                if of.methods[i].decl.name != field { continue }
+                var sig = of.methods[i]
+                let sub = cg.type_subst(of.type_params, targs)
+                var params = [cg.type_of(recv.id)]
+                for p in sig.params { params.push(subst_type(p, sub)) }
+                sig.params = params
+                let at = self.object_place(cg, name) + 8 * i
+                var argv = [recv]
+                for a in args { argv.push(a) }
+                return self.call_with(cg, e, sig, CallTarget { name: sig.name, params: params, ret: opt_subst_type(sig.ret, sub) }, argv, into, tail, 0, at)
+            }
+        }
+        return self.unsupported("a call of a method the object's traits don't have")
+    }
+
+    // The words `vals` of a call through the object of the type `t` whose
+    // cell the first of them is, or for a `var self` method the address of
+    // the place that holds it: (its method table, the words with the address
+    // of the value in the cell first). A `var self` method gets a cell that
+    // nobody else holds (D900).
+    fun object_receiver(var self, sig: FuncSig, t: Type, vals: [int32]) -> (int32, [int32]) {
+        var cell = vals[0]
+        if changes_receiver(sig) {
+            cell = self.temp(t)
+            self.add(Inst.Cow(cell, t, vals[0]))
+        }
+        let table = self.temp(Type.TPtr)
+        self.add_load(table, cell, 0)
+        var words = vals
+        words[0] = self.offset(cell, VALUE_AT)
+        return (table, words)
+    }
+
+    // Whether `become e` calls a method on an object with something that
+    // this function owns, the object itself among it: a table's function
+    // only borrows what it gets, so a call in the place of this function
+    // would find it released (D934, MYLA-2477).
+    fun object_keeps(self, cg: CodeGen, e: Expr) -> bool {
+        match e.kind {
+            ExprKind.Call(callee, args, targs) => {
+                match callee.kind {
+                    ExprKind.GetField(recv, field) => {
+                        if !is_object(cg.type_of(recv.id)) { return false }
+                        if !self.caller_holds(recv) || cg.method_may_write(recv, field) { return true }
+                        for a in args {
+                            let t = cg.type_of(a.id)
+                            if (is_aggregate(t) || cg.owns_heap(t)) && !self.caller_holds(a) { return true }
+                        }
+                    },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+        return false
+    }
+}
+
+#test([Type.TStruct("Iterator", [Type.TStr]), Type.TStruct("Seek", [])])[["Iterator", "Seek"]]
+fun trait_names(traits: [Type]) -> [str] {
+    var out: [str] = []
+    for t in traits { out.push(trait_of(t).0) }
+    return out
+}
+
+// The name of the routines of the type `t` in an object, and its table's.
+#test(Type.TStruct("Circle", []))["__object_Circle"]
+fun object_name_of(t: Type) -> str { return "__object_" + mono_token(t) }
+
+#test("__object_Circle")["myla___object_Circle_table"]
+fun table_label(name: str) -> str { return format("myla_{}_table", name) }
+
+impl CodeGen {
+    // Whether `var self` is the receiver of the method `m` of the object
+    // `t`; None for a type that is no object.
+    fun object_method_changes(self, t: Type, m: str) -> Option<bool> {
+        match t {
+            Type.TAny(traits) => {
+                for n in trait_names(traits) {
+                    for sig in self.objects.traits[n].methods { if sig.decl.name == m { return Some(changes_receiver(sig)) } }
+                }
+                return Some(true)
+            },
+            _ => { return None },
+        }
+    }
+
+    // What a function just lowered does with objects: a place for each
+    // trait it is the first to use, and in the type's table the trait's
+    // methods, which are compiled then.
+    fun note_object(var self, u: ObjectUse) {
+        let methods = self.objects.traits[u.name].methods
+        if !self.objects.places.contains(u.name) {
+            self.objects.places[u.name] = self.objects.end
+            self.objects.end += 8 * methods.len()
+        }
+        let t = match u.t { Some(x) => x, None => { return } }
+        let name = object_name_of(t)
+        if !self.objects.index.contains(name) {
+            self.objects.index[name] = self.objects.types.len()
+            self.objects.types.push(ObjectType { t: t, name: name, methods: [:] })
+        }
+        let i = self.objects.index[name]
+        if self.objects.types[i].methods.contains(u.name) { return }
+        var entries: [str] = []
+        for m in methods { entries.push(self.object_entry(t, name, m.decl.name)) }
+        self.objects.types[i].methods[u.name] = entries
+    }
+
+    // The function that stands for the method `m` in the table of `t`, whose
+    // routines `name` names: the method itself, or its adapter.
+    fun object_entry(var self, t: Type, name: str, m: str) -> str {
+        let (method, targs) = self.type_method(t, m)
+        let target = self.request_fn(method, targs)
+        if !self.chains.contains(target) {
+            var c = self.cur_chain
+            c.push(method)
+            self.chains[target] = c
+        }
+        let sig = self.sig_of(method)
+        let sub = self.type_subst(sig.type_params, targs)
+        var params: [Type] = []
+        for p in sig.params { params.push(subst_type(p, sub)) }
+        if self.takes_as_lent(sig, params) { return target }
+        let a = ObjectAdapter { name: format("{}.{}", name, m), target: target, sig: sig, params: params, ret: opt_subst_type(sig.ret, sub) }
+        self.objects.adapters.push(a)
+        return a.name
+    }
+
+    // Whether the method `sig` with the parameters `params` takes its
+    // receiver by address and every argument as a word its caller keeps.
+    fun takes_as_lent(self, sig: FuncSig, params: [Type]) -> bool {
+        if !is_aggregate(params[0]) && !recv_by_address(sig, 0, params[0]) { return false }
+        for i in 0..params.len() {
+            if self.byval_param(sig, i, params[i]) || self.owned_param(sig, i, params[i]) { return false }
+        }
+        return true
+    }
+
+    // The adapters and each type's routines, once every function is
+    // lowered: what releases and copies the value in a cell, as for an
+    // environment that holds it.
+    fun emit_objects(var self) {
+        for a in self.objects.adapters { self.emit_env_routine(object_adapter_ir(self, a)) }
+        for o in self.objects.types {
+            if self.owns_heap(o.t) {
+                self.emit_env_routines(o.name, [DropEntry { off: VALUE_AT, ty: o.t }])
+                if self.objects.changes { self.emit_env_routine(object_copy_ir(self, o)) }
+            } else if self.objects.changes { self.need_sb = true }
+        }
+        if self.objects.changes { self.emit_wanting(copy_call_ir()) }
+    }
+
+    // The method tables in the data: the routines, then at each trait's
+    // place its methods, a 0 for each of a trait the type never becomes an
+    // object of, up to the last it does.
+    fun object_table_lines(self) -> [str] {
+        var out: [str] = []
+        for o in self.objects.types {
+            out.push(table_label(o.name) + ":")
+            let owns = self.owns_heap(o.t)
+            let copy = if !self.objects.changes { "" } else if owns { o.name + "_copy" } else { "__sb_clone" }
+            // (a value that owns nothing: as `__env_plain_routines`)
+            var words = [if owns { o.name + "_env_drop" } else { self.rt_alloc_names().1 }, "", "", copy]
+            if self.copies_deeply() {
+                words[1] = if owns { o.name + "_env_clone" } else { "std$rt$dclone_cell" }
+                words[2] = if owns { o.name + "_env_deep" } else { "std$rt$deep_str" }
+            }
+            for n in o.methods.keys() {
+                let at = self.objects.places[n] / 8
+                let entries = o.methods[n]
+                while words.len() < at + entries.len() { words.push("") }
+                for i in 0..entries.len() { words[at + i] = entries[i] }
+            }
+            for w in words { out.push(if w == "" { "\t.quad 0" } else { format("\t.quad myla_{}", w) }) }
+        }
+        return out
+    }
+}
+
+// The function of a table for a method that doesn't take what a call
+// through one passes (`takes_as_lent`): the receiver's address and each
+// argument's word, all kept by the caller. The receiver is read where the
+// method takes a value; what it takes owned (MYLA-127) gets a reference of
+// its own, and what it takes by value (D88) a copy. In its place, as
+// `partial_ir`, when the words fit where they came.
+pub fun object_adapter_ir(cg: CodeGen, a: ObjectAdapter) -> Routine {
+    let word = Type.TInt(64, true)
+    let sret = is_aggregate_opt(a.ret)
+    var lw = routine(a.name, if sret { None } else { Some(word) })
+    var came: [int32] = []
+    if sret { came.push(lw.read_cell(lw.new_slot("__sret", word, 8, 0, false))) }
+    let first = came.len()
+    for i in 0..a.params.len() { came.push(lw.read_cell(lw.new_slot(format("__w{}", i), word, 8, first + i, false))) }
+    var words: [int32] = []
+    for i in 0..a.params.len() {
+        let t = a.params[i]
+        var v = came[first + i]
+        if cg.byval_param(a.sig, i, t) {
+            lw.add(Inst.Retain(t, v))
+            for k in 0..cg.word_size(t) / 8 {
+                let w = lw.temp(word)
+                lw.add(Inst.LoadAt(w, v, 8 * k, 8))
+                words.push(w)
+            }
+            continue
+        }
+        if i == 0 && !is_aggregate(t) && !recv_by_address(a.sig, 0, t) {
+            let r = lw.temp(if is_cell_t(t) { t } else { word })
+            lw.add(Inst.LoadAt(r, v, 0, 8))
+            v = r
+        }
+        if cg.owned_param(a.sig, i, t) { lw.add(Inst.RetainVal(t, v)) }
+        words.push(v)
+    }
+    let all = first + words.len()
+    let jumps = all <= 6 || all <= came.len()
+    let d = if jumps || sret { -1 } else { lw.temp(word) }
+    lw.add(call_inst(d, a.target, -1, -1, if sret { came[0] } else { -1 }, words))
+    lw.finish(if jumps { Term.Become } else { Term.Ret(d) })
+    return Routine { f: lw.f, wants: lw.wants }
+}
+
+// `myla_<name>_copy(cell)`: a cell of its own for a holder of the shared
+// `cell`, whose reference it was: the value copied, as an assignment
+// copies it.
+fun object_copy_ir(cg: CodeGen, o: ObjectType) -> Routine {
+    let word = Type.TInt(64, true)
+    var lw = routine(o.name + "_copy", Some(word))
+    let shared = lw.new_slot("cell", word, 8, 0, false)
+    let own = lw.new_slot("copy", word, 8, -1, false)
+    lw.copy_cell(shared, own)
+    lw.add(Inst.Retain(o.t, lw.offset(lw.read_cell(own), VALUE_AT)))
+    lw.add(Inst.Intr(-1, Intrinsic.RcDec, [lw.read_cell(shared)]))
+    lw.finish(Term.Ret(lw.read_cell(own)))
+    return Routine { f: lw.f, wants: lw.wants }
+}
+
+// `__object_copy(cell)`: the copy its table has, which `cow` of an object
+// calls when the cell is shared.
+fun copy_call_ir() -> Routine {
+    let word = Type.TInt(64, true)
+    var lw = routine("__object_copy", Some(word))
+    let cell = lw.read_cell(lw.new_slot("cell", word, 8, 0, false))
+    let table = lw.temp(word)
+    lw.add(Inst.LoadAt(table, cell, 0, 8))
+    lw.add(Inst.CallTable(-1, table, COPY_AT, -1, [cell]))
+    lw.finish(Term.Become)
+    return Routine { f: lw.f, wants: lw.wants }
+}

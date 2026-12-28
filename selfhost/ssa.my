@@ -655,6 +655,7 @@ pub fun rename_uses(inst: Inst, to: [int32]) -> Inst {
         Inst.Exit(v) => Inst.Exit(rn(v, to))
         Inst.CallInd(d, fv, args) => Inst.CallInd(d, rn(fv, to), rn_all(args, to))
         Inst.CallIndSret(fv, r, args) => Inst.CallIndSret(rn(fv, to), rn(r, to), rn_all(args, to))
+        Inst.CallTable(d, table, off, r, args) => Inst.CallTable(d, rn(table, to), off, if r < 0 { r } else { rn(r, to) }, rn_all(args, to))
         Inst.Print(t, a) => Inst.Print(t, rn(a, to))
         _ => inst
     }
