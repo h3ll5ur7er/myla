@@ -731,7 +731,7 @@ fun t_float() -> Type { return Type.TFloat(64) }
 #test([], [])[true]
 #test([Type.TStr], [Type.TStr])[true]
 #test([Type.TInt(32, true)], [Type.TStr])[false]
-fun type_list_eq(a: [Type], b: [Type]) -> bool {
+pub fun type_list_eq(a: [Type], b: [Type]) -> bool {
     if a.len() != b.len() { return false }
     var i = 0
     while i < a.len() {
@@ -2908,7 +2908,7 @@ pub struct Checker {
     // (`resolve_object`); each expression that becomes an object, by its
     // node: the node of the cast `fill_in` puts around it, whose type in
     // `resolved` is the object's (`becomes`); and what the last mismatch
-    // of one lacks, for the error that follows (`object_miss`)
+    // of one lacks, for the error that follows (`object_misfit`)
     objects: bool,
     object_first: Option<CheckErr>,
     object_casts: [int32: int32],
@@ -11704,6 +11704,7 @@ impl Checker {
         match self.resolve0(decl.declared) {
             Ok(t) => {
                 if is_type_param(t) { fail = Some(terr_at(decl.line, decl.col, decl.sp, "a const type must be concrete")) }
+                else if is_object(t) { fail = Some(terr_at(decl.declared.line, decl.declared.col, decl.declared.sp, format("a const holds a number, a 'bool', a 'char' or a 'str', not an '{}'", type_name(t)))) }
                 else {
                     declared = t
                     if has_error(t) { fail = Some(poisoned()) }

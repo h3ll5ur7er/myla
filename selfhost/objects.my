@@ -14,7 +14,7 @@
 //   or a type parameter that is one in the instance (D902). Its signature is
 //   the trait's.
 
-from .checker import Checker, Type, CheckErr, TraitInfo, Subst, UniRes, terr_at, with_notes, type_eq, type_name, type_names, contains_str, unqualified, str_less, quoted_list, is_struct_or_enum, is_none_type, did_you_mean, is_builtin_op_trait, is_op_trait, op_trait_method, poisoned, has_error, opt_has_error, has_hole, unify_param, unify_list, decl_kind_name, join_strs
+from .checker import Checker, Type, CheckErr, TraitInfo, Subst, UniRes, terr_at, with_notes, type_eq, type_list_eq, type_name, type_names, contains_str, unqualified, str_less, quoted_list, is_struct_or_enum, is_none_type, did_you_mean, is_builtin_op_trait, is_op_trait, op_trait_method, poisoned, has_error, opt_has_error, has_hole, unify_param, unify_list, decl_kind_name, join_strs
 from .ast import Expr, ExprKind, TypeExpr, TypeKind, DeclKind, FunData
 from .tokens import Note, SrcSpan, no_span
 from .parser import type_expr_of
@@ -191,6 +191,15 @@ fun methods_of(traits: [Type]) -> str {
     var names: [str] = []
     for t in traits { names.push(trait_of(t).0) }
     return "the methods of " + quoted_list(names)
+}
+
+// The parameters of a lambda of `n`, as a help writes them.
+#test(1)["x"]
+#test(3)["x, x2, x3"]
+fun lambda_names(n: int32) -> str {
+    var out: [str] = []
+    for i in 0..n { out.push(if i == 0 { "x" } else { format("x{}", i + 1) }) }
+    return join_strs(out, ", ")
 }
 
 // The help for a pattern or a cast that asks an object of the type `t` for
@@ -502,9 +511,15 @@ impl Checker {
                     _ => {},
                 }
             },
+            Type.TFunc(ps, Some(r)) => {
+                match m.found {
+                    Type.TFunc(ps2, Some(r2)) => { if type_list_eq(ps, ps2) && self.converts(r2, r) { return [help_note(format("a function isn't converted as a whole; write a lambda that calls it, '({}) => {}({})'", lambda_names(ps.len()), if name == "" { "f" } else { name }, lambda_names(ps.len())))] } },
+                    _ => {},
+                }
+            },
             _ => {},
         }
-        let kind = match m.want { Type.TMap(k, v) => "a map", Type.TTuple(es) => "a tuple", Type.TFunc(ps, r) => "a function", Type.TAsync(f) => "a function", Type.TStruct(n, a) => "a struct", Type.TEnum(n, a) => "an enum", _ => "" }
+        let kind = match m.want { Type.TMap(k, v) => "a map", Type.TTuple(es) => "a tuple", Type.TStruct(n, a) => "a struct", Type.TEnum(n, a) => "an enum", _ => "" }
         if kind == "" { return [] }
         return [help_note(format("{} isn't converted as a whole: make one of '{}' from its parts", kind, type_name(m.want)))]
     }
@@ -518,6 +533,9 @@ impl Checker {
     // `match`: the trait of the program both have, if any, whose object each
     // could be.
     fun mixed_help(self, a: Type, b: Type, list: bool) -> [Note] {
+        for (o, x) in [(a, b), (b, a)] {
+            if list && is_object(o) && self.converts(x, o) { return [help_note(format("annotate the list, 'let xs: [{}] = …'", type_name(o)))] }
+        }
         if !is_struct_or_enum(a) || !is_struct_or_enum(b) { return [] }
         for d in self.trait_decls {
             let name = decl_kind_name(d)

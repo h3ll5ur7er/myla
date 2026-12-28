@@ -1,0 +1,22 @@
+//~ type error: type mismatch: 'Circle' vs 'any Shape' (no implicit conversion between numeric types)
+//~ help: annotate the list, 'let xs: [any Shape] = …'
+// Without a type, the first element says what the list holds, here a circle.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun main() {
+    let s: any Shape = Circle { radius: 1.0 }
+    let xs = [Circle { radius: 2.0 }, s]
+}
