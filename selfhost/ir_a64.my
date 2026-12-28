@@ -18,8 +18,8 @@
 
 from .checker import Type
 from .codegen import CodeGen, codegen_on, int_width_cg, is_tfloat32, list_has_str, tls_offset, TLS_SIZE
-from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, def_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
-from .ir_x86 import Registers, contains_bool, is_mask_test, slots_at, cell_positions, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, read_slots, reads_before_writes, swapped_cmp
+from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, place_text, touches, use_counts, def_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
+from .ir_x86 import Registers, contains_bool, is_mask_test, slots_at, cell_positions, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, read_slots, reads_before_writes, swapped_cmp, table_words
 from .ir_util import int_in, is_char_type, is_float_type, ordered_moves, reachable_blocks, wrapped
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors_a64 as vectors_a64  // `vec` and what it needs, methods of CodeGen
@@ -528,6 +528,7 @@ impl CodeGen {
                     var n = self.a64_checked(fr, insts, i, stop)
                     if n == 0 && self.vectors { n = self.a64_vec_at(fr, insts, i, stop) }
                     if n == 0 { n = self.a64_elem_access(f, fr, insts, i, stop) }
+                    if n == 0 { n = self.a64_compared_select(f, fr, insts, i, stop) }
                     if n > 0 { i = i + n }
                     else {
                         self.a64_inst(f, fr, insts[i])
@@ -1008,18 +1009,18 @@ impl CodeGen {
         if r != a { self.emit(format("mov {}, {}", r, a)) }
     }
 
-    // A jump to the runtime error `trap` reporting `line:col` (x1 the
+    // A jump to the runtime error `trap` reporting `p` (x1 the
     // position record, as `__panic` takes it).
     // A call of `__trap_<kind>(pos, …)` (D183), its values in x1 and on.
-    fun a64_value_trap(var self, trap: str, line: int32, col: int32) {
-        if line == 0 { self.emit("mov x0, #0") }
-        else { self.a64_adr("x0", self.position_label(line, col)) }
+    fun a64_value_trap(var self, trap: str, p: Pos) {
+        if p.line == 0 { self.emit("mov x0, #0") }
+        else { self.a64_adr("x0", self.position_label(p)) }
         self.emit(format("bl {}", trap))
     }
 
-    fun a64_trap(var self, trap: str, line: int32, col: int32) {
-        if line == 0 { self.emit("mov x1, #0") }
-        else { self.a64_adr("x1", self.position_label(line, col)) }
+    fun a64_trap(var self, trap: str, p: Pos) {
+        if p.line == 0 { self.emit("mov x1, #0") }
+        else { self.a64_adr("x1", self.position_label(p)) }
         self.emit(format("bl {}", trap))
     }
 
@@ -1028,7 +1029,7 @@ impl CodeGen {
     // function's `ret`, where the code that doesn't trap falls through. One
     // per kind and position in the function.
     fun a64_cold_trap(var self, kind: str, p: Pos) -> str {
-        let key = format("{}:{}:{}", kind, p.line, p.col)
+        let key = format("{}:{}", kind, place_text(p))
         match self.cold_keys.get(key) {
             Some(l) => { return l },
             None => {},
@@ -1036,7 +1037,7 @@ impl CodeGen {
         let lab = self.label()
         self.cold_keys[key] = lab
         let at = self.text.len()
-        self.a64_trap("__trap_" + kind, p.line, p.col)
+        self.a64_trap("__trap_" + kind, p)
         self.a64_out_of_line(lab, at)
         return lab
     }
@@ -1187,7 +1188,7 @@ impl CodeGen {
     fun a64_checked(var self, fr: A64Frame, insts: [Inst], i: int32, stop: int32) -> int32 {
         if i + 1 >= stop { return 0 }
         var kind = ""
-        var pos = Pos { line: 0, col: 0 }
+        var pos = Pos { line: 0, col: 0, file: 0 }
         var ok = -1
         match insts[i + 1] {
             Inst.Check(v, k, p) => {
@@ -1230,6 +1231,38 @@ impl CodeGen {
             },
             _ => { return 0 },
         }
+    }
+
+    // A comparison at `insts[i]` and the `select` by it that alone reads it
+    // (MYLA-2400): the flags, and a choice by them. How many instructions it
+    // took, 0 for any other sequence (nothing emitted).
+    fun a64_compared_select(var self, f: IrFunc, fr: A64Frame, insts: [Inst], i: int32, stop: int32) -> int32 {
+        let at = self.select_by(insts, i, stop)
+        if at < 0 { return 0 }
+        let Inst.Cmp(c, op, t, x, y) = insts[i] else { return 0 }
+        let Inst.Intr(d, sel, args) = insts[at] else { return 0 }
+        let cond = self.a64_compare(fr, op, t, x, y)
+        self.a64_select(fr, d, cond, args[1], args[2], is_float_type(f.temps[d]))
+        return at - i + 1
+    }
+
+    // `d` = `a` where the flags hold `cond`, else `b`. (Loading a value sets
+    // no flags.)
+    fun a64_select(var self, fr: A64Frame, d: int32, cond: str, a: int32, b: int32, float: bool) {
+        if float {
+            self.uses_float = true
+            let x = self.a64_fin("d0", fr, a)
+            let y = self.a64_fin("d1", fr, b)
+            let to = self.a64_fout("d0", d)
+            self.emit(format("fcsel {}, {}, {}, {}", to, x, y, cond))
+            self.a64_fst(to, fr, d)
+            return
+        }
+        let x = self.a64_in_z("x10", fr, a)
+        let y = self.a64_in_z("x11", fr, b)
+        let to = self.a64_out("x10", d)
+        self.emit(format("csel {}, {}, {}, {}", to, x, y, cond))
+        self.a64_st(to, fr, d)
     }
 
     // `to = x op y` (64-bit `+`, `-` or `*`), setting the flags; the
@@ -1334,14 +1367,14 @@ impl CodeGen {
             let at0 = self.text.len()
             // the index and the length reported (D183)
             let tr = self.want_index_trap(is_str, f.temps[i])
-            if tr == "" { self.a64_trap("__trap_index", p.line, p.col) }
+            if tr == "" { self.a64_trap("__trap_index", p) }
             else {
                 // (where the check read it: a value just computed for it alone
                 // may never have been stored, MYLA-2193)
                 if known { self.a64_ld("x11", fr, i) } else if at != "x11" { self.emit(format("mov x11, {}", at)) }
                 self.emit(x11_widened(f.temps[i], "1"))
                 self.emit("mov x2, x12")
-                self.a64_value_trap(tr, p.line, p.col)
+                self.a64_value_trap(tr, p)
             }
             self.a64_out_of_line(bad, at0)
         }
@@ -1375,7 +1408,7 @@ impl CodeGen {
             },
             Inst.Str(d, text) => { self.a64_symbol(fr, d, self.string_label(text)) },
             Inst.Label(d, sym) => { self.a64_symbol(fr, d, sym) },
-            Inst.Position(d, p) => { self.a64_symbol(fr, d, self.position_label(p.line, p.col)) },
+            Inst.Position(d, p) => { self.a64_symbol(fr, d, self.position_label(p)) },
             Inst.Load(d, s) => {
                 if self.temp_remat[d] != "" || self.temp_uses[d] == 0 { return }
                 if self.is_vec(d) { return self.a64_vec_load(fr, d, s) }
@@ -1501,6 +1534,12 @@ impl CodeGen {
                 self.a64_words(fr, ws)
                 self.emit("blr x15")
             },
+            Inst.CallTable(d, table, off, r, args) => {
+                self.a64_table_code(fr, table, off)
+                self.a64_words(fr, table_words(r, args))
+                self.emit("blr x15")
+                self.a64_st("x0", fr, d)
+            },
             Inst.Rt(d, name, args) => { self.a64_rt(f, fr, d, name, args) },
             Inst.Intr(d, op, args) => { self.a64_intr(f, fr, d, op, args) },
             Inst.Init(s) => {},
@@ -1534,12 +1573,12 @@ impl CodeGen {
                 self.emit(format("{}:", bad))
                 // the range and the string's length reported (D183)
                 let tr = self.want_trap("range")
-                if tr == "" { self.a64_trap("__trap_index", p.line, p.col) }
+                if tr == "" { self.a64_trap("__trap_index", p) }
                 else {
                     self.emit("mov x1, x12")
                     self.emit("mov x2, x13")
                     self.emit("ldr x3, [x11]")
-                    self.a64_value_trap(tr, p.line, p.col)
+                    self.a64_value_trap(tr, p)
                 }
                 self.emit(format("{}:", good))
                 self.emit("add x1, x11, #8")
@@ -1705,6 +1744,12 @@ impl CodeGen {
         let r = self.a64_in("x15", fr, fv)
         self.emit(format("ldr x9, [{}, #8]", r))
         self.emit(format("ldr x15, [{}]", r))
+    }
+
+    // The code address (x15) the word `off` of the method table `table`
+    // holds, read before the argument words are, as `a64_callee` does.
+    fun a64_table_code(var self, fr: A64Frame, table: int32, off: int32) {
+        self.emit(format("ldr x15, {}", self.a64_mem(self.a64_in("x15", fr, table), off)))
     }
 
     // A load of `width` bytes at `at` into the temporary `d`, extended as
@@ -2112,6 +2157,10 @@ impl CodeGen {
                 self.emit(format("{} {}, {}, {}", if signed { "smulh" } else { "umulh" }, to, a, b))
                 self.a64_st(to, fr, d)
             },
+            Intrinsic.Select => {
+                self.emit(format("cmp {}, #0", self.a64_in("x10", fr, args[0])))
+                self.a64_select(fr, d, "ne", args[1], args[2], is_float_type(f.temps[d]))
+            },
             // whether a 64-bit `+`, `-` or `*` fits (MYLA-430)
             Intrinsic.Fits(o, signed) => {
                 let cond = self.a64_fits(fr, o, signed, args[0], args[1], "x12")
@@ -2235,6 +2284,7 @@ impl CodeGen {
         var ws: [int32] = []
         var target = ""
         var fv = -1
+        var place = -1
         match c {
             Inst.Call(d, name, args) => {
                 ws = args
@@ -2254,11 +2304,16 @@ impl CodeGen {
                 for x in args { ws.push(x) }
                 fv = fn
             },
+            Inst.CallTable(d, table, off, r, args) => {
+                ws = table_words(r, args)
+                fv = table
+                place = off
+            },
             _ => { panic("internal error: aarch64: `become` without a call") },
         }
         let m = ws.len() - A64_WORDS
         if m > self.arg_words { panic(format("internal error: a tail call with {} argument words on the stack in a function that received {}", m, self.arg_words)) }
-        if fv >= 0 { self.a64_callee(fr, fv) }
+        if place >= 0 { self.a64_table_code(fr, fv, place) } else if fv >= 0 { self.a64_callee(fr, fv) }
         var i = 0
         while i < m {
             let r = self.a64_in_z("x10", fr, ws[A64_WORDS + i])
@@ -2296,10 +2351,10 @@ impl CodeGen {
                 self.a64_state(fr, b)
                 if next >= 0 { self.emit(format("b {}", self.epilogue)) }
             },
-            Term.Trap(kind, p) => { self.a64_trap("__trap_" + kind, p.line, p.col) },
+            Term.Trap(kind, p) => { self.a64_trap("__trap_" + kind, p) },
             Term.Panic(m, p) => {
                 self.a64_ld("x0", fr, m)
-                if p.line <= 0 { self.emit("mov x1, #0") } else { self.a64_adr("x1", self.position_label(p.line, p.col)) }
+                if p.line <= 0 { self.emit("mov x1, #0") } else { self.a64_adr("x1", self.position_label(p)) }
                 self.emit("bl __panic")
             },
             Term.PanicAt(m, p) => {
@@ -2339,6 +2394,7 @@ fun a64_call_words(inst: Inst) -> int32 {
         Inst.CallSret(name, r, args) => args.len() + 1,
         Inst.CallInd(d, fv, args) => args.len(),
         Inst.CallIndSret(fv, r, args) => args.len() + 1,
+        Inst.CallTable(d, table, off, r, args) => table_words(r, args).len(),
         _ => 0,
     }
 }

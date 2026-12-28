@@ -25,9 +25,9 @@ from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, successors, touches, def
 from .checker import Type
 
 // `f` with the int32 `+ 1`s that can't overflow done on 64 bits.
-#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true))[counting_loop(Inst.Bin(6, "+", Type.TInt(64, true), Type.TInt(64, true), 4, 5, Pos { line: 3, col: 9 }), true)] // i < n held: i + 1 can't overflow
-#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), false))[counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), false)] // the body runs where it failed
-#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 4, Pos { line: 3, col: 9 }), true))[counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 4, Pos { line: 3, col: 9 }), true)] // i + i may
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), true))[counting_loop(Inst.Bin(6, "+", Type.TInt(64, true), Type.TInt(64, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), true)] // i < n held: i + 1 can't overflow
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), false))[counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), false)] // the body runs where it failed
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 4, Pos { line: 3, col: 9, file: 0 }), true))[counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 4, Pos { line: 3, col: 9, file: 0 }), true)] // i + i may
 pub fun widen_counters(f0: IrFunc) -> IrFunc {
     if f0.frame || f0.order.len() == 0 || !has_loop(f0) { return f0 }
     let ns = f0.slots.len()
@@ -176,7 +176,7 @@ pub fun widen_counters(f0: IrFunc) -> IrFunc {
 
 // Whether `f` has a loop: a jump back to a block emitted before (or at)
 // the jump's own, which the terminators alone show.
-#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true))[true]
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), true))[true]
 #test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Jmp(1) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[false]
 fun has_loop(f: IrFunc) -> bool {
     var pos: [int32] = []
@@ -199,9 +199,9 @@ fun has_loop(f: IrFunc) -> bool {
 // What the block `bi` knows on leaving it, from `known` on entry (per
 // candidate, `at` their places): which are below some int32, and the
 // candidate its branch's first side adds (-1 for none).
-#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true), 1, [false], [-1, 0, 1, -1, 0, -1, -1], [0, -1], [true, true, true, true, true, true, true])[([false], 0)] // the branch's first side knows i < n
-#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true), 2, [true], [-1, 0, 1, -1, 0, -1, -1], [0, -1], [true, true, true, true, true, true, true])[([false], -1)] // the store ends what was known
-#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true), 1, [false], [-1, 0, 1, -1, 0, -1, -1], [0, -1], [true, true, true, false, true, true, true])[([false], -1)] // a comparison written twice tells nothing
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), true), 1, [false], [-1, 0, 1, -1, 0, -1, -1], [0, -1], [true, true, true, true, true, true, true])[([false], 0)] // the branch's first side knows i < n
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), true), 2, [true], [-1, 0, 1, -1, 0, -1, -1], [0, -1], [true, true, true, true, true, true, true])[([false], -1)] // the store ends what was known
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), true), 1, [false], [-1, 0, 1, -1, 0, -1, -1], [0, -1], [true, true, true, false, true, true, true])[([false], -1)] // a comparison written twice tells nothing
 fun block_out(f: IrFunc, bi: int32, known: [bool], load_slot: [int32], at: [int32], once: [bool]) -> ([bool], int32) {
     var state = known
     var current: [int32: bool] = [:]
@@ -307,7 +307,7 @@ fun widens_counting_loop(twice: bool) -> bool {
         blocks: [
             IrBlock { insts: entry, term: Term.Jmp(1) },
             IrBlock { insts: [Inst.Load(1, 0), Inst.Load(2, 1), Inst.Cmp(3, "<", i32, 1, 2)], term: Term.Br(3, 2, 3) },
-            IrBlock { insts: [Inst.Load(4, 0), Inst.Const(5, i32, 1), Inst.Bin(6, "+", i32, i32, 4, 5, Pos { line: 0, col: 0 }), Inst.Store(0, 6)], term: Term.Jmp(1) },
+            IrBlock { insts: [Inst.Load(4, 0), Inst.Const(5, i32, 1), Inst.Bin(6, "+", i32, i32, 4, 5, Pos { line: 0, col: 0, file: 0 }), Inst.Store(0, 6)], term: Term.Jmp(1) },
             IrBlock { insts: [], term: Term.Ret(-1) },
         ],
         order: [0, 1, 2, 3], instances: [], frame: false, scope_parent: [-1],

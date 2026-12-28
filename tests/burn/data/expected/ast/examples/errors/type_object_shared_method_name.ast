@@ -1,0 +1,4 @@
+(trait "Door" [(fun "open" [] (tref "bool" []) nil [] [] "self" false)] [] false)
+(trait "Shop" [(fun "open" [] (tref "str" []) nil [] [] "self" false)] [] false)
+(fun "f" [(param "x" (atype [(tref "Door" []) (tref "Shop" [])]))] nil (block []) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

@@ -1,0 +1,5 @@
+type error: cannot derive Eq for struct 'Scene': field 'front' has type 'any Shape', which is not Eq
+  --> examples/errors/type_object_derive_eq.my:19:1
+   |
+19 | struct Scene { front: any Shape }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

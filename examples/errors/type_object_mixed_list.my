@@ -1,0 +1,22 @@
+//~ type error: type mismatch: 'Square' vs 'Circle' (no implicit conversion between numeric types)
+//~ help: both implement 'Shape': annotate the list, 'let xs: [any Shape] = …'
+// A list of two types needs the type of its elements written (D899): the help
+// names a trait both have.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun main() {
+    let xs = [Square { side: 1.0 }, Circle { radius: 1.0 }]
+}

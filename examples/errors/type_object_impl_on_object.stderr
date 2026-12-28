@@ -1,0 +1,6 @@
+type error: an impl's type can't be 'any Shape': the types inside have impls of their own
+  --> examples/errors/type_object_impl_on_object.my:19:6
+   |
+19 | impl any Shape {
+   |      ^^^^^^^^^
+help: write a function that takes one, 'fun f(x: any Shape)'

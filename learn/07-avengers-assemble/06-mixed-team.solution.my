@@ -1,0 +1,25 @@
+trait Hero {
+    fun act(self) -> str
+}
+
+struct Archer { arrows: int }
+struct Hulk {}
+
+impl Hero for Archer {
+    fun act(self) -> str { return f"Hawkeye fires {self.arrows} arrows" }
+}
+
+impl Hero for Hulk {
+    fun act(self) -> str { return "Hulk smashes" }
+}
+
+fun roll_call(team: [any Hero]) -> [str] {
+    var lines: [str] = []
+    for hero in team { lines.push(hero.act()) }
+    return lines
+}
+
+#test(6)[["Hulk smashes", "Hawkeye fires 6 arrows", "Hulk smashes"]]
+fun call_out(arrows: int) -> [str] {
+    return roll_call([Hulk {}, Archer { arrows: arrows }, Hulk {}])
+}

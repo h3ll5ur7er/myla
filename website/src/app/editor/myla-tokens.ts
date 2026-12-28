@@ -116,6 +116,8 @@ export function token(stream: StringStream, state: MylaState): string | null {
     return 'number';
   }
   if (stream.match(/^\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d+)?([iu](8|16|32|64)|f(32|64))?/)) return 'number';
+  // `any Shape`: two names in a row stand nowhere else
+  if (stream.match(/^any(?=[ \t]+[A-Za-z_])/)) return 'keyword';
   if (stream.match(/^[A-Za-z_][A-Za-z0-9_]*/)) {
     const w = stream.current();
     if (KEYWORDS.has(w)) return w === 'self' ? 'self' : 'keyword';

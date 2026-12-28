@@ -33,11 +33,13 @@ QEMU_USER = "qemu-user, which runs the aarch64 programs, is Linux's"
 @linux_only(QEMU_USER)
 @unittest.skipUnless(os.environ.get("MYLA_REQUIRE_TARGETS"), "MYLA_REQUIRE_TARGETS is not set")
 class Aarch64Tools(unittest.TestCase):
-    """CI sets MYLA_REQUIRE_TARGETS, so a missing tool fails there instead of
-    skipping the target's tests unnoticed (MYLA-268)."""
+    """CI sets MYLA_REQUIRE_TARGETS, so a missing tool that builds for the
+    target fails there instead of going unnoticed (MYLA-268). Not
+    qemu-aarch64: CI runs no emulator (D940), the tests below skip there, and
+    what they check runs on the aarch64 machine itself."""
 
     def test_the_tools_are_there(self):
-        self.assertTrue(HAVE_A64, A64_SKIP)
+        self.assertTrue(all(shutil.which(t) for t in ("clang", "ld.lld")), "building for aarch64 needs clang and ld.lld")
 
 # examples that need what the backend doesn't have yet
 NOT_YET: set[str] = set()

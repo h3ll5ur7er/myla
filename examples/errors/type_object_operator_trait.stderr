@@ -1,0 +1,6 @@
+type error: the trait 'Mul' can't be used as a type: its method 'mul' is an operator, picked by the types on both sides
+  --> examples/errors/type_object_operator_trait.my:4:14
+  |
+4 | fun f(x: any Mul<float, float>) {}
+  |              ^^^^^^^^^^^^^^^^^
+help: write '<T: Mul>'

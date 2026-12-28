@@ -177,6 +177,15 @@ def methods(t: Lanes) -> list[str]:
     if T == "int32x4":
         add("Each lane as the nearest `float32`.", "to_float32x4(self) -> float32x4", each(t, lambda f: f"self.{f} as float32", named("float", 32)))
 
+    if T in ("float32x4", "int32x4"):
+        d = named("float", 64)
+        for half, at in (("first", 0), ("last", 2)):
+            add(f"The {half} two lanes as `float64`, which holds each exactly.", f"{'low' if at == 0 else 'high'}_to_float64x2(self) -> float64x2", lit(d, [f"self.l{at + k} as float64" for k in range(2)]))
+    if T == "float64x2":
+        both = lambda to: lit(named(to, 32), [f"{v}.{f} as {to}32" for v in ("self", "high") for f in t.fields])
+        add("Its lanes, then `high`'s, each as an `int32`, as `as int32` gives it: without its\nfraction, too large the largest, too small the smallest, NaN 0.", "to_int32x4(self, high: float64x2) -> int32x4", both("int"))
+        add("Its lanes, then `high`'s, each as the nearest `float32`; one too large for it is infinite.", "to_float32x4(self, high: float64x2) -> float32x4", both("float"))
+
     # the same bits as another type
     u = named("uint", t.bits)
     if t.floating:

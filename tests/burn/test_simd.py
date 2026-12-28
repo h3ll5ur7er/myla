@@ -112,7 +112,7 @@ class Operations(unittest.TestCase):
     def test_every_nan(self) -> None:
         path = write_program(self.tmp, NANS)
         want = selfhost_run(path)
-        self.assertEqual((len(want[0].splitlines()), want[2]), (11 * 11 * 7 + 8 * 8 * 5, 0), want[1])
+        self.assertEqual((len(want[0].splitlines()), want[2]), (11 * 11 * 8 + 8 * 8 * 7, 0), want[1])
         nans = {w for w in re.findall(r"\b[0-9a-f]{8}\b", want[0]) if int(w, 16) & 0x7FFFFFFF > 0x7F800000}
         self.assertEqual(nans, {"7fc00000"})
         for name, flags in (("built", []), ("bodies", ["--bodies"])):
@@ -229,7 +229,7 @@ class Helpers(unittest.TestCase):
                     self.assertEqual(run(build(self.PATH, os.path.join(tmp, "prog"), *flags)), want)
 
     def test_a_helper_of_another_module(self) -> None:
-        # copied too, but not one that could report a line of its own file
+        # copied too, one that divides as well, whose error names its own file (MYLA-2392)
         with tempfile.TemporaryDirectory() as tmp:
             write_program(tmp, "from std.simd import Vector, int32x4\n"
                           "pub fun plus(a: int32x4, k: int) -> int32x4 { return a + int32x4.splat(k) }\n"
@@ -237,7 +237,7 @@ class Helpers(unittest.TestCase):
             path = write_program(tmp, "from std.simd import Vector, int32x4\nfrom std.process import args\nfrom .helpers import plus, over\n"
                                  "fun main() {\n    let a = plus(int32x4.splat(3), 4)\n    print(a.sum())\n    print(over(a, args().len() - 1).sum())\n}\n")
             called = set(re.findall(r"\t(?:call|bl) myla_(helpers\S+)", assembly(path)))
-            self.assertEqual(called, {"helpers$over"})
+            self.assertEqual(called, set())
             binary = build(path, os.path.join(tmp, "prog"))
             self.assertEqual(run(binary, "x", "y"), selfhost_run(path, ["x", "y"]))
             self.assertRegex(run(binary)[1], r"(?s)division by zero.*helpers\.my:3:")

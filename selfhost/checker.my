@@ -21,6 +21,7 @@ from .ast import Attribute, TypeExpr, TypeKind, Expr, ExprKind, FieldInit, MapEn
 from .ast import Stmt, StmtKind, Block, ElseTail, BindElem, ExprOrBlock
 from .ast import Pattern, PatternKind, FieldPat, MatchArm, Expected, failure_callee, expected_failure, call_targs
 from .tokens import Note, SrcSpan, no_span, MAX_ERRORS
+from .objects import ObjectMisfit, is_object, object_name, object_trait, holds_object, help_note, no_fields, no_way_back, print_help, object_hints  // trait objects (MYLA-2441)
 from .builtins import B_PRINT, G_NET, B_LEN, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_APPEND, B_APPEND_BYTE, B_APPEND_CHAR, B_BUILD, G_WRAPPING, is_mutating_method, is_receiver_only_method, suggested_builtins, builtin_codes, code_of, is_method_code, is_raw_memory_code, is_platform_code, is_net_code, is_term_code, is_notify_code, is_wrapping_code
 
 // =========================================================================
@@ -54,6 +55,10 @@ pub enum Type {
     TError,
     // an address, a kind of the IR's temporaries only (D121)
     TPtr,
+    // a trait object, `any A + B` (D897): its traits, each a `TStruct` of
+    // the trait's name and type arguments, in one order whatever the
+    // program's (`sorted_traits`), so equal sets are equal types
+    TAny([Type]),
 }
 
 // A type error: position, the range it underlines (that of the node it is
@@ -127,14 +132,37 @@ pub fun backend_std_functions() -> [str] {
 // `public_names`: what a program calls the items of its packages' internal
 // modules that a public one passes on (`Loader.public_names`, MYLA-2140),
 // for the messages: worked out only when there is one.
+// `links`: what each of those modules imports, in the order of `files`: which
+// methods of a name on one type its code sees (`Checker.sees`, MYLA-2435).
 // `generated`: the program is the toolchain's own (a test harness, a
 // preview's host, `LoadOptions.generated`), whose names start with `__myla_`
 // (D399, MYLA-1485).
-pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)], packages: [(int32, str)], public_names: () -> [str: str], generated: bool }
+pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)], packages: [(int32, str)], links: [ModuleLinks], public_names: () -> [str: str], generated: bool }
+
+// The modules a module imports, by their indexes, and those of them it passes
+// on (`pub from`, `pub import`).
+pub struct ModuleLinks { targets: [int32], passed: [int32] }
+
+// Whether a module with the imports `links[importer]` sees the module `to`: it
+// imports it, or a module that passes it on.
+#test([ModuleLinks { targets: [1], passed: [] }, ModuleLinks { targets: [2], passed: [] }, ModuleLinks { targets: [], passed: [] }], 0, 1)[true]
+#test([ModuleLinks { targets: [1], passed: [] }, ModuleLinks { targets: [2], passed: [] }, ModuleLinks { targets: [], passed: [] }], 0, 2)[false]
+#test([ModuleLinks { targets: [1], passed: [] }, ModuleLinks { targets: [2], passed: [2] }, ModuleLinks { targets: [], passed: [] }], 0, 2)[true] // passed on
+#test([ModuleLinks { targets: [1], passed: [1] }, ModuleLinks { targets: [0], passed: [0] }, ModuleLinks { targets: [], passed: [] }], 0, 2)[false] // passed on to each other
+fun links_to(links: [ModuleLinks], importer: int32, to: int32) -> bool {
+    var seen = links[importer].targets
+    var i = 0
+    while i < seen.len() {
+        if seen[i] == to { return true }
+        for k in links[seen[i]].passed { if !seen.contains(k) { seen.push(k) } }
+        i += 1
+    }
+    return false
+}
 
 // No body left unparsed: a program loaded whole.
 pub fun no_lazy_bodies() -> LazyBodies {
-    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [], packages: [], public_names: no_public_names, generated: false }
+    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [], packages: [], links: [], public_names: no_public_names, generated: false }
 }
 
 fun no_public_names() -> [str: str] {
@@ -177,11 +205,11 @@ fun terr(line: int32, col: int32, msg: str) -> CheckErr { return terr_at(line, c
 #test(3, 13, SrcSpan { sline: 3, scol: 13, eline: 3, ecol: 14 }, "unknown name 'y'")[CheckErr { line: 3, col: 13, sp: SrcSpan { sline: 3, scol: 13, eline: 3, ecol: 14 }, msg: "unknown name 'y'", decl: -1, notes: [] }]
 #test(11, 15, SrcSpan { sline: 11, scol: 15, eline: 11, ecol: 19 }, "unknown type 'Nope'")[CheckErr { line: 11, col: 15, sp: SrcSpan { sline: 11, scol: 15, eline: 11, ecol: 19 }, msg: "unknown type 'Nope'", decl: -1, notes: [] }]
 #test(6, 10, SrcSpan { sline: 6, scol: 5, eline: 6, ecol: 16 }, "unknown function 'pirnt'")[CheckErr { line: 6, col: 10, sp: SrcSpan { sline: 6, scol: 5, eline: 6, ecol: 16 }, msg: "unknown function 'pirnt'", decl: -1, notes: [] }]
-fun terr_at(line: int32, col: int32, sp: SrcSpan, msg: str) -> CheckErr { return CheckErr { line: line, col: col, sp: sp, msg: msg, decl: -1, notes: [] } }
+pub fun terr_at(line: int32, col: int32, sp: SrcSpan, msg: str) -> CheckErr { return CheckErr { line: line, col: col, sp: sp, msg: msg, decl: -1, notes: [] } }
 
 // `e` with the notes `ns` (MYLA-65).
 #test(with_notes(terr_at(1, 2, no_span(), "m"), [Note { label: "help", msg: "a", line: 0, col: 0, sp: no_span() }]), [Note { label: "help", msg: "b", line: 0, col: 0, sp: no_span() }])[CheckErr { line: 1, col: 2, sp: no_span(), msg: "m", decl: -1, notes: [Note { label: "help", msg: "b", line: 0, col: 0, sp: no_span() }] }] // replaced, not added to
-fun with_notes(e: CheckErr, ns: [Note]) -> CheckErr {
+pub fun with_notes(e: CheckErr, ns: [Note]) -> CheckErr {
     var r = e
     r.notes = ns
     return r
@@ -304,7 +332,7 @@ fun near_variant(n: str, names: [str]) -> str {
 #test("abcf", ["abce", "abcd"])[[Note { label: "help", msg: "did you mean 'abcd'?", line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 } }]]
 #test("y", ["x"])[[]]
 #test("__exti", ["__exit"])[[]]
-fun did_you_mean(name: str, cands: [str]) -> [Note] {
+pub fun did_you_mean(name: str, cands: [str]) -> [Note] {
     let limit = (name.len() as int32) / 3
     var best = ""
     var best_d = -1
@@ -437,6 +465,7 @@ pub fun type_name(t: Type) -> str {
         Type.TAsync(f) => "async " + type_name(f),
         Type.TError => "{error}",
         Type.TPtr => "ptr",
+        Type.TAny(traits) => object_name(traits),
     }
 }
 
@@ -445,7 +474,7 @@ pub fun type_name(t: Type) -> str {
 #test(Type.TStr)[false]
 #test(Type.TError)[true]
 #test(Type.TActor("Cell", [Type.TError]))[true]
-fun has_error(t: Type) -> bool {
+pub fun has_error(t: Type) -> bool {
     return match t {
         Type.TError => true,
         Type.TStruct(n, a) => list_has_error(a),
@@ -456,6 +485,7 @@ fun has_error(t: Type) -> bool {
         Type.TMap(k, v) => has_error(k) || has_error(v),
         Type.TFunc(ps, r) => list_has_error(ps) || opt_has_error(r),
         Type.TAsync(f) => has_error(f),
+        Type.TAny(traits) => list_has_error(traits),
         _ => false,
     }
 }
@@ -471,7 +501,7 @@ fun list_has_error(ts: [Type]) -> bool {
 #test(None)[false]
 #test(Some(Type.TSB))[false]
 #test(Some(Type.TError))[true]
-fun opt_has_error(t: Option<Type>) -> bool {
+pub fun opt_has_error(t: Option<Type>) -> bool {
     return match t { Some(x) => has_error(x), None => false }
 }
 
@@ -486,7 +516,7 @@ fun sig_has_error(ps: [Type], r: Option<Type>) -> bool {
 // ends without an error, which would follow from an earlier one (types.py:
 // _Poisoned). `?` carries it like an error; the driver drops it.
 #test()[CheckErr { line: -1, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, msg: "", decl: -1, notes: [] }]
-fun poisoned() -> CheckErr {
+pub fun poisoned() -> CheckErr {
     return CheckErr { line: -1, col: 0, sp: no_span(), msg: "", decl: -1, notes: [] }
 }
 
@@ -517,7 +547,7 @@ fun opt_type_name(t: Option<Type>) -> str {
 #test([Type.TStr])["str"]
 #test([Type.TInt(32, true)])["int32"]
 #test([Type.TInt(32, true), Type.TInt(32, true)])["int32, int32"]
-fun type_names(ts: [Type]) -> str {
+pub fun type_names(ts: [Type]) -> str {
     var sb = StringBuilder()
     var i = 0
     while i < ts.len() {
@@ -662,7 +692,7 @@ fun grow_path(next: [str: [str]], start: str, to: str) -> Option<[str]> {
 
 #test(["b"], ", ")["b"]
 #test(["Rect"], ", ")["Rect"]
-fun join_strs(xs: [str], sep: str) -> str {
+pub fun join_strs(xs: [str], sep: str) -> str {
     var sb = StringBuilder()
     var i = 0
     while i < xs.len() {
@@ -677,7 +707,7 @@ fun join_strs(xs: [str], sep: str) -> str {
 #test("a", "a")[false]
 #test("x", "x")[false]
 #test("y", "y")[false]
-fun str_less(a: str, b: str) -> bool {
+pub fun str_less(a: str, b: str) -> bool {
     var i = 0
     while i < a.len() && i < b.len() {
         if a[i] != b[i] { return a[i] < b[i] }
@@ -724,7 +754,7 @@ fun t_float() -> Type { return Type.TFloat(64) }
 #test([], [])[true]
 #test([Type.TStr], [Type.TStr])[true]
 #test([Type.TInt(32, true)], [Type.TStr])[false]
-fun type_list_eq(a: [Type], b: [Type]) -> bool {
+pub fun type_list_eq(a: [Type], b: [Type]) -> bool {
     if a.len() != b.len() { return false }
     var i = 0
     while i < a.len() {
@@ -911,7 +941,7 @@ fun opt_type_eq(a: Option<Type>, b: Option<Type>) -> bool {
 #test(Type.TActor("Cell", [Type.TInt(32, true)]), Type.TActor("Cell", [Type.TInt(32, true)]))[true]
 #test(Type.TActor("Cell", [Type.TInt(32, true)]), Type.TActor("Cell", [Type.TStr]))[false]
 #test(Type.TActor("Cell", [Type.TInt(32, true)]), Type.TStruct("Cell", [Type.TInt(32, true)]))[false]
-fun type_eq(a: Type, b: Type) -> bool {
+pub fun type_eq(a: Type, b: Type) -> bool {
     return match a {
         Type.TInt(w1, s1) => match b { Type.TInt(w2, s2) => w1 == w2 && s1 == s2, _ => false },
         Type.TFloat(w1) => match b { Type.TFloat(w2) => w1 == w2, _ => false },
@@ -931,6 +961,7 @@ fun type_eq(a: Type, b: Type) -> bool {
         Type.TSelf => match b { Type.TSelf => true, _ => false },
         Type.TError => match b { Type.TError => true, _ => false },
         Type.TPtr => match b { Type.TPtr => true, _ => false },
+        Type.TAny(t1) => match b { Type.TAny(t2) => type_list_eq(t1, t2), _ => false },
     }
 }
 
@@ -1142,7 +1173,7 @@ fun primitive_default_trait(t: Type, trnm: str) -> bool {
 #test("Index")[true]
 #test("Two")[false]
 #test("Show")[false]
-fun is_builtin_op_trait(name: str) -> bool {
+pub fun is_builtin_op_trait(name: str) -> bool {
     return is_op_trait(name) || name == "Eq" || name == "Ord"
 }
 
@@ -1218,6 +1249,7 @@ pub fun type_token(t: Type) -> str {
         Type.TList(el) => "list_" + type_token(el),
         Type.TMap(k, v) => "map_" + type_token(k) + "_" + type_token(v),
         Type.TParam(n) => n,
+        Type.TAny(traits) => "any_" + type_tokens(traits),
         _ => "fn",
     }
 }
@@ -1250,6 +1282,33 @@ fun written_method(m: str) -> str {
         i += 1
     }
     return m
+}
+
+// The name of the method `m` of the package `pkg` (`package_of_decl`) beside
+// another package's method of its name on the same type (MYLA-2391): no
+// operator method's (`mul$float64`), whose `$` is a single one.
+#test("add_ints", "std")["add_ints$$std"]
+#test("add_ints", "pkg:geo")["add_ints$$pkg_geo"]
+#test("add_ints", "")["add_ints$$"] // a program without a name
+fun apart_name(m: str, pkg: str) -> str {
+    return m + "$$" + pkg.replace(":", "_")
+}
+
+// A method's checked name (`__list.add_ints$$std`) without what tells it
+// from another package's method of its name (`apart_name`), as messages and
+// reports write it.
+#test("__list.add_ints$$std")["__list.add_ints"]
+#test("V.mul$float64")["V.mul$float64"]
+#test("ui$$view$View.show")["ui$$view$View.show"] // a module's `$$` is before the dot
+#test("ui$$view$show")["ui$$view$show"]
+pub fun without_apart(name: str) -> str {
+    let dot = match name.rfind(".") { Some(at) => at, None => { return name } }
+    return match name.find_from("$$", dot) { Some(at) => name[:at], None => name }
+}
+
+#test([])[None]
+fun first_sig(sigs: [FuncSig]) -> Option<FuncSig> {
+    return if sigs.len() > 0 { Some(sigs[0]) } else { None }
 }
 
 // `written_method` of each of `ms`.
@@ -1535,7 +1594,7 @@ fun prelude_variant_enum(name: str) -> Option<str> {
 #test([], "A")[false]
 #test([], "B")[false]
 #test(["S"], "S")[true]
-fun contains_str(xs: [str], s: str) -> bool {
+pub fun contains_str(xs: [str], s: str) -> bool {
     for x in xs { if x == s { return true } }
     return false
 }
@@ -1634,7 +1693,7 @@ fun hole() -> Type { return Type.TParam("?") }
 #test(Type.TEnum("Either", [Type.TInt(32, true), Type.TParam("?")]))[true]
 #test(Type.TList(Type.TList(Type.TParam("?"))))[true]
 #test(Type.TList(Type.TParam("T")))[false]
-fun has_hole(t: Type) -> bool { return mentions_param(t, "?") }
+pub fun has_hole(t: Type) -> bool { return mentions_param(t, "?") }
 
 #test(2)[[Type.TParam("?"), Type.TParam("?")]]
 #test(0)[[]]
@@ -2059,6 +2118,7 @@ fun solved_in(t: Type, subst: [Subst]) -> bool {
         Type.TEnum(n, args) => all_solved_in(args, subst),
         Type.TFunc(ps, r) => all_solved_in(ps, subst) && (match r { Some(rt) => solved_in(rt, subst), None => true }),
         Type.TAsync(f) => solved_in(f, subst),
+        Type.TAny(traits) => all_solved_in(traits, subst),
         _ => true,
     }
 }
@@ -2086,6 +2146,7 @@ fun known_part(t: Type, subst: [Subst]) -> Type {
         Type.TEnum(n, args) => Type.TEnum(n, known_parts(args, subst)),
         Type.TFunc(ps, r) => Type.TFunc(known_parts(ps, subst), match r { Some(rt) => Some(known_part(rt, subst)), None => None }),
         Type.TAsync(f) => Type.TAsync(known_part(f, subst)),
+        Type.TAny(traits) => Type.TAny(known_parts(traits, subst)),
         _ => t,
     }
 }
@@ -2212,6 +2273,7 @@ fun type_params_named(t: Type) -> [str] {
                 match r { Some(y) => { todo.push(y) }, None => {} }
             },
             Type.TAsync(f) => { todo.push(f) },
+            Type.TAny(traits) => { for y in traits { todo.push(y) } },
             _ => {},
         }
     }
@@ -2325,6 +2387,7 @@ fun contains_type_param(t: Type) -> bool {
         Type.TEnum(n, args) => list_any_tp(args),
         Type.TFunc(ps, r) => list_any_tp(ps) || (match r { Some(rt) => contains_type_param(rt), None => false }),
         Type.TAsync(f) => contains_type_param(f),
+        Type.TAny(traits) => list_any_tp(traits),
         _ => false,
     }
 }
@@ -2351,7 +2414,7 @@ fun defaulted_from(params: [Param], start: int32) -> [str] {
 #test(["x"])["'x'"]
 #test(["x", "y"])["'x' and 'y'"]
 #test(["x", "y", "z"])["'x', 'y' and 'z'"]
-fun quoted_list(names: [str]) -> str {
+pub fun quoted_list(names: [str]) -> str {
     var sb = StringBuilder()
     var i = 0
     while i < names.len() {
@@ -2364,7 +2427,7 @@ fun quoted_list(names: [str]) -> str {
 
 #test(None)[true]
 #test(Some(Type.TStr))[false]
-fun is_none_type(t: Option<Type>) -> bool {
+pub fun is_none_type(t: Option<Type>) -> bool {
     return match t { Some(x) => false, None => true }
 }
 
@@ -2395,6 +2458,7 @@ fun mentions_param(t: Type, p: str) -> bool {
         Type.TEnum(n, args) => list_mentions(args, p),
         Type.TFunc(ps, r) => list_mentions(ps, p) || (match r { Some(rt) => mentions_param(rt, p), None => false }),
         Type.TAsync(f) => mentions_param(f, p),
+        Type.TAny(traits) => list_mentions(traits, p),
         _ => false,
     }
 }
@@ -2414,6 +2478,7 @@ fun params_known(t: Type, subst: [Subst]) -> bool {
         Type.TEnum(n, args) => list_params_known(args, subst),
         Type.TFunc(ps, r) => list_params_known(ps, subst) && (match r { Some(rt) => params_known(rt, subst), None => true }),
         Type.TAsync(f) => params_known(f, subst),
+        Type.TAny(traits) => list_params_known(traits, subst),
         _ => true,
     }
 }
@@ -2458,6 +2523,7 @@ pub fun subst_type(t: Type, subst: [Subst]) -> Type {
         // is written (D140): `() -> T` with `T` the unit type (M24)
         Type.TFunc(ps, r) => Type.TFunc(subst_type_list(ps, subst), match r { Some(rt) => result_of(subst_type(rt, subst)), None => None }),
         Type.TAsync(f) => Type.TAsync(subst_type(f, subst)),
+        Type.TAny(traits) => Type.TAny(subst_type_list(traits, subst)),
         _ => t,
     }
 }
@@ -2561,6 +2627,10 @@ pub fun unify_param(ptype: Type, at: Type, subst: [Subst]) -> UniRes {
             },
             _ => UniRes { ok: false, subst: subst },
         },
+        Type.TAny(pt) => match at {
+            Type.TAny(ts) => if pt.len() == ts.len() { unify_list(pt, ts, subst) } else { UniRes { ok: false, subst: subst } },
+            _ => UniRes { ok: false, subst: subst },
+        },
         _ => UniRes { ok: type_eq(ptype, at), subst: subst },
     }
 }
@@ -2568,7 +2638,7 @@ pub fun unify_param(ptype: Type, at: Type, subst: [Subst]) -> UniRes {
 #test([], [], [])[UniRes { ok: true, subst: [] }]
 #test([Type.TParam("T")], [Type.TParam("T")], [])[UniRes { ok: true, subst: [Subst { name: "T", ty: Type.TParam("T") }] }]
 #test([Type.TParam("A"), Type.TParam("B")], [Type.TInt(32, true), Type.TInt(32, true)], [])[UniRes { ok: true, subst: [Subst { name: "A", ty: Type.TInt(32, true) }, Subst { name: "B", ty: Type.TInt(32, true) }] }]
-fun unify_list(ps: [Type], ats: [Type], subst: [Subst]) -> UniRes {
+pub fun unify_list(ps: [Type], ats: [Type], subst: [Subst]) -> UniRes {
     var s = subst
     var i = 0
     while i < ps.len() {
@@ -2861,6 +2931,14 @@ pub struct Checker {
     lambda_infer: [MatchVal],
     stmt_match: bool,
     resolved: [int32: Type],        // expr node id -> resolved type (v0.8 interp side table)
+    // trait objects (D897, `any A + B`): whether the program names such a
+    // type (`resolve_object`); each expression that becomes an object, by its
+    // node: the node of the cast `fill_in` puts around it, whose type in
+    // `resolved` is the object's (`becomes`); and what the last mismatch
+    // of one lacks, for the error that follows (`object_misfit`)
+    objects: bool,
+    object_casts: [int32: int32],
+    object_misfit: Option<ObjectMisfit>,
     call_defaults: [int32: [Expr]], // call node id -> the defaults it leaves to its trailing parameters (D136)
     default_types: [int32: Type],   // the node id of the default of a parameter typed by a type parameter -> its type, which a call that leaves it out takes (D530, `solve_default_types`)
     default_wait: bool,             // whether a call met one of those whose type isn't known yet
@@ -2877,6 +2955,8 @@ pub struct Checker {
     lazy_bodies: LazyBodies,        // the bodies the loader left unparsed (MYLA-359)
     read_bodies: [int64: Block],    // those read so far, by `body_key`
     read_ids: [int32: bool],        // and their declarations
+    twins: [str: [str]],            // `key\tname` of a method that several packages have on one type -> the names theirs are registered with: `name`, the others' `apart_name`s (MYLA-2391)
+    prelude_from: int32,            // the first node id of the prelude's declarations, which every module sees
     std_impls: [int32: DeclOrigin], // the standard library's impls by node id (the loader's): their methods are its code (MYLA-320); and an entry std module's functions (MYLA-388)
     mutating_calls: [int32: bool],  // the calls of a `var self` method in an actor's methods, by node id: D95 counts one on a field of `self` as a change of it (MYLA-394)
     renames: [int32: str],          // a callee's node id -> the name it stands for, put in by `fill_in`: `cancel` inside std.task is `std$task$cancel` (MYLA-388)
@@ -2976,7 +3056,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], objects: false, object_casts: [:], object_misfit: None, call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), twins: [:], prelude_from: 2147483647, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
@@ -3192,6 +3272,202 @@ impl Checker {
         if i < 0 { return None }
         return Some(self.methods[i].sig)
     }
+
+    // The method `name` of the type `key` that the code being checked means:
+    // the only one, or the first of `meant_methods`.
+    #test(checker_on("[int]"), "int32", "half")[None]
+    fun reached_method(self, key: str, name: str) -> Option<FuncSig> {
+        if self.twins.len() > 0 {
+            if let Some(names) = self.twins.get(key + "\t" + name) { return first_sig(self.meant_methods(key, names)) }
+        }
+        return self.method_sig(key, name)
+    }
+
+    // `reached_method` of `field` of the type `t` (key `key`), called at `e`:
+    // an error where the imports don't tell which one that is (D894).
+    #test(checker_on("[int]"), "int32", "half", Type.TInt(32, true), expr_of("n.half()"))[Ok(None)]
+    fun called_method(self, key: str, field: str, t: Type, e: Expr) -> Result<Option<FuncSig>, CheckErr> {
+        if self.twins.len() > 0 {
+            if let Some(names) = self.twins.get(key + "\t" + field) {
+                let meant = self.meant_methods(key, names)
+                if meant.len() > 1 { return Err(self.ambiguous_method(meant, field, t, e)) }
+                return Ok(first_sig(meant))
+            }
+        }
+        return Ok(self.method_sig(key, field))
+    }
+
+    // Which of the methods of one name on the type `key`, registered as
+    // `names` by a package each, the code being checked may mean (D893, D894):
+    // its package's own, if that is `priv` or no other public one is seen
+    // here; else the public ones seen here, or all of them where none is; a
+    // `priv` one of another package, which can't be called, only where there
+    // is no other. More than one: the imports don't tell.
+    fun meant_methods(self, key: str, names: [str]) -> [FuncSig] {
+        let pkg = self.package_of_decl(self.cur_decl)
+        let here = self.module_of_decl(self.cur_decl)
+        var own: [FuncSig] = []
+        var seen: [FuncSig] = []
+        var public: [FuncSig] = []
+        var hidden: [FuncSig] = []
+        for n in names {
+            // (one that had an error isn't registered)
+            let Some(sig) = self.method_sig(key, n) else { continue }
+            if self.package_of_decl(sig.decl_id) == pkg {
+                if sig.decl.is_priv { return [sig] }
+                own.push(sig)
+            } else if sig.decl.is_priv { hidden.push(sig) } else if self.sees(here, sig.decl_id) { seen.push(sig) } else { public.push(sig) }
+        }
+        own.extend(seen)
+        if own.len() > 0 { return own }
+        return if public.len() > 0 { public } else { hidden }
+    }
+
+    // The error of a call at `e` of the method `field` of the type `t`, which
+    // may be any of `meant` (`meant_methods`), each of another package.
+    fun ambiguous_method(self, meant: [FuncSig], field: str, t: Type, e: Expr) -> CheckErr {
+        let shown = type_name(bare_type(t))
+        let kind = match t {
+            Type.TList(x) => "[T]",
+            Type.TMap(k, v) => "[K: V]",
+            _ => shown,
+        }
+        let here = self.module_of_decl(self.cur_decl)
+        let pkg = self.package_of_decl(self.cur_decl)
+        var packages: [str] = []
+        var notes: [Note] = []
+        var seen = false
+        var own = false
+        for sig in meant {
+            let theirs = self.package_of_decl(sig.decl_id)
+            packages.push(package_words(theirs))
+            notes.push(note_at(format("'{}' for '{}' is defined in {}", field, kind, self.method_place(sig.decl_id, sig.decl)), 0, 0, no_span()))
+            if theirs == pkg { own = true } else if self.sees(here, sig.decl_id) { seen = true }
+        }
+        let help = if own { format("rename the method of {}, or call it in a file that doesn't import the other's module", package_words(pkg)) }
+            else if seen { format("import only the module whose '{}' this file calls", field) }
+            else { format("import the module whose '{}' this file calls", field) }
+        notes.push(Note { label: "help", msg: help, line: 0, col: 0, sp: no_span() })
+        return with_notes(terr_at(e.line, e.col, e.sp, format("ambiguous method '{}' for type '{}': {} each have one", field, kind, packages.join(" and "))), notes)
+    }
+
+    // Where the method `m` of the impl `id` is, for a note in another file:
+    // the standard library's module or the package, and the place.
+    fun method_place(self, id: int32, m: FunData) -> str {
+        if self.written_decl(id) >= self.prelude_from { return "the prelude, which every program sees" }
+        return match self.std_impls.get(id) {
+            Some(o) => format("{} at {}:{}:{}", self.public_module(o.module), o.path, m.line, m.col)
+            None => format("{} at {}:{}:{}", package_words(self.package_of_decl(id)), self.decl_file(self.written_decl(id)), m.line, m.col)
+        }
+    }
+
+    // The checked name of the method `name` that the impl `id` declares on
+    // the type `key`, which the harness finds its cases' functions by.
+    #test(checker_on("impl int { fun half(self) -> int { return self / 2 } }"), "int32", "half", 0)["int32.half"]
+    fun declared_method_name(self, key: str, name: str, id: int32) -> str {
+        if self.twins.contains(key + "\t" + name) {
+            let apart = apart_name(name, self.package_of_decl(id))
+            match self.method_sig(key, apart) { Some(s) => { return s.name }, None => {} }
+        }
+        return format("{}.{}", key, name)
+    }
+
+    // The method `x.field` at the node `callee` means is `sig`: the callee is
+    // written with `sig`'s name where that is another (`apart_name`), as what
+    // runs after the checker finds a method by its type and name.
+    fun name_apart(var self, callee: int32, key: str, field: str, sig: FuncSig) {
+        if self.twins.len() == 0 { return }
+        let name = sig.name[key.len() + 1:]
+        if name == field { return }
+        self.renames[callee] = name
+        self.fill_decls[self.cur_decl] = true
+    }
+
+    // Whether the code of the module `here` (`module_of_decl`) sees the
+    // methods of the impl `id` of another package (D894): their module is one
+    // that every program sees, or one it imports, itself or passed on.
+    #test(checker_on("struct P { }"), -1, 0)[false] // no module is known without the loader
+    fun sees(self, here: int32, id: int32) -> bool {
+        if self.written_decl(id) >= self.prelude_from { return true }
+        if let Some(o) = self.std_impls.get(id) { if o.implicit { return true } }
+        let there = self.module_of_decl(id)
+        if here < 0 || there < 0 { return false }
+        return links_to(self.lazy_bodies.links, here, there)
+    }
+
+    // Whether the impl `id` is a trait's.
+    #test(checker_on("impl int { fun half(self) -> int { return self / 2 } }"), 0)[false]
+    fun is_trait_impl(self, id: int32) -> bool {
+        for d in self.impl_decls {
+            if d.id == id { return match d.kind { DeclKind.ImplDecl(t, ms, tps, tr, targs, attrs) => match tr { Some(n) => true, None => false }, _ => false } }
+        }
+        return false
+    }
+
+    // Where the method `m` of the type `key`, of the impl `id`, goes beside
+    // the methods there: the name it is registered with, or the method it
+    // repeats. Two packages may have one of a name each: where one is `priv`
+    // (D893), or neither's module sees the other's (D894) and not both are
+    // traits' (a bound's call finds its method by the plain name). Then one
+    // of them has a name of its own (`apart_name`), the one that `gives_way`.
+    fun place_method(var self, key: str, m: FunData, id: int32) -> Result<str, FuncSig> {
+        let first = match self.method_sig(key, m.name) { Some(x) => x, None => { return Ok(m.name) } }
+        let k = key + "\t" + m.name
+        var names = self.twins.get_or(k, [m.name])
+        let pkg = self.package_of_decl(id)
+        let here = self.module_of_decl(id)
+        let of_trait = self.is_trait_impl(id)
+        for n in names {
+            let Some(there) = self.method_sig(key, n) else { continue }
+            if self.package_of_decl(there.decl_id) == pkg { return Err(there) }
+            if m.is_priv || there.decl.is_priv { continue }
+            if self.sees(here, there.decl_id) || self.sees(self.module_of_decl(there.decl_id), id) { return Err(there) }
+            if of_trait && self.is_trait_impl(there.decl_id) { return Err(there) }
+        }
+        var name = m.name
+        if self.gives_way(m, id, first) {
+            name = apart_name(m.name, pkg)
+            names.push(name)
+        } else {
+            let theirs = apart_name(m.name, self.package_of_decl(first.decl_id))
+            self.set_apart(key, m.name, theirs)
+            names.push(theirs)
+        }
+        self.twins[k] = names
+        return Ok(name)
+    }
+
+    // Whether the method `m` of the impl `id`, not `first` of another
+    // package, gets the name of its own: a `priv` one beside a public one, one
+    // of no trait beside a trait's, any beside the standard library's.
+    fun gives_way(self, m: FunData, id: int32, first: FuncSig) -> bool {
+        if m.is_priv != first.decl.is_priv { return m.is_priv }
+        if self.is_trait_impl(first.decl_id) { return true }
+        return !self.is_trait_impl(id) && self.package_of_decl(id) != "std"
+    }
+
+    // The registered method `name` of the type `key` renamed to
+    // `apart`, in every table that names it.
+    fun set_apart(var self, key: str, name: str, apart: str) {
+        let old = format("{}.{}", key, name)
+        let new = format("{}.{}", key, apart)
+        let mi = self.method_map[key + "\t" + name]
+        self.method_map.remove(key + "\t" + name)
+        self.method_map[key + "\t" + apart] = mi
+        self.methods[mi].name = apart
+        self.methods[mi].sig.name = new
+        self.methods[mi].sig.decl.name = new
+        let id = self.methods[mi].sig.decl_id
+        let fi = self.func_map[old]
+        self.func_map.remove(old)
+        self.func_map[new] = fi
+        self.functions[fi].name = new
+        self.functions[fi].decl.name = new
+        for i in 0..self.method_decls.len() {
+            if self.method_decl_ids[i] == id && self.method_decls[i].name == old { self.method_decls[i].name = new }
+        }
+        self.rename_impl_method(id, name, apart)
+    }
     #test(checker_on("[int]"), Type.TInt(32, true))[Some("int32")]
     fun type_key(self, t: Type) -> Option<str> {
         return match t {
@@ -3245,7 +3521,8 @@ impl Checker {
                 if self.broken_impls.contains(trnm + "\t" + k) { return Err(poisoned()) }   // its impl or derive failed (MYLA-110)
                 if self.trait_implements_pair(k, trnm) { return Ok(is_none_tt(self.impl_bound_failing(k, trnm, t)?)) }
             },
-            None => {},
+            // an object meets the bounds of its traits (D902)
+            None => { match t { Type.TAny(traits) => { return Ok(!is_none_type(object_trait(traits, trnm))) }, _ => {} } },
         }
         if primitive_default_trait(t, trnm) { return Ok(true) }
         if self.lost_traits.contains(trnm) { return Err(poisoned()) }   // maybe the left-out impl (MYLA-110)
@@ -3523,12 +3800,17 @@ impl Checker {
         for tp in self.type_params { out.push(tp) }
         return out
     }
-    // The methods of the type with key `key`.
+    // The methods of the type with key `key` that the code being checked
+    // reaches, as a program writes them.
     #test(checker_on("[int]"), Some("P"))[[]]
     fun method_names(self, key: Option<str>) -> [str] {
         var out: [str] = []
         match key {
-            Some(k) => { for m in self.methods { if m.key == k { out.push(m.name) } } },
+            Some(k) => {
+                for m in self.methods {
+                    if m.key == k && (!m.sig.decl.is_priv || self.reaches_priv(m.sig.decl_id)) { out.push(without_apart(m.sig.name)[k.len() + 1:]) }
+                }
+            },
             None => {},
         }
         return out
@@ -3578,7 +3860,7 @@ fun tp_names(tps: [TypeParam]) -> [str] {
 #test(decl_of("typealias A = int"))["A"]
 #test(decl_of("fun f() { }"))["f"]
 #test(decl_of("impl P { }"))[""] // an impl has no name
-fun decl_kind_name(d: Decl) -> str {
+pub fun decl_kind_name(d: Decl) -> str {
     return match d.kind {
         DeclKind.StructDecl(n, f, a, t, p, act) => n,
         DeclKind.EnumDecl(n, v, a, t, p) => n,
@@ -3628,6 +3910,7 @@ impl Checker {
                 Ok(func_type(ps, result_of(rt), asy))
             },
             TypeKind.TRef(name, args) => self.resolve_ref(name, args, ln, cl, sp, visiting),
+            TypeKind.TAny(traits) => self.resolve_object(ref, traits, visiting),
         }
     }
 
@@ -3642,6 +3925,11 @@ impl Checker {
             if args.len() > 0 { return Err(terr_at(ln, cl, sp, format("type parameter '{}' cannot take type arguments", name))) }
             return Ok(Type.TParam(name))
         }
+        // most types are these, whose names are keywords: no declaration has
+        // one, so nothing is looked up (MYLA-2425); `char` and `StringBuilder`
+        // are names a program may try to declare
+        let prim = if args.len() == 0 { prim_type(name) } else { None }
+        match prim { Some(t) => { if name != "char" && name != "StringBuilder" { return Ok(t) } }, None => {} }
         let si = self.struct_idx(name)
         let ei = self.enum_idx(name)
         if si >= 0 || ei >= 0 {
@@ -3659,8 +3947,8 @@ impl Checker {
             if si >= 0 { return Ok(Type.TStruct(name, none_args)) }
             return Ok(Type.TEnum(name, none_args))
         }
-        if args.len() > 0 { return Err(terr_at(ln, cl, sp, format("type '{}' is not generic (it takes no type arguments)", name))) }
-        match prim_type(name) { Some(t) => { return Ok(t) }, None => {} }
+        if args.len() > 0 { return Err(self.not_a_type(name, ln, cl, sp, format("type '{}' is not generic (it takes no type arguments)", name))) }
+        match prim { Some(t) => { return Ok(t) }, None => {} }
         if self.alias_idx(name) >= 0 {
             match self.alias_cache_get(name) {
                 Some(t) => {
@@ -3686,7 +3974,7 @@ impl Checker {
         }
         if name == "int" { return Ok(t_int()) }
         if name == "float" { return Ok(t_float()) }
-        return Err(with_notes(terr_at(ln, cl, sp, format("unknown type '{}'", name)), did_you_mean(name, self.type_names())))
+        return Err(self.not_a_type(name, ln, cl, sp, ""))
     }
 }
 
@@ -4220,6 +4508,11 @@ fun subst_self(t: Type, target: Type, pmap: [Subst]) -> Type {
             for x in a { o.push(subst_self(x, target, pmap)) }
             Type.TActor(n, o)
         },
+        Type.TAny(traits) => {
+            var o: [Type] = []
+            for x in traits { o.push(subst_self(x, target, pmap)) }
+            Type.TAny(o)
+        },
         _ => t,
     }
 }
@@ -4263,7 +4556,7 @@ impl Checker {
         let sp = decl.sp
         self.record_result(self.check_type_params(tp_names(tps), ln, cl, sp))?
         self.type_params = tp_names(tps)
-        let target = self.resolve_part(target_te)?
+        let target = self.impl_target(target_te)?
         // a trait impl's methods are the trait's API, never `priv` (D395)
         match trait_name {
             Some(tn) => {
@@ -4284,6 +4577,11 @@ impl Checker {
         self.type_params = []
         var key_opt: Option<str> = None
         var target_ok = !has_error(target)
+        if self.objects && is_object(target) {
+            self.record(with_notes(terr_at(target_te.line, target_te.col, target_te.sp, format("an impl's type can't be '{}': the types inside have impls of their own", type_name(target))), [help_note(format("write a function that takes one, 'fun f(x: {})'", type_name(target)))]))?
+            self.lose_impl(methods, trait_name)
+            return Ok(0)
+        }
         if target_ok {
             let k0 = match self.type_key(target) { Some(k) => k, None => "" }
             let has_trait = match trait_name { Some(tn) => true, None => false }
@@ -4435,11 +4733,15 @@ impl Checker {
         for m in ms {
             // a method that can't be added is left out, body and all
             var bad: Option<CheckErr> = None
-            match self.method_sig(key, m.name) { Some(x) => { bad = Some(self.duplicate_method(m, key, x)) }, None => {} }
-            match bad {
-                Some(x) => {},
-                None => { if contains_str(fun_fields, m.name) { bad = Some(with_notes(terr_at(m.line, m.col, m.sp, format("method '{}' has the name of a field of '{}' that holds a function: a call '.{}(…)' would mean either", m.name, key, m.name)), [Note { label: "help", msg: "rename the method or the field; a field that holds no function may share a method's name", line: 0, col: 0, sp: no_span() }])) } },
+            var name = m.name
+            match self.place_method(key, m, decl.id) {
+                Ok(n) => { name = n },
+                Err(x) => {
+                    self.report_duplicate(m, key, x)?
+                    continue
+                },
             }
+            if contains_str(fun_fields, m.name) { bad = Some(with_notes(terr_at(m.line, m.col, m.sp, format("method '{}' has the name of a field of '{}' that holds a function: a call '.{}(…)' would mean either", m.name, key, m.name)), [Note { label: "help", msg: "rename the method or the field; a field that holds no function may share a method's name", line: 0, col: 0, sp: no_span() }])) }
             // a function without `self` (D172) is a trait's: called as
             // `P.f()`, which a variant's name would take
             let no_self = match m.receiver { Some(r) => false, None => true }
@@ -4459,7 +4761,16 @@ impl Checker {
             }
             match bad {
                 Some(e) => { self.record(e)? },
-                None => { self.register_method(target_te, key, tps, m, decl.id)? },
+                None => {
+                    if name == m.name {
+                        self.register_method(target_te, target, key, tps, m, decl.id)?
+                        continue
+                    }
+                    var apart = m
+                    apart.name = name
+                    self.register_method(target_te, target, key, tps, apart, decl.id)?
+                    self.rename_impl_method(decl.id, m.name, name)
+                },
             }
         }
         if have_trait {
@@ -4602,11 +4913,49 @@ impl Checker {
         }
     }
 
+    // The method `name` of the impl `id` named `to` where the declarations
+    // are kept (`rename_impl_methods`).
+    fun rename_impl_method(var self, id: int32, name: str, to: str) {
+        for d in self.decls {
+            if d.id != id { continue }
+            match d.kind {
+                DeclKind.ImplDecl(t, ms, tps, tr, targs, attrs) => {
+                    var out = ms
+                    for i in 0..out.len() { if out[i].name == name { out[i].name = to } }
+                    self.rename_impl_methods(id, out)
+                },
+                _ => {},
+            }
+            return
+        }
+    }
+
+    // The method `m` of the impl being resolved, which repeats `first` of the
+    // type `key`: reported at the one whose module sees the other's (`sees`),
+    // or at the program's where neither does (two traits'), and never in the
+    // standard library beside another package's (as `dup_impl`), for a
+    // program's modules may be read before the library's (MYLA-2391).
+    fun report_duplicate(var self, m: FunData, key: str, first: FuncSig) -> Result<int32, CheckErr> {
+        let here = self.cur_decl
+        let pkg = self.package_of_decl(here)
+        let theirs = self.package_of_decl(first.decl_id)
+        let at_first = pkg == "std" || (!self.sees(self.module_of_decl(here), first.decl_id) &&
+            (self.sees(self.module_of_decl(first.decl_id), here) || theirs == self.package_of_decl(0)))
+        if pkg == theirs || theirs == "std" || !at_first { return self.record(self.duplicate_method(m, key, first)) }
+        let at = first.decl
+        let e = terr_at(at.line, at.col, at.sp, format("duplicate method '{}' for type '{}'", m.name, key))
+        let note = note_at(format("'{}' for '{}' is also defined in {}", m.name, key, self.method_place(here, m)), 0, 0, no_span())
+        self.cur_decl = first.decl_id
+        let r = self.record(with_notes(e, [note]))
+        self.cur_decl = here
+        return r
+    }
+
     // The error of a method `m` that `key` has already, as `first`: with a
     // note naming the standard library's module and place when the first
     // one is its, as a method of the modules every program sees is
     // (MYLA-320; a note's place is in the error's file, so this one's is in
-    // its message).
+    // its message), or another package and the place.
     fun duplicate_method(self, m: FunData, key: str, first: FuncSig) -> CheckErr {
         let e = terr_at(m.line, m.col, m.sp, format("duplicate method '{}' for type '{}'", m.name, key))
         return match self.std_impls.get(first.decl_id) {
@@ -4616,6 +4965,8 @@ impl Checker {
                 let place = format("{}:{}:{}", o.path, first.decl.line, first.decl.col)
                 with_notes(e, [note_at(format("'{}' for '{}' is first defined in {} at {}", m.name, key, module, place), 0, 0, no_span())])
             },
+            None if self.package_of_decl(first.decl_id) != self.package_of_decl(self.cur_decl) =>
+                with_notes(e, [note_at(format("'{}' for '{}' is also defined in {}", m.name, key, self.method_place(first.decl_id, first.decl)), 0, 0, no_span())]),
             None => e,
         }
     }
@@ -4664,8 +5015,11 @@ impl Checker {
         return Ok(0)
     }
 
-    #test(checker_on("struct P { x: int, y: int }"), type_expr_of("[str]"), "Name", [], fun_of("fun g() { print(1) }"), 60)[Ok(0)]
-    fun register_method(var self, target_te: TypeExpr, key: str, impl_tps: [TypeParam], m: FunData, impl_id: int32) -> Result<int32, CheckErr> {
+    // The method `m` of the impl `impl_id` on `target_te`, which is `target`
+    // (the error type where it didn't resolve), in the tables.
+    #test(checker_on("struct P { x: int, y: int }"), type_expr_of("[str]"), Type.TList(Type.TStr), "Name", [], fun_of("fun g() { print(1) }"), 60)[Ok(0)]
+    #test(checker_on("struct P { x: int, y: int }"), type_expr_of("P"), Type.TError, "P", [], fun_of("fun g<T>() { print(1) }"), 60)[Ok(0)]
+    fun register_method(var self, target_te: TypeExpr, target: Type, key: str, impl_tps: [TypeParam], m: FunData, impl_id: int32) -> Result<int32, CheckErr> {
         let mangled = format("{}.{}", key, m.name)
         var combined_names: [str] = []
         for t in impl_tps { combined_names.push(t.name) }
@@ -4673,7 +5027,9 @@ impl Checker {
         self.record_result(self.check_type_params(combined_names, m.line, m.col, m.sp))?
         self.type_params = combined_names
         let combined_bounds = merge_bounds(self.bounds_of(impl_tps)?, self.bounds_of(m.type_params)?)
-        let self_t = self.resolve_part(target_te)?
+        // (`target` already, where the method brings no name of its own and
+        // the impl's type is known: MYLA-2425)
+        let self_t = if m.type_params.len() == 0 && !has_error(target) { target } else { self.resolve_part(target_te)? }
         // a function without `self` (D172) takes its parameters only; the
         // type it is called on is its impl's target, which solves the impl's
         // type parameters
@@ -5032,6 +5388,7 @@ impl Checker {
     // the value depends on a declaration that failed (MYLA-110).
     #test(checker_on("[int]"), Expr { id: 0, line: 5, col: 7, sp: SrcSpan { sline: 5, scol: 7, eline: 5, ecol: 8 }, kind: ExprKind.IntLit(1, None, false, "") }, Some(Type.TInt(32, true)))[Ok(Some(Type.TInt(32, true)))]
     fun infer(var self, e: Expr, expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
+        if self.objects { return self.infer_as(e, expected) }
         let r = self.infer_node(e, expected)?
         if opt_has_error(r) { return Err(poisoned()) }
         return Ok(r)
@@ -5064,7 +5421,10 @@ impl Checker {
                     Ok(Some(self.infer_binary(e, op, l, r, expected)?))
                 }
             },
-            ExprKind.Binary(op, l, r) => Ok(Some(self.infer_binary(e, op, l, r, expected)?)),
+            ExprKind.Binary(op, l, r) => {
+                let bt = self.infer_binary(e, op, l, r, expected)
+                if self.objects { Ok(Some(self.operator_checked(e, op, l, r, bt)?)) } else { Ok(Some(bt?)) }
+            },
             ExprKind.Call(c, args, targs) => {
                 self.call_kind_id = -1
                 let rc = self.infer_call(e, c, args, expected)
@@ -5549,6 +5909,7 @@ impl Checker {
     fun infer_cast(var self, e: Expr, x: Expr, ty: TypeExpr) -> Result<Type, CheckErr> {
         let target = self.resolve0(ty)?
         let src = self.expect_value(x, None)?
+        if self.objects && (holds_object(target) || holds_object(src)) { return self.cast_object(e, x, src, target) }
         let src_ok = is_int(src) || is_float(src) || is_char(src)
         let tgt_ok = is_int(target) || is_float(target) || is_char(target)
         if !src_ok || !tgt_ok { return Err(terr_at(e.line, e.col, e.sp, format("cannot cast from '{}' to '{}' ('as' converts between numeric and char types only)", type_name(src), type_name(target)))) }
@@ -6299,6 +6660,7 @@ impl Checker {
                     None => {},
                 }
             },
+            Type.TAny(traits) => { for e in traits { self.check_keys_in(e, ln, cl, sp)? } },
             _ => {},
         }
         return Ok(0)
@@ -6430,6 +6792,7 @@ impl Checker {
                 }
                 return None
             },
+            Type.TAny(traits) => { return match object_trait(traits, trnm) { Some(Type.TStruct(n, args)) => Some(args), _ => None } },
             _ => {},
         }
         return match self.type_key(t) {
@@ -6701,7 +7064,7 @@ impl Checker {
                 }
                 if all { return Ok(LitColumn { ty: t, have: true, first: col.first, slot: col.slot, fixed: fixed, waiting: false }) }
             }
-            return Err(terr_at(col.first.line, col.first.col, col.first.sp, format("type mismatch: '{}' vs '{}' (no implicit conversion between numeric types)", type_name(col.ty), type_name(t))))
+            return Err(with_notes(terr_at(col.first.line, col.first.col, col.first.sp, format("type mismatch: '{}' vs '{}' (no implicit conversion between numeric types)", type_name(col.ty), type_name(t))), self.mixed_help(col.ty, t, true)))
         }
         return match join_open(col.ty, t) {
             Some(j) => Ok(LitColumn { ty: j, have: true, first: col.first, slot: col.slot, fixed: fixed, waiting: col.waiting }),
@@ -7005,7 +7368,7 @@ impl Checker {
             },
             _ => {},
         }
-        return Err(terr_at(e.line, e.col, e.sp, format("type '{}' has no fields", type_name(base))))
+        return Err(no_fields(e, base, field))
     }
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "Name", [FieldInit { line: 54, col: 20, sp: SrcSpan { sline: 54, scol: 20, eline: 54, ecol: 27 }, name: "text", value: Expr { id: 96, line: 54, col: 26, sp: SrcSpan { sline: 54, scol: 26, eline: 54, ecol: 27 }, kind: ExprKind.Name("a") } }], None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "unknown struct 'Name'", decl: -1, notes: [] })]
@@ -7065,7 +7428,7 @@ fun arith_method(op: str) -> str {
 #test(Type.TStr)[false]
 #test(Type.TChar)[false]
 #test(Type.TStruct("P", []))[true]
-fun is_struct_or_enum(t: Type) -> bool {
+pub fun is_struct_or_enum(t: Type) -> bool {
     return match t { Type.TStruct(n, a) => true, Type.TEnum(n, a) => true, _ => false }
 }
 #test(Type.TStr)[false]
@@ -7147,7 +7510,7 @@ impl Checker {
             let tt = template_types[i]
             let vt = self.expect_value(nodes[i], self.arg_hint_of(nodes[i], tt, subst)?)?
             value_types.push(vt)
-            let r = unify_param(tt, vt, subst)
+            let r = self.unify_arg(tt, vt, subst)
             subst = r.subst
             i = i + 1
         }
@@ -7164,7 +7527,7 @@ impl Checker {
             if !type_eq(value_types[j], want) {
                 if is_int(want) && is_flexible_int_lit(nodes[j]) {
                     self.infer_int_lit(nodes[j], Some(want))?
-                } else {
+                } else if !self.becomes(nodes[j], value_types[j], want)? {
                     return Err(terr_at(nodes[j].line, nodes[j].col, nodes[j].sp, format("{}: expected '{}', found '{}'", label, type_name(want), type_name(value_types[j]))))
                 }
             }
@@ -7572,7 +7935,7 @@ impl Checker {
         }
         for v in vals {
             if !type_eq(v.ty, first) {
-                match v.node { Some(nd) => { return Err(terr_at(nd.line, nd.col, nd.sp, format("match arms have incompatible types '{}' and '{}'", type_name(first), type_name(v.ty)))) }, None => {} }
+                match v.node { Some(nd) => { return Err(with_notes(terr_at(nd.line, nd.col, nd.sp, format("match arms have incompatible types '{}' and '{}'", type_name(first), type_name(v.ty))), self.mixed_help(first, v.ty, false))) }, None => {} }
             }
         }
         return Ok(first)
@@ -7652,7 +8015,7 @@ impl Checker {
             },
             _ => {},
         }
-        return Err(terr_at(pat.line, pat.col, pat.sp, format("enum pattern cannot match value of type '{}'", type_name(t))))
+        return Err(with_notes(terr_at(pat.line, pat.col, pat.sp, format("enum pattern cannot match value of type '{}'", type_name(t))), no_way_back(t)))
     }
 
     fun check_struct_pattern(var self, pat: Pattern, sname: str, fps: [FieldPat], t: Type) -> Result<int32, CheckErr> {
@@ -7677,7 +8040,7 @@ impl Checker {
             },
             _ => {},
         }
-        return Err(terr_at(pat.line, pat.col, pat.sp, format("struct pattern cannot match value of type '{}'", type_name(t))))
+        return Err(with_notes(terr_at(pat.line, pat.col, pat.sp, format("struct pattern cannot match value of type '{}'", type_name(t))), no_way_back(t)))
     }
 
     fun check_or_pattern(var self, pat: Pattern, alts: [Pattern], t: Type) -> Result<int32, CheckErr> {
@@ -8511,13 +8874,13 @@ impl Checker {
         while i < all.len() {
             let arg = all[i]
             if self.resolved.contains(arg.id) {
-                let at = self.resolved[arg.id]
+                let at = self.passed_type(arg.id)
                 if !has_error(at) && !is_scalar_type(at) {
                     let frame = is_frame_value(at)
                     if kind == "value" {
                         // a function value borrows what it gets: a pointer to
                         // an aggregate, a heap value
-                        if !self.in_param(arg) {
+                        if !self.in_param(arg) || self.object_casts.contains(arg.id) {
                             if frame { return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' that is (a part of) a parameter", type_name(at)))) }
                             return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' to a function value when it is (a part of) a parameter", type_name(at))))
                         }
@@ -8541,7 +8904,7 @@ impl Checker {
         // (`check_become_words`)
         var ats: [Type] = []
         for a in all {
-            if self.resolved.contains(a.id) { ats.push(self.resolved[a.id]) } else { ats.push(Type.TBool) }
+            if self.resolved.contains(a.id) { ats.push(self.passed_type(a.id)) } else { ats.push(Type.TBool) }
         }
         // and the defaults the call leaves to its trailing parameters (D136),
         // as their parameters' types say (the defaults may not be checked yet)
@@ -8809,13 +9172,30 @@ impl Checker {
     // derives reach every field. "" in a program the loader didn't read.
     #test(checker_on("struct P { x: int }"), 0)[""]
     fun package_of_decl(self, id: int32) -> str {
+        let at = self.written_decl(id)
+        var pkg = ""
+        for p in self.lazy_bodies.packages { if p.0 <= at { pkg = p.1 } }
+        return pkg
+    }
+
+    // The declaration `id` as it is written: a derived impl's is its type's.
+    #test(checker_on("struct P { x: int }"), 0)[0]
+    fun written_decl(self, id: int32) -> int32 {
         var at = id
         if id >= 0 {
             for dv in self.derived { if dv.impl_id == id { at = dv.origin } }
         }
-        var pkg = ""
-        for p in self.lazy_bodies.packages { if p.0 <= at { pkg = p.1 } }
-        return pkg
+        return at
+    }
+
+    // The module of the declaration `id`, by its index in the loader's order
+    // (`LazyBodies.files`, `links`); -1 in a program the loader didn't read.
+    #test(checker_on("struct P { x: int }"), 0)[-1]
+    fun module_of_decl(self, id: int32) -> int32 {
+        let at = self.written_decl(id)
+        var k = -1
+        for f in self.lazy_bodies.files { if f.0 <= at { k += 1 } }
+        return k
     }
 
     // Whether the code being checked reaches the `priv` members of the type
@@ -8851,7 +9231,7 @@ impl Checker {
         if self.reaches_priv(owner) { return Ok(0) }
         let shown = type_name(Type.TStruct(sname, []))
         var notes = [self.priv_note(field, owner, fl, fc)]
-        match self.method_sig(sname, field) {
+        match self.reached_method(sname, field) {
             Some(sig) => {
                 let reads = sig.params.len() == 1 && match sig.decl.receiver { Some(r) => true, None => false }
                 if reads && (!sig.decl.is_priv || self.reaches_priv(sig.decl_id)) {
@@ -9129,7 +9509,7 @@ impl Checker {
                         let fields = self.struct_field_types(nm, args)
                         match field_type_get(fields, field) { Some(ft) => Ok(LValue { ty: ft, mutable: base.mutable }), None => Err(with_notes(terr_at(e.line, e.col, e.sp, format("struct '{}' has no field '{}'", nm, field)), did_you_mean(field, field_names(fields)))) }
                     },
-                    _ => Err(terr_at(e.line, e.col, e.sp, format("type '{}' has no fields", type_name(base.ty)))),
+                    _ => Err(no_fields(e, base.ty, field)),
                 }
             },
             ExprKind.Index(target, index) => {
@@ -9782,7 +10162,7 @@ fun bounded_params(tps: [str], trnm: str) -> str {
 #test("geo$Point")["Point"]
 #test("Point")["Point"]
 #test("m$Conv<geo$P>")["Conv<geo$P>"]
-fun unqualified(name: str) -> str {
+pub fun unqualified(name: str) -> str {
     var start = 0
     var i = 0
     while i < name.len() && name[i] != '<' {
@@ -11488,6 +11868,7 @@ impl Checker {
         match self.resolve0(decl.declared) {
             Ok(t) => {
                 if is_type_param(t) { fail = Some(terr_at(decl.line, decl.col, decl.sp, "a const type must be concrete")) }
+                else if is_object(t) { fail = Some(terr_at(decl.declared.line, decl.declared.col, decl.declared.sp, format("a const holds a number, a 'bool', a 'char' or a 'str', not an '{}'", type_name(t)))) }
                 else {
                     declared = t
                     if has_error(t) { fail = Some(poisoned()) }
@@ -12168,6 +12549,10 @@ impl Checker {
         }
         // a function without a result gives `()`, so its case says `[()]` (D138)
         let rt = match sig.ret { Some(x) => x, None => Type.TTuple([]) }
+        if holds_object(rt) {
+            self.pop_scope()
+            return Err(with_notes(terr_at(outs[0].line, outs[0].col, outs[0].sp, format("'#test' can't compare the result of '{}': '{}' has no '=='", fd.name, type_name(rt))), [help_note("test a function that calls the object's methods and gives what they give")]))
+        }
         let ot = self.expect_value(outs[0], Some(rt))?
         self.pop_scope()
         if !type_eq(ot, rt) {
@@ -12684,7 +13069,7 @@ impl Checker {
     // Collect `e`, an error in the declaration being checked.
     fun note(var self, e: CheckErr) {
         if is_poisoned(e) { return }   // depends on the error type: no error (MYLA-110)
-        self.errs.push(self.in_derived(e))
+        self.errs.push(self.in_derived(if self.objects { self.object_explained(e) } else { e }))
     }
 
     // Whether MAX_ERRORS errors were collected: the check ends.
@@ -12808,6 +13193,7 @@ pub fun build_checker_lazy(decls: [Decl], next_id: int32, primitives: bool, std_
     c.std_impls = std_impls
     c.lazy_bodies = bodies
     c.next_id = pre.next_id
+    c.prelude_from = next_id
     let r = c.run_all()
     match r { Ok(x) => {}, Err(e) => { return Err(e) } }
     if c.task_line == 0 { c.task_line = bodies.task_line }
@@ -13032,7 +13418,7 @@ fun warnings_of(src: str) -> [str] {
 #test(Type.TStr)[true]
 #test(Type.TBool)[true]
 #test(Type.TParam("T"))[false]
-fun is_printable(t: Type) -> bool {
+pub fun is_printable(t: Type) -> bool {
     return is_int(t) || is_float(t) || is_char(t) || is_bool(t) || is_str(t)
 }
 
@@ -13205,7 +13591,7 @@ impl Checker {
             let at = self.expect_value(args[0], None)?
             // a type with its own form prints as `{x}` would (D159)
             if self.has_format(at)? { return Ok(None) }
-            if !is_printable(at) { return Err(terr_at(e.line, e.col, e.sp, format("print() cannot print a value of type '{}'", type_name(at)))) }
+            if !is_printable(at) { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("print() cannot print a value of type '{}'", type_name(at))), print_help(at))) }
             return Ok(None)
         }
         if name == "__write" {
@@ -13689,7 +14075,7 @@ impl Checker {
     #test(checker_on(""), Type.TParam("T"))[Ok(false)] // without the bound
     #test(checker_on(""), Type.TInt(32, true))[Ok(false)] // a builtin's form isn't its own
     fun has_format(self, t: Type) -> Result<bool, CheckErr> {
-        if is_struct_or_enum(t) { return self.type_implements(t, "Format") }
+        if is_struct_or_enum(t) || is_object(t) { return self.type_implements(t, "Format") }
         return match t {
             Type.TParam(pn) => Ok(self.bound_has(pn, "Format")),
             _ => Ok(false),
@@ -13715,7 +14101,7 @@ impl Checker {
                 i = i + 1
                 continue
             }
-            if !is_printable(at) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("format() cannot render a value of type '{}'{}", type_name(at), self.bound_why(at, "Format")))) }
+            if !is_printable(at) { return Err(with_notes(terr_at(args[i].line, args[i].col, args[i].sp, format("format() cannot render a value of type '{}'{}", type_name(at), self.bound_why(at, "Format"))), print_help(at))) }
             if spec != "" {
                 let sp = match parse_spec(spec) {
                     Ok(x) => x
@@ -13990,15 +14376,16 @@ impl Checker {
         let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
         let from_expected = expected_subst(sig.ret, expected)
+        let hints = object_hints(sig.ret, from_expected)
         var arg_types: [Type] = []
         var i = 0
         while i < args.len() {
             let at = match self.default_arg_type(sig, i, args[i])? {
                 Some(t) => t,
-                None => self.expect_value(args[i], self.arg_hint_of(args[i], sig.params[i], subst_then(subst, from_expected))?)?,
+                None => self.expect_value(args[i], self.arg_hint_of(args[i], sig.params[i], subst_then(subst, hints))?)?,
             }
             arg_types.push(at)
-            let r = unify_param(sig.params[i], at, subst)
+            let r = self.unify_arg(sig.params[i], at, subst)
             // what a bound fixes is known for the next argument's hint (D171)
             subst = self.solve_bounds(sig.bounds, r.subst)
             if sig.bounds.len() > 0 { self.check_generic_bounds(sig, subst, args[i])? }
@@ -14022,7 +14409,7 @@ impl Checker {
             if !type_eq(arg_types[j], want) {
                 match self.default_arg_type(sig, j, args[j])? { Some(t) => { return Err(default_clash(e, sig.decl.params[j].name, t, type_name(sig.params[j]), want)) }, None => {} }
                 if is_int(want) && is_flexible_int_lit(args[j]) { self.infer_int_lit(args[j], Some(want))? }
-                else { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(want), type_name(arg_types[j])))) }
+                else if !self.becomes(args[j], arg_types[j], want)? { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(want), type_name(arg_types[j])))) }
             }
             j = j + 1
         }
@@ -14180,7 +14567,7 @@ impl Checker {
                         }
                         if !ok || !type_list_eq(have, want) {
                             // a module's trait and function as a program writes them (`FromJson`, not `std$data$json$FromJson`)
-                            var msg = format("type '{}' does not satisfy the bound '{}: {}' required by '{}'", type_name(concrete), b.tp, generic_name(self.trait_text(tr), want), unqualified(sig.decl.name))
+                            var msg = format("type '{}' does not satisfy the bound '{}: {}' required by '{}'", type_name(concrete), b.tp, generic_name(self.trait_text(tr), want), unqualified(without_apart(sig.decl.name)))
                             if ok { msg = format("{}: it implements '{}'", msg, generic_name(self.trait_text(tr), have)) }
                             // its generic impl's bound unmet: the argument that isn't (MYLA-379)
                             var lacking = concrete
@@ -14220,6 +14607,7 @@ impl Checker {
         // a type parameter's bounds give it their traits' methods (MYLA-291)
         match recv_type {
             Type.TParam(pn) => { return self.bound_method_call(e, target, pn, field, args) },
+            Type.TAny(traits) => { return self.object_method_call(e, target, traits, field, args) },
             // a tuple of `Hash` elements is `Hash` itself (D163): no impl can
             // name a tuple, so its `hash` is the language's
             Type.TTuple(es) => {
@@ -14237,7 +14625,7 @@ impl Checker {
         }
         let key_opt = self.type_key(recv_type)
         var sig_opt: Option<FuncSig> = None
-        match key_opt { Some(k) => { sig_opt = self.method_sig(k, field) }, None => {} }
+        match key_opt { Some(k) => { sig_opt = self.called_method(k, field, recv_type, e)? }, None => {} }
         match sig_opt {
             None => {
                 // fallback: a struct field holding a function value
@@ -14272,6 +14660,7 @@ impl Checker {
                 self.called[sig.name] = true
                 let recv = match sig.decl.receiver { Some(r) => r, None => "" }
                 let mkey = match key_opt { Some(k) => k, None => "" }
+                self.name_apart(callee.id, mkey, field, sig)
                 if recv == "" { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is a function of '{}' without 'self': call it on the type, '{}.{}(…)', not on a value", field, type_name(recv_type), type_name(bare_type(recv_type)), field))) }
                 // an actor's handle needn't be mutable: its methods change the actor (D89)
                 if recv == "var self" && !self.is_actor(mkey) {
@@ -14369,39 +14758,43 @@ impl Checker {
                 let targs = b.args[bj]
                 bj += 1
                 bound_traits.push(tr)
-                let ti = self.trait_idx(tr)
-                // an operator trait's (`Add`, `Ord`, ...) are its operators
-                if ti < 0 || self.traits[ti].builtin || self.traits[ti].type_params.len() != targs.len() { continue }
-                var pmap: [Subst] = []
-                var k = 0
-                while k < targs.len() {
-                    pmap.push(Subst { name: self.traits[ti].type_params[k], ty: targs[k] })
-                    k += 1
-                }
-                for m in self.traits[ti].methods {
-                    if m.name != field { continue }
-                    if m.receiver == "" { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is a function of trait '{}' without 'self': call it on the type, '{}.{}(…)', not on a value", field, tr, pn, field))) }
-                    if m.receiver == "var self" {
-                        if !is_lvalue_shape(target) { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' mutates its receiver ('var self'); it needs a mutable variable (or one of its fields/elements), not a temporary", field))) }
-                        let lv = self.check_lvalue(target)?
-                        if !lv.mutable { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot call the mutating method '{}' on an immutable receiver (declare it with 'var')", field)), self.declared_at(target))) }
-                    }
-                    let args = self.positional_args(e, self.trait_params(tr, field), 0, args, format("method '{}'", field))?
-                    if args.len() != m.params.len() - 1 { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' expects {} argument(s), got {}", field, m.params.len() - 1, args.len()))) }
-                    var i = 0
-                    while i < args.len() {
-                        let pt = subst_self(m.params[i + 1], me, pmap)
-                        let at = self.expect_value(args[i], Some(pt))?
-                        if !type_eq(at, pt) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", field, type_name(pt), type_name(at)))) }
-                        i += 1
-                    }
-                    self.mark_call(e, "method", "", m.receiver == "var self", "", false)
-                    return Ok(match m.ret { Some(rt) => Some(subst_self(rt, me, pmap)), None => None })
-                }
+                match self.trait_method_call(e, target, me, tr, targs, field, args)? { Some(t) => { return Ok(t) }, None => {} }
             }
         }
         if bound_traits.len() == 0 { return Err(terr_at(e.line, e.col, e.sp, format("type parameter '{}' has no method '{}': it has no bounds (write '{}: Trait' to call a trait's methods)", pn, field, pn))) }
         return Err(terr_at(e.line, e.col, e.sp, format("type parameter '{}' has no method '{}': none of its bounds ({}) declares one (an operator trait gives its operators)", pn, field, quoted_list(bound_traits))))
+    }
+
+    // `target.field(args)` on a value of the type `me`, a type parameter or
+    // a trait object, by the method `field` of its trait `tr<targs>`: the
+    // call's result, with `Self` the type `me`; None where the trait has no
+    // such method.
+    fun trait_method_call(var self, e: Expr, target: Expr, me: Type, tr: str, targs: [Type], field: str, args: [Expr]) -> Result<Option<Option<Type>>, CheckErr> {
+        let ti = self.trait_idx(tr)
+        // an operator trait's (`Add`, `Ord`, ...) are its operators
+        if ti < 0 || self.traits[ti].builtin || self.traits[ti].type_params.len() != targs.len() { return Ok(None) }
+        let pmap = subst_of(self.traits[ti].type_params, targs)
+        for m in self.traits[ti].methods {
+            if m.name != field { continue }
+            if m.receiver == "" { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is a function of trait '{}' without 'self': call it on the type, '{}.{}(…)', not on a value", field, tr, type_name(me), field))) }
+            if m.receiver == "var self" {
+                if !is_lvalue_shape(target) { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' mutates its receiver ('var self'); it needs a mutable variable (or one of its fields/elements), not a temporary", field))) }
+                let lv = self.check_lvalue(target)?
+                if !lv.mutable { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot call the mutating method '{}' on an immutable receiver (declare it with 'var')", field)), self.declared_at(target))) }
+            }
+            let args = self.positional_args(e, self.trait_params(tr, field), 0, args, format("method '{}'", field))?
+            if args.len() != m.params.len() - 1 { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' expects {} argument(s), got {}", field, m.params.len() - 1, args.len()))) }
+            var i = 0
+            while i < args.len() {
+                let pt = subst_self(m.params[i + 1], me, pmap)
+                let at = self.expect_value(args[i], Some(pt))?
+                if !type_eq(at, pt) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", field, type_name(pt), type_name(at)))) }
+                i += 1
+            }
+            self.mark_call(e, "method", "", m.receiver == "var self", "", false)
+            return Ok(Some(match m.ret { Some(rt) => Some(subst_self(rt, me, pmap)), None => None }))
+        }
+        return Ok(None)
     }
 
     // The type `target` names when it is the type of a call `target.f(…)`
@@ -14554,6 +14947,7 @@ impl Checker {
     fun infer_generic_method(var self, e: Expr, sig: FuncSig, method: str, recv_type: Type, args: [Expr], expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
         if sig_has_error(sig.params, sig.ret) { return Err(poisoned()) }   // its type arguments can't be inferred (MYLA-110)
         let from_expected = expected_subst(sig.ret, expected)
+        let hints = object_hints(sig.ret, from_expected)
         var subst = self.explicit_subst(e, sig, format("method '{}'", method))?
         let r0 = unify_param(sig.params[0], recv_type, subst)
         subst = self.solve_bounds(sig.bounds, r0.subst)
@@ -14563,10 +14957,10 @@ impl Checker {
             let pt = sig.params[i + 1]
             let at = match self.default_arg_type(sig, i + 1, args[i])? {
                 Some(t) => t,
-                None => self.expect_value(args[i], self.arg_hint_of(args[i], pt, subst_then(subst, from_expected))?)?,
+                None => self.expect_value(args[i], self.arg_hint_of(args[i], pt, subst_then(subst, hints))?)?,
             }
             arg_types.push(at)
-            let r = unify_param(pt, at, subst)
+            let r = self.unify_arg(pt, at, subst)
             subst = self.solve_bounds(sig.bounds, r.subst)
             i = i + 1
         }
@@ -14588,7 +14982,7 @@ impl Checker {
             if !type_eq(arg_types[j], want) {
                 match self.default_arg_type(sig, j + 1, args[j])? { Some(t) => { return Err(default_clash(e, sig.decl.params[j + 1].name, t, type_name(pt), want)) }, None => {} }
                 if is_int(want) && is_flexible_int_lit(args[j]) { self.infer_int_lit(args[j], Some(want))? }
-                else { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", method, type_name(want), type_name(arg_types[j])))) }
+                else if !self.becomes(args[j], arg_types[j], want)? { return Err(terr_at(args[j].line, args[j].col, args[j].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", method, type_name(want), type_name(arg_types[j])))) }
             }
             j = j + 1
         }
@@ -14857,9 +15251,21 @@ impl Checker {
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"), expr_of("a.b[0]"), "a")[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unknown name 'a'", decl: -1, notes: [] })]
     fun partial_field(var self, e: Expr, callee: Expr, target: Expr, field: str) -> Result<PartialTgt, CheckErr> {
         let recv = self.expect_value(target, None)?
+        if self.objects && is_object(recv) { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot partially apply a method of '{}'", type_name(recv))), [help_note("write a lambda that makes the call")])) }
         match self.method_partial(recv, field, e)? {
             Some(pt) => {
-                match self.type_key(recv) { Some(k) => { self.called[format("{}.{}", k, field)] = true }, None => {} }
+                match self.type_key(recv) {
+                    Some(k) => {
+                        match self.reached_method(k, field) {
+                            Some(sig) => {
+                                self.called[sig.name] = true
+                                self.name_apart(callee.id, k, field, sig)
+                            },
+                            None => {},
+                        }
+                    },
+                    None => {},
+                }
                 return Ok(pt)
             },
             None => {},
@@ -14886,7 +15292,7 @@ impl Checker {
     fun method_partial(self, recv: Type, field: str, e: Expr) -> Result<Option<PartialTgt>, CheckErr> {
         match self.type_key(recv) {
             Some(k) => {
-                match self.method_sig(k, field) {
+                match self.called_method(k, field, recv, e)? {
                     Some(sig) => {
                         self.check_priv_method(sig, field, recv, e)?
                         if sig.type_params.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("cannot partially apply the generic method '{}'", field))) }
@@ -15707,6 +16113,7 @@ fun unmangled(msg: str) -> str {
 #test("type 'std$http$message$Headers.get'", ["std$http$message$Headers": "std$http$Headers"], false)["type 'http.Headers.get'"]
 #test("duplicate method 'map' for type '__list', not '__map' or '__lists'", [:], false)["duplicate method 'map' for type '[T]', not '[K: V]' or '__lists'"]
 #test("method '__list.sorted'", [:], false)["method '[T].sorted'"]
+#test("method '__list.add_ints$$std'", [:], false)["method '[T].add_ints'"]
 fun unmangled_in(msg: str, known: [str: str], all: bool) -> str {
     var has = false
     var i0 = 0
@@ -15728,7 +16135,12 @@ fun unmangled_in(msg: str, known: [str: str], all: bool) -> str {
         // segment is a name
         var j = i
         while j < n && (is_name_byte(msg[j]) || msg[j] == '$') { j += 1 }
-        let run = msg[i:j]
+        var run = msg[i:j]
+        // a method's name without what tells it from another package's
+        // (`apart_name`, MYLA-2391)
+        if i > 0 && msg[i - 1] == '.' {
+            match run.find("$$") { Some(at) => { run = run[:at] }, None => {} }
+        }
         if run == "__list" || run == "__map" {
             sb.append(if run == "__list" { "[T]" } else { "[K: V]" })
             i = j
@@ -15799,7 +16211,7 @@ fun is_name_byte(b: uint8) -> bool {
 // adds to, and the list's element type.
 pub struct Collect { list: str, elem: Type, action: bool }
 
-pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str], rewrites: [int32: Expr] }
+pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str], rewrites: [int32: Expr], objects: [int32: int32] }
 
 impl Checker {
     // Every recorded call given its defaults and every loop over an iterator
@@ -15808,7 +16220,7 @@ impl Checker {
     // those of the declarations that hold one (`fill_decls`).
     fun fill_in(var self) {
         if self.fill_decls.len() == 0 { return }
-        let t = Fills { defaults: self.call_defaults, fors: self.for_iters, renames: self.renames, rewrites: self.rewrites }
+        let t = Fills { defaults: self.call_defaults, fors: self.for_iters, renames: self.renames, rewrites: self.rewrites, objects: self.object_casts }
         let at = self.fill_decls
         var i = 0
         while i < self.decls.len() {
@@ -15942,7 +16354,7 @@ pub fun fd_expr(e: Expr, t: Fills) -> Expr {
             }
             ExprKind.Call(fd_expr(c, t), all, targs)
         },
-        ExprKind.GetField(a, f) => ExprKind.GetField(fd_expr(a, t), f),
+        ExprKind.GetField(a, f) => ExprKind.GetField(fd_expr(a, t), t.renames.get_or(e.id, f)),
         ExprKind.StructLit(n, fs) => {
             var fs2: [FieldInit] = []
             for f in fs { fs2.push(FieldInit { line: f.line, col: f.col, sp: f.sp, name: f.name, value: fd_expr(f.value, t) }) }
@@ -15969,7 +16381,10 @@ pub fun fd_expr(e: Expr, t: Fills) -> Expr {
         ExprKind.Await(a) => ExprKind.Await(fd_expr(a, t)),
         _ => e.kind,
     }
-    return Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: k }
+    let out = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: k }
+    // a value that becomes a trait object here (D899), in the cast it stands for
+    if t.objects.contains(e.id) { return Expr { id: t.objects[e.id], line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Cast(out, TypeExpr { id: -1, line: e.line, col: e.col, sp: e.sp, kind: TypeKind.TAny([]) }) } }
+    return out
 }
 
 // An error at the first named argument of `args`, for a call that takes

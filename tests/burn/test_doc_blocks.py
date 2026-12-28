@@ -15,8 +15,9 @@ must be exactly what it prints:
 a program are marked `myla fragment` and only kept apart; blocks that are
 deliberately wrong are marked `myla error` and must fail to check. A block
 using what the host lacks (`_HOST_LACKS`: Unix-domain sockets on Windows) is
-checked there but not run. The
-convention is on the wiki page Development/Conventions. The skill's two copies
+checked there but not run.
+
+The convention is on the wiki page Development/Conventions. The skill's two copies
 (`.claude/skills/myla/` and `.agents/skills/myla/`) must be identical.
 
 It is three suites, which `scripts/test-target.py` runs side by side

@@ -1,0 +1,6 @@
+type error: the trait 'Eq' can't be used as a type: 'eq' takes another 'Self', which could be of a different type
+  --> examples/errors/type_object_eq.my:20:22
+   |
+20 | fun f(x: any Shape + Eq) {}
+   |                      ^^
+help: write '<T: Eq>'

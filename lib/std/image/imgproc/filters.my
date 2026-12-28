@@ -6,7 +6,7 @@ from std.image import Image, Image8, ImageF, Layout, Sample
 import std.float as fl // `abs`, `atan2`, `ceil`, `exp` …
 import std.list as list_m
 from std.simd import float32x4, float64x2, int32x4, native
-from .pixels import Border, Kernel, clampi, iabs, ifloor, round_even, color_channels, border_at, samples, border_value, border_table
+from .pixels import Border, Kernel, clampi, f32r, iabs, ifloor, round_even, color_channels, border_at, samples, border_value, border_table
 from .pixels import integer_samples, bytes_samples, to_f64, to_i32, from_f64, from_i32, image8, pad_f, widen, pad_i, sep_i
 from .pixels import sep_wide, sums_fit, quantize, div_round_i, i64_image_f, as_ints
 from .rows import passes, correlated, correlated_twice
@@ -943,12 +943,6 @@ pub fun watershed(img: Image8, markers: [int32]) -> [int32] {
         out[i] = m[i] as int32
     }
     return out
-}
-
-// `x` rounded to float32, kept as float64. (`hough` has its own: only a
-// function of the same file is copied into a loop.)
-fun f32r(x: float64) -> float64 {
-    return (x as float32) as float64
 }
 
 // The brightness spread out for each part of the picture separately, `tiles`

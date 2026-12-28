@@ -1,0 +1,6 @@
+type error: '#test' can't compare the result of 'make': 'any Shape' has no '=='
+  --> examples/errors/type_object_test_result.my:19:9
+   |
+19 | #test()[Circle { radius: 1.0 }]
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+help: test a function that calls the object's methods and gives what they give

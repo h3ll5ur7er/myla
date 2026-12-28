@@ -6,11 +6,14 @@ root (where the vendored test font is). The golden pictures
 times slower interpreted (docs/Architecture/UI.md, "Testing").
 
 A machine half as fast as a developer's (CI's aarch64 runner) doesn't get
-through all of it within a suite's limit, so it is four suites, which
-`scripts/test-target.py` runs side by side: `test_ui`, `test_ui_b` and
-`test_ui_c` each a third of the files interpreted, `test_ui_native` all of
-them natively (`Part` in this module, which they share). Natively a part of
-the files costs more than its share, as each run compiles lib/ui (MYLA-2057).
+through all of it within a suite's limit, so it is five suites, which
+`scripts/test-target.py` runs side by side: `test_ui`, `test_ui_b`,
+`test_ui_c` and `test_ui_d` each a quarter of the files interpreted
+(MYLA-2413), `test_ui_native` all of them natively (`Part` in this module,
+which they share). Natively a part of the files costs more than its share, as
+each run compiles lib/ui (MYLA-2057). Every file interpreted is
+
+    python3 scripts/test-target.py host test_ui test_ui_b test_ui_c test_ui_d
 """
 from __future__ import annotations
 
@@ -63,14 +66,23 @@ def _files() -> list[str]:
     return [p for p in found if _count(p) > 0]
 
 
+def part_of(part: int, of: int) -> list[str]:
+    """The files of the `part`th (from 0) of `of` parts of all of them: dealt
+    out one to each part in turn, those with the most cases first, so that no
+    part has all the long ones. The files that only run natively are dealt
+    last, as they cost the interpreted suites nothing."""
+    dealt = sorted(_files(), key=lambda p: (os.path.basename(p) in NATIVE_ONLY, -_count(p), os.path.relpath(p, _REPO)))
+    return sorted(dealt[part::of])
+
+
 def _test(*args: str, timeout: int = 900) -> subprocess.CompletedProcess:
     return subprocess.run([selfhost_tool("main"), "test", *args, "--stdlib", STDLIB_ROOT],
                           capture_output=True, text=True, timeout=timeout, cwd=_REPO)
 
 
 class Part:
-    """What the four suites share: their part of the files (every `OF`th one,
-    from the `PART`th, counted from 0), interpreted or natively."""
+    """What the five suites share: their part of the files (`part_of`),
+    interpreted or natively."""
 
     PART, OF = 0, 1
 
@@ -80,7 +92,7 @@ class Part:
         self.assertTrue(proc.stdout.endswith(f"\n{n}/{n} passed.\n"), proc.stdout[-2000:])
 
     def interpreted(self) -> None:
-        for path in _files()[self.PART::self.OF]:
+        for path in part_of(self.PART, self.OF):
             if os.path.basename(path) in NATIVE_ONLY:
                 continue
             with self.subTest(file=os.path.relpath(path, _REPO)):
@@ -90,7 +102,7 @@ class Part:
         # in one run, which compiles lib/ui once for its files instead of
         # once a file (MYLA-2057); each file's block of the report is what
         # its own run would print (test_harness_set)
-        files = [os.path.relpath(path, _REPO) for path in _files()[self.PART::self.OF]]
+        files = [os.path.relpath(path, _REPO) for path in part_of(self.PART, self.OF)]
         proc = _test(*files, "--native", timeout=1400)
         blocks = report_blocks(proc.stdout)
         for file in files:
@@ -102,7 +114,7 @@ class Part:
 
 
 class UiCases(Part, unittest.TestCase):
-    PART, OF = 0, 3
+    PART, OF = 0, 4
 
     def test_files_are_found(self) -> None:
         names = [os.path.basename(p) for p in _files()]
@@ -110,9 +122,10 @@ class UiCases(Part, unittest.TestCase):
             self.assertIn(expected, names)
 
     def test_the_parts_hold_every_file_once(self) -> None:
-        from . import test_ui_b, test_ui_c, test_ui_native
-        for suites in ((UiCases, test_ui_b.UiCases, test_ui_c.UiCases), (test_ui_native.UiCases,)):
-            held = [path for part in suites for path in _files()[part.PART::part.OF]]
+        from . import test_ui_b, test_ui_c, test_ui_d, test_ui_native
+        for suites in ((UiCases, test_ui_b.UiCases, test_ui_c.UiCases, test_ui_d.UiCases), (test_ui_native.UiCases,)):
+            self.assertEqual([(s.PART, s.OF) for s in suites], [(k, len(suites)) for k in range(len(suites))])
+            held = [path for s in suites for path in part_of(s.PART, s.OF)]
             self.assertEqual(sorted(held), sorted(_files()))
 
     def test_interpreted(self) -> None:

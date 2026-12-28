@@ -1,0 +1,204 @@
+// 36. Trait objects between tasks (MYLA-2445, D900): an object is a value, so
+// what a child task, an actor's method or a channel gets is a copy that
+// nobody else changes, however deep it is and whatever is inside:
+// - 32 children get one object of each kind, which others hold too, change
+//   their copies step by step between turns, and give them back;
+// - an actor takes and gives objects for many tasks at once, and what comes
+//   out is what somebody put in;
+// - objects go through a channel from four senders to four receivers;
+// - a chain of 100,000 objects in one another crosses to children and back,
+//   and is released in a bounded stack.
+import std.task as task
+from std.task import Channel
+
+trait Counter {
+    fun add(var self, n: int)
+    fun value(self) -> int
+}
+
+trait Link {
+    fun next(self) -> Option<any Link>
+}
+
+struct Steps { n: int }
+struct Bag { items: [int], notes: [str: str] }
+struct Pair { left: any Counter, right: any Counter }
+struct Calls { fs: [() -> int], last: Option<any Counter> }
+
+impl Counter for Steps {
+    fun add(var self, n: int) { self.n += n }
+    fun value(self) -> int { return self.n }
+}
+
+impl Counter for Bag {
+    fun add(var self, n: int) {
+        self.items.push(n)
+        self.notes[f"n{self.items.len() % 7}"] = f"{n}"
+    }
+    fun value(self) -> int {
+        var t = 0
+        for x in self.items { t += x }
+        return t
+    }
+}
+
+impl Counter for Pair {
+    fun add(var self, n: int) {
+        self.left.add(n)
+        self.right = self.left
+    }
+    fun value(self) -> int { return self.left.value() + self.right.value() }
+}
+
+// what it counts is in its closures and in an object it may hold
+impl Counter for Calls {
+    fun add(var self, n: int) {
+        var c = match self.last { Some(x) => x, None => Steps { n: 0 } as any Counter }
+        c.add(n)
+        self.fs = [() => c.value()]
+        self.last = Some(c)
+    }
+    fun value(self) -> int {
+        var t = 0
+        for f in self.fs { t += f() }
+        return t
+    }
+}
+
+struct Chain { to: Option<any Link>, k: int }
+
+impl Link for Chain {
+    fun next(self) -> Option<any Link> { return self.to }
+}
+
+fun kinds() -> [any Counter] {
+    let bag: any Counter = Bag { items: [1], notes: ["a": f"x{1}"] }
+    return [Steps { n: 1 }, bag, Pair { left: bag, right: Steps { n: 0 } }, Calls { fs: [() => 1], last: Some(Steps { n: 1 }) }]
+}
+
+async fun grown(c: any Counter, by: int, times: int) -> any Counter {
+    var d = c
+    for i in 0..times {
+        d.add(by)
+        if i % 3 == 0 { await task.yield() }
+    }
+    return d
+}
+
+actor Shelf {
+    held: [any Counter]
+}
+
+impl Shelf {
+    fun swapped(var self, i: int, c: any Counter) -> any Counter {
+        let old = self.held[i]
+        self.held[i] = c
+        return old
+    }
+
+    fun all(self) -> [any Counter] { return self.held }
+}
+
+async fun swapping(shelf: Shelf, k: int) -> int {
+    var mine: any Counter = Steps { n: 0 }
+    mine.add(k)
+    for i in 0..50 {
+        mine = await shelf.swapped((i + k) % 4, mine)
+        // its own: the shelf has another
+        var other = mine
+        other.add(1000)
+    }
+    return mine.value()
+}
+
+async fun sending(ch: Channel<any Counter>, k: int) -> int {
+    let some = kinds()
+    for i in 0..100 {
+        var c = some[(i + k) % 4]
+        c.add(i)
+        let _ = await ch.send(c)
+        c.add(1000)
+    }
+    return 0
+}
+
+async fun senders(ch: Channel<any Counter>) {
+    var fs: [async () -> int] = []
+    for k in 0..4 { fs.push(async () => await sending(ch, k)) }
+    let _ = await task.all(fs)
+    await ch.close()
+}
+
+async fun received(ch: Channel<any Counter>) -> int {
+    var t = 0
+    while let Some(c) = await ch.recv() { t += c.value() }
+    return t
+}
+
+async fun walked(l: any Link) -> int {
+    await task.yield()
+    var at = l
+    var n = 1
+    while let Some(x) = at.next() {
+        at = x
+        n += 1
+    }
+    return n
+}
+
+#main
+async fun main() {
+    // each kind to 32 children, `one` changed here while they run
+    for one in kinds() {
+        var here = one
+        var jobs: [async () -> any Counter] = []
+        for k in 0..32 { jobs.push(async () => await grown(one, k, 20)) }
+        async let all = task.all(jobs)
+        for i in 0..100 {
+            here.add(1)
+            if i % 10 == 0 { await task.yield() }
+        }
+        let back = await all
+        let first = grown_value(one, 0, 20)
+        var right = 0
+        for k in 0..32 { if back[k].value() == grown_value(one, k, 20) { right += 1 } }
+        print(f"{one.value()} {here.value()} {first} right {right}")
+    }
+
+    // 16 tasks swap with four places of an actor: nothing lost, nothing twice
+    let shelf = Shelf { held: [Steps { n: 100 }, Steps { n: 200 }, Steps { n: 300 }, Steps { n: 400 }] }
+    var swaps: [async () -> int] = []
+    for k in 0..16 { swaps.push(async () => await swapping(shelf, k + 1)) }
+    var seen = await task.all(swaps)
+    for c in await shelf.all() { seen.push(c.value()) }
+    seen.sort()
+    print(seen.map((n) => f"{n}").join(" "))
+
+    // 400 objects through a channel, each once
+    let ch: Channel<any Counter> = task.channel(3)
+    async let sent = senders(ch)
+    var takers: [async () -> int] = []
+    for k in 0..4 { takers.push(async () => await received(ch)) }
+    var total = 0
+    for n in await task.all(takers) { total += n }
+    await sent
+    var want = 0
+    for k in 0..4 {
+        for i in 0..100 { want += grown_value(kinds()[(i + k) % 4], i, 1) }
+    }
+    print(f"channel {total == want} {total}")
+
+    // a chain that no recursion could follow
+    var chain: any Link = Chain { to: None, k: 0 }
+    for k in 1..100000 { chain = Chain { to: Some(chain), k: k } }
+    async let a = walked(chain)
+    async let b = walked(chain)
+    print((await a) + (await b))
+}
+
+// what `grown` gives, without a task
+fun grown_value(c: any Counter, by: int, times: int) -> int {
+    var d = c
+    for i in 0..times { d.add(by) }
+    return d.value()
+}

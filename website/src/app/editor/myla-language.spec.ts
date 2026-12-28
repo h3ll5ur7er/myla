@@ -52,6 +52,12 @@ describe('the Myla mode', () => {
     expect(tokens('a /* one\ntwo */ b')).toEqual([['a', 'variableName'], ['/* one', 'comment'], ['two */', 'comment'], ['b', 'variableName']]);
   });
 
+  it("takes `any` for a keyword only before a trait's name", () => {
+    const words = (src: string) => tokens(src).filter(([s]) => s === 'any').map(([, k]) => k);
+    expect(words('fun f(xs: [any Shape], r: any io.Read) -> any Shape')).toEqual(['keyword', 'keyword', 'keyword']);
+    expect(words('let any = xs.any((x) => x > 1) || any')).toEqual(['variableName', 'function', 'variableName']);
+  });
+
   it('ends line comments and strings with escapes', () => {
     expect(tokens('"a\\"b" // done')).toEqual([['"a\\"b"', 'string'], ['// done', 'comment']]);
   });

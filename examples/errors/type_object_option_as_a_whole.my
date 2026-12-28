@@ -1,0 +1,24 @@
+//~ type error: argument type mismatch in call to 'draw': expected 'Option<any Shape>', found 'Option<Circle>'
+//~ help: an option isn't converted as a whole; write 'c.map((x) => x as any Shape)'
+// Nor an option that exists already (D899).
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun draw(shape: Option<any Shape>) {}
+
+fun main() {
+    let c = Some(Circle { radius: 1.0 })
+    draw(c)
+}

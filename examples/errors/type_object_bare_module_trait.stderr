@@ -1,0 +1,6 @@
+type error: 'json.ToJson' is a trait, not a type
+  --> examples/errors/type_object_bare_module_trait.my:6:13
+  |
+6 | fun text(x: json.ToJson) -> str { return "" }
+  |             ^^^^^^^^^^^
+help: write 'any json.ToJson', or '<T: json.ToJson>'

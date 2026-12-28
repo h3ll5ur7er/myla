@@ -54,8 +54,9 @@ fun one_insn(op: str, lanes: str) -> str {
     // (it takes its lanes as signed ones)
     if (op == "narrow" && sign == "_s") || op == "narrow_clear" { return f"i{bits / 2}x{256 / bits}.narrow_{shape}{sign}" }
     // toward zero, one too large the largest, a NaN 0: `as int32`
-    if op == "to_int32x4" { return "i32x4.trunc_sat_f32x4_s" }
-    if op == "to_float32x4" { return "f32x4.convert_i32x4_s" }
+    if op == "to_int32x4" && bits == 32 { return "i32x4.trunc_sat_f32x4_s" }
+    if op == "to_float32x4" && !float { return "f32x4.convert_i32x4_s" }
+    if op == "low_to_float64x2" { return if float { "f64x2.promote_low_f32x4" } else { "f64x2.convert_low_i32x4_s" } }
     return ""
 }
 
@@ -120,6 +121,19 @@ impl CodeGen {
             self.wasm_get(w, args[2])
             self.wasm_get(w, args[1])
             self.emit("v128.bitselect")
+        } else if op == "high_to_float64x2" {
+            // the last two lanes first, then as `low_to_float64x2`
+            self.wasm_get(w, args[0])
+            self.wasm_get(w, args[0])
+            self.emit(shuffle_insn([1, 1], 64))
+            self.emit(one_insn("low_to_float64x2", lanes))
+        } else if op == "to_int32x4" || op == "to_float32x4" {
+            // two lanes from each, in its first two
+            for a in args {
+                self.wasm_get(w, a)
+                self.emit(if op == "to_int32x4" { "i32x4.trunc_sat_f64x2_s_zero" } else { "f32x4.demote_f64x2_zero" })
+            }
+            self.emit(shuffle_insn([0, 2], 64))
         } else if op == "narrow" {
             // the instruction takes unsigned lanes as signed: those too
             // large the largest first

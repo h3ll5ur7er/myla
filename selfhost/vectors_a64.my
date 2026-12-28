@@ -382,6 +382,28 @@ impl CodeGen {
             self.emit(format("sri {}, {}, #{}", lanes_in(at, each), lanes_in(x, each), bits - n))
             return at
         }
+        if bits == 64 && (op == "to_int32x4" || op == "to_float32x4") {
+            // two lanes from each; whole numbers by way of 64 bits, held to
+            // the range and 0 for a NaN there, then held to that of 32
+            let y = self.a64_vin(V1, fr, args[1])
+            if op == "to_int32x4" {
+                self.emit(format("fcvtzs {}, {}", lanes_in(V0, "2d"), lanes_in(x, "2d")))
+                self.emit(format("fcvtzs {}, {}", lanes_in(V1, "2d"), lanes_in(y, "2d")))
+                self.emit(format("sqxtn {}, {}", lanes_in(to, "2s"), lanes_in(V0, "2d")))
+                self.emit(format("sqxtn2 {}, {}", lanes_in(to, "4s"), lanes_in(V1, "2d")))
+                return to
+            }
+            let at = if y == to { V0 } else { to }
+            self.emit(format("fcvtn {}, {}", lanes_in(at, "2s"), lanes_in(x, "2d")))
+            self.emit(format("fcvtn2 {}, {}", lanes_in(at, "4s"), lanes_in(y, "2d")))
+            return at
+        }
+        if op == "low_to_float64x2" || op == "high_to_float64x2" {
+            let (more, half) = if op == "low_to_float64x2" { ("", lanes_in(x, "2s")) } else { ("2", lanes_in(x, "4s")) }
+            self.emit(format("{}{} {}, {}", if float { "fcvtl" } else { "sxtl" }, more, lanes_in(to, "2d"), half))
+            if !float { self.emit(format("scvtf {}, {}", lanes_in(to, "2d"), lanes_in(to, "2d"))) }
+            return to
+        }
         // one instruction from register to register
         var o = ""
         if op == "neg" { o = "fneg" }

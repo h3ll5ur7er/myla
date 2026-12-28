@@ -1,0 +1,39 @@
+// title: Mixed Team
+// xp: 30
+// hidden: call_out #test(3)[["Hulk smashes", "Hawkeye fires 3 arrows", "Hulk smashes"]]
+// hint: A `[Archer]` holds archers only. Which type stands for a value of any type that has the trait `Hero`?
+// hint: The word `any` before a trait's name makes a type of it. Only the parameter of `roll_call` has to change.
+//
+// So far, each team was made of one kind of hero. This one has an archer and
+// a Hulk, but `roll_call` takes a list of `Archer`, so the mixed list doesn't
+// compile. Change the type of its parameter, so that the list may hold any
+// hero. The body stays as it is: each call of `act` runs the method of the
+// hero in question.
+//
+// Look it up: [[Tutorial/Values-of-different-types]],
+// [[Language/Methods-and-traits#trait-objects]].
+trait Hero {
+    fun act(self) -> str
+}
+
+struct Archer { arrows: int }
+struct Hulk {}
+
+impl Hero for Archer {
+    fun act(self) -> str { return f"Hawkeye fires {self.arrows} arrows" }
+}
+
+impl Hero for Hulk {
+    fun act(self) -> str { return "Hulk smashes" }
+}
+
+fun roll_call(team: [Archer]) -> [str] {
+    var lines: [str] = []
+    for hero in team { lines.push(hero.act()) }
+    return lines
+}
+
+#test(6)[["Hulk smashes", "Hawkeye fires 6 arrows", "Hulk smashes"]]
+fun call_out(arrows: int) -> [str] {
+    return roll_call([Hulk {}, Archer { arrows: arrows }, Hulk {}])
+}

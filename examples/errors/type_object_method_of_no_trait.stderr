@@ -1,0 +1,5 @@
+type error: 'any Shape' has no method 'around': it has the methods of 'Shape'
+  --> examples/errors/type_object_method_of_no_trait.my:24:19
+   |
+24 |     print(s.around())
+   |           ^^^^^^^^^^

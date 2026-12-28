@@ -1,6 +1,6 @@
 # Building a user interface
 
-Lesson 22 of the [[Tutorial]].
+Lesson 23 of the [[Tutorial]].
 
 In this lesson your programs get a window with buttons, text fields and lists. You describe what the window should show for the current state of the program, and the UI library does the rest: it draws, reacts to the mouse and the keyboard, and repaints what changed.
 

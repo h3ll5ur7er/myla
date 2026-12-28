@@ -1,0 +1,22 @@
+//~ type error: 'Shape' is a trait, not a type
+//~ help: write 'any Shape', or '<T: Shape>'
+// A trait's name alone is no type (D898): the help names both ways to take any
+// shape.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun describe(s: Shape) -> float { return s.area() }
+
+fun main() { print(describe(Circle { radius: 1.0 })) }

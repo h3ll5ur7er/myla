@@ -1,0 +1,3 @@
+(import (ipath 0 ["std" "data" "json"]) nil "json" false)
+(fun "text" [(param "x" (tref "json.ToJson" []))] (tref "str" []) (block [(return (str ""))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

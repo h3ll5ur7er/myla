@@ -119,6 +119,10 @@ fun main() {
 - A bare `None`, `Ok(x)` or `Err(e)` needs to know the missing part of its type: from an annotation (`let x: Option<int> = None`), the function's result type, or the other side of `==`.
 - Their methods (`map`, `unwrap_or`, `expect`, …) are on [[Language/Standard-library/Option]]; the `?` operator on [[Language/Expressions-and-operators#the-question-mark-operator]].
 
+## Trait objects
+
+`any Shape` is a value of any type that has the trait `Shape`; `any Read + Seek` has both traits. A `[any Shape]` holds values of different types. See [[Language/Methods-and-traits#trait-objects]].
+
 ## Function types
 
 `(int, str) -> bool` is a function that takes an `int` and a `str` and gives a `bool`; `() -> int` takes nothing; `(str) -> ()` gives nothing; `async () -> int` is an async one. See [[Language/Functions-and-closures#function-values]].
@@ -180,6 +184,7 @@ What works with which type:
 | tuple, list | when their elements have `==` | no | no | when their elements can be keys |
 | `()` | yes | no | no | yes |
 | map, function, `StringBuilder` | no | no | no | no |
+| trait object, `any Shape` | no | no | with `Format` among its traits | no |
 
 - Strings are ordered byte by byte, so `"Z" < "a"`.
 - A NaN float is unequal to everything, itself included, and can't be a key (`cannot hash NaN`).

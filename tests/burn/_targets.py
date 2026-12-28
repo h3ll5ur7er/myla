@@ -81,6 +81,8 @@ SUITES = [
     "tests.burn.test_int_ops",
     # an `if` value that is its condition's 0 or 1 (MYLA-2351)
     "tests.burn.test_if_values",
+    # an error in a function copied from another module (MYLA-2392)
+    "tests.burn.test_inline_modules",
     "tests.burn.test_map_remove",
     # every standard library module's cases through the harness (MYLA-370:
     # on wasm32 too, every case run)
@@ -99,6 +101,9 @@ SUITES = [
     "tests.burn.test_generated_deep_copies",
     "tests.burn.test_generated_reads",
     "tests.burn.test_generated_writes",
+    # trait objects, written and generated: tables, copies, tasks (MYLA-2444)
+    "tests.burn.test_trait_objects",
+    "tests.burn.test_generated_objects",
     # each write to a place in async code against its sync twin (MYLA-809)
     "tests.burn.test_async_place_writes",
     "tests.burn.test_generated_widths",

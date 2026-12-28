@@ -14,8 +14,8 @@ from .checker import tracks_caller
 from .target import WINDOWS // the machine the interpreter runs on
 from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_TEST_FILE, B_PLAIN_SIZE, B_HEAP_TRIM, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES, B_RAW, B_ROTATE_LEFT, B_ROTATE_RIGHT
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
-from .checker import Fills, fd_expr
-from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
+from .checker import Fills, fd_expr, is_printable
+from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, without_apart, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
 from .anf import Norm, new_norm, stmt_suspends, body_suspends
 from .util import cp_utf8, format_specs, written_type_name
 from std.fmt import fmt_int, fmt_float, fmt_text, spec_misfit
@@ -58,6 +58,10 @@ pub enum Value {
     // indexed, sliced and compared as it is; any other use takes it apart
     // into a `VList` (`list_values`; the 2026-11-10 review's S2)
     VBytes(str),
+    // a trait object (D897): the type of the value inside, without type
+    // parameters, and the value. A value alone doesn't tell a `Box<int>`
+    // from a `Box<str>`, whose methods it calls
+    VObject(Type, Value),
 }
 impl Value {
     #test(Value.VInt(0))["VInt(0)"]
@@ -83,6 +87,7 @@ impl Value {
             VActor(i) => f"VActor({i})"
             VTask(i) => f"VTask({i})"
             VBytes(b) => f"VBytes()"
+            VObject(t, v) => f"VObject({type_name(t)})"
         }
     }
 }
@@ -589,9 +594,11 @@ fun fill_holes(slots: [Value], holes: [bool], argv: [Value]) -> [Value] {
 #test("geo$Point.sum")["Point.sum"]
 #test("util$strings$Point.eq")["Point.eq"]
 #test("V.mul$float64")["V.mul$float64"]
+#test("[int32].add_ints$$std")["[int32].add_ints"]
 #test("geo$V.mul$float64")["V.mul$float64"]
 #test("[util$geo$P: geo$Q].w")["[P: Q].w"]
-pub fun case_shown_name(name: str) -> str {
+pub fun case_shown_name(checked: str) -> str {
+    let name = without_apart(checked)
     // the type's part ends at the method's dot, the last one
     var dot = -1
     var i = 0
@@ -1078,7 +1085,7 @@ impl Interp {
         self.push_scope()
         // the calls in the attribute given the defaults they leave out, as
         // `fill_in` gives the bodies' (D136, MYLA-972)
-        let fills = Fills { defaults: self.checker.call_defaults, fors: self.checker.for_iters, renames: self.checker.renames, rewrites: self.checker.rewrites }
+        let fills = Fills { defaults: self.checker.call_defaults, fors: self.checker.for_iters, renames: self.checker.renames, rewrites: self.checker.rewrites, objects: self.checker.object_casts }
         var argv: [Value] = []
         for a in attr.args { argv.push(self.eval(fd_expr(a, fills))) }
         var expected = Value.VUnit
@@ -4111,6 +4118,16 @@ impl Interp {
         let v = self.eval(x)
         let src = self.typed_of(x.id)
         let tgt = self.typed_of(e.id)
+        match tgt {
+            Some(Type.TAny(traits)) => {
+                // an object is one of fewer traits as it stands (D906), a
+                // type parameter's included, which another type's value
+                // isn't yet
+                if self.stop() || is_vobject(v) { return v }
+                return Value.VObject(opt_type(self.full_type_of(x.id)), v)
+            },
+            _ => {},
+        }
         let r = cast_value(v, src, tgt)
         // a char is a Unicode scalar: anything else traps (MYLA-177)
         let to_char = match tgt { Some(tt) => match tt { Type.TChar => true, _ => false }, None => false }
@@ -4412,6 +4429,12 @@ impl Interp {
                 rv = self.eval(recv)
             }
             if self.stop() { return Value.VUnit }
+            if is_vobject(rv) {
+                let var_self = self.method_is_var_self(self.object_method(rv, method))
+                if !var_self || place.root == "" { return self.call_on_object(e, rv, method, args) }
+                rv = Value.VUnit   // (the place holds the only one: changed in it, MYLA-74)
+                return self.change_object(e, place, method, args)
+            }
             key = value_key(self.deref(rv))
         }
         // a derived `eq` has no body: structural equality, as `==` (MYLA-132)
@@ -4504,19 +4527,7 @@ impl Interp {
                 _ => false,
             }
             if !user {
-                let spec = as_str(self.eval(args[0]))
-                if self.stop() { return Value.VUnit }
-                let t = self.full_type_of(recv.id)
-                // a spec that isn't one, or doesn't fit the type, is the
-                // caller's mistake: at the call, on every runner (D183,
-                // MYLA-565)
-                let class = match t { Some(Type.TInt(w, sg)) => 0, Some(Type.TFloat(w)) => 1, _ => 2 }
-                let why = spec_misfit(spec, class, match t { Some(ty) => type_name(ty), None => "" })
-                if why != "" {
-                    self.fail(e, why)
-                    return Value.VUnit
-                }
-                return Value.VStr(self.format_spec_value(rv, t, spec))
+                return self.builtin_format(e, rv, self.full_type_of(recv.id), args[0])
             }
         }
         // not a method: a field holding a function, called (an actor's
@@ -4532,6 +4543,72 @@ impl Interp {
             return Value.VUnit
         }
         return self.call_value(fv, self.eval_args(args))
+    }
+
+    // `v.format(spec)` of a printable builtin value `v` of the type `t`: its
+    // print form by the spec. A spec that isn't one, or doesn't fit the
+    // type, is the caller's mistake: at the call `e`, on every runner
+    // (D183, MYLA-565).
+    fun builtin_format(var self, e: Expr, v: Value, t: Option<Type>, spec_e: Expr) -> Value {
+        let spec = as_str(self.eval(spec_e))
+        if self.stop() { return Value.VUnit }
+        return self.format_by(e, v, t, spec)
+    }
+
+    // `builtin_format` by the spec `spec`.
+    fun format_by(var self, e: Expr, v: Value, t: Option<Type>, spec: str) -> Value {
+        let class = match t { Some(Type.TInt(w, sg)) => 0, Some(Type.TFloat(w)) => 1, _ => 2 }
+        let why = spec_misfit(spec, class, match t { Some(ty) => type_name(ty), None => "" })
+        if why != "" {
+            self.fail(e, why)
+            return Value.VUnit
+        }
+        return Value.VStr(self.format_spec_value(v, t, spec))
+    }
+
+    // The method `method` of the type inside the object `o`; -1 for a
+    // builtin type's `format`, the one method an object has that nobody
+    // wrote.
+    fun object_method(self, o: Value, method: str) -> int32 {
+        return match o {
+            Value.VObject(t, v) => self.func_idx(f"{type_key_of(t)}.{method}"),
+            _ => -1,
+        }
+    }
+
+    // The call `e`, a `self` method of the object `o`: the method of the
+    // type inside, a generic impl's type parameters bound by it. By the
+    // type, not by the call (`env_of`'s `id`), as a call site may see
+    // another at each turn.
+    fun call_on_object(var self, e: Expr, o: Value, method: str, args: [Expr]) -> Value {
+        let fi = self.object_method(o, method)
+        let (t, v) = match o { Value.VObject(ot, x) => (ot, x), _ => (Type.TError, Value.VUnit) }
+        if fi < 0 { return self.builtin_format(e, v, Some(t), args[0]) }
+        let argv = self.eval_args(args)
+        if self.stop() { return Value.VUnit }
+        self.bind_next(fi, -1, Some(t))
+        return self.call_method(fi, v, argv).0
+    }
+
+    // The call `e`, a `var self` method of the object at `place`: the value
+    // inside moves into the call, and what the method made of it goes back
+    // in the object, of the type it was. The object is read after the
+    // arguments, which may have put another one there.
+    fun change_object(var self, e: Expr, place: Place, method: str, args: [Expr]) -> Value {
+        let argv = self.eval_args(args)
+        if self.stop() { return Value.VUnit }
+        let at = self.settle(place, false)
+        if self.stop() { return Value.VUnit }
+        var o = self.value_at(at)
+        let fi = self.object_method(o, method)
+        let t = match o { Value.VObject(ot, x) => ot, _ => Type.TError }
+        self.receivers.push(match o { Value.VObject(ot, x) => x, _ => Value.VUnit })
+        o = Value.VUnit
+        self.update_place(at, PlaceOp.OSet(Value.VUnit))
+        self.bind_next(fi, -1, Some(t))
+        let (r, now) = self.call_with_receiver(fi, argv)
+        self.write_place(at, Value.VObject(t, now))
+        return r
     }
 
     // The method key `recv`'s checked type gives (`type_key_of`), a type
@@ -4811,6 +4888,7 @@ impl Interp {
 
     #test(interp_on("fun k(f: (int) -> int) -> int { return f(2) }; fun z() -> int { return k((x: int) => x + 1) }"), 1)[false]
     fun method_is_var_self(self, fi: int32) -> bool {
+        if fi < 0 { return false }
         return match self.func_decls[fi].receiver { Some(r) => r == "var self", None => false }
     }
 
@@ -4919,12 +4997,13 @@ impl Interp {
     // `become call`: the callee and the arguments, evaluated as a call's
     // would be, left pending for run_tail.
     fun exec_become(var self, ex: Expr) {
-        // a derived `eq` is the interpreter's own comparison, which returns
+        // a derived `eq` is the interpreter's own comparison, which returns;
+        // so does a builtin type's `format` of a `T: Format`
         match ex.kind {
             ExprKind.Call(callee, args, _) => {
                 match callee.kind {
                     ExprKind.GetField(tgt, field) => {
-                        if self.derived_eq(self.recv_key(tgt), field, args) {
+                        if self.derived_eq(self.recv_key(tgt), field, args) || field == "format" && match self.full_type_of(tgt.id) { Some(t) => is_printable(t), None => false } {
                             let v = self.eval(ex)
                             if !self.stop() {
                                 self.ctrl = Ctrl.CReturn
@@ -4938,7 +5017,7 @@ impl Interp {
             },
             _ => {},
         }
-        let t = match ex.kind {
+        var t = match ex.kind {
             ExprKind.Call(callee, args, _) => self.tail_call(callee, args),
             _ => TailCall.TNone,
         }
@@ -4949,9 +5028,24 @@ impl Interp {
         }
         self.env_tail = -1
         match t {
+            // a builtin type's `format`, which nobody wrote: it returns
+            TailCall.TMethod(-1, Value.VObject(ot, v), argv) => {
+                if self.stop() { return }
+                let s = self.format_by(ex, v, Some(ot), as_str(argv[0]))
+                if !self.stop() {
+                    self.ctrl = Ctrl.CReturn
+                    self.ctrl_val = s
+                }
+                return
+            },
             TailCall.TFunc(fi, argv) => {
                 self.env_tail = self.env_of(fi, ex.id, None)
                 self.env_tail_fi = fi
+            },
+            TailCall.TMethod(fi, Value.VObject(ot, v), argv) => {
+                self.env_tail = self.env_of(fi, -1, Some(ot))
+                self.env_tail_fi = fi
+                t = TailCall.TMethod(fi, v, argv)
             },
             TailCall.TMethod(fi, rv, argv) => {
                 self.env_tail = self.env_of(fi, ex.id, recv_t)
@@ -4980,6 +5074,14 @@ impl Interp {
                 return TailCall.TFunc(self.func_idx(nm), self.eval_args(args))
             },
             ExprKind.GetField(tgt, field) => {
+                match self.full_type_of(tgt.id) {
+                    Some(Type.TAny(traits)) => {
+                        // (never a `var self` method: `self` is no object)
+                        let o = self.eval(tgt)
+                        return TailCall.TMethod(self.object_method(o, field), o, self.eval_args(args))
+                    },
+                    _ => {},
+                }
                 let fi = self.func_idx(format("{}.{}", self.recv_key(tgt), field))
                 if fi >= 0 {
                     if self.method_is_var_self(fi) { return TailCall.TSelfMethod(fi, self.eval_args(args)) }
@@ -5513,6 +5615,9 @@ impl Interp {
         match v {
             Value.VStruct(n, fns, fvs) => { return self.user_format(v, spec, t) },
             Value.VEnum(en, vr, pl) => { return self.user_format(v, spec, t) },
+            // (printable through an object or a bound alone, by its impl)
+            Value.VSB(bs) => { return self.user_format(v, spec, t) },
+            Value.VObject(ot, x) => { return self.format_spec_value(x, Some(ot), spec) },
             _ => {},
         }
         let text = format_typed(v, t)
@@ -5547,6 +5652,7 @@ impl Interp {
             Value.VClosure(ps, body, cn, cv, fname, is_func) => { return "<function>" },
             Value.VCompose(fs) => { return "<function>" },
             Value.VPartial(f, slots, holes) => { return "<function>" },
+            Value.VObject(ot, x) => { return self.shown(x, Some(ot)) },
             _ => {},
         }
         return self.format_spec_value(v, t, "")
@@ -6447,6 +6553,7 @@ fun is_open(t: Type) -> bool {
         Type.TActor(n, args) => any_open(args),
         Type.TFunc(ps, r) => any_open(ps) || match r { Some(x) => is_open(x), None => false },
         Type.TAsync(f) => is_open(f),
+        Type.TAny(traits) => any_open(traits),
         _ => false,
     }
 }
@@ -7114,6 +7221,12 @@ fun list_values(v: Value) -> [Value] {
     }
 }
 
+#test(Value.VObject(Type.TBool, Value.VBool(true)))[true]
+#test(Value.VBool(true))[false]
+fun is_vobject(v: Value) -> bool {
+    return match v { Value.VObject(t, x) => true, _ => false }
+}
+
 #test(Value.VBytes("a"))[true]
 #test(Value.VList([]))[false]
 fun is_vbytes(v: Value) -> bool {
@@ -7755,6 +7868,7 @@ pub fun py_repr(v: Value) -> str {
         Value.VBytes(s) => "[" + reprs(byte_values(s)) + "]",
         Value.VMap(m) => map_repr(map_keys_of(m), map_vals_of(m)),
         Value.VSB(b) => "<StringBuilder>",
+        Value.VObject(t, x) => py_repr(x),
         _ => "<function>",
     }
 }
@@ -7770,6 +7884,7 @@ pub fun py_repr(v: Value) -> str {
 #test(checker_on("fun f() {}"), Value.VInt(-1), None)["-1"]
 pub fun typed_repr(ch: Checker, v: Value, t: Option<Type>) -> str {
     let ty = match t { Some(x) => x, None => { return py_repr(v) } }
+    match v { Value.VObject(ot, x) => { return typed_repr(ch, x, Some(ot)) }, _ => {} }
     match ty {
         Type.TInt(w, sg) => { match v { Value.VInt(i) => { if w == 64 && !sg { return format("{}", i as uint64) } }, _ => {} } },
         Type.TTuple(ts) => {

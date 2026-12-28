@@ -1,0 +1,3 @@
+(trait "Tree" [(fun "parent" [] (tref "Option" [(tref "Self" [])]) nil [] [] "self" false)] [] false)
+(fun "f" [(param "x" (atype [(tref "Tree" [])]))] nil (block []) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

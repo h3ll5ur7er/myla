@@ -148,13 +148,20 @@ impl CodeGen {
         // one instruction from register to register
         var move_ = ""
         if op == "sqrt" { move_ = if bits == 32 { "sqrtps " } else { "sqrtpd " } }
-        if op == "to_float32x4" { move_ = "cvtdq2ps " }
+        if op == "to_float32x4" && !float { move_ = "cvtdq2ps " }
+        let to_double = if float { "cvtps2pd " } else { "cvtdq2pd " }
+        if op == "low_to_float64x2" { move_ = to_double }
         if op == "splat_lane" && bits == 32 { move_ = format("pshufd ${}, ", n * 0x55) }
         if op == "splat_lane" && bits == 64 { move_ = format("pshufd ${}, ", if n == 0 { 0x44 } else { 0xEE }) }
         if op == "reversed" && bits == 32 { move_ = "pshufd $0x1B, " }
         if op == "reversed" && bits == 64 { move_ = "pshufd $0x4E, " }
         if move_ != "" {
             self.emit(move_ + self.vec_in(args[0], at) + ", " + at)
+            return self.vec_done(d, at, target)
+        }
+        if op == "high_to_float64x2" {
+            self.emit(format("pshufd $0xEE, {}, {}", self.vec_in(args[0], at), at))
+            self.emit(to_double + at + ", " + at)
             return self.vec_done(d, at, target)
         }
         // some from one register to itself
@@ -193,6 +200,25 @@ impl CodeGen {
         }
         else if op == "lt" || op == "le" { self.vec_less(op, bits, signed, args) }
         else if op == "narrow" { self.vec_narrow(bits, args) }
+        else if bits == 64 && (op == "to_int32x4" || op == "to_float32x4") {
+            // two lanes from each
+            for (a, x) in [(args[0], X2), (args[1], X0)] {
+                if op == "to_float32x4" {
+                    self.emit(format("cvtpd2ps {}, {}", self.vec_in(a, x), x))
+                    continue
+                }
+                // a NaN is 0, one too large the largest; one too small
+                // becomes 0x80000000, which is the smallest
+                self.vec_into(a, x)
+                self.emit(format("movaps {}, %xmm1", x))
+                self.emit("cmpordpd %xmm1, %xmm1")
+                self.emit(format("andps %xmm1, {}", x))
+                self.emit(format("minpd {}, {}", self.vec_const(0x41DFFFFFFFC00000), x))
+                self.emit(format("cvttpd2dq {}, {}", x, x))
+            }
+            self.emit("punpcklqdq %xmm0, %xmm2")
+            return self.vec_done(d, X2, target)
+        }
         else if op == "to_int32x4" {
             // a NaN is 0; one too large becomes 0x80000000, inverted
             self.vec_into(args[0], X0)

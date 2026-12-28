@@ -3,10 +3,9 @@
 It runs the shared scenarios (tests/burn/_lsp_scenarios.py, once also run
 against the retired Python server, MYLA-83), plus what only it promises: a
 malformed message gets a parse error, a burst of changes is checked once (the
-debounce), and its memory stays flat over hundreds of checks. Two builds run
-them: the cached tool build and one by the self-hosted `gen_main` (as
-scripts/bootstrap.sh builds build/myla-lsp). The first was built by the Python
-backend until MYLA-219, and that build leaked where the self-hosted one didn't.
+debounce), and its memory stays flat over hundreds of checks. They run against
+the cached tool build; `TestOneServer` holds the one scripts/bootstrap.sh
+makes (build/myla-lsp, by `gen_main`) to the same code (MYLA-2411).
 
 Where a test compares the server with the Python lexer or checker, their answers
 are recorded (`tests/burn/_golden.py`, MYLA-219).
@@ -25,28 +24,13 @@ from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
 from ._golden import answered_or_recorded, golden, recorded_examples
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON, assemble, linux_only, shown
+from ._native import CAN_BUILD_NATIVE, SKIP_REASON, linux_only, shown
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
-from ._tools import EXE, STDLIB_ROOT, myla_tool, selfhost_tool
+from ._tools import STDLIB_ROOT, myla_tool, native_compiler, selfhost_tool
 from ._lsp_scenarios import (LspScenarios, LspRequestHelpers, LspRequestScenarios, ProjectScenarios,
                              WorkspaceScanScenarios, _Client, _uri, rng)
 from ._lsp_index_scenarios import IndexScenarios, RenameScenarios, WorkspaceSymbolScenarios
-
-
-_TMP = tempfile.TemporaryDirectory()
-
-
-def _self_hosted_build() -> str:
-    """The server compiled by the self-hosted compiler (once per run)."""
-    binary = os.path.join(_TMP.name, "myla-lsp" + EXE)
-    if not os.path.exists(binary):
-        asm = subprocess.run([selfhost_tool("gen_main"), os.path.join(_REPO, "tools", "lsp", "main.my"),
-                              STDLIB_ROOT], capture_output=True, text=True, check=True)
-        with open(binary + ".s", "w", encoding="utf-8") as fh:
-            fh.write(asm.stdout)
-        assemble(binary + ".s", binary)
-    return binary
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -130,15 +114,6 @@ class TestMylaLsp(LspScenarios, unittest.TestCase):
         self.assertLess(after - before, 256, f"RSS grew from {before} kB to {after} kB")
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspSelfHosted(TestMylaLsp):
-    """The same server compiled by the self-hosted compiler."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestMylaLspRequests(LspRequestScenarios, unittest.TestCase):
     """Symbols, definition, references, hover and completion (step 2)."""
 
@@ -148,13 +123,6 @@ class TestMylaLspRequests(LspRequestScenarios, unittest.TestCase):
 
     def server_command(self) -> list[str]:
         return [self.binary, "--stdlib", STDLIB_ROOT]
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspRequestsSelfHosted(TestMylaLspRequests):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 class RobustnessScenarios(LspRequestHelpers):
@@ -224,13 +192,6 @@ class TestMylaLspRobustness(RobustnessScenarios, unittest.TestCase):
 
     def server_command(self) -> list[str]:
         return [self.binary, "--stdlib", STDLIB_ROOT]
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspRobustnessSelfHosted(TestMylaLspRobustness):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -429,13 +390,6 @@ class TestMylaLspProjects(ProjectScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspProjectsSelfHosted(TestMylaLspProjects):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestMylaLspWorkspaceScan(WorkspaceScanScenarios, unittest.TestCase):
     """The workspace's files, listed with std.fs (MYLA-97)."""
 
@@ -445,13 +399,6 @@ class TestMylaLspWorkspaceScan(WorkspaceScanScenarios, unittest.TestCase):
 
     def server_command(self) -> list[str]:
         return [self.binary, "--stdlib", STDLIB_ROOT]
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspWorkspaceScanSelfHosted(TestMylaLspWorkspaceScan):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 SCOPES = ("fun total(xs: [int]) -> int {\n"     # 0
@@ -628,6 +575,22 @@ class ScopeScenarios(LspRequestHelpers):
         self.assertEqual(self.defn(uri, 1, 13), {"uri": _uri(geo), "range": rng(0, 0, 0)})     # the module
         self.assertEqual(self.hover(uri, 1, 10), "type parameter T: g.Area")
 
+    def test_a_trait_object_s_traits(self):
+        # `any A + m.B` (D898, MYLA-2441): each name is its trait
+        geo = self.write("geo.my", "// geo\npub trait Area {\n    fun area(self) -> int\n}\n")
+        uri = self.open("import geo as g\n"                                          # 0
+                        "trait Named {\n    fun name(self) -> str\n}\n"              # 1
+                        "fun shown(xs: [any Named + g.Area]) -> any Named {\n"       # 4
+                        "    let x = xs[0]\n"                                        # 5
+                        "    print(x.name())\n"                                      # 6
+                        "    return x as any Named\n}\n")                            # 7
+        self.assertEqual(self.defn(uri, 4, 21), {"uri": uri, "range": rng(1, 6, 11)})           # Named
+        self.assertEqual(self.defn(uri, 4, 29), {"uri": _uri(geo), "range": rng(1, 10, 14)})    # g.Area
+        self.assertEqual(self.defn(uri, 7, 21), {"uri": uri, "range": rng(1, 6, 11)})
+        self.assertEqual(self.hover(uri, 4, 5), "fun shown(xs: [any Named + g.Area]) -> any Named")
+        self.assertEqual(self.refs(uri, 1, 6, decl=False), [(uri, 4, 19, 24), (uri, 4, 43, 48), (uri, 7, 20, 25)])
+        self.assertIsNotNone(self.request("textDocument/documentSymbol", uri))
+
     def test_a_module_trait_s_functions_on_a_type_parameter(self):
         # `T.zero()` with `T: g.Zero` (MYLA-398's follow-up, MYLA-417): the
         # module's trait's members, as a bound by the trait's plain name has
@@ -682,13 +645,6 @@ class TestMylaLspScopes(ScopeScenarios, unittest.TestCase):
         return [self.binary, "--stdlib", STDLIB_ROOT]
 
 
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspScopesSelfHosted(TestMylaLspScopes):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
 TYPED = ("struct P { x: int, y: int }\n"                       # 0
          "impl P {\n"                                           # 1
          "    fun norm(self) -> int {\n"                        # 2
@@ -715,6 +671,37 @@ SIGNATURES = ("pub fun first<T: Eq>(xs: [T]) -> T {\n    return xs[0]\n}\n"
               "pub struct Box<T> { value: T }\n"
               "trait Show {\n    fun show(self) -> str\n}\n"
               "impl<T> Show for Box<T> {\n    fun show(self) -> str {\n        return \"box\"\n    }\n}\n")
+
+
+# Trait objects (MYLA-2446): methods through one, of several traits, one of
+# them a module's and one with a type argument.
+OBJECTS = ("import geo as g\n"                                          # 0
+           "trait Counter {\n"                                          # 1
+           "    fun add(var self, step: int, twice: bool) -> int\n"     # 2
+           "}\n"                                                        # 3
+           "trait Source<T> {\n"                                        # 4
+           "    fun pull(var self) -> Option<T>\n"                      # 5
+           "}\n"                                                        # 6
+           "struct Steps { n: int }\n"                                  # 7
+           "impl Counter for Steps {\n"                                 # 8
+           "    fun add(var self, step: int, twice: bool) -> int {\n"   # 9
+           "        self.n += step\n"                                   # 10
+           "        return self.n\n"                                    # 11
+           "    }\n"                                                    # 12
+           "}\n"                                                        # 13
+           "typealias Both = any Counter + g.Area\n"                    # 14
+           "fun use_all(c: any Counter + g.Area, s: any Source<str> + Counter, cs: [any Counter], b: Both) -> int {\n"   # 15
+           "    var one = c\n"                                          # 16
+           "    let n = one.add(1, true) + one.area()\n"                # 17
+           "    var src = s\n"                                          # 18
+           "    let got = src.pull()\n"                                 # 19
+           "    let first = cs[0]\n"                                    # 20
+           "    let size = b.area()\n"                                  # 21
+           "    let o = Steps { n: 1 } as any Counter\n"                # 22
+           "    let same = same_one(o)\n"                               # 23
+           "    return n\n"                                             # 24
+           "}\n"                                                        # 25
+           "fun same_one<T>(x: T) -> T { return x }\n")
 
 
 class TypeScenarios(LspRequestHelpers):
@@ -746,6 +733,120 @@ class TypeScenarios(LspRequestHelpers):
         self.assertEqual(self.hover(uri, 18, line.index("norm")), "fun norm(self) -> int")
         self.assertEqual(self.hover(uri, 15, 8), "let p: P")
         self.assertEqual(self.hover(uri, 17, 8), "let ps: [P]")
+
+    def test_methods_through_a_trait_object(self):
+        geo = self.write("geo.my", "// geo\npub trait Area {\n    fun area(self) -> int\n}\n")
+        uri = self.open(OBJECTS)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        lines = OBJECTS.splitlines()
+        self.assertEqual(self.defn(uri, 17, lines[17].index("add")), {"uri": uri, "range": rng(2, 8, 11)})
+        self.assertEqual(self.defn(uri, 17, lines[17].index("area")), {"uri": _uri(geo), "range": rng(2, 8, 12)})
+        self.assertEqual(self.defn(uri, 21, lines[21].index("area")), {"uri": _uri(geo), "range": rng(2, 8, 12)})
+        self.assertEqual(self.hover(uri, 19, lines[19].index("pull")), "fun pull(var self) -> Option<str>")
+        self.assertEqual(self.hover(uri, 17, lines[17].index("add")), "fun add(var self, step: int, twice: bool) -> int")
+        for line, want in ((15, "c: any Counter + g.Area"), (16, "var one: any Counter + g.Area"), (17, "let n: int"),
+                           (18, "var src: any Source<str> + Counter"), (19, "let got: Option<str>"),
+                           (20, "let first: any Counter"), (21, "let size: int"), (22, "let o: any Counter"),
+                           (23, "let same: any Counter")):
+            with self.subTest(line=line):
+                self.assertEqual(self.hover(uri, line, 12 if line == 15 else 8), want)
+        # signature help, the argument the cursor is in
+        help = self.at("textDocument/signatureHelp", uri, 17, lines[17].index("true"))
+        self.assertEqual([p["label"] for p in help["signatures"][0]["parameters"]], ["step: int", "twice: bool"])
+        self.assertEqual(help["activeParameter"], 1)
+
+    def test_completion_after_a_trait_object(self):
+        # the methods of all its traits, and nothing of the type inside
+        self.write("geo.my", "// geo\npub trait Area {\n    fun area(self) -> int\n}\n")
+        uri = self.open(OBJECTS)
+        lines = OBJECTS.splitlines()
+        for typed, expected in (("c.", ["add", "area"]), ("s.", ["add", "pull"]), ("cs[0].", ["add"]), ("b.", ["add", "area"]),
+                                ("c.ar", ["add", "area"])):
+            with self.subTest(typed=typed):
+                self.change(uri, "\n".join(lines[:17] + ["    print(" + typed] + lines[17:]) + "\n")
+                self.assertEqual(self.labels(uri, 17, len("    print(" + typed)), expected)
+
+    def test_an_object_of_the_prelude_s_traits(self):
+        # `Iterator` and `Format` are declared in no file: their methods
+        # complete and give their types
+        text = ("fun f(it: any Iterator<str>, x: any Format) -> str {\n    var c = it\n    let got = c.next()\n"
+                "    for word in it { return word }\n    return x.format(\"\")\n}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.assertEqual(self.hover(uri, 2, 8), "let got: Option<str>")
+        self.assertEqual(self.hover(uri, 3, 8), "let word: str")
+        self.assertIsNone(self.defn(uri, 2, 17))
+        for typed, expected in (("it.", ["next"]), ("x.", ["format"])):
+            with self.subTest(typed=typed):
+                self.change(uri, text.replace("    return x.format", "    " + typed + "\n    return x.format"))
+                self.assertEqual(self.labels(uri, 4, 4 + len(typed)), expected)
+
+    def test_rename_through_a_trait_object(self):
+        # the trait's method, the impl's and the calls on an object are one
+        self.write("geo.my", "// geo\npub trait Area {\n    fun area(self) -> int\n}\n")
+        uri = self.open(OBJECTS)
+        call = OBJECTS.splitlines()[17].index("add")
+        got = self.at("textDocument/rename", uri, 17, call, newName="bump")
+        spots = sorted((e["range"]["start"]["line"], e["range"]["start"]["character"]) for e in got["changes"][uri])
+        self.assertEqual(spots, [(2, 8), (9, 8), (17, call)])
+
+    def test_a_trait_object_s_errors(self):
+        # under what is wrong, with the help
+        text = ("trait Shape {\n    fun area(self) -> int\n}\nstruct Dot { x: int }\n"            # 0 to 3
+                "impl Shape for Dot { fun area(self) -> int { return self.x } }\n"                  # 4
+                "fun plain(s: Shape) -> int {\n    return 1\n}\n"                                  # 5
+                "fun object(s: any Shape) -> int {\n    return s.x\n}\n"                           # 8
+                "fun all(dots: [Dot]) -> [any Shape] {\n    return dots\n}\n"                      # 11
+                "fun missing() -> any Shape {\n    return 3\n}\n"                                  # 14
+                "fun ordered(a: any Ord) {}\n")                                                    # 17
+        uri = self.open(text)
+        got = self.client.diagnostics(1, full=True)[uri]
+        lines = text.splitlines()
+        want = {5: ("Shape", "'Shape' is a trait, not a type", "write 'any Shape', or '<T: Shape>'"),
+                9: ("s.x", "'any Shape' has no field 'x'", ""),
+                12: ("return dots", "found '[Dot]'", "dots.map((x) => x as any Shape)"),
+                15: ("return 3", "found 'int32'", "Shape"),
+                17: ("Ord", "the trait 'Ord' can't be used as a type", "write '<T: Ord>'")}
+        self.assertEqual(sorted(d["range"]["start"]["line"] for d in got), sorted(want))
+        for d in got:
+            line = d["range"]["start"]["line"]
+            at, message, help = want[line]
+            with self.subTest(line=line):
+                self.assertIn(message, d["message"])
+                self.assertIn(help, d["message"])
+                col = d["range"]["start"]["character"]
+                self.assertEqual(lines[line][col:d["range"]["end"]["character"]], at)
+
+    def test_a_method_named_as_another_package_s_priv_one(self):
+        # std.collections.heap has a `priv fun sift_down` on `Heap`: the
+        # program's own is the one a call here means (MYLA-2391)
+        lib = self.write("lib.my", "from std.collections.heap import Heap\nimpl<T: Ord> Heap<T> {\n"
+                                   "    fun sift_down(self) -> int {\n        return 1\n    }\n}\npub fun one() -> int { return 1 }\n")
+        uri = self.open("import std.collections.heap as heap\nfrom .lib import one\nfun main() {\n"
+                        "    let h = heap.of([one()])\n    print(h.sift_down())\n}\n")
+        self.assertEqual(self.defn(uri, 4, 14), {"uri": _uri(lib), "range": rng(2, 8, 17)})
+        self.assertEqual(self.hover(uri, 4, 14), "fun sift_down(self) -> int")
+
+    def test_a_method_named_as_a_public_one_of_another_package(self):
+        # std.simd has a public `store` on lists, which std.image loads for
+        # itself: a call here means the program's own, also where the file
+        # imports std.simd first, which the checker reports (MYLA-2435)
+        lib = self.write("lists.my", "impl [int] {\n    fun store(self) -> int {\n        return 1\n    }\n}\npub fun one() -> int { return 1 }\n")
+        own = "impl [int] {\n    fun store(self) -> int { return 2 }\n}\nfun main() {\n    print([1].store())\n}\n"
+        uri = self.open("import std.image as image\n" + own)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.assertEqual(self.defn(uri, 5, 14), {"uri": uri, "range": rng(2, 8, 13)})
+        self.assertEqual(self.hover(uri, 5, 14), "fun store(self) -> int")
+        for name, first in (("alone.my", "import std.image as image"), ("both.my", "import std.simd as simd")):
+            with self.subTest(first=first):
+                uri = self.open(first + "\nfrom .lists import one\nfun main() {\n    let n = [one()].store()\n}\n", name)
+                self.assertEqual(self.defn(uri, 3, 21), {"uri": _uri(lib), "range": rng(1, 8, 13)})
+                self.assertEqual(self.hover(uri, 3, 8), "let n: int")
+                items = self.at("textDocument/completion", uri, 3, 20)["items"]
+                self.assertEqual([i["detail"] for i in items if i["label"] == "store"], ["fun store(self) -> int"])
+        # std.simd's own, where the program has none
+        uri = self.open("import std.simd as simd\nfun main() {\n    var xs = [1]\n    xs.store(0, 1)\n}\n", "simds.my")
+        self.assertIn("/std/simd.my", self.defn(uri, 3, 8)["uri"])
 
     def test_references_to_a_field_skip_other_types(self):
         uri = self.open(TYPED)
@@ -869,13 +970,6 @@ class TestMylaLspTypes(TypeScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspTypesSelfHosted(TestMylaLspTypes):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestMylaLspIndex(IndexScenarios, unittest.TestCase):
     """References by declaration across files (MYLA-1260)."""
 
@@ -888,13 +982,6 @@ class TestMylaLspIndex(IndexScenarios, unittest.TestCase):
 
     def stdlib(self) -> str:
         return STDLIB_ROOT
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspIndexSelfHosted(TestMylaLspIndex):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -913,13 +1000,6 @@ class TestMylaLspRename(RenameScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspRenameSelfHosted(TestMylaLspRename):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestMylaLspWorkspaceSymbols(WorkspaceSymbolScenarios, unittest.TestCase):
     """workspace/symbol (MYLA-1262)."""
 
@@ -932,13 +1012,6 @@ class TestMylaLspWorkspaceSymbols(WorkspaceSymbolScenarios, unittest.TestCase):
 
     def stdlib(self) -> str:
         return STDLIB_ROOT
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspWorkspaceSymbolsSelfHosted(TestMylaLspWorkspaceSymbols):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 def _corpus() -> list[str]:
@@ -1073,7 +1146,7 @@ class TestResolutionCorpus(unittest.TestCase):
     """`lsp --resolve` over every source in the repository: each name used
     outside a member access that the file declares (as a global, local,
     parameter or type parameter) resolves, a local only after its
-    declaration, and no position twice; both builds print the same."""
+    declaration, and no position twice."""
 
     def test_a_compound_assignment_is_one_use(self) -> None:
         # `n += 2` is parsed as `n = n + 2`, one `n` walked as the place and as
@@ -1242,14 +1315,6 @@ class TestResolutionCorpus(unittest.TestCase):
         self.assertGreater(resolved, checked * 0.9, f"{resolved} of {checked} resolved")
         print(f"members: {resolved} of {checked} resolved", file=sys.stderr)
 
-    def test_both_builds_agree(self) -> None:
-        argv = ["--stdlib", STDLIB_ROOT, "--resolve", *_corpus()]
-        by_tool = subprocess.run([myla_tool("tools/lsp/main.my", "lsp"), *argv], capture_output=True, text=True,
-                                 check=True).stdout
-        by_selfhost = subprocess.run([_self_hosted_build(), *argv], capture_output=True, text=True, check=True).stdout
-        self.assertGreater(len(by_tool.splitlines()), 30000)
-        self.assertEqual(by_selfhost, by_tool)
-
 
 LEGEND_TYPES = ["namespace", "type", "enum", "interface", "struct", "typeParameter", "parameter", "variable",
                 "property", "enumMember", "function", "method", "keyword", "comment", "string", "number",
@@ -1358,6 +1423,18 @@ class SemanticTokenScenarios:
         names = self.kinds(self.semantic("fun f(state: int, view: int) -> int {\n    let body = state + view\n    return body\n}\n"))
         self.assertNotIn("keyword", [k for (t, k, m) in names if t in ("state", "view", "body")])
 
+    def test_any_is_a_keyword_before_a_trait(self) -> None:
+        # D898: the soft keyword of a trait object's type, a name elsewhere
+        text = ("trait Shape {\n    fun area(self) -> int\n}\n"
+                "fun total(xs: [any Shape], any: bool) -> int {\n    let n = xs.any((x) => x.area() > 1)\n"
+                "    return if any && n { 1 } else { 0 }\n}\n")
+        got = self.kinds(self.semantic(text))
+        self.assertEqual([k for (t, k, m) in got if t == "any"], ["keyword", "parameter", "method", "parameter"])
+        self.assertIn(("Shape", "interface", []), got)
+        # and in a document that doesn't parse
+        got = self.kinds(self.semantic(text + "fun broken( {\n", "broken.my"))
+        self.assertEqual([k for (t, k, m) in got if t == "any"][0], "keyword")
+
     def test_classification_by_resolution(self) -> None:
         # MYLA-1262: what the neighbour rules got wrong: a function value, a
         # constant named like a type, a `var`, a type parameter, a module
@@ -1436,13 +1513,6 @@ class TestSemanticTokens(SemanticTokenScenarios, unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.binary = myla_tool("tools/lsp/main.my", "lsp")
-
-
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestSemanticTokensSelfHosted(TestSemanticTokens):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
 
 
 def _node_strips_types() -> bool:
@@ -1752,10 +1822,17 @@ class TestMylaLspRenameAcid(RenameAcidScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-class TestMylaLspRenameAcidSelfHosted(TestMylaLspRenameAcid):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.binary = _self_hosted_build()
+class TestOneServer(unittest.TestCase):
+    def test_the_compiler_and_the_one_it_builds_write_the_same_server(self) -> None:
+        """The scenarios run once, against the cached tool build: the server
+        that `gen_main` compiles, as scripts/bootstrap.sh does, is the same
+        code. (Until MYLA-2411 every scenario ran against both, from when
+        the first was the Python backend's.)"""
+        by_tool, by_gen_main = (subprocess.run([compiler, "tools/lsp/main.my", STDLIB_ROOT], capture_output=True,
+                                               check=True, cwd=_REPO).stdout
+                                for compiler in (native_compiler(), selfhost_tool("gen_main")))
+        self.assertGreater(len(by_tool), 1_000_000)
+        self.assertTrue(by_gen_main == by_tool, "the assembly differs")
 
 
 class TestOwnTests(unittest.TestCase):

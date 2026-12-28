@@ -1,0 +1,7 @@
+(trait "Reads" [(fun "read" [] (tref "int" []) nil [] [] "var self" false)] [] false)
+(trait "Seeks" [(fun "seek" [(param "to" (tref "int" []))] nil nil [] [] "var self" false)] [] false)
+(struct "Tape" [(field "at" (tref "int" []))] [] [] false)
+(impl (tref "Tape" []) [(fun "read" [] (tref "int" []) (block [(assign (getfield (name "self") "at") (binary "+" (getfield (name "self") "at") (int 1 nil false))) (return (getfield (name "self") "at"))]) [] [] "var self" false)] [] "Reads" [])
+(impl (tref "Tape" []) [(fun "seek" [(param "to" (tref "int" []))] nil (block [(assign (getfield (name "self") "at") (name "to"))]) [] [] "var self" false)] [] "Seeks" [])
+(fun "f" [(param "r" (atype [(tref "Reads" [])]))] (atype [(tref "Seeks" [])]) (block [(return (cast (name "r") (atype [(tref "Seeks" [])])))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

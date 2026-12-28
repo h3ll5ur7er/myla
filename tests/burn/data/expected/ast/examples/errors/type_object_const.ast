@@ -1,0 +1,4 @@
+(trait "Shape" [(fun "area" [] (tref "int" []) nil [] [] "self" false)] [] false)
+(impl (tref "int" []) [(fun "area" [] (tref "int" []) (block [(return (name "self"))]) [] [] "self" false)] [] "Shape" [])
+(const "UNIT" (atype [(tref "Shape" [])]) (int 1 nil false) [] false)
+(fun "main" [] nil (block []) [] [] nil false)

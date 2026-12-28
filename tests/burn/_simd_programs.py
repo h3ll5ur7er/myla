@@ -40,6 +40,9 @@ def edges(t: Vec) -> list[str]:
         special = [f"1.0{s} / zero{w}()", f"-1.0{s} / zero{w}()", f"zero{w}() / zero{w}()"]
         plain = ["0.0", "-0.0", "1.0", "-1.5", big, "-" + big, tiny, "-" + tiny, small, "0.1", "3.7", "-3.7", "2147483520.0",
                  "2147483648.0", "-2147483648.0", "-2147483904.0", "16777216.0", "8388607.5", "2.5", "1e-20", "-1e20"]
+        if w == 64:     # about an int32's ends, and where a float32 is rounded, too large or too small
+            plain += ["2147483647.0", "2147483647.9", "2147483646.5", "-2147483648.9", "-2147483649.0", "16777217.0", "16777219.0", "1.0000000596046448",
+                      "3.4028235677973366e38", "3.402823567797336e38", "-3.4028235677973366e38", "7.006492321624085e-46", "7.1e-46", "1.1754943157898257e-38"]
         plain = [p + s for p in plain]
         return plain[:3] + special + plain[3:] + special[2:] + plain[:2]
     top = (1 << (t.bits - 1)) - 1 if t.kind == "int" else (1 << t.bits) - 1
@@ -121,6 +124,13 @@ def scalar_ops(t: Vec) -> list[tuple[str, str, str, str]]:
             op("to_float32x4", "a.to_float32x4()", "x as float32", "float32x4")
     if T == "float32x4":
         op("to_int32x4", "a.to_int32x4()", "x as int32", "int32x4")
+    if T == "float64x2":
+        for to in ("int32", "float32"):
+            op(f"to_{to}x4", f"a.to_{to}x4(b)", f"(if k < 2 {{ xs[i + k] }} else {{ ys[j + k - 2] }}) as {to}", f"{to}x4")
+            op(f"to_{to}x4 of one", f"b.to_{to}x4(b)", f"ys[j + k % 2] as {to}", f"{to}x4")
+    if T in ("float32x4", "int32x4"):
+        op("low_to_float64x2", "a.low_to_float64x2()", "x as float64", "float64x2")
+        op("high_to_float64x2", "a.high_to_float64x2()", "xs[i + 2 + k] as float64", "float64x2")
     compares = [("eq", "==")] + ([("lt", "<"), ("le", "<=")] if t.bits <= 32 or t.kind == "float" else [])
     for name, o in compares:
         op(f"select {name}", f"a.select(a.{name}(b), b)", f"if x {o} y {{ x }} else {{ y }}")
@@ -278,6 +288,7 @@ fun main() {
             show32("roots", (-a).sqrt() + b.abs())
             show32("chosen", a.select(a.lt(b), b))
             show32("moved", a.zip_low(b).high_halves(b.reversed()))
+            show64("wider", a.low_to_float64x2() + a.high_to_float64x2())
             let t = a.to_int32x4()
             print(f"{t.sum()} {a.eq(b).all()} {a.le(b).any()} {a.sum().to_bits():x} {b.lane(1).to_bits():x}")
         }
@@ -289,6 +300,9 @@ fun main() {
             show64("max", a.max(b))
             show64("arithmetic", (a + b) * a - b / a)
             show64("chosen", b.select(a.le(b), -a))
+            show32("narrower", a.to_float32x4(b))
+            let t = a.to_int32x4(b)
+            print(f"{t.lane(0)} {t.lane(1)} {t.lane(2)} {t.lane(3)}")
             print(f"{a.eq(b).any()} {a.sum().to_bits():x}")
         }
     }
@@ -455,7 +469,7 @@ class SimdPrograms:
         op = r.choice(ops)
         if isinstance(op, tuple):
             x = self.vector(op[0], depth - 1)
-            return f"{x}.{op[1]}({self.vector(op[0], depth - 1)})" if op[1] == "narrow" else f"{x}.{op[1]}()"
+            return f"{x}.{op[1]}({self.vector(op[0], depth - 1)})" if op[1] == "narrow" or (op[1][:3] == "to_" and op[0].n == 2) else f"{x}.{op[1]}()"
         if op in "+-*/":
             return f"({a()} {op} {b()})"
         if op == "neg":
@@ -516,6 +530,10 @@ class SimdPrograms:
             out.append("words")
         if (u.name, t.name) in (("float32x4", "int32x4"), ("int32x4", "float32x4")):
             out.append("to_" + t.name)
+        if u.name == "float64x2" and t.name in ("int32x4", "float32x4"):
+            out.append("to_" + t.name)
+        if t.name == "float64x2" and u.name in ("int32x4", "float32x4"):
+            out += ["low_to_float64x2", "high_to_float64x2"]
         return out
 
     def block(self, indent: str, n: int) -> list[str]:

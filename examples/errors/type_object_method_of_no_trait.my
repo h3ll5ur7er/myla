@@ -1,0 +1,25 @@
+//~ type error: 'any Shape' has no method 'around': it has the methods of 'Shape'
+// A method none of the object's traits has, though the type inside does.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+impl Circle {
+    fun around(self) -> float { return 6.0 * self.radius }
+}
+
+fun main() {
+    let s: any Shape = Circle { radius: 1.0 }
+    print(s.around())
+}

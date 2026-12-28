@@ -1,0 +1,6 @@
+type error: the trait 'Zero' can't be used as a type: 'zero' has no 'self', so there is no value to find it by
+  --> examples/errors/type_object_no_self.my:8:14
+  |
+8 | fun f(x: any Zero) {}
+  |              ^^^^
+help: write '<T: Zero>'

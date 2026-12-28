@@ -1,0 +1,21 @@
+//~ type error: unknown trait 'Shap'
+//~ help: did you mean 'Shape'?
+// An unknown name after `any`, with the closest trait.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun f(x: any Shap) {}
+
+fun main() {}

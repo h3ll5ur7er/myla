@@ -1,0 +1,10 @@
+//~ type error: the trait 'Size' can't be used as a type: 'bigger' takes another 'Self', which could be of a different type
+//~ help: write '<T: Size>'
+// The other `Self` could be of another type (D901).
+trait Size {
+    fun bigger(self, other: Self) -> bool
+}
+
+fun f(x: any Size) {}
+
+fun main() {}

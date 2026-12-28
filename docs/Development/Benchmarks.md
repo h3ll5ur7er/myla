@@ -611,7 +611,17 @@ Much of the blur's gain is memory: it keeps one list of whole numbers as large a
 
 Most of it is memory: a filter keeps the rows it reads, not two to ten pictures of `float64`. The rest is four weights a pass over a row, `float64` to bytes with vectors, a division as a multiplication, and a sorting network for the median.
 
-What leads in imgproc now, a megapixel in ms: `clahe` 38, `distance_transform` 44, `rotate` 38, `bilateral` 34, `ssim` 32, `to_hsv` RGB 27, `adaptive_threshold` 23, `unsharp_mask` 22.
+What leads in imgproc now, a megapixel in ms: `clahe` 38, `distance_transform` 44, `rotate` 33, `bilateral` 34, `ssim` 32, `to_hsv` RGB 26, `adaptive_threshold` 19, `unsharp_mask` 21.
+
+**The conversions between samples and `float64`** ([[MYLA-2390]], measured 2026-12-27, before at `cc4dd294`), a megapixel in ms, the fastest of 21 runs in turn, other work on the machine: `blend` RGB 7.9 to 6.0, `convolve` 3 x 3 8.3 to 6.4, `gaussian_blur` of `float32` 23.6 to 21.8, `rotate` 35.3 to 32.5. A picture of 256 x 256 RGB in µs, x86-64 and Node:
+
+| | Before | After | Node, before | after |
+| --- | --: | --: | --: | --: |
+| `pad`, bytes | 585 | 470 | 778 | 625 |
+| `pad`, 16 bits | 1689 | 669 | 2291 | 754 |
+| `pad`, `float32` | 665 | 545 | 1166 | 593 |
+| `sharpen`, `float32` | 600 | 464 | 1181 | 700 |
+| `gaussian_blur`, `float32` | 1280 | 1147 | 2273 | 1780 |
 
 ### Under Node
 

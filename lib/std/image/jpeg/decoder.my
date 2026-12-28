@@ -1309,9 +1309,6 @@ impl Up {
 
 // ---------------------------------------------------------------------------
 // Colour conversion (libjpeg's jdcolor.c)
-//
-// Beside `Decoder.finish`, which calls it for each pixel: a function is inlined
-// only into its own file.
 // ---------------------------------------------------------------------------
 
 // FIX(x) of the fixed point with `SCALEBITS` bits of fraction.

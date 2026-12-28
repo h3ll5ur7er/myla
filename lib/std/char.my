@@ -142,6 +142,15 @@ impl char {
     fun to_lower(self) -> char {
         return if self.is_upper() { ((self as int) + 32) as char } else { self }
     }
+
+    // The character itself where `cond` is true, else `other`: computed
+    // without a branch in a built program. Both are computed whatever `cond`
+    // is.
+    #test('a', true, 'b')['a']
+    #test('a', false, 'b')['b']
+    fun select(self, cond: bool, other: char) -> char {
+        return if cond { self } else { other }
+    }
 }
 
 // The character for the digit `d` in `radix` (2 to 36): `0` to `9`, then

@@ -1,0 +1,14 @@
+//~ type error: duplicate method 'total' for type '[T]'
+//~ package: scores=packages/scores
+//~ span: fun total(self) -> int { return self.len() }
+//~ note: 'total' for '[T]' is also defined in package 'scores' at
+// The same with a package's module: the message names the package (MYLA-2435).
+import scores
+
+impl [int] {
+    fun total(self) -> int { return self.len() }
+}
+
+fun main() {
+    print([1, 2].total())
+}

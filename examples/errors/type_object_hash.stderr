@@ -1,0 +1,6 @@
+type error: the trait 'Hash' can't be used as a type: 'Hash' needs 'Eq' to be of use, which takes another 'Self'
+  --> examples/errors/type_object_hash.my:4:14
+  |
+4 | fun f(x: any Hash) {}
+  |              ^^^^
+help: write '<T: Hash>'

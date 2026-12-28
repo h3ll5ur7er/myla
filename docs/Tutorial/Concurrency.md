@@ -1,6 +1,6 @@
 # Concurrency
 
-Lesson 21 of the [[Tutorial]].
+Lesson 22 of the [[Tutorial]].
 
 A program that loads ten web pages one after the other spends most of its time waiting. **Concurrency** means having several things under way at once: while one waits, another goes on, and on a computer with several processors they really run at the same time.
 

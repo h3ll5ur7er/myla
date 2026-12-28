@@ -1,0 +1,5 @@
+type error: a const holds a number, a 'bool', a 'char' or a 'str', not an 'any Shape'
+  --> examples/errors/type_object_const.my:12:13
+   |
+12 | const UNIT: any Shape = 1
+   |             ^^^^^^^^^

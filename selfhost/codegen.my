@@ -19,10 +19,12 @@ from .checker import tracks_caller
 from .builtins import code_of, is_mutating_method, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
-from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst
+from .objects import is_object, object_trait
+from .object_code import ObjectTables, object_tables, object_name_of, builtin_format_ir  // and `note_object`, `emit_objects`, methods of CodeGen
+from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst, Pos
 from .ssa import SsaStats, no_ssa_stats
 from .vector_values import by_value, settled_vectors
-from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
+from .inline import inlinable, inline_calls, may_inline, merge_blocks
 from .hoist import hoist_cows
 from .partmoves import part_moves
 from .loopchecks import loop_checks
@@ -220,12 +222,11 @@ pub struct CodeGen {
     // a float is made text somewhere (`__float_to_str` called)
     wants_ftoa: bool,
     // the small leaf functions copied into their callers (`inline.my`):
-    // their names and lowered bodies, and the names found not to be;
+    // the lowered bodies by name, and the names found not to be;
     // `inlining` off with `--no-inline` (and under -g: each function stays
     // one for the debugger)
     inlining: bool,
-    inl_names: [str],
-    inl_bodies: [IrFunc],
+    inl_bodies: [str: IrFunc],
     inl_no: [str: bool],
     // D123's prototype: the scalar slots promoted before each function is
     // emitted (`--ssa`), and what that did
@@ -339,6 +340,7 @@ pub struct CodeGen {
     // an internal error, as its body may never have been read
     unmarked: [str: bool],
     op_impls: [OpImpl],             // the operator impls by type arguments (D200)
+    objects: ObjectTables,          // the trait objects' method tables (MYLA-2443)
 }
 
 // A code generator for `src` (checked alone, `checker_on`), the receiver of
@@ -486,9 +488,9 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         debug: false, line_files: [], cur_file: 0, last_loc: "",
         dbg_fn: false, dbg_lines: [], dbg_types: [:], dbg_pending: [], dbg_scopes: [],
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
-        keep_ir: false, wants_ftoa: false, inlining: true, inl_names: [], inl_bodies: [], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
+        keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls,
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
     }
 }
 
@@ -585,12 +587,10 @@ impl CodeGen {
         return path
     }
 
-    // The module the node `id` is in, for the inliner, which copies a
-    // function only into its own module's functions (so that the positions
-    // its traps report, which name the caller's file, stay right: MYLA-162,
-    // MYLA-526): the index of the file's span, as `path_of` finds it (0
-    // without spans), or -1 for a node with no file of its own (the
-    // prelude's, or none).
+    // The module the node `id` is in, for the inliner, whose copies say
+    // which file their positions are in (`Pos.file`, MYLA-2392): the index of
+    // the file's span, as `path_of` finds it (0 without spans), or -1 for a
+    // node with no file of its own (the prelude's, or none).
     #test(codegen_on("[int]"), 3)[0]
     #test(codegen_on("[int]"), -1)[-1]
     fun module_of(self, id: int32) -> int32 {
@@ -608,23 +608,24 @@ impl CodeGen {
 
     // -- runtime-error positions (MYLA-65, MYLA-66) ------------------------
 
-    // Load the address of the record of position `line:col` in the current
-    // function's file into `reg` (0 without a position): `[file str:8]
-    // [line:4][col:4]`, one per distinct position, which `__panic` prints as
-    // `  --> file:line:col`.
-    fun load_position(var self, line: int32, col: int32, reg: str) {
-        if line <= 0 {
+    // Load the address of the record of the position `p` into `reg` (0
+    // without a position): `[file str:8][line:4][col:4]`, one per distinct
+    // position, which `__panic` prints as `  --> file:line:col`.
+    fun load_position(var self, p: Pos, reg: str) {
+        if p.line <= 0 {
             self.emit(format("movq $0, %{}", reg))
             return
         }
-        self.emit(format("leaq {}(%rip), %{}", self.position_label(line, col), reg))
+        self.emit(format("leaq {}(%rip), %{}", self.position_label(p), reg))
     }
 
-    // The label of the record of position `line:col` in the current file,
-    // made the first time (shared by the backends).
-    #test(codegen_on("fun main() {}"), 3, 9)[".Lpos0"] // the first position's record
-    fun position_label(var self, line: int32, col: int32) -> str {
-        let key = format("{}:{}:{}", self.cur_path, line, col)
+    // The label of the record of the position `p`, in the current function's
+    // file or, in a copy of another file's function, in that one; made the
+    // first time (shared by the backends).
+    #test(codegen_on("fun main() {}"), Pos { line: 3, col: 9, file: 0 })[".Lpos0"] // the first position's record
+    fun position_label(var self, p: Pos) -> str {
+        let path = if p.file == 0 { self.cur_path } else { self.line_spans[p.file - 1].path }
+        let key = format("{}:{}:{}", path, p.line, p.col)
         var lab = ""
         match self.pos_labels.get(key) {
             Some(l) => { lab = l },
@@ -636,26 +637,26 @@ impl CodeGen {
                     lab = format(".Lpos{}", self.pos_labels.len())
                 }
                 self.pos_labels[key] = lab
-                let file = self.string_label(self.cur_path)
+                let file = self.string_label(path)
                 self.posdata.push("\t.balign 8")
                 self.posdata.push(format("{}:", lab))
                 self.posdata.push(format("\t.quad {}", file))
-                self.posdata.push(format("\t.long {}, {}", line, col))
+                self.posdata.push(format("\t.long {}, {}", p.line, p.col))
             },
         }
         return lab
     }
 
     // Take the runtime-error entry `trap` when `jump` (`jz`, `jl`, ..., or
-    // `jmp`) would jump, reporting position `line:col` (the interpreter's for
+    // `jmp`) would jump, reporting the position `p` (the interpreter's for
     // the same error). The call leaves a return address for gdb's backtrace.
-    fun trap(var self, jump: str, trap: str, line: int32, col: int32) {
+    fun trap(var self, jump: str, trap: str, p: Pos) {
         var skip = ""
         if jump != "jmp" {
             skip = self.label()
             self.emit(format("{} {}", skip_trap(jump), skip))
         }
-        self.load_position(line, col, "rsi")
+        self.load_position(p, "rsi")
         self.emit(format("call {}", trap))
         if skip != "" { self.emit(format("{}:", skip)) }
     }
@@ -888,6 +889,9 @@ impl CodeGen {
             Type.TFloat(w) => { return self.dbg_base(t, w / 8) },
             // an address of the IR's own (D121), shown as its number
             Type.TPtr => { return self.dbg_base(Type.TInt(64, false), 8) },
+            // a trait object: the address of its cell, whose first word is
+            // the method table of the type inside
+            Type.TAny(traits) => { return self.dbg_void_pointer() },
             Type.TStr => {},
             Type.TSB => {},
             Type.TList(e) => {},
@@ -1620,7 +1624,8 @@ impl CodeGen {
         if !self.has_func(name) { return (name, []) }
         let sig = self.sig_of(name)
         if sig.type_params.len() == 0 || sig.params.len() == 0 { return (name, []) }
-        let sub = unify_into(sig.params[0], t)
+        var sub = unify_into(sig.params[0], t)
+        for b in self.bound_args(sig, sub) { sub.push(b) }
         var targs: [Type] = []
         for tp in sig.type_params {
             match subst_get(sub, tp) {
@@ -1756,6 +1761,7 @@ impl CodeGen {
     #test(codegen_on("[int]"), expr_of("xs"), "push")[true]
     fun method_may_write(self, recv: Expr, m: str) -> bool {
         let rt = self.type_of(recv.id)
+        match self.object_method_changes(rt, m) { Some(b) => { return b }, None => {} }
         match self.func_ix.get(format("{}.{}", self.type_key(rt), m)) {
             Some(i) => {
                 if !self.funcs[i].has_decl { return true }
@@ -1819,6 +1825,7 @@ impl CodeGen {
             Type.TStr => { return true },
             Type.TFunc(ps, r) => { return true },
             Type.TAsync(f) => { return true },
+            Type.TAny(traits) => { return true },
             Type.TActor(n, a) => { return true },
             Type.TStruct(n, a) => {
                 let tok = mono_token(t)
@@ -1863,6 +1870,7 @@ impl CodeGen {
             Type.TMap(k, v) => "__drop_map_" + map_token(k, v),
             Type.TSB => "__sb_drop",
             Type.TStr => "__str_drop",
+            Type.TAny(traits) => "__func_drop",
             _ => "__dropb_" + mono_token(t),
         }
     }
@@ -1899,7 +1907,7 @@ impl CodeGen {
             self.need_sb = true
             return
         }
-        if is_str_t(t) { return }                // `__str_drop` is always there
+        if is_str_t(t) || is_object(t) { return }                // `__str_drop` and `__func_drop` are always there
         let key = "drop" + mono_token(t)
         if self.helper_seen.contains(key) { return }
         self.helper_seen[key] = true
@@ -1926,6 +1934,10 @@ impl CodeGen {
             self.need_sb = true
             return
         }
+        if is_object(t) {
+            self.objects.changes = true
+            return
+        }
         let key = "clone" + mono_token(t)
         if self.helper_seen.contains(key) { return }
         self.helper_seen[key] = true
@@ -1939,6 +1951,7 @@ impl CodeGen {
             Type.TList(e) => "__clone_list_" + mono_token(e),
             Type.TMap(k, v) => "__clone_map_" + map_token(k, v),
             Type.TSB => "__sb_clone",
+            Type.TAny(traits) => "__object_copy",
             _ => "__sb_clone",
         }
     }
@@ -2366,6 +2379,7 @@ impl CodeGen {
         for pj in self.partial_jobs {
             self.emit_partial(pj)
         }
+        self.emit_objects()
         for n in self.fnval_set {
             if self.wasm { self.emit_fnval_thunk_wasm(n) } else if self.a64 { self.emit_fnval_thunk_a64(n) } else { self.emit_fnval_thunk(n) }
         }
@@ -2448,8 +2462,19 @@ impl CodeGen {
             Some(rt) => { if self.has_type(call_id) { for b in unify_into(rt, self.type_of(call_id)) { sub.push(b) } } },
             None => {},
         }
-        // a type parameter only a bound names, `T` of `I: Iterator<T>`, by
-        // `I`'s one impl of the trait (D55, D171), as the checker solved it
+        for b in self.bound_args(sig, sub) { sub.push(b) }
+        var out: [Type] = []
+        for tp in sig.type_params {
+            match subst_get(sub, tp) { Some(t) => { out.push(t) }, None => { out.push(Type.TInt(32, true)) } }
+        }
+        return out
+    }
+
+    // The type parameters of `sig` that only a bound names, `T` of
+    // `I: Iterator<T>`, by `I`'s one impl of the trait (D55, D171), as the
+    // checker solved them; `known`: the others.
+    fun bound_args(self, sig: FuncSig, known: [Subst]) -> [Subst] {
+        var sub = known
         for b in sig.bounds {
             match subst_get(sub, b.tp) {
                 Some(t) => {
@@ -2473,7 +2498,7 @@ impl CodeGen {
                                 }
                             }
                         } else if b.args[j].len() > 0 {
-                            match impl_trait_args(self.impl_args, self.type_key(t), b.traits[j], t) {
+                            match self.trait_args(t, b.traits[j]) {
                                 Some(have) => {
                                     var k = 0
                                     while k < have.len() && k < b.args[j].len() {
@@ -2490,11 +2515,16 @@ impl CodeGen {
                 None => {},
             }
         }
-        var out: [Type] = []
-        for tp in sig.type_params {
-            match subst_get(sub, tp) { Some(t) => { out.push(t) }, None => { out.push(Type.TInt(32, true)) } }
+        return sub[known.len():]
+    }
+
+    // The type arguments the type `t` implements the trait `tr` with: its
+    // impl's, or among a trait object's own (D902).
+    fun trait_args(self, t: Type, tr: str) -> Option<[Type]> {
+        match t {
+            Type.TAny(traits) => { return match object_trait(traits, tr) { Some(Type.TStruct(n, args)) => Some(args), _ => None } },
+            _ => { return impl_trait_args(self.impl_args, self.type_key(t), tr, t) },
         }
-        return out
     }
 
     #test(codegen_on("[int]"))["main"]
@@ -2583,6 +2613,7 @@ impl CodeGen {
                 out.push("\t.quad 0")
             }
         }
+        for l in self.object_table_lines() { out.push(l) }
         out.push("")
         out.push("\t.bss")
         out.push("\t.balign 8")
@@ -2779,7 +2810,7 @@ impl CodeGen {
     // `clone`: %rax = a deep copy of the cell at %rdi, which is only read.
     #test(codegen_on("enum E { A, B(int) }"), Type.TBool, true)["__dcloneb_.bool"]
     fun deep_cell_name(var self, t: Type, clone: bool) -> str {
-        if is_str_t(t) { return self.deep_cell_label(t, clone) }
+        if is_str_t(t) || is_object(t) { return self.deep_cell_label(t, clone) }
         let name = self.deep_cell_label(t, clone)
         if !self.helper_seen.contains(name) {
             self.helper_seen[name] = true
@@ -2800,6 +2831,7 @@ impl CodeGen {
         return match t {
             Type.TList(e) => pre + "_list_" + mono_token(e),
             Type.TMap(k, v) => pre + "_map_" + map_token(k, v),
+            Type.TAny(traits) => pre + "_env",
             _ => if is_sb_t(t) { pre + "_sb" } else { pre + "b_" + mono_token(t) },
         }
     }
@@ -3029,6 +3061,7 @@ impl CodeGen {
         for w in l.wants {
             if w.kind >= 7 { self.request_wants([w]) }
         }
+        for u in l.objects { self.note_object(u) }
         for lj in l.lams {
             self.lam_jobs.push(lj)
             if !self.chains.contains(lj.lifted) { self.chains[lj.lifted] = self.cur_chain }
@@ -3045,12 +3078,9 @@ impl CodeGen {
     }
 
     // `f`, declared by the node `decl_id`, with its calls to small leaf
-    // functions of its own module replaced by their bodies (`inline.my`,
-    // MYLA-162), and with `methods` its calls to small methods, of other
-    // modules too (`inline_pick`, MYLA-947). The module is the declaration's
-    // file, not a part of the name: a method of a built-in type
-    // (`__list.first_bumped`) is named after its type, and inlines its
-    // module's functions as a struct's method does (MYLA-526).
+    // functions replaced by their bodies (`inline.my`, MYLA-162), and with
+    // `methods` its calls to small methods (`inline_pick`, MYLA-947),
+    // whatever file declares them (MYLA-2392).
     fun inline_small(var self, f: IrFunc, decl_id: int32, methods: bool) -> IrFunc {
         let home = self.module_of(decl_id)
         if home < 0 {
@@ -3058,6 +3088,7 @@ impl CodeGen {
         }
         var names: [str] = []
         var bodies: [IrFunc] = []
+        var files: [int32] = []
         for b in f.blocks {
             for i in b.insts {
                 let callee = match i {
@@ -3066,10 +3097,11 @@ impl CodeGen {
                     _ => "",
                 }
                 if callee != "" && !list_has_str(names, callee) {
-                    match self.inline_pick(f, home, callee, methods) {
+                    match self.inline_pick(f, callee, methods) {
                         Some(body) => {
                             names.push(callee)
                             bodies.push(body)
+                            files.push(self.module_of(self.decl_of(callee)) + 1)
                         },
                         None => {},
                     }
@@ -3079,31 +3111,19 @@ impl CodeGen {
         if names.len() == 0 {
             return f
         }
-        return inline_calls(f, names, bodies)
+        return inline_calls(f, home + 1, names, bodies, files)
     }
 
-    // The body of `name`, called by `f` (of the module `home`), when it may
-    // be copied there: a function or method of the same module, or a small
-    // method of another module whose copy reports no position (MYLA-947:
-    // std.bytes's readers, a call each for a few loads and stores through
-    // `self`). Without `methods`, functions only: a method's own copy keeps
-    // its calls of other methods (a reader's `refill`, its slow path, stays a
-    // call rather than make the copy too big to inline).
-    fun inline_pick(var self, f: IrFunc, home: int32, name: str, methods: bool) -> Option<IrFunc> {
-        if name == f.name { return None }
-        let id = self.decl_of(name)
-        if id < 0 { return None }
-        let here = self.module_of(id) == home
-        let method = self.is_method_fn(name)
-        // (one of vectors by their values goes wherever a function does)
-        let vectors = self.takes_vectors(name)
-        if method && !methods && !vectors { return None }
-        if !here && !method && !vectors { return None }
-        match self.inline_body(name) {
-            Some(body) => { if here || reports_no_position(body) { return Some(body) } },
-            None => {},
-        }
-        return None
+    // The body of `name`, called by `f`, when it may be copied there: a small
+    // function or method that a file declares. Without `methods`, functions
+    // only: a method's own copy keeps its calls of other methods (a reader's
+    // `refill`, its slow path, stays a call rather than make the copy too big
+    // to inline).
+    fun inline_pick(var self, f: IrFunc, name: str, methods: bool) -> Option<IrFunc> {
+        if name == f.name || self.module_of(self.decl_of(name)) < 0 { return None }
+        // (a method of vectors by their values goes wherever a function does)
+        if !methods && self.is_method_fn(name) && !self.takes_vectors(name) { return None }
+        return self.inline_body(name)
     }
 
     // Whether the function `name` is a method (has a receiver).
@@ -3121,12 +3141,8 @@ impl CodeGen {
         if self.inl_no.contains(name) {
             return None
         }
-        var c = 0
-        while c < self.inl_names.len() {
-            if self.inl_names[c] == name {
-                return Some(self.inl_bodies[c])
-            }
-            c += 1
+        if let Some(body) = self.inl_bodies.get(name) {
+            return Some(body)
         }
         if self.has_func(name) && self.inline_candidate(self.sig_of(name)) {
             let saved = self.subst
@@ -3138,19 +3154,16 @@ impl CodeGen {
                     var body = part_moves(self, moves(l.f))
                     let method = self.is_method_fn(name)
                     if method || self.takes_vectors(name) {
-                        // a method's copy goes into other modules too, and so
-                        // does one of vectors: its own module's leaf
-                        // functions in it first, as in the method itself
-                        // (MYLA-947); the name marked while that runs, so
-                        // that a cycle of calls ends
+                        // the leaf functions it calls in it first, as in the
+                        // method itself (MYLA-947); the name marked while
+                        // that runs, so that a cycle of calls ends
                         self.inl_no[name] = true
                         body = merge_blocks(self.inline_small(body, self.decl_of(name), false))
                         self.inl_no.remove(name)
                         if self.vectors { body = settled_vectors(by_value(body)) }
                     }
-                    if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && inlinable(body, method) {
-                        self.inl_names.push(name)
-                        self.inl_bodies.push(body)
+                    if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && l.objects.len() == 0 && inlinable(body, method) {
+                        self.inl_bodies[name] = body
                         return Some(body)
                     }
                 },
@@ -3283,11 +3296,11 @@ impl CodeGen {
     }
 
     // The integer operation `op` on %rax (left, of type `lt`) and %rcx (right),
-    // its result (of type `rt`) in %rax; `/` and `%` trap at line:col on a zero
+    // its result (of type `rt`) in %rax; `/` and `%` trap at `p` on a zero
     // divisor (shared with the IR backend, MYLA-103).
     // `op` on %rax and `src`, the second operand: %rcx, or for the operators
     // `takes_operand` names an immediate or a memory operand (MYLA-120).
-    fun emit_int_op(var self, op: str, lt: Type, rt: Type, line: int32, col: int32, src: str) {
+    fun emit_int_op(var self, op: str, lt: Type, rt: Type, p: Pos, src: str) {
         if op == "+" {
             self.emit(format("addq {}, %rax", src))
             self.wrap(rt)
@@ -3305,7 +3318,7 @@ impl CodeGen {
             if !same_int(lt, rt) { self.wrap(rt) }
         } else if op == "/" || op == "%" {
             self.emit("testq %rcx, %rcx")
-            if op == "/" { self.trap("jz", "__trap_div", line, col) } else { self.trap("jz", "__trap_mod", line, col) }
+            if op == "/" { self.trap("jz", "__trap_div", p) } else { self.trap("jz", "__trap_mod", p) }
             if int_signed(lt) {
                 // x / -1 is -x and x % -1 is 0; idiv would trap on the
                 // minimum (its quotient overflows), the language wraps (MYLA-5)
@@ -3662,9 +3675,9 @@ impl CodeGen {
 
     // The bytes str[start..end] for `__sb_append_bytes`: the string in %rsi,
     // start in %rdx and end in %rcx (sign-extended) become the address in %rsi
-    // and the count in %rdx, trapping at `line:col` unless 0 <= start <= end
+    // and the count in %rdx, trapping at `p` unless 0 <= start <= end
     // <= len (shared with the IR backend, MYLA-105).
-    fun emit_sb_range(var self, line: int32, col: int32) {
+    fun emit_sb_range(var self, p: Pos) {
         let bad = self.label()
         let good = self.label()
         self.emit("testq %rdx, %rdx")
@@ -3676,13 +3689,13 @@ impl CodeGen {
         self.emit(format("{}:", bad))
         // the range and the string's length reported (D183)
         let tr = self.want_trap("range")
-        if tr == "" { self.trap("jmp", "__trap_index", line, col) }
+        if tr == "" { self.trap("jmp", "__trap_index", p) }
         else {
             self.emit("movq %rcx, %r8")
             self.emit("movq (%rsi), %rcx")
             self.emit("movq %rdx, %rsi")
             self.emit("movq %r8, %rdx")
-            self.load_position(line, col, "rdi")
+            self.load_position(p, "rdi")
             self.emit(format("call {}", tr))
         }
         self.emit(format("{}:", good))
@@ -3775,6 +3788,13 @@ impl CodeGen {
     // `myla_<lifted>_env_drop(%rdi = env)`: release the env's owned values, then
     // tail-call __free on the cell (reached through __func_drop at refcount 0).
     fun emit_env_drop(var self, lifted: str, owned: [DropEntry]) {
+        self.env_records.push(lifted)
+        self.emit_env_routines(lifted, owned)
+    }
+
+    // The routines `emit_env_drop` makes the record of, for an environment
+    // or for the cell of a trait object, which has them in its method table.
+    fun emit_env_routines(var self, lifted: str, owned: [DropEntry]) {
         // built as IR with std.rt's allocator (MYLA-162); with tasks, the
         // env's deep copy and clone too, which `__deep_env` and
         // `__dclone_env` find in its record (D92, MYLA-263)
@@ -3790,9 +3810,8 @@ impl CodeGen {
                 self.emit_env_routine(env_deep_members_ir(self, lifted, owned, cl, kind))
             }
         }
-        self.env_records.push(lifted)
-        // an environment holding a function value, which may hold another
-        // environment, without bound: its release defers past a depth, as
+        // an environment holding a function value or an object, which may
+        // hold another environment, without bound: its release defers past a depth, as
         // a cell's that nests itself does (MYLA-389, M15)
         var kind = -1
         var chains = false
@@ -3805,8 +3824,8 @@ impl CodeGen {
     }
 
     // Whether a value of `t` holds, inline or through cells, a function value
-    // (whose environment may hold anything; `seen`: the named types already
-    // looked into).
+    // or a trait object (whose cell may hold anything; `seen`: the named
+    // types already looked into).
     #test(codegen_on("[int]"), Type.TList(Type.TTuple([Type.TStr, Type.TFunc([], None)])), [])[true]
     #test(codegen_on("[int]"), Type.TMap(Type.TStr, Type.TList(Type.TInt(32, true))), [])[false]
     fun reaches_func(self, t: Type, seen: [str]) -> bool {
@@ -3814,6 +3833,7 @@ impl CodeGen {
         match t {
             Type.TFunc(ps, r) => { return true },
             Type.TAsync(f) => { return true },
+            Type.TAny(traits) => { return true },
             Type.TList(e) => { parts = [e] },
             Type.TMap(k, v) => { parts = [k, v] },
             Type.TTuple(es) => { parts = es },
@@ -4077,6 +4097,7 @@ impl CodeGen {
         if w.kind == 12 { r = map_put_ir(self, w.t, name) }
         if w.kind == 13 { r = map_keys_ir(self, w.t, name) }
         if w.kind == 14 { r = key_repr_ir(self, w.t, name) }
+        if w.kind == 15 { r = builtin_format_ir(self, w.t, name) }
         self.emit_routine(r.f, -1, 0, 0)
         self.request_wants(r.wants)
     }
@@ -4121,7 +4142,7 @@ impl CodeGen {
     // (`myla_<its name>`) where the type `decl_id` is declared: checked,
     // its small leaf callees inlined, the functions it calls requested.
     fun emit_routine(var self, f: IrFunc, decl_id: int32, line: int32, col: int32) {
-        let g = self.take_ir(Ok(Lowered { f: f, lams: [], partials: [], fnvals: [], refused: [], wants: [] }), f.name, decl_id)
+        let g = self.take_ir(Ok(Lowered { f: f, lams: [], partials: [], fnvals: [], refused: [], wants: [], objects: [] }), f.name, decl_id)
         self.emit_ir_at(g, decl_id, line, col, f.name)
     }
 
@@ -4384,12 +4405,12 @@ fun join_lines(xs: [str]) -> str {
     return sb.build()
 }
 
-// Whether `sig`'s parameter `i`, of type `t`, is a built-in value's `var
-// self` receiver, which gets the address of its caller's place (D144); a
-// struct's, tuple's or enum's is an address already, an actor's handle is
-// shared.
+// Whether `sig`'s parameter `i`, of type `t`, is a built-in value's (or a
+// trait object's) `var self` receiver, which gets the address of its
+// caller's place (D144); a struct's, tuple's or enum's is an address
+// already, an actor's handle is shared.
 pub fun recv_by_address(sig: FuncSig, i: int32, t: Type) -> bool {
-    return i == 0 && sig.has_decl && is_builtin_value(t) && match sig.decl.receiver { Some(r) => r == "var self", None => false }
+    return i == 0 && sig.has_decl && (is_builtin_value(t) || is_object(t)) && match sig.decl.receiver { Some(r) => r == "var self", None => false }
 }
 
 #test(Type.TSB)[false]
@@ -4503,7 +4524,7 @@ pub fun is_sb_t(t: Type) -> bool { return match t { Type.TSB => true, _ => false
 #test(Type.TSB)[true]
 #test(Type.TStr)[true]
 #test(Type.TInt(32, true))[false]
-pub fun is_cell_t(t: Type) -> bool { return is_list_t(t) || is_map_t(t) || is_sb_t(t) || is_str_t(t) || is_actor_t(t) }
+pub fun is_cell_t(t: Type) -> bool { return is_list_t(t) || is_map_t(t) || is_sb_t(t) || is_str_t(t) || is_actor_t(t) || is_object(t) }
 
 // A `str` cell in the data section: the heap's `[size][refcount]` header, then
 // `[len][bytes]` at `label`; its count never reaches zero (MYLA-18, the Python
@@ -5048,6 +5069,7 @@ fun lp(tok: str) -> str {
 #test(Want { kind: 7, t: Type.TTuple([Type.TInt(32, true), Type.TStr]), clone: false })["__eq_.T4.i324.str"]
 #test(Want { kind: 8, t: Type.TTuple([Type.TChar]), clone: false })["__thash_.T5.char"]
 #test(Want { kind: 14, t: Type.TList(Type.TStr), clone: false })["__krepr_.L4.str"]
+#test(Want { kind: 15, t: Type.TStr, clone: false })["__object_.str_format"]
 pub fun type_job_name(w: Want) -> str {
     if w.kind == 8 { return "__thash_" + mono_token(w.t) }
     if w.kind == 9 { return "__khash_" + mono_token(w.t) }
@@ -5056,6 +5078,7 @@ pub fun type_job_name(w: Want) -> str {
     if w.kind == 12 { return "__mput_" + mono_token(w.t) }
     if w.kind == 13 { return "__mkeys_" + mono_token(w.t) }
     if w.kind == 14 { return "__krepr_" + mono_token(w.t) }
+    if w.kind == 15 { return object_name_of(w.t) + "_format" }
     return "__eq_" + mono_token(w.t)
 }
 
@@ -5088,7 +5111,7 @@ fun agg_token(n: str, args: [Type]) -> str {
 #test(Type.TStr)[".str"]
 #test(Type.TList(Type.TFloat(64)))[".L4.f64"]
 #test(Type.TList(Type.TFunc([Type.TInt(32, true)], Some(Type.TInt(32, true)))))[".L13.F4.i32R4.i32"]
-fun mono_token(t: Type) -> str {
+pub fun mono_token(t: Type) -> str {
     return match t {
         Type.TInt(w, s) => int_token(w, s),
         Type.TBool => ".bool",
@@ -5104,6 +5127,7 @@ fun mono_token(t: Type) -> str {
         Type.TMap(k, v) => ".M" + map_token(k, v),
         Type.TFunc(ps, r) => ".F" + join_tokens(ps) + "R" + lp(ret_token(r)),
         Type.TAsync(f) => mono_token(f),
+        Type.TAny(traits) => ".A" + join_tokens(traits),
         Type.TParam(n) => n,
         _ => ".X",
     }
@@ -5129,6 +5153,7 @@ fun parts_of(t: Type) -> [Type] {
         Type.TMap(k, v) => [k, v],
         Type.TFunc(ps, r) => func_parts(ps, r),
         Type.TAsync(f) => parts_of(f),
+        Type.TAny(traits) => traits,
         _ => [],
     }
 }
@@ -5153,6 +5178,7 @@ fun mentions_a_param(t: Type) -> bool {
         Type.TTuple(es) => any_mentions_a_param(es),
         Type.TStruct(n, args) => any_mentions_a_param(args),
         Type.TEnum(n, args) => any_mentions_a_param(args),
+        Type.TAny(traits) => any_mentions_a_param(traits),
         _ => false,
     }
 }

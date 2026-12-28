@@ -1,0 +1,2 @@
+(fun "same" [(param "x" (tref "Eq" []))] (tref "bool" []) (block [(return (bool true))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

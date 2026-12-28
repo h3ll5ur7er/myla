@@ -35,8 +35,8 @@ Implicit std methods (the most used). Every method, with its signature, is in [s
 | Module | Methods |
 | --- | --- |
 | `std.str` (`impl str`) | `find`/`rfind(s) -> Option<int>`, `find_from`, `contains(s)`, `starts_with`, `ends_with`, `count(s)`, `split(sep) -> [str]`, `splitn`, `words`, `lines`, `trim`, `trim_start`, `trim_end`, `strip_prefix`/`strip_suffix -> Option<str>`, `to_upper`, `to_lower`, `bytes() -> [uint8]`, `repeat(n)`, `pad_start(w, fill: char)`, `pad_end`, `replace(old, new)`, `replacen` |
-| `std.char` (`impl char`) | `is_digit`, `is_alpha`, `is_alnum`, `is_space`, `is_upper`, `is_lower`, `to_digit(radix) -> Option<int>`, `to_upper`, `to_lower`. Free function `from_digit(d, radix)`, which needs an import |
-| `std.int` (`impl int8` … `impl uint64`, one block per type) | `abs`, `signum`, `min`, `max`, `clamp`, `pow`, `gcd`, `lcm`, `div_euclid`, `rem_euclid`, `count_ones`, `leading_zeros`, `trailing_zeros`, `rotate_left`, `rotate_right`, `swap_bytes`, `mul_high`, `add_carry`, `sub_borrow`, `checked_*` (an `Option`), `wrapping_pow`, `saturating_*`, `overflowing_*`, `mulmod`, `powmod`, `modinv`. A literal takes them too: `3.pow(2)` |
+| `std.char` (`impl char`) | `is_digit`, `is_alpha`, `is_alnum`, `is_space`, `is_upper`, `is_lower`, `to_digit(radix) -> Option<int>`, `to_upper`, `to_lower`, `select(cond, other)`. Free function `from_digit(d, radix)`, which needs an import |
+| `std.int` (`impl int8` … `impl uint64`, one block per type) | `abs`, `signum`, `min`, `max`, `clamp`, `select(cond, other)` (without a branch, both computed), `pow`, `gcd`, `lcm`, `div_euclid`, `rem_euclid`, `count_ones`, `leading_zeros`, `trailing_zeros`, `rotate_left`, `rotate_right`, `swap_bytes`, `mul_high`, `add_carry`, `sub_borrow`, `checked_*` (an `Option`), `wrapping_pow`, `saturating_*`, `overflowing_*`, `mulmod`, `powmod`, `modinv`. A literal takes them too: `3.pow(2)` |
 | `std.list` (`impl<T> [T]`, plus bounded blocks) | `reversed`, `concat`, `extend`, `insert(i, v)`, `remove_at(i) -> T`, `swap`, `truncate`, `map<U>`, `filter`, `fold<A>(init, f)`, `reduce`, `any`, `all`, `find(pred) -> Option<T>`, `position`, `count(pred)`, `min_by`/`max_by(less)`, `flat_map`, `zip`, `enumerate -> [(int, T)]`, `chunks`, `windows`, `sort_by(less)`, `sorted_by`, `sort_by_key`, `permutations`, `combinations`, `iter() -> ListIter<T>`. With `T: Eq`: `contains(v)`, `index_of(v)`, `dedup()`. With `T: Add`: `sum(zero)`. With `T: Ord`: `sort`, `sorted`, `sort_unstable`, `is_sorted`, `lower_bound`, `upper_bound`, `binary_search -> Result<int, int>`, `next_permutation`. On `[str]`: `join(sep)`. Free function `filled(n, v)`, which needs an import |
 | `std.option` | `Option<T>`: `map`, `and_then`, `or_else`, `unwrap_or`, `unwrap_or_else`, `ok_or`, `is_some`, `is_none`, `expect(msg)`. `Result<T, E>`: `map`, `map_err`, `and_then`, `unwrap_or`, `ok`, `err`, `is_ok`, `is_err`, `expect`. There is no `unwrap` |
 | `std.map` (`impl<K: Eq + Hash, V> [K: V]`) | `get(k) -> Option<V>`, `get_or(k, default)`, `update(k, default, f)`, `values`, `items -> [(K, V)]`, `iter`, `merge(other)`. Free function `counts(xs)`, which needs an import |
@@ -197,12 +197,21 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 - `impl<T> Box<T>` must use the type parameters in order. `impl Box<int>` is an error: `cannot 'impl' on a concrete generic instantiation`.
 - All impls of a list share one method table (`[T]`), and so do all impls of a map. So `impl [int] { fun total }` makes `total` exist for `[str]` too, but calling it there is an error (`method 'total' is for '[int32]', not '[str]'`), and `impl [str] { fun total }` beside it is a duplicate.
 - An inherent impl can't have a function without `self` (`function 'new' in 'impl P' has no 'self': only a trait's functions go without one`).
+- Two packages may each have a method of one name on one type (D893, D894): each calls its own, a third the one it imports. A file that sees both (its own package's, its imports' with what they pass on, the implicit modules') gets `duplicate method` at the declaration or `ambiguous method` at the call. std.simd's `store` is taken only where a file imports std.simd.
 - A trait's methods become methods of the type: two traits with a method of the same name, or an inherent method of a trait method's name, on one type are a `duplicate method`.
 - Any module may implement any trait for any type, an operator's included (D257, no orphan rule). There is at most one impl per trait and type (`duplicate impl of trait …`), but an operator trait has one per right operand's (or index's) type (`duplicate impl of trait 'Mul<float64, …>' for type 'V'`), wherever the two are: the error is at the program's, with a note naming the other (its file, or the library's module). An operator impl's bounds hold where the operator picks it (`'A' isn't Name`). Such an impl's right operand can't use the impl's type parameters (the classic `impl<T> Mul for B<T>` excepted), an impl on a number needs a struct or enum on the right, and `Neg`/`Index`/`IndexSet` are for structs and enums. Its method is renamed `mul$float64` (`op_method_name`), so it's reached by the operator only.
 - Conformance requires all of the trait's methods and no others, the same receivers (`self` / `var self` / none), and exactly the trait's signature with `Self` replaced: `does not match the trait signature (expected '(P) -> P')`.
 - A trait has signatures only (no default bodies, no default values, no async methods), and an impl can't make its method `async` (D256: `can't be 'async': the trait's method isn't, and it is called without 'await'`). An actor can't implement a trait.
 - You may add an inherent impl to a type imported from another module.
 - A method may share a field's name (`c.keys` is the field, `c.keys()` the method), unless the field holds a function.
+
+**Trait objects** (`selfhost/objects.my`: `resolve_object`, `infer_as`, `object_method_call`; D897 to D906, D930 to D933)
+- `any A + B` is a value of any type that has the traits. The order doesn't matter; a trait named twice, or two traits with a method of one name, is an error at the type.
+- A trait qualifies as a whole: no `Self` but the receiver, no function without `self` (`the trait 'Zero' can't be used as a type: 'zero' has no 'self', …`). So `Eq`, `Ord`, `Hash` and the operators' traits don't, `Format`, `Iterator<T>`, `io.Read`, `io.Write`, `io.Seek` and `json.ToJson` do. A generic trait needs its arguments (`any Iterator<int>`).
+- A value becomes an object by itself where the expected type is one; elsewhere `x as any A`. Never a list, map, option, tuple or function as a whole (the help writes the `map` or the lambda). `let s: any Shape = largest(a, b)` with two circles is `largest<Circle>`, its result converted (D932). `any A + B` becomes `any A` by itself, not the other way.
+- It is a value: a copy, a capture and a task get their own, and a `var self` method needs a `var` place. To share one, use an actor (which can't implement a trait).
+- It has its traits' methods and nothing else: no field, no `==` or `<`, no map key, no cast or pattern back to the type inside, no impl of its own, no `const`, no expected value of a `#test`. It prints with `Format` among its traits.
+- `any Shape` meets `T: Shape`, so generic functions take it, one instance for all types.
 
 ## Modules (`loader.my`: `resolve`, `descend`, `build_exports`, `build_bindings`, `Renamer.module_type`, `module_access`)
 
@@ -266,6 +275,11 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | `a lambda can't 'break' out of a loop around it` | a lambda is a function of its own: return a value and `break` after the call |
 | `cannot infer the type of lambda parameter 'x'; annotate it (e.g. 'x: int')` | |
 | `type parameter 'T' has no method 'm': it has no bounds …` / `… requires the bound 'T: Ord'` | add the bound |
+| `'Shape' is a trait, not a type` | `any Shape`, or a bound `<T: Shape>` |
+| `the trait 'X' can't be used as a type: …` | a bound, or give the trait's method `any X` in place of `Self` |
+| `type mismatch: 'Square' vs 'Circle'` in a list or between branches, with `both implement 'Shape'` | write the type: `let xs: [any Shape] = […]` |
+| `expected '[any Shape]', found '[Circle]'` | `circles.map((x) => x as any Shape)` |
+| `'any Shape' has no field 'r': it has the methods of 'Shape'`, `cannot cast from 'any Shape' to 'Circle'` | a method in the trait |
 | `type 'X' does not satisfy the bound 'T: Ord' required by 'f'` (then `: 'Tr' is implemented for 'str' and 'P'` where at most four types are, MYLA-1700) | implement the trait for `X`, or pass one of those: `f"{n}"` for a lib/ui label |
 | `impl of trait 'Tr' for 'P' is missing method(s): a, b` / `declares method(s) not in the trait` / `does not match the trait signature (expected '(P) -> P')` | |
 | `a loop over the map '[str: int32]' visits its keys, of type 'str', not its entries` | `for (k, v) in m.items()` |
@@ -276,6 +290,44 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 Up to 20 errors are reported (`MAX_ERRORS`), one per function body. A declaration that fails to resolve is dropped quietly, so no follow-on errors appear (`poisoned`). Warnings (`warning[primitive]`, `warning[reentrancy]`, `warning[unused_result]`) don't fail a check.
 
 ## Checked examples
+
+```myla
+trait Shape {
+    fun area(self) -> int
+    fun grow(var self, by: int)
+}
+
+struct Square { side: int }
+struct Strip { length: int }
+
+impl Shape for Square {
+    fun area(self) -> int { return self.side * self.side }
+    fun grow(var self, by: int) { self.side += by }
+}
+
+impl Shape for Strip {
+    fun area(self) -> int { return self.length }
+    fun grow(var self, by: int) { self.length += by }
+}
+
+fun largest<S: Shape>(shapes: [S]) -> S {
+    var best = shapes[0]
+    for s in shapes { if s.area() > best.area() { best = s } }
+    return best
+}
+
+fun main() {
+    var shapes: [any Shape] = [Square { side: 2 }, Strip { length: 3 }]     // each converts by itself
+    shapes.extend([Square { side: 1 }].map((s) => s as any Shape))          // a list that exists: element by element
+    let before = shapes
+    shapes[1].grow(9)                                                       // a copy in `before` stays as it was
+    print(shapes.map((s) => f"{s.area()}").join(" "))
+    print(largest(shapes).area() - largest(before).area())                  // `any Shape` meets the bound
+}
+// output:
+// 4 12 1
+// 8
+```
 
 ```myla
 trait Zero {

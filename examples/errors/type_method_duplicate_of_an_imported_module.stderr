@@ -1,0 +1,6 @@
+type error: duplicate method 'store' for type '[T]'
+  --> examples/errors/type_method_duplicate_of_an_imported_module.my:9:5
+  |
+9 |     fun store(self) -> int { return self.len() }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: 'store' for '[T]' is also defined in std.simd at lib/std/simd.my:34:5

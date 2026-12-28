@@ -1,0 +1,24 @@
+//~ type error: argument type mismatch in call to 'draw': expected '[str: any Shape]', found '[str: Circle]'
+//~ help: a map isn't converted as a whole: make one of '[str: any Shape]' from its parts
+// Nor a map.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+fun draw(shapes: [str: any Shape]) {}
+
+fun main() {
+    let m = ["a": Circle { radius: 1.0 }]
+    draw(m)
+}

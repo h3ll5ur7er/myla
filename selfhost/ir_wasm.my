@@ -24,8 +24,8 @@
 
 from .checker import Type, subst_type
 from .codegen import CodeGen, is_aggregate, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, tls_offset
-from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, successors, inst_uses, inst_defs, term_uses, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
-from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
+from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, successors, inst_uses, inst_defs, term_uses, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
+from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses, table_words
 from .vector_ops import is_vector, VECTOR_BYTES
 from .wasm_flow import wasm_flow, Flow, Open
 import .vectors_wasm as vectors_wasm  // `wasm_vec`, a method of CodeGen
@@ -622,21 +622,20 @@ impl CodeGen {
         }
     }
 
-    // A runtime error `trap` reported at `line:col` (its position record as
+    // A runtime error `trap` reported at `p` (its position record as
     // the argument, as `__panic` takes it); nothing follows.
-    fun wasm_trap(var self, trap: str, line: int32, col: int32) {
-        self.wasm_position(line, col)
+    fun wasm_trap(var self, trap: str, p: Pos) {
+        self.wasm_position(p)
         self.wasm_call("call", trap, 1)
         self.emit("drop")
         self.emit("unreachable")
     }
 
-    // The position record of `line:col` (0 for none, a negative line one of
-    // std.simd's file) on the stack.
-    fun wasm_position(var self, line: int32, col: int32) {
-        if line == 0 { self.emit("i64.const 0") }
+    // The position record of `p` (0 for none) on the stack.
+    fun wasm_position(var self, p: Pos) {
+        if p.line == 0 { self.emit("i64.const 0") }
         else {
-            self.emit(format("i32.const {}", self.position_label(line, col)))
+            self.emit(format("i32.const {}", self.position_label(p)))
             self.emit("i64.extend_i32_u")
         }
     }
@@ -684,7 +683,7 @@ impl CodeGen {
                 self.wasm_set(w, d)
             },
             Inst.Position(d, p) => {
-                self.emit(format("i32.const {}", self.position_label(p.line, p.col)))
+                self.emit(format("i32.const {}", self.position_label(p)))
                 self.emit("i64.extend_i32_u")
                 self.wasm_set(w, d)
             },
@@ -744,7 +743,7 @@ impl CodeGen {
             Inst.Bin(d, op, t, rt, a, b, pos) => {
                 match t {
                     Type.TFloat(fw) => { self.wasm_float_op(w, op, t, a, b) },
-                    _ => { self.wasm_int_op(w, op, t, rt, a, b, pos.line, pos.col) },
+                    _ => { self.wasm_int_op(w, op, t, rt, a, b, pos) },
                 }
                 self.wasm_set(w, d)
             },
@@ -823,6 +822,11 @@ impl CodeGen {
                 self.emit(format("call_indirect {}", wasm_sig(args.len() + 2)))
                 self.emit("drop")
             },
+            Inst.CallTable(d, table, off, r, args) => {
+                self.wasm_table_code(w, table, off, table_words(r, args))
+                self.emit(format("call_indirect {}", wasm_sig(table_words(r, args).len())))
+                self.wasm_set(w, d)
+            },
             Inst.Rt(d, name, args) => { self.wasm_rt(f, w, d, name, args) },
             Inst.Intr(d, op, args) => { self.wasm_intr(f, w, d, op, args) },
             Inst.Init(s) => {},
@@ -831,7 +835,7 @@ impl CodeGen {
                 self.wasm_get(w, v)
                 self.emit("i64.eqz")
                 self.emit("if")
-                self.wasm_trap("__trap_" + kind, p.line, p.col)
+                self.wasm_trap("__trap_" + kind, p)
                 self.emit("end_if")
             },
             Inst.SbAppend(h, v) => {
@@ -867,9 +871,9 @@ impl CodeGen {
                 self.emit("if")
                 // the range and the string's length reported (D183)
                 let tr = self.want_trap("range")
-                if tr == "" { self.wasm_trap("__trap_index", p.line, p.col) }
+                if tr == "" { self.wasm_trap("__trap_index", p) }
                 else {
-                    self.wasm_position(p.line, p.col)
+                    self.wasm_position(p)
                     self.emit(format("local.get {}", w.la))
                     self.emit(format("local.get {}", w.lb))
                     self.wasm_addr(w, v, 0)
@@ -944,9 +948,9 @@ impl CodeGen {
                     self.emit("if")
                     // the index and the length reported (D183)
                     let tr = self.want_index_trap(is_str, f.temps[i])
-                    if tr == "" { self.wasm_trap("__trap_index", p.line, p.col) }
+                    if tr == "" { self.wasm_trap("__trap_index", p) }
                     else {
-                        self.wasm_position(p.line, p.col)
+                        self.wasm_position(p)
                         self.wasm_get(w, i)
                         for ins in i64_widened(f.temps[i]) { self.emit(ins) }
                         self.wasm_addr(w, c, 0)
@@ -1017,7 +1021,7 @@ impl CodeGen {
                 self.emit("i64.load 0")
                 self.emit("i64.eqz")
                 self.emit("if")
-                self.wasm_trap("__trap_pop", p.line, p.col)
+                self.wasm_trap("__trap_pop", p)
                 self.emit("end_if")
                 self.wasm_addr(w, c, 0)
                 self.emit("i64.load 0")
@@ -1086,6 +1090,15 @@ impl CodeGen {
         self.emit("i32.wrap_i64")
     }
 
+    // The words `ws`, then the function (its table index) the word `off` of
+    // the method table `table` holds, as the i32 `call_indirect` takes.
+    fun wasm_table_code(var self, w: WFn, table: int32, off: int32, ws: [int32]) {
+        for x in ws { self.wasm_get(w, x) }
+        self.wasm_addr(w, table, off)
+        self.emit("i64.load 0")
+        self.emit("i32.wrap_i64")
+    }
+
     // A load of `width` bytes at the i32 address on the stack, extended as a
     // temporary of type `t` holds it.
     fun wasm_load(var self, width: int32, t: Type) {
@@ -1120,16 +1133,16 @@ impl CodeGen {
     }
 
     // `a op b` on integers of type `t`, wrapped to `rt`, onto the stack; a
-    // zero divisor traps at `line:col`; the minimum by -1 wraps (wasm would
+    // zero divisor traps at `p`; the minimum by -1 wraps (wasm would
     // trap), as the language says (MYLA-5).
-    fun wasm_int_op(var self, w: WFn, op: str, t: Type, rt: Type, a: int32, b: int32, line: int32, col: int32) {
+    fun wasm_int_op(var self, w: WFn, op: str, t: Type, rt: Type, a: int32, b: int32, p: Pos) {
         var signed = true
         match t { Type.TInt(iw, s) => { signed = s }, _ => {} }
         if op == "/" || op == "%" {
             self.wasm_get(w, b)
             self.emit("i64.eqz")
             self.emit("if")
-            if op == "/" { self.wasm_trap("__trap_div", line, col) } else { self.wasm_trap("__trap_mod", line, col) }
+            if op == "/" { self.wasm_trap("__trap_div", p) } else { self.wasm_trap("__trap_mod", p) }
             self.emit("end_if")
             if signed {
                 // by -1: a / 1 negated, a % 1 (0)
@@ -1460,6 +1473,14 @@ impl CodeGen {
             Intrinsic.CountOnes => { self.wasm_bits(w, d, "popcnt", 64, args) },
             Intrinsic.SwapBytes(bits) => { panic("internal error: wasm32 has no instruction that swaps bytes") },
             Intrinsic.MulHigh(signed) => { panic("internal error: wasm32 has no instruction for the high half of a product") },
+            Intrinsic.Select => {
+                self.wasm_get(w, args[1])
+                self.wasm_get(w, args[2])
+                self.wasm_get(w, args[0])
+                self.emit("i32.wrap_i64")
+                self.emit("i64.select")
+                self.wasm_set(w, d)
+            },
             Intrinsic.Fits(o, signed) => {
                 self.wasm_fits(w, o, signed, args[0], args[1])
                 self.wasm_set(w, d)
@@ -1618,6 +1639,11 @@ impl CodeGen {
                 self.wasm_code(w, fv)
                 self.emit(format("return_call_indirect {}", wasm_sig(args.len() + 2)))
             },
+            Inst.CallTable(d, table, off, r, args) => {
+                self.wasm_leave(w)
+                self.wasm_table_code(w, table, off, table_words(r, args))
+                self.emit(format("return_call_indirect {}", wasm_sig(table_words(r, args).len())))
+            },
             _ => { panic("internal error: wasm: `become` without a call") },
         }
     }
@@ -1676,11 +1702,11 @@ impl CodeGen {
                 self.emit("i64.const 0")
                 self.emit("return")
             },
-            Term.Trap(kind, p) => { self.wasm_trap("__trap_" + kind, p.line, p.col) },
+            Term.Trap(kind, p) => { self.wasm_trap("__trap_" + kind, p) },
             Term.Panic(m, p) => {
                 self.wasm_get(w, m)
                 if p.line <= 0 { self.emit("i64.const 0") } else {
-                    self.emit(format("i32.const {}", self.position_label(p.line, p.col)))
+                    self.emit(format("i32.const {}", self.position_label(p)))
                     self.emit("i64.extend_i32_u")
                 }
                 self.wasm_call("call", "__panic", 2)

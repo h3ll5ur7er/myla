@@ -92,6 +92,40 @@ fun main() {
 
 A stream is a value: `buffered(f)` takes it over.
 
+### A stream whose type only the running program knows
+
+A plain file and a compressed one are two types. For one variable that holds either, write its type as `any Read`: any value that has the trait ([[Language/Methods-and-traits#trait-objects]]).
+
+```myla
+import std.compress as compress
+import std.fs as fs
+from std.fs import IoError
+from std.io import Read, buffered
+
+fun first_line(path: str) -> Result<str, IoError> {
+    var file = fs.open(path)?
+    defer { let _ = file.close() }
+    let input: any Read = if path.ends_with(".gz") { compress.gzip_reader(file) } else { file }
+    var lines = buffered(input)
+    return Ok(lines.read_line()?.unwrap_or(""))
+}
+
+fun main() {
+    let _ = fs.write_to_file("plain.txt", "from a plain file\n")
+    let _ = fs.write_bytes("packed.gz", compress.gzip("from a packed file\n".bytes()))
+    print(first_line("plain.txt").unwrap_or("failed"))
+    print(first_line("packed.gz").unwrap_or("failed"))
+}
+// output:
+// from a plain file
+// from a packed file
+```
+
+- An `any Read` can stand wherever a function asks for `<R: Read>`: `buffered`, `read_all`, `copy`, `csv.stream_reader`.
+- A function can give one back: `-> Result<any Read, IoError>`.
+- `any Read` has the method `read` and no other. Keep the file itself to close it, as above. `any Read + Seek` can also jump.
+- When the type is fixed where you write the call, leave `any` out: `buffered(file)`.
+
 ### Writing your own
 
 Implement `Read` and every function above works with your type:

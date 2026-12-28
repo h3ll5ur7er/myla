@@ -352,6 +352,28 @@ class NotUnderEveryProgram(unittest.TestCase):
                 proc = self.assembled(self.OWN_STORE, STDLIB_ROOT, target)
                 self.assertEqual((proc.stderr, proc.returncode), ("", 0))
 
+    def test_the_same_where_every_target_s_platform_module_loads_std_simd(self) -> None:
+        # as Windows' did: what std imports for itself takes no name from a
+        # program (MYLA-2435)
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = os.path.join(tmp, "lib")
+            shutil.copytree(STDLIB_ROOT, lib)
+            for name in ("platform", "platform_wasm", "platform_windows"):
+                path = os.path.join(lib, "std", "platform", name + ".my")
+                with open(path, encoding="utf-8") as fh:
+                    text = fh.read()
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write("import ..simd as simd\n" + text)
+            for target in self.TARGETS:
+                with self.subTest(target=target):
+                    proc = self.assembled(self.OWN_STORE, lib, target)
+                    self.assertEqual((proc.stderr, proc.returncode), ("", 0))
+            # (that each did load it: without it none builds)
+            os.remove(os.path.join(lib, "std", "simd.my"))
+            for target in self.TARGETS:
+                with self.subTest(target=target, simd=False):
+                    self.assertNotEqual(self.assembled(self.OWN_STORE, lib, target).returncode, 0)
+
     def test_a_library_without_std_simd(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             lib = os.path.join(tmp, "lib")

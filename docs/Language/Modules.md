@@ -114,8 +114,62 @@ pub fun new_stack<T>() -> Stack<T> {
 
 - Outside the package, a `priv` field can't be read, changed or named in a pattern, a `priv` method can't be called, and the struct can't be built with a literal. Offer a function that builds it.
 - Inside one program, all files are one package, so `priv` has no effect there.
+- A `priv` method doesn't take its name from other packages. If a library has a private `total` on `[int]`, your program can have its own `total` there: each package calls its own.
 - `#derive` still covers private fields.
 - `priv` doesn't go on top-level declarations (they are private without `pub`), on a trait's methods, or on an actor's fields.
+
+### Two methods with one name
+
+A method on a built-in type, such as `[int]` or `str`, can have the name of a method in another package. Each package calls its own. What a library imports for itself takes no name from you: `std.image` uses `std.simd`, which has a `store` on lists, and this program has its own:
+
+```myla
+import std.image as image
+
+impl [int] {
+    fun store(self) -> str { return f"{self.len()} stored" }
+}
+
+fun main() {
+    print([1, 2].store())
+}
+// output:
+// 2 stored
+```
+
+It is an error where one file sees both methods. A file sees the methods of:
+
+- its own package,
+- the modules it imports, and those they pass on with `pub from` or `pub import`,
+- the implicit modules.
+
+A file that declares a method and imports a module with one of that name:
+
+```myla error
+import std.simd as simd
+
+impl [int] {
+    fun store(self) -> int { return self.len() }
+}
+```
+
+```
+type error: duplicate method 'store' for type '[T]'
+note: 'store' for '[T]' is also defined in std.simd at …
+```
+
+Rename your method, or declare it in a file that doesn't import the other module.
+
+A file that only calls the method finds:
+
+| The file sees | The call finds |
+| --- | --- |
+| its own package's method only | that one |
+| one method of a package it imports | that one |
+| two of them | `ambiguous method 'total' for type '[T]': package 'scores' and package 'takings' each have one` |
+| none, and one package has it | that one: a call needs no import of the method's module |
+| none, and several packages have it | the same error; import the module you mean |
+
+Two methods of traits can't share a name on one type, even in packages that don't know each other. Nor can two methods of one package.
 
 ### Internal modules
 

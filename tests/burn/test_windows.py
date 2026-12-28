@@ -27,7 +27,8 @@ scripts/host.sh finds Windows and its seed, `BootstrapLink` that it builds a
 stage by `myla build --target x86_64-windows`'s command lines.
 
 Skipped where clang, llvm-dlltool, lld-link or Wine is missing (CI installs
-them, and MYLA_REQUIRE_TARGETS makes a missing one fail there). On Windows
+the three that build, and MYLA_REQUIRE_TARGETS makes a missing one fail
+there; it has no Wine, D940, so its Linux machines skip what runs a program). On Windows
 itself (MYLA-926 step 2) `wine_run()` is [] and `[*wine_run(), exe]` runs the
 program directly: the classes that only need a Windows program to run run
 there too; what is Wine's (its prefix, its console on a Unix pty, /proc,
@@ -64,11 +65,13 @@ def emulator_env() -> dict:
 
 @unittest.skipUnless(os.environ.get("MYLA_REQUIRE_TARGETS"), "MYLA_REQUIRE_TARGETS is not set")
 class WindowsTools(unittest.TestCase):
-    """CI sets MYLA_REQUIRE_TARGETS: a missing tool fails there instead of
-    skipping the target's tests unnoticed (MYLA-268)."""
+    """CI sets MYLA_REQUIRE_TARGETS: a missing tool that builds for the target
+    fails there instead of going unnoticed (MYLA-268). Not Wine: CI runs no
+    emulator (D940), the tests that run a program skip on its Linux machines
+    and run on Windows itself."""
 
     def test_the_tools_are_there(self):
-        self.assertTrue(HAVE_WINDOWS, WINDOWS_SKIP)
+        self.assertTrue(all(shutil.which(t) for t in TOOLS), "building for Windows needs clang, llvm-dlltool and lld-link")
 
 
 def pe_facts(path: str) -> dict:

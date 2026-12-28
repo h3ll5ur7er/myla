@@ -1,0 +1,25 @@
+//~ type error: return type mismatch: expected 'any Shape', found 'Cat'
+//~ note: the return type is declared here
+//~ note span: any Shape
+//~ help: 'Cat' isn't Shape (it needs 'impl Shape for Cat')
+// The object's help comes after the note on the return type.
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+struct Cat { lives: int }
+
+fun make() -> any Shape { return Cat { lives: 9 } }
+
+fun main() {}

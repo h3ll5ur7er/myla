@@ -173,6 +173,11 @@ For `a` with the lanes `a0 a1 a2 a3` and `b` with `b0 b1 b2 b3`:
 | `a.narrow(b)` | the lanes of `a`, then those of `b`, half as wide: `uint16x8` to `uint8x16`. What is too large becomes the largest, too small the smallest |
 | `a.to_int32x4()` | `float32x4`, as `as int32` does: the fraction cut off, too large the largest, NaN 0 |
 | `a.to_float32x4()` | `int32x4`, the nearest `float32` |
+| `a.low_to_float64x2()`, `a.high_to_float64x2()` | the first or last two lanes of `float32x4` or `int32x4` as `float64x2`, each exactly |
+| `a.to_int32x4(b)` | the lanes of `a`, then those of `b`, `float64x2` to `int32x4`, as `as int32` does: the fraction cut off, too large the largest, too small the smallest, NaN 0 |
+| `a.to_float32x4(b)` | the same to `float32x4`: the nearest `float32`; too large is infinite, NaN stays NaN |
+
+There is no conversion between `float64x2` and `int64x2`, which would take a loop over the lanes on x86-64.
 
 These keep the 128 bits and read them as other lanes. The first lane is always the lowest bytes:
 
@@ -198,6 +203,24 @@ fun main() {
 }
 // output:
 // 8 127
+```
+
+Numbers rounded to the nearest whole one, halves up, and back:
+
+```myla
+from std.simd import Vector, float64x2
+
+fun main() {
+    let xs = [2.4, 2.5, 3.0e9, -7.75]
+    let half = float64x2.splat(0.5)
+    let n = (float64x2.load(xs, 0) + half).to_int32x4(float64x2.load(xs, 2) + half)
+    print(f"{n.lane(0)} {n.lane(1)} {n.lane(2)} {n.lane(3)}")
+    let back = n.low_to_float64x2() / float64x2.splat(2.0)
+    print(f"{back.lane(0)} {back.lane(1)}")
+}
+// output:
+// 2 3 2147483647 -7
+// 1 1.5
 ```
 
 ## Speed
@@ -235,7 +258,7 @@ fun main() { print(scale([1.0, 2.0, 3.0, 4.0, 5.0], 3.0)[4]) }
 - **Two ways, two results.** The vectors and the plain loop that `native()` chooses between must add in the same order, or the interpreter gives other last digits than the built program.
 - **The rest of a row.** `n / 4` turns leave up to three numbers, which need a plain loop.
 - **`mask.select(a, b)`** doesn't exist: the first choice comes first, `a.select(mask, b)`.
-- **`import std.simd` gives every list a `store`.** A program's own `store` method on lists collides with it.
+- **`import std.simd` gives every list a `store`.** A `store` method of your own on lists collides with it in a file that imports `std.simd` ([[Language/Modules#two-methods-with-one-name]]).
 
 ## See also
 

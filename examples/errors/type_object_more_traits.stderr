@@ -1,0 +1,6 @@
+type error: argument type mismatch in call to 'index': expected 'any Reads + Seeks', found 'any Reads'
+  --> examples/errors/type_object_more_traits.my:28:29
+   |
+28 | fun f(r: any Reads) { index(r) }
+   |                             ^
+help: the type inside may lack 'Seeks': ask for both where the object is made

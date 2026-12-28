@@ -1,0 +1,28 @@
+//~ type error: an impl's type can't be 'any Shape': the types inside have impls of their own
+//~ help: write a function that takes one, 'fun f(x: any Shape)'
+// The types inside an object have impls of their own: a call would mean either
+// (D906).
+trait Shape {
+    fun area(self) -> float
+}
+
+struct Circle { radius: float }
+struct Square { side: float }
+
+impl Shape for Circle {
+    fun area(self) -> float { return 3.0 * self.radius * self.radius }
+}
+
+impl Shape for Square {
+    fun area(self) -> float { return self.side * self.side }
+}
+
+trait Named {
+    fun name(self) -> str
+}
+
+impl Named for any Shape {
+    fun name(self) -> str { return "shape" }
+}
+
+fun main() {}

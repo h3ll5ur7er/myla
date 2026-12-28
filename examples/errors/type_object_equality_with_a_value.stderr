@@ -1,0 +1,5 @@
+type error: operator '==' is not defined for 'any Shape'
+  --> examples/errors/type_object_equality_with_a_value.my:18:64
+   |
+18 | fun same(a: any Shape) -> bool { return Circle { radius: 1.0 } == a }
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^

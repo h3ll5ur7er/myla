@@ -1,0 +1,2 @@
+(fun "f" [(param "x" (atype [(tref "Mul" [(tref "float" []) (tref "float" [])])]))] nil (block []) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

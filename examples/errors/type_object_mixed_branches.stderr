@@ -1,0 +1,6 @@
+type error: the branches of an 'if' have incompatible types 'Circle' and 'Square'
+  --> examples/errors/type_object_mixed_branches.my:21:56
+   |
+21 |     let s = if round { Circle { radius: 1.0 } } else { Square { side: 1.0 } }
+   |                                                        ^^^^^^^^^^^^^^^^^^^^
+help: both implement 'Shape': annotate the variable, 'let x: any Shape = …'

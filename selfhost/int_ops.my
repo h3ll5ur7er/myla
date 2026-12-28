@@ -1,6 +1,7 @@
 // int_ops.my: the methods of std.int that the target has an instruction for
 // (MYLA-2240, D779, D780): bit counts, rotations, the bytes swapped, the high
-// half of a product.
+// half of a product; and `select`, a choice without a branch, of the other
+// numbers and of chars too (std.float, std.char; MYLA-2400).
 //
 // Each has a body in Myla (scripts/gen_std_int.py) that says what it
 // computes: the interpreter runs it, and so does a program on a target
@@ -36,10 +37,29 @@ fun has_instruction(name: str, bits: int32, a64: bool, wasm: bool) -> bool {
     return name == "mul_high" && !wasm
 }
 
+// Whether values of type `t` have a `select`: one word that owns nothing.
+#test(Type.TFloat(32))[true]
+#test(Type.TChar)[true]
+#test(Type.TStr)[false]
+fun is_selectable(t: Type) -> bool {
+    return match t {
+        Type.TInt(bits, signed) => true
+        Type.TFloat(bits) => true
+        Type.TChar => true
+        _ => false
+    }
+}
+
 impl Lower {
-    // The call of the method `name` on the integer `recv`, of type `t`, as an
-    // intrinsic: the temporary with its result; -1 for a call that stays one.
+    // The call of the method `name` on the number or char `recv`, of type `t`,
+    // as an intrinsic: the temporary with its result; -1 for a call that stays
+    // one.
     fun int_op(var self, cg: CodeGen, t: Type, name: str, recv: Expr, args: [Expr]) -> int32 {
+        if name == "select" && !cg.bodies && is_selectable(t) {
+            let x = self.expr(cg, recv)
+            let c = self.expr(cg, args[0])
+            return self.int_intr(t, Intrinsic.Select, [c, x, self.expr(cg, args[1])])
+        }
         let Type.TInt(bits, signed) = t else { return -1 }
         if cg.bodies || !has_instruction(name, bits, cg.a64, cg.wasm) { return -1 }
         let int = Type.TInt(32, true)
@@ -53,7 +73,7 @@ impl Lower {
                 n = self.konst(int, (if name == "rotate_left" { k } else { -k }) & (bits - 1) as int64)
             } else if name == "rotate_right" {
                 let back = self.temp(int)
-                self.add(Inst.Bin(back, "-", int, int, self.konst(int, 0), n, Pos { line: 0, col: 0 }))
+                self.add(Inst.Bin(back, "-", int, int, self.konst(int, 0), n, Pos { line: 0, col: 0, file: 0 }))
                 n = back
             }
             x = self.int_intr(unsigned, Intrinsic.Rotl(bits), [x, n])
@@ -72,7 +92,7 @@ impl Lower {
             // (a bit above the number's own ends the count for 0)
             if bits < 32 {
                 let above = self.temp(int)
-                self.add(Inst.Bin(above, "|", int, int, x, self.konst(int, 1i64 << bits as int64), Pos { line: 0, col: 0 }))
+                self.add(Inst.Bin(above, "|", int, int, x, self.konst(int, 1i64 << bits as int64), Pos { line: 0, col: 0, file: 0 }))
                 x = above
             }
             return self.int_intr(int, Intrinsic.TrailingZeros(wide), [x])
@@ -80,7 +100,7 @@ impl Lower {
         let zeros = self.int_intr(int, Intrinsic.LeadingZeros(wide), [x])
         if bits >= 32 { return zeros }
         let own = self.temp(int)
-        self.add(Inst.Bin(own, "-", int, int, zeros, self.konst(int, (32 - bits) as int64), Pos { line: 0, col: 0 }))
+        self.add(Inst.Bin(own, "-", int, int, zeros, self.konst(int, (32 - bits) as int64), Pos { line: 0, col: 0, file: 0 }))
         return own
     }
 

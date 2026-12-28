@@ -1,0 +1,6 @@
+type error: the trait 'Shape' can't be used as a type: 'scaled' returns 'Self', and the type isn't known here
+  --> examples/errors/type_object_self_result.my:8:14
+  |
+8 | fun f(x: any Shape) {}
+  |              ^^^^^
+help: let it return 'any Shape', or write '<T: Shape>'

@@ -152,7 +152,7 @@ class Workflow(unittest.TestCase):
         self.assertLessEqual(parts, set(re.findall(r"\btest_\w+", jobs()["burn-texts"])))
 
     def test_the_machines_modules_are_compared(self):
-        # each burn job keeps the record test_wasm_page writes, and the job
+        # each burn job keeps the records test_wasm_page and _b write, and the job
         # that compares them waits for all three (MYLA-2058)
         for name in ("burn", "burn-arm64", "burn-windows"):
             self.assertIn("MYLA_PLAY_RECORD: build/play-module\n", jobs()[name])

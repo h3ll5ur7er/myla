@@ -1,0 +1,5 @@
+type error: the trait 'Iterator' needs its type argument, as in 'any Iterator<int>'
+  --> examples/errors/type_object_needs_arguments.my:3:14
+  |
+3 | fun f(x: any Iterator) {}
+  |              ^^^^^^^^

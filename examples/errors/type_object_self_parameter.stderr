@@ -1,0 +1,6 @@
+type error: the trait 'Size' can't be used as a type: 'bigger' takes another 'Self', which could be of a different type
+  --> examples/errors/type_object_self_parameter.my:8:14
+  |
+8 | fun f(x: any Size) {}
+  |              ^^^^
+help: write '<T: Size>'

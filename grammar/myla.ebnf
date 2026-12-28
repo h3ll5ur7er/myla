@@ -142,13 +142,14 @@ import_item  = IDENT ( "as" IDENT )? ;
 (* ----- Types ----- *)
 
 type          = prim_type | named_type | "[" type "]" @list_type | "[" type ":" type "]" @map_type
-              | "(" ")" @unit_type | tuple_type | function_type ;   (* "()": the unit type, D138 *)
+              | "(" ")" @unit_type | tuple_type | function_type | object_type ;   (* "()": the unit type, D138 *)
 named_type    = IDENT ( "." IDENT )* type_args? ;   (* m.T: a module's type, D170 *)
 type_args     = "<" type ( "," type )* ","? ">" ;
 prim_type     = "bool" | "str" | "int8" | "int16" | "int32" | "int64"
               | "uint8" | "uint16" | "uint32" | "uint64" ;
 tuple_type    = "(" type "," ( type ( "," type )* ","? )? ")" ;
 function_type = "async"? "(" ( type ( "," type )* ","? )? ")" "->" NL* type ;
+object_type   = "any" trait_bound ( "+" trait_bound )* ;   (* a value of any type with these traits: D897, D898, D906 *)
 
 (* ----- Statements ----- *)
 
@@ -275,6 +276,7 @@ field_pattern = IDENT ( ":" pattern )? ;
 @soft "view" ;                  (* a keyword only before a declaration's name and "(", D419 *)
 @soft "state" "body" "key" ;    (* keywords only among a view's members, D419, D422 *)
 @soft "action" ;                (* a keyword only before a block, D421 *)
+@soft "any" ;                   (* a keyword only in a type, before a trait's name, D898 *)
 @lexical fstring ;
 @scanner NL CONT_NL ;           (* a line break before a line that continues, D315 *)
 
@@ -290,6 +292,8 @@ field_pattern = IDENT ( ":" pattern )? ;
 @conflict place primary lambda_param ;
 @conflict tuple_type ;
 @conflict named_type ;
+@conflict trait_bound ;               (* "as any Read <": its type arguments, or a comparison, as named_type's *)
+@conflict object_type ;               (* "as any Read +": one more trait, which the parser always takes it for (D906) *)
 @conflict primary generic_call ;      (* "f<" and "x.f<": type arguments, or a comparison (D169) *)
 @conflict member generic_call ;
 @conflict member block_call ;
@@ -304,7 +308,7 @@ field_pattern = IDENT ( ":" pattern )? ;
 
 @restrict cond struct_literal lambda trailing_block block_call ;          (* a lambda's body would take the "{" *)
 @restrict guard struct_literal paren_expression unit tuple lambda trailing_block block_call ;   (* "(…) =>" would read as a lambda *)
-@restrict cast_expression named_type ;            (* "a as T < b": "<" opens type arguments *)
+@restrict cast_expression named_type object_type ; (* "a as T < b": "<" opens type arguments, "a as any T + b": "+" one more trait *)
 @restrict element_block if_expr match_expr ;      (* "if … else { } + 1" at a block's start reads as a statement *)
 @restrict tuple generic_call ;                    (* in a literal's element a comma ends type arguments (D186) *)
 @restrict list generic_call ;

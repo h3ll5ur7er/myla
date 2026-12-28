@@ -1,0 +1,8 @@
+//~ type error: 'json.ToJson' is a trait, not a type
+//~ help: write 'any json.ToJson', or '<T: json.ToJson>'
+// A module's trait as a type (D170, D898).
+import std.data.json as json
+
+fun text(x: json.ToJson) -> str { return "" }
+
+fun main() {}

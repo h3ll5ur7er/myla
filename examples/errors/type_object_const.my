@@ -1,0 +1,14 @@
+//~ type error: a const holds a number, a 'bool', a 'char' or a 'str', not an 'any Shape'
+// A const is a scalar known when the program is compiled; an object is made
+// when it runs.
+trait Shape {
+    fun area(self) -> int
+}
+
+impl Shape for int {
+    fun area(self) -> int { return self }
+}
+
+const UNIT: any Shape = 1
+
+fun main() {}

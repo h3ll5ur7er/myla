@@ -1,0 +1,6 @@
+type error: struct pattern cannot match value of type 'any Shape'
+  --> examples/errors/type_object_matched.my:21:9
+   |
+21 |         Circle { radius } => radius
+   |         ^^^^^^^^^^^^^^^^^
+help: an object doesn't say which type is inside: give 'Shape' a method for what this needs

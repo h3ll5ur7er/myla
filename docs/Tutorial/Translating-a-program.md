@@ -1,6 +1,6 @@
 # Translating a program
 
-Lesson 23 of the [[Tutorial]].
+Lesson 24 of the [[Tutorial]].
 
 A program that speaks more than one language keeps its texts out of its code: in **catalogs**, one file a locale, which translators edit. Myla checks them against each other and turns them into ordinary functions, so a missing or misspelt message is an error before the program runs. This lesson walks through the example `examples/i18n_cli/`, a command-line program in English, German, French, Italian and Vietnamese; the same works in a program with a window. The reference is [[Language/Standard-library/I18n]].
 
