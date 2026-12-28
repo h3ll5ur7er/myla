@@ -170,6 +170,9 @@ EXPECTED = {
     "t40_state_through_a_function_value": ("270000 4\n" * 3, 0),
     "t41_a_copy_of_state_changes_itself": ("280000 4\n" * 3, 0),
     "t42_an_actor_made_of_a_variable": ("300000 4 3\n" * 3, 0),
+    # ... nor does what a method of either kind returns, by a `become` too
+    # (the call makes the copy, MYLA-2486)
+    "t43_a_result_shared_with_the_state": ("208000\n" * 3, 0),
 }
 
 # program -> what it writes to standard error (the others write nothing

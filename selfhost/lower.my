@@ -82,7 +82,7 @@ struct LoopTarget { cont: int32, brk: int32, owners: int32, temps: int32 }
 // `frame_fn`: an async function's frame function (D90), `result` the slot its
 // result goes to (-1: none); `tasks`: the child tasks of the open scopes;
 // `actor_self`: the slot of an actor method's `self`, whose actor its frame
-// function holds between suspensions (D92), or -1; `deep_res`: an actor
+// function holds between suspensions (D92), or -1; `deep_res`: an actor's async
 // method's result is copied deeply before it leaves the actor (D92).
 // `scope_ids`: the open scopes' indices in `f.scope_parent` (MYLA-183).
 // `checked`: integer overflow traps here (D175's checked build, but not in
@@ -322,10 +322,11 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
         lw.actor_off = actor_record_offset(cg, lw.f.slots[lw.actor_self].ty)
         lw.enter_self()
     }
-    // an actor method's result is copied deeply, as it crosses to the caller
-    // (D92); its arguments were, by the call (`crossing`)
-    if actor_method {
-        lw.deep_res = match ret { Some(t) => cg.owns_heap(t) && !is_actor_t(t), None => false }
+    // an actor's async method copies its result deeply before it leaves the
+    // actor for its caller (D92); its arguments were copied by the call, and
+    // so is a synchronous method's result (`actor_call`)
+    if frame && actor_method {
+        lw.deep_res = match ret { Some(t) => copied_across(cg, t), None => false }
     }
     match fd.body {
         Some(b) => {
@@ -2205,8 +2206,9 @@ impl Lower {
     // the receiver and the arguments into slots of their own while this
     // function still holds its own actor, the arguments as deep copies
     // (`crossing`); its actor left, the call made in the receiver's, entered
-    // and left around it, the copies gone before it is left (its state may
-    // hold them now); then a turn for the others, and its own actor entered
+    // and left around it, the result copied deeply (it may share the state's
+    // cells, D92) and the arguments' copies gone before it is left (the state
+    // may hold them now); then a turn for the others, and its own actor entered
     // again. False when `op` isn't one.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), stmt_of("x = x + 1"), "let", "b", expr_of("a.b[0]"))[false]
     fun actor_call(var self, cg: CodeGen, s: Stmt, k: str, name: str, op: Expr) -> bool {
@@ -2236,6 +2238,8 @@ impl Lower {
                         self.enter_actor(rs, off)
                         if cg.has_type(op.id) {
                             self.stmt_body(cg, Stmt { id: s.id, line: s.line, col: s.col, sp: s.sp, kind: StmtKind.VarDecl(k, name, None, op2) })
+                            let rt = cg.type_of(op.id)
+                            if copied_across(cg, rt) { self.add(Inst.Deep(rt, self.slot_addr(self.lookup(name)))) }
                         } else {
                             self.discard(cg, op2)
                         }
@@ -2602,24 +2606,7 @@ impl Lower {
     // `__finish`, which resumes its caller or ends its task (D90).
     fun exit_fn(var self, v: int32, fall: bool) {
         if !self.frame_fn {
-            var rv = v
-            if self.deep_res {
-                match self.f.ret {
-                    Some(t) => {
-                        if self.sret >= 0 { self.add(Inst.Deep(t, self.slot_addr(self.sret))) }
-                        else if v >= 0 {
-                            // through a slot of its own, which `deep` works on
-                            let r = self.new_slot("__deep_result", t, 8, -1, false)
-                            self.add(Inst.Store(r, v))
-                            self.add(Inst.Deep(t, self.slot_addr(r)))
-                            rv = self.temp(t)
-                            self.add(Inst.Load(rv, r))
-                        }
-                    },
-                    None => {},
-                }
-            }
-            if fall { self.finish(Term.Ret(rv)) } else { self.leave(Term.Ret(rv)) }
+            if fall { self.finish(Term.Ret(v)) } else { self.leave(Term.Ret(v)) }
             return
         }
         if v >= 0 && self.result >= 0 && self.sret < 0 { self.add(Inst.Store(self.result, v)) }
@@ -2639,14 +2626,8 @@ impl Lower {
     // function's owners dropped and the call made in place of the function
     // (`tail_call`).
     fun become_call(var self, cg: CodeGen, e: Expr) {
-        // an actor method's result is copied before it leaves (D92), which a
-        // call in its place would skip: a `return` of the call instead
-        if self.deep_res {
-            self.ret_value(cg, e)
-            return
-        }
-        // and so is a method called on an object that this function owns, or
-        // with something it owns
+        // a method called on an object that this function owns, or with
+        // something it owns: a `return` of the call instead
         if self.object_keeps(cg, e) {
             if is_none_type(self.f.ret) {
                 self.discard(cg, e)
