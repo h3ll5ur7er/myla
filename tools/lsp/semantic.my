@@ -237,6 +237,12 @@ fun view_keyword_at(real: [Placed], i: int32) -> bool {
     return same && next == TokenKind.LBRACE
 }
 
+// Whether the identifier `real[i]` is the `any` of a trait object's type
+// (D898): two names in a row stand nowhere else.
+fun any_keyword_at(real: [Placed], i: int32) -> bool {
+    return real[i].tok.lexeme == "any" && i + 1 < real.len() && real[i + 1].tok.kind == TokenKind.IDENT && real[i + 1].line == real[i].line
+}
+
 fun is_upper(s: str) -> bool {
     return s.len() > 0 && s[0] >= 'A' && s[0] <= 'Z'
 }
@@ -336,7 +342,7 @@ pub fun tokens_of(source: str, toks: [Token], classes: [int64: int32], symbols: 
                     Some(c) => c,
                     None => -1,
                 }
-                if name == "_" || view_keyword_at(real, i) {
+                if name == "_" || view_keyword_at(real, i) || any_keyword_at(real, i) {
                     ty = T_KEYWORD
                 } else if class >= 0 {
                     ty = class / 8

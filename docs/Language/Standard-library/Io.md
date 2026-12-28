@@ -92,6 +92,8 @@ fun main() {
 
 A stream is a value: `buffered(f)` takes it over.
 
+When only the running program knows what kind of stream it has, a plain file or a compressed one, use the type `any io.Read` ([[Language/Methods-and-traits#trait-objects]]). `buffered`, `read_all` and `copy` take it as they take any stream.
+
 ### Writing your own
 
 Implement `Read` and every function above works with your type:

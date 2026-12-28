@@ -34,21 +34,22 @@ First install Myla ([[Getting started]]), or run the examples on the website wit
 | | Lesson | You learn |
 | --- | --- | --- |
 | 14 | [[Tutorial/Generics-and-traits]] | to write code for many types |
-| 15 | [[Tutorial/Functions-as-values]] | lambdas, `map` and `filter`, pipelines |
-| 16 | [[Tutorial/Iterators]] | to process values one after the other |
+| 15 | [[Tutorial/Values-of-different-types]] | to keep different types in one list with `any` |
+| 16 | [[Tutorial/Functions-as-values]] | lambdas, `map` and `filter`, pipelines |
+| 17 | [[Tutorial/Iterators]] | to process values one after the other |
 
 ## Real programs
 
 | | Lesson | You learn |
 | --- | --- | --- |
-| 17 | [[Tutorial/Modules-and-packages]] | to split a program into files, and to use packages |
-| 18 | [[Tutorial/Testing]] | to check your functions with `#test` |
-| 19 | [[Tutorial/Files-and-the-command-line]] | files, arguments, input |
-| 20 | [[Tutorial/Standard-library-tour]] | what comes with Myla |
-| 21 | [[Tutorial/Concurrency]] | to do several things at once |
-| 22 | [[Tutorial/Building-a-user-interface]] | to make a window with buttons |
-| 23 | [[Tutorial/Translating-a-program]] | to make a program speak several languages |
-| 24 | [[Tutorial/Training-a-network]] | to let a program learn from examples |
-| 25 | [[Tutorial/Making-a-loop-faster]] | to calculate with several numbers in one step |
+| 18 | [[Tutorial/Modules-and-packages]] | to split a program into files, and to use packages |
+| 19 | [[Tutorial/Testing]] | to check your functions with `#test` |
+| 20 | [[Tutorial/Files-and-the-command-line]] | files, arguments, input |
+| 21 | [[Tutorial/Standard-library-tour]] | what comes with Myla |
+| 22 | [[Tutorial/Concurrency]] | to do several things at once |
+| 23 | [[Tutorial/Building-a-user-interface]] | to make a window with buttons |
+| 24 | [[Tutorial/Translating-a-program]] | to make a program speak several languages |
+| 25 | [[Tutorial/Training-a-network]] | to let a program learn from examples |
+| 26 | [[Tutorial/Making-a-loop-faster]] | to calculate with several numbers in one step |
 
 A word you don't know? See the [[Language/Glossary]]. The full rules are in the [[Language]] reference.

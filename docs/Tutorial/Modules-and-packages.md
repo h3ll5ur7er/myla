@@ -1,6 +1,6 @@
 # Modules and packages
 
-Lesson 17 of the [[Tutorial]].
+Lesson 18 of the [[Tutorial]].
 
 When a program grows, one file becomes hard to read. You split it into **modules**, one file for each topic. A **project** keeps them together, and **packages** let you use code that others wrote.
 

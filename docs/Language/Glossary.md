@@ -54,6 +54,7 @@ What the words in these pages mean, in short. Each links to where it is explaine
 - **Method**: a function called on a value: `xs.push(1)`.
 - **Module**: one `.my` file. [[Language/Modules]]
 - **Mutable**: changeable. What `var` names is mutable.
+- **Object**: see *trait object*.
 - **Overflow**: a result too big for its type.
 - **Package**: a folder of modules other programs can use.
 - **Panic**: to stop the program with a message.
@@ -76,6 +77,7 @@ What the words in these pages mean, in short. Each links to where it is explaine
 - **Target**: the kind of machine a program is built for.
 - **Task**: a piece of work that runs beside others.
 - **Trait**: a list of methods that several types can have. [[Language/Methods-and-traits#traits]]
+- **Trait object**: a value of any type that has a trait, of the type `any Shape`. [[Language/Methods-and-traits#trait-objects]]
 - **Tuple**: a few values in one, without names: `(1, "a")`.
 - **Type**: what kind of value something is, and what can be done with it. [[Language/Types]]
 - **Type annotation**: a written type: the `: int` in `let n: int = 1`.

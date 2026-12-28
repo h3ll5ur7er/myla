@@ -1,6 +1,6 @@
 # Testing
 
-Lesson 18 of the [[Tutorial]].
+Lesson 19 of the [[Tutorial]].
 
 How do you know that a function works? You try it with a few values and compare. A **test** does that for you, every time, in a moment. When you change the code later, the tests tell you whether everything still works.
 
