@@ -13,7 +13,7 @@ from .ast import FunData
 from .checker import Type
 from .codegen import CodeGen, codegen_on, reg32, CgBinding, list_has_str, int_signed, same_int, takes_operand, is_cmp, fold_load, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
 from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_dec, is_rc_atomic, is_cas, is_atomic_at, render_func, touches, use_counts, def_counts, inst_uses, term_uses, successors, ends_in_call, Pos, place_text, IrBlock, ir_func_of, test_slot, is_select  // the last three: IR for #test cases (MYLA-184)
-from .ir_util import reachable_blocks, wrapped, ordered_moves
+from .ir_util import loop_depths, reachable_blocks, wrapped, ordered_moves
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors_x86 as vectors_x86  // `emit_vec` and what it needs, methods of CodeGen
 from .vectors_x86 import commutes
@@ -1042,20 +1042,17 @@ impl CodeGen {
                 let have = self.label()
                 self.load_temp(c, "rax", temp_base)
                 self.emit("movq (%rax), %rdx")
-                self.emit("movq 8(%rax), %rcx")
-                self.emit("cmpq %rcx, %rdx")
+                self.emit("cmpq 8(%rax), %rdx")
                 self.emit(format("jb {}", have))
                 self.emit("movq %rax, %rdi")
                 self.emit(format("movq ${}, %rsi", stride))
                 self.emit("call __list_grow")
                 self.load_temp(h, "rcx", temp_base)
                 self.emit("movq %rax, (%rcx)")
-                self.emit(format("{}:", have))
                 self.emit("movq (%rax), %rdx")
-                self.emit("leaq 1(%rdx), %rcx")
-                self.emit("movq %rcx, (%rax)")
-                self.emit(format("imulq ${}, %rdx", stride))
-                self.emit("leaq 16(%rax,%rdx), %rax")
+                self.emit(format("{}:", have))
+                self.emit("incq (%rax)")
+                self.emit_element_address("%rdx", stride)
                 self.store_temp(d, temp_base)
             },
             Inst.Pop(d, c, stride, p) => {
@@ -1066,8 +1063,7 @@ impl CodeGen {
                 self.trap("jz", "__trap_pop", p)
                 self.emit("decq %rcx")
                 self.emit("movq %rcx, (%rax)")
-                self.emit(format("imulq ${}, %rcx", stride))
-                self.emit("leaq 16(%rax,%rcx), %rax")
+                self.emit_element_address("%rcx", stride)
                 self.store_temp(d, temp_base)
             },
             Inst.Print(t, a) => {
@@ -1101,10 +1097,19 @@ impl CodeGen {
         }
     }
 
+    // The address of the element at the index in `at` (which it may change)
+    // of the list in %rax, into %rax.
+    fun emit_element_address(var self, at: str, stride: int32) {
+        if stride == 1 || stride == 2 || stride == 4 || stride == 8 { self.emit(format("leaq 16(%rax,{},{}), %rax", at, stride)) }
+        else {
+            self.emit(format("imulq ${}, {}", stride, at))
+            self.emit(format("leaq 16(%rax,{}), %rax", at))
+        }
+    }
+
     // The index of the instruction of `insts` that the branch `term` can fuse
     // with (MYLA-120): a comparison ending the block whose result only the
-    // branch reads, an integer one or a float `<`, `<=`, `>`, `>=` (MYLA-249;
-    // a float `==` or `!=` needs the parity flag too); -1 when there is none.
+    // branch reads; -1 when there is none.
     fun fused_compare(self, insts: [Inst], term: Term) -> int32 {
         if insts.len() == 0 { return -1 }
         let last = insts.len() - 1
@@ -1122,10 +1127,6 @@ impl CodeGen {
                 },
                 Inst.Cmp(d, op, t, x, y) => {
                     if d != c || self.temp_uses[d] != 1 { return -1 }
-                    match t {
-                        Type.TFloat(w) => { if !(op == "<" || op == "<=" || op == ">" || op == ">=") { return -1 } },
-                        _ => {},
-                    }
                     last
                 },
                 _ => -1,
@@ -1383,6 +1384,10 @@ impl CodeGen {
                 return
             },
             Inst.Cmp(d, op, t, x, y) => {
+                if is_float(t) && (op == "==" || op == "!=") {
+                    self.emit_float_equality_branch(op, t, x, y, term, labels, next, temp_base)
+                    return
+                }
                 let cond = if is_float(t) { self.emit_float_order(op, t, x, y, temp_base) } else { self.emit_int_compare(op, t, x, y, temp_base) }
                 self.jump_on(cond, term, labels, next)
             },
@@ -1404,6 +1409,23 @@ impl CodeGen {
                 if no != next { self.emit(format("jmp {}", labels[no])) }
             },
             _ => {},
+        }
+    }
+
+    // The branch `term` on the float comparison `x op y`, `==` or `!=`
+    // (MYLA-1401). `ucomisd` sets ZF for equal values and, with PF, for a
+    // NaN, which is unequal: two jumps.
+    fun emit_float_equality_branch(var self, op: str, t: Type, x: int32, y: int32, term: Term, labels: [str], next: int32, temp_base: int32) {
+        let Term.Br(c, yes, no) = term else { return }
+        let (equal, unequal) = if op == "==" { (yes, no) } else { (no, yes) }
+        self.uses_float = true
+        let (ra, rb) = self.float_operands(x, y, "%xmm0", temp_base)
+        self.emit(format("{} {}, {}", float_cmp_insn(t), rb, ra))
+        self.emit(format("jne {}", labels[unequal]))
+        if unequal == next { self.emit(format("jnp {}", labels[equal])) }
+        else {
+            self.emit(format("jp {}", labels[unequal]))
+            if equal != next { self.emit(format("jmp {}", labels[equal])) }
         }
     }
 
@@ -3526,41 +3548,6 @@ const REG_MIN_USE: int64 = 4
 // Below it a constant index's offset in its list is part of the operand,
 // whose offset is a signed 32-bit number.
 const MAX_ELEM_OFFSET: int64 = 1073741824
-
-// How many loops each reachable block of `f` is in: a jump back to a block
-// emitted earlier closes a loop over the blocks emitted from there to it.
-#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [], term: Term.Jmp(1) }, IrBlock { insts: [], term: Term.Jmp(2) }, IrBlock { insts: [], term: Term.Br(0, 2, 3) }, IrBlock { insts: [], term: Term.Br(0, 1, 4) }, IrBlock { insts: [], term: Term.Ret(-1) }]), [true, true, true, true, true])[[0, 1, 2, 1, 0]] // L2 loops inside L1..L3
-#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Jmp(1) }]), [true, false])[[0, 0]] // an unreachable block's jump back is no loop
-fun loop_depths(f: IrFunc, reach: [bool]) -> [int32] {
-    var at: [int32] = []
-    var depth: [int32] = []
-    for b in f.blocks {
-        at.push(-1)
-        depth.push(0)
-    }
-    var k = 0
-    while k < f.order.len() {
-        at[f.order[k]] = k
-        k = k + 1
-    }
-    k = 0
-    while k < f.order.len() {
-        let b = f.order[k]
-        if reach[b] {
-            for s in successors(f.blocks[b].term) {
-                if at[s] <= k {
-                    var j = at[s]
-                    while j <= k {
-                        depth[f.order[j]] = depth[f.order[j]] + 1
-                        j = j + 1
-                    }
-                }
-            }
-        }
-        k = k + 1
-    }
-    return depth
-}
 
 // The condition code of a conditional jump taken when `op` holds between
 // two integers (signed or not), as `cmpq %rcx, %rax` compares them.

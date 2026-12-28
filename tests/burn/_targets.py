@@ -75,6 +75,8 @@ SUITES = [
     "tests.burn.test_element_checks",
     # and those made before a loop (MYLA-1919)
     "tests.burn.test_loop_checks",
+    # and what else a loop doesn't do again every turn (MYLA-1401)
+    "tests.burn.test_hot_loops",
     # std.simd's operations, each target's own instructions or the bodies (MYLA-2241)
     "tests.burn.test_simd",
     # and std.int's: rotations, bit counts, the high half of a product (MYLA-2240)

@@ -24,12 +24,13 @@
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, successors, touches, def_counts, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .checker import Type
 
-// `f` with the int32 `+ 1`s that can't overflow done on 64 bits.
+// `f`, which has a loop, with the int32 `+ 1`s that can't overflow done on 64
+// bits.
 #test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), true))[counting_loop(Inst.Bin(6, "+", Type.TInt(64, true), Type.TInt(64, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), true)] // i < n held: i + 1 can't overflow
 #test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), false))[counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), false)] // the body runs where it failed
 #test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 4, Pos { line: 3, col: 9, file: 0 }), true))[counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 4, Pos { line: 3, col: 9, file: 0 }), true)] // i + i may
 pub fun widen_counters(f0: IrFunc) -> IrFunc {
-    if f0.frame || f0.order.len() == 0 || !has_loop(f0) { return f0 }
+    if f0.frame || f0.order.len() == 0 { return f0 }
     let ns = f0.slots.len()
     // the temporaries written once: a fact is keyed by its temporary, which
     // only a single write makes a property of it (today's lowering writes a
@@ -178,7 +179,7 @@ pub fun widen_counters(f0: IrFunc) -> IrFunc {
 // the jump's own, which the terminators alone show.
 #test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9, file: 0 }), true))[true]
 #test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Jmp(1) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[false]
-fun has_loop(f: IrFunc) -> bool {
+pub fun has_loop(f: IrFunc) -> bool {
     var pos: [int32] = []
     for b in f.blocks { pos.push(-1) }
     var k = 0
