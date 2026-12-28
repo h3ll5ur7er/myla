@@ -5,13 +5,14 @@
 // that; "" stands for unknown.
 
 // The name of a named type (`Box` of `Box<int>`), "" for a list, map,
-// tuple or function type.
+// tuple, function or trait object's type.
 #test("Box<int>")["Box"]
 #test("P")["P"]
 #test("[P]")[""]
+#test("any P")[""]
 #test("")[""]
 pub fun base_of(t: str) -> str {
-    if t.len() == 0 || !is_name_start(t[0]) { return "" }
+    if t.len() == 0 || !is_name_start(t[0]) || is_object(t) { return "" }
     var i = 0
     while i < t.len() && t[i] != '<' { i = i + 1 }
     return part(t, 0, i)
@@ -38,10 +39,29 @@ pub fun method_key(t: str) -> str {
     return ""
 }
 
+// Whether `t` is a trait object's type, `any A + m.B<int>` (D898).
+#test("any Shape")[true]
+#test("anyway")[false]
+pub fun is_object(t: str) -> bool {
+    return t.starts_with("any ")
+}
+
+// The traits of a trait object's type, each as written, [] for another
+// type.
+#test("any Read + io.Seek")[["Read", "io.Seek"]]
+#test("any Pairs<int, (A) -> B> + Seek")[["Pairs<int, (A) -> B>", "Seek"]]
+#test("Shape")[[]]
+pub fun object_traits(t: str) -> [str] {
+    if !is_object(t) { return [] }
+    return split_top(part(t, 4, t.len()), '+')
+}
+
 // The type arguments of `Name<A, B>` (top level only).
 #test("Result<[int], (str, E)>")[["[int]", "(str, E)"]]
 #test("P")[[]]
+#test("any Iterator<int>")[[]]
 pub fun type_args(t: str) -> [str] {
+    if is_object(t) { return [] }
     var i = 0
     while i < t.len() && t[i] != '<' { i = i + 1 }
     if i >= t.len() || t[t.len() - 1] != '>' { return [] }
@@ -250,6 +270,9 @@ pub fun sig_param_types(sig: str) -> [str] {
 #test("[T]", "[Vec2]", ["T"], [:])[["T": "Vec2"]]
 #test("Pair<K, V>", "Pair<str, [int]>", ["K", "V"], [:])[["K": "str", "V": "[int]"]]
 #test("T", "", ["T"], [:])[[:]]
+#test("T", "any Shape", ["T"], [:])[["T": "any Shape"]]
+#test("any Source<T>", "any Seek + Source<int>", ["T"], [:])[["T": "int"]]
+#test("[T]", "any Source<int>", ["T"], [:])[[:]]
 pub fun unify(pattern: str, actual: str, names: [str], bound: [str: str]) -> [str: str] {
     var out = bound
     if actual == "" { return out }
@@ -257,6 +280,11 @@ pub fun unify(pattern: str, actual: str, names: [str], bound: [str: str]) -> [st
         if n == pattern {
             if !out.contains(n) { out[n] = actual }
             return out
+        }
+    }
+    for p in object_traits(pattern) {
+        for x in object_traits(actual) {
+            if base_of(p) == base_of(x) { out = unify(p, x, names, out) }
         }
     }
     let ps = list_or_args(pattern)

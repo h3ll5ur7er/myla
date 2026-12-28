@@ -23,7 +23,7 @@ from ...selfhost.ast import Program, Decl, DeclKind, FunData, TypeExpr, TypeKind
 from .symbols import Symbol, SymKind, Range, module_outline, outline_parsed, type_str, is_priv_detail, without_priv, is_view_detail, kind_eq
 from .text import LineIndex, line_index, code_points, Pos
 from .calls import param_labels, param_name
-from .types import base_of, method_key, type_args, index_of, suffix_type, iter_of, success_of, result_of, header_params, subst, is_builtin_type, tuple_elems, sig_type_params, sig_param_types, unify
+from .types import base_of, method_key, type_args, index_of, suffix_type, iter_of, success_of, result_of, header_params, subst, is_builtin_type, tuple_elems, sig_type_params, sig_param_types, unify, is_object, object_traits
 
 pub enum DefKind {
     Global(SymKind),       // a declaration of some file
@@ -897,11 +897,7 @@ impl Resolver {
     // Each method of an impl of the trait `tr` with the trait's method it
     // implements (MYLA-1261: a rename of one renames the other).
     fun link_methods(var self, tr: str, methods: [FunData]) {
-        var members: [Def] = []
-        match self.globals.get(tr) {
-            Some(g) => { members = g.members },
-            None => { members = self.module_trait_members(tr) },
-        }
+        let members = match self.global_of_type(tr) { Some(g) => g.members, None => [] }
         if members.len() == 0 { return }
         for m in methods {
             let k = self.ident_after(m.line, m.col, m.name)
@@ -1439,6 +1435,7 @@ impl Resolver {
             }
             i += 1
         }
+        if pick >= 0 && members[pick].path == "" { return }      // the prelude's: declared in no file
         if pick >= 0 && !self.used.contains(k) {
             self.used[k] = true
             self.uses.push(Use { range: self.range_of(k), def: members[pick] })
@@ -1526,39 +1523,42 @@ impl Resolver {
         return out
     }
 
-    // The members reached through the type named `name` itself: an enum's
-    // variants, and the methods of its impls (static ones among them).
-    // The members of the trait a bound names through a module, `json.ToJson`
-    // of `T: json.ToJson` (MYLA-398's follow-up): none for another name.
-    fun module_trait_members(var self, b: str) -> [Def] {
-        var dot = -1
-        var i = 0
-        while i < b.len() {
-            if b[i] == '.' { dot = i }
-            i += 1
-        }
-        if dot <= 0 { return [] }
-        let m = b[:dot]
-        if !self.modules.contains(m) { return [] }
-        let file = self.modules[m]
-        return match self.exports(file, 4).get(b[dot + 1:]) {
-            Some(g) => g.members,
-            None => [],
-        }
-    }
-
     // The members of the traits the bounds `bounds` name (`Zero + Add`).
     fun bound_members(var self, bounds: str) -> [Def] {
         var out: [Def] = []
         for b in split_bounds(bounds) {
-            match self.globals.get(b) {
+            match self.global_of_type(b) {
                 Some(g) => { for m in g.members { out.push(m) } },
-                None => { for m in self.module_trait_members(b) { out.push(m) } },
+                None => {},
             }
         }
         return out
     }
 
+    // The methods of a trait object of the type `t` (`any Source<int> +
+    // m.Area`, D898): those of all its traits, each trait's type parameters
+    // replaced by its arguments.
+    fun object_members(var self, t: str) -> [Def] {
+        var out: [Def] = []
+        for tr in object_traits(t) {
+            match self.global_of_type(base_of(tr)) {
+                Some(g) => {
+                    let names = header_params(g.def.detail)
+                    let args = type_args(tr)
+                    for m in g.members {
+                        var method = m
+                        method.detail = subst(m.detail, names, args)
+                        out.push(method)
+                    }
+                },
+                None => { out.extend(prelude_methods(tr)) },
+            }
+        }
+        return out
+    }
+
+    // The members reached through the type named `name` itself: an enum's
+    // variants, and the methods of its impls (static ones among them).
     fun members_named(self, name: str) -> [Def] {
         var out: [Def] = []
         match self.globals.get(name) {
@@ -1629,6 +1629,12 @@ impl Resolver {
         let t = self.unalias(t0)
         if t == "" { return None }
         var out: [Def] = []
+        if is_object(t) {
+            for m in self.object_members(t) {
+                if only == "" || m.name == only { out.push(m) }
+            }
+            return Some(out)
+        }
         let b = base_of(t)
         // a type parameter's: its bounds' traits' methods (`x.area()` with
         // `x: T`, `T: Shape`)
@@ -2075,6 +2081,23 @@ fun is_implicit(e: Expr) -> bool {
         ExprKind.Call(c, a, t) => is_implicit(c),
         _ => false,
     }
+}
+
+// The methods of the prelude's trait `tr` that an object may have, which no
+// file declares: their path is "".
+#test("Iterator<str>")[["fun next(var self) -> Option<str>"]]
+#test("Format")[["fun format(self, spec: str) -> str"]]
+#test("Shape")[[]]
+fun prelude_details(tr: str) -> [str] {
+    let args = type_args(tr)
+    if base_of(tr) == "Iterator" && args.len() == 1 { return [f"fun next(var self) -> Option<{args[0]}>"] }
+    if tr == "Format" { return ["fun format(self, spec: str) -> str"] }
+    return []
+}
+
+fun prelude_methods(tr: str) -> [Def] {
+    let name = if tr == "Format" { "format" } else { "next" }
+    return prelude_details(tr).map((d) => Def { name: name, path: "", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Method), detail: d, ty: "" })
 }
 
 fun kind_is_impl(k: SymKind) -> bool {
