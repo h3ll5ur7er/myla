@@ -60,6 +60,7 @@ fun main() {
 - The kinds are called variants. A variant may carry values, its payload, by position. For named parts, let it carry a struct.
 - Build one with the enum's name and a dot: `Shape.Circle(1.0)`, `Shape.Dot`. Only `Some`, `None`, `Ok` and `Err` go without.
 - Variants are separated by commas or line breaks.
+- An enum lists all its kinds in one place. For a list that types written later can join, use a trait object, `any Shape` ([[Language/Methods-and-traits#trait-objects]]).
 - An enum can be generic (`enum Tree<T> { … }`) and can contain itself:
 
 ```myla

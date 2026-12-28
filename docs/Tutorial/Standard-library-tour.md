@@ -1,6 +1,6 @@
 # A tour of the standard library
 
-Lesson 20 of the [[Tutorial]].
+Lesson 21 of the [[Tutorial]].
 
 Much of what a program needs has been written already. The standard library comes with Myla: you import a module and use it. This lesson shows what is there, so that you know where to look. You needn't remember the details; every module has a page in the [[Language/Standard-library|reference]].
 

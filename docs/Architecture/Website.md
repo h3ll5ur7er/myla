@@ -53,6 +53,8 @@ The app's `DocContentComponent` sets the HTML and mounts an editor on each examp
 - **Actions:** Run, Test (when the code has `#test` cases), Check (for `check` and `error` examples), Reset, Copy, and Open in the playground, which carries the code in the URL. Ctrl+Enter does the editor's main action. Diagnostics from `play check` show as you type.
 - **Output:** shown while the program runs (the worker posts each write to stdout and stderr), and kept when a Stop or the time limit ends it; compared with the example's expected output when it has one. A stack overflow says that a browser goes about 200 calls deep (a Web Worker's stack), `myla run` about 2,400 and a built program far more.
 
+`play.wasm` checks and interprets (`play check`, `run`, `test`: `cmd_interp` and `cmd_test`); nothing is compiled in the page. So what `myla interp` runs, the site runs, whatever the native back ends can build: trait objects, for one.
+
 `ToolchainService` fetches and compiles `play.wasm` once and shares the compiled module with Web Workers (`public/play/worker.mjs`).
 - **Checks** go to one worker that lives on.
 - **Runs and tests** each get a worker of their own. A Stop, or the time limit of 10 seconds, terminates it, so a program that never ends doesn't hang the page. What it printed until then came to the page as it was written (`{id, stream, bytes}` messages; `Printed` in `toolchain.service.ts`), at a cost of about a third more time for a program that prints 20,000 lines.

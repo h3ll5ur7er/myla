@@ -302,6 +302,30 @@ class Reference(unittest.TestCase):
                 f"{bad}: the package in '{shown(os.path.join(tmp, 'my-app'))}' has no name: its folder's name 'my-app' is not a"
                 " valid package name; set one in its myla.toml ([package] name = \"my_app\")\n", 1))
 
+    def test_tools_doc_shows_a_trait_object_s_type(self) -> None:
+        # MYLA-2446: `any A + m.B` in a parameter, a result, a field, an
+        # alias and a trait's method
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "plain", "objects.my")
+            os.makedirs(os.path.dirname(path))
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("import std.io as io\n"
+                         "pub trait Shape {\n    fun joined(self, other: any Shape) -> any Shape\n}\n"
+                         "pub struct Scene { front: any Shape, rest: [any Shape] }\n"
+                         "pub typealias Source = any io.Read + io.Seek\n"
+                         "// The rows of `r`.\n"
+                         "pub fun rows(r: any io.Read + io.Seek, make: (int) -> any Shape) -> Option<any Iterator<int>> {\n    return None\n}\n")
+            out = os.path.join(tmp, "api.json")
+            p = subprocess.run([myla_tool("tools/doc/main.my", "doc"), "-o", out, path], capture_output=True, text=True, timeout=300)
+            self.assertEqual((p.stderr, p.returncode), ("", 0))
+            with open(out, encoding="utf-8") as fh:
+                items = {i["name"]: i for i in json.load(fh)[0]["items"]}
+        self.assertEqual(items["rows"]["signature"],
+                         "fun rows(r: any io.Read + io.Seek, make: (int) -> any Shape) -> Option<any Iterator<int>>")
+        self.assertEqual(items["Shape"]["members"][0]["signature"], "fun joined(self, other: any Shape) -> any Shape")
+        self.assertEqual([m["signature"] for m in items["Scene"]["members"]], ["front: any Shape", "rest: [any Shape]"])
+        self.assertIn("any io.Read + io.Seek", items["Source"]["signature"])
+
     def test_the_ui_library_s_page_names_every_public_item(self) -> None:
         # docs/Language/UI-library.md (MYLA-1188) is written by hand from
         # lib/ui; tools/doc lists what is `pub` there (and each impl's

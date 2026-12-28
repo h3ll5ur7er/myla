@@ -46,6 +46,8 @@ fun main() {
 
 All bounds are on [[Language/Methods-and-traits#bounds]].
 
+In each call, `T` is one type. For values of different types together, such as a list of different shapes, use a trait object, `[any Shape]`: [[Language/Methods-and-traits#trait-objects]].
+
 ## Generic types
 
 ```myla
@@ -164,6 +166,7 @@ fun main() {
 
 ## Pitfalls
 
+- **Different types for one `T`**: with `fun largest<S: Shape>(xs: [S])`, `largest([square, circle])` is a `type mismatch`. Give the list its type first: `let xs: [any Shape] = [square, circle]`.
 - **`mk::<int>()`**: `expected newline, ';' or '}', found ':'`. Write `mk<int>()`.
 - **`let x = mk()`** with nothing to go by: `cannot infer type parameter(s) T for 'mk' from the arguments; add a type annotation to guide inference`.
 - **`print(x)` of a `T`**: `print() cannot print a value of type 'T'`. Add the bound `T: Format`.
@@ -173,4 +176,4 @@ fun main() {
 
 ## See also
 
-[[Language/Methods-and-traits]], [[Language/Types]], the lesson [[Tutorial/Generics-and-traits]].
+[[Language/Methods-and-traits]], [[Language/Types]], the lessons [[Tutorial/Generics-and-traits]] and [[Tutorial/Values-of-different-types]].

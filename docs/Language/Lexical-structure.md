@@ -88,7 +88,7 @@ import from const break continue if else while for in true false
 bool str int8 int16 int32 int64 uint8 uint16 uint32 uint64
 ```
 
-`defer`, `priv`, `view`, `state`, `body`, `key` and `action` are keywords only in the place where they have a meaning; elsewhere they are ordinary names.
+`defer`, `priv`, `any`, `view`, `state`, `body`, `key` and `action` are keywords only in the place where they have a meaning; elsewhere they are ordinary names.
 
 `int`, `float`, `float32`, `float64`, `char`, `StringBuilder`, `Option`, `Result`, `Some`, `None`, `Ok` and `Err` are names that every program has. `_` alone means "anything" in a pattern, and an open argument in a call ([[Language/Expressions-and-operators#pipelines-composition-partial-application]]).
 

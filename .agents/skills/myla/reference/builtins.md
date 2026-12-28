@@ -205,6 +205,14 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 - You may add an inherent impl to a type imported from another module.
 - A method may share a field's name (`c.keys` is the field, `c.keys()` the method), unless the field holds a function.
 
+**Trait objects** (`selfhost/objects.my`: `resolve_object`, `infer_as`, `object_method_call`; D897 to D906, D930 to D933)
+- `any A + B` is a value of any type that has the traits. The order doesn't matter; a trait named twice, or two traits with a method of one name, is an error at the type.
+- A trait qualifies as a whole: no `Self` but the receiver, no function without `self` (`the trait 'Zero' can't be used as a type: 'zero' has no 'self', …`). So `Eq`, `Ord`, `Hash` and the operators' traits don't, `Format`, `Iterator<T>`, `io.Read`, `io.Write`, `io.Seek` and `json.ToJson` do. A generic trait needs its arguments (`any Iterator<int>`).
+- A value becomes an object by itself where the expected type is one; elsewhere `x as any A`. Never a list, map, option, tuple or function as a whole (the help writes the `map` or the lambda). `let s: any Shape = largest(a, b)` with two circles is `largest<Circle>`, its result converted (D932). `any A + B` becomes `any A` by itself, not the other way.
+- It is a value: a copy, a capture and a task get their own, and a `var self` method needs a `var` place. To share one, use an actor (which can't implement a trait).
+- It has its traits' methods and nothing else: no field, no `==` or `<`, no map key, no cast or pattern back to the type inside, no impl of its own, no `const`, no expected value of a `#test`. It prints with `Format` among its traits.
+- `any Shape` meets `T: Shape`, so generic functions take it, one instance for all types.
+
 ## Modules (`loader.my`: `resolve`, `descend`, `build_exports`, `build_bindings`, `Renamer.module_type`, `module_access`)
 
 | Form | Binds |
@@ -267,6 +275,11 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | `a lambda can't 'break' out of a loop around it` | a lambda is a function of its own: return a value and `break` after the call |
 | `cannot infer the type of lambda parameter 'x'; annotate it (e.g. 'x: int')` | |
 | `type parameter 'T' has no method 'm': it has no bounds …` / `… requires the bound 'T: Ord'` | add the bound |
+| `'Shape' is a trait, not a type` | `any Shape`, or a bound `<T: Shape>` |
+| `the trait 'X' can't be used as a type: …` | a bound, or give the trait's method `any X` in place of `Self` |
+| `type mismatch: 'Square' vs 'Circle'` in a list or between branches, with `both implement 'Shape'` | write the type: `let xs: [any Shape] = […]` |
+| `expected '[any Shape]', found '[Circle]'` | `circles.map((x) => x as any Shape)` |
+| `'any Shape' has no field 'r': it has the methods of 'Shape'`, `cannot cast from 'any Shape' to 'Circle'` | a method in the trait |
 | `type 'X' does not satisfy the bound 'T: Ord' required by 'f'` (then `: 'Tr' is implemented for 'str' and 'P'` where at most four types are, MYLA-1700) | implement the trait for `X`, or pass one of those: `f"{n}"` for a lib/ui label |
 | `impl of trait 'Tr' for 'P' is missing method(s): a, b` / `declares method(s) not in the trait` / `does not match the trait signature (expected '(P) -> P')` | |
 | `a loop over the map '[str: int32]' visits its keys, of type 'str', not its entries` | `for (k, v) in m.items()` |
@@ -277,6 +290,44 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 Up to 20 errors are reported (`MAX_ERRORS`), one per function body. A declaration that fails to resolve is dropped quietly, so no follow-on errors appear (`poisoned`). Warnings (`warning[primitive]`, `warning[reentrancy]`, `warning[unused_result]`) don't fail a check.
 
 ## Checked examples
+
+```myla
+trait Shape {
+    fun area(self) -> int
+    fun grow(var self, by: int)
+}
+
+struct Square { side: int }
+struct Strip { length: int }
+
+impl Shape for Square {
+    fun area(self) -> int { return self.side * self.side }
+    fun grow(var self, by: int) { self.side += by }
+}
+
+impl Shape for Strip {
+    fun area(self) -> int { return self.length }
+    fun grow(var self, by: int) { self.length += by }
+}
+
+fun largest<S: Shape>(shapes: [S]) -> S {
+    var best = shapes[0]
+    for s in shapes { if s.area() > best.area() { best = s } }
+    return best
+}
+
+fun main() {
+    var shapes: [any Shape] = [Square { side: 2 }, Strip { length: 3 }]     // each converts by itself
+    shapes.extend([Square { side: 1 }].map((s) => s as any Shape))          // a list that exists: element by element
+    let before = shapes
+    shapes[1].grow(9)                                                       // a copy in `before` stays as it was
+    print(shapes.map((s) => f"{s.area()}").join(" "))
+    print(largest(shapes).area() - largest(before).area())                  // `any Shape` meets the bound
+}
+// output:
+// 4 12 1
+// 8
+```
 
 ```myla
 trait Zero {

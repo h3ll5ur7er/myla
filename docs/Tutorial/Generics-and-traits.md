@@ -236,7 +236,7 @@ fun main() {
 - **Using `>` on a `T` without a bound**: `operator '>' on a value of type parameter 'T' requires the bound 'T: Ord'`.
 - **A method missing in the `impl`**: `impl of trait 'Animal' for 'Dog' is missing method(s): sound`.
 - **Writing a body in the trait**: only the first line of each method stands there.
-- **A list of different animals**: all elements have one type. Use an enum with a variant for each kind.
+- **A list of different animals**: `[Dog { name: "Rex" }, Duck {}]` alone is a `type mismatch`. The next lesson shows how to keep them together.
 
 ## Summary
 
@@ -248,4 +248,4 @@ fun main() {
 
 [[Language/Generics]], [[Language/Methods-and-traits#traits]], [[Language/Methods-and-traits#operator-overloading]].
 
-Next: [[Tutorial/Functions-as-values]].
+Next: [[Tutorial/Values-of-different-types]].
