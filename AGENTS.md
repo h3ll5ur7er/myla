@@ -22,4 +22,4 @@ The seeds `bootstrap/seed.s`, `bootstrap/seed-aarch64.s` and `bootstrap/seed-win
 
 For every programming task: write the test first where it makes sense (soft TDD) and see it fail; before reporting that you are done, self-review the whole diff and improve or clean up what you find; then report with concrete evidence (test results before/after, measurements, program output, the bootstrap fixed point). Details: `docs/Development/Conventions.md`.
 
-When decisions wait for the owner's word, present them as one short table: the decision's number, a short description, the recommendation, the reason, and the alternatives. No prose around it beyond what the table can't hold.
+When decisions wait for the owner's word, present them as one short table: the decision's number, a short description, the recommendation, the reason, and the alternatives. No prose around it beyond what the table can't hold. If a decision has implications that aren't obvious but could have a large impact, point them out after the table.
