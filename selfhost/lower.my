@@ -82,7 +82,7 @@ struct LoopTarget { cont: int32, brk: int32, owners: int32, temps: int32 }
 // `frame_fn`: an async function's frame function (D90), `result` the slot its
 // result goes to (-1: none); `tasks`: the child tasks of the open scopes;
 // `actor_self`: the slot of an actor method's `self`, whose actor its frame
-// function holds between suspensions (D92), or -1; `deep_res`: an actor
+// function holds between suspensions (D92), or -1; `deep_res`: an actor's async
 // method's result is copied deeply before it leaves the actor (D92).
 // `scope_ids`: the open scopes' indices in `f.scope_parent` (MYLA-183).
 // `checked`: integer overflow traps here (D175's checked build, but not in
@@ -377,16 +377,11 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
         lw.actor_off = actor_record_offset(cg, lw.f.slots[lw.actor_self].ty)
         lw.enter_self()
     }
-    // an actor method's arguments and result are copied deeply, as they
-    // cross between the caller and the actor (D92)
-    if actor_method {
-        lw.deep_res = match ret { Some(t) => cg.owns_heap(t) && !is_actor_t(t), None => false }
-        var pi = 1
-        while pi < fd.params.len() {
-            let pt = subst_type(sig.params[pi], cg.subst)
-            if cg.owns_heap(pt) && !is_actor_t(pt) { lw.deep_param(cg, fd.params[pi].name, pt) }
-            pi = pi + 1
-        }
+    // an actor's async method copies its result deeply before it leaves the
+    // actor for its caller (D92); its arguments were copied by the call, and
+    // so is a synchronous method's result (`actor_call`)
+    if frame && actor_method {
+        lw.deep_res = match ret { Some(t) => copied_across(cg, t), None => false }
     }
     match fd.body {
         Some(b) => {
@@ -403,6 +398,15 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     lw.exit_fn(-1, true)
     if lw.err != "" { return Err(Unlowered { why: lw.err, at: lw.at }) }
     return Ok(Lowered { f: lw.f, lams: lw.lams, partials: lw.partials, fnvals: lw.fnvals, refused: lw.refused, wants: lw.wants, objects: lw.objects })
+}
+
+// Whether a value of type `t` crosses into or out of an actor as a deep copy
+// (D92): one that owns heap values, but an actor's handle, which is shared.
+#test(codegen_on("[int]"), Type.TStr)[true]
+#test(codegen_on("[int]"), Type.TInt(32, true))[false]
+#test(codegen_on("[int]"), Type.TActor("Account", []))[false]
+fun copied_across(cg: CodeGen, t: Type) -> bool {
+    return cg.owns_heap(t) && !is_actor_t(t)
 }
 
 // The IR of a lambda's body, lifted into `job.lifted` (MYLA-106): called with
@@ -2024,7 +2028,9 @@ impl Lower {
             _ => {},
         }
         // a call through an async function value
-        let via = self.frame_of_value(cg, op)
+        self.begin_temps()
+        let via = self.frame_of_value(cg, op, self.actor_self >= 0 && !cg.wasm)
+        self.end_temps()
         if via >= 0 {
             let held = self.run_frame(cg, k, name, via, "__resume", cg.has_type(op.id), cg.type_of(op.id), false)
             return
@@ -2085,29 +2091,34 @@ impl Lower {
             argv[0] = self.fixed_receiver(cg, argv[0], op.id)
             back = true
         }
+        // what leaves this actor or enters another is copied deeply here
+        // (`crossing`): the callee runs while others use this actor's state
+        let crosses = !cg.wasm && (self.actor_self >= 0 || (sig.has_decl && has_receiver(sig.decl) && is_actor_t(ct.params[0])))
         var vals: [int32] = []
         var i = 0
+        // the copies and the arguments' temporaries go once the frame has its
+        // own references, before anything else runs
+        self.begin_temps()
         while i < argv.len() && i < ct.params.len() {
-            if !lowerable(cg, ct.params[i]) {
+            let pt = ct.params[i]
+            if !lowerable(cg, pt) {
                 let d = self.unsupported("a call with an argument of that type")
                 return
             }
-            if i == 0 && in_actor {
-                // the method runs off the actor: a copy of its own, deep, so
-                // it shares no counts with the actor's state (D92)
-                let t0 = ct.params[0]
-                let tmp = self.new_slot("__receiver", t0, cg.size(t0), -1, cg.owns_heap(t0))
-                let dst = self.slot_addr(tmp)
-                self.add(Inst.Copy(dst, self.addr(cg, argv[0]), cg.size(t0)))
-                self.retain(cg, t0, dst)
-                if cg.owns_heap(t0) { self.add(Inst.Deep(t0, dst)) }
-                self.own_temp(tmp)
-                vals.push(self.slot_addr(tmp))
-            } else if is_aggregate(ct.params[i]) { vals.push(self.addr(cg, argv[i])) } else { vals.push(self.expr(cg, argv[i])) }
+            if crosses && copied_across(cg, pt) {
+                let c = self.crossing(cg, argv[i], pt, "__crossing")
+                if is_aggregate(pt) { vals.push(self.slot_addr(c)) } else { vals.push(self.read_cell(c)) }
+            } else if is_aggregate(pt) { vals.push(self.addr(cg, argv[i])) } else { vals.push(self.expr(cg, argv[i])) }
             i = i + 1
         }
         let fr = self.temp(Type.TPtr)
         self.add(Inst.Call(fr, ct.name + "__new", vals))
+        self.end_temps()
+        // the receiver moves into the frame: the place, which nobody reads
+        // while this function waits, lets go of its value, so that the
+        // method's writes don't copy what the two would share (MYLA-2487). An
+        // actor's keeps it, as the actor's other calls read it meanwhile
+        if back && !in_actor { self.drop_place(cg, argv[0], ct.params[0]) }
         var rt = Type.TBool
         var has = false
         var self_off = FRAME_RESULT
@@ -2124,24 +2135,37 @@ impl Lower {
         }
         let held = self.run_frame(cg, k, name, fr, ct.name, has, rt, back)
         if back {
-            // the receiver's old value goes, the method's `self` moves in,
-            // then the callee's frame (kept by `run_frame` for it) is freed
+            // the method's `self` moves back in, then the callee's frame (kept
+            // by `run_frame` for it) is freed
             let done = self.temp(Type.TPtr)
             self.add(Inst.Load(done, held))
             let t = ct.params[0]
-            let local = match argv[0].kind {
-                ExprKind.Name(n) => self.lookup(n)
-                _ => -1
-            }
-            if local >= 0 && self.f.slots[local].owns {
-                self.add(Inst.DropSlot(t, local))
-                self.add(Inst.Copy(self.slot_addr(local), self.offset(done, self_off), cg.size(t)))
-            } else {
-                let dst = self.value_place(cg, t, argv[0])
-                self.replace_value(cg, t, dst, self.offset(done, self_off))
-            }
+            let local = self.owned_local(argv[0])
+            let dst = if local >= 0 { self.slot_addr(local) } else { self.value_place(cg, t, argv[0]) }
+            if in_actor { self.release_value(cg, t, dst) }
+            self.add(Inst.Copy(dst, self.offset(done, self_off), cg.size(t)))
             self.add(Inst.Rt(-1, "__free", [done]))
         }
+    }
+
+    // The slot of the local variable `e` that owns its value, or -1.
+    #test(lower_on(), expr_of("a.b[0]"))[-1]
+    fun owned_local(self, e: Expr) -> int32 {
+        let s = match e.kind {
+            ExprKind.Name(n) => self.lookup(n)
+            _ => -1
+        }
+        return if s >= 0 && self.f.slots[s].owns { s } else { -1 }
+    }
+
+    // The value of type `t` at the place `e` released: another moves in next.
+    fun drop_place(var self, cg: CodeGen, e: Expr, t: Type) {
+        let local = self.owned_local(e)
+        if local >= 0 {
+            self.add(Inst.DropSlot(t, local))
+            return
+        }
+        if cg.owns_heap(t) { self.release_value(cg, t, self.value_place(cg, t, e)) }
     }
 
     // Whether `e` is a local variable or a field of one, through structs
@@ -2234,51 +2258,37 @@ impl Lower {
         return self.held_operand(cg, idx, nm)
     }
 
-    // The parameter `name` (of type `t`) of an actor's method as a deep copy
-    // of its own (D92): in place when its slot owns its value, else a new
-    // owned slot copied from the borrowed one.
-    fun deep_param(var self, cg: CodeGen, name: str, t: Type) {
-        let s = self.lookup(name)
-        if self.f.slots[s].owns {
-            // an owned argument that isn't held inline (a string, list or
-            // map passed owned, MYLA-127) is the cell itself in its slot, not
-            // an address to read through: the slot's own address (H2)
-            if self.f.slots[s].inline { self.add(Inst.Deep(t, self.slot_addr(s))) }
-            else {
-                let a = self.temp(Type.TPtr)
-                self.add(Inst.Addr(a, s))
-                self.add(Inst.Deep(t, a))
-            }
-            return
-        }
-        let c = self.value_slot(cg, name, t, true)
+    // The value of `e`, of type `t`, on its way out of an actor or into one: a
+    // deep copy (D92) in a new slot `nm`, a temporary of the statement. Made
+    // while this function still holds its own actor, whose state may share the
+    // cells `e` holds and which others use once it is left: their counts are
+    // plain ones (MYLA-2485).
+    fun crossing(var self, cg: CodeGen, e: Expr, t: Type, nm: str) -> int32 {
+        let slot = self.scoped_slot(cg, nm, t, true)
         if is_aggregate(t) {
-            var src = -1
-            if self.f.slots[s].inline { src = self.slot_addr(s) }
-            else {
-                src = self.temp(Type.TPtr)
-                self.add(Inst.Load(src, s))
-            }
-            let dst = self.slot_addr(c)
+            let src = self.operand_addr(cg, e, [])
+            let took = self.took(cg, t, src)
+            let dst = self.slot_addr(slot)
             self.add(Inst.Copy(dst, src, cg.size(t)))
-            self.retain(cg, t, dst)
+            if !took { self.retain(cg, t, dst) }
         } else {
-            let v = self.temp(t)
-            self.add(Inst.Load(v, s))
-            self.add(Inst.Store(c, v))
-            self.retain(cg, t, v)
+            let v = self.expr(cg, e)
+            self.add(Inst.Store(slot, v))
+            self.retain_or_take(cg, t, v)
         }
-        self.add(Inst.Deep(t, self.slot_addr(c)))
-        self.declare_as(name, c, true)
-        self.own(c)
-        self.add(Inst.Bind(name, c))
+        self.add(Inst.Deep(t, self.slot_addr(slot)))
+        self.own_temp(slot)
+        return slot
     }
 
     // `let name = await recv.m(args)` of an actor's synchronous method (D92):
     // the receiver and the arguments into slots of their own while this
-    // function still holds its own actor, which it leaves; the call made in
-    // the receiver's actor, entered and left around it; then a turn for the
-    // others, and its own actor entered again. False when `op` isn't one.
+    // function still holds its own actor, the arguments as deep copies
+    // (`crossing`); its actor left, the call made in the receiver's, entered
+    // and left around it, the result copied deeply (it may share the state's
+    // cells, D92) and the arguments' copies gone before it is left (the state
+    // may hold them now); then a turn for the others, and its own actor entered
+    // again. False when `op` isn't one.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), stmt_of("x = x + 1"), "let", "b", expr_of("a.b[0]"))[false]
     fun actor_call(var self, cg: CodeGen, s: Stmt, k: str, name: str, op: Expr) -> bool {
         match op.kind {
@@ -2290,10 +2300,12 @@ impl Lower {
                         let rs = self.held_value(cg, recv, format("%actor{}", op.id))
                         var args2: [Expr] = []
                         var i = 0
+                        self.begin_temps()
                         while i < args.len() {
                             let a = args[i]
                             let an = format("%arg{}_{}", op.id, i)
-                            let held = self.held_value(cg, a, an)
+                            let pt = cg.type_of(a.id)
+                            if copied_across(cg, pt) { self.declare_as(an, self.crossing(cg, a, pt, an), false) } else { let held = self.held_value(cg, a, an) }
                             args2.push(Expr { id: a.id, line: a.line, col: a.col, sp: a.sp, kind: ExprKind.Name(an) })
                             i = i + 1
                         }
@@ -2305,9 +2317,12 @@ impl Lower {
                         self.enter_actor(rs, off)
                         if cg.has_type(op.id) {
                             self.stmt_body(cg, Stmt { id: s.id, line: s.line, col: s.col, sp: s.sp, kind: StmtKind.VarDecl(k, name, None, op2) })
+                            let rt = cg.type_of(op.id)
+                            if copied_across(cg, rt) { self.add(Inst.Deep(rt, self.slot_addr(self.lookup(name)))) }
                         } else {
                             self.discard(cg, op2)
                         }
+                        self.end_temps()
                         self.leave_actor(rs, off)
                         self.yield_turn()
                         self.enter_self()
@@ -2473,9 +2488,11 @@ impl Lower {
 
     // The frame a call through an async function value makes (its code, the
     // async function's `__new`, takes the environment and the arguments),
-    // or -1 when `op` is no such call.
-    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"))[-1]
-    fun frame_of_value(var self, cg: CodeGen, op: Expr) -> int32 {
+    // or -1 when `op` is no such call. `crosses`: the call leaves an actor,
+    // so the function value, whose captures its frame reads, and the
+    // arguments go as deep copies (`crossing`).
+    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), false)[-1]
+    fun frame_of_value(var self, cg: CodeGen, op: Expr, crosses: bool) -> int32 {
         if !cg.frames { return -1 }
         match op.kind {
             ExprKind.Call(callee, args, _) => {
@@ -2492,11 +2509,14 @@ impl Lower {
                 let ft = self.place_type(cg, callee)
                 if !is_async_t(ft) || !lowerable(cg, ft) { return -1 }
                 let params = tfunc_params(ft)
-                let fv = self.operand_addr(cg, callee, args)
+                let fv = if crosses { self.slot_addr(self.crossing(cg, callee, ft, "__crossing")) } else { self.operand_addr(cg, callee, args) }
                 var vals: [int32] = []
                 var i = 0
                 while i < args.len() && i < params.len() {
-                    if is_aggregate(params[i]) { vals.push(self.operand_addr(cg, args[i], args[i + 1:])) } else { vals.push(self.operand(cg, args[i], args[i + 1:])) }
+                    if crosses && copied_across(cg, params[i]) {
+                        let c = self.crossing(cg, args[i], params[i], "__crossing")
+                        if is_aggregate(params[i]) { vals.push(self.slot_addr(c)) } else { vals.push(self.read_cell(c)) }
+                    } else if is_aggregate(params[i]) { vals.push(self.operand_addr(cg, args[i], args[i + 1:])) } else { vals.push(self.operand(cg, args[i], args[i + 1:])) }
                     i = i + 1
                 }
                 let fr = self.temp(Type.TPtr)
@@ -2519,7 +2539,7 @@ impl Lower {
         // the lambda value released before the child is queued: the child
         // alone then holds its env (D92)
         self.begin_temps()
-        let fr = self.frame_of_value(cg, init)
+        let fr = self.frame_of_value(cg, init, false)
         if fr < 0 {
             let d = self.unsupported("an 'async let' not made a call of an async lambda")
             return
@@ -2665,24 +2685,7 @@ impl Lower {
     // `__finish`, which resumes its caller or ends its task (D90).
     fun exit_fn(var self, v: int32, fall: bool) {
         if !self.frame_fn {
-            var rv = v
-            if self.deep_res {
-                match self.f.ret {
-                    Some(t) => {
-                        if self.sret >= 0 { self.add(Inst.Deep(t, self.slot_addr(self.sret))) }
-                        else if v >= 0 {
-                            // through a slot of its own, which `deep` works on
-                            let r = self.new_slot("__deep_result", t, 8, -1, false)
-                            self.add(Inst.Store(r, v))
-                            self.add(Inst.Deep(t, self.slot_addr(r)))
-                            rv = self.temp(t)
-                            self.add(Inst.Load(rv, r))
-                        }
-                    },
-                    None => {},
-                }
-            }
-            if fall { self.finish(Term.Ret(rv)) } else { self.leave(Term.Ret(rv)) }
+            if fall { self.finish(Term.Ret(v)) } else { self.leave(Term.Ret(v)) }
             return
         }
         if v >= 0 && self.result >= 0 && self.sret < 0 { self.add(Inst.Store(self.result, v)) }
@@ -2702,12 +2705,6 @@ impl Lower {
     // function's owners dropped and the call made in place of the function
     // (`tail_call`).
     fun become_call(var self, cg: CodeGen, e: Expr) {
-        // an actor method's result is copied before it leaves (D92), which a
-        // call in its place would skip: a `return` of the call instead
-        if self.deep_res {
-            self.ret_value(cg, e)
-            return
-        }
         match e.kind {
             ExprKind.Call(callee, args, _) => {
                 self.tail = true
@@ -2935,12 +2932,17 @@ impl Lower {
     // The value of type `t` at `dst` (not a member's box) released, and the
     // one at `src` moved there.
     fun replace_value(var self, cg: CodeGen, t: Type, dst: int32, src: int32) {
+        self.release_value(cg, t, dst)
+        self.add(Inst.Copy(dst, src, cg.size(t)))
+    }
+
+    // The value of type `t` at `at` (not a member's box) released.
+    fun release_value(var self, cg: CodeGen, t: Type, at: int32) {
         if cg.is_boxed(t) {
             // (`drop T [%p]` releases a member, a word pointing at a box)
             self.wants.push(Want { kind: 4, t: t, clone: false })
-            self.add(Inst.Rt(-1, cg.walk_label(t, false), [dst]))
-        } else if cg.owns_heap(t) { self.add(Inst.DropAt(t, dst)) }
-        self.add(Inst.Copy(dst, src, cg.size(t)))
+            self.add(Inst.Rt(-1, cg.walk_label(t, false), [at]))
+        } else if cg.owns_heap(t) { self.add(Inst.DropAt(t, at)) }
     }
 
     // The address of the value itself at the place `e` of the aggregate type
@@ -4148,7 +4150,18 @@ impl Lower {
             self.add_store(p, off + w, self.int_const(0))
             w = w + 8
         }
-        for fi in fields { self.store_member(cg, fi.value, p, cg.field_offset(t, fi.name)) }
+        // a field's value enters the actor: what it was made of stays with the
+        // code here, which goes on while the actor's methods use theirs
+        for fi in fields {
+            let ft = cg.type_of(fi.value.id)
+            var v = fi.value
+            if cg.frames && !cg.wasm && copied_across(cg, ft) {
+                let nm = format("%field{}", v.id)
+                self.declare_as(nm, self.crossing(cg, v, ft, nm), true)
+                v = Expr { id: v.id, line: v.line, col: v.col, sp: v.sp, kind: ExprKind.Name(nm) }
+            }
+            self.store_member(cg, v, p, cg.field_offset(t, fi.name))
+        }
         return self.owned_value(cg, p, t)
     }
 
