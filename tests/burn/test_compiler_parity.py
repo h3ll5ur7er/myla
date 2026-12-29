@@ -6727,6 +6727,72 @@ fun main() {
         "    lets()\n"
         "    loops()\n}\n"
     ),
+    "become_in_an_actor_s_method": """// MYLA-2486: `become` in an actor's method whose result owns memory (a
+// string, a list, a struct, an option) jumps in a program with tasks too: the
+// copy the caller gets is made by its call, not at the method's end
+import std.task as task
+
+struct Row { name: str, cells: [int] }
+
+actor Table { rows: [Row], steps: int }
+
+impl Table {
+    fun words(var self, n: int) -> str {
+        if n == 0 { return f"done {self.steps}" }
+        self.steps += 1
+        become self.words(n - 1)
+    }
+
+    fun row(self, n: int, i: int) -> Row {
+        if n == 0 { return self.rows[i] }
+        become self.row(n - 1, i)
+    }
+
+    fun find(self, n: int, name: str) -> Option<[int]> {
+        if n == 0 { return None }
+        if n < self.rows.len() && self.rows[n].name == name { return Some(self.rows[n].cells) }
+        become self.find(n - 1, name)
+    }
+
+    // by way of a method of its own that isn't a `become`
+    fun cells(self, n: int) -> [int] {
+        let r = self.row(n, 0)
+        return r.cells
+    }
+
+    fun set(var self, i: int, x: int) { self.rows[i].cells[0] = x }
+}
+
+fun shown(xs: [int]) -> str {
+    var out = ""
+    for x in xs { out = out + f"{x} " }
+    return out + "cells"
+}
+
+async fun longest(t: Table, n: int) -> int {
+    return (await t.words(n)).len()
+}
+
+async fun main() {
+    let deep = 20000
+    let t = Table { rows: [Row { name: "a", cells: [1, 2] }, Row { name: "b", cells: [3] }], steps: 0 }
+    async let one = longest(t, deep)
+    async let two = longest(t, deep)
+    let both = await one + await two
+    print(both > 0)
+    print(await t.words(0) == f"done {2 * deep}")
+    // what the caller got stays as it was when the actor changes its own
+    let r = await t.row(deep, 0)
+    let cells = await t.cells(deep)
+    let found = await t.find(deep, "b")
+    await t.set(0, 9)
+    await t.set(1, 8)
+    print(shown(r.cells))
+    print(shown(cells))
+    print(shown(found.unwrap_or([])))
+    print(shown(await t.cells(1)))
+}
+""",
     "become_keeps_the_stack_flat": (
         # MYLA-128, D87: `become` calls in constant stack: direct, mutual,
         # a method, a `var self` method, through a function value (a field
@@ -12597,7 +12663,7 @@ class TestCompilerParity(unittest.TestCase):
                                      (out, "\n".join(err.splitlines()[:2]) + "\n", 1))
 
     def test_become_runs_a_million_deep(self):
-        # MYLA-128, MYLA-131: every `become` of the parity programs jumps, so
+        # MYLA-128, MYLA-131, MYLA-2486: every `become` of the parity programs jumps, so
         # they run a million calls deep in the default stack
         programs = (
             ("become_keeps_the_stack_flat", "0..1000 {", "0..1000000 {",
@@ -12606,6 +12672,7 @@ class TestCompilerParity(unittest.TestCase):
             ("become_passes_aggregates_by_value", "", "",
              "counted 1000000\n3000000\nrs\n2\n1001\n1000\n3000000\n5\ntext!\n"
              "1000004\n11\n10\n13\nk\n"),
+            ("become_in_an_actor_s_method", "", "", "true\ntrue\n1 2 cells\n1 2 cells\n3 cells\n9 2 cells\n"),
             ("become_through_a_partial_application", "", "",
              "s1s1g2s1\n1 s1 2 w17 8 6 t0\n1 b3e5 2 3 4 9 e5\n13\n100c1\n30\n"),
             ("bound_method_become", "100000", "3000000",
@@ -12930,6 +12997,7 @@ class TestCompilerParity(unittest.TestCase):
 # longer holds (a later decision changed its meaning) or there is none (a
 # program added or changed since): its output, pinned here.
 PINNED = {
+    "become_in_an_actor_s_method": "true\ntrue\n1 2 cells\n1 2 cells\n3 cells\n9 2 cells\n",
     # MYLA-2475: new; an internal error natively before
     "var_self_of_a_recursive_enum": 'true (.ax.) ((.ax.)b.)\nfalse .\n(((.a.)c(.d.))m(.x.))\n95\n-1\n5\n(((((.ax.)b.)q.)w.)d.)\n(((.a.)c(.d.))m(.x.)) (((.a.)c(.d.))m(.x.)) ((.ax.)b.) ((.ax.)b.)\n((((.a.)c(.d.))m(.x.))z.) ((((.a.)c(.d.))m(.x.))z.) (((((.ax.)b.)0.)1.)2.) (((.ax.)b.)z.)\n(((((.a.)c(.d.))m(.x.))z.)y.) (((((.a.)c(.d.))m(.x.))z.)y.) ((((((((.ax.)b.)0.)1.)2.)0.)1.)2.) ((((.ax.)b.)z.)y.)\nyy\n1 1 0\n0\n((((.ax.)b.)p.)p2.) ((.ax.)b.) ((((.ax.)b.)p.)p2.) (((.ax.)b.)k.)\n((((.ax.)b.)g.)h.) ((((((.ax.)b.)p.)p2.)g.)h.)\n',
     "var_self_of_mutually_recursive_types": 'jgjgtt. jgt.\n. jgt.\n15 9\n27\n63\n70736841\n3 10\n',

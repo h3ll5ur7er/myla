@@ -18,10 +18,15 @@ awaited slice bounds of M11.
 """
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON, Program, build_and_run_full, selfhost_run, write_program
+from ._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST_TARGET, Program, build_and_run_full, native_build,
+                      selfhost_run, write_program)
+from .test_check_cost import COUNTER, instructions
+
+_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 
 # (name, statement): `{i0}`, `{i1}` an index, `{v}` an int and `{s}` a str
 # value, awaited in the async twin
@@ -194,6 +199,36 @@ class AsyncPlaceWrites(unittest.TestCase):
             path = write_program(tmp, src)
             self.assertEqual(selfhost_run(path), ("3\n3\n2\n", "", 0))
             self.assertEqual(build_and_run_full(Program(path)), ("3\n3\n2\n", "", 0))
+
+    def test_a_receiver_is_right_after_its_method(self):
+        # MYLA-2487: moved into the method's frame and back, seen by nobody:
+        # a variable, a field, a list's element, in an actor's state; the
+        # method suspends, is cancelled, times out, ends by `?`
+        path = os.path.join(_DATA, "async_receivers.my")
+        with open(os.path.join(_DATA, "async_receivers.out"), encoding="utf-8") as fh:
+            want = fh.read()
+        self.assertEqual(selfhost_run(path), (want, "", 0))
+        for _ in range(5):
+            self.assertEqual(build_and_run_full(Program(path)), (want, "", 0))
+
+    @unittest.skipUnless(COUNTER and TEST_TARGET in ("", HOST_TARGET), "no instruction counter (valgrind or perf) here")
+    def test_a_call_costs_the_same_however_long_the_receiver(self):
+        # MYLA-2487: the frame's copy shared the receiver's list, so each push
+        # copied it: four times the instructions for twice the calls
+        src = ("import std.task as task\n\nstruct Buf { b: [uint8] }\n\nstruct Desk { buf: Buf, n: int }\n\n"
+               "impl Buf {\n    async fun put(var self, x: uint8) { self.b.push(x) }\n}\n\n"
+               "async fun main() {\n    async let q = task.yield()\n    await q\n"
+               "    var s = Buf { b: [] }\n    var d = Desk { buf: s, n: 0 }\n    var l = [s, s]\n"
+               "    for i in 0..CALLS { await PLACE.put(1u8) }\n    print(PLACE.b.len())\n}\n")
+        for place in ("s", "d.buf", "l[1]"):
+            with self.subTest(receiver=place), tempfile.TemporaryDirectory() as tmp:
+                counts = []
+                for calls in (10000, 20000):
+                    path = write_program(tmp, src.replace("CALLS", str(calls)).replace("PLACE", place), f"p{calls}.my")
+                    exe = os.path.join(tmp, f"p{calls}")
+                    native_build(Program(path), exe)
+                    counts.append(instructions([exe], tmp))
+                self.assertLess(counts[1], 2.3 * counts[0], counts)
 
 
 if __name__ == "__main__":

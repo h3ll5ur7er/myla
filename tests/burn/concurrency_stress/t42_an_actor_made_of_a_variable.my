@@ -1,0 +1,46 @@
+// As t37, the other way: an actor made of a variable's list, which the code
+// that made it goes on using while the actor works (MYLA-2485).
+import std.task as task
+
+actor Store { xs: [int], name: str }
+
+impl Store {
+    fun touch(self, r: int) -> int {
+        var zs: [[int]] = []
+        for i in 0..r { zs.push(self.xs) }
+        return zs.len()
+    }
+
+    fun grow(var self) -> int {
+        self.xs.push(4)
+        return self.xs.len()
+    }
+}
+
+async fun poke(s: Store, k: int) -> int {
+    var n = 0
+    for i in 0..k { n += await s.touch(20) }
+    return n
+}
+
+fun touch_here(xs: [int], r: int) -> int {
+    var zs: [[int]] = []
+    for i in 0..r { zs.push(xs) }
+    return zs.len()
+}
+
+async fun main() {
+    for round in 0..3 {
+        let xs = [1, 2, 3]
+        let s = Store { xs: xs, name: f"s{round}" }
+        async let a = poke(s, 5000)
+        async let b = poke(s, 5000)
+        var n = 0
+        for i in 0..5000 {
+            n += touch_here(xs, 20)
+            await task.yield()
+        }
+        let sum = n + await a + await b
+        print(f"{sum} {await s.grow()} {xs.len()}")
+    }
+}

@@ -1,6 +1,7 @@
 """The deep-copy generator of the review of 2026-11-12 (`repro-r5/native/gen.py`
 of R5b, D92): every value shape through every hand-over between tasks and
-actors, about 60 each: an actor's store, get, swap and list, forwarding
+actors, about 60 each: an actor's store, get, swap and list, its state lent
+to functions, an actor made of a variable, forwarding
 parameters, `async let` children, a child's result, a channel, `task.all`
 of lambdas, `task.pool`, an async lambda. Each round checks each copy against
 a checksum and counts the bad ones; `run_<shape>` prints the count and an
@@ -228,6 +229,13 @@ impl A_{nm} {{
         await task.yield()
         return chk_{nm}(self.held)
     }}
+    // the state passed on while others may use it (MYLA-2485)
+    async fun lend(self, f: async ({T}) -> int64) -> int64 {{
+        let x = await child_{nm}(self.held)
+        let y = await f(self.held)
+        let z = await echo_{nm}(self.held)
+        return (x + y + chk_{nm}(z)) % 1000003
+    }}
 }}
 
 // forwarding functions: parameters only ever given temporaries / variables / both
@@ -341,6 +349,20 @@ async fun round_{nm}(a: A_{nm}, i: int) -> int {{
     if await a.sum_all() != (em * 2 + e) % 1000003 {{ bad += 1 }}
     if chk_{nm}(pw) != em {{ bad += 1 }}
     await a.clear()
+    // the actor's state lent to functions, twice at a time, as it changes
+    await a.put(mk_{nm}(i))
+    async let l1 = a.lend(child_{nm})
+    async let l2 = a.lend(async (k: {T}) => (chk_{nm}(k) * 3 + chk_{nm}(mut_{nm}(k))) % 1000003)
+    let lent = ((e * 3 + em) % 1000003 * 2 + e) % 1000003
+    if await l1 != lent {{ bad += 1 }}
+    if await l2 != lent {{ bad += 1 }}
+    if await a.sum() != e {{ bad += 1 }}
+    // an actor made of a variable, which then changes
+    var mv = mk_{nm}(i)
+    let made = A_{nm} {{ held: mv, all: [mv, mv], n: 0 }}
+    mv = mut_{nm}(mv)
+    await made.bump()
+    if await made.sum() != em || await made.sum_all() != e * 2 % 1000003 || chk_{nm}(mv) != em {{ bad += 1 }}
     // async let children: the same value twice, changed here meanwhile
     var c0 = mk_{nm}(i)
     async let x = child_{nm}(c0)

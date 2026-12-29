@@ -15,6 +15,8 @@ Add a row at the top with the next number (D960, …; D941 to D943 and D945 to D
 | [D959](#d959) | 2026-12-29 | A `become` can't call or pass on a function value held in something a `become` handed over |  |
 | [D956](#d956) | 2026-12-28 | CI's jobs install Ubuntu packages only through a group of `scripts/ci_packages.py` |  |
 | [D953](#d953) | 2026-12-28 | A compiler bug found while a function is lowered or verified is an `internal error` at the program's place |  |
+| [D952](#d952) | 2026-12-29 | An awaited `var self` call moves its receiver into the frame and back |  |
+| [D951](#d951) | 2026-12-29 | A value that enters or leaves an actor is copied by the call, while the caller still holds its own actor |  |
 | [D950](#d950) | 2026-12-28 | No language feature for a function that is both sync and async |  |
 | [D949](#d949) | 2026-12-28 | `net.LineReader` goes, for one buffered reader over every stream |  |
 | [D948](#d948) | 2026-12-28 | `AsyncRead`, `AsyncWrite` and `Close` in std.io, their methods `read_async` and `write_async` |  |
@@ -795,6 +797,24 @@ Add a row at the top with the next number (D960, …; D941 to D943 and D945 to D
 **Decision.** *(proposed; built by [[MYLA-1240]])* With a note that the bug is the compiler's, and nothing is built; a broken invariant inside a back end still panics, naming the function being compiled and its place.
 
 **Rationale.** The user can find the construct and write around it, and one build reports several. Alternative: a panic at the compiler's own line, as before.
+
+<a id="d952"></a>
+### D952: An awaited `var self` call moves its receiver into the frame and back
+
+*2026-12-29*
+
+**Decision.** *(proposed; built by [[MYLA-2487]])* Except a place in an actor's state, which other calls read meanwhile.
+
+**Rationale.** The variable and the frame shared the receiver's lists, so the first write of each call copied them: 80,000 pushes took 4,791 M instructions, 13.2 M moved. Nobody can see the place while the method waits. Alternative: the copy, whose cost grows with the receiver.
+
+<a id="d951"></a>
+### D951: A value that enters or leaves an actor is copied by the call, while the caller still holds its own actor
+
+*2026-12-29*
+
+**Decision.** *(proposed; built by [[MYLA-2485]] and [[MYLA-2486]])* Only an async method copies its own result.
+
+**Rationale.** Counts are plain, not atomic: an awaited callee's frame held cells of the actor's state and ran off the actor while another worker changed the same counts (six stress programs failed 40 to 88 of 210 runs, none after). One place to get right, and a sync method stays an ordinary function, so its `become` jumps. Alternatives: the copy inside each method, as before, which missed the awaited call; atomic counts everywhere.
 
 <a id="d950"></a>
 ### D950: No language feature for a function that is both sync and async
