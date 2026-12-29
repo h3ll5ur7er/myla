@@ -1,0 +1,6 @@
+type error: 'become await' can call a method that changes its receiver only on 'self'
+  --> examples/errors/type_become_await_mutating_receiver.my:14:18
+   |
+14 |     become await c.run()
+   |                  ^
+help: await the call first, then 'return'

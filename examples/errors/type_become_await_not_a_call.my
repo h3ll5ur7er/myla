@@ -1,0 +1,9 @@
+//~ type error: 'become await' needs a call
+//~ span: a
+//~ help: await the child task first, then 'return'
+async fun one() -> int { return 1 }
+async fun start() -> int {
+    async let a = one()
+    become await a
+}
+async fun main() { print(await start()) }

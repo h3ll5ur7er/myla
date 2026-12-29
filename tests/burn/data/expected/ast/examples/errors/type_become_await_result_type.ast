@@ -1,0 +1,3 @@
+(async-fun "one" [] (tref "int" []) (block [(return (int 1 nil false))]) [] [] nil false)
+(async-fun "start" [] (tref "str" []) (block [(become (await (call (name "one") [])))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

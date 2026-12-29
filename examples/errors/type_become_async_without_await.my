@@ -1,0 +1,7 @@
+//~ type error: a call to the async function 'count' needs 'await'
+//~ span: count(n - 1)
+async fun count(n: int) -> int {
+    if n == 0 { return 0 }
+    become count(n - 1)
+}
+fun main() {}

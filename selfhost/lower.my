@@ -714,6 +714,10 @@ const FRAME_RESULT: int32 = 72
 const FRAME_ROOT: int32 = 40
 const FRAME_PARENT: int32 = 56
 
+// In any other frame that word is where its caller keeps it, in a program with
+// a `become await` (`pass_on`).
+const FRAME_KEPT: int32 = 56
+
 // An actor's executor (D92), after its fields: `[lock][running][first
 // frame waiting][last]`.
 const ACTOR_RECORD: int32 = 32
@@ -1470,6 +1474,16 @@ impl Lower {
         }
     }
 
+    // On the way out of the scopes from `owners` on: what they own and the
+    // statements' temporaries from `temps` on dropped. A deferred block may
+    // read a `match`'s bindings, parts of a temporary, so it runs before that
+    // is dropped (MYLA-2546).
+    fun leave_scopes(var self, temps: int32, owners: int32) {
+        if self.defers.len() == 0 { self.drop_temps(temps) }
+        self.drop_owners(owners)
+        if self.defers.len() > 0 { self.drop_temps(temps) }
+    }
+
     // `self` of the type `t`, which this `var self` method changes in its
     // caller's variable: its address, in the word `word`.
     fun lent_self(var self, sig: FuncSig, t: Type, word: int32) {
@@ -1808,16 +1822,15 @@ impl Lower {
                 }
                 if unit_ret {
                     match ov { Some(e) => { self.discard(cg, e) }, None => {} }
-                    self.drop_temps(0)
-                    self.drop_owners(0)
+                    self.leave_scopes(0, 0)
                     self.exit_fn(-1, false)
                     return
                 }
                 match ov {
+                    Some(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.Await(op) }) if tail && self.frame_fn => { self.become_await(cg, s, op) },
                     Some(e) => { if tail { self.become_call(cg, e) } else { self.ret_value(cg, e) } },
                     None => {
-                        self.drop_temps(0)
-                        self.drop_owners(0)
+                        self.leave_scopes(0, 0)
                         self.exit_fn(-1, false)
                     },
                 }
@@ -1856,14 +1869,12 @@ impl Lower {
             StmtKind.ForS(vn, start, end, body, iter) => { self.for_range(cg, vn, start, end, body, iter) },
             StmtKind.BreakS => {
                 let lp = self.loops[self.loops.len() - 1]
-                self.drop_temps(lp.temps)
-                self.drop_owners(lp.owners)
+                self.leave_scopes(lp.temps, lp.owners)
                 self.leave(Term.Jmp(lp.brk))
             },
             StmtKind.ContinueS => {
                 let lp = self.loops[self.loops.len() - 1]
-                self.drop_temps(lp.temps)
-                self.drop_owners(lp.owners)
+                self.leave_scopes(lp.temps, lp.owners)
                 self.leave(Term.Jmp(lp.cont))
             },
             StmtKind.DestructDecl(k, binding, ty, init) => {
@@ -1942,8 +1953,7 @@ impl Lower {
                 } else { self.add(Inst.Copy(dst, src, cg.size(t))) }
                 if !took { self.retain(cg, t, dst) }
             }
-            self.drop_temps(0)
-            self.drop_owners(0)
+            self.leave_scopes(0, 0)
             self.exit_fn(dst, false)
             return
         }
@@ -1953,13 +1963,11 @@ impl Lower {
             // in the frame before the scopes end, which may wait for their
             // children (no temporary lives across a suspension)
             if self.result >= 0 { self.add(Inst.Store(self.result, v)) }
-            self.drop_temps(0)
-            self.drop_owners(0)
+            self.leave_scopes(0, 0)
             self.exit_fn(-1, false)
             return
         }
-        self.drop_temps(0)
-        self.drop_owners(0)
+        self.leave_scopes(0, 0)
         self.exit_fn(v, false)
     }
 
@@ -1968,7 +1976,8 @@ impl Lower {
     // with copies of the arguments, the call is made in place of this
     // function (`suspend` after it) and this one goes on when it ends, its
     // result moved out of its frame, which is freed. Any other call is made
-    // here; after an actor's method the other tasks take a turn.
+    // here; after an actor's method the other tasks take a turn. With `k`
+    // "become" the call is the last thing this function does (`become_await`).
     fun await_let(var self, cg: CodeGen, s: Stmt, k: str, name: str, op: Expr) {
         // `await __yield()`: a turn for the others, nothing else (MYLA-228)
         match op.kind {
@@ -2124,7 +2133,12 @@ impl Lower {
             _ => {},
         }
         if target == "" {
-            if self.object_awaited(cg, k, name, op) || self.actor_call(cg, s, k, name, op) { return }
+            if self.object_awaited(cg, k, name, op) { return }
+            if k == "become" {
+                self.become_plain(cg, s, op)
+                return
+            }
+            if self.actor_call(cg, s, k, name, op) { return }
             // a plain method that meets a trait's async one, made here, its
             // value bound as a `let`'s. It gives the others no turn, as an
             // async one that never waits gives none (D942)
@@ -2177,6 +2191,10 @@ impl Lower {
         let fr = self.temp(Type.TPtr)
         self.add(Inst.Call(fr, ct.name + "__new", vals))
         self.end_temps()
+        if k == "become" {
+            self.pass_on(cg, fr, ct.name, ct.ret, if back { frame_self(cg, ct.ret) } else { -1 })
+            return
+        }
         // the receiver moves into the frame: the place, which nobody reads
         // while this function waits, lets go of its value, so that the
         // method's writes don't copy what the two would share (MYLA-2487). An
@@ -2527,6 +2545,10 @@ impl Lower {
     // the frame freed unless the caller `keep`s it, in the slot returned.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), "let", "%aw1", 1, "fetch", true, Type.TInt(32, true), false)[0]
     fun run_frame(var self, cg: CodeGen, k: str, name: str, fr: int32, resume: str, has: bool, rt: Type, keep: bool) -> int32 {
+        if k == "become" {
+            self.pass_on(cg, fr, resume, if has { Some(rt) } else { None }, -1)
+            return -1
+        }
         let me = self.temp(Type.TPtr)
         self.add(Inst.Frame(me))
         self.add_store(fr, FRAME_CALLER, me)
@@ -2536,6 +2558,7 @@ impl Lower {
         self.add_store(fr, FRAME_ROOT, root)
         let held = self.new_slot("__callee", Type.TPtr, 8, -1, false)
         self.add(Inst.Store(held, fr))
+        if cg.passes_frames { self.add_store(fr, FRAME_KEPT, self.slot_addr(held)) }
         self.leave_self()
         self.add(Inst.Call(-1, resume, [fr]))
         let resumed = self.new_block()
@@ -2565,6 +2588,130 @@ impl Lower {
             self.add(Inst.Rt(-1, "__free", [done]))
         }
         return held
+    }
+
+    // `become await op` (`s`, D946) in a frame function: the call takes this
+    // function's place, once what `op` needs is computed and this function's
+    // scopes have ended.
+    fun become_await(var self, cg: CodeGen, s: Stmt, op: Expr) {
+        self.tailed = false
+        self.await_let(cg, s, "become", "%tail", op)
+        if !self.tailed { let d = self.unsupported("a 'become await' of that call") }
+        self.tailed = false
+    }
+
+    // The frame `fr` made for a `become await`, called by `resume(fr)`, takes
+    // the place of this one, whose scopes end first: it gets this frame's task
+    // and caller, which finds the result in the frame that finished, as each
+    // knows where its caller keeps it; then this frame is freed. A task's
+    // first frame has no caller and stays, as other tasks wait for it: it ends
+    // with the result `ret` of the other. `self_at`: where the frame of a
+    // `var self` method has its `self` (else -1), which is this function's as
+    // its deferred blocks leave it.
+    fun pass_on(var self, cg: CodeGen, fr: int32, resume: str, ret: Option<Type>, self_at: int32) {
+        // (a scope's end may wait for its children: no temporary lives on)
+        let next = self.new_slot("__next", Type.TPtr, 8, -1, false)
+        self.add(Inst.Store(next, fr))
+        self.leave_scopes(0, 0)
+        self.leave_self()
+        if self.actor_self >= 0 { self.add(Inst.DropSlot(self.f.slots[self.actor_self].ty, self.actor_self)) }
+        if self_at >= 0 {
+            let s = self.lookup("self")
+            let t = self.f.slots[s].ty
+            let to = self.offset(self.read_ptr(next), self_at)
+            self.release_value(cg, t, to)
+            self.add(Inst.Copy(to, self.slot_addr(s), cg.size(t)))
+        }
+        let me = self.temp(Type.TPtr)
+        self.add(Inst.Frame(me))
+        let to = self.temp(Type.TPtr)
+        self.add(Inst.Load(to, next))
+        let root = self.temp(Type.TPtr)
+        self.add_load(root, me, FRAME_ROOT)
+        self.add_store(to, FRAME_ROOT, root)
+        let caller = self.temp(Type.TPtr)
+        self.add_load(caller, me, FRAME_CALLER)
+        let is_first = self.temp(Type.TBool)
+        self.add(Inst.Cmp(is_first, "==", Type.TPtr, caller, self.konst(Type.TPtr, 0)))
+        let first = self.new_block()
+        let called = self.new_block()
+        self.finish(Term.Br(is_first, first, called))
+        self.start(called)
+        self.add_store(to, FRAME_CALLER, caller)
+        let kept = self.temp(Type.TPtr)
+        self.add_load(kept, me, FRAME_KEPT)
+        self.add_store(to, FRAME_KEPT, kept)
+        self.add_store(kept, 0, to)
+        self.add(Inst.Rt(-1, "__free", [me]))
+        self.add(Inst.Call(-1, resume, [to]))
+        self.finish(Term.Become)
+        self.start(first)
+        self.add_store(to, FRAME_CALLER, me)
+        self.add_store(to, FRAME_KEPT, self.slot_addr(next))
+        self.add(Inst.Call(-1, resume, [to]))
+        let resumed = self.new_block()
+        self.finish(Term.Suspend(resumed))
+        self.start(resumed)
+        let done = self.temp(Type.TPtr)
+        self.add(Inst.Load(done, next))
+        if let Some(rt) = ret {
+            // (its references move)
+            if is_aggregate(rt) { self.add(Inst.Copy(self.slot_addr(self.result), self.offset(done, FRAME_RESULT), cg.size(rt))) }
+            else {
+                let v = self.temp(rt)
+                self.add_load(v, done, FRAME_RESULT)
+                self.add(Inst.Store(self.result, v))
+            }
+        }
+        self.add(Inst.Rt(-1, "__free", [done]))
+        let end = self.temp(Type.TPtr)
+        self.add(Inst.Frame(end))
+        self.add(Inst.Call(-1, "__finish", [end]))
+        self.leave(Term.Become)
+        self.tailed = true
+    }
+
+    // `become await` of a plain method, which has no frame (one that meets a
+    // trait's async one, D942, or an actor's): its receiver and arguments
+    // computed, this function's scopes ended, then the call made here and its
+    // value returned.
+    fun become_plain(var self, cg: CodeGen, s: Stmt, op: Expr) {
+        match op.kind {
+            ExprKind.Call(callee, args, targs) => {
+                var c2 = callee
+                match callee.kind {
+                    ExprKind.GetField(recv, m) => {
+                        // (`self` stays: an actor's, or the caller's to be)
+                        let slot = match recv.kind {
+                            ExprKind.Name(n) if n == "self" => self.lookup(n),
+                            _ => -1,
+                        }
+                        let stays = cg.static_calls.contains(op.id) || (slot >= 0 && (slot == self.actor_self || !self.f.slots[slot].owns))
+                        if !stays { c2 = Expr { id: callee.id, line: callee.line, col: callee.col, sp: callee.sp, kind: ExprKind.GetField(self.held_operand(cg, recv, format("%on{}", op.id)), m) } }
+                    },
+                    _ => {},
+                }
+                var args2: [Expr] = []
+                for a in args { args2.push(self.held_operand(cg, a, format("%last{}_{}", op.id, args2.len()))) }
+                self.drop_owners(0)
+                // what the call needs from here on is all there is to end
+                let (owners, defers, tasks) = (self.owners, self.defers, self.tasks)
+                self.owners = [[]]
+                self.defers = []
+                self.tasks = []
+                self.await_let(cg, s, "let", "%tail", Expr { id: op.id, line: op.line, col: op.col, sp: op.sp, kind: ExprKind.Call(c2, args2, targs) })
+                if cg.has_type(op.id) { self.ret_value(cg, Expr { id: op.id, line: op.line, col: op.col, sp: op.sp, kind: ExprKind.Name("%tail") }) }
+                else {
+                    self.leave_scopes(0, 0)
+                    self.exit_fn(-1, false)
+                }
+                self.owners = owners
+                self.defers = defers
+                self.tasks = tasks
+                self.tailed = true
+            },
+            _ => {},
+        }
     }
 
     // The frame a call through an async function value makes (its code, the
@@ -2831,8 +2978,7 @@ impl Lower {
     // since what the arguments need is theirs or is kept by the caller's
     // caller, and the call jumped to.
     fun tail_call(var self, c: Inst) {
-        self.drop_temps(0)
-        self.drop_owners(0)
+        self.leave_scopes(0, 0)
         self.add(c)
         self.leave(Term.Become)
         self.tailed = true
@@ -4432,8 +4578,7 @@ impl Lower {
                         // it calls nothing that comes back: with `become` it returns
                         if tail {
                             self.retain_or_take(cg, Type.TStr, text)
-                            self.drop_temps(0)
-                            self.drop_owners(0)
+                            self.leave_scopes(0, 0)
                             self.exit_fn(text, false)
                             self.tailed = true
                         }
@@ -4469,8 +4614,7 @@ impl Lower {
         let res = self.temp(Type.TBool)
         self.add(Inst.Call(res, name, [pa, pb]))
         if tail {
-            self.drop_temps(0)
-            self.drop_owners(0)
+            self.leave_scopes(0, 0)
             self.exit_fn(res, false)
             self.tailed = true
         }
@@ -6018,8 +6162,7 @@ impl Lower {
         let dst = self.slot_addr(self.sret)
         self.add(Inst.Copy(dst, c, nbytes))
         self.retain(cg, self.f.slots[self.sret].ty, dst)
-        self.drop_temps(0)
-        self.drop_owners(0)
+        self.leave_scopes(0, 0)
         self.exit_fn(dst, true)
         self.start(ok_b)
         let rt = cg.type_of(e.id)

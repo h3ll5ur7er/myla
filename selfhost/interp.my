@@ -152,8 +152,27 @@ struct WriteBack { place: Place, inside: Option<Type> }
 // A call being evaluated asynchronously: its variables, where it stands, what
 // a `var self` method's `self` goes back to, and how it is leaving (`pend`: a
 // `return`, `break`, `continue` or failure on its way out of the blocks, with
-// its value, error and exit code).
-struct AFrame { scopes: [RtFrame], conts: [Cont], back: Option<WriteBack>, pend: Ctrl, pval: Value, perr: Option<RtError>, pcode: int32 }
+// its value, error and exit code; `last` the call of a `become await`).
+struct AFrame { scopes: [RtFrame], conts: [Cont], back: Option<WriteBack>, pend: Ctrl, pval: Value, perr: Option<RtError>, pcode: int32, last: LastCall }
+
+// The call that takes the place of an async one once its blocks are left
+// (`become await`, D946): the call, the environment `env` of its function `fi`,
+// and whether it gives the others a turn if it doesn't wait (`turn`).
+struct LastCall { call: TailCall, env: int32, fi: int32, turn: bool }
+
+// The function or method the callee `e` names, "" if it names none.
+#test(expr_of("a.open"))["open"]
+#test(expr_of("f"))["f"]
+fun called_name(e: Expr) -> str {
+    return match e.kind {
+        ExprKind.GetField(_, name) => name,
+        ExprKind.Name(name) => name,
+        _ => "",
+    }
+}
+
+#test()[LastCall { call: TailCall.TNone, env: -1, fi: -1, turn: false }]
+fun no_last() -> LastCall { return LastCall { call: TailCall.TNone, env: -1, fi: -1, turn: false } }
 
 // A task: its calls, innermost last; `state` 0 ready, 1 waiting, 2 done with
 // its result or failure (a runtime error, or an `exit` with `code`), which
@@ -2088,7 +2107,7 @@ impl Interp {
             if self.tasks[t].cancelled {
                 let ft = self.frames.len() - 1
                 match self.frames[ft].pend {
-                    Ctrl.CNone => {
+                    Ctrl.CNone | Ctrl.CBecome => {
                         self.frames[ft].pend = Ctrl.CExit
                         self.frames[ft].perr = None
                         self.frames[ft].pcode = 0
@@ -2139,7 +2158,7 @@ impl Interp {
     fun new_task(var self, scopes: [RtFrame], body: Block) -> int32 {
         var sc = scopes
         sc.push(RtFrame { names: [], vals: [], defers: [], env: -1, caller: -1 })
-        let f = AFrame { scopes: sc, conts: [Cont.KScope, Cont.KStmts(body.stmts, 0)], back: None, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0 }
+        let f = AFrame { scopes: sc, conts: [Cont.KScope, Cont.KStmts(body.stmts, 0)], back: None, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0, last: no_last() }
         self.tasks.push(Task { frames: [f], state: 0, value: Value.VUnit, failed: false, err: None, code: 0, awaited: false, waiters: [], cancelled: false, kids: [], requested: false, fd_wait: -1 })
         let id = self.tasks.len() - 1
         self.ready(id)
@@ -2714,6 +2733,7 @@ impl Interp {
             match pend {
                 Ctrl.CReturn => { self.finish_frame(true, pval, None, 0) },
                 Ctrl.CExit => { self.finish_frame(false, Value.VUnit, perr, pcode) },
+                Ctrl.CBecome => { self.run_last() },
                 _ => { self.finish_frame(true, Value.VUnit, None, 0) },
             }
             return
@@ -3124,6 +3144,7 @@ impl Interp {
                 if self.stop() { return }
                 self.frames[self.frames.len() - 1].conts.push(Cont.KFor(v, items, lo, hi, body))
             },
+            StmtKind.ReturnS(Some(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.Await(op) }), true) => { self.exec_become_await(op) },
             StmtKind.ExprStmt(x) => {
                 match x.kind {
                     ExprKind.MatchE(sc, arms) => { self.async_match(sc, arms) },
@@ -3226,7 +3247,7 @@ impl Interp {
                 let top = self.frames.len() - 1
                 self.frames[top].conts.push(Cont.KLet(name, -1))
                 self.frames[top].scopes = self.scopes
-                self.frames.push(AFrame { scopes: d.scopes, conts: [], back: back, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0 })
+                self.frames.push(AFrame { scopes: d.scopes, conts: [], back: back, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0, last: no_last() })
                 self.scopes = d.scopes
                 self.push_block(d.body)
             },
@@ -3240,6 +3261,68 @@ impl Interp {
                 self.entered_async = false
             },
         }
+    }
+
+    // `become await op` (D946): the callee and the arguments, evaluated now;
+    // the call is made once this one's blocks are left (`run_last`).
+    fun exec_become_await(var self, op: Expr) {
+        self.exec_become(op)
+        if !self.becoming() { return }
+        // (the actor's own method is no call into it, `off_actors`)
+        let own = match op.kind {
+            ExprKind.Call(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.GetField(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.Name(n) }, _) }, _, _) => n == "self",
+            _ => false,
+        }
+        let turn = !own && match self.tail { TailCall.TMethod(_, Value.VActor(_), _) => true, _ => false }
+        let top = self.frames.len() - 1
+        self.frames[top].last = LastCall { call: self.tail, env: self.env_tail, fi: self.env_tail_fi, turn: turn }
+        self.tail = TailCall.TNone
+        self.env_tail = -1
+    }
+
+    // The current call, whose blocks are left, goes on as the one its `become
+    // await` left: in its place in the task when that can wait, so a chain of
+    // them holds one, else its result is this one's. A `var self` method's
+    // next one has the `self` this one leaves, and its receiver to give it to.
+    fun run_last(var self) {
+        let top = self.frames.len() - 1
+        let last = self.frames[top].last
+        self.frames[top].last = no_last()
+        self.frames[top].pend = Ctrl.CNone
+        self.tail = last.call
+        self.env_tail = last.env
+        self.env_tail_fi = last.fi
+        self.entered_async = false
+        self.deferred = None
+        self.defer = true
+        self.enter_tail()
+        self.defer = false
+        match self.deferred {
+            Some(d) if !self.stop() => {
+                self.deferred = None
+                self.frames[top].scopes = d.scopes
+                self.scopes = d.scopes
+                self.push_block(d.body)
+                return
+            },
+            _ => {},
+        }
+        let gives_back = match self.frames[top].back { Some(b) => true, None => false }
+        while self.becoming() && self.tail_on_self() { self.enter_tail() }
+        let final_self = if gives_back { self.lookup_or_unit("self") } else { Value.VUnit }
+        let v = self.run_tail()
+        self.scopes = []
+        self.push_scope()
+        if gives_back { self.define("self", final_self) }
+        if self.stop() {
+            self.take_ctrl()
+            return
+        }
+        self.frames[top].pend = Ctrl.CReturn
+        self.frames[top].pval = v
+        // (as after an `await`, `exec_await`)
+        if last.turn && !self.entered_async { self.yielding = true }
+        self.entered_async = false
     }
 
     // Whether the awaited `op` calls something with a `.` that is no call into
@@ -4948,21 +5031,7 @@ impl Interp {
         // `become self.m(…)` with a `var self` method goes on with this `self`
         // (the checker allows no other receiver), so the final `self` is that
         // of the last of them
-        while self.becoming() && self.tail_on_self() {
-            self.ctrl = Ctrl.CNone
-            let t = self.tail
-            self.tail = TailCall.TNone
-            self.env_next = self.env_tail
-            self.env_fi = self.env_tail_fi
-            self.env_tail = -1
-            match t {
-                TailCall.TSelfMethod(next, args) => {
-                    self.receivers.push(self.lookup_or_unit("self"))
-                    self.enter_method(next, args)
-                },
-                _ => {},
-            }
-        }
+        while self.becoming() && self.tail_on_self() { self.enter_tail() }
         let final_self = self.lookup_or_unit("self")
         let rv = self.run_tail()
         self.scopes = saved
@@ -5050,8 +5119,13 @@ impl Interp {
             },
             _ => {},
         }
+        // `T.open(x)`, a function of the type (D172)
+        let of = match self.static_calls.get(ex.id) { Some(st) => Some(self.env_type(st)), None => None }
         var t = match ex.kind {
-            ExprKind.Call(callee, args, _) => self.tail_call(callee, args),
+            ExprKind.Call(callee, args, _) => match of {
+                Some(st) => TailCall.TFunc(self.func_idx(format("{}.{}", type_key_of(st), called_name(callee))), self.eval_args(args)),
+                None => self.tail_call(callee, args),
+            },
             _ => TailCall.TNone,
         }
         // the callee's type parameters, which its frame binds (D172)
@@ -5072,7 +5146,7 @@ impl Interp {
                 return
             },
             TailCall.TFunc(fi, argv) => {
-                self.env_tail = self.env_of(fi, ex.id, None)
+                self.env_tail = self.env_of(fi, ex.id, of)
                 self.env_tail_fi = fi
             },
             TailCall.TMethod(fi, Value.VObject(ot, v), argv) => {
@@ -5117,7 +5191,9 @@ impl Interp {
                 }
                 let fi = self.func_idx(format("{}.{}", self.recv_key(tgt), field))
                 if fi >= 0 {
-                    if self.method_is_var_self(fi) { return TailCall.TSelfMethod(fi, self.eval_args(args)) }
+                    // (another receiver is an actor, whose handle goes as it is)
+                    let on_self = match tgt.kind { ExprKind.Name(n) => n == "self", _ => false }
+                    if on_self && self.method_is_var_self(fi) { return TailCall.TSelfMethod(fi, self.eval_args(args)) }
                     let rv0 = self.eval(tgt)
                     return TailCall.TMethod(fi, rv0, self.eval_args(args))
                 }
@@ -5134,28 +5210,32 @@ impl Interp {
     // instead of recursing, and yield the last one's result.
     #test(interp_on("[int]"))[Value.VUnit]
     fun run_tail(var self) -> Value {
-        while self.becoming() {
-            self.ctrl = Ctrl.CNone
-            let t = self.tail
-            self.tail = TailCall.TNone
-            self.env_next = self.env_tail
-            self.env_fi = self.env_tail_fi
-            self.env_tail = -1
-            match t {
-                TailCall.TFunc(fi, argv) => { self.enter_func(fi, argv) },
-                TailCall.TMethod(fi, recv, argv) => {
-                    self.receivers.push(recv)
-                    self.enter_method(fi, argv)
-                },
-                TailCall.TSelfMethod(fi, argv) => {
-                    self.receivers.push(self.lookup_or_unit("self"))
-                    self.enter_method(fi, argv)
-                },
-                TailCall.TValue(v, argv) => { self.enter_value(v, argv) },
-                TailCall.TNone => {},
-            }
-        }
+        while self.becoming() { self.enter_tail() }
         return self.take_return()
+    }
+
+    // The call a `become` left pending, entered: its result, or the next
+    // `become`, left pending in turn.
+    fun enter_tail(var self) {
+        self.ctrl = Ctrl.CNone
+        let t = self.tail
+        self.tail = TailCall.TNone
+        self.env_next = self.env_tail
+        self.env_fi = self.env_tail_fi
+        self.env_tail = -1
+        match t {
+            TailCall.TFunc(fi, argv) => { self.enter_func(fi, argv) },
+            TailCall.TMethod(fi, recv, argv) => {
+                self.receivers.push(recv)
+                self.enter_method(fi, argv)
+            },
+            TailCall.TSelfMethod(fi, argv) => {
+                self.receivers.push(self.lookup_or_unit("self"))
+                self.enter_method(fi, argv)
+            },
+            TailCall.TValue(v, argv) => { self.enter_value(v, argv) },
+            TailCall.TNone => {},
+        }
     }
 
     // Function `fi` in a frame of its own with its parameters: its body runs,
@@ -5218,6 +5298,7 @@ impl Interp {
                     return
                 }
                 self.closure_frame(ps, cnames, cvals, argv)
+                if self.defer_lambda(body) { return }
                 match body {
                     ExprOrBlock.EB_Expr(ex) => {
                         let rv = self.eval(ex)

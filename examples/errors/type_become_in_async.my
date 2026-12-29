@@ -1,8 +1,10 @@
-//~ type error: 'become' can't stand in an async function
-//~ span: count(n - 1)
-// An async function's frame is a task's, not a stack frame (D87, D89).
+//~ type error: 'become' in an async function needs an 'await'
+//~ span: last(n)
+//~ help: write 'return': a function that isn't async can't call back into this one, so nothing piles up
+// An async function's call by `become` is an awaited one (D946); a function
+// that isn't async can't call back into it, so a `return` does.
+fun last(n: int) -> int { return n }
 async fun count(n: int) -> int {
-    if n == 0 { return 0 }
-    become count(n - 1)
+    become last(n)
 }
 fun main() {}
