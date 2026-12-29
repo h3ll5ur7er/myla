@@ -74,6 +74,7 @@ What the words in these pages mean, in short. Each links to where it is explaine
 - **Standard library**: the modules that come with Myla. [[Language/Standard-library]]
 - **Statement**: one step of a function, usually a line.
 - **Struct**: a type with named fields. [[Language/Structs-enums-and-match#structs]]
+- **Tail call**: a call that is the last thing a function does. `become` makes one without using up the stack. [[Language/Statements#become]]
 - **Target**: the kind of machine a program is built for.
 - **Task**: a piece of work that runs beside others.
 - **Trait**: a list of methods that several types can have. [[Language/Methods-and-traits#traits]]

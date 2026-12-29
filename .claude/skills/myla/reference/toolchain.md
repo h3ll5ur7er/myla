@@ -303,7 +303,7 @@ A pull request's newer push cancels its older run; a master commit's run is neve
 
 | Tool | What | Built / run |
 | --- | --- | --- |
-| `tools/lsp/` | language server (stdin/stdout LSP): diagnostics, document symbols, definition, hover, references, completion, semantic tokens; projects resolved with their packages. `--stdlib d`; `--resolve f…` prints what each identifier refers to | `build/myla-lsp` by `bootstrap.sh`; used by `vscode-extension/myla` |
+| `tools/lsp/` | language server (stdin/stdout LSP): diagnostics, document symbols, definition, hover, references, rename, workspace symbols, completion, signature help, semantic tokens, a quick fix that writes the methods an `impl` lacks (`async` where the trait's are); projects resolved with their packages. `--stdlib d`; `--resolve f…` prints what each identifier refers to | `build/myla-lsp` by `bootstrap.sh`; used by `vscode-extension/myla` |
 | `tools/embed/` | `embed <lib dir> <module> [--check]`: writes `selfhost/embedded_std.my` (library text plus pre-parsed declarations) | by `bootstrap.sh` |
 | `tools/grammar/` | `grammar canon <file>`, `grammar treesitter <ebnf> <highlights> <dir>`, `grammar sample <ebnf> <seed> <n> [parse]`, `grammar keywords <ebnf>`, `grammar textmate <ebnf> <template> <out>` | `build/myla build tools/grammar/main.my -o build/grammar` |
 | `tools/doc/` | `doc [-o out.json] [--internal] <lib/std/m.my>...` (internal modules left out without `--internal`): each module's public API (signatures from the LSP outline, doc comments, `#test` cases) as JSON, for the website's reference | `build/myla build tools/doc/main.my -o build/website/doc` (by `website/scripts/prepare.mjs`) |

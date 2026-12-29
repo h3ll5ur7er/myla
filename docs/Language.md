@@ -52,15 +52,15 @@ fun main() {
 | [[Language/Lexical-structure]] | Comments, names, keywords, how numbers, characters and text are written, when a line continues |
 | [[Language/Types]] | Every built-in type, aliases, tuples, what can be compared or printed |
 | [[Language/Expressions-and-operators]] | Operators and their precedence, conversions with `as`, pipelines, `?` |
-| [[Language/Statements]] | `let` and `var`, assignment, `if`, loops, `return`, `defer`, the entry point |
+| [[Language/Statements]] | `let` and `var`, assignment, `if`, loops, `return`, `defer`, `become`, the entry point |
 | [[Language/Structs-enums-and-match]] | Your own types, patterns, `match` |
 | [[Language/Functions-and-closures]] | Functions, default and named arguments, lambdas, trailing blocks |
 | [[Language/Collections-and-strings]] | Lists, maps, slices, strings, formatting |
-| [[Language/Methods-and-traits]] | `impl`, traits, operators for your types, `#derive`, iterators |
+| [[Language/Methods-and-traits]] | `impl`, traits, async methods, trait objects (`any Shape`), operators for your types, `#derive`, iterators |
 | [[Language/Generics]] | Functions and types that work with any type |
 | [[Language/Modules]] | Splitting a program into files, `pub`, `priv`, packages |
 | [[Language/Attributes-and-testing]] | `#test`, `#derive` and the other attributes, constants, runtime errors, warnings |
-| [[Language/Concurrency]] | `async`, `await`, tasks, actors, channels |
+| [[Language/Concurrency]] | `async`, `await`, tasks, actors, channels, `become await` |
 | [[Language/Targets]] | Linux, Windows and WebAssembly: what works where |
 | [[Language/UI-library]] | Programs with a window |
 | [[Language/Neural-networks]] | Programs that learn from examples |
