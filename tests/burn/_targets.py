@@ -108,6 +108,8 @@ SUITES = [
     # trait objects, written and generated: tables, copies, tasks (MYLA-2444)
     "tests.burn.test_trait_objects",
     "tests.burn.test_generated_objects",
+    # function values called by `become`, generated (MYLA-2495)
+    "tests.burn.test_generated_becomes",
     # each write to a place in async code against its sync twin (MYLA-809)
     "tests.burn.test_async_place_writes",
     "tests.burn.test_generated_widths",
