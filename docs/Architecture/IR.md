@@ -48,7 +48,10 @@ Since D85 the IR is stable: the instruction set, the terminators, the model of s
 | [[selfhost/partmoves.my]] | A part of a value (a field, an enum's payload) read for the last time moved instead of copied (`part_moves`, [[MYLA-2070]]) |
 | [[selfhost/hoist.my]] | A loop's copy-on-write checks of a list made once, before it (`hoist_cows`, [[MYLA-251]]; of a list behind `var self` too, [[MYLA-1919]], or that is `self`, [[MYLA-2305]]) |
 | [[selfhost/loopchecks.my]] | A second version of a loop without its element checks, chosen before it (`loop_checks`, [[MYLA-1919]]) |
+| [[selfhost/fieldloads.my]] | A list or string that a struct holds loaded once before a loop that reads it (`hoist_fields`, [[MYLA-1401]]) |
+| [[selfhost/rechecks.my]] | An element's check left out where an earlier one makes it certain (`drop_rechecks`, [[MYLA-1401]]) |
 | [[selfhost/ranges.my]] | A counter's `+ 1` that can't overflow (`i < x` held for an int32 `x`) retyped int64, so no backend re-extends it (`widen_counters`, [[MYLA-251]]) |
+| [[selfhost/lowbits.my]] | A narrow sum re-extended where its value is read, not at each step (`drop_extensions`, [[MYLA-1401]]) |
 | [[selfhost/vector_ops.my]], [[selfhost/vectors.my]], [[selfhost/vectors_x86.my]], [[selfhost/vectors_a64.my]] | std.simd ([[MYLA-2242]], [[MYLA-2243]]): the methods the compiler knows, their calls in the lowering, and SSE2's and NEON's instructions for them |
 | [[selfhost/vectors_wasm.my]], [[selfhost/wasm_flow.my]] | simd128's instructions for them ([[MYLA-2244]]), and a wasm function's blocks as nested loops ([[MYLA-2295]], [[MYLA-2296]]) |
 | [[selfhost/int_ops.my]] | std.int's methods that are an instruction ([[MYLA-2240]], [[#stdints-bit-operations]]) |
@@ -59,7 +62,7 @@ Since D85 the IR is stable: the instruction set, the terminators, the model of s
 | [[selfhost/ssa.my]] | Scalar slots promoted to values (D123's prototype, `--ssa`) |
 | [[selfhost/ownership.my]] | `impl CodeGen`: the ownership instructions made plain before the translation (`expand_ownership`, [[MYLA-162]]) |
 
-`impl CodeGen` blocks in other modules (allowed since an `impl` follows its type) give the IR code the code generator's state without a second copy of it. In `generate`, each function job goes through `lower_function`, the moves of last uses (`moves`, `part_moves`), inlining (`inline_small`, not for a frame function, nor under `-g` or `--no-inline`), the copy-on-write checks moved out of loops (`hoist_cows`, not for a frame function nor under `-g`), the loops' second versions without element checks (`loop_checks`, not there either nor under `--no-inline`), the counting loops' steps that can't overflow done on 64 bits (`widen_counters`), the verifier and `emit_ir` (`gen_any_function`, `take_ir`), and each lambda job through `lower_lambda` (`gen_any_lambda`). Since [[MYLA-107]] there is no other path: a function the lowering can't take, or the verifier rejects, is an internal error. During the migration such a function fell back to the old one-pass emission, which [[MYLA-107]] deleted.
+`impl CodeGen` blocks in other modules (allowed since an `impl` follows its type) give the IR code the code generator's state without a second copy of it. In `generate`, each function job goes through `lower_function`, the moves of last uses (`moves`, `part_moves`), inlining (`inline_small`, not for a frame function, nor under `-g` or `--no-inline`), the copy-on-write checks moved out of loops (`hoist_cows`, not for a frame function nor under `-g`), the loops' second versions without element checks (`loop_checks`, not there either nor under `--no-inline`), and in a function with a loop its structs' lists loaded before it (`hoist_fields`), its repeated element checks left out (`drop_rechecks`), the counting loops' steps that can't overflow done on 64 bits (`widen_counters`) and the extensions of narrow sums that nothing reads left out (`drop_extensions`; of the four only `widen_counters` under `-g`), the verifier and `emit_ir` (`gen_any_function`, `take_ir`), and each lambda job through `lower_lambda` (`gen_any_lambda`). Since [[MYLA-107]] there is no other path: a function the lowering can't take, or the verifier rejects, is an internal error. During the migration such a function fell back to the old one-pass emission, which [[MYLA-107]] deleted.
 
 ## The IR
 
@@ -426,6 +429,30 @@ L10: the loop as it was
 - **Tests.** `tests/burn/test_loop_checks.py`: hand-written loops, one for each thing that makes a test before the loop differ from one in it, and programs from seeds (`_loop_programs.py`), each interpreted, built and built with `--checked`.
 
 A list behind `var self` is made unique once before a loop as a local one is: `hoist_cows` knows the place `self + 8` as it knows a slot, when nothing in the loop writes that place, keeps the list or uses the struct as a whole. `lib/nn` writes `self.data[i] += k` again.
+
+[[MYLA-1401]], what else a loop needn't do every turn, for every target (in a function that has a loop, not under `-g`):
+
+- **Narrow sums** ([[selfhost/lowbits.my]]). The low bits of `+`, `-`, `*`, `<<` and the bitwise operations depend on the low bits of the operands alone. Where all that reads a result is such an operation, a store or a cast of no more bits, or a `&` with a constant, the operation is retyped int64 and no back end extends it. A variable may hold such a word too (its slot becomes an int64), and the loads that need its value extend it: only where they weigh less than the extensions saved, by loop depth. So `s += xs[i]` extends `s` once, after the loop. The extension was a second cycle in the chain each step waits for: such a sum takes half the time. A checked build compares each sum with its extension and keeps it.
+- **A struct's list** ([[selfhost/fieldloads.my]]). `b.xs[i]` loaded `b.xs` every turn. It is loaded before a loop that calls nothing and doesn't write that member, with the reasoning of `stays_unique` for a member behind a parameter; a local struct's likewise.
+- **The list a loop writes** ([[selfhost/hoist.my]]). What loads the variable whose copy-on-write check went before the loop reads that check's result, not the frame.
+- **Checks made before** ([[selfhost/rechecks.my]]). `let t = xs[i]; xs[i] = xs[j]; xs[j] = t` checks two indexes, not four; `if xs[i] > m { m = xs[i] }` one, not two. Temporaries that hold the same value have one number along a path of blocks, and a pair of list and index is checked once. The first check traps as before, at its position; the second can't fail. `pop` ends what is known; a call doesn't, as it can't shorten a list that a temporary holds.
+- **x86-64's own**: a branch on a float `==` or `!=` is `ucomisd` and two jumps, `append` is 6 instructions instead of 10 where there is room.
+
+Instructions a turn (callgrind; `qemu_count.py` for aarch64):
+
+| Loop | x86-64 | aarch64 |
+| --- | --- | --- |
+| `for i in 0..xs.len() { s += xs[i] }` | 6 → 5 | 7 → 6 |
+| `for x in xs { s += x }` | 6 → 5 | 8 → 7 |
+| `while i < n { s += xs[i]; i += 1 }` | 6 → 5 | 6 → 5 |
+| `m[i][j]` along a row / a column | 6 → 5 / 9 → 8 | 6 → 5 / 11 → 10 |
+| `s += b.xs[i]`, `self.xs[i]` | 7 → 5 | 8 → 6 |
+| `s += xs[i] * k`, `xs` captured by the lambda | 8 → 6 | 8 → 6 |
+| `s += xs[at[i]]` | 9 → 8 | 12 → 11 |
+| swap `xs[i]` and `xs[j]`, `i += 1`, `j -= 1` | 19 → 13 | 27 → 19 |
+| `if x != 0.0 { n += 1 }` | 14 → 8 | 10 → 9 |
+
+Fannkuch runs 12.8 % fewer instructions, the sieve 12.8 %, quicksort 11.0 %, n-body 5.8 %; the compiler compiling itself 0.9 % more, as the passes cost 1.7 % and it has few such loops. What is left is on [[MYLA-2510]].
 
 Altogether the self-compile went from 3.80 s (the old path) to about 1.9 s, the binary from 2.39 to 1.39 MB, and the peak from 128 to 89 MB; with the lookup tables of [[MYLA-119]], the work above and fewer copies in the compiler's own code ([[MYLA-124]]) it takes about 0.8 s (median of alternating runs), its binary is 1.24 MB and its peak 92 MB. Callee-saved registers for the four most-used scalar locals were tried and didn't pay off; the register allocator over temporaries and locals of [[MYLA-121]] does. [[MYLA-122]] leaves out the retain/release pair of a copy of a fixed variable. The linear lookups that took most of the remaining time are gone ([[MYLA-119]]), and so are the biggest copies the compiler's own code made ([[MYLA-124]]).
 

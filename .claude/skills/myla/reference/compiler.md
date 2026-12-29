@@ -70,6 +70,9 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `vector_ops.my`, `vectors.my`, `vectors_x86.my`, `vectors_a64.my` | 191, 316, 607, 487 | std.simd (MYLA-2242, MYLA-2243): the methods the compiler knows and their types (`vector_op`); in the lowering a vector as one temporary of 16 bytes (`Lower.vec`, `vec_call`), only where `CodeGen.vectors` (x86-64, aarch64, wasm32; `--bodies` turns it off); `emit_vec`, SSE2 for `Intrinsic.Vec`, and `a64_vec`, NEON |
 | `vectors_wasm.my`, `wasm_flow.my` | 205, 112 | `wasm_vec`, simd128 for `Intrinsic.Vec` (MYLA-2244); a function's blocks as nested loops and blocks (`wasm_flow`, MYLA-2296) |
 | `int_ops.my` | 95 | std.int's methods with an instruction (`has_instruction`, `Lower.int_op`): rotations, `swap_bytes`, `mul_high`, bit counts, `select` (floats and chars too, MYLA-2400); `gen_main --bodies` calls their bodies and std.simd's (MYLA-2240) |
+| `fieldloads.my` | 283 | A list a struct holds loaded once before a loop that calls nothing and doesn't write it (`hoist_fields`, MYLA-1401) |
+| `rechecks.my` | 293 | An element's check left out where the same list and index were checked before on the path (`drop_rechecks`, value numbers in `Facts`, MYLA-1401) |
+| `lowbits.my` | 389 | A narrow sum of which only the low bits are read done on 64 bits, a loop's variable extended where its value is read (`drop_extensions`, MYLA-1401) |
 | `ranges.my` | 311 | Counter `+ 1` proven not to overflow retyped int64 (`widen_counters`, MYLA-251) |
 | `ssa.my` | 604 | D123 prototype: scalar slots promoted (Braun et al.), back to temps+movs; only with `--ssa` |
 | `ownership.my` | 209 | `expand_ownership`: retain/drop/cow/deep/clone → loads, `intr rc_inc/rc_dec`, calls of per-type routines |

@@ -48,8 +48,10 @@ const ADDRESSES: int64 = 1099511627776
 struct Walk { f: IrFunc, base: [int64], off: [int64], once: [bool], addressed: [bool], next: int64 }
 
 // `f` with the checks that an earlier one makes certain left out, where a
-// loop has more than one (elsewhere they are too few to look for).
+// loop has more than one (elsewhere they are too few to look for), but not in
+// an asynchronous function, whose variables others can reach in its frame.
 pub fun drop_rechecks(f: IrFunc) -> IrFunc {
+    if f.frame { return f }
     let reach = reachable_blocks(f)
     if !has_two_checks(f, loop_depths(f, reach)) { return f }
     var preds: [int32] = []
@@ -215,8 +217,6 @@ impl Walk {
                 _ => { k.mem = [] },
             }
         }
-        // others run before the next block does
-        if let Term.Suspend(s) = self.f.blocks[b].term { k.mem = [] }
         return Facts { own: recent(k.own), mem: recent(k.mem), elems: recent(k.elems), tested: recent(k.tested) }
     }
 
