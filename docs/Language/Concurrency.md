@@ -30,6 +30,65 @@ async fun main() {
 
 `await` alone does one thing after the other. To run things at the same time, start tasks.
 
+### `become await`
+
+`become await f(args)` is a `return await f(args)` that keeps nothing of the function that ends. A chain of such calls can go on forever and takes the memory of one, where `return await` keeps every function waiting for the next:
+
+```myla
+import std.task as task
+
+async fun serve(requests: task.Channel<str>, served: int) -> int {
+    let Some(r) = await requests.recv() else { return served }
+    print("serving " + r)
+    become await serve(requests, served + 1)
+}
+
+async fun main() {
+    let requests = task.channel<str>(2)
+    async let served = serve(requests, 0)
+    for r in ["a", "b", "c"] { await requests.send(r) }
+    await requests.close()
+    print(await served)
+}
+// output:
+// serving a
+// serving b
+// serving c
+// 3
+```
+
+- It works for every awaited call: a function, a method, one of an actor, of an object or through a bound, a function value, and from an async lambda.
+- What it passes may be made in the function that ends, and there may be any number of arguments.
+- The arguments are computed first. Then the function ends: it waits for its children, its `defer` blocks run, and then the call starts.
+- An actor's method leaves the actor before the call. So `become await self.run()` lets other calls in at each round.
+- `become f(args)` without `await` is an error in an async function. Write `return f(args)`: a function that isn't async can't call back, so nothing piles up.
+
+One thing is left out. A method with `var self` of a struct or an enum gives the changed value back to its caller when it ends. So `become await` can call such a method only on `self`, from another one:
+
+```myla
+struct Countdown { left: int, log: [int] }
+
+impl Countdown {
+    async fun run(var self) -> int {
+        self.log.push(self.left)
+        if self.left == 0 { return self.log.len() }
+        self.left -= 1
+        become await self.run()        // goes on with the changed `self`
+    }
+}
+
+async fun main() {
+    var c = Countdown { left: 3, log: [] }
+    print(await c.run())
+    print(f"{c.left} {c.log.len()}")
+}
+// output:
+// 4
+// 0 4
+```
+
+Elsewhere the checker says `'become await' can call a method that changes its receiver only on 'self'`. Await the call, then `return`.
+
 ## Child tasks: `async let`
 
 ```myla

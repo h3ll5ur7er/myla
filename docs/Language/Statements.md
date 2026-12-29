@@ -251,7 +251,8 @@ fun main() {
 - A method with `var self` can only be called on `self`.
 - A function or method called by its name takes six arguments (a struct counts one for each field), and more only when the function that ends received as many. In a generic function that depends on the type: `myla check` accepts the `become`, and `myla build` refuses it for a type with too many fields. A function value and an object's method take any number, and so does every call from a lambda.
 - In a lambda, the lambda's result type must be known: pass the lambda where a function type is expected, or write the type of its variable.
-- It doesn't work in an async function or in a `defer` block.
+- It doesn't work in a `defer` block.
+- In an async function it goes before an `await`: `become await f(args)` ([[Language/Concurrency#become-await]]).
 
 It works on an object too, also on one the function has just made. So each state of a machine can be a type of its own that picks the next:
 

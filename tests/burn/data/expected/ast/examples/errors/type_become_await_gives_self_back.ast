@@ -1,0 +1,4 @@
+(struct "Counter" [(field "n" (tref "int" []))] [] [] false)
+(async-fun "done" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (name "n"))]) [] [] nil false)
+(impl (tref "Counter" []) [(async-fun "run" [(param "left" (tref "int" []))] (tref "int" []) (block [(assign (getfield (name "self") "n") (binary "+" (getfield (name "self") "n") (int 1 nil false))) (if (binary ">" (name "left") (int 0 nil false)) (block [(become (await (call (getfield (name "self") "run") [(binary "-" (name "left") (int 1 nil false))])))]) nil) (become (await (call (name "done") [(getfield (name "self") "n")])))]) [] [] "var self" false)] [] nil [])
+(fun "main" [] nil (block []) [] [] nil false)

@@ -592,7 +592,11 @@ impl CodeGen {
         let callee = self.typed_node(node, ExprKind.GetField(given[0], m.name), None)
         let call = self.typed_node(node, ExprKind.Call(callee, given[1:], []), ret)
         let value = self.typed_node(node, ExprKind.Await(call), ret)
-        let st = Stmt { id: self.norm.id(), line: fd.line, col: fd.col, sp: fd.sp, kind: if is_none_type(ret) { StmtKind.ExprStmt(value) } else { StmtKind.ReturnS(Some(value), false) } }
+        // an actor's async method takes this function's place, where the
+        // program has a `become await`: a chain of them by way of an object
+        // would else keep this frame at each step (D946)
+        let goes_on = self.passes_frames && fd.is_async && m.receiver != Some("var self")
+        let st = Stmt { id: self.norm.id(), line: fd.line, col: fd.col, sp: fd.sp, kind: if is_none_type(ret) && !goes_on { StmtKind.ExprStmt(value) } else { StmtKind.ReturnS(Some(value), goes_on) } }
         let body = Block { line: fd.line, col: fd.col, sp: fd.sp, stmts: [st] }
         let decl = FunData { line: fd.line, col: fd.col, sp: fd.sp, name: name, params: params, ret_type: fd.ret_type, body: Some(body), attributes: [], type_params: [], receiver: m.receiver, is_pub: false, is_priv: false, is_async: true }
         let made = FuncSig { name: name, params: types, ret: ret, type_params: [], own_type_params: 0, bounds: [], decl: decl, has_decl: true, decl_id: sig.decl_id }

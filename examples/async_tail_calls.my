@@ -1,0 +1,59 @@
+// `become await` (D946): an async function that ends with a call hands its
+// place over to it, so a chain of any length takes the memory of one call.
+
+import std.task as task
+
+#test(5)["odd"]
+#test(6)["even"]
+async fun even(n: int) -> str {
+    if n == 0 { return "even" }
+    become await odd(n - 1)
+}
+
+#test(5)["even"]
+async fun odd(n: int) -> str {
+    if n == 0 { return "odd" }
+    become await even(n - 1)
+}
+
+// a reader of a stream of words as states: outside a quotation and inside one,
+// each going on as the other
+#test(["a", "'b", "c'", "d"], 0, 0)[2]
+async fun outside(words: [str], at: int, quoted: int) -> int {
+    if at == words.len() { return quoted }
+    await task.yield()
+    if words[at].starts_with("'") { become await inside(words, at, quoted) }
+    become await outside(words, at + 1, quoted)
+}
+
+#test(["a", "'b", "c'", "d"], 2, 1)[2]
+async fun inside(words: [str], at: int, quoted: int) -> int {
+    if at == words.len() { return quoted }
+    if words[at].ends_with("'") { become await outside(words, at + 1, quoted + 1) }
+    become await inside(words, at + 1, quoted + 1)
+}
+
+actor Tally {
+    seen: int,
+}
+
+impl Tally {
+    // it leaves the actor at each round, so the others get their turn
+    async fun count_to(var self, n: int) -> int {
+        if self.seen >= n { return self.seen }
+        self.seen += 1
+        become await self.count_to(n)
+    }
+}
+
+#main
+async fun main() {
+    print(await even(100000))
+    print(await outside(["he", "said", "'come", "in", "please'", "and", "'now'"], 0, 0))
+    let t = Tally { seen: 0 }
+    async let a = t.count_to(500)
+    async let b = t.count_to(1000)
+    let least = await a
+    print(least >= 500)
+    print(await b)
+}

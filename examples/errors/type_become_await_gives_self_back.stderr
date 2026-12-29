@@ -1,0 +1,6 @@
+type error: in a 'var self' method 'become await' can only call another 'var self' method of 'self'
+  --> examples/errors/type_become_await_gives_self_back.my:12:16
+   |
+12 |         become await done(self.n)
+   |                ^^^^^^^^^^^^^^^^^^
+help: the caller gets the changed 'self' back as this method ends: await the call first, then 'return'

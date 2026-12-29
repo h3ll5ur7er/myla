@@ -3882,6 +3882,51 @@ fun main() {
     print(Rect.kind())
 }
 """,
+    # a deferred block that reads a `match`'s binding, on each way out
+    "defer_reads_a_match_binding": """// MYLA-2546: the value matched was released before the deferred block read
+// a part of it, wherever the arm was left early
+fun mk(n: int) -> Option<str> { return Some(f"value {n}") }
+fun other() -> str { return f"{12345}" + "zzzz" }
+fun ret(n: int) -> str {
+    match mk(n) { Some(x) => { defer { print("return " + x) }
+        return other() }, None => { return "" } }
+}
+fun num(n: int) -> int {
+    match mk(n) { Some(x) => { defer { print("number " + x) }
+        return other().len() }, None => { return 0 } }
+}
+fun none(n: int) {
+    match mk(n) { Some(x) => { defer { print("nothing " + x) }
+        return }, None => { return } }
+}
+fun bec(n: int) -> str {
+    match mk(n) { Some(x) => { defer { print("become " + x) }
+        become other() }, None => { return "" } }
+}
+fun opt(n: int) -> Option<str> { return if n == 0 { None } else { Some(other()) } }
+fun q(n: int) -> Option<str> {
+    match mk(n) { Some(x) => { defer { print("? " + x) }
+        let y = opt(n)?
+        return Some(y + x) }, None => { return None } }
+}
+fun lp() {
+    for i in 0..3 {
+        match mk(i) { Some(x) => { defer { print("loop " + x) }
+            let o = other()
+            if i == 1 { continue }
+            if i == 2 { break } }, None => {} }
+    }
+}
+fun main() {
+    lp()
+    let a = q(0)
+    let b = q(1)
+    none(4)
+    print(num(5))
+    print(bec(6))
+    print(ret(7))
+}
+""",
     # a generic function with `T.default()` that calls itself by `become`
     "trait_functions_become": """// D172 (MYLA-384): `T.default()` in a generic function that `become`s
 // itself: the tail call keeps the type its frame binds
@@ -14999,6 +15044,7 @@ class TestCompilerParity(unittest.TestCase):
 # longer holds (a later decision changed its meaning) or there is none (a
 # program added or changed since): its output, pinned here.
 PINNED = {
+    "defer_reads_a_match_binding": "loop value 0\nloop value 1\nloop value 2\n? value 0\n? value 1\nnothing value 4\nnumber value 5\n9\nbecome value 6\n12345zzzz\nreturn value 7\n12345zzzz\n",
     "become_in_an_actor_s_method": "true\ntrue\n1 2 cells\n1 2 cells\n3 cells\n9 2 cells\n",
     # MYLA-2475: new; an internal error natively before
     "var_self_of_a_recursive_enum": 'true (.ax.) ((.ax.)b.)\nfalse .\n(((.a.)c(.d.))m(.x.))\n95\n-1\n5\n(((((.ax.)b.)q.)w.)d.)\n(((.a.)c(.d.))m(.x.)) (((.a.)c(.d.))m(.x.)) ((.ax.)b.) ((.ax.)b.)\n((((.a.)c(.d.))m(.x.))z.) ((((.a.)c(.d.))m(.x.))z.) (((((.ax.)b.)0.)1.)2.) (((.ax.)b.)z.)\n(((((.a.)c(.d.))m(.x.))z.)y.) (((((.a.)c(.d.))m(.x.))z.)y.) ((((((((.ax.)b.)0.)1.)2.)0.)1.)2.) ((((.ax.)b.)z.)y.)\nyy\n1 1 0\n0\n((((.ax.)b.)p.)p2.) ((.ax.)b.) ((((.ax.)b.)p.)p2.) (((.ax.)b.)k.)\n((((.ax.)b.)g.)h.) ((((((.ax.)b.)p.)p2.)g.)h.)\n',
