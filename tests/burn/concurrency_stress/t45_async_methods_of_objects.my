@@ -1,0 +1,70 @@
+// 45. async methods of an object (MYLA-2490): eight clients share an actor
+// with objects in its state, whose methods get parts of the state and copies
+// of the clients' own objects; a copy given out by the actor changes on its own
+import std.task as task
+trait Source {
+    async fun read(var self, seen: [str]) -> [str]
+    async fun size(self, more: any Source) -> int
+}
+struct Memory { xs: [str], inner: [any Source] }
+impl Source for Memory {
+    async fun read(var self, seen: [str]) -> [str] {
+        self.xs.push(f"{seen.len()}")
+        if self.xs.len() % 3 == 0 { await task.yield() }
+        for i in 0..self.inner.len() { let r = await self.inner[i].read(self.xs) }
+        if self.xs.len() > 20 { self.xs = self.xs[10:] }
+        return self.xs
+    }
+    async fun size(self, more: any Source) -> int {
+        await task.yield()
+        var n = self.xs.len()
+        for s in self.inner { n += await s.size(more) }
+        return n
+    }
+}
+struct Num { n: int }
+impl Source for Num {
+    async fun read(var self, seen: [str]) -> [str] {
+        self.n += 1
+        return seen.concat([f"{self.n}"])
+    }
+    async fun size(self, more: any Source) -> int { return self.n }
+}
+actor Hub { input: any Source, many: [any Source], seen: [str] }
+impl Hub {
+    async fun step(var self, s: any Source) -> int {
+        let xs = await self.input.read(self.seen)
+        if self.seen.len() > 20 { self.seen = [] }
+        for x in xs { self.seen.push(x) }
+        let ys = await self.many[0].read(self.seen)
+        let n = await self.input.size(self.many[0])
+        self.many[0] = s
+        return if n >= 0 && ys.len() > 0 { 1 } else { 0 }
+    }
+    fun look(self) -> any Source { return self.input }
+}
+async fun client(h: Hub, k: int) -> int {
+    var n = 0
+    var mine: any Source = Memory { xs: ["m"], inner: [Num { n: k }] }
+    for i in 0..60 {
+        n += await h.step(mine)
+        var o = await h.look()
+        let r = await o.read(["q", "r"])
+        let r2 = await mine.read(r)
+        async let c = o.size(mine)
+        let r3 = await o.read(r2)
+        if await c < 0 { n = 0 }
+    }
+    return n
+}
+async fun main() {
+    let base: any Source = Memory { xs: [], inner: [Num { n: 0 }, Memory { xs: [], inner: [] }] }
+    let h = Hub { input: base, many: [base, base], seen: [] }
+    let total = await task.group(async (g: task.Group<int>) => {
+        for i in 0..8 { let id = await g.spawn(async () => await client(h, i)) }
+        var all = 0
+        while let Some((_, s)) = await g.next() { all += s }
+        return all
+    })
+    print(total)
+}

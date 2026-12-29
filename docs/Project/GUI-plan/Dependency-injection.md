@@ -53,7 +53,7 @@ async fun saves_what_it_fetched() {
 ```
 
 - A field that holds a function is called like a method (`d.http.get(url)`, D178), so the use site reads as an object's.
-- It is the only form that covers **async services** and **actors**: a trait can't have async methods yet ([[MYLA-434]], [[MYLA-2449]]) and `impl Saver for Notes` on an actor is `an actor can't implement a trait`.
+- It is the only form that covers **actors** ([[MYLA-2449]]): `impl Saver for Notes` on an actor is `an actor can't implement a trait`.
 - One `Deps` struct for the program keeps signatures short: one parameter, not five.
 - The cost: a record per service written by hand beside its implementation, an indirect call, and a struct literal that names every field (no defaults, no `..base`), so a test that fakes one service of ten spells ten.
 
@@ -125,7 +125,7 @@ fun main() {
 The program itself writes `Deps { clock: SystemClock {}, rates: file_rates() }`.
 
 - **The natural form for a service that answers at once**: a clock, a table of rates, a formatter. A provider is an ordinary struct with an `impl`; nothing is written twice, as a record beside its implementation is.
-- **Not for async services and actors**, as form 2 ([[MYLA-2449]]). `lib/ui`'s timer example keeps its record for that reason: its clock's `sleep` is async.
+- **Not for actors**, as form 2, nor for async services with synchronous fakes ([[MYLA-2491]]); a service whose fakes are async too can be an object ([[MYLA-2490]]).
 - **An object is a value.** Two holders of one `any Store` have two stores, and a job gets a copy. A fake that remembers what it was called with, and is looked at afterwards, is an actor behind a record (form 1).
 - An object isn't `Eq`, so it belongs in the dependencies and not in the model, as a function does.
 

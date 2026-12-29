@@ -1399,6 +1399,40 @@ fun main() {
         self.assertEqual(run_source_both_now(source), ("11\n", "", 0))
 
     @unittest.skipUnless(READS_X86, X86_REASON)
+    def test_the_entries_of_async_methods(self) -> None:
+        """An async method's entry makes its frame: the method's own frame
+        maker, or a function that loads a word, or lets go of the value a
+        `var self` method takes along; one more word moves that back. Without
+        tasks each is the method (MYLA-2490)."""
+        source = ("async fun nothing() {}\ntrait A {\n    async fun at(self) -> int\n    async fun go(var self) -> int\n    fun now(self) -> int\n}\n"
+                  "trait B {\n    async fun size(self) -> int\n}\nstruct One { n: int }\nstruct Two { s: [str] }\n"
+                  "impl A for One {\n    async fun at(self) -> int { return self.n }\n    async fun go(var self) -> int { return 1 }\n    fun now(self) -> int { return 1 }\n}\n"
+                  "impl A for Two {\n    async fun at(self) -> int { return self.s.len() }\n    async fun go(var self) -> int { return 2 }\n    fun now(self) -> int { return 2 }\n}\n"
+                  "impl B for int { async fun size(self) -> int { return self } }\nimpl B for One { async fun size(self) -> int { return 9 } }\n"
+                  "async fun main() {\n    var x: any A = One { n: 1 }\n    var y: any A = Two { s: [] }\n    let z: any B = 5\n    let w: any B = One { n: 1 }\n"
+                  "    let n = await x.at() + await y.at() + await z.size() + await w.size()MOVED\n    CHILD\n    print(n)\n}\n")
+        moved = " + await x.go() + await y.go()"
+        child = "async let q = nothing()\n    await q"
+        plain, two = ["std$rt$free_tasks", "std$rt$dclone_cell", "std$rt$deep_str"], ["__object_Two_env_drop", "__object_Two_env_clone", "__object_Two_env_deep"]
+        for more, tasks, want, said in [
+                (moved, child, {"One": [*plain, "__sb_clone", "One.at__new", "One.go__new", "One.now", "One.size__new", "__object_One_back"],
+                                "Two": [*two, "__object_Two_copy", "Two.at__new", "__object_Two.go", "Two.now", "0", "__object_Two_back"],
+                                ".i32": [*plain, "__sb_clone", "0", "0", "0", "__object_.i32.size"]}, "18\n"),
+                ("", child, {"One": [*plain, "0", "One.at__new", "One.go__new", "One.now", "One.size__new"],
+                             "Two": [*two, "0", "Two.at__new", "__object_Two.go", "Two.now"],
+                             ".i32": [*plain, "0", "0", "0", "0", "__object_.i32.size"]}, "15\n"),
+                (moved, "", {"One": ["std$rt$free", "0", "0", "__sb_clone", "One.at", "One.go", "One.now", "One.size"],
+                             "Two": [two[0], "0", "0", "__object_Two_copy", "Two.at", "Two.go", "Two.now"],
+                             ".i32": ["std$rt$free", "0", "0", "__sb_clone", "0", "0", "0", "__object_.i32.size"]}, "18\n")]:
+            with self.subTest(more=more, tasks=tasks), tempfile.TemporaryDirectory() as tmp:
+                path = write_program(tmp, source.replace("MOVED", more).replace("CHILD", tasks))
+                asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
+                tables = {m[1]: [w.split()[1].removeprefix("myla_") for w in m[2].splitlines()]
+                          for m in re.finditer(r"^myla___object_(\S+)_table:\n((?:\t\.quad \S+\n)+)", asm, re.M)}
+                self.assertEqual(tables, want)
+                self.assertEqual(run_file_both_now(path), (said, "", 0))
+
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_the_second_entries(self) -> None:
         """A method that some `become` calls on an object has a second entry
         in every table (D945), whether the type became an object before the

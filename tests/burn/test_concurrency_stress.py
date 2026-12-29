@@ -177,6 +177,9 @@ EXPECTED = {
     # waiting ones: each task's receiver and its copies its own, every read
     # counted once
     "t44_async_methods_through_a_bound": ("32 right\n3200 rows, 15680 bytes\n", 0),
+    # 45. async methods of objects, in an actor's state and the clients' own
+    # (MYLA-2490)
+    "t45_async_methods_of_objects": ("480\n", 0),
 }
 
 # program -> what it writes to standard error (the others write nothing

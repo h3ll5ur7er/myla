@@ -1,0 +1,14 @@
+//~ type error: a call to the async method 'read' needs 'await'
+//~ span: s.read()
+trait Source {
+    async fun read(self) -> int
+}
+
+struct Slow { n: int }
+
+impl Source for Slow { async fun read(self) -> int { return self.n } }
+
+async fun main() {
+    let s: any Source = Slow { n: 1 }
+    print(s.read())
+}

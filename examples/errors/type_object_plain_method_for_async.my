@@ -1,0 +1,26 @@
+//~ type error: 'Memory' can't become an 'any Source' yet: the method 'read' of 'Memory' isn't async, as the trait's is
+//~ span: m
+//~ help: write 'async fun read' in the impl
+// Until MYLA-2491 a method table has no entry for a plain method that meets
+// an async one.
+trait Source {
+    fun name(self) -> str
+    async fun read(var self, n: int) -> int
+}
+
+struct Memory { n: int }
+
+impl Source for Memory {
+    fun name(self) -> str { return "memory" }
+    fun read(var self, n: int) -> int { return self.n + n }
+}
+
+async fun first(s: any Source) -> int {
+    var r = s
+    return await r.read(4)
+}
+
+async fun main() {
+    let m = Memory { n: 1 }
+    print(await first(m))
+}

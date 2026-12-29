@@ -207,9 +207,10 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 
 **Trait objects** (`selfhost/objects.my`: `resolve_object`, `infer_as`, `object_method_call`; D897 to D906, D930 to D933)
 - `any A + B` is a value of any type that has the traits. The order doesn't matter; a trait named twice, or two traits with a method of one name, is an error at the type.
-- A trait qualifies as a whole: no `Self` but the receiver, no function without `self`, no async method for now (MYLA-2490) (`the trait 'Zero' can't be used as a type: 'zero' has no 'self', …`). So `Eq`, `Ord`, `Hash` and the operators' traits don't, `Format`, `Iterator<T>`, `io.Read`, `io.Write`, `io.Seek` and `json.ToJson` do. A generic trait needs its arguments (`any Iterator<int>`).
+- A trait qualifies as a whole: no `Self` but the receiver, no function without `self` (`the trait 'Zero' can't be used as a type: 'zero' has no 'self', …`). So `Eq`, `Ord`, `Hash` and the operators' traits don't, `Format`, `Iterator<T>`, `io.Read`, `io.Write`, `io.Seek` and `json.ToJson` do. A generic trait needs its arguments (`any Iterator<int>`).
 - A value becomes an object by itself where the expected type is one; elsewhere `x as any A`. Never a list, map, option, tuple or function as a whole (the help writes the `map` or the lambda). `let s: any Shape = largest(a, b)` with two circles is `largest<Circle>`, its result converted (D932). `any A + B` becomes `any A` by itself, not the other way.
 - It is a value: a copy, a capture and a task get their own, and a `var self` method needs a `var` place. To share one, use an actor (which can't implement a trait).
+- A trait's async methods are awaited on an object (`await s.read(4)`, MYLA-2490). The type's method must be async too: with a plain `fun` (which a bound takes) the value `can't become an 'any Source' yet`.
 - It has its traits' methods and nothing else: no field, no `==` or `<`, no map key, no cast or pattern back to the type inside, no impl of its own, no `const`, no expected value of a `#test`. It prints with `Format` among its traits.
 - `any Shape` meets `T: Shape`, so generic functions take it, one instance for all types.
 

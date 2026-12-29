@@ -1,0 +1,6 @@
+type error: 'Memory' can't become an 'any Source' yet: the method 'read' of 'Memory' isn't async, as the trait's is
+  --> examples/errors/type_object_plain_method_for_async.my:25:23
+   |
+25 |     print(await first(m))
+   |                       ^
+help: write 'async fun read' in the impl

@@ -18,6 +18,14 @@ too, and is printed and put in lists of `any Format`. With
 `tasks` they also go to child tasks and actors, which get copies of their own
 while the case changes the variable they came from (D92).
 
+With `tasks` or `awaits` some traits have async methods (MYLA-2490): `look`,
+which takes `self`, and `move`, which changes the value, by itself or by the
+`move` of an object it holds; between the changes they let the others run.
+They are awaited on every place an object has, with the object itself or
+another as an argument, in functions, through a bound, and with `tasks` in
+children, groups, time limits and in an actor's state. These statements are
+drawn by a generator of their own, between the others.
+
 The model is Python's: every value is a tree (`Val`, a list, a string, a
 number), copied whole (`deepcopy`) wherever the program copies one. So the
 expected output knows nothing of cells, counts or when a copy is made (D900):
@@ -41,13 +49,15 @@ class Ty:
     """A type of a case. `fields`: (name, field type) pairs, an enum's
     variants with their payload (None for none). `changes`: for each trait
     it implements, what its `var self` method does, (field, how) pairs.
-    `turns`: for each, how its `turn` goes on (`Case.turn_of`)."""
+    `turns`: for each, how its `turn` goes on (`Case.turn_of`). `moves`: how
+    its async methods work (`Case.move_of`)."""
 
     def __init__(self, name: str, kind: str, fields: list, traits: set[int]):
         self.name, self.kind, self.fields = name, kind, fields
         self.traits = frozenset(traits)
         self.changes: dict[int, list] = {}
         self.turns: dict[int, tuple] = {}
+        self.moves: dict[int, tuple] = {}
 
     def __deepcopy__(self, memo: dict) -> "Ty":
         return self          # a copied value is of the same type
@@ -59,7 +69,7 @@ HOLDS = {"obj": "{}", "objs": "[{}]", "opt": "Option<{}>"}
 
 
 class Case:
-    def __init__(self, index: int, seed: str, tasks: bool = False):
+    def __init__(self, index: int, seed: str, tasks: bool = False, awaits: bool = False):
         self.k, self.tasks = index, tasks
         self.rng = random.Random(f"{seed}:{index}")
         self.out: list[str] = []         # the program's lines
@@ -99,6 +109,7 @@ class Case:
         for t in self.types:
             for tr in self.real(t.traits):
                 t.turns[tr] = self.turn_of(t, tr)
+        self.draw_async(random.Random(f"{seed}:{index}:async"), tasks or awaits)
 
     def real(self, s) -> list[int]:
         """The traits of `s` that the case declares: all but `Format`."""
@@ -429,7 +440,7 @@ class Case:
         out = []
         for i in range(self.n_traits):
             out += [f"trait {self.trait(i)} {{", f"    fun show{self.k}_{i}(self) -> str", f"    fun bump{self.k}_{i}(var self, n: int)",
-                    f"    fun turn{self.k}_{i}(self, n: int, p: (str, [int]), o: any {self.trait(i)}) -> {self.turn_result(i)}", "}"]
+                    f"    fun turn{self.k}_{i}(self, n: int, p: (str, [int]), o: any {self.trait(i)}) -> {self.turn_result(i)}", *self.async_signatures(i), "}"]
             sig = f"(x: X, n: int, p: (str, [int]), o: any {self.trait(i)}) -> {self.turn_result(i)} {{ become x.turn{self.k}_{i}(n, p, o) }}"
             out += [f"fun on{self.k}_{i}" + sig.replace("X", f"any {self.trait(i)}", 1), f"fun by{self.k}_{i}<X: {self.trait(i)}>" + sig]
         for t in self.types:
@@ -447,7 +458,7 @@ class Case:
                 out += [head + " {", f"    fun show{self.k}_{tr}(self) -> str {{", *("        " + x for x in self.show_body(t, tr)), "    }",
                         f"    fun bump{self.k}_{tr}(var self, n: int) {{", *("        " + x for x in self.bump_body(t, tr)), "    }",
                         f"    fun turn{self.k}_{tr}(self, n: int, p: (str, [int]), o: any {self.trait(tr)}) -> {self.turn_result(tr)} {{",
-                        *("        " + x for x in self.turn_body(t, tr)), "    }", "}"]
+                        *("        " + x for x in self.turn_body(t, tr)), "    }", *self.async_methods(t, tr), "}"]
             if self.fmt in t.traits and t.kind not in ("int", "str"):
                 bounds = " + ".join(self.trait(i) for i in sorted(t.traits))
                 out += [f"impl<X: {bounds}> Format for {t.name}<X> {{" if t.kind == "box" else f"impl Format for {t.name} {{",
@@ -638,17 +649,168 @@ class Case:
             self.out.append(f"{name}[{key}].{call}" if t[0] == "objs" else f'{name}["{key}"].{call}')
             v[key] = self.bump(v[key], tr, n)
 
+    # --- async methods (MYLA-2490) -------------------------------------------------
+
+    def draw_async(self, rng: random.Random, on: bool) -> None:
+        """Which traits have async methods, 1 for `look` alone, 2 for `move`
+        too, which no built-in type can have; and how each type's work."""
+        self.waiting, self.waits = rng, {}
+        for tr in range(self.n_traits) if on else ():
+            most = 1 if any(t.kind in ("int", "str", "[int]") and tr in t.traits for t in self.types) else 2
+            self.waits[tr] = rng.choice([0, most, most, most])
+        self.waits = {tr: n for tr, n in self.waits.items() if n}
+        for t in self.types:
+            for tr in self.real(t.traits):
+                t.moves[tr] = self.move_of(t, tr)
+
+    def move_of(self, t: Ty, tr: int) -> tuple:
+        """How `t`'s `move` goes on: (turns for the others before and after
+        its change, an object it holds whose `move` it awaits, whether that
+        gets itself as the other object); and whether `look` changes a copy
+        of itself or of the other object."""
+        rng = self.waiting
+        held = [name for name, ft in t.fields if t.kind == "struct" and isinstance(ft, tuple) and ft[0] == "obj" and tr in ft[1]]
+        return rng.random() < 0.5, rng.random() < 0.5, rng.choice(held) if held and rng.random() < 0.7 else "", rng.random() < 0.3, rng.random() < 0.5
+
+    def async_signatures(self, i: int) -> list[str]:
+        out = [f"    async fun look{self.k}_{i}(self, n: int, o: any {self.trait(i)}, p: (str, [int])) -> (str, any {self.trait(i)})",
+               f"    async fun move{self.k}_{i}(var self, n: int, o: any {self.trait(i)}) -> str"]
+        return out[:self.waits.get(i, 0)]
+
+    def async_methods(self, t: Ty, tr: int) -> list[str]:
+        """The type's async methods of the trait."""
+        first, last, held, itself, copy = t.moves[tr]
+        # (importing std.task is enough for a program to have tasks)
+        turn = ["await task.yield()" if self.tasks else "await no_wait()"]
+        show, bump, move = f"show{self.k}_{tr}()", f"bump{self.k}_{tr}(n)", f"move{self.k}_{tr}"
+        look = [*(turn * first), f"var c: any {self.trait(tr)} = {'self' if copy else 'o'}", f"c.{bump}", *(turn * last), f"return (p.0 + o.{show} + {self.show('p.1', 'ints')}, c)"]
+        moved = [f"let was = self.{show}", *(turn * first), f"self.{bump}", *(turn * last), 'var inner = ""']
+        if held:
+            moved += [f"if n > 0 {{ inner = await self.{held}.{move}(n - 1, {'self.' + held if itself else 'o'}) }}"]
+        moved += [f"return was + inner + o.{show}"]
+        bodies = [look, moved][:self.waits.get(tr, 0)]
+        return [line for s, body in zip(self.async_signatures(tr), bodies) for line in (s + " {", *("        " + x for x in body), "    }")]
+
+    def looked(self, v, tr: int, n: int, o, p: tuple) -> tuple[str, object]:
+        """What `look` gives: a text and an object."""
+        t = self.type_of(v)
+        return p[0] + self.show_value(o, tr) + self.shown(p[1], "ints"), self.bump(deepcopy(v if t.moves[tr][4] else o), tr, n)
+
+    def moved(self, v, tr: int, n: int, o) -> tuple[str, object]:
+        """What `move` gives, and the value after it."""
+        first, last, held, itself, copy = self.type_of(v).moves[tr]
+        was, inner = self.show_value(v, tr), ""
+        v = self.bump(deepcopy(v), tr, n)
+        if held and n > 0:
+            inner, v.fields[held] = self.moved(v.fields[held], tr, n - 1, v.fields[held] if itself else o)
+        return was + inner + self.show_value(o, tr), v
+
+    def type_of(self, v) -> Ty:
+        return v.ty if isinstance(v, Val) else next(t for t in self.types if t.kind == {int: "int", str: "str", list: "[int]"}[type(v)])
+
+    def async_step(self) -> None:
+        """An async method awaited on an object of some variable, drawn by
+        the generator of these statements."""
+        self.rng, saved = self.waiting, self.rng
+        some = [i for i, (_, t, v) in enumerate(self.vars) if not isinstance(t, str) and v is not None and (t[0] in ("obj", "opt") or v) and set(t[1]) & set(self.waits)]
+        if some:
+            self.awaited(self.rng.choice(some))
+        self.rng = saved
+
+    def awaited(self, i: int) -> None:
+        rng = self.rng
+        name, t, v = self.vars[i]
+        tr = rng.choice(sorted(set(t[1]) & set(self.waits)))
+        key = None if t[0] in ("obj", "opt") else rng.randrange(len(v)) if t[0] == "objs" else rng.choice(sorted(v))
+        inside = v if key is None else v[key]
+        place = name if key is None else f"{name}[{key}]" if t[0] == "objs" else f'{name}["{key}"]'
+        n = rng.randint(0, 3)
+        # the other object: a new one, or the receiver itself
+        text, o = (place, deepcopy(inside)) if t[0] != "opt" and rng.random() < 0.4 else self.make(frozenset([tr]), 1)
+        said = self.fresh("w")
+        how = rng.choice(["here", "here", "here", "through", "bound", "lambda"] + (["child", "group", "limit", "actor"] if self.tasks else []))
+        if self.waits[tr] == 1 or rng.random() < 0.3:
+            (s, st), (xs, ps) = self.field("str", 0), self.field("ints", 0)
+            call = f"look{self.k}_{tr}({n}, {text}, ({s}, {xs}))"
+            self.look(how, place, t, inside, tr, call, self.looked(inside, tr, n, o, (st, ps)), said)
+            return
+        call = f"move{self.k}_{tr}({n}, {text})"
+        out, now = self.moved(inside, tr, n, o)
+        any_t = self.any_of(t[1])
+        if t[0] == "opt":
+            self.out += [f"if let Some(x) = {name} {{", "    var y = x", f"    print(await y.{call})", f"    {name} = Some(y)", "}"]
+        elif how in ("here", "actor") or key is not None and t[0] == "map":
+            if how == "actor" and self.tasks:
+                now = self.in_actor(place, any_t, tr, n, text, now)
+            else:
+                self.out.append(f"print(await {place}.{call})")
+        else:
+            # in a function, a lambda or a child: on a copy, which it gives back
+            f, x, y = self.fresh(f"moves{self.k}_"), "X" if how == "bound" else any_t, self.fresh("y")
+            takes = f"<X: {' + '.join(self.trait(j) for j in sorted(t[1]))}>" if how == "bound" else ""
+            self.helpers += [f"async fun {f}{takes}(x: {x}, n: int, o: any {self.trait(tr)}) -> ({x}, str) {{", "    var y = [x]",
+                             f"    let was = await y[0].move{self.k}_{tr}(n, o)", "    return (y[0], was)", "}"]
+            self.out += self.ran(how, f"await {f}({place}, {n}, {text})", (y, said), f"({any_t}, str)")
+            self.out += [f"print({said})", f"{place} = {y}"]
+        self.want.append(out)
+        if key is None:
+            self.vars[i] = (name, t, now)
+        else:
+            v[key] = now
+
+    def look(self, how: str, place: str, t, inside, tr: int, call: str, got: tuple, said: str) -> None:
+        """`look` awaited on the object at `place`."""
+        if t[0] == "opt":
+            self.out += [f"if let Some(x) = {place} {{", f"    print((await x.{call}).0)", "}"]
+            self.want.append(got[0])
+            return
+        name = self.fresh("v")
+        self.out += self.ran(how, f"await {place}.{call}", (said, name + "_"), f"(str, any {self.trait(tr)})")
+        self.out += [f"print({said})", f"var {name} = {name}_"]
+        self.want.append(got[0])
+        self.vars.append((name, ("obj", frozenset([tr])), got[1]))
+
+    def ran(self, how: str, call: str, names: tuple[str, str], gives: str) -> list[str]:
+        """The statements that bind the pair of the async call `call`."""
+        a, b = names
+        f = self.fresh("f")
+        if how == "lambda":
+            return [f"let {f} = async () => {call}", f"let ({a}, {b}) = await {f}()"]
+        if how == "child":
+            return [f"async let {f} = {call[6:]}", "await task.yield()", f"let ({a}, {b}) = await {f}"]
+        if how == "group":
+            return [f"let {f}: [{gives}] = await task.group(async (g: task.Group<{gives}>) => {{", f"    for i in 0..2 {{ let id = await g.spawn(async () => {call}) }}",
+                    f"    var all: [{gives}] = []", "    while let Some((_, x)) = await g.next() { all.push(x) }", "    return all", "})", f"let ({a}, {b}) = {f}[1]"]
+        if how == "limit":
+            return [f"let Some(({a}, {b})) = await task.timeout(60000, async () => {call}) else {{ return }}"]
+        return [f"let ({a}, {b}) = {call}"]
+
+    def in_actor(self, place: str, any_t: str, tr: int, n: int, text: str, now):
+        """`move` awaited on the object in an actor's state, twice; the
+        object it has then, which goes back to `place`, was handed over by
+        its last call."""
+        a, made = self.fresh("Moves") + f"_{self.k}", self.fresh("a")
+        deep = self.rng.random() < 0.5
+        at = "self.held[0].x" if deep else "self.held"
+        self.helpers += [f"struct {a}Slot {{ x: {any_t} }}", f"actor {a} {{ held: {f'[{a}Slot]' if deep else any_t} }}", f"impl {a} {{", f"    async fun go(var self, n: int, o: any {self.trait(tr)}) -> str {{",
+                         f"        return await {at}.move{self.k}_{tr}(n, o)", "    }", f"    fun now(self) -> {any_t} {{ return {at} }}", "}"]
+        self.out += [f"let {made} = {a} {{ held: {f'[{a}Slot {{ x: {place} }}]' if deep else place} }}", f"print(await {made}.go({n}, {text}))", f"{place} = await {made}.now()"]
+        return now
+
     def build(self, steps: int) -> tuple[str, str, str]:
         """Its declarations, its statements and what they print."""
         self.helpers: list[str] = []
         for _ in range(steps):
             self.step()
+            if self.waits and self.waiting.random() < 0.5:
+                self.async_step()
         for name, t, v in self.vars:
             self.say(name, t, v)
         return self.declarations(), "\n".join(self.out), "\n".join(self.want) + "\n"
 
 
-def case(index: int, seed: str, tasks: bool = False, steps: int = 24) -> tuple[str, str, str]:
+def case(index: int, seed: str, tasks: bool = False, awaits: bool = False, steps: int = 24) -> tuple[str, str, str]:
     """The case `index` of `seed`: (declarations, statements, output); with
-    `tasks`, statements of an async function."""
-    return Case(index, seed, tasks).build(steps)
+    `tasks` or `awaits`, statements of an async function, which find std.task
+    as `task`, or else a function `no_wait`."""
+    return Case(index, seed, tasks, awaits).build(steps)
