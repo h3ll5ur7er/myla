@@ -36,7 +36,8 @@ from .projects import Context, context_of, manifest_problems, project_manifest
 from .index import Index, new_index, unparsed_entry, fingerprint, def_key, crosses_files
 from .rename import Edit, name_problem, apply, shifted, text_in, units
 from .imports import import_spot, module_candidates, module_exports
-from .calls import CallSpot, call_spot, param_labels, param_name
+from .actions import stubs_edit
+from .calls import CallSpot, call_spot, param_labels, param_name, text_of
 
 const DEBOUNCE_MS: int32 = 400
 
@@ -45,6 +46,9 @@ const WORKSPACE_PAGE: int32 = 100
 
 // At most this many workspace symbols (MYLA-1262, MYLA-188).
 const SYMBOL_PAGE: int32 = 100
+
+// The kind of the code actions offered.
+const QUICK_FIX: str = "quickfix"
 
 // JSON-RPC error codes.
 const PARSE_ERROR: int64 = -32700
@@ -255,6 +259,8 @@ impl Server {
             self.reply(id, self.completion(params))
         } else if method == "textDocument/signatureHelp" {
             self.reply(id, self.signature_help(params))
+        } else if method == "textDocument/codeAction" {
+            self.reply(id, self.code_action(params))
         } else if method == "textDocument/semanticTokens/full" {
             self.reply(id, self.semantic(params))
         } else if method == "textDocument/prepareRename" {
@@ -1224,7 +1230,7 @@ impl Server {
         // names not given yet, `name: ` (D317)
         let spot = call_spot(text_before(current, pos))
         if spot.found && spot.bare {
-            for label in param_labels(self.signature_of(d, spot.callee)) {
+            for label in param_labels(self.signature_of(d, current, spot)) {
                 let name = param_name(label)
                 if !spot.named.contains(name) {
                     items.push(Json.Object([("label", Json.Str(name + ":")), ("kind", Json.Int(5)), ("detail", Json.Str(label)), ("insertText", Json.Str(name + ": "))]))
@@ -1305,7 +1311,7 @@ impl Server {
         }
         let spot = call_spot(text_before(current, position_of(params)))
         if !spot.found { return Json.Null }
-        let sig = self.signature_of(d, spot.callee)
+        let sig = self.signature_of(d, current, spot)
         if sig == "" { return Json.Null }
         let labels = param_labels(sig)
         var active = spot.index
@@ -1320,17 +1326,63 @@ impl Server {
         return Json.Object([("signatures", Json.Array([one])), ("activeSignature", Json.Int(0)), ("activeParameter", Json.Int(active as int64))])
     }
 
-    // The signature of the function or method `name`, as the outline writes
-    // it: this document's declaration first, then the workspace's and the
+    // The signature of the function or method `spot` calls in `text`, as the
+    // outline writes it: that of the receiver's method where its type is known
+    // (a trait's `async fun`, where a type's own may be a plain `fun`), else by
+    // name, this document's declaration first, then the workspace's and the
     // library's; "" when none is known.
-    fun signature_of(var self, d: Doc, name: str) -> str {
-        for s in d.symbols {
-            if s.name == name && s.detail.contains("fun ") { return s.detail }
+    fun signature_of(var self, d: Doc, text: str, spot: CallSpot) -> str {
+        let before = text_of(text.chars(), 0, spot.at)
+        if before.ends_with(".") {
+            let lines = lines_of(before)
+            let at = self.completion_context(d, Pos { line: lines.len() - 1, character: units(lines[^1]) })
+            if at.member && at.known {
+                for m in at.items {
+                    if m.name == spot.callee && m.detail.contains("fun ") { return m.detail }
+                }
+            }
         }
-        for e in self.ws.lookup(name, self.overrides(), self.context(d.path).package_dirs) {
+        for s in d.symbols {
+            if s.name == spot.callee && s.detail.contains("fun ") { return s.detail }
+        }
+        for e in self.ws.lookup(spot.callee, self.overrides(), self.context(d.path).package_dirs) {
             if e.detail.contains("fun ") { return e.detail }
         }
         return ""
+    }
+
+    // The quick fixes at the range asked about: for an impl that lacks methods
+    // of its trait, one that writes them (MYLA-2499). It names the error it
+    // fixes where the client passes it along.
+    fun code_action(var self, params: Json) -> Json {
+        let context = field_or_null(params, "context")
+        match field(context, "only") {
+            Some(Json.Array(kinds)) => {
+                if !kinds.any((k) => match k { Json.Str(s) => s == "" || s == QUICK_FIX, _ => false }) { return Json.Array([]) }
+            },
+            _ => {},
+        }
+        let Some(d) = self.doc_of(params) else { return Json.Array([]) }
+        let line = position_of(Json.Object([("position", field_or_null(field_or_null(params, "range"), "start"))])).line
+        let res = self.resolution(d)
+        var out: [Json] = []
+        for g in res.gaps {
+            for s in res.symbols {
+                if s.range.start.line != g.start.line || s.range.start.character != g.start.character || line < g.start.line || line > s.range.end.line { continue }
+                let edit = stubs_edit(d.path, d.text, s.range, g.missing)
+                var action = [("title", Json.Str(f"Implement the missing methods of '{g.owner}'")), ("kind", Json.Str(QUICK_FIX)),
+                              ("edit", workspace_edit([edit], self.spellings()))]
+                match field(context, "diagnostics") {
+                    Some(Json.Array(ds)) => {
+                        let fixed = ds.filter((x) => str_field(x, "message").contains("is missing method(s)") && start_line(x) == g.start.line)
+                        if fixed.len() > 0 { action.push(("diagnostics", Json.Array(fixed))) }
+                    },
+                    _ => {},
+                }
+                out.push(Json.Object(action))
+            }
+        }
+        return Json.Array(out)
     }
 
     // What completes at `pos` in the document's current text (see
@@ -1394,7 +1446,7 @@ impl Server {
 #test("shutdown")[false]
 fun reads_only(method: str) -> bool {
     return method == "textDocument/hover" || method == "textDocument/definition" || method == "textDocument/references"
-        || method == "textDocument/completion" || method == "textDocument/signatureHelp" || method == "textDocument/documentSymbol"
+        || method == "textDocument/completion" || method == "textDocument/signatureHelp" || method == "textDocument/codeAction" || method == "textDocument/documentSymbol"
         || method == "textDocument/semanticTokens/full" || method == "myla/stdSource" || method == "textDocument/prepareRename"
         || method == "textDocument/rename" || method == "workspace/symbol"
 }
@@ -1771,6 +1823,7 @@ fun initialize_result() -> Json {
     let caps = Json.Object([("positionEncoding", Json.Str("utf-16")), ("textDocumentSync", sync),
                             ("completionProvider", Json.Object([("triggerCharacters", strings(["."]))])), ("hoverProvider", Json.Bool(true)),
                             ("signatureHelpProvider", Json.Object([("triggerCharacters", strings(["(", ","]))])),
+                            ("codeActionProvider", Json.Object([("codeActionKinds", strings([QUICK_FIX]))])),
                             ("definitionProvider", Json.Bool(true)), ("referencesProvider", Json.Bool(true)),
                             ("renameProvider", Json.Object([("prepareProvider", Json.Bool(true))])), ("workspaceSymbolProvider", Json.Bool(true)),
                             ("documentSymbolProvider", Json.Bool(true)), ("semanticTokensProvider", semantic_provider()),
@@ -1833,6 +1886,11 @@ fun position_of(params: Json) -> Pos {
     match field(p, "line") { Some(Json.Int(n)) => { line = n as int32 }, _ => {} }
     match field(p, "character") { Some(Json.Int(n)) => { character = n as int32 }, _ => {} }
     return Pos { line: line, character: character }
+}
+
+// The line a diagnostic starts at.
+fun start_line(diagnostic: Json) -> int32 {
+    return position_of(Json.Object([("position", field_or_null(field_or_null(diagnostic, "range"), "start"))])).line
 }
 
 fun range_json(r: Range) -> Json {
