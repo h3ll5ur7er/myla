@@ -38,7 +38,7 @@
 // - `Format`: a hole and `print` call it, and the built-in types' is made here
 //   (`note_format`, `builtin_format_ir`, MYLA-2447).
 
-from .ast import Expr, ExprKind, FunData, DeclKind, Param, Stmt, StmtKind, Block
+from .ast import Expr, ExprKind, FunData, DeclKind, Stmt, StmtKind, Block
 from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type, is_none_type, is_printable
 from .codegen import CodeGen, DropEntry, is_actor_t, is_aggregate, is_aggregate_opt, is_cell_t, is_tfunc, mono_token, mangle_fn, place_root, MonoFn, recv_by_address, type_job_name
 from .ir import Inst, Term, Intrinsic
@@ -582,15 +582,19 @@ impl CodeGen {
         // (its nodes, at the method's place)
         let fd = sig.decl
         let node = Expr { id: -1, line: fd.line, col: fd.col, sp: fd.sp, kind: ExprKind.Hole }
-        let me = self.typed_node(node, ExprKind.Name(fd.params[0].name), Some(t))
-        var args: [Expr] = []
-        for i in 1..types.len() { args.push(self.typed_node(node, ExprKind.Name(fd.params[i].name), Some(types[i]))) }
-        let callee = self.typed_node(node, ExprKind.GetField(me, m.name), None)
-        let call = self.typed_node(node, ExprKind.Call(callee, args, []), ret)
+        var params = fd.params
+        var given: [Expr] = []
+        for i in 0..types.len() {
+            // (a name for a parameter without one)
+            if params[i].name == "_" { params[i].name = format("%{}", i) }
+            given.push(self.typed_node(node, ExprKind.Name(params[i].name), Some(types[i])))
+        }
+        let callee = self.typed_node(node, ExprKind.GetField(given[0], m.name), None)
+        let call = self.typed_node(node, ExprKind.Call(callee, given[1:], []), ret)
         let value = self.typed_node(node, ExprKind.Await(call), ret)
         let st = Stmt { id: self.norm.id(), line: fd.line, col: fd.col, sp: fd.sp, kind: if is_none_type(ret) { StmtKind.ExprStmt(value) } else { StmtKind.ReturnS(Some(value), false) } }
         let body = Block { line: fd.line, col: fd.col, sp: fd.sp, stmts: [st] }
-        let decl = FunData { line: fd.line, col: fd.col, sp: fd.sp, name: name, params: fd.params, ret_type: fd.ret_type, body: Some(body), attributes: [], type_params: [], receiver: m.receiver, is_pub: false, is_priv: false, is_async: true }
+        let decl = FunData { line: fd.line, col: fd.col, sp: fd.sp, name: name, params: params, ret_type: fd.ret_type, body: Some(body), attributes: [], type_params: [], receiver: m.receiver, is_pub: false, is_priv: false, is_async: true }
         let made = FuncSig { name: name, params: types, ret: ret, type_params: [], own_type_params: 0, bounds: [], decl: decl, has_decl: true, decl_id: sig.decl_id }
         self.func_ix[name] = self.funcs.len()
         self.funcs.push(made)

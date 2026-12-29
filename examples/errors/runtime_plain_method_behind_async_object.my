@@ -1,0 +1,26 @@
+//~ runtime error: map key 'a' not found
+//~ native: runtime error: map key 'a' not found
+// An actor's plain method that meets a trait's async one, called on an object:
+// the error is at the method's own line, whatever awaits it in between.
+trait Store {
+    async fun load(self, key: str) -> str
+}
+
+actor Memory { rows: [str: str] }
+
+impl Store for Memory {
+    fun load(self, key: str) -> str { return self.rows[key] }
+}
+
+struct Nothing {}
+
+impl Store for Nothing {
+    fun load(self, key: str) -> str { return "nothing for " + key }
+}
+
+async fun main() {
+    async let first = (Nothing {} as any Store).load("a")
+    print(await first)
+    let store: any Store = Memory { rows: [:] }
+    print(await store.load("a"))
+}

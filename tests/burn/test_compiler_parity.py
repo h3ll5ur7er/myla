@@ -1492,6 +1492,24 @@ async fun main() {
     print((await words.put("b", [])).join("+"))
 }
 """,
+    "async_object_methods_with_unnamed_parameters": r"""// MYLA-2491: a method that names none of its parameters behind an object, by
+// each way of meeting the trait's async one
+import std.task as task
+trait Q { async fun go(self, _: [str], _: int, _: (str, int)) -> int }
+actor A { n: int }
+impl Q for A { fun go(self, _: [str], _: int, _: (str, int)) -> int { return self.n } }
+struct B { n: int }
+impl Q for B { fun go(self, _: [str], _: int, _: (str, int)) -> int { return self.n } }
+impl Q for int { async fun go(self, _: [str], _: int, _: (str, int)) -> int { return self } }
+async fun main() {
+    async let q = task.yield()
+    await q
+    let xs = ["x", "y"]
+    let all: [any Q] = [A { n: 1 }, B { n: 2 }, 3]
+    for o in all { print(await o.go(xs, 7, (xs[0] + "z", 8))) }
+    print(xs.join(","))
+}
+""",
     # MYLA-2475: a `var self` method of a recursive enum that assigns `self`;
     # `internal error: Tree.put can't be lowered to the IR` natively before
     "var_self_of_a_recursive_enum": r"""// MYLA-2475: a recursive enum's `var self` method assigns `self`: on a
@@ -15160,6 +15178,8 @@ PINNED = {
     "async_object_methods_on_every_receiver": 'm1\n2\n10\n26\n15\n404\nleft with 2\n-1\nm4\nm12\n3\n3\nm991\n',
     "async_object_methods_in_an_actor": 'a\nm:b,c,d,e,+0 | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a\n62\n2 b;b\ngate c,d | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a,b,b\na o2 a l/a 8\nb o3 b l/a/b 10\ngate c,d | m:c,d,e,+3,+3 other 3 m:c,d,e,+3,+3 | m:c,d,e,+1,+2 | a,b,b\ngate c,d other 5\nc\ngate d\ntrue\ntrue\no10 10\nm:a,b,c,d,e\n',
     "async_object_methods_without_tasks": 'closed with 0\n110\ncounter closed at 11\n30\n7 x1 y2\na+b\n',
+    # MYLA-2491: `internal error: B.go$awaited can't be lowered` once
+    "async_object_methods_with_unnamed_parameters": '1\n2\n3\nx,y\n',
     # MYLA-2491: new; `'Memory' can't become an 'any Source' yet` before
     "async_object_plain_methods": 'close m:+,d\nm:a,b,c,d: a (?m 5) b,c (?m 5) 1 m:+,d / m:a,b,c,d\nclose slowly s3\ns3: s,4 (s? 3) s,5 (s? 3) 2 s3 / s3\nclose slowly over\nover: + (? 1) + (? 2) 0 over / over\nclose a tree\n(.x.): (.x.) (leafx+0 3) ((.x.)+0.) (leafx+0+0+1 6) 1 ((((((.x.)+0.)+0.)+1.)0.)((((.x.)+0.)+0.)+1.)0.) / (.x.)\nclose in:+,r\ntwice in:p,q,r after 0: p,q (?inin 7) r,+,p,+ (?inin 6) 2 twice in:+,r after 4 / twice in:p,q,r after 0\nclose ob:o\ntwice ob:o after 0: o,+ (?obob 3) o,+ (?obob 4) 2 twice ob:o after 4 / twice ob:o after 0\nclose a box of 7\nbox 7 : 71 (7 1) 71,72 (7 2) 4 box 7 71/72/71/71 / box 7 \nclose a box of bx\nbox bx 0: 0,bx1 (bx 2) 0,bx1,bx2 (bx 3) 5 box bx 0/bx1/bx2/bx1/bx1 / box bx 0\nempty: + ( 0) + ( 0) 0 empty / empty\nclose 10\nint 5: 6 (int 6) 8 (int 16) 1 int 10 / int 5\nclose 12.65625\nfloat 2.5: 3.75 (3.75 1) 5.625 (5.625 2) 1 float 12.65625 / float 2.5\nclose true\nbool true: false (false 1) true (true 1) 1 bool true / bool true\nclose text+1+21text+1+211\nstr text: text+1 (text+1? 6) text+1+2 (text+1+2? 8) 1 str text+1+21text+1+211 / str text\nclose a list\nlist l: l,r1,+ (l?r1?+ 3) l,r1,+,r2,+ (l?r1?+?r2?+ 5) 13 list l.r1.+.r2.+.r1.r1.l.r1.+.r2.+.r1 / list l\nclose a map\nmap a: a,k1 (a?k1 2) a,k1,k2 (a?k1?k2 3) 5 map a.k1.k2.k3.k4 / map a\na m:b,c,d,g 6\ns,4 s3 3\ng over 2\n(.x.) ((.x.)g0.) 3\np,q twice in:r,g,p after 1 8\no,g twice ob:o after 1 4\n71 box 7 71 0\n0,bx1 box bx 0/bx1 1\ng empty 0\n6 int 6 10\n3.75 float 3.75 2\nfalse bool false 1\ntextg1 str textg1 4\nl,r1,g list l.r1.g 1\na,k1 map a.k1 1\nm:c,d m:a,b,c,d,a,b s3 over ((((.x.)ab0.)ab1.)ab2.) twice in:p,q,r after 1 twice ob:o after 1 box 7 76 box bx 0/bx7 empty int 14 float 3.75 bool false str texta+b12 list l.r13.a.b map a.k1 int 7 nm:7\nm:a,b,c,d m:a,b,c,d s3 over (.x.) twice in:p,q,r after 0 twice ob:o after 0 box 7  box bx 0 empty int 5 float 2.5 bool true str text list l map a int 4 nm:n\nclose v:+\nv:1,2,3: 1 (?v 4) 2,3 (?v 4) 1 v:+ / v:1,2,3\n1,2 1 v:2,3,mine\nv:3,mine 2v:mine 2,3v:2,3,mine\ntv4\nshadowstr shadow11\nstr shadowstr shadow11str shadow\n',
     "async_object_actors": 'a1,b2,a3 a1,b2 3\nr1,r2 4 o=r1.r2.mine.k.u none\nr1,r2 105 u=r1.r2 u=r1.r2\nu,7 2 7=r1.r2 7=r1.r2\nu,s 2 s=r1.r2 s=r1.r2\nf 1 none none\nr1,r2 6 n.= n.=\nc.u,7 2 c.= c.=\ng\ng\ng,7\ng,s\nf\ng\nc.g,7\nr1,r2 r1,r2\nr1,r2 10 o=r1.r2.mine.k.u.n.u.g.n.g none\n2 2 0\n1\n10 20 58\n',
