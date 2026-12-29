@@ -127,22 +127,48 @@ pub fun dclone_env(env: int64) -> int64 {
 }
 
 // `__equal_bytes(p, q, n)`: whether the `n` bytes at `p` and `q` are the
-// same, eight at a time, then one (MYLA-263: the same on every target).
+// same, eight at a time (MYLA-263: the same on every target). The last eight
+// may begin among those compared already (MYLA-1400).
 pub fun equal_bytes(p: int64, q: int64, n: int64) -> bool {
+    if n > 32 {
+        return equal_blocks(p, q, n)
+    }
     var i: int64 = 0
-    while i + 8 <= n {
+    if n < 8 {
+        while i < n {
+            if __load8(p + i) != __load8(q + i) {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+    let last = n - 8
+    while i < last {
         if __load64(p + i) != __load64(q + i) {
             return false
         }
         i += 8
     }
-    while i < n {
-        if __load8(p + i) != __load8(q + i) {
+    return __load64(p + last) == __load64(q + last)
+}
+
+// The same for more than 32 bytes: 32 at a time, with one branch for four words,
+// and then what is left.
+fun equal_blocks(p: int64, q: int64, n: int64) -> bool {
+    var a = p
+    var b = q
+    var left = n
+    while left >= 32 {
+        if ((__load64(a) ^ __load64(b)) | (__load64(a + 8) ^ __load64(b + 8)) |
+            (__load64(a + 16) ^ __load64(b + 16)) | (__load64(a + 24) ^ __load64(b + 24))) != 0 {
             return false
         }
-        i += 1
+        a += 32
+        b += 32
+        left -= 32
     }
-    return true
+    return equal_bytes(a, b, left)
 }
 
 // `a == b` (`__str_eq`): the same cell, or equal lengths and bytes.
