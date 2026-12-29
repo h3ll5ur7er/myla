@@ -266,10 +266,7 @@ class Protocol(unittest.TestCase):
             self.assertEqual(json.loads(f.readline()), {"error": "the first line is a hello"})
             f.close()
             again.close()
-            s.file.close()
-            s.sock.close()
-            s.sock = socket.create_connection((host, int(port)), timeout=60)
-            s.file = s.sock.makefile("rw", encoding="utf-8", newline="\n")
+            self.again(s)
             self.assertEqual(s.hello("secret")["hello"]["protocol"], 2)
             self.assertEqual(s.ask({"close": True}), {"ok": True})
             self.assertEqual(s.end()[0], 0)
@@ -280,16 +277,11 @@ class Protocol(unittest.TestCase):
         s = Session()
         try:
             # s's connection says nothing: the next client waits, then is served
-            where = s.line[len(ANNOUNCE + "listening on "):]
-            host, port = where.rsplit(":", 1)
             start = time.monotonic()
             self.assertEqual(json.loads(s.file.readline()), {"error": "no hello in 10000 ms"})
             self.assertEqual(s.file.readline(), "")  # closed
             self.assertGreaterEqual(time.monotonic() - start, 9.0)
-            s.file.close()
-            s.sock.close()
-            s.sock = socket.create_connection((host, int(port)), timeout=60)
-            s.file = s.sock.makefile("rw", encoding="utf-8", newline="\n")
+            self.again(s)
             self.assertEqual(s.hello()["hello"]["protocol"], 2)
             self.assertEqual(s.ask({"close": True}), {"ok": True})
             self.assertEqual(s.end()[0], 0)
@@ -301,6 +293,36 @@ class Protocol(unittest.TestCase):
         try:
             s.hello()
             s.ask({"press": {"by": "label", "text": "Buy pears"}})
+            code, out, err = s.end()
+            self.assertEqual((code, out), (0, "ended with 2 items\n"), err)
+        finally:
+            s.rest()
+
+    @staticmethod
+    def again(s: Session) -> None:
+        """Another connection to the program of `s`, whose own is closed."""
+        host, port = s.line[len(ANNOUNCE + "listening on "):].rsplit(":", 1)
+        s.file.close()
+        s.sock.close()
+        s.sock = socket.create_connection((host, int(port)), timeout=60)
+        s.file = s.sock.makefile("rw", encoding="utf-8", newline="\n")
+
+    def test_half_a_line_or_one_too_long_is_no_request(self) -> None:
+        # a client that dies while it writes: half a hello opens no session,
+        # and what it wrote of a request isn't done
+        s = Session()
+        try:
+            self.file_write_raw(s, '{"hello": {"protocol": 2}}')
+            s.sock.shutdown(socket.SHUT_WR)
+            self.assertEqual(s.file.readline(), "")  # closed, without an answer
+            self.again(s)
+            self.file_write_raw(s, " " * (1048576 + 1))  # past the longest line
+            self.assertEqual(s.file.readline(), "")
+            self.again(s)
+            s.hello()
+            self.assertEqual(s.ask({"type_into": {"by": "id", "text": "draft"}, "text": "Tea"}), {"ok": True})
+            self.file_write_raw(s, '{"press": {"by": "label", "text": "Add"}}')
+            s.sock.shutdown(socket.SHUT_WR)
             code, out, err = s.end()
             self.assertEqual((code, out), (0, "ended with 2 items\n"), err)
         finally:
