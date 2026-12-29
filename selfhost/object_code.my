@@ -31,12 +31,16 @@
 //   does, and `await o.m(x)` runs that (`await_object`). A `var self` method's
 //   entry moves the value into the frame, and one more word of the table moves
 //   it back (`BACK`). Elsewhere it is an ordinary method.
+// - A plain method that meets an async one, and every method of an actor, has
+//   no frame that a caller of the object could run. The entry is then the
+//   frame maker of an async function that awaits the method, written here
+//   (`awaiting`, MYLA-2491), under the method's name and `AWAITED`.
 // - `Format`: a hole and `print` call it, and the built-in types' is made here
 //   (`note_format`, `builtin_format_ir`, MYLA-2447).
 
-from .ast import Expr, ExprKind, FunData, DeclKind
+from .ast import Expr, ExprKind, FunData, DeclKind, Param, Stmt, StmtKind, Block
 from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type, is_none_type, is_printable
-from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, is_tfunc, mono_token, mangle_fn, place_root, MonoFn, recv_by_address, type_job_name
+from .codegen import CodeGen, DropEntry, is_actor_t, is_aggregate, is_aggregate_opt, is_cell_t, is_tfunc, mono_token, mangle_fn, place_root, MonoFn, recv_by_address, type_job_name
 from .ir import Inst, Term, Intrinsic
 from .lower import Lower, Routine, CallTarget, Want, routine, frame_self, copied_across, lowerable
 from .objects import is_object, trait_of
@@ -73,6 +77,15 @@ pub const TAKEN: str = "$taken"
 // into its cell (`object_back_ir`): a trait's of one method, given out by the
 // first `await` of a `var self` method on an object.
 const BACK: str = "$back"
+
+// The end of the name of the function that awaits a method for a table
+// (`CodeGen.awaiting`).
+const AWAITED: str = "$awaited"
+
+// Whether the function `name` awaits a method for a table.
+#test("Memory.load$awaited")[true]
+#test("a$awaited")[false] // a module's function
+pub fun is_awaiting(name: str) -> bool { return name.ends_with(AWAITED) && name.contains(".") }
 
 // Whether the function `name` is a method's second entry.
 #test("Circle.name$taken")[true]
@@ -473,7 +486,7 @@ impl CodeGen {
         if self.objects.types[i].methods.contains(u.name) { return }
         if u.name == FORMAT { self.note_format(i) } else {
             var entries: [str] = []
-            for m in methods { entries.push(self.object_entry(t, name, m.decl.name)) }
+            for m in methods { entries.push(self.object_entry(t, name, m.decl)) }
             self.objects.types[i].methods[u.name] = entries
         }
         for k in self.objects.taken { if self.objects.traits[k].of == u.name { self.note_taken(i, k) } }
@@ -511,15 +524,19 @@ impl CodeGen {
             self.request_wants([w])
             made = type_job_name(w)
         }
-        let called = if written { self.object_entry(o.t, o.name, "format") } else { made }
+        let called = if written { self.object_entry(o.t, o.name, self.objects.traits[FORMAT].methods[0].decl) } else { made }
         self.objects.types[i].methods[FORMAT] = [if made == "" { called } else { made }]
         self.objects.types[i].methods[CALLED] = [called, if written { ANY_SPEC } else { misfit_name(o.name) }]
     }
 
-    // The function that stands for the method `m` in the table of `t`, whose
-    // routines `name` names: the method itself, or its adapter.
-    fun object_entry(var self, t: Type, name: str, m: str) -> str {
-        let (method, targs) = self.type_method(t, m)
+    // The function that stands for the trait's method `m` in the table of `t`,
+    // whose routines `name` names: the type's method itself, or its adapter.
+    fun object_entry(var self, t: Type, name: str, m: FunData) -> str {
+        let (method, targs) = self.type_method(t, m.name)
+        if self.frames && m.is_async && (is_actor_t(t) || !self.sig_of(method).decl.is_async) {
+            let sig = self.awaiting(t, method, targs, m)
+            return self.maker_entry(ObjectAdapter { name: format("{}.{}", name, m.name), target: self.request_fn(sig.name, []), sig: sig, params: sig.params, ret: sig.ret, makes: true })
+        }
         let target = self.request_fn(method, targs)
         if !self.chains.contains(target) {
             var c = self.cur_chain
@@ -530,15 +547,62 @@ impl CodeGen {
         let sub = self.type_subst(sig.type_params, targs)
         var params: [Type] = []
         for p in sig.params { params.push(subst_type(p, sub)) }
-        var a = ObjectAdapter { name: format("{}.{}", name, m), target: target, sig: sig, params: params, ret: opt_subst_type(sig.ret, sub), makes: false }
-        if self.frames && sig.has_decl && sig.decl.is_async {
-            // (as it lends every word)
-            if is_aggregate(params[0]) && !(changes_receiver(sig) && self.owns_heap(params[0])) { return target + "__new" }
-            a.target = target + "__new"
-            a.makes = true
-        } else if self.takes_as_lent(sig, params) { return target }
+        let a = ObjectAdapter { name: format("{}.{}", name, m.name), target: target, sig: sig, params: params, ret: opt_subst_type(sig.ret, sub), makes: self.frames && sig.has_decl && sig.decl.is_async }
+        if a.makes { return self.maker_entry(a) }
+        if self.takes_as_lent(sig, params) { return target }
         self.objects.adapters.push(a)
         return a.name
+    }
+
+    // The entry of the async function `a0.target`: its frame maker, which
+    // lends every word, or `object_maker_ir`'s.
+    fun maker_entry(var self, a0: ObjectAdapter) -> str {
+        var a = a0
+        a.target = a.target + "__new"
+        if is_aggregate(a.params[0]) && !(changes_receiver(a.sig) && self.owns_heap(a.params[0])) { return a.target }
+        self.objects.adapters.push(a)
+        return a.name
+    }
+
+    // The async function that awaits the method `method` (of the instance
+    // `targs`) of the type `t`, for a table whose trait declares it as `m`:
+    // `async fun load$awaited(self, key: str) -> str { return await
+    // self.load(key) }`. It is what a caller through a bound would be, so what
+    // an actor needs around a call (its copies, the turn for others) is there,
+    // and a struct's method gets a frame. `self` changes as the trait says: an
+    // actor's `var self` is no matter of its handle's.
+    fun awaiting(var self, t: Type, method: str, targs: [Type], m: FunData) -> FuncSig {
+        let sig = self.sig_of(method)
+        let name = (if sig.type_params.len() == 0 { method } else { mangle_fn(method, targs) }) + AWAITED
+        if self.has_func(name) { return self.sig_of(name) }
+        let sub = self.type_subst(sig.type_params, targs)
+        var types = [t]
+        for p in sig.params[1:] { types.push(subst_type(p, sub)) }
+        let ret = opt_subst_type(sig.ret, sub)
+        // (its nodes, at the method's place)
+        let fd = sig.decl
+        let node = Expr { id: -1, line: fd.line, col: fd.col, sp: fd.sp, kind: ExprKind.Hole }
+        let me = self.typed_node(node, ExprKind.Name(fd.params[0].name), Some(t))
+        var args: [Expr] = []
+        for i in 1..types.len() { args.push(self.typed_node(node, ExprKind.Name(fd.params[i].name), Some(types[i]))) }
+        let callee = self.typed_node(node, ExprKind.GetField(me, m.name), None)
+        let call = self.typed_node(node, ExprKind.Call(callee, args, []), ret)
+        let value = self.typed_node(node, ExprKind.Await(call), ret)
+        let st = Stmt { id: self.norm.id(), line: fd.line, col: fd.col, sp: fd.sp, kind: if is_none_type(ret) { StmtKind.ExprStmt(value) } else { StmtKind.ReturnS(Some(value), false) } }
+        let body = Block { line: fd.line, col: fd.col, sp: fd.sp, stmts: [st] }
+        let decl = FunData { line: fd.line, col: fd.col, sp: fd.sp, name: name, params: fd.params, ret_type: fd.ret_type, body: Some(body), attributes: [], type_params: [], receiver: m.receiver, is_pub: false, is_priv: false, is_async: true }
+        let made = FuncSig { name: name, params: types, ret: ret, type_params: [], own_type_params: 0, bounds: [], decl: decl, has_decl: true, decl_id: sig.decl_id }
+        self.func_ix[name] = self.funcs.len()
+        self.funcs.push(made)
+        self.chains[name] = self.cur_chain
+        return made
+    }
+
+    // A new expression at the place of `like`, of the type `t`.
+    fun typed_node(var self, like: Expr, kind: ExprKind, t: Option<Type>) -> Expr {
+        let e = self.norm.fresh(like, kind)
+        if let Some(x) = t { self.resolved[e.id] = x }
+        return e
     }
 
     // Whether the method `sig` with the parameters `params` takes its
@@ -662,17 +726,19 @@ fun object_maker_ir(cg: CodeGen, a: ObjectAdapter) -> Routine {
     var lw = routine(a.name, Some(word))
     var words: [int32] = []
     for i in 0..a.params.len() { words.push(lw.read_cell(lw.new_slot(format("__w{}", i), word, 8, i, false))) }
+    let value = words[0]
     if !is_aggregate(t) {
-        let v = lw.temp(word)
-        lw.add(Inst.LoadAt(v, words[0], 0, 8))
-        words[0] = v
+        words[0] = lw.temp(word)
+        lw.add(Inst.LoadAt(words[0], value, 0, 8))
+    }
+    if !(changes_receiver(a.sig) && cg.owns_heap(t)) {
         lw.add(Inst.Call(-1, a.target, words))
         lw.finish(Term.Become)
         return Routine { f: lw.f, wants: lw.wants }
     }
     let frame = lw.temp(word)
     lw.add(Inst.Call(frame, a.target, words))
-    lw.release_value(cg, t, words[0])
+    lw.release_value(cg, t, value)
     lw.finish(Term.Ret(frame))
     return Routine { f: lw.f, wants: lw.wants }
 }
@@ -684,7 +750,7 @@ fun object_back_ir(cg: CodeGen, o: ObjectType) -> Routine {
     var lw = routine(o.name + "_back", None)
     let cell = lw.read_cell(lw.new_slot("cell", word, 8, 0, false))
     let came = lw.read_cell(lw.new_slot("from", word, 8, 1, false))
-    lw.add(Inst.Copy(lw.offset(cell, VALUE_AT), came, cg.size(o.t)))
+    lw.add(Inst.Copy(lw.offset(cell, VALUE_AT), came, cg.word_size(o.t)))
     lw.finish(Term.Ret(-1))
     return Routine { f: lw.f, wants: lw.wants }
 }

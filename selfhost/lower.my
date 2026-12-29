@@ -44,7 +44,7 @@ from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors as vectors  // `vec` and what it needs, methods of Lower
 import .int_ops as int_ops  // `int_op`, a method of Lower
 from .second_entry import ComposeJob, changes_self, compose_job, is_second, KEPT, OWNED  // and `second_call`, `become_value`, `own_params`, methods of Lower
-from .object_code import ObjectUse, call_inst, is_plain_spec, is_taken, TAKEN, ANY_FORMAT  // and `into_object`, `object_call`, `object_format`, methods of Lower
+from .object_code import ObjectUse, call_inst, is_plain_spec, is_taken, is_awaiting, TAKEN, ANY_FORMAT  // and `into_object`, `object_call`, `object_format`, methods of Lower
 from .objects import is_object
 from .parser import fused_compound
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
@@ -349,7 +349,9 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
             // end (`await_let`), so the frame doesn't drop it
             var psize = 8
             if is_aggregate(t) { psize = cg.size(t) }
-            let goes_back = i == 0 && is_aggregate(t) && match fd.receiver { Some(r) => r == "var self", None => false }
+            // (an actor's is a handle; but what awaits a method for a table
+            // gives back whatever is in the object, `CodeGen.awaiting`)
+            let goes_back = i == 0 && changes && (is_aggregate(t) || is_awaiting(mangled))
             let ps = lw.new_slot(fd.params[i].name, t, psize, i, cg.owns_heap(t) && !goes_back)
             lw.f.slots[ps].inline = true
             lw.declare_as(fd.params[i].name, ps, i > 0 || match fd.receiver { Some(r) => r != "var self", None => true })
@@ -395,8 +397,9 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
         for p in sig.params { ptypes.push(subst_type(p, cg.subst)) }
         lw.received = cg.first_entry_words(sig, ptypes, ret)
     }
-    // an actor's async method holds the actor while it runs (D92)
-    let actor_method = cg.frames && fd.params.len() > 0 && has_receiver(fd) && is_actor_t(lw.f.slots[lw.lookup(fd.params[0].name)].ty)
+    // an actor's async method holds the actor while it runs (D92); what awaits
+    // one for a table doesn't
+    let actor_method = cg.frames && !is_awaiting(mangled) && fd.params.len() > 0 && has_receiver(fd) && is_actor_t(lw.f.slots[lw.lookup(fd.params[0].name)].ty)
     if frame && actor_method {
         lw.actor_self = lw.lookup(fd.params[0].name)
         lw.actor_off = actor_record_offset(cg, lw.f.slots[lw.actor_self].ty)

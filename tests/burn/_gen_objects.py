@@ -24,7 +24,14 @@ which takes `self`, and `move`, which changes the value, by itself or by the
 They are awaited on every place an object has, with the object itself or
 another as an argument, in functions, through a bound, and with `tasks` in
 children, groups, time limits and in an actor's state. These statements are
-drawn by a generator of their own, between the others.
+drawn by a generator of their own, between the others. A type may meet either
+with a plain method (MYLA-2491), a built-in type `move` only so.
+
+Most of these cases have services too (`Service`): objects of a trait whose
+methods are all async, with an actor inside, a struct, an enum or a built-in
+value, or one that calls the service it holds. They are copied, kept in lists
+and structs, passed on and handed to children as the others are; what is
+an actor is one for all of them.
 
 The model is Python's: every value is a tree (`Val`, a list, a string, a
 number), copied whole (`deepcopy`) wherever the program copies one. So the
@@ -61,6 +68,37 @@ class Ty:
 
     def __deepcopy__(self, memo: dict) -> "Ty":
         return self          # a copied value is of the same type
+
+
+class ServiceTy:
+    """A type of services. `kind`: an "actor" or a "struct" with a number, a
+    text, a list and an object; an "enum" with two of these; "int" or "str";
+    "over", a struct that holds a service, "wrap", a generic one, and "cache",
+    an actor that does. `how`: for each method, None for a plain one, or whether
+    it lets the others run before and after its work."""
+
+    def __init__(self, name: str, kind: str, how: dict):
+        self.name, self.kind, self.how = name, kind, how
+        self.shared = kind in ("actor", "cache")
+        self.holds = kind in ("over", "wrap", "cache")
+
+
+class Service:
+    """A service's value: copied as a value is, but an actor is one."""
+
+    def __init__(self, ty: ServiceTy, fields: dict):
+        self.ty, self.fields = ty, fields
+
+    def __deepcopy__(self, memo: dict) -> "Service":
+        return self if self.ty.shared else Service(self.ty, deepcopy(self.fields, memo))
+
+    def commutes(self) -> bool:
+        """Whether two steps at once leave what two in turn do: an actor's
+        copy of what its state holds isn't written back over another's."""
+        f = self.fields
+        if self.ty.kind == "cache":
+            return f["inner"].ty.shared and f["inner"].commutes()
+        return not self.ty.holds or f["inner"].commutes()
 
 
 # A field's type: "int", "str", "ints", or one that holds objects of a set
@@ -468,7 +506,7 @@ class Case:
                 bounds = " + ".join(self.trait(i) for i in sorted(t.traits))
                 out += [f"impl<X: {bounds}> Format for {t.name}<X> {{" if t.kind == "box" else f"impl Format for {t.name} {{",
                         f"    fun format(self, spec: str) -> str {{ return self.show{self.k}_{self.real(t.traits)[0]}() + spec }}", "}"]
-        return "\n".join(out + self.helpers)
+        return "\n".join(out + self.service_declarations() + self.helpers)
 
     def show_body(self, t: Ty, tr: int) -> list[str]:
         if t.kind in ("int", "str"):
@@ -658,15 +696,35 @@ class Case:
 
     def draw_async(self, rng: random.Random, on: bool) -> None:
         """Which traits have async methods, 1 for `look` alone, 2 for `move`
-        too, which no built-in type can have; and how each type's work."""
+        too; how each type's work, and which are plain ones, `move` a built-in
+        type's always; and the types of services."""
         self.waiting, self.waits = rng, {}
         for tr in range(self.n_traits) if on else ():
-            most = 1 if any(t.kind in ("int", "str", "[int]") and tr in t.traits for t in self.types) else 2
-            self.waits[tr] = rng.choice([0, most, most, most])
+            self.waits[tr] = rng.choice([0, 1, 2, 2, 2, 2])
         self.waits = {tr: n for tr, n in self.waits.items() if n}
+        self.plain: dict[tuple, tuple] = {}
         for t in self.types:
             for tr in self.real(t.traits):
-                t.moves[tr] = self.move_of(t, tr)
+                moves = t.moves[tr] = self.move_of(t, tr)
+                look, move = rng.random() < 0.4, rng.random() < 0.4 or t.kind in ("int", "str", "[int]")
+                self.plain[t, tr] = look, move
+                if move:
+                    t.moves[tr] = (*moves[:2], "", *moves[3:])
+        self.services: list[tuple] = []          # (place's text, its value), the place a variable's or a part of one
+        self.service_types: list[ServiceTy] = []
+        if on and rng.random() < 0.8:
+            kinds = ["actor"] + [rng.choice(["actor", "struct", "enum", "int", "str", "over", "wrap", "cache", "cache"]) for _ in range(rng.randint(1, 4))]
+            for i, kind in enumerate(kinds):
+                if kind in ("int", "str") and kind in kinds[:i]:
+                    continue
+                how = {m: None if rng.random() < 0.6 else (rng.random() < 0.5, rng.random() < 0.5) for m in ("put", "get", "step", "text")}
+                if kind in ("over", "wrap", "cache"):
+                    how = {m: h or (rng.random() < 0.3, rng.random() < 0.3) for m, h in how.items()}
+                if kind in ("int", "str", "enum"):
+                    how["step"] = None
+                self.service_types.append(ServiceTy(kind if kind in ("int", "str") else f"Svc{self.k}_{i}", kind, how))
+            self.of = rng.randrange(self.n_traits)   # the trait of the objects they hold
+            self.given = self.make_with(rng, frozenset([self.of]), 0)
 
     def move_of(self, t: Ty, tr: int) -> tuple:
         """How `t`'s `move` goes on: (turns for the others before and after
@@ -686,15 +744,19 @@ class Case:
         """The type's async methods of the trait."""
         first, last, held, itself, copy = t.moves[tr]
         # (importing std.task is enough for a program to have tasks)
+        plain = self.plain[t, tr]
         turn = ["await task.yield()" if self.tasks else "await no_wait()"]
         show, bump, move = f"show{self.k}_{tr}()", f"bump{self.k}_{tr}(n)", f"move{self.k}_{tr}"
-        look = [*(turn * first), f"var c: any {self.trait(tr)} = {'self' if copy else 'o'}", f"c.{bump}", *(turn * last), f"return (p.0 + o.{show} + {self.show('p.1', 'ints')}, c)"]
-        moved = [f"let was = self.{show}", *(turn * first), f"self.{bump}", *(turn * last), 'var inner = ""']
+        def turns(on: bool, method: int) -> list[str]:
+            return turn * (on and not plain[method])
+        look = [*turns(first, 0), f"var c: any {self.trait(tr)} = {'self' if copy else 'o'}", f"c.{bump}", *turns(last, 0), f"return (p.0 + o.{show} + {self.show('p.1', 'ints')}, c)"]
+        moved = [f"let was = self.{show}", *turns(first, 1), f"self.{bump}", *turns(last, 1), 'var inner = ""']
         if held:
             moved += [f"if n > 0 {{ inner = await self.{held}.{move}(n - 1, {'self.' + held if itself else 'o'}) }}"]
         moved += [f"return was + inner + o.{show}"]
         bodies = [look, moved][:self.waits.get(tr, 0)]
-        return [line for s, body in zip(self.async_signatures(tr), bodies) for line in (s + " {", *("        " + x for x in body), "    }")]
+        heads = [s.replace("async fun", "fun") if p else s for s, p in zip(self.async_signatures(tr), plain)]
+        return [line for s, body in zip(heads, bodies) for line in (s + " {", *("        " + x for x in body), "    }")]
 
     def looked(self, v, tr: int, n: int, o, p: tuple) -> tuple[str, object]:
         """What `look` gives: a text and an object."""
@@ -712,6 +774,222 @@ class Case:
 
     def type_of(self, v) -> Ty:
         return v.ty if isinstance(v, Val) else next(t for t in self.types if t.kind == {int: "int", str: "str", list: "[int]"}[type(v)])
+
+    def make_with(self, rng: random.Random, s: frozenset, depth: int) -> tuple[str, object]:
+        """`make`, drawn by `rng`."""
+        self.rng, saved = rng, self.rng
+        made = self.make(s, depth)
+        self.rng = saved
+        return made
+
+    # --- services (MYLA-2491) ------------------------------------------------------
+
+    def service_methods(self) -> dict[str, str]:
+        o = f"any {self.trait(self.of)}"
+        return {"put": f"put{self.k}(self, n: int, o: {o}, p: (str, [int])) -> str", "get": f"get{self.k}(self, n: int, q: any Svc{self.k}) -> (str, {o})",
+                "step": f"step{self.k}(var self, n: int) -> str", "text": f"text{self.k}(self) -> str"}
+
+    def service_declarations(self) -> list[str]:
+        if not self.service_types:
+            return []
+        k, methods = self.k, self.service_methods()
+        show, bump, any_t, svc = f"show{k}_{self.of}()", f"bump{k}_{self.of}(n)", f"any {self.trait(self.of)}", f"any Svc{k}"
+        out = [f"trait Svc{k} {{", *(f"    async fun {m}" for m in methods.values()), "}", f"struct Dep{k} {{ x: {svc}, n: int }}",
+               f"fun ints{k}(xs: [int]) -> str {{ return {self.show('xs', 'ints')} }}"]
+        turn = "await task.yield()" if self.tasks else "await no_wait()"
+        for t in self.service_types:
+            held = "X" if t.kind == "wrap" else svc
+            fields = f"s: str, n: int, inner: {held}" if t.holds else f"n: int, s: str, xs: [int], o: {any_t}"
+            if t.kind == "enum":
+                out.append(f"enum {t.name} {{ Full(int, {any_t}), Bare }}")
+            elif t.kind not in ("int", "str"):
+                out.append(f"{'actor' if t.shared else 'struct'} {t.name}{'<X>' * (t.kind == 'wrap')} {{ {fields} }}")
+            out.append(f"impl<X: Svc{k}> Svc{k} for {t.name}<X> {{" if t.kind == "wrap" else f"impl Svc{k} for {t.name} {{")
+            for m, sig in methods.items():
+                how = t.how[m]
+                # an actor may write its state where the trait has `self`
+                if t.shared and (m == "put" or t.name[-1] in "024"):
+                    sig = sig.replace("(self", "(var self")
+                body, gives = self.service_body(t, m, show, bump)
+                if how:
+                    body = [turn] * how[0] + body + [turn] * how[1]
+                    if m == "get" and not t.holds:
+                        gives = gives.replace("(", f"(await q.text{k}() + ", 1)
+                out += [f"    {'async ' if how else ''}fun {sig} {{", *("        " + b for b in body), f"        return {gives}", "    }"]
+            out.append("}")
+        return out
+
+    def service_body(self, t: ServiceTy, m: str, show: str, bump: str) -> tuple[list[str], str]:
+        """The statements of the method `m` and what it returns."""
+        k, given = self.k, self.given[0]
+        if t.holds:
+            return {"put": ([f"let r = await self.inner.put{k}(n, o, (p.0 + self.s, p.1))"], 'r + "^"'),
+                    "get": ([f"let (a, b) = await self.inner.get{k}(n, q)"], "(self.s + a, b)"),
+                    "step": (["self.n += n", f"let r = await self.inner.step{k}(n + 1)"], 'r + f"/{self.n}"' if not t.shared else "r"),
+                    "text": ([f"let r = await self.inner.text{k}()"], 'f"{self.s}{self.n}<" + r + ">"')}[m]
+        if t.kind == "enum":
+            full = lambda some, bare: ([f"let r = match self {{ Full(a, b) => {some}, Bare => {bare} }}"], "r")
+            return {"put": full(f'f"{{a + n}}" + p.0 + b.{show} + o.{show} + ints{k}(p.1)', f"o.{show}"),
+                    "get": ([f"var c: any {self.trait(self.of)} = {given}", "if let Full(a, b) = self { c = b }", f"c.{bump}"], '(f"e{n}", c)'),
+                    "step": ([f"match self {{", "    Full(a, b) => {", "        var c = b", f"        c.{bump}", f"        self = {t.name}.Full(a + n, c)", "    }", f"    Bare => {{ self = {t.name}.Full(n, {given}) }}", "}"], 'f"e{n}"'),
+                    "text": full(f'f"E{{a}}" + b.{show}', '"bare"')}[m]
+        if t.kind in ("int", "str"):
+            return {"put": ([], f'f"{{self}}{{n}}" + p.0 + o.{show} + ints{k}(p.1)'),
+                    "get": ([f"var c: any {self.trait(self.of)} = {given}", f"c.{bump}"], '(f"{self}{n}", c)'),
+                    "step": (["self = self + n" if t.kind == "int" else 'self = self + f"{n}"'], 'f"{self}"'),
+                    "text": ([], 'f"<{self}>"')}[m]
+        return {"put": ([f"let was = self.o.{show} + self.s + ints{k}(self.xs)", "self.n += n", "self.s = p.0", "self.xs = p.1", "self.o = o"], 'was + f"{n}"')
+                if t.shared else ([], f'f"{{self.n + n}}" + self.s + p.0 + self.o.{show} + o.{show} + ints{k}(p.1)'),
+                "get": (["var c = self.o", f"c.{bump}"], '(self.s + f"{n}", c)'),
+                "step": (["self.n += n", "if self.xs.len() < 4 { self.xs.push(n) }", f"self.o.{bump}"], f'f"{{n}}"' if t.shared else f'f"{{self.n}}" + self.o.{show}'),
+                "text": ([], f'f"{{self.n}}" + self.s + ":" + ints{k}(self.xs) + self.o.{show}')}[m]
+
+    def serve(self, v: Service, m: str, n: int, *args):
+        """What the method `m` of the service gives; it changes `v`."""
+        t, f, of = v.ty, v.fields, self.of
+        ints, show = lambda xs: ".".join(map(str, xs)), lambda x: self.show_value(x, of)
+        if m == "get":
+            said = "" if t.holds or t.how[m] is None else self.serve(args[0], "text", 0)
+        if t.holds:
+            inner = f["inner"]
+            if m == "put":
+                return self.serve(inner, m, n, args[0], (args[1][0] + f["s"], args[1][1])) + "^"
+            if m == "get":
+                a, b = self.serve(inner, m, n, args[0])
+                return f["s"] + a, b
+            if m == "step":
+                f["n"] += n
+                return self.serve(inner, m, n + 1) + (f"/{f['n']}" if not t.shared else "")
+            return f"{f['s']}{f['n']}<" + self.serve(inner, m, 0) + ">"
+        if t.kind == "enum":
+            full = f["o"] is not None
+            if m == "put":
+                return f"{f['n'] + n}{args[1][0]}{show(f['o'])}{show(args[0])}{ints(args[1][1])}" if full else show(args[0])
+            if m == "get":
+                return said + f"e{n}", self.bump(deepcopy(f["o"] if full else self.given[1]), of, n)
+            if m == "step":
+                f["n"], f["o"] = (f["n"] + n, self.bump(f["o"], of, n)) if full else (n, deepcopy(self.given[1]))
+                return f"e{n}"
+            return f"E{f['n']}{show(f['o'])}" if full else "bare"
+        if t.kind in ("int", "str"):
+            if m == "put":
+                return f"{f['v']}{n}{args[1][0]}{show(args[0])}{ints(args[1][1])}"
+            if m == "get":
+                return said + f"{f['v']}{n}", self.bump(deepcopy(self.given[1]), of, n)
+            if m == "step":
+                f["v"] += n if t.kind == "int" else str(n)
+                return str(f["v"])
+            return f"<{f['v']}>"
+        if m == "put":
+            if not t.shared:
+                return f"{f['n'] + n}{f['s']}{args[1][0]}{show(f['o'])}{show(args[0])}{ints(args[1][1])}"
+            was = show(f["o"]) + f["s"] + ints(f["xs"])
+            f["n"], f["s"], f["xs"], f["o"] = f["n"] + n, args[1][0], list(args[1][1]), deepcopy(args[0])
+            return was + str(n)
+        if m == "get":
+            return said + f"{f['s']}{n}", self.bump(deepcopy(f["o"]), of, n)
+        if m == "step":
+            f["n"] += n
+            if len(f["xs"]) < 4:
+                f["xs"].append(n)
+            f["o"] = self.bump(f["o"], of, n)
+            return str(n) if t.shared else f"{f['n']}{show(f['o'])}"
+        return f"{f['n']}{f['s']}:{ints(f['xs'])}{show(f['o'])}"
+
+    def new_service(self, depth: int = 2) -> tuple[str, Service]:
+        rng = self.rng
+        t = rng.choice([t for t in self.service_types if depth or not t.holds])
+        n, (st, s), (xt, xs), (ot, o) = rng.randint(0, 9), self.field("str", 0), self.field("ints", 0), self.make(frozenset([self.of]), 1)
+        if t.holds:
+            text, inner = self.new_service(depth - 1)
+            if self.services and rng.random() < 0.6:
+                text, v = rng.choice(self.services)
+                inner = deepcopy(v)
+            return f"{t.name} {{ s: {st}, n: {n}, inner: {text} }}", Service(t, {"s": s, "n": n, "inner": inner})
+        if t.kind == "enum":
+            if rng.random() < 0.3:
+                return f"{t.name}.Bare", Service(t, {"n": 0, "o": None})
+            return f"{t.name}.Full({n}, {ot})", Service(t, {"n": n, "o": o})
+        if t.kind in ("int", "str"):
+            return (str(n), Service(t, {"v": n})) if t.kind == "int" else (st, Service(t, {"v": s}))
+        return f"{t.name} {{ n: {n}, s: {st}, xs: {xt}, o: {ot} }}", Service(t, {"n": n, "s": s, "xs": xs, "o": o})
+
+    def service_step(self) -> None:
+        """A service made, copied or replaced, or a method of one awaited."""
+        rng, k = self.rng, self.k
+        if not self.services or rng.random() < 0.3:
+            text, v = self.new_service()
+            if self.services and rng.random() < 0.5:
+                text, v = rng.choice(self.services)
+                v = deepcopy(v)
+            name, how = self.fresh("s"), rng.choice(["one", "list", "field"])
+            if how == "one":
+                self.out.append(f"var {name}: any Svc{k} = {text}")
+                self.services.append((name, v))
+            elif how == "list":
+                other, w = self.new_service()
+                self.out.append(f"var {name}: [any Svc{k}] = [{text}, {other}]")
+                self.services += [(name + "[0]", v), (name + "[1]", w)]
+            else:
+                self.out.append(f"var {name} = [Dep{k} {{ x: {text}, n: 1 }}]")
+                self.services.append((name + "[0].x", v))
+            return
+        i = rng.randrange(len(self.services))
+        place, v = self.services[i]
+        n, m = rng.randint(0, 5), rng.choice(["put", "get", "step", "step", "text"])
+        args, given, gives = [], (), "str"
+        if m == "put":
+            (ot, o), (st, s), (xt, xs) = self.make(frozenset([self.of]), 1), self.field("str", 0), self.field("ints", 0)
+            args, given = [str(n), ot, f"({st}, {xt})"], (o, (s, xs))
+        elif m == "get":
+            other, w = rng.choice(self.services)
+            args, given, gives = [str(n), other], (deepcopy(w),), f"(str, any {self.trait(self.of)})"
+        elif m == "step":
+            args = [str(n)]
+        call = f"{m}{k}({', '.join(args)})"
+        how = rng.choice(["here", "here", "function", "bound", "lambda"] + (["child", "limit", "actor", "both"] if self.tasks else ["actor"]))
+        if how == "both" and not (m == "step" and v.commutes()):
+            how = "here"
+        said, f = self.fresh("w"), self.fresh(f"serves{k}_")
+        if how == "both":
+            # two at once, on the actors the copies reach
+            self.out += [f"async let {said} = {place}.{call}", f"async let {f} = {place}.{call}", f"if (await {said}).len() + (await {f}).len() == 0 {{ print(\"none\") }}"]
+            for _ in range(2):
+                self.serve(deepcopy(v), m, n)
+            return
+        if how == "here":
+            self.out.append(f"let {said} = await {place}.{call}")
+        elif how == "actor":
+            a = f"Holds_{f}"
+            self.helpers += [f"actor {a} {{ held: any Svc{k} }}", f"impl {a} {{", f"    async fun go({'var ' * (m == 'step')}self{''.join(f', a{j}: {t}' for j, t in enumerate(self.service_params(m)))}) -> {gives} {{",
+                             f"        return await self.held.{m}{k}({', '.join(f'a{j}' for j in range(len(args)))})", "    }", f"    fun now(self) -> any Svc{k} {{ return self.held }}", "}"]
+            self.out += [f"let {f} = {a} {{ held: {place} }}", f"let {said} = await {f}.go({', '.join(args)})", f"{place} = await {f}.now()"]
+        else:
+            # on a copy, which goes: an actor's change stays
+            v = deepcopy(v)
+            if how in ("function", "bound"):
+                takes, x = (f"<X: Svc{k}>", "X") if how == "bound" else ("", f"any Svc{k}")
+                self.helpers += [f"async fun {f}{takes}(x: {x}{''.join(f', a{j}: {t}' for j, t in enumerate(self.service_params(m)))}) -> {gives} {{", "    var y = [x]",
+                                 f"    return await y[0].{m}{k}({', '.join(f'a{j}' for j in range(len(args)))})", "}"]
+                self.out.append(f"let {said} = await {f}({', '.join([place, *args])})")
+            elif how == "child":
+                self.out += [f"async let {f} = {place}.{call}", f"let {said} = await {f}"]
+            else:
+                body = ["    var y = " + place, f"    return await y.{call}"]
+                self.out += [f"let {f} = async () => {{", *body, "}", f"let {said} = await {f}()"] if how == "lambda" else [f"let Some({said}) = await task.timeout(60000, async () => {{", *body, "}) else { return }"]
+        got = self.serve(v, m, n, *given)
+        if m != "get":
+            self.out.append(f"print({said})")
+            self.want.append(got)
+            return
+        name = self.fresh("v")
+        self.out += [f"print({said}.0)", f"var {name} = {said}.1"]
+        self.want.append(got[0])
+        self.vars.append((name, ("obj", frozenset([self.of])), got[1]))
+
+    def service_params(self, m: str) -> list[str]:
+        o = f"any {self.trait(self.of)}"
+        return {"put": ["int", o, "(str, [int])"], "get": ["int", f"any Svc{self.k}"], "step": ["int"], "text": []}[m]
 
     def async_step(self) -> None:
         """An async method awaited on an object of some variable, drawn by
@@ -809,8 +1087,15 @@ class Case:
             self.step()
             if self.waits and self.waiting.random() < 0.7:
                 self.async_step()
+            if self.service_types and self.waiting.random() < 0.6:
+                self.rng, saved = self.waiting, self.rng
+                self.service_step()
+                self.rng = saved
         for name, t, v in self.vars:
             self.say(name, t, v)
+        for place, v in self.services:
+            self.out.append(f"print(await {place}.text{self.k}())")
+            self.want.append(self.serve(v, "text", 0))
         return self.declarations(), "\n".join(self.out), "\n".join(self.want) + "\n"
 
 

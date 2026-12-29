@@ -249,8 +249,11 @@ class AsyncPlaceWrites(unittest.TestCase):
         behind = src.replace("struct Buf", "trait Sink {\n    async fun put(var self, x: uint8)\n    fun size(self) -> int\n}\n\nstruct Buf").replace(
             "buf: Buf, n", "buf: any Sink, n").replace("impl Buf {", "impl Sink for Buf {\n    fun size(self) -> int { return self.b.len() }").replace(
             "var s =", "var s: any Sink =").replace("PLACE.b.len()", "PLACE.size()")
-        for src, place in [(src, "s"), (src, "d.buf"), (src, "l[1]"), (behind, "s"), (behind, "d.buf"), (behind, "l[1]")]:
-            with self.subTest(receiver=place, behind=src is behind), tempfile.TemporaryDirectory() as tmp:
+        # MYLA-2491: a plain method behind one
+        plain = behind.replace("    async fun put(var self, x: uint8) {", "    fun put(var self, x: uint8) {")
+        self.assertNotEqual(plain, behind)
+        for src, place in [(src, "s"), (src, "d.buf"), (src, "l[1]"), (behind, "s"), (behind, "d.buf"), (behind, "l[1]"), (plain, "s"), (plain, "d.buf"), (plain, "l[1]")]:
+            with self.subTest(receiver=place, behind=src is behind, plain=src is plain), tempfile.TemporaryDirectory() as tmp:
                 counts = []
                 for calls in (10000, 20000):
                     path = write_program(tmp, src.replace("CALLS", str(calls)).replace("PLACE", place), f"p{calls}.my")
