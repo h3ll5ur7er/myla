@@ -14974,15 +14974,18 @@ class TestCompilerParity(unittest.TestCase):
             part = write_program(tmp, "pub struct Q { x: int }\n\npub fun make(k: int) -> int {\n    if k > 1 {\n"
                                       "        let q = Q { x: k }\n        return q.x\n    }\n    return k\n}\n", "part.my")
             main = write_program(tmp, "import .part as part\n\nfun main() {\n    print(part.make(2))\n}\n")
+            part_shown = part.replace("\\", "/")
             for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi", "x86_64-windows"):
                 with self.subTest(target=target):
                     proc = subprocess.run([native_compiler(), main, STDLIB_ROOT, "--target", target, "--block-type", "part$Q"],
                                           capture_output=True, text=True, timeout=600)
                     self.assertEqual((proc.stdout, proc.returncode), ("", 1), proc.stderr)
-                    self.assertEqual(proc.stderr, "internal error: part$make can't be lowered to the IR: a local's type\n"
-                                                  f"  --> {part}:5:9\n  |\n5 |         let q = Q {{ x: k }}\n"
-                                                  "  |         ^^^^^^^^^^^^^^^^^^\n"
-                                                  "note: this is a bug in the compiler, not in the program\n")
+                    # an imported module's path is joined with "/", on Windows too
+                    self.assertEqual(proc.stderr.replace("\\", "/"),
+                                     "internal error: part$make can't be lowered to the IR: a local's type\n"
+                                     f"  --> {part_shown}:5:9\n  |\n5 |         let q = Q {{ x: k }}\n"
+                                     "  |         ^^^^^^^^^^^^^^^^^^\n"
+                                     "note: this is a bug in the compiler, not in the program\n")
 
     def test_boxed_members_are_released(self):
         # MYLA-105: the recursive-enum stress program the IR gate also runs
