@@ -120,6 +120,7 @@ What the protocol is made of, shared by the server, the client and the preview's
 | --- | --- |
 | `AUTOMATION_PROTOCOL`, `ANNOUNCE` (`ui.automation`) | The protocol's version, 2; what starts the server's line on stderr, `"myla-ui-automation: "` |
 | `start(k: Waker, g: Group<()>) -> Server`, `server_off() -> Server`, `struct Server` (`ui.automation`) | `async`: the server `MYLA_UI_AUTOMATION` asks for, started in the run's group, waking the window through `k`; a server that is off. Its fields and methods are `priv`: the loop's |
+| `trait Door`: `client(self) -> Result<Conn, IoError>` (`async`), `place(self) -> str` (`ui.automation`) | What the server listens at, a TCP or a Unix listener: its next client, an `any AsyncRead + AsyncWrite + Close`, and where it is as the announcement says it. The trait is the module's own |
 | `serve<S: Model<M, D>, M, D>(sv: Server, rt: Runtime<S, M, D>, w: Window, g: Group<()>) -> Served<S, M, D>`, `struct Served<S, M, D> { server: Server, rt: Runtime<S, M, D>, win: Window, going: bool }` (`ui.automation`) | `async`: the requests waiting served, one at a time, each answered after its frame; the run's state as they leave it, and whether it goes on |
 | `query_json(q: Query) -> Json`, `query_of(j: Json) -> Result<Query, str>` (`ui.by`) | A query in the protocol's form (`{"by":"label","text":"+"}`, `{"by":"role","role":"Button"}`, `"within"`), and back |
 | `role_of_name(name: str) -> Option<Role>` (`ui.by`) | The role `role_name` names so |
