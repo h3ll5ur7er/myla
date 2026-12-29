@@ -59,7 +59,8 @@ def assembly(source: str) -> str:
 def cells_left(source: str) -> tuple[int, str]:
     """How many cells of the heap the x86-64 program `source` still holds as
     it ends (at most 200), and what it wrote to stderr: its assembly with a
-    count of the runtime's allocations and releases, given as its status."""
+    count of the runtime's allocations and releases, given as its status. On
+    one worker: another may be freeing one as the program ends."""
     asm = assembly(source)
     with tempfile.TemporaryDirectory() as tmp:
         # (with tasks: `alloc_drained` ends in a second `alloc_tasks`)
@@ -80,7 +81,7 @@ def cells_left(source: str) -> tuple[int, str]:
         with open(binary + ".s", "w", encoding="utf-8") as fh:
             fh.write(asm)
         assemble(binary + ".s", binary)
-        run = subprocess.run([binary], capture_output=True, text=True, timeout=120)
+        run = subprocess.run([binary], capture_output=True, text=True, timeout=120, env=dict(os.environ, MYLA_THREADS="1"))
         return run.returncode, run.stderr
 
 

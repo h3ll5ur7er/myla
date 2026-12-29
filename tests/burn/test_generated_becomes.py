@@ -19,10 +19,8 @@ others.
 """
 from __future__ import annotations
 
-import os
 import tempfile
 import unittest
-from unittest import mock
 
 from . import _gen_becomes as gen
 from . import _gen_chains
@@ -90,13 +88,11 @@ class GeneratedBecomes(unittest.TestCase):
 
     @unittest.skipUnless(READS_X86, "it counts in the x86-64 assembly")
     def test_no_cell_is_left_of_a_chain(self) -> None:
-        # (on one worker: another may be freeing one as the program ends)
-        with mock.patch.dict(os.environ, MYLA_THREADS="1"):
-            own = cells_left(chains([], _WAITED))[0]
-            for first in range(0, CHAINS, CHAINS_PER_PROGRAM):
-                numbers = range(first, min(CHAINS, first + CHAINS_PER_PROGRAM))
-                with self.subTest(cases=f"{first} to {numbers[-1]}"):
-                    self.assertEqual(cells_left(chains(numbers, _WAITED)), (own, ""))
+        own = cells_left(chains([], _WAITED))[0]
+        for first in range(0, CHAINS, CHAINS_PER_PROGRAM):
+            numbers = range(first, min(CHAINS, first + CHAINS_PER_PROGRAM))
+            with self.subTest(cases=f"{first} to {numbers[-1]}"):
+                self.assertEqual(cells_left(chains(numbers, _WAITED)), (own, ""))
 
     @unittest.skipUnless(READS_X86, "it counts in the x86-64 assembly")
     def test_no_cell_is_left(self) -> None:

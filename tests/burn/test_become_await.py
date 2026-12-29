@@ -16,7 +16,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 from ._native import CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, TEST_TARGET, Program, native_build, run_argv, run_source_both_now, write_program
 from ._tools import STDLIB_ROOT, selfhost_tool
@@ -777,14 +776,12 @@ class BecomeAwait(unittest.TestCase):
 
     @unittest.skipUnless(READS_X86, "it counts in the x86-64 assembly")
     def test_no_frame_is_left(self) -> None:
-        # as many as with `return await` (`await` where nothing is returned);
-        # on one worker, as another may be freeing one as the program ends
+        # as many as with `return await` (`await` where nothing is returned)
         shallow = DEEP.replace("2000000", "2000").replace("1000000", "1000")
-        with mock.patch.dict(os.environ, MYLA_THREADS="1"):
-            for source in (shallow, EVERY, STRESS):
-                plain = re.sub(r"become await (feed|self\.down)\b", r"await \1", source).replace("become await", "return await")
-                self.assertNotIn("become", re.sub("//.*", "", plain))
-                self.assertEqual(cells_left(source), cells_left(plain))
+        for source in (shallow, EVERY, STRESS):
+            plain = re.sub(r"become await (feed|self\.down)\b", r"await \1", source).replace("become await", "return await")
+            self.assertNotIn("become", re.sub("//.*", "", plain))
+            self.assertEqual(cells_left(source), cells_left(plain))
 
 
 if __name__ == "__main__":

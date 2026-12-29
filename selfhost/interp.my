@@ -3266,9 +3266,14 @@ impl Interp {
     // `become await op` (D946): the callee and the arguments, evaluated now;
     // the call is made once this one's blocks are left (`run_last`).
     fun exec_become_await(var self, op: Expr) {
-        let turn = !calls_a_value(op, self.scopes) && !self.off_actors(op)
         self.exec_become(op)
         if !self.becoming() { return }
+        // (the actor's own method is no call into it, `off_actors`)
+        let own = match op.kind {
+            ExprKind.Call(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.GetField(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.Name(n) }, _) }, _, _) => n == "self",
+            _ => false,
+        }
+        let turn = !own && match self.tail { TailCall.TMethod(_, Value.VActor(_), _) => true, _ => false }
         let top = self.frames.len() - 1
         self.frames[top].last = LastCall { call: self.tail, env: self.env_tail, fi: self.env_tail_fi, turn: turn }
         self.tail = TailCall.TNone
