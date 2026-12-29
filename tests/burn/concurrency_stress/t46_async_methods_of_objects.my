@@ -1,4 +1,4 @@
-// 45. async methods of an object (MYLA-2490): eight clients share an actor
+// 46. async methods of an object (MYLA-2490): eight clients share an actor
 // with objects in its state, whose methods get parts of the state and copies
 // of the clients' own objects; a copy given out by the actor changes on its own
 import std.task as task

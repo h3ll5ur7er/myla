@@ -589,6 +589,87 @@ async fun main() {
     let s = await sent
 }
 """,
+    "async_object_methods_on_every_receiver": r"""// MYLA-2490: the object is a temporary, a field of one, a loop's; in an actor,
+// where the method's result is used again; `?` and `defer` after the call
+import std.task as task
+trait R {
+    async fun go(var self, by: str) -> [str]
+    async fun at(self, more: [any R]) -> (int, str)
+    fun plain(self) -> int
+}
+trait Q { fun q(self) -> str }
+struct A { xs: [str] }
+impl R for A {
+    async fun go(var self, by: str) -> [str] {
+        self.xs.push(by)
+        await task.yield()
+        return self.xs
+    }
+    async fun at(self, more: [any R]) -> (int, str) {
+        await task.yield()
+        return (self.xs.len() + more.len(), self.xs.join("/"))
+    }
+    fun plain(self) -> int { return self.xs.len() }
+}
+impl Q for A { fun q(self) -> str { return "q" } }
+fun make(n: int) -> any R { return A { xs: [f"m{n}"] } }
+struct H { r: any R }
+fun holder(n: int) -> H { return H { r: make(n) } }
+actor Hub { r: any R + Q }
+impl Hub {
+    async fun a(self) -> int {
+        let (n, s) = await make(1).at([self.r, make(2)])
+        let (m, t) = await self.r.at([])
+        let xs = await (self.r as any R).at([self.r])
+        return n + s.len() + m + t.len() + xs.0 + self.r.plain()
+    }
+    async fun b(var self) -> int {
+        var mine: any R = self.r
+        let xs = await mine.go(f"{self.r.plain()}")
+        let ys = await self.r.go("x")
+        return xs.len() * 10 + ys.len() + mine.plain() + self.r.plain()
+    }
+}
+async fun looped(n: int) -> int {
+    var r = make(n)
+    var k = 0
+    while k < 5 {
+        k += 1
+        if k == 2 { continue }
+        let xs = await r.go(f"{k}")
+        if xs.len() > 3 { return xs.len() * 100 + r.plain() }
+    }
+    return 0
+}
+async fun fails(n: int) -> Result<int, str> {
+    var r = make(n)
+    defer { print(f"left with {r.plain()}") }
+    let xs = await r.go("z")
+    let v: Result<int, str> = if xs.len() == 2 { Err("two") } else { Ok(1) }
+    return Ok(v? + (await r.go("y")).len())
+}
+async fun main() {
+    print((await make(1).at([])).1)
+    print((await holder(3).r.at([make(1)])).0)
+    let h = Hub { r: A { xs: ["h"] } }
+    print(await h.a())
+    print(await h.b())
+    print(await h.a())
+    print(await looped(1))
+    print((await fails(1)).unwrap_or(-1))
+    async let c = make(4).at([make(5)])
+    print((await c).1)
+    var w = make(1)
+    let g = async () => await w.at([w])
+    let xs = await w.go("w")
+    print((await g()).1 + f"{xs.len()}")
+    for x in [make(1), make(2)] { print((await x.at([x, x])).0) }
+    if let Some(y) = Some(make(9)) {
+        var z = y
+        print((await z.go("9")).join("") + f"{y.plain()}")
+    }
+}
+""",
     "async_object_methods_in_an_actor": r"""// MYLA-2490: an object with async methods in an actor's state: a copy
 // works, and is written back over what is there then (D99)
 import std.task as task
@@ -13953,6 +14034,7 @@ PINNED = {
     "async_object_methods_aliased": 'a[]\na1[a[]]\na1[a[]]\na1a1[a[]][a[],a1[a[]]]\n1a1a1[a[]][a[],a1[a[]]]a1a1[a[]][a[],a1[a[]]]\n2a1a1[a[]][a[],a1[a[]]]a1a1[a[]]![a[],a1[a[]]]\na1a1[a[]][a[],a1[a[]]]\na1a1[a[]]!?2[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]]]\na1a1[a[]][a[],a1[a[]]]\na1a1[a[]][a[],a1[a[]]]\na1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]\na1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]] a1a1[a[]][a[],a1[a[]]]\na1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]]\na1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]]\na1a1[a[]]!?2346[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]],a1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]]] a1a1[a[]]5[a[],a1[a[]],a1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]]]\n1056\n3a1a1[a[]]!?2[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]]]a1a1[a[]][a[],a1[a[]]]\n',
     "async_object_methods_given_the_receiver": '1\n2\n2\n4\n3\n4\n16\n5\n6\n64\n7\n192\n14\n128 128 64\n',
     "async_object_methods_cancelled_and_grouped": 'done 3\nlate 2\ndone 5\nover slow 5 305\nlate\nstopped 0\n2445\nstopped\ndone 6 over slow 6 over slow 5\n',
+    "async_object_methods_on_every_receiver": 'm1\n2\n10\n26\n15\n404\nleft with 2\n-1\nm4\nm12\n3\n3\nm991\n',
     "async_object_methods_in_an_actor": 'a\nm:b,c,d,e,+0 | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a\nb,c;b,c\n71\na o2 a l/a 8\nb o3 b l/a/b 10\nm:d,e,+0,+1 | m:c,d,e,+5,+5 other 3 m:c,d,e,+5,+5 | m:c,d,e,+1,+2 | a,b,c,b,c\nm:d,e,+0,+1\nd\nm:e,+\ntrue\ntrue\no10 10\nm:a,b,c,d,e\n',
     "async_object_methods_without_tasks": 'closed with 0\n110\ncounter closed at 11\n30\n7 x1 y2\na+b\n',
     "async_trait_methods": 'memory a: 1 2 3 4 5 6 (memory a)\nslow: 5 1 5 2 5 3 (slow)\ntwice memory b after 0: 1 2 3 4 5 6 7 (twice memory b after 3)\ntwice twice s after 0 after 0: 1 1 1 1 1 1 1 1 1 2 1 2 1 2 1 2 1 3 1 3 1 3 1 3 (twice twice s after 6 after 3)\nin memory memory m: 0 1 2 3 (memory m) and 2 memory m2: 2 3 4 5 6 7 (memory m2)\nslow s: 4 1 4 2 4 3 (s) and 2 s2: 9 1 9 2 9 3 (s2)\n14\n6\n2 1 memory f: 4 (memory f) memory f: 1 2 3 4 (memory f)\n2 2 g: 3 1 3 2 3 3 (g) g: 3 1 3 2 3 3 (g)\nmemory child: 9 8 (memory child) | child: 2 1 2 2 2 3 (child)\n9\n122\nown 5 7\nchild memory child\n',
