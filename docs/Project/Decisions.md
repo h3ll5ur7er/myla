@@ -12,6 +12,7 @@ Add a row at the top with the next number (D960, …; D941 to D943 and D945 to D
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D959](#d959) | 2026-12-29 | A `become` can't call or pass on a function value held in something a `become` handed over |  |
 | [D956](#d956) | 2026-12-28 | CI's jobs install Ubuntu packages only through a group of `scripts/ci_packages.py` |  |
 | [D953](#d953) | 2026-12-28 | A compiler bug found while a function is lowered or verified is an `internal error` at the program's place |  |
 | [D950](#d950) | 2026-12-28 | No language feature for a function that is both sync and async |  |
@@ -767,6 +768,15 @@ Add a row at the top with the next number (D960, …; D941 to D943 and D945 to D
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d959"></a>
+### D959: A `become` can't call or pass on a function value held in something a `become` handed over
+
+*2026-12-29*
+
+**Decision.** *(proposed; built by [[MYLA-2492]])* The checker refuses it for functions, bounds and objects alike; `return` works there.
+
+**Rationale.** Nobody is left to release the value's environment: for functions named in the source native code used it after its release (a test program printed 40 for 42), and a silent call would break D945's promise. For a trait's method some `become` calls on an object or through a bound this refuses programs that built before. Lifted by D947's step ([[MYLA-2495]]). Alternative: a call and a return there, silently.
 
 <a id="d956"></a>
 ### D956: CI's jobs install Ubuntu packages only through a group of `scripts/ci_packages.py`
