@@ -25,10 +25,13 @@ from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc,
 from .ssa import SsaStats, no_ssa_stats
 from .vector_values import by_value, settled_vectors
 from .inline import inlinable, inline_calls, may_inline, merge_blocks
+from .fieldloads import hoist_fields
 from .hoist import hoist_cows
+from .lowbits import drop_extensions
+from .rechecks import drop_rechecks
 from .partmoves import part_moves
 from .loopchecks import loop_checks
-from .ranges import widen_counters
+from .ranges import has_loop, widen_counters
 from .vector_ops import is_vector, is_simd_name, SIMD
 from .anf import Norm, new_norm
 from .lower import Site, Unlowered, nowhere, async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
@@ -3102,8 +3105,20 @@ impl CodeGen {
         if !self.debug { f = hoist_cows(f) }
         // and its element checks (MYLA-1919), the loop as it was kept beside
         if !self.debug && self.inlining { f = loop_checks(self, f) }
-        // a counting loop's step without the int32 re-extension (MYLA-251)
-        f = widen_counters(f)
+        if has_loop(f) {
+            if !self.debug {
+                // a struct's list that a loop reads, loaded before it
+                // (MYLA-1401)
+                f = hoist_fields(f)
+                // a check that one before it makes certain left out
+                f = drop_rechecks(f)
+            }
+            // a counting loop's step without the int32 re-extension
+            // (MYLA-251)
+            f = widen_counters(f)
+            // the extensions of narrow sums that nothing reads (MYLA-1401)
+            if !self.debug { f = drop_extensions(f) }
+        }
         var problem = verify(f)
         if problem == "" { problem = verify_cells(f) }
         // with `--ssa`, the text shows each function after promotion instead

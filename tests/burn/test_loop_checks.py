@@ -242,7 +242,7 @@ class Shape(unittest.TestCase):
         got = self.loops()
         # the unchecked version, then the one that was there
         for name, checks in (("Row.through_self", 1), ("Row.counted", 2), ("__list.of_a_list", 1), ("reversed", 2), ("rows", 4), ("own_counter", 1), ("bytes_of", 1),
-                             ("strides", 1), ("scan", 1), ("blanks", 2), ("down", 1), ("down_to_0", 1), ("below", 1), ("lagged", 1), ("ahead", 1), ("late", 1), ("column", 1), ("transposed", 2)):
+                             ("strides", 1), ("scan", 1), ("blanks", 1), ("down", 1), ("down_to_0", 1), ("below", 1), ("lagged", 1), ("ahead", 1), ("late", 1), ("column", 1), ("transposed", 2)):
             with self.subTest(name):
                 self.assertEqual([lp[0] for lp in got[name]], [0, checks])
         self.assertEqual([lp[0] for lp in got["of_elements"]], [1, 2])
@@ -974,14 +974,14 @@ fun tagged(v: S, a: int, n: int) -> int {
 }
 
 
-def case_program() -> str:
+def case_program(cases: dict[str, tuple[str, str, list[tuple[int, int]]]] = CASES) -> str:
     lines = ["import std.num as num", "import std.process as process", "", "fun up_to(n: int) -> [int] {", "    var out: [int] = []",
              "    for i in 0..n { out.push(i) }", "    return out", "}", ""]
-    for body, _, _ in CASES.values():
+    for body, _, _ in cases.values():
         lines += [body, ""]
     lines += ["fun main() {", "    let args = process.args()", "    let a = num.parse_int(args[2]).unwrap_or(0i64) as int",
               "    let b = num.parse_int(args[3]).unwrap_or(0i64) as int", '    print("before")']
-    lines += [f'    if args[1] == "{name}" {{ print({call}) }}' for name, (_, call, _) in CASES.items()]
+    lines += [f'    if args[1] == "{name}" {{ print({call}) }}' for name, (_, call, _) in cases.items()]
     return "\n".join([*lines, "}", ""])
 
 

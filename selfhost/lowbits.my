@@ -1,0 +1,389 @@
+// lowbits.my: a narrow sum re-extended where its value is read, not at each
+// step (MYLA-1401).
+//
+// A temporary holds an integer narrower than 64 bits extended to a word, so
+// each `+`, `-`, `*` and `<<` on one is followed by an instruction that
+// extends its result again (`movslq`, `sxtw`, `i64.extend32_s`). But the low
+// bits of a sum, a difference, a product or a bitwise operation depend on the
+// low bits of its operands alone. So where all that reads a result is such an
+// operation, or a cast or a store that takes no more than those bits, the
+// extension is work for nothing: the operation is done on 64 bits, and its
+// temporary is an int64 whose low bits are the value.
+//
+//     s += xs[i]     %3 = + int32 %1, %2     becomes     %3 = + int64 %1, %2
+//                    store $s, %3
+//     return s       %7 = load $s                        %8 = load $s
+//                                                        %7 = cast int64 -> int32 %8
+//
+// A variable may hold such a word too, extended by each load that needs its
+// value. That pays when those loads run less often than the
+// operations that give up their extension, which the depth of the loops they
+// are in tells: a sum read after its loop does, one that a comparison in the
+// loop reads doesn't. Sums over a list of `int` take half the time so, as the
+// extension was a second cycle in what each step waits for.
+//
+// Everything stays in canonical form for its type: the temporaries and
+// variables that hold more than their low bits are int64 now. A checked build
+// compares each sum with its extension, so it keeps them.
+
+from .ir import IrFunc, IrBlock, Inst, Term, Pos, Slot, Intrinsic, inst_uses, term_uses, touches, def_counts, render_inst, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
+from .checker import Type
+from .codegen import same_int
+from .ir_util import loop_depths, reachable_blocks
+
+// How an instruction treats the bits of its operands.
+#derive(Eq)
+enum Kind {
+    // `+`, `-`, `*`, `<<` by a constant and the negation of a narrow integer:
+    // the low bits of the result from the low bits of the operands, extended
+    // after
+    Sum
+    // `&`, `|`, `^`, `~` of one: the same, but extended because the operands
+    // are
+    Bits
+    // `&` with a constant that clears the bits above the low ones: the result
+    // is extended whatever the other operand is
+    Mask
+    // anything else
+    Other
+}
+
+// `f` with the extensions that nothing reads left out where it has a loop
+// (elsewhere they are too few to look for), but not in an asynchronous
+// function, whose variables are in its heap frame.
+pub fun drop_extensions(f: IrFunc) -> IrFunc {
+    if f.frame { return f }
+    let depth = loop_depths(f, reachable_blocks(f))
+    if !has_sum(f, depth) { return f }
+    let constant = constants(f)
+    // the variables that may hold low bits only: all that can, less those
+    // where it doesn't pay, which may make others not pay
+    var loose = plain_slots(f)
+    var strict = strict_reads(f, constant, loose)
+    var changed = true
+    while changed {
+        changed = false
+        for s in unpaid(f, constant, strict, loose, depth) {
+            loose[s] = false
+            changed = true
+        }
+        if changed { strict = strict_reads(f, constant, loose) }
+    }
+    return retyped(f, constant, strict, loose)
+}
+
+// Whether a loop of `f` has a sum of narrow integers.
+#test(sum_loop([]), [0, 1, 0])[true]
+#test(sum_loop([]), [0, 0, 0])[false]
+fun has_sum(f: IrFunc, depth: [int32]) -> bool {
+    for b in 0..depth.len() {
+        if depth[b] == 0 { continue }
+        for inst in f.blocks[b].insts {
+            match inst {
+                Inst.Bin(d, op, lt, rt, x, y, pos) => { if narrow_width(lt) > 0 && (op == "+" || op == "-" || op == "*") { return true } },
+                _ => {},
+            }
+        }
+    }
+    return false
+}
+
+// The constant 0 or more that alone is written to each temporary, else -1.
+#test(sum_loop([Inst.Const(6, Type.TInt(8, false), 7)]))[[0, -1, -1, -1, -1, -1, 7]]
+#test(sum_loop([Inst.Const(6, Type.TInt(8, false), 7), Inst.Bin(2, "&", Type.TInt(8, false), Type.TInt(8, false), 6, 6, Pos { line: 0, col: 0, file: 0 }), Inst.Const(1, Type.TInt(32, true), 7)]))[[0, -1, -1, -1, -1, -1, 7]] // %t1 is written twice
+fun constants(f: IrFunc) -> [int64] {
+    var out: [int64] = []
+    for t in f.temps { out.push(-1) }
+    // only a shift or a mask asks
+    var asked = false
+    for b in f.blocks {
+        for inst in b.insts {
+            match inst {
+                Inst.Const(d, t, v) => { out[d] = v },
+                Inst.Bin(d, op, lt, rt, x, y, pos) => { if (op == "<<" || op == "&") && narrow_width(lt) > 0 { asked = true } },
+                _ => {},
+            }
+        }
+    }
+    if asked {
+        let counts = def_counts(f, touches(f))
+        for t in 0..out.len() { if counts[t] != 1 { out[t] = -1 } }
+    }
+    return out
+}
+
+#test("+", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, -1])[Kind.Sum]
+#test("+", Type.TInt(64, true), Type.TInt(64, true), 0, 1, [-1, -1])[Kind.Other] // no extension to leave out
+#test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 31])[Kind.Sum]
+#test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 33])[Kind.Other] // the count is taken modulo the width
+#test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, -1])[Kind.Other]
+#test("&", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 255])[Kind.Mask]
+#test("&", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, -1])[Kind.Bits]
+#test("/", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 2])[Kind.Other] // it reads the high bits
+fun kind_of(op: str, lt: Type, rt: Type, x: int32, y: int32, constant: [int64]) -> Kind {
+    let w = narrow_width(lt)
+    if w == 0 || !same_int(lt, rt) { return Kind.Other }
+    if op == "+" || op == "-" || op == "*" { return Kind.Sum }
+    if op == "<<" { return if constant[y] >= 0 && constant[y] < w as int64 { Kind.Sum } else { Kind.Other } }
+    if op == "&" { return if constant[y] >= 0 || constant[x] >= 0 { Kind.Mask } else { Kind.Bits } }
+    return if op == "|" || op == "^" { Kind.Bits } else { Kind.Other }
+}
+
+#test("-", Type.TInt(32, true))[Kind.Sum]
+#test("~", Type.TInt(8, false))[Kind.Bits]
+#test("!", Type.TBool)[Kind.Other]
+fun unary_kind(op: str, t: Type) -> Kind {
+    if narrow_width(t) == 0 { return Kind.Other }
+    return if op == "-" { Kind.Sum } else if op == "~" { Kind.Bits } else { Kind.Other }
+}
+
+// The width of an integer type narrower than a word, 0 of another type.
+#test(Type.TInt(16, false))[16]
+#test(Type.TInt(64, true))[0]
+#test(Type.TChar)[0]
+fun narrow_width(t: Type) -> int32 {
+    return match t {
+        Type.TInt(w, signed) => if w < 64 { w } else { 0 }
+        _ => 0
+    }
+}
+
+// Which temporaries something reads that needs more than their low bits,
+// where the variables of `loose` hold only those.
+#test(sum_loop([]), [], [true, false])[[false, false, true, false, true, true, false]] // the sum (%3) not
+#test(sum_loop([]), [], [false, false])[[true, false, true, true, true, true, false]]
+fun strict_reads(f: IrFunc, constant: [int64], loose: [bool]) -> [bool] {
+    var strict: [bool] = []
+    for t in f.temps { strict.push(false) }
+    var again = true
+    while again {
+        again = false
+        // what reads a result comes after it, so from the end up
+        for k in 0..f.order.len() {
+            let b = f.order[f.order.len() - 1 - k]
+            for t in term_uses(f.blocks[b].term) { strict[t] = true }
+            let n = f.blocks[b].insts.len()
+            for j in 0..n {
+                match f.blocks[b].insts[n - 1 - j] {
+                    Inst.Const(d, t, v) => {},
+                    Inst.Load(d, s) => {},
+                    Inst.Addr(d, s) => {},
+                    Inst.Loc(p) => {},
+                    Inst.Store(s, v) => { if !loose[s] { strict[v] = true } },
+                    Inst.StoreAt(p, off, v, width) => {
+                        strict[p] = true
+                        if narrow_width(f.temps[v]) < width * 8 { strict[v] = true }
+                    },
+                    Inst.Cast(d, from_t, to_t, a) => { if narrow_width(to_t) == 0 || narrow_width(to_t) > narrow_width(from_t) { strict[a] = true } },
+                    Inst.Bin(d, op, lt, rt, x, y, pos) => {
+                        match kind_of(op, lt, rt, x, y, constant) {
+                            Kind.Sum => { if op == "<<" { strict[y] = true } },
+                            Kind.Bits => {
+                                if !strict[d] { continue }
+                                // the one case where a result asks for its
+                                // operands, which a jump back may lead to
+                                if !strict[x] || !strict[y] { again = true }
+                                strict[x] = true
+                                strict[y] = true
+                            },
+                            Kind.Mask => { strict[if constant[y] >= 0 { y } else { x }] = true },
+                            Kind.Other => {
+                                strict[x] = true
+                                strict[y] = true
+                            },
+                        }
+                    },
+                    Inst.Un(d, op, t, x) => {
+                        let kind = unary_kind(op, t)
+                        if kind == Kind.Other || (kind == Kind.Bits && strict[d]) {
+                            if !strict[x] { again = true }
+                            strict[x] = true
+                        }
+                    },
+                    Inst.Intr(d, op, args) => {
+                        for i in 0..args.len() { if i > 0 || !takes_low_bits(op, f.temps[args[0]]) { strict[args[i]] = true } }
+                    },
+                    Inst.LoadAt(d, p, off, width) => { strict[p] = true },
+                    Inst.Elem(d, c, i, stride, is_str, checked, pos) => {
+                        strict[c] = true
+                        strict[i] = true
+                    },
+                    Inst.Cmp(d, op, t, x, y) => {
+                        strict[x] = true
+                        strict[y] = true
+                    },
+                    other => { for t in inst_uses(other) { strict[t] = true } },
+                }
+            }
+        }
+    }
+    return strict
+}
+
+// Whether the intrinsic `op` reads no more of its first operand, of type `t`,
+// than its low bits: a rotation of as many.
+#test(Intrinsic.Rotl(32), Type.TInt(32, false))[true]
+#test(Intrinsic.Rotl(64), Type.TInt(64, false))[false]
+#test(Intrinsic.Select, Type.TBool)[false]
+fun takes_low_bits(op: Intrinsic, t: Type) -> bool {
+    return match op {
+        Intrinsic.Rotl(bits) => narrow_width(t) == bits
+        _ => false
+    }
+}
+
+// The slots of narrow integers that only loads and stores touch, a
+// parameter's not.
+#test(sum_loop([]))[[true, false]]
+#test(sum_loop([Inst.Addr(6, 0)]))[[false, false]]
+fun plain_slots(f: IrFunc) -> [bool] {
+    var out: [bool] = []
+    for s in f.slots { out.push(narrow_width(s.ty) > 0 && s.word < 0 && !s.owns) }
+    for b in f.blocks {
+        for inst in b.insts { if let Inst.Addr(d, s) = inst { out[s] = false } }
+    }
+    return out
+}
+
+// Those of the variables in `loose` that cost more extensions than they save:
+// each load that needs its value extends it, each store of a sum has one
+// less. An instruction in a loop counts for eight outside it.
+fun unpaid(f: IrFunc, constant: [int64], strict: [bool], loose: [bool], depth: [int32]) -> [int32] {
+    var saved: [int64] = []
+    var spent: [int64] = []
+    for s in f.slots {
+        saved.push(0)
+        spent.push(0)
+    }
+    // the extensions in what a temporary is computed from that go when only
+    // its low bits are read
+    var sums: [int64] = []
+    for t in f.temps { sums.push(0) }
+    for b in f.order {
+        let weight = 1i64 << (if depth[b] < 10 { 3 * depth[b] } else { 30 }) as int64
+        for inst in f.blocks[b].insts {
+            match inst {
+                Inst.Load(d, s) => { if loose[s] && strict[d] { spent[s] += weight } },
+                Inst.Store(s, v) => { if loose[s] && !strict[v] { saved[s] += weight * sums[v] } },
+                Inst.Bin(d, op, lt, rt, x, y, pos) => {
+                    match kind_of(op, lt, rt, x, y, constant) {
+                        Kind.Sum => { sums[d] = 1 },
+                        // (that there are more than a few makes no difference)
+                        Kind.Bits => { sums[d] = if sums[x] + sums[y] > 8 { 8 } else { sums[x] + sums[y] } },
+                        _ => {},
+                    }
+                },
+                Inst.Un(d, op, t, x) => {
+                    match unary_kind(op, t) {
+                        Kind.Sum => { sums[d] = 1 },
+                        Kind.Bits => { sums[d] = sums[x] },
+                        _ => {},
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    var out: [int32] = []
+    for s in 0..loose.len() { if loose[s] && spent[s] > 0 && spent[s] >= saved[s] { out.push(s) } }
+    return out
+}
+
+// `f` with every operation whose result needn't be extended done on 64 bits,
+// and the variables of `loose` 64 bits wide.
+fun retyped(f0: IrFunc, constant: [int64], strict: [bool], loose: [bool]) -> IrFunc {
+    let i64 = Type.TInt(64, true)
+    var f = f0
+    for s in 0..loose.len() { if loose[s] { f.slots[s].ty = i64 } }
+    for b in f.order {
+        for inst in f.blocks[b].insts {
+            match inst {
+                Inst.Bin(d, op, lt, rt, x, y, pos) => { if !strict[d] && low_bits(kind_of(op, lt, rt, x, y, constant)) { f.temps[d] = i64 } },
+                Inst.Un(d, op, t, x) => { if !strict[d] && low_bits(unary_kind(op, t)) { f.temps[d] = i64 } },
+                Inst.Load(d, s) => { if loose[s] && !strict[d] { f.temps[d] = i64 } },
+                _ => {},
+            }
+        }
+    }
+    for b in f.order {
+        for i in 0..f.blocks[b].insts.len() {
+            match f.blocks[b].insts[i] {
+                Inst.Bin(d, op, lt, rt, x, y, pos) => { if !strict[d] && low_bits(kind_of(op, lt, rt, x, y, constant)) { f.blocks[b].insts[i] = Inst.Bin(d, op, i64, i64, x, y, pos) } },
+                Inst.Un(d, op, t, x) => { if !strict[d] && low_bits(unary_kind(op, t)) { f.blocks[b].insts[i] = Inst.Un(d, op, i64, x) } },
+                Inst.Cast(d, from_t, to_t, a) => { if narrow_width(from_t) > 0 && narrow_width(f.temps[a]) == 0 { f.blocks[b].insts[i] = Inst.Cast(d, i64, to_t, a) } },
+                _ => {},
+            }
+        }
+    }
+    if has_true(loose) { f = with_casts(f, strict, loose) }
+    return f
+}
+
+#test(Kind.Sum)[true]
+#test(Kind.Mask)[false]
+fun low_bits(k: Kind) -> bool { return k == Kind.Sum || k == Kind.Bits }
+
+// `f` with each load that needs the value of a variable of `loose` extending
+// it.
+fun with_casts(f0: IrFunc, strict: [bool], loose: [bool]) -> IrFunc {
+    let i64 = Type.TInt(64, true)
+    var f = f0
+    for b in f.order {
+        var needed = false
+        for inst in f.blocks[b].insts { if let Inst.Load(d, s) = inst { if loose[s] && strict[d] { needed = true } } }
+        if !needed { continue }
+        var out: [Inst] = []
+        for inst in f.blocks[b].insts {
+            if let Inst.Load(d, s) = inst {
+                if loose[s] && strict[d] {
+                    let word = f.temps.len()
+                    f.temps.push(i64)
+                    out.push(Inst.Load(word, s))
+                    out.push(Inst.Cast(d, i64, f.temps[d], word))
+                    continue
+                }
+            }
+            out.push(inst)
+        }
+        f.blocks[b].insts = out
+    }
+    return f
+}
+
+#test([false, true])[true]
+#test([false])[false]
+fun has_true(xs: [bool]) -> bool {
+    for x in xs { if x { return true } }
+    return false
+}
+
+// --- Tests ------------------------------------------------------------------
+
+// `while … { s += x }; return s` for `#test` cases (MYLA-184): $0 is `s`, $1
+// the parameter `x`. L1 is the loop: `s` (%1) plus `x` (%2) is %3, then
+// `extra`, the store and the turn's test (%4); L2 returns `s` (%5).
+fun sum_loop(extra: [Inst]) -> IrFunc {
+    let int = Type.TInt(32, true)
+    var x = test_slot(int, 8)
+    x.word = 0
+    var body = [Inst.Load(1, 0), Inst.Load(2, 1), Inst.Bin(3, "+", int, int, 1, 2, Pos { line: 0, col: 0, file: 0 })]
+    for inst in extra { body.push(inst) }
+    body.push(Inst.Store(0, 3))
+    body.push(Inst.Cmp(4, "<", int, 2, 2))
+    return ir_func_of([test_slot(int, 8), x], [int, int, int, int, Type.TBool, int, Type.TInt(8, false)], [
+        IrBlock { insts: [Inst.Const(0, int, 0), Inst.Store(0, 0)], term: Term.Jmp(1) },
+        IrBlock { insts: body, term: Term.Br(4, 1, 2) },
+        IrBlock { insts: [Inst.Load(5, 0)], term: Term.Ret(5) },
+    ])
+}
+
+// The loop and the return of `sum_loop(extra)` once its extensions went.
+#test([])["%t1 = load $0; %t2 = load $1; %t3 = + int64 %t1, %t2; store $0, %t3; %t4 = cmp < int32 %t2, %t2; %t7 = load $0; %t5 = cast int64 -> int32 %t7; "]
+fun dropped(extra: [Inst]) -> str {
+    let f = drop_extensions(sum_loop(extra))
+    var out = StringBuilder()
+    for b in 1..3 {
+        for inst in f.blocks[b].insts { out.append(render_inst(inst) + "; ") }
+    }
+    return out.build()
+}
