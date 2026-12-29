@@ -223,7 +223,7 @@ pub const ENV_WORD: int32 = -2
 
 // A generic function's instance a function calls: the generic function and
 // its type arguments, which the code generator then stamps out.
-pub struct Instance { orig: str, targs: [Type] }
+pub struct Instance { orig: str, targs: [Type], entry: str }
 
 // A function: its assembly name (without `myla_`), its result type (None:
 // none), its slots, the type of each temporary, its blocks, the order in

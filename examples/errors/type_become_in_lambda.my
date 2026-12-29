@@ -1,6 +1,7 @@
-//~ type error: 'become' can't stand in a lambda
+//~ type error: 'become' in a lambda needs the lambda's result type: pass the lambda where a function type is expected, or annotate the variable (e.g. 'let f: (int) -> int = …')
 //~ span: count(n - 1)
-// `become` ends a function's body; a lambda's can call a function that uses it (D87).
+// `become` hands the lambda's result over to a call (D87), so what the result
+// is must be known before the lambda's body is, as for a `?` in one.
 fun count(n: int) -> int {
     return n
 }

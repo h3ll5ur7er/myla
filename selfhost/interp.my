@@ -5208,18 +5208,7 @@ impl Interp {
                     self.enter_func(fi, argv)
                     return
                 }
-                self.scopes = []
-                self.push_scope()
-                var i = 0
-                while i < cnames.len() {
-                    self.define(cnames[i], cvals[i])
-                    i = i + 1
-                }
-                var k = 0
-                while k < ps.len() {
-                    self.define(ps[k].name, argv[k])
-                    k = k + 1
-                }
+                self.closure_frame(ps, cnames, cvals, argv)
                 match body {
                     ExprOrBlock.EB_Expr(ex) => {
                         let rv = self.eval(ex)
@@ -6402,6 +6391,17 @@ impl Interp {
         return Value.VClosure(params, body, cnames, cvals, "", false)
     }
 
+    // The frame of a lambda called with `argv`: its captures, the type
+    // parameters bound where it was made (`eval_lambda`) and its parameters.
+    fun closure_frame(var self, ps: [Param], cnames: [str], cvals: [Value], argv: [Value]) {
+        self.scopes = []
+        self.push_scope()
+        for i in 0..cnames.len() {
+            if i == 0 && cnames[0] == "%env" { self.scopes[0].env = as_int(cvals[0]) as int32 } else { self.define(cnames[i], cvals[i]) }
+        }
+        for k in 0..ps.len() { self.define(ps[k].name, argv[k]) }
+    }
+
     #test(interp_on("[int]"), [], ExprOrBlock.EB_Block(Block { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, stmts: [] }), [], [], "inc", true, [Value.VInt(3)])[Value.VUnit]
     fun call_closure(var self, ps: [Param], body: ExprOrBlock, cnames: [str], cvals: [Value], fname: str, isfunc: bool, argv: [Value]) -> Value {
         if isfunc {
@@ -6422,22 +6422,7 @@ impl Interp {
         }
         if !self.enter_call() { return Value.VUnit }
         let saved = self.scopes
-        self.scopes = []
-        self.push_scope()
-        var i = 0
-        while i < cnames.len() {
-            if i == 0 && cnames[0] == "%env" {
-                self.scopes[0].env = as_int(cvals[0]) as int32
-            } else {
-                self.define(cnames[i], cvals[i])
-            }
-            i = i + 1
-        }
-        var k = 0
-        while k < ps.len() {
-            self.define(ps[k].name, argv[k])
-            k = k + 1
-        }
+        self.closure_frame(ps, cnames, cvals, argv)
         if self.defer_lambda(body) {
             self.scopes = saved
             self.depth = self.depth - 1
