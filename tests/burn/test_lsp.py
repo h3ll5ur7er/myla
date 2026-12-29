@@ -1040,11 +1040,14 @@ def _corpus() -> list[str]:
                   + glob.glob(os.path.join(_REPO, "lib", "std", "**", "*.my"), recursive=True))
 
 
-def _view_keyword_at(line: str, column: int, lexeme: str) -> bool:
-    """Whether `lexeme` at the 1-based `column` of `line` is a `view`'s soft
-    keyword where it stands as one (D419, D421, D422): `view name(`, a
-    member's `state name =`, `body {`, `key …`, and `action {`."""
+def _soft_keyword_at(line: str, column: int, lexeme: str) -> bool:
+    """Whether `lexeme` at the 1-based `column` of `line` is a soft keyword
+    where it stands as one: a `view`'s (D419, D421, D422), `view name(`, a
+    member's `state name =`, `body {`, `key …`, and `action {`; or a trait
+    object's, `any Name` (D898)."""
     import re
+    if lexeme == "any":
+        return re.match(r"[ \t]+[^\W\d]", line[column - 1 + len(lexeme):]) is not None
     if lexeme not in ("view", "state", "body", "key", "action"):
         return False
     before, after = line[:column - 1], line[column - 1 + len(lexeme):]
@@ -1231,8 +1234,8 @@ class TestResolutionCorpus(unittest.TestCase):
                 continue
             if lexeme in ("int", "float"):
                 continue    # the type names that are identifiers, never resolved, also a method's name (`r.float()`, `sc.int()`)
-            if _view_keyword_at(source_lines[line - 1], column, lexeme):
-                continue    # a view's soft keyword where it stands as one (D419, D421, D422)
+            if _soft_keyword_at(source_lines[line - 1], column, lexeme):
+                continue    # a soft keyword where it stands as one (D419, D421, D422, D898)
             if member:
                 continue    # a member, or an attribute's name
             if not source_lines[line - 1][column - 1:].startswith(lexeme):
@@ -1509,7 +1512,7 @@ class SemanticTokenScenarios:
                     self.assertFalse(any(covered[line][start:start + length]), f"overlap at {line}:{start}")
                     covered[line][start:start + length] = b"\x01" * length
                     last = (line, start + length - 1)
-                    if typ == "keyword" and not _view_keyword_at(lines[line], start + 1, tok):
+                    if typ == "keyword" and not _soft_keyword_at(lines[line], start + 1, tok):
                         self.assertIn(tok, keywords | {"_"})
                     elif typ == "number":
                         self.assertRegex(tok, r"^[0-9]")
